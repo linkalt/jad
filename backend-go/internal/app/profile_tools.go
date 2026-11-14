@@ -70,10 +70,10 @@ func openLazySet(config sessionfs.SessionConfig) *tools.LazySet {
 }
 
 // checkLazyLoadToolShown refuses a profile whose load_tool config lists lazy tools
-// (tools.native.load_tool.lazy) while its deny hides load_tool (allow cannot: load_tool's lazy list shows
-// load_tool, see tools.ProfileShows). The lazy tools would then have no
-// way to load, so the profile is refused rather than run with them unreachable. When load_tool has no lazy
-// tools it is not checked.
+// (tools.native.load_tool.lazy, or the tools of tools.native.load_tool.toolset) while its deny
+// hides load_tool (allow cannot: load_tool's lazy list shows load_tool, see tools.ProfileShows).
+// The lazy tools would then have no way to load, so the profile is refused rather than run with
+// them unreachable. When load_tool has no lazy tools it is not checked.
 func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.ProfileToolSettings, lazy []string, registered []tools.Definition) error {
 	if len(lazy) == 0 {
 		return nil
@@ -82,8 +82,13 @@ func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.P
 		if definition.Name != sessionfs.LoadToolName || definition.Source != "native" || tools.ProfileShows(settings, lazy, definition) {
 			continue
 		}
-		return &sessionfs.ConfigError{Message: fmt.Sprintf("%s: paths.profiles.%s.tools hides %q, but tools.native.load_tool.lazy lists %d tool(s) that only %q can load: remove %q from tools.deny, or remove tools.native.load_tool.lazy from its toolset",
-			config.SettingPath, config.Profile, sessionfs.LoadToolName, len(lazy), sessionfs.LoadToolName, sessionfs.LoadToolName)}
+		key := "tools.native.load_tool.lazy"
+		if config.NativeLoadTool != nil && len(config.NativeLoadTool.Lazy) == 0 && len(config.NativeLoadTool.ToolsetLazy) > 0 {
+			// Every entry is derived from load_tool's toolsets: name the key the user wrote.
+			key = "tools.native.load_tool.toolset"
+		}
+		return &sessionfs.ConfigError{Message: fmt.Sprintf("%s: paths.profiles.%s.tools hides %q, but %s lists %d tool(s) that only %q can load: remove %q from tools.deny, or remove %s from its toolset",
+			config.SettingPath, config.Profile, sessionfs.LoadToolName, key, len(lazy), sessionfs.LoadToolName, sessionfs.LoadToolName, key)}
 	}
 	return nil
 }
@@ -92,7 +97,9 @@ func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.P
 // shows: a lazy tool that is denied could never be run (a lazy entry needs no allow entry:
 // tools.ProfileShows counts it as allowed), and a native tool is never lazy, so it would stay in
 // the array. Either way the entry is a configuration error and not a tool that is quietly absent
-// or quietly ignored.
+// or quietly ignored. An entry derived from tools.native.load_tool.toolset (it follows the user's
+// lazy entries in lazy, see sessionfs.NativeLoadToolSettings.LazyEntries) is checked the same way,
+// and its error names that key and the toolset that declared the tool.
 func checkLazyEntriesVisible(config sessionfs.SessionConfig, settings sessionfs.ProfileToolSettings, lazy []string, registered []tools.Definition) error {
 	for index, entry := range lazy {
 		visible := false
@@ -105,10 +112,25 @@ func checkLazyEntriesVisible(config sessionfs.SessionConfig, settings sessionfs.
 		if visible {
 			continue
 		}
+		if source, derived := derivedLazySource(config, index, entry); derived {
+			return &sessionfs.ConfigError{Message: fmt.Sprintf("%s: profile %s: tools.native.load_tool.toolset lists toolset %q, whose derived lazy entry %q names no MCP or extension tool the profile shows (a denied tool cannot be lazy): remove it from tools.deny, or remove the toolset from tools.native.load_tool.toolset",
+				config.SettingPath, config.Profile, source, entry)}
+		}
 		return &sessionfs.ConfigError{Message: fmt.Sprintf("%s: profile %s: tools.native.load_tool.lazy[%d] lists %q, which names no MCP or extension tool the profile shows (a denied tool cannot be lazy, and a native tool never is)",
 			config.SettingPath, config.Profile, index, entry)}
 	}
 	return nil
+}
+
+// derivedLazySource reports whether entry, at index in config.LazyTools(), comes from
+// tools.native.load_tool.toolset rather than the user's lazy list, and the toolset that declared it.
+// LazyEntries puts the user's entries first, so an index past them is a derived entry.
+func derivedLazySource(config sessionfs.SessionConfig, index int, entry string) (string, bool) {
+	if config.NativeLoadTool == nil || index < len(config.NativeLoadTool.Lazy) {
+		return "", false
+	}
+	source, derived := config.NativeLoadTool.ToolsetLazySources[entry]
+	return source, derived
 }
 
 // checkProfileToolEntries refuses an entry that names nothing registered, so a typo
