@@ -183,6 +183,14 @@ command can come later).
   sub-agent's model ID, resolved with `Lookup`, should too (not tested); a prefix in v1 matches
   nothing. After narrowing, a `model_default` is stored by its bare
   ID. A toolset reference keeps its prefix; the in-use guard counts a prefixed reference too.
+- **Toolset patterns (T-013).** A profile `toolset` entry and a `tools.native.load_tool.toolset`
+  entry with any of `*`, `?`, `[` is a glob: `[<scope>:]<category-pattern>/<name-pattern>`, each half
+  matched with `path.Match` against the category and the name (`Catalog.Match`), so `*` does not
+  cross the `/`. Matches join the list in catalog order, once each; a pattern that matches nothing,
+  is malformed or (unscoped) selects an ID found in two scopes is a load error. Between the two
+  lists a name without a pattern beats a pattern; two patterns that select one toolset are
+  refused. Agent toolset lists stay literal. The in-use guard counts a pattern only while the
+  toolset to delete is the last one it matches. Record: `DECISIONS.md`, "Toolset glob patterns".
 - The existing in-use guard refuses deleting an entry a reference still uses.
 - Settings layers, lowest first: built-in < global `defaults` < workspace `defaults` < session <
   profile, with `mergeSettings`.

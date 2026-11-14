@@ -42,6 +42,21 @@ test('a profile toolset may be a list of ids, never an empty one', () => {
   assert.notDeepEqual(validator.validate('profiles', pretty(empty)), []);
 });
 
+test('a profile toolset may be a glob pattern, with or without a scope prefix', () => {
+  // Every form the loader's catalog.Match accepts: * and ? and [..] classes (also [^..] and ranges)
+  // in the category or the name, and a scope prefix; the schema may be looser, never stricter.
+  const patterns = ['jad/*', '*/*', 'jad/ex?', 'jad/[a-c]*', 'jad/[^a-c]*', 'j[a-d]d/x', 'global:jad/*', 'workspace:*/*', 'profile:coding/*'];
+  for (const pattern of patterns) {
+    assert.deepEqual(validator.validate('profiles', pretty({...goodProfile, toolset: pattern})), [], pattern);
+    assert.deepEqual(validator.validate('profiles', pretty({...goodProfile, toolset: [pattern, 'jad/extra']})), [], pattern);
+  }
+  // A pattern needs exactly one '/', and a scope prefix is one of the three scopes.
+  for (const bad of ['jad*', 'jad/a/*', 'jad/', '/x', 'other:jad/*', 'a b/*', 'jad/*:x']) {
+    assert.notDeepEqual(validator.validate('profiles', pretty({...goodProfile, toolset: bad})), [], bad);
+    assert.notDeepEqual(validator.validate('profiles', pretty({...goodProfile, toolset: [bad]})), [], bad);
+  }
+});
+
 test('every profile in the local layout passes the scheme', t => {
   const root = new URL('../../.jad/profiles/', import.meta.url);
   if (!existsSync(root)) {
