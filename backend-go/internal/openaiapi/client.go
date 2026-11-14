@@ -165,7 +165,12 @@ func (c *Client) Stream(ctx context.Context, request json.RawMessage, handle Eve
 		err = fmt.Errorf("read OpenAI Responses stream: %w", err)
 		var apiError *openai.Error
 		if errors.As(err, &apiError) && apiError.StatusCode > 0 {
-			return &StatusError{Status: apiError.StatusCode, err: withResponseBody(err, apiError)}
+			unsupported := isImageInputUnsupportedError(apiError.StatusCode, responseBodyForClassification(apiError))
+			return &StatusError{
+				Status:                apiError.StatusCode,
+				err:                   withResponseBody(err, apiError),
+				imageInputUnsupported: unsupported,
+			}
 		}
 		return err
 	}
@@ -264,8 +269,9 @@ func withResponseBody(err error, apiError *openai.Error) error {
 // session reports the status, and only the status, to the client; the response
 // body stays in the server log.
 type StatusError struct {
-	Status int
-	err    error
+	Status                int
+	err                   error
+	imageInputUnsupported bool
 }
 
 func (e *StatusError) Error() string { return e.err.Error() }
@@ -273,6 +279,12 @@ func (e *StatusError) Unwrap() error { return e.err }
 
 // ProviderStatus is the HTTP status the provider returned.
 func (e *StatusError) ProviderStatus() int { return e.Status }
+
+// ImageInputUnsupported reports whether the provider explicitly rejected the
+// request because the selected endpoint does not support image input.
+func (e *StatusError) ImageInputUnsupported() bool {
+	return e != nil && e.imageInputUnsupported
+}
 
 func rawRequestOptions(request json.RawMessage) ([]option.RequestOption, error) {
 	if !json.Valid(request) {

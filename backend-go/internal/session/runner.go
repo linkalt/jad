@@ -306,6 +306,9 @@ type RunResult struct {
 	TurnID string
 	Event  json.RawMessage
 	Commit transcript.CommitResult
+	// providerEventDelivered tracks whether streamer.Stream invoked its event callback
+	// at least once for this response attempt so pre-event retries stay strictly bounded.
+	providerEventDelivered bool
 }
 
 // Runner serializes runs for one session and composes transcript persistence
@@ -703,6 +706,10 @@ type runRounds struct {
 	// declined is set when the user declined a draft, which ends the run whatever a stop
 	// hook says.
 	declined bool
+	// omitToolImages, once triggered by an explicit pre-event image-input refusal, strips
+	// direct input_image parts from eligible function_call_output arrays in every
+	// subsequent request of this run.
+	omitToolImages bool
 }
 
 // runRound sends one provider round and runs the function calls it returned. It reports
@@ -824,12 +831,64 @@ func (r *Runner) sendRound(run *runRounds, round int, responseTurnID string, res
 	return r.sendRequest(run, round, responseTurnID, request)
 }
 
-// sendRequest sends one built round request.
+// sendRequest sends one built round request. When this run has entered tool-image
+// omission mode, eligible tool-output images are omitted before sending. Otherwise, an
+// explicit pre-event image-input refusal triggers one resend without tool-output images
+// and keeps omission active for the rest of the run.
 func (r *Runner) sendRequest(run *runRounds, round int, responseTurnID string, request json.RawMessage) (RunResult, error) {
-	roundCtx, roundSpan := tracing.StartModelRequest(run.ctx, r.settings.Model, round)
-	responseResult, err := r.runResponse(roundCtx, request, run.sessionTurn, int64(round+1), responseTurnID, run.options)
+	if run.omitToolImages {
+		rewritten, omitted, changed, err := omitToolOutputImages(request)
+		if err != nil {
+			return RunResult{}, err
+		}
+		if changed {
+			request = rewritten
+			if run.trace.Enabled() {
+				run.trace.Mark("tool-images-omitted", map[string]any{
+					"round":          round,
+					"omitted_images": omitted,
+					"reason":         "run_omission_mode",
+				})
+			}
+		}
+		return r.sendModelRequest(run.ctx, run.sessionTurn, round, responseTurnID, request, run.options)
+	}
+
+	responseResult, err := r.sendModelRequest(run.ctx, run.sessionTurn, round, responseTurnID, request, run.options)
+	if !r.imageInputRetryAllowed(run.ctx, err, responseResult) {
+		return responseResult, err
+	}
+	rewritten, omitted, changed, rewriteErr := omitToolOutputImages(request)
+	if rewriteErr != nil || !changed {
+		return responseResult, err
+	}
+	run.omitToolImages = true
+	if run.trace.Enabled() {
+		run.trace.Mark("tool-images-omitted", map[string]any{
+			"round":          round,
+			"omitted_images": omitted,
+			"reason":         "image_input_unsupported",
+		})
+	}
+	return r.sendModelRequest(run.ctx, run.sessionTurn, round, responseTurnID+"-tool-images-omitted", rewritten, run.options)
+}
+
+func (r *Runner) sendModelRequest(ctx context.Context, sessionTurn int64, round int, responseTurnID string, request json.RawMessage, options RunOptions) (RunResult, error) {
+	roundCtx, roundSpan := tracing.StartModelRequest(ctx, r.settings.Model, round)
+	responseResult, err := r.runResponse(roundCtx, request, sessionTurn, int64(round+1), responseTurnID, options)
 	tracing.EndModelRequest(roundSpan, responseResult.Event, err)
 	return responseResult, err
+}
+
+func (r *Runner) imageInputRetryAllowed(ctx context.Context, err error, result RunResult) bool {
+	if err == nil || result.providerEventDelivered {
+		return false
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var unsupported imageInputUnsupportedError
+	return errors.As(err, &unsupported) && unsupported.ImageInputUnsupported()
 }
 
 // overflowRetryAllowed reports whether err is the provider refusing a request for being

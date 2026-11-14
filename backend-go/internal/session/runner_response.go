@@ -50,6 +50,7 @@ func (r *Runner) runResponse(ctx context.Context, request json.RawMessage, sessi
 	nextOutputIndex := int64(0)
 	terminalCommitted := false
 	streamErr := r.streamer.Stream(ctx, request, func(event responses.Event) error {
+		result.providerEventDelivered = true
 		if err := ensureTurn(); err != nil {
 			return err
 		}
