@@ -53,7 +53,8 @@ type Client struct {
 // SDK's standard OPENAI_API_KEY environment-variable behavior; an empty BaseURL
 // uses the SDK default.
 func NewClient(config Config) *Client {
-	options := make([]option.RequestOption, 0, 3)
+	options := make([]option.RequestOption, 0, 4)
+	options = append(options, option.WithMiddleware(normalizeErrorBodyMiddleware))
 	if config.APIKey != "" {
 		options = append(options, option.WithAPIKey(config.APIKey))
 	}
@@ -65,6 +66,61 @@ func NewClient(config Config) *Client {
 	}
 	sdk := openai.NewClient(options...)
 	return &Client{sdk: &sdk, retry: config.Retry, idleTimeout: config.IdleTimeout, sleep: sleepContext, random: defaultRandom}
+}
+
+// normalizeErrorBodyMiddleware rewrites HTTP >= 400 JSON bodies whose top-level "error"
+// field is a non-object value (such as a string, number, bool, array, or null) into
+// {"error":{"message":...}} so openai-go's apierror.Error.UnmarshalJSON returns a typed
+// *openai.Error rather than a raw JSON decode error.
+func normalizeErrorBodyMiddleware(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+	res, err := next(req)
+	if err != nil || res == nil || res.StatusCode < http.StatusBadRequest || res.Body == nil {
+		return res, err
+	}
+	contents, readErr := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	normalized := normalizeErrorJSON(contents)
+	res.Body = io.NopCloser(bytes.NewReader(normalized))
+	res.ContentLength = int64(len(normalized))
+	return res, nil
+}
+
+func normalizeErrorJSON(contents []byte) []byte {
+	trimmed := bytes.TrimSpace(contents)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return contents
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &fields); err != nil {
+		return contents
+	}
+	rawErr, hasErr := fields["error"]
+	if !hasErr {
+		return contents
+	}
+	trimmedErr := bytes.TrimSpace(rawErr)
+	if len(trimmedErr) == 0 || trimmedErr[0] == '{' {
+		return contents
+	}
+	var msg string
+	if trimmedErr[0] != '"' || json.Unmarshal(trimmedErr, &msg) != nil {
+		msg = string(trimmedErr)
+	}
+	wrapped, err := json.Marshal(struct {
+		Message string `json:"message"`
+	}{Message: msg})
+	if err != nil {
+		return contents
+	}
+	fields["error"] = json.RawMessage(wrapped)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return contents
+	}
+	return out
 }
 
 // Stream posts a JSON Responses request and forwards each server-sent event

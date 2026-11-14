@@ -566,3 +566,40 @@ func TestStreamAnnouncesNothingWhenTheFirstRequestWorksOrThereIsNoNotifier(t *te
 		t.Fatalf("a retry without a notifier must still work: %v", err)
 	}
 }
+
+func TestStreamRetriesTransientNonObjectErrorBodies(t *testing.T) {
+	var count atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch count.Add(1) {
+		case 1:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":"rate limited"}`)
+		case 2:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, `{"error":"bad gateway","code":502}`)
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",\"output\":[]}}\n\n")
+		}
+	}))
+	defer server.Close()
+
+	var seen []RetryEvent
+	client, waits := retryClient(server, &RetryConfig{
+		MaxRetries: 3, InitialDelay: 100 * time.Millisecond, MaxDelay: time.Second,
+		OnRetry: func(ev RetryEvent) { seen = append(seen, ev) },
+	})
+	events, err := stream(client, context.Background())
+	if err != nil {
+		t.Fatalf("Stream failed on transient non-object error bodies: %v", err)
+	}
+	if len(events) != 1 || events[0] != "response.completed" {
+		t.Fatalf("events = %v, want [response.completed]", events)
+	}
+	if len(seen) != 2 || seen[0].Status != 429 || seen[1].Status != 502 || len(*waits) != 2 {
+		t.Fatalf("retries = %+v waits=%v, want 429 then 502", seen, *waits)
+	}
+}

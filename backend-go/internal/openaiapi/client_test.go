@@ -202,3 +202,83 @@ func TestStreamErrorWithAnEmptyBodyStaysAsBefore(t *testing.T) {
 		t.Errorf("error = %q, want the SDK text with no body added", err.Error())
 	}
 }
+
+func TestStreamErrorNormalizesNonObjectErrorField(t *testing.T) {
+	cases := []struct {
+		name         string
+		status       int
+		body         string
+		wantContains []string
+	}{
+		{
+			name:         "string error",
+			status:       http.StatusBadRequest,
+			body:         `{"error":"string error message"}`,
+			wantContains: []string{"string error message"},
+		},
+		{
+			name:         "string error with sibling fields",
+			status:       http.StatusBadGateway,
+			body:         `{"error":"upstream overloaded","code":503}`,
+			wantContains: []string{"upstream overloaded"},
+		},
+		{
+			name:         "number error",
+			status:       http.StatusBadRequest,
+			body:         `{"error":123}`,
+			wantContains: []string{"123"},
+		},
+		{
+			name:         "bool error",
+			status:       http.StatusBadRequest,
+			body:         `{"error":true}`,
+			wantContains: []string{"true"},
+		},
+		{
+			name:         "null error",
+			status:       http.StatusBadRequest,
+			body:         `{"error":null}`,
+			wantContains: []string{"null"},
+		},
+		{
+			name:         "array error",
+			status:       http.StatusBadRequest,
+			body:         `{"error":["bad"]}`,
+			wantContains: []string{`[\"bad\"]`},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := failingServer(t, tc.status, "application/json", tc.body)
+			// Avoid unnecessary SDK retry waits on 502 while keeping StatusCode checks intact.
+			client.retry = &RetryConfig{MaxRetries: 0}
+			err := streamError(t, client)
+			if strings.Contains(err.Error(), "cannot unmarshal") {
+				t.Fatalf("error leaked raw unmarshal failure: %v", err)
+			}
+			var status *StatusError
+			if !errors.As(err, &status) || status.ProviderStatus() != tc.status {
+				t.Fatalf("StatusError = %v (status=%v), want %d", err, status, tc.status)
+			}
+			if got := statusOf(err); got != tc.status {
+				t.Fatalf("statusOf(err) = %d, want %d (*openai.Error must be reachable)", got, tc.status)
+			}
+			for _, want := range tc.wantContains {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err.Error() = %q, want substring %q", err.Error(), want)
+				}
+			}
+			if tc.name == "string error with sibling fields" {
+				// Verify sibling fields remain intact after middleware normalization.
+				var fields map[string]json.RawMessage
+				if unmarshalErr := json.Unmarshal(normalizeErrorJSON([]byte(tc.body)), &fields); unmarshalErr != nil {
+					t.Fatal(unmarshalErr)
+				}
+				if got := string(fields["code"]); got != "503" {
+					t.Errorf("sibling code field = %q, want 503", got)
+				}
+			}
+		})
+	}
+}
