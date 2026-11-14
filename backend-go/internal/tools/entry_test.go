@@ -17,19 +17,23 @@ func TestProfileShowsCountsLazyEntriesAsAllowed(t *testing.T) {
 	other := Definition{ID: "mcp:other:lookup", Source: "mcp", Name: "mcp__other__lookup"}
 	extensionLoadTool := Definition{ID: "extension.load_tool", Source: "extension", Name: "load_tool"}
 
-	lazy := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}, Lazy: []string{"web_search", "mcp:docs:*"}}
-	noLazy := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}}
-	emptyAllow := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{}, Lazy: []string{"web_search"}}
-	nativeLazy := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}, Lazy: []string{"read"}}
+	type profileAndLazy struct {
+		settings sessionfs.ProfileToolSettings
+		lazy     []string
+	}
+	lazy := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}}, []string{"web_search", "mcp:docs:*"}}
+	noLazy := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}}, nil}
+	emptyAllow := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{}}, []string{"web_search"}}
+	nativeLazy := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}}, []string{"read"}}
 	search := Definition{ID: "mcp:docs:search", Source: "mcp", Name: "mcp__docs__search"}
-	narrowed := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docs:search"}, Lazy: []string{"mcp:docs:*"}}
-	wholeServer := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docs:*"}, Lazy: []string{"mcp:docs:*"}}
-	prefixServer := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docsx:search"}, Lazy: []string{"mcp:docs:*"}}
-	exactLazy := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docs:search"}, Lazy: []string{"mcp:docs:*", "mcp:docs:lookup"}}
-	denied := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}, Deny: []string{"web_search", "load_tool"}, Lazy: []string{"web_search"}}
+	narrowed := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docs:search"}}, []string{"mcp:docs:*"}}
+	wholeServer := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docs:*"}}, []string{"mcp:docs:*"}}
+	prefixServer := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docsx:search"}}, []string{"mcp:docs:*"}}
+	exactLazy := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:docs:search"}}, []string{"mcp:docs:*", "mcp:docs:lookup"}}
+	denied := profileAndLazy{sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"bash"}, Deny: []string{"web_search", "load_tool"}}, []string{"web_search"}}
 	for _, tc := range []struct {
 		name       string
-		settings   sessionfs.ProfileToolSettings
+		cfg        profileAndLazy
 		definition Definition
 		want       bool
 	}{
@@ -56,7 +60,7 @@ func TestProfileShowsCountsLazyEntriesAsAllowed(t *testing.T) {
 		{"lazy wildcard, allow names a server with a longer name", prefixServer, lookup, true},
 		{"exact lazy entry beside a narrower allow", exactLazy, lookup, true},
 	} {
-		if got := ProfileShows(tc.settings, tc.settings.Lazy, tc.definition); got != tc.want {
+		if got := ProfileShows(tc.cfg.settings, tc.cfg.lazy, tc.definition); got != tc.want {
 			t.Errorf("%s: ProfileShows = %v, want %v", tc.name, got, tc.want)
 		}
 	}

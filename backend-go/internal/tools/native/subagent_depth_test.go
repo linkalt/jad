@@ -18,12 +18,12 @@ func TestNativeToolsAreEagerAtEveryNestingLevel(t *testing.T) {
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 3, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
 		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"read_image", "subagent"}, SummaryBytes: 256, LoadMax: 16},
 		NativeSubagent:      &subagent,
 		Profile:             "main",
 		Profiles:            []string{"main"},
-		ProfileTools:        sessionfs.ProfileToolSettings{Lazy: []string{"read_image", "subagent"}},
 	}
 	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
 	launcher := &fakeLauncher{}

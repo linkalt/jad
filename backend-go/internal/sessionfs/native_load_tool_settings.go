@@ -29,8 +29,8 @@ const (
 type NativeLoadToolSettings struct {
 	// Lazy lists the tools the model sees by name and summary only, through load_tool: MCP tools
 	// (mcp:<server>:<tool>, mcp:<server>:*) and extension tools (web_search, decide_systemone).
-	// The loader reads it only to fill SessionConfig.ProfileTools.Lazy, the view that
-	// tools.ProfileShows reads; nothing else reads this field. Nil when the key is absent.
+	// Owned by load_tool and read through LazyEntries / SessionConfig.LazyTools; nil when the
+	// key is absent.
 	Lazy []string
 	// SummaryBytes bounds the first line of a lazy tool's description that the model sees in
 	// place of the full description.

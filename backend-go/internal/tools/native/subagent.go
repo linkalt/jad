@@ -213,7 +213,7 @@ func NewAssembledSubagentMCP(hooks sessionfs.HooksSettings, apiKeyEnv string) *S
 }
 
 // ChildParts are the parts of one catalog build that its children's catalogs are assembled from,
-// besides the agents the subagent tool resolved from the native pool: the owner's lazy set, the
+// besides the agents the subagent tool resolved from the native pool: the lazy set from the owner's load_tool config, the
 // owner's own load_tool (its LoadTool section, built from that set; nil when the owner enables
 // none), the loader of an isolated run's MCP servers, and the build's MCP copies, the same ones the
 // owner's catalog holds.
@@ -247,7 +247,7 @@ func (m *SubagentMCP) Bind(mcpTools []tools.Tool) error {
 	return m.BindToolsets(mcpTools, nil)
 }
 
-// SetLazy gives the owning profile's lazy set to the children: BindToolsets gates each child's MCP
+// SetLazy gives the lazy set from the owner's load_tool config to the children: BindToolsets gates each child's MCP
 // tools in that set with it (BindCopies takes copies already gated with it). loadTool is the child's load_tool, built by the owner from the
 // same set and manifest; nil when the owner enables no load_tool. A child gets it when its own
 // settings show it, as a profile gets its own.
@@ -314,7 +314,7 @@ func (m *SubagentMCP) BindCopies(copies MCPCopies) error {
 
 // MCPCopies are the MCP tools of one catalog build as every catalog of that build holds them: the
 // profile's own (session) tools, and each agent toolset's by ToolsetMCPKey. Each tool is gated once
-// with the owning profile's lazy set and hooked once by its hook owner: the profile's hooks for a
+// with the lazy set from the owner's load_tool config and hooked once by its hook owner: the profile's hooks for a
 // session tool, the toolset's own hooks for a toolset's. The owner's catalog holds the session
 // copies, and every child catalog (each agent, sandbox choice and depth class) holds the same copies
 // its agent shows, so a build wraps each listed tool once however many catalogs hold it.
@@ -379,7 +379,7 @@ type subagentTool struct {
 	async *AsyncHost
 	// remotes is the other JAD servers a call may start an agent on; empty offers none.
 	remotes remoteAgentSettings
-	// lazy is the owning profile's lazy set and loadTool its load_tool, both given by SubagentMCP.SetLazy;
+	// lazy is the lazy set from the owner's load_tool config and loadTool its load_tool, both given by SubagentMCP.SetLazy;
 	// nil when the owner has no lazy list (tools.native.load_tool.lazy) or no load_tool.
 	lazy     *tools.LazySet
 	loadTool *tools.Tool
@@ -1000,7 +1000,7 @@ func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string,
 // the session's (or its toolset's) MCP tools, narrowed by the agent's allow and deny lists and the
 // session profile's tools.deny.
 //
-// Each child's copy is the build's copy (MCPCopies): the tool gated by the owner's lazy set (the
+// Each child's copy is the build's copy (MCPCopies): the tool gated by the owner's load_tool lazy set (the
 // gate wraps the tool it is given, so a toolset's copy stays the toolset's) and hooked with the
 // owner's hooks for a session tool, with the toolset's own hooks (ToolsetMCP.Hooks) for a toolset
 // tool. The hooks wrap the gate, so a refused call to a lazy tool still fires them once. A child gets
@@ -1036,7 +1036,7 @@ func (s *subagentTool) bindMCPLocked(copies MCPCopies) error {
 			if !tools.ProfileShows(agent.filter, nil, tool.Definition) {
 				continue
 			}
-			// The copy is already gated by the owning profile's lazy set: a lazy tool is never in the
+			// The copy is already gated by the owner's load_tool lazy set: a lazy tool is never in the
 			// child's tools array, and runs only through the child's load_tool (run).
 			agent.mcpTools = append(agent.mcpTools, tool)
 		}

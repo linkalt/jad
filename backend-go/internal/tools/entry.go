@@ -31,7 +31,7 @@ func CanBeLazy(definition Definition) bool {
 	return definition.Source == "mcp" || definition.Source == "extension"
 }
 
-// LazyEntryMatches reports whether one entry of the lazy list (tools.native.load_tool.lazy, as ProfileToolSettings.Lazy) names the definition: it
+// LazyEntryMatches reports whether one entry of load_tool's lazy list (tools.native.load_tool.lazy) names the definition: it
 // is EntryMatches, and only for a tool that can be lazy (CanBeLazy). A native tool is never named
 // by a lazy entry, whatever the entry says.
 func LazyEntryMatches(entry string, definition Definition) bool {
@@ -49,9 +49,9 @@ func AnyEntryMatches(entries []string, definition Definition) bool {
 }
 
 // ProfileShows reports whether the profile's model sees the tool: no deny entry may
-// cover it, and an allow list (when the block has one) must cover it. A lazy-list
-// entry counts as allowed (see lazyAllows), so a lazy tool need not be repeated in
-// allow; while the profile has lazy tools, load_tool counts as allowed too, since it is
+// cover it, and an allow list (when the block has one) must cover it. An entry of
+// load_tool's lazy list counts as allowed (see lazyAllows), so a lazy tool need not be repeated in
+// allow; while load_tool has lazy tools, load_tool counts as allowed too, since it is
 // their only way to load. Deny still wins over both. Every surface that hides or
 // exposes a tool by profile calls it, so they agree.
 func ProfileShows(settings sessionfs.ProfileToolSettings, lazy []string, definition Definition) bool {

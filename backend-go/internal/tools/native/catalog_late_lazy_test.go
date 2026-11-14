@@ -19,7 +19,6 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 		Profiles:     []string{"main", "reviewer"},
 		Hooks:        hooks,
 		StoragePaths: sessionfs.SessionStoragePaths{Messages: filepath.Join(t.TempDir(), "messages.jsonl")},
-		ProfileTools: sessionfs.ProfileToolSettings{Lazy: []string{name}},
 	}
 	manifest := map[string]string{
 		"transcript":      "transcript.json",
@@ -29,7 +28,7 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 		"subagent":        "subagent.json",
 	}[name]
 	config.ToolDefinitionPaths = []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", manifest), sampleLoadToolManifest}
-	config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{}
+	config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{Lazy: []string{name}}
 	if name == "subagent" {
 		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"))
 	}
@@ -150,12 +149,12 @@ func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
 	settings := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 2, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
 		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"subagent", "read_image"}, SummaryBytes: 256, LoadMax: 16},
 		NativeSubagent:      &settings,
 		Profile:             "main",
 		Profiles:            []string{"main"},
-		ProfileTools:        sessionfs.ProfileToolSettings{Lazy: []string{"subagent", "read_image"}},
 	}
 	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
 	launcher := &fakeLauncher{}

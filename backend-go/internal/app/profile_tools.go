@@ -12,7 +12,7 @@ import (
 // applyProfileTools narrows the registered tools to what the selected profile's model
 // may see. It runs on the merged catalog, after the sub-agent tool built the catalogs
 // of its agents, so a tool the profile hides stays available to a child that lists it.
-// A profile without a tools block gets the catalog back unchanged (its load_tool lazy list, if any,
+// A profile without a tools block gets the catalog back unchanged (load_tool's lazy list, if any,
 // is still checked).
 func applyProfileTools(config sessionfs.SessionConfig, registered *tools.Catalog) (*tools.Catalog, []tools.Definition, error) {
 	settings := config.ProfileTools
@@ -53,10 +53,10 @@ func applyProfileTools(config sessionfs.SessionConfig, registered *tools.Catalog
 	return exposed, hidden, nil
 }
 
-// openLazySet builds the profile's lazy set for one prepare, from the lazy list and summary bound
-// of its load_tool config (tools.native.load_tool, in a toolset). It is nil when the profile has no lazy
+// openLazySet builds the lazy set for one prepare, from the lazy list and summary bound
+// of load_tool's config (tools.native.load_tool, in a toolset). It is nil when load_tool has no lazy
 // tools. The set lives in memory only (no state file, so no catalog layout is needed), and each
-// prepare builds its own, so a profile_message target with its own lazy list never shares the
+// prepare builds its own, so a profile_message target with its own load_tool lazy list never shares the
 // caller's.
 func openLazySet(config sessionfs.SessionConfig) *tools.LazySet {
 	lazy := config.LazyTools()
@@ -70,10 +70,10 @@ func openLazySet(config sessionfs.SessionConfig) *tools.LazySet {
 }
 
 // checkLazyLoadToolShown refuses a profile whose load_tool config lists lazy tools
-// (tools.native.load_tool.lazy) while its deny hides load_tool (allow cannot: a lazy list shows
+// (tools.native.load_tool.lazy) while its deny hides load_tool (allow cannot: load_tool's lazy list shows
 // load_tool, see tools.ProfileShows). The lazy tools would then have no
-// way to load, so the profile is refused rather than run with them unreachable. A profile with no lazy
-// tools is not checked.
+// way to load, so the profile is refused rather than run with them unreachable. When load_tool has no lazy
+// tools it is not checked.
 func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.ProfileToolSettings, lazy []string, registered []tools.Definition) error {
 	if len(lazy) == 0 {
 		return nil

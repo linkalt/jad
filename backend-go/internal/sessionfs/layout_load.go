@@ -324,9 +324,10 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 				err = configError("%s: tools.native.load_tool.lazy lists %d tool(s) in a toolset used by an agent (toolset %s), but a sub-agent uses the lazy list of the profile that owns it: remove lazy from this toolset's load_tool, or name another toolset for the agent", c.sessionPath, len(derived.NativeLoadTool.Lazy), strings.Join(agent.Toolset, ", "))
 			} else if err == nil {
 				derived.NativeSubagent = nil
-				// The owner's view (allow, deny and its lazy list), not the agent toolset's: the
-				// children share the owner's lazy set, and every visibility decision made over
-				// this toolset's tools (the tool_smith bridge) is the owner's.
+				// Copy the owner's allow/deny (ProfileTools), not the agent toolset's. The
+				// owner's load_tool lazy list is supplied separately by the catalog builder
+				// (config.LazyTools()), so children share the owner's lazy set and tool_smith
+				// visibility follows the owner's allow/deny and load_tool lazy list.
 				derived.ProfileTools = config.ProfileTools
 				if derived.Sandbox != nil && config.Sandbox != nil {
 					derived.Sandbox.ReadOnlyPaths = config.Sandbox.ReadOnlyPaths

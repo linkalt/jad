@@ -44,8 +44,11 @@ func TestNativeLoadToolOwnsTheLazyKeys(t *testing.T) {
 	if defaultLazySummaryBytes != 256 || defaultLazyLoadMax != 16 {
 		t.Errorf("defaults %d and %d, want 256 and 16", defaultLazySummaryBytes, defaultLazyLoadMax)
 	}
-	if config.ProfileTools.Lazy != nil {
-		t.Errorf("view Lazy = %v with no list, want nil", config.ProfileTools.Lazy)
+	if got := config.LazyTools(); got != nil {
+		t.Errorf("LazyTools() = %v with no list, want nil", got)
+	}
+	if _, hasLazy := reflect.TypeFor[ProfileToolSettings]().FieldByName("Lazy"); hasLazy {
+		t.Fatal("ProfileToolSettings must not carry a Lazy field")
 	}
 
 	config, err = loadLazyTools(t, map[string]any{"allow": []any{"read_image", "exec", "mcp:docs:search"}},
@@ -57,39 +60,44 @@ func TestNativeLoadToolOwnsTheLazyKeys(t *testing.T) {
 	if !reflect.DeepEqual(config.NativeLoadTool, want) {
 		t.Fatalf("NativeLoadTool = %+v, want %+v", config.NativeLoadTool, want)
 	}
-	// The view the visibility rule reads is the list, and nothing of the bounds.
-	view := ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"read_image", "exec", "mcp:docs:search"}, Lazy: []string{"web_search", "mcp:docs:search"}}
-	if !reflect.DeepEqual(config.ProfileTools, view) {
-		t.Fatalf("ProfileTools = %+v, want %+v", config.ProfileTools, view)
+	// ProfileTools carries only allow/deny; LazyTools() returns load_tool's list.
+	wantProfile := ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"read_image", "exec", "mcp:docs:search"}}
+	if !reflect.DeepEqual(config.ProfileTools, wantProfile) {
+		t.Fatalf("ProfileTools = %+v, want %+v", config.ProfileTools, wantProfile)
 	}
-	// The view is a copy: writing to it never reaches the load_tool config.
-	config.ProfileTools.Lazy[0] = "decide_systemone"
-	if config.NativeLoadTool.Lazy[0] != "web_search" {
-		t.Error("ProfileTools.Lazy shares its backing array with NativeLoadTool.Lazy")
+	if !reflect.DeepEqual(config.LazyTools(), []string{"web_search", "mcp:docs:search"}) {
+		t.Fatalf("LazyTools() = %v, want load_tool's list %v", config.LazyTools(), config.NativeLoadTool.Lazy)
 	}
 }
 
-// A profile with no tools block can have lazy tools: the list is not the profile's, so the block is
-// not needed to carry it. The view is filled whatever the block says, a deny-only block included.
+// A profile with no tools block can have lazy tools: the list belongs to load_tool, so the block
+// is not needed to carry it. LazyTools() returns load_tool's list whatever the block says, a
+// deny-only block included, while ProfileTools holds only allow/deny.
 func TestLazyListFillsTheViewWithoutAToolsBlock(t *testing.T) {
 	lazy := map[string]any{"lazy": []any{"mcp:docs:*"}}
 	config, err := loadLazyTools(t, nil, lazy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (ProfileToolSettings{Lazy: []string{"mcp:docs:*"}}); !reflect.DeepEqual(config.ProfileTools, want) {
-		t.Fatalf("ProfileTools = %+v, want %+v (not restricted, list filled)", config.ProfileTools, want)
+	if !reflect.DeepEqual(config.ProfileTools, ProfileToolSettings{}) {
+		t.Fatalf("ProfileTools = %+v, want zero value (not restricted, no lazy list)", config.ProfileTools)
+	}
+	if !reflect.DeepEqual(config.LazyTools(), []string{"mcp:docs:*"}) {
+		t.Fatalf("LazyTools() = %v, want [mcp:docs:*]", config.LazyTools())
 	}
 	config, err = loadLazyTools(t, map[string]any{"deny": []any{"exec"}}, lazy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (ProfileToolSettings{Restricted: true, Deny: []string{"exec"}, Lazy: []string{"mcp:docs:*"}}); !reflect.DeepEqual(config.ProfileTools, want) {
+	if want := (ProfileToolSettings{Restricted: true, Deny: []string{"exec"}}); !reflect.DeepEqual(config.ProfileTools, want) {
 		t.Fatalf("ProfileTools = %+v, want %+v", config.ProfileTools, want)
 	}
-	// Without load_tool there is no list, so the view stays empty.
-	if config, err = loadLazyTools(t, allowReadImage, nil); err != nil || config.NativeLoadTool != nil || config.ProfileTools.Lazy != nil {
-		t.Fatalf("no load_tool: %+v, %v", config.ProfileTools, err)
+	if !reflect.DeepEqual(config.LazyTools(), []string{"mcp:docs:*"}) {
+		t.Fatalf("LazyTools() = %v, want [mcp:docs:*]", config.LazyTools())
+	}
+	// Without load_tool there is no list, so LazyTools() is nil.
+	if config, err = loadLazyTools(t, allowReadImage, nil); err != nil || config.NativeLoadTool != nil || config.LazyTools() != nil {
+		t.Fatalf("no load_tool: %+v, lazy=%v, %v", config.ProfileTools, config.LazyTools(), err)
 	}
 }
 
@@ -181,7 +189,7 @@ func TestNativeLoadToolLazyEntries(t *testing.T) {
 			t.Errorf("lazy entry %s: %v, want it accepted", entry, err)
 		}
 	}
-	if config, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": []any{}}); err != nil || config.NativeLoadTool == nil || len(config.ProfileTools.Lazy) != 0 {
+	if config, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": []any{}}); err != nil || config.NativeLoadTool == nil || len(config.LazyTools()) != 0 {
 		t.Errorf("empty list: %+v, %v, want load_tool enabled with no lazy tool", config.NativeLoadTool, err)
 	}
 }
@@ -397,8 +405,8 @@ func TestOwnToolsetTunesLoadToolBoundsButNotItsList(t *testing.T) {
 	if want := (&NativeLoadToolSettings{Lazy: []string{"web_search"}, SummaryBytes: 50, LoadMax: 3}); !reflect.DeepEqual(config.NativeLoadTool, want) {
 		t.Fatalf("composed load_tool = %+v, want the base's list with the tuned bounds %+v", config.NativeLoadTool, want)
 	}
-	if !reflect.DeepEqual(config.ProfileTools.Lazy, []string{"web_search"}) {
-		t.Errorf("view = %v", config.ProfileTools.Lazy)
+	if !reflect.DeepEqual(config.LazyTools(), []string{"web_search"}) {
+		t.Errorf("LazyTools() = %v", config.LazyTools())
 	}
 	_, err = load(`{"based_on":"global:coding/full","set":{"native":{"load_tool":{"lazy":["mcp:docs:*"]}}}}`)
 	if err == nil || !strings.Contains(err.Error(), "set.native.load_tool.lazy cannot be changed by a profile's own toolset: it changes what the tool can reach") || !IsOwnToolsetError(err) {
@@ -407,7 +415,7 @@ func TestOwnToolsetTunesLoadToolBoundsButNotItsList(t *testing.T) {
 	if _, err = load(`{"based_on":"global:coding/full","set":{"native":{"load_tool":{"nope":1}}}}`); err == nil || !strings.Contains(err.Error(), "set.native.load_tool.nope is not one a profile's own toolset may change (allowed: lazy_load_max, lazy_summary_bytes)") {
 		t.Fatalf("unknown key in an own toolset: %v", err)
 	}
-	if config, err = load(`{"based_on":"global:coding/full","omit":{"native":["load_tool"]}}`); err != nil || config.NativeLoadTool != nil || config.ProfileTools.Lazy != nil {
+	if config, err = load(`{"based_on":"global:coding/full","omit":{"native":["load_tool"]}}`); err != nil || config.NativeLoadTool != nil || config.LazyTools() != nil {
 		t.Fatalf("omit load_tool: %+v %v, want the tool and its list gone", config.NativeLoadTool, err)
 	}
 }
@@ -441,19 +449,22 @@ func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
 		t.Fatalf("AgentToolsets = %v", slices.Collect(maps.Keys(config.AgentToolsets)))
 	}
 	if !reflect.DeepEqual(derived.ProfileTools, config.ProfileTools) {
-		t.Errorf("derived view = %+v, want the owner's %+v", derived.ProfileTools, config.ProfileTools)
+		t.Errorf("derived ProfileTools = %+v, want the owner's %+v", derived.ProfileTools, config.ProfileTools)
 	}
-	if want := []string{"web_search", "mcp:docs:*"}; !reflect.DeepEqual(derived.ProfileTools.Lazy, want) || derived.NativeLoadTool != nil {
-		t.Errorf("derived Lazy %v load_tool %+v, want the owner's list %v and no load_tool of its own", derived.ProfileTools.Lazy, derived.NativeLoadTool, want)
+	if derived.NativeLoadTool != nil || derived.LazyTools() != nil {
+		t.Errorf("derived load_tool = %+v, LazyTools = %v, want nil (owner has %v)", derived.NativeLoadTool, derived.LazyTools(), config.LazyTools())
 	}
-	// An agent toolset that has load_tool with no list keeps the owner's view too.
+	if want := []string{"web_search", "mcp:docs:*"}; !reflect.DeepEqual(config.LazyTools(), want) {
+		t.Errorf("owner LazyTools = %v, want %v", config.LazyTools(), want)
+	}
+	// An agent toolset that has load_tool with no list keeps the owner's allow/deny too, and its own empty load_tool.
 	config, err = loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"native":{"read_image":{},"load_tool":{"lazy_load_max":2}}}`})
 	if err != nil {
 		t.Fatal(err)
 	}
 	derived = config.AgentToolsets["extra/search"]
-	if !reflect.DeepEqual(derived.ProfileTools, config.ProfileTools) || derived.NativeLoadTool == nil || derived.NativeLoadTool.LoadMax != 2 || len(derived.NativeLoadTool.Lazy) != 0 {
-		t.Errorf("derived view %+v load_tool %+v, want the owner's view and its own empty load_tool", derived.ProfileTools, derived.NativeLoadTool)
+	if !reflect.DeepEqual(derived.ProfileTools, config.ProfileTools) || derived.NativeLoadTool == nil || derived.NativeLoadTool.LoadMax != 2 || len(derived.NativeLoadTool.Lazy) != 0 || len(derived.LazyTools()) != 0 {
+		t.Errorf("derived ProfileTools %+v load_tool %+v, want the owner's allow/deny and its own empty load_tool", derived.ProfileTools, derived.NativeLoadTool)
 	}
 }
 

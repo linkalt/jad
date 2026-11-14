@@ -11,14 +11,14 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-// LazyEntry is one lazy tool of a profile: the tool the session registered and the one-line
+// LazyEntry is one lazy tool configured in load_tool: the tool the session registered and the one-line
 // summary the model sees; load_tool describes it (full definition) and runs it on request.
 type LazyEntry struct {
 	Tool    Tool
 	Summary string
 }
 
-// LazySet is the lazy tools of one profile: the MCP and extension tools that its lazy entries
+// LazySet is the lazy tools configured in load_tool: the MCP and extension tools that its lazy entries
 // (tools.native.load_tool.lazy) name (a native tool is never lazy). It keeps no state outside the process: the entries and the
 // registered tools decide it, so a session has no file for it. NewLazySet takes the config; Bind
 // attaches the registered tools that the config's entries match, once they exist.
@@ -31,7 +31,7 @@ type LazySet struct {
 	shown        func(Definition) bool
 }
 
-// NewLazySet builds the lazy set for the given lazy entries (tools.native.load_tool.lazy). shown reports whether the profile
+// NewLazySet builds the lazy set for load_tool's lazy entries (tools.native.load_tool.lazy). shown reports whether the profile
 // shows a tool; a tool it hides is never bound, so no name selects it. Nil shows every tool.
 func NewLazySet(entries []string, summaryBytes int, shown func(Definition) bool) *LazySet {
 	return &LazySet{
@@ -128,7 +128,7 @@ func (s *LazySet) Entries() []LazyEntry {
 }
 
 // Match returns, for each name in order, the bound lazy tools the name selects, sorted by ID.
-// Only bound tools are selected, so a tool the profile hides or does not list as lazy never matches.
+// Only bound tools are selected, so a tool the profile hides or load_tool does not list as lazy never matches.
 func (s *LazySet) Match(names []string) [][]LazyEntry {
 	matches := make([][]LazyEntry, len(names))
 	if s == nil {

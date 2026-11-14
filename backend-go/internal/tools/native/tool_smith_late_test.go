@@ -30,7 +30,11 @@ func lateToolSmithCatalog(t *testing.T, root string, names, allow, deny, lazy []
 		NativeProfile:       &sessionfs.NativeProfileSettings{},
 		Profile:             "main",
 		Profiles:            []string{"main", "reviewer"},
-		ProfileTools:        sessionfs.ProfileToolSettings{Restricted: true, HasAllow: allow != nil, Allow: allow, Deny: deny, Lazy: lazy},
+		ProfileTools:        sessionfs.ProfileToolSettings{Restricted: true, HasAllow: allow != nil, Allow: allow, Deny: deny},
+	}
+	if len(lazy) > 0 {
+		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, sampleLoadToolManifest)
+		config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16}
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
 	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, nil, nil, nil, nil, messenger, nil, set)
@@ -147,13 +151,14 @@ func lazyExtensionSmithCatalog(t *testing.T, root string, scriptTools []string) 
 	sample := filepath.Join("..", "..", "..", "..", "sample", "tools")
 	config := sessionfs.SessionConfig{
 		SettingPath:              filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths:      []string{filepath.Join(sample, "native", "tool_smith.json"), filepath.Join(sample, "extension", "web_search.json"), filepath.Join(sample, "extension", "decide_systemone.json")},
+		ToolDefinitionPaths:      []string{filepath.Join(sample, "native", "tool_smith.json"), filepath.Join(sample, "native", "load_tool.json"), filepath.Join(sample, "extension", "web_search.json"), filepath.Join(sample, "extension", "decide_systemone.json")},
 		NativeToolSmith:          &smith,
+		NativeLoadTool:           &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16},
 		ExtensionWebSearch:       &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderSearXNG, BaseURL: server.URL + "/search", DefaultResults: 3, MaxResults: 5, TimeoutMS: 5000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
 		ExtensionDecideSystemone: &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
 		Profile:                  "main",
 		Profiles:                 []string{"main"},
-		ProfileTools:             sessionfs.ProfileToolSettings{Restricted: true, Allow: []string{}, Lazy: lazy},
+		ProfileTools:             sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"tool_smith"}},
 	}
 	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, nil, nil, nil, nil, nil, nil, set)
 	if err != nil {
@@ -223,5 +228,70 @@ func TestToolSmithScriptReachesALazyExtensionToolOnlyWhenTheRunsOwnToolsHoldIt(t
 		if !strings.Contains(string(raw), tc.want) || searches.Load()-before != tc.searches {
 			t.Errorf("%s: searches %d, want %d:\n%s", name, searches.Load()-before, tc.searches, raw)
 		}
+	}
+}
+
+// A derived agent toolset's tool_smith visibility follows the owner's load_tool lazy list (along
+// with the owner's allow/deny): web_search is omitted from the owner's allow list but present in
+// the owner's load_tool lazy list, so the toolset child's tool_smith reaches web_search, while
+// decide_systemone (in neither allow nor lazy) is refused as not allowed.
+func TestDerivedAgentToolsetToolSmithVisibilityFollowsOwnersLoadToolList(t *testing.T) {
+	root := shortTempDir(t)
+	searches := &atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		searches.Add(1)
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"results":[{"title":"Lazy search hit","url":"https://example.com/hit","content":"found"}]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	smith := bridgeSettings(t, root)
+	smith.Tools = []string{"web_search", "decide_systemone"}
+	sample := filepath.Join("..", "..", "..", "..", "sample", "tools")
+	profileTools := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"subagent", "tool_smith"}}
+	derived := sessionfs.SessionConfig{
+		SettingPath:              filepath.Join(t.TempDir(), "toolset.json"),
+		ToolDefinitionPaths:      []string{filepath.Join(sample, "native", "tool_smith.json"), filepath.Join(sample, "extension", "web_search.json"), filepath.Join(sample, "extension", "decide_systemone.json")},
+		NativeToolSmith:          &smith,
+		ExtensionWebSearch:       &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderSearXNG, BaseURL: server.URL + "/search", DefaultResults: 3, MaxResults: 5, TimeoutMS: 5000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
+		ExtensionDecideSystemone: &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
+		Profile:                  "main",
+		Profiles:                 []string{"main"},
+		ProfileTools:             profileTools,
+	}
+
+	childAgent := agentNamed("scripter")
+	childAgent.Toolset = []string{"extra/search"}
+	childAgent.Tools, childAgent.HasTools = []string{"tool_smith", "web_search", "decide_systemone"}, true
+	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
+	owner := sessionfs.SessionConfig{
+		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
+		ToolDefinitionPaths: []string{filepath.Join(sample, "native", "subagent.json"), filepath.Join(sample, "native", "load_tool.json")},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"web_search"}, SummaryBytes: 256, LoadMax: 16},
+		NativeSubagent:      &subagent,
+		Profile:             "main",
+		Profiles:            []string{"main"},
+		ProfileTools:        profileTools,
+		AgentToolsets:       map[string]sessionfs.SessionConfig{"extra/search": derived},
+	}
+	set := tools.NewLazySet(owner.LazyTools(), 256, nil)
+	launcher := &fakeLauncher{}
+	catalog, err := BuildCatalogWithAsync(owner, nil, nil, nil, launcher, nil, nil, nil, nil, nil, set)
+	if err != nil {
+		t.Fatalf("BuildCatalogWithAsync: %v", err)
+	}
+	subagentCall(t, catalog, `{"task":"x","agent":"scripter"}`)
+	if len(launcher.requests) != 1 {
+		t.Fatalf("launcher ran %d times, want 1", len(launcher.requests))
+	}
+	got := runScriptCode(t, launcher.requests[0].Tools, root, "const a = await tools.web_search({query: 'go'});\nconst b = await tools.decide_systemone({});\nreturn a.status + ':' + a.summary + '|' + b.status + ':' + b.summary;")
+	if !strings.Contains(got, "ok:1 results for") {
+		t.Fatalf("the derived toolset's tool_smith did not reach owner's lazy web_search: %s", got)
+	}
+	if !strings.Contains(got, "tool decide_systemone not allowed") {
+		t.Fatalf("decide_systemone (neither in owner allow nor lazy) was not refused: %s", got)
+	}
+	if searches.Load() != 1 {
+		t.Fatalf("the search server saw %d requests, want 1", searches.Load())
 	}
 }

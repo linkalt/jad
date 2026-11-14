@@ -432,31 +432,32 @@ func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 		{ID: "native.load_tool", Source: "native", Name: "load_tool"},
 	}
 	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
+	lazy := []string{"mcp:fixture:lookup"}
 	for name, settings := range map[string]sessionfs.ProfileToolSettings{
-		"deny names it":           {Restricted: true, Deny: []string{"load_tool"}, Lazy: []string{"mcp:fixture:lookup"}},
-		"deny names it, allow it": {Restricted: true, HasAllow: true, Allow: []string{"load_tool"}, Deny: []string{"load_tool"}, Lazy: []string{"mcp:fixture:lookup"}},
+		"deny names it":           {Restricted: true, Deny: []string{"load_tool"}},
+		"deny names it, allow it": {Restricted: true, HasAllow: true, Allow: []string{"load_tool"}, Deny: []string{"load_tool"}},
 	} {
-		err := checkLazyLoadToolShown(config, settings, settings.Lazy, registered)
+		err := checkLazyLoadToolShown(config, settings, lazy, registered)
 		if err == nil || !strings.Contains(err.Error(), "load_tool") || !strings.Contains(err.Error(), "tools.native.load_tool.lazy") || !strings.Contains(err.Error(), "tools.deny") {
 			t.Errorf("%s: err = %v, want the refusal naming tools.native.load_tool.lazy and load_tool", name, err)
 		}
 	}
-	shown := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill", "load_tool"}, Lazy: []string{"mcp:fixture:lookup"}}
-	if err := checkLazyLoadToolShown(config, shown, shown.Lazy, registered); err != nil {
+	shown := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill", "load_tool"}}
+	if err := checkLazyLoadToolShown(config, shown, lazy, registered); err != nil {
 		t.Errorf("allow that shows load_tool: %v", err)
 	}
 	none := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill"}}
-	if err := checkLazyLoadToolShown(config, none, none.Lazy, registered); err != nil {
+	if err := checkLazyLoadToolShown(config, none, nil, registered); err != nil {
 		t.Errorf("no tools.native.load_tool.lazy: %v", err)
 	}
 	// A deny that names another tool, or a deny-only list, leaves load_tool shown, so the profile loads.
 	for name, valid := range map[string]sessionfs.ProfileToolSettings{
-		"deny names another tool": {Restricted: true, Deny: []string{"mcp:fixture:hidden"}, Lazy: []string{"mcp:fixture:lookup"}},
-		"allow with a wildcard":   {Restricted: true, HasAllow: true, Allow: []string{"skill", "mcp:fixture:*", "load_tool"}, Lazy: []string{"mcp:fixture:lookup"}},
-		"allow omits load_tool":   {Restricted: true, HasAllow: true, Allow: []string{"skill"}, Lazy: []string{"mcp:fixture:lookup"}},
-		"empty allow":             {Restricted: true, HasAllow: true, Allow: []string{}, Lazy: []string{"mcp:fixture:lookup"}},
+		"deny names another tool": {Restricted: true, Deny: []string{"mcp:fixture:hidden"}},
+		"allow with a wildcard":   {Restricted: true, HasAllow: true, Allow: []string{"skill", "mcp:fixture:*", "load_tool"}},
+		"allow omits load_tool":   {Restricted: true, HasAllow: true, Allow: []string{"skill"}},
+		"empty allow":             {Restricted: true, HasAllow: true, Allow: []string{}},
 	} {
-		if err := checkLazyLoadToolShown(config, valid, valid.Lazy, registered); err != nil {
+		if err := checkLazyLoadToolShown(config, valid, lazy, registered); err != nil {
 			t.Errorf("%s: a valid profile was refused: %v", name, err)
 		}
 	}
@@ -467,9 +468,9 @@ func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 // (sessionfs); this is the check on the registered definitions.
 func TestLazyEntryNamingANativeToolIsAConfigError(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
+	settings := sessionfs.ProfileToolSettings{Restricted: true}
 	for _, name := range []string{"skill", "subagent", "load_tool", "profile_message", "exec"} {
-		settings := sessionfs.ProfileToolSettings{Restricted: true, Lazy: []string{name}}
-		err := checkLazyEntriesVisible(config, settings, settings.Lazy, []tools.Definition{{ID: "native." + name, Source: "native", Name: name}})
+		err := checkLazyEntriesVisible(config, settings, []string{name}, []tools.Definition{{ID: "native." + name, Source: "native", Name: name}})
 		if err == nil || !strings.Contains(err.Error(), `tools.native.load_tool.lazy[0] lists "`+name+`"`) || !strings.Contains(err.Error(), "a native tool never is") {
 			t.Errorf("%s: err = %v, want the lazy-entry refusal naming it", name, err)
 		}
@@ -478,8 +479,7 @@ func TestLazyEntryNamingANativeToolIsAConfigError(t *testing.T) {
 		"web_search":      {ID: "extension.web_search", Source: "extension", Name: "web_search"},
 		"mcp:docs:search": {ID: "mcp:docs:search", Source: "mcp", Name: "mcp__docs__search"},
 	} {
-		settings := sessionfs.ProfileToolSettings{Restricted: true, Lazy: []string{entry}}
-		if err := checkLazyEntriesVisible(config, settings, settings.Lazy, []tools.Definition{definition}); err != nil {
+		if err := checkLazyEntriesVisible(config, settings, []string{entry}, []tools.Definition{definition}); err != nil {
 			t.Errorf("%s: lazy entry refused: %v", entry, err)
 		}
 	}
@@ -493,16 +493,17 @@ func TestLazyEntryTheProfileHidesIsAConfigError(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
 	for name, tc := range map[string]struct {
 		settings sessionfs.ProfileToolSettings
+		lazy     []string
 		want     string
 	}{
-		"denied":          {sessionfs.ProfileToolSettings{Restricted: true, Lazy: []string{"web_search"}, Deny: []string{"web_search"}}, `tools.native.load_tool.lazy[0] lists "web_search"`},
-		"denied, allowed": {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}, Lazy: []string{"web_search"}, Deny: []string{"web_search"}}, `tools.native.load_tool.lazy[0] lists "web_search"`},
-		"outside allow":   {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}, Lazy: []string{"web_search"}}, ""},
-		"empty allow":     {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{}, Lazy: []string{"web_search"}}, ""},
-		"visible":         {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}, Lazy: []string{"web_search"}}, ""},
-		"no allow, shown": {sessionfs.ProfileToolSettings{Restricted: true, Lazy: []string{"mcp:fixture:lookup"}}, ""},
+		"denied":          {sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"web_search"}}, []string{"web_search"}, `tools.native.load_tool.lazy[0] lists "web_search"`},
+		"denied, allowed": {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}, Deny: []string{"web_search"}}, []string{"web_search"}, `tools.native.load_tool.lazy[0] lists "web_search"`},
+		"outside allow":   {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}}, []string{"web_search"}, ""},
+		"empty allow":     {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{}}, []string{"web_search"}, ""},
+		"visible":         {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}}, []string{"web_search"}, ""},
+		"no allow, shown": {sessionfs.ProfileToolSettings{Restricted: true}, []string{"mcp:fixture:lookup"}, ""},
 	} {
-		err := checkLazyEntriesVisible(config, tc.settings, tc.settings.Lazy, registered)
+		err := checkLazyEntriesVisible(config, tc.settings, tc.lazy, registered)
 		if tc.want == "" {
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
@@ -631,7 +632,7 @@ func TestToolsetChildOfALazyOwnerServerKeepsItsOwnCopyAndHooks(t *testing.T) {
 // The lazy list needs no catalog layout: the lazy set keeps nothing in a state folder, so a session without one
 // opens a set like any other.
 func TestOpenLazySetNeedsNoStateFolder(t *testing.T) {
-	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev", StateDir: "", ProfileTools: sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}, Lazy: []string{"mcp:fixture:lookup"}}, NativeLoadTool: &sessionfs.NativeLoadToolSettings{Lazy: []string{"mcp:fixture:lookup"}, SummaryBytes: 256}}
+	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev", StateDir: "", ProfileTools: sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}}, NativeLoadTool: &sessionfs.NativeLoadToolSettings{Lazy: []string{"mcp:fixture:lookup"}, SummaryBytes: 256}}
 	if set := openLazySet(config); set == nil {
 		t.Fatal("openLazySet with no state folder = nil, want a set")
 	}

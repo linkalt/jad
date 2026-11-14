@@ -25,14 +25,6 @@ type ProfileToolSettings struct {
 	// Deny lists what is taken away, in the same entry form. It wins over Allow, and
 	// it also limits the profile's sub-agents: a denied tool is in no child's catalog.
 	Deny []string
-	// Lazy is the runtime view of the lazy list: the tools the model sees by name and
-	// summary only, through load_tool. It is never read from the profile's JSON: the list is
-	// owned by the load_tool tool (tools.native.load_tool.lazy, in a toolset), and the loader copies
-	// it here (loadSessionSettingsFrom) so that ProfileShows, the lazy set, the tool_smith bridge
-	// and the app checks keep one rule. A lazy entry counts as allowed, and so does load_tool
-	// while Lazy is non-empty, so neither needs an Allow entry; Deny still wins. It is set for
-	// a profile with no tools block too (Restricted false). Nil when there is no list.
-	Lazy []string
 }
 
 // profileToolsKeys are the keys paths.profiles.<name>.tools accepts.
