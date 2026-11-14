@@ -28,7 +28,7 @@ const DefaultProfileMessageMaxChain = 2
 // nativeProfileMessageKeys are the keys the section knows. deny_profiles and sessions (the
 // removed v1 keys) are refused before this list is looked at, so that they get their replacement
 // hint, not a generic unknown key.
-var nativeProfileMessageKeys = []string{"deny", "timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "remotes", "default_block_ms", "model_choice", "sandbox_choice"}
+var nativeProfileMessageKeys = []string{"deny", "timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "remotes", "default_block_ms", "model_choice", "sandbox_choice", "wait_controls"}
 
 // NativeProfileMessageSettings holds the settings of native.profile_message. A nil
 // pointer in SessionConfig means the tool is not configured.
@@ -70,6 +70,13 @@ type NativeProfileMessageSettings struct {
 	// catalog-layout loader in the caller's session.
 	SandboxChoice  []string
 	SandboxChoices []SandboxChoice `json:"-"`
+	// WaitControls (wait_controls, off by default) lets a run this tool starts in the target
+	// profile show the user the stop-wait button, the countdown and the message panel of an
+	// async(wait) the target's agent makes, in the target's own profile pane. The caller owns
+	// it because it is the party that takes the target's answer; the target's own
+	// tools.native.async.waiting_conversation still has to allow the wait. Off, a delegated run has
+	// no wait control, as before the key existed.
+	WaitControls bool
 	// Caller is the calling session. Addresses are read by the grammar of message_address.go.
 	// Set by the session loader, never by a setting.
 	Caller MessageCaller `json:"-"`
@@ -193,7 +200,11 @@ func normalizeNativeProfileMessageSettings(setting map[string]json.RawMessage, s
 	if err != nil {
 		return nil, err
 	}
-	return &NativeProfileMessageSettings{Caller: caller, Deny: deny, ModelChoice: modelChoice, SandboxChoice: sandboxChoice, Remotes: remotes, TimeoutMs: int(timeoutMS), DefaultBlockMs: defaultBlockMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
+	waitControls, err := bashBool(fields, "wait_controls", false, settingPath+": "+section)
+	if err != nil {
+		return nil, err
+	}
+	return &NativeProfileMessageSettings{Caller: caller, Deny: deny, ModelChoice: modelChoice, WaitControls: waitControls, SandboxChoice: sandboxChoice, Remotes: remotes, TimeoutMs: int(timeoutMS), DefaultBlockMs: defaultBlockMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
 }
 
 // ProfileMessageTargets returns the session's profiles other than the caller's own, in session

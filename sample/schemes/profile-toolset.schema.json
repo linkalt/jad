@@ -391,7 +391,7 @@
             },
             "profile_message": {
               "type": "object",
-              "description": "Tuning keys merged into the base's native.profile_message; every other key is refused. Refused by name: context_trigger, deny_profiles, model_choice, remotes, sandbox_choice, sessions: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_chain, max_queued_per_profile: it is a limit on what the tool may start, keep or store, which only the user changes.",
+              "description": "Tuning keys merged into the base's native.profile_message; every other key is refused. Refused by name: context_trigger, deny_profiles, model_choice, remotes, sandbox_choice, sessions, wait_controls: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_chain, max_queued_per_profile: it is a limit on what the tool may start, keep or store, which only the user changes.",
               "properties": {
                 "busy_wait_ms": {
                   "type": [
