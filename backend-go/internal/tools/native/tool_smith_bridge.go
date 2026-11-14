@@ -40,11 +40,12 @@ type ToolSmithNested struct {
 	mu        sync.RWMutex
 	available []tools.Tool
 	profile   sessionfs.ProfileToolSettings
+	lazy      []string
 }
 
-// Bind sets the tools a script may reach and the profile's tools block, which decides
-// what the model sees, so a script reaches no more than the model does.
-func (n *ToolSmithNested) Bind(available []tools.Tool, profile sessionfs.ProfileToolSettings) {
+// Bind sets the tools a script may reach, the profile's tools block, and load_tool's lazy
+// list, which together decide what the model sees, so a script reaches no more than the model does.
+func (n *ToolSmithNested) Bind(available []tools.Tool, profile sessionfs.ProfileToolSettings, lazy []string) {
 	if n == nil {
 		return
 	}
@@ -52,6 +53,7 @@ func (n *ToolSmithNested) Bind(available []tools.Tool, profile sessionfs.Profile
 	defer n.mu.Unlock()
 	n.available = append([]tools.Tool(nil), available...)
 	n.profile = profile
+	n.lazy = append([]string(nil), lazy...)
 }
 
 // allowed is the native tools named in settings.Tools, in that order, minus the always
@@ -76,7 +78,7 @@ func (n *ToolSmithNested) allowed(settings sessionfs.NativeToolSmithSettings, de
 			continue
 		}
 		for _, tool := range n.available {
-			if (tool.Definition.Source == "native" || tool.Definition.Source == "extension") && tool.Definition.Name == name && tools.ProfileShows(n.profile, tool.Definition) && !tools.AnyEntryMatches(deny, tool.Definition) && (runTools == nil || runTools(tool.Definition)) {
+			if (tool.Definition.Source == "native" || tool.Definition.Source == "extension") && tool.Definition.Name == name && tools.ProfileShows(n.profile, n.lazy, tool.Definition) && !tools.AnyEntryMatches(deny, tool.Definition) && (runTools == nil || runTools(tool.Definition)) {
 				picked = append(picked, tool)
 				break
 			}

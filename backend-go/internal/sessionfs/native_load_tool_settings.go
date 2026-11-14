@@ -40,6 +40,15 @@ type NativeLoadToolSettings struct {
 	LoadMax int64
 }
 
+// LazyEntries returns load_tool's lazy list, or nil when load_tool is not configured or has
+// no lazy entries.
+func (s *NativeLoadToolSettings) LazyEntries() []string {
+	if s == nil {
+		return nil
+	}
+	return s.Lazy
+}
+
 // normalizeNativeLoadToolSettings reads tools.native.load_tool. The value must be an object; {}
 // enables the tool with no lazy tools and the default bounds.
 func normalizeNativeLoadToolSettings(setting map[string]json.RawMessage, settingPath string) (*NativeLoadToolSettings, error) {

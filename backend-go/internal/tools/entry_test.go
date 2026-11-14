@@ -56,7 +56,7 @@ func TestProfileShowsCountsLazyEntriesAsAllowed(t *testing.T) {
 		{"lazy wildcard, allow names a server with a longer name", prefixServer, lookup, true},
 		{"exact lazy entry beside a narrower allow", exactLazy, lookup, true},
 	} {
-		if got := ProfileShows(tc.settings, tc.definition); got != tc.want {
+		if got := ProfileShows(tc.settings, tc.settings.Lazy, tc.definition); got != tc.want {
 			t.Errorf("%s: ProfileShows = %v, want %v", tc.name, got, tc.want)
 		}
 	}

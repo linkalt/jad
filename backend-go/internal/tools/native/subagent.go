@@ -608,7 +608,7 @@ func (m *SubagentMCP) currentDescription() (string, bool) {
 // nestsFor reports whether a child of agent may be offered the subagent tool: max_depth is 2 or more
 // and the agent's tools show it.
 func (s *subagentTool) nestsFor(agent subagentAgent) bool {
-	return s.settings.MaxDepth >= 2 && tools.ProfileShows(agent.filter, s.self.Definition)
+	return s.settings.MaxDepth >= 2 && tools.ProfileShows(agent.filter, nil, s.self.Definition)
 }
 
 // agentMarker is the marker the agent list shows for an agent, from the way the tool classifies its
@@ -970,7 +970,7 @@ func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string,
 	}
 	shown := make([]tools.Tool, 0, len(pool))
 	for _, tool := range pool {
-		if tools.ProfileShows(filter, tool.Definition) {
+		if tools.ProfileShows(filter, nil, tool.Definition) {
 			shown = append(shown, tool)
 		}
 	}
@@ -978,7 +978,7 @@ func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string,
 	// Nesting does not make it a writer here, which is about its own tools; whether a child it may start
 	// makes it one for scheduling and the checkpoint is the tool's to say once every agent is known
 	// (nestsWriter), because no run of a child has a checkpoint of its own.
-	selfShown := nesting && tools.ProfileShows(filter, tools.Definition{ID: subagentToolID, Source: "native", Name: "subagent"})
+	selfShown := nesting && tools.ProfileShows(filter, nil, tools.Definition{ID: subagentToolID, Source: "native", Name: "subagent"})
 	changes, messages := false, false
 	for _, tool := range shown {
 		if sessionfs.IsChangeTool(tool.Definition.Name) {
@@ -1033,7 +1033,7 @@ func (s *subagentTool) bindMCPLocked(copies MCPCopies) error {
 		}
 		agent.mcpTools = nil
 		for _, tool := range pool.ordered {
-			if !tools.ProfileShows(agent.filter, tool.Definition) {
+			if !tools.ProfileShows(agent.filter, nil, tool.Definition) {
 				continue
 			}
 			// The copy is already gated by the owning profile's lazy set: a lazy tool is never in the
@@ -1066,10 +1066,10 @@ func (s *subagentTool) checkAgentHasTools(agent *subagentAgent) error {
 	if len(agent.nativeTools) > 0 || len(agent.mcpTools) > 0 {
 		return nil
 	}
-	if s.settings.MaxDepth >= 2 && tools.ProfileShows(agent.filter, s.self.Definition) {
+	if s.settings.MaxDepth >= 2 && tools.ProfileShows(agent.filter, nil, s.self.Definition) {
 		return nil
 	}
-	if s.loadTool != nil && tools.ProfileShows(agent.filter, s.loadTool.Definition) {
+	if s.loadTool != nil && tools.ProfileShows(agent.filter, nil, s.loadTool.Definition) {
 		return nil
 	}
 	err := fmt.Errorf("tools.native.subagent.agents.%s has no tool to use: its tools lists and the profile's tools.deny leave none of the session's tools", agent.config.Name)

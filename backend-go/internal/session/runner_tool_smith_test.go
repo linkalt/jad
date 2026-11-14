@@ -199,7 +199,7 @@ func TestRunnerToolSmithRunWithNestedReadPersistsOneFunctionCallOutput(t *testin
 		},
 	}
 	nested := &native.ToolSmithNested{}
-	nested.Bind([]tools.Tool{read}, sessionfs.ProfileToolSettings{})
+	nested.Bind([]tools.Tool{read}, sessionfs.ProfileToolSettings{}, nil)
 	tool, err := native.NewToolSmithTool(sessionfs.NativeToolSmithSettings{
 		Child:                smithChildSettings(t, workspace),
 		CodeMaxBytes:         4096,

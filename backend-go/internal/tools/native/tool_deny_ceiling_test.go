@@ -41,7 +41,7 @@ func newDenyFixture(t *testing.T, settings sessionfs.NativeSubagentSettings, beh
 		t.Fatal(err)
 	}
 	parent := []tools.Tool{read, grep, asyncTool, smith}
-	nested.Bind(parent, sessionfs.ProfileToolSettings{Restricted: true, Deny: settings.DenyTools})
+	nested.Bind(parent, sessionfs.ProfileToolSettings{Restricted: true, Deny: settings.DenyTools}, nil)
 	manager := NewSubagentManager()
 	t.Cleanup(func() { _ = manager.Close() })
 	launcher := &fakeLauncher{run: func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {

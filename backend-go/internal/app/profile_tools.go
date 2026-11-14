@@ -16,15 +16,16 @@ import (
 // is still checked).
 func applyProfileTools(config sessionfs.SessionConfig, registered *tools.Catalog) (*tools.Catalog, []tools.Definition, error) {
 	settings := config.ProfileTools
+	lazy := config.LazyTools()
 	if !settings.Restricted {
 		// No tools block, but load_tool's lazy list (a toolset's) still has to name tools that
 		// exist: the same checks, and the catalog comes back unchanged.
-		if len(settings.Lazy) > 0 {
+		if len(lazy) > 0 {
 			definitions := registered.Definitions()
-			if err := checkLazyEntriesVisible(config, settings, definitions); err != nil {
+			if err := checkLazyEntriesVisible(config, settings, lazy, definitions); err != nil {
 				return nil, nil, err
 			}
-			if err := checkLazyLoadToolShown(config, settings, definitions); err != nil {
+			if err := checkLazyLoadToolShown(config, settings, lazy, definitions); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -37,14 +38,14 @@ func applyProfileTools(config sessionfs.SessionConfig, registered *tools.Catalog
 	if err := checkProfileToolEntries(config, "deny", settings.Deny, definitions); err != nil {
 		return nil, nil, err
 	}
-	if err := checkLazyEntriesVisible(config, settings, definitions); err != nil {
+	if err := checkLazyEntriesVisible(config, settings, lazy, definitions); err != nil {
 		return nil, nil, err
 	}
-	if err := checkLazyLoadToolShown(config, settings, definitions); err != nil {
+	if err := checkLazyLoadToolShown(config, settings, lazy, definitions); err != nil {
 		return nil, nil, err
 	}
 	exposed, hidden, err := registered.Filter(func(definition tools.Definition) bool {
-		return tools.ProfileShows(settings, definition)
+		return tools.ProfileShows(settings, lazy, definition)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -58,13 +59,14 @@ func applyProfileTools(config sessionfs.SessionConfig, registered *tools.Catalog
 // prepare builds its own, so a profile_message target with its own lazy list never shares the
 // caller's.
 func openLazySet(config sessionfs.SessionConfig) *tools.LazySet {
-	// The loader fills ProfileTools.Lazy from tools.native.load_tool only, so a list with no
-	// load_tool config cannot come from a loaded session.
-	if len(config.ProfileTools.Lazy) == 0 || config.NativeLoadTool == nil {
+	lazy := config.LazyTools()
+	if len(lazy) == 0 || config.NativeLoadTool == nil {
 		return nil
 	}
-	shown := func(definition tools.Definition) bool { return tools.ProfileShows(config.ProfileTools, definition) }
-	return tools.NewLazySet(config.ProfileTools.Lazy, int(config.NativeLoadTool.SummaryBytes), shown)
+	shown := func(definition tools.Definition) bool {
+		return tools.ProfileShows(config.ProfileTools, lazy, definition)
+	}
+	return tools.NewLazySet(lazy, int(config.NativeLoadTool.SummaryBytes), shown)
 }
 
 // checkLazyLoadToolShown refuses a profile whose load_tool config lists lazy tools
@@ -72,16 +74,16 @@ func openLazySet(config sessionfs.SessionConfig) *tools.LazySet {
 // load_tool, see tools.ProfileShows). The lazy tools would then have no
 // way to load, so the profile is refused rather than run with them unreachable. A profile with no lazy
 // tools is not checked.
-func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.ProfileToolSettings, registered []tools.Definition) error {
-	if len(settings.Lazy) == 0 {
+func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.ProfileToolSettings, lazy []string, registered []tools.Definition) error {
+	if len(lazy) == 0 {
 		return nil
 	}
 	for _, definition := range registered {
-		if definition.Name != sessionfs.LoadToolName || definition.Source != "native" || tools.ProfileShows(settings, definition) {
+		if definition.Name != sessionfs.LoadToolName || definition.Source != "native" || tools.ProfileShows(settings, lazy, definition) {
 			continue
 		}
 		return &sessionfs.ConfigError{Message: fmt.Sprintf("%s: paths.profiles.%s.tools hides %q, but tools.native.load_tool.lazy lists %d tool(s) that only %q can load: remove %q from tools.deny, or remove tools.native.load_tool.lazy from its toolset",
-			config.SettingPath, config.Profile, sessionfs.LoadToolName, len(settings.Lazy), sessionfs.LoadToolName, sessionfs.LoadToolName)}
+			config.SettingPath, config.Profile, sessionfs.LoadToolName, len(lazy), sessionfs.LoadToolName, sessionfs.LoadToolName)}
 	}
 	return nil
 }
@@ -91,11 +93,11 @@ func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.P
 // tools.ProfileShows counts it as allowed), and a native tool is never lazy, so it would stay in
 // the array. Either way the entry is a configuration error and not a tool that is quietly absent
 // or quietly ignored.
-func checkLazyEntriesVisible(config sessionfs.SessionConfig, settings sessionfs.ProfileToolSettings, registered []tools.Definition) error {
-	for index, entry := range settings.Lazy {
+func checkLazyEntriesVisible(config sessionfs.SessionConfig, settings sessionfs.ProfileToolSettings, lazy []string, registered []tools.Definition) error {
+	for index, entry := range lazy {
 		visible := false
 		for _, definition := range registered {
-			if tools.LazyEntryMatches(entry, definition) && tools.ProfileShows(settings, definition) {
+			if tools.LazyEntryMatches(entry, definition) && tools.ProfileShows(settings, lazy, definition) {
 				visible = true
 				break
 			}

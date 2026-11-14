@@ -119,7 +119,7 @@ func buildCatalogSections(config sessionfs.SessionConfig, locks *PathLocks, task
 			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.native.async: %v", config.SettingPath, err)}
 		}
 	}
-	loaded, definitions, toolSmithNested, err := buildNativeTools(config, locks, taskStore, recordsStore, asyncHost, lazy)
+	loaded, definitions, toolSmithNested, err := buildNativeTools(config, locks, taskStore, recordsStore, asyncHost, lazy, config.LazyTools())
 	if err != nil {
 		return CatalogSections{}, err
 	}
@@ -264,7 +264,7 @@ func buildCatalogSections(config sessionfs.SessionConfig, locks *PathLocks, task
 	// bound again with every native section: the same gated, hooked copies the model sees.
 	// tool_smith itself is excluded by name (NativeToolSmithExcludedTools), so the rebind cannot
 	// reach it and recurse.
-	toolSmithNested.Bind(sections.Tools(), config.ProfileTools)
+	toolSmithNested.Bind(sections.Tools(), config.ProfileTools, config.LazyTools())
 	return sections, nil
 }
 
@@ -301,7 +301,7 @@ func buildAgentToolsets(config sessionfs.SessionConfig, locks *PathLocks, resour
 		if resources != nil {
 			taskStore, recordsStore = resources.Resources(derived)
 		}
-		loaded, definitions, _, err := buildNativeTools(derived, locks, taskStore, recordsStore, asyncHost, nil)
+		loaded, definitions, _, err := buildNativeTools(derived, locks, taskStore, recordsStore, asyncHost, nil, config.LazyTools())
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("toolset %s: %v", id, err)}
 		}
@@ -312,7 +312,7 @@ func buildAgentToolsets(config sessionfs.SessionConfig, locks *PathLocks, resour
 
 // buildNativeTools builds every native tool the settings enable except the subagent
 // tool, with the definitions it read.
-func buildNativeTools(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, asyncHost *AsyncHost, lazy *tools.LazySet) ([]tools.Tool, map[string]tools.Definition, *ToolSmithNested, error) {
+func buildNativeTools(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, asyncHost *AsyncHost, lazy *tools.LazySet, lazyEntries []string) ([]tools.Tool, map[string]tools.Definition, *ToolSmithNested, error) {
 	if config.NativeRecords != nil && recordsStore == nil {
 		recordsStore = NewRecordsStore(config.NativeRecords.StorageDir, locks)
 	}
@@ -491,7 +491,7 @@ func buildNativeTools(config sessionfs.SessionConfig, locks *PathLocks, taskStor
 		}
 	}
 	loaded = WithToolEventHooksAll(loaded, config.Hooks, config.Model.APIKeyEnv)
-	toolSmithNested.Bind(loaded, config.ProfileTools)
+	toolSmithNested.Bind(loaded, config.ProfileTools, lazyEntries)
 	return loaded, definitions, toolSmithNested, nil
 }
 

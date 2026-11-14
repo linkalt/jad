@@ -436,17 +436,17 @@ func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 		"deny names it":           {Restricted: true, Deny: []string{"load_tool"}, Lazy: []string{"mcp:fixture:lookup"}},
 		"deny names it, allow it": {Restricted: true, HasAllow: true, Allow: []string{"load_tool"}, Deny: []string{"load_tool"}, Lazy: []string{"mcp:fixture:lookup"}},
 	} {
-		err := checkLazyLoadToolShown(config, settings, registered)
+		err := checkLazyLoadToolShown(config, settings, settings.Lazy, registered)
 		if err == nil || !strings.Contains(err.Error(), "load_tool") || !strings.Contains(err.Error(), "tools.native.load_tool.lazy") || !strings.Contains(err.Error(), "tools.deny") {
 			t.Errorf("%s: err = %v, want the refusal naming tools.native.load_tool.lazy and load_tool", name, err)
 		}
 	}
 	shown := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill", "load_tool"}, Lazy: []string{"mcp:fixture:lookup"}}
-	if err := checkLazyLoadToolShown(config, shown, registered); err != nil {
+	if err := checkLazyLoadToolShown(config, shown, shown.Lazy, registered); err != nil {
 		t.Errorf("allow that shows load_tool: %v", err)
 	}
 	none := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill"}}
-	if err := checkLazyLoadToolShown(config, none, registered); err != nil {
+	if err := checkLazyLoadToolShown(config, none, none.Lazy, registered); err != nil {
 		t.Errorf("no tools.native.load_tool.lazy: %v", err)
 	}
 	// A deny that names another tool, or a deny-only list, leaves load_tool shown, so the profile loads.
@@ -456,7 +456,7 @@ func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 		"allow omits load_tool":   {Restricted: true, HasAllow: true, Allow: []string{"skill"}, Lazy: []string{"mcp:fixture:lookup"}},
 		"empty allow":             {Restricted: true, HasAllow: true, Allow: []string{}, Lazy: []string{"mcp:fixture:lookup"}},
 	} {
-		if err := checkLazyLoadToolShown(config, valid, registered); err != nil {
+		if err := checkLazyLoadToolShown(config, valid, valid.Lazy, registered); err != nil {
 			t.Errorf("%s: a valid profile was refused: %v", name, err)
 		}
 	}
@@ -469,7 +469,7 @@ func TestLazyEntryNamingANativeToolIsAConfigError(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
 	for _, name := range []string{"skill", "subagent", "load_tool", "profile_message", "exec"} {
 		settings := sessionfs.ProfileToolSettings{Restricted: true, Lazy: []string{name}}
-		err := checkLazyEntriesVisible(config, settings, []tools.Definition{{ID: "native." + name, Source: "native", Name: name}})
+		err := checkLazyEntriesVisible(config, settings, settings.Lazy, []tools.Definition{{ID: "native." + name, Source: "native", Name: name}})
 		if err == nil || !strings.Contains(err.Error(), `tools.native.load_tool.lazy[0] lists "`+name+`"`) || !strings.Contains(err.Error(), "a native tool never is") {
 			t.Errorf("%s: err = %v, want the lazy-entry refusal naming it", name, err)
 		}
@@ -479,7 +479,7 @@ func TestLazyEntryNamingANativeToolIsAConfigError(t *testing.T) {
 		"mcp:docs:search": {ID: "mcp:docs:search", Source: "mcp", Name: "mcp__docs__search"},
 	} {
 		settings := sessionfs.ProfileToolSettings{Restricted: true, Lazy: []string{entry}}
-		if err := checkLazyEntriesVisible(config, settings, []tools.Definition{definition}); err != nil {
+		if err := checkLazyEntriesVisible(config, settings, settings.Lazy, []tools.Definition{definition}); err != nil {
 			t.Errorf("%s: lazy entry refused: %v", entry, err)
 		}
 	}
@@ -502,7 +502,7 @@ func TestLazyEntryTheProfileHidesIsAConfigError(t *testing.T) {
 		"visible":         {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}, Lazy: []string{"web_search"}}, ""},
 		"no allow, shown": {sessionfs.ProfileToolSettings{Restricted: true, Lazy: []string{"mcp:fixture:lookup"}}, ""},
 	} {
-		err := checkLazyEntriesVisible(config, tc.settings, registered)
+		err := checkLazyEntriesVisible(config, tc.settings, tc.settings.Lazy, registered)
 		if tc.want == "" {
 			if err != nil {
 				t.Errorf("%s: %v", name, err)

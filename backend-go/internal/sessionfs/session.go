@@ -309,6 +309,12 @@ type SessionConfig struct {
 	ProjectInstructionFiles []string
 }
 
+// LazyTools returns load_tool's lazy list in force for this configuration, or nil when
+// load_tool is not configured or has no lazy entries.
+func (c SessionConfig) LazyTools() []string {
+	return c.NativeLoadTool.LazyEntries()
+}
+
 // LoadSessionSettings reads and validates a catalog-layout session (session.json plus the
 // profile, model and toolset files it names) and selects, but does not read, the model file
 // (SessionConfig.ModelPath).

@@ -89,7 +89,7 @@ func (s *subagentTool) childCatalogSections(agent subagentAgent, key childCatalo
 		nested := s.nestedSelf()
 		sections.Subagent = &nested
 	}
-	if s.loadTool != nil && tools.ProfileShows(agent.filter, s.loadTool.Definition) {
+	if s.loadTool != nil && tools.ProfileShows(agent.filter, nil, s.loadTool.Definition) {
 		sections.LoadTool = s.loadTool
 	}
 	return sections

@@ -54,14 +54,14 @@ func AnyEntryMatches(entries []string, definition Definition) bool {
 // allow; while the profile has lazy tools, load_tool counts as allowed too, since it is
 // their only way to load. Deny still wins over both. Every surface that hides or
 // exposes a tool by profile calls it, so they agree.
-func ProfileShows(settings sessionfs.ProfileToolSettings, definition Definition) bool {
+func ProfileShows(settings sessionfs.ProfileToolSettings, lazy []string, definition Definition) bool {
 	if AnyEntryMatches(settings.Deny, definition) {
 		return false
 	}
-	if !settings.HasAllow || AnyEntryMatches(settings.Allow, definition) || lazyAllows(settings, definition) {
+	if !settings.HasAllow || AnyEntryMatches(settings.Allow, definition) || lazyAllows(settings, lazy, definition) {
 		return true
 	}
-	return len(settings.Lazy) > 0 && definition.Source == "native" && definition.Name == sessionfs.LoadToolName
+	return len(lazy) > 0 && definition.Source == "native" && definition.Name == sessionfs.LoadToolName
 }
 
 // lazyAllows reports whether a lazy-list entry allows the definition. An entry that
@@ -70,8 +70,8 @@ func ProfileShows(settings sessionfs.ProfileToolSettings, definition Definition)
 // decides which of them are shown and the wildcard only makes those lazy, so a lazy
 // wildcard never widens an allow list (a profile written before lazy entries counted as
 // allowed shows the same tools).
-func lazyAllows(settings sessionfs.ProfileToolSettings, definition Definition) bool {
-	for _, entry := range settings.Lazy {
+func lazyAllows(settings sessionfs.ProfileToolSettings, lazy []string, definition Definition) bool {
+	for _, entry := range lazy {
 		if !LazyEntryMatches(entry, definition) {
 			continue
 		}
