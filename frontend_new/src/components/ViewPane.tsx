@@ -17,7 +17,7 @@ import {pixel} from '@astryxdesign/core/Resizable/utils';
 import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
-import {Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from 'react';
+import {Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type WaitControlsState, type WebUiMessage} from '../api';
 import {type MessageRecord, type RunRetryState, type Session} from '../app-types';
 import appConfig from '../config.json';
@@ -33,6 +33,7 @@ import {answersOfCompactedTurns, forkPointMessage} from '../session-fork';
 import {profileMessageBusyNote, profileMessageRunLabel} from '../session-views';
 import {useActiveTranscript} from '../use-active-transcript';
 import {useRowWidth} from '../use-row-width';
+import {type WaitPanelView} from '../wait-controls';
 import {AssistantIdentity} from './AssistantMessage';
 import {type ComposerInsertActions, type ComposerSubmitOptions, ComposerPane} from './ComposerPane';
 import {ComposerErrorBoundary} from './ComposerErrorBoundary';
@@ -40,6 +41,7 @@ import {JadReadme} from './JadReadme';
 import {MarkdownText} from './MarkdownText';
 import {ActivityPanel} from './ActivityPanel';
 import {type ActivityDetail, ActivityPanelContext, type ActivityPanelControl} from './activity-panel';
+import {WaitMessagesPanel} from './WaitMessagesPanel';
 import {WaitControlsContext, type WaitControlsContextValue} from './wait-controls-context';
 import {PromptLibraryPanel} from './PromptLibraryPanel';
 import {ResourceWatchPanel} from './ResourceWatchPanel';
@@ -245,6 +247,14 @@ export type ViewPaneProps = {
   retry: RunRetryState | undefined;
   waitControls?: WaitControlsState | undefined;
   onOpenWaitBox?: ((callId: string, selectedMessages?: string) => void) | undefined;
+  /**
+   * The async wait conversation this pane shows on its right edge, when `App`
+   * has one open for it. The stop icon of an async call in the transcript is
+   * what opens it, so it is data rather than a composer drawer.
+   */
+  waitPanel?: WaitPanelView | undefined;
+  /** Closes that wait's conversation; the box keeps its thread and draft. */
+  onCloseWaitPanel?: (() => void) | undefined;
   page: SessionPage | undefined;
   isFrontCompactionSelectionMode: boolean;
   isFrontCompactionConfirmationOpen: boolean;
@@ -313,6 +323,8 @@ export function ViewPane({
   retry,
   waitControls,
   onOpenWaitBox,
+  waitPanel,
+  onCloseWaitPanel,
   page,
   isFrontCompactionSelectionMode,
   isFrontCompactionConfirmationOpen,
@@ -406,8 +418,42 @@ export function ViewPane({
       opener.focus({preventScroll: true});
     }
   }, []);
+  /**
+   * The wait panel opens two ways: the transcript's stop icon, and the agent
+   * answering a wait the user interrupted — that answer is what the user was
+   * waiting for, so it is shown rather than left behind the icon's colour.
+   */
+  const waitAttentionSeq = waitPanel?.attentionSeq;
+  useEffect(() => {
+    if (waitAttentionSeq === undefined) {
+      return;
+    }
+    setPanel('wait');
+  }, [waitAttentionSeq]);
+  /**
+   * A wait's conversation can end on its own — a release without a message
+   * closes the box — so the edge does not keep a slot for a panel with nothing
+   * left to show.
+   */
+  useEffect(() => {
+    if (panel === 'wait' && waitPanel === undefined) {
+      setPanel(null);
+    }
+  }, [panel, waitPanel]);
+  /**
+   * The transcript's async controls. The stop icon opens the wait's
+   * conversation, which takes this pane's edge over from whatever else had it —
+   * the panel is where the message is written, so the icon must not open
+   * something the user cannot see.
+   */
   const waitControlsValue = useMemo<WaitControlsContextValue | null>(
-    () => (onOpenWaitBox === undefined ? null : {waitControls, onOpenWaitBox}),
+    () => (onOpenWaitBox === undefined ? null : {
+      waitControls,
+      onOpenWaitBox: (callId: string, selectedMessages?: string) => {
+        onOpenWaitBox(callId, selectedMessages);
+        setPanel('wait');
+      },
+    }),
     [waitControls, onOpenWaitBox],
   );
   const activityKey = panel === 'activity' ? activity?.key : undefined;
@@ -783,6 +829,24 @@ export function ViewPane({
           region={panelRegion}
           isEdgeFixed={isPanelAtWindowEdge}
           onClose={() => setPanel(null)}
+        />
+      )}
+      {panel === 'wait' && waitPanel !== undefined && (
+        <WaitMessagesPanel
+          box={waitPanel.box}
+          activeWait={waitPanel.activeWait}
+          callMessages={waitPanel.callMessages}
+          maxMessageBytes={appConfig.wait_release_message_max_bytes}
+          deadlineTickMs={appConfig.wait_control_deadline_tick_ms}
+          region={panelRegion}
+          isEdgeFixed={isPanelAtWindowEdge}
+          onChangeDraft={waitPanel.onChangeDraft}
+          onSubmitRelease={waitPanel.onSubmitRelease}
+          onSubmitSteer={waitPanel.onSubmitSteer}
+          onClose={() => {
+            onCloseWaitPanel?.();
+            setPanel(null);
+          }}
         />
       )}
       </VStack>

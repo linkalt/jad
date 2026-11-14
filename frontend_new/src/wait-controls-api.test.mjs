@@ -164,18 +164,38 @@ test('steerSessionRun posts to /run/steer and propagates WaitRequestError', asyn
   );
 });
 
-test('App wires waitControls per view, steer/follow-up continuity, and never routes per-call Stop to stopSessionRun', () => {
+test('App wires waitControls per view into the pane panel, and never routes a per-call stop to stopSessionRun', () => {
   const appSource = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
-  const drawerSource = readFileSync(new URL('./components/WaitMessagesDrawer.tsx', import.meta.url), 'utf8');
+  const panelSource = readFileSync(new URL('./components/WaitMessagesPanel.tsx', import.meta.url), 'utf8');
+  const controlsSource = readFileSync(new URL('./wait-controls.ts', import.meta.url), 'utf8');
+  const paneSource = readFileSync(new URL('./components/ViewPane.tsx', import.meta.url), 'utf8');
   const partsSource = readFileSync(new URL('./components/TranscriptParts.tsx', import.meta.url), 'utf8');
 
   assert.equal((appSource.match(/onWaitControls:/g) ?? []).length, 2);
-  assert.match(appSource, /waitMessagesDrawerFor\(\{viewKey: pane\.viewKey, session: pane\.session, title: pane\.label, isRunning: pane\.isRunning\}\)/);
+  // The conversation is the pane's own right-edge panel, built per view from that view's box.
+  assert.match(appSource, /waitPanel=\{waitPanelViewFor\(pane\)\}/);
+  assert.match(appSource, /onCloseWaitPanel=\{/);
+  assert.match(paneSource, /panel === 'wait' && waitPanel !== undefined/);
+  assert.match(paneSource, /<WaitMessagesPanel/);
+  // The stop icon of the async call is what opens it.
+  assert.match(paneSource, /onOpenWaitBox: \(callId: string, selectedMessages\?: string\) => \{/);
+  assert.match(paneSource, /setPanel\('wait'\)/);
+  // A reply the user was waiting for opens it too, once per reply.
+  assert.match(appSource, /attentionSeq: box\.seenReplySeq/);
+  assert.match(paneSource, /waitPanel\?\.attentionSeq/);
+  assert.match(paneSource, /\[waitAttentionSeq\]/);
   assert.match(appSource, /steerSessionRun/);
-  assert.match(appSource, /onSubmitSteer=/);
-  assert.match(appSource, /onSubmitFollowUp=/);
+  assert.match(appSource, /onSubmitSteer/);
+  assert.match(appSource, /onSubmitRelease/);
   assert.match(appSource, /preserveWaitBox/);
-  assert.equal(drawerSource.includes('stopSessionRun'), false);
+  // A finished wait disables the input instead of sending a follow-up turn,
+  // and the box — not the busy run — decides that: a conversation reopened
+  // after its wait settled stays read-only while the turn goes on.
+  assert.match(panelSource, /const canMessage = box\.canMessage;/);
+  assert.equal(panelSource.includes('isRunning'), false);
+  assert.match(panelSource, /isDisabled=\{box\.isSubmitting \|\| !canMessage\}/);
+  assert.match(controlsSource, /canMessage: targetActive !== undefined/);
+  assert.equal(panelSource.includes('stopSessionRun'), false);
   assert.equal(partsSource.includes('stopSessionRun'), false);
   assert.equal(partsSource.includes('/run/stop'), false);
 });

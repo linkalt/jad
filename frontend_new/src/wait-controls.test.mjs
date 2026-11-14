@@ -189,16 +189,21 @@ test('box lifecycle preserves draft on conflict/end and clears on successful rel
   assert.equal(box.waitId, 'w1');
   assert.equal(resolveActiveWaitForBox(box, waitControls)?.wait_id, 'w1');
 
-  // If w1 settles while w2 is still active, applyWaitControlsToBoxState re-binds w2 and resolveActiveWaitForBox resolves w2.
+  // If w1 settles while w2 is still active, the box re-binds to w2 through the
+  // state update, and then resolves it. A stale box never borrows a wait that
+  // belongs to another call: the panel only stops what it is showing.
   const onlyW2 = {...waitControls, active: [waitControls.active[1]]};
-  assert.equal(resolveActiveWaitForBox(box, onlyW2)?.wait_id, 'w2');
+  assert.equal(resolveActiveWaitForBox(box, onlyW2), undefined);
   const rebound = applyWaitControlsToBoxState(box, onlyW2);
   assert.equal(rebound?.waitId, 'w2');
+  assert.equal(resolveActiveWaitForBox(rebound, onlyW2)?.wait_id, 'w2');
 
-  // Opening via "you have messages" on a completed call while w2 is active allows replying to w2.
+  // Opening the stop icon of a call whose wait is over shows that call's
+  // conversation read-only, even while another call's wait is running.
   const openedCompleted = openWaitBoxForCall(undefined, 'c0', onlyW2, 'Earlier reply');
-  assert.equal(openedCompleted.waitId, 'w2');
-  assert.equal(resolveActiveWaitForBox(openedCompleted, onlyW2)?.wait_id, 'w2');
+  assert.equal(openedCompleted.waitId, undefined);
+  assert.equal(openedCompleted.canMessage, false);
+  assert.equal(resolveActiveWaitForBox(openedCompleted, onlyW2), undefined);
 
   // Conflict error preserves draft and keeps box open.
   box = {...box, draft: 'Keep this text', isSubmitting: true};
@@ -287,6 +292,44 @@ test('multi-turn continuity: release -> call_messages -> steer -> final reply wi
   assert.equal(settled?.thread[4]?.text, 'All tasks done.');
   const settledAgain = settleWaitBoxOnRunEnd(settled, 'All tasks done.');
   assert.equal(settledAgain?.thread.length, 5);
+});
+
+test('a box takes a message while its wait is stoppable or its run is steered, and not after either is over', () => {
+  const running = {
+    wait_id: 'w1',
+    call_id: 'c1',
+    effective_wait_ms: 60000,
+    started_at: '2026-01-01T00:00:00Z',
+    deadline_at: '2026-01-01T00:01:00Z',
+    can_stop: true,
+  };
+  const state = {turn_id: 't1', seq: 1, active: [running], call_messages: {c1: 'Still working'}};
+
+  // Opened from its own live wait: the message releases that wait.
+  const live = openWaitBoxForCall(undefined, 'c1', state);
+  assert.equal(live.canMessage, true);
+  assert.equal(live.waitId, 'w1');
+
+  // The user releases it: the turn continues, so the box can still steer it.
+  const released = completeWaitReleaseInBoxState({...live, draft: 'How long?'}, 'w1', 'r1', 'How long?');
+  assert.equal(released.canMessage, true);
+
+  // The run moves on to other tool calls, then ends: reading the conversation
+  // again finds its input off, however busy the turn was meanwhile.
+  const settled = settleWaitBoxOnRunEnd(released, 'All done.');
+  assert.equal(settled?.canMessage, false);
+  const reopened = openWaitBoxForCall(settled, 'c1', {...state, active: []});
+  assert.equal(reopened.canMessage, false);
+  assert.equal(reopened.isOpen, true);
+  assert.equal(reopened.thread.length, 2, 'the thread survives to be read');
+
+  // A wait that cannot be stopped is not a way in either.
+  const notStoppable = openWaitBoxForCall(undefined, 'c1', {
+    ...state,
+    active: [{...running, can_stop: false}],
+  });
+  assert.equal(notStoppable.canMessage, false);
+  assert.equal(notStoppable.waitId, undefined);
 });
 
 test('request id, message byte-length validation, and countdown formatting', () => {

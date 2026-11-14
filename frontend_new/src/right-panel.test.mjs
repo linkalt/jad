@@ -11,6 +11,10 @@ test('a pane toggles its own right-edge panel', () => {
   assert.equal(conversationPanelAfterToggle('prompts', 'prompts'), null);
   assert.equal(conversationPanelAfterToggle('inspector', 'prompts'), 'prompts');
   assert.equal(conversationPanelAfterToggle('prompts', 'inspector'), 'inspector');
+  // The async wait's messages take the edge over from those two, and give it back.
+  assert.equal(conversationPanelAfterToggle('inspector', 'wait'), 'wait');
+  assert.equal(conversationPanelAfterToggle('wait', 'wait'), null);
+  assert.equal(conversationPanelAfterToggle('wait', 'prompts'), 'prompts');
 });
 
 test('a transcript block opens the activity panel and a second click on it closes it', () => {
@@ -19,6 +23,8 @@ test('a transcript block opens the activity panel and a second click on it close
   assert.equal(activityClickOutcome('activity', 'a', 'b'), 'open');
   // Another panel on the edge: the block takes it over even with a stale key.
   assert.equal(activityClickOutcome('prompts', 'a', 'a'), 'open');
+  // The async wait panel is not the activity panel, so a block never closes it.
+  assert.equal(activityClickOutcome('wait', 'a', 'a'), 'open');
 });
 
 test('the open activity panel refreshes when a group gains a call or a result', () => {

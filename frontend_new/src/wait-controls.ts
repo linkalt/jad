@@ -21,6 +21,41 @@ export interface WaitBoxViewState {
   error: string | null;
   seenReplySeq: number;
   thread: WaitConversationMessage[];
+  /**
+   * Whether this conversation can still take a message.
+   *
+   * A stoppable wait is released with one, and a run the user already messaged
+   * is steered with one, so this is true while either is open to this box. It
+   * is decided when the box opens, from that call's own wait: a conversation
+   * the user clicks back into after its wait settled — the agent has moved on
+   * to other tool calls — is there to be read, and its input stays off even
+   * though the run that produced it is still going.
+   */
+  canMessage: boolean;
+}
+
+/**
+ * What the async-messages panel needs to render, minus its own edge.
+ *
+ * `App` owns the box (thread, draft, submit state) and the endpoints; the pane
+ * owns the panel's edge, its width and its close, so the two meet through this
+ * value instead of through a drawer in the composer.
+ */
+export interface WaitPanelView {
+  box: WaitBoxViewState;
+  activeWait: WaitControlActive | undefined;
+  /** The messages of the async call this box shows, live or finalized. */
+  callMessages: string | undefined;
+  onChangeDraft: (value: string) => void;
+  onSubmitRelease: (waitId: string) => void;
+  onSubmitSteer: () => void;
+  /**
+   * Bumped once per agent reply this box has taken in. The pane watches it, not
+   * the box, so that an answer to an interrupted wait opens the panel by itself
+   * — the user is waiting for that answer — while a click on the stop icon
+   * never changes it.
+   */
+  attentionSeq: number;
 }
 
 export function extractAsyncCallMessages(
@@ -191,6 +226,9 @@ export function applyWaitControlsToBoxState(
       error: null,
       seenReplySeq: reply.seq,
       thread: nextThread,
+      // The agent answering from inside a wait means the conversation is
+      // running again: this reply came from a live call.
+      canMessage: true,
     };
   }
   if (box === undefined) {
@@ -238,9 +276,10 @@ export function openWaitBoxForCall(
   selectedMessages?: string,
 ): WaitBoxViewState {
   const activeForCall = findActiveWaitForCall(callId, waitControls);
-  const targetActive = activeForCall?.can_stop
-    ? activeForCall
-    : waitControls?.active.find(entry => entry.can_stop);
+  // This conversation's own wait, never another call's: the panel belongs to
+  // the row it was opened from, and stopping a wait that row is not showing
+  // would act on something the user did not point at.
+  const targetActive = activeForCall?.can_stop === true ? activeForCall : undefined;
   const trimmedSelected = selectedMessages?.trim();
   const resolvedMessages =
     trimmedSelected && trimmedSelected.length > 0
@@ -258,6 +297,7 @@ export function openWaitBoxForCall(
     error: null,
     seenReplySeq: box?.seenReplySeq ?? 0,
     thread: box?.thread ?? [],
+    canMessage: targetActive !== undefined,
   };
 }
 
@@ -284,7 +324,9 @@ export function resolveActiveWaitForBox(
       return byCallId;
     }
   }
-  return waitControls.active.find(entry => entry.can_stop);
+  // No entry for this conversation: another call's wait is not this panel's to
+  // stop. A box that is still live without one is a steer-only turn.
+  return undefined;
 }
 
 export function closeWaitBoxState(
@@ -316,6 +358,7 @@ export function completeWaitReleaseInBoxState(
     error: null,
     seenReplySeq: 0,
     thread: [],
+    canMessage: true,
   };
   const hasMessage = sentMessage !== undefined && sentMessage.length > 0;
   const nextThread = hasMessage
@@ -337,6 +380,9 @@ export function completeWaitReleaseInBoxState(
     isSubmitting: false,
     error: null,
     thread: nextThread,
+    // Releasing does not end the turn: the user can still steer it, and the
+    // box keeps saying so until the run itself ends.
+    canMessage: true,
   };
 }
 
@@ -352,6 +398,7 @@ export function completeWaitSteerInBoxState(
     error: null,
     seenReplySeq: 0,
     thread: [],
+    canMessage: true,
   };
   return {
     ...base,
@@ -368,6 +415,7 @@ export function completeWaitSteerInBoxState(
         text: sentMessage,
       },
     ],
+    canMessage: true,
   };
 }
 
@@ -417,5 +465,8 @@ export function settleWaitBoxOnRunEnd(
     isSubmitting: false,
     waitId: undefined,
     thread: nextThread,
+    // The turn this conversation belonged to is over: the thread stays to be
+    // read, and the input goes with it.
+    canMessage: false,
   };
 }

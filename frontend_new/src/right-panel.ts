@@ -1,12 +1,15 @@
 /**
  * The panels that belong to one conversation rather than to the app.
  *
- * The run inspector and the prompt library read one view's run, so each pane
- * owns them: opening the inspector in one pane leaves the others untouched.
- * The activity panels (notifications, checkpoints) are the app's own, and they
- * show in the left window — see `left-panel.ts`.
+ * The run inspector, the prompt library and an async wait's messages all read
+ * one view's run, so each pane owns them: opening one in a pane leaves the
+ * others untouched. `wait` is the exception in how it opens — not from a
+ * composer toggle but from the stop icon of the async call in the transcript,
+ * which wants that wait's conversation on the edge rather than its tool result
+ * (that one is `activity`). The activity panels (notifications, checkpoints)
+ * are the app's own, and they show in the left window — see `left-panel.ts`.
  */
-export type ConversationPanelId = 'inspector' | 'prompts' | 'resources' | 'activity';
+export type ConversationPanelId = 'inspector' | 'prompts' | 'resources' | 'activity' | 'wait';
 
 /**
  * A pane's own right-edge toggle: it closes the panel it already shows, and any

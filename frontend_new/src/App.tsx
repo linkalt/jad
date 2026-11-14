@@ -15,7 +15,6 @@ import {FrontCompactionIcon, ResetChatIcon, StateContextIcon} from './components
 import {CheckpointPanel} from './components/CheckpointPanel';
 import {type ComposerInsertActions} from './components/ComposerPane';
 import {DraftRequestDrawer} from './components/DraftRequestDrawer';
-import {WaitMessagesDrawer} from './components/WaitMessagesDrawer';
 import {FoldedPane} from './components/FoldedPane';
 import {LazyLoadBoundary} from './components/LazyLoadBoundary';
 import {PaneColumn} from './components/PaneColumn';
@@ -80,6 +79,7 @@ import {
   settleWaitBoxOnRunEnd,
   validateWaitReleaseMessage,
   type WaitBoxViewState,
+  type WaitPanelView,
 } from './wait-controls';
 
 const styles = stylex.create({
@@ -3283,31 +3283,39 @@ function App({
    * pane's conversation, whichever pane holds focus.
    */
   submitMessageRef.current = submitMessage;
-  const waitMessagesDrawerFor = (target: {viewKey: string; session: Session | undefined; title: string; isRunning: boolean}) => {
+  /**
+   * The async wait conversation a pane shows on its right edge.
+   *
+   * It is not a composer drawer: the transcript's stop icon opens it, and the
+   * pane's own panel slot (see `right-panel.ts`) is where it lives. The box
+   * holds the thread, the draft and the submit state; this hands the pane those
+   * values and the endpoints behind its buttons, so a wait opened in one pane
+   * sends to that pane's view.
+   */
+  const waitPanelViewFor = (target: {
+    viewKey: string;
+    session: Session | undefined;
+    label: string;
+    isRunning: boolean;
+  }): WaitPanelView | undefined => {
     const box = waitBoxByView[target.viewKey];
     if (box === undefined || !box.isOpen) {
       return undefined;
     }
     const waitControls = waitControlsByView[target.viewKey];
     const activeWait = resolveActiveWaitForBox(box, waitControls);
-    const callMessages = box.callId === undefined
-      ? undefined
-      : waitControls?.call_messages?.[box.callId] ?? activeWait?.messages;
-    return (
-      <WaitMessagesDrawer
-        box={box}
-        activeWait={activeWait}
-        isRunning={target.isRunning}
-        callMessages={callMessages}
-        maxMessageBytes={appConfig.wait_release_message_max_bytes}
-        deadlineTickMs={appConfig.wait_control_deadline_tick_ms}
-        onChangeDraft={value => setWaitBoxDraft(target.viewKey, value)}
-        onSubmitRelease={waitId => releaseWaitForView(target, waitId)}
-        onSubmitSteer={() => steerWaitForView(target)}
-        onSubmitFollowUp={() => followUpWaitForView(target)}
-        onClose={() => closeWaitBox(target.viewKey)}
-      />
-    );
+    return {
+      box,
+      activeWait,
+      callMessages: box.callId === undefined
+        ? undefined
+        : waitControls?.call_messages?.[box.callId] ?? activeWait?.messages,
+      onChangeDraft: value => setWaitBoxDraft(target.viewKey, value),
+      onSubmitRelease: waitId =>
+        releaseWaitForView({...target, title: target.label}, waitId),
+      onSubmitSteer: () => steerWaitForView({...target, title: target.label}),
+      attentionSeq: box.seenReplySeq,
+    };
   };
   const paneCommandDrawer = (pane: ReturnType<typeof paneView>): ReactNode => {
     if (pane.session === undefined) {
@@ -3631,7 +3639,6 @@ function App({
    */
   const paneComposerChrome = (pane: ReturnType<typeof paneView>): ReactNode =>
     interactionDrawerFor({viewKey: pane.viewKey, session: pane.session, title: pane.label}) ??
-    waitMessagesDrawerFor({viewKey: pane.viewKey, session: pane.session, title: pane.label, isRunning: pane.isRunning}) ??
     paneCommandDrawer(pane) ??
     paneInfoDrawer(pane);
   /**
@@ -4184,6 +4191,8 @@ function App({
                         retry={runRetriesByView[paneViewKey]}
                         waitControls={waitControlsByView[paneViewKey]}
                         onOpenWaitBox={(callId, selectedMessages) => openWaitBox(paneViewKey, callId, selectedMessages)}
+                        waitPanel={waitPanelViewFor(pane)}
+                        onCloseWaitPanel={() => closeWaitBox(paneViewKey)}
                         page={sessionPages[paneViewKey]}
                         isFrontCompactionSelectionMode={pane.isFrontCompactionSelectionMode}
                         isFrontCompactionConfirmationOpen={pane.isFrontCompactionConfirmationOpen}

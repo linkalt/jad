@@ -56,24 +56,54 @@ async function withDom(run) {
   }
 }
 
-test('WaitMessagesDrawer always keeps input editable across active wait, running steer, and finished follow-up modes', async () => {
+/** Stands in for the shared markdown renderer, so the panel's own text is what is read. */
+const MARKDOWN_STUB = `
+import React from 'react';
+export function MarkdownText({children}) {
+  return React.createElement('div', {'data-testid': 'markdown'}, children);
+}
+`;
+
+/** The panel shell, stubbed so the test is about the wait panel's own content. */
+const PANEL_SHELL_STUB = `
+import React from 'react';
+export function FloatingPanel({label, title, subtitle, onClose, footer, children}) {
+  return React.createElement(
+    'div',
+    {role: 'complementary', 'aria-label': label, 'data-floating-panel': ''},
+    React.createElement('div', {'data-testid': 'panel-title'}, title),
+    subtitle === undefined ? null : React.createElement('div', {'data-testid': 'panel-subtitle'}, subtitle),
+    React.createElement('button', {type: 'button', 'data-testid': 'panel-close', onClick: onClose}, 'Hide'),
+    React.createElement('div', null, children),
+    footer === undefined ? null : React.createElement('div', {'data-testid': 'panel-footer'}, footer),
+  );
+}
+`;
+
+test('WaitMessagesPanel sends a release while a wait can be stopped, steers a running turn, and goes read-only once the wait has finished', async () => {
   const {transformWithOxc} = await import('vite');
-  const scratch = new URL('../node_modules/.cache/wait-drawer-ui-test/', import.meta.url);
+  const scratch = new URL('../node_modules/.cache/wait-panel-ui-test/', import.meta.url);
   mkdirSync(scratch, {recursive: true});
   try {
-    const drawerSrc = readFileSync(new URL('./components/WaitMessagesDrawer.tsx', import.meta.url), 'utf8')
+    const panelSrc = readFileSync(new URL('./components/WaitMessagesPanel.tsx', import.meta.url), 'utf8')
       .replace("from '../wait-controls'", `from ${JSON.stringify(new URL('./wait-controls.ts', import.meta.url).href)}`)
-      .replace("from '../api'", `from ${JSON.stringify(new URL('./api.ts', import.meta.url).href)}`).replace("import * as stylex from '@stylexjs/stylex';", 'const stylex = {create: obj => obj};');
-    const compiled = await transformWithOxc(drawerSrc, 'WaitMessagesDrawer.tsx', {jsx: {runtime: 'automatic'}});
-    writeFileSync(new URL('WaitMessagesDrawer.mjs', scratch), compiled.code);
+      .replace("from './FloatingPanel'", `from ${JSON.stringify(new URL('FloatingPanel.mjs', scratch).href)}`)
+      .replace("from './MarkdownText'", `from ${JSON.stringify(new URL('MarkdownText.mjs', scratch).href)}`);
+    // Messages are model-written markdown: they must not be printed as source.
+    assert.match(panelSrc, /<MarkdownText density="compact" contentWidth="100%"/);
+    assert.equal(panelSrc.includes('<Text type="body">'), false);
+    const compiled = await transformWithOxc(panelSrc, 'WaitMessagesPanel.tsx', {jsx: {runtime: 'automatic'}});
+    writeFileSync(new URL('WaitMessagesPanel.mjs', scratch), compiled.code);
+    writeFileSync(new URL('FloatingPanel.mjs', scratch), PANEL_SHELL_STUB);
+    writeFileSync(new URL('MarkdownText.mjs', scratch), MARKDOWN_STUB);
 
     await withDom(async ({dom, React, root}) => {
-      const {WaitMessagesDrawer} = await import(new URL('WaitMessagesDrawer.mjs', scratch).href);
+      const {WaitMessagesPanel} = await import(new URL('WaitMessagesPanel.mjs', scratch).href);
 
       const closedCalls = [];
-      const submitCalls = [];
+      const releaseCalls = [];
       const steerCalls = [];
-      const followUpCalls = [];
+      const draftChanges = [];
       const activeWait = {
         wait_id: 'w_1',
         call_id: 'call_1',
@@ -83,14 +113,22 @@ test('WaitMessagesDrawer always keeps input editable across active wait, running
         can_stop: true,
         messages: 'Still compiling step 2',
       };
+      const baseProps = {
+        maxMessageBytes: 8192,
+        deadlineTickMs: 1000,
+        region: {},
+        onChangeDraft: value => draftChanges.push(value),
+        onSubmitRelease: id => releaseCalls.push(id),
+        onSubmitSteer: () => steerCalls.push(true),
+        onClose: () => closedCalls.push(true),
+      };
+      const render = props => React.act(() => root.render(React.createElement(WaitMessagesPanel, props)));
+      const buttonNamed = label =>
+        [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label);
 
-      const render = (props) =>
-        React.act(() =>
-          root.render(React.createElement(WaitMessagesDrawer, props)),
-        );
-
-      // Mode 1: Active stoppable wait with empty draft -> "Stop wait" + "Keep waiting".
+      // The panel shows the wait's conversation on the pane's right edge.
       await render({
+        ...baseProps,
         box: {
           isOpen: true,
           callId: 'call_1',
@@ -100,36 +138,33 @@ test('WaitMessagesDrawer always keeps input editable across active wait, running
           isSubmitting: false,
           error: null,
           seenReplySeq: 1,
-          thread: [],
+          thread: [{id: 'u1', role: 'user', text: 'ETA?'}],
+          canMessage: true,
         },
         activeWait,
-        isRunning: true,
         callMessages: 'Still compiling step 2',
-        maxMessageBytes: 8192,
-        deadlineTickMs: 1000,
-        onChangeDraft: () => {},
-        onSubmitRelease: id => submitCalls.push(id),
-        onSubmitSteer: () => steerCalls.push(true),
-        onSubmitFollowUp: () => followUpCalls.push(true),
-        onClose: () => closedCalls.push(true),
       });
-
+      assert.equal(document.querySelector('[aria-label="Async messages"]') !== null, true);
+      assert.equal(document.querySelector('[data-testid="panel-title"]').textContent, 'Async messages');
+      assert.match(document.querySelector('[data-testid="panel-subtitle"]').textContent, /left$/);
       const bodyText = document.body.textContent;
+      assert.match(bodyText, /ETA\?/);
       assert.match(bodyText, /Still compiling step 2/);
+      assert.equal(document.querySelectorAll('[data-testid="markdown"]').length, 2);
       assert.match(bodyText, /Background handles will keep running/);
-      assert.match(bodyText, /Stop wait/);
-      assert.match(bodyText, /Keep waiting/);
 
-      const keepWaiting = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Keep waiting'));
-      assert.ok(keepWaiting);
+      // Mode 1: a stoppable wait with an empty draft stops it.
+      const stopWait = buttonNamed('Stop wait');
+      assert.ok(stopWait);
+      assert.equal(stopWait.disabled, false);
       await React.act(() => {
-        keepWaiting.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        stopWait.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
-      assert.equal(closedCalls.length, 1);
-      assert.equal(submitCalls.length, 0);
+      assert.deepEqual(releaseCalls, ['w_1']);
 
-      // Mode 1 with draft text -> "Send & stop wait" triggers release.
+      // Mode 1 with text sends it with the release.
       await render({
+        ...baseProps,
         box: {
           isOpen: true,
           callId: 'call_1',
@@ -140,27 +175,25 @@ test('WaitMessagesDrawer always keeps input editable across active wait, running
           error: null,
           seenReplySeq: 1,
           thread: [],
+          canMessage: true,
         },
         activeWait,
-        isRunning: true,
         callMessages: 'Still compiling step 2',
-        maxMessageBytes: 8192,
-        deadlineTickMs: 1000,
-        onChangeDraft: () => {},
-        onSubmitRelease: id => submitCalls.push(id),
-        onSubmitSteer: () => steerCalls.push(true),
-        onSubmitFollowUp: () => followUpCalls.push(true),
-        onClose: () => closedCalls.push(true),
       });
-      const sendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Send & stop wait'));
-      assert.ok(sendBtn);
+      const sendAndStop = buttonNamed('Send & stop wait');
+      assert.ok(sendAndStop);
       await React.act(() => {
-        sendBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        sendAndStop.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
-      assert.deepEqual(submitCalls, ['w_1']);
+      assert.deepEqual(releaseCalls, ['w_1', 'w_1']);
+      const textarea = document.querySelector('textarea');
+      assert.ok(textarea);
+      assert.notEqual(textarea.readOnly, true);
+      assert.equal(textarea.getAttribute('aria-disabled'), null);
 
-      // Mode 2: Run active, no stoppable wait right now -> editable input + "Send" triggers steer.
+      // Mode 2: the run is still going without a stoppable wait -> the message steers it.
       await render({
+        ...baseProps,
         box: {
           isOpen: true,
           callId: 'call_1',
@@ -170,34 +203,27 @@ test('WaitMessagesDrawer always keeps input editable across active wait, running
           error: null,
           seenReplySeq: 1,
           thread: [{id: 'u1', role: 'user', text: 'ETA?'}],
+          canMessage: true,
         },
         activeWait: undefined,
-        isRunning: true,
         callMessages: 'Still compiling step 2',
-        maxMessageBytes: 8192,
-        deadlineTickMs: 1000,
-        onChangeDraft: () => {},
-        onSubmitRelease: id => submitCalls.push(id),
-        onSubmitSteer: () => steerCalls.push(true),
-        onSubmitFollowUp: () => followUpCalls.push(true),
-        onClose: () => closedCalls.push(true),
       });
-      assert.match(document.body.textContent, /Run active/);
-      const steerTextarea = document.querySelector('textarea');
-      assert.ok(steerTextarea);
-      assert.equal(steerTextarea.readOnly, false);
-      assert.equal(steerTextarea.disabled, false);
-      const steerSendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Send');
-      assert.ok(steerSendBtn);
-      assert.equal(steerSendBtn.disabled, false);
+      assert.equal(document.querySelector('[data-testid="panel-subtitle"]').textContent, 'Run active');
+      assert.match(document.body.textContent, /Send a message to steer the agent/);
+      const steerInput = document.querySelector('textarea');
+      assert.notEqual(steerInput.readOnly, true);
+      assert.equal(steerInput.getAttribute('aria-disabled'), null);
+      const steerSend = buttonNamed('Send');
+      assert.ok(steerSend);
+      assert.equal(steerSend.disabled, false);
       await React.act(() => {
-        steerSendBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        steerSend.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
       assert.equal(steerCalls.length, 1);
-      assert.equal(followUpCalls.length, 0);
 
-      // Mode 3: Wait & run finished -> input stays editable (never readOnly), "Send" triggers follow-up turn.
+      // Mode 3: the wait has finished and no run is left -> the input is disabled.
       await render({
+        ...baseProps,
         box: {
           isOpen: true,
           callId: 'call_1',
@@ -206,93 +232,58 @@ test('WaitMessagesDrawer always keeps input editable across active wait, running
           isSubmitting: false,
           error: 'the async wait has already finished',
           seenReplySeq: 1,
-          thread: [],
+          thread: [{id: 'u1', role: 'user', text: 'ETA?'}],
+          canMessage: false,
         },
         activeWait: undefined,
-        isRunning: false,
         callMessages: 'Still compiling step 2',
-        maxMessageBytes: 8192,
-        deadlineTickMs: 1000,
-        onChangeDraft: () => {},
-        onSubmitRelease: id => submitCalls.push(id),
-        onSubmitSteer: () => steerCalls.push(true),
-        onSubmitFollowUp: () => followUpCalls.push(true),
-        onClose: () => closedCalls.push(true),
       });
-      assert.match(document.body.textContent, /Wait finished/);
+      assert.equal(document.querySelector('[data-testid="panel-subtitle"]').textContent, 'Wait finished');
+      assert.match(document.body.textContent, /nothing left to stop or steer/);
       assert.match(document.body.textContent, /the async wait has already finished/);
-      const textarea = document.querySelector('textarea');
-      assert.ok(textarea);
-      assert.equal(textarea.value, 'Follow-up turn');
-      assert.equal(textarea.readOnly, false);
-      assert.equal(textarea.disabled, false);
-      const followUpSendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Send');
-      assert.ok(followUpSendBtn);
-      assert.equal(followUpSendBtn.disabled, false);
+      const finishedInput = document.querySelector('textarea');
+      assert.ok(finishedInput);
+      // Astryx disables a textarea with `readOnly` + `aria-disabled`, not the attribute.
+      assert.equal(finishedInput.readOnly, true);
+      assert.equal(finishedInput.getAttribute('aria-disabled'), 'true');
+      assert.equal(finishedInput.value, 'Follow-up turn');
+      const finishedSend = buttonNamed('Send');
+      assert.ok(finishedSend);
+      assert.equal(finishedSend.disabled || finishedSend.getAttribute('aria-disabled') === 'true', true);
+      const steerCallsBefore = steerCalls.length;
       await React.act(() => {
-        followUpSendBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        finishedSend.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
-      assert.equal(followUpCalls.length, 1);
+      assert.equal(steerCalls.length, steerCallsBefore);
+      // The thread itself stays readable.
+      assert.match(document.body.textContent, /Still compiling step 2/);
 
-      // Empty draft disables "Send" when no active wait is present.
-      await render({
-        box: {
-          isOpen: true,
-          callId: 'call_1',
-          selectedMessages: 'Still compiling step 2',
-          draft: '   ',
-          isSubmitting: false,
-          error: null,
-          seenReplySeq: 1,
-          thread: [],
-        },
-        activeWait: undefined,
-        isRunning: false,
-        callMessages: 'Still compiling step 2',
-        maxMessageBytes: 8192,
-        deadlineTickMs: 1000,
-        onChangeDraft: () => {},
-        onSubmitRelease: id => submitCalls.push(id),
-        onSubmitSteer: () => steerCalls.push(true),
-        onSubmitFollowUp: () => followUpCalls.push(true),
-        onClose: () => closedCalls.push(true),
-      });
-      const disabledSendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Send');
-      assert.ok(disabledSendBtn);
-      assert.equal(disabledSendBtn.disabled || disabledSendBtn.getAttribute('aria-disabled') === 'true', true);
-      const beforeClick = followUpCalls.length;
+      // The panel's own close hides it and leaves the box alone (App keeps the thread).
+      const closeButton = document.querySelector('[data-testid="panel-close"]');
       await React.act(() => {
-        disabledSendBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        closeButton.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
-      assert.equal(followUpCalls.length, beforeClick);
+      assert.equal(closedCalls.length, 1);
     });
   } finally {
     rmSync(scratch, {recursive: true, force: true});
   }
 });
 
-test('TranscriptParts async row exposes Stop and you have messages only inside WaitControlsContext and auto-expands ToolGroupRow', async () => {
+test('TranscriptParts async row shows one stop icon that opens the messages panel and turns accent while messages exist', async () => {
   const {transformWithOxc} = await import('vite');
   const scratch = new URL('../node_modules/.cache/wait-parts-ui-test/', import.meta.url);
   mkdirSync(scratch, {recursive: true});
   try {
     const partsSrc = readFileSync(new URL('./components/TranscriptParts.tsx', import.meta.url), 'utf8');
-    // Rewrite relative imports so Oxc-compiled module loads cleanly from cache dir.
-    const rewritten = partsSrc
-      .replaceAll("'../", JSON.stringify(new URL('./', import.meta.url).href) + '+ "')
-      .replace(/from "([^"]+\/)"\+ "([^"]+)"/g, (_, base, rel) => `from ${JSON.stringify(new URL(rel + (rel.endsWith('.json') || rel.endsWith('.ts') || rel.endsWith('.tsx') ? '' : '.ts'), base).href)}`)
-      .replace("from './activity-panel'", `from ${JSON.stringify(new URL('./components/activity-panel.ts', import.meta.url).href)}`)
-      .replace("from './wait-controls-context'", `from ${JSON.stringify(new URL('./components/wait-controls-context.ts', import.meta.url).href)}`)
-      .replace("from './CitationList'", `from ${JSON.stringify(new URL('./components/CitationList.tsx', import.meta.url).href)}`)
-      .replace("from './MarkdownText'", `from ${JSON.stringify(new URL('./components/MarkdownText.tsx', import.meta.url).href)}`)
-      .replace("from './StoredImages'", `from ${JSON.stringify(new URL('./components/StoredImages.tsx', import.meta.url).href)}`)
-      .replace("from './scroll-position'", `from ${JSON.stringify(new URL('./components/scroll-position.ts', import.meta.url).href)}`);
-
-    // Simpler: directly test the compiled WaitControlsContext + toolGroupLayout + TranscriptParts source contracts
-    // and compile a minimal React harness with real @astryxdesign/core + real WaitControlsContext + real wait-controls.ts.
     const groupSrc = partsSrc.slice(
       partsSrc.indexOf('function ToolGroupRow('),
       partsSrc.indexOf('function WebUiActivityGroup('),
+    );
+    // The row builder itself, so the action's inline slot is the real one.
+    const toolCallItemSrc = partsSrc.slice(
+      partsSrc.indexOf('export function toolCallItem('),
+      partsSrc.indexOf('/** One tool call with its arguments and result'),
     );
     const activityGroupSrc = partsSrc.slice(
       partsSrc.indexOf('function WebUiActivityGroup('),
@@ -300,20 +291,49 @@ test('TranscriptParts async row exposes Stop and you have messages only inside W
     );
     assert.ok(groupSrc.includes('holdsWaitControl'));
     assert.ok(activityGroupSrc.includes('WaitControlsContext'));
-    assert.ok(activityGroupSrc.includes('Stop this wait and send a message (background work keeps running)'));
-    assert.ok(activityGroupSrc.includes('you have messages'));
+    // One control, not two: the stop icon carries the message state in its colour.
+    assert.ok(activityGroupSrc.includes('<Icon icon="stop"'));
+    assert.ok(activityGroupSrc.includes("showMessages ? 'accent' : 'secondary'"));
+    assert.ok(activityGroupSrc.includes('data-wait-messages={showMessages ?'));
+    assert.equal(activityGroupSrc.includes('you have messages'), false);
+    assert.equal(activityGroupSrc.includes('<Button'), false);
+    // Small and inline: a ghost glyph inside the call's own row (its `stats`
+    // slot), not a full-width row with the control pushed to its far edge.
+    assert.ok(activityGroupSrc.includes('variant="ghost"'));
+    assert.ok(activityGroupSrc.includes('icon={<Icon icon="stop" size="xsm"'));
+    assert.ok(activityGroupSrc.includes('xstyle={styles.waitStopControl}'));
+    assert.ok(activityGroupSrc.includes('toolCallItem(call, result, rowWidthPx, waitControlAction(call, callMessages))'));
+    assert.equal(activityGroupSrc.includes('StackItem size="fill"'), false);
+    // A tight box around the glyph: its own surface and border, capped so the
+    // stock icon-button square cannot leave the glyph floating in empty space.
+    const stopControlStyle = partsSrc.slice(
+      partsSrc.indexOf('waitStopControl: {'),
+      partsSrc.indexOf('// The first call of a group shrinks'),
+    );
+    assert.ok(stopControlStyle.includes("backgroundColor: colorVars['--color-neutral']"));
+    assert.equal(stopControlStyle.includes('borderColor:'), true);
+    for (const side of ['width', 'minWidth', 'height', 'minHeight']) {
+      assert.ok(
+        stopControlStyle.includes(`${side}: spacingVars['--spacing-5']`),
+        `the stop control's ${side} caps the button at the row's scale`,
+      );
+    }
+    assert.ok(stopControlStyle.includes("padding: spacingVars['--spacing-0']"));
 
     const harness = `
       import React, {Fragment, useContext, useId, useState} from 'react';
-      import {Button, ChatToolCalls, HStack, Icon, StackItem, Text, VStack} from '@astryxdesign/core';
+      import {Button, ChatToolCalls, HStack, Icon, IconButton, StackItem, Text, VStack} from '@astryxdesign/core';
       import * as stylex from '@stylexjs/stylex';
       import {toolGroupLayout} from ${JSON.stringify(new URL('./tool-group.ts', import.meta.url).href)};
       import {findActiveWaitForCall, resolveAsyncCallMessages} from ${JSON.stringify(new URL('./wait-controls.ts', import.meta.url).href)};
       import {WaitControlsContext} from ${JSON.stringify(new URL('./components/wait-controls-context.ts', import.meta.url).href)};
       import {ActivityPanelContext} from ${JSON.stringify(new URL('./components/activity-panel.ts', import.meta.url).href)};
-      const styles = {groupedActivity: {}, groupHeaderCall: {}, activityTrigger: {}, groupToggle: {}, activityGroup: {}, toolCallsFlush: {}};
+      const styles = {groupedActivity: {}, groupHeaderCall: {}, activityTrigger: {}, groupToggle: {}, activityGroup: {}, toolCallsFlush: {}, waitStopControl: {}};
       const toolCallStatus = r => r ? (r.status === 'error' ? 'error' : 'complete') : 'running';
-      const toolCallItem = (call, result) => ({key: 'tool-' + call.callId, name: call.name, status: toolCallStatus(result)});
+      const toolTitleBudgetPx = () => 0;
+      const toolTarget = () => '';
+      const partialToolTarget = () => '';
+      ${toolCallItemSrc}
       const hasToolResultImages = () => false;
       const ToolResultImages = () => null;
       const OrphanToolResultBlock = () => null;
@@ -340,7 +360,7 @@ test('TranscriptParts async row exposes Stop and you have messages only inside W
 
       const openedBoxes = [];
       const panelToggles = [];
-      const group = {
+      const groupWith = asyncArguments => ({
         type: 'tools',
         items: [
           {index: 0, part: {type: 'tool_call', callId: 'c_read', name: 'read', arguments: '{}'}},
@@ -352,68 +372,80 @@ test('TranscriptParts async row exposes Stop and you have messages only inside W
               callId: 'c_async',
               name: 'async',
               partial: false,
-              arguments: JSON.stringify({action: 'wait', wait_ms: 60000, messages: 'Checking tests'}),
+              arguments: JSON.stringify(asyncArguments),
             },
           },
         ],
+      });
+      const group = groupWith({action: 'wait', wait_ms: 60000, messages: 'Checking tests'});
+      const silentGroup = groupWith({action: 'wait', wait_ms: 60000});
+      const waitControls = {
+        turn_id: 't1',
+        seq: 1,
+        active: [{
+          wait_id: 'w_1',
+          call_id: 'c_async',
+          effective_wait_ms: 60000,
+          started_at: '2026-01-01T00:00:00Z',
+          deadline_at: '2026-01-01T00:01:00Z',
+          can_stop: true,
+          messages: 'Checking tests',
+        }],
+        call_messages: {c_async: 'Checking tests'},
       };
-
-      await React.act(() =>
+      const renderGroup = (state, activityGroup = group) => React.act(() =>
         root.render(
           React.createElement(
             ActivityPanelContext.Provider,
-              {value: {openKey: undefined, toggle: d => panelToggles.push(d.key), update: () => {}}},
-              React.createElement(
-                WaitControlsContext.Provider,
-                {
-                  value: {
-                    waitControls: {
-                      turn_id: 't1',
-                      seq: 1,
-                      active: [{
-                        wait_id: 'w_1',
-                        call_id: 'c_async',
-                        effective_wait_ms: 60000,
-                        started_at: '2026-01-01T00:00:00Z',
-                        deadline_at: '2026-01-01T00:01:00Z',
-                        can_stop: true,
-                        messages: 'Checking tests',
-                      }],
-                      call_messages: {c_async: 'Checking tests'},
-                    },
-                    onOpenWaitBox: (callId, msg) => openedBoxes.push({callId, msg}),
-                  },
-                },
-                React.createElement(WebUiActivityGroup, {
-                  group,
-                  scope: 'live',
-                  rowWidthPx: 600,
-                  isStreaming: true,
-                }),
-              ),
+            {value: {openKey: undefined, toggle: d => panelToggles.push(d.key), update: () => {}}},
+            React.createElement(
+              WaitControlsContext.Provider,
+              {value: {waitControls: state, onOpenWaitBox: (callId, msg) => openedBoxes.push({callId, msg})}},
+              React.createElement(WebUiActivityGroup, {
+                group: activityGroup,
+                scope: 'live',
+                rowWidthPx: 600,
+                isStreaming: true,
+              }),
             ),
           ),
-        );
+        ),
+      );
+      const stopIconButton = () => {
+        const buttons = [...document.querySelectorAll('button')];
+        assert.equal(buttons.length, 1, 'the async call shows one control, not two');
+        return buttons[0];
+      };
 
-      // Listed async call is visible immediately (ToolGroupRow auto-expanded).
-      const buttons = [...document.querySelectorAll('button')];
-      const stopBtn = buttons.find(b => b.textContent === 'Stop');
-      const msgBtn = buttons.find(b => b.textContent === 'you have messages');
-      assert.ok(stopBtn, 'Stop button renders inside ToolGroupRow');
-      assert.equal(stopBtn.getAttribute('aria-label'), 'Stop this wait and send a message (background work keeps running)');
-      assert.ok(msgBtn, 'you have messages button renders');
+      // The wait is running and has messaged: one stop icon, marked as carrying messages.
+      await renderGroup(waitControls);
+      let stopButton = stopIconButton();
+      assert.equal(stopButton.getAttribute('aria-label'), 'You have messages from this async wait — open the messages panel');
+      assert.equal(stopButton.getAttribute('data-wait-messages'), 'true');
+      assert.ok(stopButton.querySelector('svg'), 'the control is the stop glyph');
 
       await React.act(() => {
-        stopBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        stopButton.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
+      assert.deepEqual(openedBoxes, [{callId: 'c_async', msg: 'Checking tests'}]);
+      assert.equal(panelToggles.length, 0, 'the stop icon opens the messages panel, never the tool result panel');
+
+      // A wait with no messages yet: the same icon, unmarked, and it still opens the panel.
+      await renderGroup({
+        ...waitControls,
+        active: waitControls.active.map(entry => ({...entry, messages: undefined})),
+        call_messages: undefined,
+      }, silentGroup);
+      stopButton = stopIconButton();
+      assert.equal(stopButton.getAttribute('aria-label'), 'Stop this wait and send a message (background work keeps running)');
+      assert.equal(stopButton.getAttribute('data-wait-messages'), 'false');
       await React.act(() => {
-        msgBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        stopButton.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
       assert.equal(openedBoxes.length, 2);
-      assert.deepEqual(openedBoxes[0], {callId: 'c_async', msg: 'Checking tests'});
-      assert.equal(panelToggles.length, 0, 'clicking Stop or you have messages never toggles ActivityPanel');
+      assert.deepEqual(openedBoxes[1], {callId: 'c_async', msg: undefined});
 
-      // Outside WaitControlsContext (e.g. SubagentTranscript), neither button renders.
+      // Outside WaitControlsContext (e.g. SubagentTranscript), the control does not render.
       await React.act(() =>
         root.render(
           React.createElement(WebUiActivityGroup, {

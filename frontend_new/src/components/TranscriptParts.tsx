@@ -1,4 +1,4 @@
-import {Badge, Button, Card, type ChatToolCallItem, ChatToolCalls, CodeBlock, HStack, Icon, StackItem, StatusDot, type StatusDotVariant, Text, VStack} from '@astryxdesign/core';
+import {Badge, Button, Card, type ChatToolCallItem, ChatToolCalls, CodeBlock, HStack, Icon, IconButton, StatusDot, type StatusDotVariant, Text, VStack} from '@astryxdesign/core';
 import {borderVars, colorVars, radiusVars, sizeVars, spacingVars, typeScaleVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, type KeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
@@ -44,6 +44,30 @@ const styles = stylex.create({
   },
   toolCallsFlush: {
     marginBlockStart: spacingVars['--spacing-0'],
+  },
+  /**
+   * The wait's stop control is a button, not a loose glyph: its own surface and
+   * one hairline of border. The glyph is a filled square, which on a bare
+   * background is just a box; the chrome is what makes it a control, and it
+   * also keeps it apart from the wrench toggle of a multi-call group next to it.
+   *
+   * The box hugs the glyph instead of taking the stock icon-button square: at
+   * the row's scale a 28px button around a 12px glyph is mostly empty, and the
+   * gap between glyph and border is what read as "too big". Every button size
+   * is capped through the same tokens so the aspect-ratio square cannot grow
+   * back.
+   */
+  waitStopControl: {
+    backgroundColor: colorVars['--color-neutral'],
+    borderWidth: borderVars['--border-width'],
+    borderStyle: 'solid',
+    borderColor: colorVars['--color-border-emphasized'],
+    width: spacingVars['--spacing-5'],
+    minWidth: spacingVars['--spacing-5'],
+    height: spacingVars['--spacing-5'],
+    minHeight: spacingVars['--spacing-5'],
+    padding: spacingVars['--spacing-0'],
+    borderRadius: radiusVars['--radius-inner'],
   },
   // The first call of a group shrinks (its text is cut) before the toggle does.
   groupHeaderCall: {
@@ -535,6 +559,13 @@ export function toolCallItem(
   call: WebUiToolCall,
   result: WebUiToolResult | undefined,
   rowWidthPx: number,
+  /**
+   * An action that belongs to the call itself, rendered inside the row after
+   * its text. Inside, not beside it: the row keeps the transcript's left edge
+   * and its own truncation, and the action lands where the eye already is
+   * instead of at the far edge of a full-width row.
+   */
+  stats?: ReactNode,
 ): ChatToolCallItem {
   const resultStatus = result?.status;
   const titleBudgetPx = toolTitleBudgetPx(rowWidthPx, call.name);
@@ -549,6 +580,7 @@ export function toolCallItem(
       ? partialToolTarget(call.arguments, titleBudgetPx)
       : toolTarget(call.arguments, titleBudgetPx),
     errorMessage: resultStatus === 'error' ? 'The tool returned an error.' : undefined,
+    ...(stats === undefined ? {} : {stats}),
   };
 }
 
@@ -896,13 +928,58 @@ function WebUiActivityGroup({
       ))}
     </HStack>
   );
+  /**
+   * The wait's only control: one stop icon that both ends the wait and opens
+   * the panel its message is written in, so the two can never disagree about
+   * which wait a click was about. While the wait has messages to read the glyph
+   * turns accent, so the transcript itself says an answer is there even when
+   * the panel is closed. It sits inside the call's row, small and next to the
+   * text it belongs to.
+   */
+  const waitControlAction = (call: WebUiToolCall, messages: string | undefined): ReactNode => {
+    if (waitControl === null) {
+      return undefined;
+    }
+    const activeWait = findActiveWaitForCall(call.callId, waitControl.waitControls);
+    const showStop = activeWait?.can_stop === true;
+    const showMessages = messages !== undefined;
+    if (!showStop && !showMessages) {
+      return undefined;
+    }
+    const stopLabel = showMessages
+      ? 'You have messages from this async wait — open the messages panel'
+      : 'Stop this wait and send a message (background work keeps running)';
+    return (
+      <IconButton
+        label={stopLabel}
+        tooltip={stopLabel}
+        icon={<Icon icon="stop" size="xsm" color={showMessages ? 'accent' : 'secondary'} />}
+        variant="ghost"
+        size="sm"
+        xstyle={styles.waitStopControl}
+        // Marked so the group's status tint leaves this glyph its own colour —
+        // that colour is what says the wait has messages.
+        data-wait-stop=""
+        // The panel's toggle: pressing it must not count as an outside click.
+        data-panel-toggle=""
+        data-wait-messages={showMessages ? 'true' : 'false'}
+        onClick={event => {
+          event.stopPropagation();
+          waitControl.onOpenWaitBox(call.callId, messages);
+        }}
+      />
+    );
+  };
   const callRow = (
     call: WebUiToolCall,
     result: WebUiToolResult | undefined,
     expandGroup?: {expand: () => void; listId: string},
   ) => {
-    const item = toolCallItem(call, result, rowWidthPx);
-    const activityRow = (
+    const callMessages = call.name === 'async'
+      ? resolveAsyncCallMessages(call, waitControl?.waitControls)
+      : undefined;
+    const item = toolCallItem(call, result, rowWidthPx, waitControlAction(call, callMessages));
+    return (
       <ActivityRow
         key={`tool-call-${call.callId}`}
         detail={{
@@ -919,50 +996,6 @@ function WebUiActivityGroup({
       >
         <ChatToolCalls calls={[item]} xstyle={styles.toolCallsFlush} />
       </ActivityRow>
-    );
-    if (waitControl === null || call.name !== 'async') {
-      return activityRow;
-    }
-    const activeWait = findActiveWaitForCall(call.callId, waitControl.waitControls);
-    const callMessages = resolveAsyncCallMessages(call, waitControl.waitControls);
-    const showStop = activeWait?.can_stop === true;
-    const showMessages = callMessages !== undefined;
-    if (!showStop && !showMessages) {
-      return activityRow;
-    }
-    return (
-      <HStack key={`tool-call-${call.callId}`} align="center" gap={2} width="100%">
-        <StackItem size="fill">{activityRow}</StackItem>
-        <StackItem size="static">
-          <HStack align="center" gap={1}>
-            {showMessages && (
-              <Button
-                label="you have messages"
-                variant="secondary"
-                size="sm"
-                onClick={event => {
-                  event.stopPropagation();
-                  waitControl.onOpenWaitBox(call.callId, callMessages);
-                }}
-              />
-            )}
-            {showStop && (
-              <Button
-                label="Stop this wait and send a message (background work keeps running)"
-                tooltip="Stop this wait and send a message (background work keeps running)"
-                variant="secondary"
-                size="sm"
-                onClick={event => {
-                  event.stopPropagation();
-                  waitControl.onOpenWaitBox(call.callId, callMessages);
-                }}
-              >
-                Stop
-              </Button>
-            )}
-          </HStack>
-        </StackItem>
-      </HStack>
     );
   };
 
