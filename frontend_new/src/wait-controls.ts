@@ -103,6 +103,101 @@ export function resolveAsyncCallMessages(
   return extractAsyncCallMessages(call);
 }
 
+/** One `key: value` line of a tool result, as an object, when it is one. */
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  return value as Record<string, unknown>;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * What an async wait's result records of a conversation the user ended.
+ *
+ * A wait the user stopped with a message writes that message into the result as
+ * `conversation: {"reason":"user_released_wait","message":…}`, because the
+ * message is the agent's input rather than a part of the transcript. A stored
+ * session has no live `call_messages` left to replay, so this record — not the
+ * transcript around the call — is where the panel finds what the user said.
+ */
+export interface AsyncWaitReleaseRecord {
+  /** Why the wait ended: `user_released_wait` today. */
+  reason: string;
+  /** The message the user sent with the release; absent for a plain stop. */
+  message?: string;
+  /** How long the wait had run when it ended. */
+  elapsedMs?: number;
+  /** How much of the wait was left when it ended. */
+  remainingMs?: number;
+}
+
+const ASYNC_CONVERSATION_PREFIX = 'conversation:';
+
+/**
+ * Reads the release record out of an async wait's result text.
+ *
+ * The result is the rendered tool output, whose information lines read
+ * `key: value`; the record is one line of compact JSON, so a truncated result
+ * has no record at all rather than half of one.
+ */
+export function parseAsyncWaitReleaseRecord(output: string): AsyncWaitReleaseRecord | undefined {
+  for (const line of output.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith(ASYNC_CONVERSATION_PREFIX)) {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed.slice(ASYNC_CONVERSATION_PREFIX.length).trim()) as unknown;
+    } catch {
+      return undefined;
+    }
+    const record = recordOf(parsed);
+    if (record === undefined || typeof record.reason !== 'string') {
+      return undefined;
+    }
+    const message = typeof record.message === 'string' ? record.message.trim() : '';
+    return {
+      reason: record.reason,
+      message: message.length > 0 ? message : undefined,
+      elapsedMs: finiteNumber(record.elapsed_ms),
+      remainingMs: finiteNumber(record.remaining_ms),
+    };
+  }
+  return undefined;
+}
+
+/**
+ * The conversation a finished async wait left behind, as the panel reads it
+ * back: the agent's message from the call, then the user's release message.
+ *
+ * Only a release that carried a message makes a conversation — a plain stop has
+ * nothing to say back, and a wait that ended on its own is read from the call
+ * itself. The agent entry keeps the call's id so the panel's reply card
+ * recognizes it instead of showing the same text twice.
+ */
+export function seedWaitThreadFromCall(
+  callId: string,
+  callMessages: string | undefined,
+  release: AsyncWaitReleaseRecord | undefined,
+): WaitConversationMessage[] {
+  const message = release?.message;
+  if (message === undefined) {
+    return [];
+  }
+  const thread: WaitConversationMessage[] = [];
+  const agentText = callMessages?.trim();
+  if (agentText !== undefined && agentText.length > 0) {
+    thread.push({id: `call-${callId}`, role: 'agent', text: agentText, callId});
+  }
+  thread.push({id: `release-${callId}`, role: 'user', text: message, callId});
+  return thread;
+}
+
 export function createWaitReleaseRequestId(): string {
   const randomUuid = globalThis.crypto?.randomUUID?.();
   if (typeof randomUuid === 'string' && randomUuid.length > 0) {
@@ -274,6 +369,7 @@ export function openWaitBoxForCall(
   callId: string,
   waitControls?: WaitControlsState,
   selectedMessages?: string,
+  release?: AsyncWaitReleaseRecord,
 ): WaitBoxViewState {
   const activeForCall = findActiveWaitForCall(callId, waitControls);
   // This conversation's own wait, never another call's: the panel belongs to
@@ -287,6 +383,16 @@ export function openWaitBoxForCall(
       : waitControls?.call_messages?.[callId]?.trim() ||
         activeForCall?.messages?.trim() ||
         undefined;
+  // A conversation the user clicks into after its turn is over has no live
+  // messages to replay: what it said is in the call and in the wait's own
+  // release record, so the thread starts from those instead of from nothing.
+  // Another finished call's thread must not bleed into this one if the user
+  // steps between two waits in history.
+  const existingThread = box?.thread ?? [];
+  const belongsToThisCall =
+    box?.callId === callId || existingThread.some(item => item.callId === callId);
+  const keepExistingThread =
+    existingThread.length > 0 && (belongsToThisCall || targetActive !== undefined);
   return {
     isOpen: true,
     callId,
@@ -296,7 +402,9 @@ export function openWaitBoxForCall(
     isSubmitting: box?.isSubmitting ?? false,
     error: null,
     seenReplySeq: box?.seenReplySeq ?? 0,
-    thread: box?.thread ?? [],
+    thread: keepExistingThread
+      ? existingThread
+      : seedWaitThreadFromCall(callId, resolvedMessages, release),
     canMessage: targetActive !== undefined,
   };
 }

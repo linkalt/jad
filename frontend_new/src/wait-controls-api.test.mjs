@@ -178,7 +178,7 @@ test('App wires waitControls per view into the pane panel, and never routes a pe
   assert.match(paneSource, /panel === 'wait' && waitPanel !== undefined/);
   assert.match(paneSource, /<WaitMessagesPanel/);
   // The stop icon of the async call is what opens it.
-  assert.match(paneSource, /onOpenWaitBox: \(callId: string, selectedMessages\?: string\) => \{/);
+  assert.match(paneSource, /onOpenWaitBox\([^)]*\);\s*setPanel\('wait'\)/s);
   assert.match(paneSource, /setPanel\('wait'\)/);
   // A reply the user was waiting for opens it too, once per reply.
   assert.match(appSource, /attentionSeq: box\.seenReplySeq/);

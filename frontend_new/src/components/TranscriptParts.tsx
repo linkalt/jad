@@ -19,7 +19,12 @@ import {
   webUiGroupKey,
 } from '../web-ui-part-groups';
 import {toolGroupLayout} from '../tool-group';
-import {findActiveWaitForCall, resolveAsyncCallMessages} from '../wait-controls';
+import {
+  findActiveWaitForCall,
+  parseAsyncWaitReleaseRecord,
+  resolveAsyncCallMessages,
+  type AsyncWaitReleaseRecord,
+} from '../wait-controls';
 import {WaitControlsContext} from './wait-controls-context';
 import {hiddenWebUiStepIds, isWebUiPartHidden, visibleWebUiItems} from '../web-ui-steps';
 import {type ActivityDetail, ActivityPanelContext} from './activity-panel';
@@ -906,15 +911,29 @@ function WebUiActivityGroup({
   const groupCalls = group.items.flatMap(({part}, itemIndex) =>
     part.type === 'tool_call' ? [{call: part, result: resultFor(part, itemIndex)}] : [],
   );
+  /**
+   * What an async call's result recorded of the conversation the user had with it.
+   *
+   * A live wait keeps its messages in the stream; a stored session keeps none, so
+   * the message the user released the wait with — written into the result as
+   * `conversation: {...}` — is the only trace of it left for the panel to show.
+   */
+  const releaseRecordOf = (result: WebUiToolResult | undefined): AsyncWaitReleaseRecord | undefined =>
+    result === undefined ? undefined : parseAsyncWaitReleaseRecord(result.output);
   const waitControlCallIds = new Set<string>();
   if (waitControl !== null) {
-    for (const {call} of groupCalls) {
+    for (const {call, result} of groupCalls) {
       if (call.name !== 'async') {
         continue;
       }
       const activeWait = findActiveWaitForCall(call.callId, waitControl.waitControls);
       const callMessages = resolveAsyncCallMessages(call, waitControl.waitControls);
-      if (activeWait?.can_stop === true || callMessages !== undefined) {
+      const release = releaseRecordOf(result);
+      if (
+        activeWait?.can_stop === true ||
+        callMessages !== undefined ||
+        release?.message !== undefined
+      ) {
         waitControlCallIds.add(call.callId);
       }
     }
@@ -936,19 +955,29 @@ function WebUiActivityGroup({
    * the panel is closed. It sits inside the call's row, small and next to the
    * text it belongs to.
    */
-  const waitControlAction = (call: WebUiToolCall, messages: string | undefined): ReactNode => {
+  const waitControlAction = (
+    call: WebUiToolCall,
+    messages: string | undefined,
+    release: AsyncWaitReleaseRecord | undefined,
+  ): ReactNode => {
     if (waitControl === null) {
       return undefined;
     }
     const activeWait = findActiveWaitForCall(call.callId, waitControl.waitControls);
     const showStop = activeWait?.can_stop === true;
     const showMessages = messages !== undefined;
-    if (!showStop && !showMessages) {
+    // A wait the user already messaged is a conversation even once its turn is
+    // over: its message lives in the call's result, and the panel is the only
+    // place that reads it back.
+    const hasConversation = showMessages || release?.message !== undefined;
+    if (!showStop && !hasConversation) {
       return undefined;
     }
     const stopLabel = showMessages
       ? 'You have messages from this async wait — open the messages panel'
-      : 'Stop this wait and send a message (background work keeps running)';
+      : showStop
+        ? 'Stop this wait and send a message (background work keeps running)'
+        : 'Open the messages you exchanged with this async wait';
     return (
       <IconButton
         label={stopLabel}
@@ -965,7 +994,7 @@ function WebUiActivityGroup({
         data-wait-messages={showMessages ? 'true' : 'false'}
         onClick={event => {
           event.stopPropagation();
-          waitControl.onOpenWaitBox(call.callId, messages);
+          waitControl.onOpenWaitBox(call.callId, messages, release);
         }}
       />
     );
@@ -978,7 +1007,12 @@ function WebUiActivityGroup({
     const callMessages = call.name === 'async'
       ? resolveAsyncCallMessages(call, waitControl?.waitControls)
       : undefined;
-    const item = toolCallItem(call, result, rowWidthPx, waitControlAction(call, callMessages));
+    const item = toolCallItem(
+      call,
+      result,
+      rowWidthPx,
+      waitControlAction(call, callMessages, releaseRecordOf(result)),
+    );
     return (
       <ActivityRow
         key={`tool-call-${call.callId}`}

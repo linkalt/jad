@@ -78,6 +78,7 @@ import {
   resolveActiveWaitForBox,
   settleWaitBoxOnRunEnd,
   validateWaitReleaseMessage,
+  type AsyncWaitReleaseRecord,
   type WaitBoxViewState,
   type WaitPanelView,
 } from './wait-controls';
@@ -831,10 +832,19 @@ function App({
       settleWaitBoxOnRunEnd(existing, opts?.finalReplyText),
     ));
   }, []);
-  const openWaitBox = useCallback((viewKey: string, callId: string, selectedMessages?: string) => {
-    setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
-      openWaitBoxForCall(existing, callId, waitControlsByViewRef.current[viewKey], selectedMessages),
-    ));
+  const openWaitBox = useCallback((
+    viewKey: string,
+    callId: string,
+    selectedMessages?: string,
+    release?: AsyncWaitReleaseRecord,
+  ) => {
+    setWaitBoxByView(current => updateViewState(current, viewKey, existing => openWaitBoxForCall(
+      existing,
+      callId,
+      waitControlsByViewRef.current[viewKey],
+      selectedMessages,
+      release,
+    )));
   }, []);
   const closeWaitBox = useCallback((viewKey: string) => {
     setWaitBoxByView(current => updateViewState(current, viewKey, closeWaitBoxState));
@@ -4190,7 +4200,8 @@ function App({
                         reconnect={runReconnectsByView[paneViewKey]}
                         retry={runRetriesByView[paneViewKey]}
                         waitControls={waitControlsByView[paneViewKey]}
-                        onOpenWaitBox={(callId, selectedMessages) => openWaitBox(paneViewKey, callId, selectedMessages)}
+                        onOpenWaitBox={(callId, selectedMessages, release) =>
+                          openWaitBox(paneViewKey, callId, selectedMessages, release)}
                         waitPanel={waitPanelViewFor(pane)}
                         onCloseWaitPanel={() => closeWaitBox(paneViewKey)}
                         page={sessionPages[paneViewKey]}

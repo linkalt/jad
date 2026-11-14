@@ -33,7 +33,7 @@ import {answersOfCompactedTurns, forkPointMessage} from '../session-fork';
 import {profileMessageBusyNote, profileMessageRunLabel} from '../session-views';
 import {useActiveTranscript} from '../use-active-transcript';
 import {useRowWidth} from '../use-row-width';
-import {type WaitPanelView} from '../wait-controls';
+import {type AsyncWaitReleaseRecord, type WaitPanelView} from '../wait-controls';
 import {AssistantIdentity} from './AssistantMessage';
 import {type ComposerInsertActions, type ComposerSubmitOptions, ComposerPane} from './ComposerPane';
 import {ComposerErrorBoundary} from './ComposerErrorBoundary';
@@ -246,7 +246,11 @@ export type ViewPaneProps = {
   reconnect: RunStreamReconnectState | undefined;
   retry: RunRetryState | undefined;
   waitControls?: WaitControlsState | undefined;
-  onOpenWaitBox?: ((callId: string, selectedMessages?: string) => void) | undefined;
+  onOpenWaitBox?: ((
+    callId: string,
+    selectedMessages?: string,
+    release?: AsyncWaitReleaseRecord,
+  ) => void) | undefined;
   /**
    * The async wait conversation this pane shows on its right edge, when `App`
    * has one open for it. The stop icon of an async call in the transcript is
@@ -449,8 +453,12 @@ export function ViewPane({
   const waitControlsValue = useMemo<WaitControlsContextValue | null>(
     () => (onOpenWaitBox === undefined ? null : {
       waitControls,
-      onOpenWaitBox: (callId: string, selectedMessages?: string) => {
-        onOpenWaitBox(callId, selectedMessages);
+      onOpenWaitBox: (
+        callId: string,
+        selectedMessages?: string,
+        release?: AsyncWaitReleaseRecord,
+      ) => {
+        onOpenWaitBox(callId, selectedMessages, release);
         setPanel('wait');
       },
     }),

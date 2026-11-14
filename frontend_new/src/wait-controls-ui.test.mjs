@@ -302,7 +302,14 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
     assert.ok(activityGroupSrc.includes('variant="ghost"'));
     assert.ok(activityGroupSrc.includes('icon={<Icon icon="stop" size="xsm"'));
     assert.ok(activityGroupSrc.includes('xstyle={styles.waitStopControl}'));
-    assert.ok(activityGroupSrc.includes('toolCallItem(call, result, rowWidthPx, waitControlAction(call, callMessages))'));
+    assert.ok(
+      activityGroupSrc.includes('waitControlAction(call, callMessages, releaseRecordOf(result))'),
+      'the row reads the conversation record out of the call\'s own result',
+    );
+    // A stored session keeps no live messages: the record in the result is the
+    // only place the user's own message is left.
+    assert.ok(activityGroupSrc.includes('parseAsyncWaitReleaseRecord(result.output)'));
+    assert.ok(activityGroupSrc.includes('waitControl.onOpenWaitBox(call.callId, messages, release)'));
     assert.equal(activityGroupSrc.includes('StackItem size="fill"'), false);
     // A tight box around the glyph: its own surface and border, capped so the
     // stock icon-button square cannot leave the glyph floating in empty space.
@@ -325,7 +332,7 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
       import {Button, ChatToolCalls, HStack, Icon, IconButton, StackItem, Text, VStack} from '@astryxdesign/core';
       import * as stylex from '@stylexjs/stylex';
       import {toolGroupLayout} from ${JSON.stringify(new URL('./tool-group.ts', import.meta.url).href)};
-      import {findActiveWaitForCall, resolveAsyncCallMessages} from ${JSON.stringify(new URL('./wait-controls.ts', import.meta.url).href)};
+      import {findActiveWaitForCall, parseAsyncWaitReleaseRecord, resolveAsyncCallMessages} from ${JSON.stringify(new URL('./wait-controls.ts', import.meta.url).href)};
       import {WaitControlsContext} from ${JSON.stringify(new URL('./components/wait-controls-context.ts', import.meta.url).href)};
       import {ActivityPanelContext} from ${JSON.stringify(new URL('./components/activity-panel.ts', import.meta.url).href)};
       const styles = {groupedActivity: {}, groupHeaderCall: {}, activityTrigger: {}, groupToggle: {}, activityGroup: {}, toolCallsFlush: {}, waitStopControl: {}};
@@ -379,6 +386,38 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
       });
       const group = groupWith({action: 'wait', wait_ms: 60000, messages: 'Checking tests'});
       const silentGroup = groupWith({action: 'wait', wait_ms: 60000});
+      /** The same call once its wait is over, with what the user said back in its result. */
+      const finishedGroup = {
+        type: 'tools',
+        items: [
+          {
+            index: 0,
+            part: {
+              type: 'tool_call',
+              callId: 'c_async',
+              name: 'async',
+              partial: false,
+              arguments: JSON.stringify({action: 'wait', wait_ms: 60000}),
+            },
+          },
+          {
+            index: 1,
+            part: {
+              type: 'tool_result',
+              callId: 'c_async',
+              status: 'success',
+              output: [
+                '{"id":"c_async","status":"ok","summary":"User stopped this async wait"}',
+                '',
+                '--- INFORMATION ---',
+                'action: wait',
+                'pending: 1',
+                'conversation: {"elapsed_ms":28557,"message":"search omniroute","reason":"user_released_wait","remaining_ms":271442}',
+              ].join('\n'),
+            },
+          },
+        ],
+      };
       const waitControls = {
         turn_id: 't1',
         seq: 1,
@@ -400,7 +439,7 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
             {value: {openKey: undefined, toggle: d => panelToggles.push(d.key), update: () => {}}},
             React.createElement(
               WaitControlsContext.Provider,
-              {value: {waitControls: state, onOpenWaitBox: (callId, msg) => openedBoxes.push({callId, msg})}},
+              {value: {waitControls: state, onOpenWaitBox: (callId, msg, release) => openedBoxes.push({callId, msg, release})}},
               React.createElement(WebUiActivityGroup, {
                 group: activityGroup,
                 scope: 'live',
@@ -427,8 +466,28 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
       await React.act(() => {
         stopButton.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
-      assert.deepEqual(openedBoxes, [{callId: 'c_async', msg: 'Checking tests'}]);
+      assert.deepEqual(openedBoxes, [{callId: 'c_async', msg: 'Checking tests', release: undefined}]);
       assert.equal(panelToggles.length, 0, 'the stop icon opens the messages panel, never the tool result panel');
+
+      // A wait that is over keeps its control while its result holds the
+      // conversation: the panel is the only way back to what the user said.
+      await renderGroup({turn_id: 't1', seq: 2, active: []}, finishedGroup);
+      stopButton = stopIconButton();
+      assert.equal(stopButton.getAttribute('data-wait-messages'), 'false');
+      assert.deepEqual(openedBoxes, [{callId: 'c_async', msg: 'Checking tests', release: undefined}]);
+      await React.act(() => {
+        stopButton.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+      });
+      assert.deepEqual(openedBoxes.at(-1), {
+        callId: 'c_async',
+        msg: undefined,
+        release: {
+          reason: 'user_released_wait',
+          message: 'search omniroute',
+          elapsedMs: 28557,
+          remainingMs: 271442,
+        },
+      });
 
       // A wait with no messages yet: the same icon, unmarked, and it still opens the panel.
       await renderGroup({
@@ -442,8 +501,8 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
       await React.act(() => {
         stopButton.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
-      assert.equal(openedBoxes.length, 2);
-      assert.deepEqual(openedBoxes[1], {callId: 'c_async', msg: undefined});
+      assert.equal(openedBoxes.length, 3);
+      assert.deepEqual(openedBoxes[2], {callId: 'c_async', msg: undefined, release: undefined});
 
       // Outside WaitControlsContext (e.g. SubagentTranscript), the control does not render.
       await React.act(() =>

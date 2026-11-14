@@ -12,6 +12,8 @@ import {
   failWaitReleaseInBoxState,
   formatWaitCountdown,
   openWaitBoxForCall,
+  parseAsyncWaitReleaseRecord,
+  seedWaitThreadFromCall,
   resolveActiveWaitForBox,
   resolveAsyncCallMessages,
   settleWaitBoxOnRunEnd,
@@ -101,6 +103,96 @@ test('resolveAsyncCallMessages prefers live wait_controls state and falls back t
     resolveAsyncCallMessages({...call, partial: true}, {turn_id: 't1', seq: 1, active: []}),
     undefined,
   );
+});
+
+test('parseAsyncWaitReleaseRecord reads the conversation an async wait wrote into its result', () => {
+  // The shape the async tool renders when the user stopped a wait with a message.
+  const result = [
+    '{"id":"c-rel","status":"ok","summary":"User stopped this async wait and has a message for you: \\"How long left?\\""}',
+    '',
+    '--- INFORMATION ---',
+    'action: wait',
+    'signals: []',
+    'pending: 1',
+    'conversation: {"elapsed_ms":150,"message":"How long left?","reason":"user_released_wait","remaining_ms":9850}',
+    'latest: [{"id":"live","kind":"fake","text":"progress line 1"}]',
+    '',
+  ].join('\n');
+  assert.deepEqual(parseAsyncWaitReleaseRecord(result), {
+    reason: 'user_released_wait',
+    message: 'How long left?',
+    elapsedMs: 150,
+    remainingMs: 9850,
+  });
+
+  // A plain stop has nothing to say back: the record is still there, without a message.
+  assert.deepEqual(
+    parseAsyncWaitReleaseRecord(
+      'x\nconversation: {"elapsed_ms":50,"message":"","reason":"user_released_wait","remaining_ms":9950}\n',
+    ),
+    {reason: 'user_released_wait', message: undefined, elapsedMs: 50, remainingMs: 9950},
+  );
+
+  // A wait that ended on its own wrote no record.
+  assert.equal(parseAsyncWaitReleaseRecord('action: wait\npending: 0\nlater: []\n'), undefined);
+  assert.equal(parseAsyncWaitReleaseRecord(''), undefined);
+  // Truncated or malformed records are dropped whole, never half-read.
+  assert.equal(
+    parseAsyncWaitReleaseRecord('conversation: {"elapsed_ms":150,"message":"How long le'),
+    undefined,
+  );
+  assert.equal(parseAsyncWaitReleaseRecord('conversation: ["not","an","object"]'), undefined);
+  assert.equal(parseAsyncWaitReleaseRecord('conversation: {"message":"no reason"}'), undefined);
+});
+
+test('a finished async conversation reopens with the user message its result recorded', () => {
+  const result = [
+    '--- INFORMATION ---',
+    JSON.stringify({elapsed_ms: 28557, message: "open browser and go to google.com search `omniroute` and go to it's github page", reason: 'user_released_wait', remaining_ms: 271442}).replace(/^/, 'conversation: '),
+  ].join('\n');
+  const release = parseAsyncWaitReleaseRecord(result);
+  assert.equal(release?.reason, 'user_released_wait');
+
+  // Opening a history call: no wait state left, only the call's own message and
+  // the record of what the user said back.
+  const opened = openWaitBoxForCall(
+    undefined,
+    'c1',
+    undefined,
+    'Searching and browsing while I keep using the handles',
+    release,
+  );
+  assert.equal(opened.isOpen, true);
+  assert.equal(opened.canMessage, false);
+  assert.deepEqual(opened.thread.map(entry => [entry.role, entry.text]), [
+    ['agent', 'Searching and browsing while I keep using the handles'],
+    ['user', "open browser and go to google.com search `omniroute` and go to it's github page"],
+  ]);
+
+  // Reopening the same conversation keeps the thread it already has, once.
+  const reopened = openWaitBoxForCall(opened, 'c1', undefined, undefined, release);
+  assert.equal(reopened.thread.length, 2);
+
+  // Clicking a second finished wait in history switches to that wait's own
+  // conversation instead of keeping the first one's thread.
+  const secondRelease = parseAsyncWaitReleaseRecord(
+    'conversation: {"elapsed_ms":100,"message":"check status","reason":"user_released_wait","remaining_ms":900}\n',
+  );
+  const second = openWaitBoxForCall(reopened, 'c2', undefined, 'Running build', secondRelease);
+  assert.equal(second.callId, 'c2');
+  assert.deepEqual(second.thread.map(entry => [entry.role, entry.text]), [
+    ['agent', 'Running build'],
+    ['user', 'check status'],
+  ]);
+
+  // Only the user's message when the call carried none.
+  assert.deepEqual(
+    seedWaitThreadFromCall('c2', undefined, {...release, message: 'Status?'}).map(entry => entry.role),
+    ['user'],
+  );
+  // Nothing to seed from a release without a message, or from no release at all.
+  assert.deepEqual(seedWaitThreadFromCall('c3', 'Agent text', {...release, message: undefined}), []);
+  assert.deepEqual(seedWaitThreadFromCall('c3', 'Agent text', undefined), []);
 });
 
 test('applyWaitControlsToBoxState auto-opens once per latest_reply.seq and preserves drafts', () => {
