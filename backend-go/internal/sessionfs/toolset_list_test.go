@@ -1,6 +1,7 @@
 package sessionfs
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -143,5 +144,92 @@ func TestToolsetUsersCountsEveryToolsetOfAProfileList(t *testing.T) {
 		if len(users) != want {
 			t.Errorf("toolsetUsers(%s) = %v, want %d", id, users, want)
 		}
+	}
+}
+
+func TestDeleteToolsetRefusedWhenListedInLoadToolToolset(t *testing.T) {
+	fixture := layouttest.Write(t, layouttest.Spec{
+		Profiles: map[string]map[string]any{
+			"dev/coder": {
+				"models":        []string{"openai/default"},
+				"model_default": "openai/default",
+				"toolset":       []string{"jad/load_tool", "a/profile_only"},
+			},
+		},
+	})
+	writeToolsetFile(t, fixture, "jad/load_tool", `{"native":{"load_tool":{"toolset":["jad/decide_systemone","global:jad/scoped_target","profile:jad/own_only"]}}}`)
+	writeToolsetFile(t, fixture, "jad/decide_systemone", `{"extension":{"decide_systemone":{}}}`)
+	writeToolsetFile(t, fixture, "jad/scoped_target", `{"extension":{"web_search":{}}}`)
+	writeToolsetFile(t, fixture, "jad/own_only", `{"extension":{"web_search":{}}}`)
+	writeToolsetFile(t, fixture, "a/profile_only", grepToolsetText)
+	writeToolsetFile(t, fixture, "jad/unrelated", globToolsetText)
+	// A malformed toolset file must be skipped without blocking or failing checks.
+	writeToolsetFile(t, fixture, "bad/malformed", `{not json`)
+	writeToolsetFile(t, fixture, "bad/load_tool_shape", `{"native":{"load_tool":{"toolset":123}}}`)
+
+	layout := Layout{
+		Profiles: filepath.Join(fixture.Root, "profiles"),
+		Tools:    filepath.Join(fixture.GlobalDir, "tools"),
+	}
+	deleteByID := func(id string) error {
+		t.Helper()
+		file, err := ReadCatalogFile(layout, CatalogToolsets, id)
+		if err != nil {
+			t.Fatalf("ReadCatalogFile(%s): %v", id, err)
+		}
+		return DeleteCatalogFile(layout, nil, CatalogToolsets, id, file.ETag)
+	}
+
+	// (a) Deleting a toolset named only in another toolset's load_tool.toolset is refused and names that toolset.
+	err := deleteByID("jad/decide_systemone")
+	var refused *CatalogError
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse {
+		t.Fatalf("delete jad/decide_systemone = %v, want CatalogInUse", err)
+	}
+	wantA := `toolset "jad/decide_systemone" is needed by toolset jad/load_tool (its load_tool.toolset lists it)`
+	if refused.Message != wantA {
+		t.Fatalf("message = %q, want %q", refused.Message, wantA)
+	}
+
+	// (b) A scope-prefixed reference counts; a profile: reference does not.
+	err = deleteByID("jad/scoped_target")
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse {
+		t.Fatalf("delete jad/scoped_target = %v, want CatalogInUse", err)
+	}
+	wantB := `toolset "jad/scoped_target" is needed by toolset jad/load_tool (its load_tool.toolset lists it)`
+	if refused.Message != wantB {
+		t.Fatalf("message = %q, want %q", refused.Message, wantB)
+	}
+	if err := deleteByID("jad/own_only"); err != nil {
+		t.Fatalf("delete toolset only referenced via profile: prefix = %v", err)
+	}
+
+	// (c) A profile-only user keeps the exact existing message text.
+	err = deleteByID("a/profile_only")
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse {
+		t.Fatalf("delete a/profile_only = %v, want CatalogInUse", err)
+	}
+	wantC := `toolset "a/profile_only" is needed by profile dev/coder`
+	if refused.Message != wantC {
+		t.Fatalf("message = %q, want %q", refused.Message, wantC)
+	}
+
+	// Mixed profile and load_tool.toolset users both read clearly.
+	writeToolsetFile(t, fixture, "jad/mixed_lt", `{"native":{"load_tool":{"toolset":["a/profile_only"]}}}`)
+	err = deleteByID("a/profile_only")
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse {
+		t.Fatalf("delete a/profile_only (mixed) = %v, want CatalogInUse", err)
+	}
+	wantMixed := `toolset "a/profile_only" is needed by profile dev/coder, toolset jad/mixed_lt (its load_tool.toolset lists it)`
+	if refused.Message != wantMixed {
+		t.Fatalf("mixed message = %q, want %q", refused.Message, wantMixed)
+	}
+
+	// (d) An unrelated toolset is still deletable.
+	if err := deleteByID("jad/unrelated"); err != nil {
+		t.Fatalf("delete unrelated toolset = %v", err)
 	}
 }

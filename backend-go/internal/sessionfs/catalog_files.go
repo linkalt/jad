@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -567,6 +568,8 @@ func catalogUsers(layout Layout, roots []Root, kind CatalogKind, id, path string
 	return nil, nil
 }
 
+const toolsetUserPrefix = "toolset "
+
 func inUseMessage(kind CatalogKind, id string, users []string) string {
 	switch kind {
 	case CatalogProfiles:
@@ -574,10 +577,27 @@ func inUseMessage(kind CatalogKind, id string, users []string) string {
 	case CatalogModels:
 		return fmt.Sprintf("model %q is needed by profile %s", id, strings.Join(users, ", "))
 	case CatalogToolsets:
-		return fmt.Sprintf("toolset %q is needed by profile %s", id, strings.Join(users, ", "))
+		return fmt.Sprintf("toolset %q is needed by %s", id, formatToolsetUsers(users))
 	case CatalogSandboxes:
 		return fmt.Sprintf("sandbox template %q is named by %s", id, strings.Join(users, ", "))
 	default:
 		return fmt.Sprintf("MCP server %q is needed by toolset %s", id, strings.Join(users, ", "))
 	}
+}
+
+func formatToolsetUsers(users []string) string {
+	if !slices.ContainsFunc(users, func(user string) bool {
+		return strings.HasPrefix(user, toolsetUserPrefix)
+	}) {
+		return "profile " + strings.Join(users, ", ")
+	}
+	named := make([]string, len(users))
+	for index, user := range users {
+		if strings.HasPrefix(user, toolsetUserPrefix) {
+			named[index] = user
+		} else {
+			named[index] = "profile " + user
+		}
+	}
+	return strings.Join(named, ", ")
 }
