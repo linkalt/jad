@@ -147,6 +147,10 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 	if err != nil {
 		return SessionConfig{}, err
 	}
+	if config.NativeLoadTool != nil && len(built.loadToolDerived) > 0 {
+		config.NativeLoadTool.ToolsetLazy = built.loadToolDerived
+		config.NativeLoadTool.ToolsetLazySources = built.loadToolDerivedSources
+	}
 	if err := layout.checkPrivateDocuments(entry.ID(), entry.Path, config); err != nil {
 		return SessionConfig{}, err
 	}
@@ -322,6 +326,8 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 				err = configError("%s: tools.native.profile_message is not allowed in a toolset used by an agent (toolset %s); a sub-agent cannot message a profile", c.sessionPath, strings.Join(agent.Toolset, ", "))
 			} else if err == nil && derived.NativeLoadTool != nil && len(derived.NativeLoadTool.Lazy) > 0 {
 				err = configError("%s: tools.native.load_tool.lazy lists %d tool(s) in a toolset used by an agent (toolset %s), but a sub-agent uses the lazy list of the profile that owns it: remove lazy from this toolset's load_tool, or name another toolset for the agent", c.sessionPath, len(derived.NativeLoadTool.Lazy), strings.Join(agent.Toolset, ", "))
+			} else if err == nil && derived.NativeLoadTool != nil && len(derived.NativeLoadTool.Toolset) > 0 {
+				err = configError("%s: tools.native.load_tool.toolset lists %d toolset(s) in a toolset used by an agent (toolset %s), but a sub-agent uses the lazy tools of the profile that owns it: remove toolset from this toolset's load_tool, or name another toolset for the agent", c.sessionPath, len(derived.NativeLoadTool.Toolset), strings.Join(agent.Toolset, ", "))
 			} else if err == nil {
 				derived.NativeSubagent = nil
 				// Copy the owner's allow/deny (ProfileTools), not the agent toolset's. The
@@ -598,6 +604,11 @@ type layoutCompose struct {
 	sessionLayer map[string]json.RawMessage
 	// profileID is the selected profile, whose private folders its sandboxes show.
 	profileID string
+	// loadToolDerived and loadToolDerivedSources are the lazy entries derived from
+	// tools.native.load_tool.toolset during compose and the first load_tool toolset ID that
+	// declared each entry.
+	loadToolDerived        []string
+	loadToolDerivedSources map[string]string
 }
 
 func (c *layoutCompose) warn(format string, args ...any) {
@@ -618,6 +629,8 @@ func (c *layoutCompose) warnSkipped(scanned *catalog.Catalog) {
 // holds the file of each model ID the profile may use. Non-empty toolsets replace the
 // profile's own toolsets, which is how the toolsets an agent names are read.
 func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[string]json.RawMessage, map[string]string, error) {
+	c.loadToolDerived = nil
+	c.loadToolDerivedSources = nil
 	c.scans.noteFile(selected.Path)
 	verdict := c.judged.verdicts[selected.ID()]
 	profile := verdict.file
@@ -675,7 +688,7 @@ func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[
 		delete(setting, "statecontext")
 	}
 	if len(toolsets) > 0 {
-		if err := c.addToolsets(setting, toolsets, selected.Path, defaultEnvFile, owner); err != nil {
+		if err := c.addToolsets(setting, toolsets, selected.Path, defaultEnvFile, owner, owner != ""); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -833,16 +846,32 @@ func (c *layoutCompose) addProfileFields(entry map[string]any, profileID, profil
 
 // loadedToolset is one toolset file read for a compose: its ID, file and content.
 type loadedToolset struct {
-	id      string
-	path    string
-	toolset layoutToolsetFile
+	id           string
+	path         string
+	toolset      layoutToolsetFile
+	fromLoadTool bool
+}
+
+func (c *layoutCompose) noteDerivedLazy(entry, toolsetID string) {
+	if slices.Contains(c.loadToolDerived, entry) {
+		return
+	}
+	c.loadToolDerived = append(c.loadToolDerived, entry)
+	if c.loadToolDerivedSources == nil {
+		c.loadToolDerivedSources = make(map[string]string)
+	}
+	c.loadToolDerivedSources[entry] = toolsetID
 }
 
 // addToolsets puts the native settings, MCP servers and hooks of the toolsets into the
 // setting. Each toolset is "<category>/<name>" under tools/; the first listed wins a clash.
 // owner is the profile whose own toolsets (profile:<id>) the list may name, composed with their
-// bases (phase 3c.3); "" for a list that names shared toolsets only.
-func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []string, profilePath string, defaultEnvFile json.RawMessage, owner string) error {
+// bases (phase 3c.3); "" for a list that names shared toolsets only. When expandLoadTool is
+// true, tools.native.load_tool.toolset from the first toolset carrying native.load_tool is
+// resolved and appended after the profile's toolsets.
+func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []string, profilePath string, defaultEnvFile json.RawMessage, owner string, expandLoadTool bool) error {
+	c.loadToolDerived = nil
+	c.loadToolDerivedSources = nil
 	own, err := c.layout.profileToolsets(c.scans, owner)
 	if err != nil {
 		return configError("%s: %v", profilePath, err)
@@ -852,6 +881,7 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 		c.warn("%s", note)
 	}
 	loaded := make([]loadedToolset, 0, len(ids))
+	loadedPaths := make(map[string]bool, len(ids))
 	anyOwn := false
 	for _, id := range ids {
 		entry, err := own.catalog.Lookup(id)
@@ -867,14 +897,58 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 			return err
 		}
 		anyOwn = anyOwn || own.own(entry.Path)
+		loadedPaths[entry.Path] = true
 		loaded = append(loaded, loadedToolset{id: id, path: entry.Path, toolset: toolset})
 	}
-	err = c.applyToolsets(setting, loaded, defaultEnvFile)
-	if anyOwn {
-		// The error may name an own toolset file (hooks given twice, a missing MCP server).
-		return ownToolsetError(err)
+	wrapOwn := func(err error) error {
+		if anyOwn {
+			return ownToolsetError(err)
+		}
+		return err
 	}
-	return err
+	if expandLoadTool {
+		for _, item := range loaded {
+			raw, hasLoadTool := item.toolset.Native[LoadToolName]
+			if !hasLoadTool {
+				continue
+			}
+			extraIDs, err := loadToolToolsetIDs(raw, item.path)
+			if err != nil {
+				return wrapOwn(err)
+			}
+			for index, id := range extraIDs {
+				if slices.Contains(ids, id) {
+					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, id, item.id))
+				}
+				entry, err := own.catalog.Lookup(id)
+				if err != nil {
+					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d]: %v", profilePath, index, err))
+				}
+				if loadedPaths[entry.Path] {
+					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, id, item.id))
+				}
+				c.scans.noteFile(entry.Path)
+				toolset, err := own.toolset(entry.Path)
+				if err != nil && own.own(entry.Path) {
+					return keepOwnToolsetMark(err, configError("%s: tools.native.load_tool.toolset[%d] %s: %v", profilePath, index, id, err))
+				}
+				if err != nil {
+					return wrapOwn(err)
+				}
+				anyOwn = anyOwn || own.own(entry.Path)
+				if len(toolset.Native) > 0 {
+					return wrapOwn(configError("%s: toolset %s (in %s tools.native.load_tool.toolset[%d]) cannot set native tools: native tools are never lazy", profilePath, id, item.id, index))
+				}
+				if len(toolset.Hooks) > 0 {
+					return wrapOwn(configError("%s: toolset %s (in %s tools.native.load_tool.toolset[%d]) cannot set hooks: hooks are session-wide", profilePath, id, item.id, index))
+				}
+				loaded = append(loaded, loadedToolset{id: id, path: entry.Path, toolset: toolset, fromLoadTool: true})
+			}
+			break
+		}
+	}
+	err = c.applyToolsets(setting, loaded, defaultEnvFile)
+	return wrapOwn(err)
 }
 
 // applyToolset puts one decoded toolset into the setting; path names its file in errors.
@@ -921,6 +995,9 @@ func (c *layoutCompose) applyToolsets(setting map[string]json.RawMessage, loaded
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(item.toolset.Extension)) {
+			if item.fromLoadTool {
+				c.noteDerivedLazy(name, item.id)
+			}
 			if owner, taken := extensionOwner[name]; taken {
 				c.warn("extension tool %s is in toolsets %s and %s; using the one from %s", name, owner, item.id, owner)
 				continue
@@ -945,6 +1022,9 @@ func (c *layoutCompose) applyToolsets(setting map[string]json.RawMessage, loaded
 		}
 		for _, server := range own {
 			serverID, _ := server["id"].(string)
+			if item.fromLoadTool && serverID != "" {
+				c.noteDerivedLazy("mcp:"+serverID+":*", item.id)
+			}
 			if owner, taken := serverOwner[serverID]; taken {
 				c.warn("MCP server %s is in toolsets %s and %s; using the one from %s", serverID, owner, item.id, owner)
 				continue
