@@ -40,14 +40,15 @@ func TestNativeAsyncSettingsEmptyObjectUsesDefaults(t *testing.T) {
 }
 
 func TestNativeAsyncSettingsEveryKeyOverridesAndNullKeepsDefault(t *testing.T) {
-	settings, err := normalizeAsync(t, `{"native":{"async":{"max_handles":3,"max_handles_total":9,"default_block_ms":5,"max_block_ms":50,"default_wait_ms":6,"max_wait_ms":60,"wait_max_signals":4,"list_default_limit":5,"list_max_limit":25,"summary_max_bytes":100,"status_summary_max_bytes":200,"response_max_bytes":4000,"keep_finished":7,"retention_days":0,"unread_max":8,"unread_ttl_days":0,"stop_wait_ms":0,"sse_max_ids":4,"index_flush_ms":0,"peer_check_ms":0}}}`)
+	settings, err := normalizeAsync(t, `{"native":{"async":{"max_handles":3,"max_handles_total":9,"default_block_ms":5,"max_block_ms":50,"default_wait_ms":6,"max_wait_ms":60,"wait_max_signals":4,"list_default_limit":5,"list_max_limit":25,"summary_max_bytes":100,"status_summary_max_bytes":200,"response_max_bytes":4000,"keep_finished":7,"retention_days":0,"unread_max":8,"unread_ttl_days":0,"stop_wait_ms":0,"sse_max_ids":4,"index_flush_ms":0,"peer_check_ms":0,"waiting_conversation":{"enabled":false,"min_wait_ms":10}}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := asyncmgr.Config{MaxHandles: 3, MaxHandlesTotal: 9, DefaultBlockMs: 5, MaxBlockMs: 50, DefaultWaitMs: 6, MaxWaitMs: 60,
 		WaitMaxSignals: 4, ListDefaultLimit: 5, ListMaxLimit: 25, SummaryMaxBytes: 100, StatusSummaryBytes: 200, ResponseMaxBytes: 4000,
 		KeepFinished: 7, RetentionDays: 0, UnreadMax: 8, UnreadTTLDays: 0, StopWaitMs: 0, SSEMaxIDs: 4,
-		LatestBytes: 500, LatestLines: 3, LatestTotalBytes: 2000, LatestValueBytes: 80, LatestScanMaxBytes: 8 << 20}
+		LatestBytes: 500, LatestLines: 3, LatestTotalBytes: 2000, LatestValueBytes: 80, LatestScanMaxBytes: 8 << 20,
+		WaitingConversation: asyncmgr.WaitingConversationConfig{Enabled: false, MinWaitMs: 10}}
 	if settings.Config != want {
 		t.Fatalf("config = %+v, want %+v", settings.Config, want)
 	}
@@ -164,5 +165,97 @@ func TestNativeAsyncSettingsAcceptsTheMaximumDayCounts(t *testing.T) {
 	}
 	if settings.Config.RetentionDays != 100000 || settings.Config.UnreadTTLDays != 100000 {
 		t.Fatalf("days = %d/%d", settings.Config.RetentionDays, settings.Config.UnreadTTLDays)
+	}
+}
+
+func TestNativeAsyncSettingsWaitingConversation(t *testing.T) {
+	defaults, err := normalizeAsync(t, `{"native":{"async":{}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !defaults.Config.WaitingConversation.Enabled || defaults.Config.WaitingConversation.MinWaitMs != 30_000 {
+		t.Fatalf("default waiting_conversation = %+v", defaults.Config.WaitingConversation)
+	}
+
+	// Null object and null fields preserve defaults.
+	for _, body := range []string{
+		`{"native":{"async":{"waiting_conversation":null}}}`,
+		`{"native":{"async":{"waiting_conversation":{}}}}`,
+		`{"native":{"async":{"waiting_conversation":{"enabled":null,"min_wait_ms":null}}}}`,
+	} {
+		got, err := normalizeAsync(t, body)
+		if err != nil {
+			t.Fatalf("%s: err = %v", body, err)
+		}
+		if got.Config.WaitingConversation != (asyncmgr.WaitingConversationConfig{Enabled: true, MinWaitMs: 30_000}) {
+			t.Fatalf("%s: got %+v", body, got.Config.WaitingConversation)
+		}
+	}
+
+	// Lowering max_wait_ms without overriding min_wait_ms remains valid.
+	lowMax, err := normalizeAsync(t, `{"native":{"async":{"max_wait_ms":5000}}}`)
+	if err != nil {
+		t.Fatalf("low max_wait_ms without min_wait_ms: %v", err)
+	}
+	if lowMax.Config.MaxWaitMs != 5000 || lowMax.Config.WaitingConversation.MinWaitMs != 30_000 {
+		t.Fatalf("low max_wait_ms config = %+v", lowMax.Config)
+	}
+
+	// Raising max_wait_ms allows min_wait_ms up to maxToolTimeoutMs (6 hours).
+	sixHours, err := normalizeAsync(t, `{"native":{"async":{"max_wait_ms":21600000,"waiting_conversation":{"min_wait_ms":21600000}}}}`)
+	if err != nil {
+		t.Fatalf("6h min_wait_ms: %v", err)
+	}
+	if sixHours.Config.WaitingConversation.MinWaitMs != 21_600_000 {
+		t.Fatalf("6h min_wait_ms = %d", sixHours.Config.WaitingConversation.MinWaitMs)
+	}
+
+	// Zero min_wait_ms and disabled with large min_wait_ms are valid.
+	zeroMin, err := normalizeAsync(t, `{"native":{"async":{"waiting_conversation":{"min_wait_ms":0}}}}`)
+	if err != nil || zeroMin.Config.WaitingConversation.MinWaitMs != 0 || !zeroMin.Config.WaitingConversation.Enabled {
+		t.Fatalf("zero min_wait_ms = %+v, err = %v", zeroMin, err)
+	}
+	disabledHigh, err := normalizeAsync(t, `{"native":{"async":{"waiting_conversation":{"enabled":false,"min_wait_ms":300000}}}}`)
+	if err != nil || disabledHigh.Config.WaitingConversation.Enabled || disabledHigh.Config.WaitingConversation.MinWaitMs != 300000 {
+		t.Fatalf("disabled high min_wait_ms = %+v, err = %v", disabledHigh, err)
+	}
+
+	bad := map[string]string{
+		"not an object":        `{"native":{"async":{"waiting_conversation":[]}}}`,
+		"unknown key":          `{"native":{"async":{"waiting_conversation":{"min_wait":30000}}}}`,
+		"enabled string":       `{"native":{"async":{"waiting_conversation":{"enabled":"true"}}}}`,
+		"min_wait_ms negative": `{"native":{"async":{"waiting_conversation":{"min_wait_ms":-1}}}}`,
+		"min_wait_ms over 6h":  `{"native":{"async":{"waiting_conversation":{"min_wait_ms":21600001}}}}`,
+		"min_wait_ms string":   `{"native":{"async":{"waiting_conversation":{"min_wait_ms":"30000"}}}}`,
+		"min_wait_ms > max":    `{"native":{"async":{"waiting_conversation":{"enabled":true,"min_wait_ms":150000}}}}`,
+	}
+	for name, body := range bad {
+		if _, err := normalizeAsync(t, body); err == nil {
+			t.Errorf("%s: accepted %s", name, body)
+		}
+	}
+	if _, err := normalizeAsync(t, `{"native":{"async":{"waiting_conversation":{"min_wait":1}}}}`); err == nil || !strings.Contains(err.Error(), "min_wait_ms") {
+		t.Fatalf("typo error = %v, want suggestion for min_wait_ms", err)
+	}
+
+	settingSchema := compileSchema(t, "setting.schema.json")
+	toolsetSchema := compileSchema(t, "toolset.schema.json")
+	validDoc := `{"tools":{"native":{"async":{"waiting_conversation":{"enabled":true,"min_wait_ms":30000}}}}}`
+	if !schemaAccepts(t, settingSchema, validDoc) {
+		t.Errorf("setting.schema.json rejected %s", validDoc)
+	}
+	validToolset := `{"schema_version":1,"native":{"async":{"waiting_conversation":{"enabled":false,"min_wait_ms":0}}}}`
+	if !schemaAccepts(t, toolsetSchema, validToolset) {
+		t.Errorf("toolset.schema.json rejected %s", validToolset)
+	}
+	for _, invalidDoc := range []string{
+		`{"tools":{"native":{"async":{"waiting_conversation":{"nope":1}}}}}`,
+		`{"tools":{"native":{"async":{"waiting_conversation":{"enabled":"yes"}}}}}`,
+		`{"tools":{"native":{"async":{"waiting_conversation":{"min_wait_ms":-1}}}}}`,
+		`{"tools":{"native":{"async":{"waiting_conversation":{"min_wait_ms":21600001}}}}}`,
+	} {
+		if schemaAccepts(t, settingSchema, invalidDoc) {
+			t.Errorf("setting.schema.json accepted %s", invalidDoc)
+		}
 	}
 }

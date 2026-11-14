@@ -16,6 +16,8 @@ type WaitResult struct {
 	Pending int
 	// Dropped counts unread signals lost to the unread cap or TTL since the last report.
 	Dropped int
+	// Released is true when WaitWithRelease ended because the release channel fired.
+	Released bool
 }
 
 // Wait returns as soon as the owner has at least one unread signal, and then returns all
@@ -25,6 +27,14 @@ type WaitResult struct {
 // with wait <= 0, it returns at once. A cancelled ctx returns ctx.Err() and consumes
 // nothing.
 func (m *Manager) Wait(ctx context.Context, owner string, ids []string, wait time.Duration) (WaitResult, error) {
+	return m.WaitWithRelease(ctx, owner, ids, wait, nil, nil)
+}
+
+// WaitWithRelease behaves like Wait, and also wakes when release is closed or receives
+// while blocking. When release fires, it drains any ready signals under ioMu/mu, sets
+// result.Released = true, and returns without stopping live handles. If onWait is non-nil,
+// it is called once outside locks only when genuinely entering the blocking select.
+func (m *Manager) WaitWithRelease(ctx context.Context, owner string, ids []string, wait time.Duration, release <-chan struct{}, onWait func()) (WaitResult, error) {
 	m.endDeadForeign()
 	var scope map[string]struct{}
 	var unknown error
@@ -53,6 +63,7 @@ func (m *Manager) Wait(ctx context.Context, owner string, ids []string, wait tim
 			timer.Stop()
 		}
 	}()
+	waited := false
 	// A delivery holds ioMu from the pop until the signals are marked read on disk, so Close
 	// cannot shut the folder between them and deliver them again after a restart.
 	for {
@@ -84,6 +95,12 @@ func (m *Manager) Wait(ctx context.Context, owner string, ids []string, wait tim
 		changed := m.changed
 		m.mu.Unlock()
 		m.ioMu.Unlock()
+		if !waited {
+			waited = true
+			if onWait != nil {
+				onWait()
+			}
+		}
 		if timer == nil {
 			timer = time.NewTimer(wait)
 			timeout = timer.C
@@ -94,23 +111,38 @@ func (m *Manager) Wait(ctx context.Context, owner string, ids []string, wait tim
 			if m.beforeWaitTimeout != nil {
 				m.beforeWaitTimeout()
 			}
-			for {
-				m.ioMu.Lock()
-				m.mu.Lock()
-				if err := ctx.Err(); err != nil {
-					m.mu.Unlock()
-					m.ioMu.Unlock()
-					return WaitResult{}, err
-				}
-				result, flips = m.popLocked(owner, scope)
-				m.mu.Unlock()
-				if !m.deliverIOLocked(&result, flips) {
-					result.Dropped = m.takeDropped(owner)
-					return result, nil
-				}
+			return m.drainWaitResult(ctx, owner, scope, false)
+		case <-release:
+			if m.beforeWaitRelease != nil {
+				m.beforeWaitRelease()
 			}
+			return m.drainWaitResult(ctx, owner, scope, true)
 		case <-ctx.Done():
 			return WaitResult{}, ctx.Err()
+		}
+	}
+}
+
+func (m *Manager) drainWaitResult(ctx context.Context, owner string, scope map[string]struct{}, released bool) (WaitResult, error) {
+	for {
+		m.ioMu.Lock()
+		m.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			m.mu.Unlock()
+			m.ioMu.Unlock()
+			return WaitResult{}, err
+		}
+		if m.closed {
+			m.mu.Unlock()
+			m.ioMu.Unlock()
+			return WaitResult{}, ErrClosed
+		}
+		result, flips := m.popLocked(owner, scope)
+		m.mu.Unlock()
+		if !m.deliverIOLocked(&result, flips) {
+			result.Released = released
+			result.Dropped = m.takeDropped(owner)
+			return result, nil
 		}
 	}
 }

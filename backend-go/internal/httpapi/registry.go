@@ -329,6 +329,17 @@ type activeRun struct {
 	// later. nil until the session has handles to report. Guarded by mu.
 	asyncState *AsyncState
 
+	// Wait-control state for eligible main-run async.wait calls. Guarded by mu.
+	waitSeq                 uint64
+	waitReplySeq            uint64
+	awaitingReply           bool
+	latestWaitReply         *WaitControlReply
+	waitEntries             map[string]*waitControlEntry
+	activeWaitOrder         []string
+	waitCallMessages        map[string]string
+	waitReleaseReceipts     map[string]waitReleaseReceipt
+	waitReleaseReceiptOrder []string
+
 	// liveImages holds the decoded inline images of the run's tool results by call id,
 	// served by the live image route. Guarded by mu.
 	liveImages map[string][]SessionImage
@@ -629,6 +640,11 @@ func (r *activeRun) beginSubscribe() *pendingSubscribe {
 			pending.state = append(pending.state, event)
 		}
 	}
+	if r.waitSeq > 0 {
+		if event, err := makeSSEEvent("wait_controls", r.waitControlsPayloadLocked()); err == nil {
+			pending.state = append(pending.state, event)
+		}
+	}
 	if r.latestUsage != nil {
 		pending.state = append(pending.state, *r.latestUsage)
 	}
@@ -863,6 +879,13 @@ func (r *activeRun) finish(status string, terminal []streamEvent) {
 		r.mu.Unlock()
 		return
 	}
+	for _, entry := range r.waitEntries {
+		if entry.state == waitStateActive {
+			entry.state = waitStateSettled
+		}
+	}
+	r.activeWaitOrder = nil
+	r.awaitingReply = false
 	r.status = status
 	if r.source == "" {
 		r.registry.running.Add(-1)

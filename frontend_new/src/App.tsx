@@ -8,13 +8,14 @@ import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {type ActivityNotification, type NewActivityNotification, hasUnreadActivityError, isRunOutcomeUnknown, markActivityNotificationsRead, prependActivityNotification, runOutcomeUnknownNotification, unreadActivityNotificationCount} from './activity-notifications';
-import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WebUiInteraction, type WebUiMessage, type WebUiPart, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, resetSession, SettingsRequestError, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
+import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, type WebUiPart, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, SettingsRequestError, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
 import {createCoalescedRefresh} from './coalesced-refresh';
 import {type ColorScheme} from './color-scheme';
 import {FrontCompactionIcon, ResetChatIcon, StateContextIcon} from './components/AppIcons';
 import {CheckpointPanel} from './components/CheckpointPanel';
 import {type ComposerInsertActions} from './components/ComposerPane';
 import {DraftRequestDrawer} from './components/DraftRequestDrawer';
+import {WaitMessagesDrawer} from './components/WaitMessagesDrawer';
 import {FoldedPane} from './components/FoldedPane';
 import {LazyLoadBoundary} from './components/LazyLoadBoundary';
 import {PaneColumn} from './components/PaneColumn';
@@ -67,6 +68,18 @@ import {readCollapsedGroups, readStoredPanes, readStoredViews, writeCollapsedGro
 import {shouldSkipTranscriptLoad} from './transcript-load-policy';
 import {removeViewKeys, removedViewKeys} from './view-cache';
 import {canAttachRunToView, recordOwnedRunTurn, updateViewState} from './view-state';
+import {
+  applyWaitControlsToBoxState,
+  closeWaitBoxState,
+  completeWaitReleaseInBoxState,
+  createWaitReleaseRequestId,
+  failWaitReleaseInBoxState,
+  openWaitBoxForCall,
+  resolveActiveWaitForBox,
+  settleWaitBoxOnRunEnd,
+  validateWaitReleaseMessage,
+  type WaitBoxViewState,
+} from './wait-controls';
 
 const styles = stylex.create({
   shell: {
@@ -494,6 +507,15 @@ function App({
     useState<Record<string, RunStreamReconnectState>>({});
   const [interactionUiByView, setInteractionUiByView] =
     useState<Record<string, InteractionUiState>>({});
+  const [waitControlsByView, setWaitControlsByView] =
+    useState<Record<string, WaitControlsState>>({});
+  const [waitBoxByView, setWaitBoxByView] =
+    useState<Record<string, WaitBoxViewState>>({});
+  const waitControlsByViewRef = useRef(waitControlsByView);
+  waitControlsByViewRef.current = waitControlsByView;
+  const waitBoxByViewRef = useRef(waitBoxByView);
+  waitBoxByViewRef.current = waitBoxByView;
+  const releasingWaitRefs = useRef(new Set<string>());
   const updateInteractionUiForView = useCallback((
     viewKey: string,
     update: (current: InteractionUiState) => InteractionUiState,
@@ -777,6 +799,98 @@ function App({
     extendingInteractionRefs.current.delete(viewKey);
     stoppedHereViewKeysRef.current.delete(viewKey);
     setInteractionUiByView(current => updateViewState(current, viewKey, () => undefined));
+  }, []);
+  const recordWaitControls = useCallback((
+    viewKey: string,
+    turnId: string,
+    state: WaitControlsState,
+  ) => {
+    if (activeRunTurnRefs.current.get(viewKey) !== turnId) return;
+    setWaitControlsByView(current => updateViewState(current, viewKey, existing => {
+      if (existing !== undefined && existing.turn_id === state.turn_id && state.seq < existing.seq) {
+        return existing;
+      }
+      return state;
+    }));
+    setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
+      applyWaitControlsToBoxState(existing, state),
+    ));
+  }, []);
+  const clearWaitControlsForView = useCallback((viewKey: string, opts?: {resetBox?: boolean}) => {
+    setWaitControlsByView(current => updateViewState(current, viewKey, () => undefined));
+    if (opts?.resetBox) {
+      releasingWaitRefs.current.delete(viewKey);
+      setWaitBoxByView(current => updateViewState(current, viewKey, () => undefined));
+      return;
+    }
+    setWaitBoxByView(current => updateViewState(current, viewKey, settleWaitBoxOnRunEnd));
+  }, []);
+  const openWaitBox = useCallback((viewKey: string, callId: string, selectedMessages?: string) => {
+    setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
+      openWaitBoxForCall(existing, callId, waitControlsByViewRef.current[viewKey], selectedMessages),
+    ));
+  }, []);
+  const closeWaitBox = useCallback((viewKey: string) => {
+    setWaitBoxByView(current => updateViewState(current, viewKey, closeWaitBoxState));
+  }, []);
+  const setWaitBoxDraft = useCallback((viewKey: string, draft: string) => {
+    setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
+      existing === undefined ? undefined : {...existing, draft, error: null},
+    ));
+  }, []);
+  const releaseWaitForView = useCallback((
+    target: {viewKey: string; session: Session | undefined; title: string},
+    waitId: string,
+  ) => {
+    const viewKey = target.viewKey;
+    const session = target.session;
+    const profile = profileOfViewKey(viewKey);
+    if (session === undefined || !session.sessionRef) {
+      return;
+    }
+    if (releasingWaitRefs.current.has(viewKey)) {
+      return;
+    }
+    const box = waitBoxByViewRef.current[viewKey];
+    const checked = validateWaitReleaseMessage(box?.draft ?? '', appConfig.wait_release_message_max_bytes);
+    if (!checked.ok) {
+      setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
+        failWaitReleaseInBoxState(existing, checked.error),
+      ));
+      return;
+    }
+    const requestId = createWaitReleaseRequestId();
+    releasingWaitRefs.current.add(viewKey);
+    setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
+      existing === undefined ? undefined : {...existing, isSubmitting: true, error: null},
+    ));
+    const signal = AbortSignal.timeout(appConfig.wait_release_timeout_ms);
+    void releaseSessionRunWait(
+      session.sessionRef,
+      {
+        wait_id: waitId,
+        request_id: requestId,
+        ...(checked.message === undefined ? {} : {message: checked.message}),
+      },
+      profile,
+      signal,
+    ).then(() => {
+      setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
+        completeWaitReleaseInBoxState(existing, waitId, requestId, checked.message),
+      ));
+      setWaitControlsByView(current => updateViewState(current, viewKey, existing =>
+        existing === undefined
+          ? undefined
+          : {...existing, active: existing.active.filter(entry => entry.wait_id !== waitId)},
+      ));
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : String(error);
+      setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
+        failWaitReleaseInBoxState(existing, message),
+      ));
+    }).finally(() => {
+      releasingWaitRefs.current.delete(viewKey);
+    });
   }, []);
   const activeSessionIdRef = useRef<string>(activeSessionId);
   const activeViewKeyRef = useRef<string>(activeViewKey);
@@ -1247,10 +1361,12 @@ function App({
     setStreamingMessageForView(viewKey, null);
     clearRunInteraction(viewKey);
     clearInteractionUiForView(viewKey);
+    clearWaitControlsForView(viewKey);
     setRunRunningForView(viewKey, false);
   }, [
     clearInteractionUiForView,
     clearRunInteraction,
+    clearWaitControlsForView,
     setRunRunningForView,
     setStreamingMessageForView,
   ]);
@@ -1782,6 +1898,7 @@ function App({
       setStreamingMessageForView(sessionId, null);
       clearRunInteraction(sessionId);
       clearInteractionUiForView(sessionId);
+      clearWaitControlsForView(sessionId, {resetBox: true});
 
       const controller = new AbortController();
       runAbortRefs.current.set(sessionId, controller);
@@ -1800,6 +1917,7 @@ function App({
         onHookReport: (turnId, report) =>
           recordHookReport(sessionId, target.title, turnId, report),
         onProviderRetry: (turnId, wait) => recordRunRetry(sessionId, turnId, wait),
+        onWaitControls: (turnId, state) => recordWaitControls(sessionId, turnId, state),
         onReconnecting: state => recordRunReconnect(sessionId, controller, state),
         onMessage: message => {
           setStreamingMessageForView(sessionId, message);
@@ -1892,6 +2010,7 @@ function App({
           attachedRunViewKeysRef.current.delete(sessionId);
           clearRunInteraction(sessionId);
           clearInteractionUiForView(sessionId);
+          clearWaitControlsForView(sessionId);
           setStreamingMessageForView(sessionId, null);
           setRunRunningForView(sessionId, false);
           // The committed transcript is authoritative now: refresh instead of
@@ -1917,6 +2036,8 @@ function App({
       recordRunReconnect,
       clearRunInteraction,
       clearInteractionUiForView,
+      clearWaitControlsForView,
+      recordWaitControls,
       setRunRunningForView,
       setStreamingMessageForView,
       updateViewSessionRecord,
@@ -1952,6 +2073,7 @@ function App({
       setStreamingMessageForView(sessionId, null);
       clearRunInteraction(sessionId);
       clearInteractionUiForView(sessionId);
+      clearWaitControlsForView(sessionId);
       recordRunStarted(sessionId, turnId);
 
       void attachSessionRun(sessionRef, {
@@ -1966,6 +2088,8 @@ function App({
           recordHookReport(sessionId, sessionTitle, reportTurnId, report),
         onProviderRetry: (pendingTurnId, wait) =>
           recordRunRetry(sessionId, pendingTurnId, wait),
+        onWaitControls: (pendingTurnId, state) =>
+          recordWaitControls(sessionId, pendingTurnId, state),
         onReconnecting: state => recordRunReconnect(sessionId, controller, state),
         onMessage: message => setStreamingMessageForView(sessionId, message),
         onDelta: (messageId, index, append) =>
@@ -2042,6 +2166,7 @@ function App({
           attachedRunViewKeysRef.current.delete(sessionId);
           clearRunInteraction(sessionId);
           clearInteractionUiForView(sessionId);
+          clearWaitControlsForView(sessionId);
           setStreamingMessageForView(sessionId, null);
           setRunRunningForView(sessionId, false);
           // The committed transcript is authoritative now: let the poll replace
@@ -2054,6 +2179,8 @@ function App({
       applyRunPart,
       clearInteractionUiForView,
       clearRunInteraction,
+      clearWaitControlsForView,
+      recordWaitControls,
       recordNotification,
       recordInteractionEnd,
       recordHookReport,
@@ -2995,6 +3122,29 @@ function App({
    * confirmation stays in the pane that asked for it and its buttons act on that
    * pane's conversation, whichever pane holds focus.
    */
+  const waitMessagesDrawerFor = (target: {viewKey: string; session: Session | undefined; title: string}) => {
+    const box = waitBoxByView[target.viewKey];
+    if (box === undefined || !box.isOpen) {
+      return undefined;
+    }
+    const waitControls = waitControlsByView[target.viewKey];
+    const activeWait = resolveActiveWaitForBox(box, waitControls);
+    const callMessages = box.callId === undefined
+      ? undefined
+      : waitControls?.call_messages?.[box.callId] ?? activeWait?.messages;
+    return (
+      <WaitMessagesDrawer
+        box={box}
+        activeWait={activeWait}
+        callMessages={callMessages}
+        maxMessageBytes={appConfig.wait_release_message_max_bytes}
+        deadlineTickMs={appConfig.wait_control_deadline_tick_ms}
+        onChangeDraft={value => setWaitBoxDraft(target.viewKey, value)}
+        onSubmitRelease={waitId => releaseWaitForView(target, waitId)}
+        onClose={() => closeWaitBox(target.viewKey)}
+      />
+    );
+  };
   const paneCommandDrawer = (pane: ReturnType<typeof paneView>): ReactNode => {
     if (pane.session === undefined) {
       return undefined;
@@ -3317,6 +3467,7 @@ function App({
    */
   const paneComposerChrome = (pane: ReturnType<typeof paneView>): ReactNode =>
     interactionDrawerFor({viewKey: pane.viewKey, session: pane.session, title: pane.label}) ??
+    waitMessagesDrawerFor({viewKey: pane.viewKey, session: pane.session, title: pane.label}) ??
     paneCommandDrawer(pane) ??
     paneInfoDrawer(pane);
   /**
@@ -3867,6 +4018,8 @@ function App({
                         streamingMessage={pane.streamingMessage}
                         reconnect={runReconnectsByView[paneViewKey]}
                         retry={runRetriesByView[paneViewKey]}
+                        waitControls={waitControlsByView[paneViewKey]}
+                        onOpenWaitBox={(callId, selectedMessages) => openWaitBox(paneViewKey, callId, selectedMessages)}
                         page={sessionPages[paneViewKey]}
                         isFrontCompactionSelectionMode={pane.isFrontCompactionSelectionMode}
                         isFrontCompactionConfirmationOpen={pane.isFrontCompactionConfirmationOpen}

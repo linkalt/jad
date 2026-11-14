@@ -74,6 +74,9 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 	if run.canRequestInteraction() && run.interactions != nil {
 		toolExecution.RequestInteraction = run.interactions.Request
 	}
+	if run.canWaitControl() {
+		toolExecution.WaitControl = run.waitControlHandler()
+	}
 	normalizedRun := webui.NewStreamingRun(run.turnID, timestamp)
 	normalizedRun.SetHostedRawLimit(h.maxInlinePartBytes)
 	emitter := newMessageStreamEmitter(h.toolStreamInterval, run.publishMessage)

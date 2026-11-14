@@ -11,21 +11,26 @@ import (
 )
 
 func TestDefaultConfigIsValid(t *testing.T) {
-	if err := DefaultConfig().Validate(); err != nil {
+	cfg := DefaultConfig()
+	if err := cfg.Validate(); err != nil {
 		t.Fatalf("DefaultConfig().Validate() = %v", err)
+	}
+	if !cfg.WaitingConversation.Enabled || cfg.WaitingConversation.MinWaitMs != 30_000 {
+		t.Fatalf("DefaultConfig().WaitingConversation = %+v, want {Enabled:true MinWaitMs:30000}", cfg.WaitingConversation)
 	}
 }
 
 func TestConfigValidateRejectsBadBounds(t *testing.T) {
 	cases := map[string]func(*Config){
-		"zero handles":       func(c *Config) { c.MaxHandles = 0 },
-		"block order":        func(c *Config) { c.MaxBlockMs = c.DefaultBlockMs - 1 },
-		"wait order":         func(c *Config) { c.MaxWaitMs = c.DefaultWaitMs - 1 },
-		"list order":         func(c *Config) { c.ListMaxLimit = c.ListDefaultLimit - 1 },
-		"status below entry": func(c *Config) { c.StatusSummaryBytes = c.SummaryMaxBytes - 1 },
-		"budget too small":   func(c *Config) { c.ResponseMaxBytes = c.SummaryMaxBytes + EntryOverheadBytes - 1 },
-		"unread below wait":  func(c *Config) { c.UnreadMax = c.WaitMaxSignals - 1 },
-		"negative retention": func(c *Config) { c.RetentionDays = -1 },
+		"zero handles":                      func(c *Config) { c.MaxHandles = 0 },
+		"block order":                       func(c *Config) { c.MaxBlockMs = c.DefaultBlockMs - 1 },
+		"wait order":                        func(c *Config) { c.MaxWaitMs = c.DefaultWaitMs - 1 },
+		"list order":                        func(c *Config) { c.ListMaxLimit = c.ListDefaultLimit - 1 },
+		"status below entry":                func(c *Config) { c.StatusSummaryBytes = c.SummaryMaxBytes - 1 },
+		"budget too small":                  func(c *Config) { c.ResponseMaxBytes = c.SummaryMaxBytes + EntryOverheadBytes - 1 },
+		"unread below wait":                 func(c *Config) { c.UnreadMax = c.WaitMaxSignals - 1 },
+		"negative retention":                func(c *Config) { c.RetentionDays = -1 },
+		"negative waiting_conversation min": func(c *Config) { c.WaitingConversation.MinWaitMs = -1 },
 	}
 	for name, mutate := range cases {
 		cfg := DefaultConfig()

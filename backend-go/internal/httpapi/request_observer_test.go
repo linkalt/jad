@@ -123,6 +123,7 @@ func TestRouteTemplate(t *testing.T) {
 		"/api/sessions/abc/run":                        "/api/sessions/{session}/run",
 		"/api/sessions/abc/run/stream":                 "/api/sessions/{session}/run/stream",
 		"/api/sessions/abc/run/interaction/extend":     "/api/sessions/{session}/run/interaction/extend",
+		"/api/sessions/abc/run/wait/release":           "/api/sessions/{session}/run/wait/release",
 		"/api/sessions/abc/messages/m1":                "/api/sessions/{session}/messages/{message}",
 		"/api/sessions/abc/front-compact":              "/api/sessions/{session}/front-compact",
 		"/api/library":                                 "/api/library",

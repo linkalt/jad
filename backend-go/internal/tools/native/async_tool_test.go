@@ -17,9 +17,17 @@ import (
 var sampleAsyncManifest = filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "async.json")
 
 type asyncFakeDriver struct {
-	host *AsyncHost
-	mu   sync.Mutex
-	stop []string
+	host       *AsyncHost
+	mu         sync.Mutex
+	stop       []string
+	latestText string
+}
+
+func (d *asyncFakeDriver) latest(id string, info latestInfo, progress any, cfg asyncmgr.Config, now time.Time) (string, any) {
+	if d.latestText == "" {
+		return "", progress
+	}
+	return d.latestText, progress
 }
 
 func (d *asyncFakeDriver) Kind() asyncmgr.Kind { return "fake" }
@@ -334,5 +342,473 @@ func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
 	out := call(`{"action":"wait","wait_ms":50,"block_ms":50}`)
 	if !strings.Contains(out, "invalid_input") || !strings.Contains(out, "async takes wait_ms") {
 		t.Errorf("block_ms beside wait_ms:\n%s", out)
+	}
+}
+
+type recordingWaitControl struct {
+	mu            sync.Mutex
+	published     []waitPublished
+	registrations []tools.WaitControlRegistration
+	nextSession   *recordingWaitSession
+	declineStart  bool
+}
+
+type waitPublished struct {
+	callID   string
+	messages string
+}
+
+func (r *recordingWaitControl) PublishMessages(callID, messages string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.published = append(r.published, waitPublished{callID: callID, messages: messages})
+}
+
+func (r *recordingWaitControl) StartWait(reg tools.WaitControlRegistration) (tools.WaitControlSession, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.registrations = append(r.registrations, reg)
+	if r.declineStart || r.nextSession == nil {
+		return nil, false
+	}
+	return r.nextSession, true
+}
+
+func (r *recordingWaitControl) snapshot() ([]waitPublished, []tools.WaitControlRegistration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]waitPublished(nil), r.published...), append([]tools.WaitControlRegistration(nil), r.registrations...)
+}
+
+type recordingWaitSession struct {
+	releaseCh chan struct{}
+	mu        sync.Mutex
+	finished  []bool
+	settled   tools.WaitControlSettlement
+}
+
+func newRecordingWaitSession(settled tools.WaitControlSettlement) *recordingWaitSession {
+	return &recordingWaitSession{
+		releaseCh: make(chan struct{}),
+		settled:   settled,
+	}
+}
+
+func (s *recordingWaitSession) Release() <-chan struct{} {
+	return s.releaseCh
+}
+
+func (s *recordingWaitSession) Finish(released bool) tools.WaitControlSettlement {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.finished = append(s.finished, released)
+	out := s.settled
+	if released && !out.UserReleased {
+		out.UserReleased = true
+	}
+	return out
+}
+
+func newAsyncToolWithConfig(t *testing.T, cfg asyncmgr.Config, latestText ...string) (tools.Tool, *AsyncHost) {
+	t.Helper()
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	text := ""
+	if len(latestText) > 0 {
+		text = latestText[0]
+	}
+	driver := &asyncFakeDriver{host: host, latestText: text}
+	if err := host.Manager().AddDriver(driver); err != nil {
+		t.Fatal(err)
+	}
+	tool, err := NewAsyncTool(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tool, host
+}
+
+func TestAsyncToolMessagesValidationAndMayChangeFiles(t *testing.T) {
+	tool, host, _ := newAsyncToolFixture(t)
+	catalog, err := tools.NewCatalog([]tools.Tool{tool})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// MayChangeFiles stays false for wait with messages.
+	rawCall, _ := json.Marshal(map[string]string{
+		"name":      "async",
+		"arguments": `{"action":"wait","wait_ms":10,"messages":"working on it"}`,
+	})
+	if catalog.ChangesState(rawCall) {
+		t.Fatal("wait with messages must not report ChangesState=true")
+	}
+
+	// messages is rejected on list, status, stop (even when empty/whitespace).
+	for _, args := range []map[string]any{
+		{"action": "list", "messages": "hi"},
+		{"action": "list", "messages": "   "},
+		{"action": "status", "id": "x", "messages": "hi"},
+		{"action": "stop", "id": "x", "messages": "hi"},
+	} {
+		out := callAsync(t, tool, "s1", args)
+		if !strings.Contains(out, "invalid_field") {
+			t.Errorf("%v = %s, want invalid_field", args, out)
+		}
+	}
+
+	// > 8192 bytes is rejected with invalid_messages.
+	oversized := strings.Repeat("a", asyncMaxMessagesBytes+1)
+	out := callAsync(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": oversized})
+	if !strings.Contains(out, "invalid_messages") {
+		t.Fatalf("oversized messages = %s, want invalid_messages", out)
+	}
+
+	// Exact 8192 bytes (with surrounding whitespace trimmed by NormalizeArguments) succeeds.
+	exact := "  " + strings.Repeat("b", asyncMaxMessagesBytes) + "  "
+	wc := &recordingWaitControl{}
+	normalized := tool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": exact})
+	out, err = tool.Execute(context.Background(), normalized, tools.ExecutionContext{
+		CallID: "c-exact", SessionKey: "s1", WaitControl: wc,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"status":"ok"`) {
+		t.Fatalf("exact 8192 byte message failed: %s", out)
+	}
+	published, _ := wc.snapshot()
+	if len(published) != 1 || len(published[0].messages) != asyncMaxMessagesBytes || published[0].callID != "c-exact" {
+		t.Fatalf("published = %+v", published)
+	}
+
+	// Whitespace-only messages is treated as omitted and does not call PublishMessages.
+	wcBlank := &recordingWaitControl{}
+	if err := host.Manager().Register(asyncmgr.Registration{ID: "h1", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	normalizedBlank := tool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": "   \t\n  "})
+	out, err = tool.Execute(context.Background(), normalizedBlank, tools.ExecutionContext{
+		CallID: "c-blank", SessionKey: "s1", WaitControl: wcBlank,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"status":"ok"`) {
+		t.Fatalf("blank message wait failed: %s", out)
+	}
+	pubBlank, _ := wcBlank.snapshot()
+	if len(pubBlank) != 0 {
+		t.Fatalf("whitespace-only messages should not publish, got %+v", pubBlank)
+	}
+}
+
+func TestAsyncToolPublishMessagesBeforeBlockingWithReadyOrZeroPending(t *testing.T) {
+	tool, host, _ := newAsyncToolFixture(t)
+	wc := &recordingWaitControl{}
+	// Case 1: Pending == 0 -> PublishMessages called, StartWait NOT called.
+	out, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("60000"), "messages": "checking now",
+	}, tools.ExecutionContext{CallID: "c-zero", SessionKey: "s1", WaitControl: wc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "0 signal(s), 0 pending") {
+		t.Fatalf("out = %s", out)
+	}
+	pub, regs := wc.snapshot()
+	if len(pub) != 1 || pub[0].callID != "c-zero" || pub[0].messages != "checking now" {
+		t.Fatalf("published = %+v", pub)
+	}
+	if len(regs) != 0 {
+		t.Fatalf("StartWait should not be called when Pending == 0, got %+v", regs)
+	}
+
+	// Case 2: Ready signal -> PublishMessages called, StartWait NOT called.
+	if err := host.Manager().Register(asyncmgr.Registration{ID: "h-ready", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.Manager().Complete("h-ready", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	wc2 := &recordingWaitControl{}
+	out, err = tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("60000"), "messages": "almost ready",
+	}, tools.ExecutionContext{CallID: "c-ready", SessionKey: "s1", WaitControl: wc2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "1 signal(s), 0 pending") {
+		t.Fatalf("out = %s", out)
+	}
+	pub2, regs2 := wc2.snapshot()
+	if len(pub2) != 1 || pub2[0].messages != "almost ready" {
+		t.Fatalf("published = %+v", pub2)
+	}
+	if len(regs2) != 0 {
+		t.Fatalf("StartWait should not be called when signal is already ready, got %+v", regs2)
+	}
+}
+
+func TestAsyncToolWaitControlEligibility(t *testing.T) {
+	// Subcase A: wait_ms: 0 poll NEVER qualifies even when min_wait_ms == 0.
+	cfgZeroMin := asyncmgr.DefaultConfig()
+	cfgZeroMin.WaitingConversation.MinWaitMs = 0
+	toolZero, hostZero := newAsyncToolWithConfig(t, cfgZeroMin)
+	if err := hostZero.Manager().Register(asyncmgr.Registration{ID: "hz", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	wcPoll := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
+	if _, err := toolZero.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("0"),
+	}, tools.ExecutionContext{CallID: "c-poll", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcPoll.snapshot(); len(regs) != 0 {
+		t.Fatalf("wait_ms: 0 must not call StartWait even when min_wait_ms=0, got %+v", regs)
+	}
+
+	// Subcase B: effectiveWait < min_wait_ms does not qualify.
+	cfgMin := asyncmgr.DefaultConfig()
+	cfgMin.WaitingConversation.MinWaitMs = 500
+	toolMin, hostMin := newAsyncToolWithConfig(t, cfgMin)
+	if err := hostMin.Manager().Register(asyncmgr.Registration{ID: "hm", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	wcShort := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
+	if _, err := toolMin.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("20"),
+	}, tools.ExecutionContext{CallID: "c-short", SessionKey: "s1", WaitControl: wcShort}); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcShort.snapshot(); len(regs) != 0 {
+		t.Fatalf("wait_ms < min_wait_ms must not call StartWait, got %+v", regs)
+	}
+
+	// Subcase C: waiting_conversation.enabled == false does not qualify.
+	cfgDisabled := asyncmgr.DefaultConfig()
+	cfgDisabled.WaitingConversation.Enabled = false
+	cfgDisabled.WaitingConversation.MinWaitMs = 10
+	toolDis, hostDis := newAsyncToolWithConfig(t, cfgDisabled)
+	if err := hostDis.Manager().Register(asyncmgr.Registration{ID: "hd", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	wcDis := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
+	if _, err := toolDis.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("30"),
+	}, tools.ExecutionContext{CallID: "c-dis", SessionKey: "s1", WaitControl: wcDis}); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcDis.snapshot(); len(regs) != 0 {
+		t.Fatalf("disabled waiting_conversation must not call StartWait, got %+v", regs)
+	}
+
+	// Subcase D: execution.ForNested() clears WaitControl so nested/subagent calls never qualify.
+	wcNested := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
+	parentCtx := tools.ExecutionContext{CallID: "c-parent", SessionKey: "s1", WaitControl: wcNested}
+	nestedCtx := parentCtx.ForNested()
+	nestedCtx.CallID = "c-nested"
+	if _, err := toolZero.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("30"),
+	}, nestedCtx); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcNested.snapshot(); len(regs) != 0 {
+		t.Fatalf("ForNested() must clear WaitControl, got %+v", regs)
+	}
+
+	// Subcase E: eligible wait registers StartWait once and settles Finish(false) on timeout.
+	cfgElig := asyncmgr.DefaultConfig()
+	cfgElig.WaitingConversation.MinWaitMs = 20
+	toolElig, hostElig := newAsyncToolWithConfig(t, cfgElig)
+	if err := hostElig.Manager().Register(asyncmgr.Registration{ID: "he", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	sess := newRecordingWaitSession(tools.WaitControlSettlement{})
+	wcElig := &recordingWaitControl{nextSession: sess}
+	if _, err := toolElig.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("30"), "messages": "still running",
+	}, tools.ExecutionContext{CallID: "c-elig", SessionKey: "s1", WaitControl: wcElig}); err != nil {
+		t.Fatal(err)
+	}
+	pubElig, regsElig := wcElig.snapshot()
+	if len(pubElig) != 1 || pubElig[0].messages != "still running" {
+		t.Fatalf("published = %+v", pubElig)
+	}
+	if len(regsElig) != 1 || regsElig[0].CallID != "c-elig" || regsElig[0].EffectiveWaitMs != 30 || regsElig[0].Messages != "still running" {
+		t.Fatalf("registrations = %+v", regsElig)
+	}
+	sess.mu.Lock()
+	finished := append([]bool(nil), sess.finished...)
+	sess.mu.Unlock()
+	if len(finished) != 1 || finished[0] != false {
+		t.Fatalf("Finish calls = %v, want [false]", finished)
+	}
+}
+
+func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
+	cfg := asyncmgr.DefaultConfig()
+	cfg.WaitingConversation.MinWaitMs = 100
+	tool, host := newAsyncToolWithConfig(t, cfg, "progress line 1")
+	m := host.Manager()
+	if err := m.Register(asyncmgr.Registration{ID: "live", Owner: "s1", Kind: "fake", Label: "long job"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Pure user release via releaseCh while handle is live -> Finish(true), conversation, latest.
+	sess := newRecordingWaitSession(tools.WaitControlSettlement{
+		UserReleased: true,
+		Message:      "How long left?",
+		ElapsedMs:    150,
+		RemainingMs:  9850,
+	})
+	wc := &recordingWaitControl{nextSession: sess}
+	go func() {
+		for {
+			if _, regs := wc.snapshot(); len(regs) == 1 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		close(sess.releaseCh)
+	}()
+
+	out, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("10000"),
+	}, tools.ExecutionContext{CallID: "c-rel", SessionKey: "s1", WaitControl: wc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"status":"ok"`,
+		`User stopped this async wait and has a message for you: \"How long left?\"`,
+		`Background handles are still running (1 pending).`,
+		`conversation: {"elapsed_ms":150,"message":"How long left?","reason":"user_released_wait","remaining_ms":9850}`,
+		`pending: 1`,
+		`latest: [{"id":"live","kind":"fake","text":"progress line 1"}]`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	sess.mu.Lock()
+	if len(sess.finished) != 1 || sess.finished[0] != true {
+		t.Errorf("Finish calls = %v, want [true]", sess.finished)
+	}
+	sess.mu.Unlock()
+	if c := m.Counts("s1"); c.Active != 1 {
+		t.Fatalf("live handle must remain active after user release, got %+v", c)
+	}
+
+	// 2. Empty user message release (with remaining handle still active).
+	sessEmpty := newRecordingWaitSession(tools.WaitControlSettlement{
+		UserReleased: true,
+		Message:      "",
+		ElapsedMs:    50,
+		RemainingMs:  9950,
+	})
+	wcEmpty := &recordingWaitControl{nextSession: sessEmpty}
+	go func() {
+		for {
+			if _, regs := wcEmpty.snapshot(); len(regs) == 1 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		close(sessEmpty.releaseCh)
+	}()
+	outEmpty, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("10000"),
+	}, tools.ExecutionContext{CallID: "c-empty", SessionKey: "s1", WaitControl: wcEmpty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"User stopped this async wait without a message (1 pending).",
+		`"reason":"user_released_wait"`,
+		`pending: 1`,
+	} {
+		if !strings.Contains(outEmpty, want) {
+			t.Errorf("empty release output missing %q:\n%s", want, outEmpty)
+		}
+	}
+
+	// 3. Natural completion/timeout with Finish(false) returning UserReleased=true (HTTP release
+	// won concurrently) preserves both completion signals and conversation message.
+	if err := m.Register(asyncmgr.Registration{ID: "finishing", Owner: "s1", Kind: "fake", Label: "quick job"}); err != nil {
+		t.Fatal(err)
+	}
+	sessRace := newRecordingWaitSession(tools.WaitControlSettlement{
+		UserReleased: true,
+		Message:      "Just in time",
+		ElapsedMs:    30,
+		RemainingMs:  9970,
+	})
+	wcRace := &recordingWaitControl{nextSession: sessRace}
+	go func() {
+		for {
+			if _, regs := wcRace.snapshot(); len(regs) == 1 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		_, _ = m.Complete("finishing", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "quick-done"})
+	}()
+	outRace, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("10000"),
+	}, tools.ExecutionContext{CallID: "c-race", SessionKey: "s1", WaitControl: wcRace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Just in time",
+		"quick-done",
+		`"reason":"user_released_wait"`,
+		`pending: 1`,
+	} {
+		if !strings.Contains(outRace, want) {
+			t.Errorf("concurrent Finish UserReleased=true missing %q:\n%s", want, outRace)
+		}
+	}
+	sessRace.mu.Lock()
+	if len(sessRace.finished) != 1 || sessRace.finished[0] != false {
+		t.Errorf("race Finish calls = %v, want [false]", sessRace.finished)
+	}
+	sessRace.mu.Unlock()
+
+	// 4. All handles finish right as user release commits -> 0 pending guidance.
+	sessZero := newRecordingWaitSession(tools.WaitControlSettlement{
+		UserReleased: true,
+		Message:      "Status?",
+		ElapsedMs:    20,
+		RemainingMs:  9980,
+	})
+	wcZero := &recordingWaitControl{nextSession: sessZero}
+	go func() {
+		for {
+			if _, regs := wcZero.snapshot(); len(regs) == 1 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		_, _ = m.Complete("live", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "live-done"})
+	}()
+	outZero, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("10000"),
+	}, tools.ExecutionContext{CallID: "c-zero-pend", SessionKey: "s1", WaitControl: wcZero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"All waited handles have now finished (0 pending).",
+		"live-done",
+		`"reason":"user_released_wait"`,
+	} {
+		if !strings.Contains(outZero, want) {
+			t.Errorf("0-pending release output missing %q:\n%s", want, outZero)
+		}
 	}
 }

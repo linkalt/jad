@@ -19,7 +19,10 @@ var nativeAsyncKeys = []string{
 	"response_max_bytes", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "stop_wait_ms", "sse_max_ids", "index_flush_ms",
 	"peer_check_ms",
 	"latest_bytes", "latest_lines", "latest_total_bytes", "latest_value_bytes", "latest_scan_max_bytes",
+	"waiting_conversation",
 }
+
+var nativeAsyncWaitingConversationKeys = []string{"enabled", "min_wait_ms"}
 
 // NativeAsyncSettings holds the normalized tools.native.async settings: the bounds of the
 // async manager. Every field has a default, so an empty object is valid. The key's presence
@@ -76,6 +79,9 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 	}
 	for _, key := range nativeAsyncKeys {
 		target := targets[key]
+		if target == nil {
+			continue
+		}
 		minimum := int64(1)
 		if key == "retention_days" || key == "unread_ttl_days" || key == "stop_wait_ms" || key == "sse_max_ids" || key == "index_flush_ms" || key == "peer_check_ms" {
 			minimum = 0
@@ -91,6 +97,32 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 			return nil, err
 		}
 	}
+	minWaitSet := false
+	if wcRaw, exists := fields["waiting_conversation"]; exists && strings.TrimSpace(string(wcRaw)) != "null" {
+		wcSection := section + ".waiting_conversation"
+		wcFields, err := decodeConfigObject(wcRaw, settingPath+": "+wcSection)
+		if err != nil {
+			return nil, err
+		}
+		wcKeys, err := orderedObjectKeys(wcRaw)
+		if err != nil {
+			return nil, configError("%s: %s must be an object", settingPath, wcSection)
+		}
+		for _, key := range wcKeys {
+			if !containsString(nativeAsyncWaitingConversationKeys, key) {
+				return nil, unsupportedToolKey(settingPath+": "+wcSection, key, nativeAsyncWaitingConversationKeys, "")
+			}
+		}
+		if config.WaitingConversation.Enabled, err = bashBool(wcFields, "enabled", config.WaitingConversation.Enabled, settingPath+": "+wcSection); err != nil {
+			return nil, err
+		}
+		if minRaw, ok := wcFields["min_wait_ms"]; ok && strings.TrimSpace(string(minRaw)) != "null" {
+			minWaitSet = true
+		}
+		if config.WaitingConversation.MinWaitMs, err = configuredInteger(wcFields, "min_wait_ms", config.WaitingConversation.MinWaitMs, 0, maxToolTimeoutMs, settingPath, wcSection); err != nil {
+			return nil, err
+		}
+	}
 	if _, set := fields["default_wait_ms"]; !set {
 		// The default wait is the longest the configuration allows, so a max_wait_ms set
 		// below it on its own is still valid.
@@ -98,6 +130,9 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 	}
 	if err := config.Validate(); err != nil {
 		return nil, configError("%s: %s: %v", settingPath, section, err)
+	}
+	if minWaitSet && config.WaitingConversation.Enabled && config.WaitingConversation.MinWaitMs > config.MaxWaitMs {
+		return nil, configError("%s: %s.waiting_conversation.min_wait_ms (%d) must not exceed max_wait_ms (%d) while enabled", settingPath, section, config.WaitingConversation.MinWaitMs, config.MaxWaitMs)
 	}
 	return &NativeAsyncSettings{Config: config}, nil
 }

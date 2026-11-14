@@ -465,6 +465,8 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.handleRunInteractionExtend(w, r, reference, profile)
 	case r.Method == http.MethodPost && len(segments) == 5 && segments[3] == "run" && segments[4] == "interaction":
 		h.handleRunInteraction(w, r, reference, profile)
+	case r.Method == http.MethodPost && len(segments) == 6 && segments[3] == "run" && segments[4] == "wait" && segments[5] == "release":
+		h.handleRunWaitRelease(w, r, reference, profile)
 	case r.Method == http.MethodPost && len(segments) == 4 && segments[3] == "run":
 		h.handleRunStart(w, r, reference, profile)
 	case r.Method == http.MethodGet && len(segments) == 5 && segments[3] == "run" && segments[4] == "stream":

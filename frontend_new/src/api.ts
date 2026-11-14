@@ -1885,6 +1885,39 @@ function isSessionUsageSummary(value: unknown): value is SessionUsageSummary {
   );
 }
 
+export interface WaitControlActive {
+  wait_id: string;
+  call_id: string;
+  effective_wait_ms: number;
+  started_at: string;
+  deadline_at: string;
+  can_stop: boolean;
+  messages?: string;
+}
+
+export interface WaitControlReply {
+  call_id: string;
+  messages: string;
+  seq: number;
+}
+
+export interface WaitControlsState {
+  turn_id: string;
+  seq: number;
+  active: WaitControlActive[];
+  call_messages?: Record<string, string>;
+  latest_reply?: WaitControlReply;
+}
+
+export interface ReleaseSessionRunWaitResult {
+  wait_id: string;
+  call_id: string;
+  request_id: string;
+  status: 'released';
+  elapsed_ms: number;
+  remaining_ms: number;
+}
+
 export interface StreamSessionRunOptions {
   /** Model identifier selected for the new run. */
   model?: string;
@@ -1937,6 +1970,7 @@ export interface StreamSessionRunOptions {
    * is ignored.
    */
   onAsyncState?: (turnId: string, state: AsyncStateCounts) => void;
+  onWaitControls?: (turnId: string, state: WaitControlsState) => void;
   onHookReport?: (turnId: string, report: HookReport) => void;
   onIdle?: () => void;
   /**
@@ -1971,6 +2005,85 @@ export interface StreamSessionRunResult {
    * holds the result, and the caller should reload that.
    */
   idle?: boolean;
+}
+
+function parseWaitControlActive(value: unknown): WaitControlActive | undefined {
+  if (
+    !isRecord(value) ||
+    typeof value.wait_id !== 'string' ||
+    typeof value.call_id !== 'string' ||
+    !isNonnegativeSafeInteger(value.effective_wait_ms) ||
+    typeof value.started_at !== 'string' ||
+    typeof value.deadline_at !== 'string' ||
+    typeof value.can_stop !== 'boolean' ||
+    (value.messages !== undefined && typeof value.messages !== 'string')
+  ) {
+    return undefined;
+  }
+  return {
+    wait_id: value.wait_id,
+    call_id: value.call_id,
+    effective_wait_ms: value.effective_wait_ms,
+    started_at: value.started_at,
+    deadline_at: value.deadline_at,
+    can_stop: value.can_stop,
+    ...(value.messages === undefined ? {} : {messages: value.messages}),
+  };
+}
+
+function parseWaitControlsState(value: unknown): WaitControlsState | undefined {
+  if (
+    !isRecord(value) ||
+    typeof value.turn_id !== 'string' ||
+    !isNonnegativeSafeInteger(value.seq) ||
+    !Array.isArray(value.active)
+  ) {
+    return undefined;
+  }
+  const active: WaitControlActive[] = [];
+  for (const item of value.active) {
+    const parsed = parseWaitControlActive(item);
+    if (parsed === undefined) {
+      return undefined;
+    }
+    active.push(parsed);
+  }
+  let callMessages: Record<string, string> | undefined;
+  if (value.call_messages !== undefined) {
+    if (!isRecord(value.call_messages)) {
+      return undefined;
+    }
+    callMessages = {};
+    for (const [key, entry] of Object.entries(value.call_messages)) {
+      if (typeof entry !== 'string') {
+        return undefined;
+      }
+      callMessages[key] = entry;
+    }
+  }
+  let latestReply: WaitControlReply | undefined;
+  if (value.latest_reply !== undefined) {
+    if (
+      !isRecord(value.latest_reply) ||
+      typeof value.latest_reply.call_id !== 'string' ||
+      typeof value.latest_reply.messages !== 'string' ||
+      !isNonnegativeSafeInteger(value.latest_reply.seq)
+    ) {
+      return undefined;
+    }
+    latestReply = {
+      call_id: value.latest_reply.call_id,
+      messages: value.latest_reply.messages,
+      seq: value.latest_reply.seq,
+    };
+  }
+  return {
+    turn_id: value.turn_id,
+    seq: value.seq,
+    active,
+    ...(callMessages === undefined ? {} : {call_messages: callMessages}),
+    ...(latestReply === undefined ? {} : {latest_reply: latestReply}),
+  };
 }
 
 function isSessionRunState(value: unknown): value is SessionRunState {
@@ -2068,6 +2181,13 @@ async function consumeRunStream(
           isNonnegativeSafeInteger(message.data.unread)
         ) {
           options.onAsyncState?.(message.data.turn_id, {active: message.data.active, unread: message.data.unread});
+        }
+        continue;
+      }
+      if (message.event === 'wait_controls') {
+        const waitControls = parseWaitControlsState(message.data);
+        if (waitControls !== undefined) {
+          options.onWaitControls?.(waitControls.turn_id, waitControls);
         }
         continue;
       }
@@ -2677,6 +2797,55 @@ export async function extendSessionRunInteraction(
     status: 'pending',
     expires_at: interaction.expires_at,
     max_expires_at: interaction.max_expires_at,
+  };
+}
+
+/**
+ * Releases one actively waiting `async(action: "wait")` call on the current run,
+ * optionally carrying a user message without stopping background handles or the run.
+ */
+export async function releaseSessionRunWait(
+  sessionRef: string,
+  body: {
+    wait_id: string;
+    request_id: string;
+    message?: string;
+  },
+  profile?: string,
+  signal?: AbortSignal,
+): Promise<ReleaseSessionRunWaitResult> {
+  const response = await authenticatedFetch(
+    apiUrl(`/sessions/${encodeURIComponent(sessionRef)}/run/wait/release${profileQuery(profile)}`),
+    {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify(body),
+      ...(signal === undefined ? {} : {signal}),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await readError(response));
+  }
+  const value: unknown = await response.json();
+  const waitRelease = isRecord(value) ? value.wait_release : undefined;
+  if (
+    !isRecord(waitRelease) ||
+    typeof waitRelease.wait_id !== 'string' ||
+    typeof waitRelease.call_id !== 'string' ||
+    typeof waitRelease.request_id !== 'string' ||
+    waitRelease.status !== 'released' ||
+    !isNonnegativeSafeInteger(waitRelease.elapsed_ms) ||
+    !isNonnegativeSafeInteger(waitRelease.remaining_ms)
+  ) {
+    throw new Error('the server returned invalid wait release data');
+  }
+  return {
+    wait_id: waitRelease.wait_id,
+    call_id: waitRelease.call_id,
+    request_id: waitRelease.request_id,
+    status: 'released',
+    elapsed_ms: waitRelease.elapsed_ms,
+    remaining_ms: waitRelease.remaining_ms,
   };
 }
 

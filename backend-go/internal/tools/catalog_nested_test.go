@@ -31,8 +31,14 @@ func filledExecutionContext(t *testing.T) ExecutionContext {
 		case reflect.Pointer:
 			field.Set(reflect.New(field.Type().Elem()))
 		case reflect.Interface:
-			// Dispatcher is the only interface field; a catalog implements it.
-			field.Set(reflect.ValueOf(&Catalog{}))
+			switch name {
+			case "Dispatcher":
+				field.Set(reflect.ValueOf(&Catalog{}))
+			case "WaitControl":
+				field.Set(reflect.ValueOf(stubWaitControlHandler{}))
+			default:
+				t.Fatalf("%s: a new ExecutionContext interface field needs a filler in this test", name)
+			}
 		case reflect.Func:
 			function := field.Type()
 			field.Set(reflect.MakeFunc(function, func([]reflect.Value) []reflect.Value {
@@ -107,4 +113,12 @@ func TestForNestedKeepsTheThreeRunFields(t *testing.T) {
 	if nested.ProcessOwner != parent.ProcessOwner {
 		t.Fatalf("nested context lost the owner: %q", nested.ProcessOwner)
 	}
+}
+
+type stubWaitControlHandler struct{}
+
+func (stubWaitControlHandler) PublishMessages(string, string) {}
+
+func (stubWaitControlHandler) StartWait(WaitControlRegistration) (WaitControlSession, bool) {
+	return nil, false
 }

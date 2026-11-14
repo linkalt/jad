@@ -58,6 +58,15 @@ type Config struct {
 	LatestTotalBytes   int64 `json:"latest_total_bytes"`
 	LatestValueBytes   int64 `json:"latest_value_bytes"`
 	LatestScanMaxBytes int64 `json:"latest_scan_max_bytes"`
+	// WaitingConversation configures whether interactive runs expose per-call Stop
+	// controls and manual conversation messages during long async waits.
+	WaitingConversation WaitingConversationConfig `json:"waiting_conversation"`
+}
+
+// WaitingConversationConfig configures manual conversation during async waits.
+type WaitingConversationConfig struct {
+	Enabled   bool  `json:"enabled"`
+	MinWaitMs int64 `json:"min_wait_ms"`
 }
 
 // MaxIndexFlushMs is the largest index_flush_ms.
@@ -78,6 +87,7 @@ func DefaultConfig() Config {
 		KeepFinished: 200, RetentionDays: 14, UnreadMax: 100, UnreadTTLDays: 7,
 		StopWaitMs: 2_000, SSEMaxIDs: 10, IndexFlushMs: 150, PeerCheckMs: 5_000,
 		LatestBytes: 500, LatestLines: 3, LatestTotalBytes: 2000, LatestValueBytes: 80, LatestScanMaxBytes: 8 << 20,
+		WaitingConversation: WaitingConversationConfig{Enabled: true, MinWaitMs: 30_000},
 	}
 }
 
@@ -134,6 +144,9 @@ func (c Config) Validate() error {
 	}
 	if c.UnreadMax < c.WaitMaxSignals {
 		return fmt.Errorf("unread_max must be greater than or equal to wait_max_signals")
+	}
+	if c.WaitingConversation.MinWaitMs < 0 {
+		return fmt.Errorf("waiting_conversation.min_wait_ms must not be negative")
 	}
 	return nil
 }

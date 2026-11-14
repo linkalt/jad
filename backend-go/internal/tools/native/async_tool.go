@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/tools"
@@ -19,7 +21,8 @@ const (
 	asyncActionStatus = "status"
 	asyncActionStop   = "stop"
 
-	asyncStopReason = "stopped_by_agent"
+	asyncStopReason       = "stopped_by_agent"
+	asyncMaxMessagesBytes = 8192
 )
 
 var asyncInputSchema = json.RawMessage(`{
@@ -28,6 +31,7 @@ var asyncInputSchema = json.RawMessage(`{
     "action":{"type":"string","enum":["wait","list","status","stop"]},
     "wait_ms":{"type":"integer","minimum":0,"description":"wait: most time to block; 0 polls."},
     "ids":{"type":"array","items":{"type":"string"},"maxItems":32,"description":"wait: only these handles. Default: all yours."},
+    "messages":{"type":"string","description":"wait: optional reply shown to the user in the UI while you continue waiting. Use this to answer a user message from a previous interrupted wait without ending the turn."},
     "id":{"type":"string","description":"status, stop: handle id."},
     "state":{"type":"string","enum":["active","done","failed","stopped","timed_out","lost","all"],"description":"list: default active."},
     "kind":{"type":"string","description":"list: process, subagent, ..."},
@@ -40,13 +44,13 @@ var asyncInputSchema = json.RawMessage(`{
 
 // asyncActionFields are the fields each action accepts besides action itself.
 var asyncActionFields = map[string][]string{
-	asyncActionWait:   {"wait_ms", "ids"},
+	asyncActionWait:   {"wait_ms", "ids", "messages"},
 	asyncActionList:   {"state", "kind", "limit", "cursor"},
 	asyncActionStatus: {"id"},
 	asyncActionStop:   {"id"},
 }
 
-var asyncFieldNames = []string{"wait_ms", "ids", "id", "state", "kind", "limit", "cursor"}
+var asyncFieldNames = []string{"wait_ms", "ids", "messages", "id", "state", "kind", "limit", "cursor"}
 
 // NewAsyncTool is the one tool that waits for, lists, inspects and stops the handles that
 // the start tools (process, ...) return. It acts only on the calling session's handles.
@@ -80,7 +84,7 @@ func NewAsyncTool(host *AsyncHost) (tools.Tool, error) {
 	}, nil
 }
 
-const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one handle. A start that returned a handle id is still running; collect it with wait in a later call."
+const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one handle. A start that returned a handle id is still running; collect it with wait in a later call. If a wait returns because the user paused it with a message while handles remain active, reply via async(action=\"wait\", wait_ms=..., messages=\"...\") to continue waiting without ending the turn; send a normal assistant message only when all work is done or the run should end."
 
 // asyncBlockAlias is the start tools' block_ms. A wait that sends it means wait_ms, so it is
 // taken as wait_ms; sent beside wait_ms it is refused with a hint rather than one value chosen.
@@ -97,7 +101,7 @@ func normalizeAsyncArguments(arguments map[string]any) map[string]any {
 			normalized["wait_ms"] = value
 		}
 	}
-	for _, key := range []string{"action", "id", "state", "kind", "cursor"} {
+	for _, key := range []string{"action", "id", "state", "kind", "cursor", "messages"} {
 		if value, ok := normalized[key].(string); ok {
 			normalized[key] = strings.TrimSpace(value)
 		}
@@ -180,9 +184,69 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		if value, ok := safeInteger(arguments["wait_ms"]); ok {
 			waitMs = &value
 		}
+		messages := asyncText(arguments["messages"])
+		if len(messages) > asyncMaxMessagesBytes {
+			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_messages",
+				fmt.Sprintf("messages must be at most %d bytes", asyncMaxMessagesBytes)), nil
+		}
+		if execution.WaitControl != nil && messages != "" {
+			execution.WaitControl.PublishMessages(callID, messages)
+		}
+		effectiveWait := cfg.WaitDuration(waitMs)
+		canStop := cfg.WaitingConversation.Enabled &&
+			execution.WaitControl != nil &&
+			effectiveWait > 0 &&
+			effectiveWait >= time.Duration(cfg.WaitingConversation.MinWaitMs)*time.Millisecond
+		var (
+			releaseCh     <-chan struct{}
+			onWait        func()
+			session       tools.WaitControlSession
+			stopForwarder chan struct{}
+			forwarderWG   sync.WaitGroup
+		)
+		if canStop {
+			ch := make(chan struct{})
+			releaseCh = ch
+			stopForwarder = make(chan struct{})
+			onWait = func() {
+				now := time.Now()
+				s, ok := execution.WaitControl.StartWait(tools.WaitControlRegistration{
+					CallID:          callID,
+					EffectiveWaitMs: effectiveWait.Milliseconds(),
+					StartedAt:       now,
+					DeadlineAt:      now.Add(effectiveWait),
+					Messages:        messages,
+				})
+				if !ok || s == nil {
+					return
+				}
+				session = s
+				rel := s.Release()
+				if rel == nil {
+					return
+				}
+				forwarderWG.Add(1)
+				go func() {
+					defer forwarderWG.Done()
+					select {
+					case <-rel:
+						close(ch)
+					case <-stopForwarder:
+					}
+				}()
+			}
+		}
 		endWaits := host.beginProfileMessageWaits(owner, ids)
-		result, err := manager.Wait(ctx, owner, ids, cfg.WaitDuration(waitMs))
+		result, err := manager.WaitWithRelease(ctx, owner, ids, effectiveWait, releaseCh, onWait)
 		endWaits()
+		if stopForwarder != nil {
+			close(stopForwarder)
+			forwarderWG.Wait()
+		}
+		var settlement tools.WaitControlSettlement
+		if session != nil {
+			settlement = session.Finish(result.Released)
+		}
 		switch {
 		case errors.Is(err, asyncmgr.ErrUnknownHandle):
 			return asyncUnknownHandle(callID, err), nil
@@ -202,8 +266,23 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		if result.Dropped > 0 {
 			information = append(information, tools.Information{Key: "dropped_unread", Value: result.Dropped})
 		}
+		if settlement.UserReleased {
+			information = append(information, tools.Information{
+				Key: "conversation",
+				Value: map[string]any{
+					"reason":       "user_released_wait",
+					"message":      settlement.Message,
+					"elapsed_ms":   settlement.ElapsedMs,
+					"remaining_ms": settlement.RemainingMs,
+				},
+			})
+		}
 		information = appendLatest(information, host.latestBlocks(owner, host.liveHandleIDs(owner, ids)))
-		return renderAsync(callID, fmt.Sprintf("%d signal(s), %d pending", len(result.Signals), result.Pending), information)
+		summary := fmt.Sprintf("%d signal(s), %d pending", len(result.Signals), result.Pending)
+		if settlement.UserReleased {
+			summary = userReleasedWaitSummary(settlement.Message, result.Pending)
+		}
+		return renderAsync(callID, summary, information)
 	case asyncActionList:
 		limit := int64(0)
 		if value, ok := safeInteger(arguments["limit"]); ok {
@@ -277,6 +356,16 @@ func appendLatest(information []tools.Information, blocks []latestBlock) []tools
 		information = append(information, tools.Information{Key: "latest", Value: blocks})
 	}
 	return information
+}
+
+func userReleasedWaitSummary(message string, pending int) string {
+	if message != "" {
+		if pending == 0 {
+			return fmt.Sprintf("User stopped this async wait and has a message for you: %q\nAll waited handles have now finished (0 pending). Answer the user directly or start any next step.", message)
+		}
+		return fmt.Sprintf("User stopped this async wait and has a message for you: %q\nBackground handles are still running (%d pending). Reply to the user by calling async(action=\"wait\", wait_ms=..., messages=\"...\") so your reply pops up in the UI while you keep waiting.", message, pending)
+	}
+	return fmt.Sprintf("User stopped this async wait without a message (%d pending). Check the latest status and either reply/continue via async(action=\"wait\", ...) or finish if appropriate.", pending)
 }
 
 func asyncText(value any) string {

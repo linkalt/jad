@@ -50,6 +50,9 @@ type ExecutionContext struct {
 	SessionKey            string
 	RequestInteraction    InteractionHandler
 	OnInteractionResolved InteractionResolvedHandler
+	// WaitControl wires an eligible foreground async.wait call to the active run stream.
+	// It is per-call and cleared by ForNested so subagents and tool_smith scripts never expose wait controls.
+	WaitControl WaitControlHandler
 	// RawArguments retains the provider's original JSON text for tools whose
 	// persisted format depends on object insertion order.
 	RawArguments json.RawMessage
@@ -185,7 +188,7 @@ type Dispatcher interface {
 // so ForNested clears them; every other field carries over to the nested call.
 // TestForNestedKeepsEveryRunScopedField walks all the fields and fails when one is
 // neither copied nor listed here.
-var executionContextPerCall = []string{"CallID", "ToolName", "RawArguments", "BatchWaiting", "Dispatcher", "ViaRunner", "LeafBudget", "NestedParallel", "NestedOrdered"}
+var executionContextPerCall = []string{"CallID", "ToolName", "RawArguments", "BatchWaiting", "Dispatcher", "ViaRunner", "LeafBudget", "NestedParallel", "NestedOrdered", "WaitControl"}
 
 // ForNested returns the context of a call made inside this one: a nested call of a
 // tool_smith script, or the tools of a sub-agent. The whole run scope carries over — above
@@ -204,6 +207,7 @@ func (e ExecutionContext) ForNested() ExecutionContext {
 	nested.LeafBudget = nil
 	nested.NestedParallel = 0
 	nested.NestedOrdered = false
+	nested.WaitControl = nil
 	return nested
 }
 

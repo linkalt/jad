@@ -1,4 +1,4 @@
-import {Badge, Button, Card, type ChatToolCallItem, ChatToolCalls, CodeBlock, HStack, Icon, StatusDot, type StatusDotVariant, Text, VStack} from '@astryxdesign/core';
+import {Badge, Button, Card, type ChatToolCallItem, ChatToolCalls, CodeBlock, HStack, Icon, StackItem, StatusDot, type StatusDotVariant, Text, VStack} from '@astryxdesign/core';
 import {borderVars, colorVars, radiusVars, sizeVars, spacingVars, typeScaleVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, type KeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
@@ -19,6 +19,8 @@ import {
   webUiGroupKey,
 } from '../web-ui-part-groups';
 import {toolGroupLayout} from '../tool-group';
+import {findActiveWaitForCall, resolveAsyncCallMessages} from '../wait-controls';
+import {WaitControlsContext} from './wait-controls-context';
 import {hiddenWebUiStepIds, isWebUiPartHidden, visibleWebUiItems} from '../web-ui-steps';
 import {type ActivityDetail, ActivityPanelContext} from './activity-panel';
 import {CitationList} from './CitationList';
@@ -715,17 +717,20 @@ export function toolActivityForParts(
 function ToolGroupRow({
   calls,
   renderCall,
+  waitControlCallIds,
 }: {
   calls: {call: WebUiToolCall; result: WebUiToolResult | undefined}[];
   renderCall: (call: WebUiToolCall, result: WebUiToolResult | undefined, expandGroup?: {expand: () => void; listId: string}) => ReactNode;
+  waitControlCallIds?: ReadonlySet<string>;
 }) {
   const control = useContext(ActivityPanelContext);
   const [isToggled, setIsToggled] = useState(false);
-  const {header, listed, holdsOpenPanel} = toolGroupLayout(
+  const {header, listed, holdsOpenPanel, holdsWaitControl} = toolGroupLayout(
     calls.map(entry => ({...entry, callId: entry.call.callId})),
     control?.openKey,
+    waitControlCallIds,
   );
-  const isExpanded = isToggled || holdsOpenPanel;
+  const isExpanded = isToggled || holdsOpenPanel || holdsWaitControl;
   const toggle = () => setIsToggled(!isExpanded);
   const listId = useId();
   return (
@@ -865,9 +870,23 @@ function WebUiActivityGroup({
     part.type === 'tool_result' && callIds.has(part.callId) ? [part] : [],
   );
 
+  const waitControl = useContext(WaitControlsContext);
   const groupCalls = group.items.flatMap(({part}, itemIndex) =>
     part.type === 'tool_call' ? [{call: part, result: resultFor(part, itemIndex)}] : [],
   );
+  const waitControlCallIds = new Set<string>();
+  if (waitControl !== null) {
+    for (const {call} of groupCalls) {
+      if (call.name !== 'async') {
+        continue;
+      }
+      const activeWait = findActiveWaitForCall(call.callId, waitControl.waitControls);
+      const callMessages = resolveAsyncCallMessages(call, waitControl.waitControls);
+      if (activeWait?.can_stop === true || callMessages !== undefined) {
+        waitControlCallIds.add(call.callId);
+      }
+    }
+  }
   const firstToolCallIndex = group.items.find(({part}) => part.type === 'tool_call')?.index;
   const isGrouped = groupCalls.length >= 2;
   const images = toolCallResults.some(hasToolResultImages) && (
@@ -883,7 +902,7 @@ function WebUiActivityGroup({
     expandGroup?: {expand: () => void; listId: string},
   ) => {
     const item = toolCallItem(call, result, rowWidthPx);
-    return (
+    const activityRow = (
       <ActivityRow
         key={`tool-call-${call.callId}`}
         detail={{
@@ -901,6 +920,50 @@ function WebUiActivityGroup({
         <ChatToolCalls calls={[item]} xstyle={styles.toolCallsFlush} />
       </ActivityRow>
     );
+    if (waitControl === null || call.name !== 'async') {
+      return activityRow;
+    }
+    const activeWait = findActiveWaitForCall(call.callId, waitControl.waitControls);
+    const callMessages = resolveAsyncCallMessages(call, waitControl.waitControls);
+    const showStop = activeWait?.can_stop === true;
+    const showMessages = callMessages !== undefined;
+    if (!showStop && !showMessages) {
+      return activityRow;
+    }
+    return (
+      <HStack key={`tool-call-${call.callId}`} align="center" gap={2} width="100%">
+        <StackItem size="fill">{activityRow}</StackItem>
+        <StackItem size="static">
+          <HStack align="center" gap={1}>
+            {showMessages && (
+              <Button
+                label="you have messages"
+                variant="secondary"
+                size="sm"
+                onClick={event => {
+                  event.stopPropagation();
+                  waitControl.onOpenWaitBox(call.callId, callMessages);
+                }}
+              />
+            )}
+            {showStop && (
+              <Button
+                label="Stop this wait and send a message (background work keeps running)"
+                tooltip="Stop this wait and send a message (background work keeps running)"
+                variant="secondary"
+                size="sm"
+                onClick={event => {
+                  event.stopPropagation();
+                  waitControl.onOpenWaitBox(call.callId, callMessages);
+                }}
+              >
+                Stop
+              </Button>
+            )}
+          </HStack>
+        </StackItem>
+      </HStack>
+    );
   };
 
   return (
@@ -914,6 +977,7 @@ function WebUiActivityGroup({
               <ToolGroupRow
                 calls={groupCalls}
                 renderCall={callRow}
+                waitControlCallIds={waitControlCallIds.size > 0 ? waitControlCallIds : undefined}
               />
               {images}
             </Fragment>

@@ -90,6 +90,10 @@ type Manager struct {
 	// timer fires and before the context and the ready signals are checked, with no lock held.
 	// Nil in production.
 	beforeWaitTimeout func()
+	// beforeWaitRelease is a test-only hook. It runs in WaitWithRelease on the release
+	// branch, after release fires and before the context and ready signals are checked,
+	// with no lock held. Nil in production.
+	beforeWaitRelease func()
 	// beforeCompleteCommit is a test-only hook. It runs in Complete after the result record
 	// is written and before the end is committed under mu, with ioMu held (so it must not
 	// write files itself). Nil in production.

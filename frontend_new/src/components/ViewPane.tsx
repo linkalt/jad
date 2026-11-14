@@ -18,7 +18,7 @@ import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from 'react';
-import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type WebUiMessage} from '../api';
+import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type WaitControlsState, type WebUiMessage} from '../api';
 import {type MessageRecord, type RunRetryState, type Session} from '../app-types';
 import appConfig from '../config.json';
 import {type HistoryBlocks} from '../history-blocks';
@@ -40,6 +40,7 @@ import {JadReadme} from './JadReadme';
 import {MarkdownText} from './MarkdownText';
 import {ActivityPanel} from './ActivityPanel';
 import {type ActivityDetail, ActivityPanelContext, type ActivityPanelControl} from './activity-panel';
+import {WaitControlsContext, type WaitControlsContextValue} from './wait-controls-context';
 import {PromptLibraryPanel} from './PromptLibraryPanel';
 import {ResourceWatchPanel} from './ResourceWatchPanel';
 import {ProviderRetryNotice} from './ProviderRetryNotice';
@@ -242,6 +243,8 @@ export type ViewPaneProps = {
   streamingMessage: WebUiMessage | null;
   reconnect: RunStreamReconnectState | undefined;
   retry: RunRetryState | undefined;
+  waitControls?: WaitControlsState | undefined;
+  onOpenWaitBox?: ((callId: string, selectedMessages?: string) => void) | undefined;
   page: SessionPage | undefined;
   isFrontCompactionSelectionMode: boolean;
   isFrontCompactionConfirmationOpen: boolean;
@@ -308,6 +311,8 @@ export function ViewPane({
   streamingMessage,
   reconnect,
   retry,
+  waitControls,
+  onOpenWaitBox,
   page,
   isFrontCompactionSelectionMode,
   isFrontCompactionConfirmationOpen,
@@ -401,6 +406,10 @@ export function ViewPane({
       opener.focus({preventScroll: true});
     }
   }, []);
+  const waitControlsValue = useMemo<WaitControlsContextValue | null>(
+    () => (onOpenWaitBox === undefined ? null : {waitControls, onOpenWaitBox}),
+    [waitControls, onOpenWaitBox],
+  );
   const activityKey = panel === 'activity' ? activity?.key : undefined;
   const activityControl = useMemo<ActivityPanelControl>(() => ({
     openKey: activityKey,
@@ -501,6 +510,7 @@ export function ViewPane({
   const detailText = titleParts.slice(1).map(part => part.label).join(' · ');
 
   return (
+    <WaitControlsContext value={waitControlsValue}>
     <ActivityPanelContext value={activityControl}>
     <VStack
       gap={0}
@@ -778,5 +788,6 @@ export function ViewPane({
       </VStack>
     </VStack>
     </ActivityPanelContext>
+    </WaitControlsContext>
   );
 }

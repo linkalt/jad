@@ -49,6 +49,15 @@ test('an empty group is refused', () => {
   assert.throws(() => toolGroupLayout([], undefined), /at least one call/);
 });
 
+test('the list is held open while a listed call has active wait controls or messages', () => {
+  assert.equal(toolGroupLayout(calls, undefined, new Set(['b'])).holdsWaitControl, true);
+  assert.equal(toolGroupLayout(calls, undefined, new Set(['c'])).holdsWaitControl, true);
+  // Header call is already visible, so it does not force expansion.
+  assert.equal(toolGroupLayout(calls, undefined, new Set(['a'])).holdsWaitControl, false);
+  assert.equal(toolGroupLayout(calls, undefined, new Set()).holdsWaitControl, false);
+  assert.equal(toolGroupLayout(calls, undefined).holdsWaitControl, false);
+});
+
 // The renderer is a React component that needs the app's style compiler, so its
 // wiring is pinned in the source: the header is the first call as a panel row,
 // the wrench, count and chevron follow it in one left-aligned toggle, and only
