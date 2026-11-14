@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,12 +62,76 @@ func toolsetRefMatches(ref, id string) bool {
 	return ref == id || !ownReference(ref) && strings.HasSuffix(ref, ":"+id)
 }
 
-// toolsetUsers lists the profiles whose toolset is id and the shared toolsets whose
-// native.load_tool.toolset names id: they stop resolving when the file at path is removed. A
+func isDeletedToolsetEntry(entry catalog.Entry, id, path string) bool {
+	if path != "" {
+		return entry.Path == path
+	}
+	return entry.ID() == id
+}
+
+func patternMatchesDeletedID(ref, id, deletedScope string) bool {
+	category, name, ok := strings.Cut(id, "/")
+	if !ok {
+		return false
+	}
+	scope := deletedScope
+	if scope == "" {
+		if prefix, _, scoped := strings.Cut(ref, ":"); scoped {
+			scope = prefix
+		}
+	}
+	single := (&catalog.Catalog{}).With(catalog.Entry{Category: category, Name: name, Scope: scope})
+	_, err := single.Match(ref)
+	return err == nil
+}
+
+// toolsetPatternMatchesTarget reports whether pattern ref counts as a user of the toolset (id,
+// path) being deleted (T-013 D7): it matches the deleted toolset in shared and no other
+// shared-scope toolset file (honoring its scope prefix) matches it. Own (profile-scoped)
+// toolsets are never in shared and never count as other matches. When shared.Match errors
+// (ambiguous, malformed, already no match), it refuses on the safe side if the pattern still
+// matches the deleted toolset's ID (scope prefix honored).
+func toolsetPatternMatchesTarget(shared *catalog.Catalog, ref, id, path, deletedScope string) bool {
+	if ownReference(ref) {
+		return false
+	}
+	matches, err := shared.Match(ref)
+	if err == nil {
+		matchedDeleted := false
+		matchedOther := false
+		for _, entry := range matches {
+			if isDeletedToolsetEntry(entry, id, path) {
+				matchedDeleted = true
+			} else {
+				matchedOther = true
+			}
+		}
+		return matchedDeleted && !matchedOther
+	}
+	return patternMatchesDeletedID(ref, id, deletedScope)
+}
+
+func toolsetListUserReason(shared *catalog.Catalog, refs []string, id, path, deletedScope string) (used bool, pattern string) {
+	if slices.ContainsFunc(refs, func(ref string) bool {
+		return !catalog.IsPattern(ref) && toolsetRefMatches(ref, id)
+	}) {
+		return true, ""
+	}
+	for _, ref := range refs {
+		if catalog.IsPattern(ref) && toolsetPatternMatchesTarget(shared, ref, id, path, deletedScope) {
+			return true, ref
+		}
+	}
+	return false, ""
+}
+
+// toolsetUsers lists the profiles whose toolset needs id and the shared toolsets whose
+// native.load_tool.toolset needs id: they stop resolving when the file at path is removed. A
 // profile or toolset file that cannot be read (or has malformed load_tool.toolset) is not
-// counted. A profile one of whose own toolsets is based on the file counts too (phase 3c.3,
-// decider 3c C4), in this workspace only; own toolsets refuse load_tool.toolset, so they need
-// no scan.
+// counted. A pattern counts only when deleting this file leaves it matching nothing among
+// shared scopes (T-013 D7). A profile one of whose own toolsets is based on the file counts
+// too (phase 3c.3, decider 3c C4), in this workspace only; own toolsets refuse
+// load_tool.toolset, so they need no scan.
 func toolsetUsers(layout Layout, id, path string) ([]string, error) {
 	profiles, err := catalog.Scan("profile", layout.Profiles)
 	if err != nil {
@@ -75,6 +140,25 @@ func toolsetUsers(layout Layout, id, path string) ([]string, error) {
 	var users []string
 	// One memo for every profile and the toolset-catalog scan: shared folders are scanned once.
 	scans := NewCatalogScans()
+	scopes, err := scans.scanScopeList("toolset", layout.Tools, layout.WorkspaceTools)
+	if err != nil {
+		return nil, configError("%v", err)
+	}
+	shared := catalog.MergeScopes("toolset", scopes...)
+	deletedScope := ""
+	if path != "" {
+		for _, scope := range scopes {
+			if scope.Catalog == nil {
+				continue
+			}
+			if slices.ContainsFunc(scope.Catalog.Entries(), func(entry catalog.Entry) bool {
+				return entry.Path == path
+			}) {
+				deletedScope = scope.Name
+				break
+			}
+		}
+	}
 	for _, entry := range profiles.Entries() {
 		if path != "" {
 			own, err := layout.profileToolsets(scans, entry.ID())
@@ -92,15 +176,13 @@ func toolsetUsers(layout Layout, id, path string) ([]string, error) {
 		}
 		// A scope-prefixed reference counts too (it may name this file; refusing is the safe
 		// side); a profile: reference names an own toolset, never this file.
-		if slices.ContainsFunc(profile.Toolset, func(ref string) bool {
-			return toolsetRefMatches(ref, id)
-		}) {
-			users = append(users, entry.ID())
+		if used, pattern := toolsetListUserReason(shared, profile.Toolset, id, path, deletedScope); used {
+			if pattern == "" {
+				users = append(users, entry.ID())
+			} else {
+				users = append(users, fmt.Sprintf("%s (its toolset pattern %q matches only this)", entry.ID(), pattern))
+			}
 		}
-	}
-	scopes, err := scans.scanScopeList("toolset", layout.Tools, layout.WorkspaceTools)
-	if err != nil {
-		return nil, configError("%v", err)
 	}
 	for _, scope := range scopes {
 		if scope.Catalog == nil {
@@ -122,10 +204,12 @@ func toolsetUsers(layout Layout, id, path string) ([]string, error) {
 			if err != nil {
 				continue
 			}
-			if slices.ContainsFunc(extraIDs, func(ref string) bool {
-				return toolsetRefMatches(ref, id)
-			}) {
-				users = appendNewStrings(users, toolsetUserPrefix+entry.ID()+" (its load_tool.toolset lists it)")
+			if used, pattern := toolsetListUserReason(shared, extraIDs, id, path, deletedScope); used {
+				if pattern == "" {
+					users = appendNewStrings(users, toolsetUserPrefix+entry.ID()+" (its load_tool.toolset lists it)")
+				} else {
+					users = appendNewStrings(users, fmt.Sprintf("%s%s (its load_tool.toolset pattern %q matches only this)", toolsetUserPrefix, entry.ID(), pattern))
+				}
 			}
 		}
 	}

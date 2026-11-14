@@ -287,6 +287,26 @@ func TestToolsetUsersCountsOwnToolsetsBasedOnTheFile(t *testing.T) {
 	}
 }
 
+// Own toolsets are not counted as other shared matches for a pattern (T-013 D7).
+func TestToolsetUsersPatternExcludesOwnToolsets(t *testing.T) {
+	o := newOwnToolsetFixture(t, `{"models":["openai/default"],"toolset":["coding/*"]}`)
+	wsPut(t, filepath.Join(o.w, ".jad", "tools", "other", "base.json"), grepToolsetText)
+	wsPut(t, o.own, `{"based_on":"workspace:other/base"}`)
+	wsPut(t, filepath.Join(o.w, ".jad", "profiles", "dev", "other.json"), `{"models":["openai/default"],"toolset":"profile:coding/*"}`)
+	layout := o.layout(t)
+	global := layout
+	global.Profiles = filepath.Join(o.w, ".jad", "profiles")
+	users, err := toolsetUsers(global, "coding/full", o.base)
+	want := []string{`dev/coder (its toolset pattern "coding/*" matches only this)`}
+	if err != nil || !slices.Equal(users, want) {
+		t.Fatalf("users = %v, %v, want %v", users, err, want)
+	}
+	// Even without a shared path or tools dir, profile: patterns never count as users of a shared ID.
+	if users, err := toolsetUsers(Layout{Profiles: global.Profiles}, "coding/full", ""); err != nil || !slices.Equal(users, want) {
+		t.Fatalf("empty-tools users = %v, %v, want %v", users, err, want)
+	}
+}
+
 // The own toolset files are in the checkpoint exclusion (decider 3c C3): SelfEditPaths covers
 // them, so a restore never rewrites them.
 func TestSelfEditPathsCoverTheOwnToolsets(t *testing.T) {

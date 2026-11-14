@@ -357,3 +357,163 @@ func TestValidateProfileFileAcceptsAToolsetPattern(t *testing.T) {
 		t.Fatalf("error = %v, want it to name toolset[1] and b/*", err)
 	}
 }
+
+func TestDeleteToolsetPatternUsers(t *testing.T) {
+	fixture := layouttest.Write(t, layouttest.Spec{
+		Profiles: map[string]map[string]any{
+			"dev/coder": {
+				"models":        []string{"openai/default"},
+				"model_default": "openai/default",
+				"toolset":       []string{"a/*", "c/*", "jad/load_tool", "d/[bad", "z/*", "profile:u/*"},
+			},
+		},
+	})
+	writeToolsetFile(t, fixture, "jad/load_tool", `{"native":{"load_tool":{"toolset":["b/*","c/*"]}}}`)
+	writeToolsetFile(t, fixture, "a/one", grepToolsetText)
+	writeToolsetFile(t, fixture, "b/one", `{"extension":{"web_search":{}}}`)
+	writeToolsetFile(t, fixture, "c/one", `{"extension":{"decide_systemone":{}}}`)
+	writeToolsetFile(t, fixture, "u/one", globToolsetText)
+
+	layout := Layout{
+		Profiles: filepath.Join(fixture.Root, "profiles"),
+		Tools:    filepath.Join(fixture.GlobalDir, "tools"),
+	}
+	deleteByID := func(id string) error {
+		t.Helper()
+		file, err := ReadCatalogFile(layout, CatalogToolsets, id)
+		if err != nil {
+			t.Fatalf("ReadCatalogFile(%s): %v", id, err)
+		}
+		return DeleteCatalogFile(layout, nil, CatalogToolsets, id, file.ETag)
+	}
+
+	// Profile pattern last match is refused.
+	err := deleteByID("a/one")
+	var refused *CatalogError
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse {
+		t.Fatalf("delete a/one = %v, want CatalogInUse", err)
+	}
+	wantA := `toolset "a/one" is needed by profile dev/coder (its toolset pattern "a/*" matches only this)`
+	if refused.Message != wantA {
+		t.Fatalf("message = %q, want %q", refused.Message, wantA)
+	}
+
+	// load_tool pattern last match is refused.
+	err = deleteByID("b/one")
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse {
+		t.Fatalf("delete b/one = %v, want CatalogInUse", err)
+	}
+	wantB := `toolset "b/one" is needed by toolset jad/load_tool (its load_tool.toolset pattern "b/*" matches only this)`
+	if refused.Message != wantB {
+		t.Fatalf("message = %q, want %q", refused.Message, wantB)
+	}
+
+	// Mixed profile pattern and load_tool pattern both read clearly.
+	err = deleteByID("c/one")
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse {
+		t.Fatalf("delete c/one = %v, want CatalogInUse", err)
+	}
+	wantC := `toolset "c/one" is needed by profile dev/coder (its toolset pattern "c/*" matches only this), toolset jad/load_tool (its load_tool.toolset pattern "c/*" matches only this)`
+	if refused.Message != wantC {
+		t.Fatalf("message = %q, want %q", refused.Message, wantC)
+	}
+
+	// Malformed, already-empty, and profile: patterns do not block unrelated deletes.
+	if err := deleteByID("u/one"); err != nil {
+		t.Fatalf("delete u/one = %v", err)
+	}
+
+	// Adding another shared match allows deleting the first, and then deleting the second is refused again.
+	writeToolsetFile(t, fixture, "a/two", globToolsetText)
+	writeToolsetFile(t, fixture, "b/two", `{"extension":{"web_search":{}}}`)
+	if err := deleteByID("a/one"); err != nil {
+		t.Fatalf("delete a/one with a/two present = %v", err)
+	}
+	if err := deleteByID("b/one"); err != nil {
+		t.Fatalf("delete b/one with b/two present = %v", err)
+	}
+	err = deleteByID("a/two")
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse || refused.Message != `toolset "a/two" is needed by profile dev/coder (its toolset pattern "a/*" matches only this)` {
+		t.Fatalf("delete last a/two = %v", err)
+	}
+	err = deleteByID("b/two")
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse || refused.Message != `toolset "b/two" is needed by toolset jad/load_tool (its load_tool.toolset pattern "b/*" matches only this)` {
+		t.Fatalf("delete last b/two = %v", err)
+	}
+}
+
+func TestDeleteToolsetScopedAndAmbiguousPatterns(t *testing.T) {
+	f := newWSFixture(t)
+	w := f.workspace(t, "proj", `{}`)
+	wsPut(t, filepath.Join(f.global, "tools", "jad", "one.json"), grepToolsetText)
+	wsPut(t, filepath.Join(w, ".jad", "tools", "jad", "two.json"), globToolsetText)
+	wsPut(t, filepath.Join(f.global, "tools", "lt", "one.json"), `{"extension":{"web_search":{}}}`)
+	wsPut(t, filepath.Join(w, ".jad", "tools", "lt", "two.json"), `{"extension":{"web_search":{}}}`)
+	wsPut(t, filepath.Join(f.global, "tools", "tools", "load_tool.json"), `{"native":{"load_tool":{"toolset":["global:lt/*"]}}}`)
+	wsPut(t, filepath.Join(f.global, "tools", "amb", "one.json"), grepToolsetText)
+	wsPut(t, filepath.Join(w, ".jad", "tools", "amb", "one.json"), globToolsetText)
+	wsPut(t, filepath.Join(f.global, "tools", "empty", "one.json"), grepToolsetText)
+	wsPut(t, filepath.Join(w, ".jad", "profiles", "dev", "coder.json"), `{"models":["openai/default"],"toolset":["global:jad/*","tools/load_tool","amb/*","workspace:empty/*"]}`)
+
+	config := wsMustLoad(t, f, w)
+	globalTools, globalRoots, err := ScopedCatalogLayout(config.Roots, "global", CatalogToolsets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsTools, wsRoots, err := ScopedCatalogLayout(config.Roots, "workspace:proj", CatalogToolsets)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A match in workspace does not satisfy global:jad/* or global:lt/*.
+	file, err := ReadCatalogFile(globalTools, CatalogToolsets, "jad/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = DeleteCatalogFile(globalTools, globalRoots, CatalogToolsets, "jad/one", file.ETag)
+	var refused *CatalogError
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse || refused.Message != `toolset "jad/one" is needed by profile dev/coder (its toolset pattern "global:jad/*" matches only this)` {
+		t.Fatalf("delete global jad/one = %v", err)
+	}
+	file, err = ReadCatalogFile(globalTools, CatalogToolsets, "lt/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = DeleteCatalogFile(globalTools, globalRoots, CatalogToolsets, "lt/one", file.ETag)
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse || refused.Message != `toolset "lt/one" is needed by toolset tools/load_tool (its load_tool.toolset pattern "global:lt/*" matches only this)` {
+		t.Fatalf("delete global lt/one = %v", err)
+	}
+
+	// Deleting the workspace file in a different scope is allowed.
+	file, err = ReadCatalogFile(wsTools, CatalogToolsets, "jad/two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteCatalogFile(wsTools, wsRoots, CatalogToolsets, "jad/two", file.ETag); err != nil {
+		t.Fatalf("delete workspace jad/two = %v", err)
+	}
+	// An already-empty scoped pattern for another scope does not block deleting in global.
+	file, err = ReadCatalogFile(globalTools, CatalogToolsets, "empty/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteCatalogFile(globalTools, globalRoots, CatalogToolsets, "empty/one", file.ETag); err != nil {
+		t.Fatalf("delete global empty/one = %v", err)
+	}
+
+	// Ambiguous pattern errors during Match and refuses on the safe side when the ID matches.
+	file, err = ReadCatalogFile(globalTools, CatalogToolsets, "amb/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = DeleteCatalogFile(globalTools, globalRoots, CatalogToolsets, "amb/one", file.ETag)
+	refused = nil
+	if !errors.As(err, &refused) || refused.Kind != CatalogInUse || refused.Message != `toolset "amb/one" is needed by profile dev/coder (its toolset pattern "amb/*" matches only this)` {
+		t.Fatalf("delete ambiguous amb/one = %v", err)
+	}
+}
