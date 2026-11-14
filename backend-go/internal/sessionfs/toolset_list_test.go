@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -231,5 +232,128 @@ func TestDeleteToolsetRefusedWhenListedInLoadToolToolset(t *testing.T) {
 	// (d) An unrelated toolset is still deletable.
 	if err := deleteByID("jad/unrelated"); err != nil {
 		t.Fatalf("delete unrelated toolset = %v", err)
+	}
+}
+
+// loadPatternSession loads the profile dev/coder with the toolset list, global toolsets and
+// workspace toolsets (W/.jad/tools) given.
+func loadPatternSession(t *testing.T, toolset any, global, workspace map[string]string) (SessionConfig, error) {
+	t.Helper()
+	fixture := layouttest.Write(t, profileSpec(toolset))
+	for id, text := range global {
+		writeToolsetFile(t, fixture, id, text)
+	}
+	for id, text := range workspace {
+		wsPut(t, filepath.Join(fixture.Root, "tools", filepath.FromSlash(id)+".json"), text)
+	}
+	config, err := Load(LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	location, err := Resolve(config.Roots, fixture.SessionID)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	return LoadSessionSettings(location, "", "")
+}
+
+func TestProfileToolsetPatternLoadsEveryMatchInCatalogOrder(t *testing.T) {
+	files := map[string]string{
+		"a/two":   `{"native":{"read_image":{"max_image_bytes":2000}}}`,
+		"a/one":   `{"native":{"read_image":{"max_image_bytes":1000}}}`,
+		"a/three": globToolsetText,
+		"b/four":  `{"native":{"request_draft":{}}}`,
+	}
+	config, err := loadPatternSession(t, []string{"a/*"}, files, nil)
+	if err != nil {
+		t.Fatalf("LoadSessionSettings: %v", err)
+	}
+	if config.NativeReadImage == nil || config.NativeSkill == nil || config.NativeRequestDraft != nil {
+		t.Fatalf("read_image %v skill %v request_draft %v, want a/* only", config.NativeReadImage != nil, config.NativeSkill != nil, config.NativeRequestDraft != nil)
+	}
+	// Catalog order: a/one, a/three, a/two, so a/one's read_image wins.
+	want := "native tool read_image is in toolsets a/one and a/two; using the one from a/one"
+	if !slices.Contains(config.Warnings, want) {
+		t.Fatalf("Warnings = %q, want %q", config.Warnings, want)
+	}
+}
+
+func TestProfileToolsetPatternKeepsAFileOnceAtItsFirstPosition(t *testing.T) {
+	files := map[string]string{"a/one": grepToolsetText, "a/two": globToolsetText, "b/x": `{"native":{"read_image":{"max_image_bytes":5}}}`}
+	config, err := loadPatternSession(t, []string{"a/*", "b/x", "a/one"}, files, nil)
+	if err != nil {
+		t.Fatalf("LoadSessionSettings: %v", err)
+	}
+	want := "native tool read_image is in toolsets a/one and b/x; using the one from a/one"
+	if !slices.Contains(config.Warnings, want) {
+		t.Fatalf("Warnings = %q, want %q", config.Warnings, want)
+	}
+	for _, warning := range config.Warnings {
+		if strings.Contains(warning, "a/one and a/one") || strings.Contains(warning, "b/x and a/one") {
+			t.Fatalf("Warnings = %q, a/one must load once, at its first position", config.Warnings)
+		}
+	}
+}
+
+func TestProfileToolsetPatternScopes(t *testing.T) {
+	global := map[string]string{"a/one": grepToolsetText, "a/two": `{"native":{"request_draft":{}}}`, "a/three": `{"native":{"read_image":{"max_image_bytes":5}}}`}
+	workspace := map[string]string{"a/one": globToolsetText}
+	config, err := loadPatternSession(t, []string{"workspace:a/*"}, global, workspace)
+	if err != nil {
+		t.Fatalf("workspace:a/*: %v", err)
+	}
+	if config.NativeSkill == nil || config.NativeReadImage != nil || config.NativeRequestDraft != nil {
+		t.Fatalf("workspace:a/*: skill %v read_image %v request_draft %v, want the workspace a/one only", config.NativeSkill != nil, config.NativeReadImage != nil, config.NativeRequestDraft != nil)
+	}
+	config, err = loadPatternSession(t, []string{"global:a/*"}, global, workspace)
+	if err != nil {
+		t.Fatalf("global:a/*: %v", err)
+	}
+	if config.NativeSkill != nil || config.NativeReadImage == nil || config.NativeRequestDraft == nil {
+		t.Fatalf("global:a/*: skill %v read_image %v request_draft %v, want the global a/one and a/two", config.NativeSkill != nil, config.NativeReadImage != nil, config.NativeRequestDraft != nil)
+	}
+	// A scoped pattern names its matches with its scope.
+	if want := "native tool read_image is in toolsets global:a/one and global:a/three; using the one from global:a/one"; !slices.Contains(config.Warnings, want) {
+		t.Fatalf("global:a/*: Warnings = %q, want %q", config.Warnings, want)
+	}
+	_, err = loadPatternSession(t, []string{"a/*"}, global, workspace)
+	if err == nil || !strings.Contains(err.Error(), `toolset[0]: toolset "a/one" is in more than one scope`) {
+		t.Fatalf("a/* over an ambiguous ID: err = %v, want the ambiguity error at toolset[0]", err)
+	}
+}
+
+func TestProfileToolsetPatternRefusals(t *testing.T) {
+	files := map[string]string{"a/one": grepToolsetText}
+	for name, tc := range map[string]struct {
+		toolset any
+		want    string
+	}{
+		"matches nothing": {toolset: []string{"a/one", "z/*"}, want: `toolset[1]: toolset pattern "z/*" matches nothing here (available: `},
+		"malformed":       {toolset: []string{"a/["}, want: `toolset[0]: toolset pattern "a/[" is malformed`},
+		"no slash":        {toolset: "a*", want: `toolset[0]: toolset pattern "a*" must be written <category>/<name> with one '/'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadPatternSession(t, tc.toolset, files, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateProfileFileAcceptsAToolsetPattern(t *testing.T) {
+	fixture := layouttest.Write(t, layouttest.Spec{})
+	writeToolsetFile(t, fixture, "a/one", grepToolsetText)
+	layout := Layout{Models: fixture.ModelsDir, Tools: filepath.Join(fixture.GlobalDir, "tools")}
+	path := filepath.Join(fixture.Root, "profiles", "dev", "coder.json")
+	body := func(toolset string) []byte {
+		return []byte(`{"models":["openai/default"],"model_default":"openai/default","toolset":` + toolset + `}`)
+	}
+	if err := validateProfileFile(layout, path, body(`["a/*"]`)); err != nil {
+		t.Fatalf("pattern: %v", err)
+	}
+	err := validateProfileFile(layout, path, body(`["a/one","b/*"]`))
+	if err == nil || !strings.Contains(err.Error(), `toolset[1]: toolset pattern "b/*" matches nothing here`) {
+		t.Fatalf("error = %v, want it to name toolset[1] and b/*", err)
 	}
 }

@@ -203,9 +203,18 @@ func (j *scopeJudgement) toolsetFiles(profile string, file layoutProfileFile, sc
 		return nil
 	}
 	var toolsets []layoutToolsetFile
-	for _, id := range file.Toolset {
-		if found, err := own.catalog.Lookup(id); err == nil {
-			if toolset, err := own.toolset(found.Path); err == nil {
+	seen := map[string]bool{}
+	for _, ref := range file.Toolset {
+		selected, _, err := selectToolsets(own.catalog, ref)
+		if err != nil {
+			continue
+		}
+		for _, pick := range selected {
+			if seen[pick.entry.Path] {
+				continue
+			}
+			seen[pick.entry.Path] = true
+			if toolset, err := own.toolset(pick.entry.Path); err == nil {
 				toolsets = append(toolsets, toolset)
 			}
 		}
@@ -235,19 +244,21 @@ func checkProfileToolsets(layout Layout, scans *CatalogScans, profile, profilePa
 	if err != nil {
 		return configError("%s: %v", profilePath, err)
 	}
-	for _, id := range file.Toolset {
-		found, err := own.catalog.Lookup(id)
+	for index, ref := range file.Toolset {
+		selected, pattern, err := selectToolsets(own.catalog, ref)
 		if err != nil {
-			return configError("%s: toolset: %v", profilePath, err)
+			return configError("%s: %s: %v", profilePath, profileToolsetField(index, pattern), err)
 		}
-		if own.own(found.Path) {
-			if err := scans.check("own toolset", found.Path, own.problem); err != nil {
-				return keepOwnToolsetMark(err, configError("%s: toolset %s: %v", profilePath, id, err))
+		for _, pick := range selected {
+			if own.own(pick.entry.Path) {
+				if err := scans.check("own toolset", pick.entry.Path, own.problem); err != nil {
+					return keepOwnToolsetMark(err, configError("%s: toolset %s: %v", profilePath, pick.id, err))
+				}
+				continue
 			}
-			continue
-		}
-		if err := scans.check("toolset", found.Path, parseToolsetFile); err != nil {
-			return err
+			if err := scans.check("toolset", pick.entry.Path, parseToolsetFile); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

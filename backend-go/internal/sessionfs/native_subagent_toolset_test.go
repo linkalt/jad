@@ -136,6 +136,11 @@ func TestSubagentToolsetErrors(t *testing.T) {
 			agent: map[string]any{"toolset": "search"},
 			want:  `toolset "search" must be written <category>/<name>`,
 		},
+		"a pattern stays refused (T-013 D8)": {
+			agent: map[string]any{"toolset": "extra/*"},
+			files: map[string]string{"extra/search": `{"native":{"read_image":{}}}`},
+			want:  `agent finder: toolset: toolset "extra/*" must be written <category>/<name>`,
+		},
 		"blank": {
 			agent: map[string]any{"toolset": " "},
 			want:  "toolset must be a non-empty string",

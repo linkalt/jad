@@ -425,9 +425,9 @@ func validateProfileFile(layout Layout, path string, data []byte) error {
 		if err != nil {
 			return configError("%s: %v", path, err)
 		}
-		for _, id := range profile.Toolset {
-			if _, err := toolsets.catalog.Lookup(id); err != nil {
-				return configError("%s: toolset: %v", path, err)
+		for index, ref := range profile.Toolset {
+			if _, pattern, err := selectToolsets(toolsets.catalog, ref); err != nil {
+				return configError("%s: %s: %v", path, profileToolsetField(index, pattern), err)
 			}
 		}
 	}

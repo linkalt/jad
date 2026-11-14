@@ -852,6 +852,14 @@ type loadedToolset struct {
 	fromLoadTool bool
 }
 
+// listedSelection is how a profile's toolset list selects a file: the first entry that does,
+// and whether only patterns do (T-013 D5).
+type listedSelection struct {
+	index   int
+	ref     string
+	pattern bool
+}
+
 func (c *layoutCompose) noteDerivedLazy(entry, toolsetID string) {
 	if slices.Contains(c.loadToolDerived, entry) {
 		return
@@ -864,11 +872,14 @@ func (c *layoutCompose) noteDerivedLazy(entry, toolsetID string) {
 }
 
 // addToolsets puts the native settings, MCP servers and hooks of the toolsets into the
-// setting. Each toolset is "<category>/<name>" under tools/; the first listed wins a clash.
-// owner is the profile whose own toolsets (profile:<id>) the list may name, composed with their
-// bases (phase 3c.3); "" for a list that names shared toolsets only. When expandLoadTool is
-// true, tools.native.load_tool.toolset from the first toolset carrying native.load_tool is
-// resolved and appended after the profile's toolsets.
+// setting. Each entry is a toolset ID "<category>/<name>" under tools/ or a pattern
+// (selectToolsets, T-013), whose matches come in catalog order; a file is loaded once, at its
+// first position, and the first listed wins a clash. owner is the profile whose own toolsets
+// (profile:<id>) the list may name, composed with their bases (phase 3c.3); "" for a list that
+// names shared toolsets only. When expandLoadTool is true, tools.native.load_tool.toolset from
+// the first toolset carrying native.load_tool is resolved and appended after the profile's
+// toolsets; a file both lists select goes to the list that names it by ID, and is refused when
+// both name it by ID or both only match it by a pattern (T-013 D5).
 func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []string, profilePath string, defaultEnvFile json.RawMessage, owner string, expandLoadTool bool) error {
 	c.loadToolDerived = nil
 	c.loadToolDerivedSources = nil
@@ -881,24 +892,34 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 		c.warn("%s", note)
 	}
 	loaded := make([]loadedToolset, 0, len(ids))
-	loadedPaths := make(map[string]bool, len(ids))
+	// listed records how the profile list selects each file: by an ID, or only by patterns (D5).
+	listed := make(map[string]listedSelection, len(ids))
 	anyOwn := false
-	for _, id := range ids {
-		entry, err := own.catalog.Lookup(id)
+	for index, ref := range ids {
+		selected, pattern, err := selectToolsets(own.catalog, ref)
 		if err != nil {
-			return configError("%s: toolset: %v", profilePath, err)
+			return configError("%s: %s: %v", profilePath, profileToolsetField(index, pattern), err)
 		}
-		c.scans.noteFile(entry.Path)
-		toolset, err := own.toolset(entry.Path)
-		if err != nil && own.own(entry.Path) {
-			return keepOwnToolsetMark(err, configError("%s: toolset %s: %v", profilePath, id, err))
+		for _, pick := range selected {
+			if first, twice := listed[pick.entry.Path]; twice {
+				// D3: a file two entries select is loaded once, at its first position; an ID
+				// among them makes it named explicitly.
+				first.pattern = first.pattern && pattern
+				listed[pick.entry.Path] = first
+				continue
+			}
+			c.scans.noteFile(pick.entry.Path)
+			toolset, err := own.toolset(pick.entry.Path)
+			if err != nil && own.own(pick.entry.Path) {
+				return keepOwnToolsetMark(err, configError("%s: toolset %s: %v", profilePath, pick.id, err))
+			}
+			if err != nil {
+				return err
+			}
+			anyOwn = anyOwn || own.own(pick.entry.Path)
+			listed[pick.entry.Path] = listedSelection{index: index, ref: ref, pattern: pattern}
+			loaded = append(loaded, loadedToolset{id: pick.id, path: pick.entry.Path, toolset: toolset})
 		}
-		if err != nil {
-			return err
-		}
-		anyOwn = anyOwn || own.own(entry.Path)
-		loadedPaths[entry.Path] = true
-		loaded = append(loaded, loadedToolset{id: id, path: entry.Path, toolset: toolset})
 	}
 	wrapOwn := func(err error) error {
 		if anyOwn {
@@ -907,6 +928,9 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 		return err
 	}
 	if expandLoadTool {
+		// moved are files the profile list selects only by patterns and load_tool names by
+		// ID: load_tool takes them (D5).
+		moved := map[string]bool{}
 		for _, item := range loaded {
 			raw, hasLoadTool := item.toolset.Native[LoadToolName]
 			if !hasLoadTool {
@@ -916,35 +940,62 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 			if err != nil {
 				return wrapOwn(err)
 			}
-			for index, id := range extraIDs {
-				if slices.Contains(ids, id) {
-					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, id, item.id))
+			taken := map[string]bool{}
+			for index, ref := range extraIDs {
+				if slices.Contains(ids, ref) {
+					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, ref, item.id))
 				}
-				entry, err := own.catalog.Lookup(id)
+				selected, pattern, err := selectToolsets(own.catalog, ref)
 				if err != nil {
 					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d]: %v", profilePath, index, err))
 				}
-				if loadedPaths[entry.Path] {
-					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, id, item.id))
+				for _, pick := range selected {
+					path := pick.entry.Path
+					if taken[path] {
+						continue // D3
+					}
+					if mine, inProfile := listed[path]; inProfile {
+						switch {
+						case !mine.pattern && !pattern:
+							return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, ref, item.id))
+						case !mine.pattern:
+							continue // D5: the profile names it, a load_tool pattern does not take it.
+						case pattern:
+							return wrapOwn(configError("%s: toolset %s is matched by both lists, toolset[%d] %q and tools.native.load_tool.toolset[%d] %q (in %s); name it explicitly in one", profilePath, pick.id, mine.index, mine.ref, index, ref, item.id))
+						}
+					}
+					c.scans.noteFile(path)
+					toolset, err := own.toolset(path)
+					if err != nil && own.own(path) {
+						return keepOwnToolsetMark(err, configError("%s: tools.native.load_tool.toolset[%d] %s: %v", profilePath, index, pick.id, err))
+					}
+					if err != nil {
+						return wrapOwn(err)
+					}
+					anyOwn = anyOwn || own.own(path)
+					source := fmt.Sprintf("in %s tools.native.load_tool.toolset[%d]", item.id, index)
+					if pattern {
+						source = fmt.Sprintf("matched by tools.native.load_tool.toolset[%d] %q in %s", index, ref, item.id)
+					}
+					if len(toolset.Native) > 0 {
+						return wrapOwn(configError("%s: toolset %s (%s) cannot set native tools: native tools are never lazy", profilePath, pick.id, source))
+					}
+					if len(toolset.Hooks) > 0 {
+						return wrapOwn(configError("%s: toolset %s (%s) cannot set hooks: hooks are session-wide", profilePath, pick.id, source))
+					}
+					if _, inProfile := listed[path]; inProfile {
+						moved[path] = true
+					}
+					taken[path] = true
+					loaded = append(loaded, loadedToolset{id: pick.id, path: path, toolset: toolset, fromLoadTool: true})
 				}
-				c.scans.noteFile(entry.Path)
-				toolset, err := own.toolset(entry.Path)
-				if err != nil && own.own(entry.Path) {
-					return keepOwnToolsetMark(err, configError("%s: tools.native.load_tool.toolset[%d] %s: %v", profilePath, index, id, err))
-				}
-				if err != nil {
-					return wrapOwn(err)
-				}
-				anyOwn = anyOwn || own.own(entry.Path)
-				if len(toolset.Native) > 0 {
-					return wrapOwn(configError("%s: toolset %s (in %s tools.native.load_tool.toolset[%d]) cannot set native tools: native tools are never lazy", profilePath, id, item.id, index))
-				}
-				if len(toolset.Hooks) > 0 {
-					return wrapOwn(configError("%s: toolset %s (in %s tools.native.load_tool.toolset[%d]) cannot set hooks: hooks are session-wide", profilePath, id, item.id, index))
-				}
-				loaded = append(loaded, loadedToolset{id: id, path: entry.Path, toolset: toolset, fromLoadTool: true})
 			}
 			break
+		}
+		if len(moved) > 0 {
+			loaded = slices.DeleteFunc(loaded, func(item loadedToolset) bool {
+				return !item.fromLoadTool && moved[item.path]
+			})
 		}
 	}
 	err = c.applyToolsets(setting, loaded, defaultEnvFile)

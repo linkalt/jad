@@ -798,3 +798,144 @@ func TestLoadToolToolsetWithOwnToolsets(t *testing.T) {
 		t.Fatalf("broken own toolset in load_tool.toolset: %v (marked %v), want own toolset error", err, IsOwnToolsetError(err))
 	}
 }
+
+// loadLeanWithLoadTool loads dev/lean with the profile toolset list, a coding/default whose
+// load_tool.toolset is loadTool, and the extra global toolsets.
+func loadLeanWithLoadTool(t *testing.T, profile, loadTool []any, extra map[string]string) (SessionConfig, error) {
+	t.Helper()
+	fixture := layouttest.Write(t, layouttest.Spec{
+		Native:   map[string]any{"load_tool": map[string]any{"toolset": loadTool}},
+		Profiles: map[string]map[string]any{"dev/lean": {"toolset": profile}},
+	})
+	for id, text := range extra {
+		writeToolsetFile(t, fixture, id, text)
+	}
+	cfg, err := Load(LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	location, err := Resolve(cfg.Roots, fixture.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return LoadSessionSettings(location, "dev/lean", "")
+}
+
+func TestLoadToolToolsetPatterns(t *testing.T) {
+	extra := map[string]string{
+		"extra/a": `{"extension":{"web_search":{"provider":"tavily"}}}`,
+		"extra/b": `{"extension":{"decide_systemone":{}}}`,
+	}
+	t.Run("pattern takes every match lazily", func(t *testing.T) {
+		loaded, err := loadLeanWithLoadTool(t, []any{"coding/default"}, []any{"extra/*"}, extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSources := map[string]string{"web_search": "extra/a", "decide_systemone": "extra/b"}
+		if !reflect.DeepEqual(loaded.NativeLoadTool.ToolsetLazySources, wantSources) {
+			t.Fatalf("ToolsetLazySources = %v, want %v", loaded.NativeLoadTool.ToolsetLazySources, wantSources)
+		}
+	})
+	t.Run("an ID in the profile beats a load_tool pattern", func(t *testing.T) {
+		loaded, err := loadLeanWithLoadTool(t, []any{"coding/default", "extra/a"}, []any{"extra/*"}, extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSources := map[string]string{"decide_systemone": "extra/b"}
+		if !reflect.DeepEqual(loaded.NativeLoadTool.ToolsetLazySources, wantSources) {
+			t.Fatalf("ToolsetLazySources = %v, want %v (extra/a stays eager)", loaded.NativeLoadTool.ToolsetLazySources, wantSources)
+		}
+		if loaded.ExtensionWebSearch == nil {
+			t.Fatal("ExtensionWebSearch is nil, want extra/a loaded by the profile")
+		}
+	})
+	t.Run("a load_tool ID beats a profile pattern", func(t *testing.T) {
+		loaded, err := loadLeanWithLoadTool(t, []any{"coding/default", "extra/*"}, []any{"extra/b"}, extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSources := map[string]string{"decide_systemone": "extra/b"}
+		if !reflect.DeepEqual(loaded.NativeLoadTool.ToolsetLazySources, wantSources) {
+			t.Fatalf("ToolsetLazySources = %v, want %v", loaded.NativeLoadTool.ToolsetLazySources, wantSources)
+		}
+		for _, warning := range loaded.Warnings {
+			if strings.Contains(warning, "extra/b and extra/b") {
+				t.Fatalf("Warnings = %q, extra/b must leave the profile's loaded set", loaded.Warnings)
+			}
+		}
+		if loaded.ExtensionWebSearch == nil || loaded.ExtensionDecideSystemone == nil {
+			t.Fatal("want extra/a eager and extra/b lazy, both composed")
+		}
+	})
+	t.Run("an ID anywhere in the profile list names the file", func(t *testing.T) {
+		loaded, err := loadLeanWithLoadTool(t, []any{"coding/default", "extra/*", "extra/a"}, []any{"e*/a", "extra/b"}, extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSources := map[string]string{"decide_systemone": "extra/b"}
+		if !reflect.DeepEqual(loaded.NativeLoadTool.ToolsetLazySources, wantSources) {
+			t.Fatalf("ToolsetLazySources = %v, want %v", loaded.NativeLoadTool.ToolsetLazySources, wantSources)
+		}
+	})
+	t.Run("a file two load_tool entries select loads once", func(t *testing.T) {
+		loaded, err := loadLeanWithLoadTool(t, []any{"coding/default"}, []any{"extra/*", "extra/a"}, extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, warning := range loaded.Warnings {
+			if strings.Contains(warning, "extra/a and extra/a") {
+				t.Fatalf("Warnings = %q, extra/a must load once", loaded.Warnings)
+			}
+		}
+	})
+	t.Run("a pattern in both lists is refused", func(t *testing.T) {
+		_, err := loadLeanWithLoadTool(t, []any{"coding/default", "extra/*"}, []any{"e*/b"}, extra)
+		want := `toolset extra/b is matched by both lists, toolset[1] "extra/*" and tools.native.load_tool.toolset[0] "e*/b" (in coding/default); name it explicitly in one`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+	})
+	t.Run("a load_tool pattern match cannot set native tools", func(t *testing.T) {
+		files := map[string]string{"extra/a": extra["extra/a"], "extra/n": `{"native":{"read_image":{}}}`}
+		_, err := loadLeanWithLoadTool(t, []any{"coding/default"}, []any{"extra/*"}, files)
+		want := `toolset extra/n (matched by tools.native.load_tool.toolset[0] "extra/*" in coding/default) cannot set native tools: native tools are never lazy`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+	})
+	t.Run("a load_tool pattern match cannot set hooks", func(t *testing.T) {
+		files := map[string]string{"extra/h": `{"hooks":{"enabled":true}}`}
+		_, err := loadLeanWithLoadTool(t, []any{"coding/default"}, []any{"extra/?"}, files)
+		want := `toolset extra/h (matched by tools.native.load_tool.toolset[0] "extra/?" in coding/default) cannot set hooks: hooks are session-wide`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+	})
+	t.Run("a load_tool pattern that matches nothing is refused", func(t *testing.T) {
+		_, err := loadLeanWithLoadTool(t, []any{"coding/default"}, []any{"zz/*"}, extra)
+		want := `tools.native.load_tool.toolset[0]: toolset pattern "zz/*" matches nothing here`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+	})
+}
+
+func TestLoadToolProviderIsTheFirstOfAnExpandedProfileList(t *testing.T) {
+	extra := map[string]string{
+		"lt/b":     `{"native":{"load_tool":{"toolset":["lazy/two"]}}}`,
+		"lt/a":     `{"native":{"load_tool":{"toolset":["lazy/one"]}}}`,
+		"lazy/one": `{"extension":{"web_search":{"provider":"tavily"}}}`,
+		"lazy/two": `{"extension":{"decide_systemone":{}}}`,
+	}
+	loaded, err := loadLeanWithLoadTool(t, []any{"lt/*"}, []any{"lazy/two"}, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(loaded.LazyTools(), []string{"web_search"}) {
+		t.Fatalf("LazyTools() = %v, want lt/a (first in catalog order) to provide load_tool", loaded.LazyTools())
+	}
+	want := "native tool load_tool is in toolsets lt/a and lt/b; using the one from lt/a"
+	if !slices.Contains(loaded.Warnings, want) {
+		t.Fatalf("Warnings = %q, want %q", loaded.Warnings, want)
+	}
+}
