@@ -793,3 +793,196 @@ func TestWaitReleaseReceiptCacheBounded(t *testing.T) {
 		t.Fatal("expected newest receipt to be retained")
 	}
 }
+
+func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
+	completed := json.RawMessage(`{"type":"response.completed","response":{"id":"resp_multi","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"all done"}]}]}}`)
+	asyncTool, host := newWaitControlAsyncFixture(t)
+	owner := "canonical-multi\x00dev"
+	if err := host.Manager().Register(asyncmgr.Registration{
+		ID: "h_multi_1", Owner: owner, Kind: "fake", Label: "multi-turn job",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	steerReceived := make(chan struct{})
+	allowFinish := make(chan struct{})
+	runner := runnerFunc(func(ctx context.Context, _ json.RawMessage, options session.RunOptions) (session.RunResult, error) {
+		execCtx := options.ToolExecution
+		execCtx.SessionKey = owner
+		wc := execCtx.WaitControl
+		if wc == nil {
+			return session.RunResult{}, fmt.Errorf("missing WaitControl")
+		}
+
+		// Turn 1: initial long wait (>= MinWaitMs 30s), released by user with message 1.
+		execCtx.CallID = "call-turn-1"
+		args1 := asyncTool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": float64(60_000)})
+		out1, err := asyncTool.Execute(ctx, args1, execCtx)
+		if err != nil || !strings.Contains(out1, `"message":"Question 1"`) {
+			return session.RunResult{}, fmt.Errorf("turn 1 wait failed: err=%v out=%s", err, out1)
+		}
+		if !wc.IsConversationActive() {
+			return session.RunResult{}, fmt.Errorf("expected IsConversationActive() == true after release 1")
+		}
+
+		// Turn 2: model replies with short wait (5000ms < MinWaitMs 30000ms) + messages -> MUST still register as stoppable!
+		execCtx.CallID = "call-turn-2"
+		args2 := asyncTool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": float64(5_000), "messages": "Answer 1"})
+		out2, err := asyncTool.Execute(ctx, args2, execCtx)
+		if err != nil || !strings.Contains(out2, `"message":"Follow-up 2"`) {
+			return session.RunResult{}, fmt.Errorf("turn 2 wait failed: err=%v out=%s", err, out2)
+		}
+
+		// Turn 3: model calls short wait WITHOUT messages (still active conversation) -> MUST still register as stoppable!
+		execCtx.CallID = "call-turn-3"
+		args3 := asyncTool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": float64(5_000)})
+		out3, err := asyncTool.Execute(ctx, args3, execCtx)
+		if err != nil || !strings.Contains(out3, `"message":"Follow-up 3"`) {
+			return session.RunResult{}, fmt.Errorf("turn 3 wait failed: err=%v out=%s", err, out3)
+		}
+
+		// Now wait for /run/steer to mark awaitingReply, then publish a reply.
+		<-steerReceived
+		wc.PublishMessages("call-after-steer", "Steer reply")
+		<-allowFinish
+		return session.RunResult{TurnID: options.TurnID, Event: completed}, nil
+	})
+
+	resolver := &fakeResolver{resolved: ResolvedSession{Reference: "canonical-multi", Profile: "dev", Runner: runner}}
+	handler := testHandler(t, resolver, Config{
+		APIToken: testAPIToken, MaxBodyBytes: 16 * 1024, SSEMaxBufferedBytes: 32 * 1024, RunStateRetention: time.Minute, SteerMaxPending: 4,
+	})
+	defer handler.Close()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	client := server.Client()
+
+	startReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/sessions/sess-multi/run?profile=dev", strings.NewReader(`{"input":"go","supports_interaction":true}`))
+	startReq.Header.Set("Authorization", "Bearer "+testAPIToken)
+	startReq.Header.Set("Content-Type", "application/json")
+	startResp, err := client.Do(startReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitEvents := make(chan WaitControlsState, 32)
+	streamDone := make(chan error, 1)
+	go func() {
+		defer startResp.Body.Close()
+		reader := bufio.NewReader(startResp.Body)
+		for {
+			ev, err := readSSEEvent(reader)
+			if err != nil {
+				streamDone <- err
+				return
+			}
+			if ev.name == "wait_controls" {
+				waitEvents <- decodeWaitControlsPayload(t, ev.data)
+			}
+			if ev.name == "done" {
+				streamDone <- nil
+				return
+			}
+		}
+	}()
+
+	awaitActive := func(callID string) WaitControlsState {
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case st := <-waitEvents:
+				if len(st.Active) == 1 && st.Active[0].CallID == callID {
+					return st
+				}
+			case err := <-streamDone:
+				t.Fatalf("stream ended before %s active: %v", callID, err)
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s active", callID)
+			}
+		}
+	}
+
+	releaseURL := server.URL + "/api/sessions/sess-multi/run/wait/release?profile=dev"
+
+	// Turn 1 active -> release 1
+	st1 := awaitActive("call-turn-1")
+	r1 := doWaitReleaseHTTP(t, client, releaseURL, testAPIToken, fmt.Sprintf(`{"wait_id":%q,"request_id":"m-1","message":"Question 1"}`, st1.Active[0].WaitID))
+	if r1.StatusCode != http.StatusOK {
+		t.Fatalf("release 1 status = %d", r1.StatusCode)
+	}
+	_ = r1.Body.Close()
+
+	// Turn 2 active (5000ms < 30000ms MinWaitMs, with Answer 1 + latest_reply.Seq == 1) -> release 2
+	st2 := awaitActive("call-turn-2")
+	if !st2.Active[0].CanStop || st2.Active[0].Messages != "Answer 1" {
+		t.Fatalf("turn 2 active mismatch: %+v", st2.Active[0])
+	}
+	if st2.LatestReply == nil || st2.LatestReply.Seq != 1 || st2.LatestReply.Messages != "Answer 1" {
+		t.Fatalf("turn 2 latest_reply = %+v, want Seq 1 Answer 1", st2.LatestReply)
+	}
+	r2 := doWaitReleaseHTTP(t, client, releaseURL, testAPIToken, fmt.Sprintf(`{"wait_id":%q,"request_id":"m-2","message":"Follow-up 2"}`, st2.Active[0].WaitID))
+	if r2.StatusCode != http.StatusOK {
+		t.Fatalf("release 2 status = %d", r2.StatusCode)
+	}
+	_ = r2.Body.Close()
+
+	// Turn 3 active (5000ms < 30000ms MinWaitMs, NO messages) -> release 3
+	st3 := awaitActive("call-turn-3")
+	if !st3.Active[0].CanStop {
+		t.Fatalf("turn 3 active mismatch: %+v", st3.Active[0])
+	}
+	r3 := doWaitReleaseHTTP(t, client, releaseURL, testAPIToken, fmt.Sprintf(`{"wait_id":%q,"request_id":"m-3","message":"Follow-up 3"}`, st3.Active[0].WaitID))
+	if r3.StatusCode != http.StatusOK {
+		t.Fatalf("release 3 status = %d", r3.StatusCode)
+	}
+	_ = r3.Body.Close()
+
+	// Steer during active wait conversation sets awaitingReply=true -> PublishMessages emits latest_reply.Seq == 2.
+	steerResp := doWaitReleaseHTTP(t, client, server.URL+"/api/sessions/sess-multi/run/steer?profile=dev", testAPIToken, `{"input":"Extra steer note"}`)
+	if steerResp.StatusCode != http.StatusAccepted {
+		body, _ := io.ReadAll(steerResp.Body)
+		t.Fatalf("steer status = %d body=%s", steerResp.StatusCode, body)
+	}
+	_ = steerResp.Body.Close()
+	close(steerReceived)
+
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case st := <-waitEvents:
+			if st.LatestReply != nil && st.LatestReply.CallID == "call-after-steer" {
+				if st.LatestReply.Seq != 2 || st.LatestReply.Messages != "Steer reply" {
+					t.Fatalf("steer reply = %+v", st.LatestReply)
+				}
+				goto gotSteerReply
+			}
+		case err := <-streamDone:
+			t.Fatalf("stream ended before steer reply: %v", err)
+		case <-deadline:
+			t.Fatal("timed out waiting for steer reply")
+		}
+	}
+gotSteerReply:
+	close(allowFinish)
+	if err := <-streamDone; err != nil {
+		t.Fatalf("stream error: %v", err)
+	}
+
+	// A run with no prior wait (waitSeq == 0) steered via /run/steer must NOT set waitConversationActive or awaitingReply.
+	plainRun, err := handler.runs.begin("plain-steer\x00dev", "turn-plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainRun.markWaitConversationFromSteer()
+	if plainRun.waitControlHandler().IsConversationActive() {
+		t.Fatal("steer on a run with no wait activity must not activate waitConversationActive")
+	}
+	plainRun.waitControlHandler().PublishMessages("c-plain", "proactive")
+	plainRun.mu.Lock()
+	gotReply := plainRun.latestWaitReply
+	plainRun.mu.Unlock()
+	if gotReply != nil {
+		t.Fatalf("steer on a run with no wait activity must not set awaitingReply, got %+v", gotReply)
+	}
+	plainRun.finish("completed", nil)
+}

@@ -12,7 +12,7 @@ globalThis.fetch = async (input, init = {}) => {
   return typeof response === 'function' ? response(init) : response;
 };
 
-const {attachSessionRun, releaseSessionRunWait, streamSessionRun} = await import('./api.ts');
+const {WaitRequestError, attachSessionRun, releaseSessionRunWait, steerSessionRun, streamSessionRun} = await import('./api.ts');
 
 after(() => {
   globalThis.fetch = originalFetch;
@@ -122,7 +122,7 @@ test('releaseSessionRunWait posts to /run/wait/release and propagates errors', a
 
   await assert.rejects(
     () => releaseSessionRunWait('sess-1', {wait_id: 'w_1', request_id: 'req_2'}),
-    /already finished/,
+    err => err instanceof WaitRequestError && err.status === 409 && /already finished/.test(err.message),
   );
   await assert.rejects(
     () => releaseSessionRunWait('sess-1', {wait_id: 'w_1', request_id: 'req_3'}),
@@ -130,13 +130,51 @@ test('releaseSessionRunWait posts to /run/wait/release and propagates errors', a
   );
 });
 
-test('App wires waitControls per view and never routes per-call Stop to stopSessionRun', () => {
+test('steerSessionRun posts to /run/steer and propagates WaitRequestError', async () => {
+  requests.length = 0;
+  responses.length = 0;
+  responses.push(
+    new Response(
+      JSON.stringify({steer: {turn_id: 'turn-1', pending: 1}}),
+      {status: 202, headers: {'Content-Type': 'application/json'}},
+    ),
+    new Response(
+      JSON.stringify({error: 'no run of this session is running; start a run instead'}),
+      {status: 404, headers: {'Content-Type': 'application/json'}},
+    ),
+    new Response(
+      JSON.stringify({steer: {turn_id: 'turn-1'}}),
+      {status: 202, headers: {'Content-Type': 'application/json'}},
+    ),
+  );
+
+  const ok = await steerSessionRun('sess/1', 'Continue please', 'worker');
+  assert.equal(requests[0].method, 'POST');
+  assert.match(requests[0].url, /\/sessions\/sess%2F1\/run\/steer\?profile=worker$/);
+  assert.deepEqual(JSON.parse(requests[0].body), {input: 'Continue please'});
+  assert.deepEqual(ok, {turn_id: 'turn-1', pending: 1});
+
+  await assert.rejects(
+    () => steerSessionRun('sess-1', 'Hello'),
+    err => err instanceof WaitRequestError && err.status === 404,
+  );
+  await assert.rejects(
+    () => steerSessionRun('sess-1', 'Hello'),
+    /invalid steer data/,
+  );
+});
+
+test('App wires waitControls per view, steer/follow-up continuity, and never routes per-call Stop to stopSessionRun', () => {
   const appSource = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
   const drawerSource = readFileSync(new URL('./components/WaitMessagesDrawer.tsx', import.meta.url), 'utf8');
   const partsSource = readFileSync(new URL('./components/TranscriptParts.tsx', import.meta.url), 'utf8');
 
   assert.equal((appSource.match(/onWaitControls:/g) ?? []).length, 2);
-  assert.match(appSource, /waitMessagesDrawerFor\(\{viewKey: pane\.viewKey, session: pane\.session, title: pane\.label\}\)/);
+  assert.match(appSource, /waitMessagesDrawerFor\(\{viewKey: pane\.viewKey, session: pane\.session, title: pane\.label, isRunning: pane\.isRunning\}\)/);
+  assert.match(appSource, /steerSessionRun/);
+  assert.match(appSource, /onSubmitSteer=/);
+  assert.match(appSource, /onSubmitFollowUp=/);
+  assert.match(appSource, /preserveWaitBox/);
   assert.equal(drawerSource.includes('stopSessionRun'), false);
   assert.equal(partsSource.includes('stopSessionRun'), false);
   assert.equal(partsSource.includes('/run/stop'), false);

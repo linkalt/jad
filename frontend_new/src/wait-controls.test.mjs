@@ -6,6 +6,7 @@ import {
   applyWaitControlsToBoxState,
   closeWaitBoxState,
   completeWaitReleaseInBoxState,
+  completeWaitSteerInBoxState,
   createWaitReleaseRequestId,
   extractAsyncCallMessages,
   failWaitReleaseInBoxState,
@@ -188,9 +189,11 @@ test('box lifecycle preserves draft on conflict/end and clears on successful rel
   assert.equal(box.waitId, 'w1');
   assert.equal(resolveActiveWaitForBox(box, waitControls)?.wait_id, 'w1');
 
-  // If w1 settles while w2 is still active, resolveActiveWaitForBox does NOT hijack w2.
+  // If w1 settles while w2 is still active, applyWaitControlsToBoxState re-binds w2 and resolveActiveWaitForBox resolves w2.
   const onlyW2 = {...waitControls, active: [waitControls.active[1]]};
-  assert.equal(resolveActiveWaitForBox(box, onlyW2), undefined);
+  assert.equal(resolveActiveWaitForBox(box, onlyW2)?.wait_id, 'w2');
+  const rebound = applyWaitControlsToBoxState(box, onlyW2);
+  assert.equal(rebound?.waitId, 'w2');
 
   // Opening via "you have messages" on a completed call while w2 is active allows replying to w2.
   const openedCompleted = openWaitBoxForCall(undefined, 'c0', onlyW2, 'Earlier reply');
@@ -205,18 +208,85 @@ test('box lifecycle preserves draft on conflict/end and clears on successful rel
   assert.equal(failed?.draft, 'Keep this text');
   assert.equal(failed?.error, 'the async wait has already finished');
 
-  // Run ending while open with draft keeps box open and preserves draft.
-  const settled = settleWaitBoxOnRunEnd(failed);
+  // Run ending while open with draft keeps box open, preserves draft, and appends final reply if provided.
+  const settled = settleWaitBoxOnRunEnd(failed, 'Final status update');
   assert.equal(settled?.isOpen, true);
   assert.equal(settled?.draft, 'Keep this text');
   assert.equal(settled?.waitId, undefined);
+  assert.equal(settled?.thread.at(-1)?.role, 'agent');
+  assert.equal(settled?.thread.at(-1)?.text, 'Final status update');
 
-  // Successful release clears draft, closes box, and records user message in thread.
-  const completed = completeWaitReleaseInBoxState(box, 'w1', 'req-1', 'How long left?');
-  assert.equal(completed.isOpen, false);
-  assert.equal(completed.draft, '');
-  assert.equal(completed.thread.at(-1)?.role, 'user');
-  assert.equal(completed.thread.at(-1)?.text, 'How long left?');
+  // Sending a non-empty wait release keeps the box open for multi-turn continuity.
+  const completedWithMsg = completeWaitReleaseInBoxState(box, 'w1', 'req-1', 'How long left?');
+  assert.equal(completedWithMsg.isOpen, true);
+  assert.equal(completedWithMsg.waitId, undefined);
+  assert.equal(completedWithMsg.draft, '');
+  assert.equal(completedWithMsg.thread.at(-1)?.role, 'user');
+  assert.equal(completedWithMsg.thread.at(-1)?.text, 'How long left?');
+
+  // Empty release ("Stop wait" without message) closes the box.
+  const completedEmpty = completeWaitReleaseInBoxState(box, 'w1', 'req-2', undefined);
+  assert.equal(completedEmpty.isOpen, false);
+  assert.equal(completedEmpty.draft, '');
+});
+
+test('multi-turn continuity: release -> call_messages -> steer -> final reply without duplicates', () => {
+  const turn1Wait = {
+    wait_id: 'w1',
+    call_id: 'c1',
+    effective_wait_ms: 60000,
+    started_at: '2026-01-01T00:00:00Z',
+    deadline_at: '2026-01-01T00:01:00Z',
+    can_stop: true,
+  };
+  let box = openWaitBoxForCall(undefined, 'c1', {turn_id: 't1', seq: 1, active: [turn1Wait]});
+  box = completeWaitReleaseInBoxState({...box, draft: 'Turn 1 question'}, 'w1', 'r1', 'Turn 1 question');
+  assert.equal(box.isOpen, true);
+  assert.equal(box.thread.length, 1);
+
+  // Agent replies in turn 2 via latest_reply and registers w2.
+  box = applyWaitControlsToBoxState(box, {
+    turn_id: 't1',
+    seq: 2,
+    active: [{...turn1Wait, wait_id: 'w2', call_id: 'c2', messages: 'Turn 2 answer'}],
+    call_messages: {c2: 'Turn 2 answer'},
+    latest_reply: {call_id: 'c2', messages: 'Turn 2 answer', seq: 1},
+  });
+  assert.equal(box?.isOpen, true);
+  assert.equal(box?.waitId, 'w2');
+  assert.equal(box?.thread.length, 2);
+  assert.equal(box?.thread[1]?.text, 'Turn 2 answer');
+
+  // While open, a follow-up call_messages update without latest_reply appends once and never duplicates.
+  const updatedState = {
+    turn_id: 't1',
+    seq: 3,
+    active: [],
+    call_messages: {c2: 'Turn 2 answer', c3: 'Extra progress update'},
+  };
+  box = applyWaitControlsToBoxState(box, updatedState);
+  assert.equal(box?.waitId, undefined);
+  assert.equal(box?.thread.length, 3);
+  assert.equal(box?.thread[2]?.text, 'Extra progress update');
+  // Re-applying identical state does not duplicate.
+  const sameBox = applyWaitControlsToBoxState(box, updatedState);
+  assert.equal(sameBox, box);
+
+  // Steer appends user message, clears stale waitId, and keeps box open.
+  box = completeWaitSteerInBoxState({...box, waitId: 'w_stale'}, 'steer-1', 'Keep going');
+  assert.equal(box.isOpen, true);
+  assert.equal(box.waitId, undefined);
+  assert.equal(box.thread.length, 4);
+  assert.equal(box.thread[3]?.role, 'user');
+  assert.equal(box.thread[3]?.text, 'Keep going');
+
+  // Final run end appends final reply once, and repeating does not duplicate.
+  const settled = settleWaitBoxOnRunEnd(box, 'All tasks done.');
+  assert.equal(settled?.isOpen, true);
+  assert.equal(settled?.thread.length, 5);
+  assert.equal(settled?.thread[4]?.text, 'All tasks done.');
+  const settledAgain = settleWaitBoxOnRunEnd(settled, 'All tasks done.');
+  assert.equal(settledAgain?.thread.length, 5);
 });
 
 test('request id, message byte-length validation, and countdown formatting', () => {

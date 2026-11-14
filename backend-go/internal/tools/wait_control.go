@@ -32,4 +32,5 @@ type WaitControlSession interface {
 type WaitControlHandler interface {
 	PublishMessages(callID string, messages string)
 	StartWait(reg WaitControlRegistration) (WaitControlSession, bool)
+	IsConversationActive() bool
 }

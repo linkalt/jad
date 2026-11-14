@@ -196,7 +196,9 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		canStop := cfg.WaitingConversation.Enabled &&
 			execution.WaitControl != nil &&
 			effectiveWait > 0 &&
-			effectiveWait >= time.Duration(cfg.WaitingConversation.MinWaitMs)*time.Millisecond
+			(effectiveWait >= time.Duration(cfg.WaitingConversation.MinWaitMs)*time.Millisecond ||
+				messages != "" ||
+				execution.WaitControl.IsConversationActive())
 		var (
 			releaseCh     <-chan struct{}
 			onWait        func()

@@ -332,6 +332,7 @@ type activeRun struct {
 	// Wait-control state for eligible main-run async.wait calls. Guarded by mu.
 	waitSeq                 uint64
 	waitReplySeq            uint64
+	waitConversationActive  bool
 	awaitingReply           bool
 	latestWaitReply         *WaitControlReply
 	waitEntries             map[string]*waitControlEntry
@@ -885,6 +886,7 @@ func (r *activeRun) finish(status string, terminal []streamEvent) {
 		}
 	}
 	r.activeWaitOrder = nil
+	r.waitConversationActive = false
 	r.awaitingReply = false
 	r.status = status
 	if r.source == "" {

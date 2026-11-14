@@ -121,6 +121,37 @@ export function formatWaitCountdown(deadlineAt: string, nowMs: number): string {
   return `${seconds}s left`;
 }
 
+function appendUniqueCallMessages(
+  thread: readonly WaitConversationMessage[],
+  callMessages?: Record<string, string>,
+): WaitConversationMessage[] {
+  if (callMessages === undefined) {
+    return thread as WaitConversationMessage[];
+  }
+  let nextThread: WaitConversationMessage[] | undefined;
+  for (const [callId, rawText] of Object.entries(callMessages)) {
+    const trimmed = rawText.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    const list = nextThread ?? thread;
+    const alreadyRecorded = list.some(
+      item => item.role === 'agent' && item.callId === callId && item.text === trimmed,
+    );
+    if (alreadyRecorded) {
+      continue;
+    }
+    nextThread ??= [...thread];
+    nextThread.push({
+      id: `call-${callId}`,
+      role: 'agent',
+      text: trimmed,
+      callId,
+    });
+  }
+  return nextThread ?? (thread as WaitConversationMessage[]);
+}
+
 export function applyWaitControlsToBoxState(
   box: WaitBoxViewState | undefined,
   state: WaitControlsState,
@@ -133,7 +164,12 @@ export function applyWaitControlsToBoxState(
       state.active.find(entry => entry.can_stop);
     const entryId = `reply-${reply.seq}-${reply.call_id}`;
     const existingThread = box?.thread ?? [];
-    const nextThread = existingThread.some(item => item.id === entryId)
+    const alreadyHasReply = existingThread.some(
+      item =>
+        item.id === entryId ||
+        (item.role === 'agent' && item.callId === reply.call_id && item.text === reply.messages),
+    );
+    const withReply = alreadyHasReply
       ? existingThread
       : [
           ...existingThread,
@@ -144,6 +180,7 @@ export function applyWaitControlsToBoxState(
             callId: reply.call_id,
           },
         ];
+    const nextThread = appendUniqueCallMessages(withReply, state.call_messages);
     return {
       isOpen: true,
       callId: reply.call_id,
@@ -159,25 +196,38 @@ export function applyWaitControlsToBoxState(
   if (box === undefined) {
     return undefined;
   }
-  if (box.callId === undefined) {
-    return box;
+  const currentStillActive =
+    box.waitId !== undefined &&
+    state.active.some(entry => entry.wait_id === box.waitId && entry.can_stop);
+  let nextWaitId = currentStillActive ? box.waitId : undefined;
+  if (nextWaitId === undefined) {
+    const rebound =
+      (box.callId !== undefined
+        ? state.active.find(entry => entry.call_id === box.callId && entry.can_stop)
+        : undefined) ?? state.active.find(entry => entry.can_stop);
+    nextWaitId = rebound?.wait_id;
   }
-  const liveMessages = state.call_messages?.[box.callId]?.trim();
+  const liveMessages =
+    box.callId !== undefined ? state.call_messages?.[box.callId]?.trim() : undefined;
   const nextSelectedMessages =
     liveMessages !== undefined && liveMessages.length > 0
       ? liveMessages
       : box.selectedMessages;
-  const matchingActive =
-    box.waitId === undefined
-      ? state.active.find(entry => entry.call_id === box.callId && entry.can_stop)
-      : undefined;
-  if (nextSelectedMessages === box.selectedMessages && matchingActive === undefined) {
+  const nextThread = box.isOpen
+    ? appendUniqueCallMessages(box.thread, state.call_messages)
+    : box.thread;
+  if (
+    nextWaitId === box.waitId &&
+    nextSelectedMessages === box.selectedMessages &&
+    nextThread === box.thread
+  ) {
     return box;
   }
   return {
     ...box,
-    ...(matchingActive === undefined ? {} : {waitId: matchingActive.wait_id}),
+    waitId: nextWaitId,
     selectedMessages: nextSelectedMessages,
+    thread: nextThread,
   };
 }
 
@@ -219,18 +269,22 @@ export function resolveActiveWaitForBox(
     return undefined;
   }
   if (box.waitId !== undefined) {
-    return waitControls.active.find(
+    const byWaitId = waitControls.active.find(
       entry => entry.wait_id === box.waitId && entry.can_stop,
     );
+    if (byWaitId !== undefined) {
+      return byWaitId;
+    }
   }
   if (box.callId !== undefined) {
-    return (
-      waitControls.active.find(
-        entry => entry.call_id === box.callId && entry.can_stop,
-      ) ?? waitControls.active.find(entry => entry.can_stop)
+    const byCallId = waitControls.active.find(
+      entry => entry.call_id === box.callId && entry.can_stop,
     );
+    if (byCallId !== undefined) {
+      return byCallId;
+    }
   }
-  return undefined;
+  return waitControls.active.find(entry => entry.can_stop);
 }
 
 export function closeWaitBoxState(
@@ -263,26 +317,57 @@ export function completeWaitReleaseInBoxState(
     seenReplySeq: 0,
     thread: [],
   };
-  const nextThread =
-    sentMessage !== undefined && sentMessage.length > 0
-      ? [
-          ...base.thread,
-          {
-            id: `user-${requestId}`,
-            role: 'user' as const,
-            text: sentMessage,
-            waitId,
-          },
-        ]
-      : base.thread;
+  const hasMessage = sentMessage !== undefined && sentMessage.length > 0;
+  const nextThread = hasMessage
+    ? [
+        ...base.thread,
+        {
+          id: `user-${requestId}`,
+          role: 'user' as const,
+          text: sentMessage,
+          waitId,
+        },
+      ]
+    : base.thread;
   return {
     ...base,
-    isOpen: false,
+    isOpen: hasMessage,
     waitId: undefined,
     draft: '',
     isSubmitting: false,
     error: null,
     thread: nextThread,
+  };
+}
+
+export function completeWaitSteerInBoxState(
+  box: WaitBoxViewState | undefined,
+  requestId: string,
+  sentMessage: string,
+): WaitBoxViewState {
+  const base: WaitBoxViewState = box ?? {
+    isOpen: true,
+    draft: '',
+    isSubmitting: false,
+    error: null,
+    seenReplySeq: 0,
+    thread: [],
+  };
+  return {
+    ...base,
+    isOpen: true,
+    waitId: undefined,
+    draft: '',
+    isSubmitting: false,
+    error: null,
+    thread: [
+      ...base.thread,
+      {
+        id: `user-${requestId}`,
+        role: 'user' as const,
+        text: sentMessage,
+      },
+    ],
   };
 }
 
@@ -302,6 +387,7 @@ export function failWaitReleaseInBoxState(
 
 export function settleWaitBoxOnRunEnd(
   box: WaitBoxViewState | undefined,
+  finalReplyText?: string,
 ): WaitBoxViewState | undefined {
   if (box === undefined) {
     return undefined;
@@ -309,9 +395,27 @@ export function settleWaitBoxOnRunEnd(
   if (!box.isOpen && box.draft === '') {
     return undefined;
   }
+  const trimmedFinal = finalReplyText?.trim();
+  const lastEntry = box.thread[box.thread.length - 1];
+  const shouldAppendFinal =
+    box.isOpen &&
+    trimmedFinal !== undefined &&
+    trimmedFinal.length > 0 &&
+    !(lastEntry?.role === 'agent' && lastEntry.text === trimmedFinal);
+  const nextThread = shouldAppendFinal
+    ? [
+        ...box.thread,
+        {
+          id: `final-${box.thread.length}`,
+          role: 'agent' as const,
+          text: trimmedFinal,
+        },
+      ]
+    : box.thread;
   return {
     ...box,
     isSubmitting: false,
     waitId: undefined,
+    thread: nextThread,
   };
 }

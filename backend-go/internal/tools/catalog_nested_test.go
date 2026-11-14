@@ -122,3 +122,5 @@ func (stubWaitControlHandler) PublishMessages(string, string) {}
 func (stubWaitControlHandler) StartWait(WaitControlRegistration) (WaitControlSession, bool) {
 	return nil, false
 }
+
+func (stubWaitControlHandler) IsConversationActive() bool { return false }

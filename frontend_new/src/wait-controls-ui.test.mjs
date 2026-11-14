@@ -56,7 +56,7 @@ async function withDom(run) {
   }
 }
 
-test('WaitMessagesDrawer renders active controls, Keep waiting, and read-only finished draft preservation', async () => {
+test('WaitMessagesDrawer always keeps input editable across active wait, running steer, and finished follow-up modes', async () => {
   const {transformWithOxc} = await import('vite');
   const scratch = new URL('../node_modules/.cache/wait-drawer-ui-test/', import.meta.url);
   mkdirSync(scratch, {recursive: true});
@@ -72,6 +72,8 @@ test('WaitMessagesDrawer renders active controls, Keep waiting, and read-only fi
 
       const closedCalls = [];
       const submitCalls = [];
+      const steerCalls = [];
+      const followUpCalls = [];
       const activeWait = {
         wait_id: 'w_1',
         call_id: 'call_1',
@@ -87,6 +89,7 @@ test('WaitMessagesDrawer renders active controls, Keep waiting, and read-only fi
           root.render(React.createElement(WaitMessagesDrawer, props)),
         );
 
+      // Mode 1: Active stoppable wait with empty draft -> "Stop wait" + "Keep waiting".
       await render({
         box: {
           isOpen: true,
@@ -100,11 +103,14 @@ test('WaitMessagesDrawer renders active controls, Keep waiting, and read-only fi
           thread: [],
         },
         activeWait,
+        isRunning: true,
         callMessages: 'Still compiling step 2',
         maxMessageBytes: 8192,
         deadlineTickMs: 1000,
         onChangeDraft: () => {},
         onSubmitRelease: id => submitCalls.push(id),
+        onSubmitSteer: () => steerCalls.push(true),
+        onSubmitFollowUp: () => followUpCalls.push(true),
         onClose: () => closedCalls.push(true),
       });
 
@@ -122,7 +128,7 @@ test('WaitMessagesDrawer renders active controls, Keep waiting, and read-only fi
       assert.equal(closedCalls.length, 1);
       assert.equal(submitCalls.length, 0);
 
-      // With draft text, primary button reads "Send & stop wait" and triggers release.
+      // Mode 1 with draft text -> "Send & stop wait" triggers release.
       await render({
         box: {
           isOpen: true,
@@ -136,11 +142,14 @@ test('WaitMessagesDrawer renders active controls, Keep waiting, and read-only fi
           thread: [],
         },
         activeWait,
+        isRunning: true,
         callMessages: 'Still compiling step 2',
         maxMessageBytes: 8192,
         deadlineTickMs: 1000,
         onChangeDraft: () => {},
         onSubmitRelease: id => submitCalls.push(id),
+        onSubmitSteer: () => steerCalls.push(true),
+        onSubmitFollowUp: () => followUpCalls.push(true),
         onClose: () => closedCalls.push(true),
       });
       const sendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Send & stop wait'));
@@ -150,34 +159,112 @@ test('WaitMessagesDrawer renders active controls, Keep waiting, and read-only fi
       });
       assert.deepEqual(submitCalls, ['w_1']);
 
-      // When wait finishes while draft is present, draft stays readable and submission is removed.
+      // Mode 2: Run active, no stoppable wait right now -> editable input + "Send" triggers steer.
       await render({
         box: {
           isOpen: true,
           callId: 'call_1',
-          waitId: 'w_1',
           selectedMessages: 'Still compiling step 2',
-          draft: 'Unsent draft survives',
+          draft: 'Steer question',
+          isSubmitting: false,
+          error: null,
+          seenReplySeq: 1,
+          thread: [{id: 'u1', role: 'user', text: 'ETA?'}],
+        },
+        activeWait: undefined,
+        isRunning: true,
+        callMessages: 'Still compiling step 2',
+        maxMessageBytes: 8192,
+        deadlineTickMs: 1000,
+        onChangeDraft: () => {},
+        onSubmitRelease: id => submitCalls.push(id),
+        onSubmitSteer: () => steerCalls.push(true),
+        onSubmitFollowUp: () => followUpCalls.push(true),
+        onClose: () => closedCalls.push(true),
+      });
+      assert.match(document.body.textContent, /Run active/);
+      const steerTextarea = document.querySelector('textarea');
+      assert.ok(steerTextarea);
+      assert.equal(steerTextarea.readOnly, false);
+      assert.equal(steerTextarea.disabled, false);
+      const steerSendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Send');
+      assert.ok(steerSendBtn);
+      assert.equal(steerSendBtn.disabled, false);
+      await React.act(() => {
+        steerSendBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+      });
+      assert.equal(steerCalls.length, 1);
+      assert.equal(followUpCalls.length, 0);
+
+      // Mode 3: Wait & run finished -> input stays editable (never readOnly), "Send" triggers follow-up turn.
+      await render({
+        box: {
+          isOpen: true,
+          callId: 'call_1',
+          selectedMessages: 'Still compiling step 2',
+          draft: 'Follow-up turn',
           isSubmitting: false,
           error: 'the async wait has already finished',
           seenReplySeq: 1,
           thread: [],
         },
         activeWait: undefined,
+        isRunning: false,
         callMessages: 'Still compiling step 2',
         maxMessageBytes: 8192,
         deadlineTickMs: 1000,
         onChangeDraft: () => {},
         onSubmitRelease: id => submitCalls.push(id),
+        onSubmitSteer: () => steerCalls.push(true),
+        onSubmitFollowUp: () => followUpCalls.push(true),
         onClose: () => closedCalls.push(true),
       });
       assert.match(document.body.textContent, /Wait finished/);
       assert.match(document.body.textContent, /the async wait has already finished/);
-      assert.equal([...document.querySelectorAll('button')].some(b => /Stop wait|Send & stop wait/.test(b.textContent)), false);
       const textarea = document.querySelector('textarea');
       assert.ok(textarea);
-      assert.equal(textarea.value, 'Unsent draft survives');
-      assert.equal(textarea.readOnly, true);
+      assert.equal(textarea.value, 'Follow-up turn');
+      assert.equal(textarea.readOnly, false);
+      assert.equal(textarea.disabled, false);
+      const followUpSendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Send');
+      assert.ok(followUpSendBtn);
+      assert.equal(followUpSendBtn.disabled, false);
+      await React.act(() => {
+        followUpSendBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+      });
+      assert.equal(followUpCalls.length, 1);
+
+      // Empty draft disables "Send" when no active wait is present.
+      await render({
+        box: {
+          isOpen: true,
+          callId: 'call_1',
+          selectedMessages: 'Still compiling step 2',
+          draft: '   ',
+          isSubmitting: false,
+          error: null,
+          seenReplySeq: 1,
+          thread: [],
+        },
+        activeWait: undefined,
+        isRunning: false,
+        callMessages: 'Still compiling step 2',
+        maxMessageBytes: 8192,
+        deadlineTickMs: 1000,
+        onChangeDraft: () => {},
+        onSubmitRelease: id => submitCalls.push(id),
+        onSubmitSteer: () => steerCalls.push(true),
+        onSubmitFollowUp: () => followUpCalls.push(true),
+        onClose: () => closedCalls.push(true),
+      });
+      const disabledSendBtn = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Send');
+      assert.ok(disabledSendBtn);
+      assert.equal(disabledSendBtn.disabled || disabledSendBtn.getAttribute('aria-disabled') === 'true', true);
+      const beforeClick = followUpCalls.length;
+      await React.act(() => {
+        disabledSendBtn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+      });
+      assert.equal(followUpCalls.length, beforeClick);
     });
   } finally {
     rmSync(scratch, {recursive: true, force: true});

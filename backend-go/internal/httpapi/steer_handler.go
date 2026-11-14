@@ -67,6 +67,7 @@ func (h *Handler) handleRunSteer(w http.ResponseWriter, r *http.Request, referen
 		writeJSONError(w, &StatusError{Code: http.StatusBadRequest, Message: err.Error()})
 		return
 	}
+	run.markWaitConversationFromSteer()
 	writeJSON(w, http.StatusAccepted, map[string]any{"steer": map[string]any{"turn_id": run.turnID, "pending": pending}})
 }
 

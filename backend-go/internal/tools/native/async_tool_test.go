@@ -346,11 +346,12 @@ func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
 }
 
 type recordingWaitControl struct {
-	mu            sync.Mutex
-	published     []waitPublished
-	registrations []tools.WaitControlRegistration
-	nextSession   *recordingWaitSession
-	declineStart  bool
+	mu                 sync.Mutex
+	published          []waitPublished
+	registrations      []tools.WaitControlRegistration
+	nextSession        *recordingWaitSession
+	declineStart       bool
+	conversationActive bool
 }
 
 type waitPublished struct {
@@ -372,6 +373,12 @@ func (r *recordingWaitControl) StartWait(reg tools.WaitControlRegistration) (too
 		return nil, false
 	}
 	return r.nextSession, true
+}
+
+func (r *recordingWaitControl) IsConversationActive() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.conversationActive
 }
 
 func (r *recordingWaitControl) snapshot() ([]waitPublished, []tools.WaitControlRegistration) {
@@ -646,6 +653,74 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	sess.mu.Unlock()
 	if len(finished) != 1 || finished[0] != false {
 		t.Fatalf("Finish calls = %v, want [false]", finished)
+	}
+}
+
+func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
+	cfg := asyncmgr.DefaultConfig()
+	cfg.WaitingConversation.MinWaitMs = 30_000
+	tool, host := newAsyncToolWithConfig(t, cfg)
+	if err := host.Manager().Register(asyncmgr.Registration{ID: "h1", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Short wait (< MinWaitMs) WITH messages still qualifies as stoppable.
+	wcMsg := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
+	if _, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("20"), "messages": "Replying while waiting",
+	}, tools.ExecutionContext{CallID: "c-short-msg", SessionKey: "s1", WaitControl: wcMsg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcMsg.snapshot(); len(regs) != 1 || regs[0].EffectiveWaitMs != 20 || regs[0].Messages != "Replying while waiting" {
+		t.Fatalf("short wait with messages registrations = %+v", regs)
+	}
+
+	// 2. Short wait (< MinWaitMs) WITHOUT messages qualifies when IsConversationActive() is true.
+	wcActive := &recordingWaitControl{
+		conversationActive: true,
+		nextSession:        newRecordingWaitSession(tools.WaitControlSettlement{}),
+	}
+	if _, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("20"),
+	}, tools.ExecutionContext{CallID: "c-short-active", SessionKey: "s1", WaitControl: wcActive}); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcActive.snapshot(); len(regs) != 1 || regs[0].EffectiveWaitMs != 20 {
+		t.Fatalf("short wait with active conversation registrations = %+v", regs)
+	}
+
+	// 3. wait_ms: 0 poll STILL never qualifies even when messages != "" and IsConversationActive() == true.
+	wcPoll := &recordingWaitControl{
+		conversationActive: true,
+		nextSession:        newRecordingWaitSession(tools.WaitControlSettlement{}),
+	}
+	if _, err := tool.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("0"), "messages": "Quick poll note",
+	}, tools.ExecutionContext{CallID: "c-poll-active", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcPoll.snapshot(); len(regs) != 0 {
+		t.Fatalf("wait_ms: 0 must not register StartWait even during active conversation, got %+v", regs)
+	}
+
+	// 4. Disabled config STILL never qualifies even when messages != "" and IsConversationActive() == true.
+	cfgDisabled := asyncmgr.DefaultConfig()
+	cfgDisabled.WaitingConversation.Enabled = false
+	toolDis, hostDis := newAsyncToolWithConfig(t, cfgDisabled)
+	if err := hostDis.Manager().Register(asyncmgr.Registration{ID: "h2", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	wcDis := &recordingWaitControl{
+		conversationActive: true,
+		nextSession:        newRecordingWaitSession(tools.WaitControlSettlement{}),
+	}
+	if _, err := toolDis.Execute(context.Background(), map[string]any{
+		"action": "wait", "wait_ms": json.Number("20"), "messages": "Should not register",
+	}, tools.ExecutionContext{CallID: "c-dis-active", SessionKey: "s1", WaitControl: wcDis}); err != nil {
+		t.Fatal(err)
+	}
+	if _, regs := wcDis.snapshot(); len(regs) != 0 {
+		t.Fatalf("disabled config must not register StartWait, got %+v", regs)
 	}
 }
 

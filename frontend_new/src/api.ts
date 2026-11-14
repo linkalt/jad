@@ -1918,6 +1918,21 @@ export interface ReleaseSessionRunWaitResult {
   remaining_ms: number;
 }
 
+export interface SteerSessionRunResult {
+  turn_id: string;
+  pending: number;
+}
+
+export class WaitRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'WaitRequestError';
+    this.status = status;
+  }
+}
+
 export interface StreamSessionRunOptions {
   /** Model identifier selected for the new run. */
   model?: string;
@@ -2824,7 +2839,7 @@ export async function releaseSessionRunWait(
     },
   );
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new WaitRequestError(response.status, await readError(response));
   }
   const value: unknown = await response.json();
   const waitRelease = isRecord(value) ? value.wait_release : undefined;
@@ -2846,6 +2861,43 @@ export async function releaseSessionRunWait(
     status: 'released',
     elapsed_ms: waitRelease.elapsed_ms,
     remaining_ms: waitRelease.remaining_ms,
+  };
+}
+
+/**
+ * Queues a steering user message for the currently running session turn without
+ * ending the run or starting a new turn.
+ */
+export async function steerSessionRun(
+  sessionRef: string,
+  input: string,
+  profile?: string,
+  signal?: AbortSignal,
+): Promise<SteerSessionRunResult> {
+  const response = await authenticatedFetch(
+    apiUrl(`/sessions/${encodeURIComponent(sessionRef)}/run/steer${profileQuery(profile)}`),
+    {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({input}),
+      ...(signal === undefined ? {} : {signal}),
+    },
+  );
+  if (!response.ok) {
+    throw new WaitRequestError(response.status, await readError(response));
+  }
+  const value: unknown = await response.json();
+  const steer = isRecord(value) ? value.steer : undefined;
+  if (
+    !isRecord(steer) ||
+    typeof steer.turn_id !== 'string' ||
+    !isNonnegativeSafeInteger(steer.pending)
+  ) {
+    throw new Error('the server returned invalid steer data');
+  }
+  return {
+    turn_id: steer.turn_id,
+    pending: steer.pending,
   };
 }
 

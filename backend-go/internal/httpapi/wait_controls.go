@@ -118,6 +118,31 @@ func (r *activeRun) waitControlHandler() tools.WaitControlHandler {
 	return waitControlHandler{run: r}
 }
 
+func (h waitControlHandler) IsConversationActive() bool {
+	if h.run == nil {
+		return false
+	}
+	r := h.run
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status == "running" && r.waitConversationActive
+}
+
+func (r *activeRun) markWaitConversationFromSteer() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.status != "running" {
+		return
+	}
+	if r.waitConversationActive || r.waitSeq > 0 {
+		r.waitConversationActive = true
+		r.awaitingReply = true
+	}
+}
+
 func (h waitControlHandler) PublishMessages(callID string, messages string) {
 	if h.run == nil {
 		return
@@ -273,6 +298,7 @@ func (r *activeRun) releaseWait(waitID, requestID, message string) (waitReleaseR
 	entry.elapsedMs = elapsedMs
 	entry.remainingMs = remainingMs
 	close(entry.releaseCh)
+	r.waitConversationActive = true
 	r.awaitingReply = true
 	r.removeActiveWaitOrderLocked(waitID)
 	r.waitSeq++
