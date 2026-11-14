@@ -164,6 +164,7 @@ func (m profileMessenger) Prepare(ctx context.Context, request native.ProfileMes
 		maxPerSession: targetMaxRunsPerSession(resolved.Runner),
 		hops:          request.Caller.RemoteHops,
 		depth:         request.Caller.RunDepth() + 1,
+		waitControls:  request.WaitControls,
 		deny:          request.Caller.Deny,
 		modelKeys:     request.Caller.ModelKeyEnvs,
 		// The target's run works under the caller's lineage and the caller's session key, so a

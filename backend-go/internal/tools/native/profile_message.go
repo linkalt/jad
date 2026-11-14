@@ -213,6 +213,10 @@ type ProfileMessageRequest struct {
 	// remote caller, and the model and sandbox names the call gave. Nothing reads it yet; the
 	// fields above and the call's context values are what the messenger uses.
 	Caller tools.CallerContext
+	// WaitControls is the caller's tools.native.profile_message.wait_controls: a local target's
+	// run may get async wait controls in its own pane (the target's waiting_conversation still
+	// decides each wait). A remote target ignores it.
+	WaitControls bool
 }
 
 // ProfileSandboxError refuses a message to a profile whose own sandbox reaches more than the
@@ -520,6 +524,7 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 		CallerPlace:    sessionfs.SandboxPlace{Workspace: execution.WorkspaceRoot, CWD: execution.WorkspaceRoot, SessionDir: execution.SessionDir, ProfileData: callerProfileData(environment)},
 		Sandbox:        choice,
 		Caller:         profileMessageCaller(ctx, execution, model, sandboxName),
+		WaitControls:   p.settings.WaitControls,
 	}
 	if !handled && p.settings.BusyWaitMs == 0 {
 		// Nobody can collect a queued message later, so a busy target fails at once unless

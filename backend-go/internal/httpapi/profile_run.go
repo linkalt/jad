@@ -33,6 +33,10 @@ type ProfileRunRequest struct {
 	// ExecutionContext.RunNode, so the runs it starts are counted in that tree. Empty for a run no
 	// local run started.
 	RunNode string
+	// WaitControl gives the run's async waits the wait controls a user's run gets (stop-wait,
+	// countdown, wait messages), from the caller's tools.native.profile_message.wait_controls.
+	// It takes effect only with Depth 1 or more, so a run no local run started never gets them.
+	WaitControl bool
 	// Wait queues behind the run that holds the transcript, in the order user messages
 	// queue, instead of failing at once with ErrSessionBusy. WaitLimit bounds that wait;
 	// zero waits until ctx ends. The limit ending while ctx lives is ErrSessionBusy.
@@ -142,6 +146,7 @@ func (s profileRunStarter) StartProfileRun(ctx context.Context, request ProfileR
 	run.hops = request.Hops
 	run.depth = request.Depth
 	run.runNode = request.RunNode
+	run.delegatedWaitControl = request.WaitControl
 	run.onEnd = request.OnEnd
 	run.mu.Unlock()
 	runner := started.resolved.Runner

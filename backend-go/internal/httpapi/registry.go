@@ -280,6 +280,10 @@ type activeRun struct {
 	// depth is the run's depth across both kinds of run (ProfileRunRequest.Depth), 0 for a user
 	// run; set under mu before it starts.
 	depth int
+	// delegatedWaitControl lets a profile_message run (ProfileRunRequest.WaitControl) get async
+	// wait controls like a user's run (canWaitControl); false for every other run. Set under mu
+	// before the run starts.
+	delegatedWaitControl bool
 	// runNode is the run's run tree node (ProfileRunRequest.RunNode), empty for a user run; set
 	// under mu before it starts.
 	runNode             string

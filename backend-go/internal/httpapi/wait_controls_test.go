@@ -82,7 +82,7 @@ func TestWaitControlEligibilityGating(t *testing.T) {
 	type observed struct {
 		hasWaitControl bool
 	}
-	observedCh := make(chan observed, 4)
+	observedCh := make(chan observed, 8)
 	runner := runnerFunc(func(_ context.Context, _ json.RawMessage, options session.RunOptions) (session.RunResult, error) {
 		observedCh <- observed{hasWaitControl: options.ToolExecution.WaitControl != nil}
 		return session.RunResult{TurnID: options.TurnID, Event: completed}, nil
@@ -153,7 +153,56 @@ func TestWaitControlEligibilityGating(t *testing.T) {
 	if run.canWaitControl() {
 		t.Fatalf("expected canWaitControl() == false when depth > 0")
 	}
+	// The delegated flag does not open a run that is not a profile_message run.
+	run.mu.Lock()
+	run.delegatedWaitControl = true
+	run.mu.Unlock()
+	if run.canWaitControl() {
+		t.Fatalf("expected canWaitControl() == false for a depth-1 run without the profile_message source")
+	}
 	run.finish("completed", nil)
+
+	// 5. ProfileRun whose caller turned wait_controls on (T-014 D5) -> WaitControl wired
+	startDelegated := func(depth int, waitControl bool) bool {
+		t.Helper()
+		pRun, err := handler.ProfileRuns().StartProfileRun(context.Background(), ProfileRunRequest{
+			Reference:   "sess-gate",
+			Profile:     "dev",
+			Caller:      "caller-profile",
+			Chain:       []string{"caller-profile", "dev"},
+			Depth:       depth,
+			Message:     "hello",
+			WaitControl: waitControl,
+		})
+		if err != nil {
+			t.Fatalf("StartProfileRun: %v", err)
+		}
+		<-pRun.Done()
+		return (<-observedCh).hasWaitControl
+	}
+	if !startDelegated(1, true) {
+		t.Fatalf("expected WaitControl wired for a delegated depth-1 run with wait_controls on")
+	}
+	if !startDelegated(2, true) {
+		t.Fatalf("expected WaitControl wired for a delegated depth-2 run with wait_controls on")
+	}
+	// 6. A profile_message run at depth 0 (the remote API's shape) never gets it, flag or not.
+	if startDelegated(0, true) {
+		t.Fatalf("expected WaitControl nil for a depth-0 profile_message run")
+	}
+	// 7. The delegated flag still needs supportsInteraction.
+	flagged, err := handler.runs.beginFrom("sess-flag\x00dev", "turn-flag", profileMessageSource, "caller-profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged.mu.Lock()
+	flagged.depth = 1
+	flagged.delegatedWaitControl = true
+	flagged.mu.Unlock()
+	if flagged.canWaitControl() {
+		t.Fatalf("expected canWaitControl() == false without supportsInteraction")
+	}
+	flagged.finish("completed", nil)
 }
 
 func TestWaitControlsPublishMessagesLatestReplyAndReplay(t *testing.T) {

@@ -205,6 +205,9 @@ type profileMessagePlan struct {
 	maxPerRoot, maxPerSession int
 	// depth is the target run's depth across both kinds of run: the caller's plus one.
 	depth int
+	// waitControls is the caller's wait_controls (ProfileMessageRequest.WaitControls): the
+	// target's run may get async wait controls (ProfileRunRequest.WaitControl).
+	waitControls bool
 	// deny is the caller's tools.deny ceiling (CallerContext.Deny), which narrows the target's run.
 	deny []string
 	// modelKeys is the caller's model key variables (CallerContext.ModelKeyEnvs), which the
@@ -272,6 +275,8 @@ func (p *profileMessagePlan) request(run *profileMessageRun, wait bool) httpapi.
 		// The run's Done closes before httpapi releases the target's transcript; the message
 		// ends only once it is released, so a message sent right after it finds the target free.
 		OnEnd: func(*httpapi.ProfileRun) { run.releaseOnce.Do(func() { close(run.released) }) },
+		// Only a local delegated run gets the caller's wait_controls; remote_api's runs never do.
+		WaitControl: p.waitControls,
 	}
 }
 

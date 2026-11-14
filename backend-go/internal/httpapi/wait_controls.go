@@ -102,13 +102,24 @@ func newWaitControlID() (string, error) {
 	return "w_" + hex.EncodeToString(raw[:]), nil
 }
 
+// canWaitControl reports whether the run's async waits may get wait controls: a user's run
+// that supports interaction, or a local profile_message run whose caller's
+// tools.native.profile_message.wait_controls is on (depth 1 or more; a remote server's run has
+// depth 0 and never sets the flag). The async tool still applies the profile's own
+// waiting_conversation rules to every wait.
 func (r *activeRun) canWaitControl() bool {
 	if r == nil {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.supportsInteraction && r.source == "" && r.depth == 0
+	if !r.supportsInteraction {
+		return false
+	}
+	if r.source == "" && r.depth == 0 {
+		return true
+	}
+	return r.source == profileMessageSource && r.depth >= 1 && r.delegatedWaitControl
 }
 
 func (r *activeRun) waitControlHandler() tools.WaitControlHandler {
