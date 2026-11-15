@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -367,6 +368,7 @@ func TestExecContextHelpersSeeIdenticalValues(t *testing.T) {
 	dump := "import os\n\ndef run():\n    return '\\n'.join(sorted(k + '=' + v for k, v in os.environ.items() if k.startswith('JAD_')))\n"
 	root, settings := execHelpersFixture(t, map[string]string{
 		"bash/dump.sh":      "#!/bin/bash\n# Print the JAD variables\nenv | grep '^JAD_' | sort\n",
+		"bash/chain.sh":     "#!/bin/bash\n# Chain to dump.sh\n\"$JAD_FUNCTIONS_DIR/bash/dump.sh\"\n",
 		"python/ctxdump.py": "# Return the JAD variables\n" + dump,
 	})
 	out := t.TempDir()
@@ -379,12 +381,13 @@ func TestExecContextHelpersSeeIdenticalValues(t *testing.T) {
 		"python": {"lang": "python", "code": "import os, subprocess, ctxdump\nout = os.environ['OUT']\n" +
 			"open(out + '/python-own', 'w').write('\\n'.join(sorted(k + '=' + v for k, v in os.environ.items() if k.startswith('JAD_'))) + '\\n')\n" +
 			"open(out + '/python-module', 'w').write(ctxdump.run() + '\\n')\n" +
-			"open(out + '/python-shell', 'w').write(subprocess.run([os.environ['JAD_FUNCTIONS_DIR'] + '/bash/dump.sh'], capture_output=True, text=True).stdout)\n"},
+			"open(out + '/python-shell', 'w').write(subprocess.run([os.environ['JAD_FUNCTIONS_DIR'] + '/bash/dump.sh'], capture_output=True, text=True).stdout)\n" +
+			"open(out + '/python-chain', 'w').write(subprocess.run([os.environ['JAD_FUNCTIONS_DIR'] + '/bash/chain.sh'], capture_output=True, text=True).stdout)\n"},
 	}
 	for lang, arguments := range calls {
 		executeNativeExec(context.Background(), normalizeExecArguments(arguments, settings.DefaultLang), settings, "", execution)
 		var first string
-		for i, view := range map[string][]string{"bash": {"own", "path", "cross"}, "python": {"own", "module", "shell"}}[lang] {
+		for i, view := range map[string][]string{"bash": {"own", "path", "cross"}, "python": {"own", "module", "shell", "chain"}}[lang] {
 			data, err := os.ReadFile(filepath.Join(out, lang+"-"+view))
 			if err != nil {
 				t.Fatalf("%s %s: %v", lang, view, err)
@@ -541,5 +544,170 @@ func TestExecPathReadableWithoutASandboxAndUnderACommandBackend(t *testing.T) {
 	}
 	if execPathReadable(&sessionfs.SandboxSettings{Backend: sessionfs.SandboxBackendCommand}, sandboxPlace{})(file) {
 		t.Errorf("a command backend path is readable")
+	}
+}
+
+// §13: Snapshot write failure injected per real snapshot file (settings.json, subagent.json,
+// model.json, tools.json, system_prompt.txt) and context.json. Only the failed variable is
+// unset, the manifest records the error (for snapshots), one warning is logged, and exec runs.
+func TestExecContextPerFileSnapshotWriteFailure(t *testing.T) {
+	root := t.TempDir()
+	settingFile := filepath.Join(root, "session.json")
+	if err := os.WriteFile(settingFile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := &tools.RunInfo{
+		Config: &sessionfs.SessionConfig{
+			SettingPath: settingFile,
+			SettingSources: &sessionfs.SettingSources{
+				Effective: map[string]json.RawMessage{"max_tool_rounds": json.RawMessage(`4`)},
+			},
+		},
+		Model: tools.ModelInfo{
+			Alias: "openai/default",
+			Resolved: sessionfs.Model{
+				Provider:  "openai",
+				Name:      "gpt-test",
+				API:       "responses",
+				APIKeyEnv: "OPENAI_API_KEY",
+			},
+		},
+		Subagent: &tools.SubagentRunInfo{
+			Name:  "explorer",
+			RunID: "sub_1",
+			Depth: 1,
+			Agent: &sessionfs.NativeSubagentAgent{Name: "explorer", Description: "Explores"},
+		},
+	}
+	round := &tools.RoundInfo{
+		Tools: []json.RawMessage{
+			json.RawMessage(`{"type":"function","name":"exec","description":"run","parameters":{"type":"object"}}`),
+		},
+		PromptText: "Prompt text",
+	}
+	execution := tools.ExecutionContext{
+		CallID:        "c-per-file",
+		WorkspaceRoot: root,
+		SessionDir:    root,
+		AgentDepth:    1,
+		Run:           run,
+		Round:         round,
+	}
+
+	allSnapVars := []string{
+		"JAD_SETTINGS_FILE",
+		"JAD_SUBAGENT_FILE",
+		"JAD_MODEL_RESOLVED_FILE",
+		"JAD_TOOLS_FILE",
+		"JAD_SYSTEM_PROMPT_FILE",
+	}
+	cases := []struct {
+		file    string
+		unset   string
+		noError bool // context.json cannot record itself when its write fails
+	}{
+		{file: "settings.json", unset: "JAD_SETTINGS_FILE"},
+		{file: "subagent.json", unset: "JAD_SUBAGENT_FILE"},
+		{file: "model.json", unset: "JAD_MODEL_RESOLVED_FILE"},
+		{file: "tools.json", unset: "JAD_TOOLS_FILE"},
+		{file: "system_prompt.txt", unset: "JAD_SYSTEM_PROMPT_FILE"},
+		{file: execenv.ContextFileBasename, unset: execenv.ContextFileName, noError: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			var logs bytes.Buffer
+			useExecContextOptions(t, execenv.Options{
+				WriteFile: writeFailingFor(tc.file),
+				Logger:    slog.New(slog.NewTextHandler(&logs, nil)),
+			})
+			res := runContextExec(t, map[string]string{tc.unset: "/stale"}, execution, nil)
+			res.requireDone(t)
+			if v, ok := res.values[tc.unset]; ok {
+				t.Errorf("%s = %q, want unset when %s fails", tc.unset, v, tc.file)
+			}
+			for _, other := range allSnapVars {
+				if other == tc.unset {
+					continue
+				}
+				if res.values[other] == "" {
+					t.Errorf("%s unset when only %s failed", other, tc.file)
+				}
+			}
+			if !tc.noError {
+				if res.values[execenv.ContextFileName] == "" || res.manifest == nil {
+					t.Fatalf("JAD_CONTEXT_FILE missing when %s failed", tc.file)
+				}
+				errs, _ := res.manifest["errors"].([]any)
+				if len(errs) != 1 || !strings.Contains(string(mustJSON(t, errs[0])), tc.file) {
+					t.Errorf("manifest errors = %v, want %s", res.manifest["errors"], tc.file)
+				}
+				if res.manifestVariableSet(t, tc.unset) {
+					t.Errorf("manifest variables still marks %s set", tc.unset)
+				}
+			}
+			if got := strings.Count(logs.String(), "level=WARN"); got != 1 {
+				t.Errorf("warnings = %d, want 1:\n%s", got, logs.String())
+			}
+		})
+	}
+}
+
+type erroringProvider struct {
+	section string
+	varName string
+	err     error
+}
+
+func (p erroringProvider) Spec() execenv.ProviderSpec {
+	return execenv.ProviderSpec{
+		Section:   p.section,
+		Variables: []execenv.VarSpec{{Name: p.varName, Kind: execenv.VarValue, Description: "Test erroring var."}},
+	}
+}
+
+func (p erroringProvider) Build(_ execenv.Source, out *execenv.Builder) error {
+	out.Value(p.varName, "should-drop")
+	out.Manifest("partial", "should-drop")
+	return p.err
+}
+
+// §13: A failing or panicking test provider has all its entries dropped, its section records
+// the error, other providers stay present, and the exec call succeeds.
+func TestExecContextFailingOrPanickingProviderKeepsOthers(t *testing.T) {
+	var logs bytes.Buffer
+	useExecContextOptions(t, execenv.Options{
+		Providers: append(
+			slices.Clone(execenv.Providers),
+			erroringProvider{section: "err_probe", varName: "JAD_ERR_PROBE", err: fmt.Errorf("provider failed")},
+			probeProvider{panics: true},
+		),
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	root := t.TempDir()
+	run := runContextExec(t, map[string]string{
+		"JAD_ERR_PROBE":   "/stale",
+		"JAD_PROBE_VALUE": "/stale",
+	}, tools.ExecutionContext{CallID: "c-iso", WorkspaceRoot: root, SessionDir: root}, nil)
+	run.requireDone(t)
+
+	for _, absent := range []string{"JAD_ERR_PROBE", "JAD_PROBE_VALUE", "JAD_PROBE_FILE"} {
+		if v, ok := run.values[absent]; ok {
+			t.Errorf("%s = %q, want absent", absent, v)
+		}
+	}
+	if run.values[execenv.EnvVersionName] != execenv.EnvVersion || run.values["JAD_WORK_ROOT"] != root || run.values[execenv.ContextFileName] == "" {
+		t.Errorf("healthy providers missing: %v", run.values)
+	}
+	errSec, _ := run.manifest["err_probe"].(map[string]any)
+	if !strings.Contains(fmt.Sprint(errSec["error"]), "provider failed") || errSec["partial"] != nil {
+		t.Errorf("err_probe manifest = %v", errSec)
+	}
+	probeSec, _ := run.manifest["probe"].(map[string]any)
+	if !strings.Contains(fmt.Sprint(probeSec["error"]), "probe provider exploded") {
+		t.Errorf("probe manifest = %v", probeSec)
+	}
+	if got := strings.Count(logs.String(), "level=WARN"); got != 2 {
+		t.Errorf("warnings = %d, want 2:\n%s", got, logs.String())
 	}
 }

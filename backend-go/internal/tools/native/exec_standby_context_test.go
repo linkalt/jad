@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -338,5 +339,146 @@ func TestExecStandbyPartitionsByRunAndMode(t *testing.T) {
 	}
 	if readOnly.Env["JAD_PLAN_MODE"] != "0" {
 		t.Errorf("JAD_PLAN_MODE = %q for a read_only call outside plan mode", readOnly.Env["JAD_PLAN_MODE"])
+	}
+}
+
+// N10.1 / N8.4: under a live bwrap sandbox with standby_pool > 0, a writable call prewarms
+// the read_only (plan-mode) standby form using PlanMode=true readability. The subsequent
+// read_only call runs in that prewarmed standby PID, sees paths outside PlanWritablePaths
+// unset in JAD_* and marked readable:false in context.json, and keeps JAD_PLAN_MODE=0.
+func TestExecStandbyPrewarmReadOnlyUnderBwrap(t *testing.T) {
+	requireBwrap(t)
+	requireInterpreters(t, "python3")
+	pythonPath, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realPython, err := filepath.EvalSymlinks(pythonPath)
+	if err != nil {
+		realPython = pythonPath
+	}
+
+	root := t.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	outsideDir := t.TempDir()
+	if real, err := filepath.EvalSymlinks(outsideDir); err == nil {
+		outsideDir = real
+	}
+	outsideWritable := filepath.Join(outsideDir, "rw-only.md")
+	outsideUnreadable := filepath.Join(outsideDir, "never-read.md")
+	for _, f := range []string{outsideWritable, outsideUnreadable} {
+		if err := os.WriteFile(f, []byte("prompt doc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pool := isolateStandbyPool(t)
+	settings := standbyExecSettings()
+	settings.ResultMaxBytes = 256 * 1024
+	settings.Child = bashTestSettings(t, root)
+	// Include Python installation root in ReadPaths so python3 runs inside bwrap with narrow ReadPaths.
+	pythonRoot := filepath.Dir(filepath.Dir(realPython))
+	settings.Child.Sandbox = &sessionfs.SandboxSettings{
+		Tools:             []string{"exec"},
+		Backend:           sessionfs.SandboxBackendBwrap,
+		Executable:        "bwrap",
+		ReadPaths:         []string{sessionfs.SandboxSystemPlaceholder, "{workspace}", pythonRoot},
+		WritablePaths:     []string{"{workspace}", "{tmp}", outsideWritable},
+		PlanWritablePaths: []string{"{tmp}"},
+	}
+	pyLang := settings.Langs["python"]
+	pyLang.Argv = []string{realPython, "-c", "{code}"}
+	settings.Langs = maps.Clone(settings.Langs)
+	settings.Langs["python"] = pyLang
+
+	execution := tools.ExecutionContext{
+		CallID:        "bwrap-prewarm",
+		WorkspaceRoot: root,
+		SessionDir:    root,
+		Run: &tools.RunInfo{
+			SessionName: "s",
+			PromptFiles: []string{outsideWritable, outsideUnreadable},
+		},
+	}
+
+	probeCode := `import os, json
+env = {k: v for k, v in os.environ.items() if k.startswith("JAD_")}
+manifest = json.load(open(os.environ["JAD_CONTEXT_FILE"]))
+json.dump({"env": env, "manifest": manifest, "work_dir": os.path.dirname(os.environ["JAD_CONTEXT_FILE"])}, open(os.environ["JAD_RESULT"], "w"), indent=2)
+`
+	execTool, err := NewExecTool(settings, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runProbe := func(readOnly bool) (map[string]string, map[string]any, string) {
+		args := execTool.NormalizeArguments(map[string]any{
+			"lang":      "python",
+			"code":      probeCode,
+			"read_only": readOnly,
+		})
+		text, execErr := execTool.Execute(context.Background(), args, execution)
+		if execErr != nil {
+			t.Fatalf("read_only=%v Execute error: %v", readOnly, execErr)
+		}
+		out := strings.TrimSpace(strings.TrimPrefix(execContent(text), "[result]\n"))
+		var payload struct {
+			Env      map[string]string `json:"env"`
+			Manifest map[string]any    `json:"manifest"`
+			WorkDir  string            `json:"work_dir"`
+		}
+		if err := json.Unmarshal([]byte(out), &payload); err != nil {
+			t.Fatalf("read_only=%v output is not JSON: %v\nraw:\n%s", readOnly, err, text)
+		}
+		return payload.Env, payload.Manifest, payload.WorkDir
+	}
+
+	idleWorkDirs := func() []string {
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		var dirs []string
+		for _, list := range pool.idle {
+			for _, process := range list {
+				dirs = append(dirs, process.workDir)
+			}
+		}
+		return dirs
+	}
+
+	// 1. Writable call: outsideWritable is readable (WritablePaths); prewarms both forms.
+	rwEnv, _, _ := runProbe(false)
+	if rwEnv["JAD_PROMPT_FILES"] != outsideWritable {
+		t.Fatalf("writable call JAD_PROMPT_FILES = %q, want %q", rwEnv["JAD_PROMPT_FILES"], outsideWritable)
+	}
+	waitForReadyStandby(t, pool, 2)
+	waitingDirs := idleWorkDirs()
+	_, _, takenBefore := pool.stats()
+
+	// 2. read_only call: must hit the prewarmed plan-mode standby, where outsideWritable is
+	// unreadable because ForPlanMode switches WritablePaths to PlanWritablePaths ({tmp}).
+	roEnv, roManifest, roDir := runProbe(true)
+	if _, _, taken := pool.stats(); taken != takenBefore+1 {
+		t.Fatalf("read_only call did not take a standby: taken %d -> %d", takenBefore, taken)
+	}
+	if !slices.Contains(waitingDirs, roDir) {
+		t.Fatalf("read_only call workDir %q was not one of the prewarmed standbys %v", roDir, waitingDirs)
+	}
+	if roEnv["JAD_PLAN_MODE"] != "0" {
+		t.Errorf("JAD_PLAN_MODE = %q, want 0 (owning run is not in plan mode)", roEnv["JAD_PLAN_MODE"])
+	}
+	if v, ok := roEnv["JAD_PROMPT_FILES"]; ok {
+		t.Errorf("JAD_PROMPT_FILES = %q in read_only bwrap standby, want unset", v)
+	}
+	promptSec, _ := roManifest["prompt"].(map[string]any)
+	files, _ := promptSec["files"].([]any)
+	if len(files) != 2 {
+		t.Fatalf("manifest prompt.files = %v, want 2 entries", files)
+	}
+	for _, raw := range files {
+		entry, _ := raw.(map[string]any)
+		if entry["readable"] != false {
+			t.Errorf("prompt file %v marked readable in read_only bwrap standby", entry)
+		}
 	}
 }
