@@ -350,41 +350,7 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
-	if len(segments) >= 2 && segments[0] == "api" && segments[1] == "library" {
-		if !h.authorized(r) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="jad"`)
-			writeJSONError(w, &StatusError{Code: http.StatusUnauthorized, Message: "API token required"})
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		h.handleRootLibrary(w, r, segments)
-		return
-	}
-	if len(segments) >= 2 && segments[0] == "api" && segments[1] == "catalog" {
-		if !h.authorized(r) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="jad"`)
-			writeJSONError(w, &StatusError{Code: http.StatusUnauthorized, Message: "API token required"})
-			return
-		}
-		h.handleCatalogFiles(w, r, segments)
-		return
-	}
-	if len(segments) == 2 && segments[0] == "api" && segments[1] == "workspaces" {
-		if !h.authorized(r) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="jad"`)
-			writeJSONError(w, &StatusError{Code: http.StatusUnauthorized, Message: "API token required"})
-			return
-		}
-		h.handleWorkspaces(w, r)
-		return
-	}
-	if len(segments) == 2 && segments[0] == "api" && segments[1] == "server" {
-		if !h.authorized(r) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="jad"`)
-			writeJSONError(w, &StatusError{Code: http.StatusUnauthorized, Message: "API token required"})
-			return
-		}
-		h.handleServerInfo(w, r)
+	if h.dispatchAuthenticatedRoot(w, r, segments) {
 		return
 	}
 	if len(segments) < 2 || segments[0] != "api" || segments[1] != "sessions" {
@@ -392,8 +358,7 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.authorized(r) {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="jad"`)
-		writeJSONError(w, &StatusError{Code: http.StatusUnauthorized, Message: "API token required"})
+		writeTokenChallenge(w)
 		return
 	}
 
@@ -480,6 +445,50 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONError(w, &StatusError{Code: http.StatusNotFound, Message: "not found"})
 	}
+}
+
+// authenticatedRootRoute is one authenticated root group of the API: the decoded second
+// path segment, whether deeper paths belong to it, and the group's own handler.
+type authenticatedRootRoute struct {
+	segment  string // decoded segments[1]
+	subpaths bool   // true: any depth (library, catalog); false: exactly two segments
+	serve    func(h *Handler, w http.ResponseWriter, r *http.Request, segments []string)
+}
+
+// authenticatedRootRoutes is closed and ordered: library, catalog, workspaces, server.
+// "health" and "sessions" are never entries.
+var authenticatedRootRoutes = []authenticatedRootRoute{
+	{"library", true, func(h *Handler, w http.ResponseWriter, r *http.Request, segments []string) {
+		w.Header().Set("Cache-Control", "no-store")
+		h.handleRootLibrary(w, r, segments)
+	}},
+	{"catalog", true, (*Handler).handleCatalogFiles},
+	{"workspaces", false, func(h *Handler, w http.ResponseWriter, r *http.Request, _ []string) { h.handleWorkspaces(w, r) }},
+	{"server", false, func(h *Handler, w http.ResponseWriter, r *http.Request, _ []string) { h.handleServerInfo(w, r) }},
+}
+
+// dispatchAuthenticatedRoot reports whether a table entry matched. A matched request is
+// always fully answered (401, or the group's own answer) and never falls through. The match
+// uses only the decoded root segment and the depth, never the method or the inner path.
+func (h *Handler) dispatchAuthenticatedRoot(w http.ResponseWriter, r *http.Request, segments []string) bool {
+	for _, entry := range authenticatedRootRoutes {
+		if len(segments) < 2 || segments[0] != "api" || segments[1] != entry.segment || (!entry.subpaths && len(segments) != 2) {
+			continue
+		}
+		if !h.authorized(r) {
+			writeTokenChallenge(w)
+			return true
+		}
+		entry.serve(h, w, r, segments)
+		return true
+	}
+	return false
+}
+
+// writeTokenChallenge sets WWW-Authenticate: Bearer realm="jad" and writes 401 "API token required".
+func writeTokenChallenge(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="jad"`)
+	writeJSONError(w, &StatusError{Code: http.StatusUnauthorized, Message: "API token required"})
 }
 
 func (h *Handler) applyCORS(w http.ResponseWriter, r *http.Request) bool {
