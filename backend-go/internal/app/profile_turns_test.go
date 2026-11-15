@@ -174,6 +174,9 @@ func TestProfileTurnsAreCountedAgainOnlyWhenTheTranscriptChanges(t *testing.T) {
 // (on the 304 path or when its count is cached) allocates thousands per profile; the
 // limit sits well above the measured cost. Timings: see backend-go/README.md.
 func TestSessionListAllocationsPerProfile(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates; allocation counts are checked without -race")
+	}
 	ctx := context.Background()
 	allocations := func(profiles int) (conditional, full float64) {
 		resolver := newProfileTurnsBenchmarkResolver(t, profiles, 50)
