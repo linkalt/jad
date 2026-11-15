@@ -273,7 +273,7 @@ func TestProfileMessageManifestMatchesTheInCodeSchemaAndNeedsAMessenger(t *testi
 	if len(catalog.Definitions()) != 0 {
 		t.Fatalf("offered without a messenger: %#v", catalog.Definitions())
 	}
-	catalog, err = BuildCatalogWithMessenger(config, nil, nil, nil, nil, nil, nil, nil, &fakeMessenger{})
+	catalog, err = BuildCatalogWith(config, CatalogDeps{Messenger: &fakeMessenger{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestProfileMessageCatalogListsSessionProfilesExceptDeniedAndCaller(t *testi
 		Profiles:             []string{"dev/main", "dev/reviewer", "team/coder"},
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithMessenger(config, nil, nil, nil, nil, nil, nil, nil, messenger)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Messenger: messenger})
 	if err != nil {
 		t.Fatal(err)
 	}

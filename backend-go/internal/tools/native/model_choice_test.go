@@ -115,7 +115,7 @@ func TestDefinitionFilesFromBeforeModelChoiceStillLoad(t *testing.T) {
 			Profile:              "main",
 			Profiles:             []string{"main", "reviewer"},
 		}
-		_, err := BuildCatalogWithMessenger(config, nil, nil, nil, &fakeLauncher{}, nil, nil, nil, &fakeMessenger{})
+		_, err := BuildCatalogWith(config, CatalogDeps{Launcher: &fakeLauncher{}, Messenger: &fakeMessenger{}})
 		return err
 	}
 	for _, choice := range []bool{false, true} {

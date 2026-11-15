@@ -48,9 +48,9 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 		config.NativeSubagent = &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{reader}}
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, &fakeLauncher{}, nil, nil, nil, messenger, nil, set)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: &fakeLauncher{}, Messenger: messenger, Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync(%s): %v", name, err)
+		t.Fatalf("BuildCatalogWith(%s): %v", name, err)
 	}
 	return catalog
 }
@@ -123,9 +123,9 @@ func TestChildOfAParentNamingProfileMessageLazyStillGetsItEager(t *testing.T) {
 	}
 	launcher := &fakeLauncher{}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, launcher, nil, nil, nil, messenger, nil, set)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, Messenger: messenger, Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	subagentCall(t, catalog, `{"task":"x","agent":"explore"}`)
 	if len(launcher.requests) != 1 {
@@ -158,9 +158,9 @@ func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
 	}
 	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
 	launcher := &fakeLauncher{}
-	_, err := BuildCatalogWithAsync(config, nil, nil, nil, launcher, mcp, nil, nil, nil, nil, set)
+	_, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, MCP: mcp, Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	if err := mcp.SetLazy(set, nil); err != nil {
 		t.Fatal(err)

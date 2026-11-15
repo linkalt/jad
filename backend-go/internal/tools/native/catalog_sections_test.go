@@ -81,21 +81,21 @@ func sectionsConfig(t *testing.T) sessionfs.SessionConfig {
 // children assembled from the same parts, share their tools: a child that shows load_tool holds
 // the owner's very load_tool (no second tool, no second read of its manifest), and every child
 // holds the owner's MCP copy. The owner's composed catalog is its native sections then its MCP
-// section with the subagent tool redescribed, which is what BuildCatalogWithAsync plus
+// section with the subagent tool redescribed, which is what BuildCatalogWith plus
 // Redescribe and a merge with the MCP catalog gave; and the native sections composed alone equal
-// BuildCatalogWithAsync's catalog for the callers that build no MCP section.
+// BuildCatalogWith's catalog for the callers that build no MCP section.
 func TestOwnerAndChildCatalogsAreComposedFromSharedSections(t *testing.T) {
 	config := sectionsConfig(t)
 	set := tools.NewLazySet(nil, 256, nil)
 	handle := NewAssembledSubagentMCP(sessionfs.HooksSettings{}, "")
-	sections, err := BuildCatalogSections(config, nil, nil, nil, &fakeLauncher{}, handle, nil, nil, nil, nil, set)
+	sections, err := BuildCatalogSections(config, CatalogDeps{Launcher: &fakeLauncher{}, MCP: handle, Lazy: set})
 	if err != nil {
 		t.Fatalf("BuildCatalogSections: %v", err)
 	}
 	if sections.LoadTool == nil || sections.Subagent == nil || sections.ProfileMessage != nil || len(sections.MCP) != 0 {
 		t.Fatalf("native sections: load_tool %v, subagent %v, profile_message %v, %d MCP tools", sections.LoadTool != nil, sections.Subagent != nil, sections.ProfileMessage != nil, len(sections.MCP))
 	}
-	whole, err := BuildCatalogWithAsync(config, nil, nil, nil, &fakeLauncher{}, NewSubagentMCP(sessionfs.HooksSettings{}, ""), nil, nil, nil, nil, tools.NewLazySet(nil, 256, nil))
+	whole, err := BuildCatalogWith(config, CatalogDeps{Launcher: &fakeLauncher{}, MCP: NewSubagentMCP(sessionfs.HooksSettings{}, ""), Lazy: tools.NewLazySet(nil, 256, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestOwnerAndChildCatalogsAreComposedFromSharedSections(t *testing.T) {
 	nativeJSON, _ := json.Marshal(native.Definitions())
 	wholeJSON, _ := json.Marshal(whole.Definitions())
 	if string(nativeJSON) != string(wholeJSON) {
-		t.Fatalf("native sections composed:\n%s\nBuildCatalogWithAsync:\n%s", nativeJSON, wholeJSON)
+		t.Fatalf("native sections composed:\n%s\nBuildCatalogWith:\n%s", nativeJSON, wholeJSON)
 	}
 
 	look := mcpStub(t, "docs", "look")

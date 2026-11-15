@@ -148,7 +148,7 @@ func TestCatalogDescribesAnAgentSandbox(t *testing.T) {
 		}},
 	}
 	launcher := &fakeLauncher{}
-	catalog, err := BuildCatalogWithSubagents(config, nil, nil, nil, launcher, nil, nil, nil)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher})
 	if err != nil {
 		t.Fatal(err)
 	}

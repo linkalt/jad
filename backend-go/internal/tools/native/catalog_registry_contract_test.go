@@ -130,9 +130,9 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 
 func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithMessenger(fullContractConfig(t), nil, nil, nil, nil, nil, nil, nil, messenger)
+	catalog, err := BuildCatalogWith(fullContractConfig(t), CatalogDeps{Messenger: messenger})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithMessenger() error = %v", err)
+		t.Fatalf("BuildCatalogWith() error = %v", err)
 	}
 	names, responseHash, routeHash := catalogContractHashes(t, catalog)
 	wantNames := []string{

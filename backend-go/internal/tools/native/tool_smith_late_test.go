@@ -37,9 +37,9 @@ func lateToolSmithCatalog(t *testing.T, root string, names, allow, deny, lazy []
 		config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16}
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, nil, nil, nil, nil, messenger, nil, set)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Messenger: messenger, Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	return catalog, set
 }
@@ -119,9 +119,9 @@ func TestChildToolSmithReachesNoMoreThanTheOwnersAllowList(t *testing.T) {
 		ProfileTools:        sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"subagent", "tool_smith"}},
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, launcher, nil, nil, nil, messenger, nil, nil)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, Messenger: messenger})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	subagentCall(t, catalog, `{"task":"x","agent":"scripter"}`)
 	if len(launcher.requests) != 1 {
@@ -160,9 +160,9 @@ func lazyExtensionSmithCatalog(t *testing.T, root string, scriptTools []string) 
 		Profiles:                 []string{"main"},
 		ProfileTools:             sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"tool_smith"}},
 	}
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, nil, nil, nil, nil, nil, nil, set)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	if len(set.Entries()) != 2 {
 		t.Fatalf("the set bound %d tools, want both lazy extension tools", len(set.Entries()))
@@ -276,9 +276,9 @@ func TestDerivedAgentToolsetToolSmithVisibilityFollowsOwnersLoadToolList(t *test
 	}
 	set := tools.NewLazySet(owner.LazyTools(), 256, nil)
 	launcher := &fakeLauncher{}
-	catalog, err := BuildCatalogWithAsync(owner, nil, nil, nil, launcher, nil, nil, nil, nil, nil, set)
+	catalog, err := BuildCatalogWith(owner, CatalogDeps{Launcher: launcher, Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	subagentCall(t, catalog, `{"task":"x","agent":"scripter"}`)
 	if len(launcher.requests) != 1 {

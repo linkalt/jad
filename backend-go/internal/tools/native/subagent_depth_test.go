@@ -27,9 +27,9 @@ func TestNativeToolsAreEagerAtEveryNestingLevel(t *testing.T) {
 	}
 	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
 	launcher := &fakeLauncher{}
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, launcher, mcp, nil, nil, nil, nil, set)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, MCP: mcp, Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	if err := mcp.SetLazy(set, nil); err != nil {
 		t.Fatal(err)
@@ -99,9 +99,9 @@ func TestGrandchildToolSmithReachesNoMoreThanTheOwnersAllowList(t *testing.T) {
 		ProfileTools:        sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"subagent", "tool_smith"}},
 	}
 	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, launcher, mcp, nil, nil, nil, nil, nil)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, MCP: mcp})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	subagentCall(t, catalog, `{"task":"x","agent":"explore"}`)
 	if len(launcher.requests) != 1 {
@@ -138,9 +138,9 @@ func TestDepthThreeToolSmithReachesNoMoreThanTheOwnersAllowList(t *testing.T) {
 		ProfileTools:        sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"subagent", "tool_smith"}},
 	}
 	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, launcher, mcp, nil, nil, nil, nil, nil)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, MCP: mcp})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	subagentCall(t, catalog, `{"task":"x","agent":"explore"}`)
 	if len(launcher.requests) != 1 {

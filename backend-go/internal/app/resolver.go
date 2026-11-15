@@ -747,7 +747,7 @@ func (r *Resolver) acquireCatalogParts(ctx context.Context, config sessionfs.Ses
 	// One lazy set per prepare, passed to both the native pass (extension tools) and the MCP pass
 	// below. Nil when the profile's load_tool has no lazy list.
 	lazy := openLazySet(config)
-	sections, err := native.BuildCatalogSections(config, r.mutationLock, taskStore, recordsStore, r.subagentLauncherFor(config), subagentMCP, r.sharedSubagentManager(config), r, profileMessenger{resolver: r}, r, lazy)
+	sections, err := native.BuildCatalogSections(config, native.CatalogDeps{Locks: r.mutationLock, TaskStore: taskStore, RecordsStore: recordsStore, Launcher: r.subagentLauncherFor(config), MCP: subagentMCP, SubagentManager: r.sharedSubagentManager(config), Toolsets: r, Messenger: profileMessenger{resolver: r}, AsyncResources: r, Lazy: lazy})
 	if err != nil {
 		return catalogParts{}, nil, nil, mapSessionError(err)
 	}

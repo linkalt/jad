@@ -45,76 +45,23 @@ var definitionDocumentSchema = json.RawMessage(`{
   "additionalProperties":true
 }`)
 
-// BuildCatalog loads enabled native tools from normalized session settings and
-// checks their manifest definitions against the in-code schemas.
-func BuildCatalog(config sessionfs.SessionConfig) (*tools.Catalog, error) {
-	return BuildCatalogWithLocks(config, NewPathLocks())
-}
-
-// BuildCatalogWithLocks shares mutation locks across catalogs owned by one
-// Resolver, so write and edit calls serialize even when sessions are resolved
-// independently.
-func BuildCatalogWithLocks(config sessionfs.SessionConfig, locks *PathLocks) (*tools.Catalog, error) {
-	return BuildCatalogWithResources(config, locks, nil, nil)
-}
-
-// BuildCatalogWithResources shares resolver-owned stateful stores across tool
-// catalogs created for the same configured storage directory.
-func BuildCatalogWithResources(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore) (*tools.Catalog, error) {
-	return BuildCatalogWithSubagents(config, locks, taskStore, recordsStore, nil, nil, nil, nil)
-}
-
-// BuildCatalogWithSubagents is BuildCatalogWithResources plus the launcher that runs
-// the children of the subagent tool. A nil launcher still lists the tool, and a call
-// to it answers that sub-agent runs are unavailable; listing tools needs no launcher.
-func BuildCatalogWithSubagents(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, launcher SubagentLauncher, mcp *SubagentMCP, subagentManager *SubagentManager, toolsets ToolsetResources) (*tools.Catalog, error) {
-	return BuildCatalogWithMessenger(config, locks, taskStore, recordsStore, launcher, mcp, subagentManager, toolsets, nil)
-}
-
-// BuildCatalogWithMessenger is BuildCatalogWithSubagents plus the messenger behind the
-// profile_message tool. Without a messenger the tool is not offered.
-func BuildCatalogWithMessenger(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, launcher SubagentLauncher, mcp *SubagentMCP, subagentManager *SubagentManager, toolsets ToolsetResources, messenger ProfileMessenger) (*tools.Catalog, error) {
-	return BuildCatalogWithAsync(config, locks, taskStore, recordsStore, launcher, mcp, subagentManager, toolsets, messenger, nil, nil)
-}
-
-// BuildCatalogWithAsync is BuildCatalogWithMessenger plus the resolver that shares one
-// async host per tool storage folder. Without it the async tool opens a host of its own.
-func BuildCatalogWithAsync(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, launcher SubagentLauncher, mcp *SubagentMCP, subagentManager *SubagentManager, toolsets ToolsetResources, messenger ProfileMessenger, asyncResources AsyncResources, lazy *tools.LazySet) (*tools.Catalog, error) {
-	sections, err := buildCatalogSections(config, locks, taskStore, recordsStore, launcher, mcp, subagentManager, toolsets, messenger, asyncResources, lazy)
-	if err != nil {
-		return nil, err
-	}
-	return sections.Compose()
-}
-
-// BuildCatalogSections is BuildCatalogWithAsync for a build that composes the owner's catalog
-// itself, after it adds the MCP tools and redescribes the subagent tool (the resolver's assembly):
-// the native sections, not yet composed, with no MCP section. They are checked as a catalog here,
-// so a native error is reported where BuildCatalogWithAsync reports it.
-func BuildCatalogSections(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, launcher SubagentLauncher, mcp *SubagentMCP, subagentManager *SubagentManager, toolsets ToolsetResources, messenger ProfileMessenger, asyncResources AsyncResources, lazy *tools.LazySet) (CatalogSections, error) {
-	sections, err := buildCatalogSections(config, locks, taskStore, recordsStore, launcher, mcp, subagentManager, toolsets, messenger, asyncResources, lazy)
-	if err != nil {
-		return CatalogSections{}, err
-	}
-	if _, err := sections.Compose(); err != nil {
-		return CatalogSections{}, err
-	}
-	return sections, nil
-}
-
 // buildCatalogSections builds the owner's native sections: its native and extension tools, the
 // subagent tool, profile_message and load_tool.
-func buildCatalogSections(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, launcher SubagentLauncher, mcp *SubagentMCP, subagentManager *SubagentManager, toolsets ToolsetResources, messenger ProfileMessenger, asyncResources AsyncResources, lazy *tools.LazySet) (CatalogSections, error) {
+func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (CatalogSections, error) {
 	if config.NativeLSP == nil && config.NativeExec == nil && config.NativeReadImage == nil && config.NativeTask == nil && config.NativeCodeContext == nil && config.NativeRecords == nil && config.ExtensionWebSearch == nil && config.NativeRequestDraft == nil && config.NativeSkill == nil && config.ExtensionDecideSystemone == nil && config.NativeSubagent == nil && config.NativeProfileMessage == nil && config.NativeToolSmith == nil && config.NativeTranscript == nil && config.NativeTranscripts == nil && config.NativeProfile == nil && config.NativeLoadTool == nil && config.NativeAsync == nil {
 		return CatalogSections{}, nil
 	}
+	locks := deps.Locks
 	if locks == nil {
 		locks = NewPathLocks()
 	}
+	taskStore, recordsStore := deps.TaskStore, deps.RecordsStore
+	launcher, mcp, subagentManager, toolsets := deps.Launcher, deps.MCP, deps.SubagentManager, deps.Toolsets
+	messenger, lazy := deps.Messenger, deps.Lazy
 	var asyncHost *AsyncHost
 	if config.NativeAsync != nil {
 		var err error
-		asyncHost, err = asyncHostFor(asyncHostSource{dir: config.StoragePaths.ToolStorage, cfg: config.NativeAsync.Config}, asyncResources)
+		asyncHost, err = asyncHostFor(asyncHostSource{dir: config.StoragePaths.ToolStorage, cfg: config.NativeAsync.Config}, deps.AsyncResources)
 		if err != nil {
 			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.native.async: %v", config.SettingPath, err)}
 		}

@@ -39,7 +39,7 @@ func TestChildLoadToolComesOnlyFromTheOwnerAndByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSubagentToolWithMCP: %v", err)
 	}
-	// The owner's load_tool is a real, validated tool, as BuildCatalogWithAsync builds it.
+	// The owner's load_tool is a real, validated tool, as BuildCatalogWith builds it.
 	owned := withExecutors(t, loadTool)[0]
 	if err := hook.SetLazy(nil, &owned); err != nil {
 		t.Fatal(err)

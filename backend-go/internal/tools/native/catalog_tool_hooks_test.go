@@ -35,9 +35,9 @@ func hookedCatalogFixture(t *testing.T, launcher SubagentLauncher, marker string
 		Hooks:                eventSettings([]sessionfs.ToolEventHook{pre}, nil),
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithMessenger(settings, nil, nil, nil, launcher, nil, nil, nil, messenger)
+	catalog, err := BuildCatalogWith(settings, CatalogDeps{Launcher: launcher, Messenger: messenger})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithMessenger: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	return catalog
 }
@@ -124,9 +124,9 @@ func TestChildOfAParentNamingANativeToolLazyGetsItEager(t *testing.T) {
 		Profile:             "main",
 	}
 	launcher := &fakeLauncher{}
-	catalog, err := BuildCatalogWithAsync(config, nil, nil, nil, launcher, nil, nil, nil, nil, nil, set)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, Lazy: set})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithAsync: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	subagentCall(t, catalog, `{"task":"x","agent":"explore"}`)
 	if len(launcher.requests) != 1 {
@@ -158,9 +158,9 @@ func TestPreToolHookFiresForACallMadeByAChild(t *testing.T) {
 	}
 	launcher := &fakeLauncher{}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	catalog, err := BuildCatalogWithMessenger(config, nil, nil, nil, launcher, nil, nil, nil, messenger)
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher, Messenger: messenger})
 	if err != nil {
-		t.Fatalf("BuildCatalogWithMessenger: %v", err)
+		t.Fatalf("BuildCatalogWith: %v", err)
 	}
 	executeNamedCall(t, catalog, "subagent", `{"task":"x","agent":"explore"}`)
 	if len(launcher.requests) != 1 {
@@ -249,7 +249,7 @@ func TestNestedCopyIsHookedBeforeAnyBindOrLazySet(t *testing.T) {
 	if err := mcp.SetLazy(set, nil); err != nil {
 		t.Fatal(err)
 	}
-	// The catalog wraps the parent's copy once, as BuildCatalogWithAsync does.
+	// The catalog wraps the parent's copy once, as BuildCatalogWith does.
 	catalog, err := tools.NewCatalog([]tools.Tool{WithToolEventHooks(parent, mcp.hooks, mcp.apiKeyEnv)})
 	if err != nil {
 		t.Fatal(err)
