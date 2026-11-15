@@ -738,7 +738,9 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 	// TypeScript suffixes every round, including the first, so the staging
 	// directory of a response is always <turn>-<round>.
 	responseTurnID := run.result.TurnID + "-" + strconv.Itoa(round)
-	responseResult, err := r.sendRound(run, round, responseTurnID, responseTools)
+	answering := &AnsweringModel{}
+	roundCtx := WithAnsweringModel(ctx, answering)
+	responseResult, err := r.sendRound(roundCtx, run, round, responseTurnID, responseTools)
 	// A round the provider refused for being over the context window is sent again after
 	// a compaction, while compaction.overflow allows and the compaction drops something.
 	// When only the run's own turn is left to compact, the round is sent again with its tool
@@ -755,14 +757,14 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 		}
 		retryID := responseTurnID + "-overflow-" + strconv.Itoa(run.overflowAttempts)
 		if compacted {
-			responseResult, err = r.sendRound(run, round, retryID, responseTools)
+			responseResult, err = r.sendRound(roundCtx, run, round, retryID, responseTools)
 			continue
 		}
 		previousCap := run.toolOutputCap
 		if !run.lowerToolOutputCap(overflow.ToolOutputMaxBytes) {
 			break
 		}
-		request, cut, buildErr := r.buildRoundRequest(run.ctx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
+		request, cut, buildErr := r.buildRoundRequest(roundCtx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
 		if overflow.OnToolOutputsCut != nil {
 			overflow.OnToolOutputsCut(run.overflowAttempts, run.toolOutputCap, cut)
 		}
@@ -774,7 +776,7 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 			run.toolOutputCap = previousCap
 			break
 		}
-		responseResult, err = r.sendRequest(run, round, retryID, request)
+		responseResult, err = r.sendRequest(roundCtx, run, round, retryID, request)
 	}
 	if err != nil {
 		return false, err
@@ -814,7 +816,8 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 	if err := r.enforceToolLimits(calls, round, run.usedTokens, run.meter, *options, refreshAfterCompaction); err != nil {
 		return false, err
 	}
-	declined, err := r.executeToolCalls(ctx, run.trace, run.checkpoint, calls, round, *options, refreshAfterCompaction)
+	roundInfo := r.buildRoundInfo(answering.Fallback(), responseTools, options.ToolCatalog)
+	declined, err := r.executeToolCalls(ctx, run.trace, run.checkpoint, calls, round, *options, roundInfo, refreshAfterCompaction)
 	if err != nil {
 		return false, err
 	}
@@ -822,20 +825,38 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 	return declined, nil
 }
 
+func (r *Runner) buildRoundInfo(answer *tools.ModelInfo, responseTools []json.RawMessage, catalog *tools.Catalog) *tools.RoundInfo {
+	hostedTools := r.settings.HostedTools
+	if answer != nil {
+		hostedTools = answer.Resolved.HostedTools
+	}
+	var toolRoutes func() []tools.RouteDefinition
+	if catalog != nil {
+		toolRoutes = catalog.RouteDefinitions
+	}
+	return &tools.RoundInfo{
+		Answer:      answer,
+		Tools:       responseTools,
+		HostedTools: hostedTools,
+		ToolRoutes:  toolRoutes,
+		PromptText:  r.settings.PromptText,
+	}
+}
+
 // sendRound builds the request of one provider round from the current history and sends it.
-func (r *Runner) sendRound(run *runRounds, round int, responseTurnID string, responseTools []json.RawMessage) (RunResult, error) {
-	request, _, err := r.buildRoundRequest(run.ctx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
+func (r *Runner) sendRound(ctx context.Context, run *runRounds, round int, responseTurnID string, responseTools []json.RawMessage) (RunResult, error) {
+	request, _, err := r.buildRoundRequest(ctx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
 	if err != nil {
 		return RunResult{}, err
 	}
-	return r.sendRequest(run, round, responseTurnID, request)
+	return r.sendRequest(ctx, run, round, responseTurnID, request)
 }
 
 // sendRequest sends one built round request. When this run has entered tool-image
 // omission mode, eligible tool-output images are omitted before sending. Otherwise, an
 // explicit pre-event image-input refusal triggers one resend without tool-output images
 // and keeps omission active for the rest of the run.
-func (r *Runner) sendRequest(run *runRounds, round int, responseTurnID string, request json.RawMessage) (RunResult, error) {
+func (r *Runner) sendRequest(ctx context.Context, run *runRounds, round int, responseTurnID string, request json.RawMessage) (RunResult, error) {
 	if run.omitToolImages {
 		rewritten, omitted, changed, err := omitToolOutputImages(request)
 		if err != nil {
@@ -851,11 +872,11 @@ func (r *Runner) sendRequest(run *runRounds, round int, responseTurnID string, r
 				})
 			}
 		}
-		return r.sendModelRequest(run.ctx, run.sessionTurn, round, responseTurnID, request, run.options)
+		return r.sendModelRequest(ctx, run.sessionTurn, round, responseTurnID, request, run.options)
 	}
 
-	responseResult, err := r.sendModelRequest(run.ctx, run.sessionTurn, round, responseTurnID, request, run.options)
-	if !r.imageInputRetryAllowed(run.ctx, err, responseResult) {
+	responseResult, err := r.sendModelRequest(ctx, run.sessionTurn, round, responseTurnID, request, run.options)
+	if !r.imageInputRetryAllowed(ctx, err, responseResult) {
 		return responseResult, err
 	}
 	rewritten, omitted, changed, rewriteErr := omitToolOutputImages(request)
@@ -870,7 +891,7 @@ func (r *Runner) sendRequest(run *runRounds, round int, responseTurnID string, r
 			"reason":         "image_input_unsupported",
 		})
 	}
-	return r.sendModelRequest(run.ctx, run.sessionTurn, round, responseTurnID+"-tool-images-omitted", rewritten, run.options)
+	return r.sendModelRequest(ctx, run.sessionTurn, round, responseTurnID+"-tool-images-omitted", rewritten, run.options)
 }
 
 func (r *Runner) sendModelRequest(ctx context.Context, sessionTurn int64, round int, responseTurnID string, request json.RawMessage, options RunOptions) (RunResult, error) {
@@ -1136,7 +1157,7 @@ func (r *Runner) recordBudget(run *runRounds, tokens int64) error {
 
 // executeToolCalls runs the calls of one round, persists their outputs and reports
 // whether the user declined a draft, which ends the run.
-func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle, checkpointRun *checkpoint.Run, calls []json.RawMessage, round int, options RunOptions, refreshAfterCompaction func() error) (bool, error) {
+func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle, checkpointRun *checkpoint.Run, calls []json.RawMessage, round int, options RunOptions, roundInfo *tools.RoundInfo, refreshAfterCompaction func() error) (bool, error) {
 	// Takes the checkpoint once, just before the first call that can change
 	// files. A user-decision tool runs alone, so only its call counts then.
 	checkpointRun.BeforeCalls(ctx, roundChangesWorkspace(options.ToolCatalog, calls, checkpointRun))
@@ -1145,6 +1166,7 @@ func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle,
 	// must not carry on as if the user had approved the draft.
 	var decisionAnswer decisionRecorder
 	toolExecution := options.ToolExecution
+	toolExecution.Round = roundInfo
 	resolved := toolExecution.OnInteractionResolved
 	toolExecution.OnInteractionResolved = func(identity tools.InteractionIdentity, answer tools.InteractionAnswer, proposed json.RawMessage) error {
 		decisionAnswer.record(answer)

@@ -13,6 +13,7 @@ import (
 
 	"jad/backend-go/internal/openaiapi"
 	"jad/backend-go/internal/responses"
+	"jad/backend-go/internal/session"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
@@ -33,6 +34,7 @@ func shapeOf(model sessionfs.Model) modelShape {
 type fallbackTarget struct {
 	id       string
 	shape    modelShape
+	info     tools.ModelInfo
 	streamer responses.Streamer
 }
 
@@ -59,6 +61,9 @@ func (f *fallbackStreamer) Stream(ctx context.Context, body json.RawMessage, han
 	if !skipped {
 		delivered, err := f.try(ctx, f.primary, body, handle)
 		if !f.fallsBack(ctx, err, delivered) {
+			if err == nil || delivered {
+				session.AnsweringModelFrom(ctx).Record(nil)
+			}
 			return err
 		}
 		f.markDown()
@@ -75,6 +80,9 @@ func (f *fallbackStreamer) Stream(ctx context.Context, body json.RawMessage, han
 			f.logger.Info("model request answered by a fallback model", "model", f.shape.name, "fallback", target.id)
 		}
 		if !f.fallsBack(ctx, err, delivered) {
+			if err == nil || delivered {
+				session.AnsweringModelFrom(ctx).Record(&target.info)
+			}
 			return err
 		}
 		f.logger.Warn("fallback model failed", "fallback", target.id, "status", providerStatus(err))
@@ -83,7 +91,10 @@ func (f *fallbackStreamer) Stream(ctx context.Context, body json.RawMessage, han
 	if skipped {
 		// Every fallback failed while the session's model was cooling down: it is tried
 		// after all, so the request is not refused without asking it.
-		_, err := f.try(ctx, f.primary, body, handle)
+		delivered, err := f.try(ctx, f.primary, body, handle)
+		if err == nil || delivered {
+			session.AnsweringModelFrom(ctx).Record(nil)
+		}
 		return err
 	}
 	return last
@@ -319,7 +330,12 @@ func (r *Resolver) buildRunStreamer(plan streamerPlan) responses.Streamer {
 	}
 	streamer := &fallbackStreamer{primary: primary, shape: shapeOf(plan.config.Model), settings: *plan.config.ModelFallback, logger: r.logger, now: time.Now}
 	for _, target := range plan.targets {
-		streamer.targets = append(streamer.targets, fallbackTarget{id: target.id, shape: shapeOf(target.config.Model), streamer: withPricing(r.newProviderStreamer(target.config, target.apiKey), target.config.Model)})
+		streamer.targets = append(streamer.targets, fallbackTarget{
+			id:       target.id,
+			shape:    shapeOf(target.config.Model),
+			info:     modelInfoForConfig(target.config, target.id),
+			streamer: withPricing(r.newProviderStreamer(target.config, target.apiKey), target.config.Model),
+		})
 	}
 	return streamer
 }
