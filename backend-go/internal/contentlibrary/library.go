@@ -126,7 +126,7 @@ func (l *Library) List(ctx context.Context, workspace string) (Catalog, error) {
 // Read returns one current asset by its opaque, path-derived identifier, of workspace's
 // library (see List).
 func (l *Library) Read(ctx context.Context, kind Kind, id, workspace string) (Asset, bool, error) {
-	if l == nil || !validKind(kind) || !assetIDPattern.MatchString(id) {
+	if l == nil || !SupportsKind(kind) || !assetIDPattern.MatchString(id) {
 		return Asset{}, false, nil
 	}
 	if ctx == nil {
@@ -570,23 +570,11 @@ func firstParagraph(markdown string) string {
 	return ""
 }
 
-func validKind(kind Kind) bool {
-	return kind == Prompt || kind == Template || kind == Skill || kind == Command
-}
-
 func directoryList(directories libraryDirectories, kind Kind) []string {
-	switch kind {
-	case Prompt:
-		return directories.prompts
-	case Template:
-		return directories.templates
-	case Skill:
-		return directories.skills
-	case Command:
-		return directories.commands
-	default:
-		return nil
+	if descriptor, ok := descriptorFor(kind); ok {
+		return descriptor.directories(directories)
 	}
+	return nil
 }
 
 func utf16Length(value string) int {

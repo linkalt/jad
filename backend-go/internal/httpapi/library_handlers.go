@@ -38,7 +38,7 @@ func (h *Handler) handleRootLibrary(w http.ResponseWriter, r *http.Request, segm
 		writeJSON(w, http.StatusOK, catalog)
 	case 4:
 		kind := contentlibrary.Kind(segments[2])
-		if kind != contentlibrary.Prompt && kind != contentlibrary.Template && kind != contentlibrary.Skill && kind != contentlibrary.Command {
+		if !contentlibrary.SupportsKind(kind) {
 			writeJSONError(w, &StatusError{Code: http.StatusNotFound, Message: "not found"})
 			return
 		}
