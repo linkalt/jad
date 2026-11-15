@@ -12,11 +12,9 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"jad/backend-go/internal/imagestore"
 	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
-	"jad/backend-go/internal/tools/extension"
 )
 
 var definitionDocumentSchema = json.RawMessage(`{
@@ -48,7 +46,7 @@ var definitionDocumentSchema = json.RawMessage(`{
 // buildCatalogSections builds the owner's native sections: its native and extension tools, the
 // subagent tool, profile_message and load_tool.
 func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (CatalogSections, error) {
-	if config.NativeLSP == nil && config.NativeExec == nil && config.NativeReadImage == nil && config.NativeTask == nil && config.NativeCodeContext == nil && config.NativeRecords == nil && config.ExtensionWebSearch == nil && config.NativeRequestDraft == nil && config.NativeSkill == nil && config.ExtensionDecideSystemone == nil && config.NativeSubagent == nil && config.NativeProfileMessage == nil && config.NativeToolSmith == nil && config.NativeTranscript == nil && config.NativeTranscripts == nil && config.NativeProfile == nil && config.NativeLoadTool == nil && config.NativeAsync == nil {
+	if !anyToolConfigured(config) {
 		return CatalogSections{}, nil
 	}
 	locks := deps.Locks
@@ -279,154 +277,16 @@ func buildNativeTools(config sessionfs.SessionConfig, locks *PathLocks, taskStor
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var loaded []tools.Tool
 	toolSmithNested := &ToolSmithNested{}
-	if config.NativeExec != nil {
-		definition, err := requireExecDefinition(config, definitions)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewExecTool(*config.NativeExec, config.Model.APIKeyEnv, asyncHost)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		tool.Definition.Description += sandboxDescription(config.NativeExec.Child.Sandbox)
-		tool = withConfiguredHooks(config, WithShellChangeScan(tool, config.Hooks))
-		loaded = append(loaded, tool)
-	}
-	if config.NativeLSP != nil {
-		definition, err := requireNativeDefinition(config, definitions, "lsp", lspToolID, lspInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewLSPTool(*config.NativeLSP)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeReadImage != nil {
-		definition, err := requireNativeDefinition(config, definitions, "read_image", readImageToolID, readImageInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewReadImageTool(*config.NativeReadImage, imagestore.FromSettings(config.ImageStore))
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeAsync != nil {
-		definition, err := requireNativeDefinition(config, definitions, "async", asyncToolID, asyncInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewAsyncTool(asyncHost)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeTask != nil {
-		definition, err := requireTaskDefinition(config, definitions)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewTaskTool(*config.NativeTask, taskStore)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeCodeContext != nil {
-		definition, err := requireNativeDefinition(config, definitions, "code_context", codeContextToolID, codeContextInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewCodeContextTool(*config.NativeCodeContext)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeRecords != nil {
-		definition, err := requireNativeDefinition(config, definitions, "records", recordsToolID, recordsInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewRecordsTool(*config.NativeRecords, recordsStore)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeRequestDraft != nil {
-		definition, err := requireNativeDefinition(config, definitions, "request_draft", requestDraftToolID, requestDraftInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewRequestDraftTool(*config.NativeRequestDraft)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeSkill != nil {
-		definition, err := requireNativeDefinition(config, definitions, "skill", skillToolID, skillInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewSkillTool(*config.NativeSkill, config.Libraries)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.NativeToolSmith != nil {
-		definition, err := requireNativeDefinition(config, definitions, "tool_smith", toolSmithToolID, toolSmithInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := NewToolSmithTool(*config.NativeToolSmith, config.Model.APIKeyEnv, toolSmithNested, asyncHost)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		tool.Definition.Description += sandboxDescription(config.NativeToolSmith.Child.Sandbox)
-		loaded = append(loaded, tool)
-	}
-	if config.ExtensionDecideSystemone != nil {
-		definition, err := requireDefinition(config, definitions, "extension", "decide_systemone", extension.DecideSystemoneToolID, extension.DecideSystemoneInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := extension.NewDecideSystemoneTool(*config.ExtensionDecideSystemone)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
-	}
-	if config.ExtensionWebSearch != nil {
-		definition, err := requireDefinition(config, definitions, "extension", "web_search", extension.WebSearchToolID, extension.WebSearchInputSchema)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tool, err := extension.NewWebSearchTool(*config.ExtensionWebSearch)
-		if err != nil {
-			return nil, nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, tool)
+	loaded, err := buildEarlyTools(earlyBuildContext{
+		config:          config,
+		taskStore:       taskStore,
+		recordsStore:    recordsStore,
+		asyncHost:       asyncHost,
+		toolSmithNested: toolSmithNested,
+	}, earlyTools, definitions)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	// Each early tool is gated and then hooked once, here. Only an extension tool can be lazy (the set binds no
 	// native tool). A child catalog is built from this gated list (childPool), so a child gets the owner's gate,
@@ -443,54 +303,12 @@ func buildNativeTools(config sessionfs.SessionConfig, locks *PathLocks, taskStor
 }
 
 func nativeToolConfigured(config sessionfs.SessionConfig, name string) bool {
-	switch name {
-	case "lsp":
-		return config.NativeLSP != nil
-	case "exec":
-		return config.NativeExec != nil
-	case "read_image":
-		return config.NativeReadImage != nil
-	case "async":
-		return config.NativeAsync != nil
-	case "task":
-		return config.NativeTask != nil
-	case "code_context":
-		return config.NativeCodeContext != nil
-	case "records":
-		return config.NativeRecords != nil
-	case "request_draft":
-		return config.NativeRequestDraft != nil
-	case "skill":
-		return config.NativeSkill != nil
-	case "subagent":
-		return config.NativeSubagent != nil
-	case "profile_message":
-		return config.NativeProfileMessage != nil
-	case "transcript":
-		return config.NativeTranscript != nil
-	case "transcripts":
-		return config.NativeTranscripts != nil
-	case "profile":
-		return config.NativeProfile != nil
-	case "tool_smith":
-		return config.NativeToolSmith != nil
-	case "load_tool":
-		return config.NativeLoadTool != nil
-	default:
-		return false
-	}
+	return toolConfigured(config, "native", name)
 }
 
 // extensionToolConfigured reports whether tools.extension configures the named tool.
 func extensionToolConfigured(config sessionfs.SessionConfig, name string) bool {
-	switch name {
-	case "decide_systemone":
-		return config.ExtensionDecideSystemone != nil
-	case "web_search":
-		return config.ExtensionWebSearch != nil
-	default:
-		return false
-	}
+	return toolConfigured(config, "extension", name)
 }
 
 func requireNativeDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition, name, id string, schema json.RawMessage) (tools.Definition, error) {

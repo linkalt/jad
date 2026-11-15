@@ -1,0 +1,275 @@
+package native
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"jad/backend-go/internal/imagestore"
+	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
+	"jad/backend-go/internal/tools/extension"
+)
+
+type configuredTool struct {
+	source     string
+	name       string
+	configured func(sessionfs.SessionConfig) bool
+}
+
+type earlyBuildContext struct {
+	config          sessionfs.SessionConfig
+	taskStore       *TaskStore
+	recordsStore    *RecordsStore
+	asyncHost       *AsyncHost
+	toolSmithNested *ToolSmithNested
+}
+
+type earlyTool struct {
+	configuredTool
+	definition func(sessionfs.SessionConfig, map[string]tools.Definition) (tools.Definition, error)
+	build      func(earlyBuildContext) (tools.Tool, error)
+	finish     func(earlyBuildContext, tools.Tool) tools.Tool
+}
+
+func nativeDefinition(name, id string, schema json.RawMessage) func(sessionfs.SessionConfig, map[string]tools.Definition) (tools.Definition, error) {
+	return func(config sessionfs.SessionConfig, definitions map[string]tools.Definition) (tools.Definition, error) {
+		return requireNativeDefinition(config, definitions, name, id, schema)
+	}
+}
+
+func extensionDefinition(name, id string, schema json.RawMessage) func(sessionfs.SessionConfig, map[string]tools.Definition) (tools.Definition, error) {
+	return func(config sessionfs.SessionConfig, definitions map[string]tools.Definition) (tools.Definition, error) {
+		return requireDefinition(config, definitions, "extension", name, id, schema)
+	}
+}
+
+// earlyTools lists the native and extension tools constructed in the early catalog loop in exact
+// build and exposure order.
+var earlyTools = []earlyTool{
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "exec",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeExec != nil },
+		},
+		definition: requireExecDefinition,
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewExecTool(*ctx.config.NativeExec, ctx.config.Model.APIKeyEnv, ctx.asyncHost)
+		},
+		finish: func(ctx earlyBuildContext, tool tools.Tool) tools.Tool {
+			tool.Definition.Description += sandboxDescription(ctx.config.NativeExec.Child.Sandbox)
+			return withConfiguredHooks(ctx.config, WithShellChangeScan(tool, ctx.config.Hooks))
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "lsp",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeLSP != nil },
+		},
+		definition: nativeDefinition("lsp", lspToolID, lspInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewLSPTool(*ctx.config.NativeLSP)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "read_image",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeReadImage != nil },
+		},
+		definition: nativeDefinition("read_image", readImageToolID, readImageInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewReadImageTool(*ctx.config.NativeReadImage, imagestore.FromSettings(ctx.config.ImageStore))
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "async",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeAsync != nil },
+		},
+		definition: nativeDefinition("async", asyncToolID, asyncInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewAsyncTool(ctx.asyncHost)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "task",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeTask != nil },
+		},
+		definition: requireTaskDefinition,
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewTaskTool(*ctx.config.NativeTask, ctx.taskStore)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "code_context",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeCodeContext != nil },
+		},
+		definition: nativeDefinition("code_context", codeContextToolID, codeContextInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewCodeContextTool(*ctx.config.NativeCodeContext)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "records",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeRecords != nil },
+		},
+		definition: nativeDefinition("records", recordsToolID, recordsInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewRecordsTool(*ctx.config.NativeRecords, ctx.recordsStore)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "request_draft",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeRequestDraft != nil },
+		},
+		definition: nativeDefinition("request_draft", requestDraftToolID, requestDraftInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewRequestDraftTool(*ctx.config.NativeRequestDraft)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "skill",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeSkill != nil },
+		},
+		definition: nativeDefinition("skill", skillToolID, skillInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewSkillTool(*ctx.config.NativeSkill, ctx.config.Libraries)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
+			name:       "tool_smith",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeToolSmith != nil },
+		},
+		definition: nativeDefinition("tool_smith", toolSmithToolID, toolSmithInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewToolSmithTool(*ctx.config.NativeToolSmith, ctx.config.Model.APIKeyEnv, ctx.toolSmithNested, ctx.asyncHost)
+		},
+		finish: func(ctx earlyBuildContext, tool tools.Tool) tools.Tool {
+			tool.Definition.Description += sandboxDescription(ctx.config.NativeToolSmith.Child.Sandbox)
+			return tool
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "extension",
+			name:       "decide_systemone",
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionDecideSystemone != nil },
+		},
+		definition: extensionDefinition("decide_systemone", extension.DecideSystemoneToolID, extension.DecideSystemoneInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return extension.NewDecideSystemoneTool(*ctx.config.ExtensionDecideSystemone)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "extension",
+			name:       "web_search",
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionWebSearch != nil },
+		},
+		definition: extensionDefinition("web_search", extension.WebSearchToolID, extension.WebSearchInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return extension.NewWebSearchTool(*ctx.config.ExtensionWebSearch)
+		},
+	},
+}
+
+// lateTools reserves the six dependency-ordered tools constructed explicitly in buildCatalogSections.
+// They participate in empty-config and configured-name queries only.
+var lateTools = []configuredTool{
+	{
+		source:     "native",
+		name:       "transcript",
+		configured: func(config sessionfs.SessionConfig) bool { return config.NativeTranscript != nil },
+	},
+	{
+		source:     "native",
+		name:       "transcripts",
+		configured: func(config sessionfs.SessionConfig) bool { return config.NativeTranscripts != nil },
+	},
+	{
+		source:     "native",
+		name:       "profile",
+		configured: func(config sessionfs.SessionConfig) bool { return config.NativeProfile != nil },
+	},
+	{
+		source:     "native",
+		name:       "profile_message",
+		configured: func(config sessionfs.SessionConfig) bool { return config.NativeProfileMessage != nil },
+	},
+	{
+		source:     "native",
+		name:       "subagent",
+		configured: func(config sessionfs.SessionConfig) bool { return config.NativeSubagent != nil },
+	},
+	{
+		source:     "native",
+		name:       "load_tool",
+		configured: func(config sessionfs.SessionConfig) bool { return config.NativeLoadTool != nil },
+	},
+}
+
+func anyToolConfigured(config sessionfs.SessionConfig) bool {
+	for _, entry := range earlyTools {
+		if entry.configured(config) {
+			return true
+		}
+	}
+	for _, entry := range lateTools {
+		if entry.configured(config) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolConfigured(config sessionfs.SessionConfig, source, name string) bool {
+	for _, entry := range earlyTools {
+		if entry.source == source && entry.name == name {
+			return entry.configured(config)
+		}
+	}
+	for _, entry := range lateTools {
+		if entry.source == source && entry.name == name {
+			return entry.configured(config)
+		}
+	}
+	return false
+}
+
+func buildEarlyTools(ctx earlyBuildContext, entries []earlyTool, definitions map[string]tools.Definition) ([]tools.Tool, error) {
+	var loaded []tools.Tool
+	for _, entry := range entries {
+		if !entry.configured(ctx.config) {
+			continue
+		}
+		definition, err := entry.definition(ctx.config, definitions)
+		if err != nil {
+			return nil, err
+		}
+		tool, err := entry.build(ctx)
+		if err != nil {
+			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", ctx.config.SettingPath, err)}
+		}
+		tool.Definition = definition
+		if entry.finish != nil {
+			tool = entry.finish(ctx, tool)
+		}
+		loaded = append(loaded, tool)
+	}
+	return loaded, nil
+}
