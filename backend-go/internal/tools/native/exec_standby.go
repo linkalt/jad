@@ -84,6 +84,10 @@ type standbySpawn struct {
 	workspace  string
 	tmp        string
 	sessionDir string
+	// context is exec's JAD_* context part of environment (design §9), for the standby's own
+	// directory; it is in the key through environment. A handover hands the standby over only
+	// when the call's context, written just before, is exactly this.
+	context map[string]string
 }
 
 type standbyFile struct {
@@ -146,6 +150,9 @@ type standbyProcess struct {
 	timer   *time.Timer
 	// token is the secret the standby was started with (standbySpawn.token).
 	token string
+	// context is the JAD_* context environment the standby was started with
+	// (standbySpawn.context).
+	context map[string]string
 }
 
 // stop ends a standby no call ran in. Its directory stays: a call that took it owns the
@@ -291,6 +298,7 @@ func (pool *standbyPool) startIn(makeDir func() (string, error), spawn func(work
 	}
 	process.workDir = workDir
 	process.token = launch.token
+	process.context = launch.context
 	return process, nil
 }
 

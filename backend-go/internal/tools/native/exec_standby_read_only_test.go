@@ -52,7 +52,7 @@ func takeStandbyFor(t *testing.T, settings sessionfs.NativeExecSettings, root st
 	if problem != "" {
 		t.Fatal(problem)
 	}
-	if process := takeExecStandby(plan, settings, "", execution, ".", nil, nil, nil); process != nil {
+	if process := takeExecStandby(plan, settings, "", execution, planMode, ".", nil, nil, nil); process != nil {
 		t.Fatal("the pool held a standby before any start")
 	}
 }

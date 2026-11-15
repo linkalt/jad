@@ -56,9 +56,10 @@ type shellChildRun struct {
 	// removed from the inherited and configured environment (allowlist, env, env_file) before
 	// extraEnv is added, so a configured value can neither override nor outlive them.
 	reservedEnv []string
-	// contextEnv, when set, gives more generated variables for a fresh start, from the
-	// sandbox form and place the child starts in; they are added to extraEnv. A standby start
-	// does not call it.
+	// contextEnv, when set, gives more generated variables, from the sandbox form and place the
+	// child starts in, and writes their files; they are added to extraEnv. With a standby it is
+	// the handover write, before the code goes in: a standby started with other values
+	// (standbyProcess.context) is stopped and the call starts fresh.
 	contextEnv func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string
 }
 
@@ -165,8 +166,16 @@ func runShellChildDetailed(
 	if err != nil {
 		return shellRunResult{text: sandboxTempError(execution.CallID, err)}
 	}
-	if run.contextEnv != nil && run.standby == nil {
+	if run.contextEnv != nil {
 		generated := run.contextEnv(sandbox, sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir})
+		if run.standby != nil && !maps.Equal(generated, run.standby.context) {
+			// The standby was started with other context values than the call has now (a
+			// handover write failed, or the context changed since it started), and its
+			// environment cannot change (design §9): it is not used, and the call starts fresh
+			// in the same directory with what was written.
+			run.standby.stop()
+			run.standby = nil
+		}
 		if len(generated) > 0 {
 			extra := maps.Clone(run.extraEnv)
 			if extra == nil {

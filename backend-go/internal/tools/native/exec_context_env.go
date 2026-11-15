@@ -35,6 +35,8 @@ func execContextReserved() []string {
 // manifest and snapshots into workDir, and returns the variables whose files were written. It
 // never fails the call: a provider or write failure only leaves its variables out (logged by
 // execenv), and anything unexpected leaves every generated variable out with one warning.
+// A standby handover calls it too, for the standby's directory, just before the code goes in
+// (design §9): its result is the environment the standby must have been started with.
 func execContextEnvironment(workDir string, execution tools.ExecutionContext, ownerPlanMode bool, apiKeyEnv string, sandbox *sessionfs.SandboxSettings, place sandboxPlace) (environment map[string]string) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -46,7 +48,41 @@ func execContextEnvironment(workDir string, execution tools.ExecutionContext, ow
 			environment = nil
 		}
 	}()
-	source := execenv.Source{
+	result := execenv.BuildWithOptions(execContextSource(execution, ownerPlanMode, apiKeyEnv, sandbox, place), execContextOptions)
+	environment = result.Env(workDir)
+	written := result.Write(workDir)
+	for _, name := range written.Unset {
+		delete(environment, name)
+	}
+	return environment
+}
+
+// execContextStandbyEnvironment is the context environment a standby of the call starts
+// with, for the standby's directory (design §9, decision P11): the same variables as
+// execContextEnvironment, built once for the call, with nothing written; the manifest and
+// snapshots are written at handover. Passing standbyKeyDir gives the placeholder form of the
+// key. The build is quiet, since the handover or the fresh start of the call builds again and
+// reports any failure once; anything unexpected gives no variables.
+func execContextStandbyEnvironment(execution tools.ExecutionContext, ownerPlanMode bool, apiKeyEnv string, sandbox *sessionfs.SandboxSettings, place sandboxPlace) func(workDir string) map[string]string {
+	built, ok := func() (result execenv.Result, ok bool) {
+		defer func() {
+			if recover() != nil {
+				ok = false
+			}
+		}()
+		options := execContextOptions
+		options.Logger = slog.New(slog.DiscardHandler)
+		return execenv.BuildWithOptions(execContextSource(execution, ownerPlanMode, apiKeyEnv, sandbox, place), options), true
+	}()
+	if !ok {
+		return func(string) map[string]string { return nil }
+	}
+	return built.Env
+}
+
+// execContextSource is what the call's context environment is built from.
+func execContextSource(execution tools.ExecutionContext, ownerPlanMode bool, apiKeyEnv string, sandbox *sessionfs.SandboxSettings, place sandboxPlace) execenv.Source {
+	return execenv.Source{
 		Run:           execution.Run,
 		Round:         execution.Round,
 		WorkRoot:      execution.WorkspaceRoot,
@@ -55,13 +91,6 @@ func execContextEnvironment(workDir string, execution tools.ExecutionContext, ow
 		Readable:      execPathReadable(sandbox, place),
 		Secrets:       execContextSecrets(apiKeyEnv, execution),
 	}
-	result := execenv.BuildWithOptions(source, execContextOptions)
-	environment = result.Env(workDir)
-	written := result.Write(workDir)
-	for _, name := range written.Unset {
-		delete(environment, name)
-	}
-	return environment
 }
 
 // execContextSecrets are the resolved values of the model keys and the server token, which

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -318,7 +319,7 @@ func executeNativeExecAsync(
 			template = text
 		}
 		helperPrepend, helperEnv := execHelperEnvironment(settings, plan.lang, plan.langName, execution.WorkspaceRoot)
-		standby := takeExecStandby(plan, settings, apiKeyEnv, execution, cwd, template, helperPrepend, helperEnv)
+		standby := takeExecStandby(plan, settings, apiKeyEnv, execution, ownerPlanMode, cwd, template, helperPrepend, helperEnv)
 		// A private directory per call holds the code file (file delivery), the template and the
 		// result file; it is removed afterwards, whatever the program did. A standby brings its own.
 		var workDir string
@@ -364,14 +365,11 @@ func executeNativeExecAsync(
 			standby:     standby,
 			standbyCode: plan.code,
 		}
-		if standby == nil {
-			// A fresh start gets the JAD_* context (design §5), written into its scratch
-			// directory just before it starts. A standby keeps the environment it was started
-			// with.
-			child.reservedEnv = execContextReserved()
-			child.contextEnv = func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string {
-				return execContextEnvironment(workDir, execution, ownerPlanMode, apiKeyEnv, sandbox, place)
-			}
+		// The call gets the JAD_* context (design §5), written into its scratch directory just
+		// before it starts, or before the code goes into the standby whose directory it is.
+		child.reservedEnv = execContextReserved()
+		child.contextEnv = func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string {
+			return execContextEnvironment(workDir, execution, ownerPlanMode, apiKeyEnv, sandbox, place)
 		}
 		return runShellChildDetailed(ctx, child, settings.Child, apiKeyEnv, execution)
 	}
@@ -517,7 +515,7 @@ func sandboxTempError(callID string, err error) string {
 // takeExecStandby returns a waiting interpreter started exactly as this call would start one,
 // or nil, and starts a replacement in the background. A runner without a shim, a call whose
 // directory does not resolve, or standby_pool 0 gets nil and starts its own.
-func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKeyEnv string, execution tools.ExecutionContext, cwd string, template []byte, helperPrepend, helperEnv map[string]string) *standbyProcess {
+func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKeyEnv string, execution tools.ExecutionContext, ownerPlanMode bool, cwd string, template []byte, helperPrepend, helperEnv map[string]string) *standbyProcess {
 	if settings.StandbyPool <= 0 {
 		return nil
 	}
@@ -536,21 +534,37 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 	spawnFor := func(execution tools.ExecutionContext) func(workDir string) (standbySpawn, error) {
 		sandbox := childCallSandbox("exec", settings.Child, execution)
 		tmp, tmpErr := callTempDir(sandbox, execution)
-		return func(workDir string) (standbySpawn, error) {
-			if tmpErr != nil {
-				return standbySpawn{}, tmpErr
+		if tmpErr != nil {
+			return func(string) (standbySpawn, error) { return standbySpawn{}, tmpErr }
+		}
+		// The JAD_* context is built here, once, for the form and place the standby starts in
+		// (the prospective read-only form too); a standby's variables name its own directory,
+		// so only their values enter the key, never the files written at handover (design §9).
+		// The reserved names are removed as on a fresh start, so no configured value of them
+		// reaches a standby. Nothing the spawn calls in the background reads exec's options.
+		contextFor := execContextStandbyEnvironment(execution, ownerPlanMode, apiKeyEnv, sandbox, sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir})
+		reserved := execContextReserved()
+		environmentOf := func(launch execLaunch, workDir string) ([]string, map[string]string) {
+			generated := contextFor(workDir)
+			extra := maps.Clone(launch.extraEnv)
+			if extra == nil {
+				extra = make(map[string]string, len(generated))
 			}
+			maps.Copy(extra, generated)
+			return shellChildEnvironment(shellChildRun{extraEnv: extra, prependEnv: launch.prependEnv, reservedEnv: reserved}, settings.Child, callModelKeys(apiKeyEnv, execution)...), generated
+		}
+		return func(workDir string) (standbySpawn, error) {
 			if pipe {
 				// The call's own launch: argv, environment and code file path are what a fresh
 				// start of this call would have; only the code file is a named pipe for now.
 				launch := plan.launch(workDir, "", "code", template, helperPrepend, helperEnv)
-				environment := shellChildEnvironment(shellChildRun{extraEnv: launch.extraEnv, prependEnv: launch.prependEnv}, settings.Child, callModelKeys(apiKeyEnv, execution)...)
-				return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: launch.templateFiles, pipe: launch.codeFiles[0].path, sandbox: sandbox, workspace: execution.WorkspaceRoot, tmp: tmp, sessionDir: execution.SessionDir}, nil
+				environment, generated := environmentOf(launch, workDir)
+				return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: launch.templateFiles, pipe: launch.codeFiles[0].path, sandbox: sandbox, workspace: execution.WorkspaceRoot, tmp: tmp, sessionDir: execution.SessionDir, context: generated}, nil
 			}
 			launch := plan.launch(workDir, shim, standbyShimName, template, helperPrepend, helperEnv)
-			environment := shellChildEnvironment(shellChildRun{extraEnv: launch.extraEnv, prependEnv: launch.prependEnv}, settings.Child, callModelKeys(apiKeyEnv, execution)...)
+			environment, generated := environmentOf(launch, workDir)
 			files := append(append([]standbyFile(nil), launch.templateFiles...), launch.codeFiles...)
-			return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: files, sandbox: sandbox, workspace: execution.WorkspaceRoot, tmp: tmp, sessionDir: execution.SessionDir}, nil
+			return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: files, sandbox: sandbox, workspace: execution.WorkspaceRoot, tmp: tmp, sessionDir: execution.SessionDir, context: generated}, nil
 		}
 	}
 	spawn := spawnFor(execution)
