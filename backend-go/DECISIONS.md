@@ -5459,7 +5459,7 @@ What can be added to the compiled-in backend, how, and where the answer is "not 
 | Async drivers | **Open already.** `asyncmgr.Driver` plus explicit attachment. |
 | Hook commands | **Configuration.** A new command is a settings edit. A new hook *kind* is a reviewed lifecycle change. |
 | Run events | **Name-open transport.** Stateful replay stays in the core. |
-| Content library kinds | **Later.** Kept explicit. |
+| Content library kinds | **Consolidated (EXT-05).** One `kinds` entry in `internal/contentlibrary/kinds.go`; HTTP guard reads `SupportsKind`. |
 | HTTP root groups | **Later.** Kept explicit. |
 | Settings sections | **Later.** Kept explicit. |
 
@@ -5495,8 +5495,9 @@ What can be added to the compiled-in backend, how, and where the answer is "not 
 - *Replayable or state-carrying signal.* A feature port for the notice, the producer that calls it, the binding in `httpapi/executor.go`, the payload conversion and guarded state, and, only for retained state, a reviewed stage in `httpapi/registry.go` (snapshot, replay and finish rules, which are core policy). Terminal and queue privileges are never granted by registration.
 
 **Content library kind.**
-- *Verdict.* Later; kept explicit. A table would move the wiring, not remove it.
-- *Recipe.* Today a new kind touches its own kind implementation, the fixed JSON fields in `contentlibrary/library.go`, the folder storage and defaults in `contentlibrary/settings.go`, the scope mapping and collision rules in `contentlibrary/scopes.go`, the typed folders in `sessionfs/workspace_libraries.go`, the kind check and any new operation in `httpapi/library_handlers.go`, and the defaults and schemas. A new command file in an already configured folder needs no Go at all.
+- *Verdict.* Membership and folder lookup live in one private ordered `kinds` table in `internal/contentlibrary/kinds.go` (`kindDescriptor`, `descriptorFor`, `SupportsKind`), and `httpapi/library_handlers.go` calls `contentlibrary.SupportsKind` rather than keeping a second list of kind names. This consolidated the kind list and did not reduce the number of files a new kind touches.
+- *Recipe.* Add one `kindDescriptor` entry to `kinds` in `contentlibrary/kinds.go` (exact, case-sensitive `Kind` plus its `libraryDirectories` `[]string` selector, returned without copying); membership (`SupportsKind`, used by `Library.Read` and `handleRootLibrary`) and `directoryList` lookup follow from that entry, and the HTTP kind check needs no edit. Still required: the kind implementation, the wire fields in `contentlibrary/library.go`, the folders and defaults in `contentlibrary/settings.go`, the scope mapping and collision rules in `contentlibrary/scopes.go`, the typed folders in `sessionfs/workspace_libraries.go`, any new operation in `httpapi/library_handlers.go`, and the defaults (`contentlibrary/library_defaults.json`) and schemas (`sample/schemes`). A new command file in an already configured folder needs no Go at all.
+- *History (2026-11-15).* Replaced the closed kind check and `directoryList` switch in `contentlibrary/library.go` and the four-name comparison in `httpapi/library_handlers.go` with `kinds` in `contentlibrary/kinds.go`, keeping `Library.Read` error precedence, HTTP status/headers/bodies, JSON shapes, and `scopes.go` scoping unchanged; pinned by `contentlibrary/kind_freeze_test.go`, `httpapi/library_kind_test.go`, and `contentlibrary/kinds_test.go` (including reflection over `libraryDirectories` `[]string` fields).
 
 **HTTP root group.**
 - *Verdict.* Later; kept explicit. The order of CORS, health, token check, then dispatch is a security contract, and a table would save repeated lines, not files.
