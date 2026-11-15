@@ -100,7 +100,7 @@ func workspaceLayout() *sessionfs.Layout {
 	}
 }
 
-func TestProvidersAVariablesAreRegisteredInCatalogOrder(t *testing.T) {
+func TestProvidersRegisteredInCatalogOrder(t *testing.T) {
 	var sections []string
 	var names []string
 	for _, p := range providersA() {
@@ -110,13 +110,17 @@ func TestProvidersAVariablesAreRegisteredInCatalogOrder(t *testing.T) {
 			names = append(names, v.Name)
 		}
 	}
-	if want := []string{"workspace", "session", "profile", "run"}; !slices.Equal(sections, want) {
+	if want := []string{"workspace", "session", "profile", "subagent", "model", "tools", "prompt", "run"}; !slices.Equal(sections, want) {
 		t.Fatalf("sections = %v, want %v", sections, want)
 	}
 	want := []string{
 		"JAD_GLOBAL_DIR", "JAD_GLOBAL_FILE", "JAD_WORKSPACE_DIR", "JAD_WORKSPACE_FILE", "JAD_WORK_ROOT",
 		"JAD_SESSION_FILE", "JAD_SESSION_STATE_DIR", "JAD_MESSAGES_FILE",
 		"JAD_PROFILE_FILE", "JAD_PROFILE_DIR", "JAD_PROFILE_DATA_DIR", "JAD_SETTINGS_FILE",
+		"JAD_SUBAGENT_SOURCE", "JAD_SUBAGENT_RUN_DIR", "JAD_SUBAGENT_FILE", "JAD_SUBAGENT_DEPTH", "JAD_PARENT_RUN_DIR",
+		"JAD_MODEL_FILE", "JAD_MODEL_BASE_FILE", "JAD_MODEL_RESOLVED_FILE", "JAD_REASONING_EFFORT", "JAD_MODEL_CONFIGURED_FILE",
+		"JAD_TOOLSET_FILES", "JAD_TOOLS_FILE", "JAD_TOOL_DEFINITION_FILES",
+		"JAD_PROMPT_FILES", "JAD_SYSTEM_PROMPT_FILE",
 		"JAD_AGENT_KIND", "JAD_PLAN_MODE",
 	}
 	if !slices.Equal(names, want) {

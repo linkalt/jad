@@ -47,6 +47,8 @@ var (
 	// coreManifestKeys are top-level keys in context.json owned by execenv core.
 	coreManifestKeys = map[string]struct{}{
 		"version":   {},
+		"kind":      {},
+		"plan_mode": {},
 		"errors":    {},
 		"variables": {},
 	}
@@ -103,6 +105,10 @@ var Providers = []Provider{
 	workspaceProvider{},
 	sessionProvider{},
 	profileProvider{},
+	subagentProvider{},
+	modelProvider{},
+	toolsProvider{},
+	promptProvider{},
 	runProvider{},
 }
 
@@ -222,4 +228,13 @@ func ReservedNames(providers []Provider) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// agentKind returns the contract kind ("profile" or "subagent") for src, shared by the
+// core manifest composer and runProvider.
+func agentKind(src Source) string {
+	if src.AgentDepth > 0 {
+		return "subagent"
+	}
+	return "profile"
 }

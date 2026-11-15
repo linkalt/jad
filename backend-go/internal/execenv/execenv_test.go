@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"jad/backend-go/internal/tools"
 )
 
 type fakeFileInfo struct {
@@ -717,5 +719,105 @@ func TestSnapshotValidationAndDuplicateFilenames(t *testing.T) {
 	}
 	if envEmpty := res.Env(""); len(envEmpty) != 1 || envEmpty[EnvVersionName] != EnvVersion {
 		t.Errorf("Env(\"\") = %v, want only JAD_ENV_VERSION", envEmpty)
+	}
+}
+
+func TestManifestTopLevelKindAndPlanMode(t *testing.T) {
+	cases := []struct {
+		name         string
+		src          Source
+		wantKind     string
+		wantPlanMode bool
+		wantPlanEnv  string
+	}{
+		{
+			name:         "profile plan off nil run",
+			src:          Source{Run: nil, AgentDepth: 0, OwnerPlanMode: false},
+			wantKind:     "profile",
+			wantPlanMode: false,
+			wantPlanEnv:  "0",
+		},
+		{
+			name:         "profile plan on nil run",
+			src:          Source{Run: nil, AgentDepth: 0, OwnerPlanMode: true},
+			wantKind:     "profile",
+			wantPlanMode: true,
+			wantPlanEnv:  "1",
+		},
+		{
+			name:         "subagent plan off with run",
+			src:          Source{Run: &tools.RunInfo{}, AgentDepth: 1, OwnerPlanMode: false},
+			wantKind:     "subagent",
+			wantPlanMode: false,
+			wantPlanEnv:  "0",
+		},
+		{
+			name:         "subagent plan on nil run",
+			src:          Source{Run: nil, AgentDepth: 2, OwnerPlanMode: true},
+			wantKind:     "subagent",
+			wantPlanMode: true,
+			wantPlanEnv:  "1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			coreRes := BuildWithOptions(tc.src, Options{Providers: []Provider{}})
+			coreDir := t.TempDir()
+			if wr := coreRes.Write(coreDir); len(wr.Errors) != 0 || len(wr.Unset) != 0 {
+				t.Fatalf("core Write() = %+v", wr)
+			}
+			rawCore, err := os.ReadFile(filepath.Join(coreDir, ContextFileBasename))
+			if err != nil {
+				t.Fatalf("ReadFile(core context.json): %v", err)
+			}
+			var coreManifest struct {
+				Kind     string `json:"kind"`
+				PlanMode *bool  `json:"plan_mode"`
+			}
+			if err := json.Unmarshal(rawCore, &coreManifest); err != nil {
+				t.Fatalf("Unmarshal(core context.json): %v", err)
+			}
+			if coreManifest.Kind != tc.wantKind {
+				t.Errorf("core manifest kind = %q, want %q", coreManifest.Kind, tc.wantKind)
+			}
+			if coreManifest.PlanMode == nil || *coreManifest.PlanMode != tc.wantPlanMode {
+				t.Errorf("core manifest plan_mode = %v, want %v", coreManifest.PlanMode, tc.wantPlanMode)
+			}
+
+			fullRes := BuildWithOptions(tc.src, Options{})
+			fullDir := t.TempDir()
+			if wr := fullRes.Write(fullDir); len(wr.Errors) != 0 || len(wr.Unset) != 0 {
+				t.Fatalf("full Write() = %+v", wr)
+			}
+			env := fullRes.Env(fullDir)
+			if env["JAD_AGENT_KIND"] != tc.wantKind {
+				t.Errorf("JAD_AGENT_KIND = %q, want %q", env["JAD_AGENT_KIND"], tc.wantKind)
+			}
+			if env["JAD_PLAN_MODE"] != tc.wantPlanEnv {
+				t.Errorf("JAD_PLAN_MODE = %q, want %q", env["JAD_PLAN_MODE"], tc.wantPlanEnv)
+			}
+			rawFull, err := os.ReadFile(filepath.Join(fullDir, ContextFileBasename))
+			if err != nil {
+				t.Fatalf("ReadFile(full context.json): %v", err)
+			}
+			var fullManifest struct {
+				Kind     string `json:"kind"`
+				PlanMode bool   `json:"plan_mode"`
+				Run      struct {
+					Kind     string `json:"kind"`
+					PlanMode bool   `json:"plan_mode"`
+				} `json:"run"`
+			}
+			if err := json.Unmarshal(rawFull, &fullManifest); err != nil {
+				t.Fatalf("Unmarshal(full context.json): %v", err)
+			}
+			if fullManifest.Kind != env["JAD_AGENT_KIND"] || fullManifest.Run.Kind != env["JAD_AGENT_KIND"] {
+				t.Errorf("manifest kind=%q run.kind=%q env=%q", fullManifest.Kind, fullManifest.Run.Kind, env["JAD_AGENT_KIND"])
+			}
+			if fullManifest.PlanMode != tc.wantPlanMode || fullManifest.Run.PlanMode != tc.wantPlanMode {
+				t.Errorf("manifest plan_mode=%v run.plan_mode=%v want=%v", fullManifest.PlanMode, fullManifest.Run.PlanMode, tc.wantPlanMode)
+			}
+		})
 	}
 }

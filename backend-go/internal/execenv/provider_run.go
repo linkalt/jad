@@ -15,10 +15,7 @@ func (runProvider) Spec() ProviderSpec {
 }
 
 func (runProvider) Build(src Source, out *Builder) error {
-	kind := "profile"
-	if src.AgentDepth > 0 {
-		kind = "subagent"
-	}
+	kind := agentKind(src)
 	out.Value("JAD_AGENT_KIND", kind)
 	out.Manifest("kind", kind)
 

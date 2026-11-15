@@ -58,6 +58,8 @@ type Result struct {
 	staticEnv map[string]string
 	reserved  []string
 	allVars   []VarSpec
+	agentKind string
+	planMode  bool
 	sections  []sectionResult
 	snapshots []snapshotEntry
 	redactor  *Redactor
@@ -145,6 +147,8 @@ func BuildWithOptions(src Source, opts Options) Result {
 		staticEnv: staticEnv,
 		reserved:  ReservedNames(providers),
 		allVars:   allVars,
+		agentKind: agentKind(src),
+		planMode:  src.OwnerPlanMode,
 		sections:  sections,
 		snapshots: snapshots,
 		redactor:  src.redactor,
@@ -433,8 +437,10 @@ func (r Result) Write(scratchDir string) WriteResult {
 		})
 	}
 
-	manifest := make(map[string]any, len(r.sections)+3)
+	manifest := make(map[string]any, len(r.sections)+5)
 	manifest["version"] = EnvVersionNumber
+	manifest["kind"] = r.agentKind
+	manifest["plan_mode"] = r.planMode
 	for _, sec := range r.sections {
 		if sec.name == "" {
 			continue

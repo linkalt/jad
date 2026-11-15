@@ -102,6 +102,20 @@ func TestValidateRegistryRejectsViolations(t *testing.T) {
 			wantSub: "core manifest key",
 		},
 		{
+			name: "reserved section kind",
+			providers: []Provider{
+				stubProvider{spec: ProviderSpec{Section: "kind", Variables: []VarSpec{validVar("JAD_ONE")}}},
+			},
+			wantSub: "core manifest key",
+		},
+		{
+			name: "reserved section plan_mode",
+			providers: []Provider{
+				stubProvider{spec: ProviderSpec{Section: "plan_mode", Variables: []VarSpec{validVar("JAD_ONE")}}},
+			},
+			wantSub: "core manifest key",
+		},
+		{
 			name: "duplicate section",
 			providers: []Provider{
 				stubProvider{spec: ProviderSpec{Section: "dup", Variables: []VarSpec{validVar("JAD_ONE")}}},
