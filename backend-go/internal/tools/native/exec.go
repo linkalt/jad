@@ -110,7 +110,8 @@ func NewExecTool(settings sessionfs.NativeExecSettings, apiKeyEnv string, host *
 			return normalizeExecArguments(arguments, settings.DefaultLang)
 		},
 		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-			return executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execReadOnlyExecution(arguments, execution), host)
+			// JAD_PLAN_MODE is the owning run's plan mode, taken before read_only forces it.
+			return executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execReadOnlyExecution(arguments, execution), execution.PlanMode, host)
 		},
 	}, nil
 }
@@ -283,13 +284,15 @@ func findExecLang(settings sessionfs.NativeExecSettings, requested string) (stri
 
 // executeNativeExecAsync validates the call, then runs the program: to its end when host is
 // nil or the call has no owner for a handle, else as a handle that the call waits for up
-// to block_ms.
+// to block_ms. ownerPlanMode is the owning run's plan mode, before a read_only call set
+// execution.PlanMode.
 func executeNativeExecAsync(
 	ctx context.Context,
 	arguments map[string]any,
 	settings sessionfs.NativeExecSettings,
 	apiKeyEnv string,
 	execution tools.ExecutionContext,
+	ownerPlanMode bool,
 	host *AsyncHost,
 ) (string, error) {
 	settings.Child.Policy = workspacePolicy(settings.Child.Policy, execution)
@@ -347,7 +350,7 @@ func executeNativeExecAsync(
 				return shellRunResult{text: execTemplateError(callID, plan, err)}
 			}
 		}
-		return runShellChildDetailed(ctx, shellChildRun{
+		child := shellChildRun{
 			file:        launch.file,
 			argv:        launch.argv,
 			stdin:       launch.stdin,
@@ -360,7 +363,17 @@ func executeNativeExecAsync(
 			program:     &plan.program,
 			standby:     standby,
 			standbyCode: plan.code,
-		}, settings.Child, apiKeyEnv, execution)
+		}
+		if standby == nil {
+			// A fresh start gets the JAD_* context (design §5), written into its scratch
+			// directory just before it starts. A standby keeps the environment it was started
+			// with.
+			child.reservedEnv = execContextReserved()
+			child.contextEnv = func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string {
+				return execContextEnvironment(workDir, execution, ownerPlanMode, apiKeyEnv, sandbox, place)
+			}
+		}
+		return runShellChildDetailed(ctx, child, settings.Child, apiKeyEnv, execution)
 	}
 	if _, canHandle := handleOwner(execution); host == nil || !canHandle {
 		return run(ctx).text, nil

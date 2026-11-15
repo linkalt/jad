@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +52,14 @@ type shellChildRun struct {
 	standbyCode string
 	// extraFiles are a fresh child's fd 3 and up (tool_smith's ended fd 3).
 	extraFiles []*os.File
+	// reservedEnv are names the tool generates itself (exec's JAD_* context contract): they are
+	// removed from the inherited and configured environment (allowlist, env, env_file) before
+	// extraEnv is added, so a configured value can neither override nor outlive them.
+	reservedEnv []string
+	// contextEnv, when set, gives more generated variables for a fresh start, from the
+	// sandbox form and place the child starts in; they are added to extraEnv. A standby start
+	// does not call it.
+	contextEnv func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string
 }
 
 type shellResultFile struct {
@@ -150,12 +160,23 @@ func runShellChildDetailed(
 	if watch := outputWatchFrom(ctx); watch != nil {
 		watch.set(collector)
 	}
-	environment := shellChildEnvironment(run, settings, callModelKeys(apiKeyEnv, execution)...)
 	sandbox := childCallSandbox(run.sandboxTool(), settings, execution)
 	tmp, err := callTempDir(sandbox, execution)
 	if err != nil {
 		return shellRunResult{text: sandboxTempError(execution.CallID, err)}
 	}
+	if run.contextEnv != nil && run.standby == nil {
+		generated := run.contextEnv(sandbox, sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir})
+		if len(generated) > 0 {
+			extra := maps.Clone(run.extraEnv)
+			if extra == nil {
+				extra = make(map[string]string, len(generated))
+			}
+			maps.Copy(extra, generated)
+			run.extraEnv = extra
+		}
+	}
+	environment := shellChildEnvironment(run, settings, callModelKeys(apiKeyEnv, execution)...)
 	request := bashChildRequest{
 		file:                     run.file,
 		args:                     run.argv,
@@ -199,9 +220,11 @@ func runShellChildDetailed(
 // shellChildEnvironment is the environment a run's child gets: the process environment under
 // the settings' allowlist and denials, then the run's own variables and list prefixes.
 // The run's extraEnv and prependEnv are the tool's own variables (the exec helpers, a tool_smith
-// bridge), never configured ones, so they are not filtered.
+// bridge), never configured ones, so they are not filtered. The run's reservedEnv names are
+// removed from the inherited and configured part first, so each appears at most once, with
+// the generated value when there is one.
 func shellChildEnvironment(run shellChildRun, settings sessionfs.NativeBashSettings, modelKeys ...string) []string {
-	environment := buildNativeBashEnvironment(os.Environ(), settings, modelKeys...)
+	environment := withoutEnvironmentNames(buildNativeBashEnvironment(os.Environ(), settings, modelKeys...), run.reservedEnv)
 	for _, name := range sortedKeys(run.extraEnv) {
 		environment = append(environment, name+"="+run.extraEnv[name])
 	}
@@ -209,6 +232,21 @@ func shellChildEnvironment(run shellChildRun, settings sessionfs.NativeBashSetti
 		environment = prependEnvironmentList(environment, name, run.prependEnv[name])
 	}
 	return environment
+}
+
+// withoutEnvironmentNames is environment (name=value entries) without the entries of names.
+func withoutEnvironmentNames(environment []string, names []string) []string {
+	if len(names) == 0 {
+		return environment
+	}
+	kept := environment[:0:0]
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		if !slices.Contains(names, name) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 func sortedKeys(values map[string]string) []string {

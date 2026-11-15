@@ -95,7 +95,7 @@ func executeNativeExec(
 	apiKeyEnv string,
 	execution tools.ExecutionContext,
 ) string {
-	text, _ := executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execution, nil)
+	text, _ := executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execution, execution.PlanMode, nil)
 	return text
 }
 

@@ -1,0 +1,213 @@
+package native
+
+import (
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"jad/backend-go/internal/execenv"
+	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
+)
+
+// execContextOptions are the execenv options exec builds its context environment with: the
+// registered providers, os.Stat, atomic writes and the default logger. Tests replace it to
+// inject providers or write failures.
+var execContextOptions = execenv.Options{}
+
+// execContextProviders are the providers exec's context environment comes from.
+func execContextProviders() []execenv.Provider {
+	if execContextOptions.Providers != nil {
+		return execContextOptions.Providers
+	}
+	return execenv.Providers
+}
+
+// execContextReserved are the names of exec's context contract (every registered variable,
+// JAD_ENV_VERSION and JAD_CONTEXT_FILE): a fresh start removes them from the configured
+// environment before the generated values are added (design §8.2).
+func execContextReserved() []string {
+	return execenv.ReservedNames(execContextProviders())
+}
+
+// execContextEnvironment builds the call's JAD_* context variables (design §5), writes the
+// manifest and snapshots into workDir, and returns the variables whose files were written. It
+// never fails the call: a provider or write failure only leaves its variables out (logged by
+// execenv), and anything unexpected leaves every generated variable out with one warning.
+func execContextEnvironment(workDir string, execution tools.ExecutionContext, ownerPlanMode bool, apiKeyEnv string, sandbox *sessionfs.SandboxSettings, place sandboxPlace) (environment map[string]string) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logger := execContextOptions.Logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Warn("exec context environment failed", "call_id", execution.CallID, "error", recovered)
+			environment = nil
+		}
+	}()
+	source := execenv.Source{
+		Run:           execution.Run,
+		Round:         execution.Round,
+		WorkRoot:      execution.WorkspaceRoot,
+		AgentDepth:    execution.AgentDepth,
+		OwnerPlanMode: ownerPlanMode,
+		Readable:      execPathReadable(sandbox, place),
+		Secrets:       execContextSecrets(apiKeyEnv, execution),
+	}
+	result := execenv.BuildWithOptions(source, execContextOptions)
+	environment = result.Env(workDir)
+	written := result.Write(workDir)
+	for _, name := range written.Unset {
+		delete(environment, name)
+	}
+	return environment
+}
+
+// execContextSecrets are the resolved values of the model keys and the server token, which
+// never appear in a manifest or snapshot.
+func execContextSecrets(apiKeyEnv string, execution tools.ExecutionContext) []string {
+	var secrets []string
+	for _, name := range append(callModelKeys(apiKeyEnv, execution), "JAD_API_TOKEN") {
+		if name == "" {
+			continue
+		}
+		if value := os.Getenv(name); value != "" && !slices.Contains(secrets, value) {
+			secrets = append(secrets, value)
+		}
+	}
+	return secrets
+}
+
+// execPathReadable is whether the child started in sandbox at place can read a path
+// (decision N8): sandboxPathReadable must hold both for the cleaned path and for its
+// symlink-resolved form, each against scope inputs in the same form, with the hidden paths
+// listed both as configured and resolved. A path that does not resolve is not readable.
+func execPathReadable(sandbox *sessionfs.SandboxSettings, place sandboxPlace) func(string) bool {
+	if sandbox != nil && sandbox.Backend != sessionfs.SandboxBackendBwrap && sandbox.Backend != sessionfs.SandboxBackendSeatbelt {
+		return func(string) bool { return false }
+	}
+	var form *sessionfs.SandboxSettings
+	var raw, resolved sandboxReadScope
+	if sandbox != nil {
+		form = sandboxResolvedForm(sandbox, place)
+		raw, resolved = sandboxReadScopes(place)
+	}
+	return func(path string) bool {
+		if path == "" || !filepath.IsAbs(path) {
+			return false
+		}
+		clean := filepath.Clean(path)
+		real, err := filepath.EvalSymlinks(clean)
+		if err != nil {
+			return false
+		}
+		return sandboxPathReadable(form, raw, clean) && sandboxPathReadable(form, resolved, real)
+	}
+}
+
+// sandboxReadScopes are the scope inputs the enforcement code uses for place (bwrapArguments,
+// sandboxFixedRules), as given and with every path resolved through symlinks where it
+// resolves.
+func sandboxReadScopes(place sandboxPlace) (raw, resolved sandboxReadScope) {
+	home, _ := os.UserHomeDir()
+	tmp := place.tmp
+	if tmp == "" {
+		tmp = os.TempDir()
+	}
+	common := gitCommonDir(place.workspace)
+	raw = sandboxReadScope{
+		workspace:  place.workspace,
+		cwd:        place.cwd,
+		tmp:        tmp,
+		tempRoot:   sandboxTempRoot(),
+		sessionDir: place.sessionDir,
+		home:       home,
+	}
+	if common != "" {
+		raw.gitCommonDir = common
+		raw.ownGitDir = workspaceGitDir(place.workspace, common)
+	}
+	if run, ok := isolatedRunOf(place.workspace); ok {
+		raw.isolatedAdmin = run.admin
+	}
+	resolved = sandboxReadScope{
+		workspace:     resolvedOr(raw.workspace),
+		cwd:           resolvedOr(raw.cwd),
+		tmp:           resolvedOr(raw.tmp),
+		tempRoot:      resolvedOr(raw.tempRoot),
+		sessionDir:    resolvedOr(raw.sessionDir),
+		home:          resolvedOr(raw.home),
+		gitCommonDir:  resolvedOr(raw.gitCommonDir),
+		isolatedAdmin: resolvedOr(raw.isolatedAdmin),
+	}
+	if resolved.gitCommonDir != "" {
+		resolved.ownGitDir = resolvedOr(workspaceGitDir(place.workspace, resolved.gitCommonDir))
+	}
+	return raw, resolved
+}
+
+// sandboxResolvedForm is a copy of sandbox (never the original, decision N7) whose hidden
+// paths also name their expanded and symlink-resolved forms, and whose profile-shown paths
+// keep only the ones the enforcement keeps (sandboxProfileRules), in both forms.
+func sandboxResolvedForm(sandbox *sessionfs.SandboxSettings, place sandboxPlace) *sessionfs.SandboxSettings {
+	form := *sandbox
+	expand := sandboxExpander(place)
+	hide := slices.Clone(sandbox.HidePaths)
+	for _, path := range sandbox.HidePaths {
+		expanded := expand(path)
+		if expanded == "" || !filepath.IsAbs(expanded) {
+			continue
+		}
+		hide = appendNew(hide, filepath.Clean(expanded))
+		if real, err := filepath.EvalSymlinks(expanded); err == nil {
+			hide = appendNew(hide, real)
+		}
+	}
+	form.HidePaths = hide
+	hidden := slices.Clone(sandbox.ProfileHidden)
+	for _, path := range sandbox.ProfileHidden {
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			hidden = appendNew(hidden, real)
+		}
+	}
+	form.ProfileHidden = hidden
+	var shown []string
+	for _, path := range sandbox.ProfileShown {
+		kept, forms := true, []string{path}
+		for _, root := range sandbox.ProfileHidden {
+			relative, below := localBelow(root, path)
+			if !below {
+				continue
+			}
+			real, err := filepath.EvalSymlinks(root)
+			if err != nil {
+				continue
+			}
+			inner := filepath.Join(real, relative)
+			if info, err := os.Lstat(inner); err != nil || !info.IsDir() || !noSymlinkBelow(real, inner) {
+				kept = false
+				break
+			}
+			forms = append(forms, inner)
+		}
+		if kept {
+			for _, item := range forms {
+				shown = appendNew(shown, item)
+			}
+		}
+	}
+	form.ProfileShown = shown
+	return &form
+}
+
+// resolvedOr is path resolved through symlinks, or path itself when it does not resolve.
+func resolvedOr(path string) string {
+	if path == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
+}
