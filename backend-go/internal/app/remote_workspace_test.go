@@ -244,6 +244,16 @@ func TestRemoteAPIRowGlobsAreOverTheBareSession(t *testing.T) {
 		status, body := w.send(t, c.secret, c.session, "scoped", "req-glob-"+strings.ReplaceAll(c.session, ":", "-")+c.secret[:3])
 		if status != c.want {
 			t.Errorf("%s with %s: %d %v, want %d", c.session, c.secret[:5], status, body, c.want)
+			continue
+		}
+		if c.want == http.StatusAccepted {
+			id, ok := body["id"].(string)
+			if !ok || id == "" {
+				t.Fatalf("%s with %s: missing run id in %v", c.session, c.secret[:5], body)
+			}
+			if done := w.waitDoneAs(t, c.secret, id); done["state"] != "done" {
+				t.Fatalf("%s with %s: outcome %v", c.session, c.secret[:5], done)
+			}
 		}
 	}
 }
