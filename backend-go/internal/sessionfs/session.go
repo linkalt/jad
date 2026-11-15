@@ -495,87 +495,33 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 	if err != nil {
 		return SessionConfig{}, err
 	}
-	nativeReadImage, err := normalizeNativeReadImageSettings(setting, location.Root.pathBase(), settingPath)
+	early, err := loadEarlyToolSettings(toolSettingsInput{
+		setting:        setting,
+		settingPath:    settingPath,
+		pathBase:       location.Root.pathBase(),
+		workingDir:     cwd,
+		stateDir:       location.StateDir(),
+		toolStorageDir: storagePaths.ToolStorage,
+		envFileBase:    envFileBase,
+		filePolicy:     filePolicy,
+		caller:         messageCallerOf(location),
+	})
 	if err != nil {
 		return SessionConfig{}, err
 	}
-	nativeLSP, err := normalizeNativeLSPSettings(setting, location.Root.pathBase(), settingPath)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	extensionWebSearch, err := normalizeExtensionWebSearchSettings(setting, settingPath)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeExec, err := normalizeNativeExecSettings(setting, location.Root.pathBase(), settingPath, cwd, location.StateDir(), storagePaths.ToolStorage, envFileBase)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeTask, err := normalizeNativeTaskSettings(setting, settingPath, cwd, storagePaths.ToolStorage)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeCodeContext, err := normalizeNativeCodeContextSettings(setting, location.Root.pathBase(), settingPath, cwd, storagePaths.ToolStorage)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeRecords, err := normalizeNativeRecordsSettings(setting, settingPath, cwd, storagePaths.ToolStorage)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeRequestDraft, err := normalizeNativeRequestDraftSettings(setting, settingPath)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeSkill, err := normalizeNativeSkillSettings(setting, settingPath)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	extensionDecideSystemone, err := normalizeExtensionDecideSystemoneSettings(setting, settingPath)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeSubagent, err := normalizeNativeSubagentSettings(setting, settingPath, cwd, storagePaths.ToolStorage)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeProfileMessage, err := normalizeNativeProfileMessageSettings(setting, settingPath, messageCallerOf(location))
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeToolSmith, err := normalizeNativeToolSmithSettings(setting, location.Root.pathBase(), settingPath, cwd, location.StateDir(), storagePaths.ToolStorage, envFileBase)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeTranscript, err := normalizeNativeTranscriptSettings(setting, settingPath, filePolicy)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeTranscripts, err := normalizeNativeTranscriptsSettings(setting, settingPath, filePolicy)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeProfile, err := normalizeNativeProfileSettings(setting, settingPath, filePolicy)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	nativeLoadTool, err := normalizeNativeLoadToolSettings(setting, settingPath)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	applySandbox(sandbox, sandboxObject, nativeExec, nativeToolSmith, &hooks, nativeLSP)
+	applySandbox(sandbox, sandboxObject, early.NativeExec, early.NativeToolSmith, &hooks, early.NativeLSP)
 	nativeAsync, err := normalizeNativeAsyncSettings(setting, settingPath)
 	if err != nil {
 		return SessionConfig{}, err
 	}
 	if nativeAsync == nil {
-		for name, enabled := range map[string]bool{"subagent": nativeSubagent != nil, "tool_smith": nativeToolSmith != nil} {
+		for name, enabled := range map[string]bool{"subagent": early.NativeSubagent != nil, "tool_smith": early.NativeToolSmith != nil} {
 			if enabled {
 				return SessionConfig{}, configError("%s: tools.native.%s needs tools.native.async to collect, list and stop its handles", settingPath, name)
 			}
 		}
 	}
-	stateContext, err := normalizeStateContextSettings(setting, settingPath, cwd, nativeTask, nativeRecords, nativeSubagent, nativeAsync)
+	stateContext, err := normalizeStateContextSettings(setting, settingPath, cwd, early.NativeTask, early.NativeRecords, early.NativeSubagent, nativeAsync)
 	if err != nil {
 		return SessionConfig{}, err
 	}
@@ -665,71 +611,54 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		return SessionConfig{}, err
 	}
 	config := SessionConfig{
-		SessionName:              sessionName,
-		Profile:                  profile,
-		DefaultProfile:           defaultProfile,
-		Profiles:                 pathProfiles,
-		ModelPath:                resolvedModelPath,
-		ReasoningEffort:          reasoningEffort,
-		ModelDefault:             modelDefault,
-		Models:                   models,
-		SettingPath:              settingPath,
-		StateDir:                 location.StateDir(),
-		MessagesPath:             messagesPath,
-		MessagesBackupPath:       messagesBackupPath,
-		UsageCachePath:           usageCachePath,
-		StagingDir:               stagingDir,
-		StoragePaths:             storagePaths,
-		WorkingDir:               cwd,
-		SessionFiles:             sessionFiles,
-		FilePolicy:               filePolicy,
-		NativeExec:               nativeExec,
-		NativeReadImage:          nativeReadImage,
-		NativeLSP:                nativeLSP,
-		ExtensionWebSearch:       extensionWebSearch,
-		NativeAsync:              nativeAsync,
-		NativeTask:               nativeTask,
-		NativeCodeContext:        nativeCodeContext,
-		NativeRecords:            nativeRecords,
-		NativeRequestDraft:       nativeRequestDraft,
-		NativeSkill:              nativeSkill,
-		ExtensionDecideSystemone: extensionDecideSystemone,
-		NativeSubagent:           nativeSubagent,
-		NativeProfileMessage:     nativeProfileMessage,
-		NativeToolSmith:          nativeToolSmith,
-		NativeTranscript:         nativeTranscript,
-		NativeTranscripts:        nativeTranscripts,
-		NativeProfile:            nativeProfile,
-		NativeLoadTool:           nativeLoadTool,
-		MCPServers:               mcpServers,
-		StateContext:             stateContext,
-		HTTPDebug:                httpDebug,
-		ToolDefinitionPaths:      toolDefinitionPaths,
-		MaxToolRounds:            maxToolRounds,
-		MaxParallelToolCalls:     maxParallelToolCalls,
-		ToolCallScheduling:       toolCallScheduling,
-		ProviderRetry:            providerRetry,
-		ProviderStream:           providerStream,
-		ProviderNetwork:          providerNetwork,
-		MaxRunTokens:             maxRunTokens,
-		ModelFallback:            modelFallback,
-		Sandbox:                  sandbox,
-		Isolation:                isolation,
-		Budget:                   budget,
-		ProjectInstructions:      projectInstructions,
-		MaxRunCostUSD:            maxRunCost,
-		MaxRunDurationMS:         maxRunDuration,
-		Checkpoint:               checkpoint,
-		PlanMode:                 planMode,
-		Hooks:                    hooks,
-		ProfileTools:             profileTools,
-		ImageResize:              imageResize,
-		ImageStore:               imageStore,
-		BackupTurns:              backupTurns,
-		Compaction:               compactionSettings,
-		Persistence:              persistence,
-		FrontCompaction:          frontCompaction,
-		FrontCompactionConfig:    frontCompactionConfig,
+		SessionName:           sessionName,
+		Profile:               profile,
+		DefaultProfile:        defaultProfile,
+		Profiles:              pathProfiles,
+		ModelPath:             resolvedModelPath,
+		ReasoningEffort:       reasoningEffort,
+		ModelDefault:          modelDefault,
+		Models:                models,
+		SettingPath:           settingPath,
+		StateDir:              location.StateDir(),
+		MessagesPath:          messagesPath,
+		MessagesBackupPath:    messagesBackupPath,
+		UsageCachePath:        usageCachePath,
+		StagingDir:            stagingDir,
+		StoragePaths:          storagePaths,
+		WorkingDir:            cwd,
+		SessionFiles:          sessionFiles,
+		FilePolicy:            filePolicy,
+		NativeAsync:           nativeAsync,
+		MCPServers:            mcpServers,
+		StateContext:          stateContext,
+		HTTPDebug:             httpDebug,
+		ToolDefinitionPaths:   toolDefinitionPaths,
+		MaxToolRounds:         maxToolRounds,
+		MaxParallelToolCalls:  maxParallelToolCalls,
+		ToolCallScheduling:    toolCallScheduling,
+		ProviderRetry:         providerRetry,
+		ProviderStream:        providerStream,
+		ProviderNetwork:       providerNetwork,
+		MaxRunTokens:          maxRunTokens,
+		ModelFallback:         modelFallback,
+		Sandbox:               sandbox,
+		Isolation:             isolation,
+		Budget:                budget,
+		ProjectInstructions:   projectInstructions,
+		MaxRunCostUSD:         maxRunCost,
+		MaxRunDurationMS:      maxRunDuration,
+		Checkpoint:            checkpoint,
+		PlanMode:              planMode,
+		Hooks:                 hooks,
+		ProfileTools:          profileTools,
+		ImageResize:           imageResize,
+		ImageStore:            imageStore,
+		BackupTurns:           backupTurns,
+		Compaction:            compactionSettings,
+		Persistence:           persistence,
+		FrontCompaction:       frontCompaction,
+		FrontCompactionConfig: frontCompactionConfig,
 		// The model file is read by WithModel, so a settings-only caller is not
 		// affected by a missing or malformed model.json. Only the prompt, which
 		// comes from the settings, is filled in here.
@@ -737,6 +666,7 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		PromptDocuments:         promptDocuments,
 		ProjectInstructionFiles: instructionFiles,
 	}
+	keepEarlyToolSettings(&config, &early)
 	if location.Root.Layout != nil {
 		config.hideFixedPaths(location.Root.Layout.FixedHidePaths, nil)
 		config.Libraries = location.Root.Layout.Libraries
