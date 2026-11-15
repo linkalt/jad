@@ -180,12 +180,16 @@ func TestOAuthLoginStoresTokensAndARunUsesAndRefreshesThem(t *testing.T) {
 
 	// The browser reaches the loopback redirect address.
 	var output strings.Builder
-	err = Login(context.Background(), configPath, tokenPath, LoginOptions{Out: &output, OpenBrowser: func(address string) error {
+	loginCtx, cancelLogin := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelLogin()
+	err = Login(loginCtx, configPath, tokenPath, LoginOptions{Out: &output, OpenBrowser: func(address string) error {
 		go func() {
 			response, err := http.Get(fixture.approve(address))
-			if err == nil {
-				response.Body.Close()
+			if err != nil {
+				t.Errorf("the browser could not reach the redirect address: %v", err)
+				return
 			}
+			response.Body.Close()
 		}()
 		return nil
 	}})
@@ -245,6 +249,67 @@ func TestOAuthLoginStoresTokensAndARunUsesAndRefreshesThem(t *testing.T) {
 	}
 	if removed, err := Logout(context.Background(), tokenPath); err != nil || removed {
 		t.Fatalf("second Logout() = %v, %v", removed, err)
+	}
+}
+
+// The redirect listener is up before the browser is opened: a browser that follows the
+// sign-in address at once, before the hook returns, reaches it.
+func TestOAuthLoginListensBeforeItOpensTheBrowser(t *testing.T) {
+	fixture := newOAuthFixture(t)
+	dir := t.TempDir()
+	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", freeLoopbackPort(t))
+	configPath := writeOAuthServerFile(t, dir, fixture.server.URL+"/mcp", map[string]any{"redirect_url": redirect})
+	tokenPath := filepath.Join(dir, "state", ".mcp-oauth", "remote", "docs.json")
+
+	var output strings.Builder
+	var reached error
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := Login(ctx, configPath, tokenPath, LoginOptions{Out: &output, OpenBrowser: func(address string) error {
+		response, err := http.Get(fixture.approve(address))
+		if err != nil {
+			reached = err
+			return nil
+		}
+		response.Body.Close()
+		return nil
+	}})
+	if reached != nil {
+		t.Fatalf("the browser could not reach the redirect address as soon as it was opened: %v", reached)
+	}
+	if err != nil {
+		t.Fatalf("Login() = %v\n%s", err, output.String())
+	}
+	if _, err := readTokenFile(tokenPath); err != nil {
+		t.Fatalf("token file: %v", err)
+	}
+}
+
+// A redirect address this process cannot listen on fails before the browser is opened.
+func TestOAuthLoginDoesNotOpenTheBrowserWhenItCannotListen(t *testing.T) {
+	fixture := newOAuthFixture(t)
+	dir := t.TempDir()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	redirect := fmt.Sprintf("http://%s/callback", busy.Addr().String())
+	configPath := writeOAuthServerFile(t, dir, fixture.server.URL+"/mcp", map[string]any{"redirect_url": redirect})
+	tokenPath := filepath.Join(dir, "state", ".mcp-oauth", "remote", "docs.json")
+
+	opened := false
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err = Login(ctx, configPath, tokenPath, LoginOptions{Out: io.Discard, OpenBrowser: func(string) error {
+		opened = true
+		return nil
+	}})
+	if err == nil || !strings.Contains(err.Error(), "listen on") {
+		t.Fatalf("Login() = %v; want a listen error", err)
+	}
+	if opened {
+		t.Fatal("the browser was opened although the redirect listener failed")
 	}
 }
 

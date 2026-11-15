@@ -170,10 +170,9 @@ type codeResult struct {
 func codeFetcher(redirect string, in io.Reader, out io.Writer, open func(string) error) auth.AuthorizationCodeFetcher {
 	return func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
 		_, _ = fmt.Fprintf(out, "Open this address in a browser to sign in:\n\n%s\n\n", args.URL)
-		if open != nil {
-			_ = open(args.URL)
-		}
 		results := make(chan codeResult, 2)
+		// The redirect listener is up before the browser can follow the sign-in address,
+		// and a listen error is returned before the browser is opened.
 		listen, _ := loginRedirect(redirect)
 		if listen {
 			stop, err := serveRedirect(redirect, results)
@@ -184,6 +183,9 @@ func codeFetcher(redirect string, in io.Reader, out io.Writer, open func(string)
 			_, _ = fmt.Fprintf(out, "Waiting for the browser at %s. If it cannot reach this machine, paste the address it was sent to here.\n", redirect)
 		} else {
 			_, _ = fmt.Fprintln(out, "After signing in, paste the address the browser was sent to here.")
+		}
+		if open != nil {
+			_ = open(args.URL)
 		}
 		if in != nil {
 			go readPastedRedirect(in, results)
