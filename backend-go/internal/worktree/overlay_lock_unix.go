@@ -3,6 +3,7 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -36,4 +37,18 @@ func tryFlock(file *os.File) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// lockWorktreeList takes the lock of the worktree list of the repository whose git directory
+// is common (worktreeListLockName), waiting for it until ctx ends.
+func lockWorktreeList(ctx context.Context, common string) (*worktreeListLock, error) {
+	folder := filepath.Join(common, DefaultDirName)
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return nil, fmt.Errorf("create the worktree list's lock folder: %w", err)
+	}
+	file, err := lockFileWait(ctx, filepath.Join(folder, worktreeListLockName), "the worktree list")
+	if err != nil {
+		return nil, err
+	}
+	return &worktreeListLock{file: file}, nil
 }

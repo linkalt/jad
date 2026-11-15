@@ -60,19 +60,32 @@ type baseLock struct {
 
 // lockBase takes the lock of commit's entry in folder, waiting for it until ctx ends. The lock
 // file is removed with the entry (baseLock.remove), so after locking the file is checked to
-// still be the one at its path; otherwise it is opened again.
+// still be the one at its path; otherwise it is opened again. It is never taken while the
+// worktree list's lock (lockWorktreeList) is held.
 func lockBase(ctx context.Context, folder, commit string) (*baseLock, error) {
 	path := filepath.Join(folder, commit+baseLockSuffix)
+	file, err := lockFileWait(ctx, path, "the base checkout")
+	if err != nil {
+		return nil, err
+	}
+	return &baseLock{file: file, path: path}, nil
+}
+
+// lockFileWait takes an exclusive flock on the file at path, made when missing, trying again
+// every baseLockPoll until ctx ends; what names the lock in the errors. After locking the file
+// is checked to still be the one at its path (it may have been removed or replaced meanwhile);
+// otherwise it is opened again.
+func lockFileWait(ctx context.Context, path, what string) (*os.File, error) {
 	for {
 		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
-			return nil, fmt.Errorf("open the base checkout's lock: %w", err)
+			return nil, fmt.Errorf("open %s's lock: %w", what, err)
 		}
 		for {
 			locked, err := tryFlock(file)
 			if err != nil {
 				_ = file.Close()
-				return nil, fmt.Errorf("lock the base checkout: %w", err)
+				return nil, fmt.Errorf("lock %s: %w", what, err)
 			}
 			if locked {
 				break
@@ -80,14 +93,14 @@ func lockBase(ctx context.Context, folder, commit string) (*baseLock, error) {
 			select {
 			case <-ctx.Done():
 				_ = file.Close()
-				return nil, fmt.Errorf("wait for the base checkout's lock: %w", ctx.Err())
+				return nil, fmt.Errorf("wait for %s's lock: %w", what, ctx.Err())
 			case <-time.After(baseLockPoll):
 			}
 		}
 		held, heldErr := file.Stat()
 		current, currentErr := os.Stat(path)
 		if heldErr == nil && currentErr == nil && os.SameFile(held, current) {
-			return &baseLock{file: file, path: path}, nil
+			return file, nil
 		}
 		_ = file.Close()
 	}

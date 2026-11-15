@@ -192,12 +192,35 @@ type UncommittedCheck struct {
 }
 
 // repositoryLocks serializes the commands that change a repository's worktree list and
-// branches, so two runs starting together do not race on git's lock files.
+// branches, so two runs starting together do not race on git's lock files. It holds within
+// one process only. Lock order: a run's overlay lock (lockOverlay, which never waits) and this
+// lock come first, then the worktree list's lock (lockWorktreeList). A base checkout's lock
+// (lockBase) is never held together with the worktree list's lock.
 var repositoryLocks sync.Map // common git dir -> *sync.Mutex
 
 func lockFor(common string) *sync.Mutex {
 	lock, _ := repositoryLocks.LoadOrStore(common, &sync.Mutex{})
 	return lock.(*sync.Mutex)
+}
+
+// worktreeListLockName is the file, in the repository's DefaultDirName folder of its git
+// directory, whose flock keeps every git worktree add, git worktree prune and removal of an
+// admin folder of all servers on the repository apart: git worktree add makes the new admin
+// folder before it marks it locked, and a prune or add of another process in between removes
+// it or fails on it. The leading dot keeps it apart from the runs' names; it is never removed.
+const worktreeListLockName = ".worktrees.lock"
+
+// worktreeListLock is a held lock of a repository's worktree list (lockWorktreeList). A process
+// takes it once at a time: a flock belongs to an open file, so a second wait for it in the
+// holder would last until its ctx ends.
+type worktreeListLock struct{ file *os.File }
+
+// unlock lets go of the lock; once it has, and on a nil lock, it does nothing.
+func (l *worktreeListLock) unlock() {
+	if l != nil && l.file != nil {
+		_ = l.file.Close()
+		l.file = nil
+	}
 }
 
 // Create adds a worktree named name for the repository that holds workspace, on a detached
@@ -285,6 +308,11 @@ func (t *Tree) add(ctx context.Context) error {
 	lock := lockFor(t.common)
 	lock.Lock()
 	defer lock.Unlock()
+	list, err := lockWorktreeList(ctx, t.common)
+	if err != nil {
+		return err
+	}
+	defer list.unlock()
 	if BranchExists(ctx, t.options, t.top, t.Branch) {
 		return fmt.Errorf("the branch %s already exists", t.Branch)
 	}

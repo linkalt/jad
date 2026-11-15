@@ -233,6 +233,7 @@ func (t *Tree) addOverlay(ctx context.Context, relative string) (err error) {
 	}
 	t.overlay = &overlay{dir: dir, start: t.Start}
 	added := false
+	var list *worktreeListLock
 	defer func() {
 		if err != nil {
 			t.unlock()
@@ -242,6 +243,10 @@ func (t *Tree) addOverlay(ctx context.Context, relative string) (err error) {
 			} else {
 				_ = removeAllWritable(dir)
 			}
+		}
+		// Let go of the worktree list before the base cache is collected (see repositoryLocks).
+		list.unlock()
+		if err != nil {
 			t.releaseBase(ctx)
 			t.overlay = nil
 		}
@@ -254,6 +259,9 @@ func (t *Tree) addOverlay(ctx context.Context, relative string) (err error) {
 		return err
 	}
 	t.overlay.base = base
+	if list, err = lockWorktreeList(ctx, t.common); err != nil {
+		return err
+	}
 	if _, err := run(ctx, t.options, t.top, "worktree", "add", "--quiet", "--no-checkout", "--detach", t.Path, t.Start); err != nil {
 		return fmt.Errorf("git worktree add: %w", err)
 	}
@@ -295,6 +303,7 @@ func (t *Tree) addOverlay(ctx context.Context, relative string) (err error) {
 	if err := t.saveOverlayState(); err != nil {
 		return err
 	}
+	list.unlock()
 	// Garbage collection of the other entries, now that this run holds its own.
 	t.sweepBases(ctx)
 	return nil

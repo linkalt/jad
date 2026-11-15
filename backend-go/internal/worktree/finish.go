@@ -336,12 +336,19 @@ func (t *Tree) remove(ctx context.Context, dropBranch bool) error {
 	lock := lockFor(t.common)
 	lock.Lock()
 	defer lock.Unlock()
+	list, err := lockWorktreeList(ctx, t.common)
+	if err != nil {
+		return err
+	}
+	defer list.unlock()
 	if err := t.removeFolders(); err != nil {
 		return err
 	}
 	if _, err := run(ctx, t.options, t.common, "worktree", "prune"); err != nil {
 		return fmt.Errorf("git worktree prune: %w", err)
 	}
+	// Let go of the worktree list before the base cache is collected (see repositoryLocks).
+	list.unlock()
 	t.releaseBase(ctx)
 	if dropBranch {
 		if _, err := run(ctx, t.options, t.common, "branch", "--quiet", "-D", t.Branch); err != nil {

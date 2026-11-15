@@ -192,8 +192,16 @@ func TestIsolatedRunEndsWhenItsMCPServersDoNotStart(t *testing.T) {
 	if branches := gitCommand(t, repo, "branch", "--list", "jad/*", "--format=%(refname:short)"); branches != "" {
 		t.Fatalf("a branch was left: %q", branches)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(repo, ".git", "jad-worktrees")); len(entries) != 0 {
-		t.Fatalf("worktree folders left: %v", entries)
+	entries, _ := os.ReadDir(filepath.Join(repo, ".git", "jad-worktrees"))
+	var left []os.DirEntry
+	for _, e := range entries {
+		// Ignore the persistent worktree list lock (worktree.worktreeListLockName).
+		if e.Name() != ".worktrees.lock" {
+			left = append(left, e)
+		}
+	}
+	if len(left) != 0 {
+		t.Fatalf("worktree folders left: %v", left)
 	}
 }
 
