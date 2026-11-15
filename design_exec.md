@@ -142,3 +142,7 @@ Real interpreters, skip when absent: bash->bash chain, bash->python (cross-langu
 
 - Should a depth/cycle guard be added (an env counter helpers may check)? Not without a wrapper; skipped.
 - Bash helpers need chmod +x: acceptable, or should exec run non-executable files via `bash file`? Skipped.
+
+## 12. JAD execution environment (pointer)
+
+Exec code and helpers also inherit informational `JAD_*` variables (the owning profile or subagent: config files, model, tools, prompt) and a JSON manifest, `$JAD_CONTEXT_FILE`, written into the call's scratch directory. The design is `tmp/design_exec_environment.md`; the contract (variable catalog, merge precedence, messages.jsonl visibility, limitations, adding a variable) is `backend-go/internal/execenv/README.md`. Nothing here changes the helper rules above: `JAD_RESULT`, `JAD_FUNCTIONS_DIR` and `JAD_RUNNER_DIR` keep their meaning.
