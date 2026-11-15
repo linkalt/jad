@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/worktree"
 )
 
@@ -562,6 +563,16 @@ func (r *subagentRun) setDir(dir string) {
 	r.store.save(r)
 }
 
+func (r *subagentRun) dirPath() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	dir := r.dir
+	r.mu.Unlock()
+	return dir
+}
+
 // manifest is the run's state in the form written to disk.
 func (r *subagentRun) manifest() subagentManifest {
 	r.mu.Lock()
@@ -891,6 +902,8 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 	spec.request.Execution.RootRun = root
 	spec.request.Execution.RunNode = node.ID()
 	spec.request.Execution.ProcessAsync = spec.asyncHost != nil && spec.childAsync
+	spec.request.Execution.Round = nil
+	spec.request.Execution.Run = attachSubagentRunInfo(spec.request.Execution.Run, spec.request.Agent, id, admission.depth+1, run.dirPath)
 	if spec.changes && spec.changedMax > 0 {
 		run.tracked = true
 		changedMax, changedBytes := spec.changedMax, spec.resultMax
@@ -1429,4 +1442,35 @@ func subagentTaskPreview(task string) string {
 		return preview + "..."
 	}
 	return preview
+}
+
+func attachSubagentRunInfo(existing *tools.RunInfo, agent sessionfs.NativeSubagentAgent, runID string, depth int, dirFn func() string) *tools.RunInfo {
+	var info tools.RunInfo
+	if existing != nil {
+		info = *existing
+	}
+	var sub tools.SubagentRunInfo
+	if info.Subagent != nil {
+		sub = *info.Subagent
+	} else {
+		agentCopy := agent
+		sub = tools.SubagentRunInfo{
+			Name:       agent.Name,
+			Source:     agent.SourcePath,
+			Agent:      &agentCopy,
+			AllowTools: agentAllowTools(agent),
+			DenyTools:  slices.Clone(agent.DenyTools),
+		}
+	}
+	sub.RunID = runID
+	sub.Depth = depth
+	sub.RunDir = dirFn
+	info.Subagent = &sub
+	info.MessagesFile = func() string {
+		if dir := dirFn(); dir != "" {
+			return filepath.Join(dir, "messages.jsonl")
+		}
+		return ""
+	}
+	return &info
 }

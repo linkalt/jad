@@ -89,7 +89,7 @@ var agentConfigFields = map[string]agentConfigField{
 	"Budget": fieldLayer, "ProjectInstructions": fieldLayer, "MaxRunCostUSD": fieldLayer, "MaxRunDurationMS": fieldLayer,
 	"Checkpoint": fieldLayer, "PlanMode": fieldLayer, "ProfileTools": fieldLayer, "ImageResize": fieldLayer,
 	"ImageStore": fieldLayer, "BackupTurns": fieldLayer, "Compaction": fieldLayer, "Persistence": fieldLayer,
-	"FrontCompaction": fieldLayer, "FrontCompactionConfig": fieldLayer, "PromptDocuments": fieldLayer,
+	"FrontCompaction": fieldLayer, "FrontCompactionConfig": fieldLayer, "Instructions": fieldLayer, "PromptDocuments": fieldLayer,
 	"ProjectInstructionFiles": fieldLayer,
 }
 

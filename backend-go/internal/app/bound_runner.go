@@ -23,12 +23,14 @@ import (
 // boundRunner is a session resolved from its settings. Its model, tools and
 // credential are prepared inside Run, once the user input is durable.
 type boundRunner struct {
-	resolver     *Resolver
-	shared       *sharedSession
-	config       sessionfs.SessionConfig
-	reference    string
-	taskStore    *native.TaskStore
-	recordsStore *native.RecordsStore
+	resolver       *Resolver
+	shared         *sharedSession
+	config         sessionfs.SessionConfig
+	reference      string
+	layout         *sessionfs.Layout
+	requestedModel string
+	taskStore      *native.TaskStore
+	recordsStore   *native.RecordsStore
 	// delegation is set for a run a profile_message started (targetRunner); nil for a
 	// user's run.
 	delegation *profileDelegation
@@ -146,6 +148,8 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	// From here on the configuration includes the model.
 	r.config = prepared.config
 	r.taskStore, r.recordsStore = prepared.taskStore, prepared.recordsStore
+	options.ToolExecution.Run = buildProfileRunInfo(r.config, r.layout, r.requestedModel)
+	options.ToolExecution.Round = nil
 	options.PersistedInput = persisted
 	options.ToolCatalog = prepared.toolCatalog
 	if options.Plan {
@@ -269,6 +273,9 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	runCtx, sweepChildren := native.WithChildGroups(context.WithValue(r.withLineage(ctx, lineageKey), callerMessagesPathKey{}, r.config.MessagesPath))
 	defer sweepChildren()
 	defer r.resolver.endRunStop(ctx, stop)
+	if r.resolver != nil && r.resolver.onToolExecution != nil {
+		r.resolver.onToolExecution(options.ToolExecution)
+	}
 	result, err := prepared.runner.Run(runCtx, input, options)
 	if r.resolver.runnerReturned != nil {
 		r.resolver.runnerReturned(runCtx)

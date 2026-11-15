@@ -307,6 +307,9 @@ type SessionConfig struct {
 	FrontCompaction       json.RawMessage
 	FrontCompactionConfig FrontCompactionSettings
 	Model                 Model
+	// Instructions is the profile's inline instructions text before PromptDocuments.
+	// Kept for the run's environment manifest only, so never serialized.
+	Instructions string `json:"-"`
 	// PromptDocuments are the absolute paths of the files read into Model.PromptText.
 	PromptDocuments []string
 	// ProjectInstructionFiles are the instruction files project_instructions found at
@@ -538,7 +541,7 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 	if location.Root.Layout != nil {
 		workspaceDir = location.Root.Layout.Workspace
 	}
-	promptRole, promptText, promptDocuments, err := loadPrompt(setting, profileSettings, cwd, workspaceDir, settingPath, location.documents)
+	promptRole, instructions, promptText, promptDocuments, err := loadPrompt(setting, profileSettings, cwd, workspaceDir, settingPath, location.documents)
 	if err != nil {
 		return SessionConfig{}, err
 	}
@@ -668,6 +671,7 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		// affected by a missing or malformed model.json. Only the prompt, which
 		// comes from the settings, is filled in here.
 		Model:                   Model{PromptRole: promptRole, PromptText: promptText},
+		Instructions:            instructions,
 		PromptDocuments:         promptDocuments,
 		ProjectInstructionFiles: instructionFiles,
 	}
@@ -1132,32 +1136,34 @@ func hostedToolsField(fields map[string]json.RawMessage, path string) ([]json.Ra
 // loadPrompt reads the prompt. workspace is W, where a prompt document may start with
 // {workspace} (design D1, D2); empty where there is no workspace (the global scope), and the
 // text is a path as written.
-func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, path string, overlay *documentOverlay) (string, string, []string, error) {
+func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, path string, overlay *documentOverlay) (string, string, string, []string, error) {
 	role := "system"
 	if raw, ok := setting["prompt_role"]; ok {
 		if err := json.Unmarshal(raw, &role); err != nil || (role != "system" && role != "developer") {
-			return "", "", nil, configError("%s: prompt_role must be system or developer", path)
+			return "", "", "", nil, configError("%s: prompt_role must be system or developer", path)
 		}
 	}
 	var documents []string
 	if raw, ok := setting["prompt_documents"]; ok {
 		if err := json.Unmarshal(raw, &documents); err != nil || documents == nil {
-			return "", "", nil, configError("%s: prompt_documents must be an array", path)
+			return "", "", "", nil, configError("%s: prompt_documents must be an array", path)
 		}
 	}
 	if raw, ok := profile["prompt_documents"]; ok {
 		var profileDocuments []string
 		if err := json.Unmarshal(raw, &profileDocuments); err != nil || profileDocuments == nil {
-			return "", "", nil, configError("%s: paths.profiles prompt_documents must be an array", path)
+			return "", "", "", nil, configError("%s: paths.profiles prompt_documents must be an array", path)
 		}
 		documents = append(documents, profileDocuments...)
 	}
 	texts := make([]string, 0, len(documents)+1)
+	instructions := ""
 	if raw, ok := profile["instructions"]; ok {
 		text, valid := nonEmptyJSONString(raw)
 		if !valid {
-			return "", "", nil, configError("%s: paths.profiles instructions must be a non-empty string", path)
+			return "", "", "", nil, configError("%s: paths.profiles instructions must be a non-empty string", path)
 		}
+		instructions = text
 		texts = append(texts, text)
 	}
 	var paths []string
@@ -1165,18 +1171,18 @@ func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, pat
 		if workspace != "" {
 			expanded, _, err := cutPlaceholder(document, workspacePlaceholder, workspace)
 			if err != nil {
-				return "", "", nil, configError("%s: prompt_documents[%d]: %v", path, index, err)
+				return "", "", "", nil, configError("%s: prompt_documents[%d]: %v", path, index, err)
 			}
 			document = expanded
 		}
 		contents, resolved, err := readPromptDocument(document, index, "prompt_documents", cwd, path, maxPromptDocumentBytes, overlay)
 		if err != nil {
-			return "", "", nil, err
+			return "", "", "", nil, err
 		}
 		texts = append(texts, contents)
 		paths = append(paths, resolved)
 	}
-	return role, strings.Join(texts, "\n\n"), paths, nil
+	return role, instructions, strings.Join(texts, "\n\n"), paths, nil
 }
 
 // readPromptDocument reads one prompt document: ~ is expanded and a relative path

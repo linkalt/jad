@@ -173,6 +173,8 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 	if spec.OnTranscript != nil {
 		spec.OnTranscript(dir)
 	}
+	spec.Execution.Run = buildChildRunInfo(config, base, agent, dir, spec.Execution)
+	spec.Execution.Round = nil
 	streamer, _ := r.runStreamer(config, apiKey)
 	runner, err := session.NewRunner(store, streamer, session.ModelSettings{
 		Model:       config.Model.Name,
@@ -210,6 +212,9 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 	// lastText is the newest assistant text of any round. A child that is cut off has
 	// no final answer, but what it wrote last is the best partial work it has.
 	var lastText atomic.Value
+	if r.onToolExecution != nil {
+		r.onToolExecution(spec.Execution)
+	}
 	result, runErr := runner.Run(ctx, spec.Input, session.RunOptions{
 		ToolCatalog:          spec.Tools,
 		ImageResizer:         newImageResizer(config.ImageResize),

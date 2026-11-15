@@ -67,8 +67,8 @@ func TestRetainedSourceFilesStayOutOfJSON(t *testing.T) {
 	if err != nil || strings.Contains(string(agent), "agent.json") {
 		t.Fatalf("agent JSON = %s (%v)", agent, err)
 	}
-	config, err := json.Marshal(SessionConfig{ToolsetFiles: []ToolsetFile{{ID: "a/b", Path: "/secret/toolset.json"}}})
-	if err != nil || strings.Contains(string(config), "toolset.json") {
+	config, err := json.Marshal(SessionConfig{Instructions: "secret-inline-prompt", ToolsetFiles: []ToolsetFile{{ID: "a/b", Path: "/secret/toolset.json"}}})
+	if err != nil || strings.Contains(string(config), "toolset.json") || strings.Contains(string(config), "secret-inline-prompt") {
 		t.Fatalf("config JSON = %s (%v)", config, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -161,7 +162,12 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	if s.depthExceeded(execution.RunDepth()) {
 		return depthExceededError(callID), nil
 	}
+	parentRun := execution.Run
+	inheritedDeny := slices.Clone(execution.Deny)
 	childExecution := childExecutionContext(execution, agent.config)
+	// A sub-agent is a new run with its own rounds, so it never keeps its caller's Round or Run.
+	childExecution.Round = nil
+	childExecution.Run = childSubagentRunInfo(parentRun, agent.config, inheritedDeny)
 	// The child hands its own runs this ceiling with its agent's deny added (the session's deny is
 	// part of that already).
 	childExecution.Deny = tools.JoinDeny(execution.Deny, agent.filter.Deny)
@@ -559,4 +565,58 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latest ...t
 		Information: information,
 		Content:     &tools.Content{Encoding: "utf8", Text: text},
 	})
+}
+
+// childSubagentRunInfo builds the child run's initial RunInfo before SubagentManager.start
+// assigns the run ID, depth and RunDir accessor. It never shares the parent's Run pointer.
+func childSubagentRunInfo(parent *tools.RunInfo, agent sessionfs.NativeSubagentAgent, inheritedDeny []string) *tools.RunInfo {
+	agentCopy := agent
+	info := &tools.RunInfo{
+		Subagent: &tools.SubagentRunInfo{
+			Name:          agent.Name,
+			Source:        agent.SourcePath,
+			ParentRunDir:  parentRunDir(parent),
+			Agent:         &agentCopy,
+			AllowTools:    agentAllowTools(agent),
+			DenyTools:     slices.Clone(agent.DenyTools),
+			InheritedDeny: inheritedDeny,
+		},
+	}
+	if parent != nil {
+		info.Layout = parent.Layout
+		info.SessionName = parent.SessionName
+		info.ProfileKey = parent.ProfileKey
+		if agent.ModelPath == "" {
+			info.Model.Alias = parent.Model.Alias
+		}
+	}
+	return info
+}
+
+func parentRunDir(parent *tools.RunInfo) string {
+	if parent == nil {
+		return ""
+	}
+	if parent.Subagent != nil {
+		if dir := parent.Subagent.Dir(); dir != "" {
+			return dir
+		}
+	}
+	if msg := parent.MessagesPath(); msg != "" {
+		return filepath.Dir(msg)
+	}
+	if parent.Config != nil && parent.Config.StoragePaths.Messages != "" {
+		return filepath.Dir(parent.Config.StoragePaths.Messages)
+	}
+	return ""
+}
+
+func agentAllowTools(agent sessionfs.NativeSubagentAgent) []string {
+	if agent.ToolsUnrestricted() {
+		return nil
+	}
+	if len(agent.Tools) == 0 {
+		return []string{}
+	}
+	return slices.Clone(agent.Tools)
 }

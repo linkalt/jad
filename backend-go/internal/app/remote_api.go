@@ -421,6 +421,7 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 		SessionKey:    sessionKey(resolved.Reference, resolved.Profile),
 		RemoteHops:    request.Hops,
 		Environment:   runEnvironment(config),
+		Run:           buildProfileRunInfo(config, bound.layout, bound.requestedModel),
 	}
 	go func() {
 		finished <- callSubagentTool(func() json.RawMessage {

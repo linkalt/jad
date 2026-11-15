@@ -71,6 +71,9 @@ type Resolver struct {
 	// runnerReturned, when set (a test), is called with the run context of each persistent run
 	// once its runner returned, before the run ends (endRunStop).
 	runnerReturned func(context.Context)
+	// onToolExecution, when set (a test), observes each run's ToolExecution right before
+	// Runner.Run starts.
+	onToolExecution func(tools.ExecutionContext)
 	// runMCPSeq numbers the managers of isolated runs' own MCP servers (runMCPLoader).
 	runMCPSeq atomic.Uint64
 	// compactProfile replaces compactTarget in tests.
@@ -530,10 +533,15 @@ func (r *Resolver) Resolve(ctx context.Context, reference, profile, modelPath st
 		return httpapi.ResolvedSession{}, err
 	}
 	release()
+	var layout *sessionfs.Layout
+	if location.Root.Layout != nil {
+		copied := *location.Root.Layout
+		layout = &copied
+	}
 	return httpapi.ResolvedSession{
 		Reference: location.Reference,
 		Profile:   config.Profile,
-		Runner:    boundRunner{resolver: r, shared: shared, config: config, reference: location.Reference},
+		Runner:    boundRunner{resolver: r, shared: shared, config: config, reference: location.Reference, layout: layout, requestedModel: modelPath},
 	}, nil
 }
 
