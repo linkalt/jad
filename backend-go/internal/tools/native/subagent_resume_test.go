@@ -243,14 +243,18 @@ func TestResumedRunIsAnAsyncHandleAndWaitStatusStopWorkOnIt(t *testing.T) {
 	manager := NewPersistentSubagentManager(SubagentManagerOptions{StorageDir: root, Keep: 10})
 	t.Cleanup(func() { _ = manager.Close() })
 	parent := withExecutors(t, readOnlyTool("read"))
-	tool, err := newSubagentToolAsync(settings, parent, nil, transcribingLauncher(t, root), nil, manager, host)
+	launcher := transcribingLauncher(t, root)
+	tool, err := newSubagentToolAsync(settings, parent, nil, launcher, nil, manager, host)
 	if err != nil {
 		t.Fatal(err)
 	}
 	catalog := catalogWithAsync(t, host, parent, tool)
 	source := finishedSource(t, catalog, manager, testSessionKey)
+	// The source has ended; only the resumed run is held until its handle is in hand.
+	open := holdUntilHandle(t, launcher)
 	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","block_ms":0}`)
 	resumed := runIDOf(t, out)
+	open()
 	if !strings.Contains(out, "resumed_from: "+source) {
 		t.Fatalf("result lacks resumed_from:\n%s", out)
 	}
@@ -344,7 +348,8 @@ func TestResumedLocalRunAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
 	manager := NewPersistentSubagentManager(SubagentManagerOptions{StorageDir: root, Keep: 10})
 	t.Cleanup(func() { _ = manager.Close() })
 	parent := withExecutors(t, readOnlyTool("read"))
-	tool, err := newSubagentToolAsync(settings, parent, nil, transcribingLauncher(t, root), nil, manager, host)
+	launcher := transcribingLauncher(t, root)
+	tool, err := newSubagentToolAsync(settings, parent, nil, launcher, nil, manager, host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,8 +357,11 @@ func TestResumedLocalRunAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	// The source was written under another agent definition, so the resume carries a config note.
 	manager.byID(source).config = "an older definition"
+	// The source has ended; only the resumed run is held until its handle is in hand.
+	open := holdUntilHandle(t, launcher)
 	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","block_ms":0}`)
 	resumed := runIDOf(t, out)
+	open()
 	waited := asyncWait(t, catalog)
 	if !strings.Contains(waited, resumed) {
 		t.Fatalf("the async wait does not report the resumed run %s:\n%s", resumed, waited)

@@ -134,8 +134,10 @@ func TestSubagentFinalAnswerIsSavedWholeBehindRef(t *testing.T) {
 	}}
 	settings := subagentSettings(agentNamed("explore"))
 	settings.ResultMaxBytes = 1024
+	open := holdUntilHandle(t, launcher)
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
+	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
 	status, err := f.host.Manager().Status("s1", id)
 	if err != nil {
@@ -155,8 +157,10 @@ func TestSubagentShortFinalAnswerIsNotCutAndHasNoTranscriptBeforeOne(t *testing.
 	launcher := &fakeLauncher{run: func(context.Context, SubagentRequest) (SubagentResult, error) {
 		return SubagentResult{Text: "found it"}, nil
 	}}
+	open := holdUntilHandle(t, launcher)
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), launcher)
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
+	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
 	status, err := f.host.Manager().Status("s1", id)
 	if err != nil {
@@ -347,8 +351,10 @@ func TestLocalRunDoesNotKeepItsWholeAnswerInMemory(t *testing.T) {
 	}}
 	settings := subagentSettings(agentNamed("explore"))
 	settings.ResultMaxBytes = 1024
+	open := holdUntilHandle(t, launcher)
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
+	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
 	if run := f.manager.byID(id); run == nil || run.full != "" {
 		t.Fatalf("a local run holds its whole answer: %v", run)

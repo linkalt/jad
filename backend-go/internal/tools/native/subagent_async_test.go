@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -84,8 +85,12 @@ func TestSubagentRunIsAnAsyncHandleOwnedByTheSession(t *testing.T) {
 }
 
 func TestSubagentAsyncStatesKeepTheirNameAndAreNotOK(t *testing.T) {
+	// The failing child waits for its handle: a child that failed before the call looked would
+	// come back as a failed result with no run id.
+	explode := make(chan struct{})
 	launcher := &fakeLauncher{run: func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 		if strings.Contains(request.Task, "boom") {
+			<-explode
 			return SubagentResult{}, errors.New("provider exploded")
 		}
 		<-ctx.Done()
@@ -94,7 +99,11 @@ func TestSubagentAsyncStatesKeepTheirNameAndAreNotOK(t *testing.T) {
 	settings := subagentSettings(agentNamed("explore"))
 	settings.Agents[0].TimeoutMS = 100
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
+	var detonate sync.Once
+	// Registered after the fixture's own cleanups, so it runs before them and frees a held child.
+	t.Cleanup(func() { detonate.Do(func() { close(explode) }) })
 	failed := runIDOf(t, f.start(t, "s1", map[string]any{"task": "boom", "block_ms": int64(0)}))
+	detonate.Do(func() { close(explode) })
 	timedOut := runIDOf(t, f.start(t, "s1", map[string]any{"task": "slow", "block_ms": int64(0)}))
 	got := map[string]string{}
 	for len(got) < 2 {

@@ -4328,6 +4328,7 @@ Open gaps:
 - **The web client and `jad run` do not pass `workspace` yet**, so they show and expand the start workspace's library; a headless run in another served workspace sees the start workspace's commands. Closes with the phase 5 workspace picker and a `jad run` change that passes the session's workspace.
 - **Library folders are not sealed beyond `W/.jad` and G.** A workspace library folder outside `W/.jad` (or a global one outside G) stays as writable as the sandbox makes it.
 - **Flaky test seen in the first gate of this step.** `internal/tools/native` `TestAPanicInsideFinishOfABackgroundRunEndsItsHandleAndGivesEverythingBack` failed once under suite load ("no run id": the background writer finished before the handoff); it passed 5 of 5 alone and the second `verify-go.sh` exited 0. This step does not touch the sub-agent run code. Closes when that test waits for the handoff instead of racing it.
+  - Closed in T-017: the second handoff of that test was not held and could end before its call looked; it is held until its handle is in hand now (see the T-017 Step 4 commit).
 
 ## Workspace layout v2: phase 1b step 3, catalog scopes, /api/workspaces, scope prefixes, {workspace}, Q7 path comparison (T-028, Go, 2026-11-12)
 

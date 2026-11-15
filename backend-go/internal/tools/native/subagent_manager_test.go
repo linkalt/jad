@@ -42,6 +42,33 @@ func blockedLauncher(release chan struct{}, cancelled *atomic.Int64) *fakeLaunch
 	}}
 }
 
+// holdUntilHandle makes every run of launcher wait before it starts its work, until the returned
+// open is called or the run's context ends. A call with block_ms 0 hands off a handle only when
+// its run has not ended by the time the call looks, so a test that needs the run id calls open
+// once the handle is in hand. open may be called any number of times; it also runs when the test
+// ends, so a failing test leaves no run held. The launcher must have a run func, and holdUntilHandle
+// must not be called while a run of it is going.
+func holdUntilHandle(t *testing.T, launcher *fakeLauncher) (open func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	var once sync.Once
+	open = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(open)
+	inner := launcher.run
+	if inner == nil {
+		t.Fatal("holdUntilHandle needs a launcher with a run func")
+	}
+	launcher.run = func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return SubagentResult{}, ctx.Err()
+		}
+		return inner(ctx, request)
+	}
+	return open
+}
+
 func runIDOf(t *testing.T, output string) string {
 	t.Helper()
 	id := subagentRunIDPattern.FindString(output)

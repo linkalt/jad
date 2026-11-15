@@ -181,7 +181,8 @@ func TestAPanicInsideFinishGivesBackTheRunsNode(t *testing.T) {
 func TestAPanicInsideFinishOfABackgroundRunEndsItsHandleAndGivesEverythingBack(t *testing.T) {
 	baseline := baselineCount()
 	release := make(chan struct{})
-	catalog, manager, host := backgroundCatalog(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
+	launcher := writingLauncher(release, nil)
+	catalog, manager, host := backgroundCatalog(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), launcher, readOnlyTool("read"), writeTool("exec"))
 	var panicked atomic.Bool
 	manager.inFinish = func() {
 		if panicked.CompareAndSwap(false, true) {
@@ -217,7 +218,10 @@ func TestAPanicInsideFinishOfABackgroundRunEndsItsHandleAndGivesEverythingBack(t
 	if !listed {
 		t.Fatal("the run is not in the finished list, so keep_finished never trims it")
 	}
+	// release is closed, so a second run would end at once: hold it until its handle is in hand.
+	open := holdUntilHandle(t, launcher)
 	second := runIDOf(t, subagentCall(t, catalog, `{"task":"again","block_ms":0}`))
+	open()
 	if got := asyncWait(t, catalog); !strings.Contains(got, second) || !strings.Contains(got, "done") {
 		t.Fatalf("a handoff after the panic:\n%s", got)
 	}
