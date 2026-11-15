@@ -5460,7 +5460,7 @@ What can be added to the compiled-in backend, how, and where the answer is "not 
 | Hook commands | **Configuration.** A new command is a settings edit. A new hook *kind* is a reviewed lifecycle change. |
 | Run events | **Name-open transport.** Stateful replay stays in the core. |
 | Content library kinds | **Consolidated (EXT-05).** One `kinds` entry in `internal/contentlibrary/kinds.go`; HTTP guard reads `SupportsKind`. |
-| HTTP root groups | **Later.** Kept explicit. |
+| HTTP root groups | **Consolidated (EXT-08).** One `authenticatedRootRoutes` entry in `internal/httpapi/handler.go`, plus a `routeTemplate` case. |
 | Settings sections | **Later.** Kept explicit. |
 
 **Tool (native or extension).**
@@ -5500,8 +5500,9 @@ What can be added to the compiled-in backend, how, and where the answer is "not 
 - *History (2026-11-15).* Replaced the closed kind check and `directoryList` switch in `contentlibrary/library.go` and the four-name comparison in `httpapi/library_handlers.go` with `kinds` in `contentlibrary/kinds.go`, keeping `Library.Read` error precedence, HTTP status/headers/bodies, JSON shapes, and `scopes.go` scoping unchanged; pinned by `contentlibrary/kind_freeze_test.go`, `httpapi/library_kind_test.go`, and `contentlibrary/kinds_test.go` (including reflection over `libraryDirectories` `[]string` fields).
 
 **HTTP root group.**
-- *Verdict.* Later; kept explicit. The order of CORS, health, token check, then dispatch is a security contract, and a table would save repeated lines, not files.
-- *Recipe.* A branch in `Handler.route` (`httpapi/handler.go`) with the token check before method or provider answers, the handler file and its port, the safe log template in `httpapi/request_observer.go`, the provider adapter and the config forwarding in `app`. Reuse an existing port where one fits.
+- *Verdict.* The four authenticated root groups (`library`, `catalog`, `workspaces`, `server`) live in one private ordered `authenticatedRootRoutes` table in `internal/httpapi/handler.go` (`authenticatedRootRoute`, `dispatchAuthenticatedRoot`), and all token challenges write `WWW-Authenticate` through `writeTokenChallenge`. The outer precedence order (CORS, blanket OPTIONS, decoded segments, public health, `dispatchAuthenticatedRoot`, then sessions) stays explicit in `Handler.route`; `health`, `sessions`, remote API (`app/remote_listen.go`), and triggers (`triggers.Manager` in `app/service.go`) stay outside the table on purpose. This did not reduce the file count; what went away is the copied per-group token-check and challenge blocks.
+- *Recipe.* Add one `authenticatedRootRoute` entry (`segment`, `subpaths`, `serve`) to `authenticatedRootRoutes` (`httpapi/handler.go`) and a matching case in `routeTemplate` (`httpapi/request_observer.go`; `TestEveryAuthenticatedRootRouteHasALoggableTemplate` in `httpapi/root_routes_table_test.go` fails if the case is missing). `dispatchAuthenticatedRoot` checks `Handler.authorized` and calls `writeTokenChallenge` on the root segment and depth match before any method or provider answer. Still required: the handler file and its port, the port binding on `Handler` in `handler.go`, the safe log template in `request_observer.go`, the provider adapter, and the config forwarding in `app` (reuse an existing port where one fits).
+- *History (2026-11-15).* Replaced the four copied authenticated root-group blocks and five `WWW-Authenticate` challenge blocks in `Handler.route` with `authenticatedRootRoutes`, `dispatchAuthenticatedRoot`, and `writeTokenChallenge` in `httpapi/handler.go`, leaving CORS, OPTIONS, path decoding, public health, 404 boundaries (`/api/workspaces/`, `/api/server/x`), and sessions unchanged; pinned by `httpapi/root_routes_contract_test.go` and `httpapi/root_routes_table_test.go`.
 
 **Settings section.**
 - *Verdict.* Later; kept explicit. Typed storage, accepted names and the own-toolset policy stay reviewable.
