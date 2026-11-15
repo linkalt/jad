@@ -97,8 +97,14 @@ type Provider interface {
 	Build(src Source, out *Builder) error
 }
 
-// Providers is the explicit, ordered registry of execenv providers.
-var Providers []Provider
+// Providers is the explicit, ordered registry of execenv providers, in the order of the
+// design's variable catalog (§5).
+var Providers = []Provider{
+	workspaceProvider{},
+	sessionProvider{},
+	profileProvider{},
+	runProvider{},
+}
 
 // PathEntry is the manifest representation of a filesystem path and whether the launched
 // process can read it under its effective sandbox.
