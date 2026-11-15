@@ -214,7 +214,7 @@ func TestTranslatedProviderErrorFailsTheRun(t *testing.T) {
 func TestAnthropicModelNeedsItsEnvironmentKey(t *testing.T) {
 	config := sessionfs.SessionConfig{Model: sessionfs.Model{API: sessionfs.APIAnthropicMessages, APIKeyEnv: "ANTHROPIC_API_KEY"}}
 	for _, settings := range []string{``, `{"upstream":{"credential_file":"/tmp/none.json"}}`} {
-		config.Model.Anthropic = json.RawMessage(settings)
+		config.Model.ProtocolSettings = json.RawMessage(settings)
 		resolver := &Resolver{environment: map[string]string{}}
 		if _, err := resolver.providerAPIKey(config); err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
 			t.Fatalf("settings %q without the key: %v", settings, err)

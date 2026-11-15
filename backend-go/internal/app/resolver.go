@@ -1316,33 +1316,31 @@ func fingerprintRunner(config sessionfs.SessionConfig, apiKey string) string {
 		// The transport's dialer holds the address family.
 		ProviderNetwork sessionfs.ProviderNetworkSettings
 		// The in-process translator is built from the protocol and its settings.
-		API             string
-		Anthropic       json.RawMessage
-		ChatCompletions json.RawMessage
+		API              string
+		ProtocolSettings json.RawMessage
 		// The priced wrapper holds the pricing.
 		Pricing *sessionfs.ModelPricing
 		// The runner's model settings hold the prompt cache key.
 		PromptCacheKey string
 	}{
-		PromptCacheKey:  config.Model.PromptCacheKey,
-		ModelPath:       config.ModelPath,
-		Provider:        config.Model.Provider,
-		Model:           config.Model.Name,
-		APIKeyEnv:       config.Model.APIKeyEnv,
-		BaseURL:         config.Model.BaseURL,
-		Request:         config.Model.Request,
-		HostedTools:     config.Model.HostedTools,
-		PromptRole:      config.Model.PromptRole,
-		PromptText:      config.Model.PromptText,
-		HTTPDebug:       config.HTTPDebug,
-		HTTPDebugDir:    config.StoragePaths.HTTPDebug,
-		ProviderRetry:   config.ProviderRetry,
-		ProviderStream:  config.ProviderStream,
-		ProviderNetwork: config.ProviderNetwork,
-		API:             config.Model.API,
-		Anthropic:       config.Model.Anthropic,
-		ChatCompletions: config.Model.ChatCompletions,
-		Pricing:         config.Model.Pricing,
+		PromptCacheKey:   config.Model.PromptCacheKey,
+		ModelPath:        config.ModelPath,
+		Provider:         config.Model.Provider,
+		Model:            config.Model.Name,
+		APIKeyEnv:        config.Model.APIKeyEnv,
+		BaseURL:          config.Model.BaseURL,
+		Request:          config.Model.Request,
+		HostedTools:      config.Model.HostedTools,
+		PromptRole:       config.Model.PromptRole,
+		PromptText:       config.Model.PromptText,
+		HTTPDebug:        config.HTTPDebug,
+		HTTPDebugDir:     config.StoragePaths.HTTPDebug,
+		ProviderRetry:    config.ProviderRetry,
+		ProviderStream:   config.ProviderStream,
+		ProviderNetwork:  config.ProviderNetwork,
+		API:              config.Model.API,
+		ProtocolSettings: config.Model.ProtocolSettings,
+		Pricing:          config.Model.Pricing,
 	}
 	keyHash := sha256.Sum256([]byte(apiKey))
 	identity.APIKeyHash = hex.EncodeToString(keyHash[:])

@@ -3,50 +3,57 @@ package sessionfs
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
-	"jad/backend-go/internal/anthropicadapter"
-	"jad/backend-go/internal/chatadapter"
+	"jad/backend-go/internal/providerprotocol"
 )
 
-// modelAPIFields reads api and its settings object. A model in api anthropic_messages or
-// chat_completions is served by a translator jad runs in process; its object (anthropic
-// or chat_completions) is checked here, so a mistake fails the load and jad check, not
-// the first run.
-func modelAPIFields(fields map[string]json.RawMessage, path, baseURL string) (string, json.RawMessage, json.RawMessage, error) {
+// modelAPIFields reads api and its settings object from the provider protocol registry.
+// A model whose protocol has a translator is validated here so a mistake fails the load
+// and jad check, not the first run.
+func modelAPIFields(fields map[string]json.RawMessage, path, baseURL string) (string, json.RawMessage, error) {
 	api, err := stringField(fields, "api", APIResponses, path)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, err
 	}
-	if api != APIResponses && api != APIAnthropicMessages && api != APIChatCompletions {
-		return "", nil, nil, configError("%s: api must be %s, %s or %s", path, APIResponses, APIAnthropicMessages, APIChatCompletions)
+	descriptors := providerprotocol.Descriptors()
+	selected, ok := providerprotocol.Lookup(api)
+	if !ok {
+		return "", nil, configError("%s: api must be %s", path, formatProtocolNames(descriptors))
 	}
-	object := func(key, owner string) (json.RawMessage, error) {
-		raw, ok := fields[key]
-		if !ok || string(bytes.TrimSpace(raw)) == "null" {
-			return nil, nil
+	var settings json.RawMessage
+	for _, descriptor := range descriptors {
+		if descriptor.SettingsKey == "" {
+			continue
 		}
-		if api != owner {
-			return nil, configError("%s: %s needs api %s", path, key, owner)
+		raw, exists := fields[descriptor.SettingsKey]
+		if !exists || string(bytes.TrimSpace(raw)) == "null" {
+			continue
 		}
-		return bytes.TrimSpace(raw), nil
-	}
-	anthropic, err := object("anthropic", APIAnthropicMessages)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	chat, err := object("chat_completions", APIChatCompletions)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	switch api {
-	case APIAnthropicMessages:
-		if _, err := anthropicadapter.ParseEmbeddedConfig(anthropic, baseURL); err != nil {
-			return "", nil, nil, configError("%s: anthropic: %s", path, err.Error())
+		if api != descriptor.API {
+			return "", nil, configError("%s: %s needs api %s", path, descriptor.SettingsKey, descriptor.API)
 		}
-	case APIChatCompletions:
-		if _, err := chatadapter.ParseConfig(chat, baseURL); err != nil {
-			return "", nil, nil, configError("%s: chat_completions: %s", path, err.Error())
+		settings = bytes.TrimSpace(raw)
+	}
+	if selected.Validate != nil {
+		if err := selected.Validate(settings, baseURL); err != nil {
+			return "", nil, configError("%s: %s: %s", path, selected.SettingsKey, err.Error())
 		}
 	}
-	return api, anthropic, chat, nil
+	return api, settings, nil
+}
+
+func formatProtocolNames(descriptors []providerprotocol.Descriptor) string {
+	switch len(descriptors) {
+	case 0:
+		return ""
+	case 1:
+		return descriptors[0].API
+	default:
+		names := make([]string, len(descriptors))
+		for i, descriptor := range descriptors {
+			names[i] = descriptor.API
+		}
+		return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+	}
 }

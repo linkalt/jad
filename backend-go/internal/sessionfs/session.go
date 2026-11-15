@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"jad/backend-go/internal/providerprotocol"
 )
 
 var (
@@ -101,11 +103,9 @@ type Model struct {
 	// API is the protocol of the provider: "responses" (the default), "anthropic_messages"
 	// or "chat_completions". The last two are translated in process.
 	API string
-	// Anthropic is the anthropic object of the file (adapter settings) for API
-	// anthropic_messages, and ChatCompletions the chat_completions object for API
-	// chat_completions; both are validated at load time and nil when absent.
-	Anthropic       json.RawMessage
-	ChatCompletions json.RawMessage
+	// ProtocolSettings is the settings object of the selected api's key ("anthropic" for
+	// anthropic_messages, "chat_completions" for chat_completions), trimmed; nil when absent or null.
+	ProtocolSettings json.RawMessage
 	// Pricing is what the model costs per million tokens; nil means unknown, and its runs
 	// report no cost.
 	Pricing *ModelPricing
@@ -122,9 +122,9 @@ const (
 
 // Provider protocols a model file can name in api.
 const (
-	APIResponses         = "responses"
-	APIAnthropicMessages = "anthropic_messages"
-	APIChatCompletions   = "chat_completions"
+	APIResponses         = providerprotocol.Responses
+	APIAnthropicMessages = providerprotocol.AnthropicMessages
+	APIChatCompletions   = providerprotocol.ChatCompletions
 )
 
 // RemoteKey is a key file (G/auth/keys/<name>.json) a session may use for a binding.
@@ -1064,7 +1064,7 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 	if err := rejectRemovedOAuthFields(fields, path); err != nil {
 		return Model{}, err
 	}
-	api, anthropicConfig, chatConfig, err := modelAPIFields(fields, path, baseURL)
+	api, protocolSettings, err := modelAPIFields(fields, path, baseURL)
 	if err != nil {
 		return Model{}, err
 	}
@@ -1072,8 +1072,8 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 	if strings.EqualFold(provider, "openrouter") || strings.Contains(baseURL, "openrouter.ai") {
 		apiKeyEnvDefault = "OPENROUTER_API_KEY"
 	}
-	if api == APIAnthropicMessages {
-		apiKeyEnvDefault = "ANTHROPIC_API_KEY"
+	if descriptor, ok := providerprotocol.Lookup(api); ok && descriptor.APIKeyEnvDefault != "" {
+		apiKeyEnvDefault = descriptor.APIKeyEnvDefault
 	}
 	apiKeyEnv, err := stringField(fields, "api_key_env", apiKeyEnvDefault, path)
 	if err != nil {
@@ -1118,20 +1118,19 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 		return Model{}, err
 	}
 	return Model{
-		PromptCacheKey:  promptCacheKey,
-		Pricing:         pricing,
-		Efforts:         efforts,
-		Provider:        provider,
-		Name:            modelName,
-		APIKeyEnv:       apiKeyEnv,
-		BaseURL:         baseURL,
-		Request:         request,
-		HostedTools:     hostedTools,
-		PromptRole:      promptRole,
-		PromptText:      promptText,
-		API:             api,
-		Anthropic:       anthropicConfig,
-		ChatCompletions: chatConfig,
+		PromptCacheKey:   promptCacheKey,
+		Pricing:          pricing,
+		Efforts:          efforts,
+		Provider:         provider,
+		Name:             modelName,
+		APIKeyEnv:        apiKeyEnv,
+		BaseURL:          baseURL,
+		Request:          request,
+		HostedTools:      hostedTools,
+		PromptRole:       promptRole,
+		PromptText:       promptText,
+		API:              api,
+		ProtocolSettings: protocolSettings,
 	}, nil
 }
 

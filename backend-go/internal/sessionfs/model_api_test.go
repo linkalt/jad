@@ -8,15 +8,15 @@ import (
 
 func TestLoadModelAPIDefaultsAndValues(t *testing.T) {
 	model, err := hostedToolsModel(t, ``)
-	if err != nil || model.API != APIResponses || model.Anthropic != nil || model.ChatCompletions != nil {
+	if err != nil || model.API != APIResponses || model.ProtocolSettings != nil {
 		t.Fatalf("default: %+v %v", model, err)
 	}
 	model, err = hostedToolsModel(t, `,"api":"anthropic_messages","anthropic":{"default_max_tokens":4096}`)
-	if err != nil || model.API != APIAnthropicMessages || string(model.Anthropic) != `{"default_max_tokens":4096}` || model.APIKeyEnv != "ANTHROPIC_API_KEY" {
+	if err != nil || model.API != APIAnthropicMessages || string(model.ProtocolSettings) != `{"default_max_tokens":4096}` || model.APIKeyEnv != "ANTHROPIC_API_KEY" {
 		t.Fatalf("anthropic: %+v %v", model, err)
 	}
 	model, err = hostedToolsModel(t, `,"api":"chat_completions","base_url":"http://localhost:11434/v1","chat_completions":{"max_tokens_field":"max_tokens"}`)
-	if err != nil || model.API != APIChatCompletions || string(model.ChatCompletions) != `{"max_tokens_field":"max_tokens"}` || model.APIKeyEnv != "OPENAI_API_KEY" {
+	if err != nil || model.API != APIChatCompletions || string(model.ProtocolSettings) != `{"max_tokens_field":"max_tokens"}` || model.APIKeyEnv != "OPENAI_API_KEY" {
 		t.Fatalf("chat: %+v %v", model, err)
 	}
 	// Without its object a translated model uses the adapter's defaults.

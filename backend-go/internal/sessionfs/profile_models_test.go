@@ -484,14 +484,14 @@ func TestOwnModelAdapterBlocksAreMergedIntoTheBase(t *testing.T) {
 	if warning != "" {
 		t.Fatal(warning)
 	}
-	block := jsonObject(t, model.Anthropic)
+	block := jsonObject(t, model.ProtocolSettings)
 	cache, _ := block["cache"].(map[string]any)
 	profile, _ := block["default_profile"].(map[string]any)
 	budget, _ := profile["effort_budget"].(map[string]any)
 	upstream, _ := block["upstream"].(map[string]any)
-	if block["default_max_tokens"] != float64(2000) || cache["system"] != true || cache["history"] != false || cache["ttl"] != "1h" ||
+	if model.API != APIAnthropicMessages || block["default_max_tokens"] != float64(2000) || cache["system"] != true || cache["history"] != false || cache["ttl"] != "1h" ||
 		profile["thinking"] != "adaptive" || budget["low"] != float64(2000) || budget["high"] != float64(16000) || upstream["auth_header"] != "x-api-key" {
-		t.Fatalf("anthropic = %s", model.Anthropic)
+		t.Fatalf("api = %q anthropic = %s", model.API, model.ProtocolSettings)
 	}
 
 	chatBase := `{"provider":"ollama","api":"chat_completions","base_url":"http://127.0.0.1:11434/v1","api_key_env":"FIXTURE_KEY","model":"q","chat_completions":{"max_tokens_field":"max_tokens","system_role":"system","extra_headers":{"X-Team":"a"}}}`
@@ -499,10 +499,10 @@ func TestOwnModelAdapterBlocksAreMergedIntoTheBase(t *testing.T) {
 	if warning != "" {
 		t.Fatal(warning)
 	}
-	chat := jsonObject(t, model.ChatCompletions)
+	chat := jsonObject(t, model.ProtocolSettings)
 	headers, _ := chat["extra_headers"].(map[string]any)
-	if chat["request_timeout_ms"] != float64(60000) || chat["system_role"] != "developer" || chat["max_tokens_field"] != "max_tokens" || headers["X-Team"] != "a" {
-		t.Fatalf("chat_completions = %s", model.ChatCompletions)
+	if model.API != APIChatCompletions || chat["request_timeout_ms"] != float64(60000) || chat["system_role"] != "developer" || chat["max_tokens_field"] != "max_tokens" || headers["X-Team"] != "a" {
+		t.Fatalf("api = %q chat_completions = %s", model.API, model.ProtocolSettings)
 	}
 
 	refused := map[string][2]string{

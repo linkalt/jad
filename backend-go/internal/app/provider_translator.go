@@ -5,8 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"jad/backend-go/internal/anthropicadapter"
-	"jad/backend-go/internal/chatadapter"
+	"jad/backend-go/internal/providerprotocol"
 	"jad/backend-go/internal/sessionfs"
 )
 
@@ -21,26 +20,21 @@ const inProcessBaseURL = "http://in-process.invalid/v1"
 // file was validated at load time, so a parse error here means it changed in between,
 // and the run fails on the translator's first answer rather than here.
 func providerTranslator(config sessionfs.SessionConfig, upstream *http.Client, logger *slog.Logger) http.Handler {
+	descriptor, ok := providerprotocol.Lookup(config.Model.API)
+	if !ok || descriptor.NewHandler == nil {
+		return nil
+	}
 	if upstream == nil {
 		upstream = &http.Client{}
 	}
-	switch config.Model.API {
-	case sessionfs.APIAnthropicMessages:
-		adapterConfig, err := anthropicadapter.ParseEmbeddedConfig(config.Model.Anthropic, config.Model.BaseURL)
-		if err != nil {
-			return refusedTranslator("anthropic: " + err.Error())
-		}
-		handler := anthropicadapter.NewHandler(adapterConfig, upstream)
-		handler.SetLogger(logger)
-		return handler
-	case sessionfs.APIChatCompletions:
-		chatConfig, err := chatadapter.ParseConfig(config.Model.ChatCompletions, config.Model.BaseURL)
-		if err != nil {
-			return refusedTranslator("chat_completions: " + err.Error())
-		}
-		return chatadapter.NewHandler(chatConfig, upstream, logger)
+	handler, err := descriptor.NewHandler(config.Model.ProtocolSettings, config.Model.BaseURL, providerprotocol.BuildDeps{
+		Upstream: upstream,
+		Logger:   logger,
+	})
+	if err != nil {
+		return refusedTranslator(descriptor.SettingsKey + ": " + err.Error())
 	}
-	return nil
+	return handler
 }
 
 // refusedTranslator answers 422 with the settings error, which the run reports.
