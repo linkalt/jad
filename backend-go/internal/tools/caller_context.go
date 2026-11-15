@@ -61,6 +61,11 @@ type CallerContext struct {
 	RequestInteraction    InteractionHandler
 	OnInteractionResolved InteractionResolvedHandler
 	MCPRoute              MCPRouter
+	// Run and Round are the caller's ExecutionContext.Run and Round: the run it belongs to
+	// and the model round that issued its call. A run the caller starts reads them (the
+	// caller's folder, for one) and sets its own; it never inherits them.
+	Run   *RunInfo
+	Round *RoundInfo
 	// RemoteCaller is "remote:<token id>" when the remote API made the call, "" for a local one.
 	RemoteCaller string
 	// ModelChoice and SandboxChoice are the model and sandbox the call named; empty when it
@@ -97,6 +102,8 @@ func (e ExecutionContext) Caller() CallerContext {
 		RequestInteraction:    e.RequestInteraction,
 		OnInteractionResolved: e.OnInteractionResolved,
 		MCPRoute:              e.MCPRoute,
+		Run:                   e.Run,
+		Round:                 e.Round,
 	}
 }
 

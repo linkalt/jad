@@ -157,6 +157,13 @@ type ExecutionContext struct {
 	// a nested call of the run keeps the run's servers. Nil: every MCP tool calls its own
 	// connection, the session's.
 	MCPRoute MCPRouter
+	// Run describes the run the call belongs to (RunInfo) and Round the model round that
+	// issued it (RoundInfo). Both are run-scoped, so ForNested copies them: a nested call
+	// of the same run and round (a tool_smith script, a load_tool run) keeps them. A
+	// sub-agent's child replaces Run with its own and clears Round. Nil: the run did not set
+	// them. The pointed values are shared and read-only.
+	Run   *RunInfo
+	Round *RoundInfo
 }
 
 // MCPRouter says whether a call to the MCP tool definition, of the server set key names
