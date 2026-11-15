@@ -20,12 +20,13 @@ type SettingSources struct {
 
 // settingSources keeps the layers compose merged and the settings keys of the result. The
 // layers are the layout's default layers (built-in, global, workspace), then the session's and the profile's settings.
-func (c *layoutCompose) settingSources(profileSettings, composed map[string]json.RawMessage) *SettingSources {
+// The session layer's file is the session file and the profile layer's is profilePath.
+func (c *layoutCompose) settingSources(profileSettings, composed map[string]json.RawMessage, profilePath string) *SettingSources {
 	layers := slices.Clone(c.layout.DefaultLayers)
 	if len(layers) == 0 {
-		layers = []SettingLayer{{Name: SettingLayerDefaults, Values: c.layout.Defaults}}
+		layers = []SettingLayer{{Name: SettingLayerDefaults, Values: c.layout.Defaults, File: c.layout.RootSetting}}
 	}
-	layers = append(layers, SettingLayer{Name: SettingLayerSession, Values: c.sessionLayer}, SettingLayer{Name: SettingLayerProfile, Values: profileSettings})
+	layers = append(layers, SettingLayer{Name: SettingLayerSession, Values: c.sessionLayer, File: c.sessionPath}, SettingLayer{Name: SettingLayerProfile, Values: profileSettings, File: profilePath})
 	effective := make(map[string]json.RawMessage, len(layoutSettingKeys))
 	for key, value := range composed {
 		if _, setting := layoutSettingKeys[key]; setting {

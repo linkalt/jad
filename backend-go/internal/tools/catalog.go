@@ -23,6 +23,10 @@ type Definition struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	// File is the tool definition file the definition was loaded from; empty for a tool that
+	// has none (an MCP, hosted or built-in tool). It feeds the run's environment manifest
+	// only, so it is never serialized.
+	File string `json:"-"`
 }
 
 // ExecutionContext carries per-call filesystem roots without coupling tools to

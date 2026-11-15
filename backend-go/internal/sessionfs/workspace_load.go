@@ -565,7 +565,7 @@ func (spec workspaceSpec) layout(base Layout, globalDefaults map[string]json.Raw
 	}
 	builtIn := map[string]json.RawMessage{"cwd": mustJSON(spec.dir)}
 	layout.Defaults = mergeSettings(mergeSettings(builtIn, globalDefaults), own)
-	layout.DefaultLayers = []SettingLayer{{Name: SettingLayerBuiltIn, Values: builtIn}, {Name: SettingLayerGlobal, Values: globalDefaults}, {Name: SettingLayerWorkspace, Values: own}}
+	layout.DefaultLayers = []SettingLayer{{Name: SettingLayerBuiltIn, Values: builtIn}, {Name: SettingLayerGlobal, Values: globalDefaults, File: base.RootSetting}, {Name: SettingLayerWorkspace, Values: own, File: where}}
 	layout.Profiles = filepath.Join(jad, "profiles")
 	layout.State = filepath.Join(jad, "state")
 	layout.WorkspaceModels = filepath.Join(jad, "models")

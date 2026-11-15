@@ -184,6 +184,11 @@ type SessionConfig struct {
 	// SettingSources are the setting layers of a catalog-layout session and the settings they
 	// composed to, for the profile tool's config action; nil otherwise.
 	SettingSources *SettingSources
+	// ToolsetFiles are the toolset files the profile's tools were composed from, in priority
+	// order (the first listed wins a clash); empty for a profile without a toolset. In an entry
+	// of AgentToolsets they are that agent's toolset files. Kept for the run's environment
+	// manifest only, so never serialized.
+	ToolsetFiles []ToolsetFile `json:"-"`
 	// ReasoningEffort is the effort chosen with "@<effort>" on the requested model; WithModel
 	// applies it to the model's request.
 	ReasoningEffort string

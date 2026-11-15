@@ -421,6 +421,7 @@ func loadDefinitions(paths []string) (map[string]tools.Definition, error) {
 			if first, exists := definedIn[definition.ID]; exists {
 				return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: duplicate tool definition %s (also defined in %s)", path, definition.ID, first)}
 			}
+			definition.File = path
 			definitions[definition.ID] = definition
 			definedIn[definition.ID] = path
 		}

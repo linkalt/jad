@@ -54,7 +54,7 @@ func agentCompositionFixture(t *testing.T) Location {
 // decision: AgentToolsets cannot stand in for the run config of a toolset agent.
 func TestAgentToolsetConfigDiffersFromTheCallersOnlyInToolsSelectionAndIdentity(t *testing.T) {
 	location := agentCompositionFixture(t)
-	tools := []string{"NativeExec", "NativeReadImage", "NativeAsync", "NativeSkill", "MCPServers", "Hooks", "StateContext", "NativeSubagent", "AgentToolsets"}
+	tools := []string{"NativeExec", "NativeReadImage", "NativeAsync", "NativeSkill", "MCPServers", "Hooks", "StateContext", "NativeSubagent", "AgentToolsets", "ToolsetFiles"}
 	// The workspace layout sets the profile's private folders, its self-edit policy, the sandbox rules
 	// that hide the other profiles' folders, and the layout marker after the composition too.
 	identity := []string{"Profile", "DefaultProfile", "Profiles", "ProfileNames", "ProfilePath", "RemotesDir", "SettingSources",

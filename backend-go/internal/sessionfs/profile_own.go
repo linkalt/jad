@@ -21,6 +21,10 @@ var profileDataFolder = filepath.Join("data", "profiles")
 type SettingLayer struct {
 	Name   string
 	Values map[string]json.RawMessage
+	// File is the setting file the layer was read from, and "" for a layer that has none
+	// (built-in, and global or defaults when no global file exists). It is kept for the run's
+	// environment manifest only, so it stays out of every JSON output.
+	File string `json:"-"`
 }
 
 // The names of the setting layers, in merge order.

@@ -135,7 +135,8 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 	if err != nil {
 		return SessionConfig{}, err
 	}
-	sources := built.settingSources(judged.verdicts[entry.ID()].file.Settings, setting)
+	profileToolsets, nativeFiles := built.toolsetFiles, built.nativeFiles
+	sources := built.settingSources(judged.verdicts[entry.ID()].file.Settings, setting, entry.Path)
 	// A model that fails the model rules is not offered, so it cannot be loaded as the
 	// requested one; the session loads without a model and a run reports the file's error.
 	fault := judged.verdicts[entry.ID()].selectionFault(requestedModel)
@@ -155,6 +156,8 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 		return SessionConfig{}, err
 	}
 	config.SettingSources = sources
+	config.ToolsetFiles = profileToolsets
+	stampInlineAgentFiles(&config, nativeFiles)
 	config.ProfileOwnDir, config.ProfileDataDir = layout.ProfileOwnDir(entry.ID()), layout.ProfileDataDir(entry.ID())
 	config.ProfileSelfEdit = effectiveSelfEdit(layout.ProfileSelfEdit, "")
 	config.SelfEditPaths = layout.selfEditPaths()
@@ -343,6 +346,7 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 				if config.AgentToolsets == nil {
 					config.AgentToolsets = make(map[string]SessionConfig)
 				}
+				derived.ToolsetFiles = c.toolsetFiles
 				config.AgentToolsets[key] = derived
 				continue
 			}
@@ -609,6 +613,11 @@ type layoutCompose struct {
 	// declared each entry.
 	loadToolDerived        []string
 	loadToolDerivedSources map[string]string
+	// toolsetFiles are the toolset files of the last compose in the order they were applied,
+	// and nativeFiles the file of the toolset that gave each native tool; both are reset by
+	// compose.
+	toolsetFiles []ToolsetFile
+	nativeFiles  map[string]string
 }
 
 func (c *layoutCompose) warn(format string, args ...any) {
@@ -631,6 +640,7 @@ func (c *layoutCompose) warnSkipped(scanned *catalog.Catalog) {
 func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[string]json.RawMessage, map[string]string, error) {
 	c.loadToolDerived = nil
 	c.loadToolDerivedSources = nil
+	c.toolsetFiles, c.nativeFiles = nil, nil
 	c.scans.noteFile(selected.Path)
 	verdict := c.judged.verdicts[selected.ID()]
 	profile := verdict.file
@@ -999,6 +1009,7 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 		}
 	}
 	err = c.applyToolsets(setting, loaded, defaultEnvFile)
+	c.toolsetFiles = toolsetFiles(loaded)
 	return wrapOwn(err)
 }
 
@@ -1043,6 +1054,10 @@ func (c *layoutCompose) applyToolsets(setting map[string]json.RawMessage, loaded
 				}
 				native[name] = value
 				nativeOwner[name] = item.id
+				if c.nativeFiles == nil {
+					c.nativeFiles = make(map[string]string)
+				}
+				c.nativeFiles[name] = item.path
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(item.toolset.Extension)) {

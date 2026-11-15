@@ -206,6 +206,11 @@ type NativeSubagentAgent struct {
 	// Dir is the agent's folder when it was loaded from agents_dir; empty for an
 	// agent defined inline in setting.json.
 	Dir string
+	// SourcePath is the file that defines the agent: its agent.json (or prompt.md when it has
+	// no agent.json) for a folder agent, and the toolset file that gives the subagent tool for
+	// an inline one (a setting layer cannot carry tools). Empty when the loader cannot tell. It feeds the run's environment manifest only, so it
+	// stays out of JSON and of the fingerprint.
+	SourcePath string `json:"-"`
 	// Tools is the agent's own allow list, written like a profile's tools.allow: native
 	// tool names, mcp:<server>:<tool> and mcp:<server>:*. HasTools is false when the key
 	// is absent, which means every tool the session registers (minus the session profile's

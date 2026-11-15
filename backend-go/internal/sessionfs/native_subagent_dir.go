@@ -161,6 +161,10 @@ func loadSubagentFolder(name, folder string) (NativeSubagentAgent, error) {
 		return NativeSubagentAgent{}, err
 	}
 	agent.Dir = folder
+	agent.SourcePath = settingsPath
+	if !hasSettings {
+		agent.SourcePath = promptPath
+	}
 	return agent, nil
 }
 

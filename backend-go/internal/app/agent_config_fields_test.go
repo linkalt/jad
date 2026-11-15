@@ -60,6 +60,9 @@ var agentConfigFields = map[string]agentConfigField{
 	"NativeToolSmith":      fieldToolSurface, "NativeTranscript": fieldToolSurface, "NativeTranscripts": fieldToolSurface,
 	"NativeProfile": fieldToolSurface, "NativeLoadTool": fieldToolSurface, "MCPServers": fieldToolSurface,
 	"AgentToolsets": fieldToolSurface,
+	// The toolset files the tools came from: the profile's on the caller's config and the agent's
+	// own on its tools config. Only the run's environment manifest reads them.
+	"ToolsetFiles": fieldToolSurface,
 
 	// Read by both sides with different values.
 	// Run: the caller's subagent_stop (subagentStopHook). Tools: the toolset's pre_tool and
