@@ -215,7 +215,7 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 	select {
 	case <-ended:
 		host.Manager().MarkRead(owner, id)
-		return p.renderOutcome(callID, profile, run.Outcome(), transcriptInformation(plan))
+		return p.renderOutcome(callID, profile, run.Outcome(), profileMessageInformation(plan, run))
 	case <-timer.C:
 	case <-ctx.Done():
 		return "", ctx.Err()
@@ -223,7 +223,7 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 	select {
 	case <-ended:
 		host.Manager().MarkRead(owner, id)
-		return p.renderOutcome(callID, profile, run.Outcome(), transcriptInformation(plan))
+		return p.renderOutcome(callID, profile, run.Outcome(), profileMessageInformation(plan, run))
 	default:
 	}
 	state, note := "running", "is still working on it"
@@ -242,7 +242,7 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 		Information: append(append([]tools.Information{
 			{Key: "run", Value: id},
 			{Key: "state", Value: state},
-		}, transcriptInformation(plan)...), host.latestInformation(owner, id)...),
+		}, profileMessageInformation(plan, run)...), host.latestInformation(owner, id)...),
 	})
 	if err != nil {
 		return tools.ExecutionError(callID, tools.StatusError, "tool_output_failed", "The result could not be rendered"), nil

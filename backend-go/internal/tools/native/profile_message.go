@@ -344,22 +344,30 @@ func shownTranscripts(plan ProfileMessagePlan) (target, caller string, known boo
 	return "", "", false
 }
 
-// transcriptInformation is the transcript key (the target's file) and caller_transcript key
-// of a plan that knows its files, then the plan's notes.
+// transcriptInformation preserves the plan's notes and target transcript label.
 func transcriptInformation(plan ProfileMessagePlan) []tools.Information {
 	var information []tools.Information
 	if noted, ok := plan.(ProfileMessageNotes); ok {
 		information = append(information, noted.Notes()...)
 	}
-	target, caller, known := shownTranscripts(plan)
+	target, _, known := shownTranscripts(plan)
 	if !known {
 		return information
 	}
 	if target != "" {
 		information = append(information, tools.Information{Key: "transcript", Value: target})
 	}
-	if caller != "" {
-		information = append(information, tools.Information{Key: "caller_transcript", Value: caller})
+	return information
+}
+
+// profileMessageInformation adds only the actual run's disclosure-safe selection.
+// A legacy, remote or not-yet-prepared run has no model information.
+func profileMessageInformation(plan ProfileMessagePlan, run ProfileMessageRun) []tools.Information {
+	information := transcriptInformation(plan)
+	if selected, ok := run.(ProfileMessageModel); ok {
+		if model := selected.Model(); model != "" {
+			information = append(information, tools.Information{Key: "model", Value: model})
+		}
 	}
 	return information
 }
@@ -584,8 +592,8 @@ func (p *profileMessageTool) unknownProfile(callID, profile string) string {
 		tools.Information{Key: "available", Value: strings.Join(p.targets, ", ")})
 }
 
-func cancelledMessage(callID, profile string) string {
-	return tools.ExecutionError(callID, tools.StatusError, "cancelled", fmt.Sprintf("Message to profile %s was cancelled", profile))
+func cancelledMessage(callID, profile string, information ...tools.Information) string {
+	return tools.ExecutionError(callID, tools.StatusError, "cancelled", fmt.Sprintf("Message to profile %s was cancelled", profile), information...)
 }
 
 // runInline is the call of a session or child that cannot collect a handle later: it waits
@@ -605,9 +613,9 @@ func (p *profileMessageTool) runInline(ctx context.Context, callID, profile stri
 	case <-run.Done():
 	case <-ctx.Done():
 		run.Stop("caller_cancelled")
-		return cancelledMessage(callID, profile), nil
+		return cancelledMessage(callID, profile, profileMessageInformation(plan, run)...), nil
 	}
-	return p.renderOutcome(callID, profile, run.Outcome(), transcriptInformation(plan))
+	return p.renderOutcome(callID, profile, run.Outcome(), profileMessageInformation(plan, run))
 }
 
 // renderOutcome renders how a message ended: the answer, or the named failure.

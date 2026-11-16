@@ -5606,3 +5606,28 @@ to `omit.extension`; native set and omit are refused. Global toolset path rebasi
 path policy, sandbox behavior, provider schema and ordering remain intact. Hook payload identity
 changes intentionally; an echoing hook can include it in tool output. The migration guide is
 [section 4.6.1](../docs/design_workspace_layout.md#461-language-server-extension-and-migration).
+
+## Profile-message selected primary model information (T-023, Go, 2026-11-16)
+
+This supersedes the older output statements under **`transcript` in INFORMATION** and
+**`latest` no longer repeats the transcript path where the result names it**: a
+`profile_message` result no longer emits the `caller_transcript` information key.
+Internal caller transcript plumbing, the target `transcript` label, notes, latest
+activity, and generic async output/target references are unchanged.
+
+The optional `model` information key reports the actual run's prepared primary
+model's absolute file path, followed by `@Effort` only when its explicit prepared
+Effort is nonempty. Empty Effort means no explicit selection, not that provider
+request defaults are disabled; no provider default is inferred. The value is a
+run snapshot published after successful preparation, never a prediction from
+Prepare-time settings, an alias, or an own model's base path. It does not track
+which fallback may later answer a round.
+
+Completed, failed-after-selection and still-running results include exactly one
+eligible known value. Queued, preparation-pending/failed, unavailable and legacy
+runs omit it without extra waiting. Remote and foreign-workspace targets omit it;
+a target's own model is withheld from other profiles and unknown callers, with
+the existing canonical same-profile exception. Same-workspace shared catalog
+paths are eligible. These are intentional omission boundaries, not unresolved
+gaps. No configuration/schema, model selection, provider request, fallback,
+transcript envelope, budget, queue or cancellation behavior changes.

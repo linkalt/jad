@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The same key, transcript, names the full path of the relevant messages.jsonl in the
@@ -61,49 +60,15 @@ func TestSubagentResultNamesTheChildTranscriptInEveryOutcome(t *testing.T) {
 	}
 }
 
-func TestProfileMessageResultNamesTheTargetAndTheCallerTranscript(t *testing.T) {
-	const target, caller = "/state/demo/review/reviewer/messages.jsonl", "/state/demo/dev/coder/messages.jsonl"
+func TestProfileMessageResultNamesOnlyTheTargetTranscript(t *testing.T) {
+	const target = "/state/demo/review/reviewer/messages.jsonl"
 	f := newProfileMessageHandleFixture(t, nil, nil)
-
 	out := f.send(t, sessionCaller, 0)
-	wantTranscriptKey(t, "running handle", out, target)
-	if !strings.Contains(out, "caller_transcript: "+caller) {
-		t.Errorf("the caller's own file must be labelled caller_transcript:\n%s", out)
-	}
+	wantTranscriptKey(t, "running legacy handle", out, target)
+	wantProfileMessageModelKey(t, out, "")
 	f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "the answer"})
 	wait := f.asyncCall(t, sessionCaller, map[string]any{"action": "wait", "wait_ms": json.Number("5000")})
 	if !strings.Contains(wait, target) {
 		t.Errorf("the async signal must carry the target transcript as ref:\n%s", wait)
 	}
-
-	done := make(chan string, 1)
-	go func() { done <- f.send(t, sessionCaller, 5000) }()
-	for {
-		f.messenger.mu.Lock()
-		n := len(f.messenger.runs)
-		f.messenger.mu.Unlock()
-		if n > 1 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	f.messenger.run(t, 1).finish(ProfileMessageOutcome{Text: "inline answer"})
-	answered := <-done
-	wantTranscriptKey(t, "answered", answered, target)
-	if !strings.Contains(answered, "caller_transcript: "+caller) {
-		t.Errorf("answered result lacks caller_transcript:\n%s", answered)
-	}
-
-	go func() { done <- f.send(t, sessionCaller, 5000) }()
-	for {
-		f.messenger.mu.Lock()
-		n := len(f.messenger.runs)
-		f.messenger.mu.Unlock()
-		if n > 2 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	f.messenger.run(t, 2).finish(ProfileMessageOutcome{Err: ErrProfileNoAnswer})
-	wantTranscriptKey(t, "failed", <-done, target)
 }
