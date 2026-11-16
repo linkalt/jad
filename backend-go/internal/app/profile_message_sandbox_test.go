@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -90,5 +91,36 @@ func TestProfileMessagePlanConfinesTheTargetRun(t *testing.T) {
 	request.Environment = nil
 	if plan, err = messenger.Prepare(callerContext(t, f, context.Background()), request); err != nil || plan.(*profileMessagePlan).confine != nil {
 		t.Fatalf("an unsandboxed caller: %v", err)
+	}
+}
+
+func TestRunSandboxLSPIsolation(t *testing.T) {
+	originalSandbox := &sessionfs.SandboxSettings{Tools: []string{"lsp"}}
+	original := &sessionfs.NativeLSPSettings{Sandbox: originalSandbox, RequestTimeoutMs: 1234, MaxResults: 7,
+		Servers: []sessionfs.NativeLSPServer{{Name: "fake", Command: []string{"env"}, Extensions: []string{".fk"}, LanguageID: "fake"}}}
+	config := sessionfs.SessionConfig{ExtensionLSP: original, Sandbox: originalSandbox}
+	snapshot, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := &sessionfs.SandboxSettings{Tools: []string{"lsp"}}
+	excluded := &sessionfs.SandboxSettings{Tools: []string{"exec"}}
+	for _, sandbox := range []*sessionfs.SandboxSettings{covered, excluded, nil, covered} {
+		got := withRunSandbox(config, sandbox)
+		want := *original
+		want.Sandbox = nil
+		if sandbox == covered {
+			want.Sandbox = covered
+		}
+		if got.ExtensionLSP == original || !reflect.DeepEqual(got.ExtensionLSP, &want) || got.Sandbox != sandbox {
+			t.Fatalf("derived = %+v, want %+v", got.ExtensionLSP, want)
+		}
+		after, err := json.Marshal(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if config.ExtensionLSP != original || config.Sandbox != originalSandbox || string(after) != string(snapshot) {
+			t.Fatal("derived run mutated original LSP settings")
+		}
 	}
 }

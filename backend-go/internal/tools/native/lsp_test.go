@@ -84,7 +84,7 @@ func TestLSPWithAFakeServer(t *testing.T) {
 	wantAll(t, output, "main.fk:1:10  var é𝒳 = target")
 
 	output = callLSP(t, settings, root, map[string]any{"action": "references", "path": "main.fk", "line": 1, "column": 1})
-	wantAll(t, output, "results: 5", "truncated: only the first results are shown", "main.fk:3:1  BAD BAD")
+	wantAll(t, output, "results: 5", "truncated: only the first results are shown (setting: tools.extension.lsp.max_results)", "main.fk:3:1  BAD BAD")
 	if strings.Contains(output, "main.fk:4:1") {
 		t.Errorf("max_results 3 showed a fourth result:\n%s", output)
 	}
@@ -115,10 +115,17 @@ func TestLSPRefusalsAndServerFailures(t *testing.T) {
 		"column too far":   {map[string]any{"action": "hover", "path": "a.fk", "line": 1, "column": 9}, "error_code: column_out_of_range"},
 		"outside":          {map[string]any{"action": "symbols", "path": filepath.Join(t.TempDir(), "b.fk")}, "error_code: path_outside_workspace"},
 	} {
-		if output := callLSP(t, settings, root, test.arguments); !strings.Contains(output, test.want) {
+		output := callLSP(t, settings, root, test.arguments)
+		if !strings.Contains(output, test.want) {
 			t.Errorf("%s: missing %q in:\n%s", name, test.want, output)
 		}
+		if name == "no server" {
+			wantAll(t, output, "tools.extension.lsp.servers")
+		}
 	}
+	small := settings
+	small.MaxFileBytes = 1
+	wantAll(t, callLSP(t, small, root, map[string]any{"action": "symbols", "path": "a.fk"}), "error_code: size_limit", "tools.extension.lsp.max_file_bytes")
 	// A server that dies reports its stderr; the next call starts a new one.
 	output := callLSP(t, settings, root, map[string]any{"action": "hover", "path": "a.fk", "line": 2, "column": 1})
 	wantAll(t, output, "error_code: server_error", "exited", "fake crashed on purpose")
@@ -141,7 +148,7 @@ func TestLSPDiagnosticsWaitIsBounded(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(root, "q.fk"), []byte("SILENT\n"), 0o644)
 	started := time.Now()
 	output := callLSP(t, settings, root, map[string]any{"action": "diagnostics", "path": "q.fk"})
-	wantAll(t, output, "0 diagnostics", "published nothing new within 200 ms")
+	wantAll(t, output, "0 diagnostics", "published nothing new within 200 ms (setting: tools.extension.lsp.diagnostics_wait_ms)")
 	if elapsed := time.Since(started); elapsed < 200*time.Millisecond || elapsed > 5*time.Second {
 		t.Fatalf("waited %v", elapsed)
 	}
@@ -267,4 +274,24 @@ func jsonEqual(t *testing.T, a, b []byte) bool {
 		return false
 	}
 	return reflect.DeepEqual(left, right)
+}
+
+func TestLSPRequestTimeoutRemediation(t *testing.T) {
+	// No wall-clock race or external server: a request with no responder takes its context's
+	// timeout/cancellation branch, including the same extension-setting remediation.
+	stdin, err := os.CreateTemp(t.TempDir(), "requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close() })
+	client := &lspClient{stdin: stdin, pending: map[int64]chan lspResponse{}, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = client.request(ctx, "textDocument/hover", map[string]any{})
+	if err == nil || !strings.Contains(err.Error(), "textDocument/hover: no answer within the request timeout (setting: tools.extension.lsp.request_timeout_ms)") {
+		t.Fatalf("request error = %v", err)
+	}
+	if len(client.pending) != 0 {
+		t.Fatal("timed-out request retained its waiter")
+	}
 }
