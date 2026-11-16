@@ -58,6 +58,9 @@ type execHead struct {
 // (or the variable that a selector needs is not visible), 2 for a usage or validation error,
 // which is a head on stdout too. Stderr is for a failure to start at all.
 func runTranscriptExec(kind execTranscriptKind, args []string, streams commandStreams) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		return writeExecHelp(kind, streams.stdout)
+	}
 	raw, err := execInput(args, streams.stdin)
 	if err != nil {
 		return writeExecHead(streams, exitUsage, execHead{Error: "validation_failed", Msg: err.Error()})
@@ -211,12 +214,16 @@ func executeExecTool(tool tools.Tool, arguments map[string]any) (output string, 
 // are the caller's own: JAD_MESSAGES_FILE and JAD_MESSAGES_BACKUP_FILE, and the sub-agent
 // storage JAD_SUBAGENTS_DIR; a variable that is not set leaves its file empty.
 func newExecTranscriptTool(kind execTranscriptKind) (tools.Tool, error) {
+	return newExecTranscriptToolWithEnv(kind, os.Getenv)
+}
+
+func newExecTranscriptToolWithEnv(kind execTranscriptKind, getenv func(string) string) (tools.Tool, error) {
 	one, many, err := execTranscriptSettings()
 	if err != nil {
 		return tools.Tool{}, err
 	}
-	files := native.TranscriptFiles{Messages: os.Getenv("JAD_MESSAGES_FILE"), Backup: os.Getenv("JAD_MESSAGES_BACKUP_FILE")}
-	subagents := os.Getenv("JAD_SUBAGENTS_DIR")
+	files := native.TranscriptFiles{Messages: getenv("JAD_MESSAGES_FILE"), Backup: getenv("JAD_MESSAGES_BACKUP_FILE")}
+	subagents := getenv("JAD_SUBAGENTS_DIR")
 	port := execTranscriptPort{target: native.TranscriptTarget{
 		Session:     execTranscriptSession,
 		Profile:     execTranscriptProfile,

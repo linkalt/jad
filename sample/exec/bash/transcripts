@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# List own sub-agent runs (keys: path,filters,status,limit,cursor); line 1 = JSON head; see $JAD_EXECUTABLE transcript list --help
+# input: transcripts ['<json>'] (or exec input:{...} on stdin) | transcripts --help
+if [ -n "${JAD_EXECUTABLE:-}" ] && [ -f "$JAD_EXECUTABLE" ] && [ -x "$JAD_EXECUTABLE" ]; then
+  exec "$JAD_EXECUTABLE" transcript list "$@"
+fi
+printf '%s\n' '{"error":"context_unavailable","msg":"JAD_EXECUTABLE is not visible in this exec run (not configured or hidden by the sandbox)","use":"extension.transcripts"}'
+exit 1

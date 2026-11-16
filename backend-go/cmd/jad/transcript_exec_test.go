@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -558,5 +559,129 @@ func TestTranscriptExecPortAnswersOnlyTheOwnProfile(t *testing.T) {
 	}
 	if profiles, sessions := port.Candidates(t.Context(), own, ""); profiles != nil || sessions != nil {
 		t.Fatalf("candidates: %v %v", profiles, sessions)
+	}
+}
+
+type failOnReadReader struct{ t *testing.T }
+
+func (r failOnReadReader) Read([]byte) (int, error) {
+	r.t.Helper()
+	r.t.Error("stdin was read during --help")
+	return 0, io.EOF
+}
+
+func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T) {
+	for _, name := range []string{"JAD_MESSAGES_FILE", "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR", "JAD_WORKSPACE_DIR", "JAD_EXECUTABLE"} {
+		t.Setenv(name, "")
+	}
+	readTool, err := newExecTranscriptToolWithEnv(execRead, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	listTool, err := newExecTranscriptToolWithEnv(execList, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	readProps, err := execSchemaProperties(readTool.Definition.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readProps) != 10 {
+		t.Fatalf("expected 10 read schema properties, got %d", len(readProps))
+	}
+	listProps, err := execSchemaProperties(listTool.Definition.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listProps) != 5 {
+		t.Fatalf("expected 5 list schema properties, got %d", len(listProps))
+	}
+
+	cases := []struct {
+		subcommand string
+		props      []execSchemaProperty
+		want       []string
+	}{
+		{
+			subcommand: "read",
+			props:      readProps,
+			want: []string{
+				"usage: jad transcript read",
+				`turns:"-N"`,
+				"allow_*",
+				"path:<file>",
+				"$JAD_WORKSPACE_DIR",
+				"context_unavailable",
+				"extension.transcript",
+				"remote_unavailable_in_exec",
+				"</dev/null",
+				"Line 1",
+				"next",
+				"<turn.step>",
+				"Exit codes: 0",
+			},
+		},
+		{
+			subcommand: "list",
+			props:      listProps,
+			want: []string{
+				"usage: jad transcript list",
+				"allow_*",
+				"context_unavailable",
+				"extension.transcripts",
+				"remote_unavailable_in_exec",
+				"</dev/null",
+				"Line 1",
+				"next",
+				"<path> <status> <size> <active> <call> <agent>",
+				"Exit codes: 0",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		for _, flag := range []string{"--help", "-h"} {
+			t.Run(tc.subcommand+"/"+flag, func(t *testing.T) {
+				// Stdin is given as a blocking reader: --help must not read it.
+				var stdout, stderr bytes.Buffer
+				err := dispatchCommand([]string{"transcript", tc.subcommand, flag}, commandStreams{
+					stdin:  failOnReadReader{t: t},
+					stdout: &stdout,
+					stderr: &stderr,
+				})
+				if err != nil {
+					t.Fatalf("unexpected error: %v (stderr %q)", err, stderr.String())
+				}
+				if stderr.Len() != 0 {
+					t.Fatalf("stderr not empty: %q", stderr.String())
+				}
+				out := stdout.String()
+				if strings.ContainsRune(out, '\x1b') {
+					t.Fatalf("help contains ANSI escape:\n%s", out)
+				}
+				for _, prop := range tc.props {
+					if !strings.Contains(out, prop.name+" (") {
+						t.Errorf("missing property %q in help:\n%s", prop.name, out)
+					}
+					if !strings.Contains(out, prop.Description) {
+						t.Errorf("missing description for %q in help:\n%s", prop.name, out)
+					}
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(out, want) {
+						t.Errorf("missing %q in help:\n%s", want, out)
+					}
+				}
+
+				// Also verify with buffered stdin data (must exit 0, not complain about input).
+				withInput := runExec(t, `{"turns":"1"}`, tc.subcommand, flag)
+				if withInput.code != 0 || withInput.stdout != out {
+					t.Fatalf("with stdin: exit %d, differs=%v", withInput.code, withInput.stdout != out)
+				}
+			})
+		}
+		// --help with extra arguments is not the help branch; it validates/fails with exit 2.
+		extra := runExec(t, "", tc.subcommand, "--help", "extra")
+		extra.wantError(t, exitUsage, "validation_failed")
 	}
 }
