@@ -1,6 +1,8 @@
 package sessionfs
 
 import (
+	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -138,5 +140,90 @@ func TestCeilingComparesSandboxPathsCleaned(t *testing.T) {
 	}
 	if got := missingPathFrom([]string{"{workspace}"}, []string{"{workspace}/../etc"}); got != "{workspace}/../etc" {
 		t.Errorf("a climbing path must differ: %q", got)
+	}
+}
+
+func TestGlobalExtensionLSPPathsRebased(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "global")
+	original := layoutToolsetFile{
+		Native:    map[string]json.RawMessage{"lsp": json.RawMessage(`{"paths":{"deny":["native"]}}`), "exec": json.RawMessage(`{"env_file":"native.env","paths":{"deny":["exec"]}}`)},
+		Extension: map[string]json.RawMessage{"lsp": json.RawMessage(`{"paths":{"allow":["relative","/absolute","{workspace}/src"],"deny":[{"path":"denied","extra":true},42]},"env_file":"untouched.env","servers":{}}`), "other": json.RawMessage(`{"paths":{"deny":["untouched"]},"env_file":"untouched.env"}`)},
+		Hooks:     json.RawMessage(`{"env_file":"hook.env"}`),
+	}
+	before, _ := json.Marshal(original)
+	got := absoluteGlobalToolsetPaths(original, global)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(got.Extension["lsp"], &fields); err != nil {
+		t.Fatal(err)
+	}
+	var paths struct {
+		Allow []string          `json:"allow"`
+		Deny  []json.RawMessage `json:"deny"`
+	}
+	if err := json.Unmarshal(fields["paths"], &paths); err != nil {
+		t.Fatal(err)
+	}
+	// Match native normalization: policy paths do not expand workspace placeholders.
+	want := []string{filepath.Join(global, "relative"), "/absolute", filepath.Join(global, "{workspace}/src")}
+	if !slices.Equal(paths.Allow, want) {
+		t.Fatalf("allow = %q, want %q", paths.Allow, want)
+	}
+	var deny map[string]any
+	if err := json.Unmarshal(paths.Deny[0], &deny); err != nil {
+		t.Fatal(err)
+	}
+	if deny["path"] != filepath.Join(global, "denied") || deny["extra"] != true || string(paths.Deny[1]) != "42" {
+		t.Fatalf("deny = %s", fields["paths"])
+	}
+	if string(fields["env_file"]) != `"untouched.env"` || string(got.Extension["other"]) != string(original.Extension["other"]) {
+		t.Fatal("unrelated extension settings changed")
+	}
+	if !bytes.Contains(got.Native["lsp"], []byte(filepath.Join(global, "native"))) || !bytes.Contains(got.Native["exec"], []byte(filepath.Join(global, "native.env"))) || !bytes.Contains(got.Native["exec"], []byte(filepath.Join(global, "exec"))) || !bytes.Contains(got.Hooks, []byte(filepath.Join(global, "hook.env"))) {
+		t.Fatal("native or hook rewrites missing")
+	}
+	after, _ := json.Marshal(original)
+	if !bytes.Equal(before, after) {
+		t.Fatal("input was modified")
+	}
+	again := absoluteGlobalToolsetPaths(got, global)
+	if !bytes.Equal(again.Extension["lsp"], got.Extension["lsp"]) {
+		t.Fatal("extension paths rebased twice")
+	}
+	got.Extension["lsp"][0] = 'X'
+	if string(original.Extension["lsp"])[0] != '{' {
+		t.Fatal("rewritten raw message aliases input")
+	}
+	delete(got.Extension, "other")
+	if _, ok := original.Extension["other"]; !ok {
+		t.Fatal("rewritten extension map aliases input")
+	}
+}
+
+func TestGlobalExtensionLSPMalformedPathsUnchanged(t *testing.T) {
+	for _, raw := range []string{`null`, `[]`, `42`, `{"paths":null}`, `{"paths":42}`, `{"paths":{"allow":null}}`, `{}`} {
+		t.Run(raw, func(t *testing.T) {
+			input := layoutToolsetFile{Extension: map[string]json.RawMessage{"lsp": json.RawMessage(raw)}}
+			got := absoluteGlobalToolsetPaths(input, t.TempDir())
+			if string(got.Extension["lsp"]) != raw {
+				t.Fatalf("got %s, want unchanged %s", got.Extension["lsp"], raw)
+			}
+		})
+	}
+	if got := absoluteGlobalToolsetPaths(layoutToolsetFile{}, t.TempDir()); got.Extension != nil {
+		t.Fatal("nil extension changed")
+	}
+}
+
+func TestGlobalExtensionLSPArrayPathsRebased(t *testing.T) {
+	input := layoutToolsetFile{Extension: map[string]json.RawMessage{"lsp": json.RawMessage(`{"paths":[{"action":"deny","path":"private"}]}`)}}
+	global := t.TempDir()
+	got := absoluteGlobalToolsetPaths(input, global)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(got.Extension["lsp"], &fields); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := normalizeNativePathPolicy(fields["paths"], "/another/base", "paths")
+	if err != nil || !hasDenyRule(policy, filepath.Join(global, "private")) {
+		t.Fatalf("policy = %+v, err = %v", policy, err)
 	}
 }
