@@ -189,7 +189,7 @@ var earlyTools = []earlyTool{
 }
 
 // lateTools reserves the dependency-ordered tools constructed explicitly in buildCatalogSections,
-// and the extension transcript forms, which are reserved here ahead of their catalog build.
+// the extension transcript forms included (buildExtensionTranscripts, right after the native forms).
 // They participate in empty-config and configured-name queries only.
 var lateTools = []configuredTool{
 	{

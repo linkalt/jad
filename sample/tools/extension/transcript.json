@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "id": "extension.transcript",
+      "source": "extension",
+      "name": "transcript",
+      "description": "Prefer the exec helper `transcript`; load this for remote: reads, profiles without exec, or runs kept only in memory.\nRead a messages.jsonl transcript: your own by default, or the one path names. Two modes. Without step it lists one short line per step (turn.step, e.g. 3.2), oldest step first within the page; the first page holds the newest steps and a cursor continues with older ones: messages cut to a preview, tool calls with their arguments cut, ok or error and the result size; results and reasoning are not listed. With step it returns that step whole, paged by cursor.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "description": "With search: how many steps to list on each side of a match. Default 0.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cursor": {
+            "description": "Continue where the previous response stopped; use the cursor it gave. Not with turns, step or part.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "part": {
+            "description": "With step: both (default) is a tool call and its result and the text of a message; call is the call and messages only, result the results only, reasoning the reasoning steps only (they are never listed).",
+            "enum": [
+              "call",
+              "result",
+              "both",
+              "reasoning"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "description": "Which transcript to read; omit it for your own (a sub-agent reads its own run). profile:<category>/<name> is another profile in this session and profile:<session>/<category>/<name> one in another session; subagent:<run id> (sub_xxxxxxxx) is a run of your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id> a run of another profile; path:<file> is a file (only when tools.native.transcript.allow_path is true). remote:<name>/ before a profile: or subagent: path that names its session reads another JAD server (only when allow_remote is on; no file paths come back). The header of a read and a not-found error give the exact path to reuse.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "role": {
+            "description": "List mode: only steps of this role; tool is a tool call (with its result).",
+            "enum": [
+              "user",
+              "assistant",
+              "tool"
+            ],
+            "type": "string"
+          },
+          "search": {
+            "description": "List mode: only steps whose whole text (a call's arguments and result too) contains this, case-insensitive; the line shows only the preview.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "description": "messages (default) is the live transcript; backup is messages.backup.jsonl, the history before the last compaction.",
+            "enum": [
+              "messages",
+              "backup"
+            ],
+            "type": "string"
+          },
+          "step": {
+            "description": "Detail mode: read one step whole, 3.2 (turn 3, step 2), or a range 3.1-3.4, which comes back in transcript order, starting at its oldest step. Step numbers come from the list. Not with turns, role, tool, search or context.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tool": {
+            "description": "List mode: only calls of tools whose name matches; * and ? are wildcards (read, exec*).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "turns": {
+            "description": "List mode: which turns to list: 3, 3-7, -5 (the last five) or 12- (from turn 12). A turn is a user message and the answer to it. Default: every turn, a page at a time.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    }
+  ]
+}

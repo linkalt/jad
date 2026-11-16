@@ -109,6 +109,13 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		tool.Definition = definition
 		loaded = append(loaded, WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv))
 	}
+	// The extension forms of transcript and transcripts take the native forms' place (a profile sets
+	// one form of each name), bound, gated and hooked before the subagent tool's child pool is cut.
+	extensionTranscripts, err := buildExtensionTranscripts(config, definitions, messenger, subagentManager, lazy)
+	if err != nil {
+		return CatalogSections{}, err
+	}
+	loaded = append(loaded, extensionTranscripts...)
 	if config.NativeProfile != nil {
 		definition, err := requireNativeDefinition(config, definitions, "profile", profileToolID, profileInputSchema)
 		if err != nil {
@@ -450,12 +457,18 @@ type RemoteDirectories interface {
 // remoteDirectory resolves tools.native.profile_message.remotes: every name must have a valid
 // file in the session's remotes folder, so a typo is a configuration error, not a failed call.
 func remoteDirectory(config sessionfs.SessionConfig, tool string, names []string, messenger ProfileMessenger) (*remote.Directory, []string, error) {
+	return remoteDirectoryIn(config, "native", tool, names, messenger)
+}
+
+// remoteDirectoryIn is remoteDirectory for the tool's section of tools (native or extension), which
+// its errors name.
+func remoteDirectoryIn(config sessionfs.SessionConfig, section, tool string, names []string, messenger ProfileMessenger) (*remote.Directory, []string, error) {
 	if len(names) == 0 {
 		return nil, nil, nil
 	}
 	provider, ok := messenger.(RemoteDirectories)
 	if !ok || config.RemotesDir == "" {
-		return nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.native.%s.remotes needs a catalog-layout session with a remotes folder", config.SettingPath, tool)}
+		return nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.%s.%s.remotes needs a catalog-layout session with a remotes folder", config.SettingPath, section, tool)}
 	}
 	directory := provider.RemoteDirectory(config.RemotesDir)
 	// The one place a credential is chosen: the session's effective keys, by binding. Every
@@ -474,7 +487,7 @@ func remoteDirectory(config sessionfs.SessionConfig, tool string, names []string
 	for _, name := range names {
 		entry, err := directory.Entry(name)
 		if err != nil {
-			return nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.native.%s.remotes names remote %q: %v (remotes in %s: %s)", config.SettingPath, tool, name, remoteProblem(name, err), config.RemotesDir, strings.Join(have, ", "))}
+			return nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.%s.%s.remotes names remote %q: %v (remotes in %s: %s)", config.SettingPath, section, tool, name, remoteProblem(name, err), config.RemotesDir, strings.Join(have, ", "))}
 		}
 		// A binding this session has no key for is listed but cannot be used: it is left out of
 		// the tool, which answers unknown_remote for it (jad check warns about it).

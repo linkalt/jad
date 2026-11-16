@@ -185,3 +185,37 @@ func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
 		t.Fatalf("the nested subagent call started %d children, want 1", len(launcher.requests))
 	}
 }
+
+// The late-built extension forms of transcript and transcripts, unlike the native ones, are lazy when
+// an entry names them: they are lazy rows, the set binds them, a direct call is refused and a load_tool
+// run reaches them. The run executes the catalog's copy (hooks around the gate), so the tool's pre_tool
+// hook fires once per run and once per refused direct call, never twice.
+func TestLateExtensionTranscriptIsLazyAndHookedOnce(t *testing.T) {
+	for _, name := range []string{"transcript", "transcripts"} {
+		t.Run(name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "fires")
+			config := extensionTranscriptFixture(t, []string{name})
+			config.Hooks = eventSettings([]sessionfs.ToolEventHook{eventHook("log", name, "echo fired >> "+marker)}, nil)
+			set := tools.NewLazySet([]string{name}, 256, nil)
+			catalog := buildExtensionTranscriptCatalog(t, config, set)
+			if row, found := routeRow(catalog, name); !found || !row.Lazy || row.Source != "extension" {
+				t.Fatalf("%s row = %+v (found %v), want a lazy extension row", name, row, found)
+			}
+			if entries := set.Entries(); len(entries) != 1 || entries[0].Tool.Definition.Name != name {
+				t.Fatalf("the set bound %v, want %s alone", entries, name)
+			}
+			if via := executeThroughLoadTool(t, catalog, name, `{}`); strings.Contains(via, "lazy_tool_not_loaded") || strings.Contains(via, "is not a lazy tool") {
+				t.Fatalf("load_tool run of the lazy %s: %s", name, via)
+			}
+			if got := countLines(t, marker); got != 1 {
+				t.Fatalf("pre_tool fired %d times for one load_tool run, want 1", got)
+			}
+			if direct := executeNamedCall(t, catalog, name, `{}`); !strings.Contains(direct, "lazy_tool_not_loaded") {
+				t.Fatalf("a direct call of the lazy %s ran: %s", name, direct)
+			}
+			if got := countLines(t, marker); got != 2 {
+				t.Fatalf("pre_tool fired %d times after a run and a refused direct call, want 2", got)
+			}
+		})
+	}
+}
