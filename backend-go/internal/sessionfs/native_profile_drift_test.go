@@ -28,6 +28,11 @@ func TestProfileSettingsMirrorTranscriptsKeysAndSchema(t *testing.T) {
 							Properties map[string]json.RawMessage `json:"properties"`
 						} `json:"properties"`
 					} `json:"native"`
+					Extension struct {
+						Properties map[string]struct {
+							Properties map[string]json.RawMessage `json:"properties"`
+						} `json:"properties"`
+					} `json:"extension"`
 				} `json:"properties"`
 			} `json:"tools"`
 		} `json:"properties"`
@@ -36,11 +41,13 @@ func TestProfileSettingsMirrorTranscriptsKeysAndSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	native := schema.Properties.Tools.Properties.Native.Properties
+	extension := schema.Properties.Tools.Properties.Extension.Properties
 	for _, key := range shared {
-		for _, section := range []string{"profile", "transcripts"} {
-			if _, ok := native[section].Properties[key]; !ok {
-				t.Fatalf("setting.schema.json tools.native.%s lacks %s", section, key)
-			}
+		if _, ok := native["profile"].Properties[key]; !ok {
+			t.Fatalf("setting.schema.json tools.native.profile lacks %s", key)
+		}
+		if _, ok := extension["transcripts"].Properties[key]; !ok {
+			t.Fatalf("setting.schema.json tools.extension.transcripts lacks %s", key)
 		}
 	}
 	if len(native["profile"].Properties) != len(shared) {

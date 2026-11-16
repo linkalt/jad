@@ -52,15 +52,15 @@ func TestProfileSchemaNamesSelfInBothCopies(t *testing.T) {
 // only this catches a stale sample); this pins them so an edit to one shows up here.
 func TestProfileTranscriptsAndExecManifestsMatchTheGoSchemas(t *testing.T) {
 	for _, tc := range []struct {
-		file   string
-		schema json.RawMessage
+		dir, file string
+		schema    json.RawMessage
 	}{
-		{"profile.json", profileInputSchema},
-		{"transcripts.json", transcriptsInputSchema},
-		{"exec.json", execInputSchema},
-		{"profile_message.json", profileMessageInputSchema},
+		{"native", "profile.json", profileInputSchema},
+		{"extension", "transcripts.json", transcriptsInputSchema},
+		{"native", "exec.json", execInputSchema},
+		{"native", "profile_message.json", profileMessageInputSchema},
 	} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "native", tc.file))
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", tc.dir, tc.file))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,11 +68,11 @@ func TestProfileTranscriptsAndExecManifestsMatchTheGoSchemas(t *testing.T) {
 			Tools []tools.Definition `json:"tools"`
 		}
 		if err := json.Unmarshal(data, &document); err != nil || len(document.Tools) != 1 {
-			t.Fatalf("%s: %v, %d tools", tc.file, err, len(document.Tools))
+			t.Fatalf("%s/%s: %v, %d tools", tc.dir, tc.file, err, len(document.Tools))
 		}
 		same, err := sameJSON(document.Tools[0].InputSchema, tc.schema)
 		if err != nil || !same {
-			t.Errorf("sample/tools/native/%s inputSchema differs from the in-code schema (err %v)", tc.file, err)
+			t.Errorf("sample/tools/%s/%s inputSchema differs from the in-code schema (err %v)", tc.dir, tc.file, err)
 		}
 	}
 }

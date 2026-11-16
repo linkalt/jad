@@ -1462,155 +1462,6 @@
               },
               "unevaluatedProperties": false
             },
-            "transcript": {
-              "type": "object",
-              "description": "Go backend only. Reads messages.jsonl transcripts as bounded text: the session's own, another profile's or session's, or a sub-agent run's. Read-only: the tool opens the file for reading and never repairs or writes it. It has no paths key; a path read follows session_files.paths. Off unless this key is present. Needs transcript in tool_definition_paths.",
-              "properties": {
-                "response_max_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10485760,
-                  "default": 65536,
-                  "description": "Largest response; a longer one is cut and the result says so."
-                },
-                "preview_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65536,
-                  "default": 200,
-                  "description": "List mode: most bytes of a user or assistant text shown on its line; a longer text is cut in the middle."
-                },
-                "value_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65536,
-                  "default": 80,
-                  "description": "List mode: most bytes of each argument value of a tool call shown on its line; a longer value is cut in the middle, the keys stay whole."
-                },
-                "max_list_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 5000,
-                  "default": 100,
-                  "description": "List mode: most steps one call lists."
-                },
-                "max_detail_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10485760,
-                  "default": 16384,
-                  "description": "Detail mode: most bytes of a step one call returns; the rest is paged with a cursor."
-                },
-                "index_cache_entries": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 4096,
-                  "default": 32,
-                  "description": "How many transcripts' turn tables the server keeps between calls (16 bytes per turn), so a call parses only what was appended since the last one. A table is dropped when the file's first line or the bytes before its end change (compaction, reset). 0 parses the whole file every call."
-                },
-                "line_max_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 268435456,
-                  "default": 16777216,
-                  "description": "Longest transcript line the reader accepts; a longer line is skipped and reported."
-                },
-                "scan_max_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 4294967296,
-                  "default": 268435456,
-                  "description": "Most bytes one call scans."
-                },
-                "suggest_max": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 500,
-                  "default": 20,
-                  "description": "Most names a not-found error lists as the nearest valid profiles, sessions or sub-agent runs."
-                },
-                "timeout_ms": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 21600000,
-                  "default": 30000,
-                  "description": "Longest one call may run, at most 6 hours."
-                },
-                "allow_other_sessions": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the caller's own session."
-                },
-                "allow_other_reasoning": {
-                  "type": "boolean",
-                  "default": false,
-                  "description": "true shows another session's reasoning in step detail; false refuses it with reasoning_denied. Reasoning is private planning."
-                },
-                "allow_other_profiles": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the caller's own profile."
-                },
-                "allow_children": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false refuses the tool to a sub-agent."
-                },
-                "allow_path": {
-                  "type": "boolean",
-                  "default": false,
-                  "description": "true lets a call name a transcript file by path; the path must pass the read path rules."
-                },
-                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool read the transcripts of other JAD servers on the remotes named in remotes (remote:<name>/profile:<session>/<category>/<name>, remote:<name>/subagent:<run id>, remote:<name>/session:<id>). Off by default. The remote's own token must also allow transcripts there; the remote shortens the output itself and shows no file path."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
-              },
-              "additionalProperties": false
-            },
-            "transcripts": {
-              "type": "object",
-              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by the profile tool), each with the path to give transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. Off unless this key is present. Needs transcripts in tool_definition_paths.",
-              "properties": {
-                "max_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 500,
-                  "default": 50,
-                  "description": "Most items in one response; a call's limit may only lower it."
-                },
-                "scan_max_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 50000,
-                  "default": 2000,
-                  "description": "Most candidate items one call examines; a listing with more fails and asks for filters. Not below max_entries."
-                },
-                "timeout_ms": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 21600000,
-                  "default": 30000,
-                  "description": "Time limit of one call, at most 6 hours."
-                },
-                "allow_other_sessions": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false lists only the calling session."
-                },
-                "allow_other_profiles": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false lists only the calling profile and its sub-agent runs."
-                },
-                "allow_children": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false refuses the tool to a sub-agent."
-                },
-                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool list the transcripts of other JAD servers on the remotes named in remotes (remote:<name>/profile:<session>/<category>/<name>, remote:<name>/subagent:<run id>, remote:<name>/session:<id>). Off by default. The remote's own token must also allow transcripts there; the remote shortens the output itself and shows no file path."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
-              },
-              "additionalProperties": false
-            },
             "profile": {
               "type": "object",
               "description": "Go backend only. Lists the profiles of a session and what each holds (its context tokens), and compacts or resets one: the actions are the profile tool's list, info, compact and reset. Compact and reset go through the same maintenance the HTTP routes use; reset is refused while a run of the target is active, and compact waits for it to end. A sub-agent may not use them, and a profile may not act on itself from inside its own run. allow_other_sessions and allow_other_profiles limit what the tool reaches outside the caller, for every action. Off unless this key is present. Needs profile in tool_definition_paths.",
@@ -2098,7 +1949,7 @@
         },
         "extension": {
           "type": "object",
-          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the transcript and transcripts tools in their extension form, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
+          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the transcript and transcripts tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
           "properties": {
             "web_search": {
                 "type": "object",
@@ -2212,12 +2063,153 @@
               "unevaluatedProperties": false
             },
             "transcript": {
-              "$ref": "#/properties/tools/properties/native/properties/transcript",
-              "description": "Go backend only. The transcript tool as an extension tool: the same reader, keys, defaults and ranges as tools.native.transcript (key by key, see there). Unlike the native form it can be lazy: list transcript in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Exclusive with tools.native.transcript: configuring both is a config error. Off unless this key is present. Needs extension.transcript in tool_definition_paths (sample/tools/extension/transcript.json)."
+              "type": "object",
+              "description": "Go backend only. Reads messages.jsonl transcripts as bounded text: the session's own, another profile's or session's, or a sub-agent run's. Read-only: the tool opens the file for reading and never repairs or writes it. It has no paths key; a path read follows session_files.paths. It can be lazy: list transcript in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcript in tool_definition_paths (sample/tools/extension/transcript.json).",
+              "properties": {
+                "response_max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760,
+                  "default": 65536,
+                  "description": "Largest response; a longer one is cut and the result says so."
+                },
+                "preview_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65536,
+                  "default": 200,
+                  "description": "List mode: most bytes of a user or assistant text shown on its line; a longer text is cut in the middle."
+                },
+                "value_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65536,
+                  "default": 80,
+                  "description": "List mode: most bytes of each argument value of a tool call shown on its line; a longer value is cut in the middle, the keys stay whole."
+                },
+                "max_list_entries": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5000,
+                  "default": 100,
+                  "description": "List mode: most steps one call lists."
+                },
+                "max_detail_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760,
+                  "default": 16384,
+                  "description": "Detail mode: most bytes of a step one call returns; the rest is paged with a cursor."
+                },
+                "index_cache_entries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4096,
+                  "default": 32,
+                  "description": "How many transcripts' turn tables the server keeps between calls (16 bytes per turn), so a call parses only what was appended since the last one. A table is dropped when the file's first line or the bytes before its end change (compaction, reset). 0 parses the whole file every call."
+                },
+                "line_max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 268435456,
+                  "default": 16777216,
+                  "description": "Longest transcript line the reader accepts; a longer line is skipped and reported."
+                },
+                "scan_max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4294967296,
+                  "default": 268435456,
+                  "description": "Most bytes one call scans."
+                },
+                "suggest_max": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500,
+                  "default": 20,
+                  "description": "Most names a not-found error lists as the nearest valid profiles, sessions or sub-agent runs."
+                },
+                "timeout_ms": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 21600000,
+                  "default": 30000,
+                  "description": "Longest one call may run, at most 6 hours."
+                },
+                "allow_other_sessions": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false limits the tool to the caller's own session."
+                },
+                "allow_other_reasoning": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "true shows another session's reasoning in step detail; false refuses it with reasoning_denied. Reasoning is private planning."
+                },
+                "allow_other_profiles": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false limits the tool to the caller's own profile."
+                },
+                "allow_children": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false refuses the tool to a sub-agent."
+                },
+                "allow_path": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "true lets a call name a transcript file by path; the path must pass the read path rules."
+                },
+                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool read the transcripts of other JAD servers on the remotes named in remotes (remote:<name>/profile:<session>/<category>/<name>, remote:<name>/subagent:<run id>, remote:<name>/session:<id>). Off by default. The remote's own token must also allow transcripts there; the remote shortens the output itself and shows no file path."},
+                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
+              },
+              "additionalProperties": false
             },
             "transcripts": {
-              "$ref": "#/properties/tools/properties/native/properties/transcripts",
-              "description": "Go backend only. The transcripts tool as an extension tool: the same lister, keys, defaults and ranges as tools.native.transcripts (key by key, see there). Unlike the native form it can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Exclusive with tools.native.transcripts: configuring both is a config error. Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json)."
+              "type": "object",
+              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by the profile tool), each with the path to give transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. It can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json).",
+              "properties": {
+                "max_entries": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500,
+                  "default": 50,
+                  "description": "Most items in one response; a call's limit may only lower it."
+                },
+                "scan_max_entries": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50000,
+                  "default": 2000,
+                  "description": "Most candidate items one call examines; a listing with more fails and asks for filters. Not below max_entries."
+                },
+                "timeout_ms": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 21600000,
+                  "default": 30000,
+                  "description": "Time limit of one call, at most 6 hours."
+                },
+                "allow_other_sessions": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false lists only the calling session."
+                },
+                "allow_other_profiles": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false lists only the calling profile and its sub-agent runs."
+                },
+                "allow_children": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false refuses the tool to a sub-agent."
+                },
+                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool list the transcripts of other JAD servers on the remotes named in remotes (remote:<name>/profile:<session>/<category>/<name>, remote:<name>/subagent:<run id>, remote:<name>/session:<id>). Off by default. The remote's own token must also allow transcripts there; the remote shortens the output itself and shows no file path."},
+                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

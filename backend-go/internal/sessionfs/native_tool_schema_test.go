@@ -181,13 +181,24 @@ func TestExecAndReadImageSchemaKeysMatchTheLoader(t *testing.T) {
 	if strings.Join(decideSystemoneKeys, ",") != strings.Join(wantDecideSystemone, ",") {
 		t.Errorf("decide_systemone schema keys\n  %v\nloader accepts\n  %v", decideSystemoneKeys, wantDecideSystemone)
 	}
-	for tool, want := range map[string][]string{"exec": nativeExecKeys, "load_tool": nativeLoadToolKeys, "read_image": nativeReadImageKeys, "profile_message": nativeProfileMessageKeys, "tool_smith": nativeToolSmithKeys, "transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys} {
+	for tool, want := range map[string][]string{"exec": nativeExecKeys, "load_tool": nativeLoadToolKeys, "read_image": nativeReadImageKeys, "profile_message": nativeProfileMessageKeys, "tool_smith": nativeToolSmithKeys} {
 		got := flattenSchemaKeys(native[tool].(map[string]any), defs)
 		sort.Strings(got)
 		want = append([]string(nil), want...)
 		sort.Strings(want)
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("%s schema keys\n  %v\nloader accepts\n  %v", tool, got, want)
+		}
+	}
+	// The transcript and transcripts keys are written in the extension block; the key lists
+	// are the ones the shared readers accept.
+	for tool, want := range map[string][]string{"transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys} {
+		got := flattenSchemaKeys(extensionBlock[tool].(map[string]any), defs)
+		sort.Strings(got)
+		want = append([]string(nil), want...)
+		sort.Strings(want)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("extension %s schema keys\n  %v\nloader accepts\n  %v", tool, got, want)
 		}
 	}
 }

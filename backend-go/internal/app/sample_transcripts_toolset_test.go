@@ -135,23 +135,21 @@ func sentRequestTools(t *testing.T, f *layoutFixture, n int) (names []string, co
 	return names, string(body)
 }
 
-// transcriptSchemaBytes are the compact input schemas of the native and the extension definitions of
-// transcript and transcripts: the bytes a tools array holds when it carries either tool.
+// transcriptSchemaBytes are the compact input schemas of the extension definitions of transcript and
+// transcripts: the bytes a tools array holds when it carries either tool.
 func transcriptSchemaBytes(t *testing.T) []string {
 	t.Helper()
 	var schemas []string
-	for _, source := range []string{"native", "extension"} {
-		for _, name := range []string{"transcript", "transcripts"} {
-			document := readSampleJSON(t, "tools", source, name+".json")
-			schema, err := json.Marshal(document["tools"].([]any)[0].(map[string]any)["inputSchema"])
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.HasPrefix(schema, []byte(`{"`)) || len(schema) < 200 {
-				t.Fatalf("%s %s: input schema is %d bytes, not a schema", source, name, len(schema))
-			}
-			schemas = append(schemas, string(schema))
+	for _, name := range []string{"transcript", "transcripts"} {
+		document := readSampleJSON(t, "tools", "extension", name+".json")
+		schema, err := json.Marshal(document["tools"].([]any)[0].(map[string]any)["inputSchema"])
+		if err != nil {
+			t.Fatal(err)
 		}
+		if !bytes.HasPrefix(schema, []byte(`{"`)) || len(schema) < 200 {
+			t.Fatalf("extension %s: input schema is %d bytes, not a schema", name, len(schema))
+		}
+		schemas = append(schemas, string(schema))
 	}
 	return schemas
 }

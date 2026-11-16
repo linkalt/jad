@@ -18,8 +18,6 @@ import (
 var (
 	sampleExtensionTranscriptManifest  = filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "transcript.json")
 	sampleExtensionTranscriptsManifest = filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "transcripts.json")
-	sampleNativeTranscriptManifest     = filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "transcript.json")
-	sampleNativeTranscriptsManifest    = filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "transcripts.json")
 )
 
 // extensionTranscriptFixture is a session whose own transcript holds two turns, and the config that
@@ -108,34 +106,32 @@ func schemaLazySummaryBytes(t *testing.T) int {
 	return property.Default
 }
 
-// Test 1: the sample extension definitions are the native ones with one pointer line in front: the
-// inputSchema is the compiled native schema, the description after the first line is the native
+// Test 1: the sample extension definitions are the in-code description with one pointer line in front:
+// the inputSchema is the compiled Go schema, the description after the first line is the Go
 // description verbatim, and the pointer line is the lazy summary uncut at the default budget.
-func TestExtensionTranscriptDefinitionsMirrorTheNativeOnes(t *testing.T) {
-	definitions, err := loadDefinitions([]string{sampleExtensionTranscriptManifest, sampleExtensionTranscriptsManifest, sampleNativeTranscriptManifest, sampleNativeTranscriptsManifest})
+func TestExtensionTranscriptDefinitionsMatchTheGoOnes(t *testing.T) {
+	definitions, err := loadDefinitions([]string{sampleExtensionTranscriptManifest, sampleExtensionTranscriptsManifest})
 	if err != nil {
 		t.Fatal(err)
 	}
 	budget := schemaLazySummaryBytes(t)
 	for _, form := range []struct {
-		name, id, nativeID string
-		schema             json.RawMessage
+		name, id, description string
+		schema                json.RawMessage
 	}{
-		{"transcript", extensionTranscriptToolID, transcriptToolID, transcriptInputSchema},
-		{"transcripts", extensionTranscriptsToolID, transcriptsToolID, transcriptsInputSchema},
+		{"transcript", extensionTranscriptToolID, transcriptDescription, transcriptInputSchema},
+		{"transcripts", extensionTranscriptsToolID, transcriptsDescription, transcriptsInputSchema},
 	} {
-		extension, native := definitions[form.id], definitions[form.nativeID]
+		extension := definitions[form.id]
 		if extension.Name != form.name || extension.Source != "extension" {
 			t.Fatalf("%s: name %q source %q", form.id, extension.Name, extension.Source)
 		}
-		for _, schema := range []json.RawMessage{form.schema, native.InputSchema} {
-			if same, err := sameJSON(extension.InputSchema, schema); err != nil || !same {
-				t.Fatalf("%s inputSchema differs from the native schema (%v)", form.id, err)
-			}
+		if same, err := sameJSON(extension.InputSchema, form.schema); err != nil || !same {
+			t.Fatalf("%s inputSchema differs from the Go schema (%v)", form.id, err)
 		}
 		pointer, tail, found := strings.Cut(extension.Description, "\n")
-		if !found || tail != native.Description {
-			t.Fatalf("%s description tail is not the native description:\n%q\nwant\n%q", form.id, tail, native.Description)
+		if !found || tail != form.description {
+			t.Fatalf("%s description tail is not the Go description:\n%q\nwant\n%q", form.id, tail, form.description)
 		}
 		if pointer == "" || strings.TrimSpace(pointer) != pointer || len(pointer) > budget {
 			t.Fatalf("%s pointer line %q (%d bytes) must be trimmed and fit the default summary budget %d", form.id, pointer, len(pointer), budget)
@@ -281,7 +277,7 @@ func TestExtensionTranscriptWithoutALazyEntryIsEager(t *testing.T) {
 // that do not hold it, the catalog fails with the missing-definition error; with it the tool builds.
 func TestExtensionTranscriptNeedsItsDefinition(t *testing.T) {
 	for _, form := range []string{"transcript", "transcripts"} {
-		for _, paths := range [][]string{nil, {sampleLoadToolManifest, sampleNativeTranscriptManifest, sampleNativeTranscriptsManifest}} {
+		for _, paths := range [][]string{nil, {sampleLoadToolManifest}} {
 			config := extensionTranscriptFixture(t, nil)
 			if form == "transcript" {
 				config.ExtensionTranscripts = nil

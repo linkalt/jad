@@ -68,6 +68,15 @@ func TestProfileSchemaBoundsMatchTheLoader(t *testing.T) {
 							} `json:"properties"`
 						} `json:"properties"`
 					} `json:"native"`
+					Extension struct {
+						Properties map[string]struct {
+							Properties map[string]struct {
+								Minimum *int64 `json:"minimum"`
+								Maximum *int64 `json:"maximum"`
+								Default any    `json:"default"`
+							} `json:"properties"`
+						} `json:"properties"`
+					} `json:"extension"`
 				} `json:"properties"`
 			} `json:"tools"`
 		} `json:"properties"`
@@ -76,24 +85,28 @@ func TestProfileSchemaBoundsMatchTheLoader(t *testing.T) {
 		t.Fatal(err)
 	}
 	native := schema.Properties.Tools.Properties.Native.Properties
+	extension := schema.Properties.Tools.Properties.Extension.Properties
 	for _, check := range []struct {
-		tool   string
-		bounds map[string]struct{ fallback, min, max int64 }
+		part, tool string
+		bounds     map[string]struct{ fallback, min, max int64 }
 	}{
-		{"profile", map[string]struct{ fallback, min, max int64 }{
+		{"native", "profile", map[string]struct{ fallback, min, max int64 }{
 			"max_entries":      {defaultNativeProfileMaxEntries, 1, maxNativeProfileMaxEntries},
 			"scan_max_entries": {defaultNativeProfileScanMaxEntries, 1, maxNativeProfileScanMaxEntries},
 		}},
-		{"transcripts", map[string]struct{ fallback, min, max int64 }{
+		{"extension", "transcripts", map[string]struct{ fallback, min, max int64 }{
 			"max_entries":      {defaultNativeTranscriptsMaxEntries, 1, maxNativeTranscriptsMaxEntries},
 			"scan_max_entries": {defaultNativeTranscriptsScanMaxEntries, 1, maxNativeTranscriptsScanMaxEntries},
 		}},
 	} {
 		section := native[check.tool].Properties
+		if check.part == "extension" {
+			section = extension[check.tool].Properties
+		}
 		for name, want := range check.bounds {
 			field, ok := section[name]
 			if !ok || field.Minimum == nil || field.Maximum == nil || *field.Minimum != want.min || *field.Maximum != want.max || field.Default != float64(want.fallback) {
-				t.Errorf("%s schema %s = %+v, loader wants default %d within [%d, %d]", check.tool, name, field, want.fallback, want.min, want.max)
+				t.Errorf("%s.%s schema %s = %+v, loader wants default %d within [%d, %d]", check.part, check.tool, name, field, want.fallback, want.min, want.max)
 			}
 		}
 	}
