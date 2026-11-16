@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"jad/backend-go/internal/session"
 )
 
 const profileMessageSource = "profile_message"
@@ -72,6 +74,14 @@ type ProfileRunStarter interface {
 type ProfileRun struct {
 	run   *activeRun
 	final json.RawMessage
+}
+
+// ModelSelection returns a value copy of the run's prepared primary-model
+// identity. It is unavailable before preparation and retained after the run ends.
+func (p *ProfileRun) ModelSelection() (session.ModelSelection, bool) {
+	p.run.mu.Lock()
+	defer p.run.mu.Unlock()
+	return p.run.modelSelection, p.run.modelSelectionKnown
 }
 
 func (p *ProfileRun) Done() <-chan struct{}  { return p.run.done }

@@ -149,6 +149,12 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	r.config = prepared.config
 	r.taskStore, r.recordsStore = prepared.taskStore, prepared.recordsStore
 	options.ToolExecution.Run = buildProfileRunInfo(r.config, r.layout, r.requestedModel)
+	if options.OnModelSelected != nil {
+		model := options.ToolExecution.Run.Model
+		options.OnModelSelected(session.ModelSelection{
+			File: model.File, Effort: model.Effort, Own: r.config.OwnModel(model.File),
+		})
+	}
 	options.ToolExecution.Round = nil
 	options.PersistedInput = persisted
 	options.ToolCatalog = prepared.toolCatalog

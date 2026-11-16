@@ -101,7 +101,8 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 				logger.Warn("failed to publish steering message", slog.Any("error", err))
 			}
 		},
-		OnSteerDropped: func(inputs []json.RawMessage) { publishSteerDropped(run, inputs, logger) },
+		OnModelSelected: run.setModelSelection,
+		OnSteerDropped:  func(inputs []json.RawMessage) { publishSteerDropped(run, inputs, logger) },
 		OnTurnStarted: func(partialContentPath string) {
 			run.setPartialContentPath(partialContentPath)
 		},

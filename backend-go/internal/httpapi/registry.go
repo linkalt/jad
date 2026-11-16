@@ -322,6 +322,11 @@ type activeRun struct {
 	subscribers        map[*eventQueue]struct{}
 	done               chan struct{}
 
+	// The prepared primary model's value-only snapshot, private to this run and
+	// retained after termination. Guarded by mu; not part of registry JSON.
+	modelSelection      session.ModelSelection
+	modelSelectionKnown bool
+
 	// interactionSeq is the newest broker transition applied per interaction id. Guarded by mu.
 	interactionSeq map[string]uint64
 
@@ -747,6 +752,13 @@ func (r *activeRun) setContentCache(cache *runContentCache) {
 	r.mu.Lock()
 	r.content = cache
 	r.mu.Unlock()
+}
+
+func (r *activeRun) setModelSelection(selection session.ModelSelection) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.modelSelection = selection
+	r.modelSelectionKnown = true
 }
 
 func (r *activeRun) setPartialContentPath(path string) {

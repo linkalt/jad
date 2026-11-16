@@ -120,6 +120,14 @@ type HookReport struct {
 // commands were not run because the run reached a cap (OnStopSkipped).
 const StopSkippedTrigger = "cap_reached"
 
+// ModelSelection is the primary model selected by a prepared run. It contains only
+// identity metadata, not the resolved configuration or credentials.
+type ModelSelection struct {
+	File   string
+	Effort string
+	Own    bool
+}
+
 type RunOptions struct {
 	TurnID string
 	// OnHookReport receives each run hook report as it happens; nil drops them (they are
@@ -127,6 +135,9 @@ type RunOptions struct {
 	OnHookReport  func(HookReport)
 	OnEvent       responses.EventHandler
 	OnTurnStarted func(partialContentPath string)
+	// OnModelSelected runs once after successful model and tool preparation, when
+	// the run's primary model is known. Nil drops the notification.
+	OnModelSelected func(ModelSelection)
 	// OnInputAccepted runs once the user input is stored, before anything that
 	// can still fail, so a caller knows which turn and message a later failure
 	// belongs to. A caller that calls PersistInput itself fires it too.
