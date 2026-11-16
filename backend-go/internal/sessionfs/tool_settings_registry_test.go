@@ -30,8 +30,6 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"native", "subagent", "NativeSubagent"},
 	{"native", "profile_message", "NativeProfileMessage"},
 	{"native", "tool_smith", "NativeToolSmith"},
-	{"native", "transcript", "NativeTranscript"},
-	{"native", "transcripts", "NativeTranscripts"},
 	{"extension", "transcript", "ExtensionTranscript"},
 	{"extension", "transcripts", "ExtensionTranscripts"},
 	{"native", "profile", "NativeProfile"},

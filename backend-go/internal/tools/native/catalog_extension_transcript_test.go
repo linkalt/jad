@@ -43,11 +43,8 @@ func extensionTranscriptFixture(t *testing.T, lazy []string) sessionfs.SessionCo
 	}
 }
 
-// nativeTwin is the same session with the native forms in place of the extension forms and no lazy entry.
-func nativeTwin(config sessionfs.SessionConfig) sessionfs.SessionConfig {
-	config.NativeTranscript, config.NativeTranscripts = config.ExtensionTranscript, config.ExtensionTranscripts
-	config.ExtensionTranscript, config.ExtensionTranscripts = nil, nil
-	config.ToolDefinitionPaths = []string{sampleNativeTranscriptManifest, sampleNativeTranscriptsManifest, sampleLoadToolManifest}
+// eagerTwin is the same session with no lazy entry, so the extension forms are ordinary tools.
+func eagerTwin(config sessionfs.SessionConfig) sessionfs.SessionConfig {
 	config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{SummaryBytes: 256, LoadMax: 16}
 	return config
 }
@@ -191,11 +188,11 @@ func functionCallOutput(t *testing.T, raw string) string {
 }
 
 // Test 3: a direct call of a lazy extension form is refused; load_tool run answers byte for byte what
-// the native form answers to the same call on the same transcript (the per-call content token aside).
-func TestLazyExtensionTranscriptRunsLikeTheNativeForm(t *testing.T) {
+// the eager form answers to the same call on the same transcript (the per-call content token aside).
+func TestLazyExtensionTranscriptRunsLikeTheEagerForm(t *testing.T) {
 	config := extensionTranscriptFixture(t, []string{"transcript", "transcripts"})
 	catalog := buildExtensionTranscriptCatalog(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
-	native := buildExtensionTranscriptCatalog(t, nativeTwin(config), tools.NewLazySet(nil, 256, nil))
+	eager := buildExtensionTranscriptCatalog(t, eagerTwin(config), tools.NewLazySet(nil, 256, nil))
 	calls := []struct{ name, arguments string }{
 		{"transcript", `{}`},
 		{"transcript", `{"step":"2.1"}`},
@@ -209,9 +206,9 @@ func TestLazyExtensionTranscriptRunsLikeTheNativeForm(t *testing.T) {
 			t.Fatalf("a direct call of the lazy %s ran: %s", call.name, direct)
 		}
 		via := functionCallOutput(t, executeThroughLoadTool(t, catalog, call.name, call.arguments))
-		want := functionCallOutput(t, executeNamedCall(t, native, call.name, call.arguments))
+		want := functionCallOutput(t, executeNamedCall(t, eager, call.name, call.arguments))
 		if via != want {
-			t.Fatalf("load_tool run %s %s differs from the native form:\n%s\nwant\n%s", call.name, call.arguments, via, want)
+			t.Fatalf("load_tool run %s %s differs from the eager form:\n%s\nwant\n%s", call.name, call.arguments, via, want)
 		}
 	}
 	if out := functionCallOutput(t, executeThroughLoadTool(t, catalog, "transcript", `{"step":"2.1"}`)); !strings.Contains(out, `{"path":"a.go"}`) {
@@ -280,20 +277,6 @@ func TestExtensionTranscriptWithoutALazyEntryIsEager(t *testing.T) {
 	}
 }
 
-// Test 7: a config built by hand with both forms of a name (the loader refuses it) fails at the
-// catalog's duplicate-name check.
-func TestBothTranscriptFormsFailTheCatalog(t *testing.T) {
-	config := extensionTranscriptFixture(t, nil)
-	native := nativeTwin(config)
-	config.NativeTranscript = native.NativeTranscript
-	config.ExtensionTranscripts = nil
-	config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, sampleNativeTranscriptManifest)
-	_, err := BuildCatalogWith(config, CatalogDeps{Launcher: &fakeLauncher{}})
-	if err == nil || !strings.Contains(err.Error(), "duplicate tool name") || !strings.Contains(err.Error(), "transcript") {
-		t.Fatalf("both forms of transcript: err %v, want duplicate tool name", err)
-	}
-}
-
 // N62: a configured extension form needs its definition: without tool_definition_paths, or with paths
 // that do not hold it, the catalog fails with the missing-definition error; with it the tool builds.
 func TestExtensionTranscriptNeedsItsDefinition(t *testing.T) {
@@ -321,36 +304,30 @@ func TestExtensionTranscriptNeedsItsDefinition(t *testing.T) {
 	}
 }
 
-// N63: the late extension blocks name their own section in a remote-directory error; the native forms
-// keep naming theirs.
+// N63: the late extension blocks name their own section in a remote-directory error.
 func TestExtensionTranscriptRemoteErrorsNameTheExtensionSection(t *testing.T) {
 	hub := remote.NewHub(nil)
 	t.Cleanup(hub.Close)
 	for _, form := range []string{"transcript", "transcripts"} {
-		for _, section := range []string{"extension", "native"} {
-			config := extensionTranscriptFixture(t, nil)
-			config.ExtensionTranscript.Remotes, config.ExtensionTranscripts.Remotes = []string{"nowhere"}, []string{"nowhere"}
-			config.ExtensionTranscript.AllowRemote, config.ExtensionTranscripts.AllowRemote = true, true
-			if form == "transcript" {
-				config.ExtensionTranscripts = nil
-			} else {
-				config.ExtensionTranscript = nil
-			}
-			if section == "native" {
-				config = nativeTwin(config)
-			}
-			other := map[string]string{"extension": "tools.native.", "native": "tools.extension."}[section]
-			check := func(deps CatalogDeps, want string) {
-				t.Helper()
-				_, err := BuildCatalogWith(config, deps)
-				if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), other) {
-					t.Fatalf("%s %s: err %v, want %q and no %q", section, form, err, want, other)
-				}
-			}
-			// Without a messenger that reaches remotes, and with one whose folder has no such remote.
-			check(CatalogDeps{Launcher: &fakeLauncher{}}, "tools."+section+"."+form+".remotes needs a catalog-layout session with a remotes folder")
-			config.RemotesDir = t.TempDir()
-			check(CatalogDeps{Launcher: &fakeLauncher{}, Messenger: remoteMessenger{controlMessenger: &controlMessenger{}, hub: hub}}, "tools."+section+"."+form+`.remotes names remote "nowhere"`)
+		config := extensionTranscriptFixture(t, nil)
+		config.ExtensionTranscript.Remotes, config.ExtensionTranscripts.Remotes = []string{"nowhere"}, []string{"nowhere"}
+		config.ExtensionTranscript.AllowRemote, config.ExtensionTranscripts.AllowRemote = true, true
+		if form == "transcript" {
+			config.ExtensionTranscripts = nil
+		} else {
+			config.ExtensionTranscript = nil
 		}
+		section, other := "extension", "tools.native."
+		check := func(deps CatalogDeps, want string) {
+			t.Helper()
+			_, err := BuildCatalogWith(config, deps)
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), other) {
+				t.Fatalf("%s %s: err %v, want %q and no %q", section, form, err, want, other)
+			}
+		}
+		// Without a messenger that reaches remotes, and with one whose folder has no such remote.
+		check(CatalogDeps{Launcher: &fakeLauncher{}}, "tools."+section+"."+form+".remotes needs a catalog-layout session with a remotes folder")
+		config.RemotesDir = t.TempDir()
+		check(CatalogDeps{Launcher: &fakeLauncher{}, Messenger: remoteMessenger{controlMessenger: &controlMessenger{}, hub: hub}}, "tools."+section+"."+form+`.remotes names remote "nowhere"`)
 	}
 }

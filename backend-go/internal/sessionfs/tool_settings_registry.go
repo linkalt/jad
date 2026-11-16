@@ -125,18 +125,6 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeToolSmithSettings(in.setting, in.pathBase, in.settingPath, in.workingDir, in.stateDir, in.toolStorageDir, in.envFileBase)
 		},
 	),
-	toolSection("native", "transcript",
-		func(c *SessionConfig) **NativeTranscriptSettings { return &c.NativeTranscript },
-		func(in toolSettingsInput) (*NativeTranscriptSettings, error) {
-			return normalizeNativeTranscriptSettings(in.setting, in.settingPath, in.filePolicy)
-		},
-	),
-	toolSection("native", "transcripts",
-		func(c *SessionConfig) **NativeTranscriptsSettings { return &c.NativeTranscripts },
-		func(in toolSettingsInput) (*NativeTranscriptsSettings, error) {
-			return normalizeNativeTranscriptsSettings(in.setting, in.settingPath, in.filePolicy)
-		},
-	),
 	toolSection("extension", "transcript",
 		func(c *SessionConfig) **NativeTranscriptSettings { return &c.ExtensionTranscript },
 		func(in toolSettingsInput) (*NativeTranscriptSettings, error) {
@@ -166,33 +154,7 @@ var earlyToolSettings = []toolSettingsLoader{
 // loadEarlyToolSettings runs every entry in order into a provisional config and
 // returns the first error unchanged (no wrapping, no extra text).
 func loadEarlyToolSettings(in toolSettingsInput) (SessionConfig, error) {
-	cfg, err := loadToolSettingsWith(in, earlyToolSettings)
-	if err != nil {
-		return SessionConfig{}, err
-	}
-	if err := rejectNativeAndExtensionForms(cfg, in.settingPath); err != nil {
-		return SessionConfig{}, err
-	}
-	return cfg, nil
-}
-
-// rejectNativeAndExtensionForms refuses a tool configured both as tools.native.<name> and as
-// tools.extension.<name>: both define the tool <name>, so the catalog could not hold both. It runs
-// once, on the settings after the toolsets are composed, so two toolsets that each bring one
-// form are caught here too.
-func rejectNativeAndExtensionForms(cfg SessionConfig, settingPath string) error {
-	for _, form := range []struct {
-		name              string
-		native, extension bool
-	}{
-		{"transcript", cfg.NativeTranscript != nil, cfg.ExtensionTranscript != nil},
-		{"transcripts", cfg.NativeTranscripts != nil, cfg.ExtensionTranscripts != nil},
-	} {
-		if form.native && form.extension {
-			return configError("%s: tools.native.%s and tools.extension.%s are both set; configure one of them (both define the tool %s)", settingPath, form.name, form.name, form.name)
-		}
-	}
-	return nil
+	return loadToolSettingsWith(in, earlyToolSettings)
 }
 
 func loadToolSettingsWith(in toolSettingsInput, loaders []toolSettingsLoader) (SessionConfig, error) {

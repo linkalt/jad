@@ -57,8 +57,8 @@ var agentConfigFields = map[string]agentConfigField{
 	"NativeSkill": fieldToolSurface, "ExtensionDecideSystemone": fieldToolSurface,
 	// A toolset may not configure profile_message; a toolset child is given the owner's tool.
 	"NativeProfileMessage": fieldToolSurface,
-	"NativeToolSmith":      fieldToolSurface, "NativeTranscript": fieldToolSurface, "NativeTranscripts": fieldToolSurface,
-	"NativeProfile": fieldToolSurface, "NativeLoadTool": fieldToolSurface, "MCPServers": fieldToolSurface,
+	"NativeToolSmith":      fieldToolSurface,
+	"NativeProfile":        fieldToolSurface, "NativeLoadTool": fieldToolSurface, "MCPServers": fieldToolSurface,
 	"ExtensionTranscript": fieldToolSurface, "ExtensionTranscripts": fieldToolSurface,
 	"AgentToolsets": fieldToolSurface,
 	// The toolset files the tools came from: the profile's on the caller's config and the agent's

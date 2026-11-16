@@ -31,7 +31,8 @@ var nativeTranscriptKeys = []string{
 	"suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes", "allow_other_sessions", "allow_other_reasoning", "allow_other_profiles", "allow_children", "allow_path", "allow_remote", "remotes", "index_cache_entries",
 }
 
-// NativeTranscriptSettings holds the limits and switches of native.transcript. The path
+// NativeTranscriptSettings holds the limits and switches of the transcript tool
+// (tools.extension.transcript), also used by the remote API and the exec helper. The path
 // policy is not a key of this tool: path reads follow the read tool's policy.
 type NativeTranscriptSettings struct {
 	Policy           NativePathPolicy
@@ -62,28 +63,8 @@ type NativeTranscriptSettings struct {
 	HidePaths bool
 }
 
-func normalizeNativeTranscriptSettings(setting map[string]json.RawMessage, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, nil
-	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	raw, exists := nativeFields["transcript"]
-	if !exists {
-		return nil, nil
-	}
-	return normalizeTranscriptSection(raw, "tools.native.transcript", settingPath, readPolicy)
-}
-
-// normalizeExtensionTranscriptSettings reads tools.extension.transcript: the same keys, defaults
-// and ranges as tools.native.transcript. An absent section is nil (the extension is off); there
-// is no fallback to the native section.
+// normalizeExtensionTranscriptSettings reads tools.extension.transcript. An absent section is nil
+// (the tool is off).
 func normalizeExtensionTranscriptSettings(setting map[string]json.RawMessage, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptSettings, error) {
 	extensionRaw, exists, err := extensionEnvelope(setting, settingPath)
 	if err != nil || !exists {
@@ -100,8 +81,8 @@ func normalizeExtensionTranscriptSettings(setting map[string]json.RawMessage, se
 	return normalizeTranscriptSection(raw, "tools.extension.transcript", settingPath, readPolicy)
 }
 
-// normalizeTranscriptSection validates one transcript section, native or extension; section
-// names it in messages ("tools.native.transcript" or "tools.extension.transcript").
+// normalizeTranscriptSection validates one transcript section; section names it in messages
+// ("tools.extension.transcript").
 func normalizeTranscriptSection(raw json.RawMessage, section, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptSettings, error) {
 	fields, err := decodeConfigObject(raw, settingPath+": "+section)
 	if err != nil {
@@ -170,27 +151,13 @@ func normalizeTranscriptSection(raw json.RawMessage, section, settingPath string
 // remote API runs for a token: every profile the token's globs reach is readable, no path, no
 // other remote, and no file path in a result.
 func RemoteAPITranscriptSettings() (NativeTranscriptSettings, NativeTranscriptsSettings, error) {
-	build := func(tool string) (map[string]json.RawMessage, error) {
-		raw, err := json.Marshal(map[string]any{"tools": map[string]any{"native": map[string]any{tool: map[string]any{}}}})
-		if err != nil {
-			return nil, err
-		}
-		var setting map[string]json.RawMessage
-		return setting, json.Unmarshal(raw, &setting)
-	}
-	one, err := build("transcript")
+	// The defaults of an empty section, the same as an empty tools.extension.transcript(s).
+	empty := json.RawMessage("{}")
+	transcript, err := normalizeTranscriptSection(empty, "tools.extension.transcript", "remote api", NativePathPolicy{})
 	if err != nil {
 		return NativeTranscriptSettings{}, NativeTranscriptsSettings{}, err
 	}
-	transcript, err := normalizeNativeTranscriptSettings(one, "remote api", NativePathPolicy{})
-	if err != nil {
-		return NativeTranscriptSettings{}, NativeTranscriptsSettings{}, err
-	}
-	many, err := build("transcripts")
-	if err != nil {
-		return NativeTranscriptSettings{}, NativeTranscriptsSettings{}, err
-	}
-	transcripts, err := normalizeNativeTranscriptsSettings(many, "remote api", NativePathPolicy{})
+	transcripts, err := normalizeTranscriptsSection(empty, "tools.extension.transcripts", "remote api", NativePathPolicy{})
 	if err != nil {
 		return NativeTranscriptSettings{}, NativeTranscriptsSettings{}, err
 	}

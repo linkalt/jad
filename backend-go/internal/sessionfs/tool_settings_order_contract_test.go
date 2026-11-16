@@ -83,14 +83,14 @@ var contractPeelOrder = []contractPeelStep{
 		wantErr:   "tools.native.tool_smith.unknown_setting_key is not supported; supported keys are code_max_bytes, drain_after_exit_ms, env, env_deny, env_file, function_max_bytes, functions_dir, interpreter, kill_children_on_run_end, kill_deadline_ms, kill_grace_ms, kill_process_group, list_header_bytes, list_max_files, list_max_results, login_shell, max_bytes, max_line_chars, max_nested_calls, max_parallel_calls, max_timeout_ms, nested_request_max_bytes, nested_result_max_bytes, result_max_bytes, shell, spill, standby_idle_ms, standby_max, standby_pool, stderr, stdin_max_bytes, stdout, strip_ansi, timeout_ms, tools",
 	},
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "transcript",
-		wantErr:   "tools.native.transcript.unknown_setting_key is not supported; supported keys are allow_children, allow_other_profiles, allow_other_reasoning, allow_other_sessions, allow_path, allow_remote, index_cache_entries, line_max_bytes, max_detail_bytes, max_list_entries, preview_bytes, remotes, response_max_bytes, scan_max_bytes, suggest_max, timeout_ms, value_bytes",
+		wantErr:   "tools.extension.transcript.unknown_setting_key is not supported; supported keys are allow_children, allow_other_profiles, allow_other_reasoning, allow_other_sessions, allow_path, allow_remote, index_cache_entries, line_max_bytes, max_detail_bytes, max_list_entries, preview_bytes, remotes, response_max_bytes, scan_max_bytes, suggest_max, timeout_ms, value_bytes",
 	},
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "transcripts",
-		wantErr:   "tools.native.transcripts.unknown_setting_key is not supported; supported keys are allow_children, allow_other_profiles, allow_other_sessions, allow_remote, max_entries, remotes, scan_max_entries, timeout_ms",
+		wantErr:   "tools.extension.transcripts.unknown_setting_key is not supported; supported keys are allow_children, allow_other_profiles, allow_other_sessions, allow_remote, max_entries, remotes, scan_max_entries, timeout_ms",
 	},
 	{
 		namespace: "native",
@@ -136,14 +136,14 @@ func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.Ra
 		"subagent":        json.RawMessage(`{"agents":{}}`),
 		"profile_message": json.RawMessage(`{}`),
 		"tool_smith":      json.RawMessage(`{}`),
-		"transcript":      json.RawMessage(`{}`),
-		"transcripts":     json.RawMessage(`{}`),
 		"profile":         json.RawMessage(`{}`),
 		"load_tool":       json.RawMessage(`{}`),
 	}
 	extension := map[string]json.RawMessage{
 		"web_search":       json.RawMessage(`{"provider":"brave"}`),
 		"decide_systemone": json.RawMessage(`{}`),
+		"transcript":       json.RawMessage(`{}`),
+		"transcripts":      json.RawMessage(`{}`),
 	}
 	return native, extension
 }
@@ -415,8 +415,8 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		{"NativeSubagent", config.NativeSubagent != nil},
 		{"NativeProfileMessage", config.NativeProfileMessage != nil},
 		{"NativeToolSmith", config.NativeToolSmith != nil},
-		{"NativeTranscript", config.NativeTranscript != nil},
-		{"NativeTranscripts", config.NativeTranscripts != nil},
+		{"ExtensionTranscript", config.ExtensionTranscript != nil},
+		{"ExtensionTranscripts", config.ExtensionTranscripts != nil},
 		{"NativeProfile", config.NativeProfile != nil},
 		{"NativeLoadTool", config.NativeLoadTool != nil},
 	}
@@ -503,8 +503,8 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			{"NativeSubagent", derivedAll.NativeSubagent != nil, false},
 			{"NativeProfileMessage", derivedAll.NativeProfileMessage != nil, false},
 			{"NativeToolSmith", derivedAll.NativeToolSmith != nil, true},
-			{"NativeTranscript", derivedAll.NativeTranscript != nil, true},
-			{"NativeTranscripts", derivedAll.NativeTranscripts != nil, true},
+			{"ExtensionTranscript", derivedAll.ExtensionTranscript != nil, true},
+			{"ExtensionTranscripts", derivedAll.ExtensionTranscripts != nil, true},
 			{"NativeProfile", derivedAll.NativeProfile != nil, true},
 			{"NativeLoadTool", derivedAll.NativeLoadTool != nil, true},
 			{"NativeAsync", derivedAll.NativeAsync != nil, true},

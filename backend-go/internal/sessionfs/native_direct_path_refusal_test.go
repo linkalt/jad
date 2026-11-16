@@ -79,21 +79,7 @@ tool_smith native=array err: setting.json: tools.native must be a JSON object
 tool_smith native=null err: setting.json: tools.native must be a JSON object
 tool_smith native=missing nil
 tool_smith native=tools-null err: setting.json: tools must be a JSON object
-tool_smith native=valid-empty-object nil
-transcript native=string err: setting.json: tools.native must be a JSON object
-transcript native=number err: setting.json: tools.native must be a JSON object
-transcript native=array err: setting.json: tools.native must be a JSON object
-transcript native=null err: setting.json: tools.native must be a JSON object
-transcript native=missing nil
-transcript native=tools-null err: setting.json: tools must be a JSON object
-transcript native=valid-empty-object nil
-transcripts native=string err: setting.json: tools.native must be a JSON object
-transcripts native=number err: setting.json: tools.native must be a JSON object
-transcripts native=array err: setting.json: tools.native must be a JSON object
-transcripts native=null err: setting.json: tools.native must be a JSON object
-transcripts native=missing nil
-transcripts native=tools-null err: setting.json: tools must be a JSON object
-transcripts native=valid-empty-object nil`
+tool_smith native=valid-empty-object nil`
 
 func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 	const settingPath = "setting.json"
@@ -151,14 +137,6 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 		}},
 		{"tool_smith", func(s map[string]json.RawMessage) (bool, error) {
 			v, err := normalizeNativeToolSmithSettings(s, "/tmp/jad", settingPath, "/tmp/cwd", "/tmp/session", "/tmp/tools", "")
-			return v != nil, err
-		}},
-		{"transcript", func(s map[string]json.RawMessage) (bool, error) {
-			v, err := normalizeNativeTranscriptSettings(s, settingPath, NativePathPolicy{})
-			return v != nil, err
-		}},
-		{"transcripts", func(s map[string]json.RawMessage) (bool, error) {
-			v, err := normalizeNativeTranscriptsSettings(s, settingPath, NativePathPolicy{})
 			return v != nil, err
 		}},
 	}

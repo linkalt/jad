@@ -19,9 +19,9 @@ func TestToolTimeoutSettingsAreCappedAtSixHours(t *testing.T) {
 			var err error
 			switch section {
 			case "transcripts":
-				_, err = normalizeNativeTranscriptsSettings(setting, settingPath, NativePathPolicy{})
+				_, err = normalizeExtensionTranscriptsSettings(extensionTranscriptSection(section, body), settingPath, NativePathPolicy{})
 			case "transcript":
-				_, err = normalizeNativeTranscriptSettings(setting, settingPath, NativePathPolicy{})
+				_, err = normalizeExtensionTranscriptSettings(extensionTranscriptSection(section, body), settingPath, NativePathPolicy{})
 			case "exec":
 				_, err = normalizeNativeExecSettings(setting, dir, settingPath, dir, dir, "", dir)
 			default:

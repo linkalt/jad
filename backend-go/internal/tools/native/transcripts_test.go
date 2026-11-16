@@ -12,8 +12,6 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-var sampleTranscriptsManifest = filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "transcripts.json")
-
 func transcriptsTestSettings() sessionfs.NativeTranscriptsSettings {
 	return sessionfs.NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 30000, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true}
 }
@@ -36,22 +34,22 @@ func callTranscripts(t *testing.T, tool tools.Tool, arguments string, execution 
 
 func TestBuildCatalogLoadsTranscriptsFromTheSampleManifest(t *testing.T) {
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
-		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{sampleTranscriptsManifest},
-		NativeTranscripts:   &sessionfs.NativeTranscriptsSettings{MaxEntries: 5, ScanMaxEntries: 5, TimeoutMs: 1000},
+		SettingPath:          filepath.Join(t.TempDir(), "setting.json"),
+		ToolDefinitionPaths:  []string{sampleExtensionTranscriptsManifest},
+		ExtensionTranscripts: &sessionfs.NativeTranscriptsSettings{MaxEntries: 5, ScanMaxEntries: 5, TimeoutMs: 1000},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	definitions := catalog.Definitions()
-	if len(definitions) != 1 || definitions[0].ID != transcriptsToolID || definitions[0].Name != "transcripts" {
+	if len(definitions) != 1 || definitions[0].ID != extensionTranscriptsToolID || definitions[0].Name != "transcripts" {
 		t.Fatalf("definitions = %#v", definitions)
 	}
 }
 
 func TestBuildCatalogNeedsTheTranscriptsManifest(t *testing.T) {
-	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(t.TempDir(), "setting.json"), NativeTranscripts: &sessionfs.NativeTranscriptsSettings{}})
-	if err == nil || !strings.Contains(err.Error(), "tools.native.transcripts is configured but native.transcripts is missing from tool_definition_paths") {
+	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(t.TempDir(), "setting.json"), ExtensionTranscripts: &sessionfs.NativeTranscriptsSettings{}})
+	if err == nil || !strings.Contains(err.Error(), "tools.extension.transcripts is configured but extension.transcripts is missing from tool_definition_paths") {
 		t.Fatalf("error = %v", err)
 	}
 }

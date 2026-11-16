@@ -188,12 +188,6 @@ func (c *SessionConfig) hideFixedPaths(hidden, except []string) {
 	if c.NativeToolSmith != nil {
 		hide(&c.NativeToolSmith.Child.Policy)
 	}
-	if c.NativeTranscript != nil {
-		hide(&c.NativeTranscript.Policy)
-	}
-	if c.NativeTranscripts != nil {
-		hide(&c.NativeTranscripts.Policy)
-	}
 	if c.ExtensionTranscript != nil {
 		hide(&c.ExtensionTranscript.Policy)
 	}

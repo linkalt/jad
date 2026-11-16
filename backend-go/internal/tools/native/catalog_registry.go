@@ -189,19 +189,9 @@ var earlyTools = []earlyTool{
 }
 
 // lateTools reserves the dependency-ordered tools constructed explicitly in buildCatalogSections,
-// the extension transcript forms included (buildExtensionTranscripts, right after the native forms).
+// the extension transcript forms included (buildExtensionTranscripts, before the profile tools).
 // They participate in empty-config and configured-name queries only.
 var lateTools = []configuredTool{
-	{
-		source:     "native",
-		name:       "transcript",
-		configured: func(config sessionfs.SessionConfig) bool { return config.NativeTranscript != nil },
-	},
-	{
-		source:     "native",
-		name:       "transcripts",
-		configured: func(config sessionfs.SessionConfig) bool { return config.NativeTranscripts != nil },
-	},
 	{
 		source:     "native",
 		name:       "profile",

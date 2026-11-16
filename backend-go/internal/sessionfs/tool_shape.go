@@ -10,7 +10,7 @@ import (
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
-		"read_image", "lsp", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "transcript", "transcripts", "profile", "load_tool",
+		"read_image", "lsp", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "profile", "load_tool",
 	}
 	// removedNativeTools are the tools exec replaced (and memory, renamed to records), each
 	// with what to do instead. Their keys are refused by name, never ignored, so a setting that still names one says why.
@@ -28,9 +28,15 @@ var (
 		"fetch":       "fetch pages with exec (curl, or a helper)",
 		"memory":      "memory was renamed to records; move the settings to tools.native.records and use the name records in tool lists",
 	}
+	// movedNativeTools are the tools that moved from tools.native to another section, each with
+	// its new section. Only their tools.native keys are refused: the names stay valid in tool lists,
+	// where they now mean the moved tool.
+	movedNativeTools = map[string]string{
+		"transcript":  "tools.extension.transcript",
+		"transcripts": "tools.extension.transcripts",
+	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
-	// the transcript tools in their lazy form (a name in both lists means the extension when it is
-	// an entry of tools.native.load_tool.lazy).
+	// the transcript tools (which can be lazy through tools.native.load_tool.lazy).
 	extensionToolNames = []string{"decide_systemone", "web_search", "transcript", "transcripts"}
 )
 
@@ -91,6 +97,9 @@ func validateToolSettingsShape(setting map[string]json.RawMessage, settingPath s
 		for _, key := range nativeKeys {
 			if hint, removed := removedNativeTools[key]; removed {
 				return configError("%s: tools.native.%s was removed; %s", settingPath, key, removedToolKeyHint(hint))
+			}
+			if target, moved := movedNativeTools[key]; moved {
+				return configError("%s: tools.native.%s moved to %s; move the settings there (add %s to tools.native.load_tool.lazy to load it on demand)", settingPath, key, target, key)
 			}
 			if !containsString(nativeToolNames, key) {
 				return unsupportedToolKey(settingPath+": tools.native", key, nativeToolNames, "MCP servers are configured under tools.mcp")

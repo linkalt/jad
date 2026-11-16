@@ -124,7 +124,7 @@ func TestOwnToolsetRulesHoldForFilesWrittenByHand(t *testing.T) {
 		{"web search key", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"api_key_env":"GITHUB_TOKEN"}}}}`, "the endpoint, the credential"},
 		{"domains", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"allowed_domains":["x.org"]}}}}`, "what the tool can reach"},
 		{"sub-agent depth", `{"based_on":"global:coding/full","set":{"native":{"subagent":{"max_depth":9}}}}`, "a limit on what the tool may start"},
-		{"other sessions", `{"based_on":"global:coding/full","set":{"native":{"transcript":{"allow_other_sessions":true}}}}`, "what the tool can reach"},
+		{"other sessions", `{"based_on":"global:coding/full","set":{"extension":{"transcript":{"allow_other_sessions":true}}}}`, "what the tool can reach"},
 		{"tool rules", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":9000}}}}`, "timeout_ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

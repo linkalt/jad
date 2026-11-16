@@ -35,10 +35,10 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("native", "subagent"),
 		sampleManifestPath("native", "task"),
 		sampleManifestPath("native", "tool_smith"),
-		sampleManifestPath("native", "transcript"),
-		sampleManifestPath("native", "transcripts"),
 		sampleManifestPath("extension", "decide_systemone"),
 		sampleManifestPath("extension", "web_search"),
+		sampleManifestPath("extension", "transcript"),
+		sampleManifestPath("extension", "transcripts"),
 	}
 }
 
@@ -69,8 +69,8 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		NativeToolSmith:          &sessionfs.NativeToolSmithSettings{},
 		ExtensionDecideSystemone: &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
 		ExtensionWebSearch:       &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderBrave, BaseURL: "https://api.example/search", APIKeyEnv: "SEARCH_KEY", DefaultResults: 3, MaxResults: 5, TimeoutMS: 1000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
-		NativeTranscript:         &sessionfs.NativeTranscriptSettings{},
-		NativeTranscripts:        &sessionfs.NativeTranscriptsSettings{},
+		ExtensionTranscript:      &sessionfs.NativeTranscriptSettings{},
+		ExtensionTranscripts:     &sessionfs.NativeTranscriptsSettings{},
 		NativeProfile:            &sessionfs.NativeProfileSettings{},
 		NativeProfileMessage:     &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		NativeSubagent:           &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
@@ -117,8 +117,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "446829b4421af56ce1eaebaa498a17107d88a7b916f9a59d69f82f5968c8074f"
-		wantRouteHash    = "b330598fe5f9f4c0620bd1a48eb288ab3389949fbf83e95cf5346042a9e36787"
+		wantResponseHash = "eb7242c0e61ad0cfb03c219a0a04e2abf74347399c75c852b7ce7fd9bf72c917"
+		wantRouteHash    = "fd3a6b794c6aa2e28e2eaa8d4cc60fdbcaae3da266534cf87582270989acb01e"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -144,8 +144,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "20153d748438dfd7e336ac9356e89cb6ae478f15b1e37b309878125b3623e215"
-		wantRouteHash    = "2dbf112595b41cacfcf87a70a45639d5798d38ed9d5e0eb6755dbff92f01f8bf"
+		wantResponseHash = "8cad43a0aa3eb4f402aaad858a40e40189b73c47d5af04b0e6ac802a6f274484"
+		wantRouteHash    = "580f170680f816a415f175a5b67205c6a5e3674e4e51220103b09a4786ebdc7c"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)

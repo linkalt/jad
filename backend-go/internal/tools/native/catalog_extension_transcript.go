@@ -7,18 +7,18 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// The extension forms of transcript and transcripts (tools.extension.transcript|transcripts): the
-// native tools with the same settings, constructor and input schema, defined as extension tools so a
-// profile can make them lazy through load_tool. A profile configures one form of each name, never both.
+// The transcript and transcripts tools (tools.extension.transcript|transcripts): extension tools built
+// on the transcript implementation of this package (its settings, constructors and input schemas), so
+// a profile can make them lazy through load_tool.
 const (
 	extensionTranscriptToolID  = "extension.transcript"
 	extensionTranscriptsToolID = "extension.transcripts"
 )
 
-// buildExtensionTranscripts builds the configured extension forms of transcript and transcripts for the
-// late section, with the dependencies of the native forms. Each tool is bound to the lazy set, gated and
-// then hooked, the order buildNativeTools gives the early tools, so the copy appended to loaded (and from
-// there to a child's pool) is already gated when the profile names it lazy.
+// buildExtensionTranscripts builds the configured transcript and transcripts tools for the late
+// section, with the messenger, sub-agent and own-transcript dependencies. Each tool is bound to the
+// lazy set, gated and then hooked, the order buildNativeTools gives the early tools, so the copy
+// appended to loaded (and from there to a child's pool) is already gated when the profile names it lazy.
 func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[string]tools.Definition, messenger ProfileMessenger, runs *SubagentManager, lazy *tools.LazySet) ([]tools.Tool, error) {
 	own := TranscriptFiles{Messages: config.StoragePaths.Messages, Backup: config.StoragePaths.MessagesBackup}
 	profiles, _ := messenger.(TranscriptProfiles)

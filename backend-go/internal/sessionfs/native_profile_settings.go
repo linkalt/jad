@@ -15,7 +15,7 @@ const (
 var nativeProfileKeys = []string{"max_entries", "scan_max_entries", "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes"}
 
 // NativeProfileSettings holds the settings of native.profile. The listing limits and the
-// switches mean what they mean for native.transcripts, with the same defaults, but are
+// switches mean what they mean for the transcripts tool, with the same defaults, but are
 // their own keys: profile does not read the transcripts section. A nil pointer in
 // SessionConfig means the tool is not configured.
 type NativeProfileSettings struct {

@@ -69,48 +69,8 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		return CatalogSections{}, err
 	}
 	var sections CatalogSections
-	// transcript is read-only, so it is built before the subagent tool and an agent can list it.
-	if config.NativeTranscript != nil {
-		definition, err := requireNativeDefinition(config, definitions, "transcript", transcriptToolID, transcriptInputSchema)
-		if err != nil {
-			return CatalogSections{}, err
-		}
-		profiles, _ := messenger.(TranscriptProfiles)
-		remotes, remoteNames, err := remoteDirectory(config, "transcript", config.NativeTranscript.Remotes, messenger)
-		if err != nil {
-			return CatalogSections{}, err
-		}
-		transcriptSettings := *config.NativeTranscript
-		transcriptSettings.Remotes = remoteNames
-		tool, err := NewTranscriptToolWithRemotes(transcriptSettings, TranscriptFiles{Messages: config.StoragePaths.Messages, Backup: config.StoragePaths.MessagesBackup}, profiles, subagentManager, remotes)
-		if err != nil {
-			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv))
-	}
-	if config.NativeTranscripts != nil {
-		definition, err := requireNativeDefinition(config, definitions, "transcripts", transcriptsToolID, transcriptsInputSchema)
-		if err != nil {
-			return CatalogSections{}, err
-		}
-		profiles, _ := messenger.(TranscriptProfiles)
-		sessions, _ := messenger.(TranscriptSessions)
-		remotes, remoteNames, err := remoteDirectory(config, "transcripts", config.NativeTranscripts.Remotes, messenger)
-		if err != nil {
-			return CatalogSections{}, err
-		}
-		transcriptsSettings := *config.NativeTranscripts
-		transcriptsSettings.Remotes = remoteNames
-		tool, err := NewTranscriptsToolWithRemotes(transcriptsSettings, TranscriptFiles{Messages: config.StoragePaths.Messages, Backup: config.StoragePaths.MessagesBackup}, profiles, sessions, subagentManager, remotes)
-		if err != nil {
-			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv))
-	}
-	// The extension forms of transcript and transcripts take the native forms' place (a profile sets
-	// one form of each name), bound, gated and hooked before the subagent tool's child pool is cut.
+	// The extension forms of transcript and transcripts are read-only, so they are built (bound,
+	// gated and hooked) before the subagent tool's child pool is cut and an agent can list them.
 	extensionTranscripts, err := buildExtensionTranscripts(config, definitions, messenger, subagentManager, lazy)
 	if err != nil {
 		return CatalogSections{}, err

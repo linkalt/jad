@@ -70,12 +70,6 @@ func (r *CheckReport) checkRemoteKeysOf(id string, config SessionConfig) {
 	if s := config.NativeProfile; s != nil {
 		lists = append(lists, remoteList{"native.profile", s.Remotes})
 	}
-	if s := config.NativeTranscript; s != nil {
-		lists = append(lists, remoteList{"native.transcript", s.Remotes})
-	}
-	if s := config.NativeTranscripts; s != nil {
-		lists = append(lists, remoteList{"native.transcripts", s.Remotes})
-	}
 	if s := config.ExtensionTranscript; s != nil {
 		lists = append(lists, remoteList{"extension.transcript", s.Remotes})
 	}

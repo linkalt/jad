@@ -21,8 +21,6 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 		StoragePaths: sessionfs.SessionStoragePaths{Messages: filepath.Join(t.TempDir(), "messages.jsonl")},
 	}
 	manifest := map[string]string{
-		"transcript":      "transcript.json",
-		"transcripts":     "transcripts.json",
 		"profile":         "profile.json",
 		"profile_message": "profile_message.json",
 		"subagent":        "subagent.json",
@@ -33,10 +31,6 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"))
 	}
 	switch name {
-	case "transcript":
-		config.NativeTranscript = &sessionfs.NativeTranscriptSettings{}
-	case "transcripts":
-		config.NativeTranscripts = &sessionfs.NativeTranscriptsSettings{}
 	case "profile":
 		config.NativeProfile = &sessionfs.NativeProfileSettings{}
 	case "profile_message":
@@ -55,11 +49,11 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 	return catalog
 }
 
-// A native tool is never lazy, the late-built ones (transcript, transcripts, profile, profile_message) and subagent
+// A native tool is never lazy, the late-built ones (profile, profile_message) and subagent
 // included, even when the set is handed an entry that names one: it is listed, a direct call runs it, and
 // load_tool run answers that it is not a lazy tool of this profile.
 func TestLateNativeToolIsNeverLazy(t *testing.T) {
-	arguments := map[string]string{"transcript": `{}`, "transcripts": `{}`, "profile": `{"action":"info"}`, "profile_message": `{"profile":"reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
+	arguments := map[string]string{"profile": `{"action":"info"}`, "profile_message": `{"profile":"reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
 	for name, args := range arguments {
 		t.Run(name, func(t *testing.T) {
 			set := tools.NewLazySet([]string{name}, 256, nil)
@@ -87,7 +81,7 @@ func TestLateNativeToolIsNeverLazy(t *testing.T) {
 // A late tool's pre_tool hook fires once per direct call, and a load_tool run of a native tool is refused by the
 // runner before any dispatch, so it fires no hook of the target's.
 func TestLateNativeToolHookFiresOncePerDirectCall(t *testing.T) {
-	calls := map[string]string{"transcript": `{}`, "transcripts": `{}`, "profile": `{"action":"info"}`, "profile_message": `{"profile":"reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
+	calls := map[string]string{"profile": `{"action":"info"}`, "profile_message": `{"profile":"reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
 	for name, args := range calls {
 		t.Run(name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "fires")
@@ -186,8 +180,8 @@ func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
 	}
 }
 
-// The late-built extension forms of transcript and transcripts, unlike the native ones, are lazy when
-// an entry names them: they are lazy rows, the set binds them, a direct call is refused and a load_tool
+// The late-built extension tools transcript and transcripts, unlike the late native tools, are lazy
+// when an entry names them: they are lazy rows, the set binds them, a direct call is refused and a load_tool
 // run reaches them. The run executes the catalog's copy (hooks around the gate), so the tool's pre_tool
 // hook fires once per run and once per refused direct call, never twice.
 func TestLateExtensionTranscriptIsLazyAndHookedOnce(t *testing.T) {

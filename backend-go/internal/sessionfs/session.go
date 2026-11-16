@@ -222,13 +222,10 @@ type SessionConfig struct {
 	NativeSubagent           *NativeSubagentSettings
 	NativeProfileMessage     *NativeProfileMessageSettings
 	NativeToolSmith          *NativeToolSmithSettings
-	NativeTranscript         *NativeTranscriptSettings
-	NativeTranscripts        *NativeTranscriptsSettings
 	NativeProfile            *NativeProfileSettings
 	NativeLoadTool           *NativeLoadToolSettings
 	// ExtensionTranscript and ExtensionTranscripts are tools.extension.transcript and
-	// tools.extension.transcripts: the transcript tools in their extension form, which can be lazy
-	// through load_tool. Same keys and defaults as the native sections; exclusive with them.
+	// tools.extension.transcripts: the transcript tools, which can be lazy through load_tool.
 	ExtensionTranscript  *NativeTranscriptSettings
 	ExtensionTranscripts *NativeTranscriptsSettings
 	// RemotesDir is the remotes folder of the catalog layout (<name>.json entries of other

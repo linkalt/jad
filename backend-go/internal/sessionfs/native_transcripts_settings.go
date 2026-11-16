@@ -17,8 +17,9 @@ var nativeTranscriptsKeys = []string{
 	"max_entries", "scan_max_entries", "timeout_ms", "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes",
 }
 
-// NativeTranscriptsSettings holds the limits and switches of native.transcripts. The switches
-// mean what they mean for native.transcript; the read path policy is the read tool's.
+// NativeTranscriptsSettings holds the limits and switches of the transcripts tool
+// (tools.extension.transcripts). The switches mean what they mean for transcript; the read path
+// policy is the read tool's.
 type NativeTranscriptsSettings struct {
 	Policy             NativePathPolicy
 	MaxEntries         int64
@@ -35,28 +36,8 @@ type NativeTranscriptsSettings struct {
 	HidePaths bool
 }
 
-func normalizeNativeTranscriptsSettings(setting map[string]json.RawMessage, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptsSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, nil
-	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	raw, exists := nativeFields["transcripts"]
-	if !exists {
-		return nil, nil
-	}
-	return normalizeTranscriptsSection(raw, "tools.native.transcripts", settingPath, readPolicy)
-}
-
-// normalizeExtensionTranscriptsSettings reads tools.extension.transcripts: the same keys,
-// defaults and ranges as tools.native.transcripts. An absent section is nil (the extension is
-// off); there is no fallback to the native section.
+// normalizeExtensionTranscriptsSettings reads tools.extension.transcripts. An absent section is
+// nil (the tool is off).
 func normalizeExtensionTranscriptsSettings(setting map[string]json.RawMessage, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptsSettings, error) {
 	extensionRaw, exists, err := extensionEnvelope(setting, settingPath)
 	if err != nil || !exists {
@@ -73,8 +54,8 @@ func normalizeExtensionTranscriptsSettings(setting map[string]json.RawMessage, s
 	return normalizeTranscriptsSection(raw, "tools.extension.transcripts", settingPath, readPolicy)
 }
 
-// normalizeTranscriptsSection validates one transcripts section, native or extension; section
-// names it in messages ("tools.native.transcripts" or "tools.extension.transcripts").
+// normalizeTranscriptsSection validates one transcripts section; section names it in messages
+// ("tools.extension.transcripts").
 func normalizeTranscriptsSection(raw json.RawMessage, section, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptsSettings, error) {
 	fields, err := decodeConfigObject(raw, settingPath+": "+section)
 	if err != nil {
