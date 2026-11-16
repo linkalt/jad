@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "id": "extension.profile_action",
+      "source": "extension",
+      "name": "profile_action",
+      "description": "Compact or reset another local profile's conversation.\nreset is refused while the profile runs; compact waits for the run to end. Not your own profile.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "reset"
+            ],
+            "description": "compact: compact its transcript now. reset: delete its transcript and history."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "profile:<category>/<name> or profile:<session>/<category>/<name>."
+          }
+        },
+        "required": [
+          "action",
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
