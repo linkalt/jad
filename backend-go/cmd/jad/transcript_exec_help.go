@@ -81,7 +81,7 @@ func formatExecHelp(kind execTranscriptKind, description string, props []execSch
 		b.WriteString("  runs: <path> <status> <size> <active> <call> <agent>\n")
 		b.WriteString("    path:   transcript selector (subagent:<run id>)\n")
 		b.WriteString("    status: queued | running | done | failed | timed_out | stopped | lost\n")
-		b.WriteString("    size:   <n>B | missing | unreadable\n")
+		b.WriteString("    size:   <n>B | missing | unreadable | - (no transcript yet)\n")
 		b.WriteString("    active: UTC RFC3339 mtime (or ended/started fallback)\n")
 		b.WriteString("    call:   parent call id, or -\n")
 		b.WriteString("    agent:  agent name (rest of line; may contain spaces)\n")

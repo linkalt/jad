@@ -634,6 +634,7 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 				"Line 1",
 				"next",
 				"<path> <status> <size> <active> <call> <agent>",
+				"<n>B | missing | unreadable | - (no transcript yet)",
 				"Exit codes: 0",
 			},
 		},
