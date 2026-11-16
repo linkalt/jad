@@ -57,6 +57,7 @@ func TestProfileTranscriptsAndExecManifestsMatchTheGoSchemas(t *testing.T) {
 	}{
 		{"native", "profile.json", profileInputSchema},
 		{"extension", "transcripts.json", transcriptsInputSchema},
+		{"extension", "profile_info.json", profileInfoInputSchema},
 		{"native", "exec.json", execInputSchema},
 		{"native", "profile_message.json", profileMessageInputSchema},
 	} {

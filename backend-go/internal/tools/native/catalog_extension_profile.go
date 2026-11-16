@@ -1,0 +1,50 @@
+package native
+
+import (
+	"fmt"
+
+	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
+)
+
+// The profile tools (tools.extension.profile_info|profile_action|profile_edit): extension tools, so a
+// profile can make them lazy through load_tool.
+const (
+	extensionProfileInfoToolID   = "extension.profile_info"
+	extensionProfileActionToolID = "extension.profile_action"
+	extensionProfileEditToolID   = "extension.profile_edit"
+)
+
+// buildExtensionProfiles builds the configured profile tools for the late section. Each tool is bound
+// to the lazy set, gated and then hooked, the order buildExtensionTranscripts gives the transcript
+// tools, so the copy appended to loaded (and from there to a child's pool) is already gated when the
+// profile names it lazy.
+func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[string]tools.Definition, messenger ProfileMessenger, lazy *tools.LazySet) ([]tools.Tool, error) {
+	profiles, _ := messenger.(TranscriptProfiles)
+	actions, _ := messenger.(ProfileActions)
+	var built []tools.Tool
+	if config.ExtensionProfileInfo != nil {
+		definition, err := requireDefinition(config, definitions, "extension", "profile_info", extensionProfileInfoToolID, profileInfoInputSchema)
+		if err != nil {
+			return nil, err
+		}
+		remotes, remoteNames, err := remoteDirectoryIn(config, "extension", "profile_info", config.ExtensionProfileInfo.Remotes, messenger)
+		if err != nil {
+			return nil, err
+		}
+		settings := *config.ExtensionProfileInfo
+		settings.Remotes = remoteNames
+		tool, err := NewProfileInfoTool(settings, profiles, actions, remoteNames, remotes)
+		if err != nil {
+			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_info: %v", config.SettingPath, err)}
+		}
+		tool.Definition = definition
+		built = append(built, tool)
+	}
+	for index, tool := range built {
+		lazy.Bind([]tools.Tool{tool})
+		tool = gateLazy(tool, lazy)
+		built[index] = WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv)
+	}
+	return built, nil
+}

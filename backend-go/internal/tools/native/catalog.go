@@ -76,6 +76,11 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		return CatalogSections{}, err
 	}
 	loaded = append(loaded, extensionTranscripts...)
+	extensionProfiles, err := buildExtensionProfiles(config, definitions, messenger, lazy)
+	if err != nil {
+		return CatalogSections{}, err
+	}
+	loaded = append(loaded, extensionProfiles...)
 	if config.NativeProfile != nil {
 		definition, err := requireNativeDefinition(config, definitions, "profile", profileToolID, profileInputSchema)
 		if err != nil {
