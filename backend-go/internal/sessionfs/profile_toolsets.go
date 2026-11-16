@@ -118,8 +118,6 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"code_context": ownToolRule([]string{"max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "default_priority", "max_find_results", "max_batch_items", "relocate"},
 			refuseKeys(refusedToolPath, "storage_dir", "paths"),
 			refuseKeys(refusedToolLimit, "max_entries", "max_storage_bytes", "max_scan_tasks")),
-		"lsp": ownToolRule([]string{"request_timeout_ms", "diagnostics_wait_ms", "max_results", "max_file_bytes"},
-			refuseKeys(refusedToolCommand, "servers"), refuseKeys(refusedToolPath, "paths"), refuseKeys(refusedToolEngine, "idle_shutdown_ms")),
 		"read_image": ownToolRule([]string{"max_image_bytes"}, refuseKeys(refusedToolPath, "paths")),
 		"skill":      ownToolRule([]string{"max_bytes"}),
 		"load_tool":  ownToolRule([]string{"lazy_summary_bytes", "lazy_load_max"}, refuseKeys(refusedToolLazy, "lazy"), refuseKeys(refusedToolLoadToolset, "toolset")),
@@ -139,6 +137,8 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			refuseKeys(refusedToolLimit, "max_timeout_ms"), refuseKeys(refusedToolAccept, "headless_auto_accept_timeout_ms")),
 	},
 	"extension": {
+		"lsp": ownToolRule([]string{"request_timeout_ms", "diagnostics_wait_ms", "max_results", "max_file_bytes"},
+			refuseKeys(refusedToolCommand, "servers"), refuseKeys(refusedToolPath, "paths"), refuseKeys(refusedToolEngine, "idle_shutdown_ms")),
 		"decide_systemone": ownToolRule([]string{"long_context", "timeout_ms", "max_questions", "max_input_bytes", "max_response_bytes"},
 			refuseKeys(refusedToolEndpoint, "base_url", "path", "api_key_env", "model")),
 		"profile_info": ownToolRule([]string{"max_entries", "scan_max_entries", "response_max_bytes"},

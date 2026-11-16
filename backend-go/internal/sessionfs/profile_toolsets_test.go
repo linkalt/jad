@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -153,7 +154,11 @@ func TestMovedNativeOmissionsFailClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := newOwnToolsetFixture(t, leanCoder)
 			// The moved extension is enabled in the base: ignoring the old denial grants it.
-			wsPut(t, o.base, fmt.Sprintf(`{"schema_version":1,"native":{"exec":{}},"extension":{%q:{}}}`, name))
+			block := `{}`
+			if name == "lsp" {
+				block = `{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`
+			}
+			wsPut(t, o.base, fmt.Sprintf(`{"schema_version":1,"native":{"exec":{}},"extension":{%q:%s}}`, name, block))
 			wsPut(t, o.own, fmt.Sprintf(`{"based_on":"global:coding/full","omit":{"native":["skill",%q]}}`, name))
 			want := fmt.Sprintf(`omit.native[1] %q moved to %s; name it in omit.extension`, name, target)
 			_, err := o.load(t, "dev/coder")
@@ -189,23 +194,24 @@ func TestMovedNativeOmissionsFailClosed(t *testing.T) {
 // trial refuse such a name.
 func TestOwnToolsetPassesOverNamesItsBaseDoesNotHave(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
-	wsPut(t, o.own, `{"based_on":"global:coding/full","omit":{"native":["skill","lsp"],"mcp":["srv/one","srv/two"]},"set":{"native":{"read_image":{"max_image_bytes":10}}}}`)
+	wsPut(t, o.own, `{"based_on":"global:coding/full","omit":{"native":["skill"],"extension":["lsp"],"mcp":["srv/one","srv/two"]},"set":{"native":{"read_image":{"max_image_bytes":10}}}}`)
 	config, err := o.load(t, "dev/coder")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeSkill != nil || config.NativeLSP != nil || config.NativeReadImage != nil || len(config.MCPServers) != 0 || config.NativeExec == nil {
-		t.Fatalf("skill %v lsp %v read_image %v servers %v exec %v", config.NativeSkill, config.NativeLSP, config.NativeReadImage, config.MCPServers, config.NativeExec != nil)
+	if config.NativeSkill != nil || config.ExtensionLSP != nil || config.NativeReadImage != nil || len(config.MCPServers) != 0 || config.NativeExec == nil {
+		t.Fatalf("skill %v lsp %v read_image %v servers %v exec %v", config.NativeSkill, config.ExtensionLSP, config.NativeReadImage, config.MCPServers, config.NativeExec != nil)
 	}
 	own, err := o.layout(t).profileToolsets(nil, "dev/coder")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := own.strictToolset(o.own); err == nil || !strings.Contains(err.Error(), "lsp is not a native tool of its base") {
+	if _, err := own.strictToolset(o.own); err == nil || !strings.Contains(err.Error(), "set.native.read_image: its base global:coding/full has no native tool read_image") {
 		t.Fatalf("strict = %v", err)
 	}
 	for file, want := range map[string]string{
-		`{"based_on":"global:coding/full","set":{"native":{"lsp":{"max_results":3}}}}`:                            "has no native tool lsp",
+		`{"based_on":"global:coding/full","omit":{"extension":["lsp"]}}`:                                          "lsp is not a extension tool of its base",
+		`{"based_on":"global:coding/full","set":{"extension":{"lsp":{"max_results":3}}}}`:                         "has no extension tool lsp",
 		`{"based_on":"global:coding/full","omit":{"native":["exec"]},"set":{"native":{"exec":{"timeout_ms":3}}}}`: "has no native tool exec",
 		`{"based_on":"global:coding/full","omit":{"mcp":["srv/two"]}}`:                                            "srv/two is not an MCP server",
 	} {
@@ -418,6 +424,55 @@ func TestOwnToolsetDecideLongContext(t *testing.T) {
 		config, err := o.load(t, "dev/coder")
 		if err != nil || config.ExtensionDecideSystemone == nil || config.ExtensionDecideSystemone.LongContext != enabled || config.ExtensionDecideSystemone.Model != "base-model" {
 			t.Fatalf("decide=%+v, err=%v", config.ExtensionDecideSystemone, err)
+		}
+	}
+}
+
+func TestLSPOwnToolsetMigration(t *testing.T) {
+	o := newOwnToolsetFixture(t, leanCoder)
+	const block = `{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}},"paths":{"deny":["private"]},"idle_shutdown_ms":2000}`
+	wsPut(t, o.base, `{"schema_version":1,"native":{"exec":{}},"extension":{"lsp":`+block+`}}`)
+	wsPut(t, o.own, `{"based_on":"global:coding/full"}`)
+	baseline, err := o.load(t, "dev/coder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := *baseline.ExtensionLSP
+	want.RequestTimeoutMs, want.DiagnosticsWaitMs, want.MaxResults, want.MaxFileBytes = 100, 0, 3, 10
+	const tuning = `{"request_timeout_ms":100,"diagnostics_wait_ms":0,"max_results":3,"max_file_bytes":10}`
+	wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"extension":{"lsp":`+tuning+`}}}`)
+	config, err := o.load(t, "dev/coder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := config.ExtensionLSP
+	if !reflect.DeepEqual(got, &want) || !hasDenyRule(got.Policy, filepath.Join(o.f.global, "private")) || config.NativeExec == nil {
+		t.Fatalf("tuned extension = %+v", got)
+	}
+	wsPut(t, o.own, `{"based_on":"global:coding/full","omit":{"extension":["lsp"]}}`)
+	config, err = o.load(t, "dev/coder")
+	if err != nil || config.ExtensionLSP != nil || config.NativeExec == nil {
+		t.Fatalf("omitted = %+v, %v", config.ExtensionLSP, err)
+	}
+	schema := compileSchema(t, "profile-toolset.schema.json")
+	for _, tc := range []struct {
+		set, want string
+		accept    bool
+	}{
+		{`{"extension":{"lsp":` + tuning + `}}`, "", true},
+		{`{"native":{"lsp":{"max_results":3}}}`, "set.native.lsp is not a native tool", false},
+		{`{"extension":{"lsp":{"servers":{}}}}`, "set.extension.lsp.servers cannot be changed", false},
+		{`{"extension":{"lsp":{"paths":{}}}}`, "set.extension.lsp.paths cannot be changed", false},
+		{`{"extension":{"lsp":{"idle_shutdown_ms":3000}}}`, "set.extension.lsp.idle_shutdown_ms cannot be changed", false},
+	} {
+		raw := `{"schema_version":1,"based_on":"global:coding/full","set":` + tc.set + `}`
+		if accepted := schemaAccepts(t, schema, raw); accepted != tc.accept {
+			t.Errorf("schema accepts %s = %v", raw, accepted)
+		}
+		wsPut(t, o.own, raw)
+		_, err = o.load(t, "dev/coder")
+		if (err == nil) != tc.accept || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("load %s = %v, want %q", raw, err, tc.want)
 		}
 	}
 }

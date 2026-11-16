@@ -244,18 +244,18 @@ func TestLSPIsReadOnlyAndLoadsFromTheSampleManifest(t *testing.T) {
 	root := t.TempDir()
 	settings := fakeLSPSettings(t)
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
-		SettingPath: filepath.Join(root, "setting.json"), ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "lsp.json")},
-		NativeLSP: &settings,
+		SettingPath: filepath.Join(root, "setting.json"), ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "lsp.json")},
+		ExtensionLSP: &settings,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	definitions := catalog.Definitions()
-	if len(definitions) != 1 || definitions[0].Name != "lsp" || definitions[0].Description != lspDescription || !jsonEqual(t, definitions[0].InputSchema, lspInputSchema) {
+	if len(definitions) != 1 || definitions[0].ID != "extension.lsp" || definitions[0].Source != "extension" || definitions[0].Name != "lsp" || definitions[0].Description != lspDescription || !jsonEqual(t, definitions[0].InputSchema, lspInputSchema) {
 		t.Fatalf("definitions = %+v", definitions)
 	}
 	tool, _ := NewLSPTool(settings)
-	if !tool.ReadOnly || tool.MayChangeFiles != nil || !tool.LeafBudget {
+	if tool.Definition.ID != "extension.lsp" || tool.Definition.Source != "extension" || tool.Definition.Name != "lsp" || !tool.ReadOnly || tool.MayChangeFiles != nil || !tool.LeafBudget {
 		t.Fatal("lsp changes no file: it must be read-only")
 	}
 }

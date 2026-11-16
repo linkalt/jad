@@ -53,10 +53,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeReadImageSettings(in.setting, in.pathBase, in.settingPath)
 		},
 	),
-	toolSection("native", "lsp",
-		func(c *SessionConfig) **NativeLSPSettings { return &c.NativeLSP },
+	toolSection("extension", "lsp",
+		func(c *SessionConfig) **NativeLSPSettings { return &c.ExtensionLSP },
 		func(in toolSettingsInput) (*NativeLSPSettings, error) {
-			return normalizeNativeLSPSettings(in.setting, in.pathBase, in.settingPath)
+			return normalizeExtensionLSPSettings(in.setting, in.pathBase, in.settingPath)
 		},
 	),
 	toolSection("extension", "web_search",

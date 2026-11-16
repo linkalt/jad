@@ -19,7 +19,7 @@ func TestToolsDoNotTakeEachOthersPathRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.source+" to "+tc.dependent, func(t *testing.T) {
-			config, err := loadSetting(t, nativeTools(map[string]any{
+			config, err := loadSetting(t, pathToolSettings(map[string]any{
 				tc.source:    withLSPServer(tc.source, map[string]any{"paths": rules}),
 				tc.dependent: withLSPServer(tc.dependent, map[string]any{}),
 			}))
@@ -39,7 +39,7 @@ func TestToolsDoNotTakeEachOthersPathRules(t *testing.T) {
 func TestEveryPathToolTakesItsOwnPathRules(t *testing.T) {
 	for _, tool := range []string{"read_image", "lsp", "exec"} {
 		t.Run(tool, func(t *testing.T) {
-			config, err := loadSetting(t, nativeTools(map[string]any{
+			config, err := loadSetting(t, pathToolSettings(map[string]any{
 				tool: withLSPServer(tool, map[string]any{"paths": map[string]any{"allow": []any{"mine"}}}),
 			}))
 			if err != nil {
@@ -51,6 +51,19 @@ func TestEveryPathToolTakesItsOwnPathRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pathToolSettings places each independent reader in its active namespace.
+func pathToolSettings(blocks map[string]any) map[string]any {
+	native, extension := map[string]any{}, map[string]any{}
+	for name, block := range blocks {
+		if name == "lsp" {
+			extension[name] = block
+		} else {
+			native[name] = block
+		}
+	}
+	return map[string]any{"tools": map[string]any{"native": native, "extension": extension}}
 }
 
 // withLSPServer adds the server the lsp tool requires to its block; other blocks are kept.
@@ -66,7 +79,7 @@ func toolPolicy(config SessionConfig, tool string) NativePathPolicy {
 	case "read_image":
 		return config.NativeReadImage.Policy
 	case "lsp":
-		return config.NativeLSP.Policy
+		return config.ExtensionLSP.Policy
 	case "exec":
 		return config.NativeExec.Child.Policy
 	}
@@ -77,7 +90,7 @@ func toolPolicy(config SessionConfig, tool string) NativePathPolicy {
 // path rules of its own takes it.
 func TestToolsDoNotTakeTheSessionFilesPathRules(t *testing.T) {
 	config, err := loadSetting(t, map[string]any{
-		"tools":         map[string]any{"native": map[string]any{"read_image": map[string]any{}, "exec": map[string]any{}, "lsp": withLSPServer("lsp", map[string]any{})}},
+		"tools":         pathToolSettings(map[string]any{"read_image": map[string]any{}, "exec": map[string]any{}, "lsp": withLSPServer("lsp", map[string]any{})})["tools"],
 		"session_files": map[string]any{"paths": map[string]any{"allow": []any{"shared"}, "deny": []any{"private"}}},
 	})
 	if err != nil {

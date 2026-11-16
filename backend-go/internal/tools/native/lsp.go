@@ -16,7 +16,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const lspToolID = "native.lsp"
+const lspToolID = "extension.lsp"
 
 const lspDescription = "Code intelligence from the project's language servers (for example gopls, pyright, typescript-language-server, rust-analyzer): exact answers where grep guesses. diagnostics lists the compiler and linter errors and warnings of a file as the server sees it now (use it after an edit). definition, references, type_definition and implementation find where a symbol is declared, used, typed or implemented; hover shows its type and documentation; symbols outlines a file; workspace_symbols searches symbol names across the project (path picks the language). Point at a symbol with line (1-based) and either column (1-based) or symbol, its text on that line. Results are file:line:column with the line's text. The server sees the files as saved on disk."
 
@@ -34,14 +34,14 @@ var lspInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-// NewLSPTool builds native.lsp. It changes no file, so it is read-only.
+// NewLSPTool builds extension.lsp. It changes no file, so it is read-only.
 func NewLSPTool(settings sessionfs.NativeLSPSettings) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(lspInputSchema)
 	if err != nil {
-		return tools.Tool{}, fmt.Errorf("compile native lsp schema: %w", err)
+		return tools.Tool{}, fmt.Errorf("compile extension lsp schema: %w", err)
 	}
 	return tools.Tool{
-		Definition: tools.Definition{ID: lspToolID, Source: "native", Name: "lsp", Description: lspDescription, InputSchema: append(json.RawMessage(nil), lspInputSchema...)},
+		Definition: tools.Definition{ID: lspToolID, Source: "extension", Name: "lsp", Description: lspDescription, InputSchema: append(json.RawMessage(nil), lspInputSchema...)},
 		Validator:  validator, ReadOnly: true, LeafBudget: true,
 		ExampleOperation: json.RawMessage(`{"action":"definition","path":"main.go","line":12,"symbol":"Run"}`),
 		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
@@ -101,14 +101,14 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 		}
 		return tools.ExecutionError(callID, tools.StatusError, "no_language_server", "No language server is configured for this file",
 			tools.Information{Key: "path", Value: resolved.displayPath}, tools.Information{Key: "configured_extensions", Value: strings.Join(extensions, " ")},
-			tools.Information{Key: "suggestion", Value: "add a server to tools.native.lsp.servers, or search with exec (rg)"}), nil
+			tools.Information{Key: "suggestion", Value: "add a server to tools.extension.lsp.servers, or search with exec (rg)"}), nil
 	}
 	info, err := os.Stat(resolved.openPath)
 	if err != nil || info.IsDir() {
 		return tools.ExecutionError(callID, tools.StatusError, "not_a_file", "The path is not a readable file", tools.Information{Key: "path", Value: resolved.displayPath}), nil
 	}
 	if info.Size() > settings.MaxFileBytes {
-		return tools.ExecutionError(callID, tools.StatusBlocked, "size_limit", "The file exceeds tools.native.lsp.max_file_bytes",
+		return tools.ExecutionError(callID, tools.StatusBlocked, "size_limit", "The file exceeds tools.extension.lsp.max_file_bytes",
 			tools.Information{Key: "path", Value: resolved.displayPath}, tools.Information{Key: "bytes", Value: info.Size()}, tools.Information{Key: "max_bytes", Value: settings.MaxFileBytes}), nil
 	}
 	data, err := readTarget(resolved)
@@ -153,7 +153,7 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 			var arrived bool
 			items, arrived = client.waitDiagnostics(ctx, uri, before, time.Duration(settings.DiagnosticsWaitMs)*time.Millisecond)
 			if !arrived {
-				information = append(information, tools.Information{Key: "note", Value: fmt.Sprintf("the server published nothing new within %d ms (setting: tools.native.lsp.diagnostics_wait_ms); shown is what it published before, if anything", settings.DiagnosticsWaitMs)})
+				information = append(information, tools.Information{Key: "note", Value: fmt.Sprintf("the server published nothing new within %d ms (setting: tools.extension.lsp.diagnostics_wait_ms); shown is what it published before, if anything", settings.DiagnosticsWaitMs)})
 			}
 		}
 		body, count, cut := view.diagnostics(resolved.displayPath, text, items)
@@ -260,7 +260,7 @@ func lspFailure(callID, server string, err error) string {
 func lspResult(callID, summary string, information []tools.Information, count int, cut bool, body string) (string, error) {
 	information = append(information, tools.Information{Key: "results", Value: count})
 	if cut {
-		information = append(information, tools.Information{Key: "truncated", Value: "only the first results are shown (setting: tools.native.lsp.max_results)"})
+		information = append(information, tools.Information{Key: "truncated", Value: "only the first results are shown (setting: tools.extension.lsp.max_results)"})
 	}
 	options := tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information}
 	if body != "" {

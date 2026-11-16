@@ -51,7 +51,7 @@ var agentConfigFields = map[string]agentConfigField{
 	"ModelPath": fieldCallerOnly, "ModelPaths": fieldCallerOnly, "ModelBases": fieldCallerOnly, "ModelFault": fieldCallerOnly, "ReasoningEffort": fieldCallerOnly,
 
 	// Tool surface.
-	"NativeExec": fieldToolSurface, "NativeReadImage": fieldToolSurface, "NativeLSP": fieldToolSurface,
+	"NativeExec": fieldToolSurface, "NativeReadImage": fieldToolSurface, "ExtensionLSP": fieldToolSurface,
 	"ExtensionWebSearch": fieldToolSurface, "NativeAsync": fieldToolSurface, "NativeTask": fieldToolSurface,
 	"NativeCodeContext": fieldToolSurface, "NativeRecords": fieldToolSurface, "NativeRequestDraft": fieldToolSurface,
 	"NativeSkill": fieldToolSurface, "ExtensionDecideSystemone": fieldToolSurface,

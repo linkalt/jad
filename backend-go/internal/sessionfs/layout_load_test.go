@@ -961,8 +961,8 @@ func TestLayoutDefaultEnvFileAddsNoTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeToolSmith != nil || config.NativeLSP != nil {
-		t.Fatalf("tool_smith = %+v, lsp = %+v, want neither", config.NativeToolSmith, config.NativeLSP)
+	if config.NativeToolSmith != nil || config.ExtensionLSP != nil {
+		t.Fatalf("tool_smith = %+v, lsp = %+v, want neither", config.NativeToolSmith, config.ExtensionLSP)
 	}
 }
 

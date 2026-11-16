@@ -358,7 +358,7 @@ func (c *lspClient) request(ctx context.Context, method string, params any) (jso
 	case <-ctx.Done():
 		c.forget(id)
 		_ = c.notify("$/cancelRequest", map[string]any{"id": id})
-		return nil, fmt.Errorf("%s: no answer within the request timeout (setting: tools.native.lsp.request_timeout_ms)", method)
+		return nil, fmt.Errorf("%s: no answer within the request timeout (setting: tools.extension.lsp.request_timeout_ms)", method)
 	case <-c.done:
 		return nil, c.doneErr
 	}

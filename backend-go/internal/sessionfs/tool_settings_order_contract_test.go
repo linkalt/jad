@@ -23,9 +23,9 @@ var contractPeelOrder = []contractPeelStep{
 		wantErr:   "tools.native.read_image.unknown_setting_key is not supported; supported keys are max_image_bytes, paths",
 	},
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "lsp",
-		wantErr:   "tools.native.lsp.unknown_setting_key is not supported; supported keys are diagnostics_wait_ms, idle_shutdown_ms, max_file_bytes, max_results, paths, request_timeout_ms, servers",
+		wantErr:   "tools.extension.lsp.unknown_setting_key is not supported; supported keys are diagnostics_wait_ms, idle_shutdown_ms, max_file_bytes, max_results, paths, request_timeout_ms, servers",
 	},
 	{
 		namespace: "extension",
@@ -121,7 +121,6 @@ func invalidPeelSections() (map[string]json.RawMessage, map[string]json.RawMessa
 func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.RawMessage) {
 	native := map[string]json.RawMessage{
 		"read_image":      json.RawMessage(`{}`),
-		"lsp":             json.RawMessage(`{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`),
 		"exec":            json.RawMessage(`{}`),
 		"task":            json.RawMessage(`{}`),
 		"code_context":    json.RawMessage(`{}`),
@@ -134,6 +133,7 @@ func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.Ra
 		"load_tool":       json.RawMessage(`{}`),
 	}
 	extension := map[string]json.RawMessage{
+		"lsp":              json.RawMessage(`{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`),
 		"web_search":       json.RawMessage(`{"provider":"brave"}`),
 		"decide_systemone": json.RawMessage(`{}`),
 		"transcript":       json.RawMessage(`{}`),
@@ -397,7 +397,7 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		set  bool
 	}{
 		{"NativeReadImage", config.NativeReadImage != nil},
-		{"NativeLSP", config.NativeLSP != nil},
+		{"ExtensionLSP", config.ExtensionLSP != nil},
 		{"ExtensionWebSearch", config.ExtensionWebSearch != nil},
 		{"NativeExec", config.NativeExec != nil},
 		{"NativeTask", config.NativeTask != nil},
@@ -484,7 +484,7 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			want bool
 		}{
 			{"NativeReadImage", derivedAll.NativeReadImage != nil, true},
-			{"NativeLSP", derivedAll.NativeLSP != nil, true},
+			{"ExtensionLSP", derivedAll.ExtensionLSP != nil, true},
 			{"ExtensionWebSearch", derivedAll.ExtensionWebSearch != nil, true},
 			{"NativeExec", derivedAll.NativeExec != nil, true},
 			{"NativeTask", derivedAll.NativeTask != nil, true},
@@ -571,11 +571,11 @@ func TestToolSettingsSandboxEndToEndPointerPath(t *testing.T) {
 	}
 
 	config, err := loadToolsetSession(t, layouttest.Spec{
-		Settings: map[string]any{"sandbox": sandboxSetting},
+		Settings:  map[string]any{"sandbox": sandboxSetting},
+		Extension: map[string]any{"lsp": lspConfig},
 		Native: map[string]any{
 			"exec":       map[string]any{},
 			"tool_smith": map[string]any{},
-			"lsp":        lspConfig,
 			"async":      map[string]any{},
 			"subagent": map[string]any{
 				"agents": map[string]any{
@@ -584,7 +584,7 @@ func TestToolSettingsSandboxEndToEndPointerPath(t *testing.T) {
 			},
 		},
 	}, map[string]string{
-		"extra/sandboxed": `{"native":{"exec":{},"tool_smith":{},"lsp":{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}},"async":{}}}`,
+		"extra/sandboxed": `{"native":{"exec":{},"tool_smith":{},"async":{}},"extension":{"lsp":{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}}}`,
 	})
 	if err != nil {
 		t.Fatalf("loadToolsetSession: %v", err)
@@ -598,8 +598,8 @@ func TestToolSettingsSandboxEndToEndPointerPath(t *testing.T) {
 	if config.NativeToolSmith == nil || config.NativeToolSmith.Child.Sandbox != config.Sandbox {
 		t.Fatalf("NativeToolSmith.Child.Sandbox = %p, want %p", config.NativeToolSmith.Child.Sandbox, config.Sandbox)
 	}
-	if config.NativeLSP == nil || config.NativeLSP.Sandbox != config.Sandbox {
-		t.Fatalf("NativeLSP.Sandbox = %p, want %p", config.NativeLSP.Sandbox, config.Sandbox)
+	if config.ExtensionLSP == nil || config.ExtensionLSP.Sandbox != config.Sandbox {
+		t.Fatalf("ExtensionLSP.Sandbox = %p, want %p", config.ExtensionLSP.Sandbox, config.Sandbox)
 	}
 
 	derived, ok := config.AgentToolsets["extra/sandboxed"]
@@ -615,7 +615,7 @@ func TestToolSettingsSandboxEndToEndPointerPath(t *testing.T) {
 	if derived.NativeToolSmith == nil || derived.NativeToolSmith.Child.Sandbox != derived.Sandbox {
 		t.Fatalf("derived NativeToolSmith.Child.Sandbox = %p, want %p", derived.NativeToolSmith.Child.Sandbox, derived.Sandbox)
 	}
-	if derived.NativeLSP == nil || derived.NativeLSP.Sandbox != derived.Sandbox {
-		t.Fatalf("derived NativeLSP.Sandbox = %p, want %p", derived.NativeLSP.Sandbox, derived.Sandbox)
+	if derived.ExtensionLSP == nil || derived.ExtensionLSP.Sandbox != derived.Sandbox {
+		t.Fatalf("derived ExtensionLSP.Sandbox = %p, want %p", derived.ExtensionLSP.Sandbox, derived.Sandbox)
 	}
 }

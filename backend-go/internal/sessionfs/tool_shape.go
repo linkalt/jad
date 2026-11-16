@@ -10,7 +10,7 @@ import (
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
-		"read_image", "lsp", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "load_tool",
+		"read_image", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "load_tool",
 	}
 	// removedNativeTools are the tools exec replaced (and memory, renamed to records), each
 	// with what to do instead. Their keys are refused by name, never ignored, so a setting that still names one says why.
@@ -32,6 +32,7 @@ var (
 	// its new section. Only their tools.native keys are refused: the names stay valid in tool lists,
 	// where they now mean the moved tool.
 	movedNativeTools = map[string]string{
+		"lsp":         "tools.extension.lsp",
 		"transcript":  "tools.extension.transcript",
 		"transcripts": "tools.extension.transcripts",
 	}
@@ -46,8 +47,8 @@ var (
 		},
 	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
-	// the transcript and profile tools (which can be lazy through tools.native.load_tool.lazy).
-	extensionToolNames = []string{"decide_systemone", "web_search", "transcript", "transcripts", "profile_info", "profile_action", "profile_edit"}
+	// the LSP, transcript and profile tools (which can be lazy through tools.native.load_tool.lazy).
+	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcript", "transcripts", "profile_info", "profile_action", "profile_edit"}
 )
 
 // splitNativeTool is one entry of splitNativeTools.

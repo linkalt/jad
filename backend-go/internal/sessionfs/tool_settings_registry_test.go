@@ -18,7 +18,7 @@ type registryExpectedEntry struct {
 
 var registryExpectedEntries = []registryExpectedEntry{
 	{"native", "read_image", "NativeReadImage"},
-	{"native", "lsp", "NativeLSP"},
+	{"extension", "lsp", "ExtensionLSP"},
 	{"extension", "web_search", "ExtensionWebSearch"},
 	{"native", "exec", "NativeExec"},
 	{"native", "task", "NativeTask"},

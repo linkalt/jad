@@ -178,7 +178,7 @@ func TestGlobalExtensionLSPPathsRebased(t *testing.T) {
 	if string(fields["env_file"]) != `"untouched.env"` || string(got.Extension["other"]) != string(original.Extension["other"]) {
 		t.Fatal("unrelated extension settings changed")
 	}
-	if !bytes.Contains(got.Native["lsp"], []byte(filepath.Join(global, "native"))) || !bytes.Contains(got.Native["exec"], []byte(filepath.Join(global, "native.env"))) || !bytes.Contains(got.Native["exec"], []byte(filepath.Join(global, "exec"))) || !bytes.Contains(got.Hooks, []byte(filepath.Join(global, "hook.env"))) {
+	if !bytes.Equal(got.Native["lsp"], original.Native["lsp"]) || !bytes.Contains(got.Native["exec"], []byte(filepath.Join(global, "native.env"))) || !bytes.Contains(got.Native["exec"], []byte(filepath.Join(global, "exec"))) || !bytes.Contains(got.Hooks, []byte(filepath.Join(global, "hook.env"))) {
 		t.Fatal("native or hook rewrites missing")
 	}
 	after, _ := json.Marshal(original)

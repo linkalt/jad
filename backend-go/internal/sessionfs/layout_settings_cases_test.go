@@ -19,8 +19,8 @@ type layoutSettingsCase struct {
 	Error    string                     `json:"error"`
 }
 
-// goOnlyNativeTools are native tools older error texts in the case file do not list.
-var goOnlyNativeTools = []string{"notebook", "lsp", "apply_patch", "subagent", "read_image", "profile_message", "tool_smith", "load_tool", "code_context"}
+// goOnlyTools are tools older error texts in the case file do not list.
+var goOnlyTools = []string{"notebook", "lsp", "apply_patch", "subagent", "read_image", "profile_message", "tool_smith", "load_tool", "code_context"}
 
 // layoutErrorPrefix strips the file path (and the "settings" label) a layout error starts with.
 var layoutErrorPrefix = regexp.MustCompile(`^\S+\.json(: settings)?: `)
@@ -76,7 +76,7 @@ func TestLayoutSettingsCases(t *testing.T) {
 				t.Fatalf("accepted a setting that was rejected with %q", tc.Error)
 			}
 			message = layoutErrorPrefix.ReplaceAllString(message, "")
-			for _, name := range goOnlyNativeTools {
+			for _, name := range goOnlyTools {
 				if strings.Contains(message, ", "+name) {
 					message = strings.Replace(message, ", "+name, "", 1)
 				} else {

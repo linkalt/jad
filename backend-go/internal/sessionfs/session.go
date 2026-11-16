@@ -210,7 +210,7 @@ type SessionConfig struct {
 	FilePolicy               NativePathPolicy
 	NativeExec               *NativeExecSettings
 	NativeReadImage          *NativeReadImageSettings
-	NativeLSP                *NativeLSPSettings
+	ExtensionLSP             *NativeLSPSettings
 	ExtensionWebSearch       *ExtensionWebSearchSettings
 	NativeAsync              *NativeAsyncSettings
 	NativeTask               *NativeTaskSettings
@@ -524,7 +524,7 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 	if err != nil {
 		return SessionConfig{}, err
 	}
-	applySandbox(sandbox, sandboxObject, early.NativeExec, early.NativeToolSmith, &hooks, early.NativeLSP)
+	applySandbox(sandbox, sandboxObject, early.NativeExec, early.NativeToolSmith, &hooks, early.ExtensionLSP)
 	nativeAsync, err := normalizeNativeAsyncSettings(setting, settingPath)
 	if err != nil {
 		return SessionConfig{}, err

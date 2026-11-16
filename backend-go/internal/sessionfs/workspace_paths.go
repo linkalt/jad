@@ -34,7 +34,7 @@ func (l Layout) globalToolset(path string) bool {
 
 // policyPathTools are the native tools whose paths key is a path policy read with the root
 // folder as its base (normalizeNativePathPolicy).
-var policyPathTools = []string{"exec", "read_image", "lsp", "code_context"}
+var policyPathTools = []string{"exec", "read_image", "code_context"}
 
 // absoluteGlobalToolsetPaths makes the relative paths of a global toolset absolute from G:
 // env_file of exec and tool_smith and of hooks, and the path rules of the tools in
@@ -193,8 +193,8 @@ func (c *SessionConfig) hideFixedPaths(hidden, except []string) {
 	if c.NativeReadImage != nil {
 		hide(&c.NativeReadImage.Policy)
 	}
-	if c.NativeLSP != nil {
-		hide(&c.NativeLSP.Policy)
+	if c.ExtensionLSP != nil {
+		hide(&c.ExtensionLSP.Policy)
 	}
 	if c.NativeCodeContext != nil {
 		hide(&c.NativeCodeContext.Policy)

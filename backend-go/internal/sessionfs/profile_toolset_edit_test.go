@@ -124,7 +124,7 @@ func TestProfileEditRefusesOwnToolsetsThatBreakTheRules(t *testing.T) {
 			{"hooks", "coding/lean", `{"based_on":"global:coding/full","hooks":{"enabled":true}}`, "", "hooks is not a key"},
 			{"shared ID", "coding/full", `{"based_on":"global:coding/full"}`, "", "is a shared toolset"},
 			{"no base", "coding/lean", `{"based_on":"global:coding/gone"}`, "", "coding/gone"},
-			{"adds a tool", "coding/lean", `{"based_on":"global:coding/full","set":{"native":{"lsp":{"max_results":2}}}}`, "", "has no native tool lsp"},
+			{"adds a tool", "coding/lean", `{"based_on":"global:coding/full","set":{"extension":{"lsp":{"max_results":2}}}}`, "", "has no extension tool lsp"},
 			{"tool rules, unnamed", "coding/lean", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":9000}}}}`, "", "timeout_ms"},
 			{"tool rules, named", "coding/lean", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":9000}}}}`, editBase + `,"toolset":"profile:coding/lean"}`, "timeout_ms"},
 			{"bad ID", "lean", `{"based_on":"global:coding/full"}`, "", "<category>/<name>"},

@@ -129,10 +129,10 @@ func withRunSandbox(config sessionfs.SessionConfig, sandbox *sessionfs.SandboxSe
 		copied.Child.Sandbox = covered("tool_smith")
 		config.NativeToolSmith = &copied
 	}
-	if config.NativeLSP != nil {
-		copied := *config.NativeLSP
+	if config.ExtensionLSP != nil {
+		copied := *config.ExtensionLSP
 		copied.Sandbox = covered("lsp")
-		config.NativeLSP = &copied
+		config.ExtensionLSP = &copied
 	}
 	config.Hooks.Sandbox = covered("hooks")
 	return config

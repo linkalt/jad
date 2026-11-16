@@ -25,7 +25,6 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("native", "code_context"),
 		sampleManifestPath("native", "exec"),
 		sampleManifestPath("native", "load_tool"),
-		sampleManifestPath("native", "lsp"),
 		sampleManifestPath("native", "profile_message"),
 		sampleManifestPath("native", "read_image"),
 		sampleManifestPath("native", "records"),
@@ -35,6 +34,7 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("native", "task"),
 		sampleManifestPath("native", "tool_smith"),
 		sampleManifestPath("extension", "decide_systemone"),
+		sampleManifestPath("extension", "lsp"),
 		sampleManifestPath("extension", "web_search"),
 		sampleManifestPath("extension", "transcript"),
 		sampleManifestPath("extension", "transcripts"),
@@ -60,7 +60,7 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		},
 		Libraries:                &sessionfs.Libraries{GlobalDir: filepath.Join(storageRoot, "global")},
 		NativeExec:               &sessionfs.NativeExecSettings{},
-		NativeLSP:                &sessionfs.NativeLSPSettings{},
+		ExtensionLSP:             &sessionfs.NativeLSPSettings{},
 		NativeReadImage:          &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
 		NativeAsync:              &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()},
 		NativeTask:               &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
@@ -122,7 +122,7 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	}
 	const (
 		wantResponseHash = "fe7ebb176abab0bdf522875ea2a4cbcface8101c4a93fbff2ad0f8cca9d1a946"
-		wantRouteHash    = "cb0fe87320d8db8223c47fc28c574cdae4830f160e95cf2de7b3a72d86b0a99b"
+		wantRouteHash    = "cc7459b77fcfdec9e65704d7c0cb5b77d971f01fa05cc64fdd94f1b799e6672b"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -149,7 +149,7 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	}
 	const (
 		wantResponseHash = "801c5b6b03a885af16ddf755b2e7150d533234fa20e60ea04647d5c869a7a267"
-		wantRouteHash    = "9d97e4357d32f3fea3f19a353458b480d89977cb97df1c4c3d4755743e69a7f7"
+		wantRouteHash    = "92ead012234325671edb3d09f5143ca79e4fe35529d070f2382b90f39f3f5bd1"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)

@@ -7,7 +7,7 @@ import (
 )
 
 func lspSettings(raw string) (*NativeLSPSettings, error) {
-	return normalizeNativeLSPSettings(map[string]json.RawMessage{"tools": json.RawMessage(`{"native":{"lsp":` + raw + `}}`)}, "", "s")
+	return normalizeExtensionLSPSettings(map[string]json.RawMessage{"tools": json.RawMessage(`{"extension":{"lsp":` + raw + `}}`)}, "", "s")
 }
 
 func TestLSPSettingsDefaultsAndValues(t *testing.T) {
@@ -34,7 +34,7 @@ func TestLSPSettingsDefaultsAndValues(t *testing.T) {
 	if got.ServerFor("/x/a.rs") != nil {
 		t.Fatal("ServerFor(.rs) found a server")
 	}
-	if none, err := normalizeNativeLSPSettings(map[string]json.RawMessage{"tools": json.RawMessage(`{"native":{}}`)}, "", "s"); none != nil || err != nil {
+	if none, err := normalizeExtensionLSPSettings(map[string]json.RawMessage{"tools": json.RawMessage(`{"extension":{}}`)}, "", "s"); none != nil || err != nil {
 		t.Fatalf("absent = %+v %v", none, err)
 	}
 }
@@ -44,7 +44,7 @@ func TestLSPSettingsRefusals(t *testing.T) {
 	for name, test := range map[string]struct{ raw, want string }{
 		"no servers":        {`{}`, "servers must name one or more language servers"},
 		"empty servers":     {`{"servers":{}}`, "servers must name one or more language servers"},
-		"unknown key":       {`{"servers":{},"timeout":1}`, "tools.native.lsp.timeout is not supported"},
+		"unknown key":       {`{"servers":{},"timeout":1}`, "tools.extension.lsp.timeout is not supported"},
 		"bad name":          {`{"servers":{"Go":{}}}`, `"Go" must be 1-64`},
 		"server not object": {server(`1`), "servers.go must be an object"},
 		"server extra key":  {server(`{"command":["gopls"],"extensions":[".go"],"language_id":"go","args":[]}`), "servers.go.args is not supported"},
@@ -68,7 +68,7 @@ func TestLSPSettingsRefusals(t *testing.T) {
 }
 
 func TestLSPSchemaAgreesWithTheLoader(t *testing.T) {
-	schema := compileSchema(t, "setting.schema.json#/properties/tools/properties/native/properties/lsp")
+	schema := compileSchema(t, "setting.schema.json#/properties/tools/properties/extension/properties/lsp")
 	gopls := `"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}`
 	for _, test := range []struct {
 		raw    string
@@ -94,5 +94,62 @@ func TestLSPSchemaAgreesWithTheLoader(t *testing.T) {
 		if _, err := lspSettings(test.raw); (err == nil) != test.accept {
 			t.Errorf("loader accepts %s = %v (err %v), want %v", test.raw, err == nil, err, test.accept)
 		}
+	}
+}
+
+func TestLSPNamespaceMigration(t *testing.T) {
+	const block = `{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`
+	// Actual ordinary shared-toolset loading must not leave the removed native key ignored.
+	config, err := loadToolsetSession(t, profileSpec([]string{"a/one"}), map[string]string{"a/one": `{"extension":{"lsp":` + block + `}}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.ExtensionLSP == nil || config.ExtensionLSP.MaxResults != defaultNativeLSPMaxResults || config.ExtensionLSP.RequestTimeoutMs != defaultNativeLSPRequestTimeoutMs || len(config.LazyTools()) != 0 {
+		t.Fatalf("eager extension settings = %+v, lazy = %v", config.ExtensionLSP, config.LazyTools())
+	}
+	config, err = loadSetting(t, nativeTools(map[string]any{}))
+	if err != nil || config.ExtensionLSP != nil {
+		t.Fatalf("absent = %+v, %v", config.ExtensionLSP, err)
+	}
+	const want = "tools.native.lsp moved to tools.extension.lsp; move the settings there"
+	_, err = loadSessionSettingsFrom(Location{}, map[string]json.RawMessage{"tools": json.RawMessage(`{"native":{"lsp":` + block + `}}`)}, "setting.json", "", "", "")
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("ordinary setting = %v", err)
+	}
+	_, err = loadToolsetSession(t, profileSpec([]string{"a/one"}), map[string]string{"a/one": `{"native":{"lsp":` + block + `}}`})
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("ordinary shared toolset = %v", err)
+	}
+	// Validate the actual parent nodes: a native property must be rejected, not merely absent.
+	schema := compileSchema(t, "setting.schema.json#/properties/tools")
+	for _, tc := range []struct {
+		raw    string
+		accept bool
+	}{
+		{`{"extension":{"lsp":` + block + `}}`, true},
+		{`{"native":{"lsp":` + block + `}}`, false},
+		{`{"extension":{"lsp":{}}}`, false},
+	} {
+		if got := schemaAccepts(t, schema, tc.raw); got != tc.accept {
+			t.Errorf("schema accepts %s = %v", tc.raw, got)
+		}
+	}
+}
+
+func TestLSPNameStaysValidInToolLists(t *testing.T) {
+	schema := compileSchema(t, "setting.schema.json#/properties/tools/properties/native/properties/load_tool/properties/lazy")
+	if !schemaAccepts(t, schema, `["lsp"]`) || schemaAccepts(t, schema, `["exec"]`) {
+		t.Fatal("lazy schema must accept extension lsp, not native exec")
+	}
+
+	config, err := loadLazyTools(t, map[string]any{"allow": []any{"lsp"}, "deny": []any{"lsp"}}, map[string]any{"lazy": []any{"lsp"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(config.ProfileTools.Allow) != 1 || config.ProfileTools.Allow[0] != "lsp" || len(config.ProfileTools.Deny) != 1 || config.ProfileTools.Deny[0] != "lsp" || len(config.LazyTools()) != 1 || config.LazyTools()[0] != "lsp" {
+		t.Fatalf("lists = %+v, lazy = %v", config.ProfileTools, config.LazyTools())
+	}
+	if err := CheckToolEntry("lsp"); err != nil {
+		t.Fatal(err)
 	}
 }

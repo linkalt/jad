@@ -63,13 +63,13 @@ var earlyTools = []earlyTool{
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "lsp",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeLSP != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionLSP != nil },
 		},
-		definition: nativeDefinition("lsp", lspToolID, lspInputSchema),
+		definition: extensionDefinition("lsp", lspToolID, lspInputSchema),
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
-			return NewLSPTool(*ctx.config.NativeLSP)
+			return NewLSPTool(*ctx.config.ExtensionLSP)
 		},
 	},
 	{

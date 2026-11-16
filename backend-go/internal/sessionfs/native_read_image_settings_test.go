@@ -9,7 +9,7 @@ import (
 
 func TestNormalizeNativeReadImageSettings(t *testing.T) {
 	const root = "/jad"
-	absent, err := normalizeNativeReadImageSettings(decideSystemoneSettingsFor(`{"lsp":{"paths":{"allow":["/tmp/pics"]}}}`), root, "setting.json")
+	absent, err := normalizeNativeReadImageSettings(map[string]json.RawMessage{"tools": json.RawMessage(`{"extension":{"lsp":{"paths":{"allow":["/tmp/pics"]}}}}`)}, root, "setting.json")
 	if err != nil || absent != nil {
 		t.Fatalf("a missing read_image key = %+v, err=%v; want the tool off", absent, err)
 	}
@@ -18,8 +18,8 @@ func TestNormalizeNativeReadImageSettings(t *testing.T) {
 		t.Fatalf("no tools key = %+v, err=%v", noTools, err)
 	}
 
-	// read's rules are not read_image's: without its own paths it gets the empty default.
-	defaults, err := normalizeNativeReadImageSettings(decideSystemoneSettingsFor(`{"lsp":{"paths":{"allow":["/tmp/pics"]}},"read_image":{}}`), root, "setting.json")
+	// LSP's rules are not read_image's: without its own paths it gets the empty default.
+	defaults, err := normalizeNativeReadImageSettings(map[string]json.RawMessage{"tools": json.RawMessage(`{"native":{"read_image":{}},"extension":{"lsp":{"paths":{"allow":["/tmp/pics"]}}}}`)}, root, "setting.json")
 	if err != nil {
 		t.Fatal(err)
 	}

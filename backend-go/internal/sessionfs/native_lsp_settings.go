@@ -28,7 +28,7 @@ var lspServerNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 
 var lspExtensionPattern = regexp.MustCompile(`^\.[A-Za-z0-9_+-]{1,16}$`)
 
-// NativeLSPSettings configure native.lsp: code intelligence from language servers (gopls,
+// NativeLSPSettings configure extension.lsp: code intelligence from language servers (gopls,
 // pyright, typescript-language-server, rust-analyzer, ...) that jad starts on demand, one
 // per server and workspace, and stops after IdleShutdownMs without a call.
 type NativeLSPSettings struct {
@@ -71,20 +71,20 @@ func (s *NativeLSPSettings) ServerFor(path string) *NativeLSPServer {
 	return nil
 }
 
-func normalizeNativeLSPSettings(setting map[string]json.RawMessage, globalJadRoot, settingPath string) (*NativeLSPSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
+func normalizeExtensionLSPSettings(setting map[string]json.RawMessage, globalJadRoot, settingPath string) (*NativeLSPSettings, error) {
+	extensionRaw, exists, err := extensionEnvelope(setting, settingPath)
 	if err != nil || !exists {
 		return nil, err
 	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
+	extensionFields, err := decodeConfigObject(extensionRaw, settingPath+": tools.extension")
 	if err != nil {
 		return nil, err
 	}
-	raw, exists := nativeFields["lsp"]
+	raw, exists := extensionFields["lsp"]
 	if !exists {
 		return nil, nil
 	}
-	const section = "tools.native.lsp"
+	const section = "tools.extension.lsp"
 	fields, err := decodeConfigObject(raw, settingPath+": "+section)
 	if err != nil {
 		return nil, err
