@@ -67,6 +67,8 @@ file in the scratch directory written at launch or standby handover).
 | `JAD_SESSION_FILE` | path | Session setting file. |
 | `JAD_SESSION_STATE_DIR` | path | Session state folder. |
 | `JAD_MESSAGES_FILE` | path | `messages.jsonl` of this run: the profile's (honoring a configured `messages` path) or the subagent's own transcript. Read-only for the helper; see "messages.jsonl visibility". |
+| `JAD_MESSAGES_BACKUP_FILE` | path | Backup transcript of the profile (`messages_backup` storage path). Unset in a subagent run (it has no backup), when none is configured, or when the file does not exist. |
+| `JAD_SUBAGENTS_DIR` | path | Folder with one transcript folder per subagent run of the profile (`NativeSubagent` storage). Unset in a subagent run or when subagent storage is not configured. |
 
 ### Profile (the owning profile, also inside a subagent)
 
@@ -115,12 +117,13 @@ distinguishable even when `JAD_SUBAGENT_RUN_DIR` is unreadable.
 | `JAD_PROMPT_FILES` | path_list | Prompt documents then project instruction files, in join order. Inline `instructions` text has no file and is in the manifest. |
 | `JAD_SYSTEM_PROMPT_FILE` | snapshot | Exact prompt text sent this round. |
 
-### Run state (no file)
+### Run state (no file) and the jad executable
 
 | Variable | Kind | Value |
 |---|---|---|
 | `JAD_AGENT_KIND` | value | `profile`, or `subagent` when the call runs inside a subagent. A delegated profile run is `profile`. |
 | `JAD_PLAN_MODE` | value | `1` when the owning run is in plan mode, else `0`; captured before exec's `read_only` normalization. |
+| `JAD_EXECUTABLE` | path | The running `jad` binary (symlinks resolved), for helpers that call `jad` subcommands. Unset when the launch wiring does not know it or when it is not readable under the sandbox. |
 
 ### Existing exec variables (unchanged, not part of the registry)
 

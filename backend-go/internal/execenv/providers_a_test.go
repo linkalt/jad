@@ -115,13 +115,13 @@ func TestProvidersRegisteredInCatalogOrder(t *testing.T) {
 	}
 	want := []string{
 		"JAD_GLOBAL_DIR", "JAD_GLOBAL_FILE", "JAD_WORKSPACE_DIR", "JAD_WORKSPACE_FILE", "JAD_WORK_ROOT",
-		"JAD_SESSION_FILE", "JAD_SESSION_STATE_DIR", "JAD_MESSAGES_FILE",
+		"JAD_SESSION_FILE", "JAD_SESSION_STATE_DIR", "JAD_MESSAGES_FILE", "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR",
 		"JAD_PROFILE_FILE", "JAD_PROFILE_DIR", "JAD_PROFILE_DATA_DIR", "JAD_SETTINGS_FILE",
 		"JAD_SUBAGENT_SOURCE", "JAD_SUBAGENT_RUN_DIR", "JAD_SUBAGENT_FILE", "JAD_SUBAGENT_DEPTH", "JAD_PARENT_RUN_DIR",
 		"JAD_MODEL_FILE", "JAD_MODEL_BASE_FILE", "JAD_MODEL_RESOLVED_FILE", "JAD_REASONING_EFFORT", "JAD_MODEL_CONFIGURED_FILE",
 		"JAD_TOOLSET_FILES", "JAD_TOOLS_FILE", "JAD_TOOL_DEFINITION_FILES",
 		"JAD_PROMPT_FILES", "JAD_SYSTEM_PROMPT_FILE",
-		"JAD_AGENT_KIND", "JAD_PLAN_MODE",
+		"JAD_AGENT_KIND", "JAD_PLAN_MODE", "JAD_EXECUTABLE",
 	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("variables = %v, want %v", names, want)
@@ -532,6 +532,7 @@ func TestProvidersWithoutRunInfoLeaveVariablesUnset(t *testing.T) {
 	wantUnset(t, env,
 		"JAD_GLOBAL_DIR", "JAD_GLOBAL_FILE", "JAD_WORKSPACE_DIR", "JAD_WORKSPACE_FILE",
 		"JAD_SESSION_FILE", "JAD_SESSION_STATE_DIR", "JAD_MESSAGES_FILE",
+		"JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR", "JAD_EXECUTABLE",
 		"JAD_PROFILE_FILE", "JAD_PROFILE_DIR", "JAD_PROFILE_DATA_DIR", "JAD_SETTINGS_FILE")
 	if logs.Len() != 0 {
 		t.Fatalf("nil RunInfo must not warn: %s", logs.String())
@@ -583,4 +584,113 @@ func TestProvidersAFullRunBuildsCleanly(t *testing.T) {
 			t.Fatalf("variable %s not reported set in the manifest: %v", name, set)
 		}
 	}
+}
+
+func backupRun() *tools.RunInfo {
+	run := sessionRun()
+	run.Config.StoragePaths.MessagesBackup = "/custom/backup/messages.old.jsonl"
+	run.Config.NativeSubagent = &sessionfs.NativeSubagentSettings{StorageDir: "/w/.jad/state/subagents"}
+	return run
+}
+
+var backupExist = []string{"/custom/backup/messages.old.jsonl", "/w/.jad/state/subagents"}
+
+func TestSessionProviderBackupAndSubagentsDir(t *testing.T) {
+	b := buildAndWrite(t, Source{Run: backupRun()}, []Provider{sessionProvider{}}, backupExist)
+	wantEnv(t, b.env, "JAD_MESSAGES_BACKUP_FILE", "/custom/backup/messages.old.jsonl")
+	wantEnv(t, b.env, "JAD_SUBAGENTS_DIR", "/w/.jad/state/subagents")
+	section := b.section(t, "session")
+	if got := pathEntry(t, section, "messages_backup_file"); got != (PathEntry{Path: "/custom/backup/messages.old.jsonl", Readable: true}) {
+		t.Fatalf("messages_backup_file = %+v", got)
+	}
+	if got := pathEntry(t, section, "subagents_dir"); got != (PathEntry{Path: "/w/.jad/state/subagents", Readable: true}) {
+		t.Fatalf("subagents_dir = %+v", got)
+	}
+}
+
+func TestSessionProviderBackupAndSubagentsDirUnsetCases(t *testing.T) {
+	t.Run("empty backup path and no subagent storage", func(t *testing.T) {
+		b := buildAndWrite(t, Source{Run: sessionRun()}, []Provider{sessionProvider{}}, backupExist)
+		wantUnset(t, b.env, "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR")
+		section := b.section(t, "session")
+		for _, key := range []string{"messages_backup_file", "subagents_dir"} {
+			if _, ok := section[key]; ok {
+				t.Fatalf("%s must not be in the manifest: %v", key, section)
+			}
+		}
+	})
+	t.Run("empty subagent storage dir", func(t *testing.T) {
+		run := backupRun()
+		run.Config.NativeSubagent.StorageDir = ""
+		b := buildAndWrite(t, Source{Run: run}, []Provider{sessionProvider{}}, backupExist)
+		wantEnv(t, b.env, "JAD_MESSAGES_BACKUP_FILE", "/custom/backup/messages.old.jsonl")
+		wantUnset(t, b.env, "JAD_SUBAGENTS_DIR")
+	})
+	t.Run("missing on disk", func(t *testing.T) {
+		b := buildAndWrite(t, Source{Run: backupRun()}, []Provider{sessionProvider{}}, nil)
+		wantUnset(t, b.env, "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR")
+	})
+	t.Run("unreadable under the sandbox", func(t *testing.T) {
+		b := buildAndWrite(t, Source{Run: backupRun()}, []Provider{sessionProvider{}}, backupExist,
+			"/custom/backup/messages.old.jsonl", "/w/.jad/state/subagents")
+		wantUnset(t, b.env, "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR")
+		section := b.section(t, "session")
+		if got := pathEntry(t, section, "messages_backup_file"); got.Readable {
+			t.Fatalf("messages_backup_file = %+v, want readable false", got)
+		}
+		if got := pathEntry(t, section, "subagents_dir"); got.Readable {
+			t.Fatalf("subagents_dir = %+v, want readable false", got)
+		}
+	})
+	t.Run("sub-agent run gets neither", func(t *testing.T) {
+		// The sub-agent's Config is its own copy, but the backup and the storage folder
+		// belong to the profile (a sub-agent has no backup transcript).
+		run := backupRun()
+		run.Subagent = &tools.SubagentRunInfo{Name: "scout", RunID: "sub_1", Depth: 1, RunDir: func() string { return "/w/.jad/state/subagents/sub_1" }}
+		run.MessagesFile = func() string { return "/w/.jad/state/subagents/sub_1/messages.jsonl" }
+		b := buildAndWrite(t, Source{Run: run, AgentDepth: 1}, []Provider{sessionProvider{}},
+			append([]string{"/w/.jad/state/subagents/sub_1/messages.jsonl"}, backupExist...))
+		wantEnv(t, b.env, "JAD_MESSAGES_FILE", "/w/.jad/state/subagents/sub_1/messages.jsonl")
+		wantUnset(t, b.env, "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR")
+		section := b.section(t, "session")
+		for _, key := range []string{"messages_backup_file", "subagents_dir"} {
+			if _, ok := section[key]; ok {
+				t.Fatalf("%s must not be in the manifest of a sub-agent run: %v", key, section)
+			}
+		}
+	})
+}
+
+func TestRunProviderExecutable(t *testing.T) {
+	const exe = "/opt/jad/bin/jad"
+	t.Run("set and readable", func(t *testing.T) {
+		b := buildAndWrite(t, Source{Executable: exe}, []Provider{runProvider{}}, []string{exe})
+		wantEnv(t, b.env, "JAD_EXECUTABLE", exe)
+		if got := pathEntry(t, b.section(t, "run"), "executable"); got != (PathEntry{Path: exe, Readable: true}) {
+			t.Fatalf("executable = %+v", got)
+		}
+	})
+	t.Run("unreadable under the sandbox", func(t *testing.T) {
+		b := buildAndWrite(t, Source{Executable: exe}, []Provider{runProvider{}}, []string{exe}, exe)
+		wantUnset(t, b.env, "JAD_EXECUTABLE")
+		if got := pathEntry(t, b.section(t, "run"), "executable"); got != (PathEntry{Path: exe, Readable: false}) {
+			t.Fatalf("executable = %+v, want readable false", got)
+		}
+	})
+	t.Run("unknown", func(t *testing.T) {
+		b := buildAndWrite(t, Source{}, []Provider{runProvider{}}, []string{exe})
+		wantUnset(t, b.env, "JAD_EXECUTABLE")
+		if _, ok := b.section(t, "run")["executable"]; ok {
+			t.Fatalf("an unknown executable must not be in the manifest: %v", b.section(t, "run"))
+		}
+	})
+	t.Run("relative path is refused", func(t *testing.T) {
+		b := buildAndWrite(t, Source{Executable: "bin/jad"}, []Provider{runProvider{}}, []string{"bin/jad"})
+		wantUnset(t, b.env, "JAD_EXECUTABLE")
+	})
+	t.Run("not readable when readability is unknown", func(t *testing.T) {
+		logger, _ := captureLogger()
+		res := BuildWithOptions(Source{Executable: exe}, Options{Providers: []Provider{runProvider{}}, Stat: fakeStatFor(exe), Logger: logger})
+		wantUnset(t, res.Env("/scratch"), "JAD_EXECUTABLE")
+	})
 }

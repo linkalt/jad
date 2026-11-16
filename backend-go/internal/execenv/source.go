@@ -12,6 +12,9 @@ type Source struct {
 	WorkRoot      string
 	AgentDepth    int
 	OwnerPlanMode bool
+	// Executable is the absolute, symlink-resolved path of the running jad binary, or empty
+	// when it is unknown. The provider never looks it up itself; the launch wiring fills it.
+	Executable string
 	// Readable reports whether the launched process can read path under its effective sandbox.
 	// When nil, readability is unknown and CanRead returns false.
 	Readable func(path string) bool
