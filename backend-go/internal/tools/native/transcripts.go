@@ -119,6 +119,7 @@ type transcriptsTool struct {
 	sessions TranscriptSessions
 	runs     *SubagentManager
 	remotes  remoteReader
+	output   transcriptsOutput
 }
 
 // NewTranscriptsTool constructs native.transcripts. profiles, sessions and runs find what the
@@ -130,11 +131,24 @@ func NewTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own Transc
 // NewTranscriptsToolWithRemotes is NewTranscriptsTool plus the remotes folder; it lists a remote
 // only when settings.AllowRemote is on and the name is in settings.Remotes.
 func NewTranscriptsToolWithRemotes(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager, remotes *remote.Directory) (tools.Tool, error) {
+	return newTranscriptsTool(settings, own, profiles, sessions, runs, remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes},
+		nativeTranscriptsOutput{hidePaths: settings.HidePaths})
+}
+
+func newTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager, remotes remoteReader, output transcriptsOutput) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(transcriptsInputSchema)
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile native transcripts schema: %w", err)
 	}
-	tool := &transcriptsTool{settings: settings, own: own, profiles: profiles, sessions: sessions, runs: runs, remotes: remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes}}
+	tool := &transcriptsTool{
+		settings: settings,
+		own:      own,
+		profiles: profiles,
+		sessions: sessions,
+		runs:     runs,
+		remotes:  remotes,
+		output:   output,
+	}
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          transcriptsToolID,
@@ -152,18 +166,26 @@ func NewTranscriptsToolWithRemotes(settings sessionfs.NativeTranscriptsSettings,
 	}, nil
 }
 
+func (t *transcriptsTool) outputStrategy() transcriptsOutput {
+	if t.output != nil {
+		return t.output
+	}
+	return nativeTranscriptsOutput{hidePaths: t.settings.HidePaths}
+}
+
 func (t *transcriptsTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
-	return tools.ExecutionError(execution.CallID, status, code, summary, information...)
+	return t.outputStrategy().fail(execution, status, code, summary, information...)
 }
 
 // transcriptsRequest is a call after its input was checked.
 type transcriptsRequest struct {
-	level   transcriptsLevel
-	filters []toolSmithFilter
-	texts   []string
-	status  string
-	limit   int
-	after   *transcriptsCursor
+	level    transcriptsLevel
+	filters  []toolSmithFilter
+	texts    []string
+	status   string
+	limit    int
+	hasLimit bool
+	after    *transcriptsCursor
 }
 
 func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
@@ -211,6 +233,7 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 	request.limit = int(t.settings.MaxEntries)
 	if value, ok := safeInteger(arguments["limit"]); ok {
 		request.limit = int(min(value, t.settings.MaxEntries))
+		request.hasLimit = true
 	}
 	if hasCursor {
 		cursor, ok := decodeTranscriptsCursor(cursorText)

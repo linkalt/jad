@@ -92,10 +92,6 @@ func pageOfText(text string, offset, size int) (string, int) {
 	return text[offset:end], end
 }
 
-func (t *transcriptTool) detailPageBytes() int {
-	return int(min(t.settings.MaxDetailBytes, t.settings.ResponseMaxBytes))
-}
-
 // detail answers a call with step: the full text of the steps from..to, one stream, paged by
 // byte offset.
 func (t *transcriptTool) detail(c transcriptRun, from, to transcriptStepID, part string, offset int64) string {

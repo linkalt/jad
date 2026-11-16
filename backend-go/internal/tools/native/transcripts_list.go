@@ -28,21 +28,39 @@ func (t *transcriptsTool) fileField(path string) string {
 	return " | file " + path
 }
 
-// transcriptsItem is one listed thing, with its line already formatted. Items are ordered by
-// activity (Unix nanoseconds, newest first), then key.
+type transcriptsSizeKind string
+
+const (
+	transcriptsSizeBytes           transcriptsSizeKind = "bytes"
+	transcriptsSizeNoTranscriptYet transcriptsSizeKind = "no-transcript-yet"
+	transcriptsSizeMissing         transcriptsSizeKind = "missing"
+	transcriptsSizeUnreadable      transcriptsSizeKind = "unreadable"
+)
+
+// transcriptsItem is one listed thing, with its line already formatted and typed fields
+// filled alongside it. Items are ordered by activity (Unix nanoseconds, newest first),
+// then key.
 type transcriptsItem struct {
 	key      string
 	activity int64
 	line     string
+	selector string
+	state    string
+	sizeKind transcriptsSizeKind
+	bytes    int64
+	active   string
+	call     string
+	agent    string
 }
 
 // transcriptsListing is what one level found, before paging.
 type transcriptsListing struct {
-	what    string // "profiles of session demo"
-	items   []transcriptsItem
-	hidden  int      // left out because the read path rules deny the file
-	skipped int      // could not be read at all
-	notes   []string // lines for the header
+	what              string // "profiles of session demo"
+	items             []transcriptsItem
+	hidden            int      // left out because the read path rules deny the file
+	skipped           int      // could not be read at all
+	notes             []string // lines for the header
+	nonpersistentRuns bool
 }
 
 func (t *transcriptsTool) list(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) string {
@@ -147,7 +165,11 @@ func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsR
 		if name == "" || !matchesFilters(request.filters, strings.ToLower(name), "") {
 			continue
 		}
-		listing.items = append(listing.items, transcriptsItem{key: name, line: "session " + name + " | path session:" + name})
+		listing.items = append(listing.items, transcriptsItem{
+			key:      name,
+			selector: "session:" + name,
+			line:     "session " + name + " | path session:" + name,
+		})
 	}
 	if len(listing.items) > int(t.settings.ScanMaxEntries) {
 		return listing, t.tooMany(execution, len(listing.items))
@@ -184,45 +206,26 @@ func (t *transcriptsTool) page(items []transcriptsItem, request transcriptsReque
 func (t *transcriptsTool) render(execution tools.ExecutionContext, request transcriptsRequest, listing transcriptsListing) string {
 	total := len(listing.items)
 	shown, more := t.page(listing.items, request)
-	summary := fmt.Sprintf("%d %s", total, listing.what)
-	if request.after != nil || more {
-		summary = fmt.Sprintf("%d of %d %s", len(shown), total, listing.what)
-	}
-	var lines []string
-	if len(shown) > 0 {
-		if t.settings.HidePaths {
-			lines = append(lines, transcriptsLegendNoFile)
-		} else {
-			lines = append(lines, transcriptsLegend)
-		}
-		for _, item := range shown {
-			lines = append(lines, item.line)
-		}
-	}
-	options := tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: summary}
-	for _, note := range listing.notes {
-		options.Information = append(options.Information, tools.Information{Key: "note", Value: note})
-	}
-	if listing.hidden > 0 {
-		options.Information = append(options.Information, tools.Information{Key: "hidden", Value: fmt.Sprintf("%d not readable by this caller (read path rules, or allow_* switches)", listing.hidden)})
-	}
-	if listing.skipped > 0 {
-		options.Information = append(options.Information, tools.Information{Key: "skipped", Value: fmt.Sprintf("%d could not be read", listing.skipped)})
-	}
+	cursor := ""
 	if more {
 		last := shown[len(shown)-1]
-		options.Information = append(options.Information,
-			tools.Information{Key: "truncated", Value: true},
-			tools.Information{Key: "cursor", Value: encodeTranscriptsCursor(transcriptsCursor{Level: request.level.text(), Filters: request.texts, Status: request.status, Activity: last.activity, Key: last.key})})
+		cursor = encodeTranscriptsCursor(transcriptsCursor{Level: request.level.text(), Filters: request.texts, Status: request.status, Activity: last.activity, Key: last.key})
 	}
-	if len(lines) > 0 {
-		options.Content = &tools.Content{Text: strings.Join(lines, "\n")}
-	}
-	result, err := tools.RenderToolResult(options)
-	if err != nil {
-		return t.fail(execution, tools.StatusError, "list_failed", "The result could not be rendered", tools.Information{Key: "system_error", Value: err.Error()})
-	}
-	return result
+	return t.outputStrategy().render(execution, transcriptsPage{
+		levelKind:         request.level.kind,
+		what:              listing.what,
+		total:             total,
+		afterCursor:       request.after != nil,
+		items:             shown,
+		more:              more,
+		cursor:            cursor,
+		limit:             request.limit,
+		hasLimit:          request.hasLimit,
+		notes:             listing.notes,
+		nonpersistentRuns: listing.nonpersistentRuns,
+		hidden:            listing.hidden,
+		skipped:           listing.skipped,
+	})
 }
 
 // transcriptsRun is a sub-agent run as the manifest on disk and the live manager know it.
@@ -283,6 +286,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 		return listing, ""
 	}
 	if !target.PersistRuns {
+		listing.nonpersistentRuns = true
 		listing.notes = append(listing.notes, "persist_runs is off for this profile: a finished run has no manifest, so only runs the running server still holds are listed")
 	}
 	runs := map[string]transcriptsRun{}
@@ -337,26 +341,45 @@ func (t *transcriptsTool) mayReadRun(run transcriptsRun, execution tools.Executi
 	return t.settings.AllowChildren && (ownerSession == callerSession || t.settings.AllowOtherSessions)
 }
 
+func absentTranscriptSizeKind(state string) transcriptsSizeKind {
+	if state == subagentRunQueued || state == subagentRunRunning {
+		return transcriptsSizeNoTranscriptYet
+	}
+	return transcriptsSizeMissing
+}
+
 // runItem formats one run; shown is false when the read path rules deny its transcript.
 func (t *transcriptsTool) runItem(run transcriptsRun, prefix, storage, realStorage string, execution tools.ExecutionContext) (transcriptsItem, bool) {
 	line := fmt.Sprintf("run %s | %s | agent %s | started %s", run.id, run.state, run.agent, transcriptsTime(run.startedAt))
 	if !run.endedAt.IsZero() {
 		line += " | ended " + transcriptsTime(run.endedAt)
 	}
-	if call := run.callOf(); call != "" {
+	call := run.callOf()
+	if call != "" {
 		line += " | call " + call
 	}
-	item := transcriptsItem{key: run.id, activity: run.startedAt.UnixNano()}
+	activeTime := run.startedAt
 	if !run.endedAt.IsZero() {
-		item.activity = run.endedAt.UnixNano()
+		activeTime = run.endedAt
 	}
 	path := prefix + run.id
+	item := transcriptsItem{
+		key:      run.id,
+		activity: activeTime.UnixNano(),
+		selector: path,
+		state:    run.state,
+		active:   transcriptsTime(activeTime),
+		call:     call,
+		agent:    run.agent,
+	}
 	if run.dir == "" {
+		item.sizeKind = absentTranscriptSizeKind(run.state)
 		item.line = line + " | no transcript yet | path " + path
 		return item, true
 	}
 	file := filepath.Join(run.dir, "messages.jsonl")
 	if realDir, err := filepath.EvalSymlinks(run.dir); storage != "" && (err != nil || !insideDirectory(storage, run.dir) || realStorage == "" || !insideDirectory(realStorage, realDir)) {
+		item.sizeKind = transcriptsSizeUnreadable
 		item.line = line + " | unreadable: the transcript folder is outside the sub-agent storage | path " + path
 		return item, true
 	}
@@ -366,12 +389,17 @@ func (t *transcriptsTool) runItem(run transcriptsRun, prefix, storage, realStora
 	info := statTranscriptsFile(file)
 	switch {
 	case info.unreadable:
+		item.sizeKind = transcriptsSizeUnreadable
 		item.line = line + " | unreadable: messages.jsonl is not a regular file inside its folder | path " + path
 	case !info.exists:
+		item.sizeKind = absentTranscriptSizeKind(run.state)
 		item.line = line + " | no transcript yet | path " + path + t.fileField(file)
 	default:
 		item.activity = info.modified.UnixNano()
-		item.line = fmt.Sprintf("%s | active %s | %d bytes | path %s%s", line, transcriptsTime(info.modified), info.size, path, t.fileField(file))
+		item.sizeKind = transcriptsSizeBytes
+		item.bytes = info.size
+		item.active = transcriptsTime(info.modified)
+		item.line = fmt.Sprintf("%s | active %s | %d bytes | path %s%s", line, item.active, info.size, path, t.fileField(file))
 	}
 	return item, true
 }
