@@ -226,6 +226,11 @@ type SessionConfig struct {
 	NativeTranscripts        *NativeTranscriptsSettings
 	NativeProfile            *NativeProfileSettings
 	NativeLoadTool           *NativeLoadToolSettings
+	// ExtensionTranscript and ExtensionTranscripts are tools.extension.transcript and
+	// tools.extension.transcripts: the transcript tools in their extension form, which can be lazy
+	// through load_tool. Same keys and defaults as the native sections; exclusive with them.
+	ExtensionTranscript  *NativeTranscriptSettings
+	ExtensionTranscripts *NativeTranscriptsSettings
 	// RemotesDir is the remotes folder of the catalog layout (<name>.json entries of other
 	// JAD servers); empty outside the layout.
 	RemotesDir string

@@ -28,8 +28,10 @@ var (
 		"fetch":       "fetch pages with exec (curl, or a helper)",
 		"memory":      "memory was renamed to records; move the settings to tools.native.records and use the name records in tool lists",
 	}
-	// extensionToolNames are the tools under tools.extension: tools that call a provider API.
-	extensionToolNames = []string{"decide_systemone", "web_search"}
+	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
+	// the transcript tools in their lazy form (a name in both lists means the extension when it is
+	// an entry of tools.native.load_tool.lazy).
+	extensionToolNames = []string{"decide_systemone", "web_search", "transcript", "transcripts"}
 )
 
 // removedToolKeyHint ends a removed tool's advice for a settings key that names it.

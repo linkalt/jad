@@ -45,7 +45,7 @@ func toolSection[T any](
 	}
 }
 
-// earlyToolSettings holds the 17 pre-sandbox tool-settings sections in their exact parse order.
+// earlyToolSettings holds the 19 pre-sandbox tool-settings sections in their exact parse order.
 var earlyToolSettings = []toolSettingsLoader{
 	toolSection("native", "read_image",
 		func(c *SessionConfig) **NativeReadImageSettings { return &c.NativeReadImage },
@@ -137,6 +137,18 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeTranscriptsSettings(in.setting, in.settingPath, in.filePolicy)
 		},
 	),
+	toolSection("extension", "transcript",
+		func(c *SessionConfig) **NativeTranscriptSettings { return &c.ExtensionTranscript },
+		func(in toolSettingsInput) (*NativeTranscriptSettings, error) {
+			return normalizeExtensionTranscriptSettings(in.setting, in.settingPath, in.filePolicy)
+		},
+	),
+	toolSection("extension", "transcripts",
+		func(c *SessionConfig) **NativeTranscriptsSettings { return &c.ExtensionTranscripts },
+		func(in toolSettingsInput) (*NativeTranscriptsSettings, error) {
+			return normalizeExtensionTranscriptsSettings(in.setting, in.settingPath, in.filePolicy)
+		},
+	),
 	toolSection("native", "profile",
 		func(c *SessionConfig) **NativeProfileSettings { return &c.NativeProfile },
 		func(in toolSettingsInput) (*NativeProfileSettings, error) {
@@ -154,7 +166,33 @@ var earlyToolSettings = []toolSettingsLoader{
 // loadEarlyToolSettings runs every entry in order into a provisional config and
 // returns the first error unchanged (no wrapping, no extra text).
 func loadEarlyToolSettings(in toolSettingsInput) (SessionConfig, error) {
-	return loadToolSettingsWith(in, earlyToolSettings)
+	cfg, err := loadToolSettingsWith(in, earlyToolSettings)
+	if err != nil {
+		return SessionConfig{}, err
+	}
+	if err := rejectNativeAndExtensionForms(cfg, in.settingPath); err != nil {
+		return SessionConfig{}, err
+	}
+	return cfg, nil
+}
+
+// rejectNativeAndExtensionForms refuses a tool configured both as tools.native.<name> and as
+// tools.extension.<name>: both define the tool <name>, so the catalog could not hold both. It runs
+// once, on the settings after the toolsets are composed, so two toolsets that each bring one
+// form are caught here too.
+func rejectNativeAndExtensionForms(cfg SessionConfig, settingPath string) error {
+	for _, form := range []struct {
+		name              string
+		native, extension bool
+	}{
+		{"transcript", cfg.NativeTranscript != nil, cfg.ExtensionTranscript != nil},
+		{"transcripts", cfg.NativeTranscripts != nil, cfg.ExtensionTranscripts != nil},
+	} {
+		if form.native && form.extension {
+			return configError("%s: tools.native.%s and tools.extension.%s are both set; configure one of them (both define the tool %s)", settingPath, form.name, form.name, form.name)
+		}
+	}
+	return nil
 }
 
 func loadToolSettingsWith(in toolSettingsInput, loaders []toolSettingsLoader) (SessionConfig, error) {
@@ -167,7 +205,7 @@ func loadToolSettingsWith(in toolSettingsInput, loaders []toolSettingsLoader) (S
 	return cfg, nil
 }
 
-// keepEarlyToolSettings copies the 17 fields from the provisional config into the result.
+// keepEarlyToolSettings copies the 19 fields from the provisional config into the result.
 func keepEarlyToolSettings(dst, src *SessionConfig) {
 	for _, entry := range earlyToolSettings {
 		entry.keep(dst, src)

@@ -89,6 +89,20 @@ func bashStyleRefused(paths ...string) []map[string]string {
 	}
 }
 
+// transcriptOwnRule and transcriptsOwnRule are the own-toolset rules of the transcript tools. The
+// extension form (tools.extension.transcript, transcripts) takes the same keys as the native one,
+// so both parts of the table use one rule.
+func transcriptOwnRule() ownKeyRule {
+	return ownToolRule([]string{"response_max_bytes", "line_max_bytes", "scan_max_bytes", "suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes"},
+		refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_reasoning", "allow_other_profiles", "allow_children", "allow_path", "allow_remote", "remotes"),
+		refuseKeys(refusedToolEngine, "index_cache_entries"))
+}
+
+func transcriptsOwnRule() ownKeyRule {
+	return ownToolRule([]string{"max_entries", "scan_max_entries", "timeout_ms"},
+		refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes"))
+}
+
 // ownToolsetTools is the classification of every key of every native and extension tool for
 // an own toolset's set (decider 3c C1): tuning keys an own toolset may change, and every other
 // key refused with its reason. TestOwnToolsetTableClassifiesEveryToolKey keeps it complete
@@ -126,15 +140,14 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			refuseKeys(refusedToolLimit, "max_types", "max_records_per_type", "max_total_records", "max_record_bytes", "max_total_bytes", "max_cursors")),
 		"request_draft": ownToolRule([]string{"timeout_ms", "extend_ms", "max_draft_bytes", "max_draft_depth", "max_title_chars"},
 			refuseKeys(refusedToolLimit, "max_timeout_ms"), refuseKeys(refusedToolAccept, "headless_auto_accept_timeout_ms")),
-		"transcript": ownToolRule([]string{"response_max_bytes", "line_max_bytes", "scan_max_bytes", "suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes"},
-			refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_reasoning", "allow_other_profiles", "allow_children", "allow_path", "allow_remote", "remotes"),
-			refuseKeys(refusedToolEngine, "index_cache_entries")),
-		"transcripts": ownToolRule([]string{"max_entries", "scan_max_entries", "timeout_ms"},
-			refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes")),
+		"transcript":  transcriptOwnRule(),
+		"transcripts": transcriptsOwnRule(),
 	},
 	"extension": {
 		"decide_systemone": ownToolRule([]string{"long_context", "timeout_ms", "max_questions", "max_input_bytes", "max_response_bytes"},
 			refuseKeys(refusedToolEndpoint, "base_url", "path", "api_key_env", "model")),
+		"transcript":  transcriptOwnRule(),
+		"transcripts": transcriptsOwnRule(),
 		"web_search": ownToolRule([]string{"default_results", "max_results", "timeout_ms", "max_response_bytes", "max_snippet_chars", "max_query_chars"},
 			refuseKeys(refusedToolEndpoint, "provider", "base_url", "api_key_env", "user_agent"),
 			refuseKeys(refusedToolReach, "allowed_domains", "blocked_domains")),

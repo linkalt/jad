@@ -175,7 +175,8 @@ func TestNativeLoadToolLazyEntries(t *testing.T) {
 		})
 	}
 	for _, name := range nativeToolNames {
-		if name == LoadToolName {
+		// transcript and transcripts are also extension tools; as a lazy entry the name means the extension.
+		if name == LoadToolName || containsString(extensionToolNames, name) {
 			continue
 		}
 		_, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": []any{"mcp:docs:search", name}})
@@ -184,7 +185,7 @@ func TestNativeLoadToolLazyEntries(t *testing.T) {
 			t.Errorf("native %s: err = %v, want the refusal naming the entry and the accepted kinds", name, err)
 		}
 	}
-	for _, entry := range []string{"web_search", "decide_systemone", "mcp:docs:search", "mcp:docs:*"} {
+	for _, entry := range []string{"web_search", "decide_systemone", "transcript", "transcripts", "mcp:docs:search", "mcp:docs:*"} {
 		if _, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": []any{entry}}); err != nil {
 			t.Errorf("lazy entry %s: %v, want it accepted", entry, err)
 		}
@@ -335,11 +336,12 @@ func TestLoadToolSchemaMatchesTheLoader(t *testing.T) {
 	}
 	pattern := regexp.MustCompile(lazy.Items.Pattern)
 	for _, name := range nativeToolNames {
-		if pattern.MatchString(name) {
+		// transcript and transcripts are also extension tools: as a lazy entry the name means the extension.
+		if pattern.MatchString(name) && !containsString(extensionToolNames, name) {
 			t.Errorf("native tool %q: the schema's lazy pattern admits it, the loader refuses it", name)
 		}
 	}
-	for _, entry := range []string{"decide_systemone", "web_search", "mcp:docs:search", "mcp:docs:*", "mcp:docs", "mcp:docs:", "mcp:do cs:x", "raed", ""} {
+	for _, entry := range []string{"decide_systemone", "web_search", "transcript", "transcripts", "mcp:docs:search", "mcp:docs:*", "mcp:docs", "mcp:docs:", "mcp:do cs:x", "raed", ""} {
 		loaderOK := checkProfileToolEntry(entry) == nil && checkLazyEntry(entry) == nil
 		if got := pattern.MatchString(entry); got != loaderOK {
 			t.Errorf("lazy entry %q: schema pattern says %v, loader says %v", entry, got, loaderOK)

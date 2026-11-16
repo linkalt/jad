@@ -188,7 +188,8 @@ var earlyTools = []earlyTool{
 	},
 }
 
-// lateTools reserves the six dependency-ordered tools constructed explicitly in buildCatalogSections.
+// lateTools reserves the dependency-ordered tools constructed explicitly in buildCatalogSections,
+// and the extension transcript forms, which are reserved here ahead of their catalog build.
 // They participate in empty-config and configured-name queries only.
 var lateTools = []configuredTool{
 	{
@@ -220,6 +221,16 @@ var lateTools = []configuredTool{
 		source:     "native",
 		name:       "load_tool",
 		configured: func(config sessionfs.SessionConfig) bool { return config.NativeLoadTool != nil },
+	},
+	{
+		source:     "extension",
+		name:       "transcript",
+		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTranscript != nil },
+	},
+	{
+		source:     "extension",
+		name:       "transcripts",
+		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTranscripts != nil },
 	},
 }
 

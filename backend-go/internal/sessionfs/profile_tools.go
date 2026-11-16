@@ -114,12 +114,14 @@ func normalizeToolEntries(raw json.RawMessage, field string, lazy bool) ([]strin
 
 // checkLazyEntry refuses a lazy entry that names a native tool: only MCP tools and extension
 // tools can be lazy, since a native tool is always in the model's tools array. load_tool is a native
-// tool and also the one that loads the others. The error text continues "lazy[i] ...".
+// tool and also the one that loads the others. transcript and transcripts are both a native and an
+// extension tool name; as a lazy entry the name means the extension. The error text continues
+// "lazy[i] ...".
 func checkLazyEntry(entry string) error {
 	switch {
 	case entry == LoadToolName:
 		return fmt.Errorf("%q cannot be lazy: it is the tool that loads the others", entry)
-	case containsString(nativeToolNames, entry):
+	case containsString(nativeToolNames, entry) && !containsString(extensionToolNames, entry):
 		return fmt.Errorf("%q is a native tool and cannot be lazy: tools.native.load_tool.lazy takes MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (%s)", entry, strings.Join(extensionToolNames, ", "))
 	}
 	return nil

@@ -1655,10 +1655,10 @@
               "properties": {
                 "lazy": {
                   "type": "array",
-                  "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs one with run and arguments, and runs several in one call with runs (a list of {run, arguments}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool run. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (decide_systemone, web_search) can be lazy: a native tool (skill, subagent, task, exec, read_image, records, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
+                  "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs one with run and arguments, and runs several in one call with runs (a list of {run, arguments}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool run. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (decide_systemone, web_search, transcript, transcripts) can be lazy: the names transcript and transcripts mean the extension form (tools.extension.transcript, tools.extension.transcripts), since the native tools of those names are never lazy; every other native tool (skill, subagent, task, exec, read_image, records, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
                   "items": {
                     "type": "string",
-                    "pattern": "^(web_search|decide_systemone|mcp:[A-Za-z0-9_-]+:\\S+)$"
+                    "pattern": "^(web_search|decide_systemone|transcript|transcripts|mcp:[A-Za-z0-9_-]+:\\S+)$"
                   },
                   "uniqueItems": true
                 },
@@ -2098,7 +2098,7 @@
         },
         "extension": {
           "type": "object",
-          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later). A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
+          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the transcript and transcripts tools in their extension form, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
           "properties": {
             "web_search": {
                 "type": "object",
@@ -2210,6 +2210,14 @@
                 "max_response_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 1048576, "description": "Most response bytes read from the provider."}
               },
               "unevaluatedProperties": false
+            },
+            "transcript": {
+              "$ref": "#/properties/tools/properties/native/properties/transcript",
+              "description": "Go backend only. The transcript tool as an extension tool: the same reader, keys, defaults and ranges as tools.native.transcript (key by key, see there). Unlike the native form it can be lazy: list transcript in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Exclusive with tools.native.transcript: configuring both is a config error. Off unless this key is present. Needs extension.transcript in tool_definition_paths (sample/tools/extension/transcript.json)."
+            },
+            "transcripts": {
+              "$ref": "#/properties/tools/properties/native/properties/transcripts",
+              "description": "Go backend only. The transcripts tool as an extension tool: the same lister, keys, defaults and ranges as tools.native.transcripts (key by key, see there). Unlike the native form it can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Exclusive with tools.native.transcripts: configuring both is a config error. Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json)."
             }
           },
           "additionalProperties": false

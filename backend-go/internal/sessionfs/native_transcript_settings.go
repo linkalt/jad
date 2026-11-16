@@ -78,7 +78,31 @@ func normalizeNativeTranscriptSettings(setting map[string]json.RawMessage, setti
 	if !exists {
 		return nil, nil
 	}
-	const section = "tools.native.transcript"
+	return normalizeTranscriptSection(raw, "tools.native.transcript", settingPath, readPolicy)
+}
+
+// normalizeExtensionTranscriptSettings reads tools.extension.transcript: the same keys, defaults
+// and ranges as tools.native.transcript. An absent section is nil (the extension is off); there
+// is no fallback to the native section.
+func normalizeExtensionTranscriptSettings(setting map[string]json.RawMessage, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptSettings, error) {
+	extensionRaw, exists, err := extensionEnvelope(setting, settingPath)
+	if err != nil || !exists {
+		return nil, err
+	}
+	extensionFields, err := decodeConfigObject(extensionRaw, settingPath+": tools.extension")
+	if err != nil {
+		return nil, err
+	}
+	raw, exists := extensionFields["transcript"]
+	if !exists {
+		return nil, nil
+	}
+	return normalizeTranscriptSection(raw, "tools.extension.transcript", settingPath, readPolicy)
+}
+
+// normalizeTranscriptSection validates one transcript section, native or extension; section
+// names it in messages ("tools.native.transcript" or "tools.extension.transcript").
+func normalizeTranscriptSection(raw json.RawMessage, section, settingPath string, readPolicy NativePathPolicy) (*NativeTranscriptSettings, error) {
 	fields, err := decodeConfigObject(raw, settingPath+": "+section)
 	if err != nil {
 		return nil, err
