@@ -53,6 +53,18 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 		tool.Definition = definition
 		built = append(built, tool)
 	}
+	if config.ExtensionProfileEdit != nil {
+		definition, err := requireDefinition(config, definitions, "extension", "profile_edit", extensionProfileEditToolID, profileEditInputSchema)
+		if err != nil {
+			return nil, err
+		}
+		tool, err := NewProfileEditTool(actions)
+		if err != nil {
+			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_edit: %v", config.SettingPath, err)}
+		}
+		tool.Definition = definition
+		built = append(built, tool)
+	}
 	for index, tool := range built {
 		lazy.Bind([]tools.Tool{tool})
 		tool = gateLazy(tool, lazy)

@@ -41,6 +41,7 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("extension", "transcripts"),
 		sampleManifestPath("extension", "profile_info"),
 		sampleManifestPath("extension", "profile_action"),
+		sampleManifestPath("extension", "profile_edit"),
 	}
 }
 
@@ -75,6 +76,7 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		ExtensionTranscripts:     &sessionfs.NativeTranscriptsSettings{},
 		ExtensionProfileInfo:     &sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 16384},
 		ExtensionProfileAction:   &sessionfs.ExtensionProfileActionSettings{},
+		ExtensionProfileEdit:     &sessionfs.ExtensionProfileEditSettings{},
 		NativeProfile:            &sessionfs.NativeProfileSettings{},
 		NativeProfileMessage:     &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		NativeSubagent:           &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
@@ -115,14 +117,14 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"transcript", "transcripts", "profile_info", "profile_action", "profile", "subagent", "load_tool",
+		"transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "profile", "subagent", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "6f30a335162b9a646f0dd936742b24548c46f2b38e961bc7946204fc89ab0ad2"
-		wantRouteHash    = "844a5cbaf22b5de68d8b3dfab3cd4e24e3c62c7ca18c60590990f17eeac93521"
+		wantResponseHash = "3aa624c0c0f2a00e2cf055b371983aca1f49bff79ab5dc8466d765888843ccd9"
+		wantRouteHash    = "de09bb354186c4f3c97a0e3f30f5368fab461e5f70060252234dfa63ff319093"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -142,14 +144,14 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"transcript", "transcripts", "profile_info", "profile_action", "profile", "subagent", "profile_message", "load_tool",
+		"transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "profile", "subagent", "profile_message", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "dfe591961586030a9886099e7732866382e6cd31f18eb161b0614c9586378632"
-		wantRouteHash    = "1eff7200ff85103d5249e055b6664fd7628a8aee62f03d5bb6fa4c24860cb9d1"
+		wantResponseHash = "d7a72639f0e67809d9d7edb175774feb316c7c3dfb25a63a8d0daf5bfd08705c"
+		wantRouteHash    = "6b740f4154191f180e9d3dd785568c5248c9c183bccc196fa586cb21bd02d04f"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)

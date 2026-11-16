@@ -222,9 +222,9 @@ var lateTools = []configuredTool{
 		name:       "transcripts",
 		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTranscripts != nil },
 	},
-	// The extension profile tools are built by buildExtensionProfiles (profile_info, profile_action) or
-	// not at all yet (profile_edit: its settings load, but no tool is built until its step lands); the
-	// entries keep the name and field registries complete.
+	// The extension profile tools are built by buildExtensionProfiles (profile_info, profile_action,
+	// profile_edit); the entries keep the name and field registries complete and tell the
+	// ToolDefinitionPaths guard that they are configured.
 	{
 		source:     "extension",
 		name:       "profile_info",

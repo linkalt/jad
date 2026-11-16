@@ -1,0 +1,275 @@
+package native
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
+)
+
+// profileEditDescription is the description of extension.profile_edit; the sample manifest carries
+// the same text. Its first line is the lazy summary. Only the shape of an edit is told here: what a
+// file may hold is judged by the loader, whose refusal names the rule.
+const profileEditDescription = "Edit or revert your own profile for future runs.\nOne atomic change that applies from your next run; it must pass profile_self_edit and load. Each result gives new revisions for the next call. Refused in plan mode, to sub-agents and in a run another run started."
+
+// profileEditInputSchema is the input of extension.profile_edit: if_match is required, a patch
+// (set, unset), own files (documents, models, toolsets) or a revert is given.
+var profileEditInputSchema = json.RawMessage(`{
+  "type":"object",
+  "properties":{
+    "path":{"type":"string","minLength":1,"description":"Omit or self: your own profile, the only target."},
+    "if_match":{"type":"string","minLength":1,"description":"Your profile file's revision from profile_info config or your last edit; needed also for files only."},
+    "set":{"type":"object","description":"Top-level keys to set; each value replaces the old one whole (no merge)."},
+    "unset":{"type":"array","items":{"type":"string","minLength":1},"description":"Top-level keys to remove (a missing key is ignored); not also in set."},
+    "documents":{"type":"array","minItems":1,"items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"delete":{"type":"boolean"},"if_match":{"type":"string","minLength":1}},"required":["path"],"additionalProperties":false},"description":"Own documents by path, as profile_info config lists them. Each: content (whole text) creates or replaces, or delete:true; if_match is its revision, required to replace or delete."},
+    "models":{"type":"array","minItems":1,"items":{"type":"object","properties":{"id":{"type":"string"},"content":{"type":"object"},"delete":{"type":"boolean"},"if_match":{"type":"string","minLength":1}},"required":["id"],"additionalProperties":false},"description":"Own models by id (<category>/<name>). Each: content (whole file) or delete:true; if_match as for documents."},
+    "toolsets":{"type":"array","minItems":1,"items":{"type":"object","properties":{"id":{"type":"string"},"content":{"type":"object"},"delete":{"type":"boolean"},"if_match":{"type":"string","minLength":1}},"required":["id"],"additionalProperties":false},"description":"Own toolsets by id (<category>/<name>), given as models are."},
+    "revert":{"type":"string","minLength":1,"description":"History id from profile_info history: restore what it changed. Not with set, unset, documents, models or toolsets."}
+  },
+  "required":["if_match"],
+  "additionalProperties":false
+}`)
+
+// profileEditTool is extension.profile_edit: the caller's own profile file and own files change
+// through the ProfileActions port. It changes state, so it is not ReadOnly.
+type profileEditTool struct {
+	actions ProfileActions
+}
+
+// NewProfileEditTool constructs extension.profile_edit. actions may be nil: the tool then answers
+// that profiles are unavailable.
+func NewProfileEditTool(actions ProfileActions) (tools.Tool, error) {
+	validator, err := tools.CompileSchema(profileEditInputSchema)
+	if err != nil {
+		return tools.Tool{}, fmt.Errorf("compile profile_edit schema: %w", err)
+	}
+	tool := &profileEditTool{actions: actions}
+	return tools.Tool{
+		Definition: tools.Definition{
+			ID:          extensionProfileEditToolID,
+			Source:      "extension",
+			Name:        "profile_edit",
+			Description: profileEditDescription,
+			InputSchema: append(json.RawMessage(nil), profileEditInputSchema...),
+		},
+		Validator:        validator,
+		ReadOnly:         false,
+		ExampleOperation: json.RawMessage(`{"if_match":"<revision>","set":{"description":"New description"}}`),
+		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+			return tool.execute(ctx, arguments, execution), nil
+		},
+	}, nil
+}
+
+func (t *profileEditTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
+	return tools.ExecutionError(execution.CallID, status, code, summary, information...)
+}
+
+// profileEditResult is a change that was made: the revision of the profile file now, the history
+// entry that holds the file as it was and, per own file the change touched (documents/<path>,
+// models/<id>, toolsets/<id>), its revision now (null: deleted).
+type profileEditResult struct {
+	Revision   string             `json:"revision"`
+	HistoryID  string             `json:"history_id,omitempty"`
+	Files      map[string]*string `json:"files,omitempty"`
+	RevertedTo string             `json:"reverted_to,omitempty"`
+}
+
+// profileEditNoop is the answer to a change that changed nothing.
+type profileEditNoop struct {
+	Changed  bool   `json:"changed"`
+	Revision string `json:"revision"`
+}
+
+// execute runs the gates in order: a sub-agent (always refused), plan mode, a run another run
+// started, the caller's identity, the path (own profile only), the port, and then the input: the
+// revision, and either a revert or a change. The first three need no input and are checked first.
+func (t *profileEditTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
+	if execution.AgentDepth > 0 {
+		return t.fail(execution, tools.StatusForbidden, "profile_children_denied", "A sub-agent may not edit a profile: profile_edit is for a profile's own runs")
+	}
+	// The tool is lazy-capable, and a call through load_tool may not pass the catalog's plan-mode
+	// filter: it refuses here as well.
+	if execution.PlanMode || execution.PlanGuarded {
+		return t.fail(execution, tools.StatusForbidden, "profile_plan_mode_denied", "Plan mode changes nothing: profile_edit is refused in plan mode")
+	}
+	if execution.ChainDepth > 0 || execution.RunNode != "" || execution.RemoteHops > 0 {
+		return t.fail(execution, tools.StatusForbidden, "profile_started_run_denied", "This run was started by another run, a profile_message or a remote server: only the profile's own top-level runs may edit it")
+	}
+	callerSession, callerProfile, hasCaller := strings.Cut(execution.SessionKey, "\x00")
+	if !hasCaller || callerSession == "" || callerProfile == "" {
+		return t.fail(execution, tools.StatusForbidden, "profile_caller_unknown", "The caller's own profile is not known here: profile_edit needs a session and a profile")
+	}
+	if path := stringArgument(arguments, "path"); path != "" && path != "self" {
+		if strings.HasPrefix(path, "agent:") {
+			return t.fail(execution, tools.StatusInvalidInput, "unsupported_target", "Editing agent definitions is not supported yet: profile_edit changes your own profile only", tools.Information{Key: "valid", Value: "self"})
+		}
+		session, profile, ok := parseProfilePath(path)
+		if !ok {
+			return t.fail(execution, tools.StatusInvalidInput, "invalid_path", "path is not a form this tool accepts", tools.Information{Key: "valid", Value: "self"})
+		}
+		if profile != callerProfile || (session != "" && session != callerSession) {
+			return t.fail(execution, tools.StatusForbidden, "profile_self_only", "profile_edit acts only on your own profile: omit path, or give self")
+		}
+	}
+	if t.actions == nil {
+		return t.fail(execution, tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
+	}
+	request := sessionfs.ProfileEditRequest{IfMatch: stringArgument(arguments, "if_match"),
+		Audit: sessionfs.ProfileEditAudit{CallID: execution.CallID, Origin: "the profile's own top-level run"}}
+	if strings.TrimSpace(request.IfMatch) == "" {
+		return t.fail(execution, tools.StatusInvalidInput, "if_match_required", "profile_edit needs if_match: the revision profile_info config (or your last edit) showed")
+	}
+	if problem := t.readChange(&request, arguments, execution); problem != "" {
+		return problem
+	}
+	result, err := t.actions.EditProfile(ctx, execution.SessionKey, request)
+	if err != nil {
+		return t.fail(execution, editFailureStatus(err), editFailureCode(err), err.Error())
+	}
+	return t.encode(execution, editedResult(result))
+}
+
+// readChange fills request with what the arguments ask for: a revert alone, or a patch and own
+// files. It returns the error result when they are not valid, or "".
+func (t *profileEditTool) readChange(request *sessionfs.ProfileEditRequest, arguments map[string]any, execution tools.ExecutionContext) string {
+	_, hasSet := arguments["set"]
+	_, hasUnset := arguments["unset"]
+	_, hasDocuments := arguments["documents"]
+	_, hasModels := arguments["models"]
+	_, hasToolsets := arguments["toolsets"]
+	if _, reverting := arguments["revert"]; reverting {
+		if hasSet || hasUnset || hasDocuments || hasModels || hasToolsets {
+			return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "revert restores what a history entry changed: give it without set, unset, documents, models or toolsets")
+		}
+		request.Action = sessionfs.ProfileEditActionRevert
+		request.HistoryID = stringArgument(arguments, "revert")
+		if strings.TrimSpace(request.HistoryID) == "" {
+			return t.fail(execution, tools.StatusInvalidInput, "history_id_required", "revert needs a history id: an entry profile_info history lists")
+		}
+		return ""
+	}
+	request.Action = sessionfs.ProfileEditActionEdit
+	var setKeys int
+	if hasSet {
+		fields, isObject := arguments["set"].(map[string]any)
+		raw, ok := rawArgument(execution.RawArguments, arguments, "set")
+		if !isObject || !ok {
+			return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "set must be a JSON object of top-level profile keys")
+		}
+		if setKeys = len(fields); setKeys > 0 {
+			request.Set = raw
+		}
+	}
+	if hasUnset {
+		unset, problem := unsetArgument(arguments["unset"], arguments["set"])
+		if problem != "" {
+			return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+		}
+		request.Unset = unset
+	}
+	documents, problem := documentArguments(arguments["documents"])
+	if problem != "" {
+		return t.fail(execution, tools.StatusInvalidInput, "invalid_documents", problem)
+	}
+	if problem = duplicateChange("documents", documents); problem != "" {
+		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+	}
+	request.Documents = documents
+	models, problem := ownFileArguments(execution.RawArguments, arguments["models"], "models", "own model")
+	if problem != "" {
+		return t.fail(execution, tools.StatusInvalidInput, "invalid_models", problem)
+	}
+	if problem = duplicateChange("models", models); problem != "" {
+		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+	}
+	request.Models = models
+	toolsets, problem := ownFileArguments(execution.RawArguments, arguments["toolsets"], "toolsets", "own toolset")
+	if problem != "" {
+		return t.fail(execution, tools.StatusInvalidInput, "invalid_toolsets", problem)
+	}
+	if problem = duplicateChange("toolsets", toolsets); problem != "" {
+		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+	}
+	request.Toolsets = toolsets
+	if setKeys == 0 && len(request.Unset) == 0 && len(documents) == 0 && len(models) == 0 && len(toolsets) == 0 {
+		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "profile_edit needs a change: set or unset, documents, models, toolsets, or revert")
+	}
+	return ""
+}
+
+// unsetArgument is the keys of an edit's unset argument, or why they are not valid: each a
+// non-empty string, each once, and none also in set.
+func unsetArgument(value, set any) ([]string, string) {
+	items, ok := value.([]any)
+	if !ok {
+		return nil, "unset must be an array of top-level profile keys"
+	}
+	fields, _ := set.(map[string]any)
+	seen := make(map[string]bool, len(items))
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		key, ok := item.(string)
+		if !ok || key == "" {
+			return nil, "unset must be an array of non-empty strings"
+		}
+		if seen[key] {
+			return nil, fmt.Sprintf("unset names %q twice", key)
+		}
+		if _, both := fields[key]; both {
+			return nil, fmt.Sprintf("%q is in both set and unset: it is set or it is removed", key)
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	return keys, ""
+}
+
+// duplicateChange is why changes name one file twice (empty: none does); one change to a file is
+// one entry of its array.
+func duplicateChange(name string, changes []sessionfs.ProfileDocumentChange) string {
+	seen := make(map[string]bool, len(changes))
+	for _, change := range changes {
+		if seen[change.Path] {
+			return fmt.Sprintf("%s names %q twice: one change per file", name, change.Path)
+		}
+		seen[change.Path] = true
+	}
+	return ""
+}
+
+// editedResult is the compact answer to a change: a change that changed nothing is the no-op shape,
+// any other lists the revision of each own file it touched under kind/path.
+func editedResult(result sessionfs.ProfileEditResult) any {
+	if !result.Changed {
+		return profileEditNoop{Revision: result.Revision}
+	}
+	out := profileEditResult{Revision: result.Revision, HistoryID: result.HistoryID, RevertedTo: result.RevertedTo}
+	add := func(kind string, records []sessionfs.ProfileDocumentRecord) {
+		for _, record := range records {
+			if out.Files == nil {
+				out.Files = map[string]*string{}
+			}
+			var revision *string
+			if record.NewRevision != "" {
+				revision = &record.NewRevision
+			}
+			out.Files[kind+"/"+record.Path] = revision
+		}
+	}
+	add("documents", result.Documents)
+	add("models", result.Models)
+	add("toolsets", result.Toolsets)
+	return out
+}
+
+func (t *profileEditTool) encode(execution tools.ExecutionContext, value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return t.fail(execution, tools.StatusError, "profile_encode_failed", err.Error())
+	}
+	return string(encoded)
+}
