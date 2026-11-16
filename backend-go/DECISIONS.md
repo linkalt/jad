@@ -5595,3 +5595,14 @@ P1 removes native `profile` and its manifest/schema/registration. The independen
 - **Gates/errors:** action order is children → plan flags → path validation → caller-known → other-session/profile switches → self refusal → transcript-read policy → port availability → dispatch (D33). Compact waits; reset refuses busy targets. Edit uses `invalid_path` for invalid non-profile paths and `invalid_input` for empty edits; reusable parsers retain `invalid_documents|models|toolsets` (D37).
 - **Measured budgets (B1/D20):** minified inputSchema + UTF-8 description bytes: info **1277/1300** (23 margin), action **511/600** (89), edit **2198/2200** (**2**). Total **3986 B**, versus native profile **7025 B** at fixed pre-task `cb4ac748`; load_tool itself adds **2367 B** where newly enabled. The existing `lazy_summary_bytes: 256` default yields actual info/action/edit summaries of **74/54/48 B** and a **328 B** directory including names/usage; baseline native profile cannot bind lazily (no entry; the empty-directory response is **14 B**, separate from its eager schema). Artifact/directory byte evidence is not provider-token or latency proof (G5); tokenizer and no-load_tool presentation experiments remain deferred. Budgets are not increased.
 - **Accepted limitations / deferred closure:** the pre-existing untracked `design-layout-catalog.md` draft is excluded and untouched (D45); current guidance is in the tracked guide and this entry. P2 agent editing and `agent_paths` are not implemented: closure requires a separate approved transaction/history/allowlist design and tests, not an extension of this P1 change. No other implementation gap is deferred here.
+
+## LSP moved from native to extension (T-022, Go, 2026-11-16)
+
+`lsp` is opt-in at `tools.extension.lsp`, with identity `extension.lsp` and manifest
+`sample/tools/extension/lsp.json`. Invocation and sandbox target stay `lsp`; optional lazy
+loading uses `tools.native.load_tool.lazy`. Legacy native settings and shared toolsets are
+refused, not rewritten. Own toolsets must move tuning to `set.extension.lsp` and omissions
+to `omit.extension`; native set and omit are refused. Global toolset path rebasing, independent
+path policy, sandbox behavior, provider schema and ordering remain intact. Hook payload identity
+changes intentionally; an echoing hook can include it in tool output. The migration guide is
+[section 4.6.1](../docs/design_workspace_layout.md#461-language-server-extension-and-migration).

@@ -325,6 +325,45 @@ sandbox that hides other profiles' `profile-own/`, a profile can still read them
 - seatbelt (macOS) is unverified: nothing here is claimed for it until it is tested on a Mac.
 - With no sandbox in the global or workspace defaults, a v2 start logs one warning.
 
+### 4.6.1 Language-server extension and migration
+
+`lsp` is opt-in: configure `tools.extension.lsp` with at least one server, and include
+`sample/tools/extension/lsp.json` in `libraries.tool_definition_paths`. For example, this
+settings fragment enables Go language intelligence and makes it available on demand:
+
+```json
+{
+  "tools": {
+    "native": {"load_tool": {"lazy": ["lsp"]}},
+    "extension": {
+      "lsp": {
+        "servers": {
+          "go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}
+        }
+      }
+    }
+  }
+}
+```
+
+Install the configured server separately. Omitting `load_tool` and its lazy entry makes the
+configured tool eager instead. For lazy use also include the `load_tool` manifest in
+`tool_definition_paths`; `load_tool` lists and describes the extension and runs it on demand.
+The catalog identity is `extension.lsp`, but the invocation name remains `lsp`, as does the
+`sandbox.tools` target for its language servers. Existing tool-name allow/deny lists continue
+to use `lsp`.
+
+**Manual migration:** `tools.native.lsp` is refused, including in shared toolsets; move the
+settings to `tools.extension.lsp` (or from a shared toolset's `native.lsp` to
+`extension.lsp`) and replace the native manifest path with the extension path. Nothing is
+rewritten automatically. In a profile's own toolset, migrate `set.native.lsp` to
+`set.extension.lsp` and `omit.native` containing `lsp` to `omit.extension` containing `lsp`;
+the native forms are refused. For example, `"set":{"extension":{"lsp":{"max_results":3}}}`
+tunes an enabled base, while `"omit":{"extension":["lsp"]}` removes it. Use the latter
+to preserve an existing omission; moving settings must not silently grant a tool. Own toolsets
+can tune request timeout, diagnostics wait, max results and max file bytes, but cannot change
+servers, paths or idle shutdown.
+
 ### 4.7 Self-access and self-edit
 
 T-021 replaces the native `profile` tool with three independent extension sections and IDs:
