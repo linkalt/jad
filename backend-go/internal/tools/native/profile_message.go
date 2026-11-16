@@ -290,6 +290,12 @@ type ProfileMessageRun interface {
 	Stop(reason string)
 }
 
+// ProfileMessageModel is optionally implemented by a run: its prepared primary
+// model file, with @effort when selected. Empty means unavailable or withheld.
+type ProfileMessageModel interface {
+	Model() string
+}
+
 // ProfileMessageBlocker is implemented by a run that tracks who is blocked on it, so loops
 // of blocked profiles can be refused. BeginWait is for a later call that blocks on the
 // message (the async tool's wait); EndStartWait ends the wait the sending call held.

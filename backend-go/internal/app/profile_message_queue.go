@@ -542,6 +542,30 @@ func (r *profileMessageRun) Queued() bool             { return r.queued }
 func (r *profileMessageRun) Started() <-chan struct{} { return r.startedC }
 func (r *profileMessageRun) Done() <-chan struct{}    { return r.doneC }
 
+// Model implements native.ProfileMessageModel using only the attached run's
+// prepared selection, never the configuration observed while preparing the message.
+func (r *profileMessageRun) Model() string {
+	r.mu.Lock()
+	run := r.run
+	r.mu.Unlock()
+	if run == nil || r.plan.foreign {
+		return ""
+	}
+	selection, known := run.ModelSelection()
+	if !known || selection.File == "" {
+		return ""
+	}
+	// caller is the canonical profile parsed from the request's owner key, as
+	// in otherProfileError. An unknown caller is not the target itself.
+	if selection.Own && (r.plan.caller == "" || r.plan.caller != r.plan.target) {
+		return ""
+	}
+	if selection.Effort != "" {
+		return selection.File + "@" + selection.Effort
+	}
+	return selection.File
+}
+
 func (r *profileMessageRun) Outcome() native.ProfileMessageOutcome {
 	r.mu.Lock()
 	defer r.mu.Unlock()
