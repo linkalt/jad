@@ -220,6 +220,9 @@ func parseOwnToolsetOmit(path string, raw json.RawMessage) (map[string][]string,
 			if split, found := splitNativeTools[name]; found && part == "native" {
 				return nil, configError("%s: omit.native[%d] %q was split into the extension tools %s; name the ones to leave out in omit.extension", path, index, name, strings.Join(split.names, ", "))
 			}
+			if target, moved := movedNativeTools[name]; moved && part == "native" {
+				return nil, configError("%s: omit.native[%d] %q moved to %s; name it in omit.extension", path, index, name, target)
+			}
 		}
 		omit[part] = names
 	}

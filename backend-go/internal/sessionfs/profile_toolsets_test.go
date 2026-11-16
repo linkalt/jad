@@ -3,6 +3,7 @@ package sessionfs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -141,6 +142,43 @@ func TestOwnToolsetRulesHoldForFilesWrittenByHand(t *testing.T) {
 			// Another profile of the session still loads.
 			if _, err := o.load(t, "dev/other"); err != nil {
 				t.Fatalf("dev/other: %v", err)
+			}
+		})
+	}
+}
+
+// Moved omissions must fail before composition even on the tolerant ordinary load path.
+func TestMovedNativeOmissionsFailClosed(t *testing.T) {
+	for name, target := range movedNativeTools {
+		t.Run(name, func(t *testing.T) {
+			o := newOwnToolsetFixture(t, leanCoder)
+			// The moved extension is enabled in the base: ignoring the old denial grants it.
+			wsPut(t, o.base, fmt.Sprintf(`{"schema_version":1,"native":{"exec":{}},"extension":{%q:{}}}`, name))
+			wsPut(t, o.own, fmt.Sprintf(`{"based_on":"global:coding/full","omit":{"native":["skill",%q]}}`, name))
+			want := fmt.Sprintf(`omit.native[1] %q moved to %s; name it in omit.extension`, name, target)
+			_, err := o.load(t, "dev/coder")
+			if err == nil || !strings.Contains(err.Error(), want) || !IsOwnToolsetError(err) {
+				t.Fatalf("ordinary load = %v, want own-toolset error containing %q", err, want)
+			}
+			own, err := o.layout(t).profileToolsets(nil, "dev/coder")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := own.strictToolset(o.own); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("strict load = %v, want %q", err, want)
+			}
+			// The explicit extension omission still removes the enabled extension.
+			wsPut(t, o.own, fmt.Sprintf(`{"based_on":"global:coding/full","omit":{"extension":[%q]}}`, name))
+			own, err = o.layout(t).profileToolsets(nil, "dev/coder")
+			if err != nil {
+				t.Fatal(err)
+			}
+			composed, err := own.strictToolset(o.own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, exists := composed.Extension[name]; exists {
+				t.Fatalf("extension %s was not omitted", name)
 			}
 		})
 	}
