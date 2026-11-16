@@ -123,7 +123,7 @@ distinguishable even when `JAD_SUBAGENT_RUN_DIR` is unreadable.
 |---|---|---|
 | `JAD_AGENT_KIND` | value | `profile`, or `subagent` when the call runs inside a subagent. A delegated profile run is `profile`. |
 | `JAD_PLAN_MODE` | value | `1` when the owning run is in plan mode, else `0`; captured before exec's `read_only` normalization. |
-| `JAD_EXECUTABLE` | path | The running `jad` binary (symlinks resolved), for helpers that call `jad` subcommands. Unset when the launch wiring does not know it or when it is not readable under the sandbox. |
+| `JAD_EXECUTABLE` | path | The running `jad` binary (symlinks resolved), for helpers that call `jad` subcommands. Unset when the launch wiring does not know it or when it is not readable under the sandbox. Under restricted read paths, exec adds this one file to the sandbox's read paths unless a hidden path or fixed rule covers it. |
 
 ### Existing exec variables (unchanged, not part of the registry)
 

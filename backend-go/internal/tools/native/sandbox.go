@@ -177,6 +177,10 @@ func bwrapArguments(sandbox *sessionfs.SandboxSettings, place sandboxPlace, expa
 	} else {
 		readable = sandboxReadRoots(sandbox.ReadPaths, expand, writable)
 		for _, root := range readable {
+			if network != nil && root.real == network.forwarder {
+				// The forwarder's own bind below is the same, and comes after the hidden paths.
+				continue
+			}
 			arguments = append(arguments, "--ro-bind", root.real, root.real)
 		}
 		for _, root := range readable {

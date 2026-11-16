@@ -368,6 +368,7 @@ func executeNativeExecAsync(
 		// The call gets the JAD_* context (design §5), written into its scratch directory just
 		// before it starts, or before the code goes into the standby whose directory it is.
 		child.reservedEnv = execContextReserved()
+		child.readsJad = true
 		child.contextEnv = func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string {
 			return execContextEnvironment(workDir, execution, ownerPlanMode, apiKeyEnv, sandbox, place)
 		}
@@ -537,12 +538,16 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 		if tmpErr != nil {
 			return func(string) (standbySpawn, error) { return standbySpawn{}, tmpErr }
 		}
+		// The standby starts in the form a fresh start of the call has, the jad binary readable
+		// included (runShellChildDetailed).
+		place := sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir}
+		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
 		// The JAD_* context is built here, once, for the form and place the standby starts in
 		// (the prospective read-only form too); a standby's variables name its own directory,
 		// so only their values enter the key, never the files written at handover (design §9).
 		// The reserved names are removed as on a fresh start, so no configured value of them
 		// reaches a standby. Nothing the spawn calls in the background reads exec's options.
-		contextFor := execContextStandbyEnvironment(execution, ownerPlanMode, apiKeyEnv, sandbox, sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir})
+		contextFor := execContextStandbyEnvironment(execution, ownerPlanMode, apiKeyEnv, sandbox, place)
 		reserved := execContextReserved()
 		environmentOf := func(launch execLaunch, workDir string) ([]string, map[string]string) {
 			generated := contextFor(workDir)

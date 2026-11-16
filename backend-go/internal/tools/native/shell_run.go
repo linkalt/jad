@@ -61,6 +61,9 @@ type shellChildRun struct {
 	// the handover write, before the code goes in: a standby started with other values
 	// (standbyProcess.context) is stopped and the call starts fresh.
 	contextEnv func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string
+	// readsJad lets the child read the jad binary under restricted read paths, so that exec's
+	// code can run "$JAD_EXECUTABLE" (sandboxWithExecutable).
+	readsJad bool
 }
 
 type shellResultFile struct {
@@ -166,8 +169,12 @@ func runShellChildDetailed(
 	if err != nil {
 		return shellRunResult{text: sandboxTempError(execution.CallID, err)}
 	}
+	place := sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir}
+	if run.readsJad {
+		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
+	}
 	if run.contextEnv != nil {
-		generated := run.contextEnv(sandbox, sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir})
+		generated := run.contextEnv(sandbox, place)
 		if run.standby != nil && !maps.Equal(generated, run.standby.context) {
 			// The standby was started with other context values than the call has now (a
 			// handover write failed, or the context changed since it started), and its

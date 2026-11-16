@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 
 	"jad/backend-go/internal/execenv"
 	"jad/backend-go/internal/sessionfs"
@@ -88,6 +90,7 @@ func execContextSource(execution tools.ExecutionContext, ownerPlanMode bool, api
 		WorkRoot:      execution.WorkspaceRoot,
 		AgentDepth:    execution.AgentDepth,
 		OwnerPlanMode: ownerPlanMode,
+		Executable:    jadExecutable(),
 		Readable:      execPathReadable(sandbox, place),
 		Secrets:       execContextSecrets(apiKeyEnv, execution),
 	}
@@ -106,6 +109,48 @@ func execContextSecrets(apiKeyEnv string, execution tools.ExecutionContext) []st
 		}
 	}
 	return secrets
+}
+
+// jadExecutable is the running jad binary, absolute and resolved through symlinks, or ""
+// when it cannot be found (decision DD22). It is the one source of that path for exec: the
+// sandbox read entry (sandboxWithExecutable) and JAD_EXECUTABLE both use it. The network
+// forwarder keeps finding its binary itself (sandboxedLaunch).
+var jadExecutable = sync.OnceValue(func() string {
+	path, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || !filepath.IsAbs(real) {
+		return ""
+	}
+	return real
+})
+
+// sandboxWithExecutable is the sandbox an exec call starts in at place, so that its code can
+// run jad (JAD_EXECUTABLE): sandbox itself when exe is empty, the backend is neither bwrap
+// nor seatbelt, the read paths are whole, or exe is readable already; otherwise a copy (never
+// the original, decision N7) whose read paths also list exe, the one file. bwrap binds it and
+// seatbelt allows it from the read paths like any other, and execPathReadable judges the same
+// settings, so the binary is readable exactly where it is bound. A hidden path or fixed rule
+// that covers exe or a folder above it wins: the copy is dropped and exe stays unreadable.
+func sandboxWithExecutable(sandbox *sessionfs.SandboxSettings, place sandboxPlace, exe string) *sessionfs.SandboxSettings {
+	if exe == "" || !filepath.IsAbs(exe) || strings.Contains(exe, "{") || sandbox.WholeFileSystemReadable() {
+		// A "{" could read as a placeholder when the read paths are expanded.
+		return sandbox
+	}
+	if sandbox.Backend != sessionfs.SandboxBackendBwrap && sandbox.Backend != sessionfs.SandboxBackendSeatbelt {
+		return sandbox
+	}
+	if execPathReadable(sandbox, place)(exe) {
+		return sandbox
+	}
+	form := *sandbox
+	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), exe)
+	if !execPathReadable(&form, place)(exe) {
+		return sandbox
+	}
+	return &form
 }
 
 // execPathReadable is whether the child started in sandbox at place can read a path
