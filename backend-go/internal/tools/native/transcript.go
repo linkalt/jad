@@ -24,7 +24,7 @@ const transcriptToolID = "native.transcript"
 var transcriptInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "path":{"type":"string","minLength":1,"description":"Which transcript to read; omit it for your own (a sub-agent reads its own run). profile:<category>/<name> is another profile in this session and profile:<session>/<category>/<name> one in another session; subagent:<run id> (sub_xxxxxxxx) is a run of your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id> a run of another profile; path:<file> is a file (only when tools.native.transcript.allow_path is true). remote:<name>/ before a profile: or subagent: path that names its session reads another JAD server (only when allow_remote is on; no file paths come back). The header of a read and a not-found error give the exact path to reuse."},
+    "path":{"type":"string","minLength":1,"description":"Which transcript to read; omit it for your own (a sub-agent reads its own run). profile:<category>/<name> is another profile in this session and profile:<session>/<category>/<name> one in another session; subagent:<run id> (sub_xxxxxxxx) is a run of your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id> a run of another profile; path:<file> is a file (only when tools.extension.transcript.allow_path is true). remote:<name>/ before a profile: or subagent: path that names its session reads another JAD server (only when allow_remote is on; no file paths come back). The header of a read and a not-found error give the exact path to reuse."},
     "turns":{"type":"string","minLength":1,"description":"List mode: which turns to list: 3, 3-7, -5 (the last five) or 12- (from turn 12). A turn is a user message and the answer to it. Default: every turn, a page at a time."},
     "source":{"type":"string","enum":["messages","backup"],"description":"messages (default) is the live transcript; backup is messages.backup.jsonl, the history before the last compaction."},
     "role":{"type":"string","enum":["user","assistant","tool"],"description":"List mode: only steps of this role; tool is a tool call (with its result)."},
@@ -96,7 +96,8 @@ type transcriptTool struct {
 	output   transcriptOutput
 }
 
-// NewTranscriptTool constructs native.transcript. own is the transcript of the session and
+// NewTranscriptTool constructs the shared transcript tool with its internal default ID
+// (native.transcript), which the catalog replaces with the extension ID. own is the transcript of the session and
 // profile the catalog is built for; profiles and runs find the others and may be nil.
 func NewTranscriptTool(settings sessionfs.NativeTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, runs *SubagentManager) (tools.Tool, error) {
 	return NewTranscriptToolWithRemotes(settings, own, profiles, runs, nil)
@@ -214,7 +215,7 @@ func (t *transcriptTool) fail(execution tools.ExecutionContext, status tools.Sta
 
 func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
 	if execution.AgentDepth > 0 && !t.settings.AllowChildren {
-		return t.fail(execution, tools.StatusForbidden, "transcript_children_denied", "A sub-agent may not read transcripts: tools.native.transcript.allow_children is false")
+		return t.fail(execution, tools.StatusForbidden, "transcript_children_denied", "A sub-agent may not read transcripts: tools.extension.transcript.allow_children is false")
 	}
 	turnsText, hasTurns := arguments["turns"].(string)
 	cursorText, hasCursor := arguments["cursor"].(string)
@@ -328,7 +329,7 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	}
 	size := info.Size()
 	if size > t.settings.ScanMaxBytes {
-		return t.fail(execution, tools.StatusError, "transcript_too_large", "The transcript is larger than tools.native.transcript.scan_max_bytes",
+		return t.fail(execution, tools.StatusError, "transcript_too_large", "The transcript is larger than tools.extension.transcript.scan_max_bytes",
 			tools.Information{Key: "bytes", Value: size}, tools.Information{Key: "scan_max_bytes", Value: t.settings.ScanMaxBytes})
 	}
 	identity, err := transcriptIdentity(file, size)
@@ -352,7 +353,7 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 			offset = cursor.Bytes
 		}
 		if part == "reasoning" && files.OtherSession && !t.settings.AllowOtherReasoning {
-			return t.fail(execution, tools.StatusForbidden, "reasoning_denied", "Another session's reasoning is not shown: tools.native.transcript.allow_other_reasoning is false")
+			return t.fail(execution, tools.StatusForbidden, "reasoning_denied", "Another session's reasoning is not shown: tools.extension.transcript.allow_other_reasoning is false")
 		}
 		return t.detail(transcriptRun{ctx: ctx, execution: execution, file: file, turns: turns, complete: complete, identity: identity, selector: selector, source: source, path: path, label: label},
 			stepFrom, stepTo, part, offset)
@@ -457,7 +458,7 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 
 func (t *transcriptTool) scanFailure(execution tools.ExecutionContext, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return t.fail(execution, tools.StatusError, "transcript_timeout", "Reading the transcript took longer than tools.native.transcript.timeout_ms")
+		return t.fail(execution, tools.StatusError, "transcript_timeout", "Reading the transcript took longer than tools.extension.transcript.timeout_ms")
 	}
 	if errors.Is(err, context.Canceled) {
 		return t.fail(execution, tools.StatusError, "transcript_cancelled", "The call was cancelled")

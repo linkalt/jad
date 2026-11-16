@@ -15,7 +15,7 @@ import (
 )
 
 // "jad transcript read" and "jad transcript list" are the exec helper's way to read
-// transcripts: the native transcript and transcripts tools with the agent output (a JSON head
+// transcripts: the shared transcript and transcripts tools with the agent output (a JSON head
 // line, then the raw body), run in this process for what the JAD_* variables name. They read
 // no settings, session, profile or credential file, and never fall back to the host: what the
 // sandbox hides is "not visible in this exec run".

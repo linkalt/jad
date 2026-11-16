@@ -93,7 +93,7 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "source backup does not apply to path: name the backup file itself")
 		}
 		if !t.settings.AllowPath {
-			return forbid("transcript_path_disabled", "Reading a transcript by path is off: set tools.native.transcript.allow_path to true")
+			return forbid("transcript_path_disabled", "Reading a transcript by path is off: set tools.extension.transcript.allow_path to true")
 		}
 		target, failure := resolveExistingTargetFailure(rest, execution.WorkspaceRoot, policy)
 		if !failure.ok() {
@@ -160,10 +160,10 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		ownerSession, _, _ := strings.Cut(owner, "\x00")
 		if owner != execution.SessionKey {
 			if !t.settings.AllowChildren {
-				return forbid("transcript_subagent_denied", "This run was not started by this session: tools.native.transcript.allow_children is false")
+				return forbid("transcript_subagent_denied", "This run was not started by this session: tools.extension.transcript.allow_children is false")
 			}
 			if ownerSession != callerSession && !t.settings.AllowOtherSessions {
-				return forbid("transcript_session_denied", "This run belongs to another session: tools.native.transcript.allow_other_sessions is false")
+				return forbid("transcript_session_denied", "This run belongs to another session: tools.extension.transcript.allow_other_sessions is false")
 			}
 		}
 		if dir == "" {
@@ -227,10 +227,10 @@ func (t *transcriptTool) lookupProfile(ctx context.Context, execution tools.Exec
 // another session or another profile, nil when both are allowed.
 func (t *transcriptTool) profileRefusal(otherSession, otherProfile bool) []string {
 	if otherSession && !t.settings.AllowOtherSessions {
-		return []string{"transcript_session_denied", "Another session's transcript: tools.native.transcript.allow_other_sessions is false"}
+		return []string{"transcript_session_denied", "Another session's transcript: tools.extension.transcript.allow_other_sessions is false"}
 	}
 	if otherProfile && !t.settings.AllowOtherProfiles {
-		return []string{"transcript_profile_denied", "Another profile's transcript: tools.native.transcript.allow_other_profiles is false"}
+		return []string{"transcript_profile_denied", "Another profile's transcript: tools.extension.transcript.allow_other_profiles is false"}
 	}
 	return nil
 }

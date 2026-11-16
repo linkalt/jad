@@ -122,7 +122,8 @@ type transcriptsTool struct {
 	output   transcriptsOutput
 }
 
-// NewTranscriptsTool constructs native.transcripts. profiles, sessions and runs find what the
+// NewTranscriptsTool constructs the shared transcripts tool with its internal default ID
+// (native.transcripts), which the catalog replaces with the extension ID. profiles, sessions and runs find what the
 // own session does not hold and may be nil; the listing then shows what it can.
 func NewTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager) (tools.Tool, error) {
 	return NewTranscriptsToolWithRemotes(settings, own, profiles, sessions, runs, nil)
@@ -194,7 +195,7 @@ type transcriptsRequest struct {
 
 func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
 	if execution.AgentDepth > 0 && !t.settings.AllowChildren {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_children_denied", "A sub-agent may not list transcripts: tools.native.transcripts.allow_children is false")
+		return t.fail(execution, tools.StatusForbidden, "transcripts_children_denied", "A sub-agent may not list transcripts: tools.extension.transcripts.allow_children is false")
 	}
 	if name, _, wrapped := splitRemoteCursor(stringArgument(arguments, "cursor")); wrapped {
 		if t.outputStrategy().rejectRemote() {
@@ -280,10 +281,10 @@ func (t *transcriptsTool) gate(level transcriptsLevel, execution tools.Execution
 	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
 	otherSession := level.session != "" && level.session != callerSession
 	if otherSession && !t.settings.AllowOtherSessions {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.native.transcripts.allow_other_sessions is false")
+		return t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false")
 	}
 	if level.kind == "runs" && level.profile != callerProfile && !t.settings.AllowOtherProfiles {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.native.transcripts.allow_other_profiles is false")
+		return t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false")
 	}
 	return ""
 }

@@ -85,14 +85,14 @@ func (t *transcriptsTool) list(ctx context.Context, request transcriptsRequest, 
 
 func (t *transcriptsTool) contextFailure(execution tools.ExecutionContext, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return t.fail(execution, tools.StatusError, "transcripts_timeout", "Listing took longer than tools.native.transcripts.timeout_ms")
+		return t.fail(execution, tools.StatusError, "transcripts_timeout", "Listing took longer than tools.extension.transcripts.timeout_ms")
 	}
 	return t.fail(execution, tools.StatusError, "transcripts_cancelled", "The call was cancelled")
 }
 
 // tooMany refuses a listing that would examine more items than scan_max_entries.
 func (t *transcriptsTool) tooMany(execution tools.ExecutionContext, count int) string {
-	return t.fail(execution, tools.StatusInvalidInput, "too_many", "More items match than tools.native.transcripts.scan_max_entries allows: add filters",
+	return t.fail(execution, tools.StatusInvalidInput, "too_many", "More items match than tools.extension.transcripts.scan_max_entries allows: add filters",
 		tools.Information{Key: "matched", Value: count}, tools.Information{Key: "scan_max_entries", Value: t.settings.ScanMaxEntries})
 }
 
@@ -175,7 +175,7 @@ func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsR
 		return listing, t.tooMany(execution, len(listing.items))
 	}
 	if !t.settings.AllowOtherSessions {
-		listing.notes = append(listing.notes, "only your session: tools.native.transcripts.allow_other_sessions is false")
+		listing.notes = append(listing.notes, "only your session: tools.extension.transcripts.allow_other_sessions is false")
 	}
 	return listing, ""
 }
@@ -266,10 +266,10 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 		}
 		own = target.Session == callerSession && target.Profile == callerProfile
 		if target.Session != callerSession && !t.settings.AllowOtherSessions {
-			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.native.transcripts.allow_other_sessions is false")
+			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false")
 		}
 		if !own && target.Profile != callerProfile && !t.settings.AllowOtherProfiles {
-			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.native.transcripts.allow_other_profiles is false")
+			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false")
 		}
 	case own:
 		target = TranscriptTarget{Session: callerSession, Profile: callerProfile, Runs: t.runs}

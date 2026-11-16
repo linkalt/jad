@@ -88,7 +88,7 @@ func formatExecHelp(kind execTranscriptKind, description string, props []execSch
 		b.WriteString("  notes: ordered by activity descending, then key.\n")
 	}
 	b.WriteString("\nSandbox, selectors and exit codes:\n")
-	b.WriteString("  tools.native.transcript(s).allow_* switches do not apply here: the OS sandbox decides what files are readable.\n")
+	b.WriteString("  tools.extension.transcript(s).allow_* switches do not apply here: the OS sandbox decides what files are readable.\n")
 	if kind == execRead {
 		b.WriteString("  path:<file> is always allowed for any sandbox-readable transcript; relative paths resolve against $JAD_WORKSPACE_DIR (else cwd). Use an absolute path for files outside the workspace.\n")
 		b.WriteString("  context_unavailable (exit 1, use: extension.transcript): emitted when JAD_MESSAGES_FILE (own read), JAD_MESSAGES_BACKUP_FILE (source:\"backup\"), or JAD_SUBAGENTS_DIR (own subagent:<id>) is unset/hidden, or for profile:, session:, or 3-4-part subagent: selectors.\n")

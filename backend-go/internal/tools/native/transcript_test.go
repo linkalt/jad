@@ -321,7 +321,7 @@ func TestTranscriptSkipsALineOverLineMaxBytesAndSaysSo(t *testing.T) {
 	settings := transcriptTestSettings()
 	settings.LineMaxBytes = 1000
 	out := runTranscript(t, settings, path, map[string]any{})
-	if !strings.Contains(out, "skipped: over tools.native.transcript.line_max_bytes") || !strings.Contains(out, "after") {
+	if !strings.Contains(out, "skipped: over tools.extension.transcript.line_max_bytes") || !strings.Contains(out, "after") {
 		t.Fatalf("out = %s", out)
 	}
 }

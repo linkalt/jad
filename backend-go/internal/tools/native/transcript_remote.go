@@ -299,7 +299,7 @@ func stringArgument(arguments map[string]any, key string) string {
 // and the answer comes back with every path and the cursor prefixed remote:<name>/.
 func (t *transcriptsTool) executeRemote(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, name string) string {
 	if execution.AgentDepth > 0 && !t.settings.AllowChildren {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_children_denied", "A sub-agent may not list transcripts: tools.native.transcripts.allow_children is false")
+		return t.fail(execution, tools.StatusForbidden, "transcripts_children_denied", "A sub-agent may not list transcripts: tools.extension.transcripts.allow_children is false")
 	}
 	query := url.Values{}
 	if cursor, has := arguments["cursor"].(string); has {

@@ -5,7 +5,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// NewAgentTranscriptTool constructs native.transcript with the agent output (a JSON head line
+// NewAgentTranscriptTool constructs the shared transcript tool (the extension tool's implementation) with the agent output (a JSON head line
 // and a raw body, see agentTranscriptOutput) for the exec helper CLI. It never reads a remote
 // and ignores the host's output rules: the caller supplies the files it may read. profiles and
 // runs may be nil.
@@ -13,7 +13,7 @@ func NewAgentTranscriptTool(settings sessionfs.NativeTranscriptSettings, own Tra
 	return newAgentTranscriptTool(settings, own, profiles, runs)
 }
 
-// NewAgentTranscriptsTool is NewAgentTranscriptTool for native.transcripts. An empty path lists
+// NewAgentTranscriptsTool is NewAgentTranscriptTool for the transcripts tool. An empty path lists
 // the caller's own sub-agent runs instead of the profiles (see agentTranscriptsOutput).
 func NewAgentTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager) (tools.Tool, error) {
 	return newAgentTranscriptsTool(settings, own, profiles, sessions, runs)

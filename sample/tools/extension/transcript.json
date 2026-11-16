@@ -30,7 +30,7 @@
             "type": "string"
           },
           "path": {
-            "description": "Which transcript to read; omit it for your own (a sub-agent reads its own run). profile:<category>/<name> is another profile in this session and profile:<session>/<category>/<name> one in another session; subagent:<run id> (sub_xxxxxxxx) is a run of your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id> a run of another profile; path:<file> is a file (only when tools.native.transcript.allow_path is true). remote:<name>/ before a profile: or subagent: path that names its session reads another JAD server (only when allow_remote is on; no file paths come back). The header of a read and a not-found error give the exact path to reuse.",
+            "description": "Which transcript to read; omit it for your own (a sub-agent reads its own run). profile:<category>/<name> is another profile in this session and profile:<session>/<category>/<name> one in another session; subagent:<run id> (sub_xxxxxxxx) is a run of your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id> a run of another profile; path:<file> is a file (only when tools.extension.transcript.allow_path is true). remote:<name>/ before a profile: or subagent: path that names its session reads another JAD server (only when allow_remote is on; no file paths come back). The header of a read and a not-found error give the exact path to reuse.",
             "minLength": 1,
             "type": "string"
           },
