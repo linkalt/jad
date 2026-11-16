@@ -143,3 +143,23 @@ func TestProfileInfoIsKeptInPlanMode(t *testing.T) {
 		t.Fatal("plan mode dropped profile_info")
 	}
 }
+
+// The catalog hands profile_info the configured agents and the session's tools.deny, so an agent's
+// effective tools carry the session deny first (D16). The tool is built before the subagent tool, so
+// this reads the settings and not a built tool.
+func TestBuildCatalogGivesProfileInfoTheAgentsAndTheSessionDeny(t *testing.T) {
+	config := extensionProfileConfig(t, nil)
+	config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"))
+	config.ProfileTools = sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"web_search"}}
+	reader := agentNamed("reader")
+	reader.Description, reader.DenyTools = "Reads code", []string{"exec"}
+	config.NativeSubagent = &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{reader}}
+	catalog, _ := buildExtensionProfileCatalog(t, config, nil)
+	out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", `{"path":"agent:reader","section":"effective"}`))
+	if !strings.Contains(out, `"tools":{"deny":["web_search","exec"]}`) {
+		t.Fatalf("effective = %s", out)
+	}
+	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", `{"path":"agent:reader"}`)); !strings.Contains(out, `"description":"Reads code"`) {
+		t.Fatalf("summary = %s", out)
+	}
+}

@@ -34,7 +34,7 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 		}
 		settings := *config.ExtensionProfileInfo
 		settings.Remotes = remoteNames
-		tool, err := NewProfileInfoTool(settings, profiles, actions, remoteNames, remotes)
+		tool, err := NewProfileInfoTool(settings, profiles, actions, remoteNames, remotes, config.NativeSubagent, config.ProfileTools.Deny)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_info: %v", config.SettingPath, err)}
 		}

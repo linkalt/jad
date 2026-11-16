@@ -23,8 +23,8 @@ const profileInfoDescription = "Inspect profiles and agent definitions; no argum
 var profileInfoInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "path":{"type":"string","minLength":1,"description":"Default self. profile:<category>/<name> or profile:<session>/<category>/<name>: another profile (summary only). session or session:<id>: list its profiles. agent:<name>: an agent definition. remote:<binding>/profile:<session>/<category>/<name>: summary only."},
-    "section":{"type":"string","enum":["summary","config","effective","history"],"description":"summary (default): context tokens. config: your profile file, its revision (profile_edit's if_match), your own documents, models, toolsets with revisions. effective: settings you run with and their source. history: your changes, newest first. Not summary: own profile only."},
+    "path":{"type":"string","minLength":1,"description":"Default self. profile:<category>/<name> or profile:<session>/<category>/<name>: another profile (summary only). session or session:<id>: list its profiles. agent:<name>: an agent definition (summary, config, effective). remote:<binding>/profile:<session>/<category>/<name>: summary only."},
+    "section":{"type":"string","enum":["summary","config","effective","history"],"description":"summary (default): context tokens. config: your profile file, its revision (profile_edit's if_match), your own documents, models, toolsets with revisions. effective: settings you run with and their source. history: your changes, newest first. Of a profile, not summary: own only."},
     "filters":{"type":"array","items":{"type":"string"},"description":"Listing: names matching all (substring, or * ? wildcards)."},
     "limit":{"type":"integer","minimum":1,"description":"Listing, history: most items."},
     "cursor":{"type":"string","minLength":1,"description":"Continue a listing or history; give only this (and limit)."}
@@ -41,16 +41,21 @@ type profileInfoTool struct {
 	actions  ProfileActions
 	// remotes are the remotes a remote: path may name; a remote summary is read there.
 	remotes remoteSettings
+	// subagent holds the configured agents an agent: path shows (nil: none are configured), and
+	// sessionDeny is the session profile's tools.deny that narrows every agent's tools.
+	subagent    *sessionfs.NativeSubagentSettings
+	sessionDeny []string
 }
 
 // NewProfileInfoTool constructs extension.profile_info. profiles and actions may be nil: a listing
-// then shows nothing and the other sections answer that profiles are unavailable.
-func NewProfileInfoTool(settings sessionfs.ExtensionProfileInfoSettings, profiles TranscriptProfiles, actions ProfileActions, names []string, directory *remote.Directory) (tools.Tool, error) {
+// then shows nothing and the other sections answer that profiles are unavailable. subagent may be
+// nil: no agent is then found.
+func NewProfileInfoTool(settings sessionfs.ExtensionProfileInfoSettings, profiles TranscriptProfiles, actions ProfileActions, names []string, directory *remote.Directory, subagent *sessionfs.NativeSubagentSettings, sessionDeny []string) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(profileInfoInputSchema)
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile profile_info schema: %w", err)
 	}
-	tool := &profileInfoTool{settings: settings, profiles: profiles, actions: actions, remotes: remoteSettings{names: names, directory: directory}}
+	tool := &profileInfoTool{settings: settings, profiles: profiles, actions: actions, remotes: remoteSettings{names: names, directory: directory}, subagent: subagent, sessionDeny: sessionDeny}
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          extensionProfileInfoToolID,
@@ -106,8 +111,7 @@ func (t *profileInfoTool) execute(ctx context.Context, arguments map[string]any,
 	if input.cursor != "" {
 		return t.continuation(ctx, execution, input)
 	}
-	switch {
-	case input.path == "session" || strings.HasPrefix(input.path, "session:"):
+	if input.path == "session" || strings.HasPrefix(input.path, "session:") {
 		if input.hasSection {
 			return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "section does not apply to a session listing: leave it out")
 		}
@@ -119,16 +123,18 @@ func (t *profileInfoTool) execute(ctx context.Context, arguments map[string]any,
 			session = id
 		}
 		return t.listing(ctx, execution, session, input.filters, input.limit, nil)
-	case strings.HasPrefix(input.path, "agent:"):
-		return t.fail(execution, tools.StatusInvalidInput, "unsupported_target", "agent definitions are not available to this tool yet")
-	case strings.HasPrefix(input.path, remote.Prefix):
-		return t.fail(execution, tools.StatusInvalidInput, "unsupported_target", "remote profiles are not available to this tool yet")
 	}
 	if input.hasFilters {
 		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "filters apply to a session listing only: path session or session:<id>")
 	}
 	if input.hasLimit && input.section != "history" {
 		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "limit applies to a session listing and to section history only")
+	}
+	if name, found := strings.CutPrefix(input.path, "agent:"); found {
+		return t.agent(execution, name, input.section)
+	}
+	if strings.HasPrefix(input.path, remote.Prefix) {
+		return t.remoteSummary(ctx, execution, input.path, input.section)
 	}
 	callerSession, callerProfile, hasCaller := strings.Cut(execution.SessionKey, "\x00")
 	known := hasCaller && callerSession != "" && callerProfile != ""

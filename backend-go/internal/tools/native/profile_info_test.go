@@ -68,7 +68,7 @@ func newProfileInfoFixture(t *testing.T, settings sessionfs.ExtensionProfileInfo
 
 func (f *profileInfoFixture) build(t *testing.T, settings sessionfs.ExtensionProfileInfoSettings) tools.Tool {
 	t.Helper()
-	tool, err := NewProfileInfoTool(settings, uniqueProfiles{f.list.profiles}, f.actions, nil, nil)
+	tool, err := NewProfileInfoTool(settings, uniqueProfiles{f.list.profiles}, f.actions, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,8 +256,7 @@ func TestProfileInfoPathsAndSections(t *testing.T) {
 		`{"path":"profile:solo"}`:                                "invalid_path",
 		`{"path":"session:"}`:                                    "invalid_path",
 		`{"path":"transcript:a/b"}`:                              "invalid_path",
-		`{"path":"agent:reviewer"}`:                              "unsupported_target",
-		`{"path":"remote:peer/profile:a/b/c"}`:                   "unsupported_target",
+		`{"path":"remote:peer/profile:a/b/c"}`:                   "remote_disabled",
 		`{"path":"session","section":"summary"}`:                 "invalid_input",
 		`{"path":"session:demo","section":"config"}`:             "invalid_input",
 		`{"filters":["a"]}`:                                      "invalid_input",
@@ -278,7 +277,7 @@ func TestProfileInfoPathsAndSections(t *testing.T) {
 }
 
 func TestProfileInfoWithoutPortsAnswersUnavailable(t *testing.T) {
-	tool, err := NewProfileInfoTool(profileInfoTestSettings(), nil, nil, nil, nil)
+	tool, err := NewProfileInfoTool(profileInfoTestSettings(), nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
