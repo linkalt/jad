@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,6 +68,9 @@ func TestCheckCommandRefusesOtherArguments(t *testing.T) {
 func TestCheckCommandFailsWithoutAWorkspace(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("JAD_GLOBAL_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("JAD_SESSIONS_DIR", "")
+	t.Setenv("JAD_ROOT_SETTING_PATH", "")
 	var out bytes.Buffer
 	err := runCommand([]string{"check"}, &out)
 	if err == nil || errors.Is(err, errCheckFailed) || !strings.Contains(err.Error(), ".jad/workspace.json") {
@@ -109,5 +115,65 @@ func TestUnknownCommandListsOnlyLiveCommands(t *testing.T) {
 	err = runCommand([]string{"migrate", "workspace"}, &out)
 	if err == nil || !strings.Contains(err.Error(), "6ac57497") {
 		t.Fatalf("error = %v, want the migration notice", err)
+	}
+}
+
+// TestCheckCommandProcessHelper invokes the real check dispatcher only in the child process.
+func TestCheckCommandProcessHelper(t *testing.T) {
+	if os.Getenv("JAD_TEST_CHECK_CHILD") != "1" {
+		return
+	}
+	err := runCommand([]string{"check"}, os.Stdout)
+	if errors.Is(err, errCheckFailed) {
+		fmt.Fprintln(os.Stderr, "check-failure-sentinel")
+		os.Exit(1)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	os.Exit(0)
+}
+
+func TestCheckCommandProcessDiscovery(t *testing.T) {
+	for _, source := range []string{"local", "home"} {
+		t.Run(source, func(t *testing.T) {
+			base := t.TempDir()
+			caller, home, workspace := filepath.Join(base, "caller"), filepath.Join(base, "home"), filepath.Join(base, "target")
+			put := func(path string, data []byte) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.MkdirAll(caller, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			put(filepath.Join(workspace, ".jad", "workspace.json"), []byte(`{"id":"target"}`))
+			// This uniquely named invalid profile proves check reached the selected workspace.
+			put(filepath.Join(workspace, ".jad", "profiles", "proof", "selected.json"), []byte(`{"bogus":1}`))
+			settings, err := json.Marshal(map[string]any{"workspaces": []any{map[string]string{"id": "target", "path": workspace}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			global := filepath.Join(home, ".jad", "global.json")
+			if source == "local" {
+				put(global, []byte(`{invalid`))
+				global = filepath.Join(caller, ".jad", "global.json")
+			}
+			put(global, settings)
+			cmd := exec.Command(os.Args[0], "-test.run=^TestCheckCommandProcessHelper$")
+			cmd.Dir = caller
+			// Do not inherit JAD overrides, removed variables, host HOME or executable probes.
+			cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Join(base, "empty-path"), "JAD_TEST_CHECK_CHILD=1"}
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "check-failure-sentinel") || !strings.Contains(string(out), "profile proof/selected:") || !strings.Contains(string(out), "bogus") || strings.Contains(string(out), "load server configuration") || strings.Contains(string(out), "no workspace") {
+				t.Fatalf("check child error = %v, output:\n%s", err, out)
+			}
+		})
 	}
 }

@@ -23,7 +23,9 @@ Treat a difference under about 5% as noise: two runs of the same code showed +4%
 
 ## Headless runs: `jad run`
 
-`jad run` runs one turn of a session without a server and exits, for scripts and CI. It starts in a workspace (the current directory must have `.jad/workspace.json`; `JAD_GLOBAL_DIR` names the global folder, default `~/.jad`) and reads the same settings as the server, needs no `JAD_API_TOKEN`, and goes through the same run route in-process, so the transcript and locks are the server's.
+`jad run` runs one turn of a session without a server and exits, for scripts and CI. It reads the same settings as the server, needs no `JAD_API_TOKEN`, and uses the same run route in-process, so the transcript and locks are the server's.
+
+JAD reads exactly the invocation directory's `.jad/global.json`, or, only if absent, `G/global.json` (normally `~/.jad/global.json`). An invalid local file is an error, not a fallback. A regular `.jad/workspace.json` in the invocation directory selects that workspace; otherwise the first entry of the selected global file's `workspaces: [{id, path, label}]` array must be a valid workspace. There is no parent-directory search. `JAD_GLOBAL_DIR` overrides the global storage and catalog directory G; it changes the fallback directory rather than accepting a global-file path, and does not move storage to the local settings source. This build has no `--config` global-file option. See [workspace layout](../docs/design_workspace_layout.md) for the full contract.
 
 ```sh
 jad run --session local:demo --profile dev/coder "Fix the failing test in sum.py"
