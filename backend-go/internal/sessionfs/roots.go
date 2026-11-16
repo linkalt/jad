@@ -228,9 +228,9 @@ func Defaults() ServerSettings {
 	}
 }
 
-// Load reads the roots and the server settings of the workspace layout: the start directory must
-// have .jad/workspace.json (docs/design_workspace_layout.md). Every older way to name them fails
-// with a message that says what to do, so an old install never starts empty and silently.
+// Load reads global settings from the invocation directory's .jad/global.json, or G/global.json
+// when absent. The start workspace is the invocation directory if it has .jad/workspace.json,
+// otherwise the first configured workspace (docs/design_workspace_layout.md).
 func Load(options LoadOptions) (Config, error) {
 	cwd := options.WorkingDir
 	if cwd == "" {
@@ -254,17 +254,7 @@ func Load(options LoadOptions) (Config, error) {
 	if strings.TrimSpace(env["JAD_ROOT_SETTING_PATH"]) != "" {
 		return Config{}, errors.New("JAD_ROOT_SETTING_PATH was removed with workspace layout v1; start jad in a workspace (a directory with .jad/workspace.json), or " + legacyLayoutHint)
 	}
-	workspace, err := workspaceAt(cwd)
-	if err != nil {
-		return Config{}, err
-	}
-	if workspace {
-		return loadWorkspaces(cwd, options.GlobalDir, env)
-	}
-	if legacy := findLegacySetting(cwd, env["HOME"]); legacy != "" {
-		return Config{}, fmt.Errorf("workspace layout v1 is no longer supported (found %s); create %s, or %s", legacy, filepath.Join(cwd, ".jad", workspaceSettingName), legacyLayoutHint)
-	}
-	return Config{}, fmt.Errorf("no workspace: %s not found; start jad in a directory that has .jad/workspace.json (docs/design_workspace_layout.md)", filepath.Join(cwd, ".jad", workspaceSettingName))
+	return loadWorkspaces(cwd, options.GlobalDir, env)
 }
 
 // Resolve selects a root from an unqualified session ID or a root:session

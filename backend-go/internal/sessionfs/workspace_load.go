@@ -114,8 +114,31 @@ type workspaceSpec struct {
 	listed bool
 }
 
-// loadWorkspaces is Load for the workspace layout: the start directory cwd has
-// .jad/workspace.json.
+// readGlobalSetting selects exactly the invocation directory's .jad/global.json, falling
+// back to G only when absent. G remains the storage base regardless of the selected source.
+func readGlobalSetting(cwd, global string) (map[string]json.RawMessage, string, error) {
+	for _, path := range []string{filepath.Join(cwd, ".jad", globalSettingName), filepath.Join(global, globalSettingName)} {
+		// Lstat distinguishes an absent source from an existing dangling symlink. The
+		// bounded regular-file reader checks the opened target, including symlinks.
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, "", fmt.Errorf("inspect %s: %w", path, err)
+		}
+		setting, err := readObject(path)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := checkWorkspaceFileKeys(setting, path, globalSettingKeys); err != nil {
+			return nil, "", err
+		}
+		return setting, path, nil
+	}
+	return map[string]json.RawMessage{}, "", nil
+}
+
+// loadWorkspaces resolves settings and the start workspace without changing the invocation
+// directory cwd; in particular, relative G overrides are anchored to cwd, not the workspace.
 func loadWorkspaces(cwd, configuredGlobal string, env map[string]string) (Config, error) {
 	home := strings.TrimSpace(env["HOME"])
 	global, err := globalDir(cwd, configuredGlobal, env)
@@ -123,28 +146,40 @@ func loadWorkspaces(cwd, configuredGlobal string, env map[string]string) (Config
 		return Config{}, err
 	}
 	globalReal := realPath(global)
-	var warnings []string
-	globalPath := filepath.Join(global, globalSettingName)
-	setting := map[string]json.RawMessage{}
-	if info, statErr := os.Stat(globalPath); statErr == nil && info.Mode().IsRegular() {
-		if setting, err = readObject(globalPath); err != nil {
-			return Config{}, err
-		}
-	} else if statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
-		return Config{}, fmt.Errorf("%s: must be a readable file", globalPath)
-	} else {
-		globalPath = ""
+	setting, globalPath, err := readGlobalSetting(cwd, global)
+	if err != nil {
+		return Config{}, err
 	}
 	where := globalPath
 	if where == "" {
 		where = filepath.Join(global, globalSettingName)
 	}
-	if err := checkWorkspaceFileKeys(setting, where, globalSettingKeys); err != nil {
+	listed, err := listedWorkspaces(setting, where, home)
+	if err != nil {
 		return Config{}, err
 	}
-	for _, dir := range []string{global, filepath.Join(cwd, ".jad")} {
+	workspace, err := workspaceAt(cwd)
+	if err != nil {
+		return Config{}, err
+	}
+	startDir := cwd
+	if !workspace {
+		if len(listed) == 0 {
+			if legacy := findLegacySetting(cwd, home); legacy != "" {
+				return Config{}, fmt.Errorf("workspace layout v1 is no longer supported (found %s); create %s, or %s", legacy, filepath.Join(cwd, ".jad", workspaceSettingName), legacyLayoutHint)
+			}
+			return Config{}, fmt.Errorf("no workspace: %s not found and %s has no configured workspaces; start jad in a directory that has .jad/workspace.json or configure workspaces: [{id, path, label}] in %s (docs/design_workspace_layout.md)", filepath.Join(cwd, ".jad", workspaceSettingName), where, where)
+		}
+		startDir = listed[0].dir
+	}
+	start, err := startWorkspace(startDir)
+	if err != nil {
+		return Config{}, err
+	}
+	var warnings []string
+	for _, dir := range appendNewStrings([]string{global}, filepath.Join(cwd, ".jad"), filepath.Join(startDir, ".jad")) {
 		if info, statErr := os.Stat(filepath.Join(dir, v1RootSettingName)); statErr == nil && info.Mode().IsRegular() {
-			warnings = append(warnings, fmt.Sprintf("%s is not read in the workspace layout (started in %s, which has .jad/%s)", filepath.Join(dir, v1RootSettingName), cwd, workspaceSettingName))
+			warnings = append(warnings, fmt.Sprintf("%s is not read in the workspace layout (start workspace %s has .jad/%s)", filepath.Join(dir, v1RootSettingName), startDir, workspaceSettingName))
 		}
 	}
 
@@ -164,14 +199,6 @@ func loadWorkspaces(cwd, configuredGlobal string, env map[string]string) (Config
 		return Config{}, err
 	}
 
-	start, err := startWorkspace(cwd)
-	if err != nil {
-		return Config{}, err
-	}
-	listed, err := listedWorkspaces(setting, where, home)
-	if err != nil {
-		return Config{}, err
-	}
 	specs, workspaces, skipped, err := pickWorkspaces(start, listed, globalReal, where)
 	if err != nil {
 		return Config{}, err

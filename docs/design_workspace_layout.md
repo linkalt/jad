@@ -136,13 +136,22 @@ command can come later).
 
 ### 4.2 Which mode runs
 
-- **v2 is on when `<start dir>/.jad/workspace.json` exists.** Otherwise discovery is exactly
-  today's, and every v1 test and golden stays as it is.
-- **The start directory** (or `--cwd`) is a workspace. **Other workspaces** must be listed in
-  the global setting, `workspaces: [{id, path, label}]`, read at start. A cloned repo's `.jad`
-  is never trusted just because it exists. `jad workspace add|list|remove` edits the list and
-  says a restart is needed.
-- A workspace is one exact directory: no search upward, no git-root detection.
+- **Global settings source:** read exactly `<invocation CWD>/.jad/global.json`; only if
+  absent, read `G/global.json` (normally `~/.jad/global.json`). The selected file replaces,
+  rather than merges with, the fallback. An existing invalid, empty, unreadable or non-regular
+  local source is an error, not a reason to fall back.
+- **Start workspace:** if the invocation CWD has a regular `.jad/workspace.json`, keep it
+  as the start. Otherwise use the first entry of the selected file's
+  `workspaces: [{id, path, label}]` array. Array order is intentional; a missing or broken
+  first workspace is an error, not a reason to try the next. Without either start source,
+  fail with guidance rather than start empty. Other listed workspaces retain warning/skip
+  behavior for missing or broken workspace files.
+- **Storage root G** remains `LoadOptions.GlobalDir`, then `JAD_GLOBAL_DIR`, then `$HOME/.jad`,
+  independent of the settings source; relative overrides resolve against invocation CWD.
+  Global catalogs and persistence stay G-relative; sessions, profiles, state and the default
+  session working directory belong to the selected workspace, not the caller or source folder.
+- A workspace is one exact directory: no search upward, no git-root detection, no process-CWD
+  change. Listed paths must be absolute or start with `~`, expanded using `HOME`.
 - Checks at start (Q2): refused, naming the file: a workspace whose tree holds `G` (`W/.jad`
   equal to `G` after symlinks, or W is `$HOME`, `/home`, `/`), two workspaces with the same id
   or directory, a relative `workspaces[].path`, a broken start `workspace.json` or one with an
@@ -604,11 +613,15 @@ put to the decider follow.
 
 ## 10. Phase 1a as built
 
-- `sessionfs.Load` runs `loadWorkspaces` (`sessionfs/workspace_load.go`) when
-  `<start>/.jad/workspace.json` is a file and no root setting is named. G is
-  `LoadOptions.GlobalDir`, `JAD_GLOBAL_DIR`, or `$HOME/.jad`. `G/global.json` is optional
-  (keys: `schema_version` 2, `server`, `cli`, `workspaces`, `catalogs` of models, tools, mcp,
-  remotes, sandbox, `defaults`, `libraries.tool_definition_paths`); `workspace.json` takes
+- `sessionfs.Load` runs `loadWorkspaces` (`sessionfs/workspace_load.go`) using the original
+  invocation directory. It reads that directory's `.jad/global.json`, falling back only on
+  absence to `G/global.json`; G is `LoadOptions.GlobalDir`, `JAD_GLOBAL_DIR`, or `$HOME/.jad`
+  and remains the storage/catalog base even with a local source. Relative G overrides stay
+  invocation-relative. A direct `.jad/workspace.json` wins start selection; otherwise the
+  selected global file's first `workspaces` entry must load strictly (no skipping to another
+  start). No selected start is an error, with legacy migration guidance where applicable.
+  Global settings are optional for direct-workspace startup (keys: `schema_version` 2, `server`,
+  `cli`, `workspaces`, `catalogs` of models, tools, mcp, remotes, sandbox, `defaults`, `libraries.tool_definition_paths`); `workspace.json` takes
   `schema_version` 2, `id`, `label`, `defaults`, `libraries` (folders and, since 4c, `tool_definition_paths`). Unknown keys are refused. Both are read once.
 - One `Root` per served workspace, start first: ID the workspace id, `Directory`
   `W/.jad/sessions`, `GlobalJadRoot` G, its own `Layout` (profiles and state in `W/.jad`, global

@@ -95,26 +95,27 @@ func TestWorkspaceLayoutKeepsSessionsProfilesAndStateInTheWorkspace(t *testing.T
 	}
 }
 
-// A start without .jad/workspace.json does not read G/global.json and does not start empty: an
-// old v1 setting is named in the error with the way to migrate, JAD_ROOT_SETTING_PATH is a removed
-// variable, and a directory with neither is "no workspace". A workspace never reads a setting.json
-// in G or W.
+// Discovery parses the selected global file even without a direct workspace. When it supplies
+// no start, legacy migration guidance remains useful. Removed environment variables still fail
+// before parsing, and legacy setting.json files are never read as settings.
 func TestWithoutAWorkspaceTheStartFailsAndSettingJSONIsNeverRead(t *testing.T) {
 	f := newWSFixture(t)
 	f.globalJSON(t, `{"not":"a v2 key"`)
-	v1 := filepath.Join(f.base, "old")
-	wsPut(t, filepath.Join(v1, ".jad", "setting.json"), `{"session_roots":[{"id":"old","path":"s"}]}`)
-	wsMustRefuse(t, f, v1, "workspace layout v1 is no longer supported", filepath.Join(v1, ".jad", "setting.json"), "jad migrate workspace", LastMigrateCommit)
 	bare := filepath.Join(f.base, "bare")
 	if err := os.MkdirAll(bare, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wsMustRefuse(t, f, bare, "no workspace", filepath.Join(bare, ".jad", "workspace.json"))
+	wsMustRefuse(t, f, bare, filepath.Join(f.global, "global.json"), "invalid JSON")
 	for _, name := range []string{"JAD_ROOT_SETTING_PATH", "JAD_SESSIONS_DIR"} {
 		if _, err := Load(LoadOptions{WorkingDir: bare, Environment: map[string]string{"HOME": f.home, name: "x"}}); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	f.globalJSON(t, `{"schema_version":2}`)
+	v1 := filepath.Join(f.base, "old")
+	wsPut(t, filepath.Join(v1, ".jad", "setting.json"), `{"session_roots":[{"id":"old","path":"s"}]}`)
+	wsMustRefuse(t, f, v1, "workspace layout v1 is no longer supported", filepath.Join(v1, ".jad", "setting.json"), "jad migrate workspace", LastMigrateCommit)
+	wsMustRefuse(t, f, bare, "no workspace", filepath.Join(bare, ".jad", "workspace.json"))
 	// An old setting in the home folder is found too.
 	home := filepath.Join(f.base, "home2")
 	wsPut(t, filepath.Join(home, ".jad", "setting.json"), `{}`)
@@ -467,5 +468,217 @@ func TestProfileCannotLoosenOrderedKeysInAWorkspace(t *testing.T) {
 		if _, err := wsSession(t, config, "s1", "dev/"+name); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("selected %s: %v", name, err)
 		}
+	}
+}
+
+func TestWorkspaceDiscoverySources(t *testing.T) {
+	for _, source := range []string{"local", "local-invalid-home", "home"} {
+		t.Run(source, func(t *testing.T) {
+			f := newWSFixture(t)
+			caller := filepath.Join(f.base, "caller")
+			if err := os.MkdirAll(caller, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			first := f.workspace(t, "first", `{"id":"first"}`)
+			second := f.workspace(t, "second", `{}`)
+			settings := `{"schema_version":2,"server":{"port":4321,"log_file":"logs/jad.log"},"catalogs":{"models":"custom-models"},"workspaces":[{"id":"first","path":"~/../first"},{"id":"second","path":"` + second + `"}]}`
+			selected := filepath.Join(f.global, "global.json")
+			if source == "home" {
+				f.globalJSON(t, settings)
+			} else {
+				selected = filepath.Join(caller, ".jad", "global.json")
+				wsPut(t, selected, settings)
+				f.globalJSON(t, `{"server":{"port":4322},"workspaces":[{"id":"second","path":"`+second+`"}]}`)
+				if source == "local-invalid-home" {
+					f.globalJSON(t, `{`)
+				}
+			}
+			wsPut(t, filepath.Join(f.global, "custom-models", "openai", "default.json"), `{"provider":"openai","model":"gpt-test","api_key_env":"FIXTURE_KEY"}`)
+			// Legacy files must not block a valid configured workspace or supply settings.
+			wsPut(t, filepath.Join(caller, ".jad", "setting.json"), `{broken`)
+			before, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := wsMustLoad(t, f, caller)
+			after, err := os.Getwd()
+			if err != nil || after != before {
+				t.Fatalf("process cwd changed: before=%s after=%s err=%v", before, after, err)
+			}
+			if len(config.Roots) != 2 || config.Roots[0].ID != "first" || config.Roots[1].ID != "second" || !config.Workspaces[0].Start {
+				t.Fatalf("first configured workspace not selected: %+v / %+v", config.Roots, config.Workspaces)
+			}
+			if config.SettingPath != selected || config.GlobalDir != f.global || config.Server.Port != 4321 || config.Server.LogFile != filepath.Join(f.global, "logs", "jad.log") {
+				t.Fatalf("source/storage/settings: %+v", config)
+			}
+			layout := config.Roots[0].Layout
+			if layout.RootSetting != selected || layout.DefaultLayers[1].File != selected || layout.GlobalDir != f.global || config.Roots[0].GlobalJadRoot != f.global {
+				t.Fatalf("layout provenance/storage: %+v", layout)
+			}
+			if layout.Workspace != first || layout.Profiles != filepath.Join(first, ".jad", "profiles") || config.Roots[0].Directory != filepath.Join(first, ".jad", "sessions") {
+				t.Fatalf("workspace ownership: %+v", layout)
+			}
+			session, err := wsSession(t, config, "first:s1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if session.WorkingDir != first || session.ProfilePath != filepath.Join(first, ".jad", "profiles", "dev", "coder.json") || session.MessagesPath != filepath.Join(first, ".jad", "state", "s1", "dev", "coder", "messages.jsonl") || session.ModelPath != filepath.Join(f.global, "custom-models", "openai", "default.json") {
+				t.Fatalf("session ownership: %+v", session)
+			}
+		})
+	}
+}
+
+func TestWorkspaceDiscoveryLocalErrorsNeverFallBack(t *testing.T) {
+	for _, tc := range []struct{ name, text, want string }{
+		{"invalid", `{`, "invalid JSON"},
+		{"empty", ``, "file is empty"},
+		{"null", `null`, "expected a JSON object"},
+		{"array", `[]`, "invalid JSON"},
+		{"schema", `{"schema_version":1}`, "unsupported schema_version"},
+		{"key", `{"unknown":1}`, "unknown is not a key"},
+		{"directory", "", "regular file"},
+		{"dangling-link", "", "file is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWSFixture(t)
+			w := f.workspace(t, "proj", `{}`)
+			f.globalJSON(t, `{"workspaces":[{"id":"proj","path":"`+w+`"}]}`)
+			caller := filepath.Join(f.base, "caller")
+			path := filepath.Join(caller, ".jad", "global.json")
+			switch tc.name {
+			case "directory":
+				if err := os.MkdirAll(path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			case "dangling-link":
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(f.base, "absent"), path); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				wsPut(t, path, tc.text)
+			}
+			wsMustRefuse(t, f, caller, path, tc.want)
+		})
+	}
+}
+
+func TestWorkspaceDiscoveryNoConfiguredStart(t *testing.T) {
+	for _, text := range []string{`{}`, `{"workspaces":[]}`} {
+		t.Run(text, func(t *testing.T) {
+			f := newWSFixture(t)
+			w := f.workspace(t, "proj", `{}`)
+			f.globalJSON(t, `{"workspaces":[{"id":"proj","path":"`+w+`"}]}`)
+			caller := filepath.Join(f.base, "caller")
+			path := filepath.Join(caller, ".jad", "global.json")
+			wsPut(t, path, text)
+			wsMustRefuse(t, f, caller, "no workspace", path, filepath.Join(caller, ".jad", "workspace.json"))
+		})
+	}
+}
+
+func TestWorkspaceDiscoveryConfiguredStartValidation(t *testing.T) {
+	for _, tc := range []struct{ name, workspace, want string }{
+		{"missing", "", "file is required"},
+		{"broken", `{`, "invalid JSON"},
+		{"schema", `{"schema_version":1}`, "unsupported schema_version"},
+		{"unknown", `{"unknown":1}`, "unknown is not a key"},
+		{"id", `{"id":"other"}`, "differs from the id"},
+		{"contains-global", `{}`, "contains the global folder"},
+		{"duplicate", `{}`, "listed twice"},
+		{"relative", `{}`, "must be absolute or start with ~"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWSFixture(t)
+			first := filepath.Join(f.base, "first")
+			if tc.workspace != "" {
+				first = f.workspace(t, "first", tc.workspace)
+			}
+			second := f.workspace(t, "second", `{}`)
+			secondID := "second"
+			if tc.name == "contains-global" {
+				first = f.home
+				wsPut(t, filepath.Join(first, ".jad", "workspace.json"), `{}`)
+			}
+			if tc.name == "duplicate" {
+				secondID = "first"
+			}
+			if tc.name == "relative" {
+				first = "../first"
+			}
+			f.globalJSON(t, `{"workspaces":[{"id":"first","path":"`+first+`"},{"id":"`+secondID+`","path":"`+second+`"}]}`)
+			wsMustRefuse(t, f, filepath.Join(f.base, "caller"), tc.want)
+		})
+	}
+}
+
+func TestWorkspaceDiscoveryDirectStartWins(t *testing.T) {
+	f := newWSFixture(t)
+	first := f.workspace(t, "first", `{}`)
+	direct := f.workspace(t, "direct", `{}`)
+	f.globalJSON(t, `{"workspaces":[{"id":"first","path":"`+first+`"}]}`)
+	config := wsMustLoad(t, f, direct)
+	if config.Roots[0].ID != "direct" || len(config.Roots) != 2 {
+		t.Fatalf("direct workspace lost: %+v", config.Roots)
+	}
+	local := filepath.Join(direct, ".jad", "global.json")
+	wsPut(t, local, `{"server":{"port":4321}}`)
+	config = wsMustLoad(t, f, direct)
+	if config.Roots[0].ID != "direct" || len(config.Roots) != 1 || config.Server.Port != 4321 || config.SettingPath != local || config.GlobalDir != f.global {
+		t.Fatalf("direct local settings: %+v", config)
+	}
+	wsPut(t, local, `{`)
+	wsMustRefuse(t, f, direct, local, "invalid JSON")
+}
+
+func TestWorkspaceDiscoveryGuards(t *testing.T) {
+	f := newWSFixture(t)
+	w := f.workspace(t, "proj", `{}`)
+	// Neither a parent's workspace marker nor its global settings are discovered.
+	wsPut(t, filepath.Join(w, ".jad", "global.json"), `{"workspaces":[{"id":"proj","path":"`+w+`"}]}`)
+	child := filepath.Join(w, "child")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wsMustRefuse(t, f, child, "no workspace", filepath.Join(child, ".jad", "workspace.json"), filepath.Join(f.global, "global.json"))
+	// A valid local source does not eliminate the need for a known global storage root.
+	_, err := Load(LoadOptions{WorkingDir: w, Environment: map[string]string{}})
+	if err == nil || !strings.Contains(err.Error(), "global folder is unknown") {
+		t.Fatalf("local source without G: %v", err)
+	}
+}
+
+func TestWorkspaceDiscoveryGlobalOverrides(t *testing.T) {
+	for _, kind := range []string{"option", "environment", "local-with-option", "local-with-environment"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newWSFixture(t)
+			caller := filepath.Join(f.base, "caller")
+			w := f.workspace(t, "proj", `{}`)
+			override := filepath.Join(caller, "storage")
+			settings := `{"workspaces":[{"id":"proj","path":"` + w + `"}]}`
+			selected := filepath.Join(override, "global.json")
+			wsPut(t, selected, settings)
+			f.globalJSON(t, `{broken`)
+			options := LoadOptions{WorkingDir: caller, Environment: map[string]string{"HOME": f.home, "JAD_GLOBAL_DIR": "storage"}}
+			if strings.Contains(kind, "option") {
+				options.GlobalDir = "storage"
+				options.Environment["JAD_GLOBAL_DIR"] = "not-selected"
+			}
+			if strings.HasPrefix(kind, "local-") {
+				wsPut(t, selected, `{broken`)
+				selected = filepath.Join(caller, ".jad", "global.json")
+				wsPut(t, selected, settings)
+			}
+			config, err := Load(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.GlobalDir != override || config.SettingPath != selected || config.Roots[0].Layout.Models != filepath.Join(override, "models") || config.Roots[0].Layout.Workspace != w {
+				t.Fatalf("relative G/source/start: %+v", config)
+			}
+		})
 	}
 }
