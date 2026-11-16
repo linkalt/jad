@@ -135,7 +135,9 @@ func (t *transcriptTool) detail(c transcriptRun, from, to transcriptStepID, part
 		return t.fail(c.execution, tools.StatusNotFound, "no_such_step", fmt.Sprintf("%sNo step %s has a %s part in this transcript; the list shows the steps", label, spec, part))
 	}
 	text := strings.Join(blocks, "\n")
-	page, next := pageOfText(text, int(offset), t.detailPageBytes())
+	headReserve := t.outputStrategy().detailHeadReserve(c.selector, c.source, c.identity, from, to, part, offset, len(text), t.settings.MaxDetailBytes)
+	pageBytes := int(min(t.settings.MaxDetailBytes, max(t.settings.ResponseMaxBytes-headReserve, 0)))
+	page, next := pageOfText(text, int(offset), pageBytes)
 	nextCursor := ""
 	if next < len(text) {
 		nextCursor = encodeTranscriptCursor(transcriptCursor{Selector: c.selector, Source: c.source, Identity: c.identity, From: from.String(), To: to.String(), Part: part, Bytes: int64(next)})

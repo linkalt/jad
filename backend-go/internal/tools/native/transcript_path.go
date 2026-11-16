@@ -95,9 +95,9 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		if !t.settings.AllowPath {
 			return forbid("transcript_path_disabled", "Reading a transcript by path is off: set tools.native.transcript.allow_path to true")
 		}
-		target, failure := resolveExistingTarget(rest, execution.WorkspaceRoot, policy, execution.CallID)
-		if failure != "" {
-			return TranscriptFiles{}, "", failure
+		target, failure := resolveExistingTargetFailure(rest, execution.WorkspaceRoot, policy)
+		if !failure.ok() {
+			return TranscriptFiles{}, "", t.fail(execution, failure.status, failure.code, failure.summary, failure.information...)
 		}
 		if !looksLikeTranscript(target.openPath, t.settings.LineMaxBytes) {
 			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "not_a_transcript", "The file is not a messages.jsonl transcript", tools.Information{Key: "path", Value: target.displayPath})

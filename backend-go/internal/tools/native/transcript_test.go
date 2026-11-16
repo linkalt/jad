@@ -80,13 +80,31 @@ func writeTestTranscript(t *testing.T, path string, lines ...string) {
 
 func runTranscript(t *testing.T, settings sessionfs.NativeTranscriptSettings, path string, arguments map[string]any) string {
 	t.Helper()
+	beforeInfo, beforeErr := os.Stat(path)
 	tool, err := NewTranscriptTool(settings, TranscriptFiles{Messages: path}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tool.Execute(t.Context(), arguments, tools.ExecutionContext{CallID: "c1"})
+	execution := tools.ExecutionContext{CallID: "c1"}
+	out, err := tool.Execute(t.Context(), arguments, execution)
 	if err != nil {
 		t.Fatal(err)
+	}
+	agentTool, err := newAgentTranscriptTool(settings, TranscriptFiles{Messages: path}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentOut, err := agentTool.Execute(t.Context(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterInfo, afterErr := os.Stat(path)
+	concurrentChange := (beforeErr == nil) != (afterErr == nil) ||
+		(beforeErr == nil && (beforeInfo.Size() != afterInfo.Size() || !beforeInfo.ModTime().Equal(afterInfo.ModTime())))
+	if concurrentChange {
+		assertAgentEnvelopeValid(t, agentOut)
+	} else {
+		assertAgentTranscriptParity(t, arguments, execution, out, agentOut)
 	}
 	return out
 }

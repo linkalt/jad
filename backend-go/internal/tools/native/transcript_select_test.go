@@ -107,6 +107,15 @@ func (f *selectFixture) run(t *testing.T, settings sessionfs.NativeTranscriptSet
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentTool, err := newAgentTranscriptTool(settings, TranscriptFiles{Messages: f.own}, f.profiles, f.manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentOut, err := agentTool.Execute(t.Context(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAgentTranscriptParity(t, arguments, execution, out, agentOut)
 	return out
 }
 

@@ -105,6 +105,15 @@ func NewTranscriptTool(settings sessionfs.NativeTranscriptSettings, own Transcri
 // NewTranscriptToolWithRemotes is NewTranscriptTool plus the remotes folder; it reads a remote
 // only when settings.AllowRemote is on and the name is in settings.Remotes.
 func NewTranscriptToolWithRemotes(settings sessionfs.NativeTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, runs *SubagentManager, remotes *remote.Directory) (tools.Tool, error) {
+	return newTranscriptTool(settings, own, profiles, runs, remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes},
+		nativeTranscriptOutput{responseMaxBytes: settings.ResponseMaxBytes, hidePaths: settings.HidePaths})
+}
+
+func newAgentTranscriptTool(settings sessionfs.NativeTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, runs *SubagentManager) (tools.Tool, error) {
+	return newTranscriptTool(settings, own, profiles, runs, remoteReader{}, agentTranscriptOutput{responseMaxBytes: settings.ResponseMaxBytes})
+}
+
+func newTranscriptTool(settings sessionfs.NativeTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, runs *SubagentManager, remotes remoteReader, output transcriptOutput) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(transcriptInputSchema)
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile native transcript schema: %w", err)
@@ -114,8 +123,8 @@ func NewTranscriptToolWithRemotes(settings sessionfs.NativeTranscriptSettings, o
 		own:      own,
 		profiles: profiles,
 		runs:     runs,
-		remotes:  remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes},
-		output:   nativeTranscriptOutput{responseMaxBytes: settings.ResponseMaxBytes, hidePaths: settings.HidePaths},
+		remotes:  remotes,
+		output:   output,
 	}
 	return tools.Tool{
 		Definition: tools.Definition{
@@ -210,9 +219,15 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	turnsText, hasTurns := arguments["turns"].(string)
 	cursorText, hasCursor := arguments["cursor"].(string)
 	if name, _, wrapped := splitRemoteCursor(cursorText); wrapped && hasCursor {
+		if t.outputStrategy().rejectRemote() {
+			return t.fail(execution, tools.StatusInvalidInput, "remote_unavailable_in_exec", "", tools.Information{Key: "use", Value: "extension.transcript"})
+		}
 		return t.executeRemote(ctx, arguments, execution, name)
 	}
 	if selector, _ := arguments["path"].(string); strings.HasPrefix(selector, remote.Prefix) {
+		if t.outputStrategy().rejectRemote() {
+			return t.fail(execution, tools.StatusInvalidInput, "remote_unavailable_in_exec", "", tools.Information{Key: "use", Value: "extension.transcript"})
+		}
 		name, _, _ := remote.Split(selector)
 		return t.executeRemote(ctx, arguments, execution, name)
 	}
@@ -387,13 +402,28 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	if err != nil {
 		return t.scanFailure(execution, err)
 	}
+	headReserve := int64(0)
+	if len(selected) > 0 {
+		headReserve = t.outputStrategy().indexHeadReserve(transcriptIndexPage{
+			selector:    selector,
+			source:      source,
+			holdsFirst:  turns[0].number,
+			holdsLast:   turns[len(turns)-1].number,
+			compacted:   turns[0].number != 1,
+			role:        role,
+			toolPattern: toolPattern,
+			search:      search,
+			context:     contextValue,
+		}, identity, startOff, endOff)
+	}
+	bodyBudget := max(t.settings.ResponseMaxBytes-headReserve, 0)
 	var lines []string
 	var used int64
 	var next *transcriptStep
 	for index := len(selected) - 1; index >= 0; index-- {
 		step := selected[index]
 		line := stepLine(step)
-		if len(lines) > 0 && (int64(len(lines)) >= t.settings.MaxListEntries || used+int64(len(line))+1 > t.settings.ResponseMaxBytes) {
+		if len(lines) > 0 && (int64(len(lines)) >= t.settings.MaxListEntries || used+int64(len(line))+1 > bodyBudget) {
 			next = step
 			break
 		}

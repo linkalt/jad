@@ -35,7 +35,30 @@ func (t resolvedTarget) open() (*os.File, error) {
 	return os.Open(t.realPath)
 }
 
+type pathFailure struct {
+	status      tools.Status
+	code        string
+	summary     string
+	information []tools.Information
+}
+
+func (f pathFailure) ok() bool {
+	return f.code == ""
+}
+
+func (f pathFailure) render(callID string) string {
+	if f.ok() {
+		return ""
+	}
+	return tools.ExecutionError(callID, f.status, f.code, f.summary, f.information...)
+}
+
 func resolveExistingTarget(requestedPath, workspaceRoot string, policy sessionfs.NativePathPolicy, callID string) (resolvedTarget, string) {
+	target, failure := resolveExistingTargetFailure(requestedPath, workspaceRoot, policy)
+	return target, failure.render(callID)
+}
+
+func resolveExistingTargetFailure(requestedPath, workspaceRoot string, policy sessionfs.NativePathPolicy) (resolvedTarget, pathFailure) {
 	view := runView(workspaceRoot)
 	evalSymlinks := filepath.EvalSymlinks
 	if view != "" {
@@ -43,11 +66,11 @@ func resolveExistingTarget(requestedPath, workspaceRoot string, policy sessionfs
 	}
 	root, err := evalSymlinks(workspaceRoot)
 	if err != nil {
-		return resolvedTarget{}, tools.ExecutionError(callID, tools.StatusError, "workspace_unavailable", "Workspace is not available")
+		return resolvedTarget{}, pathFailure{status: tools.StatusError, code: "workspace_unavailable", summary: "Workspace is not available"}
 	}
 	root, err = filepath.Abs(root)
 	if err != nil {
-		return resolvedTarget{}, tools.ExecutionError(callID, tools.StatusError, "workspace_unavailable", "Workspace is not available")
+		return resolvedTarget{}, pathFailure{status: tools.StatusError, code: "workspace_unavailable", summary: "Workspace is not available"}
 	}
 	root = filepath.Clean(root)
 	candidate := requestedPath
@@ -56,10 +79,10 @@ func resolveExistingTarget(requestedPath, workspaceRoot string, policy sessionfs
 	}
 	candidate, err = filepath.Abs(candidate)
 	if err != nil {
-		return resolvedTarget{}, tools.ExecutionError(callID, tools.StatusError, "path_resolution_failed", "The requested path could not be resolved")
+		return resolvedTarget{}, pathFailure{status: tools.StatusError, code: "path_resolution_failed", summary: "The requested path could not be resolved"}
 	}
 	candidate = filepath.Clean(candidate)
-	if denied := pathPolicyError(candidate, root, policy, callID); denied != "" {
+	if denied := pathPolicyFailure(candidate, root, policy); !denied.ok() {
 		return resolvedTarget{}, denied
 	}
 	candidateErrorPath := safeErrorPath(root, candidate)
@@ -73,21 +96,21 @@ func resolveExistingTarget(requestedPath, workspaceRoot string, policy sessionfs
 		case errors.Is(err, fs.ErrPermission):
 			code, status, summary = "path_forbidden", tools.StatusForbidden, "The requested path is not accessible"
 		}
-		return resolvedTarget{}, tools.ExecutionError(callID, status, code, summary, tools.Information{Key: "path", Value: candidateErrorPath})
+		return resolvedTarget{}, pathFailure{status: status, code: code, summary: summary, information: []tools.Information{{Key: "path", Value: candidateErrorPath}}}
 	}
 	if policy.Hides(candidate) || policy.Hides(realPath) {
 		// Answered as a missing file at the requested path, links followed (design §6, fix C).
-		return resolvedTarget{}, tools.ExecutionError(callID, tools.StatusNotFound, "not_found", "Could not find "+candidateErrorPath, tools.Information{Key: "path", Value: candidateErrorPath})
+		return resolvedTarget{}, pathFailure{status: tools.StatusNotFound, code: "not_found", summary: "Could not find " + candidateErrorPath, information: []tools.Information{{Key: "path", Value: candidateErrorPath}}}
 	}
 	realPath, err = filepath.Abs(realPath)
 	if err != nil {
-		return resolvedTarget{}, tools.ExecutionError(callID, tools.StatusError, "path_resolution_failed", "The requested path could not be resolved", tools.Information{Key: "path", Value: candidateErrorPath})
+		return resolvedTarget{}, pathFailure{status: tools.StatusError, code: "path_resolution_failed", summary: "The requested path could not be resolved", information: []tools.Information{{Key: "path", Value: candidateErrorPath}}}
 	}
 	realPath = filepath.Clean(realPath)
-	if realPath != candidate && !sessionfs.PathWithin(root, realPath) && pathPolicyError(realPath, root, policy, callID) != "" {
-		return resolvedTarget{}, tools.ExecutionError(callID, tools.StatusForbidden, "symlink_outside_workspace", "The requested path resolves outside the workspace", tools.Information{Key: "path", Value: candidateErrorPath})
+	if realPath != candidate && !sessionfs.PathWithin(root, realPath) && !pathPolicyFailure(realPath, root, policy).ok() {
+		return resolvedTarget{}, pathFailure{status: tools.StatusForbidden, code: "symlink_outside_workspace", summary: "The requested path resolves outside the workspace", information: []tools.Information{{Key: "path", Value: candidateErrorPath}}}
 	}
-	if denied := pathPolicyError(realPath, root, policy, callID); denied != "" {
+	if denied := pathPolicyFailure(realPath, root, policy); !denied.ok() {
 		return resolvedTarget{}, denied
 	}
 	return resolvedTarget{
@@ -97,22 +120,26 @@ func resolveExistingTarget(requestedPath, workspaceRoot string, policy sessionfs
 		view:          view,
 		displayPath:   displayPath(root, realPath),
 		errorPath:     safeErrorPath(root, realPath),
-	}, ""
+	}, pathFailure{}
 }
 
 func pathPolicyError(target, workspaceRoot string, policy sessionfs.NativePathPolicy, callID string) string {
+	return pathPolicyFailure(target, workspaceRoot, policy).render(callID)
+}
+
+func pathPolicyFailure(target, workspaceRoot string, policy sessionfs.NativePathPolicy) pathFailure {
 	for _, rule := range policy.Paths {
 		if rule.Action == "deny" && (sessionfs.PathWithin(rule.Path, target) || sessionfs.PathWithin(sessionfs.CanonicalRulePath(rule.Path), target)) {
-			return tools.ExecutionError(callID, tools.StatusForbidden, "path_denied", "The requested path is denied by the native tool policy", tools.Information{Key: "path", Value: safeErrorPath(workspaceRoot, target)})
+			return pathFailure{status: tools.StatusForbidden, code: "path_denied", summary: "The requested path is denied by the native tool policy", information: []tools.Information{{Key: "path", Value: safeErrorPath(workspaceRoot, target)}}}
 		}
 	}
 	if len(policy.Within) > 0 && !withinAny(policy.Within, target) {
-		return tools.ExecutionError(callID, tools.StatusForbidden, "path_outside_agent_paths", "The requested path is outside the paths this agent may change", tools.Information{Key: "path", Value: safeErrorPath(workspaceRoot, target)})
+		return pathFailure{status: tools.StatusForbidden, code: "path_outside_agent_paths", summary: "The requested path is outside the paths this agent may change", information: []tools.Information{{Key: "path", Value: safeErrorPath(workspaceRoot, target)}}}
 	}
 	if pathAllowed(target, workspaceRoot, policy) {
-		return ""
+		return pathFailure{}
 	}
-	return tools.ExecutionError(callID, tools.StatusForbidden, "path_outside_workspace", "The requested path is outside the workspace", tools.Information{Key: "path", Value: safeErrorPath(workspaceRoot, target)})
+	return pathFailure{status: tools.StatusForbidden, code: "path_outside_workspace", summary: "The requested path is outside the workspace", information: []tools.Information{{Key: "path", Value: safeErrorPath(workspaceRoot, target)}}}
 }
 
 func pathAllowed(target, workspaceRoot string, policy sessionfs.NativePathPolicy) bool {
