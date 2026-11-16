@@ -1,0 +1,562 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"jad/backend-go/internal/tools/native"
+)
+
+// These tests run "jad transcript read" and "jad transcript list" in process, through
+// dispatchCommand, with the JAD_* variables an exec run has.
+
+const execSecret = "sk-test-secret"
+
+func execUserLine(text string) string {
+	raw, _ := json.Marshal(map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": text}}, "__agent_session_input_batch_id": "b", "__agent_session_input_batch_index": 0})
+	return string(raw)
+}
+
+func execAnswerLine(turn int, text string) string {
+	item := map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": text}}}
+	raw, _ := json.Marshal(map[string]any{"type": "response.completed", "session_turn": turn, "session_step": 1, "response": map[string]any{"id": "r", "output": []any{item}}})
+	return string(raw)
+}
+
+func execWriteFile(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// execFixture is the files of an exec run: a transcript, its backup, and sub-agent storage
+// with two finished runs. Every JAD_* variable it needs is set; the others are cleared.
+type execFixture struct {
+	root, messages, backup, storage string
+	runs                            []string
+}
+
+func newExecFixture(t *testing.T) execFixture {
+	t.Helper()
+	root := t.TempDir()
+	f := execFixture{
+		root:     root,
+		messages: filepath.Join(root, "state", "messages.jsonl"),
+		backup:   filepath.Join(root, "state", "messages.backup.jsonl"),
+		storage:  filepath.Join(root, "state", "subagents"),
+		runs:     []string{"sub_aaaaaaaa", "sub_bbbbbbbb"},
+	}
+	// The own transcript carries the marker "strip-local" blanks, to show read never changes it.
+	execWriteFile(t, f.messages, execUserLine("hello one"), execAnswerLine(1, "answer one"), execUserLine("hello two"), execAnswerLine(2, "answer two"))
+	execWriteFile(t, f.backup, execUserLine("old question"), execAnswerLine(1, "old answer"))
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for index, id := range f.runs {
+		dir := filepath.Join(f.storage, fmt.Sprintf("call_%d-0a1b2c3d", index))
+		execWriteFile(t, filepath.Join(dir, "messages.jsonl"), execUserLine("task of "+id), execAnswerLine(1, "child answer of "+id))
+		manifest, _ := json.Marshal(map[string]any{
+			"version": 1, "id": id, "owner": "real-session\x00real/profile", "agent": "explorer", "task": "t", "state": "done",
+			"started_at": started.Add(time.Duration(index) * time.Minute), "ended_at": started.Add(time.Duration(index)*time.Minute + time.Second), "dir": dir,
+		})
+		execWriteFile(t, filepath.Join(f.storage, ".runs", id+".json"), string(manifest))
+	}
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_DIR": f.storage, "JAD_WORKSPACE_DIR": root})
+	return f
+}
+
+// env sets the variables a command reads; one not given is empty, which is unset.
+func (f execFixture) env(t *testing.T, values map[string]string) {
+	t.Helper()
+	for _, name := range []string{"JAD_MESSAGES_FILE", "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR", "JAD_WORKSPACE_DIR"} {
+		t.Setenv(name, values[name])
+	}
+}
+
+type execResult struct {
+	stdout, stderr string
+	code           int
+}
+
+func (r execResult) head(t *testing.T) map[string]any {
+	t.Helper()
+	line, _, _ := strings.Cut(r.stdout, "\n")
+	var head map[string]any
+	if err := json.Unmarshal([]byte(line), &head); err != nil {
+		t.Fatalf("the first line is not a JSON head: %q", r.stdout)
+	}
+	return head
+}
+
+func (r execResult) body() string {
+	_, body, _ := strings.Cut(r.stdout, "\n")
+	return body
+}
+
+func execCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if exit, ok := err.(*exitError); ok {
+		return exit.code
+	}
+	return -1
+}
+
+func runExec(t *testing.T, stdin string, args ...string) execResult {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	streams := commandStreams{stdin: strings.NewReader(stdin), stdout: &stdout, stderr: &stderr}
+	err := dispatchCommand(append([]string{"transcript"}, args...), streams)
+	return execResult{stdout: stdout.String(), stderr: stderr.String(), code: execCode(err)}
+}
+
+func (r execResult) wantError(t *testing.T, code int, errorCode string) map[string]any {
+	t.Helper()
+	head := r.head(t)
+	if r.code != code || head["error"] != errorCode {
+		t.Fatalf("exit %d head %v, want exit %d error %q (stdout %q, stderr %q)", r.code, head, code, errorCode, r.stdout, r.stderr)
+	}
+	return head
+}
+
+func (r execResult) wantOK(t *testing.T) {
+	t.Helper()
+	if _, failed := r.head(t)["error"]; failed || r.code != 0 {
+		t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+func TestTranscriptExecReadsOwnBackupPathAndSubagent(t *testing.T) {
+	f := newExecFixture(t)
+
+	own := runExec(t, "", "read")
+	own.wantOK(t)
+	if !strings.Contains(own.body(), "hello one") || !strings.Contains(own.body(), "answer two") {
+		t.Fatalf("own transcript:\n%s", own.stdout)
+	}
+	backup := runExec(t, "", "read", `{"source":"backup"}`)
+	backup.wantOK(t)
+	if !strings.Contains(backup.body(), "old question") {
+		t.Fatalf("backup:\n%s", backup.stdout)
+	}
+	byPath := runExec(t, "", "read", `{"path":"path:`+f.backup+`"}`)
+	byPath.wantOK(t)
+	if !strings.Contains(byPath.body(), "old answer") {
+		t.Fatalf("path:\n%s", byPath.stdout)
+	}
+	child := runExec(t, "", "read", `{"path":"subagent:sub_bbbbbbbb"}`)
+	child.wantOK(t)
+	if !strings.Contains(child.body(), "task of sub_bbbbbbbb") {
+		t.Fatalf("own sub-agent:\n%s", child.stdout)
+	}
+	// A detail read and a tool error: the exit code comes from the head's error key.
+	detail := runExec(t, "", "read", `{"step":"1.1"}`)
+	detail.wantOK(t)
+	missing := runExec(t, "", "read", `{"turns":"9"}`)
+	missing.wantError(t, 1, "no_such_turns")
+	if strings.Contains(missing.stdout, f.root) {
+		t.Fatalf("an error head names a path:\n%s", missing.stdout)
+	}
+}
+
+func TestTranscriptExecPathReadsOutsideTheWorkspace(t *testing.T) {
+	f := newExecFixture(t)
+	elsewhere := filepath.Join(t.TempDir(), "other", "messages.jsonl")
+	execWriteFile(t, elsewhere, execUserLine("elsewhere question"), execAnswerLine(1, "elsewhere answer"))
+	f.env(t, map[string]string{"JAD_WORKSPACE_DIR": f.root})
+	// No JAD_MESSAGES_FILE is needed for path:, and the file is outside JAD_WORKSPACE_DIR.
+	result := runExec(t, "", "read", `{"path":"path:`+elsewhere+`"}`)
+	result.wantOK(t)
+	if !strings.Contains(result.body(), "elsewhere question") {
+		t.Fatalf("outside path:\n%s", result.stdout)
+	}
+	if strings.Contains(result.stdout, elsewhere) {
+		t.Fatalf("the output names the path:\n%s", result.stdout)
+	}
+	// A relative path is taken from JAD_WORKSPACE_DIR.
+	relative := runExec(t, "", "read", `{"path":"path:state/messages.jsonl"}`)
+	relative.wantOK(t)
+	// Any file that is not a transcript is refused.
+	notes := filepath.Join(f.root, "notes.txt")
+	if err := os.WriteFile(notes, []byte("not a transcript\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runExec(t, "", "read", `{"path":"path:`+notes+`"}`).wantError(t, 1, "not_a_transcript")
+}
+
+func TestTranscriptExecInputComesFromOneArgumentOrStdin(t *testing.T) {
+	newExecFixture(t)
+
+	fromStdin := runExec(t, `{"turns":"1"}`, "read")
+	fromStdin.wantOK(t)
+	fromArgument := runExec(t, "", "read", `{"turns":"1"}`)
+	fromArgument.wantOK(t)
+	if fromStdin.stdout != fromArgument.stdout {
+		t.Fatalf("stdin and argument differ:\n%s\n%s", fromStdin.stdout, fromArgument.stdout)
+	}
+	// Blank input in one place does not count as input.
+	runExec(t, "  \n", "read", `{"turns":"1"}`).wantOK(t)
+	runExec(t, `{"turns":"1"}`, "read", " ").wantOK(t)
+	runExec(t, "", "read").wantOK(t)
+
+	both := runExec(t, `{"turns":"1"}`, "read", `{"turns":"2"}`)
+	both.wantError(t, exitUsage, "validation_failed")
+	if both.stderr != "" {
+		t.Fatalf("a usage error must be on stdout only, stderr: %q", both.stderr)
+	}
+	runExec(t, "", "read", `{}`, `{}`).wantError(t, exitUsage, "validation_failed")
+	// A terminal is not read: /dev/null is a character device, as a terminal is.
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Skip("no " + os.DevNull)
+	}
+	defer null.Close()
+	var stdout bytes.Buffer
+	if err := dispatchCommand([]string{"transcript", "read", `{"turns":"1"}`}, commandStreams{stdin: null, stdout: &stdout, stderr: &bytes.Buffer{}}); err != nil {
+		t.Fatalf("a character device as stdin: %v", err)
+	}
+}
+
+func TestTranscriptExecValidationIsExitTwoWithAHeadOnStdout(t *testing.T) {
+	newExecFixture(t)
+	cases := map[string][]string{
+		"unknown key":        {"read", `{"turn":"1"}`},
+		"wrong type":         {"read", `{"turns":1}`},
+		"rejected property":  {"read", `{"offset":1}`},
+		"not JSON":           {"read", `turns`},
+		"array":              {"read", `[1]`},
+		"string":             {"read", `"x"`},
+		"null":               {"read", `null`},
+		"list unknown key":   {"list", `{"profile":"a/b"}`},
+		"list wrong type":    {"list", `{"limit":"3"}`},
+		"list not an object": {"list", `7`},
+	}
+	for name, args := range cases {
+		result := runExec(t, "", args...)
+		head := result.wantError(t, exitUsage, "validation_failed")
+		if msg, _ := head["msg"].(string); msg == "" {
+			t.Errorf("%s: no msg in %v", name, head)
+		}
+		if result.stderr != "" || result.body() != "" {
+			t.Errorf("%s: stderr %q body %q", name, result.stderr, result.body())
+		}
+	}
+	// The catalog's hint stands in for the text of a property the schema rejects.
+	hint := runExec(t, "", "read", `{"offset":1}`).head(t)["msg"].(string)
+	if strings.Contains(hint, "additional") || !strings.Contains(hint, "turns") {
+		t.Fatalf("the rejected-property hint: %q", hint)
+	}
+	if unknown := runExec(t, "", "read", `{"turn":"1"}`).head(t)["msg"].(string); !strings.Contains(unknown, "turn") {
+		t.Fatalf("the unknown key is not named: %q", unknown)
+	}
+}
+
+func TestTranscriptUnknownSubcommandIsAUsageError(t *testing.T) {
+	// No subcommand at all keeps the exit code it had before read and list.
+	if result := runExec(t, ""); result.code != exitFailed {
+		t.Errorf("no subcommand: exit %d, want %d", result.code, exitFailed)
+	}
+	for _, args := range [][]string{{"bogus"}, {"reads"}} {
+		result := runExec(t, "", args...)
+		if result.code != exitUsage {
+			t.Errorf("%v: exit %d, want %d", args, result.code, exitUsage)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	err := dispatchCommand([]string{"transcript", "bogus"}, commandStreams{stdin: strings.NewReader(""), stdout: &stdout, stderr: &stderr})
+	if err == nil || !strings.Contains(err.Error(), "jad transcript read|list") || stdout.Len() != 0 {
+		t.Fatalf("usage: %v, stdout %q", err, stdout.String())
+	}
+}
+
+func TestTranscriptExecRefusesRemotesBeforeReading(t *testing.T) {
+	newExecFixture(t)
+	cursor := "remote:other/" + base64.RawURLEncoding.EncodeToString([]byte(`{}`))
+	for _, test := range []struct {
+		args []string
+		use  string
+	}{
+		{[]string{"read", `{"path":"remote:other/profile:a/b"}`}, "extension.transcript"},
+		{[]string{"read", `{"cursor":"` + cursor + `"}`}, "extension.transcript"},
+		{[]string{"list", `{"path":"remote:other/sessions"}`}, "extension.transcripts"},
+		{[]string{"list", `{"cursor":"` + cursor + `"}`}, "extension.transcripts"},
+	} {
+		head := runExec(t, "", test.args...).wantError(t, 1, "remote_unavailable_in_exec")
+		if head["use"] != test.use {
+			t.Errorf("%v: use %v, want %s", test.args, head["use"], test.use)
+		}
+	}
+}
+
+func encodedCursor(t *testing.T, value map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func TestTranscriptExecContextUnavailable(t *testing.T) {
+	f := newExecFixture(t)
+	otherProfile := encodedCursor(t, map[string]any{"x": "profile:cat/name", "s": "messages", "i": "", "o": 0, "e": 0})
+	backupCursor := encodedCursor(t, map[string]any{"x": "", "s": "backup", "i": "", "o": 0, "e": 0})
+	sessionsCursor := encodedCursor(t, map[string]any{"l": "sessions", "a": 0, "k": ""})
+	cases := []struct {
+		name     string
+		kind     string
+		input    string
+		without  string // the variable that is not set
+		subject  string // what the message names
+		useQuery string
+	}{
+		{"own transcript", "read", `{}`, "JAD_MESSAGES_FILE", "JAD_MESSAGES_FILE is", "extension.transcript"},
+		{"backup", "read", `{"source":"backup"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.transcript"},
+		{"own sub-agent", "read", `{"path":"subagent:sub_aaaaaaaa"}`, "JAD_SUBAGENTS_DIR", "JAD_SUBAGENTS_DIR is", "extension.transcript"},
+		{"backup cursor", "read", `{"cursor":"` + backupCursor + `"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.transcript"},
+		{"own runs", "list", `{}`, "JAD_SUBAGENTS_DIR", "JAD_SUBAGENTS_DIR is", "extension.transcripts"},
+		{"profile", "read", `{"path":"profile:cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"profile of a session", "read", `{"path":"profile:s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"session", "read", `{"path":"session:s"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"foreign sub-agent", "read", `{"path":"subagent:s/cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"other profile's sub-agent", "read", `{"path":"subagent:cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"profile cursor", "read", `{"cursor":"` + otherProfile + `"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"list sessions", "list", `{"path":"sessions"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list a session", "list", `{"path":"session:s"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list a profile", "list", `{"path":"profile:cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list a profile of a session", "list", `{"path":"profile:s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list cursor", "list", `{"cursor":"` + sessionsCursor + `"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			values := map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_DIR": f.storage, "JAD_WORKSPACE_DIR": f.root}
+			if test.without != "" {
+				delete(values, test.without)
+			}
+			f.env(t, values)
+			head := runExec(t, "", test.kind, test.input).wantError(t, 1, "context_unavailable")
+			if head["use"] != test.useQuery {
+				t.Errorf("use %v, want %s", head["use"], test.useQuery)
+			}
+			msg, _ := head["msg"].(string)
+			if !strings.HasPrefix(msg, test.subject+" ") || !strings.HasSuffix(msg, "not visible in this exec run (not configured or hidden by the sandbox)") {
+				t.Errorf("msg %q", msg)
+			}
+		})
+	}
+	// Nothing else is missing a variable when only the one it needs is set.
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages})
+	runExec(t, "", "read").wantOK(t)
+	f.env(t, map[string]string{"JAD_MESSAGES_BACKUP_FILE": f.backup})
+	runExec(t, "", "read", `{"source":"backup"}`).wantOK(t)
+	f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+	runExec(t, "", "list").wantOK(t)
+	// An empty path is no value: the schema asks for one character.
+	runExec(t, "", "list", `{"path":""}`).wantError(t, exitUsage, "validation_failed")
+	// The workspace is the working directory when JAD_WORKSPACE_DIR is not set.
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages})
+	runExec(t, "", "read", `{"path":"path:`+f.backup+`"}`).wantOK(t)
+}
+
+func TestTranscriptExecListsOwnRunsAndEveryPathReads(t *testing.T) {
+	f := newExecFixture(t)
+
+	for _, input := range []string{`{}`, `{"status":"done"}`, `{"path":"profile:` + execTranscriptProfile + `"}`} {
+		list := runExec(t, "", "list", input)
+		list.wantOK(t)
+		if _, warned := list.head(t)["warn"]; warned {
+			t.Errorf("%s: the head warns: %s", input, list.stdout)
+		}
+		lines := strings.Split(strings.TrimSpace(list.body()), "\n")
+		if len(lines) != len(f.runs) {
+			t.Fatalf("%s: %d rows, want %d:\n%s", input, len(lines), len(f.runs), list.stdout)
+		}
+		for _, line := range lines {
+			selector := strings.Fields(line)[0]
+			if !strings.HasPrefix(selector, "subagent:sub_") || strings.Contains(line, f.root) {
+				t.Fatalf("%s: row %q", input, line)
+			}
+			// Every path a listing prints is read in the same environment.
+			read := runExec(t, "", "read", `{"path":"`+selector+`"}`)
+			read.wantOK(t)
+			if !strings.Contains(read.body(), "task of "+strings.TrimPrefix(selector, "subagent:")) {
+				t.Fatalf("%s: read of %s:\n%s", input, selector, read.stdout)
+			}
+		}
+	}
+	runExec(t, "", "list", `{"status":"running"}`).wantOK(t)
+
+	// A cursor alone continues the listing in the same environment.
+	first := runExec(t, "", "list", `{"limit":1}`)
+	first.wantOK(t)
+	next, _ := first.head(t)["next"].(map[string]any)
+	cursor, _ := next["cursor"].(string)
+	if cursor == "" {
+		t.Fatalf("no next cursor: %s", first.stdout)
+	}
+	second := runExec(t, "", "list", `{"cursor":"`+cursor+`"}`)
+	second.wantOK(t)
+	if strings.TrimSpace(second.body()) == "" || second.body() == first.body() {
+		t.Fatalf("second page:\n%s\nfirst page:\n%s", second.stdout, first.stdout)
+	}
+}
+
+func TestTranscriptExecNeedsNoConfigurationOrCredentials(t *testing.T) {
+	f := newExecFixture(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	t.Chdir(t.TempDir())
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_SUBAGENTS_DIR": f.storage})
+	runExec(t, "", "read").wantOK(t)
+	runExec(t, "", "list").wantOK(t)
+	entries, err := os.ReadDir(home)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("a read made files under HOME: %v %v", entries, err)
+	}
+}
+
+// The command reads no settings, session or credential: its source names no loader of them.
+func TestTranscriptExecSourceLoadsNoConfiguration(t *testing.T) {
+	source, err := os.ReadFile("transcript_exec.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"LoadSessionSettings", "LoadOptions", "sessionfs.Load", "LoadConfig", "internal/app", "strip-local", "strip-steer", "stripTranscript"} {
+		if strings.Contains(string(source), forbidden) {
+			t.Errorf("transcript_exec.go mentions %q", forbidden)
+		}
+	}
+}
+
+// snapshot is everything about the tree under root that a read could change.
+func execSnapshot(t *testing.T, root string) []string {
+	t.Helper()
+	var lines []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		line := fmt.Sprintf("%s %v %d %d", path, info.Mode(), info.Size(), info.ModTime().UnixNano())
+		if info.Mode().IsRegular() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			line += fmt.Sprintf(" %x", sha256.Sum256(data))
+		}
+		lines = append(lines, line)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(lines)
+	return lines
+}
+
+func TestTranscriptExecChangesNothingAndLeaksNoEnvironment(t *testing.T) {
+	f := newExecFixture(t)
+	t.Setenv("OPENAI_API_KEY", execSecret)
+	t.Setenv("JAD_TEST_SECRET_TOKEN", execSecret)
+	// The own transcript carries the steering marker strip-local blanks: read must not blank it.
+	marked := `{"type":"message","role":"user","content":"x","__agent_session_input_steer":true}`
+	execWriteFile(t, filepath.Join(f.root, "marked", "messages.jsonl"), marked, execAnswerLine(1, "marked answer"))
+	before := execSnapshot(t, f.root)
+
+	calls := [][]string{
+		{"read"}, {"read", `{"source":"backup"}`}, {"read", `{"path":"subagent:sub_aaaaaaaa"}`}, {"read", `{"step":"1.1"}`},
+		{"read", `{"path":"path:` + filepath.Join(f.root, "marked", "messages.jsonl") + `"}`}, {"read", `{"turns":"9"}`}, {"read", `{"search":"answer","context":1}`},
+		{"read", `{"path":"profile:a/b"}`}, {"read", `{"turn":1}`}, {"read", `{"path":"remote:x/y"}`}, {"read", `{"path":"path:/does/not/exist"}`},
+		{"list"}, {"list", `{"path":"sessions"}`}, {"list", `{"filters":["aaaa"]}`}, {"list", `{"limit":"x"}`},
+		{"read", "strip-local", f.messages}, {"read", "--dry-run", f.messages}, {"list", "strip-steer", f.root},
+	}
+	for _, args := range calls {
+		result := runExec(t, "", args...)
+		for _, text := range []string{result.stdout, result.stderr} {
+			if strings.Contains(text, execSecret) || strings.Contains(text, "OPENAI_API_KEY") {
+				t.Fatalf("%v leaks the environment: %q", args, text)
+			}
+		}
+	}
+	after := execSnapshot(t, f.root)
+	if strings.Join(before, "\n") != strings.Join(after, "\n") {
+		t.Fatalf("the tree changed:\nbefore:\n%s\nafter:\n%s", strings.Join(before, "\n"), strings.Join(after, "\n"))
+	}
+	if data, _ := os.ReadFile(filepath.Join(f.root, "marked", "messages.jsonl")); !strings.Contains(string(data), "__agent_session_input_steer") {
+		t.Fatal("a read stripped a transcript")
+	}
+}
+
+// read and list are their own subcommands: a strip-* name after them is only an argument,
+// and the strip commands answer as before.
+func TestTranscriptExecNeverDispatchesStrip(t *testing.T) {
+	f := newExecFixture(t)
+	marked := filepath.Join(f.root, "marked.jsonl")
+	execWriteFile(t, marked, `{"type":"message","role":"user","content":"x","__agent_session_input_steer":true}`)
+	for _, name := range []string{"strip-local", "strip-steer"} {
+		result := runExec(t, "", "read", name, "--dry-run", marked)
+		result.wantError(t, exitUsage, "validation_failed")
+		if strings.Contains(result.stdout, "would strip") {
+			t.Fatalf("read %s ran a strip command:\n%s", name, result.stdout)
+		}
+	}
+	stripped := runExec(t, "", "strip-steer", "--dry-run", marked)
+	if !strings.Contains(stripped.stdout, "would strip 1 records") {
+		t.Fatalf("strip-steer is changed:\n%s", stripped.stdout)
+	}
+}
+
+// A run in the sub-agent storage was started by the real session, which this process does not
+// know: its transcript is read like the own one, reasoning and all, as the sandbox allows.
+func TestTranscriptExecReadsARunOfTheRealSessionWhole(t *testing.T) {
+	newExecFixture(t)
+	result := runExec(t, "", "read", `{"path":"subagent:sub_aaaaaaaa","step":"1.1","part":"reasoning"}`)
+	if result.head(t)["error"] == "reasoning_denied" {
+		t.Fatalf("reasoning of a run is denied:\n%s", result.stdout)
+	}
+	for _, error := range []string{"transcript_subagent_denied", "transcript_session_denied", "transcript_profile_denied"} {
+		if result.head(t)["error"] == error {
+			t.Fatalf("a run is denied:\n%s", result.stdout)
+		}
+	}
+}
+
+// The port knows the own profile only; the command refuses the rest before it, so this is the
+// second line.
+func TestTranscriptExecPortAnswersOnlyTheOwnProfile(t *testing.T) {
+	port := execTranscriptPort{target: native.TranscriptTarget{Session: execTranscriptSession, Profile: execTranscriptProfile, SubagentDir: "/x"}}
+	own := execTranscriptSession + "\x00" + execTranscriptProfile
+	for _, call := range [][2]string{{"", ""}, {execTranscriptSession, execTranscriptProfile}, {"", execTranscriptProfile}} {
+		target, err := port.Profile(t.Context(), own, call[0], call[1])
+		if err != nil || target.SubagentDir != "/x" {
+			t.Errorf("%v: %v %v", call, target, err)
+		}
+	}
+	for _, call := range [][2]string{{"other", ""}, {"", "cat/name"}, {"other", "cat/name"}} {
+		if _, err := port.Profile(t.Context(), own, call[0], call[1]); err == nil || !strings.Contains(err.Error(), "not visible in this exec run") {
+			t.Errorf("%v: %v", call, err)
+		}
+	}
+	if profiles, sessions := port.Candidates(t.Context(), own, ""); profiles != nil || sessions != nil {
+		t.Fatalf("candidates: %v %v", profiles, sessions)
+	}
+}

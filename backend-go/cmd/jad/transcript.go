@@ -13,7 +13,8 @@ import (
 	"jad/backend-go/internal/transcript"
 )
 
-const transcriptUsage = `usage: jad transcript strip-local [--dry-run] [--meta-only] <messages.jsonl or folder>...
+const transcriptUsage = `usage: jad transcript read|list [<json arguments>]   (arguments on stdin when none are given)
+       jad transcript strip-local [--dry-run] [--meta-only] <messages.jsonl or folder>...
        jad transcript strip-steer [--dry-run] <messages.jsonl or folder>...   (same as strip-local)
 
 strip-local prepares transcripts for an older jad build. It blanks, in place, the fields jad
@@ -38,8 +39,19 @@ fields: no build sends them to the provider.`
 
 // runTranscriptCommand runs "jad transcript".
 func runTranscriptCommand(args []string, streams commandStreams) error {
-	if len(args) == 0 || (args[0] != "strip-local" && args[0] != "strip-steer") {
+	if len(args) > 0 {
+		switch args[0] {
+		case "read":
+			return runTranscriptExec(execRead, args[1:], streams)
+		case "list":
+			return runTranscriptExec(execList, args[1:], streams)
+		}
+	}
+	if len(args) == 0 {
 		return &exitError{code: exitFailed, err: errors.New(transcriptUsage)}
+	}
+	if args[0] != "strip-local" && args[0] != "strip-steer" {
+		return &exitError{code: exitUsage, err: errors.New(transcriptUsage)}
 	}
 	flags := flag.NewFlagSet("jad transcript "+args[0], flag.ContinueOnError)
 	flags.SetOutput(streams.stderr)
