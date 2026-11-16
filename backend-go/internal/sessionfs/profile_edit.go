@@ -40,6 +40,13 @@ type ProfileEditRequest struct {
 	Action string
 	// Contents is the whole new profile file (edit); empty leaves the file as it is.
 	Contents json.RawMessage
+	// Set and Unset are a shallow patch of the profile file (edit), an alternative to Contents:
+	// Set is a JSON object whose top-level keys replace or add the same keys of the file (a
+	// value replaces the whole value; nothing is merged), Unset names top-level keys to remove
+	// (a missing key is a no-op). The patch is applied to the file as it is under the file lock,
+	// after the revision matched.
+	Set   json.RawMessage
+	Unset []string
 	// Documents are the own documents an edit creates, replaces or deletes in the same
 	// revision (decider 3b D1).
 	Documents []ProfileDocumentChange
@@ -176,6 +183,10 @@ func EditProfile(location Location, profile string, request ProfileEditRequest) 
 	if request.Action != ProfileEditActionEdit && request.Action != ProfileEditActionRevert {
 		return ProfileEditResult{}, &ClientError{Message: "the action is edit or revert"}
 	}
+	patch, err := parseProfilePatch(request)
+	if err != nil {
+		return ProfileEditResult{}, err
+	}
 	ifMatch := strings.TrimSpace(request.IfMatch)
 	if ifMatch == "" {
 		return ProfileEditResult{}, &CatalogError{Kind: CatalogPreconditionRequired, Message: "if_match is required: give the revision profile config shows"}
@@ -211,11 +222,16 @@ func EditProfile(location Location, profile string, request ProfileEditRequest) 
 	candidate := current
 	changes, modelChanges, toolsetChanges := request.Documents, request.Models, request.Toolsets
 	if request.Action == ProfileEditActionEdit {
-		if len(request.Contents) == 0 && len(changes) == 0 && len(modelChanges) == 0 && len(toolsetChanges) == 0 {
-			return ProfileEditResult{}, &ClientError{Message: "edit needs contents (the whole new profile file), documents, models, toolsets, or any of them"}
+		if len(request.Contents) == 0 && patch.empty() && len(changes) == 0 && len(modelChanges) == 0 && len(toolsetChanges) == 0 {
+			return ProfileEditResult{}, &ClientError{Message: "edit needs contents (the whole new profile file), set or unset, documents, models, toolsets, or any of them"}
 		}
 		if len(request.Contents) > 0 {
 			if candidate, err = editedProfileFile(current, request.Contents); err != nil {
+				return ProfileEditResult{}, err
+			}
+		}
+		if !patch.empty() {
+			if candidate, err = patchedProfileFile(current, patch); err != nil {
 				return ProfileEditResult{}, err
 			}
 		}
@@ -226,8 +242,8 @@ func EditProfile(location Location, profile string, request ProfileEditRequest) 
 			return ProfileEditResult{}, err
 		}
 	} else {
-		if len(changes) > 0 || len(modelChanges) > 0 || len(toolsetChanges) > 0 {
-			return ProfileEditResult{}, &ClientError{Message: "revert restores what a history entry touched; it takes no documents, models or toolsets"}
+		if len(changes) > 0 || len(modelChanges) > 0 || len(toolsetChanges) > 0 || !patch.empty() {
+			return ProfileEditResult{}, &ClientError{Message: "revert restores what a history entry touched; it takes no set, unset, documents, models or toolsets"}
 		}
 		entry, err := readHistoryEntry(layout.Workspace, loaded.Profile, request.HistoryID)
 		if err != nil {
@@ -337,8 +353,9 @@ func EditProfile(location Location, profile string, request ProfileEditRequest) 
 }
 
 // ReadProfileHistory lists the history of the profile's own file, newest first, without the
-// stored files; at most limit entries (0: all).
-func ReadProfileHistory(location Location, profile string, limit int) (ProfileHistory, error) {
+// stored files; at most limit entries (0: all). A non-empty before is a history entry id: only
+// entries strictly older than it are listed.
+func ReadProfileHistory(location Location, profile string, limit int, before string) (ProfileHistory, error) {
 	if location.Root.Layout == nil {
 		return ProfileHistory{}, &ClientError{Message: "a profile has a history only in a session of a workspace"}
 	}
@@ -346,12 +363,22 @@ func ReadProfileHistory(location Location, profile string, limit int) (ProfileHi
 	if own == "" {
 		return ProfileHistory{}, &ClientError{Message: "the profile has no folder of its own"}
 	}
+	before = strings.TrimSpace(before)
+	if before != "" && !profileHistoryName.MatchString(before+".json") {
+		return ProfileHistory{}, &ClientError{Message: fmt.Sprintf("before %q is not a history entry id", before)}
+	}
 	history := ProfileHistory{Profile: profile, Folder: filepath.Join(own, profileHistoryFolder), Entries: []ProfileHistoryEntry{}}
 	names, err := historyNames(location.Root.Layout.Workspace, profile, false)
 	if err != nil || len(names) == 0 {
 		return history, err
 	}
-	for index := len(names) - 1; index >= 0; index-- {
+	end := len(names)
+	if before != "" {
+		if first := slices.IndexFunc(names, func(name string) bool { return compareSequence(name, before+".json") >= 0 }); first >= 0 {
+			end = first
+		}
+	}
+	for index := end - 1; index >= 0; index-- {
 		if limit > 0 && len(history.Entries) == limit {
 			history.More = true
 			break
@@ -398,6 +425,92 @@ func editedProfileFile(current []byte, contents json.RawMessage) ([]byte, error)
 			order = append(order, key)
 		}
 	}
+	return renderProfileFile(current, fields, order)
+}
+
+// profilePatch is a validated shallow patch of a profile file: the keys to set with their values,
+// in the order given, and the keys to remove.
+type profilePatch struct {
+	setOrder []string
+	set      map[string]json.RawMessage
+	unset    []string
+}
+
+func (patch profilePatch) empty() bool { return len(patch.set) == 0 && len(patch.unset) == 0 }
+
+// parseProfilePatch checks the shape of the request's Set and Unset: Set is a JSON object, no
+// key is both set and unset, and neither comes with Contents.
+func parseProfilePatch(request ProfileEditRequest) (profilePatch, error) {
+	patch := profilePatch{unset: request.Unset}
+	if len(request.Set) > 0 {
+		if err := json.Unmarshal(request.Set, &patch.set); err != nil || patch.set == nil {
+			return profilePatch{}, &ClientError{Message: "set must be a JSON object of top-level profile keys"}
+		}
+		var err error
+		if patch.setOrder, err = orderedObjectKeys(request.Set); err != nil {
+			return profilePatch{}, &ClientError{Message: "set must be a JSON object of top-level profile keys"}
+		}
+	}
+	if patch.empty() {
+		return patch, nil
+	}
+	if len(request.Contents) > 0 {
+		return profilePatch{}, &ClientError{Message: "give contents or set and unset, not both"}
+	}
+	for _, key := range patch.unset {
+		if _, both := patch.set[key]; both {
+			return profilePatch{}, &ClientError{Message: fmt.Sprintf("key %q is in both set and unset", key)}
+		}
+	}
+	return patch, nil
+}
+
+// patchedProfileFile applies patch to the current profile file: kept keys stay in the current
+// order, set keys replace their values in place (a value is replaced whole, never merged), unset
+// keys are removed and new set keys follow in the order given; indented like the current file.
+func patchedProfileFile(current []byte, patch profilePatch) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(current, &fields); err != nil || fields == nil {
+		return nil, &ClientError{Message: "the current profile file is not a JSON object"}
+	}
+	order, err := orderedObjectKeys(current)
+	if err != nil {
+		return nil, &ClientError{Message: "the current profile file is not a JSON object"}
+	}
+	changed := false
+	for _, key := range patch.unset {
+		if _, exists := fields[key]; exists {
+			delete(fields, key)
+			changed = true
+		}
+	}
+	for _, key := range patch.setOrder {
+		if old, exists := fields[key]; !exists || !sameJSONValue(old, patch.set[key]) {
+			changed = true
+		}
+		fields[key] = patch.set[key]
+		if !slices.Contains(order, key) {
+			order = append(order, key)
+		}
+	}
+	if !changed {
+		// Nothing differs: the file stays byte for byte as it is, so the edit is a no-op.
+		return current, nil
+	}
+	return renderProfileFile(current, fields, order)
+}
+
+// sameJSONValue reports whether two JSON values are the same apart from white space.
+func sameJSONValue(a, b json.RawMessage) bool {
+	var first, second bytes.Buffer
+	if json.Compact(&first, a) != nil || json.Compact(&second, b) != nil {
+		return false
+	}
+	return bytes.Equal(first.Bytes(), second.Bytes())
+}
+
+// renderProfileFile writes fields in the given key order, indented like the current file.
+func renderProfileFile(current []byte, fields map[string]json.RawMessage, order []string) ([]byte, error) {
 	compact, err := marshalOrderedObject(fields, order)
 	if err != nil {
 		return nil, &ClientError{Message: err.Error()}

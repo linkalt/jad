@@ -50,7 +50,7 @@ func (t *profileTool) selfChange(ctx context.Context, action, path string, argum
 		if value, ok := safeInteger(arguments["limit"]); ok {
 			limit = int(min(value, t.settings.MaxEntries))
 		}
-		history, err := t.actions.ProfileHistory(ctx, execution.SessionKey, limit)
+		history, err := t.actions.ProfileHistory(ctx, execution.SessionKey, limit, "")
 		if err != nil {
 			return t.fail(execution, tools.StatusError, "profile_history_failed", err.Error())
 		}

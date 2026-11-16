@@ -91,7 +91,7 @@ func TestProfileEditWritesOwnToolsetsInOneChange(t *testing.T) {
 	if err != nil || entry.Version != 4 || entry.Previous != "" || len(entry.Toolsets) != 1 || string(entry.Toolsets[0].Previous) != string(written) {
 		t.Fatalf("entry = %+v, %v", entry, err)
 	}
-	history, err := ReadProfileHistory(e.location, "dev/coder", 0)
+	history, err := ReadProfileHistory(e.location, "dev/coder", 0, "")
 	if err != nil || len(history.Entries) != 2 || len(history.Entries[0].Toolsets) != 1 || history.Entries[0].Toolsets[0].Previous != nil {
 		t.Fatalf("history lists the toolsets without their bytes: %+v, %v", history, err)
 	}

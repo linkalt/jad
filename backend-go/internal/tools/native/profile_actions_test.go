@@ -49,8 +49,8 @@ func (f *fakeProfileActions) EditProfile(_ context.Context, ownerKey string, req
 	return sessionfs.ProfileEditResult{Profile: "own", Action: request.Action}, f.failErr
 }
 
-func (f *fakeProfileActions) ProfileHistory(_ context.Context, ownerKey string, limit int) (sessionfs.ProfileHistory, error) {
-	f.calls = append(f.calls, "history "+strings.ReplaceAll(ownerKey, "\x00", " ")+" "+strconv.Itoa(limit))
+func (f *fakeProfileActions) ProfileHistory(_ context.Context, ownerKey string, limit int, before string) (sessionfs.ProfileHistory, error) {
+	f.calls = append(f.calls, "history "+strings.ReplaceAll(ownerKey, "\x00", " ")+" "+strconv.Itoa(limit)+before)
 	return sessionfs.ProfileHistory{Profile: "own"}, f.failErr
 }
 

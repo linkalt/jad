@@ -91,7 +91,7 @@ func TestProfileEditWritesOwnModelsInOneChange(t *testing.T) {
 	if entry.Version != profileHistoryVersion || entry.Previous != "" || len(entry.Documents) != 0 || len(entry.Models) != 1 || string(entry.Models[0].Previous) != string(written) {
 		t.Fatalf("entry = %+v", entry)
 	}
-	history, err := ReadProfileHistory(e.location, "dev/coder", 0)
+	history, err := ReadProfileHistory(e.location, "dev/coder", 0, "")
 	if err != nil || len(history.Entries) != 2 || len(history.Entries[0].Models) != 1 || history.Entries[0].Models[0].Previous != nil {
 		t.Fatalf("history lists the models without their bytes: %+v, %v", history, err)
 	}

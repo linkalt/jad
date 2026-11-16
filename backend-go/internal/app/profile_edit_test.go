@@ -59,7 +59,7 @@ func TestProfileEditFromARunAppliesFromTheNextRun(t *testing.T) {
 	if rounds := next.Runner.(boundRunner).config.MaxToolRounds; rounds != 7 {
 		t.Fatalf("the next run has %d rounds", rounds)
 	}
-	history, err := actions.ProfileHistory(ctx, owner, 10)
+	history, err := actions.ProfileHistory(ctx, owner, 10, "")
 	if err != nil || len(history.Entries) != 1 || history.Entries[0].Audit.Session == "" {
 		t.Fatalf("history = %+v, %v", history, err)
 	}

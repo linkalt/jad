@@ -60,6 +60,7 @@ var agentConfigFields = map[string]agentConfigField{
 	"NativeToolSmith":      fieldToolSurface,
 	"NativeProfile":        fieldToolSurface, "NativeLoadTool": fieldToolSurface, "MCPServers": fieldToolSurface,
 	"ExtensionTranscript": fieldToolSurface, "ExtensionTranscripts": fieldToolSurface,
+	"ExtensionProfileInfo": fieldToolSurface, "ExtensionProfileAction": fieldToolSurface, "ExtensionProfileEdit": fieldToolSurface,
 	"AgentToolsets": fieldToolSurface,
 	// The toolset files the tools came from: the profile's on the caller's config and the agent's
 	// own on its tools config. Only the run's environment manifest reads them.

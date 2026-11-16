@@ -56,8 +56,9 @@ type ProfileActions interface {
 	// EditProfile edits or reverts the caller's own profile file (sessionfs.EditProfile); the
 	// session and profile come from ownerKey only.
 	EditProfile(ctx context.Context, ownerKey string, request sessionfs.ProfileEditRequest) (sessionfs.ProfileEditResult, error)
-	// ProfileHistory lists the history of the caller's own profile file, newest first.
-	ProfileHistory(ctx context.Context, ownerKey string, limit int) (sessionfs.ProfileHistory, error)
+	// ProfileHistory lists the history of the caller's own profile file, newest first; a
+	// non-empty before is a history entry id, and only older entries are listed.
+	ProfileHistory(ctx context.Context, ownerKey string, limit int, before string) (sessionfs.ProfileHistory, error)
 }
 
 // profileNoUsage is what info prints when no response has completed.

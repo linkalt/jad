@@ -100,7 +100,7 @@ func TestProfileEditWritesOwnDocumentsInOneChange(t *testing.T) {
 	if entry.Version != profileHistoryVersion || entry.Previous != "" || len(entry.Documents) != 1 || string(entry.Documents[0].Previous) != "first notes" || entry.Documents[0].Change != ProfileDocumentReplaced {
 		t.Fatalf("entry = %+v", entry)
 	}
-	history, err := ReadProfileHistory(e.location, "dev/coder", 0)
+	history, err := ReadProfileHistory(e.location, "dev/coder", 0, "")
 	if err != nil || len(history.Entries) != 2 || len(history.Entries[0].Documents) != 1 || history.Entries[0].Documents[0].Previous != nil {
 		t.Fatalf("history lists the documents without their bytes: %+v, %v", history, err)
 	}
@@ -371,7 +371,7 @@ func TestProfileHistoryReadsPhase3aEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	wsPut(t, filepath.Join(dir, id+".json"), legacy)
-	history, err := ReadProfileHistory(e.location, "dev/coder", 0)
+	history, err := ReadProfileHistory(e.location, "dev/coder", 0, "")
 	if err != nil || len(history.Entries) != 1 || history.Entries[0].Version != 0 {
 		t.Fatalf("history = %+v, %v", history, err)
 	}

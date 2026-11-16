@@ -100,12 +100,12 @@ func (m profileMessenger) EditProfile(_ context.Context, ownerKey string, reques
 }
 
 // ProfileHistory implements native.ProfileActions: the history of the caller's own profile file.
-func (m profileMessenger) ProfileHistory(_ context.Context, ownerKey string, limit int) (sessionfs.ProfileHistory, error) {
+func (m profileMessenger) ProfileHistory(_ context.Context, ownerKey string, limit int, before string) (sessionfs.ProfileHistory, error) {
 	location, profile, err := m.ownProfile(ownerKey)
 	if err != nil {
 		return sessionfs.ProfileHistory{}, err
 	}
-	return sessionfs.ReadProfileHistory(location, profile, limit)
+	return sessionfs.ReadProfileHistory(location, profile, limit, before)
 }
 
 // ownProfile is the session location and profile of ownerKey, looked up as the caller sees it.

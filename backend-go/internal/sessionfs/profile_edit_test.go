@@ -61,7 +61,7 @@ func (e editFixture) edit(t *testing.T, contents string) (ProfileEditResult, err
 
 func (e editFixture) historyCount(t *testing.T) int {
 	t.Helper()
-	history, err := ReadProfileHistory(e.location, "dev/coder", 0)
+	history, err := ReadProfileHistory(e.location, "dev/coder", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestProfileEditKeepsHistoryAndTheNextLoadUsesIt(t *testing.T) {
 	if err != nil || session.MaxToolRounds != 9 {
 		t.Fatalf("the next load: rounds %d, %v", session.MaxToolRounds, err)
 	}
-	history, err := ReadProfileHistory(e.location, "dev/coder", 0)
+	history, err := ReadProfileHistory(e.location, "dev/coder", 0, "")
 	if err != nil || len(history.Entries) != 1 || history.Entries[0].Previous != "" || history.Entries[0].ID != result.HistoryID {
 		t.Fatalf("history = %+v, %v", history, err)
 	}
