@@ -16,7 +16,7 @@ import (
 // A checkpoint restore leaves what profile self-edit owns (3b.2): restoring a checkpoint taken
 // before a self-edit puts the workspace's own files back, while the edited profile file, the
 // edited document, the edited own model (3c.2) and the history stay as the edit left them, and
-// the profile tool's revert still undoes the edit.
+// profile_edit's revert still undoes the edit.
 func TestCheckpointRestoreLeavesWhatProfileSelfEditOwns(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")

@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// The profile tool's edit, history and revert (docs/design_workspace_layout.md §4.7, decider
+// profile_edit's edit and revert, and profile_info's history (docs/design_workspace_layout.md §4.7, decider
 // phase 3 S1 to S7): a profile changes its own file, in the workspace layout only. The owner
 // is the caller's run, never the model's input; the tool refuses sub-agents, other profiles,
 // plan mode and runs another run or server started before this is reached.

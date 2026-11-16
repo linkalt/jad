@@ -232,6 +232,9 @@ func normalizeNativeToolSmithTools(fields map[string]json.RawMessage, path strin
 		if hint, removed := removedNativeTools[name]; removed {
 			return nil, configError("%s[%d] \"%s\" was removed; %s", path, index, name, removedToolListHint(hint))
 		}
+		if err := splitToolEntryError(name); err != nil {
+			return nil, configError("%s[%d] %v", path, index, err)
+		}
 		if containsString(nativeToolSmithExcludedTools, name) {
 			return nil, configError("%s[%d] \"%s\" cannot be called from a script", path, index, name)
 		}

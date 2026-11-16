@@ -13,7 +13,7 @@ import (
 )
 
 // A profile's own prompt documents (docs/design_workspace_layout.md §13, decider phase 3b D1 to
-// D7): the profile tool's edit creates, replaces and deletes files in
+// D7): profile_edit creates, replaces and deletes files in
 // W/.jad/profile-own/<category>/<name>/documents only, in one revision with the profile file
 // and under its lock; the history entry keeps every touched document as it was.
 

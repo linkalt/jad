@@ -95,7 +95,7 @@ func TestRemoteTranscriptsListAndReadWithoutPathsOrTokens(t *testing.T) {
 	file := writeRemoteTranscript(t, server, "dev/coder", remoteTranscriptJSONL)
 	readers := startRemoteReaders(t, server, true, "peer")
 
-	// The profiles of a session are listed by the profile tool; transcripts only redirects there.
+	// The profiles of a session are listed by profile_info; transcripts only redirects there.
 	if moved := readers.run(t, readers.transcripts, map[string]any{"path": "remote:peer/session:demo"}); !strings.Contains(moved, "profiles_moved") {
 		t.Fatalf("a profile listing is redirected:\n%s", moved)
 	}

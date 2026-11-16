@@ -10,7 +10,7 @@ import (
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
-		"read_image", "lsp", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "profile", "load_tool",
+		"read_image", "lsp", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "load_tool",
 	}
 	// removedNativeTools are the tools exec replaced (and memory, renamed to records), each
 	// with what to do instead. Their keys are refused by name, never ignored, so a setting that still names one says why.
@@ -35,10 +35,48 @@ var (
 		"transcript":  "tools.extension.transcript",
 		"transcripts": "tools.extension.transcripts",
 	}
+	// splitNativeTools are the native tools that were split into several extension tools, each with
+	// the tools that replaced it and where its settings went. Their tools.native keys are refused
+	// with the placement. In a deny list the old name stays an alias of all the new tools
+	// (tools.EntryMatches); every other tool list refuses it (splitToolEntryError).
+	splitNativeTools = map[string]splitNativeTool{
+		"profile": {
+			names:     []string{"profile_info", "profile_action", "profile_edit"},
+			placement: "tools.extension.profile_info (max_entries, scan_max_entries, allow_other_sessions, allow_other_profiles, allow_children, allow_remote, remotes), tools.extension.profile_action (allow_other_sessions, allow_other_profiles) and tools.extension.profile_edit",
+		},
+	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
 	// the transcript and profile tools (which can be lazy through tools.native.load_tool.lazy).
 	extensionToolNames = []string{"decide_systemone", "web_search", "transcript", "transcripts", "profile_info", "profile_action", "profile_edit"}
 )
+
+// splitNativeTool is one entry of splitNativeTools.
+type splitNativeTool struct {
+	names     []string // the extension tools that replaced it, in order
+	placement string   // where its settings went, for the tools.native key's refusal
+}
+
+// SplitToolNames returns the extension tools a split native tool name stands for ("profile":
+// profile_info, profile_action, profile_edit), or nil for any other name. It is the one source of
+// the split: a deny entry naming the old tool covers every tool it returns.
+func SplitToolNames(name string) []string {
+	split, found := splitNativeTools[name]
+	if !found {
+		return nil
+	}
+	return append([]string(nil), split.names...)
+}
+
+// splitToolEntryError refuses a split native tool's name in a tool list that is not a deny list:
+// the error text continues "<list>[i] ...". It is nil for any other name.
+func splitToolEntryError(name string) error {
+	split, found := splitNativeTools[name]
+	if !found {
+		return nil
+	}
+	last := len(split.names) - 1
+	return fmt.Errorf("%q was split into %s and %s; name the ones you mean", name, strings.Join(split.names[:last], ", "), split.names[last])
+}
 
 // removedToolKeyHint ends a removed tool's advice for a settings key that names it.
 func removedToolKeyHint(hint string) string { return hint + "; delete the key" }
@@ -97,6 +135,9 @@ func validateToolSettingsShape(setting map[string]json.RawMessage, settingPath s
 		for _, key := range nativeKeys {
 			if hint, removed := removedNativeTools[key]; removed {
 				return configError("%s: tools.native.%s was removed; %s", settingPath, key, removedToolKeyHint(hint))
+			}
+			if split, found := splitNativeTools[key]; found {
+				return configError("%s: tools.native.%s was split into %s; move the settings there (add them to tools.native.load_tool.lazy to load them on demand)", settingPath, key, split.placement)
 			}
 			if target, moved := movedNativeTools[key]; moved {
 				return configError("%s: tools.native.%s moved to %s; move the settings there (add %s to tools.native.load_tool.lazy to load it on demand)", settingPath, key, target, key)

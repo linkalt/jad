@@ -57,7 +57,7 @@ func (r *CheckReport) checkRemoteKeysOf(id string, config SessionConfig) {
 		return
 	}
 	type remoteList struct {
-		tool  string // namespace and name: "native.profile", "extension.transcript"
+		tool  string // namespace and name: "native.subagent", "extension.transcript"
 		names []string
 	}
 	var lists []remoteList
@@ -66,9 +66,6 @@ func (r *CheckReport) checkRemoteKeysOf(id string, config SessionConfig) {
 	}
 	if s := config.NativeSubagent; s != nil {
 		lists = append(lists, remoteList{"native.subagent", s.Remotes})
-	}
-	if s := config.NativeProfile; s != nil {
-		lists = append(lists, remoteList{"native.profile", s.Remotes})
 	}
 	if s := config.ExtensionProfileInfo; s != nil {
 		lists = append(lists, remoteList{"extension.profile_info", s.Remotes})

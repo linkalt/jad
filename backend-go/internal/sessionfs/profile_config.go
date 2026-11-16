@@ -117,7 +117,7 @@ func sameJSON(a, b json.RawMessage) bool {
 	return errLeft == nil && errRight == nil && bytes.Equal(encodedLeft, encodedRight)
 }
 
-// ProfileConfig is what the profile tool's config action shows a profile of itself.
+// ProfileConfig is what profile_info's config section shows a profile of itself.
 type ProfileConfig struct {
 	Profile string `json:"profile"`
 	// File is the profile file, Revision its entity tag (CatalogETag) and Contents its JSON.
@@ -161,7 +161,7 @@ type ProfileConfig struct {
 	ToolsetsError string            `json:"toolsets_error,omitempty"`
 }
 
-// ProfileRun is what the profile tool knows of the run that asks for its config.
+// ProfileRun is what profile_info knows of the run that asks for its config.
 type ProfileRun struct {
 	PlanMode bool
 	// HasEnvironment says the run has an environment of its own (a profile_message run, a

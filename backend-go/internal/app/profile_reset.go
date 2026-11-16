@@ -31,7 +31,7 @@ func (r *Resolver) SessionGate() *sessiongate.Gate {
 
 // ResetProfile resets the transcript of one profile: the mutation gate, the session lock, the
 // active-run check and the process lock, then the reset and the session's children. The HTTP
-// route and the native profile tool both call it, so the refusal is the same. It refuses at
+// route and the profile_action tool both call it, so the refusal is the same. It refuses at
 // once rather than waiting for a run or a change in progress.
 func (r *Resolver) ResetProfile(ctx context.Context, reference, profile string) error {
 	resolved, err := r.ResolveMaintenance(ctx, reference, profile)

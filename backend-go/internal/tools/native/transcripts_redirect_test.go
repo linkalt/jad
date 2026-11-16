@@ -11,7 +11,7 @@ func TestTranscriptsProfileListingRedirectsToProfile(t *testing.T) {
 	f := newListFixture(t)
 	for _, arguments := range []string{`{}`, `{"path":"session:demo"}`} {
 		out := f.call(t, nil, arguments)
-		if !strings.Contains(out, "profiles_moved") || !strings.Contains(out, "profile tool") {
+		if !strings.Contains(out, "profiles_moved") || !strings.Contains(out, "listed by profile_info") {
 			t.Errorf("%s did not redirect: %s", arguments, out)
 		}
 		if strings.Contains(out, "dev/coder") || strings.Contains(out, "| path ") {

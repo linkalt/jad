@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"strings"
 	"testing"
 
 	"jad/backend-go/internal/sessionfs"
@@ -90,5 +91,76 @@ func TestLazyEntryMatchesNeverNamesANativeTool(t *testing.T) {
 	// allow and deny still name native tools.
 	if !EntryMatches("read_image", native) || CanBeLazy(native) || !CanBeLazy(extension) || !CanBeLazy(mcp) {
 		t.Error("EntryMatches must still match a native tool, and only MCP and extension tools can be lazy")
+	}
+}
+
+// "profile", the name of the native tool that was split, covers the three extension tools it was
+// split into (sessionfs.SplitToolNames) and nothing else: no other extension tool, no native or MCP
+// tool, and each new name covers only itself. The loader keeps "profile" only in deny lists, so
+// ProfileShows and WithoutDenied hide all three with it and keep every other tool.
+func TestTheSplitProfileNameCoversTheThreeProfileTools(t *testing.T) {
+	split := []Definition{
+		{ID: "extension.profile_info", Source: "extension", Name: "profile_info"},
+		{ID: "extension.profile_action", Source: "extension", Name: "profile_action"},
+		{ID: "extension.profile_edit", Source: "extension", Name: "profile_edit"},
+	}
+	others := []Definition{
+		{ID: "extension.transcripts", Source: "extension", Name: "transcripts"},
+		{ID: "native.profile_message", Source: "native", Name: "profile_message"},
+		{ID: "native.profile_info", Source: "native", Name: "profile_info"},
+		{ID: "mcp:docs:profile_info", Source: "mcp", Name: "profile_info"},
+	}
+	for _, definition := range split {
+		if !EntryMatches("profile", definition) {
+			t.Errorf("profile does not cover %s", definition.ID)
+		}
+		for _, other := range split {
+			if got := EntryMatches(definition.Name, other); got != (other.Name == definition.Name) {
+				t.Errorf("EntryMatches(%s, %s) = %v", definition.Name, other.ID, got)
+			}
+		}
+	}
+	for _, definition := range others {
+		if EntryMatches("profile", definition) {
+			t.Errorf("profile covers %s", definition.ID)
+		}
+	}
+	if !EntryMatches("profile_info", others[2]) {
+		t.Error("a native tool named profile_info is no longer matched by its own name")
+	}
+	if !LazyEntryMatches("profile", split[0]) {
+		t.Error("LazyEntryMatches is EntryMatches for an extension tool")
+	}
+	deny := sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"profile"}}
+	for _, definition := range split {
+		if ProfileShows(deny, nil, definition) {
+			t.Errorf("deny profile shows %s", definition.ID)
+		}
+	}
+	for _, definition := range others {
+		if !ProfileShows(deny, nil, definition) {
+			t.Errorf("deny profile hides %s", definition.ID)
+		}
+	}
+	var list []Tool
+	for _, definition := range append(append([]Definition(nil), split...), others[:2]...) {
+		tool := testTool(t)
+		tool.Definition = definition
+		list = append(list, tool)
+	}
+	catalog, err := NewCatalog(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrowed, err := catalog.WithoutDenied([]string{"profile"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, definition := range narrowed.Definitions() {
+		kept = append(kept, definition.Name)
+	}
+	if strings.Join(kept, ",") != "transcripts,profile_message" {
+		t.Fatalf("deny ceiling profile kept %v, want transcripts and profile_message", kept)
 	}
 }

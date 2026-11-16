@@ -137,7 +137,7 @@ type Options struct {
 	// RestoreKeep are absolute paths a restore never writes or deletes, even from a checkpoint
 	// taken before they were left out of snapshots: in the workspace layout (v2) the folders
 	// profile self-edit owns (SessionConfig.SelfEditPaths), which change only through the
-	// profile tool's edit and revert, under its lock and with its history. They are among
+	// profile_edit's edit and revert, under its lock and with its history. They are among
 	// HarnessPaths as well, so new snapshots leave them out.
 	RestoreKeep []string
 	// Durability is the session's persistence durability: process, turn or strict.
@@ -860,7 +860,7 @@ func (s *Service) restore(ctx context.Context, record Record, mode string, dryRu
 		result.Warning = fmt.Sprintf("Not restored: nested git repositories are not checkpointed (%s)", strings.Join(current.nested, ", "))
 	}
 	if kept > 0 {
-		note := fmt.Sprintf("Not restored: %d path(s) that profile self-edit owns; the profile tool's revert undoes a self-edit", kept)
+		note := fmt.Sprintf("Not restored: %d path(s) that profile self-edit owns; profile_edit's revert undoes a self-edit", kept)
 		if result.Warning != "" {
 			note = result.Warning + "; " + note
 		}

@@ -14,7 +14,7 @@ type contractPeelStep struct {
 	wantErr   string
 }
 
-// Ordered per trace §3 / session.go: 17 early sections, then async.
+// Ordered per trace §3 / session.go: 16 early sections, then async.
 // Expected error strings were captured literally from pre-change code at commit fefa6244.
 var contractPeelOrder = []contractPeelStep{
 	{
@@ -94,11 +94,6 @@ var contractPeelOrder = []contractPeelStep{
 	},
 	{
 		namespace: "native",
-		name:      "profile",
-		wantErr:   "tools.native.profile.unknown_setting_key is not supported; supported keys are allow_children, allow_other_profiles, allow_other_sessions, allow_remote, max_entries, remotes, scan_max_entries",
-	},
-	{
-		namespace: "native",
 		name:      "load_tool",
 		wantErr:   "tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy, lazy_load_max, lazy_summary_bytes, toolset",
 	},
@@ -136,7 +131,6 @@ func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.Ra
 		"subagent":        json.RawMessage(`{"agents":{}}`),
 		"profile_message": json.RawMessage(`{}`),
 		"tool_smith":      json.RawMessage(`{}`),
-		"profile":         json.RawMessage(`{}`),
 		"load_tool":       json.RawMessage(`{}`),
 	}
 	extension := map[string]json.RawMessage{
@@ -314,7 +308,7 @@ func TestToolSettingsStageOrderLayoutSession(t *testing.T) {
 		}
 	})
 
-	t.Run("all 17 early sections plus async and statecontext valid", func(t *testing.T) {
+	t.Run("all 16 early sections plus async and statecontext valid", func(t *testing.T) {
 		native, extension := minimalValidEarlySections()
 		native["async"] = json.RawMessage(`{}`)
 		raw := marshalToolsetSections(t, native, extension)
@@ -383,7 +377,7 @@ func TestToolSettingsStageOrderValidateLayoutToolset(t *testing.T) {
 		}
 	})
 
-	t.Run("all 17 early sections plus async valid", func(t *testing.T) {
+	t.Run("all 16 early sections plus async valid", func(t *testing.T) {
 		native, extension := minimalValidEarlySections()
 		native["async"] = json.RawMessage(`{}`)
 		if err := validateLayoutToolset(*location.Root.Layout, loaded.Roots, toolsetPath, layoutToolsetFile{
@@ -417,7 +411,6 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		{"NativeToolSmith", config.NativeToolSmith != nil},
 		{"ExtensionTranscript", config.ExtensionTranscript != nil},
 		{"ExtensionTranscripts", config.ExtensionTranscripts != nil},
-		{"NativeProfile", config.NativeProfile != nil},
 		{"NativeLoadTool", config.NativeLoadTool != nil},
 	}
 	for _, check := range checks {
@@ -428,7 +421,7 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 }
 
 func TestToolSettingsTypedLandingLayoutSession(t *testing.T) {
-	t.Run("all 17 early sections enabled populate all 17 typed pointers", func(t *testing.T) {
+	t.Run("all 16 early sections enabled populate all 16 typed pointers", func(t *testing.T) {
 		native, extension := minimalValidEarlySections()
 		native["async"] = json.RawMessage(`{}`)
 		raw := marshalToolsetSections(t, native, extension)
@@ -443,7 +436,7 @@ func TestToolSettingsTypedLandingLayoutSession(t *testing.T) {
 		}
 	})
 
-	t.Run("all 17 early sections absent leave all 17 typed pointers nil", func(t *testing.T) {
+	t.Run("all 16 early sections absent leave all 16 typed pointers nil", func(t *testing.T) {
 		location, _ := layoutLocation(t, layouttest.Spec{})
 		config, err := LoadSessionSettings(location, "", "")
 		if err != nil {
@@ -505,7 +498,6 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			{"NativeToolSmith", derivedAll.NativeToolSmith != nil, true},
 			{"ExtensionTranscript", derivedAll.ExtensionTranscript != nil, true},
 			{"ExtensionTranscripts", derivedAll.ExtensionTranscripts != nil, true},
-			{"NativeProfile", derivedAll.NativeProfile != nil, true},
 			{"NativeLoadTool", derivedAll.NativeLoadTool != nil, true},
 			{"NativeAsync", derivedAll.NativeAsync != nil, true},
 		} {

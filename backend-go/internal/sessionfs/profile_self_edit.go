@@ -6,7 +6,7 @@ import (
 )
 
 // The levels of profile_self_edit (docs/design_workspace_layout.md §4.7, decider S1): off
-// refuses the profile tool's edit and revert, on lets a profile change what it runs with but
+// refuses profile_edit's edit and revert, on lets a profile change what it runs with but
 // not its ceilings, commands or paths, full lets it change those too. Every level keeps the
 // checks a load makes, so no level lets a profile pass a ceiling the defaults or the session set.
 const (

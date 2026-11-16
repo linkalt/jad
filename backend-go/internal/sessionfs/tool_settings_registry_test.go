@@ -35,7 +35,6 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"extension", "profile_info", "ExtensionProfileInfo"},
 	{"extension", "profile_action", "ExtensionProfileAction"},
 	{"extension", "profile_edit", "ExtensionProfileEdit"},
-	{"native", "profile", "NativeProfile"},
 	{"native", "load_tool", "NativeLoadTool"},
 }
 

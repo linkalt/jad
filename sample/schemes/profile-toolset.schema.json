@@ -368,27 +368,6 @@
               },
               "additionalProperties": false
             },
-            "profile": {
-              "type": "object",
-              "description": "Tuning keys merged into the base's native.profile; every other key is refused. Refused by name: allow_children, allow_other_profiles, allow_other_sessions, allow_remote, remotes: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
-              "properties": {
-                "max_entries": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "scan_max_entries": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
             "profile_message": {
               "type": "object",
               "description": "Tuning keys merged into the base's native.profile_message; every other key is refused. Refused by name: context_trigger, deny_profiles, model_choice, remotes, sandbox_choice, sessions, wait_controls: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_chain, max_queued_per_profile: it is a limit on what the tool may start, keep or store, which only the user changes.",

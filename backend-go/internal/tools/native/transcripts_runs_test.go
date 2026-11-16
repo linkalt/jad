@@ -310,11 +310,19 @@ func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 		path, _, _ := strings.Cut(rest, " ")
 		return path
 	}
-	profileTool, err := NewProfileTool(profileTestSettings(), TranscriptFiles{}, uniqueProfiles{f.profiles}, nil)
+	infoTool, err := NewProfileInfoTool(profileInfoTestSettings(), uniqueProfiles{f.profiles}, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runPath, profilePath := pathOf(out, "sub_aaaaaaaa"), pathOf(callTranscripts(t, profileTool, `{"action":"list"}`, tools.ExecutionContext{SessionKey: runOwn}), "profile dev/reviewer")
+	var listing infoPage
+	decodeInfo(t, callTranscripts(t, infoTool, `{"path":"session"}`, tools.ExecutionContext{SessionKey: runOwn}), &listing)
+	profilePath := ""
+	for _, path := range infoPaths(listing) {
+		if strings.HasSuffix(path, "/dev/reviewer") {
+			profilePath = path
+		}
+	}
+	runPath := pathOf(out, "sub_aaaaaaaa")
 	if runPath != "subagent:sub_aaaaaaaa" || profilePath != "profile:demo/dev/reviewer" {
 		t.Fatalf("paths = %q, %q", runPath, profilePath)
 	}

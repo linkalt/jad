@@ -81,24 +81,6 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		return CatalogSections{}, err
 	}
 	loaded = append(loaded, extensionProfiles...)
-	if config.NativeProfile != nil {
-		definition, err := requireNativeDefinition(config, definitions, "profile", profileToolID, profileInputSchema)
-		if err != nil {
-			return CatalogSections{}, err
-		}
-		profiles, _ := messenger.(TranscriptProfiles)
-		actions, _ := messenger.(ProfileActions)
-		remotes, remoteNames, err := remoteDirectory(config, "profile", config.NativeProfile.Remotes, messenger)
-		if err != nil {
-			return CatalogSections{}, err
-		}
-		tool, err := NewProfileToolWithRemotes(*config.NativeProfile, TranscriptFiles{Messages: config.StoragePaths.Messages, Backup: config.StoragePaths.MessagesBackup}, profiles, actions, remoteNames, remotes)
-		if err != nil {
-			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
-		}
-		tool.Definition = definition
-		loaded = append(loaded, WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv))
-	}
 	// profile_message is built before the subagent tool so an agent can list it, but it is
 	// added to the catalog after the subagent tool, where it always was.
 	var profileMessageTool *tools.Tool

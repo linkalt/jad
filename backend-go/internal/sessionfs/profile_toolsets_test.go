@@ -120,6 +120,7 @@ func TestOwnToolsetRulesHoldForFilesWrittenByHand(t *testing.T) {
 		{"object value", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":{}}}}}`, "set.native.exec.timeout_ms must be a JSON scalar"},
 		{"null value", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":null}}}}`, "must be a JSON scalar"},
 		{"unknown tool", `{"based_on":"global:coding/full","set":{"native":{"bash":{}}}}`, "set.native.bash is not a native tool"},
+		{"split native tool", `{"based_on":"global:coding/full","omit":{"native":["skill","profile"]}}`, `omit.native[1] "profile" was split into the extension tools profile_info, profile_action, profile_edit; name the ones to leave out in omit.extension`},
 		{"web search endpoint", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"base_url":"https://x"}}}}`, "the endpoint, the credential"},
 		{"web search key", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"api_key_env":"GITHUB_TOKEN"}}}}`, "the endpoint, the credential"},
 		{"domains", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"allowed_domains":["x.org"]}}}}`, "what the tool can reach"},
@@ -185,7 +186,7 @@ func TestOwnToolsetPassesOverNamesItsBaseDoesNotHave(t *testing.T) {
 func TestOwnToolsetTableClassifiesEveryToolKey(t *testing.T) {
 	keyLists := map[string][]string{
 		"async": nativeAsyncKeys, "exec": nativeExecKeys, "tool_smith": nativeToolSmithKeys, "code_context": nativeCodeContextKeys,
-		"lsp": nativeLSPKeys, "read_image": nativeReadImageKeys, "skill": nativeSkillKeys, "load_tool": nativeLoadToolKeys, "profile": nativeProfileKeys,
+		"lsp": nativeLSPKeys, "read_image": nativeReadImageKeys, "skill": nativeSkillKeys, "load_tool": nativeLoadToolKeys,
 		"profile_message": nativeProfileMessageKeys, "subagent": nativeSubagentKeys, "task": nativeTaskKeys, "records": nativeRecordsKeys,
 		"request_draft": nativeRequestDraftKeys, "transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys,
 		"decide_systemone": extensionDecideSystemoneKeys, "web_search": extensionWebSearchKeys,

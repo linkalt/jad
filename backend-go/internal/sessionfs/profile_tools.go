@@ -68,22 +68,35 @@ func normalizeProfileTools(raw json.RawMessage, profilePath string) (ProfileTool
 	settings := ProfileToolSettings{Restricted: true, HasAllow: hasAllow}
 	var err error
 	if hasAllow {
-		if settings.Allow, err = normalizeToolEntries(allowRaw, profilePath+".tools.allow", false); err != nil {
+		if settings.Allow, err = normalizeToolEntries(allowRaw, profilePath+".tools.allow", toolEntryAllow); err != nil {
 			return ProfileToolSettings{}, err
 		}
 	}
 	if hasDeny {
-		if settings.Deny, err = normalizeToolEntries(denyRaw, profilePath+".tools.deny", false); err != nil {
+		if settings.Deny, err = normalizeToolEntries(denyRaw, profilePath+".tools.deny", toolEntryDeny); err != nil {
 			return ProfileToolSettings{}, err
 		}
 	}
 	return settings, nil
 }
 
+// toolEntryList is the kind of tool list normalizeToolEntries reads.
+type toolEntryList int
+
+const (
+	// toolEntryAllow is a list that grants: a split native tool's name is refused.
+	toolEntryAllow toolEntryList = iota
+	// toolEntryDeny is a deny list: a split native tool's name stays, as an alias of the tools
+	// it was split into (tools.EntryMatches).
+	toolEntryDeny
+	// toolEntryLazy is load_tool's lazy list: the allow rule plus checkLazyEntry.
+	toolEntryLazy
+)
+
 // normalizeToolEntries validates one array of tool entries: field names it in messages
 // (<path>.tools.allow, <path>.tools.native.load_tool.lazy), and an error continues "field[i] ...".
-// lazy applies the lazy-list rule (checkLazyEntry) on top of the entry form.
-func normalizeToolEntries(raw json.RawMessage, field string, lazy bool) ([]string, error) {
+// list says which rules apply on top of the entry form (toolEntryList).
+func normalizeToolEntries(raw json.RawMessage, field string, list toolEntryList) ([]string, error) {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
 		return nil, configError("%s must be an array of tool names", field)
@@ -96,10 +109,14 @@ func normalizeToolEntries(raw json.RawMessage, field string, lazy bool) ([]strin
 		if err := json.Unmarshal(item, &entry); err != nil || strings.TrimSpace(entry) == "" {
 			return nil, configError("%s[%d] must be a non-empty string", field, index)
 		}
-		if err := checkProfileToolEntry(entry); err != nil {
+		check := checkProfileToolEntry
+		if list == toolEntryDeny {
+			check = checkDenyToolEntry
+		}
+		if err := check(entry); err != nil {
 			return nil, configError("%s[%d] %v", field, index, err)
 		}
-		if lazy {
+		if list == toolEntryLazy {
 			if err := checkLazyEntry(entry); err != nil {
 				return nil, configError("%s[%d] %v", field, index, err)
 			}
@@ -131,8 +148,18 @@ func CheckToolEntry(entry string) error {
 	return checkProfileToolEntry(entry)
 }
 
+// checkDenyToolEntry is checkProfileToolEntry for a deny list, which also accepts a split native
+// tool's name: it denies every tool the name was split into (SplitToolNames).
+func checkDenyToolEntry(entry string) error {
+	if _, split := splitNativeTools[entry]; split {
+		return nil
+	}
+	return checkProfileToolEntry(entry)
+}
+
 // checkProfileToolEntry accepts a native tool name, mcp:<server>:<tool> or
-// mcp:<server>:*. The error text continues the sentence "allow[i] ..." or "deny[i] ...".
+// mcp:<server>:*. The error text continues the sentence "allow[i] ..." or "deny[i] ...". A split
+// native tool's name is refused here (it would widen a grant); deny lists use checkDenyToolEntry.
 func checkProfileToolEntry(entry string) error {
 	if strings.IndexFunc(entry, unicode.IsSpace) >= 0 {
 		return fmt.Errorf("%q must not contain whitespace", entry)
@@ -140,6 +167,9 @@ func checkProfileToolEntry(entry string) error {
 	if !strings.HasPrefix(entry, ProfileToolMCPPrefix) {
 		if hint, removed := removedNativeTools[entry]; removed {
 			return fmt.Errorf("%q was removed; %s", entry, removedToolListHint(hint))
+		}
+		if err := splitToolEntryError(entry); err != nil {
+			return err
 		}
 		if containsString(nativeToolNames, entry) || containsString(extensionToolNames, entry) {
 			return nil

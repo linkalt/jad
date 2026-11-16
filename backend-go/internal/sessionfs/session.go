@@ -182,7 +182,7 @@ type SessionConfig struct {
 	// profile). Checkpoints leave them out and a restore never writes them (3b.2).
 	SelfEditPaths []string
 	// SettingSources are the setting layers of a catalog-layout session and the settings they
-	// composed to, for the profile tool's config action; nil otherwise.
+	// composed to, for profile_info's config section; nil otherwise.
 	SettingSources *SettingSources
 	// ToolsetFiles are the toolset files the profile's tools were composed from, in priority
 	// order (the first listed wins a clash); empty for a profile without a toolset. In an entry
@@ -222,7 +222,6 @@ type SessionConfig struct {
 	NativeSubagent           *NativeSubagentSettings
 	NativeProfileMessage     *NativeProfileMessageSettings
 	NativeToolSmith          *NativeToolSmithSettings
-	NativeProfile            *NativeProfileSettings
 	NativeLoadTool           *NativeLoadToolSettings
 	// ExtensionTranscript and ExtensionTranscripts are tools.extension.transcript and
 	// tools.extension.transcripts: the transcript tools, which can be lazy through load_tool.

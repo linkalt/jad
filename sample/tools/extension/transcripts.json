@@ -12,7 +12,7 @@
           "path": {
             "type": "string",
             "minLength": 1,
-            "description": "What to list: profile:<category>/<name> (or profile:<session>/<category>/<name>) for the sub-agent runs of one profile; sessions for the sessions; remote:<name>/session:<id> (or remote:<name>) for a remote JAD server's sessions and remote:<name>/profile:<session>/<category>/<name> for its runs, only when allow_remote is on. The profiles of a session are listed by the profile tool (action list)."
+            "description": "What to list: profile:<category>/<name> (or profile:<session>/<category>/<name>) for the sub-agent runs of one profile; sessions for the sessions; remote:<name>/session:<id> (or remote:<name>) for a remote JAD server's sessions and remote:<name>/profile:<session>/<category>/<name> for its runs, only when allow_remote is on. The profiles of a session are listed by profile_info (path session or session:<id>)."
           },
           "filters": {
             "type": "array",

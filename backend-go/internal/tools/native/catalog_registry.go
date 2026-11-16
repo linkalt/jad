@@ -194,11 +194,6 @@ var earlyTools = []earlyTool{
 var lateTools = []configuredTool{
 	{
 		source:     "native",
-		name:       "profile",
-		configured: func(config sessionfs.SessionConfig) bool { return config.NativeProfile != nil },
-	},
-	{
-		source:     "native",
 		name:       "profile_message",
 		configured: func(config sessionfs.SessionConfig) bool { return config.NativeProfileMessage != nil },
 	},

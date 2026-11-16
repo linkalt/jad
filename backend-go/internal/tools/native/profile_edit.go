@@ -3,7 +3,10 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
+	"strconv"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -272,4 +275,170 @@ func (t *profileEditTool) encode(execution tools.ExecutionContext, value any) st
 		return t.fail(execution, tools.StatusError, "profile_encode_failed", err.Error())
 	}
 	return string(encoded)
+}
+
+// documentArguments are the document changes of an edit's documents argument (absent: none),
+// or why they are not valid. A content string is taken as it is, never trimmed.
+func documentArguments(value any) ([]sessionfs.ProfileDocumentChange, string) {
+	if value == nil {
+		return nil, ""
+	}
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		return nil, "documents must be a non-empty array of {path, content or delete, if_match}"
+	}
+	changes := make([]sessionfs.ProfileDocumentChange, 0, len(items))
+	for index, item := range items {
+		fields, ok := item.(map[string]any)
+		if !ok {
+			return nil, "documents[" + strconv.Itoa(index) + "] must be an object"
+		}
+		for key := range fields {
+			if key != "path" && key != "content" && key != "delete" && key != "if_match" {
+				return nil, "documents[" + strconv.Itoa(index) + "] has an unknown key " + key
+			}
+		}
+		path, _ := fields["path"].(string)
+		ifMatch, matchOK := fields["if_match"].(string)
+		remove, deleteOK := fields["delete"].(bool)
+		content, contentOK := fields["content"].(string)
+		_, hasContent := fields["content"]
+		_, hasDelete := fields["delete"]
+		_, hasMatch := fields["if_match"]
+		switch {
+		case path == "":
+			return nil, "documents[" + strconv.Itoa(index) + "] needs a path"
+		case hasMatch && !matchOK, hasDelete && !deleteOK, hasContent && !contentOK:
+			return nil, "documents[" + strconv.Itoa(index) + "]: if_match and content are strings, delete is a boolean"
+		case hasContent == remove:
+			return nil, "documents[" + strconv.Itoa(index) + "] " + path + ": give content to create or replace it, or delete: true to delete it"
+		}
+		change := sessionfs.ProfileDocumentChange{Path: path, Delete: remove, IfMatch: ifMatch}
+		if hasContent {
+			change.Content = []byte(content)
+		}
+		changes = append(changes, change)
+	}
+	return changes, ""
+}
+
+// ownFileArguments are the own model or toolset changes of an edit's models or toolsets
+// argument (name; absent: none), or why they are not valid; what names one file (own model, own
+// toolset). A content object keeps the key order the model wrote when the raw arguments say the
+// same as the parsed ones (rawArgument's rule).
+func ownFileArguments(raw json.RawMessage, value any, name, what string) ([]sessionfs.ProfileDocumentChange, string) {
+	if value == nil {
+		return nil, ""
+	}
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		return nil, name + " must be a non-empty array of {id, content or delete, if_match}"
+	}
+	var rawArguments map[string]json.RawMessage
+	var rawItems []map[string]json.RawMessage
+	if len(raw) > 0 && json.Unmarshal(raw, &rawArguments) == nil {
+		if json.Unmarshal(rawArguments[name], &rawItems) != nil {
+			rawItems = nil
+		}
+	}
+	changes := make([]sessionfs.ProfileDocumentChange, 0, len(items))
+	for index, item := range items {
+		at := name + "[" + strconv.Itoa(index) + "]"
+		fields, ok := item.(map[string]any)
+		if !ok {
+			return nil, at + " must be an object"
+		}
+		for key := range fields {
+			if key != "id" && key != "content" && key != "delete" && key != "if_match" {
+				return nil, at + " has an unknown key " + key
+			}
+		}
+		id, _ := fields["id"].(string)
+		ifMatch, matchOK := fields["if_match"].(string)
+		remove, deleteOK := fields["delete"].(bool)
+		content, contentOK := fields["content"].(map[string]any)
+		_, hasContent := fields["content"]
+		_, hasDelete := fields["delete"]
+		_, hasMatch := fields["if_match"]
+		switch {
+		case id == "":
+			return nil, at + " needs an id (<category>/<name>)"
+		case hasMatch && !matchOK, hasDelete && !deleteOK, hasContent && !contentOK:
+			return nil, at + ": content is the " + what + " file as a JSON object, if_match a string, delete a boolean"
+		case hasContent == remove:
+			return nil, at + " " + id + ": give content to create or replace it, or delete: true to delete it"
+		}
+		change := sessionfs.ProfileDocumentChange{Path: id, Delete: remove, IfMatch: ifMatch}
+		if hasContent {
+			change.Content = rawItemObject(rawItems, index, content)
+			if change.Content == nil {
+				return nil, at + " " + id + ": content could not be encoded"
+			}
+		}
+		changes = append(changes, change)
+	}
+	return changes, ""
+}
+
+// rawItemObject is the content object of item index as the model wrote it when it says what
+// the parsed value says, else the parsed value encoded; nil when that fails.
+func rawItemObject(raw []map[string]json.RawMessage, index int, value map[string]any) []byte {
+	if index < len(raw) {
+		var decoded any
+		if text, found := raw[index]["content"]; found && json.Unmarshal(text, &decoded) == nil && reflect.DeepEqual(decoded, any(value)) {
+			return text
+		}
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
+
+// rawArgument is the JSON object of one argument as the model wrote it, so the keys of a
+// profile file keep their order. The raw text is used only when it says what the parsed
+// arguments say; otherwise the parsed value is encoded.
+func rawArgument(raw json.RawMessage, arguments map[string]any, key string) (json.RawMessage, bool) {
+	value, found := arguments[key].(map[string]any)
+	if !found {
+		return nil, false
+	}
+	if len(raw) > 0 {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) == nil {
+			var decoded any
+			if text, found := fields[key]; found && json.Unmarshal(text, &decoded) == nil && reflect.DeepEqual(decoded, any(value)) {
+				return text, true
+			}
+		}
+	}
+	encoded, err := json.Marshal(value)
+	return encoded, err == nil
+}
+
+// editFailureCode names why an edit or revert was refused.
+func editFailureCode(err error) string {
+	var catalogErr *sessionfs.CatalogError
+	var conflict *sessionfs.ConflictError
+	var client *sessionfs.ClientError
+	switch {
+	case errors.As(err, &catalogErr) && catalogErr.Kind == sessionfs.CatalogPreconditionFailed:
+		return "profile_revision_changed"
+	case errors.As(err, &catalogErr) && catalogErr.Kind == sessionfs.CatalogPreconditionRequired:
+		return "if_match_required"
+	case errors.As(err, &conflict):
+		return "profile_edit_conflict"
+	case errors.As(err, &client):
+		return "profile_edit_refused"
+	}
+	return "profile_edit_failed"
+}
+
+func editFailureStatus(err error) tools.Status {
+	var client *sessionfs.ClientError
+	if errors.As(err, &client) {
+		return tools.StatusInvalidInput
+	}
+	return tools.StatusError
 }

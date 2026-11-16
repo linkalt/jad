@@ -113,7 +113,7 @@ func normalizeNativeLoadToolSettings(setting map[string]json.RawMessage, setting
 		return nil, err
 	}
 	if lazyRaw, hasLazy := fields["lazy"]; hasLazy {
-		if settings.Lazy, err = normalizeToolEntries(lazyRaw, settingPath+": "+section+".lazy", true); err != nil {
+		if settings.Lazy, err = normalizeToolEntries(lazyRaw, settingPath+": "+section+".lazy", toolEntryLazy); err != nil {
 			return nil, err
 		}
 	}

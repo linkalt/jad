@@ -56,7 +56,7 @@ func resolveToolSmithFunctionsDir(configured, workspaceRoot string, profileOwnRo
 		return "", "", fmt.Errorf("functions_dir %q resolves outside the workspace", configured)
 	}
 	if resolved, root := sessionfs.ProfileOwnTarget(profileOwnRoots, dir); root != "" {
-		return "", "", fmt.Errorf("functions_dir %q writes %s, in a profile-own folder (%s): the files there change only through the profile tool's edit", configured, resolved, root)
+		return "", "", fmt.Errorf("functions_dir %q writes %s, in a profile-own folder (%s): the files there change only through profile_edit", configured, resolved, root)
 	}
 	info, err := os.Stat(viewPath(dir))
 	if err != nil {

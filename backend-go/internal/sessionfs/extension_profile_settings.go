@@ -6,9 +6,13 @@ import (
 )
 
 const (
-	defaultExtensionProfileInfoResponseBytes int64 = 16_384
-	minExtensionProfileInfoResponseBytes     int64 = 1_024
-	maxExtensionProfileInfoResponseBytes     int64 = maxInternalJSONFileBytes
+	defaultExtensionProfileInfoMaxEntries     int64 = 50
+	maxExtensionProfileInfoMaxEntries         int64 = 500
+	defaultExtensionProfileInfoScanMaxEntries int64 = 2000
+	maxExtensionProfileInfoScanMaxEntries     int64 = 50_000
+	defaultExtensionProfileInfoResponseBytes  int64 = 16_384
+	minExtensionProfileInfoResponseBytes      int64 = 1_024
+	maxExtensionProfileInfoResponseBytes      int64 = maxInternalJSONFileBytes
 )
 
 // The keys of the three profile tools under tools.extension. profile_edit has none yet: an empty
@@ -127,8 +131,8 @@ func normalizeExtensionProfileInfoSettings(setting map[string]json.RawMessage, s
 		name               string
 		fallback, min, max int64
 	}{
-		{&settings.MaxEntries, "max_entries", defaultNativeProfileMaxEntries, 1, maxNativeProfileMaxEntries},
-		{&settings.ScanMaxEntries, "scan_max_entries", defaultNativeProfileScanMaxEntries, 1, maxNativeProfileScanMaxEntries},
+		{&settings.MaxEntries, "max_entries", defaultExtensionProfileInfoMaxEntries, 1, maxExtensionProfileInfoMaxEntries},
+		{&settings.ScanMaxEntries, "scan_max_entries", defaultExtensionProfileInfoScanMaxEntries, 1, maxExtensionProfileInfoScanMaxEntries},
 		{&settings.ResponseMaxBytes, "response_max_bytes", defaultExtensionProfileInfoResponseBytes, minExtensionProfileInfoResponseBytes, maxExtensionProfileInfoResponseBytes},
 	} {
 		if *field.target, err = configuredInteger(fields, field.name, field.fallback, field.min, field.max, settingPath, section); err != nil {

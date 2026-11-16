@@ -15,7 +15,7 @@ import (
 )
 
 // lateToolSmithCatalog builds the main catalog with tool_smith naming the given tools, the profile's allow
-// list (nil for no allow block), deny list and lazy list. profile is built after the early native list, so
+// list (nil for no allow block), deny list and lazy list. profile_message is built after the early native list, so
 // this is the path that decides whether a script can reach it.
 func lateToolSmithCatalog(t *testing.T, root string, names, allow, deny, lazy []string) (*tools.Catalog, *tools.LazySet) {
 	t.Helper()
@@ -23,14 +23,14 @@ func lateToolSmithCatalog(t *testing.T, root string, names, allow, deny, lazy []
 	smith := bridgeSettings(t, root)
 	smith.Tools = names
 	config := sessionfs.SessionConfig{
-		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json")},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
-		NativeToolSmith:     &smith,
-		NativeProfile:       &sessionfs.NativeProfileSettings{},
-		Profile:             "main",
-		Profiles:            []string{"main", "reviewer"},
-		ProfileTools:        sessionfs.ProfileToolSettings{Restricted: true, HasAllow: allow != nil, Allow: allow, Deny: deny},
+		SettingPath:          filepath.Join(t.TempDir(), "setting.json"),
+		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json")},
+		NativeReadImage:      &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		NativeToolSmith:      &smith,
+		NativeProfileMessage: &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
+		Profile:              "main",
+		Profiles:             []string{"main", "reviewer"},
+		ProfileTools:         sessionfs.ProfileToolSettings{Restricted: true, HasAllow: allow != nil, Allow: allow, Deny: deny},
 	}
 	if len(lazy) > 0 {
 		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, sampleLoadToolManifest)
@@ -67,10 +67,10 @@ func runScriptThroughCatalog(t *testing.T, catalog *tools.Catalog, root string, 
 // is called like any other.
 func TestToolSmithScriptReachesAnAllowedLateToolOnly(t *testing.T) {
 	root := shortTempDir(t)
-	catalog, set := lateToolSmithCatalog(t, root, []string{"read_image", "profile", "transcript"}, nil, []string{"transcript"}, []string{"profile"})
-	got := runScriptThroughCatalog(t, catalog, root, "profile", "transcript")
-	if strings.Contains(got, "is lazy") || strings.Contains(got, "profile:invalid_input:tool profile not allowed") {
-		t.Fatalf("the native late tool profile was refused: %s", got)
+	catalog, set := lateToolSmithCatalog(t, root, []string{"read_image", "profile_message", "transcript"}, nil, []string{"transcript"}, []string{"profile_message"})
+	got := runScriptThroughCatalog(t, catalog, root, "profile_message", "transcript")
+	if strings.Contains(got, "is lazy") || strings.Contains(got, "profile_message:invalid_input:tool profile_message not allowed") {
+		t.Fatalf("the native late tool profile_message was refused: %s", got)
 	}
 	if !strings.Contains(got, "transcript") || !strings.Contains(got, "not allowed") {
 		t.Fatalf("the denied late tool transcript was not refused as not allowed: %s", got)
@@ -84,18 +84,18 @@ func TestToolSmithScriptReachesAnAllowedLateToolOnly(t *testing.T) {
 // uses. A late tool outside allow is refused as not allowed, and so is an early one.
 func TestToolSmithScriptReachesOnlyWhatTheAllowListShows(t *testing.T) {
 	root := shortTempDir(t)
-	catalog, _ := lateToolSmithCatalog(t, root, []string{"read_image", "profile"}, []string{"tool_smith", "profile"}, nil, nil)
-	got := runScriptThroughCatalog(t, catalog, root, "read_image", "profile")
+	catalog, _ := lateToolSmithCatalog(t, root, []string{"read_image", "profile_message"}, []string{"tool_smith", "profile_message"}, nil, nil)
+	got := runScriptThroughCatalog(t, catalog, root, "read_image", "profile_message")
 	if !strings.Contains(got, "read_image:invalid_input:tool read_image not allowed") {
 		t.Fatalf("read outside allow was not refused as not allowed: %s", got)
 	}
-	if strings.Contains(got, "tool profile not allowed") {
-		t.Fatalf("the allowed profile was refused as not allowed: %s", got)
+	if strings.Contains(got, "tool profile_message not allowed") {
+		t.Fatalf("the allowed profile_message was refused as not allowed: %s", got)
 	}
-	catalog, _ = lateToolSmithCatalog(t, root, []string{"read_image", "profile"}, []string{"tool_smith", "read_image"}, nil, nil)
-	got = runScriptThroughCatalog(t, catalog, root, "profile")
-	if !strings.Contains(got, "profile:invalid_input:") || !strings.Contains(got, "not allowed") {
-		t.Fatalf("profile outside allow was not refused as not allowed: %s", got)
+	catalog, _ = lateToolSmithCatalog(t, root, []string{"read_image", "profile_message"}, []string{"tool_smith", "read_image"}, nil, nil)
+	got = runScriptThroughCatalog(t, catalog, root, "profile_message")
+	if !strings.Contains(got, "profile_message:invalid_input:") || !strings.Contains(got, "not allowed") {
+		t.Fatalf("profile_message outside allow was not refused as not allowed: %s", got)
 	}
 }
 

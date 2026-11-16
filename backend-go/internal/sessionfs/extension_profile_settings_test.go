@@ -123,7 +123,6 @@ func TestExtensionProfileSettingsAreNilWhenAbsent(t *testing.T) {
 		"no extension":    {"tools": json.RawMessage(`{"native":{}}`)},
 		"null extension":  {"tools": json.RawMessage(`{"extension":null}`)},
 		"other extension": {"tools": json.RawMessage(`{"extension":{"transcripts":{}}}`)},
-		"native profile":  {"tools": json.RawMessage(`{"native":{"profile":{}}}`)},
 	} {
 		info, err := normalizeExtensionProfileInfoSettings(setting, "s.json", NativePathPolicy{})
 		if err != nil || info != nil {
@@ -167,9 +166,6 @@ func TestExtensionProfileLoadsThroughTheSession(t *testing.T) {
 	if config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.MaxEntries != 7 || config.ExtensionProfileInfo.ResponseMaxBytes != 4096 ||
 		config.ExtensionProfileAction == nil || config.ExtensionProfileAction.AllowOtherSessions || config.ExtensionProfileEdit == nil {
 		t.Fatalf("extension = %+v / %+v / %+v", config.ExtensionProfileInfo, config.ExtensionProfileAction, config.ExtensionProfileEdit)
-	}
-	if config.NativeProfile != nil {
-		t.Errorf("native profile set by the extension sections: %+v", config.NativeProfile)
 	}
 	// The three sections are independent: one alone leaves the other two off.
 	config, err = loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_edit": map[string]any{}}}})

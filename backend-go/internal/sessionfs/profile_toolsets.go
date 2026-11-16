@@ -123,8 +123,6 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"read_image": ownToolRule([]string{"max_image_bytes"}, refuseKeys(refusedToolPath, "paths")),
 		"skill":      ownToolRule([]string{"max_bytes"}),
 		"load_tool":  ownToolRule([]string{"lazy_summary_bytes", "lazy_load_max"}, refuseKeys(refusedToolLazy, "lazy"), refuseKeys(refusedToolLoadToolset, "toolset")),
-		"profile": ownToolRule([]string{"max_entries", "scan_max_entries"},
-			refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes")),
 		"profile_message": ownToolRule([]string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "default_block_ms"},
 			refuseKeys(refusedToolReach, "deny", "context_trigger", "remotes", "model_choice", "sandbox_choice", "wait_controls"),
 			refuseKeys(refusedToolLimit, "max_chain", "max_queued_per_profile")),
@@ -218,6 +216,9 @@ func parseOwnToolsetOmit(path string, raw json.RawMessage) (map[string][]string,
 		for index, name := range names {
 			if strings.TrimSpace(name) == "" || slices.Contains(names[:index], name) {
 				return nil, configError("%s: omit.%s[%d] must be a name, given once", path, part, index)
+			}
+			if split, found := splitNativeTools[name]; found && part == "native" {
+				return nil, configError("%s: omit.native[%d] %q was split into the extension tools %s; name the ones to leave out in omit.extension", path, index, name, strings.Join(split.names, ", "))
 			}
 		}
 		omit[part] = names

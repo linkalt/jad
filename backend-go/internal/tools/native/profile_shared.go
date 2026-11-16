@@ -8,10 +8,10 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-// What the native profile tool and the extension profile tools share.
+// What the extension profile tools share.
 
-// ProfileActions is the port the profile tools (native.profile, and the extension tools profile_info,
-// profile_action and profile_edit) use to read and change profiles. The resolver implements it: info reads the profile's latest usage, compact and reset go through the same
+// ProfileActions is the port the profile tools (the extension tools profile_info, profile_action
+// and profile_edit) use to read and change profiles. The resolver implements it: info reads the profile's latest usage, compact and reset go through the same
 // maintenance the HTTP routes use. ownerKey is the session key of the calling run, so the
 // session is looked up as the caller sees it (in the workspace layout, only in its workspace).
 type ProfileActions interface {
@@ -58,26 +58,11 @@ func parseProfilePath(path string) (session, profile string, ok bool) {
 	return "", "", false
 }
 
-// ProfileInfoText is the one line that reports a profile's context tokens; the local tool and the
-// remote API both print it, so they cannot differ.
+// ProfileInfoText is the one line the remote API answers for a profile's context tokens; profile_info
+// relays it verbatim as a remote profile's summary.
 func ProfileInfoText(profile string, tokens *int64) string {
 	if tokens == nil {
 		return "profile " + profile + " | context tokens: " + profileNoUsage
 	}
 	return fmt.Sprintf("profile %s | context tokens: %d", profile, *tokens)
-}
-
-// profileFilters reads the filters argument: each is matched case-insensitively against the
-// profile name, a wildcard with * and ? or a substring otherwise.
-func profileFilters(arguments map[string]any) []toolSmithFilter {
-	var filters []toolSmithFilter
-	given, _ := arguments["filters"].([]any)
-	for _, item := range given {
-		if text, ok := item.(string); ok {
-			if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
-				filters = append(filters, newToolSmithFilter(text))
-			}
-		}
-	}
-	return filters
 }

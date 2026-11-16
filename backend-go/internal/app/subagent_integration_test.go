@@ -498,6 +498,15 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	if withSearch {
 		definitions = append(definitions, filepath.Join(filepath.Dir(sampleTool("skill.json")), "..", "extension", "web_search.json"))
 	}
+	// __profile_tools enables the three extension profile tools (profile_info, profile_action,
+	// profile_edit) with their definitions.
+	_, withProfileTools := agentSetting["__profile_tools"]
+	delete(agentSetting, "__profile_tools")
+	if withProfileTools {
+		for _, name := range sessionfs.SplitToolNames("profile") {
+			definitions = append(definitions, filepath.Join(filepath.Dir(sampleTool("skill.json")), "..", "extension", name+".json"))
+		}
+	}
 	// __toolsets writes extra toolset files (id -> file content) and __session_without
 	// removes tools from the session's own toolset, so a test can give a tool to an
 	// agent's toolset only.
@@ -609,6 +618,14 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 		}))
 		t.Cleanup(searchServer.Close)
 		spec.Extension = map[string]any{"web_search": map[string]any{"provider": "searxng", "base_url": searchServer.URL + "/search"}}
+	}
+	if withProfileTools {
+		if spec.Extension == nil {
+			spec.Extension = map[string]any{}
+		}
+		for _, name := range sessionfs.SplitToolNames("profile") {
+			spec.Extension[name] = map[string]any{}
+		}
 	}
 	if withExec {
 		execTool := map[string]any{"spill": map[string]any{"enabled": false}}

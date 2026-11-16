@@ -70,7 +70,7 @@ func (t *transcriptsTool) list(ctx context.Context, request transcriptsRequest, 
 	case "sessions":
 		listing, failure = t.listSessions(ctx, request, execution)
 	case "profiles":
-		return t.fail(execution, tools.StatusInvalidInput, "profiles_moved", "The profiles of a session are listed by the profile tool: use action list there, with path session:<id> for another session.")
+		return t.fail(execution, tools.StatusInvalidInput, "profiles_moved", "The profiles of a session are listed by profile_info: use path session there, or session:<id> for another session.")
 	default:
 		listing, failure = t.listRuns(ctx, request, execution)
 	}

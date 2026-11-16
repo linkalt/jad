@@ -142,15 +142,14 @@ func TestARemoteStartFromAProfileTargetIsGatedOnItsChainDepth(t *testing.T) {
 // A profile_message target deep in a chain is still a session's own run: it may compact and reset
 // a profile and resume a run of its session, which a sub-agent may not.
 func TestAProfileTargetDeepInAChainKeepsItsOwnRunActions(t *testing.T) {
-	actions := &fakeProfileActions{}
-	tool := newProfileActionsTool(t, profileTestSettings(), actions)
+	f := newProfileActionFixture(t, profileActionTestSettings())
 	for _, action := range []string{"compact", "reset"} {
-		if out := callTranscripts(t, tool, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, ChainDepth: 3}); strings.Contains(out, "profile_children_denied") {
+		if out := f.call(t, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, ChainDepth: 3}); strings.Contains(out, "profile_children_denied") {
 			t.Fatalf("%s from a profile target at chain depth 3 = %s", action, out)
 		}
 	}
-	if len(actions.calls) != 2 {
-		t.Fatalf("calls = %v, want compact and reset", actions.calls)
+	if len(f.actions.calls) != 2 {
+		t.Fatalf("calls = %v, want compact and reset", f.actions.calls)
 	}
 
 	root := t.TempDir()

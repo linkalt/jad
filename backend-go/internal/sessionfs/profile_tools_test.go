@@ -268,7 +268,7 @@ func TestProfileToolsSchemaMatchesTheLoader(t *testing.T) {
 	if !reflect.DeepEqual(keys, want) || tools.AdditionalProperties || !reflect.DeepEqual(anyOf, [][]string{{"allow"}, {"deny"}}) {
 		t.Fatalf("schema keys %v anyOf-required %v additionalProperties %v, loader accepts %v and needs allow or deny", keys, anyOf, tools.AdditionalProperties, want)
 	}
-	var pattern *regexp.Regexp
+	patterns := map[string]*regexp.Regexp{}
 	for _, list := range []string{"allow", "deny"} {
 		var entries struct {
 			Items struct {
@@ -283,25 +283,31 @@ func TestProfileToolsSchemaMatchesTheLoader(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s schema pattern: %v", list, err)
 		}
-		if pattern != nil && pattern.String() != compiled.String() {
-			t.Errorf("allow and deny use different entry patterns: %q and %q", pattern, compiled)
-		}
 		if !entries.UniqueItems {
 			t.Errorf("schema %s must set uniqueItems, the loader refuses a repeated entry", list)
 		}
-		pattern = compiled
+		patterns[list] = compiled
 	}
-	// Every native tool name the loader knows is allowed by the schema pattern, and
-	// the pattern and the loader agree on a sample of good and bad entries.
-	for _, name := range nativeToolNames {
-		if !pattern.MatchString(name) {
-			t.Errorf("schema pattern refuses native tool %q", name)
+	// Every native and extension tool name the loader knows is allowed by both schema patterns, and
+	// each pattern and its loader check agree on a sample of good and bad entries. They differ only
+	// in a split native tool's name ("profile"), which deny keeps as an alias and allow refuses.
+	checks := map[string]func(string) error{"allow": checkProfileToolEntry, "deny": checkDenyToolEntry}
+	for list, pattern := range patterns {
+		for _, name := range append(append([]string(nil), nativeToolNames...), extensionToolNames...) {
+			if !pattern.MatchString(name) {
+				t.Errorf("schema %s pattern refuses tool %q", list, name)
+			}
+		}
+		for _, entry := range []string{"mcp:docs:search", "mcp:docs:*", "mcp:docs", "mcp:docs:", "mcp:do cs:x", "raed", "Read", "", "profile", "profile_info"} {
+			loaderOK := checks[list](entry) == nil
+			if got := pattern.MatchString(entry); got != loaderOK {
+				t.Errorf("%s entry %q: schema pattern says %v, loader says %v", list, entry, got, loaderOK)
+			}
 		}
 	}
-	for _, entry := range []string{"mcp:docs:search", "mcp:docs:*", "mcp:docs", "mcp:docs:", "mcp:do cs:x", "raed", "Read", ""} {
-		loaderOK := checkProfileToolEntry(entry) == nil
-		if got := pattern.MatchString(entry); got != loaderOK {
-			t.Errorf("entry %q: schema pattern says %v, loader says %v", entry, got, loaderOK)
+	for name := range splitNativeTools {
+		if patterns["allow"].MatchString(name) || !patterns["deny"].MatchString(name) {
+			t.Errorf("split tool %q: allow pattern must refuse it and deny pattern keep it", name)
 		}
 	}
 }

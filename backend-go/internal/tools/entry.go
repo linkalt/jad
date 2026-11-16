@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"slices"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -11,10 +12,18 @@ const mcpEntryPrefix = "mcp:"
 // EntryMatches reports whether one entry of a profile's tools.allow or tools.deny
 // covers the definition. An entry is a native tool name ("read"), one MCP tool
 // ("mcp:<server>:<tool>") or every tool of one MCP server ("mcp:<server>:*"). Server
-// "docs" does not cover "docsx".
+// "docs" does not cover "docsx". The name of a native tool that was split into extension tools
+// ("profile") covers each of them (sessionfs.SplitToolNames): the loader keeps such a name only in
+// deny lists and refuses it in every list that grants.
 func EntryMatches(entry string, definition Definition) bool {
 	if !strings.HasPrefix(entry, mcpEntryPrefix) {
-		return (definition.Source == "native" || definition.Source == "extension") && definition.Name == entry
+		switch definition.Source {
+		case "native":
+			return definition.Name == entry
+		case "extension":
+			return definition.Name == entry || slices.Contains(sessionfs.SplitToolNames(entry), definition.Name)
+		}
+		return false
 	}
 	if definition.Source != "mcp" {
 		return false

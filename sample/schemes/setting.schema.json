@@ -724,7 +724,7 @@
           "type": "array",
           "default": [],
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_info|profile_action|profile_edit|profile|load_tool|mcp:[A-Za-z0-9_-]+:\\S+)$"},
+          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_info|profile_action|profile_edit|load_tool|mcp:[A-Za-z0-9_-]+:\\S+)$"},
           "description": "Tools kept in plan mode although they can change something, as tools.allow entries: a native tool name, mcp:<server>:<tool> or mcp:<server>:*. tools.allow and tools.deny still apply to them."
         }
       },
@@ -1462,44 +1462,6 @@
               },
               "unevaluatedProperties": false
             },
-            "profile": {
-              "type": "object",
-              "description": "Go backend only. Lists the profiles of a session and what each holds (its context tokens), and compacts or resets one: the actions are the profile tool's list, info, compact and reset. Compact and reset go through the same maintenance the HTTP routes use; reset is refused while a run of the target is active, and compact waits for it to end. A sub-agent may not use them, and a profile may not act on itself from inside its own run. allow_other_sessions and allow_other_profiles limit what the tool reaches outside the caller, for every action. Off unless this key is present. Needs profile in tool_definition_paths.",
-              "properties": {
-                "max_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 500,
-                  "default": 50,
-                  "description": "Most items in one list response; a call's limit may only lower it."
-                },
-                "scan_max_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 50000,
-                  "default": 2000,
-                  "description": "Most candidate profiles one list call examines; a listing with more fails and asks for filters. Not below max_entries."
-                },
-                "allow_other_sessions": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false lists and acts on only the calling session."
-                },
-                "allow_other_profiles": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false lists and acts on only the calling profile."
-                },
-                "allow_children": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false refuses the tool to a sub-agent."
-                },
-                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool read the info of a profile on the other JAD servers named in remotes (remote:<name>/profile:<session>/<category>/<name>). Off by default. The remote's own token must also allow the profile action there; the remote shows no file path. Compact and reset are never sent to a remote."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
-              },
-              "additionalProperties": false
-            },
             "load_tool": {
               "type": "object",
               "description": "Go backend only. The runner for the lazy tools listed under lazy or brought in by toolset (MCP and extension tools only; a native tool is always listed and never lazy): with no arguments it lists them (name and one-line summary), with names it describes them (name, id, description, inputSchema), with run and arguments it runs one by its exact name or mcp:<server>:<tool>, with runs (a list of {run, arguments}, at most lazy_load_max) it runs several in one call: together when none can change state, otherwise one after another, and the results come back in the order sent. A lazy tool is never in the model's tools array, so using load_tool never changes the array a provider caches. Read-only. Owns the lazy list and lazy-tool toolsets: neither is a key of a profile's tools block (those lazy keys are refused by name). {} enables the tool with no lazy tools and the default bounds. Off unless this key is present. Needs load_tool in tool_definition_paths. A sub-agent has it too, over the owning profile's lazy set, unless its own tools key leaves it out; it describes and runs only the tools its own catalog holds.",
@@ -2168,7 +2130,7 @@
             },
             "transcripts": {
               "type": "object",
-              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by the profile tool), each with the path to give transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. It can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json).",
+              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by profile_info), each with the path to give transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. It can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json).",
               "properties": {
                 "max_entries": {
                   "type": "integer",

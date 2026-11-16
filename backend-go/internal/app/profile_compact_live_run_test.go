@@ -9,7 +9,7 @@ import (
 )
 
 // A compaction sent while a run of the profile is live waits for the run, on the HTTP compact
-// route and on the native profile tool alike, as DECISIONS.md records: neither refuses it and
+// route and on the profile_action tool alike, as DECISIONS.md records: neither refuses it and
 // neither returns before the run ends. While a compaction holds the profile's gate, a second
 // mutation of the same profile is refused at once with the same 409 on both paths.
 func TestToolAndHTTPCompactWaitForALiveRunAlike(t *testing.T) {

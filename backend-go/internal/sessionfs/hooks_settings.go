@@ -534,6 +534,9 @@ func normalizeToolEventHook(raw json.RawMessage, settingPath, event string, inde
 		if json.Unmarshal(value, &match) != nil || !hookMatchPattern.MatchString(match) {
 			return ToolEventHook{}, configError("%s.match must be \"*\", a native tool name, \"mcp:<server>:<tool>\" or \"mcp:<server>:*\"", path)
 		}
+		if err := splitToolEntryError(match); err != nil {
+			return ToolEventHook{}, configError("%s.match %v", path, err)
+		}
 		hook.Match = match
 	}
 	var argv []string
