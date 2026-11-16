@@ -124,7 +124,7 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"profile_message": ownToolRule([]string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "default_block_ms"},
 			refuseKeys(refusedToolReach, "deny", "context_trigger", "remotes", "model_choice", "sandbox_choice", "wait_controls"),
 			refuseKeys(refusedToolLimit, "max_chain", "max_queued_per_profile")),
-		"subagent": ownToolRule([]string{"result_max_bytes", "list_max_bytes", "changed_files_max", "default_block_ms", "remote_timeout_ms"},
+		"subagent": ownToolRule([]string{"result_max_bytes", "list_max_bytes", "changed_files_max", "max_tags", "max_tag_chars", "default_block_ms", "remote_timeout_ms"},
 			refuseKeys(refusedToolReach, "agents", "deny_agents", "background_writers", "statecontext", "remotes", "model_choice", "sandbox_choice"),
 			refuseKeys(refusedToolPath, "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "storage_dir", "worktree"),
 			refuseKeys(refusedToolLimit, "max_concurrent", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session")),

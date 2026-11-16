@@ -547,6 +547,20 @@
                     "boolean"
                   ]
                 },
+                "max_tag_chars": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_tags": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
                 "remote_timeout_ms": {
                   "type": [
                     "string",

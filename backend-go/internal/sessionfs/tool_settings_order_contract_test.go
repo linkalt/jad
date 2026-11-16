@@ -70,7 +70,7 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "subagent",
-		wantErr:   "tools.native.subagent.unknown_setting_key is not supported; supported keys are agents, agents_dir, agents_dir_missing_ok, agents_dir_override, background_writers, changed_files_max, default_block_ms, delete_transcripts, deny_agents, keep_finished, list_max_bytes, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, model_choice, persist_runs, remote_timeout_ms, remotes, result_max_bytes, sandbox_choice, statecontext, storage_dir, worktree",
+		wantErr:   "tools.native.subagent.unknown_setting_key is not supported; supported keys are agents, agents_dir, agents_dir_missing_ok, agents_dir_override, background_writers, changed_files_max, default_block_ms, delete_transcripts, deny_agents, keep_finished, list_max_bytes, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, max_tag_chars, max_tags, model_choice, persist_runs, remote_timeout_ms, remotes, result_max_bytes, sandbox_choice, statecontext, storage_dir, worktree",
 	},
 	{
 		namespace: "native",

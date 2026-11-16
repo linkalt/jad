@@ -48,7 +48,7 @@ const (
 )
 
 var (
-	nativeSubagentKeys = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "statecontext", "remotes", "remote_timeout_ms", "default_block_ms", "worktree", "model_choice", "sandbox_choice"}
+	nativeSubagentKeys = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "statecontext", "remotes", "remote_timeout_ms", "default_block_ms", "worktree", "model_choice", "sandbox_choice"}
 	// defaultNativeSubagentStateNames are the runs a model may still be waiting for.
 	defaultNativeSubagentStateNames = []string{"queued", "running"}
 	allowedNativeSubagentStates     = map[string]struct{}{
@@ -101,6 +101,9 @@ type NativeSubagentSettings struct {
 	// ChangedFilesMax is the most files a run lists as changed (exec's changes are found by
 	// the hooks.shell_changes scan); zero turns the list off.
 	ChangedFilesMax int64
+	// MaxTags and MaxTagChars bound the count and UTF-16 length of subagent tags.
+	MaxTags     int64
+	MaxTagChars int64
 	// BackgroundWriters lets an agent that can change files run as an async handle (it
 	// honours block_ms). Off by default: a writer then runs to its end, as before.
 	BackgroundWriters bool
@@ -378,6 +381,12 @@ func normalizeNativeSubagentSettings(setting map[string]json.RawMessage, setting
 		return nil, err
 	}
 	if settings.ChangedFilesMax, err = configuredInteger(fields, "changed_files_max", defaultNativeSubagentChangedFilesMax, 0, maxNativeSubagentChangedFilesMax, settingPath, section); err != nil {
+		return nil, err
+	}
+	if settings.MaxTags, err = configuredInteger(fields, "max_tags", defaultNativeTaskMaxTags, 1, maxNativeTaskMaxTags, settingPath, section); err != nil {
+		return nil, err
+	}
+	if settings.MaxTagChars, err = configuredInteger(fields, "max_tag_chars", defaultNativeTaskMaxTagChars, 1, maxNativeTaskMaxTagChars, settingPath, section); err != nil {
 		return nil, err
 	}
 	if settings.BackgroundWriters, err = bashBool(fields, "background_writers", false, settingPath+": "+section); err != nil {
