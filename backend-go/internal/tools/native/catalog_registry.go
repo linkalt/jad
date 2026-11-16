@@ -222,6 +222,23 @@ var lateTools = []configuredTool{
 		name:       "transcripts",
 		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTranscripts != nil },
 	},
+	// The profile tools' settings load (sessionfs) before their constructors exist; these entries
+	// keep the name and field registries complete until buildExtensionProfiles builds them.
+	{
+		source:     "extension",
+		name:       "profile_info",
+		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileInfo != nil },
+	},
+	{
+		source:     "extension",
+		name:       "profile_action",
+		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileAction != nil },
+	},
+	{
+		source:     "extension",
+		name:       "profile_edit",
+		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileEdit != nil },
+	},
 }
 
 func anyToolConfigured(config sessionfs.SessionConfig) bool {

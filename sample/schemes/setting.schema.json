@@ -724,7 +724,7 @@
           "type": "array",
           "default": [],
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile|load_tool|mcp:[A-Za-z0-9_-]+:\\S+)$"},
+          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_info|profile_action|profile_edit|profile|load_tool|mcp:[A-Za-z0-9_-]+:\\S+)$"},
           "description": "Tools kept in plan mode although they can change something, as tools.allow entries: a native tool name, mcp:<server>:<tool> or mcp:<server>:*. tools.allow and tools.deny still apply to them."
         }
       },
@@ -1509,7 +1509,7 @@
                   "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs one with run and arguments, and runs several in one call with runs (a list of {run, arguments}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool run. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (decide_systemone, web_search, transcript, transcripts) can be lazy: the names transcript and transcripts mean the extension form (tools.extension.transcript, tools.extension.transcripts), since the native tools of those names are never lazy; every other native tool (skill, subagent, task, exec, read_image, records, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
                   "items": {
                     "type": "string",
-                    "pattern": "^(web_search|decide_systemone|transcript|transcripts|mcp:[A-Za-z0-9_-]+:\\S+)$"
+                    "pattern": "^(web_search|decide_systemone|transcript|transcripts|profile_info|profile_action|profile_edit|mcp:[A-Za-z0-9_-]+:\\S+)$"
                   },
                   "uniqueItems": true
                 },
@@ -1949,7 +1949,7 @@
         },
         "extension": {
           "type": "object",
-          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the transcript and transcripts tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
+          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the transcript, transcripts, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
           "properties": {
             "web_search": {
                 "type": "object",
@@ -2209,6 +2209,74 @@
                 "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool list the transcripts of other JAD servers on the remotes named in remotes (remote:<name>/profile:<session>/<category>/<name>, remote:<name>/subagent:<run id>, remote:<name>/session:<id>). Off by default. The remote's own token must also allow transcripts there; the remote shortens the output itself and shows no file path."},
                 "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
               },
+              "additionalProperties": false
+            },
+            "profile_info": {
+              "type": "object",
+              "description": "Go backend only. Read-only inspection: your own profile's summary (context tokens), another profile's summary, the listing of a session's profiles, and, for your own profile, its configuration, the effective settings with the layer each value comes from, and its edit history. It never writes. It can be lazy: list profile_info in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. A result larger than response_max_bytes is refused with too_large and never cut. allow_other_sessions and allow_other_profiles limit what the tool reaches outside the caller. A sub-agent may use only summaries and listings, never the configuration, effective settings or history, and not the tool at all with allow_children false. Off unless this key is present. Needs extension.profile_info in tool_definition_paths (sample/tools/extension/profile_info.json).",
+              "properties": {
+                "max_entries": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500,
+                  "default": 50,
+                  "description": "Most items in one listing or history page; a call's limit may only lower it."
+                },
+                "scan_max_entries": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 50000,
+                  "default": 2000,
+                  "description": "Most candidate profiles one listing examines; a listing with more fails and asks for filters. Not below max_entries."
+                },
+                "response_max_bytes": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 4194304,
+                  "default": 16384,
+                  "description": "Largest result in bytes; a larger one is refused with too_large and the call names the size and, for the configuration and the effective settings, the file to read instead."
+                },
+                "allow_other_sessions": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false limits the tool to the calling session."
+                },
+                "allow_other_profiles": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false limits the tool to the calling profile."
+                },
+                "allow_children": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false refuses the tool to a sub-agent."
+                },
+                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool read the summary of a profile on the other JAD servers named in remotes (remote:<name>/profile:<session>/<category>/<name>). Off by default. The remote's own token must also allow the profile action there; the remote shows no file path."},
+                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
+              },
+              "additionalProperties": false
+            },
+            "profile_action": {
+              "type": "object",
+              "description": "Go backend only. Compacts or resets the conversation of another local profile: compact and reset go through the same maintenance the HTTP routes use; reset is refused while a run of the target is active, and compact waits for it to end. A sub-agent may not use it, a profile may not act on itself from inside its own run, and plan mode refuses it. It can be lazy: list profile_action in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool. The target's transcript must pass session_files.paths. Never sent to a remote. Off unless this key is present. Needs extension.profile_action in tool_definition_paths (sample/tools/extension/profile_action.json).",
+              "properties": {
+                "allow_other_sessions": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false limits the tool to the calling session."
+                },
+                "allow_other_profiles": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false limits the tool to the calling profile (which it may not act on), so nothing can be acted on."
+                }
+              },
+              "additionalProperties": false
+            },
+            "profile_edit": {
+              "type": "object",
+              "description": "Go backend only. Edits your own profile for future runs: a shallow set and unset of profile.json keys, its documents, models and toolsets, or a revert to an earlier edit, with a revision check (if_match) and a history entry. Which keys the profile may change is limited by its own self_edit setting, and a sub-agent, plan mode and a run already started refuse it. It takes no keys yet: write {} to turn it on. It can be lazy: list profile_edit in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool. Off unless this key is present. Needs extension.profile_edit in tool_definition_paths (sample/tools/extension/profile_edit.json).",
+              "properties": {},
               "additionalProperties": false
             }
           },

@@ -36,8 +36,8 @@ var (
 		"transcripts": "tools.extension.transcripts",
 	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
-	// the transcript tools (which can be lazy through tools.native.load_tool.lazy).
-	extensionToolNames = []string{"decide_systemone", "web_search", "transcript", "transcripts"}
+	// the transcript and profile tools (which can be lazy through tools.native.load_tool.lazy).
+	extensionToolNames = []string{"decide_systemone", "web_search", "transcript", "transcripts", "profile_info", "profile_action", "profile_edit"}
 )
 
 // removedToolKeyHint ends a removed tool's advice for a settings key that names it.

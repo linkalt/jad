@@ -32,6 +32,9 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"native", "tool_smith", "NativeToolSmith"},
 	{"extension", "transcript", "ExtensionTranscript"},
 	{"extension", "transcripts", "ExtensionTranscripts"},
+	{"extension", "profile_info", "ExtensionProfileInfo"},
+	{"extension", "profile_action", "ExtensionProfileAction"},
+	{"extension", "profile_edit", "ExtensionProfileEdit"},
 	{"native", "profile", "NativeProfile"},
 	{"native", "load_tool", "NativeLoadTool"},
 }
@@ -193,6 +196,9 @@ func TestEarlyToolSettingsLoadSetsExactlyOneField(t *testing.T) {
 	// minimalValidEarlySections leaves them out because a whole load refuses both forms of one tool.
 	extension["transcript"] = json.RawMessage(`{}`)
 	extension["transcripts"] = json.RawMessage(`{}`)
+	extension["profile_info"] = json.RawMessage(`{}`)
+	extension["profile_action"] = json.RawMessage(`{}`)
+	extension["profile_edit"] = json.RawMessage(`{}`)
 	raw := marshalToolsetSections(t, native, extension)
 	dir := t.TempDir()
 	in := toolSettingsInput{

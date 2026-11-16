@@ -976,6 +976,46 @@
                 }
               },
               "additionalProperties": false
+            },
+            "profile_info": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.profile_info; every other key is refused. Refused by name: allow_children, allow_other_profiles, allow_other_sessions, allow_remote, remotes: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
+              "properties": {
+                "max_entries": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "response_max_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "scan_max_entries": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "profile_action": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.profile_action; every other key is refused (it has no tuning keys). Refused by name: allow_other_profiles, allow_other_sessions: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "profile_edit": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.profile_edit; it has no keys, so every key is refused.",
+              "properties": {},
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

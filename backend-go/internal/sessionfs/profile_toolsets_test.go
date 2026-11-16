@@ -189,6 +189,7 @@ func TestOwnToolsetTableClassifiesEveryToolKey(t *testing.T) {
 		"profile_message": nativeProfileMessageKeys, "subagent": nativeSubagentKeys, "task": nativeTaskKeys, "records": nativeRecordsKeys,
 		"request_draft": nativeRequestDraftKeys, "transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys,
 		"decide_systemone": extensionDecideSystemoneKeys, "web_search": extensionWebSearchKeys,
+		"profile_info": extensionProfileInfoKeys, "profile_action": extensionProfileActionKeys, "profile_edit": extensionProfileEditKeys,
 	}
 	for part, names := range map[string][]string{"native": nativeToolNames, "extension": extensionToolNames} {
 		if got := slices.Sorted(maps.Keys(ownToolsetTools[part])); !slices.Equal(got, slices.Sorted(slices.Values(names))) {

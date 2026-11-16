@@ -228,6 +228,12 @@ type SessionConfig struct {
 	// tools.extension.transcripts: the transcript tools, which can be lazy through load_tool.
 	ExtensionTranscript  *NativeTranscriptSettings
 	ExtensionTranscripts *NativeTranscriptsSettings
+	// ExtensionProfileInfo, ExtensionProfileAction and ExtensionProfileEdit are
+	// tools.extension.profile_info, profile_action and profile_edit: the profile tools, which can
+	// be lazy through load_tool.
+	ExtensionProfileInfo   *ExtensionProfileInfoSettings
+	ExtensionProfileAction *ExtensionProfileActionSettings
+	ExtensionProfileEdit   *ExtensionProfileEditSettings
 	// RemotesDir is the remotes folder of the catalog layout (<name>.json entries of other
 	// JAD servers); empty outside the layout.
 	RemotesDir string

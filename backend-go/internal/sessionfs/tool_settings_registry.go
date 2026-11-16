@@ -137,6 +137,24 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeExtensionTranscriptsSettings(in.setting, in.settingPath, in.filePolicy)
 		},
 	),
+	toolSection("extension", "profile_info",
+		func(c *SessionConfig) **ExtensionProfileInfoSettings { return &c.ExtensionProfileInfo },
+		func(in toolSettingsInput) (*ExtensionProfileInfoSettings, error) {
+			return normalizeExtensionProfileInfoSettings(in.setting, in.settingPath, in.filePolicy)
+		},
+	),
+	toolSection("extension", "profile_action",
+		func(c *SessionConfig) **ExtensionProfileActionSettings { return &c.ExtensionProfileAction },
+		func(in toolSettingsInput) (*ExtensionProfileActionSettings, error) {
+			return normalizeExtensionProfileActionSettings(in.setting, in.settingPath, in.filePolicy)
+		},
+	),
+	toolSection("extension", "profile_edit",
+		func(c *SessionConfig) **ExtensionProfileEditSettings { return &c.ExtensionProfileEdit },
+		func(in toolSettingsInput) (*ExtensionProfileEditSettings, error) {
+			return normalizeExtensionProfileEditSettings(in.setting, in.settingPath)
+		},
+	),
 	toolSection("native", "profile",
 		func(c *SessionConfig) **NativeProfileSettings { return &c.NativeProfile },
 		func(in toolSettingsInput) (*NativeProfileSettings, error) {
