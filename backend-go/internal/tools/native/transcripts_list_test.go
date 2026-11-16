@@ -95,7 +95,15 @@ func (f *listFixture) tool(t *testing.T, sessions TranscriptSessions) tools.Tool
 
 func (f *listFixture) call(t *testing.T, sessions TranscriptSessions, arguments string) string {
 	t.Helper()
-	return callTranscripts(t, f.tool(t, sessions), arguments, tools.ExecutionContext{SessionKey: listCaller})
+	execution := tools.ExecutionContext{CallID: "call_1", SessionKey: listCaller}
+	out := callTranscripts(t, f.tool(t, sessions), arguments, execution)
+	agentTool, err := newAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentOut := callTranscripts(t, agentTool, arguments, execution)
+	assertAgentTranscriptsParityForArgs(t, arguments, execution, out, agentOut)
+	return out
 }
 
 func lineOf(out, needle string) string {

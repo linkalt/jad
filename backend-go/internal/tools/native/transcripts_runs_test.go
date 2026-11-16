@@ -73,11 +73,19 @@ func (f *runsFixture) set() {
 
 func (f *runsFixture) calls(t *testing.T, manager *SubagentManager, arguments string) string {
 	t.Helper()
+	execution := tools.ExecutionContext{CallID: "call_1", SessionKey: runOwn}
 	tool, err := NewTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, nil, manager)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return callTranscripts(t, tool, arguments, tools.ExecutionContext{SessionKey: runOwn})
+	out := callTranscripts(t, tool, arguments, execution)
+	agentTool, err := newAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, nil, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentOut := callTranscripts(t, agentTool, arguments, execution)
+	assertAgentTranscriptsParityForArgs(t, arguments, execution, out, agentOut)
+	return out
 }
 
 func TestTranscriptsListsRunsWithPathFileStatusAndParentCall(t *testing.T) {

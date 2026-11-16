@@ -135,6 +135,10 @@ func NewTranscriptsToolWithRemotes(settings sessionfs.NativeTranscriptsSettings,
 		nativeTranscriptsOutput{hidePaths: settings.HidePaths})
 }
 
+func newAgentTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager) (tools.Tool, error) {
+	return newTranscriptsTool(settings, own, profiles, sessions, runs, remoteReader{}, agentTranscriptsOutput{})
+}
+
 func newTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager, remotes remoteReader, output transcriptsOutput) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(transcriptsInputSchema)
 	if err != nil {
@@ -193,9 +197,15 @@ func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any,
 		return t.fail(execution, tools.StatusForbidden, "transcripts_children_denied", "A sub-agent may not list transcripts: tools.native.transcripts.allow_children is false")
 	}
 	if name, _, wrapped := splitRemoteCursor(stringArgument(arguments, "cursor")); wrapped {
+		if t.outputStrategy().rejectRemote() {
+			return t.fail(execution, tools.StatusInvalidInput, "remote_unavailable_in_exec", "", tools.Information{Key: "use", Value: "extension.transcripts"})
+		}
 		return t.executeRemote(ctx, arguments, execution, name)
 	}
 	if path := stringArgument(arguments, "path"); strings.HasPrefix(path, remote.Prefix) {
+		if t.outputStrategy().rejectRemote() {
+			return t.fail(execution, tools.StatusInvalidInput, "remote_unavailable_in_exec", "", tools.Information{Key: "use", Value: "extension.transcripts"})
+		}
 		name, _, _ := remote.Split(path)
 		return t.executeRemote(ctx, arguments, execution, name)
 	}
@@ -246,9 +256,16 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 		}
 		request.after = &cursor
 	}
-	level, ok := parseTranscriptsPath(path)
-	if !ok {
-		return request, t.fail(execution, tools.StatusInvalidInput, "invalid_path", "path is not a form this tool lists", tools.Information{Key: "valid", Value: transcriptsKinds})
+	var level transcriptsLevel
+	if !hasCursor && path == "" && t.outputStrategy().defaultOwnRuns() {
+		_, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
+		level = transcriptsLevel{kind: "runs", profile: callerProfile}
+	} else {
+		var ok bool
+		level, ok = parseTranscriptsPath(path)
+		if !ok {
+			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_path", "path is not a form this tool lists", tools.Information{Key: "valid", Value: transcriptsKinds})
+		}
 	}
 	if status != "" && level.kind != "runs" {
 		return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "status only applies to the sub-agent runs of a profile: give path profile:<category>/<name>")

@@ -19,6 +19,9 @@ type recordingTranscriptsOutput struct {
 	inner nativeTranscriptsOutput
 }
 
+func (r *recordingTranscriptsOutput) rejectRemote() bool   { return r.inner.rejectRemote() }
+func (r *recordingTranscriptsOutput) defaultOwnRuns() bool { return r.inner.defaultOwnRuns() }
+
 func (r *recordingTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) string {
 	r.pages = append(r.pages, page)
 	return r.inner.render(execution, page)

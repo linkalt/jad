@@ -304,6 +304,10 @@ func (o agentTranscriptOutput) renderPage(headWithoutCut, headWithCut []byte, bo
 }
 
 func (o agentTranscriptOutput) fail(_ tools.ExecutionContext, _ tools.Status, code, summary string, information ...tools.Information) string {
+	return renderAgentErrorHead(code, summary, agentTranscriptFailInfoAllowlist, information...)
+}
+
+func renderAgentErrorHead(code, summary string, allowlist map[string]bool, information ...tools.Information) string {
 	head := agentErrorHead{
 		Error: code,
 		Msg:   summary,
@@ -319,7 +323,7 @@ func (o agentTranscriptOutput) fail(_ tools.ExecutionContext, _ tools.Status, co
 			}
 			continue
 		}
-		if !agentTranscriptFailInfoAllowlist[item.Key] {
+		if !allowlist[item.Key] {
 			continue
 		}
 		value := flattenAgentInfoValue(item.Value)
