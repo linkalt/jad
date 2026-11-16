@@ -93,6 +93,7 @@ type transcriptTool struct {
 	profiles TranscriptProfiles
 	runs     *SubagentManager
 	remotes  remoteReader
+	output   transcriptOutput
 }
 
 // NewTranscriptTool constructs native.transcript. own is the transcript of the session and
@@ -108,7 +109,14 @@ func NewTranscriptToolWithRemotes(settings sessionfs.NativeTranscriptSettings, o
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile native transcript schema: %w", err)
 	}
-	tool := &transcriptTool{settings: settings, own: own, profiles: profiles, runs: runs, remotes: remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes}}
+	tool := &transcriptTool{
+		settings: settings,
+		own:      own,
+		profiles: profiles,
+		runs:     runs,
+		remotes:  remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes},
+		output:   nativeTranscriptOutput{responseMaxBytes: settings.ResponseMaxBytes, hidePaths: settings.HidePaths},
+	}
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          transcriptToolID,
@@ -184,8 +192,15 @@ func parseTranscriptRange(text string) (transcriptRange, bool) {
 	return transcriptRange{from: value, to: value}, valid
 }
 
+func (t *transcriptTool) outputStrategy() transcriptOutput {
+	if t.output != nil {
+		return t.output
+	}
+	return nativeTranscriptOutput{responseMaxBytes: t.settings.ResponseMaxBytes, hidePaths: t.settings.HidePaths}
+}
+
 func (t *transcriptTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
-	return tools.ExecutionError(execution.CallID, status, code, summary, information...)
+	return t.outputStrategy().fail(execution, status, code, summary, information...)
 }
 
 func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
@@ -230,11 +245,12 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	role, _ := arguments["role"].(string)
 	search, _ := arguments["search"].(string)
 	contextValue, _ := safeInteger(arguments["context"])
+	toolPattern, _ := arguments["tool"].(string)
 	var toolFilter *compiledGlob
-	if pattern, _ := arguments["tool"].(string); pattern != "" {
+	if toolPattern != "" {
 		var err error
-		if toolFilter, err = compileGlob(pattern); err != nil {
-			return t.fail(execution, tools.StatusInvalidInput, "invalid_tool_pattern", "tool is not a valid pattern", tools.Information{Key: "tool", Value: pattern})
+		if toolFilter, err = compileGlob(toolPattern); err != nil {
+			return t.fail(execution, tools.StatusInvalidInput, "invalid_tool_pattern", "tool is not a valid pattern", tools.Information{Key: "tool", Value: toolPattern})
 		}
 	}
 	selector, _ := arguments["path"].(string)
@@ -309,7 +325,7 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 		return t.scanFailure(execution, err)
 	}
 	if len(turns) == 0 {
-		return t.render(execution, "transcript is empty", path, nil, "", false)
+		return t.outputStrategy().renderIndex(execution, transcriptIndexPage{empty: true, selector: selector, source: source, path: path})
 	}
 
 	if hasStep {
@@ -386,19 +402,27 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	}
 	// The loop above walked newest to oldest to decide which steps fit; a page reads oldest to newest.
 	slices.Reverse(lines)
-	header := label + fmt.Sprintf("turns %d-%d; the transcript holds turns %d-%d", turns[first].number, turns[min(lastTurn, len(turns)-1)].number, turns[0].number, turns[len(turns)-1].number)
-	if turns[0].number != 1 {
-		header += ": it was compacted, its earlier turns may be in the backup"
-	}
-	header += "; oldest step first in the page, the first page holds the newest steps and a cursor continues with older ones; steps are turn.step in file order, N.0 is the user message, gaps are reasoning"
-	if len(lines) == 0 {
-		header += "; no step matches"
-	}
 	nextCursor := ""
 	if next != nil {
 		nextCursor = encodeTranscriptCursor(transcriptCursor{Selector: selector, Source: source, Identity: identity, Offset: startOff, End: endOff, From: next.id.String()})
 	}
-	return t.render(execution, header, path, lines, nextCursor, next != nil)
+	return t.outputStrategy().renderIndex(execution, transcriptIndexPage{
+		selector:    selector,
+		source:      source,
+		path:        path,
+		firstTurn:   turns[first].number,
+		lastTurn:    turns[min(lastTurn, len(turns)-1)].number,
+		holdsFirst:  turns[0].number,
+		holdsLast:   turns[len(turns)-1].number,
+		compacted:   turns[0].number != 1,
+		lines:       lines,
+		cursor:      nextCursor,
+		hasMore:     next != nil,
+		role:        role,
+		toolPattern: toolPattern,
+		search:      search,
+		context:     contextValue,
+	})
 }
 
 func (t *transcriptTool) scanFailure(execution tools.ExecutionContext, err error) string {
@@ -409,33 +433,6 @@ func (t *transcriptTool) scanFailure(execution tools.ExecutionContext, err error
 		return t.fail(execution, tools.StatusError, "transcript_cancelled", "The call was cancelled")
 	}
 	return t.fail(execution, tools.StatusError, "transcript_unreadable", "The transcript could not be read")
-}
-
-func (t *transcriptTool) render(execution tools.ExecutionContext, summary, path string, entries []string, cursor string, cut bool) string {
-	text := strings.Join(entries, "\n")
-	if int64(len(text)) > t.settings.ResponseMaxBytes {
-		text = midCut(text, int(t.settings.ResponseMaxBytes))
-		cut = true
-	}
-	var information []tools.Information
-	if !t.settings.HidePaths {
-		information = append(information, tools.Information{Key: "transcript", Value: path})
-	}
-	if cursor != "" {
-		information = append(information, tools.Information{Key: "cursor", Value: cursor})
-	}
-	if cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
-	}
-	var content *tools.Content
-	if text != "" {
-		content = &tools.Content{Encoding: "utf8", Text: text}
-	}
-	rendered, err := tools.RenderToolResult(tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: summary, Information: information, Content: content})
-	if err != nil {
-		return t.fail(execution, tools.StatusError, "tool_output_failed", "The transcript could not be rendered")
-	}
-	return rendered
 }
 
 // transcriptDenied reports whether the read path rules deny target: a deny rule covers it, or

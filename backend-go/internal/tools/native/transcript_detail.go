@@ -136,10 +136,20 @@ func (t *transcriptTool) detail(c transcriptRun, from, to transcriptStepID, part
 	}
 	text := strings.Join(blocks, "\n")
 	page, next := pageOfText(text, int(offset), t.detailPageBytes())
-	header := fmt.Sprintf("%sstep %s, part %s; bytes %d-%d of %d", label, spec, part, int(min(offset, int64(len(text)))), next, len(text))
 	nextCursor := ""
 	if next < len(text) {
 		nextCursor = encodeTranscriptCursor(transcriptCursor{Selector: c.selector, Source: c.source, Identity: c.identity, From: from.String(), To: to.String(), Part: part, Bytes: int64(next)})
 	}
-	return t.render(c.execution, header, c.path, []string{page}, nextCursor, nextCursor != "")
+	return t.outputStrategy().renderDetail(c.execution, transcriptDetailPage{
+		selector: c.selector,
+		path:     c.path,
+		fromStep: from,
+		toStep:   to,
+		part:     part,
+		from:     int(min(offset, int64(len(text)))),
+		to:       next,
+		total:    len(text),
+		text:     page,
+		cursor:   nextCursor,
+	})
 }
