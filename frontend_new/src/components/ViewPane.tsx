@@ -24,6 +24,7 @@ import appConfig from '../config.json';
 import {type HistoryBlocks} from '../history-blocks';
 import {type AttachedFile, type AttachedImage} from '../image-attachments';
 import {paneTitleParts} from '../pane-title';
+import {type PendingPresentationState} from '../pending-input-integration';
 import {PANE_HEADER_Z_INDEX} from '../panel-layers';
 import {edgePanelTop, PANE_PANEL_TOP_VAR} from '../panel-layers';
 import {activityClickOutcome, conversationPanelAfterToggle, type ConversationPanelId} from '../right-panel';
@@ -240,6 +241,8 @@ export type ViewPaneProps = {
   /** The session list's own header strip; shown once more than one pane is open. */
   showHeader: boolean;
   threads: Readonly<Record<string, MessageRecord[]>>;
+  /** Local initiating/steering bubbles not yet in a canonical snapshot, per view. */
+  pendingInputs: PendingPresentationState;
   historyBlocks: HistoryBlocks<MessageRecord>;
   failures: readonly SessionRunFailure[] | undefined;
   streamingMessage: WebUiMessage | null;
@@ -320,6 +323,7 @@ export function ViewPane({
   onComposerError,
   showHeader,
   threads,
+  pendingInputs,
   historyBlocks,
   failures,
   streamingMessage,
@@ -352,6 +356,7 @@ export function ViewPane({
     liveToolParts,
   } = useActiveTranscript<MessageRecord>({
     threads,
+    pendingInputs,
     historyBlocks,
     viewKey,
     hasLiveAttachedRun,

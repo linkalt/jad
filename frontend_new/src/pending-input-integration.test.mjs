@@ -1,0 +1,819 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {after, test} from 'node:test';
+
+// Step 16 behavioral suite. Every scenario drives the production seams App consumes:
+// `createTranscriptLifecycle` (sole owner of attempts, frontiers and pending bookkeeping, with its
+// `onPendingInputs` presentation ops), `executeTranscriptSnapshot` with deferred fetches, the pure
+// presentation updaters and render merge, `sendOwnedSteer` (both App steer POST boundaries) and the real
+// api.ts request functions over a mocked fetch. React updaters are queued and run only on `flushReact`,
+// so delayed React publication is exercised explicitly. Source assertions at the end are supplementary.
+
+const originalFetch = globalThis.fetch;
+const requests = [];
+const responses = [];
+globalThis.fetch = async (input, init = {}) => {
+  requests.push({url: String(input), method: init.method ?? 'GET', body: init.body});
+  const response = responses.shift();
+  assert.ok(response, 'unexpected API request');
+  return typeof response === 'function' ? response(init) : response;
+};
+after(() => {
+  globalThis.fetch = originalFetch;
+});
+
+const {RunStartRejectedError, WaitRequestError, steerSessionRun, streamSessionRun} = await import('./api.ts');
+const {createTranscriptLifecycle, executeTranscriptSnapshot, runOwnedViewOperation} = await import('./transcript-lifecycle.ts');
+const {shouldSkipTranscriptLoad} = await import('./transcript-load-policy.ts');
+const {
+  EMPTY_PENDING_PRESENTATION,
+  applyPendingPresentationOp,
+  createPendingInputAction,
+  createPublicationDecision,
+  mergePendingOverlays,
+  pendingAnchorFor,
+  pendingDispositionNotice,
+  sendOwnedSteer,
+} = await import('./pending-input-integration.ts');
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return {promise, resolve, reject};
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function sse(event, data) {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function streamResponse(events) {
+  return new Response(events.map(({event, data}) => sse(event, data)).join(''), {
+    headers: {'Content-Type': 'text/event-stream'},
+  });
+}
+
+const userRow = (id, text, ui) => ({id, sender: 'user', text, timestamp: 't', ...(ui === undefined ? {} : {ui})});
+const replyRow = (id, text) => ({id, sender: 'assistant', text, timestamp: 't', status: 'complete'});
+const ok = messages => ({kind: 'ok', value: {messages}, etag: undefined});
+
+let uuidSeed = 0;
+const fixedUuid = () => `00000000-0000-4000-8000-${String(++uuidSeed).padStart(12, '0')}`;
+
+/** App's state around one lifecycle: queued React updaters, the commit seam and the creation seams. */
+function createAppHarness(viewKeys) {
+  const retained = new Set(viewKeys);
+  const etags = new Map();
+  const refreshes = [];
+  const queue = [];
+  const react = {threads: {}, presentation: EMPTY_PENDING_PRESENTATION};
+  const lifecycle = createTranscriptLifecycle({
+    etags,
+    isViewRetained: key => retained.has(key),
+    onRequestRefresh: key => refreshes.push(key),
+    onPendingInputs: op =>
+      queue.push(() => {
+        react.presentation = applyPendingPresentationOp(react.presentation, op);
+      }),
+  });
+  const setThreads = updater =>
+    queue.push(() => {
+      react.threads = updater(react.threads);
+    });
+  const flushReact = () => {
+    while (queue.length > 0) {
+      queue.shift()();
+    }
+  };
+  /** What the pane renders for the view (canonical rows plus overlays), as `sender:text`. */
+  const rendered = viewKey =>
+    mergePendingOverlays(react.threads[viewKey] ?? [], react.presentation[viewKey]).map(
+      message => `${message.sender}:${message.text}`,
+    );
+  // App's commitSnapshot, pending part: one shared decision for the threads write and the overlay pruning.
+  const snapshot = (viewKey, fetchDef, options = {}) =>
+    executeTranscriptSnapshot({
+      lifecycle,
+      viewKey,
+      isCancelled: options.isCancelled ?? (() => false),
+      shouldSkip: options.shouldSkip ?? (() => false),
+      lookUpHistory: async () => {},
+      fetchSnapshot: () => fetchDef.promise,
+      prepareHistory: options.prepareHistory ?? (async () => ({ok: true})),
+      commitSnapshot: (value, applyResult, ticket) => {
+        const messages = value.messages ?? [];
+        const isPublished = createPublicationDecision(() => lifecycle.isAppliedSnapshotCurrent(ticket));
+        setThreads(current => (isPublished() ? {...current, [viewKey]: messages} : current));
+        lifecycle.reconcilePendingSnapshot(ticket, applyResult, messages, isPublished);
+      },
+    });
+  // App's submitMessage creation boundary.
+  const submit = (viewKey, text, action = createPendingInputAction({randomUUID: fixedUuid})) => {
+    const {attemptId} = lifecycle.beginRunAttempt(viewKey, {kind: 'submit'});
+    lifecycle.enqueuePendingInput(viewKey, attemptId, {
+      origin: 'initiating',
+      localId: action.localId,
+      message: {id: action.localId, sender: 'user', text, timestamp: 't'},
+      ...(action.clientMessageId === undefined ? {} : {clientMessageId: action.clientMessageId}),
+      anchor: pendingAnchorFor(react.threads[viewKey]),
+    });
+    return {attemptId, action};
+  };
+  // App's sendSteerForView.
+  const steer = (viewKey, text, send) =>
+    sendOwnedSteer({
+      lifecycle,
+      viewKey,
+      text,
+      timestamp: 't',
+      anchor: pendingAnchorFor(react.threads[viewKey]),
+      send,
+      isDefinitiveRejection: error => error instanceof WaitRequestError,
+      onUntracked: () => refreshes.push(`untracked:${viewKey}`),
+    });
+  const tokenOf = (viewKey, text) =>
+    lifecycle.getPendingInputs(viewKey)?.entries.find(entry => entry.message.text === text)?.clientMessageId;
+  return {lifecycle, react, queue, flushReact, setThreads, rendered, snapshot, submit, steer, refreshes, retained, etags, tokenOf};
+}
+
+test('initiating action: real start options carry the one token; pre-marker snapshots cannot acknowledge; metadata on/off/corrupt reconcile by exact id without duplicates', async () => {
+  for (const ui of [
+    {turnId: 'turn-1', clientMessageId: 'from-row', kind: 'user'},
+    undefined,
+    {turnId: 7, kind: 'not-a-kind', clientMessageId: '\u0000'},
+  ]) {
+    const app = createAppHarness(['root:s1']);
+    const view = 'root:s1';
+    app.setThreads(() => ({[view]: [userRow('session-user-o0', 'earlier'), replyRow('r0', 'earlier reply')]}));
+    app.flushReact();
+
+    // A snapshot begun before the submit can never apply.
+    const preSubmit = deferred();
+    const preSubmitRun = app.snapshot(view, preSubmit);
+    const {attemptId, action} = app.submit(view, 'hello');
+    assert.equal(typeof action.clientMessageId, 'string');
+    app.flushReact();
+    assert.deepEqual(app.rendered(view), ['user:earlier', 'assistant:earlier reply', 'user:hello']);
+
+    // The real start request carries that token once; the stream's markers go to the same lifecycle.
+    requests.length = 0;
+    responses.push(
+      streamResponse([
+        {event: 'run', data: {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'}},
+        {event: 'input', data: {turn_id: 'turn-1', has_message: true, message_id: 'session-user-o9', client_message_id: action.clientMessageId}},
+        {event: 'ui.message', data: {message: replyRow('turn-1', 'answer')}},
+        {event: 'completed', data: {message: replyRow('turn-1', 'answer'), committed: true}},
+        {event: 'done', data: {}},
+      ]),
+    );
+    const preMarker = deferred();
+    let preMarkerRun;
+    await streamSessionRun('root', 'hello', {
+      clientMessageId: action.clientMessageId,
+      onRun: run => {
+        app.lifecycle.bindRunTurnId(view, attemptId, run.turn_id);
+        // Begun after the submit but before the acceptance marker.
+        preMarkerRun = app.snapshot(view, preMarker);
+      },
+      onInputAccepted: event => app.lifecycle.noteInputAccepted(view, attemptId, event),
+    });
+    assert.equal(requests.length, 1);
+    assert.equal(JSON.parse(requests[0].body).client_message_id, action.clientMessageId);
+    assert.ok(app.refreshes.includes(view), 'the marker requests the view refresh');
+
+    const persisted = [
+      userRow('session-user-o0', 'earlier'),
+      replyRow('r0', 'earlier reply'),
+      userRow('session-user-o9', 'hello', ui),
+    ];
+    preSubmit.resolve(ok(persisted));
+    preMarker.resolve(ok(persisted));
+    assert.deepEqual(await preSubmitRun, {applied: false});
+    assert.deepEqual(await preMarkerRun, {applied: false});
+    app.flushReact();
+    assert.deepEqual(app.rendered(view), ['user:earlier', 'assistant:earlier reply', 'user:hello']);
+    assert.equal(app.lifecycle.getPendingInputs(view).entries.length, 1);
+
+    // Begun after the marker: the exact persisted id reconciles whatever the row's metadata says.
+    const postMarker = deferred();
+    const postRun = app.snapshot(view, postMarker);
+    postMarker.resolve(ok(persisted));
+    assert.equal((await postRun).applied, true);
+    app.flushReact();
+    assert.deepEqual(app.rendered(view), ['user:earlier', 'assistant:earlier reply', 'user:hello']);
+    assert.equal(app.lifecycle.getPendingInputs(view).entries.length, 0);
+    assert.equal(app.react.presentation[view], undefined);
+
+    // Repeated refreshes never bring a second copy back.
+    for (let index = 0; index < 3; index += 1) {
+      const again = deferred();
+      const againRun = app.snapshot(view, again);
+      again.resolve(ok(persisted));
+      await againRun;
+      app.flushReact();
+    }
+    assert.deepEqual(app.rendered(view), ['user:earlier', 'assistant:earlier reply', 'user:hello']);
+  }
+});
+
+test('equal-text local actions never share ids or tokens, and a missing random source still sends', () => {
+  const first = createPendingInputAction();
+  const second = createPendingInputAction();
+  assert.notEqual(first.localId, second.localId);
+  assert.notEqual(first.clientMessageId, second.clientMessageId);
+  assert.ok(first.clientMessageId.length <= 128);
+  const noCrypto = createPendingInputAction({randomUUID: undefined});
+  assert.equal(noCrypto.clientMessageId, undefined);
+  assert.match(noCrypto.localId, /^local-input-\d+$/);
+  const throwing = createPendingInputAction({
+    randomUUID: () => {
+      throw new Error('no entropy');
+    },
+  });
+  assert.equal(throwing.clientMessageId, undefined);
+  const invalid = createPendingInputAction({randomUUID: () => 'é'.repeat(4)});
+  assert.equal(invalid.clientMessageId, undefined);
+
+  // Without a token the action is still created and rendered, and only exact evidence can retire it.
+  const app = createAppHarness(['root:s1']);
+  const {attemptId} = app.submit('root:s1', 'no token', noCrypto);
+  app.flushReact();
+  assert.deepEqual(app.rendered('root:s1'), ['user:no token']);
+  assert.equal(app.lifecycle.getPendingInputs('root:s1').entries[0].clientMessageId, undefined);
+  assert.equal(app.lifecycle.getPendingInputs('root:s1').attemptId, attemptId);
+});
+
+test('two equal-text steers in two views: HTTP-before-SSE, SSE-before-HTTP, replay, paired final closure and write_failed', async () => {
+  const app = createAppHarness(['root:s1', 'root:s1@other']);
+  const viewA = 'root:s1';
+  const viewB = 'root:s1@other';
+  const attemptA = app.lifecycle.beginRunAttempt(viewA, {kind: 'attach', turnId: 'turn-A'}).attemptId;
+  const attemptB = app.lifecycle.beginRunAttempt(viewB, {kind: 'attach', turnId: 'turn-B'}).attemptId;
+
+  // A1: HTTP 202 first, then the SSE append evidence.
+  const postA1 = deferred();
+  const sentTokens = [];
+  const a1 = app.steer(viewA, 'same', token => {
+    sentTokens.push(token);
+    return postA1.promise;
+  });
+  // A2: same text, same clock; its SSE evidence arrives before its HTTP 202.
+  const postA2 = deferred();
+  const a2 = app.steer(viewA, 'same', token => {
+    sentTokens.push(token);
+    return postA2.promise;
+  });
+  // B: same text in another view/profile.
+  const postB = deferred();
+  const b = app.steer(viewB, 'same', () => postB.promise);
+  app.flushReact();
+  assert.deepEqual(app.rendered(viewA), ['user:same', 'user:same']);
+  assert.deepEqual(app.rendered(viewB), ['user:same']);
+  const [entryA1, entryA2] = app.lifecycle.getPendingInputs(viewA).entries;
+  assert.notEqual(entryA1.localId, entryA2.localId);
+  assert.notEqual(entryA1.clientMessageId, entryA2.clientMessageId);
+  assert.deepEqual(sentTokens, [entryA1.clientMessageId, entryA2.clientMessageId]);
+
+  postA1.resolve({turn_id: 'turn-A', pending: 1, sequence: 1});
+  await a1;
+  assert.equal(app.lifecycle.getPendingInputs(viewA).entries[0].sequence, 1);
+  app.lifecycle.noteSteer(viewA, attemptA, {
+    turn_id: 'turn-A', sequence: 1, has_message: true, message_id: 'session-user-o20',
+    client_message_id: entryA1.clientMessageId, persisted_through: 1,
+  });
+  app.lifecycle.noteSteer(viewA, attemptA, {
+    turn_id: 'turn-A', sequence: 2, has_message: true, message_id: 'session-user-o30',
+    client_message_id: entryA2.clientMessageId, persisted_through: 2,
+  });
+  postA2.resolve({turn_id: 'turn-A', pending: 1, sequence: 2});
+  await a2;
+  const joined = app.lifecycle.getPendingInputs(viewA).entries[1];
+  assert.equal(joined.sequence, 2);
+  assert.equal(joined.persistedMessageId, 'session-user-o30');
+
+  // Duplicate and older replays do not advance the generation or starve the post-marker snapshot.
+  const generation = app.lifecycle.getViewState(viewA).snapshotGeneration;
+  app.lifecycle.noteSteerState(viewA, attemptA, {turn_id: 'turn-A', persisted_through: 1, last: {sequence: 1, has_message: true, message_id: 'session-user-o20'}});
+  app.lifecycle.noteSteer(viewA, attemptA, {
+    turn_id: 'turn-A', sequence: 2, has_message: true, message_id: 'session-user-o30',
+    client_message_id: entryA2.clientMessageId, persisted_through: 2,
+  });
+  assert.equal(app.lifecycle.getViewState(viewA).snapshotGeneration, generation);
+
+  // Wrong owner: view B's events never touch view A and vice versa.
+  app.lifecycle.noteSteerState(viewA, attemptA, {turn_id: 'turn-B', closed: true, persisted_through: 0});
+  app.lifecycle.noteSteer(viewB, attemptB, {turn_id: 'turn-A', sequence: 1, has_message: true, message_id: 'x', persisted_through: 1});
+  assert.equal(app.lifecycle.getPendingInputs(viewA).steerClosed, false);
+  assert.equal(app.lifecycle.getPendingInputs(viewB).entries[0].provenPersisted, false);
+
+  const snapshotA = deferred();
+  const runA = app.snapshot(viewA, snapshotA);
+  snapshotA.resolve(ok([userRow('session-user-o20', 'same'), replyRow('r1', 'reply'), userRow('session-user-o30', 'same')]));
+  assert.equal((await runA).applied, true);
+  app.flushReact();
+  assert.deepEqual(app.rendered(viewA), ['user:same', 'assistant:reply', 'user:same']);
+  assert.equal(app.lifecycle.getPendingInputs(viewA).entries.length, 0);
+  assert.deepEqual(app.rendered(viewB), ['user:same']);
+
+  // No resurrection: replays of the retired actions create nothing.
+  app.lifecycle.noteSteer(viewA, attemptA, {
+    turn_id: 'turn-A', sequence: 1, has_message: true, message_id: 'session-user-o20',
+    client_message_id: entryA1.clientMessageId, persisted_through: 2,
+  });
+  app.lifecycle.recordSteerEnqueued(viewA, attemptA, entryA1.localId, 1);
+  app.flushReact();
+  assert.deepEqual(app.rendered(viewA), ['user:same', 'assistant:reply', 'user:same']);
+
+  // write_failed in view B is a structured negative outcome, removed at once and noticed.
+  postB.resolve({turn_id: 'turn-B', pending: 1, sequence: 1});
+  await b;
+  const tokenB = app.lifecycle.getPendingInputs(viewB).entries[0].clientMessageId;
+  const writeFailed = app.lifecycle.noteSteerDropped(viewB, attemptB, {
+    turn_id: 'turn-B', messages: [{client_message_id: tokenB, sequence: 1, write_failed: true}],
+  });
+  assert.equal(writeFailed.length, 1);
+  assert.equal(writeFailed[0].outcome, 'write_failed');
+  assert.equal(pendingDispositionNotice(writeFailed[0]).title, 'Steering message not saved');
+  app.flushReact();
+  assert.deepEqual(app.rendered(viewB), []);
+
+  // Paired final closure drops an unsaved suffix; a watermark-less close alone does not.
+  const postA3 = deferred();
+  const a3 = app.steer(viewA, 'late', () => postA3.promise);
+  postA3.resolve({turn_id: 'turn-A', pending: 1, sequence: 3});
+  await a3;
+  assert.deepEqual(app.lifecycle.noteSteerState(viewA, attemptA, {turn_id: 'turn-A', closed: true}), []);
+  app.flushReact();
+  assert.deepEqual(app.rendered(viewA).at(-1), 'user:late');
+  const dropped = app.lifecycle.noteSteerState(viewA, attemptA, {turn_id: 'turn-A', closed: true, persisted_through: 2});
+  assert.equal(dropped.length, 1);
+  assert.equal(dropped[0].outcome, 'dropped');
+  assert.equal(dropped[0].writeFailed, undefined);
+  assert.equal(pendingDispositionNotice(dropped[0]).title, 'Steering message not used');
+  app.flushReact();
+  assert.deepEqual(app.rendered(viewA), ['user:same', 'assistant:reply', 'user:same']);
+});
+
+test('both steer POST boundaries: real request token and sequence, rejection retires the bubble before the follow-up, ambiguous failure keeps it, stale results are ignored', async () => {
+  const app = createAppHarness(['root:s1']);
+  const view = 'root:s1';
+  const attemptId = app.lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 'turn-1'}).attemptId;
+
+  // The real steer request carries the action's token and its 202 sequence is recorded (queued only).
+  requests.length = 0;
+  responses.push(Response.json({steer: {turn_id: 'turn-1', pending: 1, sequence: 4}}, {status: 202}));
+  const sent = await app.steer(view, 'go left', token => steerSessionRun('root', 'go left', undefined, undefined, token));
+  const entry = app.lifecycle.getPendingInputs(view).entries[0];
+  assert.equal(JSON.parse(requests[0].body).client_message_id, entry.clientMessageId);
+  assert.equal(entry.sequence, 4);
+  assert.equal(entry.provenPersisted, false);
+  assert.deepEqual(sent.dispositions, []);
+
+  // 409 (the run is gone): the bubble is retired before the error reaches the caller, which then starts
+  // the follow-up turn exactly like App's fallback — one bubble, not two.
+  responses.push(Response.json({error: 'no run'}, {status: 409}));
+  await app.steer(view, 'follow me', token => steerSessionRun('root', 'follow me', undefined, undefined, token)).catch(error => {
+    assert.ok(error instanceof WaitRequestError);
+    assert.equal(error.status, 409);
+    assert.equal(app.lifecycle.getPendingInputs(view).entries.some(item => item.message.text === 'follow me'), false);
+    app.submit(view, 'follow me');
+  });
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:follow me']);
+
+  // An ambiguous failure (timeout/network) keeps the bubble pending.
+  const followAttempt = app.lifecycle.getViewState(view).activeAttempt.attemptId;
+  app.lifecycle.bindRunTurnId(view, followAttempt, 'turn-2');
+  await app.steer(view, 'maybe', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))).catch(() => {});
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:follow me', 'user:maybe']);
+
+  // Late 202 and late rejection after the view was reset touch nothing (no resurrection).
+  const late202 = deferred();
+  const lateReject = deferred();
+  const lateOk = app.steer(view, 'late ok', () => late202.promise);
+  const lateErr = app.steer(view, 'late err', () => lateReject.promise).catch(() => {});
+  app.lifecycle.resetView(view);
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), []);
+  const replacement = app.submit(view, 'replacement');
+  late202.resolve({turn_id: 'turn-2', pending: 1, sequence: 1});
+  lateReject.reject(new WaitRequestError(404, 'gone'));
+  await lateOk;
+  await lateErr;
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:replacement']);
+  assert.equal(app.lifecycle.getPendingInputs(view).attemptId, replacement.attemptId);
+  assert.equal(app.lifecycle.getPendingInputs(view).entries.length, 1);
+
+  // Without an owned non-terminal attempt the request goes out as before, untracked, and refreshes.
+  const plain = createAppHarness(['root:s2']);
+  let token = 'unset';
+  await plain.steer('root:s2', 'untracked', value => {
+    token = value;
+    return Promise.resolve({turn_id: 'turn-9', pending: 1, sequence: 1});
+  });
+  assert.equal(token, undefined);
+  assert.deepEqual(plain.refreshes, ['untracked:root:s2']);
+  plain.flushReact();
+  assert.deepEqual(plain.rendered('root:s2'), []);
+  // Same once the owned attempt has its terminal: no new bubble joins a finished run.
+  plain.lifecycle.beginRunAttempt('root:s2', {kind: 'attach', turnId: 'turn-9'});
+  plain.lifecycle.noteRunTerminal('root:s2', undefined, {outcome: 'completed'});
+  assert.equal(plain.lifecycle.steerableAttempt('root:s2'), undefined);
+  void attemptId;
+});
+
+test('initiating failure: only a definitive start rejection removes the bubble; provider failure, lost markers, disconnect and late failures do not', async () => {
+  // A non-retryable start response is a typed rejection with the server's message.
+  responses.push(Response.json({error: 'bad input'}, {status: 400}));
+  await assert.rejects(streamSessionRun('root', 'x'), error => {
+    assert.ok(error instanceof RunStartRejectedError);
+    assert.equal(error.status, 400);
+    assert.equal(error.message, 'bad input');
+    return true;
+  });
+  // A failure reported by the run stream is not one.
+  responses.push(
+    streamResponse([
+      {event: 'run', data: {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'}},
+      {event: 'error', data: {message: 'provider failed'}},
+    ]),
+  );
+  await assert.rejects(streamSessionRun('root', 'x'), error => !(error instanceof RunStartRejectedError));
+
+  // App's catch: the rejection removes the not-yet-proven bubble.
+  const rejected = createAppHarness(['root:s1']);
+  const first = rejected.submit('root:s1', 'refused');
+  const disposition = rejected.lifecycle.failPendingInputRequest('root:s1', first.attemptId, first.action.localId, 'bad input');
+  assert.equal(disposition.outcome, 'request_failed');
+  assert.equal(pendingDispositionNotice(disposition), undefined);
+  rejected.flushReact();
+  assert.deepEqual(rejected.rendered('root:s1'), []);
+
+  // Accepted, then the provider failed: a late request failure cannot remove a proven-persisted action;
+  // the post-terminal snapshot reconciles it by its exact id.
+  const accepted = createAppHarness(['root:s1']);
+  const run = accepted.submit('root:s1', 'saved');
+  accepted.lifecycle.bindRunTurnId('root:s1', run.attemptId, 'turn-1');
+  accepted.lifecycle.noteInputAccepted('root:s1', run.attemptId, {turn_id: 'turn-1', has_message: true, message_id: 'session-user-o4'});
+  assert.equal(accepted.lifecycle.failPendingInputRequest('root:s1', run.attemptId, run.action.localId), undefined);
+  accepted.lifecycle.noteRunTerminal('root:s1', run.attemptId, {outcome: 'failed'});
+  const after = deferred();
+  const afterRun = accepted.snapshot('root:s1', after);
+  after.resolve(ok([userRow('session-user-o4', 'saved')]));
+  await afterRun;
+  accepted.flushReact();
+  assert.deepEqual(accepted.rendered('root:s1'), ['user:saved']);
+
+  // Old server (no markers at all) and a provider failure: the post-terminal snapshot is authoritative
+  // and takes over; there is no duplicate and nothing was guessed from text.
+  for (const outcome of ['failed', 'completed', 'aborted', 'unknown']) {
+    const legacy = createAppHarness(['root:s1']);
+    const legacyRun = legacy.submit('root:s1', 'old server');
+    legacy.lifecycle.bindRunTurnId('root:s1', legacyRun.attemptId, 'turn-1');
+    // A pre-terminal snapshot (an attached-like refresh) keeps it: no evidence yet.
+    const before = deferred();
+    const beforeRun = legacy.snapshot('root:s1', before);
+    before.resolve(ok([userRow('session-user-o2', 'old server')]));
+    await beforeRun;
+    legacy.flushReact();
+    assert.deepEqual(legacy.rendered('root:s1'), ['user:old server', 'user:old server']);
+    legacy.lifecycle.noteRunTerminal('root:s1', legacyRun.attemptId, {outcome});
+    const terminal = deferred();
+    const terminalRun = legacy.snapshot('root:s1', terminal);
+    terminal.resolve(ok([userRow('session-user-o2', 'old server'), replyRow('r2', 'answer')]));
+    await terminalRun;
+    legacy.flushReact();
+    assert.deepEqual(legacy.rendered('root:s1'), ['user:old server', 'assistant:answer'], outcome);
+  }
+
+  // Lost acceptance plus a disconnect: the server run may go on, so the bubble stays pending.
+  const lost = createAppHarness(['root:s1']);
+  const lostRun = lost.submit('root:s1', 'unknown fate');
+  lost.lifecycle.bindRunTurnId('root:s1', lostRun.attemptId, 'turn-1');
+  lost.lifecycle.noteRunTerminal('root:s1', lostRun.attemptId, {outcome: 'disconnected'});
+  const disconnected = deferred();
+  const disconnectedRun = lost.snapshot('root:s1', disconnected);
+  disconnected.resolve(ok([]));
+  await disconnectedRun;
+  lost.flushReact();
+  assert.deepEqual(lost.rendered('root:s1'), ['user:unknown fate']);
+});
+
+test('snapshot pipeline: 304, error, abort, dependent-history failure and stale tickets never retire; exact id without UI does; text never matches', async () => {
+  const app = createAppHarness(['root:s1']);
+  const view = 'root:s1';
+  const attemptId = app.lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 'turn-1'}).attemptId;
+  const pending = deferred();
+  const steering = app.steer(view, 'steer', () => pending.promise);
+  pending.resolve({turn_id: 'turn-1', pending: 1, sequence: 1});
+  await steering;
+  app.lifecycle.noteSteer(view, attemptId, {turn_id: 'turn-1', sequence: 1, has_message: true, message_id: 'session-user-o5', persisted_through: 1});
+  const persisted = [userRow('session-user-o5', 'steer')];
+
+  const notModified = deferred();
+  const notModifiedRun = app.snapshot(view, notModified);
+  notModified.resolve({kind: 'not_modified'});
+  await notModifiedRun;
+  const failing = deferred();
+  const failingRun = app.snapshot(view, failing);
+  failing.reject(new Error('offline'));
+  await assert.rejects(failingRun);
+  let cancelled = false;
+  const aborted = deferred();
+  const abortedRun = app.snapshot(view, aborted, {isCancelled: () => cancelled});
+  cancelled = true;
+  aborted.resolve(ok(persisted));
+  await abortedRun;
+  const history = deferred();
+  const historyRun = app.snapshot(view, history, {prepareHistory: async () => ({ok: false})});
+  history.resolve(ok(persisted));
+  await historyRun;
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:steer']);
+  assert.equal(app.lifecycle.getPendingInputs(view).entries.length, 1);
+
+  // Same text under another id is never the action's row: only the exact persisted id reconciles it.
+  const textOnly = deferred();
+  const textOnlyRun = app.snapshot(view, textOnly);
+  textOnly.resolve(ok([userRow('session-user-o1', 'steer'), userRow('session-user-o5', 'steer')]));
+  await textOnlyRun;
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:steer', 'user:steer']);
+  assert.equal(app.lifecycle.getPendingInputs(view).entries.length, 0);
+});
+
+test('delayed React publication: a rejected canonical write keeps the retired bubble; a later steer survives; the two updaters always agree', async () => {
+  const app = createAppHarness(['root:s1']);
+  const view = 'root:s1';
+  const attemptId = app.lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 'turn-1'}).attemptId;
+  const first = deferred();
+  const firstSteer = app.steer(view, 'one', () => first.promise);
+  first.resolve({turn_id: 'turn-1', pending: 1, sequence: 1});
+  await firstSteer;
+  app.lifecycle.noteSteer(view, attemptId, {turn_id: 'turn-1', sequence: 1, has_message: true, message_id: 'session-user-o1', persisted_through: 1});
+  app.flushReact();
+
+  // The snapshot is computed (and the action retired in the lifecycle), but React runs the updaters
+  // only after a newer marker and a newer steer: the canonical write is rejected by its ticket check.
+  const fetched = deferred();
+  const run = app.snapshot(view, fetched);
+  fetched.resolve(ok([userRow('session-user-o1', 'one')]));
+  assert.equal((await run).applied, true);
+  assert.equal(app.lifecycle.getPendingInputs(view).entries.length, 0);
+  const second = deferred();
+  const secondSteer = app.steer(view, 'two', () => second.promise);
+  app.lifecycle.noteSteerState(view, attemptId, {turn_id: 'turn-1', persisted_through: 1, last: {sequence: 1, has_message: true, message_id: 'session-user-o1'}, closed: false});
+  app.lifecycle.noteSteer(view, attemptId, {turn_id: 'turn-1', sequence: 9, has_message: false, persisted_through: 1});
+  app.flushReact();
+  assert.equal(app.react.threads[view], undefined, 'the stale canonical write was rejected');
+  assert.deepEqual(app.rendered(view), ['user:one', 'user:two'], 'neither bubble is lost');
+
+  // The next published snapshot prunes the retired bubble exactly once; the newer one stays.
+  const next = deferred();
+  const nextRun = app.snapshot(view, next);
+  next.resolve(ok([userRow('session-user-o1', 'one')]));
+  await nextRun;
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:one', 'user:two']);
+  assert.deepEqual(app.react.presentation[view].items.map(item => item.message.text), ['two']);
+  assert.deepEqual(app.react.threads[view].map(row => row.id), ['session-user-o1']);
+  second.resolve({turn_id: 'turn-1', pending: 1, sequence: 2});
+  await secondSteer;
+
+  // Eager threads updater at enqueue, overlay updater after a newer marker: still one decision.
+  const eager = createAppHarness(['root:s1']);
+  const eagerAttempt = eager.lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 'turn-1'}).attemptId;
+  const eagerPost = deferred();
+  const eagerSteer = eager.steer(view, 'eager', () => eagerPost.promise);
+  eagerPost.resolve({turn_id: 'turn-1', pending: 1, sequence: 1});
+  await eagerSteer;
+  eager.lifecycle.noteSteer(view, eagerAttempt, {turn_id: 'turn-1', sequence: 1, has_message: true, message_id: 'session-user-o1', persisted_through: 1});
+  eager.flushReact();
+  const eagerFetch = deferred();
+  const eagerRun = eager.snapshot(view, eagerFetch);
+  eagerFetch.resolve(ok([userRow('session-user-o1', 'eager')]));
+  await eagerRun;
+  // React computes the first (threads) updater eagerly, before the newer marker.
+  eager.queue.shift()();
+  eager.lifecycle.noteSteer(view, eagerAttempt, {turn_id: 'turn-1', sequence: 2, has_message: false, persisted_through: 2});
+  eager.flushReact();
+  assert.deepEqual(eager.rendered(view), ['user:eager']);
+
+  // A new attempt queued behind a delayed commit: the old attempt's retired bubble waits for canonical
+  // rows; nothing of the old attempt is recreated, and the new attempt's bubble is kept.
+  const handoff = createAppHarness(['root:s1']);
+  const old = handoff.submit(view, 'old');
+  handoff.lifecycle.bindRunTurnId(view, old.attemptId, 'turn-1');
+  handoff.lifecycle.noteInputAccepted(view, old.attemptId, {turn_id: 'turn-1', has_message: true, message_id: 'session-user-o1'});
+  const oldFetch = deferred();
+  const oldRun = handoff.snapshot(view, oldFetch);
+  oldFetch.resolve(ok([userRow('session-user-o1', 'old')]));
+  await oldRun;
+  handoff.submit(view, 'new');
+  handoff.flushReact();
+  assert.deepEqual(handoff.rendered(view), ['user:old', 'user:new']);
+  assert.equal(handoff.lifecycle.getPendingInputs(view).entries.length, 1);
+});
+
+test('attached views keep merging steers after hydration; client-owned runs stay skipped until the terminal refresh consumes the merge; page/hydration/list writes acknowledge nothing', async () => {
+  // The accepted load policy is unchanged.
+  assert.equal(shouldSkipTranscriptLoad({sessionId: 'v', activeRunSessionId: 'v', attachedRunSessionId: null, transcriptHydrated: true}), true);
+  assert.equal(shouldSkipTranscriptLoad({sessionId: 'v', activeRunSessionId: 'v', attachedRunSessionId: 'v', transcriptHydrated: true}), false);
+
+  const app = createAppHarness(['root:s1']);
+  const view = 'root:s1';
+  const attemptId = app.lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 'turn-1'}).attemptId;
+  const hydrate = deferred();
+  const hydrateRun = app.snapshot(view, hydrate);
+  hydrate.resolve(ok([userRow('session-user-o0', 'start'), replyRow('r0', 'partial reply')]));
+  await hydrateRun;
+  app.flushReact();
+  const post = deferred();
+  const steering = app.steer(view, 'adjust', () => post.promise);
+  post.resolve({turn_id: 'turn-1', pending: 1, sequence: 1});
+  await steering;
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:start', 'assistant:partial reply', 'user:adjust']);
+
+  // Older-page prepend, full-message hydration and a list write are not full snapshots.
+  app.setThreads(current => ({...current, [view]: [userRow('session-user-o-old', 'older'), ...current[view]]}));
+  app.setThreads(current => ({...current, [view]: current[view].map(row => (row.id === 'r0' ? {...row, text: 'partial reply (full)'} : row))}));
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:older', 'user:start', 'assistant:partial reply (full)', 'user:adjust']);
+  app.setThreads(current => ({...current, [view]: [...current[view], replyRow('r1', 'more'), userRow('session-user-o9', 'adjust')]}));
+  app.flushReact();
+  assert.equal(app.lifecycle.getPendingInputs(view).entries.length, 1, 'a list write does not acknowledge');
+
+  // The continued configured snapshot after the steer's append evidence reconciles it.
+  app.lifecycle.noteSteer(view, attemptId, {turn_id: 'turn-1', sequence: 1, has_message: true, message_id: 'session-user-o9', persisted_through: 1});
+  const continued = deferred();
+  const continuedRun = app.snapshot(view, continued);
+  continued.resolve(ok([userRow('session-user-o0', 'start'), replyRow('r0', 'partial reply'), replyRow('r1', 'more'), userRow('session-user-o9', 'adjust')]));
+  await continuedRun;
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:start', 'assistant:partial reply', 'assistant:more', 'user:adjust']);
+
+  // Client-owned run: no snapshot runs while active (skip policy); a reply appended locally stays after
+  // the bubble; the terminal barrier's refresh consumes the merge.
+  const owned = createAppHarness(['root:s2']);
+  owned.setThreads(() => ({'root:s2': [userRow('session-user-o0', 'before'), replyRow('r0', 'before reply')]}));
+  owned.flushReact();
+  const submitted = owned.submit('root:s2', 'question');
+  owned.lifecycle.bindRunTurnId('root:s2', submitted.attemptId, 'turn-5');
+  owned.lifecycle.noteInputAccepted('root:s2', submitted.attemptId, {turn_id: 'turn-5', has_message: true, message_id: 'session-user-o7', client_message_id: submitted.action.clientMessageId});
+  const skipped = await owned.snapshot('root:s2', deferred(), {shouldSkip: () => true});
+  assert.deepEqual(skipped, {applied: false});
+  owned.setThreads(current => ({...current, 'root:s2': [...current['root:s2'], replyRow('turn-5', 'answer')]}));
+  owned.flushReact();
+  assert.deepEqual(owned.rendered('root:s2'), ['user:before', 'assistant:before reply', 'user:question', 'assistant:answer']);
+  owned.refreshes.length = 0;
+  owned.lifecycle.noteRunTerminal('root:s2', submitted.attemptId, {outcome: 'completed', retainPartialContent: false});
+  assert.deepEqual(owned.refreshes, ['root:s2']);
+  const terminal = deferred();
+  const terminalRun = owned.snapshot('root:s2', terminal);
+  terminal.resolve(ok([userRow('session-user-o0', 'before'), replyRow('r0', 'before reply'), userRow('session-user-o7', 'question'), replyRow('resp-1', 'answer')]));
+  await terminalRun;
+  owned.flushReact();
+  assert.deepEqual(owned.rendered('root:s2'), ['user:before', 'assistant:before reply', 'user:question', 'assistant:answer']);
+  assert.equal(owned.react.presentation['root:s2'], undefined);
+});
+
+test('reset, compaction, disposal/reopen clear only their view; late callbacks never recreate; long replay keeps state bounded', async () => {
+  const app = createAppHarness(['root:s1', 'root:s2']);
+  const other = app.submit('root:s2', 'other view');
+  app.flushReact();
+
+  // Reset.
+  let run = app.submit('root:s1', 'reset me');
+  app.flushReact();
+  app.lifecycle.resetView('root:s1');
+  app.lifecycle.noteInputAccepted('root:s1', run.attemptId, {turn_id: 'turn-1', has_message: true, message_id: 'x'});
+  assert.equal(app.lifecycle.recordSteerEnqueued('root:s1', run.attemptId, run.action.localId, 1).length, 0);
+  assert.equal(app.lifecycle.failPendingInputRequest('root:s1', run.attemptId, run.action.localId), undefined);
+  assert.equal(app.lifecycle.enqueuePendingInput('root:s1', run.attemptId, {origin: 'steer', localId: 'late', message: userRow('late', 'late'), anchor: {kind: 'end'}}), false);
+  app.flushReact();
+  assert.deepEqual(app.rendered('root:s1'), []);
+  assert.deepEqual(app.rendered('root:s2'), ['user:other view']);
+
+  // Successful compaction invalidation.
+  run = app.submit('root:s1', 'compact me');
+  app.flushReact();
+  const compaction = await runOwnedViewOperation({
+    lifecycle: app.lifecycle,
+    viewKey: 'root:s1',
+    invalidateOnEntry: false,
+    perform: async () => 'done',
+    invalidateOn: outcome => outcome.ok,
+  });
+  assert.equal(compaction.owned, true);
+  app.flushReact();
+  assert.deepEqual(app.rendered('root:s1'), []);
+  assert.equal(app.lifecycle.getPendingInputs('root:s1'), undefined);
+
+  // Disposal and reopen.
+  run = app.submit('root:s1', 'close me');
+  app.flushReact();
+  app.retained.delete('root:s1');
+  app.lifecycle.disposeViews(['root:s1']);
+  app.retained.add('root:s1');
+  app.lifecycle.noteSteer('root:s1', run.attemptId, {turn_id: 'turn-1', sequence: 1, has_message: true, message_id: 'y', persisted_through: 1});
+  app.flushReact();
+  assert.deepEqual(app.rendered('root:s1'), []);
+  assert.deepEqual(app.rendered('root:s2'), ['user:other view']);
+  assert.equal(app.lifecycle.getPendingInputs('root:s2').attemptId, other.attemptId);
+
+  // A long run with many markers and replays keeps only compact progress.
+  const attemptId = app.lifecycle.beginRunAttempt('root:s1', {kind: 'attach', turnId: 'turn-long'}).attemptId;
+  for (let sequence = 1; sequence <= 300; sequence += 1) {
+    app.lifecycle.noteSteer('root:s1', attemptId, {turn_id: 'turn-long', sequence, has_message: true, message_id: `m${sequence}`, persisted_through: sequence});
+    app.lifecycle.noteSteerState('root:s1', attemptId, {turn_id: 'turn-long', persisted_through: sequence - 1});
+    app.lifecycle.noteSteerDropped('root:s1', attemptId, {turn_id: 'turn-long', messages: [{sequence: sequence + 1000, client_message_id: `t${sequence}`}]});
+  }
+  const state = app.lifecycle.getPendingInputs('root:s1');
+  assert.equal(state.entries.length, 0);
+  assert.equal(Object.keys(state.bufferedMarkersBySequence).length, 0);
+  assert.equal(Object.keys(state.droppedBySequence).length, 0);
+  assert.equal(state.persistedThrough, 300);
+  const generation = app.lifecycle.getViewState('root:s1').snapshotGeneration;
+  app.lifecycle.noteSteerState('root:s1', attemptId, {turn_id: 'turn-long', persisted_through: 300});
+  assert.equal(app.lifecycle.getViewState('root:s1').snapshotGeneration, generation);
+  app.flushReact();
+  assert.equal(Object.keys(app.react.presentation).sort().join(','), 'root:s2');
+});
+
+test('presentation merge: anchors keep the bubble next to the row it followed, prepends do not move it, and a vanished anchor goes last', () => {
+  const rows = [userRow('a', 'a'), replyRow('b', 'b')];
+  let state = EMPTY_PENDING_PRESENTATION;
+  state = applyPendingPresentationOp(state, {kind: 'add', viewKey: 'v', localId: 'l1', message: userRow('l1', 'one'), anchor: pendingAnchorFor(rows)});
+  state = applyPendingPresentationOp(state, {kind: 'add', viewKey: 'v', localId: 'l1', message: userRow('l1', 'dup'), anchor: {kind: 'end'}});
+  state = applyPendingPresentationOp(state, {kind: 'add', viewKey: 'v', localId: 'l2', message: userRow('l2', 'two'), anchor: pendingAnchorFor(rows)});
+  const ids = list => mergePendingOverlays(list, state.v).map(row => row.id);
+  assert.deepEqual(ids(rows), ['a', 'b', 'l1', 'l2']);
+  assert.deepEqual(ids([userRow('z', 'z'), ...rows, replyRow('c', 'c')]), ['z', 'a', 'b', 'l1', 'l2', 'c']);
+  assert.deepEqual(ids([userRow('q', 'q')]), ['q', 'l1', 'l2']);
+  assert.deepEqual(pendingAnchorFor([]), {kind: 'start'});
+  assert.deepEqual(pendingAnchorFor(undefined), {kind: 'end'});
+  state = applyPendingPresentationOp(state, {kind: 'add', viewKey: 'w', localId: 'l3', message: userRow('l3', 'first'), anchor: {kind: 'start'}});
+  assert.deepEqual(mergePendingOverlays([replyRow('r', 'r')], state.w).map(row => row.id), ['l3', 'r']);
+  // Unchanged ops keep identity (no re-render).
+  assert.equal(applyPendingPresentationOp(state, {kind: 'remove', viewKey: 'v', localIds: ['nope']}), state);
+  assert.equal(applyPendingPresentationOp(state, {kind: 'canonical', viewKey: 'none', ordinal: 3, retiredLocalIds: [], isPublished: () => true}), state);
+  // The shared decision is evaluated once.
+  let calls = 0;
+  const decide = createPublicationDecision(() => {
+    calls += 1;
+    return calls === 1;
+  });
+  assert.equal(decide(), true);
+  assert.equal(decide(), true);
+  assert.equal(calls, 1);
+});
+
+test('App wiring (source, supplementary): one creation per action, both callbacks chains, both steer boundaries, shared publication decision, render merge', () => {
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
+  const pane = readFileSync(new URL('./components/ViewPane.tsx', import.meta.url), 'utf8');
+  const hook = readFileSync(new URL('./use-active-transcript.ts', import.meta.url), 'utf8');
+  const between = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+
+  const submit = between('const submitMessage = useCallback(', 'const attachToRun = useCallback(');
+  assert.equal((submit.match(/createPendingInputAction\(\)/g) ?? []).length, 1);
+  assert.equal((submit.match(/lifecycle\.enqueuePendingInput\(/g) ?? []).length, 1);
+  assert.match(submit, /clientMessageId: inputAction\.clientMessageId/);
+  assert.equal(/\[\.\.\.\(current\[sessionId\] \?\? \[\]\), userMessage\]/.test(submit), false, 'no canonical splice');
+  assert.match(submit, /if \(error instanceof RunStartRejectedError\) \{\s*lifecycle\.failPendingInputRequest\(/);
+  assert.equal((app.match(/failPendingInputRequest\(/g) ?? []).length, 1);
+  const attach = between('const attachToRun = useCallback(', 'const activateView = useCallback(');
+  for (const chain of [submit, attach]) {
+    for (const [callback, method] of [
+      ['onInputAccepted', 'noteInputAccepted'],
+      ['onSteer', 'noteSteer'],
+      ['onSteerState', 'noteSteerState'],
+      ['onSteerDropped', 'noteSteerDropped'],
+    ]) {
+      assert.match(chain, new RegExp(`${callback}: event => \\{\\s*if \\(isOwnedStreamCallback\\(\\)\\) \\{[\\s\\S]*?lifecycle\\.${method}\\(sessionId, attemptId, event\\)`));
+    }
+  }
+
+  // Both steer POSTs go through the one seam; the normal wait release posts no steer and makes no bubble.
+  assert.equal((app.match(/steerSessionRun\(/g) ?? []).length, 1);
+  assert.match(between('const sendSteerForView = useCallback(', 'const followUpWaitForView'), /sendOwnedSteer\(\{[\s\S]*steerSessionRun\(sessionRef, text, profile, signal, clientMessageId\)/);
+  assert.match(between('const steerWaitForView = useCallback(', 'const releaseWaitForView'), /void sendSteerForView\(viewKey, target\.title, session\.sessionRef, steerMessage, profile, signal\)/);
+  const release = between('const releaseWaitForView = useCallback(', 'const activeSessionIdRef');
+  assert.match(release, /error\.status === 409 &&[\s\S]*await sendSteerForView\(/);
+  assert.equal(release.indexOf('sendSteerForView(') > release.indexOf('releaseSessionRunWait('), true);
+
+  const commit = between('commitSnapshot: (snapshot, applyResult, ticket, commitHistory) => {', 'const loadTranscript = ');
+  assert.match(commit, /const isPublished = createPublicationDecision\(\(\) => lifecycle\.isAppliedSnapshotCurrent\(ticket\)\);\s*setThreads\(current => \{\s*if \(!isPublished\(\)\)/);
+  assert.match(commit, /lifecycle\.reconcilePendingSnapshot\(ticket, applyResult, messages, isPublished\);/);
+  assert.match(app, /onPendingInputs: op =>\s*setPendingInputPresentation\(current => applyPendingPresentationOp\(current, op\)\)/);
+  assert.match(app, /pendingInputs=\{pendingInputPresentation\}/);
+  assert.match(pane, /pendingInputs,\s*historyBlocks,\s*viewKey,/);
+  assert.match(hook, /mergePendingOverlays\(canonicalMessages, pendingView\)/);
+});

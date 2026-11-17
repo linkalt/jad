@@ -2016,6 +2016,21 @@ export class WaitRequestError extends Error {
   }
 }
 
+/**
+ * The server answered the initial `POST /run` with a non-retryable error status: the run was not started
+ * and its input was not stored. Only that response raises it; network, stream, reconnect and provider
+ * failures stay plain errors because the input may already be stored. The message is the server's.
+ */
+export class RunStartRejectedError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'RunStartRejectedError';
+    this.status = status;
+  }
+}
+
 export interface StreamSessionRunOptions {
   /** Model identifier selected for the new run. */
   model?: string;
@@ -2748,7 +2763,7 @@ export async function streamSessionRun(
   if (!response.ok) {
     const error = await readError(response);
     if (!isRetryableRunStreamStatus(response.status)) {
-      throw new Error(error);
+      throw new RunStartRejectedError(response.status, error);
     }
     return reconnectRunStream(
       sessionId,

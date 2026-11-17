@@ -3,10 +3,40 @@
  * @input Per-view run lifecycle events, snapshot ETags, retention checks, and async snapshot/history loaders
  * @output Single-owner TranscriptLifecycle coordinator, executeTranscriptSnapshot orchestration, and the
  *   destructive-operation, run-cleanup, detach, quiet-stream and transcript-drain seams consumed by App
- * @position Step 15 lifecycle/ticket/ETag/refresh integration seam (exposes Step 16 merge/handoff state)
+ * @position Step 15 lifecycle/ticket/ETag/refresh integration seam; since Step 16 also the sole owner of
+ *   pending initiating/steering input bookkeeping (same attempts, frontiers and incarnations), publishing
+ *   presentation ops through `onPendingInputs`. Assistant handoff is not activated here.
  */
 
 import type {ConditionalResult, SessionRunState} from './api.ts';
+import type {MessageRecord} from './app-types.ts';
+import type {
+  RunInputAcceptedEvent,
+  RunSteerDroppedEvent,
+  RunSteerEvent,
+  RunSteerStateEvent,
+} from './message-annotations.ts';
+import type {PendingOverlayAnchor, PendingPresentationOp} from './pending-input-integration.ts';
+import {
+  EMPTY_PENDING_RUN_INPUTS_STATE,
+  applyInputAcceptedMarker,
+  applySteerDroppedMarker,
+  applySteerMarker,
+  applySteerStateMarker,
+  beginPendingRunAttempt,
+  bindPendingRunTurnId,
+  clearPendingInputsForView,
+  enqueuePendingInitiatingInput,
+  enqueuePendingSteerInput,
+  failPendingInputRequest,
+  reconcilePendingInputs,
+  recordSteerEnqueued,
+  type MarkerApplyResult,
+  type PendingInputDisposition,
+  type PendingInputOrigin,
+  type PendingRunInputsState,
+  type ViewPendingInputsState,
+} from './pending-run-inputs.ts';
 import {snapshotEndsLocalRun} from './session-run-status.ts';
 import {forgetSnapshotEtags, rememberSnapshotEtag} from './snapshot-etags.ts';
 import {
@@ -19,10 +49,14 @@ import {
   disposeView,
   isSnapshotTicketCurrent,
   needsUnconditionalSnapshot,
+  noteAcceptedInput,
   noteRunTerminal,
+  noteSteerEvent,
+  noteSteerStateEvent,
   resetView,
   type BeginRunAttemptResult,
   type BindRunTurnIdResult,
+  type MarkerProgressResult,
   type RunAttemptKind,
   type RunTerminalOutcome,
   type SnapshotApplyResult,
@@ -38,6 +72,21 @@ export interface TranscriptLifecycleOptions {
   readonly etags?: Map<string, string>;
   readonly isViewRetained: (viewKey: string) => boolean;
   readonly onRequestRefresh?: (viewKey: string) => void;
+  /**
+   * Receives every pending-input presentation change in lifecycle order (attempt on a new attempt; clear on
+   * reset or disposal; add on action creation; remove on a failure/drop disposition; canonical on snapshot
+   * commit).
+   */
+  readonly onPendingInputs?: (op: PendingPresentationOp) => void;
+}
+
+/** One real local user action, registered once at its creation boundary. */
+export interface PendingInputCreation {
+  readonly origin: PendingInputOrigin;
+  readonly localId: string;
+  readonly message: MessageRecord;
+  readonly clientMessageId?: string;
+  readonly anchor: PendingOverlayAnchor;
 }
 
 export interface ListWriteGuard {
@@ -138,16 +187,100 @@ export interface TranscriptLifecycle {
     ticket: SnapshotRequestTicket,
     outcome: 'not_modified' | 'error' | 'aborted',
   ): SnapshotNonSuccessResult;
+  /** The retained, current attempt a new steering action may join; none once the attempt is terminal. */
+  steerableAttempt(viewKey: string): number | undefined;
+  getPendingInputs(viewKey: string): ViewPendingInputsState | undefined;
+  /** Creation-only: registers one local action of the current attempt; false when not owned or a duplicate. */
+  enqueuePendingInput(viewKey: string, attemptId: number, input: PendingInputCreation): boolean;
+  /** HTTP 202 for a steer: enqueue sequence only, never persistence. */
+  recordSteerEnqueued(
+    viewKey: string,
+    attemptId: number,
+    localId: string,
+    sequence: number | undefined,
+  ): readonly PendingInputDisposition[];
+  /** A definitive HTTP rejection of the action's own request; proven-persisted actions are kept. */
+  failPendingInputRequest(
+    viewKey: string,
+    attemptId: number,
+    localId: string,
+    reason?: string,
+  ): PendingInputDisposition | undefined;
+  noteInputAccepted(
+    viewKey: string,
+    attemptId: number,
+    event: RunInputAcceptedEvent,
+  ): readonly PendingInputDisposition[];
+  noteSteer(viewKey: string, attemptId: number, event: RunSteerEvent): readonly PendingInputDisposition[];
+  noteSteerState(
+    viewKey: string,
+    attemptId: number,
+    event: RunSteerStateEvent,
+  ): readonly PendingInputDisposition[];
+  noteSteerDropped(
+    viewKey: string,
+    attemptId: number,
+    event: RunSteerDroppedEvent,
+  ): readonly PendingInputDisposition[];
+  /**
+   * Reconciles the view's pending actions with the canonical rows of the snapshot just applied under
+   * `ticket` (its fixed captured frontier and attempt), hands a finished attempt's remaining actions to a
+   * post-terminal snapshot, and publishes the result with `isPublished` (the commit's shared decision).
+   */
+  reconcilePendingSnapshot(
+    ticket: SnapshotRequestTicket,
+    applyResult: SnapshotApplyResult,
+    canonicalMessages: readonly MessageRecord[],
+    isPublished: () => boolean,
+  ): readonly string[];
 }
 
 export function createTranscriptLifecycle(
   options: TranscriptLifecycleOptions,
 ): TranscriptLifecycle {
   let state: TranscriptSnapshotState = EMPTY_TRANSCRIPT_SNAPSHOT_STATE;
+  let pending: PendingRunInputsState = EMPTY_PENDING_RUN_INPUTS_STATE;
   const etags = options.etags ?? new Map<string, string>();
   const lastAppliedByView = new Map<string, SnapshotApplyResult>();
 
   const isRetained = (viewKey: string): boolean => options.isViewRetained(viewKey);
+  const emit = (op: PendingPresentationOp): void => options.onPendingInputs?.(op);
+  const clearPending = (viewKey: string): void => {
+    pending = clearPendingInputsForView(pending, viewKey);
+    emit({kind: 'clear', viewKey});
+  };
+  const emitRemovals = (
+    viewKey: string,
+    dispositions: readonly PendingInputDisposition[],
+  ): void => {
+    if (dispositions.length > 0) {
+      emit({kind: 'remove', viewKey, localIds: dispositions.map(disposition => disposition.localId)});
+    }
+  };
+  const ownsAttempt = (viewKey: string, attemptId: number): boolean =>
+    isRetained(viewKey) && state.views[viewKey]?.activeAttempt?.attemptId === attemptId;
+  // One marker: its snapshot-state transition once, then the pending transition with the frontier that
+  // transition returned (never a later one), then ETag/refresh per their results.
+  const applyMarker = (
+    viewKey: string,
+    progress: MarkerProgressResult,
+    applyPending: (frontier: number) => MarkerApplyResult,
+  ): readonly PendingInputDisposition[] => {
+    if (progress.ignored) {
+      return [];
+    }
+    state = progress.state;
+    if (progress.clearEtag) {
+      etags.delete(viewKey);
+    }
+    const applied = applyPending(progress.frontier);
+    pending = applied.state;
+    emitRemovals(viewKey, applied.dispositions);
+    if (progress.requestRefresh || applied.legacyRefreshHint) {
+      options.onRequestRefresh?.(viewKey);
+    }
+    return applied.dispositions;
+  };
 
   const lifecycle: TranscriptLifecycle = {
     getState: () => state,
@@ -240,6 +373,13 @@ export function createTranscriptLifecycle(
       if (result.clearEtag || attemptOptions.kind === 'submit') {
         etags.delete(viewKey);
       }
+      // The same attempt owns the view's pending actions; an earlier attempt's overlays are replaced.
+      pending = beginPendingRunAttempt(pending, {
+        viewKey,
+        attemptId: result.attemptId,
+        ...(attemptOptions.turnId === undefined ? {} : {turnId: attemptOptions.turnId}),
+      });
+      emit({kind: 'attempt', viewKey});
       return result;
     },
 
@@ -253,6 +393,9 @@ export function createTranscriptLifecycle(
       }
       const result = bindRunTurnId(state, viewKey, attemptId, turnId);
       state = result.state;
+      if (result.bound) {
+        pending = bindPendingRunTurnId(pending, viewKey, attemptId, turnId);
+      }
       return result;
     },
 
@@ -308,12 +451,14 @@ export function createTranscriptLifecycle(
       state = resetView(state, viewKey);
       etags.delete(viewKey);
       lastAppliedByView.delete(viewKey);
+      clearPending(viewKey);
     },
 
     disposeViews(viewKeys) {
       for (const key of viewKeys) {
         state = disposeView(state, key);
         lastAppliedByView.delete(key);
+        clearPending(key);
       }
       forgetSnapshotEtags(etags, viewKeys);
     },
@@ -386,6 +531,166 @@ export function createTranscriptLifecycle(
       const result = completeSnapshotNonSuccess(state, ticket, outcome);
       state = result.state;
       return result;
+    },
+
+    steerableAttempt(viewKey) {
+      const attempt = state.views[viewKey]?.activeAttempt;
+      if (
+        attempt === undefined ||
+        !isRetained(viewKey) ||
+        lifecycle.hasTerminalForAttempt(viewKey, attempt.attemptId) ||
+        pending.views[viewKey]?.attemptId !== attempt.attemptId
+      ) {
+        return undefined;
+      }
+      return attempt.attemptId;
+    },
+
+    getPendingInputs: viewKey => pending.views[viewKey],
+
+    enqueuePendingInput(viewKey, attemptId, input) {
+      if (!ownsAttempt(viewKey, attemptId)) {
+        return false;
+      }
+      const enqueueOptions = {
+        viewKey,
+        attemptId,
+        localId: input.localId,
+        message: input.message,
+        ...(input.clientMessageId === undefined ? {} : {clientMessageId: input.clientMessageId}),
+      };
+      const next =
+        input.origin === 'initiating'
+          ? enqueuePendingInitiatingInput(pending, enqueueOptions)
+          : enqueuePendingSteerInput(pending, enqueueOptions);
+      if (next === pending) {
+        return false;
+      }
+      pending = next;
+      emit({
+        kind: 'add',
+        viewKey,
+        localId: input.localId,
+        message: input.message,
+        anchor: input.anchor,
+      });
+      return true;
+    },
+
+    recordSteerEnqueued(viewKey, attemptId, localId, sequence) {
+      if (!ownsAttempt(viewKey, attemptId)) {
+        return [];
+      }
+      const result = recordSteerEnqueued(pending, {
+        viewKey,
+        attemptId,
+        localId,
+        ...(sequence === undefined ? {} : {sequence}),
+      });
+      pending = result.state;
+      const dispositions = result.disposition === undefined ? [] : [result.disposition];
+      emitRemovals(viewKey, dispositions);
+      return dispositions;
+    },
+
+    failPendingInputRequest(viewKey, attemptId, localId, reason) {
+      if (!ownsAttempt(viewKey, attemptId)) {
+        return undefined;
+      }
+      const result = failPendingInputRequest(pending, {
+        viewKey,
+        attemptId,
+        localId,
+        ...(reason === undefined ? {} : {reason}),
+      });
+      pending = result.state;
+      if (result.disposition !== undefined) {
+        emitRemovals(viewKey, [result.disposition]);
+      }
+      return result.disposition;
+    },
+
+    noteInputAccepted(viewKey, attemptId, event) {
+      if (!isRetained(viewKey)) {
+        return [];
+      }
+      return applyMarker(viewKey, noteAcceptedInput(state, viewKey, attemptId, event), frontier =>
+        applyInputAcceptedMarker(pending, {viewKey, attemptId, event, frontier}),
+      );
+    },
+
+    noteSteer(viewKey, attemptId, event) {
+      if (!isRetained(viewKey)) {
+        return [];
+      }
+      return applyMarker(viewKey, noteSteerEvent(state, viewKey, attemptId, event), frontier =>
+        applySteerMarker(pending, {viewKey, attemptId, event, frontier}),
+      );
+    },
+
+    noteSteerState(viewKey, attemptId, event) {
+      if (!isRetained(viewKey)) {
+        return [];
+      }
+      return applyMarker(viewKey, noteSteerStateEvent(state, viewKey, attemptId, event), frontier =>
+        applySteerStateMarker(pending, {viewKey, attemptId, event, frontier}),
+      );
+    },
+
+    noteSteerDropped(viewKey, attemptId, event) {
+      // Negative evidence only: no frontier, generation or ETag change.
+      if (!ownsAttempt(viewKey, attemptId)) {
+        return [];
+      }
+      const applied = applySteerDroppedMarker(pending, {viewKey, attemptId, event});
+      pending = applied.state;
+      emitRemovals(viewKey, applied.dispositions);
+      if (applied.legacyRefreshHint) {
+        options.onRequestRefresh?.(viewKey);
+      }
+      return applied.dispositions;
+    },
+
+    reconcilePendingSnapshot(ticket, applyResult, canonicalMessages, isPublished) {
+      const viewKey = ticket.viewKey;
+      if (!applyResult.allowApply || !lifecycle.isAppliedSnapshotCurrent(ticket)) {
+        return [];
+      }
+      const retired: string[] = [];
+      if (pending.views[viewKey] !== undefined) {
+        const result = reconcilePendingInputs(pending, {
+          viewKey,
+          canonicalMessages,
+          isApplicableFullSnapshot: true,
+          snapshotCapturedFrontier: ticket.capturedFrontier,
+          ...(ticket.attemptId === undefined ? {} : {attemptId: ticket.attemptId}),
+        });
+        pending = result.state;
+        retired.push(...result.retiredLocalIds);
+        // A snapshot begun after the attempt's terminal barrier is authoritative for everything that
+        // attempt could still append; its remaining actions hand off to it (old servers send no markers).
+        // A disconnect does not prove the server run ended, so those actions stay pending.
+        const view = pending.views[viewKey];
+        const terminal = state.views[viewKey]?.lastTerminal;
+        if (
+          view !== undefined &&
+          view.entries.length > 0 &&
+          applyResult.satisfiesTerminalBarrier &&
+          terminal?.attemptId === view.attemptId &&
+          terminal.outcome !== 'disconnected'
+        ) {
+          retired.push(...view.entries.map(entry => entry.localId));
+          pending = clearPendingInputsForView(pending, viewKey);
+        }
+      }
+      emit({
+        kind: 'canonical',
+        viewKey,
+        ordinal: ticket.requestOrdinal,
+        retiredLocalIds: retired,
+        isPublished,
+      });
+      return retired;
     },
   };
   return lifecycle;

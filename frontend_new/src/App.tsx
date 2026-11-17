@@ -8,7 +8,7 @@ import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {type ActivityNotification, type NewActivityNotification, hasUnreadActivityError, isRunOutcomeUnknown, markActivityNotificationsRead, prependActivityNotification, runOutcomeUnknownNotification, unreadActivityNotificationCount} from './activity-notifications';
-import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, type WebUiPart, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
+import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, type WebUiPart, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
 import {createCoalescedRefresh} from './coalesced-refresh';
 import {type ColorScheme} from './color-scheme';
 import {FrontCompactionIcon, ResetChatIcon, StateContextIcon} from './components/AppIcons';
@@ -76,6 +76,17 @@ import {
   type TranscriptLifecycle,
 } from './transcript-lifecycle';
 import {shouldSkipTranscriptLoad} from './transcript-load-policy';
+import {
+  applyPendingPresentationOp,
+  createPendingInputAction,
+  createPublicationDecision,
+  pendingAnchorFor,
+  pendingDispositionNotice,
+  sendOwnedSteer,
+  EMPTY_PENDING_PRESENTATION,
+  type PendingPresentationState,
+} from './pending-input-integration';
+import type {PendingInputDisposition} from './pending-run-inputs';
 import type {RunTerminalOutcome, SnapshotRequestTicket} from './transcript-snapshot-state';
 import {removeViewKeys, removedViewKeys} from './view-cache';
 import {canAttachRunToView, recordOwnedRunTurn, updateViewState} from './view-state';
@@ -314,6 +325,13 @@ function App({
    */
   const hasLoadedSessionsRef = useRef(false);
   const [threads, setThreads] = useState<Record<string, MessageRecord[]>>({});
+  // The published threads, read only to anchor a new local action next to the rows it was sent after.
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+  // Local initiating/steering actions not yet in a canonical snapshot, per view. The lifecycle owns their
+  // bookkeeping and sends every change here; they are merged with the threads only when rendered.
+  const [pendingInputPresentation, setPendingInputPresentation] =
+    useState<PendingPresentationState>(EMPTY_PENDING_PRESENTATION);
 
   /**
    * Turns a compaction removed, folded from the backup. They are static between
@@ -431,6 +449,19 @@ function App({
       } : {}),
     });
   }, [openNotifications]);
+  // A local action the server reports dropped or unsaved; the overlay is already gone.
+  const presentPendingDispositions = useCallback((
+    viewKey: string,
+    sessionTitle: string,
+    dispositions: readonly PendingInputDisposition[],
+  ) => {
+    for (const disposition of dispositions) {
+      const notice = pendingDispositionNotice(disposition);
+      if (notice !== undefined) {
+        recordNotification({sessionId: viewKey, sessionTitle, kind: 'error', ...notice});
+      }
+    }
+  }, [recordNotification]);
   // Which panes are showing which composer drawer. Every drawer belongs to the
   // pane that opened it, so these are sets of view keys: opening one in pane 1
   // must not close the drawer pane 2 opened, and a drawer must stay put when
@@ -883,6 +914,29 @@ function App({
       options?: {plan?: boolean; model?: string; tools?: string[]; executePlan?: boolean; preserveWaitBox?: boolean},
     ) => boolean) | null
   >(null);
+  // Both steer POST boundaries go through here: one optimistic local steering action per actual POST,
+  // its token on the request, its 202 sequence recorded, and a definitive rejection retiring the bubble
+  // before the caller can fall back to a follow-up turn. The wait box keeps its own outcome handling.
+  const sendSteerForView = useCallback((
+    viewKey: string,
+    sessionTitle: string,
+    sessionRef: string,
+    text: string,
+    profile: string | undefined,
+    signal: AbortSignal,
+  ) =>
+    sendOwnedSteer({
+      lifecycle: transcriptLifecycleRef.current!,
+      viewKey,
+      text,
+      timestamp: messageTime(),
+      anchor: pendingAnchorFor(threadsRef.current[viewKey]),
+      send: clientMessageId => steerSessionRun(sessionRef, text, profile, signal, clientMessageId),
+      isDefinitiveRejection: error => error instanceof WaitRequestError,
+      onUntracked: () => requestTranscriptRefreshRef.current?.(viewKey),
+    }).then(({dispositions}) => {
+      presentPendingDispositions(viewKey, sessionTitle, dispositions);
+    }), [presentPendingDispositions]);
   const followUpWaitForView = useCallback((
     target: {viewKey: string; session: Session | undefined; title: string; isRunning: boolean},
     overrideMessage?: string,
@@ -959,7 +1013,7 @@ function App({
       existing === undefined ? undefined : {...existing, isSubmitting: true, error: null},
     ));
     const signal = AbortSignal.timeout(appConfig.wait_release_timeout_ms);
-    void steerSessionRun(session.sessionRef, steerMessage, profile, signal)
+    void sendSteerForView(viewKey, target.title, session.sessionRef, steerMessage, profile, signal)
       .then(() => {
         setWaitBoxByView(current => updateViewState(current, viewKey, existing =>
           completeWaitSteerInBoxState(existing, requestId, steerMessage),
@@ -982,7 +1036,7 @@ function App({
       .finally(() => {
         releasingWaitRefs.current.delete(viewKey);
       });
-  }, [followUpWaitForView]);
+  }, [followUpWaitForView, sendSteerForView]);
   const releaseWaitForView = useCallback((
     target: {viewKey: string; session: Session | undefined; title: string; isRunning: boolean},
     waitId: string,
@@ -1036,7 +1090,9 @@ function App({
       ) {
         const fallbackMessage = checked.message;
         try {
-          await steerSessionRun(
+          await sendSteerForView(
+            viewKey,
+            target.title,
             session.sessionRef!,
             fallbackMessage,
             profile,
@@ -1069,7 +1125,7 @@ function App({
     }).finally(() => {
       releasingWaitRefs.current.delete(viewKey);
     });
-  }, [followUpWaitForView]);
+  }, [followUpWaitForView, sendSteerForView]);
   const activeSessionIdRef = useRef<string>(activeSessionId);
   const activeViewKeyRef = useRef<string>(activeViewKey);
   const activeProfileRef = useRef<string | undefined>(activeProfile);
@@ -1088,6 +1144,8 @@ function App({
       etags: snapshotEtagsRef.current,
       isViewRetained: viewKey => previousViewKeysRef.current?.has(viewKey) ?? false,
       onRequestRefresh: viewKey => requestTranscriptRefreshRef.current?.(viewKey),
+      onPendingInputs: op =>
+        setPendingInputPresentation(current => applyPendingPresentationOp(current, op)),
     });
   }
   const activeViewRef = useRef<{
@@ -2219,8 +2277,10 @@ function App({
       const lifecycle = transcriptLifecycleRef.current!;
       const attempt = lifecycle.beginRunAttempt(sessionId, {kind: 'submit'});
       const attemptId = attempt.attemptId;
+      // One local action for this submit: its id is the bubble's, its optional token goes on the request.
+      const inputAction = createPendingInputAction();
       const userMessage: MessageRecord = {
-        id: `${sessionId}-user-${Date.now()}`,
+        id: inputAction.localId,
         sender: 'user',
         // The server stores the execute prompt itself; the echo names the action.
         text: executePlan
@@ -2231,10 +2291,17 @@ function App({
         ...(files.length === 0 ? {} : {sentFiles: files.map(file => file.name)}),
       };
 
-      setThreads(current => ({
-        ...current,
-        [sessionId]: [...(current[sessionId] ?? []), userMessage],
-      }));
+      // The bubble is a pending overlay, not a canonical row: a snapshot replaces only canonical rows,
+      // and the overlay goes once the snapshot causally shows (or a definitive rejection drops) it.
+      lifecycle.enqueuePendingInput(sessionId, attemptId, {
+        origin: 'initiating',
+        localId: inputAction.localId,
+        message: userMessage,
+        ...(inputAction.clientMessageId === undefined
+          ? {}
+          : {clientMessageId: inputAction.clientMessageId}),
+        anchor: pendingAnchorFor(threadsRef.current[sessionId]),
+      });
       updateViewSessionRecord(
         sessionId,
         session => ({...session, turns: session.turns + 1, state: 'accent'}),
@@ -2263,6 +2330,9 @@ function App({
         ...(options.tools === undefined ? {} : {tools: options.tools}),
         ...(executePlan ? {executePlan: true} : {}),
         ...(target.profile === undefined ? {} : {profile: target.profile}),
+        ...(inputAction.clientMessageId === undefined
+          ? {}
+          : {clientMessageId: inputAction.clientMessageId}),
         onRun: run => {
           if (!isOwnedStreamCallback()) {
             return;
@@ -2271,6 +2341,42 @@ function App({
             return;
           }
           recordRunStarted(sessionId, run.turn_id);
+        },
+        onInputAccepted: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              target.title,
+              lifecycle.noteInputAccepted(sessionId, attemptId, event),
+            );
+          }
+        },
+        onSteer: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              target.title,
+              lifecycle.noteSteer(sessionId, attemptId, event),
+            );
+          }
+        },
+        onSteerState: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              target.title,
+              lifecycle.noteSteerState(sessionId, attemptId, event),
+            );
+          }
+        },
+        onSteerDropped: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              target.title,
+              lifecycle.noteSteerDropped(sessionId, attemptId, event),
+            );
+          }
         },
         onInteraction: (turnId, interaction) => {
           if (isOwnedStreamCallback()) {
@@ -2397,6 +2503,11 @@ function App({
           const isDisconnect =
             message.startsWith('the run stream could not be restored:') ||
             message === 'the run stream ended before completion and could not be restored';
+          // Only the server's refusal of the start request proves the input was not stored; any other
+          // failure may follow a stored input and leaves the bubble to the snapshots.
+          if (error instanceof RunStartRejectedError) {
+            lifecycle.failPendingInputRequest(sessionId, attemptId, inputAction.localId, message);
+          }
           lifecycle.noteRunTerminal(sessionId, attemptId, {
             outcome: isDisconnect ? 'disconnected' : 'failed',
             retainPartialContent: true,
@@ -2449,6 +2560,7 @@ function App({
     },
     [
       recordNotification,
+      presentPendingDispositions,
       resettingViewKey,
       frontCompactingViewKey,
       applyRunDelta,
@@ -2522,6 +2634,42 @@ function App({
             return;
           }
           recordRunStarted(sessionId, run.turn_id);
+        },
+        onInputAccepted: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              sessionTitle,
+              lifecycle.noteInputAccepted(sessionId, attemptId, event),
+            );
+          }
+        },
+        onSteer: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              sessionTitle,
+              lifecycle.noteSteer(sessionId, attemptId, event),
+            );
+          }
+        },
+        onSteerState: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              sessionTitle,
+              lifecycle.noteSteerState(sessionId, attemptId, event),
+            );
+          }
+        },
+        onSteerDropped: event => {
+          if (isOwnedStreamCallback()) {
+            presentPendingDispositions(
+              sessionId,
+              sessionTitle,
+              lifecycle.noteSteerDropped(sessionId, attemptId, event),
+            );
+          }
         },
         onInteraction: (pendingTurnId, interaction) => {
           if (isOwnedStreamCallback()) {
@@ -2692,6 +2840,7 @@ function App({
       clearInteractionUiForView,
       clearRunInteraction,
       clearWaitControlsForView,
+      presentPendingDispositions,
       recordWaitControls,
       recordNotification,
       recordInteractionEnd,
@@ -3275,8 +3424,10 @@ function App({
           }
           commitHistory?.();
           const messages = applyHydrated(uiId, snapshot.messages ?? []);
+          // The canonical rows and the pending overlays they retire are published together or not at all.
+          const isPublished = createPublicationDecision(() => lifecycle.isAppliedSnapshotCurrent(ticket));
           setThreads(current => {
-            if (!lifecycle.isAppliedSnapshotCurrent(ticket)) {
+            if (!isPublished()) {
               return current;
             }
             const previous = current[uiId];
@@ -3287,6 +3438,7 @@ function App({
             }
             return {...current, [uiId]: messages};
           });
+          lifecycle.reconcilePendingSnapshot(ticket, applyResult, messages, isPublished);
           if (snapshot.page !== undefined) {
             const page = snapshot.page;
             setSessionPages(current => {
@@ -4649,6 +4801,7 @@ function App({
                         composerFooter={composerFooter}
                         onComposerError={reportComposerError}
                         threads={threads}
+                        pendingInputs={pendingInputPresentation}
                         historyBlocks={historyBlocks}
                         failures={sessionFailures[paneViewKey]}
                         streamingMessage={pane.streamingMessage}

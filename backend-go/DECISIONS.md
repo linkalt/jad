@@ -6080,3 +6080,40 @@ provider history, grouping, or existing privacy restrictions.
   reconstructed snapshot until an authoritative normalized message supplies complete coverage.
 - Tests: `webui/response_ids_test.go`, `httpapi/response_ids_test.go`, and updated exact
   event-sequence check in `httpapi/integration_test.go`.
+
+## Optimistic initiating and steering input overlays (T-027, Frontend, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (A8, D9) and dispatched as Step 16 / S16-I1 by
+`tmp/T-027/decider_review_22.md`. Installs the Step 14 pending-input state machine in App
+through the Step 15 lifecycle; assistant representation/handoff is Step 17.
+
+- **One owner.** `TranscriptLifecycle` owns pending bookkeeping beside attempts, frontiers and
+  incarnations: a new attempt replaces it, `bindRunTurnId` binds it, reset/compaction
+  invalidation/disposal clear it. Each `input`/`steer`/`steer_state` marker is applied to the
+  snapshot state once and then to the pending state with the frontier that transition
+  returned; `steer_dropped` is negative evidence only. Changes reach React as ordered
+  presentation ops (`pending-input-integration.ts`); overlays are merged with canonical rows
+  only at render (`use-active-transcript.ts`), anchored after the last row present when the
+  action was created, and never spliced into `threads`.
+- **Actions.** Submit and each actual steer POST (`steerWaitForView` and the 409 fallback of
+  `releaseWaitForView`, both via `sendOwnedSteer`) create one local action with a page-unique
+  id and an optional random token (absent without `crypto.randomUUID`; sending never depends on
+  it). The token goes on the request; HTTP 202 records the enqueue sequence only. The normal
+  wait release creates no action.
+- **Failures.** Only `RunStartRejectedError` (a non-retryable status to the initial `POST /run`)
+  and a `WaitRequestError` from the steer POST are definitive and remove the overlay; network,
+  stream, provider, timeout and malformed-2xx failures keep it. Proven-persisted actions are
+  never removed as request failures. Dropped/unsaved steers are removed and notified.
+- **Snapshots.** Only an applied full snapshot reconciles, with its ticket's captured frontier
+  and attempt. A snapshot begun after the attempt's terminal barrier hands the attempt's
+  remaining actions to the canonical transcript (the old-server path, which sends no markers),
+  except after a `disconnected` outcome. Retired overlays stay visible until React actually
+  publishes canonical rows at or after the retiring snapshot; the threads write and the
+  overlay pruning share one memoized publication decision.
+- **Open (accepted intermediate, closes with Step 17 or by Decider disposition):**
+  client-owned active runs still skip snapshots, so their overlays reconcile at the terminal
+  refresh; old servers can show a persisted steer twice in an attached view until the terminal
+  refresh; after a `disconnected` outcome overlays stay until the next attempt, reattach or
+  reset; mounted React behavior is not exercised (tests drive the production seams with queued
+  updaters).
+- Tests: `frontend_new/src/pending-input-integration.test.mjs`.

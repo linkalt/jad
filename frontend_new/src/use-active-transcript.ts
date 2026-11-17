@@ -5,6 +5,7 @@ import type {SessionRunFailure, WebUiMessage, WebUiPart} from './api';
 import {useTranscriptWindow} from './components/TranscriptWindow';
 import appConfig from './config.json';
 import {historyMessagesFor, type HistoryBlocks} from './history-blocks';
+import {mergePendingOverlays, type PendingPresentationState} from './pending-input-integration';
 import {recentUserTexts} from './input-history';
 import {placeRunFailures} from './run-failures';
 import {latestToolCallMessage} from './transcript-facts';
@@ -26,6 +27,7 @@ type TranscriptMessage = Omit<WebUiMessage, 'parts'> & {
  */
 export function useActiveTranscript<Message extends TranscriptMessage>({
   threads,
+  pendingInputs,
   historyBlocks,
   viewKey,
   hasLiveAttachedRun,
@@ -34,6 +36,7 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
   streamingMessage,
 }: {
   threads: Readonly<Record<string, Message[]>>;
+  pendingInputs?: PendingPresentationState<Message>;
   historyBlocks: HistoryBlocks<Message>;
   viewKey: string;
   hasLiveAttachedRun: boolean;
@@ -41,7 +44,14 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
   isRunning: boolean;
   streamingMessage: WebUiMessage | null;
 }) {
-  const threadMessages = threads[viewKey] ?? [];
+  const canonicalMessages = threads[viewKey] ?? [];
+  const pendingView = pendingInputs?.[viewKey];
+  // Local bubbles join the canonical rows only here, so a snapshot never overwrites them and they never
+  // become canonical data.
+  const threadMessages = useMemo(
+    () => mergePendingOverlays(canonicalMessages, pendingView),
+    [canonicalMessages, pendingView],
+  );
   // The history block renders ahead of the transcript: it holds the turns a
   // compaction removed, which are older than everything the transcript carries.
   const messages = useMemo(() => {
