@@ -405,7 +405,8 @@ func TestInitiatingUIKindAndFlags(t *testing.T) {
 }
 
 // The requested settings are what the request asked for, known before the run is prepared:
-// the selector as named (an explicit "@none" included) or the profile's default, the effort
+// the model of the selector as named or of the profile's default (never with its "@<effort>"
+// suffix; an explicit "@none" is the separate effort), the effort
 // only when one was selected, and the mode. Every user record of one input gets the value.
 func TestInputRecordsTheRequestedSettings(t *testing.T) {
 	f := newLayoutFixture(t)
@@ -434,8 +435,8 @@ func TestInputRecordsTheRequestedSettings(t *testing.T) {
 	records := metaRecords(t, boundRunnerOf(t, f, "dev/coder").config.MessagesPath)
 	for text, want := range map[string]*transcript.SettingsMeta{
 		"default selector": requested("openai/small", "", transcript.MetaModeNormal),
-		"explicit none":    requested("openai/large@none", "none", transcript.MetaModeNormal),
-		"explicit high":    requested("openai/large@high", "high", transcript.MetaModePlan),
+		"explicit none":    requested("openai/large", "none", transcript.MetaModeNormal),
+		"explicit high":    requested("openai/large", "high", transcript.MetaModePlan),
 		"first of two":     requested("openai/large", "", transcript.MetaModeNormal),
 		"second of two":    requested("openai/large", "", transcript.MetaModeNormal),
 	} {
@@ -538,7 +539,7 @@ func TestProfileMessageTargetRecordsWithItsOwnPolicy(t *testing.T) {
 }
 
 func TestChildRequestedSettings(t *testing.T) {
-	base := sessionfs.SessionConfig{ReasoningEffort: "low", ModelDefault: "openai/parent"}
+	base := sessionfs.SessionConfig{ReasoningEffort: "low", ModelDefault: "openai/parent", Models: []string{"openai/child@high"}}
 	catalog := sessionfs.NativeSubagentAgent{Model: "openai/child@high", ModelPath: "/m/openai/child.json", ReasoningEffort: "high"}
 	path := sessionfs.NativeSubagentAgent{Model: "child.json", ModelPath: "/s/child.json"}
 	for name, test := range map[string]struct {
@@ -546,10 +547,12 @@ func TestChildRequestedSettings(t *testing.T) {
 		catalogIDs bool
 		want       *transcript.SettingsMeta
 	}{
-		"catalog ID":                   {catalog, true, requested("openai/child@high", "high", transcript.MetaModeNormal)},
+		"catalog ID":                   {catalog, true, requested("openai/child", "high", transcript.MetaModeNormal)},
 		"ID outside a layout":          {catalog, false, requested("", "high", transcript.MetaModeNormal)},
 		"model file path":              {path, true, requested("", "", transcript.MetaModeNormal)},
 		"inherits the caller's effort": {sessionfs.NativeSubagentAgent{Name: "x"}, true, requested("", "low", transcript.MetaModeNormal)},
+		"suffix in an allowed literal": {sessionfs.NativeSubagentAgent{Model: "openai/child@high", ModelPath: "/m/x.json"}, true, requested("openai/child", "", transcript.MetaModeNormal)},
+		"malformed suffix is omitted":  {sessionfs.NativeSubagentAgent{Model: "openai/child@", ModelPath: "/m/x.json", ReasoningEffort: "low"}, true, requested("", "low", transcript.MetaModeNormal)},
 		"own model without an effort":  {sessionfs.NativeSubagentAgent{Model: "openai/child", ModelPath: "/m/openai/child.json"}, true, requested("openai/child", "", transcript.MetaModeNormal)},
 	} {
 		if got := childRequestedSettings(base, test.agent, test.catalogIDs); *got != *test.want {
@@ -563,4 +566,65 @@ func TestMetadataPreferencesAreTheOwnersSettings(t *testing.T) {
 	if got := metadataPreferences(meta); got != (transcript.MetadataPreferences{UserTimestamp: true, UIHints: true, MaxBytes: 128}) {
 		t.Fatalf("%+v", got)
 	}
+}
+
+// The model is recorded without a selected effort suffix, except that an exact allowed model
+// is a literal identity: for a request always, for the default only when no effort was selected.
+func TestRequestedSettingsModelIdentity(t *testing.T) {
+	both := []string{"openai/x", "openai/x@high"}
+	for name, test := range map[string]struct {
+		config  sessionfs.SessionConfig
+		request string
+		want    string
+	}{
+		"no reference":                   {sessionfs.SessionConfig{}, "", ""},
+		"suffix-free default":            {sessionfs.SessionConfig{ModelDefault: "openai/x"}, "", "openai/x"},
+		"suffixed default":               {sessionfs.SessionConfig{ModelDefault: "openai/x@high", ReasoningEffort: "high"}, "", "openai/x"},
+		"custom effort":                  {sessionfs.SessionConfig{ReasoningEffort: "deep.1"}, "openai/x@deep.1", "openai/x"},
+		"explicit literal":               {sessionfs.SessionConfig{Models: both, ReasoningEffort: "low"}, "openai/x@high", "openai/x@high"},
+		"explicit literal, no effort":    {sessionfs.SessionConfig{Models: both}, "openai/x@high", "openai/x@high"},
+		"explicit none":                  {sessionfs.SessionConfig{Models: both, ReasoningEffort: "none"}, "openai/x@none", "openai/x"},
+		"default literal, empty effort":  {sessionfs.SessionConfig{Models: both, ModelDefault: "openai/x@high"}, "", "openai/x@high"},
+		"default literal, selected":      {sessionfs.SessionConfig{Models: both, ModelDefault: "openai/x@high", ReasoningEffort: "high"}, "", "openai/x"},
+		"default literal, selected none": {sessionfs.SessionConfig{Models: both, ModelDefault: "openai/x@none", ReasoningEffort: "none"}, "", "openai/x"},
+		"malformed explicit is omitted":  {sessionfs.SessionConfig{ReasoningEffort: "low"}, "openai/x@", ""},
+		"repeated suffix is omitted":     {sessionfs.SessionConfig{}, "openai/x@a@b", ""},
+		"malformed default is omitted":   {sessionfs.SessionConfig{ModelDefault: "@high", ReasoningEffort: "high"}, "", ""},
+	} {
+		got := requestedSettings(test.config, test.request, true)
+		if got.ModelRef != test.want || got.ReasoningEffort != test.config.ReasoningEffort || got.Mode != transcript.MetaModePlan {
+			t.Errorf("%s: %+v, want model %q", name, *got, test.want)
+		}
+	}
+}
+
+// A layout default with an effort records the plain catalog ID and keeps the effort.
+func TestLayoutDefaultRecordsThePlainModel(t *testing.T) {
+	f := newLayoutFixture(t)
+	large := map[string]any{}
+	if err := json.Unmarshal([]byte(readFile(t, f.path("models/openai/large.json"))), &large); err != nil {
+		t.Fatal(err)
+	}
+	large["efforts"], large["request"] = []string{"none", "high"}, map[string]any{}
+	encoded, err := json.Marshal(large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.overwrite(t, "models/openai/large.json", string(encoded))
+	f.overwrite(t, "profiles/dev/coder.json", `{"models":["openai/small","openai/large"],"model_default":"openai/large@high","toolset":"coding/none"}`)
+	// What the loader made of the written default is what capture reads.
+	config := boundRunnerOf(t, f, "dev/coder").config
+	if config.ModelDefault != "openai/large@high" || config.ReasoningEffort != "high" {
+		t.Fatalf("loaded default %q with effort %q", config.ModelDefault, config.ReasoningEffort)
+	}
+	if got := requestedSettings(config, "", false); got.ModelRef != "openai/large" || got.ReasoningEffort != "high" {
+		t.Errorf("%+v", *got)
+	}
+	runBound(t, boundRunnerOf(t, f, "dev/coder"), `"layout default"`, session.RunOptions{})
+	records := metaRecords(t, boundRunnerOf(t, f, "dev/coder").config.MessagesPath)
+	found := recordsWith(records, "layout default")
+	if len(found) != 1 {
+		t.Fatalf("%d records", len(found))
+	}
+	checkMeta(t, "layout default", found[0], true, requested("openai/large", "high", transcript.MetaModeNormal), userUI)
 }

@@ -5787,14 +5787,19 @@ carry `settings` (default on).
   child's inherited policy and facts in its `RunOptions`; its preparation-before-store order is
   unchanged.
 - **Requested settings** (version 1, scope `requested`), from values known before preparation:
-  `model_ref` is the request's model selector or else the profile's `model_default`, as written
-  (`@<effort>` included); `reasoning.effort` is `SessionConfig.ReasoningEffort` (an explicit
-  `none` is kept; empty, a provider default, is left out); `mode` is `plan` for a plan-mode run,
-  else `normal`. Nothing is read, prepared or generated for it (no `modelAliasForConfig`, no
-  prepared model effort). One value per input batch, built fresh for every run. A child records
-  the agent's model as written only when it is a catalog model ID in a layout session (a model
-  file path is left out), the agent's effort, or, without a model of its own, the caller's selected
-  effort only (the caller's selector is not known there), and mode `normal`. The codec's cap and
+  `model_ref` records the request's model selector or, when none was requested, the profile's
+  `model_default`, with a selected `@<effort>` suffix removed. An explicit selector that exactly
+  matches an allowed model is a literal identity and is kept verbatim. A default that exactly
+  matches an allowed model is kept verbatim only when the selected effort is empty; otherwise the
+  default is split. An unparseable nonliteral reference is omitted. `reasoning.effort` remains
+  `SessionConfig.ReasoningEffort` (an explicit `none` is kept; empty, a provider default, is left
+  out); `mode` remains `plan` for a plan-mode run, else `normal`. Nothing is read, prepared or
+  generated for it (no `modelAliasForConfig`, no prepared model effort). One value per input
+  batch, built fresh for every run. A child records the agent's suffix-free model ID only for an
+  eligible catalog reference in a layout session (a model file path is left out), with the agent's
+  selected effort; without its own model, it records only the caller's selected effort, and mode
+  `normal`. This is capture behavior for newly produced metadata; existing records and codec/read
+  pass-through are unchanged. The codec's cap and
   priority apply: a cap too small for the settings leaves them out; the input is never refused.
 - **Not changed.** `appendToolOutputs` (`session/runner_tools.go`) stores `function_call_output`
   items with the legacy append; they are never user records, so they get no metadata either way.
