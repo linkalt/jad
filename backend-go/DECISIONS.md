@@ -5971,3 +5971,41 @@ notification/replay.
 - Tests: `httpapi/client_message_id_test.go` (parser matrix, zero-alloc oversized discard,
   buffer-ownership check, `/run` scanner duplicates/casing/escaping/limits/errors, `/run`
   route handoff and token isolation, `/run/steer` allowlist/enqueue/sequence/errors/boundaries).
+
+## Bounded accepted-input notifications and replay (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D9; Step 10, dispatched by
+`tmp/T-027/decider_review_11.md` with S10-I1). Exposes metadata-independent causal SSE
+notifications and two compact replay slots per `activeRun` without changing `messages.jsonl`,
+provider requests, or `session` public callbacks, and without activating Step 11+ projection
+or frontend changes.
+
+- **Two bounded replay slots.** `activeRun` retains at most `inputAcceptedEvent` (initiating
+  `input` event: `turn_id`, `has_message`, optional `message_id`, optional sanitized
+  `client_message_id`) and one compact steering state (`steerState` + immutable
+  `steerStateEvent`, emitting `steer_state`: `turn_id`, `persisted_through`, `closed`, and
+  optional `last` without `items`/raw input). Neither slot retains raw input, settings, or
+  per-steer history, and neither pollutes `activeRun.latest` or `activeRun.terminal`.
+- **Live steering and fallback.** `executeRun` wires `session.RunOptions.OnSteerStored` (never
+  both `OnSteer` and `OnSteerStored`) to advance `persisted_through` monotonically up to
+  `session.MaxSteerSequence` (leaving sequence `0` exhaustion uncounted without resetting or
+  claiming watermark coverage) and publish the enriched legacy `steer` event (`turn_id`,
+  `items`, `has_message`, optional `message_id`, optional `client_message_id`, optional nonzero
+  `sequence`, integer `persisted_through`). If encoding the legacy `items` frame fails, the
+  independently encodable compact `steer_state` is still preserved and published live without
+  failing execution.
+- **Point-P atomicity and terminal attach.** Potentially large `steer` frames are marshaled
+  outside `activeRun.mu`; replay slots and subscriber fan-out update atomically under
+  `activeRun.mu` with respect to `beginSubscribe`'s point P. Captured `input` and `steer_state`
+  events are released via `pendingSubscribe.finish` before post-P held events, and replayed on
+  terminal attach before terminal frames even when no `ui.message` exists.
+- **Structured drops, closure, and panic safety.** `executeRun` wires
+  `OnSteerDroppedMessages` to emit `steer_dropped` once with `turn_id`, redacted `inputs`
+  (`withoutInlineData`), and ordered `messages` descriptors (`client_message_id`, nonzero
+  `sequence`, `write_failed`) without retaining drops for replay or logging token/input data.
+  Both the normal/error exit path and the recovered-panic path close `run.steer` idempotently
+  via `CloseMessages` (publishing only unclosed drops) and finalize `steer_state` (`closed:true`,
+  preserving any saved watermark/`last`) for steering-enabled runs (`steerLimit > 0`) before
+  `run.finish`. Steering-disabled runs emit no `steer_state` traffic.
+- Tests: `httpapi/input_notifications_test.go`, `httpapi/integration_test.go` (updated exact
+  real-runner event sequence to include `input`).

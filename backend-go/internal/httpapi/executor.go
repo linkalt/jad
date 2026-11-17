@@ -54,6 +54,7 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logger.Error("run panicked", slog.Any("panic", recovered), slog.String("stack", string(debug.Stack())))
+			closeSteerAndFinalize(run, logger)
 			message := clientRunErrorMessage(fmt.Errorf("internal error"))
 			recordFailure(message)
 			run.finish("failed", failureEvents(message))
@@ -95,15 +96,18 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 		Plan:            run.plan,
 		Tools:           run.tools,
 		ExecutePlan:     run.executePlan,
-		OnInputAccepted: func(input session.PersistedInput) { accepted = &input },
-		Steer:           run.steer,
-		OnSteer: func(items [][]byte) {
-			if err := run.publish("steer", map[string]any{"turn_id": run.turnID, "items": rawItems(items)}); err != nil {
-				logger.Warn("failed to publish steering message", slog.Any("error", err))
-			}
+		OnInputAccepted: func(input session.PersistedInput) {
+			accepted = &input
+			run.publishInputAccepted(input, logger)
+		},
+		Steer: run.steer,
+		OnSteerStored: func(stored session.SteerStored) {
+			run.publishSteerStored(stored, logger)
 		},
 		OnModelSelected: run.setModelSelection,
-		OnSteerDropped:  func(inputs []json.RawMessage) { publishSteerDropped(run, inputs, logger) },
+		OnSteerDroppedMessages: func(dropped []session.SteerMessage) {
+			publishSteerDroppedMessages(run, dropped, logger)
+		},
 		OnTurnStarted: func(partialContentPath string) {
 			run.setPartialContentPath(partialContentPath)
 		},
@@ -143,11 +147,9 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 		},
 	})
 	// A run that failed before the session runner took its queue (a blocked prompt, a model
-	// that did not load) never closed it: close it now, so a later message is refused, and
-	// report the ones accepted that the run will never store.
-	if dropped := run.steer.Close(); len(dropped) > 0 {
-		publishSteerDropped(run, dropped, logger)
-	}
+	// that did not load) never closed it: close it now via CloseMessages, so a later message
+	// is refused and any unclosed entries are reported once, then finalize compact steer state.
+	closeSteerAndFinalize(run, logger)
 	runErr = err
 	if err != nil {
 		// Like the TypeScript run, a failed or stopped run drops the snapshot still
@@ -358,16 +360,5 @@ func publishToolResult(run *activeRun, streaming *webui.StreamingRun, emitter *m
 	run.keepLiveImages(item, part)
 	if err := emitter.push(streaming.AddToolResultPart(part)); err != nil {
 		logging.Or(logger).Warn("failed to publish tool result", slog.Any("error", err))
-	}
-}
-
-// publishSteerDropped reports steering messages that were accepted (202) but never stored
-// because the run ended first, as a "steer_dropped" event ({turn_id, inputs}) and a warning,
-// so the sender can send them again. Inline image and file data is left out of the event
-// (withoutInlineData).
-func publishSteerDropped(run *activeRun, inputs []json.RawMessage, logger *slog.Logger) {
-	logger.Warn("steering messages dropped: the run ended before storing them", slog.Int("count", len(inputs)))
-	if err := run.publish("steer_dropped", map[string]any{"turn_id": run.turnID, "inputs": withoutInlineData(inputs)}); err != nil {
-		logger.Warn("failed to publish dropped steering messages", slog.Any("error", err))
 	}
 }

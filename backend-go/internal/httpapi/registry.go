@@ -309,6 +309,7 @@ type activeRun struct {
 	tools           []string
 	executePlan     bool
 	clientMessageID string
+	steerEnabled    bool
 
 	mu                 sync.Mutex
 	status             string
@@ -318,6 +319,9 @@ type activeRun struct {
 	latest             *streamEvent
 	latestMessage      *webUIMessage
 	latestUsage        *streamEvent
+	inputAcceptedEvent *streamEvent
+	steerState         *steerStateSnapshot
+	steerStateEvent    *streamEvent
 	content            *runContentCache
 	contentFinal       bool
 	terminal           []streamEvent
@@ -409,17 +413,18 @@ func (r *runRegistry) beginFrom(key, turnID, source, caller string) (*activeRun,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &activeRun{
-		registry:    r,
-		key:         key,
-		turnID:      turnID,
-		source:      source,
-		caller:      caller,
-		startedAt:   time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-		cancel:      cancel,
-		ctx:         ctx,
-		status:      "running",
-		subscribers: make(map[*eventQueue]struct{}),
-		done:        make(chan struct{}),
+		registry:     r,
+		key:          key,
+		turnID:       turnID,
+		source:       source,
+		caller:       caller,
+		startedAt:    time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		cancel:       cancel,
+		ctx:          ctx,
+		steerEnabled: r.steerLimit > 0,
+		status:       "running",
+		subscribers:  make(map[*eventQueue]struct{}),
+		done:         make(chan struct{}),
 	}
 	run.interactions = interactionbroker.NewBroker(run.setPendingInteraction)
 	run.steer = session.NewSteerQueue(r.steerLimit)
@@ -609,6 +614,12 @@ func (r *activeRun) beginSubscribe() *pendingSubscribe {
 	summary, _ := makeSSEEvent("run", runSummary{TurnID: r.turnID, StartedAt: r.startedAt, Status: r.status, Source: r.source, Caller: r.caller})
 	queue.push(summary, false)
 	if r.status != "running" {
+		if r.inputAcceptedEvent != nil {
+			queue.push(*r.inputAcceptedEvent, false)
+		}
+		if r.steerStateEvent != nil {
+			queue.push(*r.steerStateEvent, false)
+		}
 		if r.latestUsage != nil {
 			queue.push(*r.latestUsage, false)
 		}
@@ -632,6 +643,12 @@ func (r *activeRun) beginSubscribe() *pendingSubscribe {
 		}
 	}
 	pending.fallback = r.latest
+	if r.inputAcceptedEvent != nil {
+		pending.state = append(pending.state, *r.inputAcceptedEvent)
+	}
+	if r.steerStateEvent != nil {
+		pending.state = append(pending.state, *r.steerStateEvent)
+	}
 	if r.interactionKnown {
 		var interaction any
 		if r.pendingInteraction != nil {
@@ -862,6 +879,15 @@ func (r *activeRun) disposeContent() {
 	}
 }
 
+func (r *activeRun) pushToSubscribersLocked(event streamEvent) {
+	snapshot := event.name == "ui.message"
+	for queue := range r.subscribers {
+		if !queue.push(event, snapshot) {
+			delete(r.subscribers, queue)
+		}
+	}
+}
+
 func (r *activeRun) publish(name string, data any) error {
 	event, err := makeSSEEvent(name, data)
 	if err != nil {
@@ -874,11 +900,7 @@ func (r *activeRun) publish(name string, data any) error {
 	if name == "usage" {
 		r.latestUsage = &event
 	}
-	for queue := range r.subscribers {
-		if !queue.push(event, name == "ui.message") {
-			delete(r.subscribers, queue)
-		}
-	}
+	r.pushToSubscribersLocked(event)
 	r.mu.Unlock()
 	return nil
 }

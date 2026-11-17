@@ -72,13 +72,25 @@ func TestHTTPRunRouteWithRealSessionRunnerAndLocalResponsesFixture(t *testing.T)
 		t.Fatalf("run route status = %d, body=%s", response.Code, response.Body.String())
 	}
 	events := parseEvents(t, response.Body.String())
-	if got, want := eventNames(events), []string{"run", "ui.message", "ui.delta", "ui.message", "completed", "done"}; !equalStrings(got, want) {
+	if got, want := eventNames(events), []string{"run", "input", "ui.message", "ui.delta", "ui.message", "completed", "done"}; !equalStrings(got, want) {
 		t.Fatalf("run SSE events = %v, want %v", got, want)
+	}
+	var inputEvent struct {
+		TurnID          string `json:"turn_id"`
+		HasMessage      bool   `json:"has_message"`
+		MessageID       string `json:"message_id"`
+		ClientMessageID string `json:"client_message_id"`
+	}
+	if err := json.Unmarshal(events[1].data, &inputEvent); err != nil {
+		t.Fatal(err)
+	}
+	if inputEvent.TurnID == "" || !inputEvent.HasMessage || inputEvent.MessageID != "session-user-o0" || inputEvent.ClientMessageID != "" {
+		t.Fatalf("input event = %+v", inputEvent)
 	}
 	var final struct {
 		Message webUIMessage `json:"message"`
 	}
-	if err := json.Unmarshal(events[3].data, &final); err != nil {
+	if err := json.Unmarshal(events[4].data, &final); err != nil {
 		t.Fatal(err)
 	}
 	if final.Message.Text != "hello" || final.Message.Status != "complete" {
@@ -110,7 +122,7 @@ func TestHTTPRunRouteWithRealSessionRunnerAndLocalResponsesFixture(t *testing.T)
 	if attached.Code != http.StatusOK {
 		t.Fatalf("run attach failed: %d %s", attached.Code, attached.Body.String())
 	}
-	if got, want := eventNames(parseEvents(t, attached.Body.String())), []string{"run", "ui.message", "completed", "done"}; !equalStrings(got, want) {
+	if got, want := eventNames(parseEvents(t, attached.Body.String())), []string{"run", "input", "ui.message", "completed", "done"}; !equalStrings(got, want) {
 		t.Fatalf("attached SSE events = %v, want %v", got, want)
 	}
 }
