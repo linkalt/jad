@@ -34,3 +34,14 @@ func TestCompleteTextSendsTheMessagesWithoutToolsAndReturnsTheText(t *testing.T)
 		t.Fatal("no messages was accepted")
 	}
 }
+
+func TestResponseOutputTextToleratesHostedItemsWithStringContent(t *testing.T) {
+	fetch := `{"id":"st_1","type":"openrouter:web_fetch","status":"completed","url":"https://go.dev/dl/","content":"Go 1.26.5 release notes"}`
+	search := `{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"go release"}}`
+	message := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Go 1.26.5"}]}`
+	event := `{"type":"response.completed","response":{"id":"resp-1","status":"completed","output":[` + fetch + `,` + search + `,` + message + `]}}`
+
+	if got := responseOutputText([]byte(event)); got != "Go 1.26.5" {
+		t.Fatalf("responseOutputText = %q, want %q", got, "Go 1.26.5")
+	}
+}

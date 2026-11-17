@@ -433,3 +433,26 @@ func TestSubagentStoppingARestoredRunDoesNotPanic(t *testing.T) {
 		t.Errorf("a stop on an ended run kept the reason %q", reason)
 	}
 }
+
+func TestSubagentAnswerTextAndTranscriptReaderTolerateHostedItemsWithStringContent(t *testing.T) {
+	fetch := `{"id":"st_1","type":"openrouter:web_fetch","status":"completed","url":"https://go.dev/dl/","title":"All releases","httpStatus":200,"content":"Go 1.26.5 release notes"}`
+	search := `{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"go release"}}`
+	message := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Go 1.26.5"}]}`
+	event := `{"type":"response.completed","response":{"id":"resp-1","status":"completed","output":[` + fetch + `,` + search + `,` + message + `]}}`
+
+	if got := SubagentAnswerText([]byte(event)); got != "Go 1.26.5" {
+		t.Fatalf("SubagentAnswerText = %q, want %q", got, "Go 1.26.5")
+	}
+
+	path := filepath.Join(t.TempDir(), "messages.jsonl")
+	if err := os.WriteFile(path, []byte(event+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answers, err := readTranscriptAnswers(path)
+	if err != nil {
+		t.Fatalf("readTranscriptAnswers error = %v", err)
+	}
+	if answers.last != "Go 1.26.5" || answers.lastNonEmpty != "Go 1.26.5" {
+		t.Fatalf("answers = %+v, want last=Go 1.26.5 lastNonEmpty=Go 1.26.5", answers)
+	}
+}

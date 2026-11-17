@@ -114,25 +114,33 @@ type promptMessageItem struct {
 func responseOutputText(raw json.RawMessage) string {
 	var event struct {
 		Response struct {
-			Output []struct {
-				Type    string `json:"type"`
-				Role    string `json:"role"`
-				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"output"`
+			Output []json.RawMessage `json:"output"`
 		} `json:"response"`
 	}
 	if json.Unmarshal(raw, &event) != nil {
 		return ""
 	}
 	var text strings.Builder
-	for _, item := range event.Response.Output {
+	for _, rawItem := range event.Response.Output {
+		var item struct {
+			Type    string          `json:"type"`
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(rawItem, &item) != nil {
+			continue
+		}
 		if item.Type != "message" {
 			continue
 		}
-		for _, part := range item.Content {
+		var contents []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(item.Content, &contents) != nil {
+			continue
+		}
+		for _, part := range contents {
 			if part.Type == "output_text" {
 				text.WriteString(part.Text)
 			}

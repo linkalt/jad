@@ -15,25 +15,33 @@ import (
 func SubagentAnswerText(event json.RawMessage) string {
 	var envelope struct {
 		Response struct {
-			Output []struct {
-				Type    string `json:"type"`
-				Role    string `json:"role"`
-				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"output"`
+			Output []json.RawMessage `json:"output"`
 		} `json:"response"`
 	}
 	if json.Unmarshal(event, &envelope) != nil {
 		return ""
 	}
 	var parts []string
-	for _, item := range envelope.Response.Output {
+	for _, rawItem := range envelope.Response.Output {
+		var item struct {
+			Type    string          `json:"type"`
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(rawItem, &item) != nil {
+			continue
+		}
 		if item.Type != "message" || (item.Role != "" && item.Role != "assistant") {
 			continue
 		}
-		for _, content := range item.Content {
+		var contents []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(item.Content, &contents) != nil {
+			continue
+		}
+		for _, content := range contents {
 			if content.Type == "output_text" && strings.TrimSpace(content.Text) != "" {
 				parts = append(parts, content.Text)
 			}

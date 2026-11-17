@@ -58,6 +58,8 @@ type subagentProvider struct {
 	childDelay time.Duration
 	// childAnswer, when set, is the child's final answer instead of "the answer is 42".
 	childAnswer string
+	// childEvents, when set, replaces the child's default messageEvents.
+	childEvents []string
 	// parentSteps, when set, scripts the parent's calls in order: round N makes the Nth step
 	// (the results its history already holds count the rounds), and a text answer follows.
 	parentSteps []subagentStep
@@ -282,11 +284,15 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 				events = functionCallEvents("call-read", "skill", notesCall)
 			}
 		default:
-			answer := "the answer is 42"
-			if body.Model == "child-model" && p.childAnswer != "" {
-				answer = p.childAnswer
+			if body.Model == "child-model" && len(p.childEvents) > 0 {
+				events = p.childEvents
+			} else {
+				answer := "the answer is 42"
+				if body.Model == "child-model" && p.childAnswer != "" {
+					answer = p.childAnswer
+				}
+				events = messageEvents(answer, 17)
 			}
-			events = messageEvents(answer, 17)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, event := range events {
@@ -1754,6 +1760,37 @@ func TestSubagentWithExplicitEmptyAllowRunsWithNoToolsAndAnswersInText(t *testin
 		t.Fatalf("child tools = %v (HasToolsKey=%v), want no tools key", child[0].Tools, child[0].HasToolsKey)
 	}
 	if !strings.Contains(parent[1].Text, "plain text answer") {
+		t.Fatalf("parent did not receive child answer:\n%s", parent[1].Text)
+	}
+}
+
+func TestSubagentReturnsAnswerWhenChildResponseIncludesHostedWebFetchWithStringContent(t *testing.T) {
+	f := newSubagentFixture(t, map[string]any{
+		"model":       "child.json",
+		"description": "Web research agent.",
+		"tools":       map[string]any{"allow": []string{}},
+	})
+	fetch := `{"id":"st_1","type":"openrouter:web_fetch","status":"completed","url":"https://go.dev/dl/","title":"All releases","httpStatus":200,"content":"Go 1.26.5 release notes"}`
+	search := `{"id":"ws_1","type":"web_search_call","status":"completed","action":{"type":"search","query":"go release"}}`
+	message := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Go 1.26.5"}]}`
+	f.provider.childEvents = []string{
+		`{"type":"response.output_item.done","output_index":0,"item":` + fetch + `}`,
+		`{"type":"response.output_item.done","output_index":1,"item":` + search + `}`,
+		`{"type":"response.output_item.done","output_index":2,"item":` + message + `}`,
+		`{"type":"response.completed","response":{"id":"resp-child","status":"completed","output":[` + fetch + `,` + search + `,` + message + `],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}`,
+	}
+	body := f.run(t)
+	if !strings.Contains(body, "event: completed") {
+		t.Fatalf("run did not complete:\n%s", body)
+	}
+	parent := f.provider.forModel("parent-model")
+	if len(parent) < 2 {
+		t.Fatalf("parent requests = %d, want >= 2", len(parent))
+	}
+	if strings.Contains(parent[1].Text, "subagent_empty_result") || strings.Contains(parent[1].Text, "finished without an answer") {
+		t.Fatalf("parent received empty-result error:\n%s", parent[1].Text)
+	}
+	if !strings.Contains(parent[1].Text, "Go 1.26.5") {
 		t.Fatalf("parent did not receive child answer:\n%s", parent[1].Text)
 	}
 }
