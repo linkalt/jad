@@ -73,6 +73,31 @@ test('a hosted tool part is its own row', () => {
   assert.deepEqual(shape(readOnlySegments(message([hosted, call('a')]))), ['hosted tools[a-]']);
 });
 
+test('a hosted tool between a call and its result pairs the call without spilling an orphan result', () => {
+  const hosted = {type: 'hosted_tool', callId: 'h', name: 'openrouter:web_search', status: 'completed'};
+  const singleParts = [reasoning('think'), call('a'), hosted, result('a')];
+  const singleSteps = [{id: 's1', startPart: 0, endPart: 4, hasTools: true}];
+  assert.deepEqual(shape(readOnlySegments(message(singleParts))), ['reasoning tools[a+] hosted']);
+  assert.deepEqual(shape(readOnlySegments(message(singleParts, {steps: singleSteps}))), ['reasoning tools[a+] hosted']);
+
+  const groupedParts = [call('a'), call('b'), hosted, result('a'), result('b')];
+  const groupedSteps = [{id: 's1', startPart: 0, endPart: 5, hasTools: true}];
+  assert.deepEqual(shape(readOnlySegments(message(groupedParts, {steps: groupedSteps}))), ['tools[a+,b+] hosted']);
+
+  const interleavedParts = [call('a'), hosted, call('b'), result('a'), result('b')];
+  assert.deepEqual(shape(readOnlySegments(message(interleavedParts, {steps: groupedSteps}))), ['tools[a+] hosted tools[b+]']);
+
+  const withRealOrphan = [call('a'), hosted, result('a'), result('orphan')];
+  assert.deepEqual(shape(readOnlySegments(message(withRealOrphan))), ['tools[a+] hosted tools[|orphans:orphan]']);
+
+  const crossStep = [call('a'), hosted, result('a')];
+  const twoSteps = [
+    {id: 's1', startPart: 0, endPart: 2, hasTools: true},
+    {id: 's2', startPart: 2, endPart: 3, hasTools: true},
+  ];
+  assert.deepEqual(shape(readOnlySegments(message(crossStep, {steps: twoSteps}))), ['tools[a-] hosted tools[|orphans:a]']);
+});
+
 test('row keys are scoped by the message, so two messages never collide', () => {
   const parts = [reasoning('r'), call('a'), result('a'), text('t')];
   const keys = messageKey =>

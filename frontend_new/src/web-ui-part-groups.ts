@@ -52,8 +52,15 @@ export function groupWebUiParts(
   steps?: readonly WebUiMessageStep[],
 ): WebUiPartGroup[] {
   const groups: WebUiPartGroup[] = [];
-  // Group only adjacent tool parts; reasoning and text always flush the tool run.
+  // Group only adjacent tool calls of one step; reasoning, hosted_tool and text flush the
+  // tool run. A tool_result that answers an earlier tool_call of the same step joins that
+  // call's group so an intervening hosted_tool never leaves the call running or turns its
+  // result into an orphan block.
   let toolItems: IndexedWebUiPart<WebUiToolPart>[] = [];
+  const callOwners = new Map<
+    string,
+    {stepId: string | undefined; items: IndexedWebUiPart<WebUiToolPart>[]}
+  >();
 
   const flushTools = () => {
     if (toolItems.length > 0) {
@@ -67,15 +74,25 @@ export function groupWebUiParts(
       return;
     }
     if (isWebUiToolPart(part)) {
+      const stepId = webUiStepAtPartIndex(steps, index)?.id;
+      if (part.type === 'tool_result') {
+        const owner = callOwners.get(part.callId);
+        if (owner !== undefined && owner.stepId === stepId) {
+          owner.items.push({part, index});
+          return;
+        }
+      }
       const previousTool = toolItems[0];
       if (
         previousTool !== undefined &&
-        webUiStepAtPartIndex(steps, previousTool.index)?.id !==
-          webUiStepAtPartIndex(steps, index)?.id
+        webUiStepAtPartIndex(steps, previousTool.index)?.id !== stepId
       ) {
         flushTools();
       }
       toolItems.push({part, index});
+      if (part.type === 'tool_call') {
+        callOwners.set(part.callId, {stepId, items: toolItems});
+      }
       return;
     }
 
