@@ -171,9 +171,10 @@ export interface TranscriptLifecycle {
       readonly outcome: RunTerminalOutcome;
       readonly retainPartialContent?: boolean;
       /**
-       * Actual server-end evidence (terminal SSE success/error, stream idle/expired, no-active-run stop,
-       * recognized terminal run status). A local outcome alone never sets it. On an attempt whose terminal is
-       * already recorded it upgrades that terminal's evidence without replacing its outcome.
+       * Actual server-end evidence (terminal SSE success/error, idle/no-active-run only about a run established
+       * before that observation, recognized terminal run status). A local outcome alone never sets it. On an
+       * attempt whose terminal is already recorded it upgrades that terminal's evidence without replacing its
+       * outcome.
        */
       readonly serverEnded?: boolean;
     },
@@ -963,6 +964,64 @@ export function noteDetachedRunTerminal(
     ...(options?.serverEnded === true ? {serverEnded: true} : {}),
   });
   return true;
+}
+
+/**
+ * A run this view's current attempt had already established (a nonempty server turn bound to it) when a
+ * negative observation, such as a "no active run" Stop, was issued. Absence observed before a start is
+ * known to have registered says nothing about that start, so only this captured fact can make absence
+ * server-end evidence.
+ */
+export interface EstablishedRunObservation {
+  readonly attemptId: number;
+  readonly turnId: string;
+}
+
+/** Captures the view's current attempt and its bound turn before issuing a negative observation; none when unbound. */
+export function captureEstablishedRun(
+  lifecycle: TranscriptLifecycle | undefined,
+  viewKey: string,
+): EstablishedRunObservation | undefined {
+  if (lifecycle === undefined || !lifecycle.isViewRetained(viewKey)) {
+    return undefined;
+  }
+  const attempt = lifecycle.getViewState(viewKey)?.activeAttempt;
+  if (attempt?.turnId === undefined || attempt.turnId === '') {
+    return undefined;
+  }
+  return {attemptId: attempt.attemptId, turnId: attempt.turnId};
+}
+
+/**
+ * Whether an absence answer (Stop's "no active run") proves the run ended: only for a run established
+ * before the request was issued, still the view's current attempt on the same turn when the answer is
+ * consumed. A binding that arrives after issue, a replaced attempt or a disposed view yields false.
+ */
+export function absenceConfirmsEstablishedRun(
+  lifecycle: TranscriptLifecycle | undefined,
+  viewKey: string,
+  observation: EstablishedRunObservation | undefined,
+): boolean {
+  if (lifecycle === undefined || observation === undefined) {
+    return false;
+  }
+  return (
+    lifecycle.isAttemptCurrent(viewKey, observation.attemptId) &&
+    lifecycle.getViewState(viewKey)?.activeAttempt?.turnId === observation.turnId
+  );
+}
+
+/**
+ * Whether a settled submit stream is server-end evidence. A finished stream (done/completed) is the run's
+ * own ending. An idle result is an absence observation: it counts only when this stream observed a valid
+ * run frame (`attached`) and the owning attempt is bound to a turn; after an ambiguous start failure with
+ * no run frame, idle may precede the start's registration.
+ */
+export function settledSubmitServerEnded(
+  result: {readonly idle?: boolean; readonly attached?: boolean},
+  boundTurnId: string | undefined,
+): boolean {
+  return result.idle !== true || (result.attached === true && boundTurnId !== undefined && boundTurnId !== '');
 }
 
 export interface QuietStreamTerminal {

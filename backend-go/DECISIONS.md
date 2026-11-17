@@ -6110,11 +6110,18 @@ through the Step 15 lifecycle; assistant representation/handoff is Step 17.
   old-server path, which sends no markers) needs **confirmed server finality**, not an outcome
   label: a snapshot begun after the attempt's recorded server end
   (`TerminalBarrierState.serverEndFrontier`, `satisfiesServerEndBarrier`). Evidence comes only
-  from a settled run stream (done/completed, or idle after the run's state expired or with
-  nothing running), the stream's terminal `error` event (`RunTerminalError`, classified by
-  `runStreamFailureTerminal`), a stop answered "no active run", or a poll naming the same turn
-  with a recognized terminal status (`completed`/`failed`/`aborted`). A plain detach, generic
-  stream cleanup, an accepted (still cancelling) stop, attach HTTP/transport/reconnect
+  from a settled run stream (done/completed, or idle about a run already established), the
+  stream's terminal `error` event (`RunTerminalError`, classified by `runStreamFailureTerminal`),
+  a stop answered "no active run" about an established run, or a poll naming the same turn
+  with a recognized terminal status (`completed`/`failed`/`aborted`). Absence never proves that
+  a start not yet known to be registered has ended (S16-R2, `tmp/T-027/decider_review_24.md`):
+  Stop captures the attempt's already-bound turn before it is issued
+  (`captureEstablishedRun`) and counts "no active run" only if that attempt and turn still own
+  the view when the answer arrives (`absenceConfirmsEstablishedRun`); a submit stream's idle
+  result counts only when the stream observed a valid run frame and the attempt is bound
+  (`settledSubmitServerEnded`), so idle after an ambiguous start failure confirms nothing. An
+  attach always starts from a server-listed turn, so its idle stays evidence. A plain detach,
+  generic stream cleanup, an accepted (still cancelling) stop, attach HTTP/transport/reconnect
   failures, disconnects and unrecognized statuses never confirm. A locally ended run is
   upgraded later when the poll reports its turn terminal (`unconfirmedServerEndTurns`,
   `planServerEndConfirmations`, `confirmRunServerEnd`): the first confirmation keeps the
@@ -6127,8 +6134,9 @@ through the Step 15 lifecycle; assistant representation/handoff is Step 17.
   client-owned active runs still skip snapshots, so their overlays reconcile at the terminal
   refresh; old servers can show a persisted steer twice in an attached view until the terminal
   refresh; without server-end evidence (for example a lost connection while the poll no longer
-  names the turn) uncorrelated overlays stay until confirmation, the next attempt, reattach or
-  reset, and an old server can show them beside their persisted rows meanwhile; mounted React
-  behavior is not exercised (tests drive the production seams with queued updaters).
+  names the turn, or an absence answer before the start was observed) uncorrelated overlays
+  stay until confirmation, the next attempt, reattach or reset, and an old server can show
+  them beside their persisted rows meanwhile; mounted React behavior is not exercised (tests
+  drive the production seams with queued updaters).
 - Tests: `frontend_new/src/pending-input-integration.test.mjs` (including the S16-R1 server
   finality suite), `transcript-snapshot-state.test.mjs`, `transcript-lifecycle.test.mjs`.

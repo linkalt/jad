@@ -64,6 +64,8 @@ import {builtInSlashCommands, type SlashCommandName} from './slash-commands';
 import {stopRunAfterConfirmation} from './stop-run';
 import {readCollapsedGroups, readStoredPanes, readStoredViews, writeCollapsedGroups, writeStoredPanes, writeStoredViews} from './stored-views';
 import {
+  absenceConfirmsEstablishedRun,
+  captureEstablishedRun,
   createTranscriptLifecycle,
   currentViewOperationOwner,
   drainRequestedTranscripts,
@@ -73,6 +75,7 @@ import {
   planServerEndConfirmations,
   runOwnedViewOperation,
   settleRunCleanup,
+  settledSubmitServerEnded,
   type ListWriteGuard,
   type TranscriptLifecycle,
 } from './transcript-lifecycle';
@@ -1692,8 +1695,11 @@ function App({
     const profile = profileOfViewKey(targetViewKey);
     const targetController = runAbortRefs.current.get(targetViewKey) ?? null;
     const stopSignal = AbortSignal.timeout(appConfig.stop_request_timeout_ms);
+    // Captured before the request: a "no active run" answer is evidence only for a run already
+    // established now. A start still in flight may register after the server looked.
+    const establishedRun = captureEstablishedRun(transcriptLifecycleRef.current ?? undefined, targetViewKey);
     // An accepted stop only cancels the server run, which may still append; only the server's
-    // "no active run" answer is evidence that it ended.
+    // "no active run" answer about that established run is evidence that it ended.
     const detachStoppedView = (outcome: RunTerminalOutcome, serverEnded: boolean) => {
       if (
         targetController !== null &&
@@ -1710,7 +1716,10 @@ function App({
     ).then(stopped => {
       if (!stopped) {
         stoppedHereViewKeysRef.current.delete(targetViewKey);
-        detachStoppedView('unknown', true);
+        detachStoppedView(
+          'unknown',
+          absenceConfirmsEstablishedRun(transcriptLifecycleRef.current ?? undefined, targetViewKey, establishedRun),
+        );
         recordNotification({
           sessionId: session.id,
           sessionTitle: target.title,
@@ -2445,13 +2454,18 @@ function App({
           if (!isOwnedStreamCallback()) {
             return;
           }
-          // A settled stream is the server's own ending (done/completed, or idle after the run's
-          // retained state expired), so each terminal below carries server-end evidence.
+          // A finished stream (done/completed) is the server's own ending. Idle is only absence: it is
+          // evidence when this stream had observed the run it now finds gone, never after an ambiguous
+          // start failure whose run frame was not seen (the start may still register).
+          const serverEnded = settledSubmitServerEnded(
+            result,
+            lifecycle.getViewState(sessionId)?.activeAttempt?.turnId,
+          );
           if (isRunOutcomeUnknown(result)) {
             lifecycle.noteRunTerminal(sessionId, attemptId, {
               outcome: 'unknown',
               retainPartialContent: true,
-              serverEnded: true,
+              serverEnded,
             });
             // The run's retained state expired during a reconnect. A failed run
             // leaves no transcript record, so say the outcome is unknown instead
@@ -2470,7 +2484,7 @@ function App({
             outcome: 'completed',
             retainPartialContent:
               result.message === undefined || result.message.status === 'streaming',
-            serverEnded: true,
+            serverEnded,
           });
           finalReplyText = result.message?.text;
           const assistantMessage: MessageRecord = result.message ?? {

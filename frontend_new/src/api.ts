@@ -2147,12 +2147,14 @@ export interface RunStreamReconnectState {
 export interface StreamSessionRunResult {
   message?: WebUiMessage;
   usage?: SessionUsageSummary;
-  /** Whether the server reported a run for this session (attach path only). */
+  /** Whether this stream observed a valid `run` frame from the server (on the start or any reattach). */
   attached?: boolean;
   /**
-   * The run was known active but the server no longer holds it, so its outcome
-   * is unknown to this stream. It is not a failure: the committed transcript
-   * holds the result, and the caller should reload that.
+   * The server held no run when this stream (re)attached, so the outcome is
+   * unknown to this stream. It is not a failure: the committed transcript holds
+   * any result, and the caller should reload that. Without `attached` no run
+   * frame was ever observed (an ambiguous start that failed before one arrived),
+   * so idle may precede that start's registration and proves nothing about it.
    */
   idle?: boolean;
 }

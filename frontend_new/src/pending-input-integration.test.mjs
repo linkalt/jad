@@ -33,6 +33,8 @@ const {
   streamSessionRun,
 } = await import('./api.ts');
 const {
+  absenceConfirmsEstablishedRun,
+  captureEstablishedRun,
   createTranscriptLifecycle,
   executeTranscriptSnapshot,
   noteDetachedRunTerminal,
@@ -40,7 +42,9 @@ const {
   planServerEndConfirmations,
   runOwnedViewOperation,
   settleRunCleanup,
+  settledSubmitServerEnded,
 } = await import('./transcript-lifecycle.ts');
+const {default: appConfig} = await import('./config.json', {with: {type: 'json'}});
 const {stopRunAfterConfirmation} = await import('./stop-run.ts');
 const {isRunOutcomeUnknown} = await import('./activity-notifications.ts');
 const {shouldSkipTranscriptLoad} = await import('./transcript-load-policy.ts');
@@ -567,20 +571,27 @@ async function applySnapshot(app, messages) {
 }
 
 // App's run-stream settlement (submitMessage/attachToRun `.then`/`.catch`/`.finally`), lifecycle part:
-// a settled stream is the server's own ending; a failure records `runStreamFailureTerminal(error)`.
-async function settleAppRunStream(app, attemptId, promise) {
+// an attach (started from a server-listed turn) settles as the server's own ending; a submit uses
+// `settledSubmitServerEnded` (idle counts only after an observed run frame on a bound attempt); a
+// failure records `runStreamFailureTerminal(error)`.
+async function settleAppRunStream(app, attemptId, promise, kind = 'attach') {
   let failure;
   await promise
     .then(result => {
+      const serverEnded =
+        kind === 'submit'
+          ? settledSubmitServerEnded(result, app.lifecycle.getViewState(VIEW)?.activeAttempt?.turnId)
+          : true;
       if (isRunOutcomeUnknown(result) || result.message === undefined) {
-        app.lifecycle.noteRunTerminal(VIEW, attemptId, {outcome: 'unknown', retainPartialContent: true, serverEnded: true});
-        return;
+        app.lifecycle.noteRunTerminal(VIEW, attemptId, {outcome: 'unknown', retainPartialContent: true, serverEnded});
+        return result;
       }
       app.lifecycle.noteRunTerminal(VIEW, attemptId, {
         outcome: 'completed',
         retainPartialContent: result.message.status === 'streaming',
-        serverEnded: true,
+        serverEnded,
       });
+      return result;
     })
     .catch(error => {
       failure = error;
@@ -593,6 +604,34 @@ async function settleAppRunStream(app, attemptId, promise) {
 }
 
 const runningOnServer = () => ({turn_id: 'turn-1', status: 'running', started_at: 'x'});
+
+// App's stopRun: the established run is captured before the request is issued; the "no active run"
+// answer is server-end evidence only if that same attempt and turn still own the view when it is consumed.
+// `beforeReply` runs after the server answered and before App consumes the answer.
+async function appStop(app, turns, answer, beforeReply = () => {}) {
+  const establishedRun = captureEstablishedRun(app.lifecycle, VIEW);
+  responses.push(async () => {
+    const response = Response.json({stop: answer});
+    await beforeReply();
+    return response;
+  });
+  let accepted = false;
+  const stopped = await stopRunAfterConfirmation(
+    () => stopSessionRun('root'),
+    () => {
+      accepted = true;
+      noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'aborted', retainPartialContent: true, serverEnded: false});
+    },
+  );
+  if (!stopped && !accepted) {
+    noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {
+      outcome: 'unknown',
+      retainPartialContent: true,
+      serverEnded: absenceConfirmsEstablishedRun(app.lifecycle, VIEW, establishedRun),
+    });
+  }
+  return {stopped, establishedRun};
+}
 
 test('S16-R1: local-only endings (detach, generic cleanup, accepted stop, attach HTTP failure, disconnect) keep uncorrelated actions through empty and appended snapshots until the server end is confirmed', async () => {
   const localOrigins = {
@@ -671,7 +710,7 @@ test('S16-R1: actual server-end producers (completed stream, terminal SSE error,
           {event: 'done', data: {}},
         ]),
       );
-      await settleAppRunStream(app, run.attemptId, streamSessionRun('root', 'question', {clientMessageId: run.action.clientMessageId}));
+      await settleAppRunStream(app, run.attemptId, streamSessionRun('root', 'question', {clientMessageId: run.action.clientMessageId}), 'submit');
       assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'completed');
     },
     'terminal SSE error': async ({app, run}) => {
@@ -682,7 +721,7 @@ test('S16-R1: actual server-end producers (completed stream, terminal SSE error,
           {event: 'done', data: {}},
         ]),
       );
-      const failure = await settleAppRunStream(app, run.attemptId, streamSessionRun('root', 'question'));
+      const failure = await settleAppRunStream(app, run.attemptId, streamSessionRun('root', 'question'), 'submit');
       assert.ok(failure instanceof RunTerminalError);
       assert.equal(failure.message, 'provider failed', 'the exact error text is preserved');
       assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'failed');
@@ -692,12 +731,10 @@ test('S16-R1: actual server-end producers (completed stream, terminal SSE error,
       await settleAppRunStream(app, run.attemptId, attachSessionRun('root'));
       assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'unknown');
     },
-    'no active run on stop': async ({app, turns}) => {
-      responses.push(Response.json({stop: {stopped: false}}));
-      const stopped = await stopRunAfterConfirmation(() => stopSessionRun('root'), () => assert.fail('not stopped'));
+    'no active run on stop (run bound before issue)': async ({app, turns}) => {
+      const {stopped, establishedRun} = await appStop(app, turns, {stopped: false});
       assert.equal(stopped, false);
-      // App: detachStoppedView('unknown', true).
-      noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'unknown', retainPartialContent: true, serverEnded: true});
+      assert.deepEqual(establishedRun, {attemptId: app.lifecycle.getViewState(VIEW).activeAttempt.attemptId, turnId: 'turn-1'});
     },
     'recognized poll status': ({app, turns}) => {
       const [ended] = planQuietStreamTerminals(turns.entries(), () => ({turn_id: 'turn-1', status: 'aborted', started_at: 'x'}));
@@ -852,6 +889,248 @@ test('S16-R1: after confirmation, 304/error/abort/history failure and a rejected
   await applySnapshot(exact, [userRow('session-user-o2', 'question')]);
   assert.deepEqual(exact.rendered(VIEW), ['user:question']);
   assert.equal(pendingCount(exact), 0);
+});
+
+// S16-R2: an absence observation (Stop's "no active run", a reconnect's idle) made before the start is
+// known to have registered proves nothing about that start; only a run established beforehand can end by it.
+const QUESTION_PENDING = ['user:question'];
+const startRows = ui => [userRow('session-user-o2', 'question', ui), replyRow('r2', 'answer')];
+const START_APPENDED_AND_PENDING = ['user:question', 'assistant:answer', 'user:question'];
+const START_CONVERGED = ['user:question', 'assistant:answer'];
+
+/** After a negative observation left the view unconfirmed: 304, error, empty and late-append snapshots keep the overlay. */
+async function assertUnconfirmedStartKept(app, ui, label) {
+  assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.serverEndFrontier, undefined, label);
+  const notModified = deferred();
+  const notModifiedRun = app.snapshot(VIEW, notModified);
+  notModified.resolve({kind: 'not_modified'});
+  await notModifiedRun;
+  const failing = deferred();
+  const failingRun = app.snapshot(VIEW, failing);
+  failing.reject(new Error('offline'));
+  await assert.rejects(failingRun);
+  app.flushReact();
+  assert.deepEqual(app.rendered(VIEW), QUESTION_PENDING, label);
+  assert.equal((await applySnapshot(app, [])).applied, true, label);
+  assert.deepEqual(app.rendered(VIEW), QUESTION_PENDING, `${label}: empty snapshot before the late append`);
+  assert.equal((await applySnapshot(app, startRows(ui))).applied, true, label);
+  assert.deepEqual(app.rendered(VIEW), START_APPENDED_AND_PENDING, `${label}: the late append never erases it`);
+  assert.equal(pendingCount(app), 1, label);
+}
+
+/** Starts a real `streamSessionRun` whose POST is still in flight; App's onRun binds the attempt. */
+async function startInFlightSubmit(app) {
+  const run = app.submit(VIEW, 'question');
+  const post = deferred();
+  responses.push(() => post.promise);
+  const controller = new AbortController();
+  const stream = streamSessionRun('root', 'question', {
+    signal: controller.signal,
+    clientMessageId: run.action.clientMessageId,
+    onRun: state => app.lifecycle.bindRunTurnId(VIEW, run.attemptId, state.turn_id),
+  });
+  stream.catch(() => {});
+  await settle();
+  app.flushReact();
+  return {run, post, controller, stream};
+}
+
+test('S16-R2: Stop before the start is bound — absence and a binding that arrives before the reply never confirm; replaced/disposed owners ignore old evidence; accepted stop stays cancellation-only', async () => {
+  for (const ui of UI_VARIANTS) {
+    const label = JSON.stringify(ui);
+
+    // 1. Unbound start + Stop answered "no active run": local unknown end, no server-end frontier.
+    {
+      const app = createAppHarness([VIEW]);
+      const turns = new Map();
+      const inFlight = await startInFlightSubmit(app);
+      assert.deepEqual(app.rendered(VIEW), QUESTION_PENDING, label);
+      const {stopped, establishedRun} = await appStop(app, turns, {stopped: false});
+      assert.equal(stopped, false, label);
+      assert.equal(establishedRun, undefined, label);
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'unknown', label);
+      // App aborts the owned controller; the late POST outcome is no longer owned.
+      inFlight.controller.abort();
+      inFlight.post.reject(new DOMException('aborted', 'AbortError'));
+      await assert.rejects(inFlight.stream);
+      await assertUnconfirmedStartKept(app, ui, `${label} unbound stop`);
+      // Never bound: no turn to confirm later, so it stays until a new attempt/reattach/reset.
+      assert.deepEqual(app.lifecycle.unconfirmedServerEndTurns(), [], label);
+    }
+
+    // 2. Stop issued unbound; the server looked (absence), then a valid run frame binds before the reply is consumed.
+    {
+      const app = createAppHarness([VIEW]);
+      const turns = new Map();
+      const inFlight = await startInFlightSubmit(app);
+      let body;
+      const {stopped} = await appStop(app, turns, {stopped: false}, async () => {
+        // The start registers and its run frame arrives; the stream stays open.
+        const encoded = new TextEncoder().encode(sse('run', {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'}));
+        inFlight.post.resolve(
+          new Response(new ReadableStream({start: streamController => {
+            body = streamController;
+            streamController.enqueue(encoded);
+          }}), {headers: {'Content-Type': 'text/event-stream'}}),
+        );
+        for (let i = 0; i < 20 && app.lifecycle.getViewState(VIEW).activeAttempt.turnId === undefined; i += 1) {
+          await settle();
+        }
+        assert.equal(app.lifecycle.getViewState(VIEW).activeAttempt.turnId, 'turn-1', `${label}: bound before the reply`);
+      });
+      assert.equal(stopped, false, label);
+      turns.set(VIEW, 'turn-1');
+      inFlight.controller.abort();
+      body.error(new DOMException('aborted', 'AbortError'));
+      await assert.rejects(inFlight.stream);
+      await assertUnconfirmedStartKept(app, ui, `${label} bound after issue`);
+      // The run is now known: a later recognized poll status confirms it once and the next snapshot converges.
+      const confirmations = planServerEndConfirmations(app.lifecycle.unconfirmedServerEndTurns(), () => ({turn_id: 'turn-1', status: 'completed', started_at: 'x'}));
+      assert.deepEqual(confirmations, [[VIEW, 'turn-1']], label);
+      assert.equal(app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, true, label);
+      assert.equal((await applySnapshot(app, startRows(ui))).applied, true, label);
+      assert.deepEqual(app.rendered(VIEW), START_CONVERGED, label);
+      assert.equal(pendingCount(app), 0, label);
+    }
+
+    // 3. Captured for a bound run, but the owner is replaced (new attempt) or disposed before the reply.
+    for (const change of ['new attempt', 'disposed', 'disposed and reopened']) {
+      const app = createAppHarness([VIEW]);
+      const first = app.submit(VIEW, 'question');
+      app.lifecycle.bindRunTurnId(VIEW, first.attemptId, 'turn-1');
+      const turns = new Map([[VIEW, 'turn-1']]);
+      let second;
+      const {establishedRun} = await appStop(app, turns, {stopped: false}, () => {
+        if (change === 'new attempt') {
+          second = app.submit(VIEW, 'follow-up');
+        } else {
+          app.lifecycle.disposeViews([VIEW]);
+          app.retained.delete(VIEW);
+          if (change === 'disposed and reopened') {
+            app.retained.add(VIEW);
+            second = app.submit(VIEW, 'follow-up');
+          }
+        }
+      });
+      const tag = `${label} ${change}`;
+      assert.deepEqual(establishedRun, {attemptId: first.attemptId, turnId: 'turn-1'}, tag);
+      assert.equal(absenceConfirmsEstablishedRun(app.lifecycle, VIEW, establishedRun), false, tag);
+      const terminal = app.lifecycle.getViewState(VIEW)?.lastTerminal;
+      assert.equal(terminal?.serverEndFrontier, undefined, tag);
+      if (second !== undefined) {
+        app.flushReact();
+        assert.ok(app.rendered(VIEW).includes('user:follow-up'), `${tag}: the newer action is kept`);
+        await applySnapshot(app, startRows(ui));
+        assert.ok(app.rendered(VIEW).includes('user:follow-up'), `${tag}: the newer action survives a snapshot`);
+        assert.equal(app.lifecycle.isAttemptCurrent(VIEW, second.attemptId), true, tag);
+      }
+    }
+
+    // 4. Accepted stop of an unbound start: cancellation only, never server end.
+    {
+      const app = createAppHarness([VIEW]);
+      app.submit(VIEW, 'question');
+      app.flushReact();
+      const {stopped} = await appStop(app, new Map(), {stopped: true, turn_id: 'turn-1'});
+      assert.equal(stopped, true, label);
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'aborted', label);
+      await assertUnconfirmedStartKept(app, ui, `${label} accepted stop`);
+    }
+  }
+});
+
+async function withImmediateReconnect(run) {
+  const original = {
+    attempts: appConfig.run_stream_reconnect_max_attempts,
+    baseDelay: appConfig.run_stream_reconnect_base_delay_ms,
+    maxDelay: appConfig.run_stream_reconnect_max_delay_ms,
+  };
+  appConfig.run_stream_reconnect_max_attempts = 1;
+  appConfig.run_stream_reconnect_base_delay_ms = 0;
+  appConfig.run_stream_reconnect_max_delay_ms = 0;
+  try {
+    return await run();
+  } finally {
+    appConfig.run_stream_reconnect_max_attempts = original.attempts;
+    appConfig.run_stream_reconnect_base_delay_ms = original.baseDelay;
+    appConfig.run_stream_reconnect_max_delay_ms = original.maxDelay;
+  }
+}
+
+test('S16-R2: submit reconnect idle — after an ambiguous start failure with no run frame it stays unconfirmed (unknown notice unchanged); after an observed run frame it converges once, metadata on/off/corrupt', async () => {
+  const runFrame = {event: 'run', data: {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'}};
+  const unboundOrigins = {
+    'POST transport failure': () => {
+      throw new TypeError('fetch failed');
+    },
+    'POST retryable 503': () => Response.json({error: 'unavailable'}, {status: 503}),
+  };
+  await withImmediateReconnect(async () => {
+    for (const ui of UI_VARIANTS) {
+      for (const [origin, firstResponse] of Object.entries(unboundOrigins)) {
+        const label = `${origin} / ${JSON.stringify(ui)}`;
+        const app = createAppHarness([VIEW]);
+        const run = app.submit(VIEW, 'question');
+        app.flushReact();
+        requests.length = 0;
+        responses.push(firstResponse, streamResponse([{event: 'idle', data: {}}]));
+        let result;
+        await settleAppRunStream(
+          app,
+          run.attemptId,
+          streamSessionRun('root', 'question', {
+            clientMessageId: run.action.clientMessageId,
+            onRun: state => app.lifecycle.bindRunTurnId(VIEW, run.attemptId, state.turn_id),
+          }).then(value => (result = value)),
+          'submit',
+        );
+        assert.deepEqual(requests.map(request => request.method), ['POST', 'GET'], label);
+        assert.equal(result.idle, true, label);
+        assert.equal(result.attached, undefined, `${label}: no run frame was observed`);
+        // The presentation is unchanged: the unknown-outcome branch and its notice.
+        assert.equal(isRunOutcomeUnknown(result), true, label);
+        assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'unknown', label);
+        await assertUnconfirmedStartKept(app, ui, label);
+        assert.deepEqual(app.lifecycle.unconfirmedServerEndTurns(), [], label);
+      }
+
+      // Control: the POST stream observed a valid run frame, then the connection dropped and the reconnect found it gone.
+      const label = `observed run / ${JSON.stringify(ui)}`;
+      const app = createAppHarness([VIEW]);
+      const run = app.submit(VIEW, 'question');
+      app.flushReact();
+      responses.push(streamResponse([runFrame]), streamResponse([{event: 'idle', data: {}}]));
+      const early = deferred();
+      const earlyRun = app.snapshot(VIEW, early);
+      let result;
+      await settleAppRunStream(
+        app,
+        run.attemptId,
+        streamSessionRun('root', 'question', {
+          clientMessageId: run.action.clientMessageId,
+          onRun: state => app.lifecycle.bindRunTurnId(VIEW, run.attemptId, state.turn_id),
+        }).then(value => (result = value)),
+        'submit',
+      );
+      assert.deepEqual({idle: result.idle, attached: result.attached}, {idle: true, attached: true}, label);
+      assert.notEqual(app.lifecycle.getViewState(VIEW).lastTerminal.serverEndFrontier, undefined, label);
+      early.resolve(ok(startRows(ui)));
+      assert.deepEqual(await earlyRun, {applied: false}, `${label}: begun before the end`);
+      app.flushReact();
+      assert.deepEqual(app.rendered(VIEW), QUESTION_PENDING, label);
+      assert.equal((await applySnapshot(app, startRows(ui))).applied, true, label);
+      assert.deepEqual(app.rendered(VIEW), START_CONVERGED, label);
+      assert.equal(pendingCount(app), 0, label);
+      const generation = app.lifecycle.getViewState(VIEW).snapshotGeneration;
+      app.lifecycle.noteRunTerminal(VIEW, run.attemptId, {outcome: 'unknown', serverEnded: true});
+      assert.equal(app.lifecycle.getViewState(VIEW).snapshotGeneration, generation, `${label}: exactly once`);
+    }
+  });
+  // The pure classification App consumes, including a frame observed on an attempt that never bound.
+  assert.equal(settledSubmitServerEnded({}, undefined), true);
+  assert.equal(settledSubmitServerEnded({idle: true}, 'turn-1'), false);
+  assert.equal(settledSubmitServerEnded({idle: true, attached: true}, undefined), false);
+  assert.equal(settledSubmitServerEnded({idle: true, attached: true}, 'turn-1'), true);
 });
 
 test('snapshot pipeline: 304, error, abort, dependent-history failure and stale tickets never retire; exact id without UI does; text never matches', async () => {
@@ -1159,14 +1438,25 @@ test('App wiring (source, supplementary): one creation per action, both callback
 
   // S16-R1 wiring: a settled stream records server-end evidence; failures go through the one classifier;
   // an accepted stop is not evidence, "no active run" is; the poll upgrades locally ended runs.
+  const settledOf = chain => chain.slice(chain.indexOf('.then(result => {'), chain.indexOf('.catch(error => {'));
+  // S16-R2: the submit settlement classifies idle by observed-run provenance; an attach starts from a listed turn.
+  const submitSettled = settledOf(submit);
+  assert.match(submitSettled, /const serverEnded = settledSubmitServerEnded\(\s*result,\s*lifecycle\.getViewState\(sessionId\)\?\.activeAttempt\?\.turnId,\s*\);/);
+  assert.equal((submitSettled.match(/lifecycle\.noteRunTerminal\(/g) ?? []).length, (submitSettled.match(/\bserverEnded,/g) ?? []).length);
+  assert.doesNotMatch(submitSettled, /serverEnded: true/);
+  const attachSettled = settledOf(attach);
+  assert.equal((attachSettled.match(/lifecycle\.noteRunTerminal\(/g) ?? []).length, (attachSettled.match(/serverEnded: true,/g) ?? []).length);
   for (const chain of [submit, attach]) {
-    const settled = chain.slice(chain.indexOf('.then(result => {'), chain.indexOf('.catch(error => {'));
-    assert.equal((settled.match(/lifecycle\.noteRunTerminal\(/g) ?? []).length, (settled.match(/serverEnded: true,/g) ?? []).length);
     assert.match(chain, /\.catch\(error => \{[\s\S]*?lifecycle\.noteRunTerminal\(sessionId, attemptId, runStreamFailureTerminal\(error\)\);/);
   }
   const stop = between('const stopRun = useCallback(', 'const answerInteraction');
   assert.match(stop, /\(\) => detachStoppedView\('aborted', false\)/);
-  assert.match(stop, /if \(!stopped\) \{[\s\S]*?detachStoppedView\('unknown', true\);/);
+  // S16-R2: the established run is captured before the request; absence counts only for it at consumption.
+  assert.ok(
+    stop.indexOf('const establishedRun = captureEstablishedRun(') > -1 &&
+      stop.indexOf('const establishedRun = captureEstablishedRun(') < stop.indexOf('void stopRunAfterConfirmation('),
+  );
+  assert.match(stop, /if \(!stopped\) \{[\s\S]*?detachStoppedView\(\s*'unknown',\s*absenceConfirmsEstablishedRun\(transcriptLifecycleRef\.current \?\? undefined, targetViewKey, establishedRun\),\s*\);/);
   assert.match(stop, /detachRun\(targetViewKey, \{outcome: 'unknown', retainPartialContent: true\}\);/);
   assert.match(app, /planServerEndConfirmations\(\s*lifecycle\.unconfirmedServerEndTurns\(\),\s*serverRunFor,\s*\)\) \{\s*lifecycle\.confirmRunServerEnd\(viewKeyEntry, turnId\);/);
   assert.match(app, /serverEnded: terminal\.serverEnded,/);
