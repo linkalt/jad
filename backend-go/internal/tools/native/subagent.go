@@ -990,7 +990,7 @@ func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string,
 		}
 	}
 	agent.NoChangeTools, agent.NoProfileMessage = !changes, !messages
-	if filter.HasAllow && len(shown) == 0 && !mcpListed && !selfShown {
+	if filter.HasAllow && len(filter.Allow) > 0 && len(shown) == 0 && !mcpListed && !selfShown {
 		return subagentAgent{}, fmt.Errorf("tools.native.subagent.agents.%s has no tool to use: its tools list and the profile's tools.deny leave none of the session's tools (enabled: %s)", agent.Name, strings.Join(available, ", "))
 	}
 	return subagentAgent{config: agent, filter: filter, nativeTools: shown, needsMCP: mcpListed}, nil
@@ -1064,6 +1064,9 @@ func (s *subagentTool) bindMCPLocked(copies MCPCopies) error {
 // and the profile's tools.deny leave nothing, so a run of it could do nothing but answer. The message says
 // when the deny list is in effect, so the cause is not mistaken for a typo in the agent file.
 func (s *subagentTool) checkAgentHasTools(agent *subagentAgent) error {
+	if agent.filter.HasAllow && len(agent.filter.Allow) == 0 {
+		return nil
+	}
 	if len(agent.nativeTools) > 0 || len(agent.mcpTools) > 0 {
 		return nil
 	}

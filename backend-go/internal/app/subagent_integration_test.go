@@ -121,7 +121,8 @@ type providerRequest struct {
 	PromptCacheKey string
 	// RawTools is every element of the request's tools array as the client sent it, byte for
 	// byte, so a test can compare the prefix a provider caches from one request to the next.
-	RawTools []string
+	RawTools    []string
+	HasToolsKey bool
 }
 
 func (p *subagentProvider) handler(t *testing.T) http.Handler {
@@ -140,7 +141,7 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 			http.Error(w, "invalid Responses request", http.StatusBadRequest)
 			return
 		}
-		record := providerRequest{Model: body.Model, Input: body.Input, Authorization: r.Header.Get("Authorization"), PromptCacheKey: body.PromptCacheKey}
+		record := providerRequest{Model: body.Model, Input: body.Input, Authorization: r.Header.Get("Authorization"), PromptCacheKey: body.PromptCacheKey, HasToolsKey: body.Tools != nil}
 		for _, tool := range body.Tools {
 			var named struct {
 				Type        string          `json:"type"`
@@ -1731,4 +1732,28 @@ func TestDeletingTheSessionCancelsAChildHandedOffInAnEarlierRun(t *testing.T) {
 		t.Fatalf("delete = %d %s", response.StatusCode, body)
 	}
 	f.expectChildCancelled(t, "the session was deleted")
+}
+
+func TestSubagentWithExplicitEmptyAllowRunsWithNoToolsAndAnswersInText(t *testing.T) {
+	f := newSubagentFixture(t, map[string]any{
+		"model":       "child.json",
+		"description": "Answers in text.",
+		"tools":       map[string]any{"allow": []string{}},
+	})
+	f.provider.childAnswer = "plain text answer"
+	body := f.run(t)
+	if !strings.Contains(body, "event: completed") {
+		t.Fatalf("run did not complete:\n%s", body)
+	}
+	parent := f.provider.forModel("parent-model")
+	child := f.provider.forModel("child-model")
+	if len(parent) < 2 || len(child) == 0 {
+		t.Fatalf("requests: parent %d, child %d", len(parent), len(child))
+	}
+	if child[0].HasToolsKey || len(child[0].Tools) != 0 {
+		t.Fatalf("child tools = %v (HasToolsKey=%v), want no tools key", child[0].Tools, child[0].HasToolsKey)
+	}
+	if !strings.Contains(parent[1].Text, "plain text answer") {
+		t.Fatalf("parent did not receive child answer:\n%s", parent[1].Text)
+	}
 }

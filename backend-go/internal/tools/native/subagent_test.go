@@ -1164,3 +1164,42 @@ func TestSubagentWhoseOnlyToolIsTheNestedSubagentLoads(t *testing.T) {
 		}
 	}
 }
+
+func TestSubagentExplicitEmptyToolsListAllowsZeroTools(t *testing.T) {
+	objectEmpty := agentWithTools("web")
+	objectEmpty.ToolsObject = true
+	objectEmptyWithDeny := agentWithTools("web")
+	objectEmptyWithDeny.ToolsObject = true
+	objectEmptyWithDeny.DenyTools = []string{"read"}
+
+	cases := map[string]struct {
+		agent sessionfs.NativeSubagentAgent
+		deny  []string
+	}{
+		"array empty":                 {agent: agentWithTools("web")},
+		"object allow empty":          {agent: objectEmpty},
+		"object allow empty and deny": {agent: objectEmptyWithDeny, deny: []string{"read"}},
+		"array empty with deny":       {agent: agentWithTools("web"), deny: []string{"read"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			settings := withDeny(subagentSettings(tc.agent), tc.deny...)
+			settings.MaxDepth = 2
+			hook := &SubagentMCP{}
+			_, err := NewSubagentToolWithMCP(settings, withExecutors(t, readOnlyTool("read")), &fakeLauncher{}, hook)
+			if err != nil {
+				t.Fatalf("NewSubagentToolWithMCP: %v", err)
+			}
+			if err := hook.Bind(nil); err != nil {
+				t.Fatalf("Bind: %v", err)
+			}
+			catalog, err := hook.tool.childCatalogLocked(hook.tool.agents[0], "", false)
+			if err != nil {
+				t.Fatalf("childCatalogLocked: %v", err)
+			}
+			if defs := catalog.Definitions(); len(defs) != 0 {
+				t.Fatalf("child catalog has %d tools, want 0", len(defs))
+			}
+		})
+	}
+}
