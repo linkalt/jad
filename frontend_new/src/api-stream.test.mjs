@@ -983,6 +983,51 @@ test('a malformed subagent summary is dropped from a tool result that stays, a v
   assert.equal('subagent' in parts[0], false);
 });
 
+test('summary tags: valid ones are kept as an owned copy, malformed ones drop only the tags', async () => {
+  requests.length = 0;
+  responses.length = 0;
+  const run = {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'};
+  const result = subagent => ({type: 'tool_result', callId: 'c', output: 'ok', status: 'success', subagent});
+  const withPart = (id, part) => ({id, sender: 'assistant', status: 'streaming', text: 'x', timestamp: 't', parts: [part]});
+  const base = {agent: 'explore', steps: 2, omitsLastText: true};
+  responses.push(streamResponse([
+    {event: 'run', data: run},
+    {event: 'ui.message', data: {message: withPart('tagged', result({...base, tags: ['a', 'b "q"\n', '<b>']}))}},
+    {event: 'ui.message', data: {message: withPart('empty', result({...base, tags: []}))}},
+    {event: 'ui.message', data: {message: withPart('null', result({...base, tags: null}))}},
+    {event: 'ui.message', data: {message: withPart('scalar', result({...base, tags: 'a'}))}},
+    {event: 'ui.message', data: {message: withPart('object', result({...base, tags: {a: 1}}))}},
+    {event: 'ui.message', data: {message: withPart('member', result({...base, tags: ['a', 3]}))}},
+    {event: 'ui.message', data: {message: withPart('null-member', result({...base, tags: ['a', null]}))}},
+    {event: 'ui.message', data: {message: withPart('bad-base', result({steps: -1, tags: ['a']}))}},
+    {event: 'ui.part', data: {id: 'tagged', index: 1, part: result({steps: 1, tags: ['p', 7]})}},
+    {event: 'completed', data: {message: message('complete', 'done'), committed: true}},
+    {event: 'done', data: {}},
+  ]));
+  const seen = [];
+  const parts = [];
+  await streamSessionRun('session-1', 'hello', {
+    onMessage: value => seen.push([value.id, value.parts[0].subagent]),
+    onPart: (id, index, part) => parts.push(part.subagent),
+  });
+  assert.deepEqual(seen, [
+    ['tagged', {...base, tags: ['a', 'b "q"\n', '<b>']}],
+    ['empty', {...base, tags: []}],
+    ['null', base],
+    ['scalar', base],
+    ['object', base],
+    ['member', base],
+    ['null-member', base],
+    ['bad-base', undefined],
+  ]);
+  assert.deepEqual(parts, [{steps: 1}]);
+  for (const [, summary] of seen) {
+    if (summary !== undefined) {
+      assert.equal('tags' in summary, summary.tags !== undefined);
+    }
+  }
+});
+
 test('a tool result with no output (Go omits an empty one) is a result with empty output', async () => {
   requests.length = 0;
   responses.length = 0;

@@ -185,6 +185,14 @@ export function subagentSectionOf(
 }
 
 /**
+ * The open transcript's task-tags line, `undefined` when there is no tag to show. Compact
+ * JSON keeps every string unambiguous (quotes, commas, newlines); it is shown as plain text.
+ */
+export function subagentTagsLine(tags: readonly string[] | undefined): string | undefined {
+  return tags === undefined || tags.length === 0 ? undefined : `Tags: ${JSON.stringify(tags)}`;
+}
+
+/**
  * The transcript button's label. `transcript` is what the open panel last read (undefined
  * while closed, loading or starting: nothing is known then). A running child says so with
  * the steps it has completed; with no summary yet (the call is unsettled), or a summary of

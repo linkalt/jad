@@ -7,11 +7,12 @@ import {
   isSubagentToolName,
   subagentEarlierOmittedNote,
   subagentSectionOf,
+  subagentTagsLine,
   subagentTranscriptLabel,
   subagentTranscriptMessages,
   subagentWorkingNote,
 } from './subagent-transcript.ts';
-import {validSubagentTranscript} from './api.ts';
+import {validSubagentSummary, validSubagentTranscript} from './api.ts';
 
 const text = value => [{type: 'text', text: value}];
 
@@ -300,4 +301,52 @@ test('the panel shows the omission note above the transcript and uses the workin
   assert.ok(note > 0 && note < empty && empty < body, 'the note comes before the empty line and the transcript');
   assert.match(source, /\{subagentWorkingNote\(transcript\)\}/);
   assert.doesNotMatch(source, /Working on step \{/);
+});
+
+test('validSubagentSummary: tags kept as an owned copy; malformed tags drop only the tags; base rules unchanged', () => {
+  const tags = ['a', 'b'];
+  const input = {agent: 'explore', steps: 2, omitsLastText: false, tags};
+  const out = validSubagentSummary(input);
+  assert.deepEqual(out, input);
+  assert.notEqual(out, input);
+  assert.notEqual(out.tags, tags);
+  tags.push('c');
+  assert.deepEqual(out.tags, ['a', 'b']);
+  assert.deepEqual(validSubagentSummary({steps: 0}), {steps: 0});
+  assert.deepEqual(validSubagentSummary({steps: 1, tags: []}), {steps: 1, tags: []});
+  for (const bad of [null, 'a', 7, {a: 1}, ['a', 1], ['a', null], [['a']]]) {
+    const malformed = {agent: 'x', steps: 3, tags: bad};
+    assert.deepEqual(validSubagentSummary(malformed), {agent: 'x', steps: 3});
+    assert.deepEqual(malformed.tags, bad, 'the caller\'s value is not changed');
+  }
+  for (const base of [null, 'x', {steps: -1, tags: ['a']}, {steps: 1.5, tags: ['a']}, {agent: 3, steps: 1, tags: ['a']}, {steps: 1, omitsLastText: 'y', tags: ['a']}]) {
+    assert.equal(validSubagentSummary(base), undefined);
+  }
+});
+
+test('the tags line is compact JSON, only for a nonempty list, and plain text', () => {
+  assert.equal(subagentTagsLine(undefined), undefined);
+  assert.equal(subagentTagsLine([]), undefined);
+  assert.equal(subagentTagsLine(['a', 'b']), 'Tags: ["a","b"]');
+  assert.equal(subagentTagsLine(['q"\\', 'x,y', 'l1\nl2', 'é', '<b>&amp;</b>']), 'Tags: ["q\\"\\\\","x,y","l1\\nl2","é","<b>&amp;</b>"]');
+});
+
+test('the section keeps the summary as is: tags alone never create one', () => {
+  assert.equal(subagentSectionOf({name: 'web_search'}, {}), undefined);
+  assert.deepEqual(subagentSectionOf({name: 'subagent'}, {subagent: {steps: 1, tags: ['a']}}), {summary: {steps: 1, tags: ['a']}, settled: true});
+});
+
+test('the panel validates once, reads every summary field from the validated value, and shows the tags line in the open body only when there are tags', () => {
+  const source = readFileSync(new URL('./components/SubagentTranscript.tsx', import.meta.url), 'utf8');
+  assert.match(source, /const validSummary = summary === undefined \? undefined : validSubagentSummary\(summary\);/);
+  assert.match(source, /tags=\{validSummary\?\.tags\}/);
+  assert.match(source, /summarySteps: validSummary\?\.steps \?\? 0,/);
+  assert.match(source, /summary: validSummary,/);
+  assert.doesNotMatch(source, /summary\?\.(agent|steps|omitsLastText|tags)/);
+  assert.match(source, /const tagsLine = subagentTagsLine\(tags\);/);
+  const heading = source.indexOf("'Subagent transcript'}");
+  const line = source.indexOf('{tagsLine !== undefined && (');
+  const loading = source.indexOf("state.phase === 'loading'");
+  assert.ok(heading > 0 && heading < line && line < loading, 'the tags line sits under the heading');
+  assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
 });

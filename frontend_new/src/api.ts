@@ -119,6 +119,12 @@ export interface WebUiSubagentSummary {
    * back with that text uncut, and from an older server.
    */
   omitsLastText?: boolean;
+  /**
+   * The task tags the caller gave the run, as the result states them. Absent for an
+   * untagged run and from an older server; a malformed value is dropped by
+   * `validSubagentSummary`, never coerced.
+   */
+  tags?: string[];
 }
 
 /** The completed steps of one subagent run, as `fetchSubagentTranscript` returns them. */
@@ -1672,7 +1678,8 @@ function isWebUiCitation(value: unknown): value is WebUiCitation {
   );
 }
 
-function isWebUiSubagentSummary(value: unknown): value is WebUiSubagentSummary {
+/** The required summary fields; the optional `tags` is checked by `validSubagentSummary`. */
+function hasValidSubagentSummaryBase(value: unknown): value is WebUiSubagentSummary {
   return (
     isRecord(value) &&
     (value.agent === undefined || typeof value.agent === 'string') &&
@@ -1689,7 +1696,17 @@ function isWebUiSubagentSummary(value: unknown): value is WebUiSubagentSummary {
  * is three field reads, so a closed transcript still costs nothing worth measuring.
  */
 export function validSubagentSummary(value: unknown): WebUiSubagentSummary | undefined {
-  return isWebUiSubagentSummary(value) ? value : undefined;
+  if (!hasValidSubagentSummaryBase(value)) {
+    return undefined;
+  }
+  // `tags` is optional extra data: unless it is an array of strings the whole field is
+  // dropped (never partly kept) and the summary stays. The result is a new object that
+  // owns its tags, so the caller's value is never changed.
+  const {tags, ...rest} = value;
+  if (Array.isArray(tags) && tags.every(tag => typeof tag === 'string')) {
+    return {...rest, tags: [...tags]};
+  }
+  return rest;
 }
 
 /**
@@ -1765,8 +1782,13 @@ function isWebUiPart(value: unknown): value is WebUiPart {
   }
   if (value.type === 'tool_result') {
     // The summary is optional extra data: a malformed one is dropped and the result stays.
-    if (value.subagent !== undefined && !isWebUiSubagentSummary(value.subagent)) {
-      delete value.subagent;
+    if (value.subagent !== undefined) {
+      const summary = validSubagentSummary(value.subagent);
+      if (summary === undefined) {
+        delete value.subagent;
+      } else {
+        value.subagent = summary;
+      }
     }
     // The server omits an empty output (Go `omitempty`): a tool that printed nothing still
     // gave a result, so it is read as the empty output it is.

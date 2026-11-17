@@ -187,11 +187,12 @@ test('closed, the section is one button: no request, no mapping, no timer and no
   assert.match(closed, /useState\(false\)/);
   // History is not validated part by part, so the section checks the summary itself: a
   // malformed one (null, a negative or fractional count) renders nothing instead of throwing.
-  assert.match(closed, /summary === undefined \|\| validSubagentSummary\(summary\) !== undefined/);
+  assert.match(closed, /summary === undefined \? undefined : validSubagentSummary\(summary\)/);
+  assert.match(closed, /summary === undefined \|\| validSummary !== undefined/);
   assert.match(closed, /if \(!isShown\) \{\s*return null;/);
   // The poll runs only while the panel is open; the label is the shared pure function.
   assert.match(closed, /enabled: isOpen && isShown/);
-  assert.match(closed, /subagentTranscriptLabel\(\{\s*isOpen,\s*summary,/);
+  assert.match(closed, /subagentTranscriptLabel\(\{\s*isOpen,\s*summary: validSummary,/);
   assert.match(closed, /onClick=\{\(\) => setIsOpen\(open => !open\)\}/);
   // Everything that costs something lives in the open component, mounted only while open.
   assert.equal((closed.match(/<OpenSubagentTranscript/g) ?? []).length, 1);
@@ -199,7 +200,7 @@ test('closed, the section is one button: no request, no mapping, no timer and no
   const open = view.slice(view.indexOf('function OpenSubagentTranscript'));
   // The tool result says whether it omits the child's last text, and the call whether it has settled.
   assert.match(open, /subagentTranscriptMessages\(transcript, \{omitsLastText, unsettled: !settled\}\)/);
-  assert.match(closed, /omitsLastText=\{summary\?\.omitsLastText === true\}/);
+  assert.match(closed, /omitsLastText=\{validSummary\?\.omitsLastText === true\}/);
   assert.equal((open.match(/<ReadOnlyTranscript/g) ?? []).length, 1);
   // A running child ends with the step it works on; a failure has a retry; a start is shown.
   assert.match(open, /\{subagentWorkingNote\(transcript\)\}/);

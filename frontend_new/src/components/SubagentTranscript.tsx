@@ -27,6 +27,7 @@ import {
 import appConfig from '../config.json';
 import {
   subagentEarlierOmittedNote,
+  subagentTagsLine,
   subagentTranscriptLabel,
   subagentTranscriptMessages,
   subagentWorkingNote,
@@ -115,21 +116,22 @@ export function SubagentTranscript({summary, settled, sessionRef, profile, callI
   const [isOpen, setIsOpen] = useState(false);
   // History is not validated part by part, so a malformed summary (null, a negative count)
   // shows nothing. The panel without a session has nowhere to read the steps from.
-  const isShown = sessionRef !== undefined && (summary === undefined || validSubagentSummary(summary) !== undefined);
+  const validSummary = summary === undefined ? undefined : validSubagentSummary(summary);
+  const isShown = sessionRef !== undefined && (summary === undefined || validSummary !== undefined);
   const {state, retry} = useSubagentPoll({
     enabled: isOpen && isShown,
     sessionRef,
     profile,
     callId,
     settled,
-    summarySteps: summary?.steps ?? 0,
+    summarySteps: validSummary?.steps ?? 0,
   });
   if (!isShown) {
     return null;
   }
   const label = subagentTranscriptLabel({
     isOpen,
-    summary,
+    summary: validSummary,
     transcript: isOpen && state.phase === 'ready' ? state.transcript : undefined,
   });
   return (
@@ -143,8 +145,9 @@ export function SubagentTranscript({summary, settled, sessionRef, profile, callI
       />
       {isOpen && (
         <OpenSubagentTranscript
-          agent={summary?.agent}
-          omitsLastText={summary?.omitsLastText === true}
+          agent={validSummary?.agent}
+          tags={validSummary?.tags}
+          omitsLastText={validSummary?.omitsLastText === true}
           settled={settled}
           state={state}
           onRetry={retry}
@@ -156,12 +159,15 @@ export function SubagentTranscript({summary, settled, sessionRef, profile, callI
 
 function OpenSubagentTranscript({
   agent,
+  tags,
   omitsLastText,
   settled,
   state,
   onRetry,
 }: {
   agent?: string;
+  /** The result's validated task tags; shown as one line when there are any. */
+  tags?: string[];
   /** The result does not hold the child's last text whole, so it is not left out here. */
   omitsLastText: boolean;
   settled: boolean;
@@ -178,11 +184,17 @@ function OpenSubagentTranscript({
   const running = transcript?.running === true;
   const earlierNote = subagentEarlierOmittedNote(transcript);
   const name = agent ?? transcript?.agent;
+  const tagsLine = subagentTagsLine(tags);
   return (
     <VStack gap={2} width="100%">
       <Text type="supporting" color="secondary">
         {name ? `Subagent transcript · ${name}` : 'Subagent transcript'}
       </Text>
+      {tagsLine !== undefined && (
+        <Text type="supporting" color="secondary">
+          {tagsLine}
+        </Text>
+      )}
       {state.phase === 'loading' && (
         <Text type="supporting" color="secondary">
           Loading transcript…
