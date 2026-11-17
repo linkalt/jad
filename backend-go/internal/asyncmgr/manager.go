@@ -38,6 +38,7 @@ type row struct {
 	state            State
 	ok               bool
 	label            string
+	tags             []string
 	started, changed time.Time
 	unread, overflow bool
 	finishing        bool
@@ -306,7 +307,7 @@ func (m *Manager) Register(reg Registration) error {
 		state = StateQueued
 	}
 	label, _ := cutUTF8(reg.Label, labelMaxBytes)
-	rec := Record{Version: recordVersion, ID: reg.ID, Kind: reg.Kind, Owner: reg.Owner, State: state, Label: label, StartedAt: now}
+	rec := Record{Version: recordVersion, ID: reg.ID, Kind: reg.Kind, Owner: reg.Owner, State: state, Label: label, Tags: slices.Clone(reg.Tags), StartedAt: now}
 	if m.opts.Server.PID > 0 {
 		server := m.opts.Server
 		rec.Server = &server
@@ -336,7 +337,7 @@ func (m *Manager) Register(reg Registration) error {
 	if int64(m.liveTotal) >= m.cfg.MaxHandlesTotal {
 		return refuse(&CapacityError{Scope: "total", Limit: m.cfg.MaxHandlesTotal, Live: int64(m.liveTotal)})
 	}
-	r := &row{id: reg.ID, owner: reg.Owner, kind: reg.Kind, state: state, label: label, started: now, changed: now, rec: &rec, lineage: slices.Clone(reg.Lineage), key: reg.Key}
+	r := &row{id: reg.ID, owner: reg.Owner, kind: reg.Kind, state: state, label: label, tags: slices.Clone(rec.Tags), started: now, changed: now, rec: &rec, lineage: slices.Clone(reg.Lineage), key: reg.Key}
 	m.addRowLocked(r)
 	m.mu.Unlock()
 

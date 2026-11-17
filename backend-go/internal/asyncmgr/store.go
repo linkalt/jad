@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type indexRow struct {
 	State    State     `json:"state"`
 	OK       bool      `json:"ok,omitempty"`
 	Label    string    `json:"label,omitempty"`
+	Tags     []string  `json:"tags,omitempty"`
 	Started  time.Time `json:"started"`
 	Changed  time.Time `json:"changed"`
 	Unread   bool      `json:"unread,omitempty"`
@@ -157,7 +159,7 @@ func (m *Manager) removeRecordIOLocked(id string) {
 }
 
 func rowIndex(r *row) indexRow {
-	return indexRow{ID: r.id, Owner: r.owner, Kind: r.kind, State: r.state, OK: r.ok, Label: r.label,
+	return indexRow{ID: r.id, Owner: r.owner, Kind: r.kind, State: r.state, OK: r.ok, Label: r.label, Tags: slices.Clone(r.tags),
 		Started: r.started, Changed: r.changed, Unread: r.unread, Overflow: r.overflow}
 }
 

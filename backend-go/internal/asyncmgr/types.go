@@ -90,15 +90,16 @@ func (e *CapacityError) Is(target error) bool { return target == ErrCapacity }
 // Entry is the fixed-shape signal/status record. Field order is part of the contract;
 // empty fields are omitted. It never carries a full result: Ref points at it.
 type Entry struct {
-	ID      string `json:"id"`
-	Kind    Kind   `json:"kind"`
-	State   State  `json:"state"`
-	OK      bool   `json:"ok"`
-	Code    string `json:"code,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Label   string `json:"label,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	// Cut says the summary was shortened, or a resume field was dropped, to fit the response budget.
+	ID      string   `json:"id"`
+	Kind    Kind     `json:"kind"`
+	State   State    `json:"state"`
+	OK      bool     `json:"ok"`
+	Code    string   `json:"code,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	Label   string   `json:"label,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+	Summary string   `json:"summary,omitempty"`
+	// Cut says the summary was shortened or optional metadata was omitted to fit the response budget.
 	Cut bool `json:"cut,omitempty"`
 	// Bytes is the size of the full result a driver saved in the file Ref names; the summary
 	// may be shorter. RefTranscript is the transcript of the work, for a kind that has one.
@@ -113,11 +114,14 @@ type Entry struct {
 
 // ListItem is a list entry: a summary only, never output.
 type ListItem struct {
-	ID     string `json:"id"`
-	Kind   Kind   `json:"kind"`
-	State  State  `json:"state"`
-	OK     bool   `json:"ok"`
-	Label  string `json:"label,omitempty"`
+	ID    string   `json:"id"`
+	Kind  Kind     `json:"kind"`
+	State State    `json:"state"`
+	OK    bool     `json:"ok"`
+	Label string   `json:"label,omitempty"`
+	Tags  []string `json:"tags,omitempty"`
+	// Cut says optional metadata was omitted to fit the response budget.
+	Cut    bool   `json:"cut,omitempty"`
 	Unread bool   `json:"unread,omitempty"`
 	T      string `json:"t"`
 }
@@ -132,17 +136,18 @@ type Counts struct {
 // Record is the small per-handle file <dir>/<id>.json. The full result stays in the
 // driver's own files, named by Ref.
 type Record struct {
-	Version int    `json:"version"`
-	ID      string `json:"id"`
-	Kind    Kind   `json:"kind"`
-	Owner   string `json:"owner"`
-	State   State  `json:"state"`
-	OK      bool   `json:"ok,omitempty"`
-	Code    string `json:"code,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Label   string `json:"label,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Cut     bool   `json:"cut,omitempty"`
+	Version int      `json:"version"`
+	ID      string   `json:"id"`
+	Kind    Kind     `json:"kind"`
+	Owner   string   `json:"owner"`
+	State   State    `json:"state"`
+	OK      bool     `json:"ok,omitempty"`
+	Code    string   `json:"code,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	Label   string   `json:"label,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+	Summary string   `json:"summary,omitempty"`
+	Cut     bool     `json:"cut,omitempty"`
 	// SrcCut: the driver had already shortened Summary, so every view shows it as cut.
 	SrcCut bool   `json:"src_cut,omitempty"`
 	Bytes  int64  `json:"bytes,omitempty"`
@@ -200,6 +205,8 @@ type Registration struct {
 	Owner string
 	Kind  Kind
 	Label string
+	// Tags is immutable registration metadata; Register retains its own copy.
+	Tags []string
 	// Queued starts the handle in the queued state (counts as live); MarkRunning moves it.
 	Queued bool
 	// Lineage is the keys of the runs and owners the handle was started under (native run

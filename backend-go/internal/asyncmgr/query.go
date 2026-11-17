@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -128,7 +129,12 @@ func (m *Manager) List(q ListQuery) (ListResult, error) {
 		if q.Cursor != "" && (r.changed.After(after) || (r.changed.Equal(after) && r.id >= afterID)) {
 			continue
 		}
-		item := ListItem{ID: r.id, Kind: r.kind, State: r.state, OK: r.ok, Label: r.label, Unread: r.unread, T: formatTime(r.changed)}
+		item := ListItem{ID: r.id, Kind: r.kind, State: r.state, OK: r.ok, Label: r.label, Tags: slices.Clone(r.tags), Unread: r.unread, T: formatTime(r.changed)}
+		// Fit against a fresh page, never the remaining space: otherwise ordinary
+		// pagination would silently discard metadata that fits on the next page.
+		if encodedSize(item)+1 > budget && len(item.Tags) > 0 {
+			item.Tags, item.Cut = nil, true
+		}
 		size := encodedSize(item) + 1
 		if int64(len(result.Items)) >= limit || (len(result.Items) > 0 && used+size > budget) {
 			last := m.rows[result.Items[len(result.Items)-1].ID]
@@ -160,14 +166,14 @@ func (m *Manager) Status(owner, id string) (Entry, error) {
 		rec = *r.rec
 	}
 	driver := m.drivers[r.kind]
-	state, ok, changed := r.state, r.ok, r.changed
+	fallback := Entry{ID: id, Kind: r.kind, State: r.state, OK: r.ok, Label: r.label, Tags: slices.Clone(r.tags), T: formatTime(r.changed)}
 	m.mu.Unlock()
 
 	if !have {
 		var err error
 		if rec, err = m.readRecord(id); err != nil {
 			m.opts.Logger.Warn("async record unreadable", "handle", id, "error", err)
-			return Entry{ID: id, Kind: r.kind, State: state, OK: ok, Label: r.label, T: formatTime(changed)}, nil
+			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), nil
 		}
 	}
 	limit := int(m.cfg.StatusSummaryBytes)

@@ -3,6 +3,7 @@ package asyncmgr
 import (
 	"errors"
 	"io/fs"
+	"slices"
 	"sort"
 	"time"
 )
@@ -19,7 +20,7 @@ func (m *Manager) recover() error {
 	var loaded []Record
 	if ok {
 		for _, ir := range indexed {
-			r := &row{id: ir.ID, owner: ir.Owner, kind: ir.Kind, state: ir.State, ok: ir.OK, label: ir.Label,
+			r := &row{id: ir.ID, owner: ir.Owner, kind: ir.Kind, state: ir.State, ok: ir.OK, label: ir.Label, tags: slices.Clone(ir.Tags),
 				started: ir.Started, changed: ir.Changed, unread: ir.Unread, overflow: ir.Overflow}
 			if r.state.Terminal() && !r.unread {
 				m.addRowLocked(r)
@@ -30,6 +31,8 @@ func (m *Manager) recover() error {
 				m.opts.Logger.Warn("async record unreadable; dropped", "handle", ir.ID, "error", err)
 				continue
 			}
+			// A full record outranks the delayed index, including its metadata.
+			r.tags = slices.Clone(rec.Tags)
 			r.rec = &rec
 			loaded = append(loaded, rec)
 			m.addRowLocked(r)
@@ -228,6 +231,7 @@ func (m *Manager) endForeign(id string, alive bool) {
 				r.state, r.ok, r.changed, r.unread, r.progress = rec.State, rec.OK, ended, unread, nil
 				r.overflow = r.overflow || rec.Overflow
 			})
+			r.tags = slices.Clone(rec.Tags)
 			r.rec = nil
 			if unread {
 				r.rec = &rec
@@ -249,7 +253,8 @@ func (m *Manager) endForeign(id string, alive bool) {
 
 // adopt adds a row built from a record found without an index entry.
 func (m *Manager) adopt(rec Record) Record {
-	r := &row{id: rec.ID, owner: rec.Owner, kind: rec.Kind, state: rec.State, ok: rec.OK, label: rec.Label,
+	rec.Tags = slices.Clone(rec.Tags)
+	r := &row{id: rec.ID, owner: rec.Owner, kind: rec.Kind, state: rec.State, ok: rec.OK, label: rec.Label, tags: slices.Clone(rec.Tags),
 		started: rec.StartedAt, unread: rec.Unread, overflow: rec.Overflow}
 	r.changed = rec.EndedAt
 	if r.changed.IsZero() {

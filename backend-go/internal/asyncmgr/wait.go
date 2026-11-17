@@ -239,7 +239,7 @@ func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult
 		}
 		entry := entryOf(*r.rec, int(m.cfg.SummaryMaxBytes), m.detailLimit())
 		if len(taken) == 0 {
-			entry = fitEntry(entry, budget)
+			entry = fitEntry(entry, budget-1)
 		}
 		size := encodedSize(entry) + 1
 		if used+size > budget {

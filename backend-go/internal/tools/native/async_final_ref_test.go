@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -57,7 +58,7 @@ func TestProfileMessageFinalAnswerIsSavedWholeBehindRef(t *testing.T) {
 		t.Errorf("ref_transcript = %q, want %q", waited.Signals[0].RefTranscript, want)
 	}
 	status, err := f.host.Manager().Status("s1:main", id)
-	if err != nil || status != waited.Signals[0] {
+	if err != nil || !reflect.DeepEqual(status, waited.Signals[0]) {
 		t.Fatalf("status = %+v, %v; want the entry wait delivered", status, err)
 	}
 	if raw, _ := json.Marshal(status); !strings.Contains(string(raw), `"ref_transcript":"/state/`) {
@@ -148,7 +149,7 @@ func TestSubagentFinalAnswerIsSavedWholeBehindRef(t *testing.T) {
 		t.Errorf("ref_transcript = %q, want %q", status.RefTranscript, want)
 	}
 	waited, err := f.host.Manager().Wait(context.Background(), "s1", []string{id}, 5_000_000_000)
-	if err != nil || len(waited.Signals) != 1 || waited.Signals[0] != status {
+	if err != nil || len(waited.Signals) != 1 || !reflect.DeepEqual(waited.Signals[0], status) {
 		t.Fatalf("wait = %+v, %v; want the entry status gave", waited, err)
 	}
 }
@@ -199,7 +200,7 @@ func TestRemoteMessageFinalAnswerBeyondTheViewIsSavedWhole(t *testing.T) {
 	}
 	requireRemoteFullRef(t, waited.Signals[0], "profile_message", answer, 1024)
 	status, err := f.host.Manager().Status(remoteCaller.SessionKey, id)
-	if err != nil || status != waited.Signals[0] {
+	if err != nil || !reflect.DeepEqual(status, waited.Signals[0]) {
 		t.Fatalf("status = %+v, %v; want the entry wait delivered", status, err)
 	}
 }

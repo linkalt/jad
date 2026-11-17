@@ -3,6 +3,7 @@ package asyncmgr
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestRefTranscriptReachesWaitStatusAndTheRecordButNotBeyondItsCap(t *testing
 		t.Fatalf("status = %+v, %v", status, err)
 	}
 	wait, err := f.m.Wait(background, "s1", nil, 0)
-	if err != nil || len(wait.Signals) != 1 || wait.Signals[0] != status {
+	if err != nil || len(wait.Signals) != 1 || !reflect.DeepEqual(wait.Signals[0], status) {
 		t.Fatalf("wait = %+v, %v; want the status entry", wait, err)
 	}
 	raw, _ := json.Marshal(status)

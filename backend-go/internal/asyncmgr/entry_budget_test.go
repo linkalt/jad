@@ -1,6 +1,7 @@
 package asyncmgr
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -60,7 +61,7 @@ func TestOverBudgetEntryDropsConfigNoteFirstAndKeepsResumedFrom(t *testing.T) {
 // An entry that fits untouched keeps Cut clear, so non-resume entries stay byte-identical.
 func TestFittingEntryIsNotMarkedCut(t *testing.T) {
 	e := Entry{ID: "a", State: StateDone, ConfigNote: "note", ResumedFrom: "rr"}
-	if got := fitEntry(e, 4096); got != e || got.Cut {
+	if got := fitEntry(e, 4096); !reflect.DeepEqual(got, e) || got.Cut {
 		t.Fatalf("fitEntry = %+v, want the entry unchanged and not cut", got)
 	}
 }
