@@ -130,6 +130,12 @@ func TestCommitPersistsAuthoritativeHashBeforeAppendAndInObserver(t *testing.T) 
 	journal, store := newTestTurnStore(t, root, DurabilityStrict, ResponseMetadataMinimal)
 	item := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}`
 	completed := []byte(`{"type":"response.completed","session_turn":1,"session_step":2,"response":{"id":"resp_auth","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}]}}`)
+	// Independent expected rendered line bytes for this metadata-off commit fixture:
+	// compact writer-shaped JSON with no __agent_meta and no removable outer-brace whitespace,
+	// so its direct SHA-256 is both the expected full hash and expected authoritative hash.
+	wantFinalBytes := []byte(`{"type":"response.completed","session_turn":1,"session_step":2,"response":{"id":"resp_auth","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}]}}` + "\n")
+	wantFull := mustHexSHA256(wantFinalBytes)
+	wantAuth := wantFull
 
 	turn, err := store.BeginTurn("turn-auth-commit")
 	if err != nil {
@@ -153,12 +159,9 @@ func TestCommitPersistsAuthoritativeHashBeforeAppendAndInObserver(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantFull := mustHexSHA256(finalBytes)
-	wantAuthDigest, ok, err := responseNeutralDigest(bytes.NewReader(finalBytes), 0, int64(len(finalBytes)))
-	if err != nil || !ok {
-		t.Fatalf("independent neutral digest failed: ok=%v err=%v", ok, err)
+	if !bytes.Equal(finalBytes, wantFinalBytes) {
+		t.Fatalf("final.jsonl = %q, want %q", finalBytes, wantFinalBytes)
 	}
-	wantAuth := hex.EncodeToString(wantAuthDigest[:])
 	if preAppendManifest.Status != "committing" || preAppendManifest.CanonicalLineSHA256 != wantFull || preAppendManifest.AuthoritativeLineSHA256 != wantAuth {
 		t.Fatalf("pre-append manifest = %+v, want full=%s auth=%s", preAppendManifest, wantFull, wantAuth)
 	}
@@ -180,7 +183,7 @@ func TestCommitPersistsAuthoritativeHashBeforeAppendAndInObserver(t *testing.T) 
 	var observedManifest TurnManifest
 	res, err := turn2.CommitWithObserver(completed, func(commit CommitResult) {
 		observedManifest = readManifestFile(t, filepath.Join(turn2Dir, manifestFilename))
-		if commit.LineHash != wantFull || commit.Bytes != int64(len(finalBytes)) || commit.AlreadyPresent {
+		if commit.LineHash != wantFull || commit.Bytes != int64(len(wantFinalBytes)) || commit.AlreadyPresent {
 			t.Errorf("unexpected commit result in observer: %+v", commit)
 		}
 	})
@@ -190,7 +193,7 @@ func TestCommitPersistsAuthoritativeHashBeforeAppendAndInObserver(t *testing.T) 
 	if observedManifest.Status != "committed" || observedManifest.CanonicalLineSHA256 != wantFull || observedManifest.AuthoritativeLineSHA256 != wantAuth {
 		t.Fatalf("observer manifest = %+v, want committed full=%s auth=%s", observedManifest, wantFull, wantAuth)
 	}
-	if res.LineHash != wantFull || res.Bytes != int64(len(finalBytes)) {
+	if res.LineHash != wantFull || res.Bytes != int64(len(wantFinalBytes)) {
 		t.Fatalf("commit result = %+v", res)
 	}
 
@@ -385,11 +388,9 @@ func TestRecoverNewAuthoritativeIdentityMatrix(t *testing.T) {
 	stripped := stripTrailingMetaSpaces(withMeta)
 	changedAuth := strings.Replace(withMeta, `"answer"`, `"tampered"`, 1)
 
-	baseAuthDigest, ok, err := responseNeutralDigest(bytes.NewReader([]byte(base)), 0, int64(len(base)))
-	if err != nil || !ok {
-		t.Fatal("failed to hash base")
-	}
-	baseAuthHex := hex.EncodeToString(baseAuthDigest[:])
+	// base is compact no-meta JSON with no removable outer-brace whitespace,
+	// so its direct SHA-256 is the independent authoritative digest.
+	baseAuthHex := mustHexSHA256([]byte(base))
 
 	t.Run("final-exists-full-and-auth-match-appends-and-cleans", func(t *testing.T) {
 		root := t.TempDir()
@@ -913,11 +914,10 @@ func TestRecoverLegacyCompatibilityAndNeutralFallback(t *testing.T) {
 }
 
 func TestResponseComparisonBoundariesMemoryAndGenericExactness(t *testing.T) {
+	// base is compact no-meta JSON with no removable outer-brace whitespace,
+	// so its direct SHA-256 is the independent authoritative digest.
 	base := `{"type":"response.completed","response":{"id":"resp_cmp","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + strings.Repeat("a", 90*1024) + `"}]}]}}` + "\n"
-	baseAuth, ok, err := responseNeutralDigest(bytes.NewReader([]byte(base)), 0, int64(len(base)))
-	if err != nil || !ok {
-		t.Fatal("failed base neutral digest")
-	}
+	baseAuth := sha256.Sum256([]byte(base))
 
 	// Candidate with deep/oversized (>64 KiB, >10k depth) valid metadata matches no-meta transcript.
 	deepMeta := `{"ui":{"version":1,"turn_id":"t_big"},"deep":` + nestedDepthJSON(15000) + `,"pad":"` + strings.Repeat("z", 80*1024) + `"}`
@@ -1030,10 +1030,7 @@ func TestResponseComparisonBoundariesMemoryAndGenericExactness(t *testing.T) {
 
 	t.Run("reader-io-and-short-read-errors-propagate", func(t *testing.T) {
 		smallResp := []byte(`{"type":"response.completed","response":{"id":"r_io","output":[]}}` + "\n")
-		target, ok, err := responseNeutralDigest(bytes.NewReader(smallResp), 0, int64(len(smallResp)))
-		if err != nil || !ok {
-			t.Fatal("target failed")
-		}
+		target := sha256.Sum256(smallResp)
 		injected := errors.New("injected read error")
 
 		errReader := &scriptedReaderAt{data: smallResp, errAtOffset: 0, err: injected, shortAt: -1, eofOnExactAt: -1}
@@ -1104,11 +1101,9 @@ func TestConcurrentCommitAndJournalNeutralChecks(t *testing.T) {
 	}()
 
 	// Worker 3: concurrent neutral append checks against a shared candidate file.
-	candPath := renderedLine(t, t.TempDir(), "cand.jsonl", `{"type":"response.completed","response":{"id":"resp_shared","output":[]}}`)
-	candDigest, ok, err := responseNeutralDigestFile(candPath)
-	if err != nil || !ok {
-		t.Fatal("failed candidate digest")
-	}
+	candLine := `{"type":"response.completed","response":{"id":"resp_shared","output":[]}}`
+	candPath := renderedLine(t, t.TempDir(), "cand.jsonl", candLine)
+	candDigest := sha256.Sum256([]byte(candLine + "\n"))
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
