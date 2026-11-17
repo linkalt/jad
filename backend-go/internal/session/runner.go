@@ -150,7 +150,8 @@ type RunOptions struct {
 	Metadata *transcript.MetadataPreferences
 	// InputMeta offers the facts (requested settings, UI hints) of the initiating input. It is
 	// read only when Metadata is set, only by the run's own write of that input, and never
-	// applied to a steering or stop-hook message: those get their own facts.
+	// applied to a steering or stop-hook message: those get their own facts. Run copies the
+	// facts when it starts (InputMeta.Clone), so the caller may reuse its structs.
 	InputMeta           transcript.InputMeta
 	OnResponseCommitted func(event json.RawMessage, commit transcript.CommitResult)
 	OnToolResult        func(item json.RawMessage)
@@ -291,12 +292,14 @@ func PersistInputWithImages(store *transcript.TurnStore, input json.RawMessage, 
 
 // PersistInputWithMeta is PersistInputWithImages with the caller's own, complete choice of
 // optional record metadata: preferences say which parts are written (false is off, whatever
-// the store's options are) and meta offers the facts of the batch. Both are copied by the
-// append. An unavailable, malformed or over-budget part is left out; it never refuses the input.
+// the store's options are) and meta offers the facts of the batch. Both are copied when it is
+// called, before nextSessionTurn or anything else runs, so the caller may reuse its structs at
+// once. An unavailable, malformed or over-budget part is left out; it never refuses the input.
 func PersistInputWithMeta(store *transcript.TurnStore, input json.RawMessage, nextSessionTurn func() (int64, error), images *imagestore.Store, preferences transcript.MetadataPreferences, meta transcript.InputMeta) (*PersistedInput, error) {
 	if store == nil {
 		return nil, errors.New("transcript turn store is required")
 	}
+	meta = meta.Clone()
 	return persistInput(store, input, nextSessionTurn, images, func(items ...[]byte) (transcript.InputAppendResult, error) {
 		return store.AppendInputItemsWithMeta(preferences, meta, items...)
 	})
@@ -601,12 +604,14 @@ func (r *Runner) Run(ctx context.Context, input json.RawMessage, options RunOpti
 	if err := ctx.Err(); err != nil {
 		return RunResult{}, err
 	}
-	// The run owns its metadata choice from here: a caller that reuses its struct while the
-	// run works cannot change what a later steering or stop-hook message gets.
+	// The run owns its metadata choice and initiating facts from here: a caller that reuses its
+	// structs while the run works cannot change what the input or a later steering or stop-hook
+	// message gets.
 	if options.Metadata != nil {
 		owned := *options.Metadata
 		options.Metadata = &owned
 	}
+	options.InputMeta = options.InputMeta.Clone()
 	trace := options.MemoryTrace.BeginRun()
 	defer trace.Stop()
 

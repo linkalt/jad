@@ -5735,7 +5735,8 @@ with the previous commit for caps 39/40/64/4096 with the timestamp on and off).
 - **Transcript API.** `transcript.MetadataPreferences{UserTimestamp, TurnSettings, UIHints, MaxBytes}`
   is one caller's complete choice (false is off, never "inherit the store"; `MaxBytes` zero or
   less is `DefaultMetaMaxBytes`, at most `MetaEnvelopeMaxBytes`); `transcript.InputMeta{Settings, UI}`
-  holds the typed facts, copied when the append starts. `TurnStore.AppendInputItemsWithMeta` and
+  holds the typed facts; `InputMeta.Clone` copies its two small structs (strings shared, nil kept)
+  and every append still copies them when it starts. `TurnStore.AppendInputItemsWithMeta` and
   `AppendSteerInputItemsWithMeta` build one `encodeRecordMeta` value per batch under the store
   lock and write it last on every user message record. `AppendInputItems`, `AppendInputItemsAt`
   and `AppendSteerInputItemsAt` keep their signatures and write the stored time only, from
@@ -5744,7 +5745,11 @@ with the previous commit for caps 39/40/64/4096 with the timestamp on and off).
 - **Session API.** `session.PersistInputWithMeta` (common path `persistInput` with
   `PersistInputWithImages`, same validation/image/repair/turn/append order), `RunOptions.Metadata`
   (nil keeps legacy behaviour; a non-nil value, all-false included, replaces the store's options;
-  copied on entry to `Run`) and `RunOptions.InputMeta` (initiating facts only). Steering and
+  copied on entry to `Run`) and `RunOptions.InputMeta` (initiating facts only). The facts are
+  owned at each session operation's entry, not only at the eventual append (rework R3.1 in
+  `tmp/T-027/decider_review_3.md`): `Run` clones `InputMeta` with the policy on entry, before
+  any callback, so the run keeps no caller-owned structs, and `PersistInputWithMeta` clones them
+  before validation, images, repair and the `nextSessionTurn` callback. Steering and
   stop-hook messages use the run's copied policy through `Runner.appendContinuation` and never
   carry the initiating facts; only user-role records are stamped (the store's predicate).
 - **Open (assigned steps):** nothing produces settings/ui facts or sets `RunOptions.Metadata`
@@ -5754,4 +5759,6 @@ with the previous commit for caps 39/40/64/4096 with the timestamp on and off).
 - **Known deviation (test-only).** A store whose `options.MetaMaxBytes` is set to 0 or less after
   `NewTurnStore` (which normalizes it to the default) used to stamp nothing and now stamps with the
   default cap. No production path can do that.
-- Tests: `transcript/agent_meta_policy_test.go`, `session/agent_meta_policy_test.go`.
+- Tests: `transcript/agent_meta_policy_test.go`, `session/agent_meta_policy_test.go`
+  (`TestInitiatingFactsAreOwnedBeforeTheAppend` reuses the source structs in `NextSessionTurn`
+  for both APIs and fails with the former append-only copy).

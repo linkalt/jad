@@ -22,7 +22,8 @@ type MetadataPreferences struct {
 // InputMeta holds the typed facts a caller offers for the user records of one append. A nil
 // part is not offered. A part is written only when the matching MetadataPreferences flag is
 // set, and a fact that cannot be stored truthfully is left out (see encodeRecordMeta): metadata
-// never makes an append fail. The facts are copied when the append starts.
+// never makes an append fail. The appends copy the facts when they start (Clone); a caller that
+// owns them for longer, such as a session operation, takes its own copy with Clone first.
 type InputMeta struct {
 	Settings *SettingsMeta
 	UI       *UIMeta
@@ -32,13 +33,13 @@ type InputMeta struct {
 // facts instead of the store's legacy options. All the user message records of the batch get
 // the same MetaField value (one time, one set of facts).
 func (s *TurnStore) AppendInputItemsWithMeta(preferences MetadataPreferences, meta InputMeta, items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(false, items, preferences, meta.clone())
+	return s.appendInputItems(false, items, preferences, meta.Clone())
 }
 
 // AppendSteerInputItemsWithMeta is AppendSteerInputItemsAt with the caller's own
 // MetadataPreferences and facts.
 func (s *TurnStore) AppendSteerInputItemsWithMeta(preferences MetadataPreferences, meta InputMeta, items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(true, items, preferences, meta.clone())
+	return s.appendInputItems(true, items, preferences, meta.Clone())
 }
 
 // legacyMetadataPreferences is what the appends without preferences write: the stored time
@@ -53,7 +54,7 @@ func (s *TurnStore) legacyMetadataPreferences() MetadataPreferences {
 // batchMeta returns the MetaField value of one input batch, or nil when the preferences select
 // nothing that is available or fits. It is called once per batch under the store lock, before the
 // append, so a record is never written with another value than the rest of its batch. The facts
-// were copied when the append was called (InputMeta.clone), so a caller that reuses its structs
+// were copied when the append was called (InputMeta.Clone), so a caller that reuses its structs
 // while the append waits for the store lock cannot change the value.
 func (s *TurnStore) batchMeta(preferences MetadataPreferences, meta InputMeta) []byte {
 	var (
@@ -73,8 +74,9 @@ func (s *TurnStore) batchMeta(preferences MetadataPreferences, meta InputMeta) [
 	return encodeRecordMeta(storedAt, ui, settings, preferences.MaxBytes)
 }
 
-// clone returns a copy that shares no memory with the caller's structs (the strings are immutable).
-func (m InputMeta) clone() InputMeta {
+// Clone returns a copy that shares no memory with the caller's structs: the Settings and UI
+// values are copied, nil stays nil, and the strings are shared because they are immutable.
+func (m InputMeta) Clone() InputMeta {
 	if m.Settings != nil {
 		copied := *m.Settings
 		m.Settings = &copied

@@ -316,3 +316,59 @@ func TestPersistInputWithMetaKeepsItsRealErrors(t *testing.T) {
 		t.Fatalf("Run during an active turn: %v, accepted %d", err, accepted)
 	}
 }
+
+// The facts are the operation's own from its entry: a caller that reuses its settings and ui
+// structs in NextSessionTurn, after the operation started and before the input is appended,
+// cannot change what the initiating record gets. Run and the direct call each own them.
+func TestInitiatingFactsAreOwnedBeforeTheAppend(t *testing.T) {
+	policy := transcript.MetadataPreferences{TurnSettings: true, UIHints: true, MaxBytes: 4096}
+	want := transcript.RecordMeta{Settings: &policySettings, UI: &policyUI}
+	sources := func() (transcript.InputMeta, func() (int64, error), *int) {
+		settings, ui := policySettings, policyUI
+		calls := 0
+		return transcript.InputMeta{Settings: &settings, UI: &ui}, func() (int64, error) {
+			calls++
+			settings.ModelRef, settings.Mode = "reused@high", transcript.MetaModeNormal
+			ui.TurnID, ui.ClientMessageID, ui.Kind = "turn_other", "c-other", transcript.MetaKindSteer
+			return 1, nil
+		}, &calls
+	}
+
+	t.Run("PersistInputWithMeta", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "messages.jsonl")
+		journal, err := transcript.NewJournal(path, transcript.DurabilityProcess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := transcript.NewTurnStore(journal, filepath.Join(dir, "staging"), transcript.TurnStoreOptions{MaxItemBytes: 1 << 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		facts, nextSessionTurn, calls := sources()
+		if _, err := PersistInputWithMeta(store, json.RawMessage(`"hello"`), nextSessionTurn, nil, policy, facts); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		if got := transcript.ReadMeta([]byte(lines[len(lines)-1])); *calls != 1 || !sameMeta(got, want) {
+			t.Errorf("NextSessionTurn ran %d times; initiating record %+v %+v", *calls, got.Settings, got.UI)
+		}
+	})
+
+	t.Run("Run", func(t *testing.T) {
+		facts, nextSessionTurn, calls := sources()
+		got := policyRun(t, false, "user", RunOptions{Metadata: &policy, InputMeta: facts, NextSessionTurn: nextSessionTurn})
+		if *calls != 1 || !sameMeta(got.meta[0], want) {
+			t.Errorf("NextSessionTurn ran %d times; initiating record %+v %+v", *calls, got.meta[0].Settings, got.meta[0].UI)
+		}
+		for _, index := range []int{1, 2} {
+			if got.has[index] {
+				t.Errorf("record %d carries meta: %+v", index, got.meta[index])
+			}
+		}
+	})
+}

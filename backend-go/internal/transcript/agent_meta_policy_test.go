@@ -300,12 +300,12 @@ func TestConcurrentExplicitAppendsKeepTheirOwnPolicies(t *testing.T) {
 // The facts are copied before the append starts: nothing the caller holds is shared.
 func TestInputMetaCloneSharesNothing(t *testing.T) {
 	original := InputMeta{Settings: &SettingsMeta{Scope: MetaScopeRequested, ModelRef: "a"}, UI: &UIMeta{TurnID: "t"}}
-	copied := original.clone()
+	copied := original.Clone()
 	original.Settings.ModelRef, original.UI.TurnID = "changed", "changed"
 	if copied.Settings.ModelRef != "a" || copied.UI.TurnID != "t" {
 		t.Fatalf("clone follows its source: %+v %+v", copied.Settings, copied.UI)
 	}
-	if empty := (InputMeta{}).clone(); empty.Settings != nil || empty.UI != nil {
+	if empty := (InputMeta{}).Clone(); empty.Settings != nil || empty.UI != nil {
 		t.Fatalf("clone of nothing: %+v", empty)
 	}
 }
