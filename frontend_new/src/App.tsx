@@ -65,6 +65,7 @@ import {stopRunAfterConfirmation} from './stop-run';
 import {readCollapsedGroups, readStoredPanes, readStoredViews, writeCollapsedGroups, writeStoredPanes, writeStoredViews} from './stored-views';
 import {
   createTranscriptLifecycle,
+  currentViewOperationOwner,
   drainRequestedTranscripts,
   executeTranscriptSnapshot,
   noteDetachedRunTerminal,
@@ -1824,7 +1825,10 @@ function App({
         throw operation.error;
       }
       const result = operation.value;
-      if (operation.owned && result.compacted) {
+      // Ownership is re-checked here, on resumption: another continuation may
+      // have replaced the view after the helper settled.
+      const owner = currentViewOperationOwner(lifecycle, operation);
+      if (owner !== undefined && result.compacted) {
         transcriptResetEpochRef.current.set(
           target.viewKey,
           (transcriptResetEpochRef.current.get(target.viewKey) ?? 0) + 1,
@@ -1834,8 +1838,7 @@ function App({
         requestTranscriptRefreshRef.current?.(target.viewKey);
         refreshSessionsRef.current?.();
       }
-      if (operation.owned && result.usage !== undefined) {
-        const owner = operation.owner;
+      if (owner !== undefined && result.usage !== undefined) {
         updateViewSessionRecord(
           target.viewKey,
           session => ({...session, usage: result.usage}),
@@ -1935,7 +1938,10 @@ function App({
         perform: () => resetSession(sessionRef, targetProfile),
         invalidateOn: () => true,
       });
-      if (!operation.owned) {
+      // Ownership is re-checked here, on resumption: another continuation may
+      // have replaced the view after the helper settled.
+      const owner = currentViewOperationOwner(lifecycle, operation);
+      if (owner === undefined) {
         // A disposed, reopened or newly attached view owns its own state now.
         if (operation.ok) {
           recordNotification({
@@ -1956,7 +1962,6 @@ function App({
         }
         return;
       }
-      const owner = operation.owner;
       const isOwned = () => lifecycle.isViewOperationCurrent(owner);
       transcriptResetEpochRef.current.set(
         targetViewKey,
@@ -2073,7 +2078,10 @@ function App({
         perform: () => frontCompactSessionFromMessage(sessionRef, message.id, targetProfile),
         invalidateOn: () => true,
       });
-      if (!operation.owned) {
+      // Ownership is re-checked here, on resumption: another continuation may
+      // have replaced the view after the helper settled.
+      const owner = currentViewOperationOwner(lifecycle, operation);
+      if (owner === undefined) {
         // A disposed, reopened or newly attached view owns its own state now.
         if (operation.ok) {
           recordNotification({
@@ -2096,7 +2104,6 @@ function App({
         }
         return;
       }
-      const owner = operation.owner;
       const isOwned = () => lifecycle.isViewOperationCurrent(owner);
       sessionsEtagRef.current = undefined;
       snapshotEtagsRef.current.delete(targetViewKey);

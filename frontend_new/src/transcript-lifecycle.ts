@@ -477,7 +477,8 @@ export type OwnedViewOperationResult<T> =
  * and the returned owner is the new incarnation, for the caller's cache writes
  * and pure React-updater checks. A disposed, reopened or newly attached view
  * yields `owned: false`, and the caller must leave that view's lifecycle,
- * caches and transcript state alone.
+ * caches and transcript state alone. `owned` describes this settlement only:
+ * the caller re-checks it on resumption with `currentViewOperationOwner`.
  */
 export async function runOwnedViewOperation<T>(params: {
   readonly lifecycle: TranscriptLifecycle;
@@ -505,6 +506,23 @@ export async function runOwnedViewOperation<T>(params: {
   return outcome.ok
     ? {owned: true, ok: true, value: outcome.value, owner: finalOwner}
     : {owned: true, ok: false, error: outcome.error, owner: finalOwner};
+}
+
+/**
+ * The owner an awaiting caller may still act for when it resumes.
+ *
+ * `runOwnedViewOperation` reports ownership as of its own settlement; the
+ * caller's `await` continuation runs in a later microtask, after which another
+ * queued continuation may already have disposed, reopened or re-attached the
+ * view. Only a result that was owned and whose final owner is still current at
+ * the caller's resumption may touch the view; everything else is superseded.
+ * Call this first on resumption, with no await before the view effects.
+ */
+export function currentViewOperationOwner<T>(
+  lifecycle: TranscriptLifecycle,
+  result: OwnedViewOperationResult<T>,
+): ViewOperationOwner | undefined {
+  return result.owned && lifecycle.isViewOperationCurrent(result.owner) ? result.owner : undefined;
 }
 
 export interface RunCleanupPlan {

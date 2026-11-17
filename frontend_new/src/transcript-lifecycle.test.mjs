@@ -6,6 +6,7 @@ import {createCoalescedRefresh} from './coalesced-refresh.ts';
 import {shouldSkipTranscriptLoad} from './transcript-load-policy.ts';
 import {
   createTranscriptLifecycle,
+  currentViewOperationOwner,
   drainRequestedTranscripts,
   executeTranscriptSnapshot,
   noteDetachedRunTerminal,
@@ -603,6 +604,8 @@ test('supplementary source wiring (not behavioral): App.tsx consumes the lifecyc
   assert.match(app, /requestTranscriptRefreshRef\.current\s*=\s*requestViewTranscriptRefresh/);
   // Step 15 rework seams: destructive operations, run cleanup, detach, quiet-stream backstop, drain.
   assert.equal((app.match(/await runOwnedViewOperation\(/g) ?? []).length, 3);
+  assert.equal((app.match(/const owner = currentViewOperationOwner\(lifecycle, operation\);/g) ?? []).length, 3);
+  assert.doesNotMatch(app, /operation\.owned|operation\.owner/);
   assert.equal((app.match(/settleRunCleanup\(lifecycle,/g) ?? []).length, 2);
   assert.match(app, /noteDetachedRunTerminal\(/);
   assert.match(app, /planQuietStreamTerminals\(activeRunTurnRefs\.current\.entries\(\)/);
@@ -790,6 +793,168 @@ test('current destructive operations drop pre- and mid-operation snapshots, then
   assert.equal(before, undefined);
   assert.equal(result.owner.incarnation, lifecycle.getViewState(view).incarnation);
   assert.equal(lifecycle.completeViewOperation({viewKey: view, incarnation: 0}), undefined);
+});
+
+/**
+ * App's await continuation for one destructive operation, reduced to its view
+ * effects: it resumes, asks `currentViewOperationOwner` (the seam App calls at
+ * all three sites) and only then touches epoch, ETag, hydration and refresh.
+ * Notifications are global and are recorded either way.
+ */
+function consumeLikeApp(lifecycle, op, operation, app) {
+  const viewKey = 'root:s1';
+  if (op.name === 'compaction' && !operation.ok) {
+    app.notifications.push('compaction-failed');
+    return undefined;
+  }
+  const owner = currentViewOperationOwner(lifecycle, operation);
+  if (owner === undefined) {
+    app.notifications.push(`${op.name}-superseded-${operation.ok ? 'ok' : 'error'}`);
+    return undefined;
+  }
+  const isOwned = () => lifecycle.isViewOperationCurrent(owner);
+  if (op.name === 'compaction') {
+    if (operation.value.compacted) {
+      app.epochs.set(viewKey, (app.epochs.get(viewKey) ?? 0) + 1);
+      app.hydrated.delete(viewKey);
+      app.refreshes.push(viewKey);
+    }
+    app.queued.push(isOwned);
+    app.notifications.push('compaction-ok');
+    return owner;
+  }
+  if (op.name === 'reset') {
+    app.epochs.set(viewKey, (app.epochs.get(viewKey) ?? 0) + 1);
+  }
+  app.etags.delete(viewKey);
+  if (operation.ok) {
+    app.hydrated.delete(viewKey);
+  }
+  app.queued.push(isOwned);
+  app.notifications.push(`${op.name}-${operation.ok ? 'ok' : 'error'}`);
+  app.refreshes.push(viewKey);
+  return owner;
+}
+
+test('a destructive result still owned at helper settlement is rejected when the view is replaced before App\'s continuation resumes; a still-current result keeps its effects', async () => {
+  for (const op of DESTRUCTIVE_OPERATIONS) {
+    for (const settle of ['resolve', 'reject']) {
+      for (const interference of ['none', 'dispose', 'reopen', 'attach']) {
+        const label = `${op.name}/${settle}/${interference}`;
+        const view = 'root:s1';
+        const retained = new Set([view]);
+        const etags = new Map([[view, '"before"']]);
+        const lifecycleRefreshes = [];
+        const lifecycle = createTranscriptLifecycle({
+          etags,
+          isViewRetained: key => retained.has(key),
+          onRequestRefresh: key => lifecycleRefreshes.push(key),
+        });
+        await okSnapshot(lifecycle, view, '"hydrated"');
+        const app = {
+          etags,
+          epochs: new Map([[view, 7]]),
+          hydrated: new Set([view]),
+          refreshes: [],
+          notifications: [],
+          queued: [],
+        };
+        const perform = deferred();
+        const pending = runOwnedViewOperation({
+          lifecycle,
+          viewKey: view,
+          invalidateOnEntry: op.invalidateOnEntry,
+          perform: () => perform.promise,
+          invalidateOn: op.invalidateOn,
+        });
+
+        // Registered before App's continuation on the same settled promise, so it
+        // runs after the helper's own ownership check and conditional completion
+        // but before App resumes: the nested promise boundary, no timer.
+        let attempt;
+        let interfered;
+        const replace = pending.then(async settled => {
+          if (interference === 'dispose' || interference === 'reopen') {
+            retained.delete(view);
+            lifecycle.disposeViews([view]);
+            app.hydrated.delete(view);
+          }
+          if (interference === 'reopen') {
+            retained.add(view);
+            lifecycle.ensureIncarnation(view);
+            etags.set(view, '"replacement"');
+            app.hydrated.add(view);
+          }
+          if (interference === 'attach') {
+            attempt = lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 't-new'});
+            etags.set(view, '"replacement"');
+          }
+          interfered = {
+            settled,
+            state: lifecycle.getViewState(view),
+            lastApplied: lifecycle.getLastAppliedResult(view),
+          };
+        });
+        const consumed = pending.then(operation => consumeLikeApp(lifecycle, op, operation, app));
+
+        if (settle === 'resolve') {
+          perform.resolve(op.value);
+        } else {
+          perform.reject(new Error('server said no'));
+        }
+        const owner = await consumed;
+        await replace;
+
+        const compactionFailure = op.name === 'compaction' && settle === 'reject';
+        // The helper settled while it still owned the view.
+        assert.equal(interfered.settled.owned, true, label);
+        if (interference === 'none') {
+          if (compactionFailure) {
+            assert.equal(owner, undefined, label);
+            assert.deepEqual(app.notifications, ['compaction-failed'], label);
+            assert.deepEqual(app.refreshes, [], label);
+            continue;
+          }
+          assert.deepEqual(owner, interfered.settled.owner, label);
+          assert.equal(lifecycle.isViewOperationCurrent(owner), true, label);
+          assert.equal(app.queued.every(isOwned => isOwned()), true, label);
+          assert.deepEqual(app.refreshes, [view], label);
+          assert.equal(app.hydrated.has(view), settle === 'reject', label);
+          assert.equal(app.epochs.get(view), op.name === 'front-compaction' ? 7 : 8, label);
+          assert.equal(etags.has(view), false, label);
+          assert.equal(app.notifications.length, 1, label);
+          continue;
+        }
+
+        // ... yet its final owner is no longer current when App resumes.
+        assert.equal(lifecycle.isViewOperationCurrent(interfered.settled.owner), false, label);
+        assert.equal(owner, undefined, label);
+        assert.deepEqual(
+          app.notifications,
+          [compactionFailure ? 'compaction-failed' : `${op.name}-superseded-${settle === 'resolve' ? 'ok' : 'error'}`],
+          label,
+        );
+        // The replacement keeps its incarnation/attempt, ETag, applied snapshot,
+        // epoch, hydration and refresh state.
+        assert.equal(lifecycle.getViewState(view), interfered.state, label);
+        assert.equal(lifecycle.getLastAppliedResult(view), interfered.lastApplied, label);
+        assert.equal(app.epochs.get(view), 7, label);
+        assert.deepEqual(app.refreshes, [], label);
+        assert.deepEqual(app.queued, [], label);
+        assert.deepEqual(lifecycleRefreshes, [], label);
+        if (interference === 'dispose') {
+          assert.equal(interfered.state, undefined, label);
+          assert.equal(app.hydrated.has(view), false, label);
+        } else {
+          assert.equal(etags.get(view), '"replacement"', label);
+          assert.equal(app.hydrated.has(view), true, label);
+        }
+        if (interference === 'attach') {
+          assert.equal(lifecycle.isAttemptCurrent(view, attempt.attemptId), true, label);
+        }
+      }
+    }
+  }
 });
 
 test('run cleanup releases an invalidated attempt\'s controller only, and finalizes just the current attempt without overwriting its specific terminal', () => {
