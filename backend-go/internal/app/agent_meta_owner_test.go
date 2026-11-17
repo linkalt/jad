@@ -586,7 +586,7 @@ func TestRequestedSettingsModelIdentity(t *testing.T) {
 		"explicit none":                  {sessionfs.SessionConfig{Models: both, ReasoningEffort: "none"}, "openai/x@none", "openai/x"},
 		"default literal, empty effort":  {sessionfs.SessionConfig{Models: both, ModelDefault: "openai/x@high"}, "", "openai/x@high"},
 		"default literal, selected":      {sessionfs.SessionConfig{Models: both, ModelDefault: "openai/x@high", ReasoningEffort: "high"}, "", "openai/x"},
-		"default literal, selected none": {sessionfs.SessionConfig{Models: both, ModelDefault: "openai/x@none", ReasoningEffort: "none"}, "", "openai/x"},
+		"default literal, selected none": {sessionfs.SessionConfig{Models: []string{"openai/x", "openai/x@none"}, ModelDefault: "openai/x@none", ReasoningEffort: "none"}, "", "openai/x"},
 		"malformed explicit is omitted":  {sessionfs.SessionConfig{ReasoningEffort: "low"}, "openai/x@", ""},
 		"repeated suffix is omitted":     {sessionfs.SessionConfig{}, "openai/x@a@b", ""},
 		"malformed default is omitted":   {sessionfs.SessionConfig{ModelDefault: "@high", ReasoningEffort: "high"}, "", ""},
