@@ -150,7 +150,7 @@ func startRemoteRunOn(ctx context.Context, directory *remote.Directory, client *
 	if err != nil {
 		return nil, startError(target.Remote, err)
 	}
-	run := &remoteRun{client: client, target: target, what: what, id: view.ID, began: time.Now(), start: make(chan struct{}), done: make(chan struct{}), state: view.State}
+	run := &remoteRun{client: client, target: target, what: what, id: view.ID, began: time.Now(), start: make(chan struct{}), done: make(chan struct{}), state: view.State, tags: append([]string(nil), view.Tags...)}
 	close(run.start)
 	if !directory.Go(func(hubCtx context.Context) { run.follow(hubCtx, timeout) }) {
 		stopCtx, cancel := context.WithTimeout(context.Background(), stopCallTimeout)
@@ -220,6 +220,9 @@ type remoteRun struct {
 	began time.Time
 	start chan struct{}
 	done  chan struct{}
+	// tags are the run's tags as the remote resolved them when it started the run; nil for an
+	// untagged run and for a message, which has none. Set once, never changed.
+	tags []string
 
 	mu         sync.Mutex
 	state      string
@@ -235,6 +238,9 @@ func (r *remoteRun) Done() <-chan struct{}    { return r.done }
 // Reference is the remote run as "<name>/rr_…", the form remote_run names it by. It is set when
 // the run starts, so it is the same while the run goes and after it ends.
 func (r *remoteRun) Reference() string { return r.target.Remote + "/" + r.id }
+
+// Tags returns a copy of the run's tags.
+func (r *remoteRun) Tags() []string { return append([]string(nil), r.tags...) }
 
 func (r *remoteRun) Outcome() ProfileMessageOutcome {
 	r.mu.Lock()

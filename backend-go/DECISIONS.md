@@ -5672,3 +5672,22 @@ Complete isolated-control proof, check results and commit evidence are retained
 under `tmp/T-025/evidence_step_3_rework/` and
 `tmp/T-025/executor_handoff_4.md`. Step acceptance remains Decider's decision;
 later metadata lifecycle/remote/UI steps are not covered by this closure.
+
+## Remote subagent caller tags and the omitted-tags resume preflight (T-025, Go, 2026-11-17)
+
+Decided in `tmp/T-025/decider_review_10.md` (D7-1). On the caller side a remote
+sub-agent sends `tags` only when the call names them (`[]` stays a literal `[]`,
+never `null`), so a server from before tags still takes untagged calls; a server
+that refuses tags is surfaced and never retried without them. Explicit tags are
+checked against this session's limits; tags a remote resume inherits are the
+remote's, resolved by its limits. Results show the tags of the remote's start
+view (`remoteRun.tags`, set once) as one compact `tags` line when non-empty, on
+every result of a run that existed; remote profile messages carry none.
+
+An `rs_` handle is registered with its tags before any work. A handled resume
+that omits tags first reads its source (`GET runs/{id}`): success gives the
+source's tags; any error other than 404 refuses the call before a handle, a cap
+place or a start. **Accepted limitation:** the server forgets finished runs after
+`RunRetention` while the app can still resume them, so a 404 continues the resume
+with an untagged handle; the call's results still show the run's tags. Inline
+calls have no handle and read nothing first. No closure is pending.

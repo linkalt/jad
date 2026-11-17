@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -158,6 +159,39 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	// off: a handle would outlive both. The wait ends with the remote run, which the remote timeout
 	// bounds, or with the call's cancel, which stops it.
 	handled := s.async != nil && canHandle && !snapshot.sameHost
+	// Explicit tags are the call's own, already checked against this session's limits; tags a
+	// resume inherits are the remote's, which resolves them by its own limits.
+	tagsValue, hasTags := arguments["tags"]
+	var tags []string
+	if hasTags {
+		explicit, ok := taskStringArray(tagsValue, s.settings.MaxTags, s.settings.MaxTagChars)
+		if !ok {
+			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
+		}
+		tags = append([]string{}, explicit...)
+	}
+	// The client is made for the entry checked above, not for the file as it is by now.
+	var client *remote.Client
+	handleTags := tags
+	if resume, _ := arguments["resume"].(string); handled && resume != "" && !hasTags {
+		// A handle shows its tags from its registration on, so a resume that inherits them reads
+		// them from its source first. A source the remote no longer keeps (404) is still resumable
+		// there: the handle then goes untagged, and the results carry the run's tags.
+		if client, err = s.remotes.directory.ClientFor(entry); err != nil {
+			return s.renderRemoteFailure(callID, target, &RemoteFailedError{Code: "remote_unavailable", Message: remoteProblem(name, err)}), nil
+		}
+		source, err := client.PollRun(ctx, resume, 0)
+		var failure *remote.Error
+		switch {
+		case err == nil:
+			handleTags = source.Tags
+		case ctx.Err() != nil:
+			return "", ctx.Err()
+		case errors.As(err, &failure) && failure.Status == http.StatusNotFound:
+		default:
+			return s.renderRemoteFailure(callID, target, startError(name, err)), nil
+		}
+	}
 	var id string
 	if handled {
 		random := make([]byte, 4)
@@ -165,7 +199,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 			return tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The run id could not be created"), nil
 		}
 		id = "rs_" + hex.EncodeToString(random)
-		if err := s.async.registerProfileMessage(id, asyncmgr.Registration{ID: id, Owner: owner, Kind: asyncKindRemoteSubagent, Label: handleLabel(target.String() + ": " + oneLine(task)), Lineage: RunLineageOf(ctx)}); err != nil {
+		if err := s.async.registerProfileMessage(id, asyncmgr.Registration{ID: id, Owner: owner, Kind: asyncKindRemoteSubagent, Label: handleLabel(target.String() + ": " + oneLine(task)), Lineage: RunLineageOf(ctx), Tags: handleTags}); err != nil {
 			return tools.ExecutionError(callID, tools.StatusError, registerErrorCode(err), err.Error()), nil
 		}
 	}
@@ -188,6 +222,11 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	if resume, _ := arguments["resume"].(string); resume != "" {
 		body["resume"] = resume
 	}
+	// Absent tags are left out, so a server that predates tags still takes the call; an explicit
+	// clear is sent as [] and never as null. A server that refuses tags is not asked again without.
+	if hasTags {
+		body["tags"] = tags
+	}
 	// A panic before the run takes the reservation gives it back; once the run has it, the run's
 	// end does.
 	handedOver := false
@@ -196,9 +235,10 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 			s.manager.releaseRemote(reservation)
 		}
 	}()
-	// The client is made for the entry checked above, not for the file as it is by now.
-	client, err := s.remotes.directory.ClientFor(entry)
 	var run *remoteRun
+	if client == nil {
+		client, err = s.remotes.directory.ClientFor(entry)
+	}
 	if err != nil {
 		err = &RemoteFailedError{Code: "remote_unavailable", Message: remoteProblem(name, err)}
 	} else {
@@ -241,7 +281,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 			run.Stop("caller_cancelled")
 			return "", ctx.Err()
 		}
-		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Outcome())
+		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Tags(), run.Outcome())
 	}
 	if reason := s.async.setProfileMessageRun(id, run); reason != "" {
 		run.Stop(reason)
@@ -271,7 +311,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	select {
 	case <-ended:
 		s.async.Manager().MarkRead(owner, id)
-		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Outcome())
+		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Tags(), run.Outcome())
 	case <-timer.C:
 	case <-ctx.Done():
 		return "", ctx.Err()
@@ -279,7 +319,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	select {
 	case <-ended:
 		s.async.Manager().MarkRead(owner, id)
-		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Outcome())
+		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Tags(), run.Outcome())
 	default:
 	}
 	return tools.RenderToolResult(tools.ResultOptions{
@@ -287,7 +327,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 		Status: tools.StatusOK,
 		Summary: fmt.Sprintf("Agent %s is still running (run %s). Do not start the task again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or cancel it (stop)",
 			target.String(), id, id),
-		Information: append(append([]tools.Information{{Key: "run", Value: id}, {Key: "state", Value: "running"}}, remoteRunInformation(run.Reference())...), s.async.latestInformation(owner, id)...),
+		Information: append(append(append([]tools.Information{{Key: "run", Value: id}, {Key: "state", Value: "running"}}, remoteRunInformation(run.Reference())...), remoteTagsInformation(run.Tags())...), s.async.latestInformation(owner, id)...),
 	})
 }
 
@@ -362,6 +402,15 @@ func remoteResumeInformation(resumedFrom, configNote string) []tools.Information
 	return information
 }
 
+// remoteTagsInformation is the tags of a remote run, as the remote resolved them, under tags; it
+// is empty for an untagged run, so an untagged result is as it was before tags.
+func remoteTagsInformation(tags []string) []tools.Information {
+	if len(tags) == 0 {
+		return nil
+	}
+	return []tools.Information{{Key: "tags", Value: append([]string(nil), tags...)}}
+}
+
 func (s *subagentTool) renderRemoteFailure(callID string, target remote.Target, err error, information ...tools.Information) string {
 	code, message := remoteSubagentFailure(target, err, s.remotes.timeout)
 	return tools.ExecutionError(callID, tools.StatusError, code, message, information...)
@@ -396,21 +445,22 @@ func remoteSubagentFailure(target remote.Target, err error, timeout time.Duratio
 	return "subagent_failed", fmt.Sprintf("Agent %s failed", reference)
 }
 
-func (s *subagentTool) renderRemoteOutcome(callID string, target remote.Target, reference string, outcome ProfileMessageOutcome) (string, error) {
+func (s *subagentTool) renderRemoteOutcome(callID string, target remote.Target, reference string, tags []string, outcome ProfileMessageOutcome) (string, error) {
 	text, cut := cutUTF8(strings.TrimSpace(outcome.Text), s.settings.ResultMaxBytes)
+	resumed := append(remoteResumeInformation(outcome.ResumedFrom, outcome.ConfigNote), remoteTagsInformation(tags)...)
 	if outcome.Err != nil {
 		if errors.Is(outcome.Err, ErrProfileStopped) && text != "" {
 			return tools.RenderToolResult(tools.ResultOptions{
 				ID: callID, Status: tools.StatusOK,
 				Summary:     fmt.Sprintf("Agent %s was stopped%s", target.String(), stopReasonNote(subagentRunView{reason: outcome.Reason})),
-				Information: append(append([]tools.Information{{Key: "partial", Value: true}}, remoteResumeInformation(outcome.ResumedFrom, outcome.ConfigNote)...), outcome.worktreeInformation()...),
+				Information: append(append([]tools.Information{{Key: "partial", Value: true}}, resumed...), outcome.worktreeInformation()...),
 				Content:     &tools.Content{Encoding: "utf8", Text: text},
 			})
 		}
-		return s.renderRemoteFailure(callID, target, outcome.Err, append(remoteResumeInformation(outcome.ResumedFrom, outcome.ConfigNote), outcome.worktreeInformation()...)...), nil
+		return s.renderRemoteFailure(callID, target, outcome.Err, append(resumed, outcome.worktreeInformation()...)...), nil
 	}
 	information := append([]tools.Information{{Key: "agent", Value: target.String()}}, remoteRunInformation(reference)...)
-	information = append(information, remoteResumeInformation(outcome.ResumedFrom, outcome.ConfigNote)...)
+	information = append(information, resumed...)
 	if cut || outcome.Cut {
 		information = append(information, tools.Information{Key: "truncated", Value: true})
 	}
