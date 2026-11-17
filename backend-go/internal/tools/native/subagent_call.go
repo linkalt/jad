@@ -107,6 +107,10 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	if !s.normalizeAndValidateTags(arguments) {
 		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
 	}
+	tags, validTags := s.effectiveTags(arguments, from.tags)
+	if !validTags {
+		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
+	}
 	if from.from != "" {
 		arguments = withAgent(arguments, from.agent)
 	}
@@ -204,7 +208,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	var handle *subagentAsyncHandle
 	observe := externalObserver(ctx)
 	if observe == nil && s.async != nil && (!touches || background) && canHandle {
-		handle = newSubagentAsyncHandle(s.async, asyncOwner, agent.config.Name, subagentTaskPreview(task), RunLineageOf(ctx))
+		handle = newSubagentAsyncHandle(s.async, asyncOwner, agent.config.Name, subagentTaskPreview(task), RunLineageOf(ctx), tags)
 	}
 	// The question channel is the caller's only while the call is open: a run that outlives it
 	// (a handle, a background writer) fails a question closed instead of asking nobody.
@@ -220,6 +224,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	}
 	run, err := s.manager.start(subagentStart{
 		config:         config,
+		tags:           tags,
 		resumedFrom:    from.from,
 		sandbox:        sandboxName,
 		caller:         remoteCallerOf(ctx),
@@ -439,6 +444,9 @@ func withTranscript(information []tools.Information, run subagentRunView, after 
 	}
 	if run.sandbox != "" {
 		information = append(information, tools.Information{Key: "sandbox", Value: run.sandbox})
+	}
+	if len(run.tags) > 0 {
+		information = append(information, tools.Information{Key: "tags", Value: append([]string(nil), run.tags...)})
 	}
 	return append(information, after...)
 }

@@ -19,3 +19,20 @@ func (s *subagentTool) normalizeAndValidateTags(arguments map[string]any) bool {
 	_, valid := taskStringArray(tags, s.settings.MaxTags, s.settings.MaxTagChars)
 	return valid
 }
+
+// effectiveTags resolves presence before admission. Persisted tags are already canonical
+// strings, not decoded argument arrays; validate inherited metadata against today's limits.
+func (s *subagentTool) effectiveTags(arguments map[string]any, inherited []string) ([]string, bool) {
+	if value, present := arguments["tags"]; present {
+		return taskStringArray(value, s.settings.MaxTags, s.settings.MaxTagChars)
+	}
+	if int64(len(inherited)) > s.settings.MaxTags {
+		return nil, false
+	}
+	for _, tag := range inherited {
+		if !validTaskText(tag, s.settings.MaxTagChars) {
+			return nil, false
+		}
+	}
+	return append([]string(nil), inherited...), true
+}

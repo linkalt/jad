@@ -96,7 +96,7 @@ func (s *subagentTool) startResume(ctx context.Context, callID, id, task string,
 	if record := source.view.worktree; record != nil && record.Changed {
 		branch = record.Branch
 	}
-	return s.startRunFrom(ctx, callID, task, arguments, execution, resumeStart{from: id, seed: seed, agent: source.agent, config: source.run.config, branch: branch, sandbox: source.view.sandbox, isolated: source.view.isolated})
+	return s.startRunFrom(ctx, callID, task, arguments, execution, resumeStart{from: id, seed: seed, agent: source.agent, config: source.run.config, branch: branch, sandbox: source.view.sandbox, isolated: source.view.isolated, tags: source.view.tags})
 }
 
 // resumeStart is what a run that continues another carries: the source run's id, its transcript
@@ -107,6 +107,7 @@ func (s *subagentTool) startResume(ctx context.Context, callID, id, task string,
 // a worktree of its own: a resume that names no sandbox runs in the same choice, and one that
 // names a choice may not change isolated (D22).
 type resumeStart struct {
+	tags              []string
 	from, seed, agent string
 	config            string
 	branch            string

@@ -49,6 +49,7 @@ var runAdmissionInventory = []runInventoryField{
 }
 
 var subagentStartInventory = []runInventoryField{
+	{"tags", "registry"}, // immutable run/manifest and registration-time handle metadata
 	{"launcher", "starter"},
 	{"request", "spec"},
 	{"owner", "registry"},

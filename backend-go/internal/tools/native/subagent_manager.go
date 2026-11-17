@@ -343,7 +343,9 @@ func (m *SubagentManager) logger() *slog.Logger {
 
 // subagentRun is one child, from start to end.
 type subagentRun struct {
-	id string
+	// tags is immutable descriptive metadata, copied on start, restore and projection.
+	tags []string
+	id   string
 	// owner is the session key of the call that started the run. Only calls of the
 	// same session can see it, and a stop or reset of that session cancels it.
 	owner string
@@ -454,6 +456,7 @@ type subagentRun struct {
 
 // subagentRunView is a copy of a run's state taken under its lock.
 type subagentRunView struct {
+	tags                           []string
 	id, agent, task, state, reason string
 	result                         SubagentResult
 	resultMax                      int64
@@ -483,7 +486,7 @@ func (r *subagentRun) view() subagentRunView {
 	if end.IsZero() {
 		end = time.Now()
 	}
-	return subagentRunView{id: r.id, agent: r.agent, task: r.task, state: r.state, reason: r.reason, result: r.result, resultMax: r.resultMax, cut: r.cut, full: r.full, changes: r.changes, files: append([]subagentFileChange(nil), r.files...), filesOmitted: r.filesOmitted, tracked: r.tracked, isolated: r.isolated, worktree: r.worktreeCopy(), sandbox: r.sandbox, note: r.note, configNote: r.configNote, resumedFrom: r.resumedFrom, processesStopped: r.processesStopped, dir: r.dir, timeoutMS: r.timeoutMS, elapsed: end.Sub(r.startedAt), startedAt: r.startedAt, endedAt: r.endedAt}
+	return subagentRunView{tags: append([]string(nil), r.tags...), id: r.id, agent: r.agent, task: r.task, state: r.state, reason: r.reason, result: r.result, resultMax: r.resultMax, cut: r.cut, full: r.full, changes: r.changes, files: append([]subagentFileChange(nil), r.files...), filesOmitted: r.filesOmitted, tracked: r.tracked, isolated: r.isolated, worktree: r.worktreeCopy(), sandbox: r.sandbox, note: r.note, configNote: r.configNote, resumedFrom: r.resumedFrom, processesStopped: r.processesStopped, dir: r.dir, timeoutMS: r.timeoutMS, elapsed: end.Sub(r.startedAt), startedAt: r.startedAt, endedAt: r.endedAt}
 }
 
 // stopWith cancels the run and keeps why, so the stopped result can say it. A run that
@@ -578,7 +581,7 @@ func (r *subagentRun) manifest() subagentManifest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return subagentManifest{
-		Version: subagentManifestVersion, ID: r.id, Owner: r.owner, Session: r.session, Root: r.root, Agent: r.agent, Task: r.task,
+		Tags: append([]string(nil), r.tags...), Version: subagentManifestVersion, ID: r.id, Owner: r.owner, Session: r.session, Root: r.root, Agent: r.agent, Task: r.task,
 		TimeoutMS: r.timeoutMS, State: r.state, Reason: r.reason, StartedAt: r.startedAt, EndedAt: r.endedAt,
 		Rounds: r.result.Rounds, Tokens: r.result.Tokens, Dir: r.dir, Cut: r.cut, Changes: r.changes, Files: append([]subagentFileChange(nil), r.files...), FilesOmitted: r.filesOmitted, Tracked: r.tracked, Worktree: r.worktreeCopy(), Sandbox: r.sandbox, Config: r.config, ResumedFrom: r.resumedFrom, ResumedConfig: r.resumedConfig, Caller: r.caller,
 	}
@@ -593,7 +596,7 @@ func restoredSubagentRun(manifest subagentManifest, store *subagentStore) *subag
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return &subagentRun{
-		id: manifest.ID, owner: manifest.Owner, session: manifest.Session, root: manifest.Root, agent: manifest.Agent, task: manifest.Task,
+		tags: append([]string(nil), manifest.Tags...), id: manifest.ID, owner: manifest.Owner, session: manifest.Session, root: manifest.Root, agent: manifest.Agent, task: manifest.Task,
 		timeoutMS: manifest.TimeoutMS, startedAt: manifest.StartedAt, endedAt: manifest.EndedAt,
 		cancel: cancel, ctx: ctx, done: done, state: manifest.State, reason: manifest.Reason, cut: manifest.Cut, changes: manifest.Changes, files: manifest.Files, filesOmitted: manifest.FilesOmitted, tracked: manifest.Tracked,
 		isolated: manifest.Worktree != nil, worktree: manifest.Worktree,
@@ -636,6 +639,7 @@ func (r *subagentRun) readText() {
 
 // subagentStart is what one new run needs from the tool that starts it.
 type subagentStart struct {
+	tags     []string
 	launcher SubagentLauncher
 	request  SubagentRequest
 	// owner is the session key of the starting call; see subagentRun.owner.
@@ -857,6 +861,7 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 		}
 	}
 	run := &subagentRun{
+		tags:          append([]string(nil), spec.tags...),
 		async:         spec.async,
 		store:         m.store,
 		manager:       m,

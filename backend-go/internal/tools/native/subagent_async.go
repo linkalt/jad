@@ -20,12 +20,13 @@ type subagentAsyncHandle struct {
 	host  *AsyncHost
 	owner string
 	label string
+	tags  []string
 	// lineage is the run lineage of the call that started the run (RunLineageOf).
 	lineage []string
 }
 
-func newSubagentAsyncHandle(host *AsyncHost, owner, agent, task string, lineage []string) *subagentAsyncHandle {
-	return &subagentAsyncHandle{host: host, owner: owner, label: agent + ": " + task, lineage: lineage}
+func newSubagentAsyncHandle(host *AsyncHost, owner, agent, task string, lineage []string, tags []string) *subagentAsyncHandle {
+	return &subagentAsyncHandle{host: host, owner: owner, label: agent + ": " + task, lineage: lineage, tags: append([]string(nil), tags...)}
 }
 
 // begin registers the handle of run id. The run joins its manager only after this returns, so
@@ -40,7 +41,7 @@ func (h *subagentAsyncHandle) begin(id, key string, queued bool) error {
 		// refuse it as a duplicate too, and ending this one's mark would end that one's.
 		return fmt.Errorf("%w: %q", asyncmgr.ErrDuplicate, id)
 	}
-	if err := h.host.Manager().Register(asyncmgr.Registration{ID: id, Owner: h.owner, Kind: asyncKindSubagent, Label: h.label, Queued: queued, Lineage: h.lineage, Key: key}); err != nil {
+	if err := h.host.Manager().Register(asyncmgr.Registration{ID: id, Owner: h.owner, Kind: asyncKindSubagent, Label: h.label, Tags: h.tags, Queued: queued, Lineage: h.lineage, Key: key}); err != nil {
 		h.host.endSubagentStart(id)
 		return err
 	}
