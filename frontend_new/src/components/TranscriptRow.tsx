@@ -10,6 +10,7 @@ import {ForkIcon} from './AppIcons';
 import {SentFiles} from './FileAttachments';
 import {SentImages} from './ImageAttachments';
 import {MarkdownText} from './MarkdownText';
+import {MessageHistoryDetails} from './MessageHistoryDetails';
 import {StoredImages} from './StoredImages';
 
 /**
@@ -167,6 +168,7 @@ export const TranscriptRow = memo(
                       />
                     ) : null}
                     <DeliveryStatus status="read" />
+                    <MessageHistoryDetails message={message} />
                   </HStack>
                 }
               />
