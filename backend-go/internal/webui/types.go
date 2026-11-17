@@ -273,7 +273,12 @@ func partsEqual(a, b Part) bool {
 		stringsEqual(a.Images, b.Images) && a.InlineImages == b.InlineImages && stringsEqual(a.Files, b.Files) &&
 		a.Partial == b.Partial &&
 		(a.Truncated == b.Truncated || a.Truncated != nil && b.Truncated != nil && *a.Truncated == *b.Truncated) &&
-		(a.Subagent == b.Subagent || a.Subagent != nil && b.Subagent != nil && *a.Subagent == *b.Subagent)
+		subagentSummariesEqual(a.Subagent, b.Subagent)
+}
+
+func subagentSummariesEqual(a, b *SubagentSummary) bool {
+	return a == b || a != nil && b != nil && a.Agent == b.Agent && a.Steps == b.Steps &&
+		a.OmitsLastText == b.OmitsLastText && stringsEqual(a.Tags, b.Tags)
 }
 
 func citationsEqual(a, b []Citation) bool {

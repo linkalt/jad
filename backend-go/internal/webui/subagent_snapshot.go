@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -51,6 +52,10 @@ type SubagentSummary struct {
 	// leaving it out as the copy the result already shows. Absent (false) for a result that
 	// came back with that text uncut, and from a server that predates it.
 	OmitsLastText bool `json:"omitsLastText,omitempty"`
+	// Tags are the labels the result reports for its child run (SubagentCall.Tags), so runs
+	// of one agent can be told apart. Absent when the result names none, and from a server
+	// that predates them. A holder never edits them: each summary has its own copy.
+	Tags []string `json:"tags,omitempty"`
 }
 
 // Summary is the descriptor of a snapshot, nil for a missing or empty one, so a result
@@ -76,6 +81,9 @@ func SubagentSummaryOf(call SubagentCall, snapshot *SubagentSnapshot) *SubagentS
 	}
 	if summary != nil {
 		summary.OmitsLastText = call.OmitsLastText
+		if len(call.Tags) > 0 {
+			summary.Tags = slices.Clone(call.Tags)
+		}
 	}
 	return summary
 }
@@ -137,6 +145,11 @@ type SubagentCall struct {
 	// HandedOff is set when the result names the run's state, so the call returned while the
 	// child was still queued or running. Its summary exists before the child's first step.
 	HandedOff bool
+	// Tags are the labels the result's information reports for the child run, as the tool
+	// resolved them (a resumed run's inherited ones included); nil when it reports none or
+	// none that can be read. They never come from the call's arguments, which a resumed call
+	// can leave out. Like OmitsLastText they do not identify the child.
+	Tags []string
 }
 
 // IsSubagentTool reports whether a tool call name is the native subagent tool. It is the
@@ -164,18 +177,19 @@ func SubagentCallOf(call, result Part) (SubagentCall, bool) {
 		}
 	}
 	omits := information.state != "" || information.truncated || (information.errorCode != "" && information.errorCode != "subagent_timeout")
-	return SubagentCall{CallID: call.CallID, Agent: agent, Transcript: information.transcript, OmitsLastText: omits, HandedOff: information.state != ""}, true
+	return SubagentCall{CallID: call.CallID, Agent: agent, Transcript: information.transcript, OmitsLastText: omits, HandedOff: information.state != "", Tags: information.tags}, true
 }
 
 // subagentResultInformation is what the reader takes from a subagent result's information.
 type subagentResultInformation struct {
 	agent, transcript, state, errorCode string
 	truncated                           bool
+	tags                                []string
 }
 
-// subagentInformation reads the agent, transcript, state, error_code and truncated lines of
-// a tool result's INFORMATION section: "key: value" lines after the marker, up to the first
-// blank line. The first non-empty value of a key counts.
+// subagentInformation reads the agent, transcript, state, error_code, truncated and tags lines
+// of a tool result's INFORMATION section: "key: value" lines after the marker, up to the first
+// blank line. The first non-empty value of a key counts; for tags, the first readable one.
 func subagentInformation(output string) subagentResultInformation {
 	var information subagentResultInformation
 	_, section, found := strings.Cut(output, "\n--- INFORMATION ---\n")
@@ -201,9 +215,33 @@ func subagentInformation(output string) subagentResultInformation {
 			information.errorCode = cmp.Or(information.errorCode, value)
 		case "truncated":
 			information.truncated = information.truncated || value == "true"
+		case "tags":
+			if information.tags == nil {
+				information.tags = subagentTags(value)
+			}
 		}
 	}
 	return information
+}
+
+// subagentTags reads a tags value, a JSON array of strings, nil for an empty or unreadable
+// one. Tags are optional extra data: a value that is not an array of strings alone (null, a
+// scalar, an object, or an array holding a null or a non-string) is left out whole rather than
+// partly kept, and never costs the result the rest of its summary. The strings are taken as
+// they are; the tool has already normalized them.
+func subagentTags(value string) []string {
+	var items []*string
+	if json.Unmarshal([]byte(value), &items) != nil || len(items) == 0 {
+		return nil
+	}
+	tags := make([]string, len(items))
+	for index, item := range items {
+		if item == nil {
+			return nil
+		}
+		tags[index] = *item
+	}
+	return tags
 }
 
 // AttachSubagents sets Subagent, the summary of the snapshot lookup answers, on the tool

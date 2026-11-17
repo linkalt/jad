@@ -52,6 +52,25 @@ func partVariants() []Part {
 		{Subagent: &SubagentSummary{Agent: "a", Steps: 2}},
 		{Subagent: &SubagentSummary{Agent: "a", Steps: 3}},
 		{Subagent: &SubagentSummary{Agent: "b", Steps: 2}},
+		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, OmitsLastText: true}},
+		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{}}},
+		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{"x"}}},
+		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{"x"}}},
+		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{"y"}}},
+		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{"x", "y"}}},
+	}
+}
+
+func TestSubagentSummariesEqualCoversEveryField(t *testing.T) {
+	want := []string{"Agent", "Steps", "OmitsLastText", "Tags"}
+	summaryType := reflect.TypeOf(SubagentSummary{})
+	if summaryType.NumField() != len(want) {
+		t.Fatalf("SubagentSummary has %d fields, subagentSummariesEqual covers %d: compare the new field there and update this list", summaryType.NumField(), len(want))
+	}
+	for index, name := range want {
+		if summaryType.Field(index).Name != name {
+			t.Fatalf("SubagentSummary field %d = %s, want %s: update subagentSummariesEqual and this list", index, summaryType.Field(index).Name, name)
+		}
 	}
 }
 

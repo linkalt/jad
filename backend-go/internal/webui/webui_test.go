@@ -3,6 +3,7 @@ package webui
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -470,7 +471,7 @@ func TestSubagentSnapshotSaysItsLastStepMayNotBeTheNewestResponse(t *testing.T) 
 
 	// It is not part of what a tool result carries of the child.
 	snapshot := &SubagentSnapshot{Steps: []SubagentStep{{ID: "1.1", Status: "completed", Parts: []Part{{Type: "text", Text: "x"}}}}, MayHaveNewer: true}
-	if summary := snapshot.Summary(); *summary != (SubagentSummary{Steps: 1}) {
+	if summary := snapshot.Summary(); !reflect.DeepEqual(*summary, SubagentSummary{Steps: 1}) {
 		t.Fatalf("summary = %+v", summary)
 	}
 	encoded, _ := json.Marshal(snapshot)
@@ -520,10 +521,10 @@ func TestAttachSubagentsOnlyTouchesSubagentToolResults(t *testing.T) {
 	attached := AttachSubagents(messages, lookup)
 	// A result carries the summary (agent and step count), never the steps.
 	want := SubagentSummary{Agent: "explore", Steps: 1}
-	if got := attached[0].Parts[1].Subagent; got == nil || *got != want {
+	if got := attached[0].Parts[1].Subagent; got == nil || !reflect.DeepEqual(*got, want) {
 		t.Fatalf("subagent result summary = %+v, want %+v", got, want)
 	}
-	if got := attached[1].Parts[1].Subagent; got == nil || *got != want {
+	if got := attached[1].Parts[1].Subagent; got == nil || !reflect.DeepEqual(*got, want) {
 		t.Fatalf("subagent result summary = %+v, want %+v", got, want)
 	}
 	for _, index := range []int{2, 3, 4} {
@@ -533,7 +534,7 @@ func TestAttachSubagentsOnlyTouchesSubagentToolResults(t *testing.T) {
 			}
 		}
 	}
-	if len(asked) != 2 || asked[0] != (SubagentCall{CallID: "c1", Agent: "explore", Transcript: "/store/c1-0a1b2c3d/messages.jsonl"}) || asked[1].Agent != "fromargs" || asked[1].Transcript != "" {
+	if len(asked) != 2 || !reflect.DeepEqual(asked[0], SubagentCall{CallID: "c1", Agent: "explore", Transcript: "/store/c1-0a1b2c3d/messages.jsonl"}) || asked[1].Agent != "fromargs" || asked[1].Transcript != "" {
 		t.Fatalf("lookups = %+v", asked)
 	}
 	// Nothing the caller passed in was edited: it may be a cached block.
@@ -615,7 +616,7 @@ func TestSubagentSummarySaysWhetherTheResultOmitsTheLastText(t *testing.T) {
 		}
 		attached := AttachSubagents([]Message{message}, func(SubagentCall) *SubagentSnapshot { return snapshot })
 		want := SubagentSummary{Agent: "explore", Steps: 1, OmitsLastText: tc.want}
-		if got := attached[0].Parts[1].Subagent; got == nil || *got != want {
+		if got := attached[0].Parts[1].Subagent; got == nil || !reflect.DeepEqual(*got, want) {
 			t.Errorf("%s: replay summary = %+v, want %+v", tc.name, got, want)
 		}
 	}
@@ -645,11 +646,11 @@ func TestHandedOffChildHasASummaryBeforeItsFirstStep(t *testing.T) {
 			t.Fatalf("%s: call = %+v, %v; want a handed-off call", name, call, ok)
 		}
 		want := SubagentSummary{Agent: "explore", Steps: 0, OmitsLastText: true}
-		if got := SubagentSummaryOf(call, snapshot); got == nil || *got != want {
+		if got := SubagentSummaryOf(call, snapshot); got == nil || !reflect.DeepEqual(*got, want) {
 			t.Fatalf("%s: live summary = %+v, want %+v", name, got, want)
 		}
 		attached := AttachSubagents([]Message{message}, func(SubagentCall) *SubagentSnapshot { return snapshot })
-		if got := attached[0].Parts[1].Subagent; got == nil || *got != want {
+		if got := attached[0].Parts[1].Subagent; got == nil || !reflect.DeepEqual(*got, want) {
 			t.Fatalf("%s: replay summary = %+v, want %+v", name, got, want)
 		}
 	}
@@ -739,7 +740,7 @@ func TestSubagentSnapshotSaysWhenStepsBeforeTheFirstOneShownWereLeftOut(t *testi
 	if encoded, _ = json.Marshal(snapshot); strings.Contains(string(encoded), "earlierOmitted") {
 		t.Fatalf("encoded = %s, want the key absent when false", encoded)
 	}
-	if summary := (&SubagentSnapshot{Steps: snapshot.Steps, EarlierOmitted: true}).Summary(); *summary != (SubagentSummary{Steps: 1}) {
+	if summary := (&SubagentSnapshot{Steps: snapshot.Steps, EarlierOmitted: true}).Summary(); !reflect.DeepEqual(*summary, SubagentSummary{Steps: 1}) {
 		t.Fatalf("summary = %+v", summary)
 	}
 }
