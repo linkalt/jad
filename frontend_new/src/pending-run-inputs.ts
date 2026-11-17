@@ -5,21 +5,32 @@
  * @position Step 14 pure pending-input reconciliation & causal overlay state (consumed by Step 16 App submit/steer/SSE integration)
  *
  * Preconditions & contracts for Step 16 consumers:
- * - Only outstanding overlays and compact progress needed for them are retained (never a
- *   permanent input/event archive). Call `beginPendingRunAttempt` on submit/attach and
- *   `clearPendingInputsForView` on reset/dispose.
+ * - Creation-only local action contract: `enqueuePendingInitiatingInput` and
+ *   `enqueuePendingSteerInput` must be called at most once per unique local user action on
+ *   initial submission/steer. HTTP 202/error and SSE/replay handlers only update or remove
+ *   existing active entries and never create entries, so late/replayed callbacks for retired
+ *   local IDs remain no-ops without retaining an archive of past retired IDs.
+ * - Outstanding-work-bounded bookkeeping: only active overlays and compact monotonic progress
+ *   are retained. Unassigned sequence candidate buffers (`bufferedMarkersBySequence` and
+ *   `droppedBySequence`) are bounded strictly by `2 * K` where `K` is the number of currently
+ *   outstanding unknown-sequence steer entries, evicting oldest/lowest candidates conservatively
+ *   without inventing saved/dropped evidence, and cleared immediately when `K === 0`. Call
+ *   `beginPendingRunAttempt` on submit/attach and `clearPendingInputsForView` on reset/dispose.
  * - `recordSteerEnqueued` records enqueue sequence ONLY (positive safe integer `1..MAX_SAFE_INTEGER`,
- *   never fabricating `0` for initiating inputs or invalid sequences), joining seamlessly with
- *   earlier SSE `steer` / `steer_state` / `steer_dropped` frames when notifications beat HTTP 202.
- * - Canonical row matching uses ONLY exact persisted user row IDs (`persistedMessageId`) or
- *   unambiguous validated `ui.clientMessageId` on user rows within the same owned attempt/turn.
- *   Text, timestamps, and last-user positions are never used to match or deduplicate rows.
- * - Absent-row retirement (paging/compaction/no-visible-user) requires `isApplicableFullSnapshot: true`
- *   AND `snapshotCapturedFrontier >= entry.evidenceFrontier` (where `evidenceFrontier` comes from
- *   positive append evidence or an owned FIFO `persisted_through` watermark covering `entry.sequence`).
- * - Confirmed `closed: true` + valid `persisted_through` splits known-sequence persisted prefix
- *   from known-sequence unsaved suffix (emitted as explicit `'dropped'` dispositions); entries of
- *   unknown sequence remain unresolved rather than implicitly saved or dropped.
+ *   never fabricating `0` for initiating inputs or invalid sequences), joining with earlier SSE
+ *   `steer` / `steer_state` / `steer_dropped` frames by attaching sequence and non-conflicting
+ *   positive append evidence/watermark before evaluating buffered negative drops or closed suffixes.
+ * - `evidenceFrontier` is associated strictly with the first actual positive append evidence
+ *   (`has_message: true | false` or covering `persisted_through`), never an identity-only frame.
+ * - Confirmed final closure (`finalClosedPersistedThrough`) requires a paired notification with
+ *   both `closed: true` and a valid nonnegative safe-integer `persisted_through` (including `0`).
+ *   An earlier open watermark merged with a watermark-less `closed: true` leaves the suffix
+ *   unresolved until a paired final state or explicit drop arrives.
+ * - Canonical row matching requires explicit owned-turn binding (`bindPendingRunTurnId`) before
+ *   client-token-only retirement; reserves uniquely causally owned `persistedMessageId` rows first
+ *   (usable even with missing/corrupt UI unless `ui.turnId`/`ui.kind` conflicts) so token matches
+ *   cannot steal exact-ID rows in any pending-entry order; and rejects 1-to-many / many-to-1
+ *   ambiguity. Text, timestamps, and last-user positions are never used to match or deduplicate.
  */
 
 import type {MessageRecord} from './app-types.ts';
@@ -71,7 +82,7 @@ export interface InitiatingAcceptanceSlot {
   readonly hasMessage?: boolean;
   readonly messageId?: string;
   readonly clientMessageId?: string;
-  readonly evidenceFrontier: number;
+  readonly evidenceFrontier?: number;
 }
 
 export interface CompactSteerMarker {
@@ -79,7 +90,7 @@ export interface CompactSteerMarker {
   readonly hasMessage?: boolean;
   readonly messageId?: string;
   readonly clientMessageId?: string;
-  readonly evidenceFrontier: number;
+  readonly evidenceFrontier?: number;
 }
 
 export interface CompactDropMarker {
@@ -97,9 +108,9 @@ export interface ViewPendingInputsState {
   readonly persistedThrough?: number;
   readonly persistedThroughFrontier?: number;
   readonly steerClosed: boolean;
+  readonly finalClosedPersistedThrough?: number;
   readonly bufferedMarkersBySequence: Readonly<Record<number, CompactSteerMarker>>;
   readonly droppedBySequence: Readonly<Record<number, CompactDropMarker>>;
-  readonly retiredDroppedLocalIds: readonly string[];
 }
 
 export interface PendingRunInputsState {
@@ -180,23 +191,48 @@ function matchesOwnedView(
   return true;
 }
 
-function pruneBufferedState(view: ViewPendingInputsState): ViewPendingInputsState {
-  const hasUnknownSequenceSteer = view.entries.some(
-    entry => entry.origin === 'steer' && entry.sequence === undefined,
-  );
-  if (hasUnknownSequenceSteer) {
-    return view;
+function pruneSequenceMap<T extends {readonly sequence: number}>(
+  map: Readonly<Record<number, T>>,
+  maxEntries: number,
+): Readonly<Record<number, T>> {
+  const keys = Object.keys(map);
+  if (maxEntries <= 0) {
+    return keys.length === 0 ? map : {};
   }
+  if (keys.length <= maxEntries) {
+    return map;
+  }
+  // Evict lowest/oldest unassigned sequence candidates conservatively without inventing outcomes.
+  const sortedSeqs = keys.map(Number).sort((a, b) => a - b);
+  const keepStart = sortedSeqs.length - maxEntries;
+  const trimmed: Record<number, T> = {};
+  for (let i = keepStart; i < sortedSeqs.length; i += 1) {
+    const seq = sortedSeqs[i];
+    trimmed[seq] = map[seq];
+  }
+  return trimmed;
+}
+
+function pruneBufferedState(view: ViewPendingInputsState): ViewPendingInputsState {
+  let unknownSequenceSteerCount = 0;
+  for (const entry of view.entries) {
+    if (entry.origin === 'steer' && entry.sequence === undefined) {
+      unknownSequenceSteerCount += 1;
+    }
+  }
+  const maxCandidates = unknownSequenceSteerCount * 2;
+  const nextBuffered = pruneSequenceMap(view.bufferedMarkersBySequence, maxCandidates);
+  const nextDropped = pruneSequenceMap(view.droppedBySequence, maxCandidates);
   if (
-    Object.keys(view.bufferedMarkersBySequence).length === 0 &&
-    (view.entries.length > 0 || Object.keys(view.droppedBySequence).length === 0)
+    nextBuffered === view.bufferedMarkersBySequence &&
+    nextDropped === view.droppedBySequence
   ) {
     return view;
   }
   return {
     ...view,
-    bufferedMarkersBySequence: {},
-    ...(view.entries.length === 0 ? {droppedBySequence: {}} : {}),
+    bufferedMarkersBySequence: nextBuffered,
+    droppedBySequence: nextDropped,
   };
 }
 
@@ -276,7 +312,6 @@ export function beginPendingRunAttempt(
     steerClosed: false,
     bufferedMarkersBySequence: {},
     droppedBySequence: {},
-    retiredDroppedLocalIds: [],
   };
   return updateView(state, view);
 }
@@ -340,10 +375,7 @@ function enqueueEntry(
   if (view === undefined || view.attemptId !== options.attemptId) {
     return state;
   }
-  if (
-    view.entries.some(entry => entry.localId === options.localId) ||
-    view.retiredDroppedLocalIds.includes(options.localId)
-  ) {
+  if (view.entries.some(entry => entry.localId === options.localId)) {
     return state;
   }
   const clientMessageId = isValidClientMessageId(options.clientMessageId)
@@ -374,7 +406,9 @@ function enqueueEntry(
         ...nextEntry,
         hasMessage: slot.hasMessage,
         ...(slot.messageId === undefined ? {} : {persistedMessageId: slot.messageId}),
-        evidenceFrontier: slot.evidenceFrontier,
+        ...(slot.evidenceFrontier === undefined
+          ? {}
+          : {evidenceFrontier: slot.evidenceFrontier}),
         provenPersisted: true,
       };
     }
@@ -386,6 +420,10 @@ function enqueueEntry(
   });
 }
 
+/**
+ * Creation-only operation: registers the initiating input overlay once per unique local action.
+ * Never call from HTTP 202/error or SSE/replay handlers.
+ */
 export function enqueuePendingInitiatingInput(
   state: PendingRunInputsState,
   options: {
@@ -408,6 +446,10 @@ export function enqueuePendingInitiatingInput(
   return enqueueEntry(state, 'initiating', options);
 }
 
+/**
+ * Creation-only operation: registers a steering input overlay once per unique local action.
+ * Never call from HTTP 202/error or SSE/replay handlers.
+ */
 export function enqueuePendingSteerInput(
   state: PendingRunInputsState,
   options: {
@@ -452,38 +494,7 @@ export function recordSteerEnqueued(
     return {state, matched: true};
   }
 
-  // Check if a drop marker for this sequence already arrived before HTTP 202.
-  const priorDrop = view.droppedBySequence[sequence];
-  const alreadyProven = isEntryProvenPersisted(entry, view.persistedThrough);
-  if (priorDrop !== undefined && !alreadyProven) {
-    const clientConflict =
-      entry.clientMessageId !== undefined &&
-      priorDrop.clientMessageId !== undefined &&
-      entry.clientMessageId !== priorDrop.clientMessageId;
-    if (!clientConflict) {
-      const updatedEntry: PendingRunInputEntry = {...entry, sequence};
-      const remainingEntries = view.entries.filter((_, idx) => idx !== index);
-      const outcome: PendingInputOutcome =
-        priorDrop.writeFailed === true ? 'write_failed' : 'dropped';
-      const nextDroppedBySeq = {...view.droppedBySequence};
-      delete nextDroppedBySeq[sequence];
-      const nextView = pruneBufferedState({
-        ...view,
-        entries: remainingEntries,
-        droppedBySequence: nextDroppedBySeq,
-        retiredDroppedLocalIds: [...view.retiredDroppedLocalIds, entry.localId],
-      });
-      return {
-        state: updateView(state, nextView),
-        matched: true,
-        disposition: createDisposition(updatedEntry, outcome, {
-          writeFailed: priorDrop.writeFailed,
-        }),
-      };
-    }
-  }
-
-  // Join with any buffered sequenced steer marker that beat HTTP 202.
+  // 1. Form candidate with the assigned sequence and all non-conflicting positive evidence first.
   const buffered = view.bufferedMarkersBySequence[sequence];
   let updatedEntry: PendingRunInputEntry = {...entry, sequence};
   if (buffered !== undefined) {
@@ -496,11 +507,11 @@ export function recordSteerEnqueued(
       const nextMessageId =
         updatedEntry.persistedMessageId ??
         (nextHasMessage === true ? buffered.messageId : undefined);
-      const nextFrontier = updatedEntry.evidenceFrontier ?? buffered.evidenceFrontier;
-      const proven =
-        updatedEntry.provenPersisted ||
-        nextHasMessage === true ||
-        nextHasMessage === false;
+      const hasPositiveEvidence = nextHasMessage === true || nextHasMessage === false;
+      const nextFrontier =
+        updatedEntry.evidenceFrontier ??
+        (hasPositiveEvidence ? buffered.evidenceFrontier : undefined);
+      const proven = updatedEntry.provenPersisted || hasPositiveEvidence;
       updatedEntry = {
         ...updatedEntry,
         ...(nextHasMessage === undefined ? {} : {hasMessage: nextHasMessage}),
@@ -511,7 +522,7 @@ export function recordSteerEnqueued(
     }
   }
 
-  // Join with an already-received FIFO persistedThrough watermark.
+  // Join with an already-received owned FIFO persistedThrough watermark.
   if (
     view.persistedThrough !== undefined &&
     sequence <= view.persistedThrough &&
@@ -525,18 +536,55 @@ export function recordSteerEnqueued(
           : Math.min(updatedEntry.evidenceFrontier, view.persistedThroughFrontier),
       provenPersisted: true,
     };
-  } else if (
-    view.steerClosed &&
-    view.persistedThrough !== undefined &&
-    sequence > view.persistedThrough &&
-    !isEntryProvenPersisted(updatedEntry, view.persistedThrough)
+  }
+
+  const nextBuffered = {...view.bufferedMarkersBySequence};
+  delete nextBuffered[sequence];
+  const nextDroppedBySeq = {...view.droppedBySequence};
+  const provenPersisted = isEntryProvenPersisted(updatedEntry, view.persistedThrough);
+
+  // 2. Evaluate negative evidence only after stronger positive/watermark proof has been joined.
+  const priorDrop = view.droppedBySequence[sequence];
+  if (priorDrop !== undefined) {
+    const dropClientConflict =
+      updatedEntry.clientMessageId !== undefined &&
+      priorDrop.clientMessageId !== undefined &&
+      updatedEntry.clientMessageId !== priorDrop.clientMessageId;
+    if (!dropClientConflict) {
+      delete nextDroppedBySeq[sequence];
+      if (!provenPersisted) {
+        const remainingEntries = view.entries.filter((_, idx) => idx !== index);
+        const outcome: PendingInputOutcome =
+          priorDrop.writeFailed === true ? 'write_failed' : 'dropped';
+        const nextView = pruneBufferedState({
+          ...view,
+          entries: remainingEntries,
+          bufferedMarkersBySequence: nextBuffered,
+          droppedBySequence: nextDroppedBySeq,
+        });
+        return {
+          state: updateView(state, nextView),
+          matched: true,
+          disposition: createDisposition(updatedEntry, outcome, {
+            writeFailed: priorDrop.writeFailed,
+          }),
+        };
+      }
+    }
+  }
+
+  // Paired closed queue + valid final watermark proves this sequence is in the unsaved suffix.
+  if (
+    !provenPersisted &&
+    view.finalClosedPersistedThrough !== undefined &&
+    sequence > view.finalClosedPersistedThrough
   ) {
-    // Confirmed closed queue + final watermark already proves this sequence is in the unsaved suffix.
     const remainingEntries = view.entries.filter((_, idx) => idx !== index);
     const nextView = pruneBufferedState({
       ...view,
       entries: remainingEntries,
-      retiredDroppedLocalIds: [...view.retiredDroppedLocalIds, entry.localId],
+      bufferedMarkersBySequence: nextBuffered,
+      droppedBySequence: nextDroppedBySeq,
     });
     return {
       state: updateView(state, nextView),
@@ -549,12 +597,11 @@ export function recordSteerEnqueued(
 
   const nextEntries = view.entries.slice();
   nextEntries[index] = updatedEntry;
-  const nextBuffered = {...view.bufferedMarkersBySequence};
-  delete nextBuffered[sequence];
   const nextView = pruneBufferedState({
     ...view,
     entries: nextEntries,
     bufferedMarkersBySequence: nextBuffered,
+    droppedBySequence: nextDroppedBySeq,
   });
   return {state: updateView(state, nextView), matched: true};
 }
@@ -588,7 +635,6 @@ export function failPendingInputRequest(
   const nextView = pruneBufferedState({
     ...view,
     entries: remainingEntries,
-    retiredDroppedLocalIds: [...view.retiredDroppedLocalIds, entry.localId],
   });
   return {
     state: updateView(state, nextView),
@@ -628,17 +674,21 @@ export function applyInputAcceptedMarker(
   const nextMessageId =
     prevSlot?.messageId ?? (nextHasMessage === true ? messageId : undefined);
   const nextClientId = prevSlot?.clientMessageId ?? clientMessageId;
-  const nextFrontier =
+  const prevHasPositive =
     prevSlot !== undefined &&
-    (prevSlot.hasMessage === true || prevSlot.hasMessage === false)
-      ? prevSlot.evidenceFrontier
-      : options.frontier;
+    (prevSlot.hasMessage === true || prevSlot.hasMessage === false);
+  const nextHasPositive = nextHasMessage === true || nextHasMessage === false;
+  const nextFrontier = prevHasPositive
+    ? prevSlot.evidenceFrontier
+    : nextHasPositive
+      ? options.frontier
+      : undefined;
 
   const nextSlot: InitiatingAcceptanceSlot = {
     ...(nextHasMessage === undefined ? {} : {hasMessage: nextHasMessage}),
     ...(nextMessageId === undefined ? {} : {messageId: nextMessageId}),
     ...(nextClientId === undefined ? {} : {clientMessageId: nextClientId}),
-    evidenceFrontier: nextFrontier,
+    ...(nextFrontier === undefined ? {} : {evidenceFrontier: nextFrontier}),
   };
 
   let nextEntries = view.entries;
@@ -659,7 +709,7 @@ export function applyInputAcceptedMarker(
         ...entry,
         hasMessage: mergedHasMessage,
         ...(mergedMessageId === undefined ? {} : {persistedMessageId: mergedMessageId}),
-        evidenceFrontier: mergedFrontier,
+        ...(mergedFrontier === undefined ? {} : {evidenceFrontier: mergedFrontier}),
         provenPersisted: true,
       };
       const updatedEntries = view.entries.slice();
@@ -704,9 +754,16 @@ function applyWatermarkAndSteerMarker(
     ? frontier
     : view.persistedThroughFrontier;
   const nextClosed = view.steerClosed || markClosed;
+  const nextFinalClosedPersistedThrough =
+    markClosed && incomingPersistedThrough !== undefined
+      ? view.finalClosedPersistedThrough === undefined
+        ? incomingPersistedThrough
+        : Math.max(view.finalClosedPersistedThrough, incomingPersistedThrough)
+      : view.finalClosedPersistedThrough;
 
   let nextEntries = view.entries.slice();
   const nextBuffered = {...view.bufferedMarkersBySequence};
+  const nextDroppedBySeq = {...view.droppedBySequence};
 
   // Correlate marker to one matching active pending steer entry when unambiguous.
   const hasMarkerFacts =
@@ -774,19 +831,63 @@ function applyWatermarkAndSteerMarker(
       nextEntries.some(entry => entry.origin === 'steer' && entry.sequence === undefined)
     ) {
       const prevBuffered = nextBuffered[marker.sequence];
-      const nextHasMessage = prevBuffered?.hasMessage ?? marker.hasMessage;
-      const nextMessageId =
-        prevBuffered?.messageId ??
-        (nextHasMessage === true ? marker.messageId : undefined);
-      const nextClientId = prevBuffered?.clientMessageId ?? marker.clientMessageId;
-      const nextFrontier = prevBuffered?.evidenceFrontier ?? frontier;
-      nextBuffered[marker.sequence] = {
-        sequence: marker.sequence,
-        ...(nextHasMessage === undefined ? {} : {hasMessage: nextHasMessage}),
-        ...(nextMessageId === undefined ? {} : {messageId: nextMessageId}),
-        ...(nextClientId === undefined ? {} : {clientMessageId: nextClientId}),
-        evidenceFrontier: nextFrontier,
-      };
+      const clientConflict =
+        prevBuffered?.clientMessageId !== undefined &&
+        marker.clientMessageId !== undefined &&
+        prevBuffered.clientMessageId !== marker.clientMessageId;
+      if (!clientConflict) {
+        const prevHasPositive =
+          prevBuffered?.hasMessage === true || prevBuffered?.hasMessage === false;
+        const nextHasMessage = prevBuffered?.hasMessage ?? marker.hasMessage;
+        const nextMessageId =
+          prevBuffered?.messageId ??
+          (nextHasMessage === true ? marker.messageId : undefined);
+        const nextClientId = prevBuffered?.clientMessageId ?? marker.clientMessageId;
+        const nextHasPositive = nextHasMessage === true || nextHasMessage === false;
+        const nextFrontier = prevHasPositive
+          ? prevBuffered?.evidenceFrontier
+          : nextHasPositive
+            ? frontier
+            : undefined;
+        const redundantWatermarkOnly =
+          nextPersistedThrough !== undefined &&
+          marker.sequence <= nextPersistedThrough &&
+          nextMessageId === undefined &&
+          nextClientId === undefined;
+        if (!redundantWatermarkOnly) {
+          nextBuffered[marker.sequence] = {
+            sequence: marker.sequence,
+            ...(nextHasMessage === undefined ? {} : {hasMessage: nextHasMessage}),
+            ...(nextMessageId === undefined ? {} : {messageId: nextMessageId}),
+            ...(nextClientId === undefined ? {} : {clientMessageId: nextClientId}),
+            ...(nextFrontier === undefined ? {} : {evidenceFrontier: nextFrontier}),
+          };
+        }
+      }
+    }
+  }
+
+  // Prune obsolete buffered drops covered by durable prefix proof or non-conflicting positive marker.
+  if (nextPersistedThrough !== undefined) {
+    for (const seqKey of Object.keys(nextDroppedBySeq)) {
+      if (Number(seqKey) <= nextPersistedThrough) {
+        delete nextDroppedBySeq[Number(seqKey)];
+      }
+    }
+  }
+  if (
+    marker.sequence !== undefined &&
+    (marker.hasMessage === true || marker.hasMessage === false)
+  ) {
+    const bufferedDrop = nextDroppedBySeq[marker.sequence];
+    if (bufferedDrop !== undefined) {
+      const dropClientConflict =
+        marker.clientMessageId !== undefined &&
+        bufferedDrop.clientMessageId !== undefined &&
+        marker.clientMessageId !== bufferedDrop.clientMessageId;
+      if (!dropClientConflict) {
+        delete nextDroppedBySeq[marker.sequence];
+      }
     }
   }
 
@@ -808,19 +909,17 @@ function applyWatermarkAndSteerMarker(
     });
   }
 
-  // Confirmed closed queue + valid final persistedThrough retires known-sequence unsaved suffix.
+  // Paired closed queue + valid final persistedThrough retires known-sequence unsaved suffix.
   const dispositions: PendingInputDisposition[] = [];
-  const nextRetiredDropped = [...view.retiredDroppedLocalIds];
-  if (nextClosed && nextPersistedThrough !== undefined) {
+  if (nextFinalClosedPersistedThrough !== undefined) {
     const kept: PendingRunInputEntry[] = [];
     for (const entry of nextEntries) {
       if (
         entry.origin === 'steer' &&
         entry.sequence !== undefined &&
-        entry.sequence > nextPersistedThrough &&
+        entry.sequence > nextFinalClosedPersistedThrough &&
         !isEntryProvenPersisted(entry, nextPersistedThrough)
       ) {
-        nextRetiredDropped.push(entry.localId);
         dispositions.push(
           createDisposition(entry, 'dropped', {
             reason: 'queue_closed_unsaved_suffix',
@@ -843,8 +942,11 @@ function applyWatermarkAndSteerMarker(
       ? {}
       : {persistedThroughFrontier: nextPersistedThroughFrontier}),
     steerClosed: nextClosed,
+    ...(nextFinalClosedPersistedThrough === undefined
+      ? {}
+      : {finalClosedPersistedThrough: nextFinalClosedPersistedThrough}),
     bufferedMarkersBySequence: nextBuffered,
-    retiredDroppedLocalIds: nextRetiredDropped,
+    droppedBySequence: nextDroppedBySeq,
   });
   return {nextView, dispositions};
 }
@@ -980,8 +1082,32 @@ export function applySteerDroppedMarker(
 
   let nextEntries = view.entries.slice();
   const nextDroppedBySeq = {...view.droppedBySequence};
-  const nextRetiredDropped = [...view.retiredDroppedLocalIds];
   const dispositions: PendingInputDisposition[] = [];
+
+  const hasStrongerPositiveProofForSequence = (
+    seq: number,
+    entryClientId?: string,
+    slotClientId?: string,
+  ): boolean => {
+    if (view.persistedThrough !== undefined && seq <= view.persistedThrough) {
+      return true;
+    }
+    const buffered = view.bufferedMarkersBySequence[seq];
+    if (buffered === undefined) {
+      return false;
+    }
+    if (buffered.hasMessage !== true && buffered.hasMessage !== false) {
+      return false;
+    }
+    if (
+      buffered.clientMessageId !== undefined &&
+      ((entryClientId !== undefined && buffered.clientMessageId !== entryClientId) ||
+        (slotClientId !== undefined && buffered.clientMessageId !== slotClientId))
+    ) {
+      return false;
+    }
+    return true;
+  };
 
   for (const rawSlot of options.event.messages) {
     const slotSeq = parseSteerSequence(rawSlot?.sequence);
@@ -1030,12 +1156,19 @@ export function applySteerDroppedMarker(
 
     if (matchIndex >= 0) {
       const matched = nextEntries[matchIndex];
-      if (isEntryProvenPersisted(matched, view.persistedThrough)) {
+      if (
+        isEntryProvenPersisted(matched, view.persistedThrough) ||
+        (slotSeq !== undefined &&
+          hasStrongerPositiveProofForSequence(
+            slotSeq,
+            matched.clientMessageId,
+            slotClientId,
+          ))
+      ) {
         // Never demote proven persistence on weaker/reordered evidence.
         continue;
       }
       nextEntries.splice(matchIndex, 1);
-      nextRetiredDropped.push(matched.localId);
       const outcome: PendingInputOutcome =
         writeFailed === true ? 'write_failed' : 'dropped';
       dispositions.push(
@@ -1049,7 +1182,7 @@ export function applySteerDroppedMarker(
     // If HTTP 202 has not delivered `sequence` yet, remember the drop marker for unknown-sequence entries.
     if (
       slotSeq !== undefined &&
-      !(view.persistedThrough !== undefined && slotSeq <= view.persistedThrough) &&
+      !hasStrongerPositiveProofForSequence(slotSeq, undefined, slotClientId) &&
       nextEntries.some(entry => entry.origin === 'steer' && entry.sequence === undefined)
     ) {
       nextDroppedBySeq[slotSeq] = {
@@ -1064,7 +1197,6 @@ export function applySteerDroppedMarker(
     ...view,
     entries: nextEntries,
     droppedBySequence: nextDroppedBySeq,
-    retiredDroppedLocalIds: nextRetiredDropped,
   });
 
   return {
@@ -1106,23 +1238,6 @@ export function reconcilePendingInputs(
   }
 
   const entries = view.entries;
-  const pendingCountByMessageId = new Map<string, number>();
-  const pendingCountByClientId = new Map<string, number>();
-
-  for (const entry of entries) {
-    if (entry.persistedMessageId !== undefined) {
-      pendingCountByMessageId.set(
-        entry.persistedMessageId,
-        (pendingCountByMessageId.get(entry.persistedMessageId) ?? 0) + 1,
-      );
-    }
-    if (entry.clientMessageId !== undefined) {
-      pendingCountByClientId.set(
-        entry.clientMessageId,
-        (pendingCountByClientId.get(entry.clientMessageId) ?? 0) + 1,
-      );
-    }
-  }
 
   interface ParsedUserRow {
     readonly index: number;
@@ -1148,12 +1263,32 @@ export function reconcilePendingInputs(
     });
   }
 
-  const isRowCompatibleWithEntry = (
+  const isExactIdRowCompatible = (
     row: ParsedUserRow,
     entry: PendingRunInputEntry,
   ): boolean => {
     const ownedTurnId = entry.turnId ?? view.turnId;
-    if (row.turnId !== undefined && ownedTurnId !== undefined && row.turnId !== ownedTurnId) {
+    if (row.turnId !== undefined) {
+      if (ownedTurnId === undefined || row.turnId !== ownedTurnId) {
+        return false;
+      }
+    }
+    if (kindContradictsOrigin(row.kind, entry.origin)) {
+      return false;
+    }
+    return true;
+  };
+
+  const isTokenRowCompatible = (
+    row: ParsedUserRow,
+    entry: PendingRunInputEntry,
+  ): boolean => {
+    // Require explicit owned-turn binding before client-token-only canonical retirement.
+    const ownedTurnId = entry.turnId ?? view.turnId;
+    if (ownedTurnId === undefined) {
+      return false;
+    }
+    if (row.turnId !== undefined && row.turnId !== ownedTurnId) {
       return false;
     }
     if (kindContradictsOrigin(row.kind, entry.origin)) {
@@ -1162,56 +1297,109 @@ export function reconcilePendingInputs(
     return true;
   };
 
-  // Count eligible canonical rows per clientMessageId for ambiguity detection.
-  // Because initiating vs steer kinds differ, check per entry eligibility carefully.
-  const consumedRowIndices = new Set<number>();
+  // Phase 1: Reserve uniquely causally owned exact persistedMessageId rows first
+  // (order-independent across pending entries; prevents token theft under missing/corrupt UI).
+  const exactCandidatesByEntryIdx = new Map<number, readonly ParsedUserRow[]>();
+  const exactRowClaimCounts = new Map<number, number>();
+  const pendingCountByMessageId = new Map<string, number>();
+
+  for (let entryIdx = 0; entryIdx < entries.length; entryIdx += 1) {
+    const entry = entries[entryIdx];
+    if (entry.persistedMessageId === undefined) {
+      continue;
+    }
+    pendingCountByMessageId.set(
+      entry.persistedMessageId,
+      (pendingCountByMessageId.get(entry.persistedMessageId) ?? 0) + 1,
+    );
+    const candidates = userRows.filter(
+      row => row.id === entry.persistedMessageId && isExactIdRowCompatible(row, entry),
+    );
+    exactCandidatesByEntryIdx.set(entryIdx, candidates);
+    for (const row of candidates) {
+      exactRowClaimCounts.set(row.index, (exactRowClaimCounts.get(row.index) ?? 0) + 1);
+    }
+  }
+
+  const matchedEntryIndices = new Set<number>();
+  const reservedRowIndices = new Set<number>();
+
+  for (const [entryIdx, candidates] of exactCandidatesByEntryIdx.entries()) {
+    const entry = entries[entryIdx];
+    if (
+      candidates.length === 1 &&
+      pendingCountByMessageId.get(entry.persistedMessageId!) === 1 &&
+      exactRowClaimCounts.get(candidates[0].index) === 1
+    ) {
+      matchedEntryIndices.add(entryIdx);
+      reservedRowIndices.add(candidates[0].index);
+    }
+  }
+  for (const rowIdx of exactRowClaimCounts.keys()) {
+    reservedRowIndices.add(rowIdx);
+  }
+
+  // Phase 2: Allow globally unambiguous, non-conflicting clientMessageId matches on remaining entries.
+  const pendingCountByClientId = new Map<string, number>();
+  for (let entryIdx = 0; entryIdx < entries.length; entryIdx += 1) {
+    if (matchedEntryIndices.has(entryIdx)) {
+      continue;
+    }
+    const entry = entries[entryIdx];
+    if (entry.clientMessageId !== undefined) {
+      pendingCountByClientId.set(
+        entry.clientMessageId,
+        (pendingCountByClientId.get(entry.clientMessageId) ?? 0) + 1,
+      );
+    }
+  }
+
+  const tokenCandidatesByEntryIdx = new Map<number, readonly ParsedUserRow[]>();
+  const tokenRowClaimCounts = new Map<number, number>();
+
+  for (let entryIdx = 0; entryIdx < entries.length; entryIdx += 1) {
+    if (matchedEntryIndices.has(entryIdx)) {
+      continue;
+    }
+    const entry = entries[entryIdx];
+    if (entry.persistedMessageId !== undefined || entry.clientMessageId === undefined) {
+      continue;
+    }
+    const candidates = userRows.filter(
+      row =>
+        !reservedRowIndices.has(row.index) &&
+        row.clientMessageId === entry.clientMessageId &&
+        isTokenRowCompatible(row, entry),
+    );
+    tokenCandidatesByEntryIdx.set(entryIdx, candidates);
+    for (const row of candidates) {
+      tokenRowClaimCounts.set(row.index, (tokenRowClaimCounts.get(row.index) ?? 0) + 1);
+    }
+  }
+
+  for (const [entryIdx, candidates] of tokenCandidatesByEntryIdx.entries()) {
+    const entry = entries[entryIdx];
+    if (
+      candidates.length === 1 &&
+      pendingCountByClientId.get(entry.clientMessageId!) === 1 &&
+      tokenRowClaimCounts.get(candidates[0].index) === 1
+    ) {
+      matchedEntryIndices.add(entryIdx);
+      reservedRowIndices.add(candidates[0].index);
+    }
+  }
+
+  // Phase 3: Emit retired IDs and apply absent-row causal retirement for remaining entries.
   const retiredLocalIds: string[] = [];
   const remaining: PendingRunInputEntry[] = [];
 
-  for (const entry of entries) {
-    let matchedRowIndex = -1;
-
-    // 1. Exact persistedMessageId match (usable even when UI metadata is off/corrupt).
-    if (
-      entry.persistedMessageId !== undefined &&
-      pendingCountByMessageId.get(entry.persistedMessageId) === 1
-    ) {
-      const candidates = userRows.filter(
-        row =>
-          !consumedRowIndices.has(row.index) &&
-          row.id === entry.persistedMessageId &&
-          isRowCompatibleWithEntry(row, entry),
-      );
-      if (candidates.length === 1) {
-        matchedRowIndex = candidates[0].index;
-      }
-    }
-
-    // 2. Unambiguous ui.clientMessageId match within the same owned run/view.
-    if (
-      matchedRowIndex < 0 &&
-      entry.clientMessageId !== undefined &&
-      pendingCountByClientId.get(entry.clientMessageId) === 1
-    ) {
-      const candidates = userRows.filter(
-        row =>
-          !consumedRowIndices.has(row.index) &&
-          row.clientMessageId === entry.clientMessageId &&
-          isRowCompatibleWithEntry(row, entry),
-      );
-      if (candidates.length === 1) {
-        matchedRowIndex = candidates[0].index;
-      }
-    }
-
-    if (matchedRowIndex >= 0) {
-      consumedRowIndices.add(matchedRowIndex);
+  for (let entryIdx = 0; entryIdx < entries.length; entryIdx += 1) {
+    const entry = entries[entryIdx];
+    if (matchedEntryIndices.has(entryIdx)) {
       retiredLocalIds.push(entry.localId);
       continue;
     }
 
-    // 3. Absent-row causal retirement (paged/compacted/no-visible-user) requires
-    //    positive append evidence AND an applicable full snapshot begun after it.
     const hasPositiveAppendEvidence =
       (entry.hasMessage === true || entry.hasMessage === false) &&
       entry.evidenceFrontier !== undefined &&
