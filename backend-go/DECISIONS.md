@@ -5854,3 +5854,49 @@ HTTP field, SSE event, replay, browser projection or response annotation yet (St
   failure and cancellation), `session/agent_meta_policy_test.go` (continuation UI with the
   generated ID), `app/agent_meta_owner_test.go` and `app/agent_meta_subagent_test.go` (bound,
   delegated, child; plan versus execute-plan; flag combinations).
+
+## Authoritative response identity in manifest and recovery (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D11; Step 7, dispatched by
+`tmp/T-027/decider_review_7.md`, building on Step 6's private `responseNeutralDigest` primitive).
+No response annotations are produced yet (Step 8); rendered `messages.jsonl` bytes are unchanged.
+
+- **Manifest integrity.** `TurnManifest.AuthoritativeLineSHA256` (`authoritative_line_sha256,omitempty`)
+  records the SHA-256 of the metadata-neutral bytes of a supported `response.completed` line
+  under `schema_version: 1`. It is required recovery integrity state (never read from
+  `__agent_meta` and never caller preferences). `readTurnManifest` validates a present field as
+  64 lowercase hex characters (rejecting empty/non-string/uppercase/bad-length values as manifest
+  errors rather than falling back to legacy); an absent field is the legacy distinction.
+  `ResponseTurn.CommitWithObserver` computes it from `final.jsonl` via `responseNeutralDigestFile`
+  and persists both `CanonicalLineSHA256` and `AuthoritativeLineSHA256` before the journal append.
+  `CanonicalLineSHA256`, `CommitResult.LineHash`, and `CommitResult.Bytes` continue to describe the
+  candidate's full rendered bytes (even when `AlreadyPresent` matches an equivalent line with
+  different optional bytes/length).
+- **Response-only duplicate checks.** `Journal.appendResponseUnlessLast` (live commit, last
+  complete line found in bounded backward chunks regardless of candidate length) and
+  `Journal.appendResponseIfAbsent` / `Journal.containsResponseNeutralHashText` (recovery, forward
+  streaming over complete `\n`-terminated spans in fixed ~64 KiB memory using `ReadAt` and one
+  reused `responseIdentityScanner`) opt response commit/recovery into metadata-neutral equivalence.
+  Generic `appendFileUnlessLast`, `appendFileIfAbsent`, and `containsHashText` remain strictly
+  exact-byte. Unsupported boundary shapes (`!ok`) supply no neutral proof.
+- **Recovery matrix.**
+  - *New hash present (`AuthoritativeLineSHA256 != ""`), `final.jsonl` exists:* staged bytes must
+    prove `responseNeutralDigestFile` and match `AuthoritativeLineSHA256` (a matching
+    `CanonicalLineSHA256` never bypasses a conflicting or unproven authoritative target). Optional-only
+    full-hash mismatch is allowed only after the authoritative hash matches; recovery dedupes
+    neutrally and preserves the authoritative target.
+  - *New hash present, `final.jsonl` absent and `committed`:* searches complete response spans for
+    `AuthoritativeLineSHA256` only (`CanonicalLineSHA256` is not a bypass).
+  - *Legacy canonical hash present (`AuthoritativeLineSHA256 == ""`, `CanonicalLineSHA256 != ""`),
+    `final.jsonl` exists:* accepts exact full-hash match first, and otherwise permits a mismatch
+    only when `final.jsonl` is a supported response whose neutral digest equals the pre-feature
+    no-meta `CanonicalLineSHA256`; uses neutral dedupe when supported (populating
+    `AuthoritativeLineSHA256`), keeping exact compatibility for non-response fixtures.
+  - *Legacy canonical hash present, `final.jsonl` absent and `committed`:* checks exact
+    `containsHashText` first, then `containsResponseNeutralHashText` against `CanonicalLineSHA256`.
+  - *Early crash (no hashes), `final.jsonl` exists:* computes and persists `AuthoritativeLineSHA256`
+    with neutral dedupe for supported responses; retains exact route for unsupported fixtures.
+- Tests: `transcript/response_compare_test.go` (manifest validation/durability/observer-panic seams,
+  live tail dedupe across missing/different/wrong-shape/unknown-version/>64 KiB/stripped/escaped
+  metadata and non-tail separation, full new/legacy recovery matrix, boundary/partial-tail/error
+  propagation, generic exactness, concurrent journal/commit race check).

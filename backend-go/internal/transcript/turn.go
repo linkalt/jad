@@ -77,19 +77,26 @@ type TurnStoreOptions struct {
 	MetaMaxBytes int
 }
 
-// TurnManifest is the durable per-turn state record.
+// TurnManifest is the durable per-turn state record. AuthoritativeLineSHA256 is
+// required recovery integrity state (the SHA-256 of the metadata-neutral bytes of a
+// supported response.completed line), never read from __agent_meta and never caller
+// metadata preferences. CanonicalLineSHA256 records the SHA-256 of the full rendered
+// line bytes.
 type TurnManifest struct {
-	SchemaVersion       int    `json:"schema_version"`
-	TurnID              string `json:"turn_id"`
-	Status              string `json:"status"`
-	ItemCount           int    `json:"item_count"`
-	NextSequence        int64  `json:"next_sequence"`
-	ResponseID          string `json:"response_id,omitempty"`
-	CanonicalLineSHA256 string `json:"canonical_line_sha256,omitempty"`
+	SchemaVersion           int    `json:"schema_version"`
+	TurnID                  string `json:"turn_id"`
+	Status                  string `json:"status"`
+	ItemCount               int    `json:"item_count"`
+	NextSequence            int64  `json:"next_sequence"`
+	ResponseID              string `json:"response_id,omitempty"`
+	CanonicalLineSHA256     string `json:"canonical_line_sha256,omitempty"`
+	AuthoritativeLineSHA256 string `json:"authoritative_line_sha256,omitempty"`
 }
 
-// CommitResult reports the committed line hash and whether the transcript
-// already ended with that line, so nothing was appended.
+// CommitResult reports the committed candidate's full rendered line hash and byte
+// count, and whether the transcript already ended with a metadata-neutral equivalent
+// response line (ignoring trailing __agent_meta or outer-brace whitespace), so
+// nothing was appended.
 type CommitResult struct {
 	LineHash       string `json:"line_hash"`
 	Bytes          int64  `json:"bytes"`
@@ -352,8 +359,9 @@ func (t *ResponseTurn) PartialContentPath() string {
 
 // Commit validates the terminal event and staged indexes, writes a canonical
 // response.completed line, then appends it to messages.jsonl unless the
-// transcript already ends with the same line (an identical response committed
-// just before). Recovery checks the whole file instead; see duplicateCheck.
+// transcript already ends with a metadata-neutral equivalent response line (a
+// matching response committed just before). Recovery checks the whole file
+// instead; see duplicateCheck.
 func (t *ResponseTurn) Commit(event []byte) (CommitResult, error) {
 	return t.CommitWithObserver(event, nil)
 }
@@ -404,6 +412,13 @@ func (t *ResponseTurn) CommitWithObserver(event []byte, observer func(CommitResu
 	if err != nil {
 		return CommitResult{}, fmt.Errorf("render canonical response line: %w", err)
 	}
+	authDigest, ok, err := responseNeutralDigestFile(finalPath)
+	if err != nil {
+		return CommitResult{}, fmt.Errorf("compute authoritative response hash: %w", err)
+	}
+	if !ok {
+		return CommitResult{}, errors.New("compute authoritative response hash: rendered line is not a supported response.completed record")
+	}
 	if t.store.journal.durability != DurabilityProcess {
 		if err := t.store.journal.syncDirectory(t.turnDir); err != nil {
 			return CommitResult{}, fmt.Errorf("sync staged response directory: %w", err)
@@ -413,11 +428,12 @@ func (t *ResponseTurn) CommitWithObserver(event []byte, observer func(CommitResu
 		}
 	}
 	t.manifest.CanonicalLineSHA256 = hash
+	t.manifest.AuthoritativeLineSHA256 = hex.EncodeToString(authDigest[:])
 	if err := t.persistManifest(); err != nil {
 		return CommitResult{}, fmt.Errorf("persist canonical line hash: %w", err)
 	}
 
-	inserted, err := t.store.journal.appendFileUnlessLast(finalPath)
+	inserted, err := t.store.journal.appendResponseUnlessLast(finalPath, authDigest)
 	if err != nil {
 		return CommitResult{}, fmt.Errorf("append response line: %w", err)
 	}

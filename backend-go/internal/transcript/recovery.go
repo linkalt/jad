@@ -125,11 +125,51 @@ func (s *TurnStore) recoverTurn(turnDir string) (turnRecoveryOutcome, error) {
 		if err != nil {
 			return turnRetained, fmt.Errorf("hash staged final record: %w", err)
 		}
-		if manifest.CanonicalLineSHA256 != "" && manifest.CanonicalLineSHA256 != actualHash {
-			return turnRetained, errors.New("staged final record hash does not match manifest")
+		actualNeutralDigest, neutralOK, err := responseNeutralDigestFile(finalPath)
+		if err != nil {
+			return turnRetained, fmt.Errorf("compute staged final authoritative hash: %w", err)
 		}
-		if _, err := s.journal.appendFileIfAbsent(finalPath); err != nil {
-			return turnRetained, fmt.Errorf("append recovered final record: %w", err)
+		actualNeutralHash := ""
+		if neutralOK {
+			actualNeutralHash = hex.EncodeToString(actualNeutralDigest[:])
+		}
+		useNeutralAppend := false
+		switch {
+		case manifest.AuthoritativeLineSHA256 != "":
+			if !neutralOK {
+				return turnRetained, errors.New("staged final record cannot prove authoritative response hash")
+			}
+			if actualNeutralHash != manifest.AuthoritativeLineSHA256 {
+				return turnRetained, errors.New("staged final record authoritative hash does not match manifest")
+			}
+			useNeutralAppend = true
+		case manifest.CanonicalLineSHA256 != "":
+			if manifest.CanonicalLineSHA256 != actualHash {
+				// Pre-feature canonical manifests hashed no-meta response lines. Only an
+				// exact neutral-digest match to that old canonical hash permits an
+				// optional-only full-byte mismatch.
+				if !neutralOK || actualNeutralHash != manifest.CanonicalLineSHA256 {
+					return turnRetained, errors.New("staged final record hash does not match manifest")
+				}
+			}
+			if neutralOK {
+				useNeutralAppend = true
+				manifest.AuthoritativeLineSHA256 = actualNeutralHash
+			}
+		default:
+			if neutralOK {
+				useNeutralAppend = true
+				manifest.AuthoritativeLineSHA256 = actualNeutralHash
+			}
+		}
+		if useNeutralAppend {
+			if _, err := s.journal.appendResponseIfAbsent(finalPath, actualNeutralDigest); err != nil {
+				return turnRetained, fmt.Errorf("append recovered final record: %w", err)
+			}
+		} else {
+			if _, err := s.journal.appendFileIfAbsent(finalPath); err != nil {
+				return turnRetained, fmt.Errorf("append recovered final record: %w", err)
+			}
 		}
 		manifest.CanonicalLineSHA256 = actualHash
 		manifest.Status = "committed"
@@ -142,18 +182,39 @@ func (s *TurnStore) recoverTurn(turnDir string) (turnRecoveryOutcome, error) {
 		return turnCommitted, nil
 	}
 
-	if manifest.Status == "committed" && manifest.CanonicalLineSHA256 != "" {
-		present, err := s.journal.containsHashText(manifest.CanonicalLineSHA256)
-		if err != nil {
-			return turnRetained, fmt.Errorf("verify committed transcript record: %w", err)
-		}
-		if present {
-			if err := os.RemoveAll(turnDir); err != nil {
-				return turnRetained, fmt.Errorf("remove committed turn directory: %w", err)
+	if manifest.Status == "committed" {
+		switch {
+		case manifest.AuthoritativeLineSHA256 != "":
+			present, err := s.journal.containsResponseNeutralHashText(manifest.AuthoritativeLineSHA256)
+			if err != nil {
+				return turnRetained, fmt.Errorf("verify committed transcript record: %w", err)
 			}
-			return turnRemoved, nil
+			if present {
+				if err := os.RemoveAll(turnDir); err != nil {
+					return turnRetained, fmt.Errorf("remove committed turn directory: %w", err)
+				}
+				return turnRemoved, nil
+			}
+			return turnRetained, errors.New("committed manifest has no matching messages.jsonl record")
+		case manifest.CanonicalLineSHA256 != "":
+			present, err := s.journal.containsHashText(manifest.CanonicalLineSHA256)
+			if err != nil {
+				return turnRetained, fmt.Errorf("verify committed transcript record: %w", err)
+			}
+			if !present {
+				present, err = s.journal.containsResponseNeutralHashText(manifest.CanonicalLineSHA256)
+				if err != nil {
+					return turnRetained, fmt.Errorf("verify committed transcript record: %w", err)
+				}
+			}
+			if present {
+				if err := os.RemoveAll(turnDir); err != nil {
+					return turnRetained, fmt.Errorf("remove committed turn directory: %w", err)
+				}
+				return turnRemoved, nil
+			}
+			return turnRetained, errors.New("committed manifest has no matching messages.jsonl record")
 		}
-		return turnRetained, errors.New("committed manifest has no matching messages.jsonl record")
 	}
 	return turnRetained, nil
 }
@@ -202,16 +263,31 @@ func readTurnManifest(path string) (TurnManifest, error) {
 		manifest.ResponseID = responseID
 	}
 	if hashRaw, exists := fieldValue(fields, "canonical_line_sha256"); exists {
-		lineHash, valid := stringValue(hashRaw)
-		if !valid || len(lineHash) != sha256.Size*2 || strings.ToLower(lineHash) != lineHash {
-			return TurnManifest{}, errors.New("invalid canonical line hash in manifest")
-		}
-		if _, err := hex.DecodeString(lineHash); err != nil {
-			return TurnManifest{}, errors.New("invalid canonical line hash in manifest")
+		lineHash, err := parseManifestSHA256(hashRaw, "canonical")
+		if err != nil {
+			return TurnManifest{}, err
 		}
 		manifest.CanonicalLineSHA256 = lineHash
 	}
+	if hashRaw, exists := fieldValue(fields, "authoritative_line_sha256"); exists {
+		lineHash, err := parseManifestSHA256(hashRaw, "authoritative")
+		if err != nil {
+			return TurnManifest{}, err
+		}
+		manifest.AuthoritativeLineSHA256 = lineHash
+	}
 	return manifest, nil
+}
+
+func parseManifestSHA256(raw []byte, kind string) (string, error) {
+	lineHash, valid := stringValue(raw)
+	if !valid || len(lineHash) != sha256.Size*2 || strings.ToLower(lineHash) != lineHash {
+		return "", fmt.Errorf("invalid %s line hash in manifest", kind)
+	}
+	if _, err := hex.DecodeString(lineHash); err != nil {
+		return "", fmt.Errorf("invalid %s line hash in manifest", kind)
+	}
+	return lineHash, nil
 }
 
 func writeRecoveryManifest(path string, manifest TurnManifest, sync bool) error {

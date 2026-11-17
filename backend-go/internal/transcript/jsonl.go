@@ -642,30 +642,35 @@ func (j *Journal) containsHashText(hashText string) (bool, error) {
 type duplicateCheck int
 
 const (
-	// duplicateAtEnd skips the append when the transcript already ends with the line. A
-	// live commit appends once per turn (the turn leaves "streaming" before the append and
-	// cannot commit again), so the only copy it can meet is an identical response committed
-	// just before it. It reads the line's own length from the end of the file.
+	// duplicateAtEnd skips the append when the transcript already ends with the exact line.
 	duplicateAtEnd duplicateCheck = iota
-	// duplicateAnywhere skips the append when any line of the transcript is the line. It
-	// serves recovery: an append that landed before a crash may have been followed by
-	// other writes. It streams the whole file once.
+	// duplicateAnywhere skips the append when any line of the transcript is identical.
 	duplicateAnywhere
+	// duplicateResponseAtEnd skips the append when the transcript already ends with a
+	// metadata-neutral equivalent response.completed line. A live commit appends once per
+	// turn (the turn leaves "streaming" before the append and cannot commit again), so the
+	// only copy it can meet is an equivalent response committed just before it.
+	duplicateResponseAtEnd
+	// duplicateResponseAnywhere skips the append when any complete line of the transcript
+	// is a metadata-neutral equivalent response.completed line. It serves recovery: an
+	// append that landed before a crash may have been followed by other writes or local
+	// metadata edits/stripping.
+	duplicateResponseAnywhere
 )
 
 // appendFileUnlessLast appends the rendered line at sourcePath unless the transcript
 // already ends with it; see duplicateAtEnd.
 func (j *Journal) appendFileUnlessLast(sourcePath string) (bool, error) {
-	return j.appendRenderedLine(sourcePath, duplicateAtEnd)
+	return j.appendRenderedLine(sourcePath, duplicateAtEnd, [sha256.Size]byte{})
 }
 
 // appendFileIfAbsent appends the rendered line at sourcePath unless any line of the
 // transcript is identical; see duplicateAnywhere.
 func (j *Journal) appendFileIfAbsent(sourcePath string) (bool, error) {
-	return j.appendRenderedLine(sourcePath, duplicateAnywhere)
+	return j.appendRenderedLine(sourcePath, duplicateAnywhere, [sha256.Size]byte{})
 }
 
-func (j *Journal) appendRenderedLine(sourcePath string, check duplicateCheck) (inserted bool, result error) {
+func (j *Journal) appendRenderedLine(sourcePath string, check duplicateCheck, responseTarget [sha256.Size]byte) (inserted bool, result error) {
 	if j == nil {
 		return false, errors.New("transcript journal is not initialized")
 	}
@@ -724,10 +729,17 @@ func (j *Journal) appendRenderedLine(sourcePath string, check duplicateCheck) (i
 		return false, fmt.Errorf("stat transcript: %w", err)
 	}
 	var present bool
-	if check == duplicateAnywhere {
+	switch check {
+	case duplicateAnywhere:
 		present, err = containsLineHash(transcript, targetHash)
-	} else {
+	case duplicateAtEnd:
 		present, err = endsWithLine(transcript, transcriptInfo.Size(), source, info.Size(), buffer)
+	case duplicateResponseAnywhere:
+		present, err = containsResponseNeutralDigest(transcript, transcriptInfo.Size(), responseTarget)
+	case duplicateResponseAtEnd:
+		present, err = endsWithResponseNeutralDigest(transcript, transcriptInfo.Size(), responseTarget, buffer)
+	default:
+		return false, fmt.Errorf("unsupported duplicate check mode %d", check)
 	}
 	if err != nil {
 		return false, fmt.Errorf("check transcript duplicate: %w", err)
