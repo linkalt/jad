@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -50,8 +51,8 @@ func recordsWith(records []metaRecord, text string) []metaRecord {
 	return found
 }
 
-// checkMeta fails unless record has exactly the stored time (when stamped) and settings.
-func checkMeta(t *testing.T, label string, record metaRecord, stamped bool, settings *transcript.SettingsMeta) {
+// checkMeta fails unless record has exactly the stored time (when stamped), settings and UI hint.
+func checkMeta(t *testing.T, label string, record metaRecord, stamped bool, settings *transcript.SettingsMeta, ui *transcript.UIMeta) {
 	t.Helper()
 	if !record.user {
 		t.Fatalf("%s: not a user record: %s", label, record.line)
@@ -65,10 +66,13 @@ func checkMeta(t *testing.T, label string, record metaRecord, stamped bool, sett
 	case settings != nil && (record.meta.Settings == nil || *record.meta.Settings != *settings):
 		t.Errorf("%s: settings %+v, want %+v: %s", label, record.meta.Settings, *settings, record.line)
 	}
-	if record.meta.UI != nil {
-		t.Errorf("%s: ui %+v before any ui producer: %s", label, *record.meta.UI, record.line)
+	switch {
+	case ui == nil && record.meta.UI != nil:
+		t.Errorf("%s: ui %+v, want none: %s", label, *record.meta.UI, record.line)
+	case ui != nil && (record.meta.UI == nil || *record.meta.UI != *ui):
+		t.Errorf("%s: ui %+v, want %+v: %s", label, record.meta.UI, *ui, record.line)
 	}
-	if record.has != (stamped || settings != nil) {
+	if record.has != (stamped || settings != nil || ui != nil) {
 		t.Errorf("%s: %s present=%v: %s", label, transcript.MetaField, record.has, record.line)
 	}
 }
@@ -76,6 +80,13 @@ func checkMeta(t *testing.T, label string, record metaRecord, stamped bool, sett
 func requested(modelRef, effort string, mode transcript.MetaMode) *transcript.SettingsMeta {
 	return &transcript.SettingsMeta{Scope: transcript.MetaScopeRequested, ModelRef: modelRef, ReasoningEffort: effort, Mode: mode}
 }
+
+func uiHint(turnID, clientMessageID string, kind transcript.MetaKind) *transcript.UIMeta {
+	return &transcript.UIMeta{TurnID: turnID, ClientMessageID: clientMessageID, Kind: kind}
+}
+
+// userUI is the hint of an initiating input run without a turn ID or a token.
+var userUI = uiHint("", "", transcript.MetaKindUser)
 
 // resolveParked resolves profile of the layout fixture's session with its settings changed by
 // adjust: the changed config is parked where Resolve takes a just-loaded config.
@@ -232,18 +243,19 @@ func TestOwnersOfOneTranscriptRecordWithTheirOwnPolicy(t *testing.T) {
 		text     string
 		stamped  bool
 		settings *transcript.SettingsMeta
+		ui       *transcript.UIMeta
 	}{
-		{"r1 settings only", false, reviewerSettings},
-		{"c1 defaults", true, coderSettings},
-		{"r2 small cap", true, nil},
-		{"r3 all off", false, nil},
-		{"c2 defaults again", true, coderSettings},
+		{"r1 settings only", false, reviewerSettings, userUI},
+		{"c1 defaults", true, coderSettings, userUI},
+		{"r2 small cap", true, nil, nil}, // the stored time alone fits in 64 bytes
+		{"r3 all off", false, nil, nil},
+		{"c2 defaults again", true, coderSettings, userUI},
 	} {
 		found := recordsWith(records, want.text)
 		if len(found) != 1 {
 			t.Fatalf("%q: %d records", want.text, len(found))
 		}
-		checkMeta(t, want.text, found[0], want.stamped, want.settings)
+		checkMeta(t, want.text, found[0], want.stamped, want.settings, want.ui)
 	}
 	for _, record := range records {
 		if !record.user && record.has {
@@ -253,35 +265,106 @@ func TestOwnersOfOneTranscriptRecordWithTheirOwnPolicy(t *testing.T) {
 }
 
 // The run's own policy reaches its steering and stop-hook messages on the neutral store: they
-// get the stored time when the owner's user_timestamp is on and nothing when it is off, and never
-// the initiating settings.
+// get the stored time when the owner's user_timestamp is on and nothing when it is off, never the
+// initiating settings, and their own UI hint: the run's ID (the request's, or the one the run
+// generated when it had none), their kind, and for the steering message its own token only.
 func TestContinuationsRecordWithTheRunsOwnPolicy(t *testing.T) {
-	for _, stamped := range []bool{true, false} {
+	for _, test := range []struct {
+		stamped         bool
+		turnID, client  string
+		steerClient     string
+		wantSteerClient string
+	}{
+		{stamped: true},
+		{stamped: false},
+		{stamped: true, turnID: "web-run-1", client: "client-input", steerClient: "client-steer", wantSteerClient: "client-steer"},
+		{stamped: false, turnID: "web-run-2", client: "bad\ttoken", steerClient: "bad\ttoken"},
+	} {
 		f := newLayoutFixture(t)
 		bound := resolveParked(t, f, "dev/coder", "", func(config *sessionfs.SessionConfig) {
-			config.Persistence.Meta = sessionfs.PersistenceMeta{UserTimestamp: stamped, TurnSettings: true, UIHints: true, MaxBytes: 4096}
+			config.Persistence.Meta = sessionfs.PersistenceMeta{UserTimestamp: test.stamped, TurnSettings: true, UIHints: true, MaxBytes: 4096}
 		})
 		steer := session.NewSteerQueue(4)
-		if _, err := steer.Push(json.RawMessage(`"steer while it works"`)); err != nil {
+		if _, err := steer.PushMessage(json.RawMessage(`"steer while it works"`), test.steerClient); err != nil {
 			t.Fatal(err)
 		}
+		var stopTurnID string
 		runBound(t, bound, `"start"`, session.RunOptions{
+			TurnID:           test.turnID,
+			ClientMessageID:  test.client,
 			Steer:            steer,
 			StopMaxContinues: 1,
 			StopMessageRole:  "user",
-			OnStop: func(context.Context, string, string, int) (string, error) {
+			OnStop: func(_ context.Context, turnID, _ string, _ int) (string, error) {
+				stopTurnID = turnID
 				return "stop hook says go on", nil
 			},
 		})
+		if stopTurnID == "" || (test.turnID != "" && stopTurnID != test.turnID) {
+			t.Fatalf("run turn ID %q, request's %q", stopTurnID, test.turnID)
+		}
+		wantClient := test.client
+		if !transcript.ValidClientMessageID(wantClient) {
+			wantClient = ""
+		}
 		records := metaRecords(t, bound.config.MessagesPath)
-		checkMeta(t, "input", recordsWith(records, `"start"`)[0], stamped, requested("openai/small", "", transcript.MetaModeNormal))
-		for _, text := range []string{"steer while it works", "stop hook says go on"} {
+		label := func(text string) string { return text + " " + test.turnID }
+		checkMeta(t, label("input"), recordsWith(records, `"start"`)[0], test.stamped, requested("openai/small", "", transcript.MetaModeNormal),
+			uiHint(test.turnID, wantClient, transcript.MetaKindUser))
+		for text, ui := range map[string]*transcript.UIMeta{
+			"steer while it works": uiHint(stopTurnID, test.wantSteerClient, transcript.MetaKindSteer),
+			"stop hook says go on": uiHint(stopTurnID, "", transcript.MetaKindStopHook),
+		} {
 			found := recordsWith(records, text)
 			if len(found) != 1 {
-				t.Fatalf("stamped=%v %q: %d records", stamped, text, len(found))
+				t.Fatalf("stamped=%v %q: %d records", test.stamped, text, len(found))
 			}
-			checkMeta(t, text, found[0], stamped, nil)
+			checkMeta(t, label(text), found[0], test.stamped, nil, ui)
 		}
+	}
+}
+
+// The initiating input of an execute-plan run is a plan_execute input; a plan-mode run that does
+// not execute a plan is a user input. With the UI hints off the input gets none, with only them on
+// it gets nothing else.
+func TestInitiatingUIKindAndFlags(t *testing.T) {
+	for name, test := range map[string]struct {
+		meta     sessionfs.PersistenceMeta
+		options  session.RunOptions
+		stamped  bool
+		settings *transcript.SettingsMeta
+		ui       *transcript.UIMeta
+	}{
+		"plan only": {
+			meta:    sessionfs.PersistenceMeta{UIHints: true, MaxBytes: 4096},
+			options: session.RunOptions{TurnID: "t-plan", Plan: true},
+			ui:      uiHint("t-plan", "", transcript.MetaKindUser),
+		},
+		"execute plan": {
+			meta:    sessionfs.PersistenceMeta{UIHints: true, MaxBytes: 4096},
+			options: session.RunOptions{TurnID: "t-exec", ClientMessageID: "c-exec", ExecutePlan: true},
+			ui:      uiHint("t-exec", "c-exec", transcript.MetaKindPlanExecute),
+		},
+		"ui off, settings on": {
+			meta:     sessionfs.PersistenceMeta{TurnSettings: true, MaxBytes: 4096},
+			options:  session.RunOptions{TurnID: "t-off", ClientMessageID: "c-off"},
+			settings: requested("openai/small", "", transcript.MetaModeNormal),
+		},
+		"all off": {
+			meta:    sessionfs.PersistenceMeta{MaxBytes: 4096},
+			options: session.RunOptions{TurnID: "t-none", ClientMessageID: "c-none"},
+		},
+	} {
+		f := newLayoutFixture(t)
+		bound := resolveParked(t, f, "dev/coder", "", func(config *sessionfs.SessionConfig) {
+			config.Persistence.Meta = test.meta
+		})
+		runBound(t, bound, `"plan the change"`, test.options)
+		found := recordsWith(metaRecords(t, bound.config.MessagesPath), "plan the change")
+		if len(found) != 1 {
+			t.Fatalf("%s: %d records", name, len(found))
+		}
+		checkMeta(t, name, found[0], test.stamped, test.settings, test.ui)
 	}
 }
 
@@ -324,7 +407,7 @@ func TestInputRecordsTheRequestedSettings(t *testing.T) {
 		if len(found) != 1 {
 			t.Fatalf("%q: %d records", text, len(found))
 		}
-		checkMeta(t, text, found[0], true, want)
+		checkMeta(t, text, found[0], true, want, userUI)
 	}
 	first, second := recordsWith(records, "first of two")[0], recordsWith(records, "second of two")[0]
 	if first.meta.StoredAt != second.meta.StoredAt {
@@ -367,40 +450,55 @@ func TestInputAndSettingsAreStoredBeforePreparationFails(t *testing.T) {
 			if len(records) != 1 {
 				t.Fatalf("%s on=%v: %d records, want the input alone", name, on, len(records))
 			}
-			var settings *transcript.SettingsMeta
+			var (
+				settings *transcript.SettingsMeta
+				ui       *transcript.UIMeta
+			)
 			if on {
-				settings = requested("openai/small", "", transcript.MetaModeNormal)
+				settings, ui = requested("openai/small", "", transcript.MetaModeNormal), userUI
 			}
-			checkMeta(t, name, records[0], on, settings)
+			checkMeta(t, name, records[0], on, settings, ui)
 		}
 	}
 }
 
 // A profile_message target records with its own persistence.meta (its profile file's settings)
-// and its own requested settings, not its caller's.
+// and its own requested settings, not its caller's. With its ui_hints on, its input gets its own
+// UI hint: the target run's turn ID, never its caller's facts.
 func TestProfileMessageTargetRecordsWithItsOwnPolicy(t *testing.T) {
-	f := newLayoutFixture(t)
-	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{}},"mcp":{}}`)
-	f.overwrite(t, "profiles/review/reviewer.json", `{"models":["openai/large"],"toolset":"coding/none","settings":{"persistence":{"meta":{"user_timestamp":false,"ui_hints":false}}}}`)
-	call := scriptFunctionCall("profile_message", map[string]any{"profile": "review/reviewer", "message": "please review"})
-	f.script = func(model, body string) string {
-		if model != "model-small" {
-			return ""
+	for _, targetUI := range []bool{false, true} {
+		f := newLayoutFixture(t)
+		f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{}},"mcp":{}}`)
+		f.overwrite(t, "profiles/review/reviewer.json", `{"models":["openai/large"],"toolset":"coding/none","settings":{"persistence":{"meta":{"user_timestamp":false,"ui_hints":`+strconv.FormatBool(targetUI)+`}}}}`)
+		call := scriptFunctionCall("profile_message", map[string]any{"profile": "review/reviewer", "message": "please review"})
+		f.script = func(model, body string) string {
+			if model != "model-small" {
+				return ""
+			}
+			return call(model, body)
 		}
-		return call(model, body)
+		coder := boundRunnerOf(t, f, "dev/coder")
+		runBound(t, coder, `"start the chain"`, session.RunOptions{TurnID: "caller-turn", ClientMessageID: "caller-client"})
+		target := boundRunnerOf(t, f, "review/reviewer").config
+		if target.Persistence.Meta.UserTimestamp || coder.config.Persistence.Meta.UserTimestamp != true {
+			t.Fatalf("profile settings: target %+v, caller %+v", target.Persistence.Meta, coder.config.Persistence.Meta)
+		}
+		found := recordsWith(metaRecords(t, target.MessagesPath), "please review")
+		if len(found) != 1 {
+			t.Fatalf("target input records = %d", len(found))
+		}
+		var ui *transcript.UIMeta
+		if targetUI {
+			got := found[0].meta.UI
+			if got == nil || got.TurnID == "" || got.TurnID == "caller-turn" {
+				t.Fatalf("target ui %+v: %s", got, found[0].line)
+			}
+			ui = uiHint(got.TurnID, "", transcript.MetaKindUser)
+		}
+		checkMeta(t, "target", found[0], false, requested("openai/large", "", transcript.MetaModeNormal), ui)
+		checkMeta(t, "caller", recordsWith(metaRecords(t, coder.config.MessagesPath), "start the chain")[0], true, requested("openai/small", "", transcript.MetaModeNormal),
+			uiHint("caller-turn", "caller-client", transcript.MetaKindUser))
 	}
-	coder := boundRunnerOf(t, f, "dev/coder")
-	runBound(t, coder, `"start the chain"`, session.RunOptions{})
-	target := boundRunnerOf(t, f, "review/reviewer").config
-	if target.Persistence.Meta.UserTimestamp || coder.config.Persistence.Meta.UserTimestamp != true {
-		t.Fatalf("profile settings: target %+v, caller %+v", target.Persistence.Meta, coder.config.Persistence.Meta)
-	}
-	found := recordsWith(metaRecords(t, target.MessagesPath), "please review")
-	if len(found) != 1 {
-		t.Fatalf("target input records = %d", len(found))
-	}
-	checkMeta(t, "target", found[0], false, requested("openai/large", "", transcript.MetaModeNormal))
-	checkMeta(t, "caller", recordsWith(metaRecords(t, coder.config.MessagesPath), "start the chain")[0], true, requested("openai/small", "", transcript.MetaModeNormal))
 }
 
 func TestChildRequestedSettings(t *testing.T) {

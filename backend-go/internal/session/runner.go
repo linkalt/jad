@@ -151,8 +151,14 @@ type RunOptions struct {
 	// InputMeta offers the facts (requested settings, UI hints) of the initiating input. It is
 	// read only when Metadata is set, only by the run's own write of that input, and never
 	// applied to a steering or stop-hook message: those get their own facts. Run copies the
-	// facts when it starts (InputMeta.Clone), so the caller may reuse its structs.
-	InputMeta           transcript.InputMeta
+	// facts when it starts (InputMeta.Clone), so the caller may reuse its structs. Without a UI
+	// part, Run offers InitiatingUI(TurnID, ClientMessageID, ExecutePlan); an offered UI part is
+	// used as it is.
+	InputMeta transcript.InputMeta
+	// ClientMessageID is the sender's correlation token for the initiating input, kept only when
+	// it is a valid client message ID (transcript.ValidClientMessageID); empty is none. It is a
+	// UI hint, never part of the input or a key for anything.
+	ClientMessageID     string
 	OnResponseCommitted func(event json.RawMessage, commit transcript.CommitResult)
 	OnToolResult        func(item json.RawMessage)
 	MemoryTrace         *memorytrace.Trace
@@ -228,9 +234,17 @@ type RunOptions struct {
 	Steer *SteerQueue
 	// OnSteer, when not nil, is told about the items of each steering message once stored.
 	OnSteer func(items [][]byte)
+	// OnSteerStored, when not nil, is told about each steering message once its append
+	// succeeded, with its token, sequence and append result. With OnSteer it runs after it, once
+	// per message, on its own copy of the items.
+	OnSteerStored func(SteerStored)
 	// OnSteerDropped, when not nil, is told about the steering messages that were accepted
-	// but never stored because the run ended first (it failed or was stopped).
+	// but never stored because the run ended first (it failed or was stopped), including a
+	// message whose write failed and the ones taken with it.
 	OnSteerDropped func(inputs []json.RawMessage)
+	// OnSteerDroppedMessages is OnSteerDropped with each message's token, sequence and whether
+	// its write failed. With OnSteerDropped, each gets its own copy of the inputs.
+	OnSteerDroppedMessages func([]SteerMessage)
 	// OnStop, when set, is asked each time the run would end without an error, with no
 	// steering message waiting and no cap reached (max_run_tokens, max_run_cost_usd, the
 	// budget). A non-empty message makes the run store it as one message of
@@ -612,15 +626,18 @@ func (r *Runner) Run(ctx context.Context, input json.RawMessage, options RunOpti
 		options.Metadata = &owned
 	}
 	options.InputMeta = options.InputMeta.Clone()
+	// The initiating input gets its UI hint from what the caller knows now; a caller that
+	// offered its own (InputMeta.UI) keeps it.
+	if options.InputMeta.UI == nil {
+		options.InputMeta.UI = InitiatingUI(options.TurnID, options.ClientMessageID, options.ExecutePlan)
+	}
 	trace := options.MemoryTrace.BeginRun()
 	defer trace.Stop()
 
 	// A message sent once the run returned is refused to its sender instead of being lost;
 	// one accepted but never stored is reported.
 	defer func() {
-		if dropped := options.Steer.Close(); len(dropped) > 0 && options.OnSteerDropped != nil {
-			options.OnSteerDropped(dropped)
-		}
+		reportDroppedSteer(options, options.Steer.CloseMessages())
 	}()
 	// A spent budget refuses the run before its input is stored. A caller that stored the
 	// input itself (PersistedInput) checked the budget before storing it; checking again
@@ -644,6 +661,9 @@ func (r *Runner) Run(ctx context.Context, input json.RawMessage, options RunOpti
 	if err != nil {
 		return RunResult{}, err
 	}
+	// The steering and stop-hook messages of the run carry its resolved ID, the generated one
+	// included: every copy of the options made from here on has it.
+	options.TurnID = result.TurnID
 	if options.MaxToolRounds < 0 {
 		return result, errors.New("maximum tool rounds cannot be negative")
 	}
@@ -1024,12 +1044,28 @@ func (r *Runner) compactForOverflow(ctx context.Context, run *runRounds) (bool, 
 }
 
 // appendContinuation stores a steering or stop-hook message as steering input with the run's
-// own metadata choice (the legacy append when it has none). It carries no initiating facts.
-func (r *Runner) appendContinuation(options RunOptions, items ...[]byte) (transcript.InputAppendResult, error) {
+// own metadata choice (the legacy append when it has none) and the message's own UI hint. It
+// carries no initiating facts and no settings.
+func (r *Runner) appendContinuation(options RunOptions, ui *transcript.UIMeta, items ...[]byte) (transcript.InputAppendResult, error) {
 	if options.Metadata == nil {
 		return r.store.AppendSteerInputItemsAt(items...)
 	}
-	return r.store.AppendSteerInputItemsWithMeta(*options.Metadata, transcript.InputMeta{}, items...)
+	return r.store.AppendSteerInputItemsWithMeta(*options.Metadata, transcript.InputMeta{UI: ui}, items...)
+}
+
+// InitiatingUI is the UI hint of a run's initiating input: the run's turn ID when the caller
+// knows it (empty is left out: the ID is never generated early for it), the sender's
+// correlation token when it is a valid client message ID (an invalid one is left out silently),
+// and the kind, plan_execute for a run that executes a plan, user otherwise.
+func InitiatingUI(turnID, clientMessageID string, executePlan bool) *transcript.UIMeta {
+	kind := transcript.MetaKindUser
+	if executePlan {
+		kind = transcript.MetaKindPlanExecute
+	}
+	if !transcript.ValidClientMessageID(clientMessageID) {
+		clientMessageID = ""
+	}
+	return &transcript.UIMeta{TurnID: turnID, ClientMessageID: clientMessageID, Kind: kind}
 }
 
 // persistRunInput stores the user input unless the caller already persisted it,

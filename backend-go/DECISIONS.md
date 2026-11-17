@@ -5810,3 +5810,47 @@ carry `settings` (default on).
   with the producers on and off; a `profile_message` target with its own profile settings;
   `childRequestedSettings`), `app/agent_meta_subagent_test.go` (child and parent under defaults,
   timestamp off and all off).
+
+## Input UI hints and steering queue correlation (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D4, D7, D9, D10; Step 5, dispatched by
+`tmp/T-027/decider_review_5.md` with S5-B1/S5-B2). Activates the `ui` part of `__agent_meta`
+on user input records (default on through `ui_hints`); it never reaches provider requests. No
+HTTP field, SSE event, replay, browser projection or response annotation yet (Steps 8-10).
+
+- **Initiating input.** `session.InitiatingUI(turnID, clientMessageID, executePlan)`: kind
+  `plan_execute` for an execute-plan run, `user` otherwise (a plan-mode run that does not execute
+  a plan is `user`); the caller's run turn ID when known (empty is left out: the ID is never
+  generated before the input is stored); `RunOptions.ClientMessageID` only when
+  `transcript.ValidClientMessageID` accepts it (else silently left out). `boundRunner.runLocked`
+  (profile runs, `profile_message` targets) builds it beside the requested settings, after the
+  input hooks and before its own append; `Runner.Run` builds it for direct and child runs when the
+  caller offered no `InputMeta.UI` (an offered one is used as it is, owned at entry as in Step 3).
+  Every user record of the batch gets the same value; non-user records get none.
+- **Continuations.** `Run` puts the resolved run ID (`runTurnID`, generated when the caller gave
+  none) into `options.TurnID` before any copy of the options, so a steering message gets
+  `{turn_id, its own valid token, kind steer}` and a user-role stop-hook message
+  `{turn_id, kind stop_hook}`; neither gets settings or the initiating token. Other stop roles get
+  nothing (the store's user-record predicate).
+- **Queue.** `SteerQueue` keeps `SteerMessage{Input (own copy), ClientMessageID (sanitized),
+  Sequence}` in FIFO order. `PushMessage(input, token)` returns `SteerEnqueued{Pending, Sequence}`;
+  `Push` is its adapter (old counts and errors; it also takes a sequence). Sequences start at 1,
+  count accepted messages only, stop at `MaxSteerSequence` (2^53-1, exact in JSON): later messages
+  are still accepted with sequence 0; never wrapped, reused or persisted, and never a
+  deduplication, authorization or replay key (equal text or tokens are separate messages).
+- **Stored and dropped.** `drain` keeps the taken batch in flight; each message is acknowledged
+  only after its own append succeeded, then `OnSteer` (unchanged) and the new
+  `OnSteerStored(SteerStored{ClientMessageID, Sequence, Result, Items})` run, outside the queue and
+  store locks, whatever the metadata policy or cap. A failed append stops the batch, is returned
+  as the run's error and never retried; `CloseMessages` (and the `Close` adapter, the
+  `OnSteerDropped` / new `OnSteerDroppedMessages` reports at the end of `Run`) returns the failed
+  message (`WriteFailed`, which says only that the write failed: part of it may be on disk),
+  the rest of its batch, then those still waiting, each once. With both callbacks each gets its
+  own copy of the items or inputs.
+- **Golden/byte impact.** Production user input records now also carry `ui`. No golden rewritten;
+  the S4-B1 timestamp-only oracle keeps `ui_hints` off.
+- Tests: `session/steer_correlation_test.go` (queue adapters, tokens, sequence exhaustion,
+  concurrent push/drain/close, append results, write failure with a detached suffix, provider
+  failure and cancellation), `session/agent_meta_policy_test.go` (continuation UI with the
+  generated ID), `app/agent_meta_owner_test.go` and `app/agent_meta_subagent_test.go` (bound,
+  delegated, child; plan versus execute-plan; flag combinations).

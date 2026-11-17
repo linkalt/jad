@@ -127,10 +127,14 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	// The run records with its own profile's persistence.meta, never the store's or another
 	// caller's: the same choice goes to the input here and, through options.Metadata, to the
 	// steering and stop-hook messages the run stores later. The input gets the settings this
-	// request asked for, known without preparing the run.
+	// request asked for, known without preparing the run, and its own UI hint (the request's turn
+	// ID, token and kind); the session runner gives the continuations theirs.
 	preferences := metadataPreferences(r.config.Persistence.Meta)
 	options.Metadata = &preferences
-	requested := transcript.InputMeta{Settings: requestedSettings(r.config, r.requestedModel, options.Plan)}
+	requested := transcript.InputMeta{
+		Settings: requestedSettings(r.config, r.requestedModel, options.Plan),
+		UI:       session.InitiatingUI(options.TurnID, options.ClientMessageID, options.ExecutePlan),
+	}
 	persisted, err := session.PersistInputWithMeta(r.shared.store, input, nextSessionTurn, newImageStore(r.config.ImageStore), preferences, requested)
 	if err != nil {
 		return session.RunResult{}, err

@@ -25,6 +25,18 @@ type policyResult struct {
 	has      [3]bool
 	lines    []string
 	requests []string
+	// turnID is the run's resolved ID (RunResult.TurnID), generated when the options gave none.
+	turnID string
+}
+
+// continuationUI is the UI hint the steering (1) or stop-hook (2) record of a policyRun gets: the
+// run's resolved ID and the kind, never a token or the initiating facts.
+func continuationUI(turnID string, index int) *transcript.UIMeta {
+	kind := transcript.MetaKindSteer
+	if index == 2 {
+		kind = transcript.MetaKindStopHook
+	}
+	return &transcript.UIMeta{TurnID: turnID, Kind: kind}
 }
 
 var policyTexts = [3]string{"fix the bug", "also check the tests", "keep going"}
@@ -57,14 +69,15 @@ func policyRun(t *testing.T, storeTimestamp bool, stopRole string, options RunOp
 	}
 	options.Steer, options.StopMaxContinues, options.StopMessageRole = queue, 1, stopRole
 	options.OnStop = func(context.Context, string, string, int) (string, error) { return "keep going", nil }
-	if _, err := runner.Run(context.Background(), json.RawMessage(`"fix the bug"`), options); err != nil {
+	run, err := runner.Run(context.Background(), json.RawMessage(`"fix the bug"`), options)
+	if err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "messages.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := policyResult{lines: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), requests: streamer.requests}
+	result := policyResult{lines: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), requests: streamer.requests, turnID: run.TurnID}
 	for _, line := range result.lines {
 		if strings.Contains(line, "response.completed") {
 			if strings.Contains(line, transcript.MetaField) {
@@ -91,13 +104,17 @@ func sameMeta(got, want transcript.RecordMeta) bool {
 
 // The run's policy is complete and explicit: nil keeps the store's legacy timestamp, all-off
 // overrides it, a metadata-neutral store still stamps a caller that asks, and the initiating facts
-// stay on the initiating record. The provider request never changes.
+// stay on the initiating record. With UI hints on, the steering and stop-hook records get their
+// own (the run's resolved ID and their kind), never the initiating facts or settings, and an
+// initiating input offered no UI gets the run's own (InitiatingUI). The provider request never
+// changes.
 func TestRunMetadataPolicyIsExplicitAndReachesContinuations(t *testing.T) {
 	facts := transcript.InputMeta{Settings: &policySettings, UI: &policyUI}
 	all := transcript.MetadataPreferences{UserTimestamp: true, TurnSettings: true, UIHints: true}
 	type expectation struct {
-		stamped      [3]bool // the stored time of the initiating, steering and stop-hook records
-		settings, ui bool    // on the initiating record only
+		stamped  [3]bool // the stored time of the initiating, steering and stop-hook records
+		settings bool    // on the initiating record only
+		ui       bool    // the offered (or InitiatingUI) hint on the initiating record, their own on the others
 	}
 	for name, test := range map[string]struct {
 		storeTimestamp bool
@@ -110,7 +127,7 @@ func TestRunMetadataPolicyIsExplicitAndReachesContinuations(t *testing.T) {
 		"timestamp on a neutral store":                  {false, RunOptions{Metadata: &transcript.MetadataPreferences{UserTimestamp: true}, InputMeta: facts}, expectation{stamped: [3]bool{true, true, true}}},
 		"timestamp off, settings and ui on":             {true, RunOptions{Metadata: &transcript.MetadataPreferences{TurnSettings: true, UIHints: true}, InputMeta: facts}, expectation{settings: true, ui: true}},
 		"everything on":                                 {false, RunOptions{Metadata: &all, InputMeta: facts}, expectation{stamped: [3]bool{true, true, true}, settings: true, ui: true}},
-		"everything on, no facts offered":               {false, RunOptions{Metadata: &all}, expectation{stamped: [3]bool{true, true, true}}},
+		"everything on, no facts offered":               {false, RunOptions{Metadata: &all}, expectation{stamped: [3]bool{true, true, true}, ui: true}},
 	} {
 		got := policyRun(t, test.storeTimestamp, "user", test.options)
 		for index := range got.meta {
@@ -124,8 +141,15 @@ func TestRunMetadataPolicyIsExplicitAndReachesContinuations(t *testing.T) {
 			if index == 0 && test.want.settings {
 				want.Settings = &policySettings
 			}
-			if index == 0 && test.want.ui {
-				want.UI = &policyUI
+			if test.want.ui {
+				switch {
+				case index > 0:
+					want.UI = continuationUI(got.turnID, index)
+				case test.options.InputMeta.UI != nil:
+					want.UI = &policyUI
+				default: // the run's turn ID is not known before the input is stored
+					want.UI = &transcript.UIMeta{Kind: transcript.MetaKindUser}
+				}
 			}
 			if !sameMeta(got.meta[index], want) {
 				t.Errorf("%s: record %d (%q) has %+v, want %+v", name, index, policyTexts[index], got.meta[index], want)
@@ -179,8 +203,8 @@ func TestRunOwnsItsMetadataPolicy(t *testing.T) {
 		if got.meta[index].StoredAt == "" {
 			t.Errorf("record %d lost its stored time after the caller reused its policy", index)
 		}
-		if got.meta[index].Settings != nil || got.meta[index].UI != nil {
-			t.Errorf("record %d carries the initiating facts: %+v", index, got.meta[index])
+		if got.meta[index].Settings != nil || got.meta[index].UI == nil || *got.meta[index].UI != *continuationUI(got.turnID, index) {
+			t.Errorf("record %d does not carry its own hint only: %+v %+v", index, got.meta[index].Settings, got.meta[index].UI)
 		}
 	}
 	if got.meta[0].UI == nil || got.meta[0].UI.TurnID != "turn_1" || got.meta[0].Settings == nil || got.meta[0].Settings.ModelRef != "alias@none" {
@@ -365,9 +389,10 @@ func TestInitiatingFactsAreOwnedBeforeTheAppend(t *testing.T) {
 		if *calls != 1 || !sameMeta(got.meta[0], want) {
 			t.Errorf("NextSessionTurn ran %d times; initiating record %+v %+v", *calls, got.meta[0].Settings, got.meta[0].UI)
 		}
+		// The continuations get their own hint (the run's resolved ID), never the reused facts.
 		for _, index := range []int{1, 2} {
-			if got.has[index] {
-				t.Errorf("record %d carries meta: %+v", index, got.meta[index])
+			if got.meta[index].Settings != nil || got.meta[index].UI == nil || *got.meta[index].UI != *continuationUI(got.turnID, index) {
+				t.Errorf("record %d: %+v %+v", index, got.meta[index].Settings, got.meta[index].UI)
 			}
 		}
 	})
