@@ -96,6 +96,13 @@ func TestForkCopiesTheTranscriptUpToATurn(t *testing.T) {
 		t.Fatalf("source user messages = %v", texts)
 	}
 	source := f.transcript("one")
+	// The default persistence.meta records every optional fact on the user records and the
+	// responses; a fork cuts those records as bytes, and message ids still name the same turns.
+	for _, want := range []string{`"__agent_meta":{"stored_at":"`, `"settings":{"version":1,"scope":"requested"`, `,"ui":{"version":1,"turn_id":"`} {
+		if !bytes.Contains(source, []byte(want)) {
+			t.Fatalf("the source transcript lacks %s:\n%s", want, source)
+		}
+	}
 
 	// Before the second turn: the fork can ask the second question again.
 	status, body := f.call(http.MethodPost, "/api/sessions/local:one/fork?profile=dev/coder", `{"session":"local:retry","message_id":"`+ids[1]+`","keep_turn":false}`)

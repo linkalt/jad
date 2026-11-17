@@ -6206,3 +6206,40 @@ Decided in `tmp/T-027/decider_plan_3.md` (A8, D9–D13) and dispatched as Step 1
   `app-callback-harness.mjs`; per-frame callbacks and the snapshot commit are mirrored and tied to
   App by source assertions), `active-run-transcript.test.mjs`,
   `pending-input-integration.test.mjs`, `transcript-lifecycle.test.mjs`.
+
+## Optional metadata final compatibility and cost (T-027, Go, 2026-11-17)
+
+Final qualification (Step 19 of `tmp/T-027/decider_plan_3.md`, released by
+`tmp/T-027/decider_review_29.md`). Test, benchmark and documentation additions only; no
+production behaviour changed.
+
+- **Strip and front compaction.** A transcript written with every optional fact recorded
+  (stored time, requested settings, UI hints) is the explicit all-off transcript plus trailing
+  `__agent_meta` only: the same records, order, batch/steer/response fields and history.
+  `strip-local` keeps size and offsets and reads as the all-off transcript (without the steer
+  marker unless `--meta-only`); permanent front compaction cuts at the same batch and leaves the same
+  canonical content. Values JAD did not write (oversized, malformed after the steer marker)
+  behave the same for both consumers. Test:
+  `transcript/agent_meta_compat_test.go` (`TestProducedMetadataKeepsStripAndFrontCompactionCompatible`).
+- **Fork, reset.** A fork copies transcript bytes up to a turn; with the default recording
+  (every flag on) the source holds settings and UI facts, and the fork prefix, its message ids
+  and a later run on the fork work as before (`TestForkCopiesTheTranscriptUpToATurn` asserts the facts are present).
+  Reset empties the transcript and removes everything derived from it, so it has nothing
+  metadata-specific.
+  Optional annotations are not guaranteed to survive compaction; kept records keep their bytes,
+  and nothing preserves or rebuilds annotations of removed records.
+- **Provider requests.** `session/agent_meta_request_test.go` now also proves, unnormalised, that
+  user records of an initiating batch and a stored steering message give byte-identical provider
+  requests when all-off, produced by the writer, produced then stripped, or carrying an
+  unsupported version, an oversized or a malformed value
+  (`TestProviderRequestIsTheSameWithAndWithoutProducedUserAgentFields`).
+- **Cost measurement, no performance claim.** Paired explicit all-off/all-on benchmarks on the
+  same records and facts: `transcript/agent_meta_benchmark_test.go`
+  (`BenchmarkMetaRecordEncode`, `BenchmarkInputAppendMeta`, `BenchmarkResponseCommitMeta`, each
+  reporting the actual appended `line-B/op`), `app/agent_meta_capture_benchmark_test.go`
+  (`BenchmarkInitiatingMetaCapture`, the owner's capture, independent of the policy) and
+  `webui/agent_meta_benchmark_test.go` (`BenchmarkNormalizeTranscriptMeta`, a 500-turn history
+  written through a real `TurnStore`, reporting records, input bytes, messages and projected
+  JSON bytes). The figures of one machine are in the task handover; no threshold is set and no
+  optimisation was made. The default benchmark directory is often tmpfs (set `TURN_BENCH_DIR`
+  for a real disk), so durability costs there are not representative.
