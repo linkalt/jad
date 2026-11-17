@@ -15,7 +15,7 @@ test('hydrates history for a fresh page attached to an active run', () => {
   );
 });
 
-test('skips repeated transcript fetches after an attached page is hydrated', () => {
+test('continues transcript snapshots after an attached page is hydrated', () => {
   assert.equal(
     shouldSkipTranscriptLoad({
       sessionId: 'session-a',
@@ -23,7 +23,7 @@ test('skips repeated transcript fetches after an attached page is hydrated', () 
       attachedRunSessionId: 'session-a',
       transcriptHydrated: true,
     }),
-    true,
+    false,
   );
 });
 

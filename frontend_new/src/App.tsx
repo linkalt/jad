@@ -35,7 +35,7 @@ import appConfig from './config.json' with {type: 'json'};
 import {deepEqual} from './deepEqual';
 import {COMPOSER_DESYNC_EVENT, type ComposerDesync, describeDesync, installDesyncWatch, shouldInstallDesyncWatch} from './desync-watch';
 import {type DraftDecision} from './draft-answer';
-import {EMPTY_HISTORY_BLOCKS, type HistoryBlock, type HistoryBlocks, forgetHistoryBlock, forgetHistoryBlocks, historyBlockFor, historyEtagFromHeader, putHistoryBlock} from './history-blocks';
+import {EMPTY_HISTORY_BLOCKS, type HistoryBlocks, forgetHistoryBlock, forgetHistoryBlocks, historyBlockFor, historyEtagFromHeader, putHistoryBlock} from './history-blocks';
 import {type HookReport, hookReportNotification} from './hook-report-view';
 import {type AttachedFile, type AttachedImage, buildRunInput, userMessageImages} from './image-attachments';
 import {effectiveWorkspace, isWorkspaceLayout, libraryWorkspace, workspacesOf} from './workspaces';
@@ -61,10 +61,11 @@ import {sessionFromSnapshot} from './session-mapping';
 import {isSessionRunning, sessionUiStateForRun, snapshotEndsLocalRun, withSnapshotRun} from './session-run-status';
 import {type PinnedView, type SessionListRow, activeKeyAfterPrune, isPinnedViewKey, nextRecentViewKeys, profileLabel, profileOfViewKey, prunePinnedViews, restoreViews, retainedPinnedViewKeys, rowProfileMessageCaller, rowRunStatus, sessionListGroups, sessionRefOfViewKey, setGroupCollapsed, viewKey, viewLabel, withPaneViewKeys} from './session-views';
 import {builtInSlashCommands, type SlashCommandName} from './slash-commands';
-import {forgetSnapshotEtags, rememberSnapshotEtag} from './snapshot-etags';
 import {stopRunAfterConfirmation} from './stop-run';
 import {readCollapsedGroups, readStoredPanes, readStoredViews, writeCollapsedGroups, writeStoredPanes, writeStoredViews} from './stored-views';
+import {createTranscriptLifecycle, executeTranscriptSnapshot, type ListWriteGuard, type TranscriptLifecycle} from './transcript-lifecycle';
 import {shouldSkipTranscriptLoad} from './transcript-load-policy';
+import type {RunTerminalOutcome, SnapshotRequestTicket} from './transcript-snapshot-state';
 import {removeViewKeys, removedViewKeys} from './view-cache';
 import {canAttachRunToView, recordOwnedRunTurn, updateViewState} from './view-state';
 import {
@@ -691,8 +692,10 @@ function App({
   const activeRunTurnRefs = useRef(new Map<string, string>());
   const setRunRunningForView = useCallback((viewKey: string, running: boolean) => {
     // A local run edits the thread ahead of the server, so the view's etag no
-    // longer describes it.
-    snapshotEtagsRef.current.delete(viewKey);
+    // longer describes it; on exit only drop when an unacknowledged frontier remains.
+    if (running || transcriptLifecycleRef.current?.needsUnconditional(viewKey)) {
+      snapshotEtagsRef.current.delete(viewKey);
+    }
     if (running) {
       activeRunViewKeysRef.current.add(viewKey);
     } else {
@@ -1061,12 +1064,21 @@ function App({
   const activeProfileRef = useRef<string | undefined>(activeProfile);
   const activeSessionEntryRef = useRef<Session | undefined>(undefined);
   const refreshSessionsRef = useRef<(() => void) | null>(null);
+  const requestTranscriptRefreshRef = useRef<((viewKey: string) => void) | null>(null);
   // Conditional polling: each resource is revalidated with the fingerprint of
   // the last body the client accepted.
   const sessionsEtagRef = useRef<string | undefined>(undefined);
   // Per view, and only while that view's caches hold the body it names: eviction
   // and resets delete the entry, so a 304 can never meet an empty view.
   const snapshotEtagsRef = useRef<Map<string, string>>(new Map());
+  const transcriptLifecycleRef = useRef<TranscriptLifecycle | null>(null);
+  if (transcriptLifecycleRef.current === null) {
+    transcriptLifecycleRef.current = createTranscriptLifecycle({
+      etags: snapshotEtagsRef.current,
+      isViewRetained: viewKey => previousViewKeysRef.current?.has(viewKey) ?? false,
+      onRequestRefresh: viewKey => requestTranscriptRefreshRef.current?.(viewKey),
+    });
+  }
   const activeViewRef = useRef<{
     viewKey: string;
     ref: string | undefined;
@@ -1109,10 +1121,12 @@ function App({
   const loadFullMessage = useCallback(
     (message: MessageRecord) => {
       const uiId = activeViewKeyRef.current;
+      const lifecycle = transcriptLifecycleRef.current!;
       if (!previousViewKeysRef.current?.has(uiId)) {
         return;
       }
       const resetEpoch = transcriptResetEpochRef.current.get(uiId) ?? 0;
+      const incarnation = lifecycle.ensureIncarnation(uiId);
       const profile = profileOfViewKey(uiId);
       const sessionRef = activeSessionEntryRef.current?.sessionRef;
       if (sessionRef === undefined) {
@@ -1125,13 +1139,19 @@ function App({
         profile,
       )
         .then(full => {
-          if ((transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch) {
+          if (
+            (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch ||
+            !lifecycle.isIncarnationCurrent(uiId, incarnation)
+          ) {
             return;
           }
           const overlay = hydratedMessagesRef.current.get(uiId) ?? new Map();
           overlay.set(message.id, full);
           hydratedMessagesRef.current.set(uiId, overlay);
           setThreads(current => {
+            if (!lifecycle.isIncarnationCurrent(uiId, incarnation)) {
+              return current;
+            }
             const existing = current[uiId];
             const index = existing?.findIndex(candidate => candidate.id === message.id) ?? -1;
             if (existing === undefined || index < 0) {
@@ -1148,7 +1168,11 @@ function App({
             if (index >= 0) {
               const messages = [...block.messages];
               messages[index] = full;
-              updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, {...block, messages}));
+              updateHistoryBlocks(blocks =>
+                lifecycle.isIncarnationCurrent(uiId, incarnation)
+                  ? putHistoryBlock(blocks, uiId, {...block, messages})
+                  : blocks,
+              );
             }
           }
         })
@@ -1279,7 +1303,7 @@ function App({
       hydratedMessagesRef.current.delete(key);
       hydratedTranscriptSessionIdsRef.current.delete(key);
     }
-    forgetSnapshotEtags(snapshotEtagsRef.current, viewKeys);
+    transcriptLifecycleRef.current?.disposeViews(viewKeys);
     updateHistoryBlocks(blocks => forgetHistoryBlocks(blocks, viewKeys));
     setThreads(current => removeViewKeys(current, viewKeys));
     setSessionPages(current => removeViewKeys(current, viewKeys));
@@ -1362,11 +1386,23 @@ function App({
    * name plus the profile it is pinned to.
    */
   const applyRowSnapshot = useCallback(
-    (key: string, sessionRef: string, profile: string | undefined, snapshot: SessionSnapshot) => {
+    (
+      key: string,
+      sessionRef: string,
+      profile: string | undefined,
+      snapshot: SessionSnapshot,
+      ticket?: SnapshotRequestTicket,
+    ) => {
       if (profile === undefined) {
         return;
       }
       setRowSessions(current => {
+        if (
+          ticket !== undefined &&
+          !transcriptLifecycleRef.current?.isAppliedSnapshotCurrent(ticket)
+        ) {
+          return current;
+        }
         const fromSnapshot = sessionFromSnapshot(snapshot, key);
         const record: Session = {
           ...fromSnapshot,
@@ -1415,8 +1451,10 @@ function App({
       ) {
         return;
       }
+      const lifecycle = transcriptLifecycleRef.current!;
       loadingOlderRef.current.add(uiId);
       const resetEpoch = transcriptResetEpochRef.current.get(uiId) ?? 0;
+      const incarnation = lifecycle.ensureIncarnation(uiId);
       const profile = profileOfViewKey(uiId);
       void fetchSession(session.sessionRef, {
         before: page.next_before,
@@ -1427,6 +1465,7 @@ function App({
         .then(result => {
           if (
             (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch ||
+            !lifecycle.isIncarnationCurrent(uiId, incarnation) ||
             result.kind !== 'ok'
           ) {
             return;
@@ -1434,11 +1473,15 @@ function App({
           if (result.value.page?.stale_cursor) {
             // Compaction replaced the transcript after this page was issued.
             // A normal snapshot reload also refreshes the backup history block.
+            requestTranscriptRefreshRef.current?.(uiId);
             refreshSessionsRef.current?.();
             return;
           }
           const older = applyHydrated(uiId, result.value.messages ?? []);
           setThreads(current => {
+            if (!lifecycle.isIncarnationCurrent(uiId, incarnation)) {
+              return current;
+            }
             const existing = current[uiId] ?? [];
             const known = new Set(existing.map(message => message.id));
             const prepended = older.filter(message => !known.has(message.id));
@@ -1449,7 +1492,12 @@ function App({
           });
           if (result.value.page !== undefined) {
             const pageInfo = result.value.page;
-            setSessionPages(current => ({...current, [uiId]: pageInfo}));
+            setSessionPages(current => {
+              if (!lifecycle.isIncarnationCurrent(uiId, incarnation)) {
+                return current;
+              }
+              return {...current, [uiId]: pageInfo};
+            });
           }
         })
         .catch(error => {
@@ -1514,7 +1562,18 @@ function App({
    * Drops this client's view of a run without touching the run itself: the
    * server keeps it, so switching sessions or reloading can pick it up again.
    */
-  const detachRun = useCallback((viewKey: string = activeViewKeyRef.current) => {
+  const detachRun = useCallback((
+    viewKey: string = activeViewKeyRef.current,
+    options?: {turnId?: string; outcome?: RunTerminalOutcome; retainPartialContent?: boolean},
+  ) => {
+    if (options?.turnId !== undefined && activeRunTurnRefs.current.get(viewKey) !== options.turnId) {
+      return;
+    }
+    transcriptLifecycleRef.current?.noteRunTerminal(viewKey, undefined, {
+      ...(options?.turnId === undefined ? {} : {turnId: options.turnId}),
+      outcome: options?.outcome ?? 'unknown',
+      retainPartialContent: options?.retainPartialContent ?? true,
+    });
     const controller = runAbortRefs.current.get(viewKey);
     if (controller !== undefined) {
       runAbortRefs.current.delete(viewKey);
@@ -1543,7 +1602,7 @@ function App({
     const targetViewKey = target.viewKey;
     const session = target.session;
     if (session === undefined || !session.sessionRef) {
-      detachRun(targetViewKey);
+      detachRun(targetViewKey, {outcome: 'unknown', retainPartialContent: true});
       return;
     }
     if (stopPendingViewKeysRef.current.has(targetViewKey)) return;
@@ -1554,23 +1613,23 @@ function App({
     const profile = profileOfViewKey(targetViewKey);
     const targetController = runAbortRefs.current.get(targetViewKey) ?? null;
     const stopSignal = AbortSignal.timeout(appConfig.stop_request_timeout_ms);
-    const detachStoppedView = () => {
+    const detachStoppedView = (outcome: RunTerminalOutcome = 'unknown') => {
       if (
         targetController !== null &&
         runAbortRefs.current.get(targetViewKey) === targetController
       ) {
-        detachRun(targetViewKey);
+        detachRun(targetViewKey, {outcome, retainPartialContent: true});
       } else {
         refreshSessionsRef.current?.();
       }
     };
     void stopRunAfterConfirmation(
       () => stopSessionRun(sessionRef, profile, stopSignal),
-      detachStoppedView,
+      () => detachStoppedView('aborted'),
     ).then(stopped => {
       if (!stopped) {
         stoppedHereViewKeysRef.current.delete(targetViewKey);
-        detachStoppedView();
+        detachStoppedView('unknown');
         recordNotification({
           sessionId: session.id,
           sessionTitle: target.title,
@@ -1732,6 +1791,17 @@ function App({
       // Compaction rewrites one profile's transcript, so it must be the profile
       // this view is showing — not the session's stored default.
       const result = await compactSession(sessionRef, target.profile);
+      if (result.compacted) {
+        transcriptResetEpochRef.current.set(
+          target.viewKey,
+          (transcriptResetEpochRef.current.get(target.viewKey) ?? 0) + 1,
+        );
+        hydratedMessagesRef.current.delete(target.viewKey);
+        hydratedTranscriptSessionIdsRef.current.delete(target.viewKey);
+        transcriptLifecycleRef.current?.resetView(target.viewKey);
+        requestTranscriptRefreshRef.current?.(target.viewKey);
+        refreshSessionsRef.current?.();
+      }
       if (result.usage !== undefined) {
         updateViewSessionRecord(
           target.viewKey,
@@ -1819,12 +1889,14 @@ function App({
 
     setResettingViewKey(targetViewKey);
     setResetErrorByView(current => updateViewState(current, targetViewKey, () => undefined));
+    transcriptLifecycleRef.current?.resetView(targetViewKey);
     try {
       await resetSession(sessionRef, targetProfile);
       transcriptResetEpochRef.current.set(
         targetViewKey,
         (transcriptResetEpochRef.current.get(targetViewKey) ?? 0) + 1,
       );
+      transcriptLifecycleRef.current?.resetView(targetViewKey);
       hydratedMessagesRef.current.delete(targetViewKey);
       hydratedTranscriptSessionIdsRef.current.delete(targetViewKey);
       loadingOlderRef.current.delete(targetViewKey);
@@ -1867,12 +1939,14 @@ function App({
         title: 'Chat reset',
         message: 'The selected profile row was cleared.',
       });
+      requestTranscriptRefreshRef.current?.(targetViewKey);
       refreshSessionsRef.current?.();
     } catch (error) {
       transcriptResetEpochRef.current.set(
         targetViewKey,
         (transcriptResetEpochRef.current.get(targetViewKey) ?? 0) + 1,
       );
+      transcriptLifecycleRef.current?.resetView(targetViewKey);
       const message = error instanceof Error ? error.message : String(error);
       setResetErrorByView(current => updateViewState(current, targetViewKey, () => message));
       sessionsEtagRef.current = undefined;
@@ -1884,6 +1958,7 @@ function App({
         title: 'Chat reset failed',
         message,
       });
+      requestTranscriptRefreshRef.current?.(targetViewKey);
       refreshSessionsRef.current?.();
     } finally {
       setResettingViewKey(current => current === targetViewKey ? null : current);
@@ -1924,12 +1999,14 @@ function App({
       targetViewKey,
       (transcriptResetEpochRef.current.get(targetViewKey) ?? 0) + 1,
     );
+    transcriptLifecycleRef.current?.resetView(targetViewKey);
     try {
       const result = await frontCompactSessionFromMessage(
         sessionRef,
         message.id,
         targetProfile,
       );
+      transcriptLifecycleRef.current?.resetView(targetViewKey);
       hydratedMessagesRef.current.delete(targetViewKey);
       hydratedTranscriptSessionIdsRef.current.delete(targetViewKey);
       loadingOlderRef.current.delete(targetViewKey);
@@ -1958,8 +2035,10 @@ function App({
           ? `Removed messages were archived as ${result.archive_name}.`
           : 'The selected provider run and all later active messages were removed.',
       });
+      requestTranscriptRefreshRef.current?.(targetViewKey);
       refreshSessionsRef.current?.();
     } catch (error) {
+      transcriptLifecycleRef.current?.resetView(targetViewKey);
       const messageText = error instanceof Error ? error.message : String(error);
       setFrontCompactionError(messageText);
       sessionsEtagRef.current = undefined;
@@ -1971,6 +2050,7 @@ function App({
         title: 'History trim failed',
         message: messageText,
       });
+      requestTranscriptRefreshRef.current?.(targetViewKey);
       refreshSessionsRef.current?.();
     } finally {
       setFrontCompactingViewKey(current => current === targetViewKey ? null : current);
@@ -2036,6 +2116,9 @@ function App({
       // the session's default profile.
       const sessionId = target.viewKey;
       const sessionRef = target.session?.sessionRef;
+      const lifecycle = transcriptLifecycleRef.current!;
+      const attempt = lifecycle.beginRunAttempt(sessionId, {kind: 'submit'});
+      const attemptId = attempt.attemptId;
       const userMessage: MessageRecord = {
         id: `${sessionId}-user-${Date.now()}`,
         sender: 'user',
@@ -2067,6 +2150,10 @@ function App({
       }
 
       const controller = new AbortController();
+      const isOwnedStreamCallback = () =>
+        !controller.signal.aborted &&
+        runAbortRefs.current.get(sessionId) === controller &&
+        lifecycle.isAttemptCurrent(sessionId, attemptId);
       let finalReplyText: string | undefined;
       runAbortRefs.current.set(sessionId, controller);
       void streamSessionRun(sessionRef, executePlan ? trimmedValue : buildRunInput(trimmedValue, images, files), {
@@ -2076,39 +2163,84 @@ function App({
         ...(options.tools === undefined ? {} : {tools: options.tools}),
         ...(executePlan ? {executePlan: true} : {}),
         ...(target.profile === undefined ? {} : {profile: target.profile}),
-        onRun: run => recordRunStarted(sessionId, run.turn_id),
-        onInteraction: (turnId, interaction) =>
-          recordRunInteraction(sessionId, turnId, interaction),
-        onInteractionEnd: (turnId, end) =>
-          recordInteractionEnd(sessionId, target.title, turnId, end),
-        onHookReport: (turnId, report) =>
-          recordHookReport(sessionId, target.title, turnId, report),
-        onProviderRetry: (turnId, wait) => recordRunRetry(sessionId, turnId, wait),
-        onWaitControls: (turnId, state) => recordWaitControls(sessionId, turnId, state),
-        onReconnecting: state => recordRunReconnect(sessionId, controller, state),
-        onMessage: message => {
-          setStreamingMessageForView(sessionId, message);
+        onRun: run => {
+          if (!isOwnedStreamCallback()) {
+            return;
+          }
+          if (!lifecycle.bindRunTurnId(sessionId, attemptId, run.turn_id).bound) {
+            return;
+          }
+          recordRunStarted(sessionId, run.turn_id);
         },
-        onDelta: (messageId, index, append) =>
-          applyRunDelta(sessionId, messageId, index, append),
-        onPart: (messageId, index, part) =>
-          applyRunPart(sessionId, messageId, index, part),
+        onInteraction: (turnId, interaction) => {
+          if (isOwnedStreamCallback()) {
+            recordRunInteraction(sessionId, turnId, interaction);
+          }
+        },
+        onInteractionEnd: (turnId, end) => {
+          if (isOwnedStreamCallback()) {
+            recordInteractionEnd(sessionId, target.title, turnId, end);
+          }
+        },
+        onHookReport: (turnId, report) => {
+          if (isOwnedStreamCallback()) {
+            recordHookReport(sessionId, target.title, turnId, report);
+          }
+        },
+        onProviderRetry: (turnId, wait) => {
+          if (isOwnedStreamCallback()) {
+            recordRunRetry(sessionId, turnId, wait);
+          }
+        },
+        onWaitControls: (turnId, state) => {
+          if (isOwnedStreamCallback()) {
+            recordWaitControls(sessionId, turnId, state);
+          }
+        },
+        onReconnecting: state => {
+          if (isOwnedStreamCallback()) {
+            recordRunReconnect(sessionId, controller, state);
+          }
+        },
+        onMessage: message => {
+          if (isOwnedStreamCallback()) {
+            setStreamingMessageForView(sessionId, message);
+          }
+        },
+        onDelta: (messageId, index, append) => {
+          if (isOwnedStreamCallback()) {
+            applyRunDelta(sessionId, messageId, index, append);
+          }
+        },
+        onPart: (messageId, index, part) => {
+          if (isOwnedStreamCallback()) {
+            applyRunPart(sessionId, messageId, index, part);
+          }
+        },
         onCompleted: message => {
-          setStreamingMessageForView(sessionId, message);
+          if (isOwnedStreamCallback()) {
+            setStreamingMessageForView(sessionId, message);
+          }
         },
         onUsage: usage => {
-          updateViewSessionRecord(
-            sessionId,
-            session => ({...session, usage}),
-            target.session,
-          );
+          if (isOwnedStreamCallback()) {
+            updateViewSessionRecord(
+              sessionId,
+              session => ({...session, usage}),
+              target.session,
+            );
+          }
         },
       })
         .then(result => {
-          if (controller.signal.aborted || runAbortRefs.current.get(sessionId) !== controller) {
+          if (!isOwnedStreamCallback()) {
             return;
           }
           if (isRunOutcomeUnknown(result)) {
+            lifecycle.noteRunTerminal(sessionId, attemptId, {
+              outcome: 'unknown',
+              retainPartialContent: true,
+            });
             // The run's retained state expired during a reconnect. A failed run
             // leaves no transcript record, so say the outcome is unknown instead
             // of staying silent. The refresh in `finally` loads the transcript.
@@ -2122,6 +2254,11 @@ function App({
             );
             return;
           }
+          lifecycle.noteRunTerminal(sessionId, attemptId, {
+            outcome: 'completed',
+            retainPartialContent:
+              result.message === undefined || result.message.status === 'streaming',
+          });
           finalReplyText = result.message?.text;
           const assistantMessage: MessageRecord = result.message ?? {
             id: `${sessionId}-assistant-${Date.now()}`,
@@ -2153,10 +2290,17 @@ function App({
           );
         })
         .catch(error => {
-          if (controller.signal.aborted || runAbortRefs.current.get(sessionId) !== controller) {
+          if (!isOwnedStreamCallback()) {
             return;
           }
           const message = error instanceof Error ? error.message : String(error);
+          const isDisconnect =
+            message.startsWith('the run stream could not be restored:') ||
+            message === 'the run stream ended before completion and could not be restored';
+          lifecycle.noteRunTerminal(sessionId, attemptId, {
+            outcome: isDisconnect ? 'disconnected' : 'failed',
+            retainPartialContent: true,
+          });
           recordNotification({
             sessionId,
             sessionTitle: target.title,
@@ -2173,6 +2317,15 @@ function App({
         .finally(() => {
           if (runAbortRefs.current.get(sessionId) !== controller) {
             return;
+          }
+          if (
+            lifecycle.isAttemptCurrent(sessionId, attemptId) &&
+            !lifecycle.hasTerminalForAttempt(sessionId, attemptId)
+          ) {
+            lifecycle.noteRunTerminal(sessionId, attemptId, {
+              outcome: controller.signal.aborted ? 'aborted' : 'unknown',
+              retainPartialContent: true,
+            });
           }
           runAbortRefs.current.delete(sessionId);
           attachedRunViewKeysRef.current.delete(sessionId);
@@ -2229,13 +2382,20 @@ function App({
       if (!canAttachRunToView(attachedTurnRefs.current, runAbortRefs.current, sessionId, turnId)) {
         return;
       }
+      const lifecycle = transcriptLifecycleRef.current!;
+      const attempt = lifecycle.beginRunAttempt(sessionId, {kind: 'attach', turnId});
+      const attemptId = attempt.attemptId;
       attachedTurnRefs.current.set(sessionId, turnId);
       attachedRunViewKeysRef.current.add(sessionId);
       // The pane was hydrated before this run began, so it lacks the run's user
-      // message, which the stream never carries: fetch one fresh snapshot.
+      // message, which the stream never carries: clear its etag and hydration
+      // marker before requesting an unconditional fresh snapshot.
       hydratedTranscriptSessionIdsRef.current.delete(sessionId);
-      refreshSessionsRef.current?.();
       const controller = new AbortController();
+      const isOwnedStreamCallback = () =>
+        !controller.signal.aborted &&
+        runAbortRefs.current.get(sessionId) === controller &&
+        lifecycle.isAttemptCurrent(sessionId, attemptId);
       runAbortRefs.current.set(sessionId, controller);
       setRunRunningForView(sessionId, true);
       setStreamingMessageForView(sessionId, null);
@@ -2243,42 +2403,91 @@ function App({
       clearInteractionUiForView(sessionId);
       clearWaitControlsForView(sessionId);
       recordRunStarted(sessionId, turnId);
+      requestTranscriptRefreshRef.current?.(sessionId);
+      refreshSessionsRef.current?.();
       let finalReplyText: string | undefined;
 
       void attachSessionRun(sessionRef, {
         signal: controller.signal,
         ...(profile === undefined ? {} : {profile}),
-        onRun: run => recordRunStarted(sessionId, run.turn_id),
-        onInteraction: (pendingTurnId, interaction) =>
-          recordRunInteraction(sessionId, pendingTurnId, interaction),
-        onInteractionEnd: (endTurnId, end) =>
-          recordInteractionEnd(sessionId, sessionTitle, endTurnId, end),
-        onHookReport: (reportTurnId, report) =>
-          recordHookReport(sessionId, sessionTitle, reportTurnId, report),
-        onProviderRetry: (pendingTurnId, wait) =>
-          recordRunRetry(sessionId, pendingTurnId, wait),
-        onWaitControls: (pendingTurnId, state) =>
-          recordWaitControls(sessionId, pendingTurnId, state),
-        onReconnecting: state => recordRunReconnect(sessionId, controller, state),
-        onMessage: message => setStreamingMessageForView(sessionId, message),
-        onDelta: (messageId, index, append) =>
-          applyRunDelta(sessionId, messageId, index, append),
-        onPart: (messageId, index, part) =>
-          applyRunPart(sessionId, messageId, index, part),
-        onCompleted: message => setStreamingMessageForView(sessionId, message),
+        onRun: run => {
+          if (!isOwnedStreamCallback()) {
+            return;
+          }
+          if (!lifecycle.bindRunTurnId(sessionId, attemptId, run.turn_id).bound) {
+            return;
+          }
+          recordRunStarted(sessionId, run.turn_id);
+        },
+        onInteraction: (pendingTurnId, interaction) => {
+          if (isOwnedStreamCallback()) {
+            recordRunInteraction(sessionId, pendingTurnId, interaction);
+          }
+        },
+        onInteractionEnd: (endTurnId, end) => {
+          if (isOwnedStreamCallback()) {
+            recordInteractionEnd(sessionId, sessionTitle, endTurnId, end);
+          }
+        },
+        onHookReport: (reportTurnId, report) => {
+          if (isOwnedStreamCallback()) {
+            recordHookReport(sessionId, sessionTitle, reportTurnId, report);
+          }
+        },
+        onProviderRetry: (pendingTurnId, wait) => {
+          if (isOwnedStreamCallback()) {
+            recordRunRetry(sessionId, pendingTurnId, wait);
+          }
+        },
+        onWaitControls: (pendingTurnId, state) => {
+          if (isOwnedStreamCallback()) {
+            recordWaitControls(sessionId, pendingTurnId, state);
+          }
+        },
+        onReconnecting: state => {
+          if (isOwnedStreamCallback()) {
+            recordRunReconnect(sessionId, controller, state);
+          }
+        },
+        onMessage: message => {
+          if (isOwnedStreamCallback()) {
+            setStreamingMessageForView(sessionId, message);
+          }
+        },
+        onDelta: (messageId, index, append) => {
+          if (isOwnedStreamCallback()) {
+            applyRunDelta(sessionId, messageId, index, append);
+          }
+        },
+        onPart: (messageId, index, part) => {
+          if (isOwnedStreamCallback()) {
+            applyRunPart(sessionId, messageId, index, part);
+          }
+        },
+        onCompleted: message => {
+          if (isOwnedStreamCallback()) {
+            setStreamingMessageForView(sessionId, message);
+          }
+        },
         onUsage: usage => {
-          updateViewSessionRecord(
-            sessionId,
-            session => ({...session, usage}),
-            fallbackSession,
-          );
+          if (isOwnedStreamCallback()) {
+            updateViewSessionRecord(
+              sessionId,
+              session => ({...session, usage}),
+              fallbackSession,
+            );
+          }
         },
       })
         .then(result => {
-          if (controller.signal.aborted || runAbortRefs.current.get(sessionId) !== controller) {
+          if (!isOwnedStreamCallback()) {
             return;
           }
           if (isRunOutcomeUnknown(result)) {
+            lifecycle.noteRunTerminal(sessionId, attemptId, {
+              outcome: 'unknown',
+              retainPartialContent: true,
+            });
             // Attached, then the connection dropped and the server released the
             // run before the reconnect. Only that case sets `idle`; an attach that
             // finds nothing running stays silent.
@@ -2291,8 +2500,16 @@ function App({
             return;
           }
           if (result.message === undefined) {
+            lifecycle.noteRunTerminal(sessionId, attemptId, {
+              outcome: 'unknown',
+              retainPartialContent: true,
+            });
             return;
           }
+          lifecycle.noteRunTerminal(sessionId, attemptId, {
+            outcome: 'completed',
+            retainPartialContent: result.message.status === 'streaming',
+          });
           finalReplyText = result.message.text;
           const completed = result.message;
           setThreads(current => {
@@ -2309,15 +2526,23 @@ function App({
           );
         })
         .catch(error => {
-          if (controller.signal.aborted || runAbortRefs.current.get(sessionId) !== controller) {
+          if (!isOwnedStreamCallback()) {
             return;
           }
+          const message = error instanceof Error ? error.message : String(error);
+          const isDisconnect =
+            message.startsWith('the run stream could not be restored:') ||
+            message === 'the run stream ended before completion and could not be restored';
+          lifecycle.noteRunTerminal(sessionId, attemptId, {
+            outcome: isDisconnect ? 'disconnected' : 'failed',
+            retainPartialContent: true,
+          });
           recordNotification({
             sessionId,
             sessionTitle,
             kind: 'error',
             title: 'Live run connection failed',
-            message: error instanceof Error ? error.message : String(error),
+            message,
           });
           updateViewSessionRecord(
             sessionId,
@@ -2329,6 +2554,15 @@ function App({
         .finally(() => {
           if (runAbortRefs.current.get(sessionId) !== controller) {
             return;
+          }
+          if (
+            lifecycle.isAttemptCurrent(sessionId, attemptId) &&
+            !lifecycle.hasTerminalForAttempt(sessionId, attemptId)
+          ) {
+            lifecycle.noteRunTerminal(sessionId, attemptId, {
+              outcome: controller.signal.aborted ? 'aborted' : 'unknown',
+              retainPartialContent: true,
+            });
           }
           // Keep the discovered turn until the next snapshot reports that it
           // finished, preventing an attach loop while another client streams it.
@@ -2747,6 +2981,7 @@ function App({
 
   useEffect(() => {
     let cancelled = false;
+    const lifecycle = transcriptLifecycleRef.current!;
     const sessionRefreshController = new AbortController();
     const transcriptRefreshController = new AbortController();
     // The transcript of the session being viewed, fetched separately from the
@@ -2754,44 +2989,69 @@ function App({
     // The block is fetched only when the snapshot's reference names a copy other
     // than the one being held: it is static between compactions, so a committed
     // step never re-downloads it.
-    const ensureHistory = async (
+    const prepareHistory = async (
       sessionRef: string,
       uiId: string,
       reference: SessionSnapshot['history'],
       profile: string | undefined,
       signal: AbortSignal,
-    ): Promise<HistoryBlock<MessageRecord> | undefined> => {
+      isStillCurrent: () => boolean,
+    ): Promise<{ok: boolean; commitHistory?: () => void}> => {
       const resetEpoch = transcriptResetEpochRef.current.get(uiId) ?? 0;
       const held = historyBlockFor(historyBlocksRef.current, uiId);
       if (reference === undefined) {
         // A page: the caller already holds the block, and it is not restated.
-        return held;
+        return {ok: true};
       }
       if (reference.etag === null) {
-        // The snapshot says there is no block. The messages go — they are gone
-        // server-side too — but the answer stays as a record, so a transcript
-        // refresh that gets skipped does not ask the endpoint for it again.
-        updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, {etag: null, messages: []}));
-        return undefined;
+        // The snapshot says there is no block. Defer the cache write until the
+        // ticket is verified and applied so stale snapshots never write history.
+        return {
+          ok: true,
+          commitHistory: () => {
+            if ((transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch) {
+              return;
+            }
+            updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, {etag: null, messages: []}));
+          },
+        };
       }
       if (held !== undefined && held.etag === reference.etag) {
-        return held;
+        return {ok: true};
       }
       const result = await fetchSessionHistory(sessionRef, held?.etag ?? undefined, profile, signal);
-      if (cancelled || (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch) {
-        return undefined;
+      if (
+        cancelled ||
+        !isStillCurrent() ||
+        (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch
+      ) {
+        return {ok: false};
       }
       if (result.kind === 'ok') {
         const next = {etag: reference.etag, messages: result.value.messages};
-        updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, next));
-        return next;
+        return {
+          ok: true,
+          commitHistory: () => {
+            if ((transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch) {
+              return;
+            }
+            updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, next));
+          },
+        };
       }
       if (result.kind === 'not-modified' && held !== undefined) {
         const next = {...held, etag: reference.etag};
-        updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, next));
-        return next;
+        return {
+          ok: true,
+          commitHistory: () => {
+            if ((transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch) {
+              return;
+            }
+            updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, next));
+          },
+        };
       }
-      return held;
+      return {ok: false};
     };
 
     /**
@@ -2814,16 +3074,22 @@ function App({
         return;
       }
       const resetEpoch = transcriptResetEpochRef.current.get(uiId) ?? 0;
+      const incarnation = lifecycle.ensureIncarnation(uiId);
       const result = await fetchSessionHistory(sessionRef, undefined, profile, signal);
       if (
         cancelled ||
         (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch ||
+        !lifecycle.isIncarnationCurrent(uiId, incarnation) ||
         result.kind !== 'ok'
       ) {
         return;
       }
       const next = {etag: historyEtagFromHeader(result.etag), messages: result.value.messages};
-      updateHistoryBlocks(blocks => putHistoryBlock(blocks, uiId, next));
+      updateHistoryBlocks(blocks =>
+        lifecycle.isIncarnationCurrent(uiId, incarnation)
+          ? putHistoryBlock(blocks, uiId, next)
+          : blocks,
+      );
     };
 
     // Every visible pane hydrates its own transcript, so the pending requests are
@@ -2849,173 +3115,220 @@ function App({
       request: {sessionRef: string; uiId: string; profile: string | undefined},
       isCancelled: () => boolean,
     ): Promise<void> {
-      if (
-        isCancelled() ||
-        !previousViewKeysRef.current?.has(request.uiId)
-      ) {
-        return;
-      }
       const {sessionRef, uiId, profile} = request;
       const resetEpoch = transcriptResetEpochRef.current.get(uiId) ?? 0;
-      // A client-owned run already has its optimistic turn in memory, so leave
-      // it alone. A fresh page attached to a run still needs one transcript
-      // snapshot; after that, the stream owns updates until the run completes.
-      if (shouldSkipTranscriptLoad({
-        sessionId: uiId,
-        activeRunSessionId: activeRunViewKeysRef.current.has(uiId) ? uiId : null,
-        attachedRunSessionId: attachedRunViewKeysRef.current.has(uiId) ? uiId : null,
-        transcriptHydrated: hydratedTranscriptSessionIdsRef.current.has(uiId),
-      })) {
-        // The stream owns the transcript, but not the backup: a view whose first
-        // snapshot never landed still needs its history, and it cannot wait for a
-        // run that may stream for minutes.
-        await lookUpHistoryBlock(sessionRef, uiId, profile, transcriptRefreshController.signal);
-        return;
-      }
-      const result = await fetchSession(sessionRef, {
-        etag: snapshotEtagsRef.current.get(uiId),
-        ...(profile === undefined ? {} : {profile}),
-        signal: transcriptRefreshController.signal,
+      await executeTranscriptSnapshot({
+        lifecycle,
+        viewKey: uiId,
+        isCancelled: () => isCancelled() || cancelled,
+        shouldSkip: () =>
+          shouldSkipTranscriptLoad({
+            sessionId: uiId,
+            activeRunSessionId: activeRunViewKeysRef.current.has(uiId) ? uiId : null,
+            attachedRunSessionId: attachedRunViewKeysRef.current.has(uiId) ? uiId : null,
+            transcriptHydrated: hydratedTranscriptSessionIdsRef.current.has(uiId),
+          }),
+        lookUpHistory: () =>
+          lookUpHistoryBlock(sessionRef, uiId, profile, transcriptRefreshController.signal),
+        fetchSnapshot: etag =>
+          fetchSession(sessionRef, {
+            etag,
+            ...(profile === undefined ? {} : {profile}),
+            signal: transcriptRefreshController.signal,
+          }),
+        prepareHistory: (snapshot, isStillCurrent) =>
+          prepareHistory(
+            sessionRef,
+            uiId,
+            snapshot.history,
+            profile,
+            transcriptRefreshController.signal,
+            () =>
+              isStillCurrent() &&
+              (transcriptResetEpochRef.current.get(uiId) ?? 0) === resetEpoch,
+          ),
+        commitSnapshot: (snapshot, applyResult, ticket, commitHistory) => {
+          if (
+            cancelled ||
+            isCancelled() ||
+            (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch ||
+            !applyResult.allowApply
+          ) {
+            return;
+          }
+          commitHistory?.();
+          const messages = applyHydrated(uiId, snapshot.messages ?? []);
+          setThreads(current => {
+            if (!lifecycle.isAppliedSnapshotCurrent(ticket)) {
+              return current;
+            }
+            const previous = current[uiId];
+            // Reuse the existing array when the payload is structurally
+            // identical: a new identity re-renders every row of that thread.
+            if (previous !== undefined && deepEqual(previous, messages)) {
+              return current;
+            }
+            return {...current, [uiId]: messages};
+          });
+          if (snapshot.page !== undefined) {
+            const page = snapshot.page;
+            setSessionPages(current => {
+              if (!lifecycle.isAppliedSnapshotCurrent(ticket)) {
+                return current;
+              }
+              return {...current, [uiId]: page};
+            });
+          }
+          setSessionFailures(current => {
+            if (!lifecycle.isAppliedSnapshotCurrent(ticket)) {
+              return current;
+            }
+            const failures = snapshot.failures ?? [];
+            const previous = current[uiId] ?? [];
+            if (deepEqual(previous, failures)) {
+              return current;
+            }
+            if (failures.length === 0) {
+              return removeViewKeys(current, new Set([uiId]));
+            }
+            return {...current, [uiId]: failures};
+          });
+          if (applyResult.allowHydrate) {
+            hydratedTranscriptSessionIdsRef.current.add(uiId);
+          }
+          applyRowSnapshot(uiId, sessionRef, profile, snapshot, ticket);
+        },
       });
-      if (
-        cancelled ||
-        (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch ||
-        result.kind !== 'ok'
-      ) {
-        return;
-      }
-      const snapshot = result.value;
-      await ensureHistory(
-        sessionRef,
-        uiId,
-        snapshot.history,
-        profile,
-        transcriptRefreshController.signal,
-      );
-      if (
-        cancelled ||
-        (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch
-      ) {
-        return;
-      }
-      const messages = applyHydrated(uiId, snapshot.messages ?? []);
-      setThreads(current => {
-        const previous = current[uiId];
-        // Reuse the existing array when the payload is structurally
-        // identical: a new identity re-renders every row of that thread.
-        if (previous !== undefined && deepEqual(previous, messages)) {
-          return current;
-        }
-        return {...current, [uiId]: messages};
-      });
-      if (snapshot.page !== undefined) {
-        setSessionPages(current => ({...current, [uiId]: snapshot.page!}));
-      }
-      setSessionFailures(current => {
-        const failures = snapshot.failures ?? [];
-        const previous = current[uiId] ?? [];
-        if (deepEqual(previous, failures)) {
-          return current;
-        }
-        if (failures.length === 0) {
-          return removeViewKeys(current, new Set([uiId]));
-        }
-        return {...current, [uiId]: failures};
-      });
-      hydratedTranscriptSessionIdsRef.current.add(uiId);
-      rememberSnapshotEtag(snapshotEtagsRef.current, uiId, result.etag);
-      applyRowSnapshot(uiId, sessionRef, profile, snapshot);
     }
     const loadTranscript = (sessionRef: string, uiId: string, profile: string | undefined) => {
       requestedTranscripts.set(uiId, {sessionRef, uiId, profile});
       transcriptRefresh.request();
     };
+    const requestViewTranscriptRefresh = (targetViewKey: string) => {
+      if (cancelled || !previousViewKeysRef.current?.has(targetViewKey)) {
+        return;
+      }
+      const targetSessionRef = sessionRefOfViewKey(targetViewKey);
+      if (targetSessionRef.length === 0) {
+        return;
+      }
+      loadTranscript(targetSessionRef, targetViewKey, profileOfViewKey(targetViewKey));
+    };
+    const enqueueTranscriptLoads = () => {
+      if (cancelled) {
+        return;
+      }
+      const view = activeViewRef.current;
+      const queued = new Set<string>();
+      if (view.ref !== undefined) {
+        loadTranscript(view.ref, view.viewKey, view.profile);
+        queued.add(view.viewKey);
+      }
+      // Every pane shows a conversation, so every pane hydrates its own
+      // transcript: without this a pane that was never focused stays blank
+      // until someone clicks it.
+      for (const paneViewKey of paneKeysRef.current) {
+        if (queued.has(paneViewKey)) {
+          continue;
+        }
+        const paneSessionRef = sessionRefOfViewKey(paneViewKey);
+        if (paneSessionRef.length === 0) {
+          continue;
+        }
+        loadTranscript(paneSessionRef, paneViewKey, profileOfViewKey(paneViewKey));
+        queued.add(paneViewKey);
+      }
+      // Ensure any retained view with an unacknowledged attach/terminal barrier
+      // receives its refresh even when it is not the currently focused pane.
+      for (const pendingViewKey of lifecycle.viewsNeedingUnconditionalSnapshot()) {
+        if (queued.has(pendingViewKey)) {
+          continue;
+        }
+        requestViewTranscriptRefresh(pendingViewKey);
+        queued.add(pendingViewKey);
+      }
+    };
 
-    const refreshSessionList = () => {
+    const refreshSessionList = async () => {
       const resetEpochsAtStart = new Map(transcriptResetEpochRef.current);
+      const listGuardsAtStart = new Map<string, ListWriteGuard>();
+      for (const key of Object.keys(lifecycle.getState().views)) {
+        listGuardsAtStart.set(key, lifecycle.captureListGuard(key));
+      }
+      const listGuardFor = (uiId: string): ListWriteGuard =>
+        listGuardsAtStart.get(uiId) ?? {incarnation: undefined, lastAppliedRequestOrdinal: 0};
       const wasResetDuringRequest = (uiId: string) =>
         (resetEpochsAtStart.get(uiId) ?? 0) !==
         (transcriptResetEpochRef.current.get(uiId) ?? 0);
-      return fetchSessions(sessionsEtagRef.current, sessionRefreshController.signal)
-        .then(result => {
-          if (cancelled) {
-            return;
-          }
-          const view = activeViewRef.current;
-          if (view.ref !== undefined) {
-            loadTranscript(view.ref, view.viewKey, view.profile);
-          }
-          // Every pane shows a conversation, so every pane hydrates its own
-          // transcript: without this a pane that was never focused stays blank
-          // until someone clicks it.
-          for (const paneViewKey of paneKeysRef.current) {
-            if (paneViewKey === view.viewKey) {
+      try {
+        const result = await fetchSessions(sessionsEtagRef.current, sessionRefreshController.signal);
+        if (cancelled || result.kind !== 'ok') {
+          return;
+        }
+        hasLoadedSessionsRef.current = true;
+        sessionsEtagRef.current = result.etag;
+        const view = activeViewRef.current;
+        const snapshots = result.value;
+        const liveItems = snapshots.map(snapshot => ({snapshot, id: snapshot.id}));
+        const activeRunViewKeys = new Set(activeRunViewKeysRef.current);
+        const attachedRunViewKeys = new Set(attachedRunViewKeysRef.current);
+        const paneKeys = new Set(paneKeysRef.current);
+        const activeRunSessionRefs = new Set(
+          [...activeRunViewKeys].map(sessionRefOfViewKey),
+        );
+        setThreads(current => {
+          const next = {...current};
+          let hasChange = false;
+          for (const item of liveItems) {
+            if (
+              wasResetDuringRequest(item.id) ||
+              activeRunViewKeys.has(item.id) ||
+              attachedRunViewKeys.has(item.id) ||
+              view.viewKey === item.id ||
+              paneKeys.has(item.id) ||
+              !lifecycle.canApplyListMessages(item.id, listGuardFor(item.id))
+            ) {
+              // The run's own stream, open pane snapshots, or lifecycle guards own these.
               continue;
             }
-            const paneSessionRef = sessionRefOfViewKey(paneViewKey);
-            if (paneSessionRef.length === 0) {
+            const messages = item.snapshot.messages;
+            if (messages === undefined) {
               continue;
             }
-            loadTranscript(paneSessionRef, paneViewKey, profileOfViewKey(paneViewKey));
-          }
-          if (result.kind !== 'ok') {
-            return;
-          }
-          hasLoadedSessionsRef.current = true;
-          sessionsEtagRef.current = result.etag;
-          const snapshots = result.value;
-          const liveItems = snapshots.map(snapshot => ({snapshot, id: snapshot.id}));
-          const activeRunViewKeys = new Set(activeRunViewKeysRef.current);
-          const activeRunSessionRefs = new Set(
-            [...activeRunViewKeys].map(sessionRefOfViewKey),
-          );
-          setThreads(current => {
-            const next = {...current};
-            let hasChange = false;
-            for (const item of liveItems) {
-              if (
-                wasResetDuringRequest(item.id) ||
-                activeRunViewKeys.has(item.id) ||
-                view.viewKey === item.id
-              ) {
-                // The run's own stream and the transcript request own these.
-                continue;
-              }
-              const messages = item.snapshot.messages;
-              if (messages === undefined) {
-                continue;
-              }
-              const previous = current[item.id];
-              if (previous !== undefined && deepEqual(previous, messages)) {
-                continue;
-              }
-              next[item.id] = messages;
-              hasChange = true;
+            const previous = current[item.id];
+            if (previous !== undefined && deepEqual(previous, messages)) {
+              continue;
             }
-            return hasChange ? next : current;
-          });
-          setSessions(current => {
-            const liveSessions = liveItems.map(item => {
-              if (wasResetDuringRequest(item.id)) {
-                return current.find(session => session.id === item.id) ??
-                  sessionFromSnapshot(item.snapshot, item.id);
-              }
-              if (activeRunSessionRefs.has(item.id)) {
-                const existing = current.find(session => session.id === item.id);
-                if (existing) {
-                  // The stream owns the rest of this object, but never the run:
-                  // without the fresh `turn_id` a detached client cannot attach.
-                  return withSnapshotRun(existing, item.snapshot);
-                }
-              }
-              return sessionFromSnapshot(item.snapshot, item.id);
-            });
-            const nextSessions = liveSessions;
-            // Same reasoning as the threads above: the poll rebuilds every session
-            // object, so keep the previous array when nothing actually changed.
-            return deepEqual(current, nextSessions) ? current : nextSessions;
-          });
+            next[item.id] = messages;
+            hasChange = true;
+          }
+          return hasChange ? next : current;
         });
+        setSessions(current => {
+          const liveSessions = liveItems.map(item => {
+            if (wasResetDuringRequest(item.id)) {
+              return current.find(session => session.id === item.id) ??
+                sessionFromSnapshot(item.snapshot, item.id);
+            }
+            if (activeRunSessionRefs.has(item.id)) {
+              const existing = current.find(session => session.id === item.id);
+              if (existing) {
+                // The stream owns the rest of this object, but never the run:
+                // without the fresh `turn_id` a detached client cannot attach.
+                return withSnapshotRun(existing, item.snapshot);
+              }
+            }
+            return sessionFromSnapshot(item.snapshot, item.id);
+          });
+          const nextSessions = liveSessions;
+          // Same reasoning as the threads above: the poll rebuilds every session
+          // object, so keep the previous array when nothing actually changed.
+          return deepEqual(current, nextSessions) ? current : nextSessions;
+        });
+      } finally {
+        // Always schedule retained transcript refreshes even if /sessions failed.
+        enqueueTranscriptLoads();
+      }
     };
     const sessionRefresh = createCoalescedRefresh(refreshSessionList, error => {
       if (!cancelled) {
@@ -3025,6 +3338,10 @@ function App({
     const loadSessions = () => sessionRefresh.request();
 
     refreshSessionsRef.current = loadSessions;
+    requestTranscriptRefreshRef.current = requestViewTranscriptRefresh;
+    for (const pendingViewKey of lifecycle.viewsNeedingUnconditionalSnapshot()) {
+      requestViewTranscriptRefresh(pendingViewKey);
+    }
     loadSessions();
     // While this client streams a run, the stream already carries every commit,
     // so the transcript only needs to catch up occasionally. The session poll is
@@ -3042,6 +3359,7 @@ function App({
       sessionRefreshController.abort();
       transcriptRefreshController.abort();
       refreshSessionsRef.current = null;
+      requestTranscriptRefreshRef.current = null;
       window.clearInterval(refreshTimer);
     };
   }, [applyHydrated, applyRowSnapshot, isRunning, updateHistoryBlocks]);
@@ -3081,16 +3399,44 @@ function App({
    * that may never speak again. The committed transcript takes over.
    */
   useEffect(() => {
-    const localTurnId = activeRunTurnRefs.current.get(activeViewKey);
-    if (localTurnId === undefined) {
-      return;
+    let endedAny = false;
+    for (const [viewKeyEntry, localTurnId] of activeRunTurnRefs.current.entries()) {
+      const targetSessionRef = sessionRefOfViewKey(viewKeyEntry);
+      const targetProfile = profileOfViewKey(viewKeyEntry);
+      const row =
+        listRows.find(candidate => candidate.key === viewKeyEntry) ??
+        {
+          key: viewKeyEntry,
+          sessionRef: targetSessionRef,
+          ...(targetProfile === undefined ? {} : {profile: targetProfile}),
+          label: '',
+        };
+      const session = sessions.find(candidate => candidate.id === targetSessionRef);
+      const serverRun =
+        rowRunStatus(row, session) ??
+        (targetProfile === undefined ? undefined : rowSessions[viewKeyEntry]?.run);
+      if (!snapshotEndsLocalRun(localTurnId, serverRun)) {
+        continue;
+      }
+      const outcome: RunTerminalOutcome =
+        serverRun?.status === 'completed'
+          ? 'completed'
+          : serverRun?.status === 'failed'
+            ? 'failed'
+            : serverRun?.status === 'aborted'
+              ? 'aborted'
+              : 'unknown';
+      detachRun(viewKeyEntry, {
+        turnId: localTurnId,
+        outcome,
+        retainPartialContent: outcome !== 'completed',
+      });
+      endedAny = true;
     }
-    if (!snapshotEndsLocalRun(localTurnId, rowRunStatus(activeRow, activeSession))) {
-      return;
+    if (endedAny) {
+      refreshSessionsRef.current?.();
     }
-    detachRun(activeViewKey);
-    refreshSessionsRef.current?.();
-  }, [activeRow, activeSession, activeViewKey, detachRun]);
+  }, [activeRow, activeSession, activeViewKey, detachRun, listRows, rowSessions, sessions]);
 
   useEffect(() => {
     return () => {

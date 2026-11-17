@@ -6,23 +6,19 @@ export interface TranscriptLoadPolicy {
 }
 
 /**
- * A stream started in this page owns its optimistic turn, so polling must not
- * replace it. A newly attached page still needs its first transcript snapshot;
- * after that hydration, the stream owns subsequent updates.
+ * A client-started run owns its optimistic turn in memory until Step 16 adds
+ * pending-input merge protection, so polling skips transcript snapshots for
+ * client-owned active runs. An attached view has no local optimistic input in
+ * this client and must continue configured snapshots even after hydration.
  */
 export function shouldSkipTranscriptLoad({
   sessionId,
   activeRunSessionId,
   attachedRunSessionId,
-  transcriptHydrated,
 }: TranscriptLoadPolicy): boolean {
   if (activeRunSessionId !== sessionId) {
     return false;
   }
 
-  if (attachedRunSessionId !== sessionId) {
-    return true;
-  }
-
-  return transcriptHydrated;
+  return attachedRunSessionId !== sessionId;
 }
