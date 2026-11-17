@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1224,5 +1225,330 @@ func TestBoundedNotificationReplaySlots(t *testing.T) {
 	}
 	if !reflect.DeepEqual(eventNames(parseEvents(t, string(stEv.frame))), []string{"steer_state"}) {
 		t.Fatalf("unexpected steerStateEvent frame: %s", stEv.frame)
+	}
+}
+
+func TestPreLaunchProfileRunClosesSteerAndFinalizesState(t *testing.T) {
+	pngDataURL := `data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==`
+	wantBeforeErr := errors.New("before run refused")
+	wantConfineErr := errors.New("confine refused")
+
+	cases := []struct {
+		name       string
+		steerLimit int
+		sendSteer  bool
+		failPhase  string
+		wantErr    error
+		wantPanic  string
+	}{
+		{
+			name:       "BeforeRun error with queued steer",
+			steerLimit: 4,
+			sendSteer:  true,
+			failPhase:  "before_err",
+			wantErr:    wantBeforeErr,
+		},
+		{
+			name:       "BeforeRun panic with queued steer",
+			steerLimit: 4,
+			sendSteer:  true,
+			failPhase:  "before_panic",
+			wantPanic:  "before run failed",
+		},
+		{
+			name:       "Confine error with queued steer",
+			steerLimit: 4,
+			sendSteer:  true,
+			failPhase:  "confine_err",
+			wantErr:    wantConfineErr,
+		},
+		{
+			name:       "BeforeRun error with steering enabled and no queued input",
+			steerLimit: 4,
+			sendSteer:  false,
+			failPhase:  "before_err",
+			wantErr:    wantBeforeErr,
+		},
+		{
+			name:       "BeforeRun error with steering disabled",
+			steerLimit: 0,
+			sendSteer:  false,
+			failPhase:  "before_err",
+			wantErr:    wantBeforeErr,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var runnerCalled atomic.Bool
+			started := make(chan struct{}, 4)
+			releaseRunner := make(chan struct{})
+			var releaseRunnerOnce sync.Once
+			closeRunnerRelease := func() { releaseRunnerOnce.Do(func() { close(releaseRunner) }) }
+			inputs := make(chan string, 4)
+
+			runner := runnerFunc(func(ctx context.Context, input json.RawMessage, options session.RunOptions) (session.RunResult, error) {
+				runnerCalled.Store(true)
+				inputs <- string(input)
+				started <- struct{}{}
+				select {
+				case <-releaseRunner:
+				case <-ctx.Done():
+					return session.RunResult{}, ctx.Err()
+				}
+				event := json.RawMessage(`{"type":"response.completed","response":{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]}}`)
+				if options.OnResponseCommitted != nil {
+					options.OnResponseCommitted(event, transcript.CommitResult{})
+				}
+				return session.RunResult{TurnID: options.TurnID, Event: event}, nil
+			})
+
+			f := &profileRunFixture{
+				started:  started,
+				release:  releaseRunner,
+				inputs:   inputs,
+				mutation: &fakeMutation{},
+			}
+			f.resolver = &transcriptLockedResolver{
+				fakeMaintenanceResolver: &fakeMaintenanceResolver{
+					fakeResolver: &fakeResolver{resolved: ResolvedSession{Reference: "canonical", Profile: "dev", Runner: runner}},
+					mutation:     f.mutation,
+				},
+				transcript: make(chan struct{}, 1),
+				waiting:    make(chan struct{}, 1),
+			}
+			f.handler = testHandler(t, f.resolver, Config{
+				APIToken:             testAPIToken,
+				MaxBodyBytes:         8192,
+				SSEMaxBufferedBytes:  1 << 20,
+				RunStateRetention:    time.Minute,
+				SteerMaxPending:      tc.steerLimit,
+				MaxRequestImages:     1,
+				MaxRequestImageBytes: 4096,
+			})
+			t.Cleanup(f.handler.Close)
+			t.Cleanup(closeRunnerRelease)
+
+			recorder := newOnEndRecorder(t, f)
+			entered := make(chan struct{})
+			releaseCallback := make(chan struct{})
+			var releaseCallbackOnce sync.Once
+			unblockCallback := func() { releaseCallbackOnce.Do(func() { close(releaseCallback) }) }
+			startDone := make(chan struct{})
+			t.Cleanup(func() {
+				unblockCallback()
+				<-startDone
+			})
+
+			req := ProfileRunRequest{
+				Reference: "canonical",
+				Profile:   "dev",
+				Caller:    "caller-pre",
+				Message:   "hello",
+				OnEnd:     recorder.hook,
+			}
+			if tc.failPhase == "confine_err" {
+				req.Confine = func(RunSession) (RunSession, error) {
+					close(entered)
+					<-releaseCallback
+					return nil, tc.wantErr
+				}
+			} else {
+				req.BeforeRun = func(context.Context) error {
+					close(entered)
+					<-releaseCallback
+					if tc.failPhase == "before_panic" {
+						panic(tc.wantPanic)
+					}
+					return tc.wantErr
+				}
+			}
+
+			var gotRun *ProfileRun
+			var gotErr error
+			var gotPanic any
+			go func() {
+				defer close(startDone)
+				defer func() {
+					if r := recover(); r != nil {
+						gotPanic = r
+					}
+				}()
+				gotRun, gotErr = f.handler.ProfileRuns().StartProfileRun(context.Background(), req)
+			}()
+
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("start callback did not enter")
+			}
+
+			run := f.handler.runs.current(f.handler.runKey(ResolvedSession{Reference: "canonical", Profile: "dev"}))
+			if run == nil || run.state() != "running" {
+				t.Fatalf("registered run = %v, want running", run)
+			}
+			liveQueue := run.subscribe()
+			defer run.detach(liveQueue)
+
+			if tc.sendSteer {
+				steerBody := fmt.Sprintf(`{"input":[{"type":"text","text":"queued-pre"},{"type":"image","data":%q}],"client_message_id":"tok-pre"}`, pngDataURL)
+				steerReq := httptest.NewRequest(http.MethodPost, "/api/sessions/canonical/run/steer?profile=dev", strings.NewReader(steerBody))
+				steerReq.Header.Set("Authorization", "Bearer "+testAPIToken)
+				steerResp := httptest.NewRecorder()
+				f.handler.ServeHTTP(steerResp, steerReq)
+				if steerResp.Code != http.StatusAccepted {
+					t.Fatalf("steer status = %d body=%s, want 202", steerResp.Code, steerResp.Body.String())
+				}
+				var accepted struct {
+					Steer map[string]any `json:"steer"`
+				}
+				if err := json.Unmarshal(steerResp.Body.Bytes(), &accepted); err != nil {
+					t.Fatalf("decode steer 202 body %s: %v", steerResp.Body.String(), err)
+				}
+				if accepted.Steer["turn_id"] != run.turnID || accepted.Steer["pending"] != float64(1) || accepted.Steer["sequence"] != float64(1) {
+					t.Fatalf("steer 202 payload = %v, want turn_id=%q pending=1 sequence=1", accepted.Steer, run.turnID)
+				}
+			} else if tc.steerLimit == 0 {
+				steerReq := httptest.NewRequest(http.MethodPost, "/api/sessions/canonical/run/steer?profile=dev", strings.NewReader(`{"input":"blocked"}`))
+				steerReq.Header.Set("Authorization", "Bearer "+testAPIToken)
+				steerResp := httptest.NewRecorder()
+				f.handler.ServeHTTP(steerResp, steerReq)
+				if steerResp.Code != http.StatusConflict {
+					t.Fatalf("steer when disabled = %d body=%s, want 409", steerResp.Code, steerResp.Body.String())
+				}
+			}
+
+			unblockCallback()
+			select {
+			case <-startDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("StartProfileRun did not return after callback release")
+			}
+
+			if tc.wantPanic != "" {
+				if gotPanic != tc.wantPanic {
+					t.Fatalf("panic = %v, want %q", gotPanic, tc.wantPanic)
+				}
+				if gotRun != nil || gotErr != nil {
+					t.Fatalf("panicking start returned (%v, %v), want nil", gotRun, gotErr)
+				}
+			} else {
+				if gotPanic != nil {
+					t.Fatalf("unexpected panic: %v", gotPanic)
+				}
+				if !errors.Is(gotErr, tc.wantErr) || gotRun != nil {
+					t.Fatalf("StartProfileRun = (%v, %v), want (nil, %v)", gotRun, gotErr, tc.wantErr)
+				}
+			}
+
+			if runnerCalled.Load() || len(inputs) != 0 {
+				t.Fatalf("runner was invoked unexpectedly: called=%v inputs=%d", runnerCalled.Load(), len(inputs))
+			}
+			recorder.awaitOnEnd(t, "failed")
+			if _, ok := f.handler.ProfileRuns().RunningProfileRunCaller("canonical", "dev"); ok {
+				t.Fatal("failed pre-launch run is still reported running")
+			}
+			if status := f.handler.runs.SessionRuns("canonical", "").ByProfile["dev"].Status; status != "failed" {
+				t.Fatalf("run status = %q, want failed", status)
+			}
+
+			liveEvents := drainQueue(liveQueue)
+			switch {
+			case tc.steerLimit > 0 && tc.sendSteer:
+				if got, want := pendingEventNames(liveEvents), "run,steer_dropped,steer_state,error,done"; got != want {
+					t.Fatalf("live events = %s, want %s", got, want)
+				}
+				dropBody := decodeStreamEventMap(t, liveEvents[1])
+				if dropBody["turn_id"] != run.turnID {
+					t.Fatalf("steer_dropped turn_id = %v, want %q", dropBody["turn_id"], run.turnID)
+				}
+				inputsRaw, ok := dropBody["inputs"].([]any)
+				if !ok || len(inputsRaw) != 1 {
+					t.Fatalf("steer_dropped inputs = %v, want 1 item", dropBody["inputs"])
+				}
+				if strings.Contains(string(liveEvents[1].frame), "iVBORw0KGgo") || strings.Contains(fmt.Sprint(inputsRaw), "iVBORw0KGgo") {
+					t.Fatal("raw base64 image data leaked in pre-launch steer_dropped")
+				}
+				msgsRaw, ok := dropBody["messages"].([]any)
+				if !ok || len(msgsRaw) != 1 {
+					t.Fatalf("steer_dropped messages = %v, want 1 descriptor", dropBody["messages"])
+				}
+				desc := msgsRaw[0].(map[string]any)
+				if desc["client_message_id"] != "tok-pre" || desc["sequence"] != float64(1) || desc["write_failed"] != false {
+					t.Fatalf("drop descriptor = %v", desc)
+				}
+				if _, hasInput := desc["input"]; hasInput {
+					t.Fatalf("drop descriptor unexpectedly carried input: %v", desc)
+				}
+				stateBody := decodeStreamEventMap(t, liveEvents[2])
+				assertMapKeys(t, stateBody, "turn_id", "persisted_through", "closed")
+				if stateBody["turn_id"] != run.turnID || stateBody["persisted_through"] != float64(0) || stateBody["closed"] != true {
+					t.Fatalf("live steer_state = %v", stateBody)
+				}
+			case tc.steerLimit > 0:
+				if got, want := pendingEventNames(liveEvents), "run,steer_state,error,done"; got != want {
+					t.Fatalf("live events = %s, want %s", got, want)
+				}
+				stateBody := decodeStreamEventMap(t, liveEvents[1])
+				assertMapKeys(t, stateBody, "turn_id", "persisted_through", "closed")
+				if stateBody["turn_id"] != run.turnID || stateBody["persisted_through"] != float64(0) || stateBody["closed"] != true {
+					t.Fatalf("live steer_state = %v", stateBody)
+				}
+			default:
+				if got, want := pendingEventNames(liveEvents), "run,error,done"; got != want {
+					t.Fatalf("live events = %s, want %s", got, want)
+				}
+			}
+
+			replayReq := httptest.NewRequest(http.MethodGet, "/api/sessions/canonical/run/stream?profile=dev", nil)
+			replayReq.Header.Set("Authorization", "Bearer "+testAPIToken)
+			replayResp := httptest.NewRecorder()
+			f.handler.ServeHTTP(replayResp, replayReq)
+			replayEvents := parseEvents(t, replayResp.Body.String())
+			if tc.steerLimit > 0 {
+				if got, want := eventNames(replayEvents), []string{"run", "steer_state", "error", "done"}; !equalStrings(got, want) {
+					t.Fatalf("replay events = %v, want %v", got, want)
+				}
+				replayState := decodeEventMap(t, replayEvents[1])
+				assertMapKeys(t, replayState, "turn_id", "persisted_through", "closed")
+				if replayState["turn_id"] != run.turnID || replayState["persisted_through"] != float64(0) || replayState["closed"] != true {
+					t.Fatalf("replay steer_state = %v", replayState)
+				}
+			} else {
+				if got, want := eventNames(replayEvents), []string{"run", "error", "done"}; !equalStrings(got, want) {
+					t.Fatalf("replay events = %v, want %v", got, want)
+				}
+			}
+
+			if _, err := run.steer.PushMessage(json.RawMessage(`"after-close"`), "tok-after"); !errors.Is(err, session.ErrSteerClosed) {
+				t.Fatalf("direct PushMessage after cleanup = %v, want ErrSteerClosed", err)
+			}
+			if remaining := run.steer.CloseMessages(); len(remaining) != 0 {
+				t.Fatalf("CloseMessages after cleanup returned %d remaining entries, want 0", len(remaining))
+			}
+
+			next, err := f.handler.ProfileRuns().StartProfileRun(context.Background(), ProfileRunRequest{
+				Reference: "canonical",
+				Profile:   "dev",
+				Caller:    "caller-next",
+				Message:   "again",
+			})
+			if err != nil {
+				t.Fatalf("next StartProfileRun after failed pre-launch = %v", err)
+			}
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("next profile run did not start")
+			}
+			if got := <-inputs; got != `"again"` {
+				t.Fatalf("next runner input = %s, want %q", got, `"again"`)
+			}
+			closeRunnerRelease()
+			awaitProfileRunDone(t, next)
+			if next.Status() != "completed" {
+				t.Fatalf("next run status = %q, want completed", next.Status())
+			}
+		})
 	}
 }

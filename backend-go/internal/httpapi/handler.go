@@ -543,8 +543,9 @@ func (h *Handler) handleRunStart(w http.ResponseWriter, r *http.Request, referen
 	launched := false
 	defer func() {
 		if !launched {
-			run.finish("failed", failureEvents("The run failed before it started."))
-			processUnlock()
+			defer processUnlock()
+			defer run.finish("failed", failureEvents("The run failed before it started."))
+			closeSteerAndFinalize(run, h.logger)
 		}
 	}()
 	run.mu.Lock()

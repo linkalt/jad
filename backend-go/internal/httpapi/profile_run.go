@@ -145,9 +145,10 @@ func (s profileRunStarter) StartProfileRun(ctx context.Context, request ProfileR
 	launched := false
 	defer func() {
 		if !launched {
-			run.finish("failed", failureEvents("The run failed before it started."))
-			started.processUnlock()
-			run.callOnEnd(handle)
+			defer run.callOnEnd(handle)
+			defer started.processUnlock()
+			defer run.finish("failed", failureEvents("The run failed before it started."))
+			closeSteerAndFinalize(run, h.logger)
 		}
 	}()
 	run.mu.Lock()

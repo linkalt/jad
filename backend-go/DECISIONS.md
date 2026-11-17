@@ -6003,9 +6003,12 @@ or frontend changes.
   `OnSteerDroppedMessages` to emit `steer_dropped` once with `turn_id`, redacted `inputs`
   (`withoutInlineData`), and ordered `messages` descriptors (`client_message_id`, nonzero
   `sequence`, `write_failed`) without retaining drops for replay or logging token/input data.
-  Both the normal/error exit path and the recovered-panic path close `run.steer` idempotently
-  via `CloseMessages` (publishing only unclosed drops) and finalize `steer_state` (`closed:true`,
-  preserving any saved watermark/`last`) for steering-enabled runs (`steerLimit > 0`) before
-  `run.finish`. Steering-disabled runs emit no `steer_state` traffic.
+  Both the normal/error exit path and the recovered-panic path in `executeRun`, as well as
+  both registered-but-not-launched (`!launched`) cleanup defers in `handleRunStart` and
+  `StartProfileRun`, close `run.steer` idempotently via `CloseMessages` (publishing only
+  unclosed drops) and finalize `steer_state` (`closed:true`, preserving any saved
+  watermark/`last`) for steering-enabled runs (`steerLimit > 0`) before `run.finish`,
+  preserving existing panic propagation, error return, transcript unlock, and `OnEnd`
+  ordering. Steering-disabled runs emit no `steer_state` traffic.
 - Tests: `httpapi/input_notifications_test.go`, `httpapi/integration_test.go` (updated exact
   real-runner event sequence to include `input`).
