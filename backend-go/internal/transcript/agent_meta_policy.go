@@ -74,6 +74,37 @@ func (s *TurnStore) batchMeta(preferences MetadataPreferences, meta InputMeta) [
 	return encodeRecordMeta(storedAt, ui, settings, preferences.MaxBytes)
 }
 
+// ResponseCommitOptions holds a caller's complete optional metadata choice and run identity for
+// one committed response record. It is a value owned by the caller: only Metadata.UIHints and
+// Metadata.MaxBytes affect the response, and only RunTurnID is written (as a trailing
+// __agent_meta.ui object with version and turn_id). The zero value writes nothing, never
+// inheriting store-level UserTimestamp or MetaMaxBytes defaults.
+type ResponseCommitOptions struct {
+	Metadata  MetadataPreferences
+	RunTurnID string
+}
+
+func responseMetaValue(options ResponseCommitOptions) []byte {
+	if !options.Metadata.UIHints || options.RunTurnID == "" {
+		return nil
+	}
+	return encodeRecordMeta("", &UIMeta{TurnID: options.RunTurnID}, nil, options.Metadata.MaxBytes)
+}
+
+func completionSuffix(options ResponseCommitOptions) []byte {
+	meta := responseMetaValue(options)
+	if meta == nil {
+		return []byte("]}}\n")
+	}
+	suffix := make([]byte, 0, len("]},\""+MetaField+"\":")+len(meta)+len("}\n"))
+	suffix = append(suffix, "]},\""...)
+	suffix = append(suffix, MetaField...)
+	suffix = append(suffix, "\":"...)
+	suffix = append(suffix, meta...)
+	suffix = append(suffix, "}\n"...)
+	return suffix
+}
+
 // Clone returns a copy that shares no memory with the caller's structs: the Settings and UI
 // values are copied, nil stays nil, and the strings are shared because they are immutable.
 func (m InputMeta) Clone() InputMeta {

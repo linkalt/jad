@@ -142,11 +142,13 @@ type RunOptions struct {
 	// can still fail, so a caller knows which turn and message a later failure
 	// belongs to. A caller that calls PersistInput itself fires it too.
 	OnInputAccepted func(PersistedInput)
-	// Metadata is the run caller's own, complete choice of the optional metadata of the user
-	// records the run writes: the initiating input (unless PersistedInput says it is already
-	// stored) and every steering and stop-hook message it stores later. Nil keeps the legacy
-	// behavior, the stored time from the store's options; a non-nil value, all-false included,
-	// replaces the store's options. Run copies it when it starts, so the caller may reuse it.
+	// Metadata is the run caller's own, complete choice of the optional metadata of the records
+	// the run writes: the initiating input (unless PersistedInput says it is already stored),
+	// every steering and stop-hook message, and (through UIHints and MaxBytes) the UI overlay
+	// on every committed response record. Nil keeps the legacy behavior: the stored time from
+	// the store's options for user records and no response overlay; a non-nil value, all-false
+	// included, replaces the store's options. Run copies it when it starts, so the caller may
+	// reuse it.
 	Metadata *transcript.MetadataPreferences
 	// InputMeta offers the facts (requested settings, UI hints) of the initiating input. It is
 	// read only when Metadata is set, only by the run's own write of that input, and never

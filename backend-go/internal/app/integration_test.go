@@ -15,6 +15,7 @@ import (
 
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/sessionfs/layouttest"
+	"jad/backend-go/internal/transcript"
 )
 
 const integrationAPIToken = "0123456789abcdef0123456789abcdef"
@@ -133,13 +134,13 @@ func TestMultiRootHTTPRunUsesQualifiedSessionAndGoldenTranscript(t *testing.T) {
 		}
 	}
 
-	transcript, err := os.Open(alpha.MessagesPath)
+	transcriptFile, err := os.Open(alpha.MessagesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer transcript.Close()
+	defer transcriptFile.Close()
 	var lines []string
-	scanner := bufio.NewScanner(transcript)
+	scanner := bufio.NewScanner(transcriptFile)
 	for scanner.Scan() {
 		lines = append(lines, scanner.Text())
 	}
@@ -153,8 +154,16 @@ func TestMultiRootHTTPRunUsesQualifiedSessionAndGoldenTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := lines[1], strings.TrimSuffix(string(golden), "\n"); got != want {
-		t.Fatalf("qualified run response differs from Node golden\n got: %s\nwant: %s", got, want)
+	droppedResponse, err := transcript.DropTrailingMeta([]byte(lines[1]))
+	if err != nil {
+		t.Fatalf("drop trailing meta from qualified run response: %v", err)
+	}
+	if got, want := string(droppedResponse), strings.TrimSuffix(string(golden), "\n"); got != want {
+		t.Fatalf("qualified run response (without trailing meta) differs from Node golden\n got: %s\nwant: %s", got, want)
+	}
+	responseMeta := transcript.ReadMeta([]byte(lines[1]))
+	if responseMeta.StoredAt != "" || responseMeta.Settings != nil || responseMeta.UI == nil || !strings.HasPrefix(responseMeta.UI.TurnID, "web-") || responseMeta.UI.ClientMessageID != "" || responseMeta.UI.Kind != "" {
+		t.Fatalf("qualified run response meta = %+v (UI=%+v)", responseMeta, responseMeta.UI)
 	}
 
 	listResponse := getAPI(t, api.URL, "/api/sessions", integrationAPIToken, "")
@@ -193,6 +202,9 @@ func TestMultiRootHTTPRunUsesQualifiedSessionAndGoldenTranscript(t *testing.T) {
 	// A layout session always has a named profile, so its run is also listed under it.
 	if byProfile := list.Sessions[0].RunsByProfile["dev/coder"]; len(list.Sessions[0].RunsByProfile) != 1 || byProfile.Status != "completed" || byProfile.TurnID != primaryRun.TurnID || list.Sessions[1].Run != nil {
 		t.Fatalf("session-list profile run summaries = %+v", list.Sessions)
+	}
+	if responseMeta.UI.TurnID != primaryRun.TurnID {
+		t.Fatalf("response UI turn_id = %q, want %q", responseMeta.UI.TurnID, primaryRun.TurnID)
 	}
 	if listETag == "" {
 		t.Fatal("session list omitted ETag")

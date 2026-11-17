@@ -5900,3 +5900,41 @@ No response annotations are produced yet (Step 8); rendered `messages.jsonl` byt
   live tail dedupe across missing/different/wrong-shape/unknown-version/>64 KiB/stripped/escaped
   metadata and non-tail separation, full new/legacy recovery matrix, boundary/partial-tail/error
   propagation, generic exactness, concurrent journal/commit race check).
+
+## Completed-response UI capture (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D4-D7, D11; Step 8, dispatched by
+`tmp/T-027/decider_review_9.md` with S8-I1). Activates the bounded optional
+`__agent_meta.ui` overlay (`{"version":1,"turn_id":"<run ID>"}`) on committed
+`response.completed` records without changing metadata-off bytes, required authoritative
+response hashes, or provider requests. HTTP correlation, SSE replay, typed webui projection,
+and frontend reconciliation remain Steps 9-17.
+
+- **Commit options & wrappers.** `transcript.ResponseCommitOptions{Metadata, RunTurnID}` is a
+  caller-owned value passed to `ResponseTurn.CommitWithOptions`. Legacy `Commit` and
+  `CommitWithObserver` delegate with zero options and never inherit store-level `UserTimestamp`
+  or `MetaMaxBytes`. Only `Metadata.UIHints` and `Metadata.MaxBytes` affect the response;
+  `UserTimestamp` and `TurnSettings` produce no response fields.
+- **Suffix-only bounded render.** `completionSuffix` reuses `encodeRecordMeta("", &UIMeta{TurnID:
+  options.RunTurnID}, nil, options.Metadata.MaxBytes)` (clamping `<= 0` to `DefaultMetaMaxBytes`
+  and above `MetaEnvelopeMaxBytes` to `65536`, dropping invalid UTF-8/empty/oversized values
+  whole) and updates only `completionPlan.suffix` without touching staged output items or
+  `MaxItemBytes` allowances. Spoofed top-level provider `__agent_meta` on the event is ignored;
+  nested `__agent_meta` inside `response` keeps its existing minimal-drop / full-preserve
+  authoritative semantics.
+- **Session handoff.** `Runner.runResponse` passes `options.TurnID` (the enclosing run ID
+  resolved by `Runner.Run`, never the per-round or retry staging `turnID`) and `*options.Metadata`
+  (when non-nil, copied at `Runner.Run` entry) to `turn.CommitWithOptions`. Both
+  `response.completed` and normalized `response.incomplete` use this common path; failed events
+  write nothing, and `OnResponseCommitted` / `RunResult.Event` stay metadata-free.
+- **Identity & golden impact.** `CanonicalLineSHA256`, `CommitResult.LineHash`, and
+  `CommitResult.Bytes` report the rendered candidate line; `AuthoritativeLineSHA256` and
+  metadata-neutral live/recovery dedupe use the metadata-neutral digest. `integration_test.go`
+  (`TestMultiRootHTTPRunUsesQualifiedSessionAndGoldenTranscript`) strips the trailing
+  `__agent_meta` via `transcript.DropTrailingMeta` before comparing against the frozen Node
+  response golden and asserts `response.completed` carries `primaryRun.TurnID`.
+- Tests: `transcript/response_meta_test.go` (minimal/full producer, escaping, spoofing, bounds,
+  `MaxItemBytes`, manifests, live tail dedupe, recovery matrix), `session/agent_meta_policy_test.go`
+  (multi-round/incomplete/failed/overflow-retry/direct-caller/callback-isolation),
+  `session/agent_meta_request_test.go` (response-history provider byte equivalence),
+  `app/agent_meta_owner_test.go`, `app/agent_meta_subagent_test.go`, `app/integration_test.go`.

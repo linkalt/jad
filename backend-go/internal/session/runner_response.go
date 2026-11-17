@@ -120,7 +120,14 @@ func (r *Runner) runResponse(ctx context.Context, request json.RawMessage, sessi
 			if err != nil {
 				return err
 			}
-			commit, err := turn.CommitWithObserver(completedEvent, func(commit transcript.CommitResult) {
+			var commitOptions transcript.ResponseCommitOptions
+			if options.Metadata != nil {
+				commitOptions = transcript.ResponseCommitOptions{
+					Metadata:  *options.Metadata,
+					RunTurnID: options.TurnID,
+				}
+			}
+			commit, err := turn.CommitWithOptions(completedEvent, commitOptions, func(commit transcript.CommitResult) {
 				if options.OnResponseCommitted != nil {
 					options.OnResponseCommitted(cloneRaw(completedEvent), commit)
 				}

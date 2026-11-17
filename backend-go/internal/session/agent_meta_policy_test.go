@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -19,12 +20,15 @@ var (
 )
 
 // policyResult is what one policyRun wrote: the metadata of the three user records of the run
-// (0 initiating, 1 steering, 2 stop hook) with whether the record has a MetaField at all.
+// (0 initiating, 1 steering, 2 stop hook) and its response.completed records, with whether each
+// record has a MetaField at all.
 type policyResult struct {
-	meta     [3]transcript.RecordMeta
-	has      [3]bool
-	lines    []string
-	requests []string
+	meta        [3]transcript.RecordMeta
+	has         [3]bool
+	responses   []transcript.RecordMeta
+	responseHas []bool
+	lines       []string
+	requests    []string
 	// turnID is the run's resolved ID (RunResult.TurnID), generated when the options gave none.
 	turnID string
 }
@@ -80,9 +84,8 @@ func policyRun(t *testing.T, storeTimestamp bool, stopRole string, options RunOp
 	result := policyResult{lines: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), requests: streamer.requests, turnID: run.TurnID}
 	for _, line := range result.lines {
 		if strings.Contains(line, "response.completed") {
-			if strings.Contains(line, transcript.MetaField) {
-				t.Errorf("a response record has the meta: %s", line)
-			}
+			result.responses = append(result.responses, transcript.ReadMeta([]byte(line)))
+			result.responseHas = append(result.responseHas, strings.Contains(line, `"`+transcript.MetaField+`"`))
 			continue
 		}
 		for index, text := range policyTexts {
@@ -158,6 +161,20 @@ func TestRunMetadataPolicyIsExplicitAndReachesContinuations(t *testing.T) {
 				t.Errorf("%s: record %d has a MetaField = %v, want %v", name, index, got.has[index], wantMeta)
 			}
 		}
+		if len(got.responses) != 3 {
+			t.Errorf("%s: responses = %d, want 3", name, len(got.responses))
+		}
+		wantRespUI := test.options.Metadata != nil && test.options.Metadata.UIHints
+		for index, respMeta := range got.responses {
+			if got.responseHas[index] != wantRespUI {
+				t.Errorf("%s: response %d MetaField=%v, want %v", name, index, got.responseHas[index], wantRespUI)
+			}
+			if wantRespUI {
+				if respMeta.StoredAt != "" || respMeta.Settings != nil || respMeta.UI == nil || *respMeta.UI != (transcript.UIMeta{TurnID: got.turnID}) {
+					t.Errorf("%s: response %d meta = %+v (UI=%+v), want TurnID=%q", name, index, respMeta, respMeta.UI, got.turnID)
+				}
+			}
+		}
 		if strings.Contains(strings.Join(got.requests, ""), "__agent_") {
 			t.Errorf("%s: a request carries a JAD-only field", name)
 		}
@@ -209,6 +226,11 @@ func TestRunOwnsItsMetadataPolicy(t *testing.T) {
 	}
 	if got.meta[0].UI == nil || got.meta[0].UI.TurnID != "turn_1" || got.meta[0].Settings == nil || got.meta[0].Settings.ModelRef != "alias@none" {
 		t.Errorf("initiating record: %+v %+v", got.meta[0].UI, got.meta[0].Settings)
+	}
+	for index, respMeta := range got.responses {
+		if respMeta.StoredAt != "" || respMeta.Settings != nil || respMeta.UI == nil || *respMeta.UI != (transcript.UIMeta{TurnID: got.turnID}) {
+			t.Errorf("response %d lost run UI after policy reuse: %+v (UI=%+v)", index, respMeta, respMeta.UI)
+		}
 	}
 }
 
@@ -395,5 +417,167 @@ func TestInitiatingFactsAreOwnedBeforeTheAppend(t *testing.T) {
 				t.Errorf("record %d: %+v %+v", index, got.meta[index].Settings, got.meta[index].UI)
 			}
 		}
+		for index, respMeta := range got.responses {
+			if respMeta.StoredAt != "" || respMeta.Settings != nil || respMeta.UI == nil || *respMeta.UI != (transcript.UIMeta{TurnID: got.turnID}) {
+				t.Errorf("response %d: %+v (UI=%+v)", index, respMeta, respMeta.UI)
+			}
+		}
 	})
+}
+
+func TestResponseUIOnMultiRoundIncompleteAndRetryPaths(t *testing.T) {
+	prefs := transcript.MetadataPreferences{UserTimestamp: true, TurnSettings: true, UIHints: true, MaxBytes: transcript.DefaultMetaMaxBytes}
+
+	// 1. Supplied & generated TurnID across empty-first + tool call + incomplete final response,
+	// plus callback metadata-freedom.
+	for _, suppliedTurnID := range []string{"supplied-run-id", ""} {
+		dir := t.TempDir()
+		journal, err := transcript.NewJournal(filepath.Join(dir, "messages.jsonl"), transcript.DurabilityProcess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := transcript.NewTurnStore(journal, filepath.Join(dir, "staging"), transcript.TurnStoreOptions{MaxItemBytes: 1 << 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		callItem := json.RawMessage(`{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{\"query\":\"x\"}"}`)
+		streamer := &scriptedStreamer{rounds: [][]responses.Event{
+			// Round 0: empty response (no visible text, only function_call)
+			{
+				{Type: "response.output_item.done", Raw: json.RawMessage(`{"type":"response.output_item.done","output_index":0,"item":` + string(callItem) + `}`)},
+				{Type: "response.completed", Raw: json.RawMessage(`{"type":"response.completed","response":{"id":"resp-r0","status":"completed","output":[]}}`)},
+			},
+			// Round 1: another tool call
+			{
+				{Type: "response.output_item.done", Raw: json.RawMessage(`{"type":"response.output_item.done","output_index":0,"item":` + string(callItem) + `}`)},
+				{Type: "response.completed", Raw: json.RawMessage(`{"type":"response.completed","response":{"id":"resp-r1","status":"completed","output":[]}}`)},
+			},
+			// Round 2: response.incomplete terminal event normalized to response.completed
+			{
+				{Type: "response.output_item.done", Raw: json.RawMessage(`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial visible"}]}}`)},
+				{Type: "response.incomplete", Raw: json.RawMessage(`{"type":"response.incomplete","response":{"id":"resp-r2","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}}`)},
+			},
+		}}
+		runner, err := NewRunner(store, streamer, ModelSettings{Model: "gpt-test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var callbackEvents []string
+		res, err := runner.Run(context.Background(), json.RawMessage(`"go"`), RunOptions{
+			TurnID:        suppliedTurnID,
+			Metadata:      &prefs,
+			ToolCatalog:   newLookupCatalog(t),
+			MaxToolRounds: 4,
+			OnResponseCommitted: func(event json.RawMessage, _ transcript.CommitResult) {
+				callbackEvents = append(callbackEvents, string(event))
+			},
+		})
+		if err != nil {
+			t.Fatalf("supplied=%q Run() error = %v", suppliedTurnID, err)
+		}
+		if res.TurnID == "" || (suppliedTurnID != "" && res.TurnID != suppliedTurnID) {
+			t.Fatalf("res.TurnID = %q", res.TurnID)
+		}
+		if len(callbackEvents) != 3 {
+			t.Fatalf("callbacks = %d, want 3", len(callbackEvents))
+		}
+		for i, ev := range callbackEvents {
+			if strings.Contains(ev, transcript.MetaField) {
+				t.Errorf("OnResponseCommitted[%d] contains %s: %s", i, transcript.MetaField, ev)
+			}
+		}
+		if strings.Contains(string(res.Event), transcript.MetaField) {
+			t.Errorf("RunResult.Event contains %s: %s", transcript.MetaField, res.Event)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "messages.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		respCount := 0
+		for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+			if !strings.HasPrefix(line, `{"type":"response.completed"`) {
+				continue
+			}
+			respCount++
+			meta := transcript.ReadMeta([]byte(line))
+			if meta.StoredAt != "" || meta.Settings != nil || meta.UI == nil || *meta.UI != (transcript.UIMeta{TurnID: res.TurnID}) {
+				t.Errorf("supplied=%q response %d meta = %+v (UI=%+v), want TurnID=%q", suppliedTurnID, respCount, meta, meta.UI, res.TurnID)
+			}
+		}
+		if respCount != 3 {
+			t.Fatalf("supplied=%q response count = %d, want 3", suppliedTurnID, respCount)
+		}
+	}
+
+	// 2. Failed terminal event writes no completed wrapper.
+	{
+		store, journal, _ := newTestStore(t, transcript.ResponseMetadataMinimal)
+		streamer := &scriptedStreamer{rounds: [][]responses.Event{{
+			{Type: "response.failed", Raw: json.RawMessage(`{"type":"response.failed","response":{"id":"resp-fail","status":"failed","error":{"message":"boom"}}}`)},
+		}}}
+		runner, err := NewRunner(store, streamer, ModelSettings{Model: "gpt-test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runner.Run(context.Background(), json.RawMessage(`"fail"`), RunOptions{TurnID: "turn-fail", Metadata: &prefs}); err == nil {
+			t.Fatal("expected error from response.failed")
+		}
+		var lines []string
+		_ = journal.ReadLines(func(line []byte) error { lines = append(lines, string(line)); return nil })
+		for _, line := range lines {
+			if strings.Contains(line, "response.completed") {
+				t.Fatalf("failed event invented response.completed: %s", line)
+			}
+		}
+	}
+
+	// 3. Overflow retry suffix path keeps the enclosing RunOptions.TurnID, never the retry staging ID.
+	{
+		store, journal, _ := newAutomaticCompactionStore(t, "")
+		appendOlderCompactionTurn(t, store, journal)
+		streamer := &scriptedStreamer{errs: []error{errOverflow}, rounds: [][]responses.Event{nil, finalAnswerRound("recovered", 10)}}
+		runner, err := NewRunner(store, streamer, ModelSettings{Model: "gpt-test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var calls []overflowCall
+		res, err := runner.Run(context.Background(), json.RawMessage(`"retry"`), RunOptions{
+			TurnID:              "turn-overflow-ui",
+			Metadata:            &prefs,
+			AutomaticCompaction: overflowCompaction(true, 1, &calls),
+		})
+		if err != nil {
+			t.Fatalf("overflow Run() error = %v", err)
+		}
+		var lastResponse []byte
+		_ = journal.ReadLines(func(line []byte) error {
+			if bytes.HasPrefix(line, []byte(`{"type":"response.completed"`)) {
+				lastResponse = append([]byte(nil), line...)
+			}
+			return nil
+		})
+		meta := transcript.ReadMeta(lastResponse)
+		if meta.UI == nil || *meta.UI != (transcript.UIMeta{TurnID: res.TurnID}) || res.TurnID != "turn-overflow-ui" {
+			t.Fatalf("overflow response meta = %+v (UI=%+v), res.TurnID=%q", meta, meta.UI, res.TurnID)
+		}
+	}
+
+	// 4. Direct runResponse caller without a known RunOptions.TurnID omits overlay rather than using staging turnID.
+	{
+		store, journal, _ := newTestStore(t, transcript.ResponseMetadataMinimal)
+		streamer := &scriptedStreamer{rounds: [][]responses.Event{finalAnswerRound("direct", 1)}}
+		runner, err := NewRunner(store, streamer, ModelSettings{Model: "gpt-test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runner.runResponse(context.Background(), json.RawMessage(`{}`), 1, 1, "stage-only-id", RunOptions{Metadata: &prefs}); err != nil {
+			t.Fatalf("direct runResponse error = %v", err)
+		}
+		_ = journal.ReadLines(func(line []byte) error {
+			if strings.Contains(string(line), transcript.MetaField) {
+				t.Fatalf("direct runResponse without TurnID wrote meta: %s", line)
+			}
+			return nil
+		})
+	}
 }

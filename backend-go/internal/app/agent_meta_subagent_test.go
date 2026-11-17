@@ -42,11 +42,18 @@ func TestSubagentChildTranscriptInheritsTheRecordingPolicy(t *testing.T) {
 			t.Fatalf("%s: run did not complete:\n%s", name, body)
 		}
 		var children []metaRecord
+		var childResponses []metaRecord
 		err := filepath.WalkDir(f.toolDir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() || entry.Name() != "messages.jsonl" {
 				return err
 			}
-			children = append(children, recordsWith(metaRecords(t, path), "look around")...)
+			allChild := metaRecords(t, path)
+			children = append(children, recordsWith(allChild, "look around")...)
+			for _, rec := range allChild {
+				if strings.HasPrefix(rec.line, `{"type":"response.completed"`) {
+					childResponses = append(childResponses, rec)
+				}
+			}
 			return nil
 		})
 		if err != nil {
@@ -74,9 +81,34 @@ func TestSubagentChildTranscriptInheritsTheRecordingPolicy(t *testing.T) {
 		}
 		checkMeta(t, name+" child", children[0], test.stamped, want("openai/child"), childUI)
 		checkMeta(t, name+" parent", parent[0], test.stamped, want("openai/parent"), parentUI)
+		parentResponses := 0
 		for _, record := range parent[1:] {
+			if strings.HasPrefix(record.line, `{"type":"response.completed"`) {
+				parentResponses++
+				if record.has != test.ui {
+					t.Errorf("%s: parent response %d MetaField=%v, want %v: %s", name, parentResponses, record.has, test.ui, record.line)
+				}
+				if test.ui && (record.meta.StoredAt != "" || record.meta.Settings != nil || record.meta.UI == nil || *record.meta.UI != (transcript.UIMeta{TurnID: parentUI.TurnID})) {
+					t.Errorf("%s: parent response %d meta = %+v (UI=%+v), want TurnID=%q", name, parentResponses, record.meta, record.meta.UI, parentUI.TurnID)
+				}
+				continue
+			}
 			if record.has {
-				t.Errorf("%s: parent record after the input has %s: %s", name, transcript.MetaField, record.line)
+				t.Errorf("%s: non-response parent record after the input has %s: %s", name, transcript.MetaField, record.line)
+			}
+		}
+		if parentResponses != 2 {
+			t.Fatalf("%s: parent response records = %d, want 2", name, parentResponses)
+		}
+		if len(childResponses) != 2 {
+			t.Fatalf("%s: child response records = %d, want 2", name, len(childResponses))
+		}
+		for index, record := range childResponses {
+			if record.has != test.ui {
+				t.Errorf("%s: child response %d MetaField=%v, want %v: %s", name, index, record.has, test.ui, record.line)
+			}
+			if test.ui && (record.meta.StoredAt != "" || record.meta.Settings != nil || record.meta.UI == nil || record.meta.UI.TurnID == "" || record.meta.UI.TurnID == parentUI.TurnID || record.meta.UI.ClientMessageID != "" || record.meta.UI.Kind != "") {
+				t.Errorf("%s: child response %d meta = %+v (UI=%+v), parent=%q", name, index, record.meta, record.meta.UI, parentUI.TurnID)
 			}
 		}
 	}

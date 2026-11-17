@@ -257,9 +257,32 @@ func TestOwnersOfOneTranscriptRecordWithTheirOwnPolicy(t *testing.T) {
 		}
 		checkMeta(t, want.text, found[0], want.stamped, want.settings, want.ui)
 	}
+	respCount := 0
+	respHas := make([]bool, 0, 5)
 	for _, record := range records {
+		if strings.HasPrefix(record.line, `{"type":"response.completed"`) {
+			respCount++
+			respHas = append(respHas, record.has)
+			if record.meta.StoredAt != "" || record.meta.Settings != nil {
+				t.Errorf("response %d has user-only meta: %+v: %s", respCount, record.meta, record.line)
+			}
+			if record.has && (record.meta.UI == nil || record.meta.UI.TurnID == "" || record.meta.UI.ClientMessageID != "" || record.meta.UI.Kind != "") {
+				t.Errorf("response %d invalid ui meta %+v: %s", respCount, record.meta.UI, record.line)
+			}
+			continue
+		}
 		if !record.user && record.has {
-			t.Errorf("a record that is not a user message has %s: %s", transcript.MetaField, record.line)
+			t.Errorf("a record that is neither user nor response has %s: %s", transcript.MetaField, record.line)
+		}
+	}
+	// r1 (on), c1 (on), r2 (64B cap too small for generated 32-char turn ID), r3 (off), c2 (on).
+	wantRespHas := []bool{true, true, false, false, true}
+	if respCount != len(wantRespHas) {
+		t.Fatalf("response records = %d, want %d", respCount, len(wantRespHas))
+	}
+	for i, want := range wantRespHas {
+		if respHas[i] != want {
+			t.Errorf("response %d MetaField=%v, want %v", i, respHas[i], want)
 		}
 	}
 }
@@ -320,6 +343,19 @@ func TestContinuationsRecordWithTheRunsOwnPolicy(t *testing.T) {
 				t.Fatalf("stamped=%v %q: %d records", test.stamped, text, len(found))
 			}
 			checkMeta(t, label(text), found[0], test.stamped, nil, ui)
+		}
+		respCount := 0
+		for _, record := range records {
+			if !strings.HasPrefix(record.line, `{"type":"response.completed"`) {
+				continue
+			}
+			respCount++
+			if !record.has || record.meta.StoredAt != "" || record.meta.Settings != nil || record.meta.UI == nil || *record.meta.UI != (transcript.UIMeta{TurnID: stopTurnID}) {
+				t.Errorf("%s response %d meta = %+v (UI=%+v), want TurnID=%q", test.turnID, respCount, record.meta, record.meta.UI, stopTurnID)
+			}
+		}
+		if respCount != 2 {
+			t.Fatalf("%s responses = %d, want 2", test.turnID, respCount)
 		}
 	}
 }

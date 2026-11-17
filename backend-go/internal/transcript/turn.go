@@ -363,7 +363,7 @@ func (t *ResponseTurn) PartialContentPath() string {
 // matching response committed just before). Recovery checks the whole file
 // instead; see duplicateCheck.
 func (t *ResponseTurn) Commit(event []byte) (CommitResult, error) {
-	return t.CommitWithObserver(event, nil)
+	return t.CommitWithOptions(event, ResponseCommitOptions{}, nil)
 }
 
 // CommitWithObserver runs observer after the canonical transcript append and
@@ -371,6 +371,13 @@ func (t *ResponseTurn) Commit(event []byte) (CommitResult, error) {
 // observer is UI-only: a panic is contained and leaves staging for recovery,
 // because the transcript append is already the point of no return.
 func (t *ResponseTurn) CommitWithObserver(event []byte, observer func(CommitResult)) (CommitResult, error) {
+	return t.CommitWithOptions(event, ResponseCommitOptions{}, observer)
+}
+
+// CommitWithOptions is CommitWithObserver with the caller's explicit value-only
+// response metadata policy and enclosing run ID. Zero options write no trailing
+// response overlay and never inherit store-level user defaults.
+func (t *ResponseTurn) CommitWithOptions(event []byte, options ResponseCommitOptions, observer func(CommitResult)) (CommitResult, error) {
 	if t == nil {
 		return CommitResult{}, errors.New("response turn is not initialized")
 	}
@@ -383,6 +390,7 @@ func (t *ResponseTurn) CommitWithObserver(event []byte, observer func(CommitResu
 	if err != nil {
 		return CommitResult{}, err
 	}
+	plan.suffix = completionSuffix(options)
 	if t.manifest.ResponseID != "" && plan.responseID != "" && t.manifest.ResponseID != plan.responseID {
 		return CommitResult{}, errors.New("response ID does not match the active turn")
 	}
