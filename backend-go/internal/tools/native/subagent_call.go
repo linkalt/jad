@@ -21,6 +21,9 @@ import (
 // to block_ms for it; a call without a task lists the agents. Waiting for, inspecting and
 // stopping a run that outlived its call belong to the async tool.
 func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+	if !s.normalizeAndValidateTags(arguments) {
+		return tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
+	}
 	task, _ := arguments["task"].(string)
 	task = strings.TrimSpace(task)
 	if task == "" {
@@ -101,6 +104,9 @@ func (s *subagentTool) startRun(ctx context.Context, callID, task string, argume
 
 // startRunFrom starts a run; a resume passes the run it continues in from.
 func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, arguments map[string]any, execution tools.ExecutionContext, from resumeStart) (string, error) {
+	if !s.normalizeAndValidateTags(arguments) {
+		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
+	}
 	if from.from != "" {
 		arguments = withAgent(arguments, from.agent)
 	}

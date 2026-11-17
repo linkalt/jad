@@ -5631,3 +5631,44 @@ the existing canonical same-profile exception. Same-workspace shared catalog
 paths are eligible. These are intentional omission boundaries, not unresolved
 gaps. No configuration/schema, model selection, provider request, fallback,
 transcript envelope, budget, queue or cancellation behavior changes.
+
+## Subagent tags schema contract baseline coverage (T-025, Go, 2026-11-17)
+
+**R1 — schema-contract baseline coverage gap closed with measured evidence.**
+The initial Step-3 affected-package check exposed four catalog-registry hash
+expectations and the child-catalog golden beyond the original seven app mirrors.
+Decider authorized these narrowly derived baselines and this entry in
+`tmp/T-025/decider_review_4.md`, retaining every ordering, membership, cache and
+repeat-identity contract; no production fingerprint algorithm change is allowed.
+
+A detached control at accepted Step-2 revision
+`f3ff9cc67036cd2ba06a18e961228478e0fdaa8d` with only the authoritative and shipped
+sample tags schema additions produces byte-identical complete outputs to the
+Step-3 implementation: four ordered catalog shapes, separate incremental and
+assembled child goldens, and 112 fingerprint/catalog input captures. The original
+control passes the existing contracts. All four new full-catalog hashes follow
+only from the exact additive property. The 481-line child golden changes only
+38 configuration fingerprints, 19 whole-route hashes and 19 subagent-definition
+hashes; both builders agree. All other bytes and identity invariants are retained.
+
+Fingerprints hash the agent configuration and the base catalog's RouteDefinitions,
+not per-call tags. The base catalog retains the nested subagent definition even
+when the child at maximum depth receives the leaf catalog. Consequently those
+leaf runs' configuration fingerprints also change while their actual leaf
+catalogs stay unchanged. Agents without subagent in their base catalog keep their
+fingerprints. No per-call metadata was added to fingerprint inputs or masked.
+
+After a clean full review, the required native/app package check passed without
+update flags (native 138.641s; app 90.617s). The identical baseline/change CLI
+scenario retains byte-equal untagged session messages (2553 bytes), child messages
+(1382 bytes) and stdout (24 bytes); tool definitions differ only by the additive
+property. Seven app-mirror checks, native derivation proof, gofmt, diff and reviewed
+revision checks passed. No implementation gap or new authorization is pending
+for these baseline deltas. No check or assertion was waived.
+
+This closure entry is documentation-only; a new closing full review and repeated
+final checks must still precede the authorized explicit-path Step-3 commit.
+Complete isolated-control proof, check results and commit evidence are retained
+under `tmp/T-025/evidence_step_3_rework/` and
+`tmp/T-025/executor_handoff_4.md`. Step acceptance remains Decider's decision;
+later metadata lifecycle/remote/UI steps are not covered by this closure.
