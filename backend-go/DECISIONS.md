@@ -6012,3 +6012,38 @@ or frontend changes.
   ordering. Steering-disabled runs emit no `steer_state` traffic.
 - Tests: `httpapi/input_notifications_test.go`, `httpapi/integration_test.go` (updated exact
   real-runner event sequence to include `input`).
+
+## Allowlisted historical metadata projection (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D12; Step 11, dispatched by
+`tmp/T-027/decider_review_13.md` with S11-I1). Replaces the pre-projection ignore-all
+contract in `internal/webui` with a typed, privacy-restricted projection over the existing
+`__agent_meta` codec (`transcript.DecodeMeta`, fixed `MetaEnvelopeMaxBytes` = 65536 ceiling),
+timestamp fallback, and live `StreamingRun` turn correlation.
+
+- **Allowlisted projection & privacy.** `webui.Message` adds optional `UI` (`json:"ui,omitempty"`:
+  `turnId`, `clientMessageId`, `kind`) and `Settings` (`json:"settings,omitempty"`: `version`,
+  `scope`, optional `reasoning.effort`, optional `mode`). Visible user records project all three
+  `ui` fields independently and allowlisted `settings`; completed responses project `ui.turnId`
+  only (never `clientMessageId` or `kind`); standalone tool outputs acquire no `ui`, `settings`,
+  or `stored_at` fallback. Supported `ui` objects with no usable fields are omitted (`nil`,
+  never `{}`). Private/provenance fields (`model_ref`, `profile`, `model_path`, `modelid`,
+  `provider`, `app_version`), unknown keys, and unsupported versions/scopes are never projected
+  or looked up from disk/config/network.
+- **Timestamp precedence & failure isolation.** User records preserve `created_at` whenever
+  the JSON key is present (including `null`, empty, or malformed values) and fall back to
+  validated `stored_at` via the existing local formatter only when `created_at` is absent.
+  Response records keep `response.created_at`/`fields.created_at` only. Sibling parts and
+  individual fields fail independently as absent without hiding valid history.
+- **Conservative aggregation & live correlation.** Existing turn/tool/steer/stop-hook grouping
+  is unchanged. Empty/non-rendered responses neither seed nor invalidate rows. Aggregated
+  multi-step assistant rows retain `ui` or `settings` independently only when every
+  render-bearing response contributor agrees on the sanitized projection; any missing or
+  conflicting contributor clears only that field permanently for that aggregate.
+  `StreamingRun.Message` sets `ui.turnId` from its known nonempty server run ID without
+  reconstructing `settings`; `webui.Increments` falls back to `ui.message` if `UI` or
+  `Settings` changes, and `httpapi.cloneStreamMessage` deep-copies `UI` and `Settings`.
+- **Consumers.** `app` snapshot/history/single-message/fork/subagent paths reuse
+  `webui.NormalizeTranscript` with no raw-object bypass.
+- Tests: `webui/agent_meta_test.go` (replaces `TestNormalizeTranscriptIgnoresAgentMeta`),
+  `httpapi/agent_meta_projection_test.go`, `app/agent_meta_projection_test.go`.

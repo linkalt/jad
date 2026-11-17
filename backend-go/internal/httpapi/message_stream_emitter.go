@@ -181,5 +181,17 @@ func cloneStreamMessage(message webui.Message) webui.Message {
 		value.Draft = append(json.RawMessage(nil), message.Pending.Draft...)
 		message.Pending = &value
 	}
+	if message.UI != nil {
+		value := *message.UI
+		message.UI = &value
+	}
+	if message.Settings != nil {
+		value := *message.Settings
+		if value.Reasoning != nil {
+			reasoning := *value.Reasoning
+			value.Reasoning = &reasoning
+		}
+		message.Settings = &value
+	}
 	return message
 }

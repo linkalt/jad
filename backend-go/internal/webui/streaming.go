@@ -316,6 +316,9 @@ func (r *StreamingRun) Message(status string) Message {
 		Status:           status,
 		ReasoningContent: reasoning,
 	}
+	if r.id != "" {
+		message.UI = &MessageUI{TurnID: r.id}
+	}
 	steps := make([]Step, 0, len(r.steps))
 	for _, step := range r.steps {
 		if step.EndPart > step.StartPart {

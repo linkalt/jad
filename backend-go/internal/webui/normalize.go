@@ -81,18 +81,21 @@ func normalizeTranscript(records []TranscriptRecord, onToolResult func(messageID
 		if timestamp == "" {
 			timestamp = timestampFromRaw(fields["created_at"])
 		}
+		meta := decodeRecordMeta(fields)
+		ui := projectAssistantUI(meta.UI)
+		settings := projectSettings(meta.Settings)
 		if hasToolCall(parts) {
-			state.addResponseWithTools(id, stepID, timestamp, parts, entry)
+			state.addResponseWithTools(id, stepID, timestamp, parts, entry, ui, settings)
 			continue
 		}
 		if state.activeToolMessage >= 0 && hasMessageToolCall(state.messages[state.activeToolMessage]) {
-			state.appendResponseStep(stepID, parts, false)
+			state.appendResponseStep(stepID, parts, false, ui, settings)
 			state.toolMessages = make(map[string]int)
 			state.activeToolMessage = -1
 			state.activeStepID = ""
 			continue
 		}
-		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: parts, Status: "complete"}
+		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: parts, Status: "complete", UI: ui, Settings: settings}
 		setCursor(&message, entry)
 		message.Text, message.ReasoningContent = FieldsFromParts(parts)
 		state.messages = append(state.messages, message)
@@ -137,9 +140,9 @@ func (s *reducerState) addToolResult(callID string, part Part, entry TranscriptR
 	}
 }
 
-func (s *reducerState) addResponseWithTools(id, stepID, timestamp string, parts []Part, entry TranscriptRecord) {
+func (s *reducerState) addResponseWithTools(id, stepID, timestamp string, parts []Part, entry TranscriptRecord, ui *MessageUI, settings *MessageSettings) {
 	if s.activeToolMessage < 0 || s.activeToolMessage >= len(s.messages) {
-		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: append([]Part(nil), parts...), Status: "complete"}
+		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: append([]Part(nil), parts...), Status: "complete", UI: ui, Settings: settings}
 		setCursor(&message, entry)
 		message.Text, message.ReasoningContent = FieldsFromParts(message.Parts)
 		s.messages = append(s.messages, message)
@@ -152,7 +155,7 @@ func (s *reducerState) addResponseWithTools(id, stepID, timestamp string, parts 
 		}
 		return
 	}
-	s.appendResponseStep(stepID, parts, true)
+	s.appendResponseStep(stepID, parts, true, ui, settings)
 	for _, part := range parts {
 		if part.Type == "tool_call" {
 			s.toolMessages[part.CallID] = s.activeToolMessage
@@ -160,12 +163,18 @@ func (s *reducerState) addResponseWithTools(id, stepID, timestamp string, parts 
 	}
 }
 
-func (s *reducerState) appendResponseStep(stepID string, parts []Part, hasTools bool) {
+func (s *reducerState) appendResponseStep(stepID string, parts []Part, hasTools bool, ui *MessageUI, settings *MessageSettings) {
 	index := s.activeToolMessage
 	if index < 0 || index >= len(s.messages) {
 		return
 	}
 	message := s.messages[index]
+	if message.UI != nil && !messageUIEqual(message.UI, ui) {
+		message.UI = nil
+	}
+	if message.Settings != nil && !messageSettingsEqual(message.Settings, settings) {
+		message.Settings = nil
+	}
 	start := len(message.Parts)
 	previousSteps := message.Steps
 	if previousSteps == nil {
@@ -194,12 +203,21 @@ func userMessage(fields map[string]json.RawMessage, key string, entry Transcript
 	if !visible {
 		return nil
 	}
+	meta := decodeRecordMeta(fields)
+	var timestamp string
+	if createdAt, hasCreatedAt := fields["created_at"]; hasCreatedAt {
+		timestamp = timestampFromRaw(createdAt)
+	} else if meta.StoredAt != "" {
+		timestamp = timestampFromString(meta.StoredAt)
+	}
 	message := Message{
 		ID:        "session-user-" + key,
 		Sender:    "user",
 		Text:      text,
-		Timestamp: timestampFromRaw(fields["created_at"]),
+		Timestamp: timestamp,
 		Parts:     []Part{{Type: "text", Text: text, Images: images, Files: files}},
+		UI:        projectUserUI(meta.UI),
+		Settings:  projectSettings(meta.Settings),
 	}
 	setCursor(&message, entry)
 	return &message
@@ -576,6 +594,13 @@ func timestampFromRaw(raw json.RawMessage) string {
 	}
 	var value string
 	if json.Unmarshal(raw, &value) != nil || value == "" {
+		return ""
+	}
+	return timestampFromString(value)
+}
+
+func timestampFromString(value string) string {
+	if value == "" {
 		return ""
 	}
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.000Z07:00", "2006-01-02"} {

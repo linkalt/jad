@@ -78,17 +78,42 @@ type Interaction struct {
 	ExtendMS     int64           `json:"extend_ms"`
 }
 
+// MessageUI holds optional allowlisted UI correlation hints projected from __agent_meta.ui
+// or live run identity.
+type MessageUI struct {
+	TurnID          string `json:"turnId,omitempty"`
+	ClientMessageID string `json:"clientMessageId,omitempty"`
+	Kind            string `json:"kind,omitempty"`
+}
+
+// MessageSettingsReasoning holds optional structured reasoning controls for MessageSettings.
+type MessageSettingsReasoning struct {
+	Effort string `json:"effort"`
+}
+
+// MessageSettings holds the allowlisted per-turn settings projection from __agent_meta.settings.
+// Local provenance and identity fields (model_ref, profile, model_path, modelid, provider,
+// app_version) are intentionally omitted.
+type MessageSettings struct {
+	Version   int                       `json:"version"`
+	Scope     string                    `json:"scope"`
+	Reasoning *MessageSettingsReasoning `json:"reasoning,omitempty"`
+	Mode      string                    `json:"mode,omitempty"`
+}
+
 type Message struct {
-	ID               string       `json:"id"`
-	Sender           string       `json:"sender"`
-	Text             string       `json:"text"`
-	Timestamp        string       `json:"timestamp"`
-	Parts            []Part       `json:"parts"`
-	Steps            []Step       `json:"steps,omitempty"`
-	Status           string       `json:"status,omitempty"`
-	ReasoningContent string       `json:"reasoningContent,omitempty"`
-	Cursor           *int64       `json:"cursor,omitempty"`
-	Pending          *Interaction `json:"pending,omitempty"`
+	ID               string           `json:"id"`
+	Sender           string           `json:"sender"`
+	Text             string           `json:"text"`
+	Timestamp        string           `json:"timestamp"`
+	Parts            []Part           `json:"parts"`
+	Steps            []Step           `json:"steps,omitempty"`
+	Status           string           `json:"status,omitempty"`
+	ReasoningContent string           `json:"reasoningContent,omitempty"`
+	Cursor           *int64           `json:"cursor,omitempty"`
+	Pending          *Interaction     `json:"pending,omitempty"`
+	UI               *MessageUI       `json:"ui,omitempty"`
+	Settings         *MessageSettings `json:"settings,omitempty"`
 }
 
 // TokenUsage contains token counts reported by one or more Responses.
@@ -236,7 +261,11 @@ func FieldsFromParts(parts []Part) (text, reasoningContent string) {
 // Increments compares two streaming snapshots and returns the smallest
 // frontend-compatible updates, falling back to a complete ui.message event.
 func Increments(previous, next Message) []StreamEvent {
-	if previous.ID != next.ID || previous.Status != next.Status || !stepsEqual(previous.Steps, next.Steps) || len(next.Parts) < len(previous.Parts) {
+	if previous.ID != next.ID || previous.Status != next.Status ||
+		!stepsEqual(previous.Steps, next.Steps) ||
+		!messageUIEqual(previous.UI, next.UI) ||
+		!messageSettingsEqual(previous.Settings, next.Settings) ||
+		len(next.Parts) < len(previous.Parts) {
 		return []StreamEvent{{Name: "ui.message", Data: map[string]any{"message": next}}}
 	}
 	changed := 0
@@ -315,6 +344,26 @@ func stepsEqual(a, b []Step) bool {
 		}
 	}
 	return true
+}
+
+func messageUIEqual(a, b *MessageUI) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func messageSettingsEqual(a, b *MessageSettings) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if a.Version != b.Version || a.Scope != b.Scope || a.Mode != b.Mode {
+		return false
+	}
+	if a.Reasoning == b.Reasoning {
+		return true
+	}
+	return a.Reasoning != nil && b.Reasoning != nil && *a.Reasoning == *b.Reasoning
 }
 
 func appendedText(previous, next Part) (string, bool) {
