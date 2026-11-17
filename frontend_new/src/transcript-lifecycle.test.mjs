@@ -1205,3 +1205,30 @@ test('quiet-stream poll dispatch ends only the matching turn of a non-focused pr
   assert.deepEqual(planQuietStreamTerminals([['x', 't-x']], () => undefined), []);
   refresh.dispose();
 });
+
+test('terminal presentation op: emitted once, when an attempt terminal is first recorded and before its refresh request; repeats, upgrades, stale attempts and missing views emit nothing', () => {
+  const view = 'root:s1';
+  const events = [];
+  const lifecycle = createTranscriptLifecycle({
+    isViewRetained: key => key === view,
+    onRequestRefresh: key => events.push(`refresh:${key}`),
+    onPendingInputs: op => events.push(op.kind === 'terminal' ? `terminal:${op.viewKey}:${op.attemptId}` : op.kind),
+  });
+  assert.equal(lifecycle.noteRunTerminal(view, 1, {outcome: 'completed', retainPartialContent: false}).applied, false);
+  const first = lifecycle.beginRunAttempt(view, {kind: 'submit'}).attemptId;
+  lifecycle.bindRunTurnId(view, first, 'turn-1');
+  events.length = 0;
+  lifecycle.noteRunTerminal(view, first, {outcome: 'completed', retainPartialContent: false});
+  assert.deepEqual(events, [`terminal:${view}:${first}`, `refresh:${view}`]);
+  events.length = 0;
+  lifecycle.noteRunTerminal(view, first, {outcome: 'aborted', retainPartialContent: true});
+  lifecycle.noteRunTerminal(view, first, {outcome: 'completed', retainPartialContent: false, serverEnded: true});
+  lifecycle.confirmRunServerEnd(view, 'turn-1');
+  assert.equal(events.some(event => event.startsWith('terminal:')), false);
+  const second = lifecycle.beginRunAttempt(view, {kind: 'submit'}).attemptId;
+  events.length = 0;
+  lifecycle.noteRunTerminal(view, first, {outcome: 'completed', retainPartialContent: false});
+  assert.deepEqual(events, []);
+  assert.equal(noteDetachedRunTerminal(lifecycle, new Map(), view, {outcome: 'unknown'}), true);
+  assert.deepEqual(events.filter(event => event.startsWith('terminal:')), [`terminal:${view}:${second}`]);
+});

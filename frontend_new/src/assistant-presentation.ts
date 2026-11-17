@@ -18,6 +18,12 @@
  *   (`canHandoffLiveAssistantToCanonical`). A new attempt, reset or disposal replaces/clears it.
  * - `revision` counts content changes; `settledRevision` is the revision a full non-streaming message set.
  *   Any later delta/part makes the settlement (and its `responseIds`) stale until the next full message.
+ * - `terminalRevision` is the revision the lifecycle's terminal for this attempt witnessed (its `terminal` op,
+ *   emitted once when the terminal is first recorded, in updater order after the content it ended on). A clean
+ *   terminal permits the terminal-only handoff for that revision only: any later delta, part or full message
+ *   is content the terminal never saw, so it counts as uncommitted partial content and only whole-live
+ *   coverage of its own settled revision can retire it. Server-end confirmation, publication, render and
+ *   list/page/hydration writes never stamp or refresh this permission.
  */
 
 import {
@@ -42,6 +48,8 @@ export interface AssistantPresentation {
   readonly revision: number;
   /** Revision set by a full non-streaming message; equal to `revision` only while nothing changed since. */
   readonly settledRevision?: number;
+  /** Revision the attempt's recorded terminal witnessed; equal to `revision` only while nothing changed since. */
+  readonly terminalRevision?: number;
   /** `message` is the presentation-only notice of a run that completed without text; it has no provenance. */
   readonly notice?: true;
 }
@@ -129,7 +137,10 @@ function withContent(record: AssistantPresentation, message: WebUiMessage, settl
   };
 }
 
-/** The lifecycle's own ownership ops: a new attempt replaces the record, reset/disposal removes it. */
+/**
+ * The lifecycle's own ops: a new attempt replaces the record, reset/disposal removes it, and the attempt's
+ * first recorded terminal stamps the revision it witnessed.
+ */
 export function applyLifecycleOpToAssistant(
   state: AssistantPresentationState,
   op: PendingPresentationOp,
@@ -144,6 +155,14 @@ export function applyLifecycleOpToAssistant(
         message: null,
         revision: 0,
       });
+    case 'terminal': {
+      // First record only: the lifecycle records one terminal per attempt, and nothing re-arms the permission.
+      const record = owned(state, op.viewKey, op.attemptId);
+      if (record === undefined || record.terminalRevision !== undefined) {
+        return state;
+      }
+      return withRecord(state, op.viewKey, {...record, terminalRevision: record.revision});
+    }
     default:
       return state;
   }
@@ -170,11 +189,13 @@ export function shouldRetireAssistantPresentation(
       hasUnrepresentedActiveContent: !settled,
       ownedTurnId: record.turnId ?? null,
     });
+  // Content the terminal did not witness is unproven by it, whatever its clean flag says.
+  const witnessed = record.terminalRevision === record.revision;
   return canHandoffLiveAssistantToCanonical({
     postTerminalSnapshotApplied: op.satisfiesServerEndBarrier,
     outcome: terminal.outcome,
     // A notice stands for no content at all, so nothing of it can be lost.
-    hasUncommittedPartialContent: record.notice !== true && terminal.retainPartialContent,
+    hasUncommittedPartialContent: record.notice !== true && (terminal.retainPartialContent || !witnessed),
     coveredByCanonical: covered,
   }).shouldRetireLiveMessage;
 }

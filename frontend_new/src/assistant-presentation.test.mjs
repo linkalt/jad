@@ -6,8 +6,12 @@ import {after, test} from 'node:test';
 // (attempts, terminals, server-end barriers; its `onPendingInputs` ops also own the assistant presentation),
 // `executeTranscriptSnapshot` with deferred fetches, the pure presentation updaters and render selector of
 // `assistant-presentation.ts`, the Step 16 pending overlays, and the real api.ts stream functions over a
-// mocked fetch. React updaters are queued and run only on `flushReact`. App's stream callbacks and
-// `.then/.catch/.finally` glue is mirrored (`runStream`); the source assertions at the end tie it to App.
+// mocked fetch. React updaters are queued and run only on `flushReact`.
+// App's actual stream settlement (`isOwnedStreamCallback` and the `.then/.catch/.finally` callbacks of the
+// submit and attach chains) and its actual `detachRun` callback are executed unchanged from the current
+// App.tsx (`app-callback-harness.mjs`) over the harness's refs and setters. The per-frame stream callbacks
+// (onRun/onMessage/onDelta/onPart/onCompleted) and the snapshot commit are mirrored; the source assertions
+// at the end tie those to App. None of this is a mounted React or browser test.
 
 const originalFetch = globalThis.fetch;
 const responses = [];
@@ -20,7 +24,7 @@ after(() => {
   globalThis.fetch = originalFetch;
 });
 
-const {attachSessionRun, runStreamFailureTerminal, stopSessionRun, streamSessionRun} = await import('./api.ts');
+const {RunStartRejectedError, attachSessionRun, runStreamFailureTerminal, stopSessionRun, streamSessionRun} = await import('./api.ts');
 const {
   absenceConfirmsEstablishedRun,
   captureEstablishedRun,
@@ -33,7 +37,9 @@ const {
   settledSubmitServerEnded,
 } = await import('./transcript-lifecycle.ts');
 const {stopRunAfterConfirmation} = await import('./stop-run.ts');
-const {isRunOutcomeUnknown} = await import('./activity-notifications.ts');
+const {isRunOutcomeUnknown, runOutcomeUnknownNotification} = await import('./activity-notifications.ts');
+const {loadAppRunCallbacks} = await import('./app-callback-harness.mjs');
+const appCallbacks = await loadAppRunCallbacks();
 const {
   EMPTY_PENDING_PRESENTATION,
   applyPendingPresentationOp,
@@ -207,34 +213,110 @@ function createAppHarness(viewKeys = [VIEW]) {
     ];
   };
   const record = viewKey => react.assistant[viewKey];
-  return {lifecycle, react, queue, flushReact, presentAssistant, setThreads, snapshot, applySnapshot, rendered, record, refreshes, retained};
+  // App's refs and resource setters as the actual run-release callbacks consume them. `resources` records
+  // what a release did: the run slot (`runAbortRefs`), running flag, interaction/wait clearing and the
+  // session-list refresh a finalized view requests.
+  const runAbortRefs = {current: new Map()};
+  const attachedRunViewKeysRef = {current: new Set()};
+  const attachedTurnRefs = {current: new Map()};
+  const activeRunTurnRefs = {current: new Map()};
+  const resources = {running: new Map(), released: [], notifications: [], sessionRefreshes: 0};
+  const appScope = {
+    lifecycle,
+    transcriptLifecycleRef: {current: lifecycle},
+    activeViewKeyRef: {current: viewKeys[0]},
+    runAbortRefs,
+    attachedRunViewKeysRef,
+    attachedTurnRefs,
+    activeRunTurnRefs,
+    refreshSessionsRef: {
+      current: () => {
+        resources.sessionRefreshes += 1;
+      },
+    },
+    presentAssistant,
+    setAssistantPresentationByView: updater =>
+      queue.push(() => {
+        react.assistant = updater(react.assistant);
+      }),
+    clearRunInteraction: key => resources.released.push(`interaction:${key}`),
+    clearInteractionUiForView: key => resources.released.push(`interactionUi:${key}`),
+    clearWaitControlsForView: key => resources.released.push(`waits:${key}`),
+    setRunRunningForView: (key, running) => resources.running.set(key, running),
+    recordNotification: notification => resources.notifications.push(notification),
+    updateViewSessionRecord: () => {},
+    messageTime: () => 't',
+    noteDetachedRunTerminal,
+    settleRunCleanup,
+    settledSubmitServerEnded,
+    isRunOutcomeUnknown,
+    runOutcomeUnknownNotification,
+    runStreamFailureTerminal,
+    RunStartRejectedError,
+  };
+  /** App's actual `detachRun` callback. */
+  const detachRun = (viewKey, options) => appCallbacks.detachRun(appScope).detachRun(viewKey, options);
+  return {
+    lifecycle,
+    react,
+    queue,
+    flushReact,
+    presentAssistant,
+    setThreads,
+    snapshot,
+    applySnapshot,
+    rendered,
+    record,
+    refreshes,
+    retained,
+    appScope,
+    runAbortRefs,
+    activeRunTurnRefs,
+    resources,
+    detachRun,
+  };
 }
 
 /**
- * App's submitMessage/attachToRun around one real api.ts stream: begin the attempt, gate every callback
- * on controller + attempt ownership, route live frames through the owned presentation, settle with the
- * same terminal classification, and release the controller in `finally` without touching the content.
+ * App's submitMessage/attachToRun around one real api.ts stream: begin the attempt, take the view's run slot,
+ * route live frames (mirrored per-frame callbacks) through the owned presentation, and settle with App's
+ * actual `isOwnedStreamCallback` and `.then/.catch/.finally` callbacks.
  */
-function runStream(app, kind, {viewKey = VIEW, turnId = 'turn-1', withInput = false} = {}) {
+function runStream(app, kind, {viewKey = VIEW, turnId = 'turn-1', withInput = false, title = 'Session'} = {}) {
   const lifecycle = app.lifecycle;
   const {attemptId} = lifecycle.beginRunAttempt(viewKey, kind === 'attach' ? {kind, turnId} : {kind});
+  const inputAction = createPendingInputAction();
   if (kind === 'submit' && withInput) {
-    const action = createPendingInputAction();
     lifecycle.enqueuePendingInput(viewKey, attemptId, {
       origin: 'initiating',
-      localId: action.localId,
-      message: {id: action.localId, sender: 'user', text: 'question', timestamp: 't'},
+      localId: inputAction.localId,
+      message: {id: inputAction.localId, sender: 'user', text: 'question', timestamp: 't'},
       anchor: pendingAnchorFor(app.react.threads[viewKey], app.react.assistant[viewKey]?.message != null),
     });
   }
   const controller = new AbortController();
   openRuns.add(controller);
-  const owns = () => !controller.signal.aborted && lifecycle.isAttemptCurrent(viewKey, attemptId);
+  // App: the controller takes the view's run slot and the view runs before the stream starts.
+  app.runAbortRefs.current.set(viewKey, controller);
+  app.resources.running.set(viewKey, true);
+  const settlement = (kind === 'attach' ? appCallbacks.attachChain : appCallbacks.submitChain)({
+    ...app.appScope,
+    sessionId: viewKey,
+    attemptId,
+    controller,
+    finalReplyText: undefined,
+    inputAction,
+    target: {viewKey, session: undefined, title},
+    fallbackSession: undefined,
+    sessionTitle: title,
+  });
+  const owns = settlement.isOwnedStreamCallback;
   const options = {
     signal: controller.signal,
     onRun: run => {
       if (owns() && lifecycle.bindRunTurnId(viewKey, attemptId, run.turn_id).bound) {
         app.presentAssistant({kind: 'bind', viewKey, attemptId, turnId: run.turn_id});
+        app.activeRunTurnRefs.current.set(viewKey, run.turn_id);
       }
     },
     onInputAccepted: event => owns() && lifecycle.noteInputAccepted(viewKey, attemptId, event),
@@ -246,47 +328,8 @@ function runStream(app, kind, {viewKey = VIEW, turnId = 'turn-1', withInput = fa
     onCompleted: message => owns() && app.presentAssistant({kind: 'message', viewKey, attemptId, message}),
   };
   const started = kind === 'attach' ? attachSessionRun('root', options) : streamSessionRun('root', 'question', options);
-  let failure;
-  const done = started
-    .then(result => {
-      if (!owns()) {
-        return;
-      }
-      const serverEnded =
-        kind === 'submit'
-          ? settledSubmitServerEnded(result, lifecycle.getViewState(viewKey)?.activeAttempt?.turnId)
-          : true;
-      if (isRunOutcomeUnknown(result) || (kind === 'attach' && result.message === undefined)) {
-        lifecycle.noteRunTerminal(viewKey, attemptId, {outcome: 'unknown', retainPartialContent: true, serverEnded});
-        return;
-      }
-      lifecycle.noteRunTerminal(viewKey, attemptId, {
-        outcome: 'completed',
-        retainPartialContent: result.message === undefined || result.message.status === 'streaming',
-        serverEnded,
-      });
-      if (result.message !== undefined) {
-        app.presentAssistant({kind: 'message', viewKey, attemptId, message: result.message});
-      } else {
-        const text = 'The run completed without text output.';
-        app.presentAssistant({
-          kind: 'notice',
-          viewKey,
-          attemptId,
-          message: {id: 'notice', sender: 'assistant', text, timestamp: 't', parts: [{type: 'text', text}], status: 'complete'},
-        });
-      }
-    })
-    .catch(error => {
-      failure = error;
-      if (owns()) {
-        lifecycle.noteRunTerminal(viewKey, attemptId, runStreamFailureTerminal(error));
-      }
-    })
-    .finally(() => {
-      settleRunCleanup(lifecycle, {viewKey, attemptId, controllerOwned: true, aborted: controller.signal.aborted});
-    });
-  return {attemptId, controller, done: done.then(() => failure)};
+  const done = started.then(settlement.onThen).catch(settlement.onCatch).finally(settlement.onFinally);
+  return {attemptId, controller, done};
 }
 
 const RESP = (ids, extra = {}) => ({responseIds: ids, ...extra});
@@ -399,20 +442,24 @@ test('lifetime: failed partials survive cleanup, accepted stop, detach and confi
     stream.send('ui.message', {message: live('working', {status: 'streaming'})});
     await settle();
     app.flushReact();
-    const turns = new Map([[VIEW, 'turn-1']]);
+    // App's stopRun/detach consumers end in its actual detachRun (accepted stop: detachStoppedView).
     if (origin === 'accepted stop') {
       responses.push(Response.json({stop: {stopped: true, turn_id: 'turn-1'}}));
       await stopRunAfterConfirmation(
         () => stopSessionRun('root'),
-        () => noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'aborted', retainPartialContent: true, serverEnded: false}),
+        () => app.detachRun(VIEW, {outcome: 'aborted', retainPartialContent: true, serverEnded: false}),
       );
     } else if (origin === 'detach') {
-      noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'unknown', retainPartialContent: true});
+      app.detachRun(VIEW, {outcome: 'unknown', retainPartialContent: true});
+    } else {
+      run.controller.abort();
     }
-    run.controller.abort();
+    assert.equal(run.controller.signal.aborted, true, origin);
     stream.close();
     await run.done;
     app.flushReact();
+    assert.equal(app.runAbortRefs.current.has(VIEW), false, origin);
+    assert.equal(app.resources.running.get(VIEW), false, origin);
     assert.equal(app.rendered(VIEW).at(-1), 'live:working', origin);
     await app.applySnapshot(VIEW, [userRow('u1', 'question')]);
     assert.equal(app.rendered(VIEW).at(-1), 'live:working', origin);
@@ -430,11 +477,16 @@ test('lifetime: failed partials survive cleanup, accepted stop, detach and confi
     stream.send('ui.message', {message: live('quiet', {status: 'streaming'})});
     await settle();
     app.flushReact();
-    const turns = new Map([[VIEW, 'turn-1']]);
-    const [ended] = planQuietStreamTerminals(turns.entries(), () => ({...RUN, status: 'completed'}));
+    // App's poll: the planned terminal goes through its actual detachRun.
+    const [ended] = planQuietStreamTerminals(app.activeRunTurnRefs.current.entries(), () => ({...RUN, status: 'completed'}));
     app.refreshes.length = 0;
-    noteDetachedRunTerminal(app.lifecycle, turns, VIEW, ended);
-    run.controller.abort();
+    app.detachRun(ended.viewKey, {
+      turnId: ended.turnId,
+      outcome: ended.outcome,
+      retainPartialContent: ended.retainPartialContent,
+      serverEnded: ended.serverEnded,
+    });
+    assert.equal(run.controller.signal.aborted, true);
     assert.deepEqual(app.refreshes, [VIEW]);
     await app.applySnapshot(VIEW, [userRow('u1', 'question'), replyRow('a1', 'quiet reply')]);
     assert.equal(app.record(VIEW), undefined);
@@ -482,18 +534,17 @@ test('finality origins: local endings, Stop absence before binding and unobserve
     responses.push(() => post.promise);
     const run = runStream(app, 'submit');
     await settle();
-    const turns = new Map();
     const established = captureEstablishedRun(app.lifecycle, VIEW);
     responses.push(Response.json({stop: {stopped: false}}));
     const stopped = await stopRunAfterConfirmation(() => stopSessionRun('root'), () => {});
     assert.equal(stopped, false);
-    noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {
+    app.detachRun(VIEW, {
       outcome: 'unknown',
       retainPartialContent: true,
       serverEnded: absenceConfirmsEstablishedRun(app.lifecycle, VIEW, established),
     });
+    assert.equal(run.controller.signal.aborted, true);
     app.presentAssistant({kind: 'message', viewKey: VIEW, attemptId: run.attemptId, message: live('early')});
-    run.controller.abort();
     post.resolve(streamResponse([]));
     await run.done;
     await app.applySnapshot(VIEW, []);
@@ -753,6 +804,279 @@ test('a follow-up submitted before the previous reply is canonical follows that 
   next.controller.abort();
   post.resolve(streamResponse([]));
   await next.done;
+});
+
+/** A bound attempt whose clean full reply was presented before its clean terminal was recorded. */
+function cleanlyEnded(app, message, terminal = {outcome: 'completed', retainPartialContent: false, serverEnded: true}) {
+  const {attemptId} = app.lifecycle.beginRunAttempt(VIEW, {kind: 'submit'});
+  app.lifecycle.bindRunTurnId(VIEW, attemptId, 'turn-1');
+  app.presentAssistant({kind: 'bind', viewKey: VIEW, attemptId, turnId: 'turn-1'});
+  app.presentAssistant({kind: 'message', viewKey: VIEW, attemptId, message});
+  app.lifecycle.noteRunTerminal(VIEW, attemptId, terminal);
+  app.flushReact();
+  return attemptId;
+}
+
+test('S17-R1 clean-terminal fence: an owned delta or part queued after a clean server-ended terminal survives the in-flight post-confirmation handoff; publication, confirmation and re-notes never re-arm it; no-ID and provenance variants', async () => {
+  for (const ids of [undefined, ['resp-1']]) {
+    for (const change of ['delta', 'part']) {
+      const label = `${change} ${JSON.stringify(ids)}`;
+      const extra = ids === undefined ? {} : RESP(ids);
+      const app = createAppHarness();
+      const attemptId = cleanlyEnded(app, live('answer', extra));
+      // The lifecycle's terminal op stamped the revision the clean terminal witnessed.
+      assert.equal(app.record(VIEW).terminalRevision, app.record(VIEW).revision, label);
+      // A full post-confirmation snapshot is in flight; newer owned content is queued ahead of its handoff.
+      const fetched = deferred();
+      const running = app.snapshot(VIEW, fetched);
+      if (change === 'delta') {
+        app.presentAssistant({kind: 'delta', viewKey: VIEW, attemptId, messageId: 'live-1', index: 0, append: ' more'});
+      } else {
+        app.presentAssistant({kind: 'part', viewKey: VIEW, attemptId, messageId: 'live-1', index: 1, part: {type: 'text', text: ' more'}});
+      }
+      const old = [userRow('u1', 'question'), replyRow('a1', 'answer', extra)];
+      fetched.resolve(ok(old));
+      const result = await running;
+      assert.equal(result.applyResult.satisfiesServerEndBarrier, true, label);
+      app.flushReact();
+      assert.deepEqual(app.react.threads[VIEW], old, `${label}: the old snapshot itself is published`);
+      assert.equal(app.rendered(VIEW).at(-1), 'live:answer more', label);
+      // Neither another publication of the same evidence, a server-end confirmation nor a repeated terminal
+      // note refreshes the permission for the newer revision.
+      app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1');
+      app.lifecycle.noteRunTerminal(VIEW, attemptId, {outcome: 'completed', retainPartialContent: false, serverEnded: true});
+      await app.applySnapshot(VIEW, old);
+      assert.equal(app.rendered(VIEW).at(-1), 'live:answer more', label);
+      assert.notEqual(app.record(VIEW).terminalRevision, app.record(VIEW).revision, label);
+    }
+  }
+
+  // Control: the same sequence without newer content hands off once on that in-flight snapshot.
+  for (const ids of [undefined, ['resp-1']]) {
+    const extra = ids === undefined ? {} : RESP(ids);
+    const app = createAppHarness();
+    cleanlyEnded(app, live('answer', extra));
+    const fetched = deferred();
+    const running = app.snapshot(VIEW, fetched);
+    fetched.resolve(ok([userRow('u1', 'question'), replyRow('a1', 'answer', extra)]));
+    await running;
+    app.flushReact();
+    assert.equal(app.record(VIEW), undefined, JSON.stringify(ids));
+    assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:answer']);
+  }
+});
+
+test('S17-R1 full replacement: a settled owned message replacing the witnessed one is not erased by evidence for the prior revision; only whole-live coverage of the new settled revision converges, once', async () => {
+  for (const provenance of [true, false]) {
+    const label = provenance ? 'provenance' : 'no IDs';
+    const app = createAppHarness();
+    const attemptId = cleanlyEnded(app, live('answer', provenance ? RESP(['resp-1']) : {}));
+    const fetched = deferred();
+    const running = app.snapshot(VIEW, fetched);
+    app.presentAssistant({
+      kind: 'message',
+      viewKey: VIEW,
+      attemptId,
+      message: live('rewritten', provenance ? RESP(['resp-2']) : {}),
+    });
+    const prior = [userRow('u1', 'question'), replyRow('a1', 'answer', provenance ? RESP(['resp-1']) : {})];
+    fetched.resolve(ok(prior));
+    await running;
+    app.flushReact();
+    assert.equal(app.rendered(VIEW).at(-1), 'live:rewritten', label);
+    const current = [...prior, replyRow('a2', 'rewritten', provenance ? RESP(['resp-2']) : {})];
+    await app.applySnapshot(VIEW, current);
+    if (provenance) {
+      // New evidence: a published snapshot wholly covering the new settled revision's responses.
+      assert.equal(app.record(VIEW), undefined, label);
+      assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:answer', 'assistant:rewritten'], label);
+      await app.applySnapshot(VIEW, current);
+      assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:answer', 'assistant:rewritten'], label);
+    } else {
+      // Without provenance nothing proves the unwitnessed revision persisted: it stays (conservative) until
+      // the next attempt, reattach, reset or disposal replaces it.
+      assert.equal(app.rendered(VIEW).at(-1), 'live:rewritten', label);
+      app.lifecycle.beginRunAttempt(VIEW, {kind: 'submit'});
+      app.flushReact();
+      assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:answer', 'assistant:rewritten'], label);
+    }
+  }
+});
+
+test('S17-R1 controls: unchanged quiet-stream completed poll (streaming, never settled) through the actual detachRun and the terminal op ordering; metadata on/off/corrupt; no IDs', async () => {
+  for (const ui of UI_VARIANTS) {
+    const label = String(JSON.stringify(ui));
+    const app = createAppHarness();
+    const stream = openStream();
+    responses.push(stream.response);
+    const run = runStream(app, 'submit');
+    stream.send('run', RUN);
+    stream.send('ui.message', {message: live('quiet', {status: 'streaming'})});
+    stream.send('ui.delta', {id: 'live-1', index: 0, append: ' reply'});
+    await settle();
+    app.flushReact();
+    const [ended] = planQuietStreamTerminals(app.activeRunTurnRefs.current.entries(), () => ({...RUN, status: 'completed'}));
+    app.detachRun(ended.viewKey, {
+      turnId: ended.turnId,
+      outcome: ended.outcome,
+      retainPartialContent: ended.retainPartialContent,
+      serverEnded: ended.serverEnded,
+    });
+    app.flushReact();
+    assert.equal(app.record(VIEW).terminalRevision, app.record(VIEW).revision, label);
+    // The aborted stream's late frame is not owned: it cannot invalidate the witnessed revision.
+    stream.send('ui.delta', {id: 'live-1', index: 0, append: '!'});
+    stream.close();
+    await run.done;
+    app.flushReact();
+    await app.applySnapshot(VIEW, [userRow('u1', 'question'), withUi(replyRow('a1', 'quiet reply'), ui)]);
+    assert.equal(app.record(VIEW), undefined, label);
+    assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:quiet reply'], label);
+  }
+
+  // Reducer contract: the stamp is first-only and owned; another attempt's or a repeated terminal op is ignored.
+  let state = applyLifecycleOpToAssistant(EMPTY_ASSISTANT_PRESENTATION, {kind: 'attempt', viewKey: VIEW, attemptId: 4});
+  state = applyAssistantPresentationOp(state, {kind: 'message', viewKey: VIEW, attemptId: 4, message: live('a')});
+  assert.equal(applyLifecycleOpToAssistant(state, {kind: 'terminal', viewKey: VIEW, attemptId: 3}), state);
+  state = applyLifecycleOpToAssistant(state, {kind: 'terminal', viewKey: VIEW, attemptId: 4});
+  assert.equal(state[VIEW].terminalRevision, 1);
+  state = applyAssistantPresentationOp(state, {kind: 'delta', viewKey: VIEW, attemptId: 4, messageId: 'live-1', index: 0, append: 'b'});
+  assert.equal(applyLifecycleOpToAssistant(state, {kind: 'terminal', viewKey: VIEW, attemptId: 4}), state);
+  assert.equal(applyPendingPresentationOp(EMPTY_PENDING_PRESENTATION, {kind: 'terminal', viewKey: VIEW, attemptId: 4}), EMPTY_PENDING_PRESENTATION);
+});
+
+test('S17-R2 actual App release: submit/attach finally release the run slot, running flag, interactions and waits and finalize the view while the completed reply and failed partial stay until the handoff', async () => {
+  for (const kind of ['submit', 'attach']) {
+    // Completed reply.
+    {
+      const app = createAppHarness();
+      responses.push(streamResponse([
+        {event: 'run', data: RUN},
+        {event: 'ui.message', data: {message: live('answer', {status: 'streaming'})}},
+        {event: 'completed', data: {message: live('answer')}},
+        {event: 'done', data: {}},
+      ]));
+      const run = runStream(app, kind);
+      await run.done;
+      app.flushReact();
+      assert.equal(app.runAbortRefs.current.has(VIEW), false, kind);
+      assert.equal(app.resources.running.get(VIEW), false, kind);
+      assert.deepEqual(app.resources.released, [`interaction:${VIEW}`, `interactionUi:${VIEW}`, `waits:${VIEW}`], kind);
+      assert.equal(app.resources.sessionRefreshes, 1, `${kind}: the owning attempt finalizes the view`);
+      assert.equal(app.rendered(VIEW).at(-1), 'live:answer', `${kind}: completed reply kept through the actual finally`);
+      await app.applySnapshot(VIEW, [userRow('u1', 'question'), replyRow('a1', 'answer')]);
+      assert.equal(app.record(VIEW), undefined, kind);
+      assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:answer'], kind);
+    }
+    // Failed partial (terminal SSE error: actual catch, then finally).
+    {
+      const app = createAppHarness();
+      responses.push(streamResponse([
+        {event: 'run', data: RUN},
+        {event: 'ui.message', data: {message: live('partial', {status: 'streaming'})}},
+        {event: 'error', data: {message: 'provider failed'}},
+      ]));
+      const run = runStream(app, kind);
+      await run.done;
+      app.flushReact();
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'failed', kind);
+      assert.equal(app.runAbortRefs.current.has(VIEW), false, kind);
+      assert.equal(app.resources.running.get(VIEW), false, kind);
+      assert.equal(app.rendered(VIEW).at(-1), 'live:partial', `${kind}: failed partial kept through the actual finally`);
+      await app.applySnapshot(VIEW, [userRow('u1', 'question')]);
+      assert.equal(app.rendered(VIEW).at(-1), 'live:partial', kind);
+    }
+  }
+});
+
+test('S17-R2 actual App release: detachRun releases the slot but keeps the content; obsolete owners (aborted predecessor, invalidated attempt, other view, stale turn) never erase a replacement or another view', async () => {
+  // Actual detachRun on the owning view: controller aborted, slot and running released, content kept.
+  {
+    const app = createAppHarness();
+    const stream = openStream();
+    responses.push(stream.response);
+    const run = runStream(app, 'submit');
+    stream.send('run', RUN);
+    stream.send('ui.message', {message: live('working', {status: 'streaming'})});
+    await settle();
+    app.flushReact();
+    app.detachRun(VIEW, {outcome: 'unknown', retainPartialContent: true});
+    app.flushReact();
+    assert.equal(run.controller.signal.aborted, true);
+    assert.equal(app.runAbortRefs.current.has(VIEW), false);
+    assert.equal(app.resources.running.get(VIEW), false);
+    assert.equal(app.rendered(VIEW).at(-1), 'live:working', 'detach keeps the live content');
+
+    // A replacement attempt takes the slot; the detached predecessor's late settlement owns nothing.
+    const next = openStream();
+    responses.push(next.response);
+    const replacement = runStream(app, 'submit');
+    next.send('run', {...RUN, turn_id: 'turn-2'});
+    next.send('ui.message', {message: live('newer', {status: 'streaming'})});
+    await settle();
+    stream.close();
+    await run.done;
+    app.flushReact();
+    assert.equal(app.runAbortRefs.current.get(VIEW), replacement.controller, 'the old finally leaves the new slot');
+    assert.equal(app.resources.running.get(VIEW), true);
+    assert.equal(app.record(VIEW).attemptId, replacement.attemptId);
+    assert.equal(app.rendered(VIEW).at(-1), 'live:newer');
+
+    // A stale-turn detach (an old poll observation) is ignored: no release, no content change.
+    app.detachRun(VIEW, {turnId: 'turn-1', outcome: 'completed', retainPartialContent: false, serverEnded: true});
+    app.flushReact();
+    assert.equal(replacement.controller.signal.aborted, false);
+    assert.equal(app.runAbortRefs.current.get(VIEW), replacement.controller);
+    assert.equal(app.rendered(VIEW).at(-1), 'live:newer');
+    next.send('done', {});
+    next.close();
+    await replacement.done;
+  }
+
+  // Two views: an invalidated (disposed) attempt still holding its slot releases only its controller
+  // (no finalization), and neither its finally nor a detach of it touches the other view.
+  {
+    const OTHER = 'root:s2';
+    const app = createAppHarness([VIEW, OTHER]);
+    const first = openStream();
+    responses.push(first.response);
+    const runA = runStream(app, 'submit', {viewKey: VIEW});
+    const second = openStream();
+    responses.push(second.response);
+    const runB = runStream(app, 'attach', {viewKey: OTHER});
+    first.send('run', RUN);
+    first.send('ui.message', {message: live('mine', {status: 'streaming'})});
+    second.send('run', {...RUN, turn_id: 'turn-b'});
+    second.send('ui.message', {message: live('other', {status: 'streaming'})});
+    await settle();
+    app.flushReact();
+    app.retained.delete(VIEW);
+    app.lifecycle.disposeViews([VIEW]);
+    // The invalidated attempt's stream ends while its controller still holds the slot.
+    first.send('done', {});
+    first.close();
+    await runA.done;
+    app.flushReact();
+    assert.equal(app.runAbortRefs.current.has(VIEW), false, 'the invalidated attempt releases its controller');
+    assert.equal(app.resources.running.get(VIEW), false);
+    assert.equal(app.resources.sessionRefreshes, 0, 'an invalidated attempt does not finalize the view');
+    assert.equal(app.record(VIEW), undefined, 'disposal cleared its presentation');
+    assert.equal(app.runAbortRefs.current.get(OTHER), runB.controller);
+    assert.equal(app.resources.running.get(OTHER), true);
+    assert.equal(app.rendered(OTHER).at(-1), 'live:other');
+
+    app.retained.add(VIEW);
+    app.detachRun(VIEW, {outcome: 'unknown', retainPartialContent: true});
+    app.flushReact();
+    assert.equal(runB.controller.signal.aborted, false);
+    assert.equal(app.rendered(OTHER).at(-1), 'live:other', 'a detach of another view keeps this one');
+    app.detachRun(OTHER, {outcome: 'unknown', retainPartialContent: true});
+    second.close();
+    await runB.done;
+    app.flushReact();
+    assert.equal(app.runAbortRefs.current.has(OTHER), false);
+    assert.equal(app.rendered(OTHER).at(-1), 'live:other', 'detach keeps the attached partial');
+  }
 });
 
 test('App/hook/pane wiring (source, supplementary): one owned presentation, no live clearing on release, no canonical aggregate, shared publication decision, retained render without spinner', () => {

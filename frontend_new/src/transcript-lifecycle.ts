@@ -6,7 +6,8 @@
  * @position Step 15 lifecycle/ticket/ETag/refresh integration seam; since Step 16 also the sole owner of
  *   pending initiating/steering input bookkeeping (same attempts, frontiers and incarnations), publishing
  *   presentation ops through `onPendingInputs`; its attempt/clear ops also own App's assistant presentation
- *   (`assistant-presentation.ts`), whose handoff consumes this lifecycle's terminals and server-end barriers.
+ *   (`assistant-presentation.ts`) and its terminal op fences that presentation's clean-terminal handoff to the
+ *   witnessed revision; the handoff consumes this lifecycle's terminals and server-end barriers.
  */
 
 import type {ConditionalResult, SessionRunState} from './api.ts';
@@ -77,7 +78,8 @@ export interface TranscriptLifecycleOptions {
   /**
    * Receives every pending-input presentation change in lifecycle order (attempt on a new attempt; clear on
    * reset or disposal; add on action creation; remove on a failure/drop disposition; canonical on snapshot
-   * commit). The attempt and clear ops also own the view's assistant presentation.
+   * commit; terminal when an attempt's terminal is first recorded). The attempt and clear ops also own the
+   * view's assistant presentation, and terminal fences its clean-terminal handoff to the witnessed revision.
    */
   readonly onPendingInputs?: (op: PendingPresentationOp) => void;
 }
@@ -477,6 +479,10 @@ export function createTranscriptLifecycle(
 
       const result = noteRunTerminal(state, viewKey, targetAttemptId, terminalOptions);
       state = result.state;
+      if (result.applied) {
+        // Before any refresh it requests: the assistant presentation stamps the revision this terminal saw.
+        emit({kind: 'terminal', viewKey, attemptId: targetAttemptId});
+      }
       if (result.clearEtag) {
         etags.delete(viewKey);
       }

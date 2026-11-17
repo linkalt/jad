@@ -6172,6 +6172,19 @@ Decided in `tmp/T-027/decider_plan_3.md` (A8, D9–D13) and dispatched as Step 1
   vetoes) or the request began after confirmed server end and the run ended cleanly
   (`completed` without retained partial). Local terminals, 304/error/history failures, stale or
   rejected publications and pre-confirmation requests hand off nothing.
+- **Clean-terminal revision fence (S17-R1, `tmp/T-027/decider_review_26.md`).** When the
+  lifecycle first records an attempt's terminal it emits a `terminal` op through
+  `onPendingInputs`; the record stamps `terminalRevision` with the revision it holds at that
+  point in updater order (first stamp only). App's submit/attach settlement presents the final
+  message or notice before noting the terminal, so the stamp includes it. The clean
+  terminal-only handoff is permitted only while `terminalRevision === revision`: any later owned
+  delta, part or full message counts as unproven partial content. Server-end confirmation,
+  publication, render, list/page/hydration writes and repeated terminal notes never stamp it
+  again. Content changed after the terminal converges only by whole-live coverage of its own
+  settled revision (a published snapshot holding every live `responseId`); without provenance it
+  stays until the next attempt, reattach, reset or disposal. Coverage-first retirement of
+  pessimistic partials and the quiet-stream completed-poll handoff of unchanged streaming content
+  are unchanged.
 - **Polling.** The client-owned active-run snapshot skip is removed with its policy module and
   the stream-owned history lookup it needed; submit and attach both continue the configured
   snapshots. While live content no canonical row holds is shown, a new initiating or steering
@@ -6179,9 +6192,17 @@ Decided in `tmp/T-027/decider_plan_3.md` (A8, D9–D13) and dispatched as Step 1
 - **Open (by Decider disposition):** a failed, aborted, disconnected or unknown partial without
   whole-live coverage stays until the next attempt, reattach, reset or disposal, and represents
   its turn's matching rows meanwhile; an old server (no `responseIds`/`ui`) shows the live row
-  beside its persisted copy until the clean post-end handoff; a new attempt begun before the
-  previous reply's handoff replaces that reply until the next snapshot publishes it; mounted
-  React behavior is not exercised (tests drive the production seams with queued updaters, App
-  glue by source assertions).
-- Tests: `frontend_new/src/assistant-presentation.test.mjs`, `active-run-transcript.test.mjs`,
+  beside its persisted copy until the clean post-end handoff; mounted React behavior is not
+  exercised.
+- **Resolved policy (Q-S17-1, Decider, `tmp/T-027/decider_review_26.md`): one record per view,
+  no archive.** Beginning a new attempt can remove an ended prior attempt's noncanonical
+  presentation; persisted content becomes visible again only when an applicable successful
+  snapshot actually contains it. Failed or unpersisted content may never appear canonically and is
+  deliberately replaced at that boundary. Reattach, reset and disposal keep their replacement and
+  clear semantics. This is a selected limitation, not an open gap; it does not allow clearing on
+  ordinary cleanup or during the same attempt's handoff.
+- Tests: `frontend_new/src/assistant-presentation.test.mjs` (App's actual submit/attach
+  `.then/.catch/.finally`, `isOwnedStreamCallback` and `detachRun` bodies run unchanged through
+  `app-callback-harness.mjs`; per-frame callbacks and the snapshot commit are mirrored and tied to
+  App by source assertions), `active-run-transcript.test.mjs`,
   `pending-input-integration.test.mjs`, `transcript-lifecycle.test.mjs`.

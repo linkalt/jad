@@ -63,6 +63,11 @@ export type PendingPresentationOp =
       readonly attemptId: number;
       readonly turnId?: string;
     }
+  /**
+   * The lifecycle recorded the attempt's terminal (once per attempt). It changes no overlay; the assistant
+   * presentation stamps the revision this terminal witnessed (`AssistantPresentation.terminalRevision`).
+   */
+  | {readonly kind: 'terminal'; readonly viewKey: string; readonly attemptId: number}
   | {
       readonly kind: 'add';
       readonly viewKey: string;
@@ -123,6 +128,8 @@ export function applyPendingPresentationOp(
         ? state
         : withView(state, op.viewKey, {...view, items});
     }
+    case 'terminal':
+      return state;
     case 'add': {
       if (view?.items.some(item => item.localId === op.localId) === true) {
         return state;

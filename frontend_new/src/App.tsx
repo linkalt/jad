@@ -1133,7 +1133,8 @@ function App({
       onRequestRefresh: viewKey => requestTranscriptRefreshRef.current?.(viewKey),
       onPendingInputs: op => {
         setPendingInputPresentation(current => applyPendingPresentationOp(current, op));
-        // The same attempt/reset/disposal ops own the view's assistant presentation.
+        // The same attempt/reset/disposal ops own the view's assistant presentation; the terminal op stamps
+        // the revision its clean-terminal handoff may retire.
         setAssistantPresentationByView(current => applyLifecycleOpToAssistant(current, op));
       },
     });
@@ -2464,15 +2465,10 @@ function App({
             );
             return;
           }
-          lifecycle.noteRunTerminal(sessionId, attemptId, {
-            outcome: 'completed',
-            retainPartialContent:
-              result.message === undefined || result.message.status === 'streaming',
-            serverEnded,
-          });
           finalReplyText = result.message?.text;
           // The reply stays the view's owned live presentation until a canonical snapshot takes over;
-          // it is never written into the canonical rows.
+          // it is never written into the canonical rows. It is presented before the terminal is noted, so
+          // the terminal's witnessed revision (its clean handoff permission) includes this final content.
           if (result.message !== undefined) {
             presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message: result.message});
           } else {
@@ -2491,6 +2487,12 @@ function App({
               },
             });
           }
+          lifecycle.noteRunTerminal(sessionId, attemptId, {
+            outcome: 'completed',
+            retainPartialContent:
+              result.message === undefined || result.message.status === 'streaming',
+            serverEnded,
+          });
           updateViewSessionRecord(
             sessionId,
             session => ({...session, state: 'success'}),
@@ -2755,14 +2757,15 @@ function App({
             });
             return;
           }
+          finalReplyText = result.message.text;
+          // Kept as the owned live presentation until a canonical snapshot takes over; presented before the
+          // terminal is noted, so the terminal's witnessed revision includes this final content.
+          presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message: result.message});
           lifecycle.noteRunTerminal(sessionId, attemptId, {
             outcome: 'completed',
             retainPartialContent: result.message.status === 'streaming',
             serverEnded: true,
           });
-          finalReplyText = result.message.text;
-          // Kept as the owned live presentation until a canonical snapshot takes over.
-          presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message: result.message});
           updateViewSessionRecord(
             sessionId,
             session => ({...session, state: 'success'}),
