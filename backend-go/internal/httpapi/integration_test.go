@@ -72,7 +72,7 @@ func TestHTTPRunRouteWithRealSessionRunnerAndLocalResponsesFixture(t *testing.T)
 		t.Fatalf("run route status = %d, body=%s", response.Code, response.Body.String())
 	}
 	events := parseEvents(t, response.Body.String())
-	if got, want := eventNames(events), []string{"run", "input", "ui.message", "ui.delta", "ui.message", "completed", "done"}; !equalStrings(got, want) {
+	if got, want := eventNames(events), []string{"run", "input", "ui.message", "ui.delta", "ui.message", "ui.message", "completed", "done"}; !equalStrings(got, want) {
 		t.Fatalf("run SSE events = %v, want %v", got, want)
 	}
 	var inputEvent struct {
@@ -87,13 +87,22 @@ func TestHTTPRunRouteWithRealSessionRunnerAndLocalResponsesFixture(t *testing.T)
 	if inputEvent.TurnID == "" || !inputEvent.HasMessage || inputEvent.MessageID != "session-user-o0" || inputEvent.ClientMessageID != "" {
 		t.Fatalf("input event = %+v", inputEvent)
 	}
+	var streamingCommitted struct {
+		Message webUIMessage `json:"message"`
+	}
+	if err := json.Unmarshal(events[4].data, &streamingCommitted); err != nil {
+		t.Fatal(err)
+	}
+	if streamingCommitted.Message.Status != "streaming" || !equalStrings(streamingCommitted.Message.ResponseIDs, []string{"resp_1"}) {
+		t.Fatalf("response.completed streaming message = %+v", streamingCommitted.Message)
+	}
 	var final struct {
 		Message webUIMessage `json:"message"`
 	}
-	if err := json.Unmarshal(events[4].data, &final); err != nil {
+	if err := json.Unmarshal(events[5].data, &final); err != nil {
 		t.Fatal(err)
 	}
-	if final.Message.Text != "hello" || final.Message.Status != "complete" {
+	if final.Message.Text != "hello" || final.Message.Status != "complete" || !equalStrings(final.Message.ResponseIDs, []string{"resp_1"}) {
 		t.Fatalf("final Web UI message = %+v", final.Message)
 	}
 

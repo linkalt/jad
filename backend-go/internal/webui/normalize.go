@@ -69,6 +69,10 @@ func normalizeTranscript(records []TranscriptRecord, onToolResult func(messageID
 			continue
 		}
 		responseID := stringField(response["id"])
+		var responseIDs []string
+		if responseID != "" {
+			responseIDs = []string{responseID}
+		}
 		id := responseID
 		if id == "" {
 			id = "session-assistant-" + key
@@ -85,17 +89,17 @@ func normalizeTranscript(records []TranscriptRecord, onToolResult func(messageID
 		ui := projectAssistantUI(meta.UI)
 		settings := projectSettings(meta.Settings)
 		if hasToolCall(parts) {
-			state.addResponseWithTools(id, stepID, timestamp, parts, entry, ui, settings)
+			state.addResponseWithTools(id, stepID, responseID, timestamp, parts, entry, ui, settings)
 			continue
 		}
 		if state.activeToolMessage >= 0 && hasMessageToolCall(state.messages[state.activeToolMessage]) {
-			state.appendResponseStep(stepID, parts, false, ui, settings)
+			state.appendResponseStep(stepID, responseID, parts, false, ui, settings)
 			state.toolMessages = make(map[string]int)
 			state.activeToolMessage = -1
 			state.activeStepID = ""
 			continue
 		}
-		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: parts, Status: "complete", UI: ui, Settings: settings}
+		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: parts, Status: "complete", UI: ui, Settings: settings, ResponseIDs: responseIDs}
 		setCursor(&message, entry)
 		message.Text, message.ReasoningContent = FieldsFromParts(parts)
 		state.messages = append(state.messages, message)
@@ -140,9 +144,13 @@ func (s *reducerState) addToolResult(callID string, part Part, entry TranscriptR
 	}
 }
 
-func (s *reducerState) addResponseWithTools(id, stepID, timestamp string, parts []Part, entry TranscriptRecord, ui *MessageUI, settings *MessageSettings) {
+func (s *reducerState) addResponseWithTools(id, stepID, responseID, timestamp string, parts []Part, entry TranscriptRecord, ui *MessageUI, settings *MessageSettings) {
 	if s.activeToolMessage < 0 || s.activeToolMessage >= len(s.messages) {
-		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: append([]Part(nil), parts...), Status: "complete", UI: ui, Settings: settings}
+		var responseIDs []string
+		if responseID != "" {
+			responseIDs = []string{responseID}
+		}
+		message := Message{ID: id, Sender: "assistant", Timestamp: timestamp, Parts: append([]Part(nil), parts...), Status: "complete", UI: ui, Settings: settings, ResponseIDs: responseIDs}
 		setCursor(&message, entry)
 		message.Text, message.ReasoningContent = FieldsFromParts(message.Parts)
 		s.messages = append(s.messages, message)
@@ -155,7 +163,7 @@ func (s *reducerState) addResponseWithTools(id, stepID, timestamp string, parts 
 		}
 		return
 	}
-	s.appendResponseStep(stepID, parts, true, ui, settings)
+	s.appendResponseStep(stepID, responseID, parts, true, ui, settings)
 	for _, part := range parts {
 		if part.Type == "tool_call" {
 			s.toolMessages[part.CallID] = s.activeToolMessage
@@ -163,7 +171,7 @@ func (s *reducerState) addResponseWithTools(id, stepID, timestamp string, parts 
 	}
 }
 
-func (s *reducerState) appendResponseStep(stepID string, parts []Part, hasTools bool, ui *MessageUI, settings *MessageSettings) {
+func (s *reducerState) appendResponseStep(stepID, responseID string, parts []Part, hasTools bool, ui *MessageUI, settings *MessageSettings) {
 	index := s.activeToolMessage
 	if index < 0 || index >= len(s.messages) {
 		return
@@ -174,6 +182,11 @@ func (s *reducerState) appendResponseStep(stepID string, parts []Part, hasTools 
 	}
 	if message.Settings != nil && !messageSettingsEqual(message.Settings, settings) {
 		message.Settings = nil
+	}
+	if responseID == "" {
+		message.ResponseIDs = nil
+	} else if message.ResponseIDs != nil && !slices.Contains(message.ResponseIDs, responseID) {
+		message.ResponseIDs = append(slices.Clone(message.ResponseIDs), responseID)
 	}
 	start := len(message.Parts)
 	previousSteps := message.Steps

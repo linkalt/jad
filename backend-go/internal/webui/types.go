@@ -4,6 +4,7 @@ package webui
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -114,6 +115,11 @@ type Message struct {
 	Pending          *Interaction     `json:"pending,omitempty"`
 	UI               *MessageUI       `json:"ui,omitempty"`
 	Settings         *MessageSettings `json:"settings,omitempty"`
+	// ResponseIDs lists the distinct nonempty authoritative response.id values
+	// for all render-bearing contributions to this message, in first-contribution
+	// order. Nil/omitted when none are known or when complete attribution cannot
+	// be proven.
+	ResponseIDs []string `json:"responseIds,omitempty"`
 }
 
 // TokenUsage contains token counts reported by one or more Responses.
@@ -163,6 +169,7 @@ func CapMessages(messages []Message, maxInlineBytes int, cursors map[string]int6
 	cappedMessages := append([]Message(nil), messages...)
 	for messageIndex := range cappedMessages {
 		message := cappedMessages[messageIndex]
+		message.ResponseIDs = slices.Clone(message.ResponseIDs)
 		transcriptCursor := message.Cursor
 		message.Cursor = nil
 		if maxInlineBytes <= 0 {
@@ -263,6 +270,7 @@ func FieldsFromParts(parts []Part) (text, reasoningContent string) {
 func Increments(previous, next Message) []StreamEvent {
 	if previous.ID != next.ID || previous.Status != next.Status ||
 		!stepsEqual(previous.Steps, next.Steps) ||
+		!stringsEqual(previous.ResponseIDs, next.ResponseIDs) ||
 		!messageUIEqual(previous.UI, next.UI) ||
 		!messageSettingsEqual(previous.Settings, next.Settings) ||
 		len(next.Parts) < len(previous.Parts) {

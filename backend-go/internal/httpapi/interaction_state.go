@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"slices"
+
 	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/webui"
 )
@@ -94,6 +96,7 @@ func (r *activeRun) publishInteractionMessage(next *tools.PendingInteraction) {
 
 		message := *base
 		message.Parts = append([]webui.Part(nil), message.Parts...)
+		message.ResponseIDs = slices.Clone(message.ResponseIDs)
 		if !final && cache != nil && message.Text == "" {
 			injectContent(&message, cache.Snapshot())
 		}

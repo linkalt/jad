@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -123,7 +124,7 @@ func (e *messageStreamEmitter) flushPendingLocked() error {
 func (e *messageStreamEmitter) emitLocked(message webui.Message) error {
 	latest := cloneStreamMessage(message)
 	if e.publish != nil {
-		if err := e.publish(latest); err != nil {
+		if err := e.publish(cloneStreamMessage(latest)); err != nil {
 			return err
 		}
 	}
@@ -172,6 +173,7 @@ func cloneStreamMessage(message webui.Message) webui.Message {
 		}
 	}
 	message.Steps = append([]webui.Step(nil), message.Steps...)
+	message.ResponseIDs = slices.Clone(message.ResponseIDs)
 	if message.Cursor != nil {
 		value := *message.Cursor
 		message.Cursor = &value

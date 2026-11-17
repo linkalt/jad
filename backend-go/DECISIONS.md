@@ -6047,3 +6047,33 @@ timestamp fallback, and live `StreamingRun` turn correlation.
   `webui.NormalizeTranscript` with no raw-object bypass.
 - Tests: `webui/agent_meta_test.go` (replaces `TestNormalizeTranscriptIgnoresAgentMeta`),
   `httpapi/agent_meta_projection_test.go`, `app/agent_meta_projection_test.go`.
+
+## Metadata-free assistant response coverage (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D13; Step 12, dispatched by
+`tmp/T-027/decider_review_14.md` with S12-I1). Adds metadata-free authoritative response
+provenance on normalized and streamed `webui.Message` payloads without altering persistence,
+provider history, grouping, or existing privacy restrictions.
+
+- **Public contract.** `webui.Message` adds optional `ResponseIDs []string`
+  (`json:"responseIds,omitempty"`), listing distinct nonempty authoritative `response.id`
+  values for all render-bearing contributions to the message in first-contribution order. It
+  is `nil`/omitted when none are known (user, orphan tool output, empty/anonymous responses)
+  or when complete attribution cannot be proven; partial aggregates after missing/bad IDs are
+  omitted and never restored by later identified responses. `ResponseIDs` is independent of
+  `__agent_meta` flags, missing/malformed/oversized values, and unsupported metadata versions.
+- **Historical & live attribution.** `normalizeTranscript` passes actual `response.id`
+  separately from synthesized `session-assistant-*`/`session-step-*` fallbacks, skips empty
+  non-rendering responses, and keeps `ResponseIDs` unchanged on joined tool outputs.
+  `StreamingRun` tracks response boundaries and render-bearing mutations separately from
+  presentation `Steps` and `Parts` length (covering single-response messages, same-type
+  coalescing across boundaries, in-place tool/hosted updates, late same-response ID
+  resolution, repeated terminal reconciliation, and call-owned vs orphan tool results)
+  without deriving IDs from `__agent_meta`, server turn IDs, or string prefixes.
+- **Adapter & snapshot ownership.** `webui.Increments` compares `ResponseIDs` (emitting a
+  full `ui.message` on identity additions, removals, replacements, or invalidations while
+  preserving `ui.delta`/`ui.part` when unchanged). `CapMessages`, `cloneStreamMessage`,
+  `messageStreamEmitter.emitLocked`, and `httpapi` run snapshot/subscribe/commit/interaction
+  copies clone `ResponseIDs` to prevent slice aliasing across cached/emitted snapshots.
+- Tests: `webui/response_ids_test.go`, `httpapi/response_ids_test.go`, and updated exact
+  event-sequence check in `httpapi/integration_test.go`.

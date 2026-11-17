@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -635,6 +636,7 @@ func (r *activeRun) beginSubscribe() *pendingSubscribe {
 	if r.latestMessage != nil {
 		message := *r.latestMessage
 		message.Parts = append([]webui.Part(nil), message.Parts...)
+		message.ResponseIDs = slices.Clone(message.ResponseIDs)
 		pending.message = &message
 		if !r.contentFinal && r.content != nil && message.Text == "" {
 			pending.cache = r.content
@@ -736,6 +738,7 @@ func (r *activeRun) publishMessage(message webUIMessage) error {
 		}
 	}
 	latestMessage := message
+	latestMessage.ResponseIDs = slices.Clone(message.ResponseIDs)
 	r.latestMessage = &latestMessage
 	for _, event := range frames {
 		for queue := range r.subscribers {
@@ -814,6 +817,7 @@ func (r *activeRun) currentMessage() *webUIMessage {
 func (r *activeRun) snapshotMessageLocked() webUIMessage {
 	message := *r.latestMessage
 	message.Parts = append([]webui.Part(nil), message.Parts...)
+	message.ResponseIDs = slices.Clone(message.ResponseIDs)
 	if !r.contentFinal && r.content != nil && message.Text == "" {
 		injectContent(&message, r.content.Snapshot())
 	}
@@ -847,6 +851,7 @@ func (r *activeRun) setCommittedMessage(message webUIMessage) {
 		return
 	}
 	message.Parts = append([]webui.Part(nil), message.Parts...)
+	message.ResponseIDs = slices.Clone(message.ResponseIDs)
 	// A truncated cache holds only the start of the text plus a marker; the committed
 	// message must never take that in place of the real text.
 	if message.Text == "" && r.content != nil && !r.content.Truncated() {
