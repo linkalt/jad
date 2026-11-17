@@ -22,8 +22,27 @@ after(() => {
   globalThis.fetch = originalFetch;
 });
 
-const {RunStartRejectedError, WaitRequestError, steerSessionRun, streamSessionRun} = await import('./api.ts');
-const {createTranscriptLifecycle, executeTranscriptSnapshot, runOwnedViewOperation} = await import('./transcript-lifecycle.ts');
+const {
+  RunStartRejectedError,
+  RunTerminalError,
+  WaitRequestError,
+  attachSessionRun,
+  runStreamFailureTerminal,
+  steerSessionRun,
+  stopSessionRun,
+  streamSessionRun,
+} = await import('./api.ts');
+const {
+  createTranscriptLifecycle,
+  executeTranscriptSnapshot,
+  noteDetachedRunTerminal,
+  planQuietStreamTerminals,
+  planServerEndConfirmations,
+  runOwnedViewOperation,
+  settleRunCleanup,
+} = await import('./transcript-lifecycle.ts');
+const {stopRunAfterConfirmation} = await import('./stop-run.ts');
+const {isRunOutcomeUnknown} = await import('./activity-notifications.ts');
 const {shouldSkipTranscriptLoad} = await import('./transcript-load-policy.ts');
 const {
   EMPTY_PENDING_PRESENTATION,
@@ -471,8 +490,8 @@ test('initiating failure: only a definitive start rejection removes the bubble; 
   accepted.flushReact();
   assert.deepEqual(accepted.rendered('root:s1'), ['user:saved']);
 
-  // Old server (no markers at all) and a provider failure: the post-terminal snapshot is authoritative
-  // and takes over; there is no duplicate and nothing was guessed from text.
+  // Old server (no markers at all): a terminal label alone, whatever it says, is no server-end evidence,
+  // so a post-terminal snapshot does not take the bubble over (see the S16-R1 suite for real producers).
   for (const outcome of ['failed', 'completed', 'aborted', 'unknown']) {
     const legacy = createAppHarness(['root:s1']);
     const legacyRun = legacy.submit('root:s1', 'old server');
@@ -490,7 +509,8 @@ test('initiating failure: only a definitive start rejection removes the bubble; 
     terminal.resolve(ok([userRow('session-user-o2', 'old server'), replyRow('r2', 'answer')]));
     await terminalRun;
     legacy.flushReact();
-    assert.deepEqual(legacy.rendered('root:s1'), ['user:old server', 'assistant:answer'], outcome);
+    assert.deepEqual(legacy.rendered('root:s1'), ['user:old server', 'assistant:answer', 'user:old server'], outcome);
+    assert.equal(legacy.lifecycle.getPendingInputs('root:s1').entries.length, 1, outcome);
   }
 
   // Lost acceptance plus a disconnect: the server run may go on, so the bubble stays pending.
@@ -504,6 +524,334 @@ test('initiating failure: only a definitive start rejection removes the bubble; 
   await disconnectedRun;
   lost.flushReact();
   assert.deepEqual(lost.rendered('root:s1'), ['user:unknown fate']);
+});
+
+// S16-R1: terminal-only handoff of uncorrelated (old-server, no-marker) actions needs actual server-end
+// evidence and a full snapshot begun after it. A local outcome label never supplies that evidence.
+const VIEW = 'root:s1';
+const oldServerRows = ui => [
+  userRow('session-user-o2', 'question', ui),
+  userRow('session-user-o3', 'steer', ui),
+  replyRow('r2', 'answer'),
+];
+const BOTH_PENDING = ['user:question', 'user:steer'];
+const APPENDED_AND_PENDING = ['user:question', 'user:steer', 'assistant:answer', 'user:question', 'user:steer'];
+const CONVERGED = ['user:question', 'user:steer', 'assistant:answer'];
+const UI_VARIANTS = [
+  {turnId: 'turn-1', kind: 'user'},
+  undefined,
+  {turnId: 7, kind: 'not-a-kind', clientMessageId: '\u0000'},
+];
+
+/** A submitted initiating action bound to turn-1 plus one 202-enqueued steer; no persistence markers. */
+async function startOldServerRun() {
+  const app = createAppHarness([VIEW]);
+  const run = app.submit(VIEW, 'question');
+  app.lifecycle.bindRunTurnId(VIEW, run.attemptId, 'turn-1');
+  const turns = new Map([[VIEW, 'turn-1']]);
+  await app.steer(VIEW, 'steer', () => Promise.resolve({turn_id: 'turn-1', pending: 1, sequence: 1}));
+  app.flushReact();
+  assert.deepEqual(app.rendered(VIEW), BOTH_PENDING);
+  return {app, run, turns};
+}
+
+const pendingCount = app => app.lifecycle.getPendingInputs(VIEW)?.entries.length ?? 0;
+
+async function applySnapshot(app, messages) {
+  const fetched = deferred();
+  const running = app.snapshot(VIEW, fetched);
+  fetched.resolve(ok(messages));
+  const result = await running;
+  app.flushReact();
+  return result;
+}
+
+// App's run-stream settlement (submitMessage/attachToRun `.then`/`.catch`/`.finally`), lifecycle part:
+// a settled stream is the server's own ending; a failure records `runStreamFailureTerminal(error)`.
+async function settleAppRunStream(app, attemptId, promise) {
+  let failure;
+  await promise
+    .then(result => {
+      if (isRunOutcomeUnknown(result) || result.message === undefined) {
+        app.lifecycle.noteRunTerminal(VIEW, attemptId, {outcome: 'unknown', retainPartialContent: true, serverEnded: true});
+        return;
+      }
+      app.lifecycle.noteRunTerminal(VIEW, attemptId, {
+        outcome: 'completed',
+        retainPartialContent: result.message.status === 'streaming',
+        serverEnded: true,
+      });
+    })
+    .catch(error => {
+      failure = error;
+      app.lifecycle.noteRunTerminal(VIEW, attemptId, runStreamFailureTerminal(error));
+    })
+    .finally(() => {
+      settleRunCleanup(app.lifecycle, {viewKey: VIEW, attemptId, controllerOwned: true, aborted: false});
+    });
+  return failure;
+}
+
+const runningOnServer = () => ({turn_id: 'turn-1', status: 'running', started_at: 'x'});
+
+test('S16-R1: local-only endings (detach, generic cleanup, accepted stop, attach HTTP failure, disconnect) keep uncorrelated actions through empty and appended snapshots until the server end is confirmed', async () => {
+  const localOrigins = {
+    // stopRun without a session reference: detachRun(view, {outcome: 'unknown', retainPartialContent: true}).
+    'detach without session': ({app, turns}) =>
+      assert.equal(noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'unknown', retainPartialContent: true}), true),
+    'generic cleanup': ({app, run}) =>
+      settleRunCleanup(app.lifecycle, {viewKey: VIEW, attemptId: run.attemptId, controllerOwned: true, aborted: false}),
+    'generic aborted cleanup': ({app, run}) =>
+      settleRunCleanup(app.lifecycle, {viewKey: VIEW, attemptId: run.attemptId, controllerOwned: true, aborted: true}),
+    'accepted stop (server still cancelling)': async ({app, turns}) => {
+      responses.push(Response.json({stop: {stopped: true, turn_id: 'turn-1'}}));
+      const stopped = await stopRunAfterConfirmation(
+        () => stopSessionRun('root'),
+        // App: detachStoppedView('aborted', false).
+        () => noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'aborted', retainPartialContent: true, serverEnded: false}),
+      );
+      assert.equal(stopped, true);
+    },
+    'attach HTTP failure': async ({app, run}) => {
+      responses.push(Response.json({error: 'forbidden'}, {status: 403}));
+      const failure = await settleAppRunStream(app, run.attemptId, attachSessionRun('root'));
+      assert.equal(failure instanceof RunTerminalError, false);
+      assert.equal(failure.message, 'forbidden');
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'failed');
+    },
+    disconnected: async ({app, run}) => {
+      await settleAppRunStream(app, run.attemptId, Promise.reject(new Error('the run stream could not be restored: offline')));
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'disconnected');
+    },
+  };
+  for (const [origin, end] of Object.entries(localOrigins)) {
+    const context = await startOldServerRun();
+    const {app} = context;
+    await end(context);
+    const terminal = app.lifecycle.getViewState(VIEW).lastTerminal;
+    assert.equal(terminal.serverEndFrontier, undefined, origin);
+    assert.deepEqual(app.lifecycle.unconfirmedServerEndTurns(), [[VIEW, 'turn-1']], origin);
+    // The server keeps running: a same-turn running descriptor confirms nothing.
+    assert.deepEqual(planServerEndConfirmations(app.lifecycle.unconfirmedServerEndTurns(), runningOnServer), [], origin);
+    assert.deepEqual(planServerEndConfirmations(app.lifecycle.unconfirmedServerEndTurns(), () => undefined), [], origin);
+    assert.deepEqual(
+      planServerEndConfirmations(app.lifecycle.unconfirmedServerEndTurns(), () => ({turn_id: 'turn-1', status: 'mystery', started_at: 'x'})),
+      [],
+      origin,
+    );
+
+    // Post-terminal full snapshots: empty (before the append), then with the late append. Nothing vanishes.
+    assert.equal((await applySnapshot(app, [])).applied, true, origin);
+    assert.deepEqual(app.rendered(VIEW), BOTH_PENDING, origin);
+    assert.equal((await applySnapshot(app, oldServerRows(undefined))).applied, true, origin);
+    assert.deepEqual(app.rendered(VIEW), APPENDED_AND_PENDING, origin);
+    assert.equal(pendingCount(app), 2, origin);
+
+    // A later poll reports the same turn terminal: one upgrade, then the post-confirmation snapshot hands off.
+    const confirmations = planServerEndConfirmations(app.lifecycle.unconfirmedServerEndTurns(), () => ({turn_id: 'turn-1', status: 'completed', started_at: 'x'}));
+    assert.deepEqual(confirmations, [[VIEW, 'turn-1']], origin);
+    app.refreshes.length = 0;
+    assert.equal(app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, true, origin);
+    assert.deepEqual(app.refreshes, [VIEW], origin);
+    assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, terminal.outcome, `${origin}: outcome kept`);
+    assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.retainPartialContent, terminal.retainPartialContent, origin);
+    assert.equal((await applySnapshot(app, oldServerRows(undefined))).applied, true, origin);
+    assert.deepEqual(app.rendered(VIEW), CONVERGED, origin);
+    assert.equal(pendingCount(app), 0, origin);
+  }
+});
+
+test('S16-R1: actual server-end producers (completed stream, terminal SSE error, attach idle, no-active-run stop, recognized poll status) hand off exactly once on the post-confirmation snapshot, metadata on/off/corrupt', async () => {
+  const producers = {
+    'completed stream': async ({app, run}) => {
+      responses.push(
+        streamResponse([
+          {event: 'run', data: {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'}},
+          {event: 'completed', data: {message: {...replyRow('turn-1', 'answer'), parts: []}, committed: true}},
+          {event: 'done', data: {}},
+        ]),
+      );
+      await settleAppRunStream(app, run.attemptId, streamSessionRun('root', 'question', {clientMessageId: run.action.clientMessageId}));
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'completed');
+    },
+    'terminal SSE error': async ({app, run}) => {
+      responses.push(
+        streamResponse([
+          {event: 'run', data: {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'}},
+          {event: 'error', data: {message: 'provider failed'}},
+          {event: 'done', data: {}},
+        ]),
+      );
+      const failure = await settleAppRunStream(app, run.attemptId, streamSessionRun('root', 'question'));
+      assert.ok(failure instanceof RunTerminalError);
+      assert.equal(failure.message, 'provider failed', 'the exact error text is preserved');
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'failed');
+    },
+    'attach answered idle': async ({app, run}) => {
+      responses.push(streamResponse([{event: 'idle', data: {}}]));
+      await settleAppRunStream(app, run.attemptId, attachSessionRun('root'));
+      assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'unknown');
+    },
+    'no active run on stop': async ({app, turns}) => {
+      responses.push(Response.json({stop: {stopped: false}}));
+      const stopped = await stopRunAfterConfirmation(() => stopSessionRun('root'), () => assert.fail('not stopped'));
+      assert.equal(stopped, false);
+      // App: detachStoppedView('unknown', true).
+      noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'unknown', retainPartialContent: true, serverEnded: true});
+    },
+    'recognized poll status': ({app, turns}) => {
+      const [ended] = planQuietStreamTerminals(turns.entries(), () => ({turn_id: 'turn-1', status: 'aborted', started_at: 'x'}));
+      assert.equal(ended.serverEnded, true);
+      assert.equal(noteDetachedRunTerminal(app.lifecycle, turns, VIEW, ended), true);
+    },
+  };
+  for (const [producer, end] of Object.entries(producers)) {
+    for (const ui of UI_VARIANTS) {
+      const label = `${producer} / ${JSON.stringify(ui)}`;
+      const context = await startOldServerRun();
+      const {app} = context;
+      // Begun before the server end: stale once the end is recorded, so it can never hand off.
+      const early = deferred();
+      const earlyRun = app.snapshot(VIEW, early);
+      await end(context);
+      assert.notEqual(app.lifecycle.getViewState(VIEW).lastTerminal.serverEndFrontier, undefined, label);
+      assert.deepEqual(app.lifecycle.unconfirmedServerEndTurns(), [], label);
+      early.resolve(ok(oldServerRows(ui)));
+      assert.deepEqual(await earlyRun, {applied: false}, label);
+      app.flushReact();
+      assert.deepEqual(app.rendered(VIEW), BOTH_PENDING, label);
+
+      assert.equal((await applySnapshot(app, oldServerRows(ui))).applied, true, label);
+      assert.deepEqual(app.rendered(VIEW), CONVERGED, label);
+      assert.equal(pendingCount(app), 0, label);
+      // Further refreshes and repeated evidence change nothing.
+      const generation = app.lifecycle.getViewState(VIEW).snapshotGeneration;
+      app.lifecycle.noteRunTerminal(VIEW, context.run.attemptId, {outcome: 'unknown', serverEnded: true});
+      assert.equal(app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, false, label);
+      assert.equal(app.lifecycle.getViewState(VIEW).snapshotGeneration, generation, label);
+      await applySnapshot(app, oldServerRows(ui));
+      assert.deepEqual(app.rendered(VIEW), CONVERGED, label);
+    }
+  }
+});
+
+test('S16-R1: a later confirmation upgrades once; requests begun before it never hand off; the confirming snapshot is not its own barrier; wrong turn, replaced attempt and disposed/reopened views are ignored', async () => {
+  // Local unknown end first; a snapshot started before the poll confirmation resolves after it.
+  const {app, turns} = await startOldServerRun();
+  noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {outcome: 'unknown', retainPartialContent: true});
+  const before = deferred();
+  const beforeRun = app.snapshot(VIEW, before);
+  assert.equal(app.lifecycle.confirmRunServerEnd(VIEW, 'turn-other').applied, false, 'wrong turn');
+  app.etags.set(VIEW, '"before"');
+  app.refreshes.length = 0;
+  const generation = app.lifecycle.getViewState(VIEW).snapshotGeneration;
+  assert.equal(app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, true);
+  assert.equal(app.lifecycle.getViewState(VIEW).snapshotGeneration, generation + 1);
+  assert.equal(app.etags.has(VIEW), false, 'the confirmation clears the ETag');
+  assert.deepEqual(app.refreshes, [VIEW]);
+  // Duplicate confirmations (poll repeats, a late terminal note) neither advance nor re-request.
+  assert.equal(app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, false);
+  assert.equal(noteDetachedRunTerminal(app.lifecycle, turns, VIEW, {turnId: 'turn-1', outcome: 'completed', serverEnded: true}), true);
+  assert.equal(app.lifecycle.getViewState(VIEW).snapshotGeneration, generation + 1);
+  assert.equal(app.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'unknown', 'first terminal outcome is not overwritten');
+  assert.deepEqual(app.refreshes, [VIEW]);
+  before.resolve(ok(oldServerRows(undefined)));
+  assert.deepEqual(await beforeRun, {applied: false});
+  app.flushReact();
+  assert.deepEqual(app.rendered(VIEW), BOTH_PENDING);
+  assert.equal((await applySnapshot(app, oldServerRows(undefined))).applied, true);
+  assert.deepEqual(app.rendered(VIEW), CONVERGED);
+
+  // The snapshot that first shows the terminal status applies under its pre-confirmation ticket: it keeps
+  // the actions; only the snapshot after the resulting confirmation hands them off.
+  const second = await startOldServerRun();
+  settleRunCleanup(second.app.lifecycle, {viewKey: VIEW, attemptId: second.run.attemptId, controllerOwned: true, aborted: false});
+  assert.equal((await applySnapshot(second.app, oldServerRows(undefined))).applied, true);
+  assert.deepEqual(second.app.rendered(VIEW), APPENDED_AND_PENDING);
+  for (const [viewKey, turnId] of planServerEndConfirmations(second.app.lifecycle.unconfirmedServerEndTurns(), () => ({turn_id: 'turn-1', status: 'failed', started_at: 'x'}))) {
+    second.app.lifecycle.confirmRunServerEnd(viewKey, turnId);
+  }
+  assert.equal(pendingCount(second.app), 2);
+  await applySnapshot(second.app, oldServerRows(undefined));
+  assert.deepEqual(second.app.rendered(VIEW), CONVERGED);
+
+  // A replaced attempt: the old turn's confirmation cannot touch the new attempt's action.
+  const replaced = await startOldServerRun();
+  settleRunCleanup(replaced.app.lifecycle, {viewKey: VIEW, attemptId: replaced.run.attemptId, controllerOwned: true, aborted: false});
+  const next = replaced.app.submit(VIEW, 'next');
+  assert.deepEqual(replaced.app.lifecycle.unconfirmedServerEndTurns(), []);
+  const replacedGeneration = replaced.app.lifecycle.getViewState(VIEW).snapshotGeneration;
+  assert.equal(replaced.app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, false);
+  assert.equal(replaced.app.lifecycle.getViewState(VIEW).snapshotGeneration, replacedGeneration);
+  await applySnapshot(replaced.app, oldServerRows(undefined));
+  assert.equal(replaced.app.lifecycle.getPendingInputs(VIEW).attemptId, next.attemptId);
+  assert.deepEqual(replaced.app.lifecycle.getPendingInputs(VIEW).entries.map(entry => entry.message.text), ['next']);
+
+  // Disposed, then reopened: a confirmation for the old turn finds nothing to confirm.
+  const disposed = await startOldServerRun();
+  settleRunCleanup(disposed.app.lifecycle, {viewKey: VIEW, attemptId: disposed.run.attemptId, controllerOwned: true, aborted: false});
+  disposed.app.retained.delete(VIEW);
+  assert.deepEqual(disposed.app.lifecycle.unconfirmedServerEndTurns(), []);
+  assert.equal(disposed.app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, false);
+  disposed.app.lifecycle.disposeViews([VIEW]);
+  disposed.app.retained.add(VIEW);
+  disposed.app.refreshes.length = 0;
+  assert.equal(disposed.app.lifecycle.confirmRunServerEnd(VIEW, 'turn-1').applied, false);
+  assert.deepEqual(disposed.app.refreshes, []);
+  disposed.app.flushReact();
+  assert.deepEqual(disposed.app.rendered(VIEW), []);
+});
+
+test('S16-R1: after confirmation, 304/error/abort/history failure and a rejected delayed publication keep the actions; exact persisted ids still reconcile without any server-end evidence, even after a disconnect', async () => {
+  const {app, run} = await startOldServerRun();
+  await settleAppRunStream(app, run.attemptId, Promise.reject(new RunTerminalError('provider failed')));
+  const notModified = deferred();
+  const notModifiedRun = app.snapshot(VIEW, notModified);
+  notModified.resolve({kind: 'not_modified'});
+  await notModifiedRun;
+  const failing = deferred();
+  const failingRun = app.snapshot(VIEW, failing);
+  failing.reject(new Error('offline'));
+  await assert.rejects(failingRun);
+  let cancelled = false;
+  const aborted = deferred();
+  const abortedRun = app.snapshot(VIEW, aborted, {isCancelled: () => cancelled});
+  cancelled = true;
+  aborted.resolve(ok(oldServerRows(undefined)));
+  await abortedRun;
+  const history = deferred();
+  const historyRun = app.snapshot(VIEW, history, {prepareHistory: async () => ({ok: false})});
+  history.resolve(ok(oldServerRows(undefined)));
+  await historyRun;
+  app.flushReact();
+  assert.deepEqual(app.rendered(VIEW), BOTH_PENDING);
+  assert.equal(pendingCount(app), 2);
+
+  // The handing-off snapshot is computed, but a new attempt begins before React publishes it: the canonical
+  // write is rejected, so the retired overlays stay visible; the new attempt's action is kept.
+  const handoff = deferred();
+  const handoffRun = app.snapshot(VIEW, handoff);
+  handoff.resolve(ok(oldServerRows(undefined)));
+  assert.equal((await handoffRun).applied, true);
+  assert.equal(pendingCount(app), 0);
+  app.submit(VIEW, 'newer');
+  app.flushReact();
+  assert.equal(app.react.threads[VIEW], undefined, 'the canonical write was rejected');
+  assert.deepEqual(app.rendered(VIEW), [...BOTH_PENDING, 'user:newer']);
+  await applySnapshot(app, oldServerRows(undefined));
+  assert.deepEqual(app.rendered(VIEW), [...CONVERGED, 'user:newer']);
+
+  // Positive evidence needs no server end: accepted id, then a disconnect, then the snapshot with that id.
+  const exact = createAppHarness([VIEW]);
+  const exactRun = exact.submit(VIEW, 'question');
+  exact.lifecycle.bindRunTurnId(VIEW, exactRun.attemptId, 'turn-1');
+  exact.lifecycle.noteInputAccepted(VIEW, exactRun.attemptId, {turn_id: 'turn-1', has_message: true, message_id: 'session-user-o2'});
+  await settleAppRunStream(exact, exactRun.attemptId, Promise.reject(new Error('the run stream ended before completion and could not be restored')));
+  assert.equal(exact.lifecycle.getViewState(VIEW).lastTerminal.outcome, 'disconnected');
+  assert.equal(exact.lifecycle.getViewState(VIEW).lastTerminal.serverEndFrontier, undefined);
+  await applySnapshot(exact, [userRow('session-user-o2', 'question')]);
+  assert.deepEqual(exact.rendered(VIEW), ['user:question']);
+  assert.equal(pendingCount(exact), 0);
 });
 
 test('snapshot pipeline: 304, error, abort, dependent-history failure and stale tickets never retire; exact id without UI does; text never matches', async () => {
@@ -808,6 +1156,21 @@ test('App wiring (source, supplementary): one creation per action, both callback
   const release = between('const releaseWaitForView = useCallback(', 'const activeSessionIdRef');
   assert.match(release, /error\.status === 409 &&[\s\S]*await sendSteerForView\(/);
   assert.equal(release.indexOf('sendSteerForView(') > release.indexOf('releaseSessionRunWait('), true);
+
+  // S16-R1 wiring: a settled stream records server-end evidence; failures go through the one classifier;
+  // an accepted stop is not evidence, "no active run" is; the poll upgrades locally ended runs.
+  for (const chain of [submit, attach]) {
+    const settled = chain.slice(chain.indexOf('.then(result => {'), chain.indexOf('.catch(error => {'));
+    assert.equal((settled.match(/lifecycle\.noteRunTerminal\(/g) ?? []).length, (settled.match(/serverEnded: true,/g) ?? []).length);
+    assert.match(chain, /\.catch\(error => \{[\s\S]*?lifecycle\.noteRunTerminal\(sessionId, attemptId, runStreamFailureTerminal\(error\)\);/);
+  }
+  const stop = between('const stopRun = useCallback(', 'const answerInteraction');
+  assert.match(stop, /\(\) => detachStoppedView\('aborted', false\)/);
+  assert.match(stop, /if \(!stopped\) \{[\s\S]*?detachStoppedView\('unknown', true\);/);
+  assert.match(stop, /detachRun\(targetViewKey, \{outcome: 'unknown', retainPartialContent: true\}\);/);
+  assert.match(app, /planServerEndConfirmations\(\s*lifecycle\.unconfirmedServerEndTurns\(\),\s*serverRunFor,\s*\)\) \{\s*lifecycle\.confirmRunServerEnd\(viewKeyEntry, turnId\);/);
+  assert.match(app, /serverEnded: terminal\.serverEnded,/);
+  assert.match(app, /\[activeRow, activeSession, activeViewKey, detachRun, listRows, rowSessions, runningViewKeys, sessions\]/);
 
   const commit = between('commitSnapshot: (snapshot, applyResult, ticket, commitHistory) => {', 'const loadTranscript = ');
   assert.match(commit, /const isPublished = createPublicationDecision\(\(\) => lifecycle\.isAppliedSnapshotCurrent\(ticket\)\);\s*setThreads\(current => \{\s*if \(!isPublished\(\)\)/);

@@ -46,6 +46,7 @@ import {
   beginSnapshotRequest,
   bindRunTurnId,
   completeSnapshotNonSuccess,
+  confirmRunServerEnd,
   disposeView,
   isSnapshotTicketCurrent,
   needsUnconditionalSnapshot,
@@ -169,8 +170,21 @@ export interface TranscriptLifecycle {
       readonly turnId?: string;
       readonly outcome: RunTerminalOutcome;
       readonly retainPartialContent?: boolean;
+      /**
+       * Actual server-end evidence (terminal SSE success/error, stream idle/expired, no-active-run stop,
+       * recognized terminal run status). A local outcome alone never sets it. On an attempt whose terminal is
+       * already recorded it upgrades that terminal's evidence without replacing its outcome.
+       */
+      readonly serverEnded?: boolean;
     },
   ): TerminalBarrierResult;
+  /**
+   * Later server-end evidence for the view's current, already terminal attempt bound to `turnId` (a fresh
+   * poll reporting that turn terminal). Idempotent; ignored for another turn or a replaced/disposed view.
+   */
+  confirmRunServerEnd(viewKey: string, turnId: string): TerminalBarrierResult;
+  /** Retained views whose current attempt ended locally on a known turn without server-end evidence yet. */
+  unconfirmedServerEndTurns(): Array<readonly [string, string]>;
   resetView(viewKey: string): void;
   disposeViews(viewKeys: Iterable<string>): void;
   beginSnapshotRequest(viewKey: string): {
@@ -224,8 +238,9 @@ export interface TranscriptLifecycle {
   ): readonly PendingInputDisposition[];
   /**
    * Reconciles the view's pending actions with the canonical rows of the snapshot just applied under
-   * `ticket` (its fixed captured frontier and attempt), hands a finished attempt's remaining actions to a
-   * post-terminal snapshot, and publishes the result with `isPublished` (the commit's shared decision).
+   * `ticket` (its fixed captured frontier and attempt), hands an attempt's remaining actions to a snapshot
+   * begun after its confirmed server end (never after a local outcome alone), and publishes the result with
+   * `isPublished` (the commit's shared decision).
    */
   reconcilePendingSnapshot(
     ticket: SnapshotRequestTicket,
@@ -256,6 +271,21 @@ export function createTranscriptLifecycle(
     if (dispositions.length > 0) {
       emit({kind: 'remove', viewKey, localIds: dispositions.map(disposition => disposition.localId)});
     }
+  };
+  const confirmServerEnd = (
+    viewKey: string,
+    attemptId: number | undefined,
+    turnId: string | undefined,
+  ): TerminalBarrierResult => {
+    const result = confirmRunServerEnd(state, viewKey, attemptId, turnId === undefined ? {} : {turnId});
+    state = result.state;
+    if (result.clearEtag) {
+      etags.delete(viewKey);
+    }
+    if (result.requestRefresh && isRetained(viewKey)) {
+      options.onRequestRefresh?.(viewKey);
+    }
+    return result;
   };
   const ownsAttempt = (viewKey: string, attemptId: number): boolean =>
     isRetained(viewKey) && state.views[viewKey]?.activeAttempt?.attemptId === attemptId;
@@ -423,7 +453,11 @@ export function createTranscriptLifecycle(
       if (existingTerminal !== undefined && existingTerminal.attemptId === targetAttemptId) {
         // Never overwrite a previously recorded terminal outcome for the same attempt
         // with a generic finally/abort/unknown outcome, and avoid re-triggering
-        // refresh when the barrier's initial refresh was already dispatched.
+        // refresh when the barrier's initial refresh was already dispatched. Stronger
+        // server-end evidence only upgrades the recorded terminal.
+        if (terminalOptions.serverEnded === true && existingTerminal.serverEndFrontier === undefined) {
+          return confirmServerEnd(viewKey, targetAttemptId, terminalOptions.turnId);
+        }
         return {
           state,
           applied: false,
@@ -445,6 +479,28 @@ export function createTranscriptLifecycle(
         options.onRequestRefresh?.(viewKey);
       }
       return result;
+    },
+
+    confirmRunServerEnd(viewKey, turnId) {
+      const attemptId = isRetained(viewKey) ? state.views[viewKey]?.activeAttempt?.attemptId : undefined;
+      return confirmServerEnd(viewKey, attemptId, turnId);
+    },
+
+    unconfirmedServerEndTurns() {
+      const turns: Array<readonly [string, string]> = [];
+      for (const [viewKey, view] of Object.entries(state.views)) {
+        const terminal = view.lastTerminal;
+        if (
+          terminal !== undefined &&
+          terminal.serverEndFrontier === undefined &&
+          terminal.turnId !== undefined &&
+          terminal.attemptId === view.activeAttempt?.attemptId &&
+          isRetained(viewKey)
+        ) {
+          turns.push([viewKey, terminal.turnId]);
+        }
+      }
+      return turns;
     },
 
     resetView(viewKey) {
@@ -512,6 +568,7 @@ export function createTranscriptLifecycle(
           allowHydrate: false,
           acknowledgedFrontier: view?.acknowledgedFrontier ?? 0,
           satisfiesTerminalBarrier: false,
+          satisfiesServerEndBarrier: false,
           canonicalHandoffEligible: false,
           retainLivePartial: view?.lastTerminal?.retainPartialContent ?? false,
         };
@@ -667,17 +724,17 @@ export function createTranscriptLifecycle(
         });
         pending = result.state;
         retired.push(...result.retiredLocalIds);
-        // A snapshot begun after the attempt's terminal barrier is authoritative for everything that
+        // A snapshot begun after confirmed server end of the attempt is authoritative for everything that
         // attempt could still append; its remaining actions hand off to it (old servers send no markers).
-        // A disconnect does not prove the server run ended, so those actions stay pending.
+        // A local outcome (detach, cleanup, accepted stop, request failure, disconnect) whatever its label
+        // does not prove the server stopped writing, so without that evidence those actions stay pending.
         const view = pending.views[viewKey];
         const terminal = state.views[viewKey]?.lastTerminal;
         if (
           view !== undefined &&
           view.entries.length > 0 &&
-          applyResult.satisfiesTerminalBarrier &&
-          terminal?.attemptId === view.attemptId &&
-          terminal.outcome !== 'disconnected'
+          applyResult.satisfiesServerEndBarrier &&
+          terminal?.attemptId === view.attemptId
         ) {
           retired.push(...view.entries.map(entry => entry.localId));
           pending = clearPendingInputsForView(pending, viewKey);
@@ -884,6 +941,8 @@ export function noteDetachedRunTerminal(
     readonly turnId?: string;
     readonly outcome?: RunTerminalOutcome;
     readonly retainPartialContent?: boolean;
+    /** Only actual server-end evidence; a plain detach leaves the server run going. */
+    readonly serverEnded?: boolean;
   },
 ): boolean {
   if (options?.turnId !== undefined) {
@@ -901,6 +960,7 @@ export function noteDetachedRunTerminal(
     ...(options?.turnId === undefined ? {} : {turnId: options.turnId}),
     outcome: options?.outcome ?? 'unknown',
     retainPartialContent: options?.retainPartialContent ?? true,
+    ...(options?.serverEnded === true ? {serverEnded: true} : {}),
   });
   return true;
 }
@@ -910,12 +970,21 @@ export interface QuietStreamTerminal {
   readonly turnId: string;
   readonly outcome: RunTerminalOutcome;
   readonly retainPartialContent: boolean;
+  /** The poll named a recognized terminal status for the turn, not merely "not running". */
+  readonly serverEnded: boolean;
+}
+
+function isRecognizedTerminalStatus(
+  status: unknown,
+): status is 'completed' | 'failed' | 'aborted' {
+  return status === 'completed' || status === 'failed' || status === 'aborted';
 }
 
 /**
  * Which locally streamed runs a fresh poll proves finished, across every view
  * (focused or not). Only a server run with the same turn and a non-running
- * status ends a local run; its status maps to the terminal outcome.
+ * status ends a local run; its status maps to the terminal outcome. Only a
+ * recognized terminal status is server-end evidence.
  */
 export function planQuietStreamTerminals(
   activeTurnByView: Iterable<readonly [string, string]>,
@@ -928,11 +997,30 @@ export function planQuietStreamTerminals(
       continue;
     }
     const status = serverRun?.status;
-    const outcome: RunTerminalOutcome =
-      status === 'completed' || status === 'failed' || status === 'aborted' ? status : 'unknown';
-    ended.push({viewKey, turnId, outcome, retainPartialContent: outcome !== 'completed'});
+    const serverEnded = isRecognizedTerminalStatus(status);
+    const outcome: RunTerminalOutcome = serverEnded ? status : 'unknown';
+    ended.push({viewKey, turnId, outcome, retainPartialContent: outcome !== 'completed', serverEnded});
   }
   return ended;
+}
+
+/**
+ * Locally ended runs (`TranscriptLifecycle.unconfirmedServerEndTurns`) that a fresh poll now reports
+ * with a recognized terminal status for the same turn: later server-end evidence for
+ * `TranscriptLifecycle.confirmRunServerEnd`. A running, missing, other-turn or unrecognized status confirms nothing.
+ */
+export function planServerEndConfirmations(
+  unconfirmedTurns: Iterable<readonly [string, string]>,
+  serverRunFor: (viewKey: string) => SessionRunState | undefined,
+): Array<readonly [string, string]> {
+  const confirmed: Array<readonly [string, string]> = [];
+  for (const [viewKey, turnId] of unconfirmedTurns) {
+    const serverRun = serverRunFor(viewKey);
+    if (serverRun?.turn_id === turnId && isRecognizedTerminalStatus(serverRun.status)) {
+      confirmed.push([viewKey, turnId]);
+    }
+  }
+  return confirmed;
 }
 
 /**

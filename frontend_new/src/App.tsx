@@ -8,7 +8,7 @@ import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {type ActivityNotification, type NewActivityNotification, hasUnreadActivityError, isRunOutcomeUnknown, markActivityNotificationsRead, prependActivityNotification, runOutcomeUnknownNotification, unreadActivityNotificationCount} from './activity-notifications';
-import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, type WebUiPart, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
+import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, type WebUiPart, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, runStreamFailureTerminal, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
 import {createCoalescedRefresh} from './coalesced-refresh';
 import {type ColorScheme} from './color-scheme';
 import {FrontCompactionIcon, ResetChatIcon, StateContextIcon} from './components/AppIcons';
@@ -70,6 +70,7 @@ import {
   executeTranscriptSnapshot,
   noteDetachedRunTerminal,
   planQuietStreamTerminals,
+  planServerEndConfirmations,
   runOwnedViewOperation,
   settleRunCleanup,
   type ListWriteGuard,
@@ -1642,7 +1643,7 @@ function App({
    */
   const detachRun = useCallback((
     viewKey: string = activeViewKeyRef.current,
-    options?: {turnId?: string; outcome?: RunTerminalOutcome; retainPartialContent?: boolean},
+    options?: {turnId?: string; outcome?: RunTerminalOutcome; retainPartialContent?: boolean; serverEnded?: boolean},
   ) => {
     if (!noteDetachedRunTerminal(
       transcriptLifecycleRef.current ?? undefined,
@@ -1691,23 +1692,25 @@ function App({
     const profile = profileOfViewKey(targetViewKey);
     const targetController = runAbortRefs.current.get(targetViewKey) ?? null;
     const stopSignal = AbortSignal.timeout(appConfig.stop_request_timeout_ms);
-    const detachStoppedView = (outcome: RunTerminalOutcome = 'unknown') => {
+    // An accepted stop only cancels the server run, which may still append; only the server's
+    // "no active run" answer is evidence that it ended.
+    const detachStoppedView = (outcome: RunTerminalOutcome, serverEnded: boolean) => {
       if (
         targetController !== null &&
         runAbortRefs.current.get(targetViewKey) === targetController
       ) {
-        detachRun(targetViewKey, {outcome, retainPartialContent: true});
+        detachRun(targetViewKey, {outcome, retainPartialContent: true, serverEnded});
       } else {
         refreshSessionsRef.current?.();
       }
     };
     void stopRunAfterConfirmation(
       () => stopSessionRun(sessionRef, profile, stopSignal),
-      () => detachStoppedView('aborted'),
+      () => detachStoppedView('aborted', false),
     ).then(stopped => {
       if (!stopped) {
         stoppedHereViewKeysRef.current.delete(targetViewKey);
-        detachStoppedView('unknown');
+        detachStoppedView('unknown', true);
         recordNotification({
           sessionId: session.id,
           sessionTitle: target.title,
@@ -2442,10 +2445,13 @@ function App({
           if (!isOwnedStreamCallback()) {
             return;
           }
+          // A settled stream is the server's own ending (done/completed, or idle after the run's
+          // retained state expired), so each terminal below carries server-end evidence.
           if (isRunOutcomeUnknown(result)) {
             lifecycle.noteRunTerminal(sessionId, attemptId, {
               outcome: 'unknown',
               retainPartialContent: true,
+              serverEnded: true,
             });
             // The run's retained state expired during a reconnect. A failed run
             // leaves no transcript record, so say the outcome is unknown instead
@@ -2464,6 +2470,7 @@ function App({
             outcome: 'completed',
             retainPartialContent:
               result.message === undefined || result.message.status === 'streaming',
+            serverEnded: true,
           });
           finalReplyText = result.message?.text;
           const assistantMessage: MessageRecord = result.message ?? {
@@ -2500,18 +2507,12 @@ function App({
             return;
           }
           const message = error instanceof Error ? error.message : String(error);
-          const isDisconnect =
-            message.startsWith('the run stream could not be restored:') ||
-            message === 'the run stream ended before completion and could not be restored';
           // Only the server's refusal of the start request proves the input was not stored; any other
           // failure may follow a stored input and leaves the bubble to the snapshots.
           if (error instanceof RunStartRejectedError) {
             lifecycle.failPendingInputRequest(sessionId, attemptId, inputAction.localId, message);
           }
-          lifecycle.noteRunTerminal(sessionId, attemptId, {
-            outcome: isDisconnect ? 'disconnected' : 'failed',
-            retainPartialContent: true,
-          });
+          lifecycle.noteRunTerminal(sessionId, attemptId, runStreamFailureTerminal(error));
           recordNotification({
             sessionId,
             sessionTitle: target.title,
@@ -2735,10 +2736,13 @@ function App({
           if (!isOwnedStreamCallback()) {
             return;
           }
+          // A settled stream is the server's own ending (done/completed, or idle: the run's
+          // retained state expired or nothing runs), so each terminal below carries server-end evidence.
           if (isRunOutcomeUnknown(result)) {
             lifecycle.noteRunTerminal(sessionId, attemptId, {
               outcome: 'unknown',
               retainPartialContent: true,
+              serverEnded: true,
             });
             // Attached, then the connection dropped and the server released the
             // run before the reconnect. Only that case sets `idle`; an attach that
@@ -2755,12 +2759,14 @@ function App({
             lifecycle.noteRunTerminal(sessionId, attemptId, {
               outcome: 'unknown',
               retainPartialContent: true,
+              serverEnded: true,
             });
             return;
           }
           lifecycle.noteRunTerminal(sessionId, attemptId, {
             outcome: 'completed',
             retainPartialContent: result.message.status === 'streaming',
+            serverEnded: true,
           });
           finalReplyText = result.message.text;
           const completed = result.message;
@@ -2782,13 +2788,7 @@ function App({
             return;
           }
           const message = error instanceof Error ? error.message : String(error);
-          const isDisconnect =
-            message.startsWith('the run stream could not be restored:') ||
-            message === 'the run stream ended before completion and could not be restored';
-          lifecycle.noteRunTerminal(sessionId, attemptId, {
-            outcome: isDisconnect ? 'disconnected' : 'failed',
-            retainPartialContent: true,
-          });
+          lifecycle.noteRunTerminal(sessionId, attemptId, runStreamFailureTerminal(error));
           recordNotification({
             sessionId,
             sessionTitle,
@@ -3669,7 +3669,7 @@ function App({
    */
   useEffect(() => {
     let endedAny = false;
-    const ended = planQuietStreamTerminals(activeRunTurnRefs.current.entries(), viewKeyEntry => {
+    const serverRunFor = (viewKeyEntry: string) => {
       const targetSessionRef = sessionRefOfViewKey(viewKeyEntry);
       const targetProfile = profileOfViewKey(viewKeyEntry);
       const row =
@@ -3685,19 +3685,34 @@ function App({
         rowRunStatus(row, session) ??
         (targetProfile === undefined ? undefined : rowSessions[viewKeyEntry]?.run)
       );
-    });
+    };
+    const ended = planQuietStreamTerminals(activeRunTurnRefs.current.entries(), serverRunFor);
     for (const terminal of ended) {
       detachRun(terminal.viewKey, {
         turnId: terminal.turnId,
         outcome: terminal.outcome,
         retainPartialContent: terminal.retainPartialContent,
+        serverEnded: terminal.serverEnded,
       });
       endedAny = true;
+    }
+    // A run that ended here only locally (detach, cleanup, accepted stop, failed request) is
+    // confirmed once the same poll reports its turn terminal; the lifecycle then asks for the
+    // post-confirmation snapshot through the existing refresh path.
+    const lifecycle = transcriptLifecycleRef.current;
+    if (lifecycle !== null) {
+      for (const [viewKeyEntry, turnId] of planServerEndConfirmations(
+        lifecycle.unconfirmedServerEndTurns(),
+        serverRunFor,
+      )) {
+        lifecycle.confirmRunServerEnd(viewKeyEntry, turnId);
+      }
     }
     if (endedAny) {
       refreshSessionsRef.current?.();
     }
-  }, [activeRow, activeSession, activeViewKey, detachRun, listRows, rowSessions, sessions]);
+    // `runningViewKeys`: a run that just ended locally is checked against the poll already held.
+  }, [activeRow, activeSession, activeViewKey, detachRun, listRows, rowSessions, runningViewKeys, sessions]);
 
   useEffect(() => {
     return () => {

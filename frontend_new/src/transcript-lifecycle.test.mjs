@@ -1190,8 +1190,8 @@ test('quiet-stream poll dispatch ends only the matching turn of a non-focused pr
   };
   const ended = planQuietStreamTerminals(activeTurns.entries(), viewKey => server[viewKey]);
   assert.deepEqual(ended, [
-    {viewKey: profileView, turnId: 't-profile', outcome: 'completed', retainPartialContent: false},
-    {viewKey: newer, turnId: 't-old', outcome: 'completed', retainPartialContent: false},
+    {viewKey: profileView, turnId: 't-profile', outcome: 'completed', retainPartialContent: false, serverEnded: true},
+    {viewKey: newer, turnId: 't-old', outcome: 'completed', retainPartialContent: false, serverEnded: true},
   ]);
   const detached = [];
   for (const terminal of ended) {
@@ -1236,11 +1236,12 @@ test('quiet-stream poll dispatch ends only the matching turn of a non-focused pr
     [...statuses.keys()].map(key => [key, `t-${key}`]),
     key => ({turn_id: `t-${key}`, status: statuses.get(key), started_at: 'x'}),
   );
-  assert.deepEqual(plans.map(plan => [plan.viewKey, plan.outcome, plan.retainPartialContent]), [
-    ['a', 'failed', true],
-    ['b', 'aborted', true],
-    ['c', 'completed', false],
-    ['e', 'unknown', true],
+  assert.deepEqual(plans.map(plan => [plan.viewKey, plan.outcome, plan.retainPartialContent, plan.serverEnded]), [
+    ['a', 'failed', true, true],
+    ['b', 'aborted', true, true],
+    ['c', 'completed', false, true],
+    // A non-running status the client does not recognize ends the local run but is no server-end evidence.
+    ['e', 'unknown', true, false],
   ]);
   assert.deepEqual(planQuietStreamTerminals([['x', 't-x']], () => undefined), []);
   refresh.dispose();

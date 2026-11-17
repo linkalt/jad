@@ -2031,6 +2031,37 @@ export class RunStartRejectedError extends Error {
   }
 }
 
+/**
+ * The run stream delivered the server's terminal `error` event: the run itself ended with this failure, so
+ * the server writes nothing more for it. HTTP, transport, reconnect and abort failures stay other errors,
+ * because they do not show that the server run ended. The message is the server's.
+ */
+export class RunTerminalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RunTerminalError';
+  }
+}
+
+/**
+ * The terminal a failed run stream records. Only the stream's terminal `error` event (`RunTerminalError`) is
+ * server-end evidence; an HTTP, transport, reconnect or abort failure is not, whatever its outcome label.
+ */
+export function runStreamFailureTerminal(error: unknown): {
+  readonly outcome: 'disconnected' | 'failed';
+  readonly retainPartialContent: true;
+  readonly serverEnded?: true;
+} {
+  if (error instanceof RunTerminalError) {
+    return {outcome: 'failed', retainPartialContent: true, serverEnded: true};
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const disconnected =
+    message.startsWith('the run stream could not be restored:') ||
+    message === 'the run stream ended before completion and could not be restored';
+  return {outcome: disconnected ? 'disconnected' : 'failed', retainPartialContent: true};
+}
+
 export interface StreamSessionRunOptions {
   /** Model identifier selected for the new run. */
   model?: string;
@@ -2390,7 +2421,7 @@ async function consumeRunStream(
         continue;
       }
       if (message.event === 'error') {
-        throw new Error(errorText(message.data));
+        throw new RunTerminalError(errorText(message.data));
       }
       if (message.event === 'done') {
         if (completedMessage === undefined && lastCompleteMessage !== undefined) {

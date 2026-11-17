@@ -81,6 +81,11 @@ export interface TerminalBarrierState {
   readonly retainPartialContent: boolean;
   readonly terminalFrontier: number;
   readonly acknowledged: boolean;
+  /**
+   * Frontier at which actual server-end evidence for this attempt was recorded; absent while only a local
+   * outcome (detach, cleanup, cancel-accepted stop, request failure) is known. Independent of `outcome`.
+   */
+  readonly serverEndFrontier?: number;
 }
 
 export interface ViewSnapshotState {
@@ -166,6 +171,8 @@ export interface SnapshotApplyResult {
   readonly allowHydrate: boolean;
   readonly acknowledgedFrontier: number;
   readonly satisfiesTerminalBarrier: boolean;
+  /** The request began after confirmed server end of the ticket's attempt (not merely after a local terminal). */
+  readonly satisfiesServerEndBarrier: boolean;
   readonly canonicalHandoffEligible: boolean;
   readonly retainLivePartial: boolean;
 }
@@ -177,6 +184,7 @@ export interface SnapshotNonSuccessResult {
   readonly allowRememberEtag: false;
   readonly allowHydrate: false;
   readonly satisfiesTerminalBarrier: false;
+  readonly satisfiesServerEndBarrier: false;
   readonly canonicalHandoffEligible: false;
 }
 
@@ -831,6 +839,8 @@ export function noteRunTerminal(
     readonly turnId?: string;
     readonly outcome: RunTerminalOutcome;
     readonly retainPartialContent?: boolean;
+    /** Actual server-end evidence accompanies this terminal; never inferred from `outcome`. */
+    readonly serverEnded?: boolean;
   },
 ): TerminalBarrierResult {
   const view = state.views[viewKey];
@@ -885,7 +895,8 @@ export function noteRunTerminal(
     existingTerminal !== undefined &&
     existingTerminal.attemptId === attemptId &&
     existingTerminal.outcome === options.outcome &&
-    existingTerminal.retainPartialContent === retainPartialContent
+    existingTerminal.retainPartialContent === retainPartialContent &&
+    (options.serverEnded !== true || existingTerminal.serverEndFrontier !== undefined)
   ) {
     return {
       state,
@@ -913,6 +924,7 @@ export function noteRunTerminal(
       retainPartialContent,
       terminalFrontier: nextFrontier,
       acknowledged: false,
+      ...(options.serverEnded === true ? {serverEndFrontier: nextFrontier} : {}),
     },
   };
   return {
@@ -924,6 +936,61 @@ export function noteRunTerminal(
     clearEtag: true,
     requestRefresh: true,
     retainLivePartial: retainPartialContent,
+  };
+}
+
+/**
+ * Upgrades the recorded terminal of the still-active `attemptId` with actual server-end evidence that arrived
+ * after (or separately from) its local outcome. The outcome and partial-retention semantics are kept; the
+ * first confirmation advances the frontier/generation so only a snapshot begun afterwards satisfies the
+ * server-end barrier. A repeated confirmation, a wrong turn, an attempt without a terminal or a replaced
+ * attempt changes nothing.
+ */
+export function confirmRunServerEnd(
+  state: TranscriptSnapshotState,
+  viewKey: string,
+  attemptId: number | undefined,
+  options: {readonly turnId?: string} = {},
+): TerminalBarrierResult {
+  const view = state.views[viewKey];
+  const terminal = view?.lastTerminal;
+  const turnId = nonemptyString(options.turnId);
+  const owned =
+    view !== undefined &&
+    terminal !== undefined &&
+    attemptId !== undefined &&
+    view.activeAttempt?.attemptId === attemptId &&
+    terminal.attemptId === attemptId &&
+    (turnId === undefined || terminal.turnId === turnId);
+  if (!owned || terminal.serverEndFrontier !== undefined) {
+    return {
+      state,
+      applied: false,
+      // A repeat for the owned attempt is valid but idempotent; anything else is not this run's evidence.
+      ignored: !owned,
+      frontier: view?.acceptanceFrontier ?? 0,
+      snapshotGeneration: view?.snapshotGeneration ?? 0,
+      clearEtag: false,
+      requestRefresh: false,
+      retainLivePartial: terminal?.retainPartialContent ?? false,
+    };
+  }
+  const nextFrontier = view.acceptanceFrontier + 1;
+  const nextGeneration = view.snapshotGeneration + 1;
+  return {
+    state: updateView(state, {
+      ...view,
+      acceptanceFrontier: nextFrontier,
+      snapshotGeneration: nextGeneration,
+      lastTerminal: {...terminal, serverEndFrontier: nextFrontier, acknowledged: false},
+    }),
+    applied: true,
+    ignored: false,
+    frontier: nextFrontier,
+    snapshotGeneration: nextGeneration,
+    clearEtag: true,
+    requestRefresh: true,
+    retainLivePartial: terminal.retainPartialContent,
   };
 }
 
@@ -1009,6 +1076,7 @@ export function applySnapshotSuccess(
       allowHydrate: false,
       acknowledgedFrontier: view?.acknowledgedFrontier ?? 0,
       satisfiesTerminalBarrier: false,
+      satisfiesServerEndBarrier: false,
       canonicalHandoffEligible: false,
       retainLivePartial: view?.lastTerminal?.retainPartialContent ?? false,
     };
@@ -1025,6 +1093,10 @@ export function applySnapshotSuccess(
     ticket.attemptId === terminal.attemptId &&
     ticket.terminalBarrierFrontier !== undefined &&
     ticket.capturedFrontier >= terminal.terminalFrontier;
+  const satisfiesServerEndBarrier =
+    satisfiesTerminalBarrier &&
+    terminal.serverEndFrontier !== undefined &&
+    ticket.capturedFrontier >= terminal.serverEndFrontier;
 
   const nextTerminal =
     satisfiesTerminalBarrier && !terminal.acknowledged
@@ -1049,6 +1121,7 @@ export function applySnapshotSuccess(
     allowHydrate: true,
     acknowledgedFrontier: nextAcknowledgedFrontier,
     satisfiesTerminalBarrier,
+    satisfiesServerEndBarrier,
     canonicalHandoffEligible,
     retainLivePartial,
   };
@@ -1071,6 +1144,7 @@ export function completeSnapshotNonSuccess(
     allowRememberEtag: false,
     allowHydrate: false,
     satisfiesTerminalBarrier: false,
+    satisfiesServerEndBarrier: false,
     canonicalHandoffEligible: false,
   };
 }

@@ -8,6 +8,7 @@ import {
   beginSnapshotRequest,
   bindRunTurnId,
   completeSnapshotNonSuccess,
+  confirmRunServerEnd,
   disposeView,
   isSnapshotTicketCurrent,
   needsUnconditionalSnapshot,
@@ -411,4 +412,48 @@ test('unknown server turn cannot be implicitly bound by markers before bindRunTu
   });
   assert.equal(afterBind.ignored, false);
   assert.equal(afterBind.applied, true);
+});
+
+test('server-end evidence is separate from the terminal outcome and needs its own post-confirmation ticket', () => {
+  const view = 'root:s1';
+  let state = beginRunAttempt(EMPTY_TRANSCRIPT_SNAPSHOT_STATE, view, {kind: 'attach', turnId: 'turn-1'}).state;
+  const attemptId = state.views[view].activeAttempt.attemptId;
+  // Local terminal only: a later ticket satisfies the terminal barrier but not the server-end barrier.
+  state = noteRunTerminal(state, view, attemptId, {outcome: 'aborted'}).state;
+  assert.equal(state.views[view].lastTerminal.serverEndFrontier, undefined);
+  let started = beginSnapshotRequest(state, view);
+  let applied = applySnapshotSuccess(started.state, started.ticket);
+  assert.equal(applied.satisfiesTerminalBarrier, true);
+  assert.equal(applied.satisfiesServerEndBarrier, false);
+  state = applied.state;
+
+  // A ticket begun before the confirmation is stale afterwards and could not satisfy it anyway.
+  const early = beginSnapshotRequest(state, view);
+  assert.equal(confirmRunServerEnd(early.state, view, attemptId, {turnId: 'turn-2'}).applied, false);
+  assert.equal(confirmRunServerEnd(early.state, view, attemptId + 1).applied, false);
+  const confirmed = confirmRunServerEnd(early.state, view, attemptId, {turnId: 'turn-1'});
+  assert.equal(confirmed.applied, true);
+  assert.equal(confirmed.clearEtag, true);
+  assert.equal(confirmed.requestRefresh, true);
+  assert.equal(confirmed.state.views[view].lastTerminal.outcome, 'aborted');
+  assert.equal(confirmed.state.views[view].lastTerminal.serverEndFrontier, confirmed.frontier);
+  assert.equal(needsUnconditionalSnapshot(confirmed.state, view), true);
+  assert.equal(applySnapshotSuccess(confirmed.state, early.ticket).applied, false);
+  const repeat = confirmRunServerEnd(confirmed.state, view, attemptId, {turnId: 'turn-1'});
+  assert.equal(repeat.applied, false);
+  assert.equal(repeat.ignored, false);
+  assert.equal(repeat.state, confirmed.state);
+
+  started = beginSnapshotRequest(confirmed.state, view);
+  applied = applySnapshotSuccess(started.state, started.ticket);
+  assert.equal(applied.satisfiesServerEndBarrier, true);
+  assert.equal(needsUnconditionalSnapshot(applied.state, view), false);
+
+  // Evidence recorded with the terminal itself: the terminal frontier is the server-end frontier.
+  let direct = beginRunAttempt(EMPTY_TRANSCRIPT_SNAPSHOT_STATE, view, {kind: 'submit'}).state;
+  direct = noteRunTerminal(direct, view, direct.views[view].activeAttempt.attemptId, {outcome: 'unknown', serverEnded: true}).state;
+  assert.equal(direct.views[view].lastTerminal.serverEndFrontier, direct.views[view].lastTerminal.terminalFrontier);
+  // Non-success results never satisfy it.
+  const nonSuccess = beginSnapshotRequest(direct, view);
+  assert.equal(completeSnapshotNonSuccess(nonSuccess.state, nonSuccess.ticket, 'not_modified').satisfiesServerEndBarrier, false);
 });

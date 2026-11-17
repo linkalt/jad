@@ -6105,15 +6105,30 @@ through the Step 15 lifecycle; assistant representation/handoff is Step 17.
   stream, provider, timeout and malformed-2xx failures keep it. Proven-persisted actions are
   never removed as request failures. Dropped/unsaved steers are removed and notified.
 - **Snapshots.** Only an applied full snapshot reconciles, with its ticket's captured frontier
-  and attempt. A snapshot begun after the attempt's terminal barrier hands the attempt's
-  remaining actions to the canonical transcript (the old-server path, which sends no markers),
-  except after a `disconnected` outcome. Retired overlays stay visible until React actually
-  publishes canonical rows at or after the retiring snapshot; the threads write and the
-  overlay pruning share one memoized publication decision.
+  and attempt. Exact ids and post-append causal barriers reconcile whatever the run's ending.
+  Handing an attempt's remaining uncorrelated actions to the canonical transcript (the
+  old-server path, which sends no markers) needs **confirmed server finality**, not an outcome
+  label: a snapshot begun after the attempt's recorded server end
+  (`TerminalBarrierState.serverEndFrontier`, `satisfiesServerEndBarrier`). Evidence comes only
+  from a settled run stream (done/completed, or idle after the run's state expired or with
+  nothing running), the stream's terminal `error` event (`RunTerminalError`, classified by
+  `runStreamFailureTerminal`), a stop answered "no active run", or a poll naming the same turn
+  with a recognized terminal status (`completed`/`failed`/`aborted`). A plain detach, generic
+  stream cleanup, an accepted (still cancelling) stop, attach HTTP/transport/reconnect
+  failures, disconnects and unrecognized statuses never confirm. A locally ended run is
+  upgraded later when the poll reports its turn terminal (`unconfirmedServerEndTurns`,
+  `planServerEndConfirmations`, `confirmRunServerEnd`): the first confirmation keeps the
+  recorded outcome and partial retention, advances the frontier/generation, clears the ETag
+  and requests the existing refresh; repeats and wrong-turn, replaced or disposed views change
+  nothing. Retired overlays stay visible until React actually publishes canonical rows at or
+  after the retiring snapshot; the threads write and the overlay pruning share one memoized
+  publication decision.
 - **Open (accepted intermediate, closes with Step 17 or by Decider disposition):**
   client-owned active runs still skip snapshots, so their overlays reconcile at the terminal
   refresh; old servers can show a persisted steer twice in an attached view until the terminal
-  refresh; after a `disconnected` outcome overlays stay until the next attempt, reattach or
-  reset; mounted React behavior is not exercised (tests drive the production seams with queued
-  updaters).
-- Tests: `frontend_new/src/pending-input-integration.test.mjs`.
+  refresh; without server-end evidence (for example a lost connection while the poll no longer
+  names the turn) uncorrelated overlays stay until confirmation, the next attempt, reattach or
+  reset, and an old server can show them beside their persisted rows meanwhile; mounted React
+  behavior is not exercised (tests drive the production seams with queued updaters).
+- Tests: `frontend_new/src/pending-input-integration.test.mjs` (including the S16-R1 server
+  finality suite), `transcript-snapshot-state.test.mjs`, `transcript-lifecycle.test.mjs`.
