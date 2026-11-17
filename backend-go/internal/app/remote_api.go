@@ -405,6 +405,11 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 		}
 		values["resume"] = ref.local
 	}
+	if request.Tags != nil {
+		// Present only when the request named tags: an empty list clears them on a resume, and an
+		// absent key lets the resume keep the source's. The local tool checks them.
+		values["tags"] = request.Tags
+	}
 	arguments, _ := json.Marshal(values)
 	call, _ := json.Marshal(map[string]any{"type": "function_call", "call_id": "remote_" + request.Agent, "name": "subagent", "arguments": string(arguments)})
 
@@ -504,6 +509,9 @@ type remoteSubagentRun struct {
 
 func (r *remoteSubagentRun) Done() <-chan struct{} { return r.run.Done() }
 func (r *remoteSubagentRun) Stop(reason string)    { r.run.Stop(reason) }
+
+// Tags are the run's resolved tags, live and after the end (remoteapi.TaggedRun).
+func (r *remoteSubagentRun) Tags() []string { return r.run.Tags() }
 
 func (r *remoteSubagentRun) Result() remoteapi.RunResult {
 	state, text, reason := r.run.Outcome()

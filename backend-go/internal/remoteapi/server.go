@@ -81,6 +81,10 @@ type SubagentRequest struct {
 	RunID  string
 	Caller string
 	Hops   int
+	// Tags are the run's tags: nil when the request named none (a resume keeps the source's),
+	// an empty non-nil slice for an explicit [] (a resume drops them). The backend checks them
+	// against the target profile's limits.
+	Tags []string
 }
 
 // RunResult is how a run ended.
@@ -387,6 +391,30 @@ type startBody struct {
 	Task      string `json:"task"`
 	Resume    string `json:"resume"`
 	RequestID string `json:"request_id"`
+	// Tags stay raw so an absent key, null and [] can be told apart.
+	Tags json.RawMessage `json:"tags"`
+}
+
+// startTags reads the tags of a start body: present is false when the key is absent, and ok is
+// false for null, a non-array or an item that is not a string. An empty array gives a non-nil
+// empty slice.
+func startTags(raw json.RawMessage) (tags []string, present, ok bool) {
+	if len(raw) == 0 {
+		return nil, false, true
+	}
+	var items []any
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
+		return nil, true, false
+	}
+	tags = make([]string, 0, len(items))
+	for _, item := range items {
+		text, isText := item.(string)
+		if !isText {
+			return nil, true, false
+		}
+		tags = append(tags, text)
+	}
+	return tags, true, true
 }
 
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, token Token, hops int, kind string) {
@@ -427,8 +455,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, token Token
 	if kind == "subagent" {
 		valid = valid && namePattern.MatchString(body.Agent) && (body.Resume == "" || runIDPattern.MatchString(body.Resume))
 	} else {
-		valid = valid && body.Agent == "" && body.Task == "" && body.Resume == ""
+		valid = valid && body.Agent == "" && body.Task == "" && body.Resume == "" && len(body.Tags) == 0
 	}
+	tags, hasTags, tagsOK := startTags(body.Tags)
+	valid = valid && tagsOK
 	if !valid {
 		writeError(w, http.StatusBadRequest, "bad_request", "session, request_id (8 to 64 letters, digits, '_' or '-'), a category/name profile, an agent name (subagents only) and the text are required")
 		return
@@ -449,11 +479,18 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, token Token
 		return
 	}
 	key := token.ID + "\x00" + body.RequestID
-	fingerprint := sha256.Sum256([]byte(strings.Join([]string{kind, reference, target, body.Agent, text, body.Resume}, "\x00")))
+	asked := []string{kind, reference, target, body.Agent, text, body.Resume}
+	if hasTags {
+		// Last and only when present: an untagged request hashes as before, and absent, [] and
+		// a list differ. The re-encoded form ignores the request's own spacing.
+		encoded, _ := json.Marshal(tags)
+		asked = append(asked, string(encoded))
+	}
+	fingerprint := sha256.Sum256([]byte(strings.Join(asked, "\x00")))
 	entry, status := s.begin(r.Context(), token, key, kind, fingerprint, func(ctx context.Context, id string) (Run, error) {
 		caller := "remote:" + token.ID
 		if kind == "subagent" {
-			return s.opts.Backend.StartSubagent(ctx, SubagentRequest{Session: reference, Profile: target, Agent: body.Agent, Task: text, Resume: body.Resume, RunID: id, Caller: caller, Hops: hops})
+			return s.opts.Backend.StartSubagent(ctx, SubagentRequest{Session: reference, Profile: target, Agent: body.Agent, Task: text, Resume: body.Resume, RunID: id, Caller: caller, Hops: hops, Tags: tags})
 		}
 		return s.opts.Backend.SendMessage(ctx, MessageRequest{Session: reference, Profile: target, Message: text, Caller: caller, Hops: hops})
 	})
@@ -760,10 +797,23 @@ type runView struct {
 	ConfigNote  string `json:"config_note,omitempty"`
 	// Worktree is set for a run that worked in a git worktree of its own, and only then.
 	Worktree []WorktreeLine `json:"worktree,omitempty"`
+	// Tags are the run's tags, live and after the end; absent for an untagged run.
+	Tags []string `json:"tags,omitempty"`
+}
+
+// TaggedRun is a Run that has tags. A Run need not implement it; one that does not has none.
+// Tags returns a copy and is safe to call at any time, also before Done closes.
+type TaggedRun interface {
+	Tags() []string
 }
 
 func (s *Server) view(entry *runEntry, textMax int) runView {
 	view := runView{ID: entry.id, Kind: entry.kind, State: "running"}
+	if tagged, ok := entry.run.(TaggedRun); ok {
+		if tags := tagged.Tags(); len(tags) > 0 {
+			view.Tags = append([]string(nil), tags...)
+		}
+	}
 	select {
 	case <-entry.run.Done():
 		result := entry.run.Result()

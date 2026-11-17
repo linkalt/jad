@@ -62,6 +62,13 @@ func (e *ExternalRun) ResumeFacts() (resumedFrom, configNote string) {
 	return view.resumedFrom, view.configNote
 }
 
+// Tags are the run's resolved tags, a copy; nil for an untagged run. Valid at any time.
+func (e *ExternalRun) Tags() []string {
+	e.run.mu.Lock()
+	defer e.run.mu.Unlock()
+	return append([]string(nil), e.run.tags...)
+}
+
 // WorktreeInformation are the worktree_* lines of a run that worked in a git worktree of its
 // own; empty for another run. Meaningful once Done is closed.
 func (e *ExternalRun) WorktreeInformation() []tools.Information {

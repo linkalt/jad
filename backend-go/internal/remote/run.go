@@ -46,6 +46,9 @@ type View struct {
 	// Worktree are the worktree_* lines of a run that worked in a git worktree of its own on
 	// the remote's repository; empty for another run, or from a remote that does not send them.
 	Worktree []WorktreeLine `json:"worktree,omitempty"`
+	// Tags are the run's tags as the remote resolved them; nil for an untagged run, or from a
+	// remote that does not send them.
+	Tags []string `json:"tags,omitempty"`
 }
 
 // WorktreeLine is one worktree_* line of a remote run's view.
@@ -63,6 +66,11 @@ const (
 	// the caller's result.
 	worktreeLinesMax      = 16
 	worktreeValueMaxBytes = 2048
+	// tagsMax and tagMaxBytes bound a remote's tags at the widest the configuration allows
+	// (max_tags and max_tag_chars at most 1000; a UTF-16 unit is at most 3 UTF-8 bytes), so a
+	// valid tag list passes whole.
+	tagsMax     = 1000
+	tagMaxBytes = 3000
 )
 
 // clean bounds the remote's short texts and strips control characters: they reach the
@@ -86,6 +94,16 @@ func (v *View) clean() {
 		lines = append(lines, WorktreeLine{Key: line.Key, Value: safeText(line.Value, worktreeValueMaxBytes)})
 	}
 	v.Worktree = lines
+	var tags []string
+	for _, tag := range v.Tags {
+		if len(tags) == tagsMax {
+			break
+		}
+		if tag = safeText(tag, tagMaxBytes); tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	v.Tags = tags
 }
 
 // Terminal reports whether the run has ended.
