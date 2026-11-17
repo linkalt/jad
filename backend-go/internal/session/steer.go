@@ -123,7 +123,7 @@ func (r *Runner) storeSteerMessages(options RunOptions) error {
 		for index, item := range items {
 			items[index], _ = options.ImageStore.Externalize(item)
 		}
-		if _, err := r.store.AppendSteerInputItemsAt(items...); err != nil {
+		if _, err := r.appendContinuation(options, items...); err != nil {
 			return fmt.Errorf("persist a steering message: %w", err)
 		}
 		if options.OnSteer != nil {

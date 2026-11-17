@@ -141,7 +141,17 @@ type RunOptions struct {
 	// OnInputAccepted runs once the user input is stored, before anything that
 	// can still fail, so a caller knows which turn and message a later failure
 	// belongs to. A caller that calls PersistInput itself fires it too.
-	OnInputAccepted     func(PersistedInput)
+	OnInputAccepted func(PersistedInput)
+	// Metadata is the run caller's own, complete choice of the optional metadata of the user
+	// records the run writes: the initiating input (unless PersistedInput says it is already
+	// stored) and every steering and stop-hook message it stores later. Nil keeps the legacy
+	// behavior, the stored time from the store's options; a non-nil value, all-false included,
+	// replaces the store's options. Run copies it when it starts, so the caller may reuse it.
+	Metadata *transcript.MetadataPreferences
+	// InputMeta offers the facts (requested settings, UI hints) of the initiating input. It is
+	// read only when Metadata is set, only by the run's own write of that input, and never
+	// applied to a steering or stop-hook message: those get their own facts.
+	InputMeta           transcript.InputMeta
 	OnResponseCommitted func(event json.RawMessage, commit transcript.CommitResult)
 	OnToolResult        func(item json.RawMessage)
 	MemoryTrace         *memorytrace.Trace
@@ -269,11 +279,33 @@ func PersistInput(store *transcript.TurnStore, input json.RawMessage, nextSessio
 // PersistInputWithImages is PersistInput with an image store: an image of the user
 // message that is a data URL is written to the store and the transcript keeps the
 // stored-image reference, as for a tool-result image. A nil store keeps the data URL
-// in the transcript, which is what PersistInput does.
+// in the transcript, which is what PersistInput does. It writes the optional record
+// metadata the store's legacy options select (the stored time only); a caller with its own
+// choice uses PersistInputWithMeta.
 func PersistInputWithImages(store *transcript.TurnStore, input json.RawMessage, nextSessionTurn func() (int64, error), images *imagestore.Store) (*PersistedInput, error) {
 	if store == nil {
 		return nil, errors.New("transcript turn store is required")
 	}
+	return persistInput(store, input, nextSessionTurn, images, store.AppendInputItemsAt)
+}
+
+// PersistInputWithMeta is PersistInputWithImages with the caller's own, complete choice of
+// optional record metadata: preferences say which parts are written (false is off, whatever
+// the store's options are) and meta offers the facts of the batch. Both are copied by the
+// append. An unavailable, malformed or over-budget part is left out; it never refuses the input.
+func PersistInputWithMeta(store *transcript.TurnStore, input json.RawMessage, nextSessionTurn func() (int64, error), images *imagestore.Store, preferences transcript.MetadataPreferences, meta transcript.InputMeta) (*PersistedInput, error) {
+	if store == nil {
+		return nil, errors.New("transcript turn store is required")
+	}
+	return persistInput(store, input, nextSessionTurn, images, func(items ...[]byte) (transcript.InputAppendResult, error) {
+		return store.AppendInputItemsWithMeta(preferences, meta, items...)
+	})
+}
+
+// persistInput is the one path of PersistInputWithImages and PersistInputWithMeta; appendItems
+// is the store append they differ in. The order is fixed: validation, images, tool-call repair,
+// session turn, append.
+func persistInput(store *transcript.TurnStore, input json.RawMessage, nextSessionTurn func() (int64, error), images *imagestore.Store, appendItems func(items ...[]byte) (transcript.InputAppendResult, error)) (*PersistedInput, error) {
 	inputItems, err := NormalizeInput(input)
 	if err != nil {
 		return nil, err
@@ -297,7 +329,7 @@ func PersistInputWithImages(store *transcript.TurnStore, input json.RawMessage, 
 	if err != nil {
 		return nil, fmt.Errorf("read next session turn: %w", err)
 	}
-	appended, err := store.AppendInputItemsAt(inputItems...)
+	appended, err := appendItems(inputItems...)
 	if err != nil {
 		return nil, fmt.Errorf("persist session input: %w", err)
 	}
@@ -568,6 +600,12 @@ func (r *Runner) Run(ctx context.Context, input json.RawMessage, options RunOpti
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return RunResult{}, err
+	}
+	// The run owns its metadata choice from here: a caller that reuses its struct while the
+	// run works cannot change what a later steering or stop-hook message gets.
+	if options.Metadata != nil {
+		owned := *options.Metadata
+		options.Metadata = &owned
 	}
 	trace := options.MemoryTrace.BeginRun()
 	defer trace.Stop()
@@ -980,13 +1018,30 @@ func (r *Runner) compactForOverflow(ctx context.Context, run *runRounds) (bool, 
 	return true, nil
 }
 
+// appendContinuation stores a steering or stop-hook message as steering input with the run's
+// own metadata choice (the legacy append when it has none). It carries no initiating facts.
+func (r *Runner) appendContinuation(options RunOptions, items ...[]byte) (transcript.InputAppendResult, error) {
+	if options.Metadata == nil {
+		return r.store.AppendSteerInputItemsAt(items...)
+	}
+	return r.store.AppendSteerInputItemsWithMeta(*options.Metadata, transcript.InputMeta{}, items...)
+}
+
 // persistRunInput stores the user input unless the caller already persisted it,
 // then reports the accepted input to OnInputAccepted.
 func (r *Runner) persistRunInput(input json.RawMessage, options RunOptions) (*PersistedInput, error) {
 	if options.PersistedInput != nil {
 		return options.PersistedInput, nil
 	}
-	persisted, err := PersistInputWithImages(r.store, input, options.NextSessionTurn, options.ImageStore)
+	var (
+		persisted *PersistedInput
+		err       error
+	)
+	if options.Metadata != nil {
+		persisted, err = PersistInputWithMeta(r.store, input, options.NextSessionTurn, options.ImageStore, *options.Metadata, options.InputMeta)
+	} else {
+		persisted, err = PersistInputWithImages(r.store, input, options.NextSessionTurn, options.ImageStore)
+	}
 	if err != nil {
 		return nil, err
 	}

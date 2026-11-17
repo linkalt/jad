@@ -5725,3 +5725,33 @@ an invalid `persistence` object, `durability`, `max_item_bytes`, `response_metad
   `TestPersistenceMetaToleranceKeepsOperativeErrors`, `TestPersistenceMetaWarningSurvivesLayoutNotices`,
   `TestPersistenceMetaSchemaMatchesTheLoader`; the two meta cases of
   `testdata/layout-settings.cases.json` now load.
+
+## Explicit append and session recording policy for `__agent_meta` (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D3, D5, D8, D14; Step 3). Plumbing only: no production
+caller uses it yet, so no `messages.jsonl` byte changes (legacy appends compared byte for byte
+with the previous commit for caps 39/40/64/4096 with the timestamp on and off).
+
+- **Transcript API.** `transcript.MetadataPreferences{UserTimestamp, TurnSettings, UIHints, MaxBytes}`
+  is one caller's complete choice (false is off, never "inherit the store"; `MaxBytes` zero or
+  less is `DefaultMetaMaxBytes`, at most `MetaEnvelopeMaxBytes`); `transcript.InputMeta{Settings, UI}`
+  holds the typed facts, copied when the append starts. `TurnStore.AppendInputItemsWithMeta` and
+  `AppendSteerInputItemsWithMeta` build one `encodeRecordMeta` value per batch under the store
+  lock and write it last on every user message record. `AppendInputItems`, `AppendInputItemsAt`
+  and `AppendSteerInputItemsAt` keep their signatures and write the stored time only, from
+  `TurnStoreOptions.UserTimestamp`/`MetaMaxBytes`, now documented as legacy defaults.
+  `TurnStoreOptions` is unchanged and still comparable. Optional data never fails an append.
+- **Session API.** `session.PersistInputWithMeta` (common path `persistInput` with
+  `PersistInputWithImages`, same validation/image/repair/turn/append order), `RunOptions.Metadata`
+  (nil keeps legacy behaviour; a non-nil value, all-false included, replaces the store's options;
+  copied on entry to `Run`) and `RunOptions.InputMeta` (initiating facts only). Steering and
+  stop-hook messages use the run's copied policy through `Runner.appendContinuation` and never
+  carry the initiating facts; only user-role records are stamped (the store's predicate).
+- **Open (assigned steps):** nothing produces settings/ui facts or sets `RunOptions.Metadata`
+  yet (Steps 4-5); the resolver still compares the stored-time options of shared stores, so the
+  metadata-only 422 stays until Step 4; continuation UI facts (kind, turn_id, client id) are
+  Step 5.
+- **Known deviation (test-only).** A store whose `options.MetaMaxBytes` is set to 0 or less after
+  `NewTurnStore` (which normalizes it to the default) used to stamp nothing and now stamps with the
+  default cap. No production path can do that.
+- Tests: `transcript/agent_meta_policy_test.go`, `session/agent_meta_policy_test.go`.

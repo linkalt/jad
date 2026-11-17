@@ -59,7 +59,9 @@ func MetaValue(record []byte, key string, maxBytes int) (json.RawMessage, bool) 
 }
 
 // encodeMeta returns the MetaField value for a user message stored at storedAt, or nil when
-// it would be longer than maxBytes: the record is then written without it.
+// it would be longer than maxBytes: the record is then written without it. The writer uses
+// encodeRecordMeta, which writes these same bytes for a stored time alone; this stays as the
+// oracle of that equivalence in the tests.
 func encodeMeta(storedAt string, maxBytes int) []byte {
 	value := encodeJSONObject([]jsonField{{key: MetaStoredAt, value: appendJSONString(nil, storedAt)}})
 	if len(value) > maxBytes {

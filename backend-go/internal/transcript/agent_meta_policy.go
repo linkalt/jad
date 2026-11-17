@@ -1,0 +1,87 @@
+package transcript
+
+// MetadataPreferences is the complete, explicit choice of one caller about the optional
+// MetaField data of the user records one append writes. It is a value the caller owns: every
+// flag is its own, false means off (never "inherit the store's setting"), and nothing here is
+// shared with other callers of the same TurnStore. The zero value writes nothing.
+//
+// The legacy appends (AppendInputItems, AppendInputItemsAt, AppendSteerInputItemsAt) do not
+// take one: they write the stored time only, from TurnStoreOptions.UserTimestamp and MetaMaxBytes.
+type MetadataPreferences struct {
+	// UserTimestamp writes MetaStoredAt.
+	UserTimestamp bool
+	// TurnSettings writes the MetaSettings of InputMeta, when it has one.
+	TurnSettings bool
+	// UIHints writes the MetaUI of InputMeta, when it has one.
+	UIHints bool
+	// MaxBytes caps the encoded MetaField value; zero or less means DefaultMetaMaxBytes, and it
+	// is never above MetaEnvelopeMaxBytes (the codec admits parts whole by priority).
+	MaxBytes int
+}
+
+// InputMeta holds the typed facts a caller offers for the user records of one append. A nil
+// part is not offered. A part is written only when the matching MetadataPreferences flag is
+// set, and a fact that cannot be stored truthfully is left out (see encodeRecordMeta): metadata
+// never makes an append fail. The facts are copied when the append starts.
+type InputMeta struct {
+	Settings *SettingsMeta
+	UI       *UIMeta
+}
+
+// AppendInputItemsWithMeta is AppendInputItemsAt with the caller's own MetadataPreferences and
+// facts instead of the store's legacy options. All the user message records of the batch get
+// the same MetaField value (one time, one set of facts).
+func (s *TurnStore) AppendInputItemsWithMeta(preferences MetadataPreferences, meta InputMeta, items ...[]byte) (InputAppendResult, error) {
+	return s.appendInputItems(false, items, preferences, meta.clone())
+}
+
+// AppendSteerInputItemsWithMeta is AppendSteerInputItemsAt with the caller's own
+// MetadataPreferences and facts.
+func (s *TurnStore) AppendSteerInputItemsWithMeta(preferences MetadataPreferences, meta InputMeta, items ...[]byte) (InputAppendResult, error) {
+	return s.appendInputItems(true, items, preferences, meta.clone())
+}
+
+// legacyMetadataPreferences is what the appends without preferences write: the stored time
+// only, as the store's options say.
+func (s *TurnStore) legacyMetadataPreferences() MetadataPreferences {
+	if s == nil {
+		return MetadataPreferences{} // appendInputItems reports the uninitialized store
+	}
+	return MetadataPreferences{UserTimestamp: s.options.UserTimestamp, MaxBytes: s.options.MetaMaxBytes}
+}
+
+// batchMeta returns the MetaField value of one input batch, or nil when the preferences select
+// nothing that is available or fits. It is called once per batch under the store lock, before the
+// append, so a record is never written with another value than the rest of its batch. The facts
+// were copied when the append was called (InputMeta.clone), so a caller that reuses its structs
+// while the append waits for the store lock cannot change the value.
+func (s *TurnStore) batchMeta(preferences MetadataPreferences, meta InputMeta) []byte {
+	var (
+		storedAt string
+		ui       *UIMeta
+		settings *SettingsMeta
+	)
+	if preferences.UserTimestamp {
+		storedAt = s.now().UTC().Format(metaStoredAtLayout)
+	}
+	if preferences.UIHints {
+		ui = meta.UI
+	}
+	if preferences.TurnSettings {
+		settings = meta.Settings
+	}
+	return encodeRecordMeta(storedAt, ui, settings, preferences.MaxBytes)
+}
+
+// clone returns a copy that shares no memory with the caller's structs (the strings are immutable).
+func (m InputMeta) clone() InputMeta {
+	if m.Settings != nil {
+		copied := *m.Settings
+		m.Settings = &copied
+	}
+	if m.UI != nil {
+		copied := *m.UI
+		m.UI = &copied
+	}
+	return m
+}

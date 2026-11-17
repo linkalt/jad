@@ -43,16 +43,16 @@ type InputAppendResult struct {
 // AppendInputItemsAt is AppendInputItems that also reports the offset of the
 // batch's visible user message.
 func (s *TurnStore) AppendInputItemsAt(items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(false, items)
+	return s.appendInputItems(false, items, s.legacyMetadataPreferences(), InputMeta{})
 }
 
 // AppendSteerInputItemsAt is AppendInputItemsAt for a steering message of a running run:
 // each record also carries SessionInputSteerField, so compaction keeps it in the run's turn.
 func (s *TurnStore) AppendSteerInputItemsAt(items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(true, items)
+	return s.appendInputItems(true, items, s.legacyMetadataPreferences(), InputMeta{})
 }
 
-func (s *TurnStore) appendInputItems(steer bool, items [][]byte) (InputAppendResult, error) {
+func (s *TurnStore) appendInputItems(steer bool, items [][]byte, preferences MetadataPreferences, inputMeta InputMeta) (InputAppendResult, error) {
 	if s == nil || s.journal == nil {
 		return InputAppendResult{}, errors.New("turn store is not initialized")
 	}
@@ -87,10 +87,7 @@ func (s *TurnStore) appendInputItems(steer bool, items [][]byte) (InputAppendRes
 	batchID := hex.EncodeToString(batchBytes[:])
 	// One time for the whole batch, fixed before the append: a failed append is cut back and
 	// never retried, so no record is ever written with another value.
-	var meta []byte
-	if s.options.UserTimestamp {
-		meta = encodeMeta(s.now().UTC().Format(metaStoredAtLayout), s.options.MetaMaxBytes)
-	}
+	meta := s.batchMeta(preferences, inputMeta)
 	persisted := make([][]byte, len(canonicalItems))
 	for index, item := range canonicalItems {
 		persistedItem, err := persistInputItem(item, batchID, index, steer, meta)

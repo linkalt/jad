@@ -27,7 +27,7 @@ func (r *Runner) storeStopMessage(message string, options RunOptions) error {
 	if err != nil {
 		return fmt.Errorf("encode the stop hook's message: %w", err)
 	}
-	if _, err := r.store.AppendSteerInputItemsAt(item); err != nil {
+	if _, err := r.appendContinuation(options, item); err != nil {
 		return fmt.Errorf("persist the stop hook's message: %w", err)
 	}
 	return nil

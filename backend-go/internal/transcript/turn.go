@@ -69,9 +69,11 @@ type TurnStoreOptions struct {
 	StateContextPath  string
 	// UserTimestamp writes MetaField with MetaStoredAt on every user message record
 	// (persistence.meta.user_timestamp). The zero value writes nothing, as before the field.
+	// It is the default of the legacy appends only (AppendInputItems, AppendInputItemsAt,
+	// AppendSteerInputItemsAt); an append that takes MetadataPreferences ignores it.
 	UserTimestamp bool
 	// MetaMaxBytes caps the encoded MetaField value (persistence.meta.max_bytes); zero or less
-	// means DefaultMetaMaxBytes.
+	// means DefaultMetaMaxBytes. Like UserTimestamp it is a default of the legacy appends only.
 	MetaMaxBytes int
 }
 
