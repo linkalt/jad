@@ -58,12 +58,22 @@ import {type ProviderRetryWait} from './provider-retry-view';
 import {type ConversationPanelId} from './right-panel';
 import {selectionQuoteTarget} from './selection-target';
 import {sessionFromSnapshot} from './session-mapping';
-import {isSessionRunning, sessionUiStateForRun, snapshotEndsLocalRun, withSnapshotRun} from './session-run-status';
+import {isSessionRunning, sessionUiStateForRun, withSnapshotRun} from './session-run-status';
 import {type PinnedView, type SessionListRow, activeKeyAfterPrune, isPinnedViewKey, nextRecentViewKeys, profileLabel, profileOfViewKey, prunePinnedViews, restoreViews, retainedPinnedViewKeys, rowProfileMessageCaller, rowRunStatus, sessionListGroups, sessionRefOfViewKey, setGroupCollapsed, viewKey, viewLabel, withPaneViewKeys} from './session-views';
 import {builtInSlashCommands, type SlashCommandName} from './slash-commands';
 import {stopRunAfterConfirmation} from './stop-run';
 import {readCollapsedGroups, readStoredPanes, readStoredViews, writeCollapsedGroups, writeStoredPanes, writeStoredViews} from './stored-views';
-import {createTranscriptLifecycle, executeTranscriptSnapshot, type ListWriteGuard, type TranscriptLifecycle} from './transcript-lifecycle';
+import {
+  createTranscriptLifecycle,
+  drainRequestedTranscripts,
+  executeTranscriptSnapshot,
+  noteDetachedRunTerminal,
+  planQuietStreamTerminals,
+  runOwnedViewOperation,
+  settleRunCleanup,
+  type ListWriteGuard,
+  type TranscriptLifecycle,
+} from './transcript-lifecycle';
 import {shouldSkipTranscriptLoad} from './transcript-load-policy';
 import type {RunTerminalOutcome, SnapshotRequestTicket} from './transcript-snapshot-state';
 import {removeViewKeys, removedViewKeys} from './view-cache';
@@ -1347,10 +1357,16 @@ function App({
       key: string,
       update: (session: Session) => Session,
       fallback?: Session,
+      // A pure ownership check for a delayed write: once it fails the queued
+      // update leaves the record (and a pinned row's fallback) untouched.
+      isCurrent?: () => boolean,
     ) => {
       const sessionRef = sessionRefOfViewKey(key);
       if (isPinnedViewKey(key)) {
         setRowSessions(current => {
+          if (isCurrent !== undefined && !isCurrent()) {
+            return current;
+          }
           const existing = current[key] ?? fallback;
           if (existing === undefined) {
             return current;
@@ -1361,6 +1377,9 @@ function App({
         return;
       }
       setSessions(current => {
+        if (isCurrent !== undefined && !isCurrent()) {
+          return current;
+        }
         let changed = false;
         const next = current.map(session => {
           if (session.id !== sessionRef) {
@@ -1566,14 +1585,14 @@ function App({
     viewKey: string = activeViewKeyRef.current,
     options?: {turnId?: string; outcome?: RunTerminalOutcome; retainPartialContent?: boolean},
   ) => {
-    if (options?.turnId !== undefined && activeRunTurnRefs.current.get(viewKey) !== options.turnId) {
+    if (!noteDetachedRunTerminal(
+      transcriptLifecycleRef.current ?? undefined,
+      activeRunTurnRefs.current,
+      viewKey,
+      options,
+    )) {
       return;
     }
-    transcriptLifecycleRef.current?.noteRunTerminal(viewKey, undefined, {
-      ...(options?.turnId === undefined ? {} : {turnId: options.turnId}),
-      outcome: options?.outcome ?? 'unknown',
-      retainPartialContent: options?.retainPartialContent ?? true,
-    });
     const controller = runAbortRefs.current.get(viewKey);
     if (controller !== undefined) {
       runAbortRefs.current.delete(viewKey);
@@ -1787,26 +1806,41 @@ function App({
     }
 
     setCompactingSessionRef(sessionRef);
+    const lifecycle = transcriptLifecycleRef.current!;
     try {
       // Compaction rewrites one profile's transcript, so it must be the profile
-      // this view is showing — not the session's stored default.
-      const result = await compactSession(sessionRef, target.profile);
-      if (result.compacted) {
+      // this view is showing — not the session's stored default. Only an
+      // operation that still owns the view after the await may reset its
+      // lifecycle and caches: a disposed, reopened or newly attached view keeps
+      // its own state.
+      const operation = await runOwnedViewOperation({
+        lifecycle,
+        viewKey: target.viewKey,
+        invalidateOnEntry: false,
+        perform: () => compactSession(sessionRef, target.profile),
+        invalidateOn: outcome => outcome.ok && outcome.value.compacted,
+      });
+      if (!operation.ok) {
+        throw operation.error;
+      }
+      const result = operation.value;
+      if (operation.owned && result.compacted) {
         transcriptResetEpochRef.current.set(
           target.viewKey,
           (transcriptResetEpochRef.current.get(target.viewKey) ?? 0) + 1,
         );
         hydratedMessagesRef.current.delete(target.viewKey);
         hydratedTranscriptSessionIdsRef.current.delete(target.viewKey);
-        transcriptLifecycleRef.current?.resetView(target.viewKey);
         requestTranscriptRefreshRef.current?.(target.viewKey);
         refreshSessionsRef.current?.();
       }
-      if (result.usage !== undefined) {
+      if (operation.owned && result.usage !== undefined) {
+        const owner = operation.owner;
         updateViewSessionRecord(
           target.viewKey,
           session => ({...session, usage: result.usage}),
           target.session,
+          () => lifecycle.isViewOperationCurrent(owner),
         );
       }
       const message = result.compacted
@@ -1889,28 +1923,79 @@ function App({
 
     setResettingViewKey(targetViewKey);
     setResetErrorByView(current => updateViewState(current, targetViewKey, () => undefined));
-    transcriptLifecycleRef.current?.resetView(targetViewKey);
+    const lifecycle = transcriptLifecycleRef.current!;
     try {
-      await resetSession(sessionRef, targetProfile);
+      // The entry reset drops every snapshot started before the request; the
+      // owner captured after it decides whether the completion, success or
+      // failure, may still touch this view.
+      const operation = await runOwnedViewOperation({
+        lifecycle,
+        viewKey: targetViewKey,
+        invalidateOnEntry: true,
+        perform: () => resetSession(sessionRef, targetProfile),
+        invalidateOn: () => true,
+      });
+      if (!operation.owned) {
+        // A disposed, reopened or newly attached view owns its own state now.
+        if (operation.ok) {
+          recordNotification({
+            sessionId: targetViewKey,
+            sessionTitle: targetRowSession.title,
+            kind: 'info',
+            title: 'Chat reset',
+            message: 'The selected profile row was cleared.',
+          });
+        } else {
+          recordNotification({
+            sessionId: targetViewKey,
+            sessionTitle: targetRowSession.title,
+            kind: 'error',
+            title: 'Chat reset failed',
+            message: operation.error instanceof Error ? operation.error.message : String(operation.error),
+          });
+        }
+        return;
+      }
+      const owner = operation.owner;
+      const isOwned = () => lifecycle.isViewOperationCurrent(owner);
       transcriptResetEpochRef.current.set(
         targetViewKey,
         (transcriptResetEpochRef.current.get(targetViewKey) ?? 0) + 1,
       );
-      transcriptLifecycleRef.current?.resetView(targetViewKey);
+      sessionsEtagRef.current = undefined;
+      snapshotEtagsRef.current.delete(targetViewKey);
+      if (!operation.ok) {
+        const message = operation.error instanceof Error ? operation.error.message : String(operation.error);
+        setResetErrorByView(current =>
+          isOwned() ? updateViewState(current, targetViewKey, () => message) : current,
+        );
+        recordNotification({
+          sessionId: targetViewKey,
+          sessionTitle: targetRowSession.title,
+          kind: 'error',
+          title: 'Chat reset failed',
+          message,
+        });
+        requestTranscriptRefreshRef.current?.(targetViewKey);
+        refreshSessionsRef.current?.();
+        return;
+      }
       hydratedMessagesRef.current.delete(targetViewKey);
       hydratedTranscriptSessionIdsRef.current.delete(targetViewKey);
       loadingOlderRef.current.delete(targetViewKey);
-      setThreads(current => ({...current, [targetViewKey]: []}));
-      setSessionFailures(current => removeViewKeys(current, new Set([targetViewKey])));
+      setThreads(current => isOwned() ? {...current, [targetViewKey]: []} : current);
+      setSessionFailures(current =>
+        isOwned() ? removeViewKeys(current, new Set([targetViewKey])) : current,
+      );
       setSessionPages(current => {
-        if (!(targetViewKey in current)) {
+        if (!isOwned() || !(targetViewKey in current)) {
           return current;
         }
         const next = {...current};
         delete next[targetViewKey];
         return next;
       });
-      updateHistoryBlocks(blocks => forgetHistoryBlock(blocks, targetViewKey));
+      updateHistoryBlocks(blocks => isOwned() ? forgetHistoryBlock(blocks, targetViewKey) : blocks);
       updateViewSessionRecord(
         targetViewKey,
         session => ({
@@ -1924,39 +2009,19 @@ function App({
           },
         }),
         targetRowSession,
+        isOwned,
       );
       setResetDrawers(current => closePaneDrawer(current, targetViewKey));
       setFrontCompactionInfoViewKey(current => current === targetViewKey ? null : current);
       setFrontCompactionTarget(current => current?.viewKey === targetViewKey ? null : current);
       setFrontCompactionModeViewKey(current => current === targetViewKey ? null : current);
       setFrontCompactionError(null);
-      sessionsEtagRef.current = undefined;
-      snapshotEtagsRef.current.delete(targetViewKey);
       recordNotification({
         sessionId: targetViewKey,
         sessionTitle: targetRowSession.title,
         kind: 'info',
         title: 'Chat reset',
         message: 'The selected profile row was cleared.',
-      });
-      requestTranscriptRefreshRef.current?.(targetViewKey);
-      refreshSessionsRef.current?.();
-    } catch (error) {
-      transcriptResetEpochRef.current.set(
-        targetViewKey,
-        (transcriptResetEpochRef.current.get(targetViewKey) ?? 0) + 1,
-      );
-      transcriptLifecycleRef.current?.resetView(targetViewKey);
-      const message = error instanceof Error ? error.message : String(error);
-      setResetErrorByView(current => updateViewState(current, targetViewKey, () => message));
-      sessionsEtagRef.current = undefined;
-      snapshotEtagsRef.current.delete(targetViewKey);
-      recordNotification({
-        sessionId: targetViewKey,
-        sessionTitle: targetRowSession.title,
-        kind: 'error',
-        title: 'Chat reset failed',
-        message,
       });
       requestTranscriptRefreshRef.current?.(targetViewKey);
       refreshSessionsRef.current?.();
@@ -1999,33 +2064,76 @@ function App({
       targetViewKey,
       (transcriptResetEpochRef.current.get(targetViewKey) ?? 0) + 1,
     );
-    transcriptLifecycleRef.current?.resetView(targetViewKey);
+    const lifecycle = transcriptLifecycleRef.current!;
     try {
-      const result = await frontCompactSessionFromMessage(
-        sessionRef,
-        message.id,
-        targetProfile,
-      );
-      transcriptLifecycleRef.current?.resetView(targetViewKey);
+      const operation = await runOwnedViewOperation({
+        lifecycle,
+        viewKey: targetViewKey,
+        invalidateOnEntry: true,
+        perform: () => frontCompactSessionFromMessage(sessionRef, message.id, targetProfile),
+        invalidateOn: () => true,
+      });
+      if (!operation.owned) {
+        // A disposed, reopened or newly attached view owns its own state now.
+        if (operation.ok) {
+          recordNotification({
+            sessionId: targetViewKey,
+            sessionTitle: targetRowSession.title,
+            kind: 'info',
+            title: 'History trimmed',
+            message: operation.value.delete_mode === 'recoverable'
+              ? `Removed messages were archived as ${operation.value.archive_name}.`
+              : 'The selected provider run and all later active messages were removed.',
+          });
+        } else {
+          recordNotification({
+            sessionId: targetViewKey,
+            sessionTitle: targetRowSession.title,
+            kind: 'error',
+            title: 'History trim failed',
+            message: operation.error instanceof Error ? operation.error.message : String(operation.error),
+          });
+        }
+        return;
+      }
+      const owner = operation.owner;
+      const isOwned = () => lifecycle.isViewOperationCurrent(owner);
+      sessionsEtagRef.current = undefined;
+      snapshotEtagsRef.current.delete(targetViewKey);
+      if (!operation.ok) {
+        const messageText = operation.error instanceof Error ? operation.error.message : String(operation.error);
+        setFrontCompactionError(messageText);
+        recordNotification({
+          sessionId: targetViewKey,
+          sessionTitle: targetRowSession.title,
+          kind: 'error',
+          title: 'History trim failed',
+          message: messageText,
+        });
+        requestTranscriptRefreshRef.current?.(targetViewKey);
+        refreshSessionsRef.current?.();
+        return;
+      }
+      const result = operation.value;
       hydratedMessagesRef.current.delete(targetViewKey);
       hydratedTranscriptSessionIdsRef.current.delete(targetViewKey);
       loadingOlderRef.current.delete(targetViewKey);
-      setThreads(current => ({...current, [targetViewKey]: []}));
-      setSessionFailures(current => removeViewKeys(current, new Set([targetViewKey])));
+      setThreads(current => isOwned() ? {...current, [targetViewKey]: []} : current);
+      setSessionFailures(current =>
+        isOwned() ? removeViewKeys(current, new Set([targetViewKey])) : current,
+      );
       setSessionPages(current => {
-        if (!(targetViewKey in current)) {
+        if (!isOwned() || !(targetViewKey in current)) {
           return current;
         }
         const next = {...current};
         delete next[targetViewKey];
         return next;
       });
-      updateHistoryBlocks(blocks => forgetHistoryBlock(blocks, targetViewKey));
+      updateHistoryBlocks(blocks => isOwned() ? forgetHistoryBlock(blocks, targetViewKey) : blocks);
       setFrontCompactionInfoViewKey(null);
       setFrontCompactionTarget(null);
       setFrontCompactionModeViewKey(null);
-      sessionsEtagRef.current = undefined;
-      snapshotEtagsRef.current.delete(targetViewKey);
       recordNotification({
         sessionId: targetViewKey,
         sessionTitle: targetRowSession.title,
@@ -2034,21 +2142,6 @@ function App({
         message: result.delete_mode === 'recoverable'
           ? `Removed messages were archived as ${result.archive_name}.`
           : 'The selected provider run and all later active messages were removed.',
-      });
-      requestTranscriptRefreshRef.current?.(targetViewKey);
-      refreshSessionsRef.current?.();
-    } catch (error) {
-      transcriptLifecycleRef.current?.resetView(targetViewKey);
-      const messageText = error instanceof Error ? error.message : String(error);
-      setFrontCompactionError(messageText);
-      sessionsEtagRef.current = undefined;
-      snapshotEtagsRef.current.delete(targetViewKey);
-      recordNotification({
-        sessionId: targetViewKey,
-        sessionTitle: targetRowSession.title,
-        kind: 'error',
-        title: 'History trim failed',
-        message: messageText,
       });
       requestTranscriptRefreshRef.current?.(targetViewKey);
       refreshSessionsRef.current?.();
@@ -2315,17 +2408,14 @@ function App({
           );
         })
         .finally(() => {
-          if (runAbortRefs.current.get(sessionId) !== controller) {
+          const cleanup = settleRunCleanup(lifecycle, {
+            viewKey: sessionId,
+            attemptId,
+            controllerOwned: runAbortRefs.current.get(sessionId) === controller,
+            aborted: controller.signal.aborted,
+          });
+          if (!cleanup.releaseController) {
             return;
-          }
-          if (
-            lifecycle.isAttemptCurrent(sessionId, attemptId) &&
-            !lifecycle.hasTerminalForAttempt(sessionId, attemptId)
-          ) {
-            lifecycle.noteRunTerminal(sessionId, attemptId, {
-              outcome: controller.signal.aborted ? 'aborted' : 'unknown',
-              retainPartialContent: true,
-            });
           }
           runAbortRefs.current.delete(sessionId);
           attachedRunViewKeysRef.current.delete(sessionId);
@@ -2334,10 +2424,17 @@ function App({
           clearWaitControlsForView(sessionId, {finalReplyText});
           setStreamingMessageForView(sessionId, null);
           setRunRunningForView(sessionId, false);
-          // The committed transcript is authoritative now: refresh instead of
+          // While this controller held the view's run slot no other run could
+          // write the slot's live, interaction or running state, so releasing it
+          // is safe even for an invalidated (disposed) attempt. Only the
+          // lifecycle-owned attempt finalizes the view: its terminal barrier
+          // already requested the transcript refresh, and the committed
+          // transcript is authoritative now: refresh instead of
           // waiting for the next poll, which this run had slowed to the
           // streaming cadence.
-          refreshSessionsRef.current?.();
+          if (cleanup.finalizeView) {
+            refreshSessionsRef.current?.();
+          }
         });
       return true;
 
@@ -2552,17 +2649,14 @@ function App({
           console.warn('Unable to attach to the running session:', error);
         })
         .finally(() => {
-          if (runAbortRefs.current.get(sessionId) !== controller) {
+          const cleanup = settleRunCleanup(lifecycle, {
+            viewKey: sessionId,
+            attemptId,
+            controllerOwned: runAbortRefs.current.get(sessionId) === controller,
+            aborted: controller.signal.aborted,
+          });
+          if (!cleanup.releaseController) {
             return;
-          }
-          if (
-            lifecycle.isAttemptCurrent(sessionId, attemptId) &&
-            !lifecycle.hasTerminalForAttempt(sessionId, attemptId)
-          ) {
-            lifecycle.noteRunTerminal(sessionId, attemptId, {
-              outcome: controller.signal.aborted ? 'aborted' : 'unknown',
-              retainPartialContent: true,
-            });
           }
           // Keep the discovered turn until the next snapshot reports that it
           // finished, preventing an attach loop while another client streams it.
@@ -2573,9 +2667,16 @@ function App({
           clearWaitControlsForView(sessionId, {finalReplyText});
           setStreamingMessageForView(sessionId, null);
           setRunRunningForView(sessionId, false);
-          // The committed transcript is authoritative now: let the poll replace
+          // While this controller held the view's run slot no other run could
+          // write the slot's live, interaction or running state, so releasing it
+          // is safe even for an invalidated (disposed) attempt. Only the
+          // lifecycle-owned attempt finalizes the view: its terminal barrier
+          // already requested the transcript refresh, and the committed
+          // transcript is authoritative now: let the poll replace
           // the locally appended copy instead of waiting for the next tick.
-          refreshSessionsRef.current?.();
+          if (cleanup.finalizeView) {
+            refreshSessionsRef.current?.();
+          }
         });
     },
     [
@@ -3099,17 +3200,26 @@ function App({
       uiId: string;
       profile: string | undefined;
     }>();
-    const transcriptRefresh = createCoalescedRefresh(async () => {
-      const requests = [...requestedTranscripts.values()];
-      requestedTranscripts.clear();
-      for (const request of requests) {
-        await loadTranscriptSnapshot(request, () => cancelled);
-      }
-    }, error => {
-      if (!cancelled) {
-        console.warn('Unable to load the session transcript:', error);
-      }
-    });
+    const transcriptRefresh = createCoalescedRefresh(
+      () =>
+        // One view's failing snapshot or history must not starve the other
+        // retained views queued in the same drain.
+        drainRequestedTranscripts(
+          requestedTranscripts,
+          request => loadTranscriptSnapshot(request, () => cancelled),
+          {
+            isCancelled: () => cancelled,
+            onError: (error, request) => {
+              console.warn(`Unable to load the session transcript for ${request.uiId}:`, error);
+            },
+          },
+        ),
+      error => {
+        if (!cancelled) {
+          console.warn('Unable to load the session transcript:', error);
+        }
+      },
+    );
 
     async function loadTranscriptSnapshot(
       request: {sessionRef: string; uiId: string; profile: string | undefined},
@@ -3400,7 +3510,7 @@ function App({
    */
   useEffect(() => {
     let endedAny = false;
-    for (const [viewKeyEntry, localTurnId] of activeRunTurnRefs.current.entries()) {
+    const ended = planQuietStreamTerminals(activeRunTurnRefs.current.entries(), viewKeyEntry => {
       const targetSessionRef = sessionRefOfViewKey(viewKeyEntry);
       const targetProfile = profileOfViewKey(viewKeyEntry);
       const row =
@@ -3412,24 +3522,16 @@ function App({
           label: '',
         };
       const session = sessions.find(candidate => candidate.id === targetSessionRef);
-      const serverRun =
+      return (
         rowRunStatus(row, session) ??
-        (targetProfile === undefined ? undefined : rowSessions[viewKeyEntry]?.run);
-      if (!snapshotEndsLocalRun(localTurnId, serverRun)) {
-        continue;
-      }
-      const outcome: RunTerminalOutcome =
-        serverRun?.status === 'completed'
-          ? 'completed'
-          : serverRun?.status === 'failed'
-            ? 'failed'
-            : serverRun?.status === 'aborted'
-              ? 'aborted'
-              : 'unknown';
-      detachRun(viewKeyEntry, {
-        turnId: localTurnId,
-        outcome,
-        retainPartialContent: outcome !== 'completed',
+        (targetProfile === undefined ? undefined : rowSessions[viewKeyEntry]?.run)
+      );
+    });
+    for (const terminal of ended) {
+      detachRun(terminal.viewKey, {
+        turnId: terminal.turnId,
+        outcome: terminal.outcome,
+        retainPartialContent: terminal.retainPartialContent,
       });
       endedAny = true;
     }

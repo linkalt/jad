@@ -6,7 +6,12 @@ import {createCoalescedRefresh} from './coalesced-refresh.ts';
 import {shouldSkipTranscriptLoad} from './transcript-load-policy.ts';
 import {
   createTranscriptLifecycle,
+  drainRequestedTranscripts,
   executeTranscriptSnapshot,
+  noteDetachedRunTerminal,
+  planQuietStreamTerminals,
+  runOwnedViewOperation,
+  settleRunCleanup,
 } from './transcript-lifecycle.ts';
 
 function deferred() {
@@ -581,14 +586,13 @@ test('terminal barriers (all outcomes + finally non-overwrite) deliver coalesced
   transcriptRefresh.dispose();
 });
 
-test('App.tsx wires transcriptLifecycleRef, executeTranscriptSnapshot, guards, and refresh routing at real mutation seams', () => {
+test('supplementary source wiring (not behavioral): App.tsx consumes the lifecycle seams at its mutation sites', () => {
   const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
   assert.match(app, /createTranscriptLifecycle\(/);
   assert.match(app, /executeTranscriptSnapshot\(/);
   assert.match(app, /lifecycle\.beginRunAttempt\(sessionId,\s*\{kind:\s*'submit'\}\)/);
   assert.match(app, /lifecycle\.beginRunAttempt\(sessionId,\s*\{kind:\s*'attach',\s*turnId\}\)/);
   assert.match(app, /lifecycle\.bindRunTurnId\(sessionId,\s*attemptId,\s*run\.turn_id\)/);
-  assert.match(app, /lifecycle\.hasTerminalForAttempt\(sessionId,\s*attemptId\)/);
   assert.match(app, /lifecycle\.isAppliedSnapshotCurrent\(ticket\)/);
   assert.match(app, /lifecycle\.ensureIncarnation\(uiId\)/);
   assert.match(app, /lifecycle\.isIncarnationCurrent\(uiId,\s*incarnation\)/);
@@ -597,4 +601,482 @@ test('App.tsx wires transcriptLifecycleRef, executeTranscriptSnapshot, guards, a
   assert.match(app, /lifecycle\.viewsNeedingUnconditionalSnapshot\(\)/);
   assert.match(app, /transcriptLifecycleRef\.current\?\.disposeViews\(viewKeys\)/);
   assert.match(app, /requestTranscriptRefreshRef\.current\s*=\s*requestViewTranscriptRefresh/);
+  // Step 15 rework seams: destructive operations, run cleanup, detach, quiet-stream backstop, drain.
+  assert.equal((app.match(/await runOwnedViewOperation\(/g) ?? []).length, 3);
+  assert.equal((app.match(/settleRunCleanup\(lifecycle,/g) ?? []).length, 2);
+  assert.match(app, /noteDetachedRunTerminal\(/);
+  assert.match(app, /planQuietStreamTerminals\(activeRunTurnRefs\.current\.entries\(\)/);
+  assert.match(app, /drainRequestedTranscripts\(\s*requestedTranscripts,/);
+});
+
+// ---------------------------------------------------------------------------
+// Step 15 rework: destructive-operation ownership, run cleanup, drain isolation
+// and quiet-stream terminal dispatch through the seams App consumes.
+// ---------------------------------------------------------------------------
+
+function okSnapshot(lifecycle, viewKey, etag, onCommit) {
+  return executeTranscriptSnapshot({
+    lifecycle,
+    viewKey,
+    isCancelled: () => false,
+    shouldSkip: () => false,
+    lookUpHistory: async () => {},
+    fetchSnapshot: async () => ({kind: 'ok', value: {messages: [{id: etag}]}, etag}),
+    prepareHistory: async () => ({ok: true}),
+    commitSnapshot: (...args) => onCommit?.(...args),
+  });
+}
+
+// The three destructive operations exactly as App configures them.
+const DESTRUCTIVE_OPERATIONS = [
+  {name: 'reset', invalidateOnEntry: true, invalidateOn: () => true, value: {}},
+  {name: 'front-compaction', invalidateOnEntry: true, invalidateOn: () => true, value: {delete_mode: 'hard'}},
+  {
+    name: 'compaction',
+    invalidateOnEntry: false,
+    invalidateOn: outcome => outcome.ok && outcome.value.compacted,
+    value: {compacted: true, retained_items: 1, compacted_items: 3},
+  },
+];
+
+test('destructive operations superseded by disposal, same-key reopen or a newer attach never touch the replacement view (success and rejection)', async () => {
+  for (const op of DESTRUCTIVE_OPERATIONS) {
+    for (const settle of ['resolve', 'reject']) {
+      for (const interference of ['dispose', 'reopen', 'attach']) {
+        const label = `${op.name}/${settle}/${interference}`;
+        const view = 'root:s1';
+        const retained = new Set([view]);
+        const etags = new Map([[view, '"before"']]);
+        const refreshed = [];
+        const lifecycle = createTranscriptLifecycle({
+          etags,
+          isViewRetained: key => retained.has(key),
+          onRequestRefresh: key => refreshed.push(key),
+        });
+        await okSnapshot(lifecycle, view, '"hydrated"');
+        const perform = deferred();
+        const pending = runOwnedViewOperation({
+          lifecycle,
+          viewKey: view,
+          invalidateOnEntry: op.invalidateOnEntry,
+          perform: () => perform.promise,
+          invalidateOn: op.invalidateOn,
+        });
+
+        let attempt;
+        if (interference === 'dispose' || interference === 'reopen') {
+          retained.delete(view);
+          lifecycle.disposeViews([view]);
+        }
+        if (interference === 'reopen') {
+          retained.add(view);
+          assert.equal((await okSnapshot(lifecycle, view, '"replacement"')).applied, true, label);
+        }
+        if (interference === 'attach') {
+          attempt = lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 't-new'});
+          assert.equal((await okSnapshot(lifecycle, view, '"replacement"')).applied, true, label);
+        }
+        const before = lifecycle.getViewState(view);
+        const lastApplied = lifecycle.getLastAppliedResult(view);
+
+        if (settle === 'resolve') {
+          perform.resolve(op.value);
+        } else {
+          perform.reject(new Error('server said no'));
+        }
+        const result = await pending;
+        assert.equal(result.owned, false, label);
+        assert.equal(result.ok, settle === 'resolve', label);
+        assert.equal('owner' in result, false, label);
+
+        // No lifecycle resurrection, invalidation, ETag or applied-result change.
+        assert.equal(lifecycle.getViewState(view), before, label);
+        assert.equal(lifecycle.getLastAppliedResult(view), lastApplied, label);
+        assert.deepEqual(refreshed, [], label);
+        if (interference === 'dispose') {
+          assert.equal(before, undefined, label);
+          assert.equal(etags.has(view), false, label);
+        } else {
+          assert.equal(etags.get(view), '"replacement"', label);
+          assert.equal(lifecycle.needsUnconditional(view), false, label);
+        }
+        if (interference === 'attach') {
+          assert.equal(lifecycle.isAttemptCurrent(view, attempt.attemptId), true, label);
+        }
+      }
+    }
+  }
+});
+
+test('current destructive operations drop pre- and mid-operation snapshots, then a fresh snapshot applies; queued updaters re-check the final owner', async () => {
+  for (const op of DESTRUCTIVE_OPERATIONS) {
+    for (const settle of ['resolve', 'reject']) {
+      const label = `${op.name}/${settle}`;
+      const view = 'root:s1';
+      const retained = new Set([view]);
+      const etags = new Map([[view, '"before"']]);
+      const lifecycle = createTranscriptLifecycle({etags, isViewRetained: key => retained.has(key)});
+      const commits = [];
+      const startDeferredSnapshot = () => {
+        const fetch = deferred();
+        const promise = executeTranscriptSnapshot({
+          lifecycle,
+          viewKey: view,
+          isCancelled: () => false,
+          shouldSkip: () => false,
+          lookUpHistory: async () => {},
+          fetchSnapshot: async () => fetch.promise,
+          prepareHistory: async () => ({ok: true}),
+          commitSnapshot: snapshot => commits.push(snapshot.messages[0].id),
+        });
+        return {fetch, promise};
+      };
+
+      const preOperation = startDeferredSnapshot();
+      const perform = deferred();
+      const pending = runOwnedViewOperation({
+        lifecycle,
+        viewKey: view,
+        invalidateOnEntry: op.invalidateOnEntry,
+        perform: () => perform.promise,
+        invalidateOn: op.invalidateOn,
+      });
+      const midOperation = startDeferredSnapshot();
+      if (settle === 'resolve') {
+        perform.resolve(op.value);
+      } else {
+        perform.reject(new Error('server said no'));
+      }
+      const result = await pending;
+      assert.equal(result.owned, true, label);
+      assert.equal(result.ok, settle === 'resolve', label);
+      const invalidated = settle === 'resolve' || op.invalidateOnEntry;
+
+      preOperation.fetch.resolve({kind: 'ok', value: {messages: [{id: 'pre'}]}, etag: '"pre"'});
+      midOperation.fetch.resolve({kind: 'ok', value: {messages: [{id: 'mid'}]}, etag: '"mid"'});
+      const [preResult, midResult] = [await preOperation.promise, await midOperation.promise];
+      if (invalidated) {
+        assert.equal(preResult.applied, false, label);
+        assert.equal(midResult.applied, false, label);
+        assert.deepEqual(commits, [], label);
+        assert.equal(etags.has(view), false, label);
+      }
+
+      const fresh = await okSnapshot(lifecycle, view, '"fresh"');
+      assert.equal(fresh.applied, true, label);
+      assert.equal(etags.get(view), '"fresh"', label);
+
+      // A React updater queued by the completion re-checks the final owner purely.
+      const owner = result.owner;
+      const queued = () => lifecycle.isViewOperationCurrent(owner);
+      assert.equal(queued(), true, label);
+      lifecycle.beginRunAttempt(view, {kind: 'submit'});
+      assert.equal(queued(), false, label);
+    }
+  }
+
+  // Compaction that compacted nothing keeps the view's incarnation and snapshots.
+  const view = 'root:s2';
+  const lifecycle = createTranscriptLifecycle({isViewRetained: key => key === view});
+  const before = lifecycle.getViewState(view);
+  const result = await runOwnedViewOperation({
+    lifecycle,
+    viewKey: view,
+    invalidateOnEntry: false,
+    perform: async () => ({compacted: false, retained_items: 2}),
+    invalidateOn: DESTRUCTIVE_OPERATIONS[2].invalidateOn,
+  });
+  assert.equal(result.owned, true);
+  assert.equal(before, undefined);
+  assert.equal(result.owner.incarnation, lifecycle.getViewState(view).incarnation);
+  assert.equal(lifecycle.completeViewOperation({viewKey: view, incarnation: 0}), undefined);
+});
+
+test('run cleanup releases an invalidated attempt\'s controller only, and finalizes just the current attempt without overwriting its specific terminal', () => {
+  const view = 'root:s1';
+  const retained = new Set([view]);
+  const refreshed = [];
+  const lifecycle = createTranscriptLifecycle({
+    isViewRetained: key => retained.has(key),
+    onRequestRefresh: key => refreshed.push(key),
+  });
+
+  // Another controller holds the slot: the settling stream does nothing.
+  const stale = lifecycle.beginRunAttempt(view, {kind: 'submit'});
+  assert.deepEqual(
+    settleRunCleanup(lifecycle, {viewKey: view, attemptId: stale.attemptId, controllerOwned: false, aborted: false}),
+    {releaseController: false, finalizeView: false},
+  );
+  assert.equal(lifecycle.hasTerminalForAttempt(view, stale.attemptId), false);
+
+  // Disposed (and disposed-then-reopened) view: only the obsolete controller is released.
+  retained.delete(view);
+  lifecycle.disposeViews([view]);
+  assert.deepEqual(
+    settleRunCleanup(lifecycle, {viewKey: view, attemptId: stale.attemptId, controllerOwned: true, aborted: false}),
+    {releaseController: true, finalizeView: false},
+  );
+  assert.equal(lifecycle.getViewState(view), undefined);
+  retained.add(view);
+  const reopened = lifecycle.ensureIncarnation(view);
+  assert.deepEqual(
+    settleRunCleanup(lifecycle, {viewKey: view, attemptId: stale.attemptId, controllerOwned: true, aborted: true}),
+    {releaseController: true, finalizeView: false},
+  );
+  assert.equal(lifecycle.getViewState(view).incarnation, reopened);
+  assert.equal(lifecycle.getViewState(view).lastTerminal, undefined);
+  assert.deepEqual(refreshed, []);
+
+  // Current attempt without a specific terminal: generic fallback + refresh.
+  const current = lifecycle.beginRunAttempt(view, {kind: 'submit'});
+  assert.deepEqual(
+    settleRunCleanup(lifecycle, {viewKey: view, attemptId: current.attemptId, controllerOwned: true, aborted: true}),
+    {releaseController: true, finalizeView: true},
+  );
+  assert.equal(lifecycle.getViewState(view).lastTerminal.outcome, 'aborted');
+  assert.deepEqual(refreshed, [view]);
+
+  // Specific terminal recorded first is never overwritten by the generic finally.
+  const next = lifecycle.beginRunAttempt(view, {kind: 'submit'});
+  lifecycle.noteRunTerminal(view, next.attemptId, {outcome: 'completed', retainPartialContent: false});
+  settleRunCleanup(lifecycle, {viewKey: view, attemptId: next.attemptId, controllerOwned: true, aborted: false});
+  assert.equal(lifecycle.getViewState(view).lastTerminal.outcome, 'completed');
+});
+
+test('one view\'s failing snapshot or history does not starve a retained background view queued in the same drain; the failed view recovers later and teardown stops queued work', async () => {
+  for (const failure of ['fetch', 'history']) {
+    const focused = 'root:focused';
+    const background = 'root:bg';
+    const blocker = 'root:blocker';
+    const retained = new Set([focused, background, blocker]);
+    const etags = new Map([[background, '"bg-pre"'], [focused, '"f-pre"']]);
+    const requested = new Map();
+    const fetched = [];
+    const errors = [];
+    let drainRun = 0;
+    let cancelled = false;
+    let focusedFails = true;
+    const blockerFetch = deferred();
+    const lifecycle = createTranscriptLifecycle({
+      etags,
+      isViewRetained: key => retained.has(key),
+      onRequestRefresh: key => request(key),
+    });
+    const load = viewKey =>
+      executeTranscriptSnapshot({
+        lifecycle,
+        viewKey,
+        isCancelled: () => cancelled,
+        shouldSkip: () => false,
+        lookUpHistory: async () => {},
+        fetchSnapshot: async etag => {
+          fetched.push({viewKey, etag, drainRun});
+          if (viewKey === blocker) {
+            return blockerFetch.promise;
+          }
+          if (viewKey === focused && focusedFails && failure === 'fetch') {
+            throw new Error('snapshot 500');
+          }
+          return {kind: 'ok', value: {messages: []}, etag: `"${viewKey}-post"`};
+        },
+        prepareHistory: async () => {
+          if (viewKey === focused && focusedFails && failure === 'history') {
+            throw new Error('history 500');
+          }
+          return {ok: true};
+        },
+        commitSnapshot: () => {},
+      });
+    const refresh = createCoalescedRefresh(
+      () => {
+        drainRun += 1;
+        return drainRequestedTranscripts(requested, load, {
+          isCancelled: () => cancelled,
+          onError: (error, viewKey) => errors.push({viewKey, message: error.message}),
+        });
+      },
+      error => errors.push({viewKey: '*', message: error.message}),
+    );
+    function request(viewKey) {
+      requested.set(viewKey, viewKey);
+      refresh.request();
+    }
+
+    // A drain is in flight, so the focused view and the background terminal
+    // view queue into the same later batch, focused first (as App enqueues).
+    request(blocker);
+    const bgAttempt = lifecycle.beginRunAttempt(background, {kind: 'submit'});
+    lifecycle.bindRunTurnId(background, bgAttempt.attemptId, 't-bg');
+    request(focused);
+    lifecycle.noteRunTerminal(background, bgAttempt.attemptId, {turnId: 't-bg', outcome: 'completed'});
+    // A failing /sessions refresh still enqueues the pending views in its finally.
+    try {
+      throw new Error('list 500');
+    } catch {
+      // list failure is reported elsewhere
+    } finally {
+      for (const pending of lifecycle.viewsNeedingUnconditionalSnapshot()) {
+        request(pending);
+      }
+    }
+    blockerFetch.resolve({kind: 'ok', value: {messages: []}, etag: '"blocker"'});
+    for (let i = 0; i < 10; i += 1) await flushMicrotasks();
+
+    const focusedFetch = fetched.find(entry => entry.viewKey === focused);
+    const backgroundFetch = fetched.find(entry => entry.viewKey === background);
+    assert.equal(focusedFetch.drainRun, 2, failure);
+    assert.deepEqual(backgroundFetch, {viewKey: background, etag: undefined, drainRun: 2}, failure);
+    assert.equal(lifecycle.needsUnconditional(background), false, failure);
+    assert.equal(lifecycle.getLastAppliedResult(background)?.satisfiesTerminalBarrier, true, failure);
+    assert.equal(etags.get(background), '"root:bg-post"', failure);
+    assert.deepEqual(errors, [{viewKey: focused, message: failure === 'fetch' ? 'snapshot 500' : 'history 500'}], failure);
+    assert.equal(lifecycle.getLastAppliedResult(focused), undefined, failure);
+    assert.equal(etags.get(focused), '"f-pre"', failure);
+    assert.equal(drainRun, 2, failure);
+
+    // The failed view is not retried by itself; a later ordinary refresh recovers it.
+    focusedFails = false;
+    request(focused);
+    for (let i = 0; i < 5; i += 1) await flushMicrotasks();
+    assert.equal(drainRun, 3, failure);
+    assert.equal(lifecycle.getLastAppliedResult(focused)?.allowApply, true, failure);
+    assert.equal(etags.get(focused), '"root:focused-post"', failure);
+
+    // Teardown: queued obsolete work cannot apply after cancellation/disposal.
+    fetched.length = 0;
+    const blockedAgain = deferred();
+    blockerFetch.promise = blockedAgain.promise;
+    request(blocker);
+    request(background);
+    cancelled = true;
+    retained.delete(background);
+    lifecycle.disposeViews([background]);
+    blockedAgain.resolve({kind: 'ok', value: {messages: []}, etag: '"late"'});
+    for (let i = 0; i < 5; i += 1) await flushMicrotasks();
+    assert.deepEqual(fetched.map(entry => entry.viewKey), [blocker], failure);
+    assert.equal(lifecycle.getViewState(background), undefined, failure);
+    assert.equal(etags.get(blocker), '"blocker"', failure);
+    refresh.dispose();
+  }
+});
+
+test('quiet-stream poll dispatch ends only the matching turn of a non-focused profile view, refreshes it unconditionally, and ignores wrong-turn and older-attempt observations', async () => {
+  const focused = 'root:s1';
+  const profileView = 'root:s1\u0000fast';
+  const newer = 'root:s2';
+  const retained = new Set([focused, profileView, newer]);
+  const etags = new Map([[profileView, '"profile-pre"'], [focused, '"focused-pre"']]);
+  const requested = new Map();
+  const fetched = [];
+  const lifecycle = createTranscriptLifecycle({
+    etags,
+    isViewRetained: key => retained.has(key),
+    onRequestRefresh: key => {
+      requested.set(key, key);
+      refresh.request();
+    },
+  });
+  const refresh = createCoalescedRefresh(
+    () => drainRequestedTranscripts(requested, viewKey =>
+      executeTranscriptSnapshot({
+        lifecycle,
+        viewKey,
+        isCancelled: () => false,
+        shouldSkip: () => false,
+        lookUpHistory: async () => {},
+        fetchSnapshot: async etag => {
+          fetched.push({viewKey, etag});
+          return {kind: 'ok', value: {messages: []}, etag: `"${viewKey}-post"`};
+        },
+        prepareHistory: async () => ({ok: true}),
+        commitSnapshot: () => {},
+      }), {isCancelled: () => false, onError: () => {}}),
+    () => {},
+  );
+
+  const activeTurns = new Map();
+  const controllers = new Map();
+  const start = (viewKey, turnId) => {
+    const attempt = lifecycle.beginRunAttempt(viewKey, {kind: 'submit'});
+    lifecycle.bindRunTurnId(viewKey, attempt.attemptId, turnId);
+    activeTurns.set(viewKey, turnId);
+    const controller = {};
+    controllers.set(viewKey, controller);
+    return {attempt, controller};
+  };
+  const focusedRun = start(focused, 't-focused');
+  const profileRun = start(profileView, 't-profile');
+  // A newer submit on s2 whose turn is not bound yet; the stale record names the old turn.
+  activeTurns.set(newer, 't-old');
+  const newerAttempt = lifecycle.beginRunAttempt(newer, {kind: 'submit'});
+  // The profile view's SSE stays silent: its promise never settles during the poll.
+  const quietStream = deferred();
+  let quietSettled = false;
+  void quietStream.promise.then(() => {
+    quietSettled = true;
+  });
+  // Seed etags again after submit cleared them, to prove the barrier clears them.
+  etags.set(profileView, '"profile-mid"');
+
+  const server = {
+    [focused]: {turn_id: 't-previous', status: 'completed', started_at: 'x'},
+    [profileView]: {turn_id: 't-profile', status: 'completed', started_at: 'x'},
+    [newer]: {turn_id: 't-old', status: 'completed', started_at: 'x'},
+  };
+  const ended = planQuietStreamTerminals(activeTurns.entries(), viewKey => server[viewKey]);
+  assert.deepEqual(ended, [
+    {viewKey: profileView, turnId: 't-profile', outcome: 'completed', retainPartialContent: false},
+    {viewKey: newer, turnId: 't-old', outcome: 'completed', retainPartialContent: false},
+  ]);
+  const detached = [];
+  for (const terminal of ended) {
+    // App's detachRun: lifecycle half first, then the controller slot.
+    if (noteDetachedRunTerminal(lifecycle, activeTurns, terminal.viewKey, terminal)) {
+      controllers.delete(terminal.viewKey);
+      activeTurns.delete(terminal.viewKey);
+      detached.push(terminal.viewKey);
+    }
+  }
+  assert.deepEqual(detached, [profileView]);
+  for (let i = 0; i < 5; i += 1) await flushMicrotasks();
+  assert.equal(quietSettled, false);
+  assert.deepEqual(fetched, [{viewKey: profileView, etag: undefined}]);
+  assert.equal(lifecycle.getLastAppliedResult(profileView)?.canonicalHandoffEligible, true);
+  // Wrong turn (focused) and older-attempt (newer) observations changed nothing.
+  assert.equal(lifecycle.isAttemptCurrent(focused, focusedRun.attempt.attemptId), true);
+  assert.equal(lifecycle.getViewState(focused).lastTerminal, undefined);
+  assert.equal(lifecycle.isAttemptCurrent(newer, newerAttempt.attemptId), true);
+  assert.equal(lifecycle.getViewState(newer).lastTerminal, undefined);
+  assert.equal(controllers.has(newer), false);
+  assert.equal(activeTurns.get(newer), 't-old');
+
+  // The silent stream finally settles: its controller slot is gone, so nothing happens,
+  // and the specific completed terminal is never overwritten.
+  quietStream.resolve();
+  await flushMicrotasks();
+  assert.deepEqual(
+    settleRunCleanup(lifecycle, {
+      viewKey: profileView,
+      attemptId: profileRun.attempt.attemptId,
+      controllerOwned: controllers.get(profileView) === profileRun.controller,
+      aborted: true,
+    }),
+    {releaseController: false, finalizeView: false},
+  );
+  assert.equal(lifecycle.getViewState(profileView).lastTerminal.outcome, 'completed');
+
+  // Outcome and partial-retention classification for each server status.
+  const statuses = new Map([['a', 'failed'], ['b', 'aborted'], ['c', 'completed'], ['d', 'running'], ['e', 'mystery']]);
+  const plans = planQuietStreamTerminals(
+    [...statuses.keys()].map(key => [key, `t-${key}`]),
+    key => ({turn_id: `t-${key}`, status: statuses.get(key), started_at: 'x'}),
+  );
+  assert.deepEqual(plans.map(plan => [plan.viewKey, plan.outcome, plan.retainPartialContent]), [
+    ['a', 'failed', true],
+    ['b', 'aborted', true],
+    ['c', 'completed', false],
+    ['e', 'unknown', true],
+  ]);
+  assert.deepEqual(planQuietStreamTerminals([['x', 't-x']], () => undefined), []);
+  refresh.dispose();
 });
