@@ -2,11 +2,15 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 )
 
 const (
 	defaultMetaUserTimestamp = true
+	defaultMetaTurnSettings  = true
+	defaultMetaUIHints       = true
 	defaultMetaMaxBytes      = 4096
 	minMetaMaxBytes          = 64
 	maxMetaMaxBytes          = 65536
@@ -17,48 +21,87 @@ const (
 type PersistenceMeta struct {
 	// UserTimestamp writes "stored_at" (the time JAD stored the record) on every user message.
 	UserTimestamp bool
+	// TurnSettings writes "settings" (the settings requested for a turn) on its user messages.
+	TurnSettings bool
+	// UIHints writes "ui" (display hints such as the message kind and run) on user messages
+	// and responses.
+	UIHints bool
 	// MaxBytes caps the encoded "__agent_meta" value of one record, for writing and reading.
 	MaxBytes int
 }
 
-var persistenceMetaKeys = []string{"user_timestamp", "max_bytes"}
+var persistenceMetaKeys = []string{"user_timestamp", "turn_settings", "ui_hints", "max_bytes"}
 
 func defaultPersistenceMeta() PersistenceMeta {
-	return PersistenceMeta{UserTimestamp: defaultMetaUserTimestamp, MaxBytes: defaultMetaMaxBytes}
+	return PersistenceMeta{
+		UserTimestamp: defaultMetaUserTimestamp,
+		TurnSettings:  defaultMetaTurnSettings,
+		UIHints:       defaultMetaUIHints,
+		MaxBytes:      defaultMetaMaxBytes,
+	}
 }
 
-// normalizePersistenceMeta reads persistence.meta: null or a missing key means the default,
-// and an unknown key is refused (it is configuration, so a typo must not pass silently).
-func normalizePersistenceMeta(raw json.RawMessage, path string) (PersistenceMeta, error) {
+// normalizePersistenceMeta reads persistence.meta. The data is optional, so a mistake in it
+// never refuses the session: it falls back to a safe value and is reported in the returned
+// warning ("" when there is none). Null, a missing value or a missing key means the default.
+// A value that is not an object turns every producer off; a flag that is not a boolean turns
+// only its own producer off; an invalid max_bytes uses the default; an unknown key is ignored.
+// The warning names only the known keys and counts the unknown ones: it never echoes a
+// configured name or value.
+func normalizePersistenceMeta(raw json.RawMessage, path string) (PersistenceMeta, string) {
 	settings := defaultPersistenceMeta()
-	if len(raw) == 0 || string(raw) == "null" {
-		return settings, nil
+	if len(raw) == 0 {
+		return settings, ""
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return PersistenceMeta{}, configError("%s: persistence.meta must be an object", path)
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return PersistenceMeta{MaxBytes: defaultMetaMaxBytes}, metaWarning(path, "it is not an object, so every flag is off")
 	}
-	keys := make([]string, 0, len(fields))
-	for key := range fields {
-		keys = append(keys, key)
+	if fields == nil { // null
+		return settings, ""
 	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		if !slices.Contains(persistenceMetaKeys, key) {
-			return PersistenceMeta{}, configError("%s: persistence.meta.%s is not supported; the keys are user_timestamp and max_bytes", path, key)
+	var problems []string
+	for _, flag := range []struct {
+		key   string
+		value *bool
+	}{
+		{"user_timestamp", &settings.UserTimestamp},
+		{"turn_settings", &settings.TurnSettings},
+		{"ui_hints", &settings.UIHints},
+	} {
+		value, ok := fields[flag.key]
+		if !ok || string(value) == "null" {
+			continue
 		}
-	}
-	if value, ok := fields["user_timestamp"]; ok && string(value) != "null" {
-		if err := json.Unmarshal(value, &settings.UserTimestamp); err != nil {
-			return PersistenceMeta{}, configError("%s: persistence.meta.user_timestamp must be a boolean", path)
+		if err := json.Unmarshal(value, flag.value); err != nil {
+			*flag.value = false
+			problems = append(problems, flag.key+" is not a boolean, so it is off")
 		}
 	}
 	if value, ok := fields["max_bytes"]; ok && string(value) != "null" {
 		configured, valid := configSafeInteger(value)
-		if !valid || configured < minMetaMaxBytes || configured > maxMetaMaxBytes {
-			return PersistenceMeta{}, configError("%s: persistence.meta.max_bytes must be a safe integer between %d and %d", path, minMetaMaxBytes, maxMetaMaxBytes)
+		if valid && configured >= minMetaMaxBytes && configured <= maxMetaMaxBytes {
+			settings.MaxBytes = int(configured)
+		} else {
+			problems = append(problems, fmt.Sprintf("max_bytes is not a safe integer between %d and %d, so %d is used", minMetaMaxBytes, maxMetaMaxBytes, defaultMetaMaxBytes))
 		}
-		settings.MaxBytes = int(configured)
 	}
-	return settings, nil
+	unknown := 0
+	for key := range fields {
+		if !slices.Contains(persistenceMetaKeys, key) {
+			unknown++
+		}
+	}
+	if unknown > 0 {
+		problems = append(problems, fmt.Sprintf("%d unknown key(s) ignored (the keys are %s)", unknown, strings.Join(persistenceMetaKeys, ", ")))
+	}
+	if len(problems) == 0 {
+		return settings, ""
+	}
+	return settings, metaWarning(path, strings.Join(problems, "; "))
+}
+
+// metaWarning is the one load-time notice of a persistence.meta mistake; the session runs.
+func metaWarning(path, problem string) string {
+	return fmt.Sprintf("%s: persistence.meta: %s; this only affects optional message metadata", path, problem)
 }

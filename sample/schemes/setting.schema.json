@@ -1037,11 +1037,21 @@
         },
         "meta": {
           "type": "object",
-          "description": "Optional data JAD writes for itself as the last field `__agent_meta` of a messages.jsonl record. It is never sent to a provider, and a missing or malformed value is ignored. A change applies when the transcript store is opened again (like response_metadata). A jad build from b9dc0c2a or earlier sends the field to the provider: run `jad transcript strip-local --meta-only` before such a rollback.",
+          "description": "Optional data JAD writes for itself as the last field `__agent_meta` of a messages.jsonl record. It is never sent to a provider, and a missing or malformed value is ignored. A change applies when the transcript store is opened again (like response_metadata). A jad build from b9dc0c2a or earlier sends the field to the provider: run `jad transcript strip-local --meta-only` before such a rollback. The types and keys here are for authoring: a mistake in this object never refuses the session. JAD logs one warning and falls back (a value that is not an object turns every flag off, a flag that is not a boolean turns that flag off, an invalid max_bytes uses 4096, an unknown key is ignored).",
           "properties": {
             "user_timestamp": {
               "type": "boolean",
               "description": "Write `stored_at` (UTC, RFC 3339 with milliseconds: when JAD stored the message, not when it was typed; a steering message is stored at the next round) on every user message record. With false nothing is written and the file is byte-identical to a build without the field.",
+              "default": true
+            },
+            "turn_settings": {
+              "type": "boolean",
+              "description": "Record `settings` (the settings requested for a turn: model selector, mode, reasoning effort) on the user messages that start it. A record of what was asked for, never used to run anything. With false it is not written.",
+              "default": true
+            },
+            "ui_hints": {
+              "type": "boolean",
+              "description": "Record `ui` (display hints such as the message kind and its run) on user messages and responses, to show history and match it to live messages. Never used to group or order turns. With false it is not written.",
               "default": true
             },
             "max_bytes": {

@@ -247,7 +247,8 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 	if err := resolveFallbackModels(config.ModelFallback, own, sessionPath, scans, built.warn); err != nil {
 		return SessionConfig{}, err
 	}
-	config.Warnings = append(built.warnings, deprecatedAgentToolsWarnings(config.NativeSubagent, sessionPath)...)
+	// The settings loader may have left its own notices (persistence.meta): keep them.
+	config.Warnings = append(append(config.Warnings, built.warnings...), deprecatedAgentToolsWarnings(config.NativeSubagent, sessionPath)...)
 	if session.LegacyCategory != nil {
 		config.Warnings = append(config.Warnings, legacyCategoryNote(sessionPath))
 	}

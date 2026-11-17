@@ -1354,7 +1354,7 @@
   "error": "persistence.run_error_cache_max_entries must be a safe integer between 1 and 10000"
  },
  {
-  "name": "persistence meta max_bytes below the minimum",
+  "name": "persistence meta max_bytes below the minimum loads (optional metadata)",
   "settings": {
    "persistence": {
     "meta": {
@@ -1362,10 +1362,10 @@
     }
    }
   },
-  "error": "persistence.meta.max_bytes must be a safe integer between 64 and 65536"
+  "ok": true
  },
  {
-  "name": "persistence meta unknown key",
+  "name": "persistence meta unknown key loads (optional metadata)",
   "settings": {
    "persistence": {
     "meta": {
@@ -1373,6 +1373,6 @@
     }
    }
   },
-  "error": "persistence.meta.received_at is not supported; the keys are user_timestamp and max_bytes"
+  "ok": true
  }
 ]

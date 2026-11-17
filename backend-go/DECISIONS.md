@@ -5691,3 +5691,37 @@ place or a start. **Accepted limitation:** the server forgets finished runs afte
 `RunRetention` while the app can still resume them, so a 404 continues the resume
 with an untagged handle; the call's results still show the run's tags. Inline
 calls have no handle and read nothing first. No closure is pending.
+
+## `persistence.meta` mistakes warn instead of refusing the session (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D1, D2; Step 1), per the design
+`tmp/design_message_settings_metadata.md` ("Metadata-specific configuration must also be
+fail-safe"). **Supersedes** the T-042b rule above that an unknown key, a wrong type or an
+out-of-range value in `persistence.meta` is a config error. Only `persistence.meta` is relaxed:
+an invalid `persistence` object, `durability`, `max_item_bytes`, `response_metadata`,
+`cursor_cache_checkpoint_bytes` or `run_error_cache_max_entries` is still an error.
+
+- **Keys.** `user_timestamp`, new `turn_settings` and `ui_hints` (booleans, default `true`) and
+  `max_bytes` (64..65536, default 4096); `sessionfs.PersistenceMeta` gains `TurnSettings` and
+  `UIHints`. This step adds the settings only: nothing reads the two new flags yet, so no
+  `messages.jsonl` byte changes. Their producers are later T-027 steps.
+- **Fallbacks** (`normalizePersistenceMeta`): missing, `null` or `{}` gives the defaults, and a key
+  set to `null` its default; a value that is not an object turns every flag off (cap 4096); a
+  flag that is not a boolean turns only that flag off; an invalid `max_bytes` uses 4096 (never
+  unlimited, never the invalid value); an unknown key is ignored.
+- **Warning.** At most one per load, through `SessionConfig.Warnings` (the resolver logs it):
+  the settings path plus fixed text naming the known keys at fault and the count of unknown
+  keys. It never echoes a configured key name or value. `loadLayoutSessionOnce` now appends
+  its notices to the loader's instead of replacing them. Validation-only loads (catalog
+  toolset check, layout verdict) no longer fail on a `persistence.meta` mistake.
+- **Schema.** `sample/schemes/setting.schema.json` keeps strict authoring types, bounds and
+  `additionalProperties: false`, adds the two flags, and says a mistake only warns at run time.
+- **Open until T-027 Step 4:** the resolver still compares `UserTimestamp`/`MetaMaxBytes` in
+  the shared-store options, so two profiles sharing a transcript with different
+  `persistence.meta` are still refused (422), and a non-object `persistence.meta` (now all off)
+  differs from a sibling profile's defaults the same way. Closes when stores are
+  metadata-neutral and each write carries its caller's policy (decider_plan_3 D3, Step 4).
+- Tests: `TestLoadSessionConfigPersistenceMeta`, `TestPersistenceMetaWarningIsBounded`,
+  `TestPersistenceMetaToleranceKeepsOperativeErrors`, `TestPersistenceMetaWarningSurvivesLayoutNotices`,
+  `TestPersistenceMetaSchemaMatchesTheLoader`; the two meta cases of
+  `testdata/layout-settings.cases.json` now load.

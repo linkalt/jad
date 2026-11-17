@@ -250,7 +250,8 @@ type SessionConfig struct {
 	// entry are used; it has no subagent tool.
 	AgentToolsets map[string]SessionConfig
 	// Warnings are load-time notices, not errors (a tool, server or hooks that two of
-	// the toolsets name, where the first listed won). The resolver logs them.
+	// the toolsets name, where the first listed won; a persistence.meta mistake, which falls
+	// back to a safe value). The resolver logs them.
 	Warnings []string
 	// Libraries are the content libraries of the session's workspace (global.json and
 	// workspace.json), the folders the skill tool reads.
@@ -400,7 +401,7 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 	}
 	backupTurns := compactionSettings.KeepBackupTurns
 
-	persistence, err := normalizePersistence(setting["persistence"], settingPath)
+	persistence, persistenceWarning, err := normalizePersistence(setting["persistence"], settingPath)
 	if err != nil {
 		return SessionConfig{}, err
 	}
@@ -682,6 +683,9 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		PromptDocuments:         promptDocuments,
 		ProjectInstructionFiles: instructionFiles,
 	}
+	if persistenceWarning != "" {
+		config.Warnings = append(config.Warnings, persistenceWarning)
+	}
 	keepEarlyToolSettings(&config, &early)
 	if location.Root.Layout != nil {
 		config.hideFixedPaths(location.Root.Layout.FixedHidePaths, nil)
@@ -774,7 +778,10 @@ func selectProfile(setting map[string]json.RawMessage, requested, path string) (
 	return selected, profile, nil
 }
 
-func normalizePersistence(raw json.RawMessage, path string) (Persistence, error) {
+// normalizePersistence reads the persistence object. A mistake in an operative key is an
+// error; a mistake in the optional persistence.meta is not, and comes back as the warning
+// ("" when there is none).
+func normalizePersistence(raw json.RawMessage, path string) (Persistence, string, error) {
 	settings := Persistence{
 		Durability:                 "turn",
 		MaxItemBytes:               defaultMaxItemBytes,
@@ -784,55 +791,52 @@ func normalizePersistence(raw json.RawMessage, path string) (Persistence, error)
 		Meta:                       defaultPersistenceMeta(),
 	}
 	if len(raw) == 0 {
-		return settings, nil
+		return settings, "", nil
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return Persistence{}, configError("%s: persistence must be an object", path)
+		return Persistence{}, "", configError("%s: persistence must be an object", path)
 	}
 	if value, ok := fields["durability"]; ok {
 		if err := json.Unmarshal(value, &settings.Durability); err != nil {
-			return Persistence{}, configError("%s: persistence.durability must be process, turn, or strict", path)
+			return Persistence{}, "", configError("%s: persistence.durability must be process, turn, or strict", path)
 		}
 	}
 	if settings.Durability != "process" && settings.Durability != "turn" && settings.Durability != "strict" {
-		return Persistence{}, configError("%s: persistence.durability must be process, turn, or strict", path)
+		return Persistence{}, "", configError("%s: persistence.durability must be process, turn, or strict", path)
 	}
 	if value, ok := fields["max_item_bytes"]; ok && string(value) != "null" {
 		configured, valid := configSafeInteger(value)
 		if !valid || configured < 1 || configured > int64(maxConfiguredItemBytes) {
-			return Persistence{}, configError("%s: persistence.max_item_bytes must be a safe integer between 1 and %d", path, maxConfiguredItemBytes)
+			return Persistence{}, "", configError("%s: persistence.max_item_bytes must be a safe integer between 1 and %d", path, maxConfiguredItemBytes)
 		}
 		settings.MaxItemBytes = configured
 	}
 	if value, ok := fields["response_metadata"]; ok && string(value) != "null" {
 		if err := json.Unmarshal(value, &settings.ResponseMetadata); err != nil {
-			return Persistence{}, configError("%s: persistence.response_metadata must be minimal or full", path)
+			return Persistence{}, "", configError("%s: persistence.response_metadata must be minimal or full", path)
 		}
 	}
 	if settings.ResponseMetadata != "minimal" && settings.ResponseMetadata != "full" {
-		return Persistence{}, configError("%s: persistence.response_metadata must be minimal or full", path)
+		return Persistence{}, "", configError("%s: persistence.response_metadata must be minimal or full", path)
 	}
 	if value, ok := fields["cursor_cache_checkpoint_bytes"]; ok && string(value) != "null" {
 		var checkpointBytes float64
 		if err := json.Unmarshal(value, &checkpointBytes); err != nil || math.IsNaN(checkpointBytes) || math.IsInf(checkpointBytes, 0) || math.Trunc(checkpointBytes) != checkpointBytes || checkpointBytes < 1 || checkpointBytes > float64(maxConfiguredCursorCacheCheckpointBytes) {
-			return Persistence{}, configError("%s: persistence.cursor_cache_checkpoint_bytes must be a safe integer between 1 and %d", path, maxConfiguredCursorCacheCheckpointBytes)
+			return Persistence{}, "", configError("%s: persistence.cursor_cache_checkpoint_bytes must be a safe integer between 1 and %d", path, maxConfiguredCursorCacheCheckpointBytes)
 		}
 		settings.CursorCacheCheckpointBytes = int64(checkpointBytes)
 	}
 	if value, ok := fields["run_error_cache_max_entries"]; ok && string(value) != "null" {
 		configured, valid := configSafeInteger(value)
 		if !valid || configured < 1 || configured > maxConfiguredRunErrorCacheMaxEntries {
-			return Persistence{}, configError("%s: persistence.run_error_cache_max_entries must be a safe integer between 1 and %d", path, maxConfiguredRunErrorCacheMaxEntries)
+			return Persistence{}, "", configError("%s: persistence.run_error_cache_max_entries must be a safe integer between 1 and %d", path, maxConfiguredRunErrorCacheMaxEntries)
 		}
 		settings.RunErrorCacheMaxEntries = int(configured)
 	}
-	meta, err := normalizePersistenceMeta(fields["meta"], path)
-	if err != nil {
-		return Persistence{}, err
-	}
+	meta, warning := normalizePersistenceMeta(fields["meta"], path)
 	settings.Meta = meta
-	return settings, nil
+	return settings, warning, nil
 }
 
 func normalizeCompaction(raw json.RawMessage, path string) (Compaction, error) {
