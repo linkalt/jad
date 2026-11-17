@@ -6235,8 +6235,9 @@ production behaviour changed.
   (`TestProviderRequestIsTheSameWithAndWithoutProducedUserAgentFields`).
 - **Cost measurement, no performance claim.** Paired explicit all-off/all-on benchmarks on the
   same records and facts: `transcript/agent_meta_benchmark_test.go`
-  (`BenchmarkMetaRecordEncode`, `BenchmarkInputAppendMeta`, `BenchmarkResponseCommitMeta`, each
-  reporting the actual appended `line-B/op`), `app/agent_meta_capture_benchmark_test.go`
+  (`BenchmarkMetaRecordEncode`, encoding only with no append, reporting the encoded envelope
+  bytes as `meta-B`; `BenchmarkInputAppendMeta` and `BenchmarkResponseCommitMeta`, each reporting
+  the actual persisted record bytes as `line-B/op`), `app/agent_meta_capture_benchmark_test.go`
   (`BenchmarkInitiatingMetaCapture`, the owner's capture, independent of the policy) and
   `webui/agent_meta_benchmark_test.go` (`BenchmarkNormalizeTranscriptMeta`, a 500-turn history
   written through a real `TurnStore`, reporting records, input bytes, messages and projected
