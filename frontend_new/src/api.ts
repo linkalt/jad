@@ -15,6 +15,44 @@ import {parseProviderRetryWait, type ProviderRetryWait} from './provider-retry-v
 import type {RunInputPart} from './image-attachments.ts';
 import {parseResourceAttachments, type MCPResourceAttachment} from './resource-attachments.ts';
 import {parseResourceEvents, type MCPResourceEvents} from './resource-watch.ts';
+import {
+  isNonnegativeSafeInteger,
+  isValidClientMessageId,
+  parseRunInputAcceptedEvent,
+  parseRunSteerDroppedEvent,
+  parseRunSteerEvent,
+  parseRunSteerStateEvent,
+  parseSteerSequence,
+  sanitizeMessageAnnotations,
+  type DroppedSteerDescriptor,
+  type RunInputAcceptedEvent,
+  type RunSteerDroppedEvent,
+  type RunSteerEvent,
+  type RunSteerStateEvent,
+  type SteerAppendMarker,
+  type WebUiMessageSettings,
+  type WebUiMessageSettingsMode,
+  type WebUiMessageSettingsReasoning,
+  type WebUiMessageSettingsScope,
+  type WebUiMessageUI,
+  type WebUiMessageUIKind,
+} from './message-annotations.ts';
+
+export {
+  isValidClientMessageId,
+  type DroppedSteerDescriptor,
+  type RunInputAcceptedEvent,
+  type RunSteerDroppedEvent,
+  type RunSteerEvent,
+  type RunSteerStateEvent,
+  type SteerAppendMarker,
+  type WebUiMessageSettings,
+  type WebUiMessageSettingsMode,
+  type WebUiMessageSettingsReasoning,
+  type WebUiMessageSettingsScope,
+  type WebUiMessageUI,
+  type WebUiMessageUIKind,
+};
 
 const authenticatedFetch = createAuthenticatedFetch(
   appConfig.api_token_storage_key,
@@ -202,6 +240,15 @@ export interface WebUiMessage {
    * `fetchSessionMessage` returns the message with its parts whole.
    */
   cursor?: number;
+  /** Non-authoritative projected UI correlation hints (`__agent_meta.ui` or live run id). */
+  ui?: WebUiMessageUI;
+  /** Non-authoritative allowlisted requested/prepared settings (`__agent_meta.settings`). */
+  settings?: WebUiMessageSettings;
+  /**
+   * Metadata-free authoritative render provenance: distinct response IDs in
+   * first-contribution order, omitted when unavailable or incomplete.
+   */
+  responseIds?: string[];
 }
 
 export interface ResponseTokenUsage {
@@ -418,6 +465,16 @@ async function fetchConditional<T>(
   return {kind: 'ok', value: parse(await response.json()), etag: responseEtag};
 }
 
+function sanitizeSessionSnapshot(value: Record<string, unknown>): SessionSnapshot {
+  if (!Array.isArray(value.messages)) {
+    return value as unknown as SessionSnapshot;
+  }
+  return {
+    ...value,
+    messages: value.messages.map(item => (isRecord(item) ? sanitizeMessageAnnotations(item) : item)),
+  } as unknown as SessionSnapshot;
+}
+
 export async function fetchSessions(
   etag?: string,
   signal?: AbortSignal,
@@ -426,7 +483,9 @@ export async function fetchSessions(
     if (!isRecord(value) || !Array.isArray(value.sessions)) {
       throw new Error('the server returned invalid sessions');
     }
-    return value.sessions as SessionSnapshot[];
+    return value.sessions.map(session =>
+      isRecord(session) ? sanitizeSessionSnapshot(session) : session,
+    ) as SessionSnapshot[];
   }, signal);
 }
 
@@ -460,7 +519,7 @@ export async function fetchSession(
       if (!isRecord(value)) {
         throw new Error('the server returned an invalid session');
       }
-      return value as unknown as SessionSnapshot;
+      return sanitizeSessionSnapshot(value);
     },
     options.signal,
   );
@@ -569,7 +628,11 @@ export async function fetchSessionHistory(
       if (!isRecord(value) || !Array.isArray(value.messages)) {
         throw new Error('the server returned invalid session history');
       }
-      return {messages: value.messages as WebUiMessage[]};
+      return {
+        messages: value.messages.map(item =>
+          isRecord(item) ? sanitizeMessageAnnotations(item) : item,
+        ) as unknown as WebUiMessage[],
+      };
     },
     signal,
   );
@@ -609,7 +672,7 @@ export async function fetchSessionMessage(
   if (!isRecord(value) || !isRecord(value.message)) {
     throw new Error('the server returned an invalid message');
   }
-  return value.message as unknown as WebUiMessage;
+  return sanitizeMessageAnnotations(value.message) as unknown as WebUiMessage;
 }
 
 /** A refused subagent transcript read; `status` 404 means the child's folder is not there (yet). */
@@ -1874,10 +1937,6 @@ export interface AsyncStateCounts {
   unread: number;
 }
 
-function isNonnegativeSafeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
 function hasValidTokenFields(value: Record<string, unknown>): boolean {
   return ['input_tokens', 'output_tokens', 'total_tokens', 'cached_input_tokens']
     .every(field => value[field] === undefined || isNonnegativeSafeInteger(value[field]));
@@ -1943,6 +2002,8 @@ export interface ReleaseSessionRunWaitResult {
 export interface SteerSessionRunResult {
   turn_id: string;
   pending: number;
+  /** Positive safe integer queue sequence assigned on enqueue; never persistence proof. */
+  sequence?: number;
 }
 
 export class WaitRequestError extends Error {
@@ -1975,6 +2036,8 @@ export interface StreamSessionRunOptions {
    * its transcript, model default and run slot are that profile's.
    */
   profile?: string;
+  /** Optional 1-128 printable ASCII client correlation token for the initiating input. */
+  clientMessageId?: string;
   signal?: AbortSignal;
   onMessage?: (message: WebUiMessage) => void;
   /**
@@ -2009,6 +2072,10 @@ export interface StreamSessionRunOptions {
   onAsyncState?: (turnId: string, state: AsyncStateCounts) => void;
   onWaitControls?: (turnId: string, state: WaitControlsState) => void;
   onHookReport?: (turnId: string, report: HookReport) => void;
+  onInputAccepted?: (event: RunInputAcceptedEvent) => void;
+  onSteer?: (event: RunSteerEvent) => void;
+  onSteerState?: (event: RunSteerStateEvent) => void;
+  onSteerDropped?: (event: RunSteerDroppedEvent) => void;
   onIdle?: () => void;
   /**
    * How long the run response or event stream may stay silent before it counts
@@ -2228,11 +2295,40 @@ async function consumeRunStream(
         }
         continue;
       }
+      if (message.event === 'input') {
+        const inputEvent = parseRunInputAcceptedEvent(message.data);
+        if (inputEvent !== undefined) {
+          options.onInputAccepted?.(inputEvent);
+        }
+        continue;
+      }
+      if (message.event === 'steer') {
+        const steerEvent = parseRunSteerEvent(message.data);
+        if (steerEvent !== undefined) {
+          options.onSteer?.(steerEvent);
+        }
+        continue;
+      }
+      if (message.event === 'steer_state') {
+        const steerState = parseRunSteerStateEvent(message.data);
+        if (steerState !== undefined) {
+          options.onSteerState?.(steerState);
+        }
+        continue;
+      }
+      if (message.event === 'steer_dropped') {
+        const steerDropped = parseRunSteerDroppedEvent(message.data);
+        if (steerDropped !== undefined) {
+          options.onSteerDropped?.(steerDropped);
+        }
+        continue;
+      }
       if (message.event === 'ui.message') {
         if (isRecord(message.data) && isWebUiMessage(message.data.message)) {
-          options.onMessage?.(message.data.message);
-          if (message.data.message.status === 'complete') {
-            lastCompleteMessage = message.data.message;
+          const sanitized = sanitizeMessageAnnotations(message.data.message);
+          options.onMessage?.(sanitized);
+          if (sanitized.status === 'complete') {
+            lastCompleteMessage = sanitized;
           }
         }
         continue;
@@ -2262,7 +2358,7 @@ async function consumeRunStream(
       if (message.event === 'completed') {
         if (isRecord(message.data) && isWebUiMessage(message.data.message)) {
           runCompleted = true;
-          rememberCompletion(message.data.message);
+          rememberCompletion(sanitizeMessageAnnotations(message.data.message));
         }
         continue;
       }
@@ -2630,6 +2726,9 @@ export async function streamSessionRun(
           ...(options.plan === true ? {plan: true} : {}),
           ...(options.tools === undefined ? {} : {tools: options.tools}),
           ...(options.executePlan === true ? {execute_plan: true} : {}),
+          ...(isValidClientMessageId(options.clientMessageId)
+            ? {client_message_id: options.clientMessageId}
+            : {}),
         }),
       },
       runOptions,
@@ -2895,13 +2994,17 @@ export async function steerSessionRun(
   input: string,
   profile?: string,
   signal?: AbortSignal,
+  clientMessageId?: string,
 ): Promise<SteerSessionRunResult> {
   const response = await authenticatedFetch(
     apiUrl(`/sessions/${encodeURIComponent(sessionRef)}/run/steer${profileQuery(profile)}`),
     {
       method: 'POST',
       headers: {'content-type': 'application/json'},
-      body: JSON.stringify({input}),
+      body: JSON.stringify({
+        input,
+        ...(isValidClientMessageId(clientMessageId) ? {client_message_id: clientMessageId} : {}),
+      }),
       ...(signal === undefined ? {} : {signal}),
     },
   );
@@ -2917,9 +3020,11 @@ export async function steerSessionRun(
   ) {
     throw new Error('the server returned invalid steer data');
   }
+  const sequence = parseSteerSequence(steer.sequence);
   return {
     turn_id: steer.turn_id,
     pending: steer.pending,
+    ...(sequence === undefined ? {} : {sequence}),
   };
 }
 

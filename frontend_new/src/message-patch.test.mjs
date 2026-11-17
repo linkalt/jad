@@ -167,3 +167,58 @@ test('cited text keeps its citations through a part replacement', () => {
   assert.equal(patched.text, 'Go 1.27');
   assert.deepEqual(patched.parts[0].citations, citations);
 });
+
+test('ui, settings, and responseIds survive applyPartDelta, applyPart, and no-op calls without mutating inputs', () => {
+  const annotations = {
+    ui: Object.freeze({turnId: 'turn-7', clientMessageId: 'cli-7', kind: 'user'}),
+    settings: Object.freeze({
+      version: 1,
+      scope: 'requested',
+      mode: 'plan',
+      reasoning: Object.freeze({effort: 'high'}),
+    }),
+    responseIds: Object.freeze(['resp-1', 'resp-2']),
+  };
+  const original = Object.freeze({
+    ...makeMessage([
+      Object.freeze({type: 'reasoning', text: 'plan'}),
+      Object.freeze({type: 'tool_call', callId: 'c1', name: 'search', arguments: '{'}),
+      Object.freeze({type: 'tool_result', callId: 'c1', output: 'out', status: 'success'}),
+      Object.freeze({type: 'hosted_tool', callId: 'ws_1', name: 'web_search', status: 'completed'}),
+      Object.freeze({type: 'text', text: 'hello'}),
+    ]),
+    ...annotations,
+  });
+
+  const afterText = applyPartDelta(original, 4, ' world');
+  assert.deepEqual(afterText.ui, annotations.ui);
+  assert.deepEqual(afterText.settings, annotations.settings);
+  assert.deepEqual(afterText.responseIds, ['resp-1', 'resp-2']);
+
+  const afterReasoning = applyPartDelta(afterText, 0, ' more');
+  assert.deepEqual(afterReasoning.ui, annotations.ui);
+  assert.deepEqual(afterReasoning.settings, annotations.settings);
+  assert.deepEqual(afterReasoning.responseIds, ['resp-1', 'resp-2']);
+
+  const afterToolCall = applyPartDelta(afterReasoning, 1, '}');
+  const afterToolResult = applyPartDelta(afterToolCall, 2, 'put');
+  assert.deepEqual(afterToolResult.ui, annotations.ui);
+  assert.deepEqual(afterToolResult.settings, annotations.settings);
+  assert.deepEqual(afterToolResult.responseIds, ['resp-1', 'resp-2']);
+
+  const hostedNoOp = applyPartDelta(afterToolResult, 3, 'ignored');
+  assert.equal(hostedNoOp, afterToolResult);
+  const emptyNoOp = applyPartDelta(afterToolResult, 4, '');
+  assert.equal(emptyNoOp, afterToolResult);
+
+  const afterPart = applyPart(afterToolResult, 4, {type: 'text', text: 'replaced'});
+  assert.equal(afterPart.text, 'replaced');
+  assert.deepEqual(afterPart.ui, annotations.ui);
+  assert.deepEqual(afterPart.settings, annotations.settings);
+  assert.deepEqual(afterPart.responseIds, ['resp-1', 'resp-2']);
+
+  assert.equal(original.text, 'hello');
+  assert.deepEqual(original.ui, annotations.ui);
+  assert.deepEqual(original.settings, annotations.settings);
+  assert.deepEqual(original.responseIds, ['resp-1', 'resp-2']);
+});
