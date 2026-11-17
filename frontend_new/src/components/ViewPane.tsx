@@ -18,8 +18,9 @@ import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from 'react';
-import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type WaitControlsState, type WebUiMessage} from '../api';
+import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type WaitControlsState} from '../api';
 import {type MessageRecord, type RunRetryState, type Session} from '../app-types';
+import {type AssistantPresentation} from '../assistant-presentation';
 import appConfig from '../config.json';
 import {type HistoryBlocks} from '../history-blocks';
 import {type AttachedFile, type AttachedImage} from '../image-attachments';
@@ -245,7 +246,8 @@ export type ViewPaneProps = {
   pendingInputs: PendingPresentationState;
   historyBlocks: HistoryBlocks<MessageRecord>;
   failures: readonly SessionRunFailure[] | undefined;
-  streamingMessage: WebUiMessage | null;
+  /** The view's owned live assistant presentation; it outlives the run until a canonical handoff. */
+  assistantPresentation: AssistantPresentation | undefined;
   reconnect: RunStreamReconnectState | undefined;
   retry: RunRetryState | undefined;
   waitControls?: WaitControlsState | undefined;
@@ -326,7 +328,7 @@ export function ViewPane({
   pendingInputs,
   historyBlocks,
   failures,
-  streamingMessage,
+  assistantPresentation,
   reconnect,
   retry,
   waitControls,
@@ -352,17 +354,17 @@ export function ViewPane({
     hiddenCount,
     revealEarlier,
     placedFailures,
-    streamingMessageCommitted,
+    liveMessage,
+    liveCovered,
     liveToolParts,
   } = useActiveTranscript<MessageRecord>({
     threads,
     pendingInputs,
     historyBlocks,
     viewKey,
-    hasLiveAttachedRun,
     failures,
     isRunning,
-    streamingMessage,
+    assistantPresentation,
   });
   // The rows keep one fork handler while messages come and go; it reads the list when used.
   const forkMessagesRef = useRef(visibleMessages);
@@ -743,9 +745,9 @@ export function ViewPane({
                 {placedFailures.trailing.map(failure => (
                   <RunFailureRow key={failure.turn_id} failure={failure} />
                 ))}
-                {isRunning &&
-                  (!isLive || streamingMessage !== null || hasLiveAttachedRun) &&
-                  !streamingMessageCommitted && (
+                {/* A retained live message (ended run awaiting handoff) shows without the run's spinner. */}
+                {((isLive && liveMessage !== null) ||
+                  (isRunning && (!isLive || hasLiveAttachedRun) && !liveCovered)) && (
                   <ChatMessage
                     sender="assistant"
                     ref={liveRowHeightRef}
@@ -764,11 +766,11 @@ export function ViewPane({
                         />
                       }
                     >
-                      {isLive && streamingMessage ? (
+                      {isLive && liveMessage ? (
                         <StoredImageScopeProvider value={liveImageScope}>
                           <WebUiParts
-                            parts={streamingMessage.parts}
-                            steps={streamingMessage.steps}
+                            parts={liveMessage.parts}
+                            steps={liveMessage.steps}
                             scope="live"
                             rowWidthPx={liveBubbleWidthPx}
                             isStreaming={isStreaming}

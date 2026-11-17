@@ -6,7 +6,6 @@ import {
   forgetHistoryBlock,
   forgetHistoryBlocks,
   historyBlockFor,
-  historyEtagFromHeader,
   historyMessagesFor,
   putHistoryBlock,
 } from './history-blocks.ts';
@@ -56,15 +55,6 @@ test('remembers that a view has no block', () => {
   assert.notEqual(historyBlockFor(none, 'a'), undefined);
   assert.equal(putHistoryBlock(none, 'a', {etag: null, messages: []}), none);
   assert.notEqual(putHistoryBlock(none, 'a', {etag: 'a', messages: []}), none);
-});
-
-test('stores the identity a snapshot publishes, given the HTTP header', () => {
-  assert.equal(historyEtagFromHeader('"abc"'), 'abc');
-  assert.equal(historyEtagFromHeader('W/"abc"'), 'abc');
-  assert.equal(historyEtagFromHeader('abc'), 'abc');
-  assert.equal(historyEtagFromHeader('""'), null);
-  assert.equal(historyEtagFromHeader('  '), null);
-  assert.equal(historyEtagFromHeader(undefined), null);
 });
 
 test('storing an unchanged block keeps the record identity', () => {

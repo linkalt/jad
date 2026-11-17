@@ -47,7 +47,6 @@ const {
 const {default: appConfig} = await import('./config.json', {with: {type: 'json'}});
 const {stopRunAfterConfirmation} = await import('./stop-run.ts');
 const {isRunOutcomeUnknown} = await import('./activity-notifications.ts');
-const {shouldSkipTranscriptLoad} = await import('./transcript-load-policy.ts');
 const {
   EMPTY_PENDING_PRESENTATION,
   applyPendingPresentationOp,
@@ -124,8 +123,6 @@ function createAppHarness(viewKeys) {
       lifecycle,
       viewKey,
       isCancelled: options.isCancelled ?? (() => false),
-      shouldSkip: options.shouldSkip ?? (() => false),
-      lookUpHistory: async () => {},
       fetchSnapshot: () => fetchDef.promise,
       prepareHistory: options.prepareHistory ?? (async () => ({ok: true})),
       commitSnapshot: (value, applyResult, ticket) => {
@@ -1249,11 +1246,7 @@ test('delayed React publication: a rejected canonical write keeps the retired bu
   assert.equal(handoff.lifecycle.getPendingInputs(view).entries.length, 1);
 });
 
-test('attached views keep merging steers after hydration; client-owned runs stay skipped until the terminal refresh consumes the merge; page/hydration/list writes acknowledge nothing', async () => {
-  // The accepted load policy is unchanged.
-  assert.equal(shouldSkipTranscriptLoad({sessionId: 'v', activeRunSessionId: 'v', attachedRunSessionId: null, transcriptHydrated: true}), true);
-  assert.equal(shouldSkipTranscriptLoad({sessionId: 'v', activeRunSessionId: 'v', attachedRunSessionId: 'v', transcriptHydrated: true}), false);
-
+test('attached views keep merging steers after hydration; client-owned runs snapshot while active and keep the bubble until it is persisted; page/hydration/list writes acknowledge nothing', async () => {
   const app = createAppHarness(['root:s1']);
   const view = 'root:s1';
   const attemptId = app.lifecycle.beginRunAttempt(view, {kind: 'attach', turnId: 'turn-1'}).attemptId;
@@ -1287,19 +1280,20 @@ test('attached views keep merging steers after hydration; client-owned runs stay
   app.flushReact();
   assert.deepEqual(app.rendered(view), ['user:start', 'assistant:partial reply', 'assistant:more', 'user:adjust']);
 
-  // Client-owned run: no snapshot runs while active (skip policy); a reply appended locally stays after
-  // the bubble; the terminal barrier's refresh consumes the merge.
+  // Client-owned run: its configured snapshots continue while active (Step 17). A snapshot applied before
+  // the input's acceptance keeps the bubble; the terminal barrier's refresh consumes the merge.
   const owned = createAppHarness(['root:s2']);
   owned.setThreads(() => ({'root:s2': [userRow('session-user-o0', 'before'), replyRow('r0', 'before reply')]}));
   owned.flushReact();
   const submitted = owned.submit('root:s2', 'question');
   owned.lifecycle.bindRunTurnId('root:s2', submitted.attemptId, 'turn-5');
-  owned.lifecycle.noteInputAccepted('root:s2', submitted.attemptId, {turn_id: 'turn-5', has_message: true, message_id: 'session-user-o7', client_message_id: submitted.action.clientMessageId});
-  const skipped = await owned.snapshot('root:s2', deferred(), {shouldSkip: () => true});
-  assert.deepEqual(skipped, {applied: false});
-  owned.setThreads(current => ({...current, 'root:s2': [...current['root:s2'], replyRow('turn-5', 'answer')]}));
+  const active = deferred();
+  const activeRun = owned.snapshot('root:s2', active);
+  active.resolve(ok([userRow('session-user-o0', 'before'), replyRow('r0', 'before reply')]));
+  assert.equal((await activeRun).applied, true);
   owned.flushReact();
-  assert.deepEqual(owned.rendered('root:s2'), ['user:before', 'assistant:before reply', 'user:question', 'assistant:answer']);
+  assert.deepEqual(owned.rendered('root:s2'), ['user:before', 'assistant:before reply', 'user:question']);
+  owned.lifecycle.noteInputAccepted('root:s2', submitted.attemptId, {turn_id: 'turn-5', has_message: true, message_id: 'session-user-o7', client_message_id: submitted.action.clientMessageId});
   owned.refreshes.length = 0;
   owned.lifecycle.noteRunTerminal('root:s2', submitted.attemptId, {outcome: 'completed', retainPartialContent: false});
   assert.deepEqual(owned.refreshes, ['root:s2']);
@@ -1387,6 +1381,9 @@ test('presentation merge: anchors keep the bubble next to the row it followed, p
   assert.deepEqual(ids([userRow('q', 'q')]), ['q', 'l1', 'l2']);
   assert.deepEqual(pendingAnchorFor([]), {kind: 'start'});
   assert.deepEqual(pendingAnchorFor(undefined), {kind: 'end'});
+  // Step 17: while live assistant content no canonical row holds is shown, the action goes last.
+  assert.deepEqual(pendingAnchorFor(rows, true), {kind: 'end'});
+  assert.deepEqual(pendingAnchorFor([], true), {kind: 'end'});
   state = applyPendingPresentationOp(state, {kind: 'add', viewKey: 'w', localId: 'l3', message: userRow('l3', 'first'), anchor: {kind: 'start'}});
   assert.deepEqual(mergePendingOverlays([replyRow('r', 'r')], state.w).map(row => row.id), ['l3', 'r']);
   // Unchanged ops keep identity (no re-render).
@@ -1465,7 +1462,7 @@ test('App wiring (source, supplementary): one creation per action, both callback
   const commit = between('commitSnapshot: (snapshot, applyResult, ticket, commitHistory) => {', 'const loadTranscript = ');
   assert.match(commit, /const isPublished = createPublicationDecision\(\(\) => lifecycle\.isAppliedSnapshotCurrent\(ticket\)\);\s*setThreads\(current => \{\s*if \(!isPublished\(\)\)/);
   assert.match(commit, /lifecycle\.reconcilePendingSnapshot\(ticket, applyResult, messages, isPublished\);/);
-  assert.match(app, /onPendingInputs: op =>\s*setPendingInputPresentation\(current => applyPendingPresentationOp\(current, op\)\)/);
+  assert.match(app, /onPendingInputs: op => \{\s*setPendingInputPresentation\(current => applyPendingPresentationOp\(current, op\)\);/);
   assert.match(app, /pendingInputs=\{pendingInputPresentation\}/);
   assert.match(pane, /pendingInputs,\s*historyBlocks,\s*viewKey,/);
   assert.match(hook, /mergePendingOverlays\(canonicalMessages, pendingView\)/);

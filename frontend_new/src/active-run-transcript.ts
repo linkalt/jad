@@ -2,9 +2,10 @@
  * @file active-run-transcript.ts
  * @input Unsuppressed canonical transcript messages, live assistant message snapshot, owned turn identity, and explicit settled/handoff preconditions
  * @output Non-destructive assistant-row suppression, metadata-free whole-live coverage proof, and terminal canonical handoff gate
- * @position Step 14 safe active-tail suppression & coverage predicates (consumed by Step 16 useActiveTranscript/ViewPane wiring)
+ * @position Step 14 safe active-tail suppression & coverage predicates, consumed since Step 17 by
+ *   `assistant-presentation.ts` (render selection and final handoff)
  *
- * Preconditions & contracts for Step 16 consumers:
+ * Preconditions & contracts for consumers:
  * - The legacy 2-argument `suppressAttachedRunTranscriptTail(messages, hasLiveAttachedRun)`
  *   conservatively returns `messages` unmodified because a bare boolean carries no turn or
  *   contribution identity proof; callers must supply explicit `ActiveRunEvidence`.
@@ -70,13 +71,19 @@ export interface LiveCoverageOptions {
 }
 
 export interface LiveAssistantHandoffInput {
-  /** Whether a fresh full snapshot started after the owned terminal barrier has applied. */
+  /**
+   * Whether a fresh full snapshot begun after **confirmed server end** of the owned run was applied
+   * (`SnapshotApplyResult.satisfiesServerEndBarrier`). A local-terminal barrier alone does not qualify.
+   */
   readonly postTerminalSnapshotApplied: boolean;
   /** Caller-declared terminal outcome of the owned run. */
   readonly outcome: RunTerminalOutcome;
   /** Caller-declared guard for failed/uncommitted partial live content that must stay visible. */
   readonly hasUncommittedPartialContent: boolean;
-  /** Result of `isLiveAssistantMessageCovered` over unsuppressed canonical rows. */
+  /**
+   * Result of `isLiveAssistantMessageCovered` over unsuppressed canonical rows. Positive coverage retires
+   * the live message even when `hasUncommittedPartialContent` is set.
+   */
   readonly coveredByCanonical?: boolean;
 }
 
@@ -260,23 +267,26 @@ export function isLiveAssistantMessageCovered<
 
 /**
  * Exposes the terminal canonical handoff gate independently of optional metadata,
- * preserving failed/uncommitted partial live content instead of unconditionally deleting it.
+ * preserving failed/uncommitted partial live content instead of unconditionally deleting it
+ * unless whole-live coverage proves it persisted.
  */
 export function canHandoffLiveAssistantToCanonical(
   input: LiveAssistantHandoffInput,
 ): LiveAssistantHandoffDecision {
-  if (input.hasUncommittedPartialContent) {
-    return {
-      shouldRetireLiveMessage: false,
-      retainLivePartial: true,
-      reason: 'uncommitted_partial_retained',
-    };
-  }
+  // Whole-live coverage proves every represented contribution is persisted, so the pessimistic partial
+  // flag does not veto it; without that proof the partial stays.
   if (input.coveredByCanonical === true) {
     return {
       shouldRetireLiveMessage: true,
       retainLivePartial: false,
       reason: 'canonical_response_coverage',
+    };
+  }
+  if (input.hasUncommittedPartialContent) {
+    return {
+      shouldRetireLiveMessage: false,
+      retainLivePartial: true,
+      reason: 'uncommitted_partial_retained',
     };
   }
   if (

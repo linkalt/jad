@@ -3,7 +3,6 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
 import {createCoalescedRefresh} from './coalesced-refresh.ts';
-import {shouldSkipTranscriptLoad} from './transcript-load-policy.ts';
 import {
   createTranscriptLifecycle,
   currentViewOperationOwner,
@@ -46,8 +45,6 @@ test('stale pre-submit, attach-replacement, stalled-history, reverse-resolution,
       lifecycle,
       viewKey: options.viewKey ?? viewA,
       isCancelled,
-      shouldSkip: options.shouldSkip ?? (() => false),
-      lookUpHistory: options.lookUpHistory ?? (async () => {}),
       fetchSnapshot: async etag => {
         options.seenEtags?.push(etag);
         return fetchDef.promise;
@@ -122,8 +119,6 @@ test('stale pre-submit, attach-replacement, stalled-history, reverse-resolution,
     lifecycle,
     viewKey: viewA,
     isCancelled: () => false,
-    shouldSkip: () => false,
-    lookUpHistory: async () => {},
     fetchSnapshot: async () => fHistStall.promise,
     prepareHistory: async (_snapshot, isStillCurrent) => {
       await hHistStall.promise;
@@ -263,8 +258,6 @@ test('adjacent full-message, older-page, and session-list guards isolate partial
     lifecycle,
     viewKey: viewA,
     isCancelled: () => false,
-    shouldSkip: () => false,
-    lookUpHistory: async () => {},
     fetchSnapshot: async () => fSnap.promise,
     prepareHistory: async () => {
       await hSnap.promise;
@@ -305,8 +298,6 @@ test('adjacent full-message, older-page, and session-list guards isolate partial
     lifecycle,
     viewKey: viewB,
     isCancelled: () => false,
-    shouldSkip: () => false,
-    lookUpHistory: async () => {},
     fetchSnapshot: async () => ({kind: 'ok', value: {messages: []}, etag: '"eb"'}),
     prepareHistory: async () => ({ok: true}),
     commitSnapshot: () => {},
@@ -356,7 +347,7 @@ test('multi-view/profile isolation, same-sessionRef pane disposal isolation, and
   assert.equal(lifecycle.getViewState(masterView)?.activeAttempt?.turnId, 'turn-m2');
 });
 
-test('attach clears pre-input ETag, allows continued snapshots after early hydration, and keeps client-owned active run skipped', async () => {
+test('attach clears pre-input ETag, allows continued snapshots after early hydration, and client-owned active runs snapshot too', async () => {
   const attachedView = 'root:attached';
   const ownedView = 'root:owned';
   const retained = new Set([attachedView, ownedView]);
@@ -380,14 +371,6 @@ test('attach clears pre-input ETag, allows continued snapshots after early hydra
     lifecycle,
     viewKey: attachedView,
     isCancelled: () => false,
-    shouldSkip: () =>
-      shouldSkipTranscriptLoad({
-        sessionId: attachedView,
-        activeRunSessionId: attachedView,
-        attachedRunSessionId: attachedView,
-        transcriptHydrated: hydrated.has(attachedView),
-      }),
-    lookUpHistory: async () => {},
     fetchSnapshot: async etag => {
       seenEtags.push(etag);
       return {kind: 'ok', value: {messages: []}, etag: '"early-etag"'};
@@ -410,14 +393,6 @@ test('attach clears pre-input ETag, allows continued snapshots after early hydra
     lifecycle,
     viewKey: attachedView,
     isCancelled: () => false,
-    shouldSkip: () =>
-      shouldSkipTranscriptLoad({
-        sessionId: attachedView,
-        activeRunSessionId: attachedView,
-        attachedRunSessionId: attachedView,
-        transcriptHydrated: hydrated.has(attachedView),
-      }),
-    lookUpHistory: async () => {},
     fetchSnapshot: async etag => {
       seenEtags.push(etag);
       return {kind: 'ok', value: {messages: [{id: 'user-o1'}]}, etag: '"with-input-etag"'};
@@ -430,33 +405,27 @@ test('attach clears pre-input ETag, allows continued snapshots after early hydra
   assert.deepEqual(seenEtags, [undefined, '"early-etag"']);
   assert.deepEqual(persisted, [{id: 'user-o1'}]);
 
-  // Client-owned active run remains protected by skip in Step 15.
-  let ownedFetched = false;
-  let ownedHistoryLookedUp = false;
+  // Since Step 17 a client-owned active run continues its configured snapshots too (its assistant and
+  // pending inputs are protected presentations); the submit cleared the ETag, so the request is unconditional.
+  const ownedEtags = [];
+  let ownedPersisted;
   lifecycle.beginRunAttempt(ownedView, {kind: 'submit'});
-  await executeTranscriptSnapshot({
+  const owned = await executeTranscriptSnapshot({
     lifecycle,
     viewKey: ownedView,
     isCancelled: () => false,
-    shouldSkip: () =>
-      shouldSkipTranscriptLoad({
-        sessionId: ownedView,
-        activeRunSessionId: ownedView,
-        attachedRunSessionId: null,
-        transcriptHydrated: false,
-      }),
-    lookUpHistory: async () => {
-      ownedHistoryLookedUp = true;
-    },
-    fetchSnapshot: async () => {
-      ownedFetched = true;
-      return {kind: 'ok', value: {messages: []}, etag: '"never"'};
+    fetchSnapshot: async etag => {
+      ownedEtags.push(etag);
+      return {kind: 'ok', value: {messages: [{id: 'user-o2'}]}, etag: '"owned"'};
     },
     prepareHistory: async () => ({ok: true}),
-    commitSnapshot: () => {},
+    commitSnapshot: snapshot => {
+      ownedPersisted = snapshot.messages;
+    },
   });
-  assert.equal(ownedFetched, false);
-  assert.equal(ownedHistoryLookedUp, true);
+  assert.equal(owned.applied, true);
+  assert.deepEqual(ownedEtags, [undefined]);
+  assert.deepEqual(ownedPersisted, [{id: 'user-o2'}]);
 });
 
 test('terminal barriers (all outcomes + finally non-overwrite) deliver coalesced unconditional refresh to background views even when list refresh fails', async () => {
@@ -486,8 +455,6 @@ test('terminal barriers (all outcomes + finally non-overwrite) deliver coalesced
         lifecycle,
         viewKey,
         isCancelled: () => false,
-        shouldSkip: () => false,
-        lookUpHistory: async () => {},
         fetchSnapshot: async etag => {
           fetchedSnapshots.push({viewKey, etag});
           return {kind: 'ok', value: {messages: [{id: `${viewKey}-post`}]}, etag: `"${viewKey}-post"`};
@@ -622,8 +589,6 @@ function okSnapshot(lifecycle, viewKey, etag, onCommit) {
     lifecycle,
     viewKey,
     isCancelled: () => false,
-    shouldSkip: () => false,
-    lookUpHistory: async () => {},
     fetchSnapshot: async () => ({kind: 'ok', value: {messages: [{id: etag}]}, etag}),
     prepareHistory: async () => ({ok: true}),
     commitSnapshot: (...args) => onCommit?.(...args),
@@ -726,8 +691,6 @@ test('current destructive operations drop pre- and mid-operation snapshots, then
           lifecycle,
           viewKey: view,
           isCancelled: () => false,
-          shouldSkip: () => false,
-          lookUpHistory: async () => {},
           fetchSnapshot: async () => fetch.promise,
           prepareHistory: async () => ({ok: true}),
           commitSnapshot: snapshot => commits.push(snapshot.messages[0].id),
@@ -1032,8 +995,6 @@ test('one view\'s failing snapshot or history does not starve a retained backgro
         lifecycle,
         viewKey,
         isCancelled: () => cancelled,
-        shouldSkip: () => false,
-        lookUpHistory: async () => {},
         fetchSnapshot: async etag => {
           fetched.push({viewKey, etag, drainRun});
           if (viewKey === blocker) {
@@ -1147,8 +1108,6 @@ test('quiet-stream poll dispatch ends only the matching turn of a non-focused pr
         lifecycle,
         viewKey,
         isCancelled: () => false,
-        shouldSkip: () => false,
-        lookUpHistory: async () => {},
         fetchSnapshot: async etag => {
           fetched.push({viewKey, etag});
           return {kind: 'ok', value: {messages: []}, etag: `"${viewKey}-post"`};

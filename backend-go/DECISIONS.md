@@ -6132,7 +6132,7 @@ through the Step 15 lifecycle; assistant representation/handoff is Step 17.
   publication decision.
 - **Open (accepted intermediate, closes with Step 17 or by Decider disposition):**
   client-owned active runs still skip snapshots, so their overlays reconcile at the terminal
-  refresh; old servers can show a persisted steer twice in an attached view until the terminal
+  refresh (closed by Step 17 below); old servers can show a persisted steer twice in an attached view until the terminal
   refresh; without server-end evidence (for example a lost connection while the poll no longer
   names the turn, or an absence answer before the start was observed) uncorrelated overlays
   stay until confirmation, the next attempt, reattach or reset, and an old server can show
@@ -6140,3 +6140,48 @@ through the Step 15 lifecycle; assistant representation/handoff is Step 17.
   drive the production seams with queued updaters).
 - Tests: `frontend_new/src/pending-input-integration.test.mjs` (including the S16-R1 server
   finality suite), `transcript-snapshot-state.test.mjs`, `transcript-lifecycle.test.mjs`.
+
+## Owned assistant presentation and canonical handoff (T-027, Frontend, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (A8, D9–D13) and dispatched as Step 17 / S17-H1 by
+`tmp/T-027/decider_review_25.md`. Completes the assistant half of the Step 16 split.
+
+- **One owned record per view** (`frontend_new/src/assistant-presentation.ts`), replacing the
+  former per-view streaming message. The lifecycle's own `attempt` op (now carrying the attempt
+  and its known turn) creates or replaces it and its `clear` op (reset, compaction
+  invalidation, disposal) removes it; every live frame (full message, delta, part, final
+  result, `bind`) names its attempt and is ignored for another attempt or a missing record, so a
+  queued old frame never recreates or overwrites a newer owner. `revision` counts content
+  changes; a full non-streaming message settles the current revision, and any later delta or
+  part makes that settlement (and its `responseIds`) stale.
+- **Lifetime independent of controller release.** Submit/attach `finally`, detach, Stop and
+  quiet-stream poll endings release the controller, interactions and waits as before but leave
+  the content. The submit/attach settlement no longer appends the reply (or a synthesized no-text
+  row) to the canonical `threads`; the reply stays in the record, and a no-text completion is a
+  presentation-only notice without provenance that hides no row. A retained ended message renders
+  without the spinner, and only an own running run exposes its mirrored interaction.
+- **Render.** Coverage is judged on the unsuppressed canonical rows; a wholly covered settled
+  revision shows the canonical rows instead, without ending the run, so a later contribution
+  reappears. Otherwise only assistant rows positively matching the live message (owned turn or
+  `responseIds` subset) are suppressed; users, steers, overlays and other assistants stay. The
+  legacy two-argument suppression is no longer called.
+- **Handoff.** App's snapshot commit sends the view's recorded terminal, the snapshot's
+  `satisfiesServerEndBarrier` and the same memoized publication decision as the threads write.
+  An ended attempt's record goes only when React publishes those rows and either they cover the
+  settled whole live message (content proof, which the pessimistic partial flag no longer
+  vetoes) or the request began after confirmed server end and the run ended cleanly
+  (`completed` without retained partial). Local terminals, 304/error/history failures, stale or
+  rejected publications and pre-confirmation requests hand off nothing.
+- **Polling.** The client-owned active-run snapshot skip is removed with its policy module and
+  the stream-owned history lookup it needed; submit and attach both continue the configured
+  snapshots. While live content no canonical row holds is shown, a new initiating or steering
+  action anchors last, so the reply published later stays before it.
+- **Open (by Decider disposition):** a failed, aborted, disconnected or unknown partial without
+  whole-live coverage stays until the next attempt, reattach, reset or disposal, and represents
+  its turn's matching rows meanwhile; an old server (no `responseIds`/`ui`) shows the live row
+  beside its persisted copy until the clean post-end handoff; a new attempt begun before the
+  previous reply's handoff replaces that reply until the next snapshot publishes it; mounted
+  React behavior is not exercised (tests drive the production seams with queued updaters, App
+  glue by source assertions).
+- Tests: `frontend_new/src/assistant-presentation.test.mjs`, `active-run-transcript.test.mjs`,
+  `pending-input-integration.test.mjs`, `transcript-lifecycle.test.mjs`.

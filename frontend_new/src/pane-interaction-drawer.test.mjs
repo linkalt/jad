@@ -20,7 +20,7 @@ test('the drawer is built from the target view, not the active one', () => {
   assert.ok(paneChromeOpen > drawerOpen, 'every pane builds its own chrome from that builder');
   const block = app.slice(drawerOpen, paneChromeOpen);
   assert.match(block, /runInteractionStatesByView\[target\.viewKey\]/);
-  assert.match(block, /streamingMessagesByView\[target\.viewKey\]\?\.pending/);
+  assert.match(block, /runningViewKeys\.has\(target\.viewKey\)\s*\?\s*assistantPresentationByView\[target\.viewKey\]\?\.message\?\.pending/);
   assert.match(block, /interactionUiByView\[target\.viewKey\]/);
   assert.match(block, /<DraftRequestDrawer/);
   assert.match(block, /answerInteraction\(target, interaction, body\)/);

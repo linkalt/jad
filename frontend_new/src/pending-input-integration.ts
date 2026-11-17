@@ -4,7 +4,7 @@
  * @output Per-view pending overlay presentation state, the canonical-plus-overlay transcript merge, unique local actions/tokens,
  *   the shared owned-steer submission seam and the user-facing notice of a dropped or unsaved steering message
  * @position Step 16 input-only adapter between `TranscriptLifecycle` (sole owner of attempts, frontiers and pending
- *   bookkeeping) and App's React state; assistant representation is not handled here
+ *   bookkeeping) and App's React state; the assistant representation is `assistant-presentation.ts`
  *
  * Presentation contract:
  * - Canonical rows stay in App's threads; overlays live here and are merged at render time, never spliced into
@@ -56,7 +56,13 @@ export type PendingPresentationOp =
    * A new attempt replaces the earlier attempt's pending actions; actions already retired by a snapshot
    * whose canonical rows React has not published yet stay until such a publication.
    */
-  | {readonly kind: 'attempt'; readonly viewKey: string}
+  | {
+      readonly kind: 'attempt';
+      readonly viewKey: string;
+      /** The new attempt, and its turn when known at begin (attach); the assistant presentation's owner. */
+      readonly attemptId: number;
+      readonly turnId?: string;
+    }
   | {
       readonly kind: 'add';
       readonly viewKey: string;
@@ -166,11 +172,16 @@ export function applyPendingPresentationOp(
   }
 }
 
-/** The anchor of an action created while `canonical` is the view's published transcript. */
+/**
+ * The anchor of an action created while `canonical` is the view's published transcript. While the view
+ * shows live assistant content that no canonical row holds yet (`liveContentShown`), the action follows
+ * that content, so it goes last: rows that later publish the content are older than the action.
+ */
 export function pendingAnchorFor(
   canonical: readonly {readonly id: string}[] | undefined,
+  liveContentShown = false,
 ): PendingOverlayAnchor {
-  if (canonical === undefined) {
+  if (canonical === undefined || liveContentShown) {
     return {kind: 'end'};
   }
   const last = canonical[canonical.length - 1];

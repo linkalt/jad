@@ -1,7 +1,7 @@
 import {useMemo} from 'react';
 import type {ChatToolCallItem} from '@astryxdesign/core';
-import {suppressAttachedRunTranscriptTail} from './active-run-transcript';
 import type {SessionRunFailure, WebUiMessage, WebUiPart} from './api';
+import {selectAssistantRender, type AssistantPresentation} from './assistant-presentation';
 import {useTranscriptWindow} from './components/TranscriptWindow';
 import appConfig from './config.json';
 import {historyMessagesFor, type HistoryBlocks} from './history-blocks';
@@ -30,19 +30,17 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
   pendingInputs,
   historyBlocks,
   viewKey,
-  hasLiveAttachedRun,
   failures,
   isRunning,
-  streamingMessage,
+  assistantPresentation,
 }: {
   threads: Readonly<Record<string, Message[]>>;
   pendingInputs?: PendingPresentationState<Message>;
   historyBlocks: HistoryBlocks<Message>;
   viewKey: string;
-  hasLiveAttachedRun: boolean;
   failures: readonly SessionRunFailure[] | undefined;
   isRunning: boolean;
-  streamingMessage: WebUiMessage | null;
+  assistantPresentation: AssistantPresentation | undefined;
 }) {
   const canonicalMessages = threads[viewKey] ?? [];
   const pendingView = pendingInputs?.[viewKey];
@@ -52,15 +50,22 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
     () => mergePendingOverlays(canonicalMessages, pendingView),
     [canonicalMessages, pendingView],
   );
+  // The owned assistant presentation: coverage is judged on the unsuppressed canonical rows; only the
+  // assistant rows the shown live message stands for are suppressed (overlays are never assistant rows).
+  const assistant = useMemo(
+    () => selectAssistantRender(canonicalMessages, threadMessages, assistantPresentation),
+    [canonicalMessages, threadMessages, assistantPresentation],
+  );
   // The history block renders ahead of the transcript: it holds the turns a
   // compaction removed, which are older than everything the transcript carries.
-  const messages = useMemo(() => {
-    const block = historyMessagesFor(historyBlocks, viewKey);
-    return block === undefined ? threadMessages : [...block, ...threadMessages];
-  }, [threadMessages, viewKey, historyBlocks]);
+  const block = historyMessagesFor(historyBlocks, viewKey);
+  const messages = useMemo(
+    () => (block === undefined ? threadMessages : [...block, ...threadMessages]),
+    [threadMessages, block],
+  );
   const transcriptMessages = useMemo(
-    () => suppressAttachedRunTranscriptTail(messages, hasLiveAttachedRun),
-    [messages, hasLiveAttachedRun],
+    () => (block === undefined ? assistant.rows : [...block, ...assistant.rows]),
+    [assistant.rows, block],
   );
   const {visibleMessages, hiddenCount, revealEarlier} = useTranscriptWindow({
     messages: transcriptMessages,
@@ -72,17 +77,14 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
     () => placeRunFailures(failures, visibleMessages.map(message => message.id)),
     [failures, visibleMessages],
   );
-  const streamingMessageCommitted =
-    streamingMessage !== null &&
-    transcriptMessages.some(message => message.id === streamingMessage.id);
-
+  const presentedMessage: WebUiMessage | null = assistantPresentation?.message ?? null;
   const liveToolParts = useMemo(() => {
-    if (isRunning && !streamingMessage) {
+    if (isRunning && !presentedMessage) {
       return null;
     }
-    const sourceMessage = streamingMessage ?? latestToolCallMessage(messages);
+    const sourceMessage = presentedMessage ?? latestToolCallMessage(messages);
     return sourceMessage?.parts ?? null;
-  }, [isRunning, messages, streamingMessage]);
+  }, [isRunning, messages, presentedMessage]);
 
   const inputHistory = useMemo(
     () => recentUserTexts(messages, appConfig.composer_input_history_size),
@@ -95,7 +97,8 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
     hiddenCount,
     revealEarlier,
     placedFailures,
-    streamingMessageCommitted,
+    liveMessage: assistant.liveMessage,
+    liveCovered: assistant.covered,
     liveToolParts,
   };
 }

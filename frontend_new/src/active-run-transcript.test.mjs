@@ -279,6 +279,25 @@ test('terminal canonical handoff gate authorizes old-server completed handoff wh
     },
   );
 
+  // Whole-live coverage is content proof: the pessimistic partial flag does not veto it (Step 17).
+  for (const outcome of ['failed', 'aborted', 'disconnected', 'unknown']) {
+    for (const postTerminalSnapshotApplied of [false, true]) {
+      assert.deepEqual(
+        canHandoffLiveAssistantToCanonical({
+          postTerminalSnapshotApplied,
+          outcome,
+          hasUncommittedPartialContent: true,
+          coveredByCanonical: true,
+        }),
+        {
+          shouldRetireLiveMessage: true,
+          retainLivePartial: false,
+          reason: 'canonical_response_coverage',
+        },
+      );
+    }
+  }
+
   assert.deepEqual(
     canHandoffLiveAssistantToCanonical({
       postTerminalSnapshotApplied: true,

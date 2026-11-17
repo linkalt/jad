@@ -5,7 +5,8 @@
  *   destructive-operation, run-cleanup, detach, quiet-stream and transcript-drain seams consumed by App
  * @position Step 15 lifecycle/ticket/ETag/refresh integration seam; since Step 16 also the sole owner of
  *   pending initiating/steering input bookkeeping (same attempts, frontiers and incarnations), publishing
- *   presentation ops through `onPendingInputs`. Assistant handoff is not activated here.
+ *   presentation ops through `onPendingInputs`; its attempt/clear ops also own App's assistant presentation
+ *   (`assistant-presentation.ts`), whose handoff consumes this lifecycle's terminals and server-end barriers.
  */
 
 import type {ConditionalResult, SessionRunState} from './api.ts';
@@ -76,7 +77,7 @@ export interface TranscriptLifecycleOptions {
   /**
    * Receives every pending-input presentation change in lifecycle order (attempt on a new attempt; clear on
    * reset or disposal; add on action creation; remove on a failure/drop disposition; canonical on snapshot
-   * commit).
+   * commit). The attempt and clear ops also own the view's assistant presentation.
    */
   readonly onPendingInputs?: (op: PendingPresentationOp) => void;
 }
@@ -115,8 +116,6 @@ export interface TranscriptSnapshotExecutionParams<TSnapshot> {
   readonly lifecycle: TranscriptLifecycle;
   readonly viewKey: string;
   readonly isCancelled: () => boolean;
-  readonly shouldSkip: () => boolean;
-  readonly lookUpHistory: () => Promise<void>;
   readonly fetchSnapshot: (etag: string | undefined) => Promise<ConditionalResult<TSnapshot>>;
   readonly prepareHistory: (
     snapshot: TSnapshot,
@@ -410,7 +409,12 @@ export function createTranscriptLifecycle(
         attemptId: result.attemptId,
         ...(attemptOptions.turnId === undefined ? {} : {turnId: attemptOptions.turnId}),
       });
-      emit({kind: 'attempt', viewKey});
+      emit({
+        kind: 'attempt',
+        viewKey,
+        attemptId: result.attemptId,
+        ...(attemptOptions.turnId === undefined ? {} : {turnId: attemptOptions.turnId}),
+      });
       return result;
     },
 
@@ -767,18 +771,12 @@ export async function executeTranscriptSnapshot<TSnapshot>(
     lifecycle,
     viewKey,
     isCancelled,
-    shouldSkip,
-    lookUpHistory,
     fetchSnapshot,
     prepareHistory,
     commitSnapshot,
   } = params;
 
   if (isCancelled() || !lifecycle.isViewRetained(viewKey)) {
-    return {applied: false};
-  }
-  if (shouldSkip()) {
-    await lookUpHistory();
     return {applied: false};
   }
 

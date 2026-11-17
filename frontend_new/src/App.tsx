@@ -8,7 +8,7 @@ import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {type ActivityNotification, type NewActivityNotification, hasUnreadActivityError, isRunOutcomeUnknown, markActivityNotificationsRead, prependActivityNotification, runOutcomeUnknownNotification, unreadActivityNotificationCount} from './activity-notifications';
-import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, type WebUiPart, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, runStreamFailureTerminal, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
+import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, runStreamFailureTerminal, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
 import {createCoalescedRefresh} from './coalesced-refresh';
 import {type ColorScheme} from './color-scheme';
 import {FrontCompactionIcon, ResetChatIcon, StateContextIcon} from './components/AppIcons';
@@ -35,7 +35,7 @@ import appConfig from './config.json' with {type: 'json'};
 import {deepEqual} from './deepEqual';
 import {COMPOSER_DESYNC_EVENT, type ComposerDesync, describeDesync, installDesyncWatch, shouldInstallDesyncWatch} from './desync-watch';
 import {type DraftDecision} from './draft-answer';
-import {EMPTY_HISTORY_BLOCKS, type HistoryBlocks, forgetHistoryBlock, forgetHistoryBlocks, historyBlockFor, historyEtagFromHeader, putHistoryBlock} from './history-blocks';
+import {EMPTY_HISTORY_BLOCKS, type HistoryBlocks, forgetHistoryBlock, forgetHistoryBlocks, historyBlockFor, putHistoryBlock} from './history-blocks';
 import {type HookReport, hookReportNotification} from './hook-report-view';
 import {type AttachedFile, type AttachedImage, buildRunInput, userMessageImages} from './image-attachments';
 import {effectiveWorkspace, isWorkspaceLayout, libraryWorkspace, workspacesOf} from './workspaces';
@@ -44,7 +44,6 @@ import {ForkDialog, type ForkDialogAnswer, type ForkDialogRequest} from './compo
 import type {RowMenuTarget} from './components/RowContextMenu';
 import {type InteractionEnd, interactionEndNotice} from './interaction-end';
 import {type LeftPanelId, leftPanelAfterToggle} from './left-panel';
-import {applyPart, applyPartDelta} from './messagePatch';
 import {modelFaultOf, modelOptionsForSession, defaultEffortFor, formatRunModel, modelDefaultIfMatch, resolveRunModelChoice, runModelBlock, type RunModelChoice} from './model-selection';
 import {NO_PANE_DRAWERS, closePaneDrawer, hasPaneDrawer, openPaneDrawer, paneDrawerPressOpens, togglePaneDrawer, type PaneDrawerSet} from './pane-drawers';
 import {canOpenPane, closePane, ensurePane, focusPane, paneCapacity, parsePaneState, prunePanes, replaceFocusedPane, replacePaneView, type PaneState} from './pane-layout';
@@ -79,7 +78,6 @@ import {
   type ListWriteGuard,
   type TranscriptLifecycle,
 } from './transcript-lifecycle';
-import {shouldSkipTranscriptLoad} from './transcript-load-policy';
 import {
   applyPendingPresentationOp,
   createPendingInputAction,
@@ -91,6 +89,13 @@ import {
   type PendingPresentationState,
 } from './pending-input-integration';
 import type {PendingInputDisposition} from './pending-run-inputs';
+import {
+  applyAssistantPresentationOp,
+  applyLifecycleOpToAssistant,
+  EMPTY_ASSISTANT_PRESENTATION,
+  type AssistantPresentationOp,
+  type AssistantPresentationState,
+} from './assistant-presentation';
 import type {RunTerminalOutcome, SnapshotRequestTicket} from './transcript-snapshot-state';
 import {removeViewKeys, removedViewKeys} from './view-cache';
 import {canAttachRunToView, recordOwnedRunTurn, updateViewState} from './view-state';
@@ -539,12 +544,14 @@ function App({
       setActionsDrawers(current => openPaneDrawer(current, viewKey));
     }
   };
-  const [streamingMessagesByView, setStreamingMessagesByView] =
-    useState<Record<string, WebUiMessage>>({});
-  const setStreamingMessageForView = useCallback((viewKey: string, message: WebUiMessage | null) => {
-    setStreamingMessagesByView(current =>
-      updateViewState(current, viewKey, () => message ?? undefined),
-    );
+  // Each view's owned live assistant presentation. It outlives the run's controller until a canonical
+  // snapshot takes over (`assistant-presentation.ts`); the lifecycle's attempt/clear ops own its lifetime.
+  const [assistantPresentationByView, setAssistantPresentationByView] =
+    useState<AssistantPresentationState>(EMPTY_ASSISTANT_PRESENTATION);
+  const assistantPresentationRef = useRef(assistantPresentationByView);
+  assistantPresentationRef.current = assistantPresentationByView;
+  const presentAssistant = useCallback((op: AssistantPresentationOp) => {
+    setAssistantPresentationByView(current => applyAssistantPresentationOp(current, op));
   }, []);
   const [runInteractionStatesByView, setRunInteractionStatesByView] =
     useState<Record<string, RunInteractionState>>({});
@@ -576,32 +583,6 @@ function App({
         ? undefined
         : next;
     }));
-  }, []);
-  // The run stream sends increments instead of a snapshot per provider delta, so
-  // patches must be applied only to the message owned by the same view.
-  const applyRunDelta = useCallback((
-    viewKey: string,
-    messageId: string,
-    index: number,
-    append: string,
-  ) => {
-    setStreamingMessagesByView(current => updateViewState(current, viewKey, message =>
-      message !== undefined && message.id === messageId
-        ? applyPartDelta(message, index, append)
-        : message,
-    ));
-  }, []);
-  const applyRunPart = useCallback((
-    viewKey: string,
-    messageId: string,
-    index: number,
-    part: WebUiPart,
-  ) => {
-    setStreamingMessagesByView(current => updateViewState(current, viewKey, message =>
-      message !== undefined && message.id === messageId
-        ? applyPart(message, index, part)
-        : message,
-    ));
   }, []);
   // The lane renders inside the conversation frame, never wider than it, so the
   // frame's measured width is the lane's real ceiling. Without it a saved width
@@ -732,7 +713,6 @@ function App({
   const stoppedHereViewKeysRef = useRef(new Set<string>());
   const activeRunViewKeysRef = useRef(new Set<string>());
   const attachedRunViewKeysRef = useRef(new Set<string>());
-  const hydratedTranscriptSessionIdsRef = useRef(new Set<string>());
   // The turn and stream attachment each belong to a specific profile view.
   const attachedTurnRefs = useRef(new Map<string, string>());
   const activeRunTurnRefs = useRef(new Map<string, string>());
@@ -934,7 +914,10 @@ function App({
       viewKey,
       text,
       timestamp: messageTime(),
-      anchor: pendingAnchorFor(threadsRef.current[viewKey]),
+      anchor: pendingAnchorFor(
+        threadsRef.current[viewKey],
+        assistantPresentationRef.current[viewKey]?.message != null,
+      ),
       send: clientMessageId => steerSessionRun(sessionRef, text, profile, signal, clientMessageId),
       isDefinitiveRejection: error => error instanceof WaitRequestError,
       onUntracked: () => requestTranscriptRefreshRef.current?.(viewKey),
@@ -1148,8 +1131,11 @@ function App({
       etags: snapshotEtagsRef.current,
       isViewRetained: viewKey => previousViewKeysRef.current?.has(viewKey) ?? false,
       onRequestRefresh: viewKey => requestTranscriptRefreshRef.current?.(viewKey),
-      onPendingInputs: op =>
-        setPendingInputPresentation(current => applyPendingPresentationOp(current, op)),
+      onPendingInputs: op => {
+        setPendingInputPresentation(current => applyPendingPresentationOp(current, op));
+        // The same attempt/reset/disposal ops own the view's assistant presentation.
+        setAssistantPresentationByView(current => applyLifecycleOpToAssistant(current, op));
+      },
     });
   }
   const activeViewRef = useRef<{
@@ -1374,7 +1360,6 @@ function App({
         (transcriptResetEpochRef.current.get(key) ?? 0) + 1,
       );
       hydratedMessagesRef.current.delete(key);
-      hydratedTranscriptSessionIdsRef.current.delete(key);
     }
     transcriptLifecycleRef.current?.disposeViews(viewKeys);
     updateHistoryBlocks(blocks => forgetHistoryBlocks(blocks, viewKeys));
@@ -1663,7 +1648,7 @@ function App({
     }
     attachedTurnRefs.current.delete(viewKey);
     attachedRunViewKeysRef.current.delete(viewKey);
-    setStreamingMessageForView(viewKey, null);
+    // The live content stays: only a canonical handoff, a new attempt, reset or disposal clears it.
     clearRunInteraction(viewKey);
     clearInteractionUiForView(viewKey);
     clearWaitControlsForView(viewKey);
@@ -1673,7 +1658,6 @@ function App({
     clearRunInteraction,
     clearWaitControlsForView,
     setRunRunningForView,
-    setStreamingMessageForView,
   ]);
 
   /**
@@ -1904,7 +1888,6 @@ function App({
           (transcriptResetEpochRef.current.get(target.viewKey) ?? 0) + 1,
         );
         hydratedMessagesRef.current.delete(target.viewKey);
-        hydratedTranscriptSessionIdsRef.current.delete(target.viewKey);
         requestTranscriptRefreshRef.current?.(target.viewKey);
         refreshSessionsRef.current?.();
       }
@@ -2056,7 +2039,6 @@ function App({
         return;
       }
       hydratedMessagesRef.current.delete(targetViewKey);
-      hydratedTranscriptSessionIdsRef.current.delete(targetViewKey);
       loadingOlderRef.current.delete(targetViewKey);
       setThreads(current => isOwned() ? {...current, [targetViewKey]: []} : current);
       setSessionFailures(current =>
@@ -2193,7 +2175,6 @@ function App({
       }
       const result = operation.value;
       hydratedMessagesRef.current.delete(targetViewKey);
-      hydratedTranscriptSessionIdsRef.current.delete(targetViewKey);
       loadingOlderRef.current.delete(targetViewKey);
       setThreads(current => isOwned() ? {...current, [targetViewKey]: []} : current);
       setSessionFailures(current =>
@@ -2312,7 +2293,10 @@ function App({
         ...(inputAction.clientMessageId === undefined
           ? {}
           : {clientMessageId: inputAction.clientMessageId}),
-        anchor: pendingAnchorFor(threadsRef.current[sessionId]),
+        anchor: pendingAnchorFor(
+          threadsRef.current[sessionId],
+          assistantPresentationRef.current[sessionId]?.message != null,
+        ),
       });
       updateViewSessionRecord(
         sessionId,
@@ -2321,7 +2305,6 @@ function App({
       );
       attachedRunViewKeysRef.current.delete(sessionId);
       setRunRunningForView(sessionId, true);
-      setStreamingMessageForView(sessionId, null);
       clearRunInteraction(sessionId);
       clearInteractionUiForView(sessionId);
       if (options.preserveWaitBox !== true) {
@@ -2352,6 +2335,7 @@ function App({
           if (!lifecycle.bindRunTurnId(sessionId, attemptId, run.turn_id).bound) {
             return;
           }
+          presentAssistant({kind: 'bind', viewKey: sessionId, attemptId, turnId: run.turn_id});
           recordRunStarted(sessionId, run.turn_id);
         },
         onInputAccepted: event => {
@@ -2422,22 +2406,22 @@ function App({
         },
         onMessage: message => {
           if (isOwnedStreamCallback()) {
-            setStreamingMessageForView(sessionId, message);
+            presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message});
           }
         },
         onDelta: (messageId, index, append) => {
           if (isOwnedStreamCallback()) {
-            applyRunDelta(sessionId, messageId, index, append);
+            presentAssistant({kind: 'delta', viewKey: sessionId, attemptId, messageId, index, append});
           }
         },
         onPart: (messageId, index, part) => {
           if (isOwnedStreamCallback()) {
-            applyRunPart(sessionId, messageId, index, part);
+            presentAssistant({kind: 'part', viewKey: sessionId, attemptId, messageId, index, part});
           }
         },
         onCompleted: message => {
           if (isOwnedStreamCallback()) {
-            setStreamingMessageForView(sessionId, message);
+            presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message});
           }
         },
         onUsage: usage => {
@@ -2487,29 +2471,26 @@ function App({
             serverEnded,
           });
           finalReplyText = result.message?.text;
-          const assistantMessage: MessageRecord = result.message ?? {
-            id: `${sessionId}-assistant-${Date.now()}`,
-            sender: 'assistant',
-            text: 'The run completed without text output.',
-            timestamp: messageTime(),
-            parts: [],
-            status: 'complete',
-          };
-          setThreads(current => {
-            const existing = current[sessionId] ?? [];
-            const existingIndex = existing.findIndex(
-              message => message.id === assistantMessage.id,
-            );
-            if (existingIndex < 0) {
-              return {
-                ...current,
-                [sessionId]: [...existing, assistantMessage],
-              };
-            }
-            const next = [...existing];
-            next[existingIndex] = assistantMessage;
-            return {...current, [sessionId]: next};
-          });
+          // The reply stays the view's owned live presentation until a canonical snapshot takes over;
+          // it is never written into the canonical rows.
+          if (result.message !== undefined) {
+            presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message: result.message});
+          } else {
+            const noticeText = 'The run completed without text output.';
+            presentAssistant({
+              kind: 'notice',
+              viewKey: sessionId,
+              attemptId,
+              message: {
+                id: `${sessionId}-assistant-${Date.now()}`,
+                sender: 'assistant',
+                text: noticeText,
+                timestamp: messageTime(),
+                parts: [{type: 'text', text: noticeText}],
+                status: 'complete',
+              },
+            });
+          }
           updateViewSessionRecord(
             sessionId,
             session => ({...session, state: 'success'}),
@@ -2555,7 +2536,7 @@ function App({
           clearRunInteraction(sessionId);
           clearInteractionUiForView(sessionId);
           clearWaitControlsForView(sessionId, {finalReplyText});
-          setStreamingMessageForView(sessionId, null);
+          // The live content stays for the canonical handoff; only the run's resources are released.
           setRunRunningForView(sessionId, false);
           // While this controller held the view's run slot no other run could
           // write the slot's live, interaction or running state, so releasing it
@@ -2578,8 +2559,7 @@ function App({
       presentPendingDispositions,
       resettingViewKey,
       frontCompactingViewKey,
-      applyRunDelta,
-      applyRunPart,
+      presentAssistant,
       recordRunStarted,
       recordInteractionEnd,
       recordHookReport,
@@ -2591,7 +2571,6 @@ function App({
       clearWaitControlsForView,
       recordWaitControls,
       setRunRunningForView,
-      setStreamingMessageForView,
       updateViewSessionRecord,
     ],
   );
@@ -2619,9 +2598,8 @@ function App({
       attachedTurnRefs.current.set(sessionId, turnId);
       attachedRunViewKeysRef.current.add(sessionId);
       // The pane was hydrated before this run began, so it lacks the run's user
-      // message, which the stream never carries: clear its etag and hydration
-      // marker before requesting an unconditional fresh snapshot.
-      hydratedTranscriptSessionIdsRef.current.delete(sessionId);
+      // message, which the stream never carries: the attempt cleared its etag, so
+      // the snapshot requested below is unconditional.
       const controller = new AbortController();
       const isOwnedStreamCallback = () =>
         !controller.signal.aborted &&
@@ -2629,7 +2607,6 @@ function App({
         lifecycle.isAttemptCurrent(sessionId, attemptId);
       runAbortRefs.current.set(sessionId, controller);
       setRunRunningForView(sessionId, true);
-      setStreamingMessageForView(sessionId, null);
       clearRunInteraction(sessionId);
       clearInteractionUiForView(sessionId);
       clearWaitControlsForView(sessionId);
@@ -2648,6 +2625,7 @@ function App({
           if (!lifecycle.bindRunTurnId(sessionId, attemptId, run.turn_id).bound) {
             return;
           }
+          presentAssistant({kind: 'bind', viewKey: sessionId, attemptId, turnId: run.turn_id});
           recordRunStarted(sessionId, run.turn_id);
         },
         onInputAccepted: event => {
@@ -2718,22 +2696,22 @@ function App({
         },
         onMessage: message => {
           if (isOwnedStreamCallback()) {
-            setStreamingMessageForView(sessionId, message);
+            presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message});
           }
         },
         onDelta: (messageId, index, append) => {
           if (isOwnedStreamCallback()) {
-            applyRunDelta(sessionId, messageId, index, append);
+            presentAssistant({kind: 'delta', viewKey: sessionId, attemptId, messageId, index, append});
           }
         },
         onPart: (messageId, index, part) => {
           if (isOwnedStreamCallback()) {
-            applyRunPart(sessionId, messageId, index, part);
+            presentAssistant({kind: 'part', viewKey: sessionId, attemptId, messageId, index, part});
           }
         },
         onCompleted: message => {
           if (isOwnedStreamCallback()) {
-            setStreamingMessageForView(sessionId, message);
+            presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message});
           }
         },
         onUsage: usage => {
@@ -2783,14 +2761,8 @@ function App({
             serverEnded: true,
           });
           finalReplyText = result.message.text;
-          const completed = result.message;
-          setThreads(current => {
-            const existing = current[sessionId] ?? [];
-            if (existing.some(message => message.id === completed.id)) {
-              return current;
-            }
-            return {...current, [sessionId]: [...existing, completed]};
-          });
+          // Kept as the owned live presentation until a canonical snapshot takes over.
+          presentAssistant({kind: 'message', viewKey: sessionId, attemptId, message: result.message});
           updateViewSessionRecord(
             sessionId,
             session => ({...session, state: 'success'}),
@@ -2834,7 +2806,7 @@ function App({
           clearRunInteraction(sessionId);
           clearInteractionUiForView(sessionId);
           clearWaitControlsForView(sessionId, {finalReplyText});
-          setStreamingMessageForView(sessionId, null);
+          // The live content stays for the canonical handoff; only the run's resources are released.
           setRunRunningForView(sessionId, false);
           // While this controller held the view's run slot no other run could
           // write the slot's live, interaction or running state, so releasing it
@@ -2849,8 +2821,7 @@ function App({
         });
     },
     [
-      applyRunDelta,
-      applyRunPart,
+      presentAssistant,
       clearInteractionUiForView,
       clearRunInteraction,
       clearWaitControlsForView,
@@ -2864,7 +2835,6 @@ function App({
       recordRunReconnect,
       recordRunStarted,
       setRunRunningForView,
-      setStreamingMessageForView,
       updateViewSessionRecord,
     ],
   );
@@ -3325,44 +3295,6 @@ function App({
       return {ok: false};
     };
 
-    /**
-     * The block of a view whose transcript a stream owns.
-     *
-     * The snapshot that would name the block is the very fetch the policy skips,
-     * so a view whose transcript has never been hydrated has nothing to
-     * revalidate against — and waiting for the run to end would leave the row
-     * without its history for as long as it streams. The endpoint itself is the
-     * answer: it serves the block and names it, and the answer is recorded in
-     * the shape a snapshot would have used, so no later poll asks again.
-     */
-    const lookUpHistoryBlock = async (
-      sessionRef: string,
-      uiId: string,
-      profile: string | undefined,
-      signal: AbortSignal,
-    ): Promise<void> => {
-      if (historyBlockFor(historyBlocksRef.current, uiId) !== undefined) {
-        return;
-      }
-      const resetEpoch = transcriptResetEpochRef.current.get(uiId) ?? 0;
-      const incarnation = lifecycle.ensureIncarnation(uiId);
-      const result = await fetchSessionHistory(sessionRef, undefined, profile, signal);
-      if (
-        cancelled ||
-        (transcriptResetEpochRef.current.get(uiId) ?? 0) !== resetEpoch ||
-        !lifecycle.isIncarnationCurrent(uiId, incarnation) ||
-        result.kind !== 'ok'
-      ) {
-        return;
-      }
-      const next = {etag: historyEtagFromHeader(result.etag), messages: result.value.messages};
-      updateHistoryBlocks(blocks =>
-        lifecycle.isIncarnationCurrent(uiId, incarnation)
-          ? putHistoryBlock(blocks, uiId, next)
-          : blocks,
-      );
-    };
-
     // Every visible pane hydrates its own transcript, so the pending requests are
     // kept per view: a coalesced tick loads each of them once.
     const requestedTranscripts = new Map<string, {
@@ -3401,15 +3333,6 @@ function App({
         lifecycle,
         viewKey: uiId,
         isCancelled: () => isCancelled() || cancelled,
-        shouldSkip: () =>
-          shouldSkipTranscriptLoad({
-            sessionId: uiId,
-            activeRunSessionId: activeRunViewKeysRef.current.has(uiId) ? uiId : null,
-            attachedRunSessionId: attachedRunViewKeysRef.current.has(uiId) ? uiId : null,
-            transcriptHydrated: hydratedTranscriptSessionIdsRef.current.has(uiId),
-          }),
-        lookUpHistory: () =>
-          lookUpHistoryBlock(sessionRef, uiId, profile, transcriptRefreshController.signal),
         fetchSnapshot: etag =>
           fetchSession(sessionRef, {
             etag,
@@ -3453,6 +3376,27 @@ function App({
             return {...current, [uiId]: messages};
           });
           lifecycle.reconcilePendingSnapshot(ticket, applyResult, messages, isPublished);
+          // The same publication decides the assistant handoff: an ended run's live message goes only once
+          // these canonical rows are actually published and cover it or follow its confirmed server end.
+          const terminal = lifecycle.getViewState(uiId)?.lastTerminal;
+          setAssistantPresentationByView(current =>
+            applyAssistantPresentationOp(current, {
+              kind: 'canonical',
+              viewKey: uiId,
+              messages,
+              ...(terminal === undefined
+                ? {}
+                : {
+                    terminal: {
+                      attemptId: terminal.attemptId,
+                      outcome: terminal.outcome,
+                      retainPartialContent: terminal.retainPartialContent,
+                    },
+                  }),
+              satisfiesServerEndBarrier: applyResult.satisfiesServerEndBarrier,
+              isPublished,
+            }),
+          );
           if (snapshot.page !== undefined) {
             const page = snapshot.page;
             setSessionPages(current => {
@@ -3476,9 +3420,6 @@ function App({
             }
             return {...current, [uiId]: failures};
           });
-          if (applyResult.allowHydrate) {
-            hydratedTranscriptSessionIdsRef.current.add(uiId);
-          }
           applyRowSnapshot(uiId, sessionRef, profile, snapshot, ticket);
         },
       });
@@ -3902,7 +3843,9 @@ function App({
     const interactionState = runInteractionStatesByView[target.viewKey];
     const interaction = interactionState?.received
       ? interactionState.pending
-      : streamingMessagesByView[target.viewKey]?.pending;
+      : runningViewKeys.has(target.viewKey)
+        ? assistantPresentationByView[target.viewKey]?.message?.pending
+        : undefined;
     if (interaction === undefined) {
       return undefined;
     }
@@ -4487,9 +4430,14 @@ function App({
     // The model the next run uses: the pane's title strip names its provider and
     // id, and the effort it will run at (the stored pick, else the option's own).
     const modelChoice = record === undefined ? undefined : resolveRunModelChoice(record);
-    const streamingMessage = streamingMessagesByView[key] ?? null;
+    const assistantPresentation = assistantPresentationByView[key];
     const interactionState = runInteractionStatesByView[key];
-    const pending = interactionState?.received ? interactionState.pending : streamingMessage?.pending;
+    // A retained ended run's message may still mirror the interaction it held; only an own running run asks.
+    const pending = interactionState?.received
+      ? interactionState.pending
+      : runningViewKeys.has(key)
+        ? assistantPresentation?.message?.pending
+        : undefined;
     const settings = record?.frontCompaction ?? {enabled: true, delete_mode: 'permanent' as const};
     const isFrontCompactionMode =
       frontCompactionModeViewKey === key &&
@@ -4525,7 +4473,7 @@ function App({
       hasLiveAttachedRun:
         isLive &&
         (runStatus === 'running' || attachedRunViewKeysRef.current.has(key)),
-      streamingMessage,
+      assistantPresentation,
       isFrontCompactionSelectionMode: isFrontCompactionMode && !isFrontCompactionConfirmationOpen,
       isFrontCompactionConfirmationOpen,
       frontCompactionSettings: settings,
@@ -4833,7 +4781,7 @@ function App({
                         pendingInputs={pendingInputPresentation}
                         historyBlocks={historyBlocks}
                         failures={sessionFailures[paneViewKey]}
-                        streamingMessage={pane.streamingMessage}
+                        assistantPresentation={pane.assistantPresentation}
                         reconnect={runReconnectsByView[paneViewKey]}
                         retry={runRetriesByView[paneViewKey]}
                         waitControls={waitControlsByView[paneViewKey]}
