@@ -26,14 +26,15 @@ type SubagentStateContext struct {
 // keeps, never the whole task; the answer is not copied, because the model collects it
 // by id.
 type SubagentStateContextItem struct {
-	ID        string `json:"id"`
-	Agent     string `json:"agent"`
-	State     string `json:"state"`
-	Task      string `json:"task"`
-	StartedAt string `json:"started_at"`
-	EndedAt   string `json:"ended_at,omitempty"`
-	Rounds    int    `json:"rounds,omitempty"`
-	Tokens    int64  `json:"tokens,omitempty"`
+	ID        string   `json:"id"`
+	Agent     string   `json:"agent"`
+	State     string   `json:"state"`
+	Task      string   `json:"task"`
+	StartedAt string   `json:"started_at"`
+	EndedAt   string   `json:"ended_at,omitempty"`
+	Rounds    int      `json:"rounds,omitempty"`
+	Tokens    int64    `json:"tokens,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
 
 // CollectSubagentStateContext returns the configured bounded summary of the runs that
@@ -76,6 +77,7 @@ func CollectSubagentStateContext(manager *SubagentManager, owner string, setting
 			StartedAt: view.startedAt.UTC().Format(time.RFC3339),
 			Rounds:    view.result.Rounds,
 			Tokens:    view.result.Tokens,
+			Tags:      append([]string(nil), view.tags...),
 		}
 		if !view.endedAt.IsZero() {
 			item.EndedAt = view.endedAt.UTC().Format(time.RFC3339)

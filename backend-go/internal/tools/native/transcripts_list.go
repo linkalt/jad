@@ -233,6 +233,7 @@ type transcriptsRun struct {
 	id, owner, agent, state string
 	dir                     string
 	startedAt, endedAt      time.Time
+	tags                    []string
 }
 
 // callOf is the tool call that started a run: its folder is <call id>-<8 hex digits>.
@@ -292,13 +293,13 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 	runs := map[string]transcriptsRun{}
 	if target.SubagentDir != "" {
 		for _, manifest := range newSubagentStore(target.SubagentDir, nil).load() {
-			runs[manifest.ID] = transcriptsRun{id: manifest.ID, owner: manifest.Owner, agent: manifest.Agent, state: manifest.State, dir: manifest.Dir, startedAt: manifest.StartedAt, endedAt: manifest.EndedAt}
+			runs[manifest.ID] = transcriptsRun{id: manifest.ID, owner: manifest.Owner, agent: manifest.Agent, state: manifest.State, dir: manifest.Dir, startedAt: manifest.StartedAt, endedAt: manifest.EndedAt, tags: append([]string(nil), manifest.Tags...)}
 		}
 	}
 	if target.Runs != nil {
 		for _, run := range target.Runs.allRuns() {
 			view := run.view()
-			runs[run.id] = transcriptsRun{id: run.id, owner: run.owner, agent: view.agent, state: view.state, dir: view.dir, startedAt: view.startedAt, endedAt: view.endedAt}
+			runs[run.id] = transcriptsRun{id: run.id, owner: run.owner, agent: view.agent, state: view.state, dir: view.dir, startedAt: view.startedAt, endedAt: view.endedAt, tags: append([]string(nil), view.tags...)}
 		}
 	}
 	if len(runs) > int(t.settings.ScanMaxEntries) {
@@ -357,6 +358,11 @@ func (t *transcriptsTool) runItem(run transcriptsRun, prefix, storage, realStora
 	call := run.callOf()
 	if call != "" {
 		line += " | call " + call
+	}
+	if len(run.tags) > 0 {
+		if encoded, err := tools.MarshalJSON(run.tags); err == nil {
+			line += " | tags " + string(encoded)
+		}
 	}
 	activeTime := run.startedAt
 	if !run.endedAt.IsZero() {

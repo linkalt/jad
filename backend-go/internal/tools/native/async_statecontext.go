@@ -8,11 +8,13 @@ import (
 
 // AsyncStateContextItem is one pending handle in the prompt notice: no summary, no paths.
 type AsyncStateContextItem struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	State  string `json:"state"`
-	Label  string `json:"label,omitempty"`
-	Unread bool   `json:"unread,omitempty"`
+	ID     string   `json:"id"`
+	Kind   string   `json:"kind"`
+	State  string   `json:"state"`
+	Label  string   `json:"label,omitempty"`
+	Unread bool     `json:"unread,omitempty"`
+	Tags   []string `json:"tags,omitempty"`
+	Cut    bool     `json:"cut,omitempty"`
 }
 
 // AsyncStateContext is the async provider section of a state-context snapshot: the owner's
@@ -39,6 +41,7 @@ func CollectAsyncStateContext(manager *asyncmgr.Manager, owner string) (*AsyncSt
 	for _, item := range result.Items {
 		items = append(items, AsyncStateContextItem{
 			ID: item.ID, Kind: string(item.Kind), State: string(item.State), Label: item.Label, Unread: item.Unread,
+			Tags: append([]string(nil), item.Tags...), Cut: item.Cut,
 		})
 	}
 	return &AsyncStateContext{Active: result.Counts.Active, Unread: result.Counts.Unread, Items: items, HasMore: result.Next != ""}, nil
