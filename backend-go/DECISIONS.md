@@ -6074,6 +6074,9 @@ provider history, grouping, or existing privacy restrictions.
   full `ui.message` on identity additions, removals, replacements, or invalidations while
   preserving `ui.delta`/`ui.part` when unchanged). `CapMessages`, `cloneStreamMessage`,
   `messageStreamEmitter.emitLocked`, and `httpapi` run snapshot/subscribe/commit/interaction
-  copies clone `ResponseIDs` to prevent slice aliasing across cached/emitted snapshots.
+  copies clone `ResponseIDs` to prevent slice aliasing across cached/emitted snapshots; when
+  `injectContent` or the `setCommittedMessage` cache fallback incorporates nonempty cache-only
+  text without response-bound attribution, `ResponseIDs` is conservatively cleared on that
+  reconstructed snapshot until an authoritative normalized message supplies complete coverage.
 - Tests: `webui/response_ids_test.go`, `httpapi/response_ids_test.go`, and updated exact
   event-sequence check in `httpapi/integration_test.go`.

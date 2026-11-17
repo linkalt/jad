@@ -825,11 +825,14 @@ func (r *activeRun) snapshotMessageLocked() webUIMessage {
 }
 
 // injectContent puts the run's streamed text into message (whose Parts it owns).
+// Because cached text carries no response-bound attribution, nonempty injection
+// clears ResponseIDs so the snapshot never advertises partial provenance.
 func injectContent(message *webUIMessage, text string) {
 	message.Text = text
 	if text == "" {
 		return
 	}
+	message.ResponseIDs = nil
 	textPart := -1
 	for index := range message.Parts {
 		if message.Parts[index].Type == "text" {
@@ -857,6 +860,7 @@ func (r *activeRun) setCommittedMessage(message webUIMessage) {
 	if message.Text == "" && r.content != nil && !r.content.Truncated() {
 		if text := r.content.Snapshot(); text != "" {
 			message.Text = text
+			message.ResponseIDs = nil
 			if len(message.Parts) == 0 {
 				message.Parts = []webui.Part{{Type: "text", Text: text}}
 			} else if message.Parts[0].Type == "text" {
