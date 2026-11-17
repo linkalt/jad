@@ -140,12 +140,13 @@ func firstJSONByte(b []byte) byte {
 
 // runBodyMembers are the extents of the members of a run request body that the server reads.
 type runBodyMembers struct {
-	input, model, supports, outputFormat, plan, tools, executePlan                      []byte
-	hasInput, hasModel, hasSupports, hasOutputFormat, hasPlan, hasTools, hasExecutePlan bool
+	input, model, supports, outputFormat, plan, tools, executePlan, clientMessageID                         []byte
+	hasInput, hasModel, hasSupports, hasOutputFormat, hasPlan, hasTools, hasExecutePlan, hasClientMessageID bool
 }
 
 // scanRunBodyObject returns the extents of "input", "model", "supports_interaction",
-// "output_format", "plan", "tools" and "execute_plan" in the top-level object b; the last of a repeated key wins, as in a map.
+// "output_format", "plan", "tools", "execute_plan" and "client_message_id" in the top-level
+// object b; the last of a repeated key wins, as in a map.
 func scanRunBodyObject(b []byte) (members runBodyMembers) {
 	eachJSONMember(b, func(key, value []byte) {
 		switch jsonStringValue(key) {
@@ -163,6 +164,8 @@ func scanRunBodyObject(b []byte) (members runBodyMembers) {
 			members.tools, members.hasTools = value, true
 		case "execute_plan":
 			members.executePlan, members.hasExecutePlan = value, true
+		case "client_message_id":
+			members.clientMessageID, members.hasClientMessageID = value, true
 		}
 	})
 	return

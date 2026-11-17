@@ -5938,3 +5938,36 @@ and frontend reconciliation remain Steps 9-17.
   (multi-round/incomplete/failed/overflow-retry/direct-caller/callback-isolation),
   `session/agent_meta_request_test.go` (response-history provider byte equivalence),
   `app/agent_meta_owner_test.go`, `app/agent_meta_subagent_test.go`, `app/integration_test.go`.
+
+## HTTP optional client correlation (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D7, D9; Step 9, dispatched by
+`tmp/T-027/decider_review_10.md` with S9-I1). Exposes optional `client_message_id`
+correlation on `POST /api/sessions/{ref}/run` and `POST /api/sessions/{ref}/run/steer`
+without turning optional hints into validation prerequisites or activating Step 10 SSE
+notification/replay.
+
+- **Shared bounded lenient parser.** `httpapi.parseOptionalClientMessageID` trims outer JSON
+  whitespace without copying, rejects non-strings, empty strings, and extents longer than
+  `2 + 6*transcript.ClientMessageIDMaxBytes` (770 bytes, the maximum `\u00XX` JSON encoding of
+  128 printable ASCII characters) before decoding, decodes into a fresh owned string (preserving
+  leading/trailing spaces inside quotes), and validates via `transcript.ValidClientMessageID`.
+  Missing, wrong-type, invalid, or oversized values within allowed request body limits silently
+  become empty (`""`); whole-body 400/413 checks and `readInteractionBody` remain authoritative.
+- **`POST /run` handoff.** `scanRunBodyObject` locates `client_message_id` with exact-case,
+  escaped-key, and last-occurrence-wins semantics (so a trailing invalid value clears an earlier
+  valid one); `readRunBody` populates `runRequest.ClientMessageID`; `handleRunStart` assigns
+  the pre-launch `activeRun.clientMessageID` field before spawning `executeRun`, which passes
+  it into `session.RunOptions.ClientMessageID`. `activeRun.clientMessageID` is never projected
+  into `runSummary` or inherited by `profile_message` or subsequent runs.
+- **`POST /run/steer` allowlist & queued response.** `handleRunSteer` explicitly allows only
+  `input` and `client_message_id`, rejecting any other top-level key with `400` (`"unknown
+  field ...; the body takes input and client_message_id"`), enqueues via
+  `run.steer.PushMessage(input, clientMessageID)` (preserving separate messages and distinct
+  sequences for equal text or repeated tokens), preserves `markWaitConversationFromSteer`, and
+  returns `202` with `{"steer":{"turn_id","pending"}}` plus `"sequence"` when nonzero (up to
+  `session.MaxSteerSequence`; `0` omitted). `pending` and `sequence` describe queued acceptance
+  only, never durable transcript persistence.
+- Tests: `httpapi/client_message_id_test.go` (parser matrix, zero-alloc oversized discard,
+  buffer-ownership check, `/run` scanner duplicates/casing/escaping/limits/errors, `/run`
+  route handoff and token isolation, `/run/steer` allowlist/enqueue/sequence/errors/boundaries).

@@ -88,6 +88,7 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 	ctx = session.WithCostMeter(ctx, meter)
 	result, err := runner.Run(ctx, input, session.RunOptions{
 		TurnID:          run.turnID,
+		ClientMessageID: run.clientMessageID,
 		MemoryTrace:     h.memoryTrace,
 		ToolExecution:   toolExecution,
 		OutputFormat:    run.outputFormat,

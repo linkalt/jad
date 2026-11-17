@@ -553,6 +553,7 @@ func (h *Handler) handleRunStart(w http.ResponseWriter, r *http.Request, referen
 	run.outputFormat = body.OutputFormat
 	run.outputValidator = outputFormatValidator(body.OutputFormat)
 	run.plan, run.tools, run.executePlan = body.Plan, body.Tools, body.ExecutePlan
+	run.clientMessageID = body.ClientMessageID
 	h.attachContentCache(run)
 	queue := run.subscribe()
 	launched = true
@@ -946,6 +947,9 @@ type runRequest struct {
 	// ExecutePlan sends plan_mode.execute_prompt, followed by the input when there is one:
 	// the run carries out the plan the transcript ends with.
 	ExecutePlan bool `json:"execute_plan,omitempty"`
+	// ClientMessageID is the caller's optional correlation token for the initiating input,
+	// kept only when valid; empty means none.
+	ClientMessageID string `json:"client_message_id,omitempty"`
 }
 
 const (
@@ -1065,6 +1069,9 @@ func readRunBody(w http.ResponseWriter, r *http.Request, maxBytes, baseBytes int
 		if body.Tools, err = parseRunTools(members.tools); err != nil {
 			return runRequest{}, err
 		}
+	}
+	if members.hasClientMessageID {
+		body.ClientMessageID = parseOptionalClientMessageID(members.clientMessageID)
 	}
 	body.Model = strings.TrimSpace(body.Model)
 	return body, nil

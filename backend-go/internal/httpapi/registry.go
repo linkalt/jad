@@ -303,10 +303,12 @@ type activeRun struct {
 	// outputValidator checks the final answer against outputFormat's schema; nil for none.
 	outputValidator *tools.SchemaValidator
 	// plan starts the run in plan mode, tools narrows its tools (nil: all of them) and
-	// executePlan puts plan_mode.execute_prompt before its input. Set before the run starts.
-	plan        bool
-	tools       []string
-	executePlan bool
+	// executePlan puts plan_mode.execute_prompt before its input. clientMessageID is the
+	// optional correlation token for the initiating input. Set before the run starts.
+	plan            bool
+	tools           []string
+	executePlan     bool
+	clientMessageID string
 
 	mu                 sync.Mutex
 	status             string
