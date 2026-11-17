@@ -1077,8 +1077,9 @@ func (r *Resolver) sharedStore(config sessionfs.SessionConfig) (*sharedSession, 
 		RunErrorCachePath:          config.StoragePaths.RunErrorCache,
 		CursorCacheCheckpointBytes: config.Persistence.CursorCacheCheckpointBytes,
 		StateContextPath:           config.StoragePaths.StateContext,
-		UserTimestamp:              config.Persistence.Meta.UserTimestamp,
-		MetaMaxBytes:               config.Persistence.Meta.MaxBytes,
+		// No UserTimestamp or MetaMaxBytes: the store is metadata-neutral, so profiles that
+		// differ only in persistence.meta share it, and each run writes its user records with
+		// its own profile's choice (metadataPreferences).
 	}
 	storageKey := filepath.Clean(config.MessagesPath)
 	durability := transcript.DurabilityMode(config.Persistence.Durability)

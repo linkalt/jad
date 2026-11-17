@@ -124,7 +124,14 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	if input, err = r.promptSubmitInput(ctx, input, options.TurnID, options.OnHookReport); err != nil {
 		return session.RunResult{}, err
 	}
-	persisted, err := session.PersistInputWithImages(r.shared.store, input, nextSessionTurn, newImageStore(r.config.ImageStore))
+	// The run records with its own profile's persistence.meta, never the store's or another
+	// caller's: the same choice goes to the input here and, through options.Metadata, to the
+	// steering and stop-hook messages the run stores later. The input gets the settings this
+	// request asked for, known without preparing the run.
+	preferences := metadataPreferences(r.config.Persistence.Meta)
+	options.Metadata = &preferences
+	requested := transcript.InputMeta{Settings: requestedSettings(r.config, r.requestedModel, options.Plan)}
+	persisted, err := session.PersistInputWithMeta(r.shared.store, input, nextSessionTurn, newImageStore(r.config.ImageStore), preferences, requested)
 	if err != nil {
 		return session.RunResult{}, err
 	}

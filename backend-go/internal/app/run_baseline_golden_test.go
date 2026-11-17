@@ -346,13 +346,22 @@ func runProfileMessageChain(t *testing.T, settings map[string]any) (string, stri
 	return string(coder), string(reviewer), m, append([]string(nil), f.bodies...)
 }
 
-// With persistence.meta.user_timestamp false a run writes the golden bytes as they are, with no
-// normalising of __agent_meta; with the default every user message record (the run input and the
-// profile_message input of the reviewer) ends with its stored time, and no other record has one.
-// The request bodies the fake upstream (raw Responses API) received are the same bytes either way,
-// compared with __agent_meta kept in (paths masked only).
+// The stored time alone, against the frozen goldens: turn_settings and ui_hints are off in both
+// runs, so only user_timestamp differs (the requested settings have their own tests,
+// agent_meta_owner_test.go). With user_timestamp false too a run writes the golden bytes as they
+// are, with no normalising of __agent_meta; with it on (the default) every user message record (the
+// run input and the profile_message input of the reviewer) ends with its stored time, and no other
+// record has one. The request bodies the fake upstream (raw Responses API) received are the same
+// bytes either way, compared with __agent_meta kept in (paths masked only).
 func TestRunBaselineProfileMessageChainUserTimestamp(t *testing.T) {
-	coder, reviewer, m, offBodies := runProfileMessageChain(t, map[string]any{"persistence": map[string]any{"meta": map[string]any{"user_timestamp": false}}})
+	meta := func(userTimestamp bool) map[string]any {
+		settings := map[string]any{"turn_settings": false, "ui_hints": false}
+		if !userTimestamp {
+			settings["user_timestamp"] = false
+		}
+		return map[string]any{"persistence": map[string]any{"meta": settings}}
+	}
+	coder, reviewer, m, offBodies := runProfileMessageChain(t, meta(false))
 	m.keepMeta = true
 	if strings.Contains(coder+reviewer, transcript.MetaField) {
 		t.Fatalf("user_timestamp false wrote %s", transcript.MetaField)
@@ -360,7 +369,7 @@ func TestRunBaselineProfileMessageChainUserTimestamp(t *testing.T) {
 	compareRunBaseline(t, "profile_chain_coder.jsonl", m.mask(coder))
 	compareRunBaseline(t, "profile_chain_reviewer.jsonl", m.mask(reviewer))
 
-	coder, reviewer, onMasker, onBodies := runProfileMessageChain(t, nil)
+	coder, reviewer, onMasker, onBodies := runProfileMessageChain(t, meta(true))
 	onMasker.keepMeta = true
 	if len(onBodies) != len(offBodies) || len(onBodies) < 2 {
 		t.Fatalf("provider requests on %d, off %d", len(onBodies), len(offBodies))

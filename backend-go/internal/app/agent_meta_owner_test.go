@@ -1,0 +1,432 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"jad/backend-go/internal/httpapi"
+	"jad/backend-go/internal/session"
+	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/transcript"
+)
+
+// metaRecord is one messages.jsonl record and its typed __agent_meta.
+type metaRecord struct {
+	line string
+	user bool
+	has  bool
+	meta transcript.RecordMeta
+}
+
+func metaRecords(t *testing.T, path string) []metaRecord {
+	t.Helper()
+	var records []metaRecord
+	for _, line := range readLines(t, path) {
+		records = append(records, metaRecord{
+			line: line,
+			user: strings.HasPrefix(line, `{"type":"message","role":"user"`),
+			has:  strings.Contains(line, `"`+transcript.MetaField+`"`),
+			meta: transcript.ReadMeta([]byte(line)),
+		})
+	}
+	return records
+}
+
+// recordsWith returns the records whose line contains text.
+func recordsWith(records []metaRecord, text string) []metaRecord {
+	var found []metaRecord
+	for _, record := range records {
+		if strings.Contains(record.line, text) {
+			found = append(found, record)
+		}
+	}
+	return found
+}
+
+// checkMeta fails unless record has exactly the stored time (when stamped) and settings.
+func checkMeta(t *testing.T, label string, record metaRecord, stamped bool, settings *transcript.SettingsMeta) {
+	t.Helper()
+	if !record.user {
+		t.Fatalf("%s: not a user record: %s", label, record.line)
+	}
+	if (record.meta.StoredAt != "") != stamped {
+		t.Errorf("%s: stored_at %q, want stamped=%v: %s", label, record.meta.StoredAt, stamped, record.line)
+	}
+	switch {
+	case settings == nil && record.meta.Settings != nil:
+		t.Errorf("%s: settings %+v, want none: %s", label, *record.meta.Settings, record.line)
+	case settings != nil && (record.meta.Settings == nil || *record.meta.Settings != *settings):
+		t.Errorf("%s: settings %+v, want %+v: %s", label, record.meta.Settings, *settings, record.line)
+	}
+	if record.meta.UI != nil {
+		t.Errorf("%s: ui %+v before any ui producer: %s", label, *record.meta.UI, record.line)
+	}
+	if record.has != (stamped || settings != nil) {
+		t.Errorf("%s: %s present=%v: %s", label, transcript.MetaField, record.has, record.line)
+	}
+}
+
+func requested(modelRef, effort string, mode transcript.MetaMode) *transcript.SettingsMeta {
+	return &transcript.SettingsMeta{Scope: transcript.MetaScopeRequested, ModelRef: modelRef, ReasoningEffort: effort, Mode: mode}
+}
+
+// resolveParked resolves profile of the layout fixture's session with its settings changed by
+// adjust: the changed config is parked where Resolve takes a just-loaded config.
+func resolveParked(t *testing.T, f *layoutFixture, profile, modelPath string, adjust func(*sessionfs.SessionConfig)) boundRunner {
+	t.Helper()
+	backdate(t, f.root)
+	backdate(t, f.global)
+	location, err := sessionfs.Resolve(f.service.resolver.roots, "local:demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, stamp, err := sessionfs.LoadSessionSettingsStamped(location, profile, modelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adjust(&config)
+	f.service.resolver.lockedConfigs.put(
+		lockedConfigKey{file: location.File, profile: profile, modelPath: modelPath},
+		lockedConfig{config: config, stamp: stamp, loaded: time.Now()},
+	)
+	resolved, err := f.service.resolver.Resolve(context.Background(), "local:demo", profile, modelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, ok := resolved.Runner.(boundRunner)
+	if !ok {
+		t.Fatalf("runner is %T, want boundRunner", resolved.Runner)
+	}
+	if bound.config.Persistence.Meta != config.Persistence.Meta {
+		t.Fatalf("the parked config was not used: meta %+v, want %+v", bound.config.Persistence.Meta, config.Persistence.Meta)
+	}
+	return bound
+}
+
+func runBound(t *testing.T, bound boundRunner, input string, options session.RunOptions) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := bound.Run(ctx, json.RawMessage(input), options); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Profiles that differ only in persistence.meta share one store whichever opens it first, also
+// when both open it at once: the stores are metadata-neutral. A real persistence difference is
+// still refused.
+func TestStoresAreSharedWhatEverPersistenceMetaSays(t *testing.T) {
+	open := func(t *testing.T, gate chan struct{}, entered chan struct{}) *Resolver {
+		return storeTestResolver(t, func(config sessionfs.SessionConfig, options transcript.TurnStoreOptions, durability transcript.DurabilityMode) (*sharedSession, error) {
+			if options.UserTimestamp || options.MetaMaxBytes != 0 {
+				t.Errorf("store opened with metadata options %+v", options)
+			}
+			if entered != nil {
+				close(entered)
+				<-gate
+			}
+			return fakeSession(config, options, durability), nil
+		})
+	}
+	dir := t.TempDir()
+	defaults := storeTestConfig(dir)
+	defaults.Persistence.Meta = sessionfs.PersistenceMeta{UserTimestamp: true, TurnSettings: true, UIHints: true, MaxBytes: 4096}
+	off := defaults
+	off.Persistence.Meta = sessionfs.PersistenceMeta{MaxBytes: 64}
+	for name, order := range map[string][2]sessionfs.SessionConfig{"defaults first": {defaults, off}, "off first": {off, defaults}} {
+		t.Run(name, func(t *testing.T) {
+			resolver := open(t, nil, nil)
+			first, releaseFirst, err := resolver.sharedStore(order[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer releaseFirst()
+			second, releaseSecond, err := resolver.sharedStore(order[1])
+			if err != nil {
+				t.Fatalf("second profile refused: %v", err)
+			}
+			defer releaseSecond()
+			if first != second {
+				t.Fatal("the profiles got different stores for one transcript")
+			}
+		})
+	}
+	t.Run("concurrent", func(t *testing.T) {
+		gate, entered := make(chan struct{}), make(chan struct{})
+		resolver := open(t, gate, entered)
+		results := make([]*sharedSession, 2)
+		errs := make([]error, 2)
+		var done sync.WaitGroup
+		for index, config := range []sessionfs.SessionConfig{defaults, off} {
+			done.Add(1)
+			go func() {
+				defer done.Done()
+				var release func()
+				results[index], release, errs[index] = resolver.sharedStore(config)
+				release()
+			}()
+			if index == 0 {
+				<-entered // the second caller finds the first one's open in progress
+			}
+		}
+		close(gate)
+		done.Wait()
+		if errs[0] != nil || errs[1] != nil || results[0] != results[1] || results[0] == nil {
+			t.Fatalf("concurrent opens: %v %v, same=%v", errs[0], errs[1], results[0] == results[1])
+		}
+	})
+	for name, change := range map[string]func(*sessionfs.SessionConfig){
+		"durability":        func(c *sessionfs.SessionConfig) { c.Persistence.Durability = "fsync" },
+		"max item bytes":    func(c *sessionfs.SessionConfig) { c.Persistence.MaxItemBytes = 99 },
+		"response metadata": func(c *sessionfs.SessionConfig) { c.Persistence.ResponseMetadata = "full" },
+		"staging":           func(c *sessionfs.SessionConfig) { c.StagingDir = filepath.Join(dir, "other-staging") },
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			resolver := open(t, nil, nil)
+			if _, release, err := resolver.sharedStore(defaults); err != nil {
+				t.Fatal(err)
+			} else {
+				defer release()
+			}
+			other := off
+			change(&other)
+			var status *httpapi.StatusError
+			if _, _, err := resolver.sharedStore(other); !errors.As(err, &status) || status.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("error = %v, want the 422 of incompatible persistence settings", err)
+			}
+		})
+	}
+}
+
+// Owners that share one transcript each record with their own persistence.meta, with mixed caps:
+// the reviewer opens the store and the coder shares it, no owner inherits a flag or a cap from the
+// store or from the owner before it, and a later run gets a fresh requested-settings value.
+func TestOwnersOfOneTranscriptRecordWithTheirOwnPolicy(t *testing.T) {
+	f := newLayoutFixture(t)
+	coderConfig := boundRunnerOf(t, f, "dev/coder").config
+	reviewer := func(meta sessionfs.PersistenceMeta) boundRunner {
+		return resolveParked(t, f, "review/reviewer", "", func(config *sessionfs.SessionConfig) {
+			config.StoragePaths, config.MessagesPath, config.StagingDir = coderConfig.StoragePaths, coderConfig.MessagesPath, coderConfig.StagingDir
+			config.Persistence.Meta = meta
+		})
+	}
+	// The reviewer opens the shared store first, with the timestamp off and settings on.
+	runBound(t, reviewer(sessionfs.PersistenceMeta{TurnSettings: true, UIHints: true, MaxBytes: 4096}), `"r1 settings only"`, session.RunOptions{})
+	runBound(t, boundRunnerOf(t, f, "dev/coder"), `"c1 defaults"`, session.RunOptions{})
+	// A cap too small for the settings keeps the stored time and leaves the settings out.
+	runBound(t, reviewer(sessionfs.PersistenceMeta{UserTimestamp: true, TurnSettings: true, UIHints: true, MaxBytes: 64}), `"r2 small cap"`, session.RunOptions{})
+	runBound(t, reviewer(sessionfs.PersistenceMeta{MaxBytes: 4096}), `"r3 all off"`, session.RunOptions{})
+	runBound(t, boundRunnerOf(t, f, "dev/coder"), `"c2 defaults again"`, session.RunOptions{})
+
+	records := metaRecords(t, coderConfig.MessagesPath)
+	coderSettings := requested("openai/small", "", transcript.MetaModeNormal)
+	reviewerSettings := requested("openai/large", "", transcript.MetaModeNormal)
+	for _, want := range []struct {
+		text     string
+		stamped  bool
+		settings *transcript.SettingsMeta
+	}{
+		{"r1 settings only", false, reviewerSettings},
+		{"c1 defaults", true, coderSettings},
+		{"r2 small cap", true, nil},
+		{"r3 all off", false, nil},
+		{"c2 defaults again", true, coderSettings},
+	} {
+		found := recordsWith(records, want.text)
+		if len(found) != 1 {
+			t.Fatalf("%q: %d records", want.text, len(found))
+		}
+		checkMeta(t, want.text, found[0], want.stamped, want.settings)
+	}
+	for _, record := range records {
+		if !record.user && record.has {
+			t.Errorf("a record that is not a user message has %s: %s", transcript.MetaField, record.line)
+		}
+	}
+}
+
+// The run's own policy reaches its steering and stop-hook messages on the neutral store: they
+// get the stored time when the owner's user_timestamp is on and nothing when it is off, and never
+// the initiating settings.
+func TestContinuationsRecordWithTheRunsOwnPolicy(t *testing.T) {
+	for _, stamped := range []bool{true, false} {
+		f := newLayoutFixture(t)
+		bound := resolveParked(t, f, "dev/coder", "", func(config *sessionfs.SessionConfig) {
+			config.Persistence.Meta = sessionfs.PersistenceMeta{UserTimestamp: stamped, TurnSettings: true, UIHints: true, MaxBytes: 4096}
+		})
+		steer := session.NewSteerQueue(4)
+		if _, err := steer.Push(json.RawMessage(`"steer while it works"`)); err != nil {
+			t.Fatal(err)
+		}
+		runBound(t, bound, `"start"`, session.RunOptions{
+			Steer:            steer,
+			StopMaxContinues: 1,
+			StopMessageRole:  "user",
+			OnStop: func(context.Context, string, string, int) (string, error) {
+				return "stop hook says go on", nil
+			},
+		})
+		records := metaRecords(t, bound.config.MessagesPath)
+		checkMeta(t, "input", recordsWith(records, `"start"`)[0], stamped, requested("openai/small", "", transcript.MetaModeNormal))
+		for _, text := range []string{"steer while it works", "stop hook says go on"} {
+			found := recordsWith(records, text)
+			if len(found) != 1 {
+				t.Fatalf("stamped=%v %q: %d records", stamped, text, len(found))
+			}
+			checkMeta(t, text, found[0], stamped, nil)
+		}
+	}
+}
+
+// The requested settings are what the request asked for, known before the run is prepared:
+// the selector as named (an explicit "@none" included) or the profile's default, the effort
+// only when one was selected, and the mode. Every user record of one input gets the value.
+func TestInputRecordsTheRequestedSettings(t *testing.T) {
+	f := newLayoutFixture(t)
+	large := map[string]any{}
+	if err := json.Unmarshal([]byte(readFile(t, f.path("models/openai/large.json"))), &large); err != nil {
+		t.Fatal(err)
+	}
+	large["efforts"], large["request"] = []string{"none", "high"}, map[string]any{}
+	encoded, err := json.Marshal(large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.overwrite(t, "models/openai/large.json", string(encoded))
+	resolve := func(model string) boundRunner {
+		resolved, err := f.service.resolver.Resolve(context.Background(), "local:demo", "dev/coder", model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resolved.Runner.(boundRunner)
+	}
+	runBound(t, resolve(""), `"default selector"`, session.RunOptions{})
+	runBound(t, resolve("openai/large@none"), `"explicit none"`, session.RunOptions{})
+	runBound(t, resolve("openai/large@high"), `"explicit high"`, session.RunOptions{Plan: true})
+	runBound(t, resolve("openai/large"), `[{"type":"message","role":"user","content":"first of two"},{"type":"message","role":"user","content":"second of two"}]`, session.RunOptions{})
+
+	records := metaRecords(t, boundRunnerOf(t, f, "dev/coder").config.MessagesPath)
+	for text, want := range map[string]*transcript.SettingsMeta{
+		"default selector": requested("openai/small", "", transcript.MetaModeNormal),
+		"explicit none":    requested("openai/large@none", "none", transcript.MetaModeNormal),
+		"explicit high":    requested("openai/large@high", "high", transcript.MetaModePlan),
+		"first of two":     requested("openai/large", "", transcript.MetaModeNormal),
+		"second of two":    requested("openai/large", "", transcript.MetaModeNormal),
+	} {
+		found := recordsWith(records, text)
+		if len(found) != 1 {
+			t.Fatalf("%q: %d records", text, len(found))
+		}
+		checkMeta(t, text, found[0], true, want)
+	}
+	first, second := recordsWith(records, "first of two")[0], recordsWith(records, "second of two")[0]
+	if first.meta.StoredAt != second.meta.StoredAt {
+		t.Errorf("one input got two values: %q %q", first.meta.StoredAt, second.meta.StoredAt)
+	}
+}
+
+// The input and its requested settings are stored before the model, the tools and the credential
+// are prepared, so a failure there keeps them; with the producers off the input is stored
+// without metadata.
+func TestInputAndSettingsAreStoredBeforePreparationFails(t *testing.T) {
+	for name, fail := range map[string]struct {
+		model  string
+		adjust func(*sessionfs.SessionConfig)
+	}{
+		"model":      {model: `{"provider":"openai","api_key_env":"not a name"}`},
+		"credential": {model: `{"provider":"openai","model":"model-small","api_key_env":"FIXTURE_UNSET_KEY"}`},
+		"tools": {adjust: func(config *sessionfs.SessionConfig) {
+			config.ProfileTools = sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:ghost:lookup"}}
+		}},
+	} {
+		for _, on := range []bool{true, false} {
+			f := newLayoutFixture(t)
+			bound := resolveParked(t, f, "dev/coder", "", func(config *sessionfs.SessionConfig) {
+				config.Persistence.Meta = sessionfs.PersistenceMeta{UserTimestamp: on, TurnSettings: on, UIHints: on, MaxBytes: 4096}
+				if fail.adjust != nil {
+					fail.adjust(config)
+				}
+			})
+			if fail.model != "" {
+				f.overwrite(t, "models/openai/small.json", fail.model)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_, err := bound.Run(ctx, json.RawMessage(`"keep this message"`), session.RunOptions{})
+			cancel()
+			if err == nil {
+				t.Fatalf("%s on=%v: the run did not fail", name, on)
+			}
+			records := metaRecords(t, bound.config.MessagesPath)
+			if len(records) != 1 {
+				t.Fatalf("%s on=%v: %d records, want the input alone", name, on, len(records))
+			}
+			var settings *transcript.SettingsMeta
+			if on {
+				settings = requested("openai/small", "", transcript.MetaModeNormal)
+			}
+			checkMeta(t, name, records[0], on, settings)
+		}
+	}
+}
+
+// A profile_message target records with its own persistence.meta (its profile file's settings)
+// and its own requested settings, not its caller's.
+func TestProfileMessageTargetRecordsWithItsOwnPolicy(t *testing.T) {
+	f := newLayoutFixture(t)
+	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{}},"mcp":{}}`)
+	f.overwrite(t, "profiles/review/reviewer.json", `{"models":["openai/large"],"toolset":"coding/none","settings":{"persistence":{"meta":{"user_timestamp":false,"ui_hints":false}}}}`)
+	call := scriptFunctionCall("profile_message", map[string]any{"profile": "review/reviewer", "message": "please review"})
+	f.script = func(model, body string) string {
+		if model != "model-small" {
+			return ""
+		}
+		return call(model, body)
+	}
+	coder := boundRunnerOf(t, f, "dev/coder")
+	runBound(t, coder, `"start the chain"`, session.RunOptions{})
+	target := boundRunnerOf(t, f, "review/reviewer").config
+	if target.Persistence.Meta.UserTimestamp || coder.config.Persistence.Meta.UserTimestamp != true {
+		t.Fatalf("profile settings: target %+v, caller %+v", target.Persistence.Meta, coder.config.Persistence.Meta)
+	}
+	found := recordsWith(metaRecords(t, target.MessagesPath), "please review")
+	if len(found) != 1 {
+		t.Fatalf("target input records = %d", len(found))
+	}
+	checkMeta(t, "target", found[0], false, requested("openai/large", "", transcript.MetaModeNormal))
+	checkMeta(t, "caller", recordsWith(metaRecords(t, coder.config.MessagesPath), "start the chain")[0], true, requested("openai/small", "", transcript.MetaModeNormal))
+}
+
+func TestChildRequestedSettings(t *testing.T) {
+	base := sessionfs.SessionConfig{ReasoningEffort: "low", ModelDefault: "openai/parent"}
+	catalog := sessionfs.NativeSubagentAgent{Model: "openai/child@high", ModelPath: "/m/openai/child.json", ReasoningEffort: "high"}
+	path := sessionfs.NativeSubagentAgent{Model: "child.json", ModelPath: "/s/child.json"}
+	for name, test := range map[string]struct {
+		agent      sessionfs.NativeSubagentAgent
+		catalogIDs bool
+		want       *transcript.SettingsMeta
+	}{
+		"catalog ID":                   {catalog, true, requested("openai/child@high", "high", transcript.MetaModeNormal)},
+		"ID outside a layout":          {catalog, false, requested("", "high", transcript.MetaModeNormal)},
+		"model file path":              {path, true, requested("", "", transcript.MetaModeNormal)},
+		"inherits the caller's effort": {sessionfs.NativeSubagentAgent{Name: "x"}, true, requested("", "low", transcript.MetaModeNormal)},
+		"own model without an effort":  {sessionfs.NativeSubagentAgent{Model: "openai/child", ModelPath: "/m/openai/child.json"}, true, requested("openai/child", "", transcript.MetaModeNormal)},
+	} {
+		if got := childRequestedSettings(base, test.agent, test.catalogIDs); *got != *test.want {
+			t.Errorf("%s: %+v, want %+v", name, *got, *test.want)
+		}
+	}
+}
+
+func TestMetadataPreferencesAreTheOwnersSettings(t *testing.T) {
+	meta := sessionfs.PersistenceMeta{UserTimestamp: true, TurnSettings: false, UIHints: true, MaxBytes: 128}
+	if got := metadataPreferences(meta); got != (transcript.MetadataPreferences{UserTimestamp: true, UIHints: true, MaxBytes: 128}) {
+		t.Fatalf("%+v", got)
+	}
+}

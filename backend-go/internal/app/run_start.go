@@ -215,7 +215,15 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 	if r.onToolExecution != nil {
 		r.onToolExecution(spec.Execution)
 	}
+	// The child records with the persistence.meta it inherits from its caller's session, and its
+	// task gets the settings requested for it as far as they are known before it runs.
+	// A layout session (its run info carries the caller's layout) read the agent's model value as
+	// a catalog model ID (sessionfs.resolveSubagentModels); otherwise it is a file path.
+	preferences := metadataPreferences(config.Persistence.Meta)
+	catalogIDs := spec.Execution.Run != nil && spec.Execution.Run.Layout != nil
 	result, runErr := runner.Run(ctx, spec.Input, session.RunOptions{
+		Metadata:             &preferences,
+		InputMeta:            transcript.InputMeta{Settings: childRequestedSettings(base, agent, catalogIDs)},
 		ToolCatalog:          spec.Tools,
 		ImageResizer:         newImageResizer(config.ImageResize),
 		ImageStore:           newImageStore(config.ImageStore),

@@ -5762,3 +5762,51 @@ with the previous commit for caps 39/40/64/4096 with the timestamp on and off).
 - Tests: `transcript/agent_meta_policy_test.go`, `session/agent_meta_policy_test.go`
   (`TestInitiatingFactsAreOwnedBeforeTheAppend` reuses the source structs in `NextSessionTurn`
   for both APIs and fails with the former append-only copy).
+
+## Owner recording policy and requested settings in `__agent_meta` (T-027, Go, 2026-11-17)
+
+Decided in `tmp/T-027/decider_plan_3.md` (D3, D5, D6, D8, D12, D14; Step 4, dispatched by
+`tmp/T-027/decider_review_4.md`). **Supersedes** the T-042b rule above that two profiles sharing
+one transcript with different `persistence.meta` are refused (422), and closes the Step 1 open
+item on it. Changes `messages.jsonl`: the initiating user records of production runs now also
+carry `settings` (default on).
+
+- **Metadata-neutral stores.** `Resolver.sharedStore` and `openEphemeralStore` no longer set
+  `TurnStoreOptions.UserTimestamp`/`MetaMaxBytes`, so profiles that differ only in
+  `persistence.meta` (flags, cap, or a non-object value) share one store in either opening order,
+  also concurrently. Staging, durability, `max_item_bytes`, `response_metadata` and the other
+  compared options still refuse with the same 422. Legacy direct-store appends keep their Step 3
+  behaviour (the store's options, now off in production).
+- **Owner policy.** `metadataPreferences` (`app/agent_meta_capture.go`) copies the run owner's
+  `persistence.meta` into a complete `transcript.MetadataPreferences`. `boundRunner.runLocked`
+  (every profile run, `profile_message` targets included; a target uses its own profile's
+  settings) writes
+  the input with `session.PersistInputWithMeta` after the input hooks and the budget check, and
+  keeps the same value in `RunOptions.Metadata`, so steering and user-role stop-hook messages get
+  the owner's stored time on the neutral store (never the settings). `runEphemeral` passes the
+  child's inherited policy and facts in its `RunOptions`; its preparation-before-store order is
+  unchanged.
+- **Requested settings** (version 1, scope `requested`), from values known before preparation:
+  `model_ref` is the request's model selector or else the profile's `model_default`, as written
+  (`@<effort>` included); `reasoning.effort` is `SessionConfig.ReasoningEffort` (an explicit
+  `none` is kept; empty, a provider default, is left out); `mode` is `plan` for a plan-mode run,
+  else `normal`. Nothing is read, prepared or generated for it (no `modelAliasForConfig`, no
+  prepared model effort). One value per input batch, built fresh for every run. A child records
+  the agent's model as written only when it is a catalog model ID in a layout session (a model
+  file path is left out), the agent's effort, or, without a model of its own, the caller's selected
+  effort only (the caller's selector is not known there), and mode `normal`. The codec's cap and
+  priority apply: a cap too small for the settings leaves them out; the input is never refused.
+- **Not changed.** `appendToolOutputs` (`session/runner_tools.go`) stores `function_call_output`
+  items with the legacy append; they are never user records, so they get no metadata either way.
+  No `ui` producer, HTTP field, SSE, response annotation or browser projection (Steps 5+).
+- **Goldens.** None rewritten. `TestRunBaselineProfileMessageChainUserTimestamp` now sets
+  `turn_settings` and `ui_hints` off in both runs (S4-B1), so it stays the stored-time-only oracle
+  against the frozen `profile_chain_*.jsonl` (equal with no `__agent_meta`, timestamp-only trailing
+  shape, request bodies identical with the metadata kept).
+- Tests: `app/agent_meta_owner_test.go` (shared store in both orders, concurrent, and genuine
+  mismatches; five runs of two differently configured owners on one transcript with mixed caps
+  and flags; steering and stop-hook continuations with the timestamp on and off; default,
+  explicit, `@none`, plan and two-item inputs; model, credential and tool preparation failures
+  with the producers on and off; a `profile_message` target with its own profile settings;
+  `childRequestedSettings`), `app/agent_meta_subagent_test.go` (child and parent under defaults,
+  timestamp off and all off).
