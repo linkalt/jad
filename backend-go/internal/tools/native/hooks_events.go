@@ -28,6 +28,7 @@ type toolEventPayload struct {
 	Status           string          `json:"status,omitempty"`
 	Result           string          `json:"result,omitempty"`
 	ResultCut        bool            `json:"result_cut,omitempty"`
+	ResultMeta       *tools.ToolMeta `json:"result_meta,omitempty"`
 }
 
 // WithToolEventHooks returns tool unchanged unless a pre_tool or post_tool command covers
@@ -47,11 +48,11 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 	if len(pre) == 0 && len(post) == 0 {
 		return tool
 	}
-	fire := func(ctx context.Context, event string, list []sessionfs.ToolEventHook, arguments map[string]any, execution tools.ExecutionContext, result string) (string, string) {
+	fire := func(ctx context.Context, event string, list []sessionfs.ToolEventHook, arguments map[string]any, execution tools.ExecutionContext, result string, meta *tools.ToolMeta) (string, string) {
 		if len(list) == 0 {
 			return "", ""
 		}
-		report, blockedBy, _ := fireToolEvent(ctx, hooks, apiKeyEnv, event, list, tool, arguments, execution, result)
+		report, blockedBy, _ := fireToolEvent(ctx, hooks, apiKeyEnv, event, list, tool, arguments, execution, result, meta)
 		return report, blockedBy
 	}
 	// firePre runs the pre_tool commands and returns the arguments and execution the call
@@ -60,7 +61,7 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 		if len(pre) == 0 {
 			return "", "", arguments, execution
 		}
-		report, blockedBy, rewritten := fireToolEvent(ctx, hooks, apiKeyEnv, hookEventPreTool, pre, tool, arguments, execution, "")
+		report, blockedBy, rewritten := fireToolEvent(ctx, hooks, apiKeyEnv, hookEventPreTool, pre, tool, arguments, execution, "", nil)
 		if rewritten != nil {
 			arguments = rewritten.arguments
 			execution.RawArguments = rewritten.raw
@@ -95,11 +96,21 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 				}
 				return tools.Render(execution.ResultFormat, execution.CallID, res)
 			}
-			result, err := inner(ctx, arguments, execution)
+			var local tools.ToolMeta
+			innerExecution := execution
+			innerExecution.MetaSink = &local
+			result, err := inner(ctx, arguments, innerExecution)
 			if err != nil {
 				return result, err
 			}
-			postReport, _ := fire(ctx, hookEventPostTool, post, arguments, execution, result)
+			var meta *tools.ToolMeta
+			if local.V != 0 {
+				if execution.MetaSink != nil {
+					*execution.MetaSink = local
+				}
+				meta = &local
+			}
+			postReport, _ := fire(ctx, hookEventPostTool, post, arguments, execution, result, meta)
 			report := joinHookReports(preReport, postReport)
 			if report == "" {
 				return result, nil
@@ -133,7 +144,9 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 				if renderErr != nil {
 					return tools.Result{}, renderErr
 				}
-				postReport, _ = fire(ctx, hookEventPostTool, post, arguments, execution, rendered)
+				meta := res.Meta
+				meta.V = 1
+				postReport, _ = fire(ctx, hookEventPostTool, post, arguments, execution, rendered, &meta)
 			}
 			report := joinHookReports(preReport, postReport)
 			if report == "" {
@@ -164,11 +177,21 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 				}
 				return json.Marshal(text)
 			}
-			output, err := inner(ctx, arguments, execution)
+			var local tools.ToolMeta
+			innerExecution := execution
+			innerExecution.MetaSink = &local
+			output, err := inner(ctx, arguments, innerExecution)
 			if err != nil {
 				return output, err
 			}
-			postReport, _ := fire(ctx, hookEventPostTool, post, arguments, execution, outputResultText(output))
+			var meta *tools.ToolMeta
+			if local.V != 0 {
+				if execution.MetaSink != nil {
+					*execution.MetaSink = local
+				}
+				meta = &local
+			}
+			postReport, _ := fire(ctx, hookEventPostTool, post, arguments, execution, outputResultText(output), meta)
 			report := joinHookReports(preReport, postReport)
 			if report == "" {
 				return output, nil
@@ -251,9 +274,9 @@ type rewrittenArguments struct {
 // not pass, or the rewrite command whose output could not be used; the commands after it
 // are not started. rewritten holds the last arguments a pre_tool rewrite command gave; the
 // commands after it read them in their event.
-func fireToolEvent(ctx context.Context, hooks sessionfs.HooksSettings, apiKeyEnv, event string, list []sessionfs.ToolEventHook, tool tools.Tool, arguments map[string]any, execution tools.ExecutionContext, result string) (report, blockedBy string, rewritten *rewrittenArguments) {
+func fireToolEvent(ctx context.Context, hooks sessionfs.HooksSettings, apiKeyEnv, event string, list []sessionfs.ToolEventHook, tool tools.Tool, arguments map[string]any, execution tools.ExecutionContext, result string, meta *tools.ToolMeta) (report, blockedBy string, rewritten *rewrittenArguments) {
 	definition := tool.Definition
-	payload := buildToolEventPayload(hooks, event, definition, arguments, execution, result)
+	payload := buildToolEventPayload(hooks, event, definition, arguments, execution, result, meta)
 	var sections []string
 	for _, hook := range list {
 		rewrite := event == hookEventPreTool && hook.Rewrite
@@ -285,7 +308,7 @@ func fireToolEvent(ctx context.Context, hooks sessionfs.HooksSettings, apiKeyEnv
 				rewritten = next
 				sections = append(sections, "["+hook.Name+"] rewrote the arguments")
 				arguments = next.arguments
-				payload = buildToolEventPayload(hooks, event, definition, arguments, execution, result)
+				payload = buildToolEventPayload(hooks, event, definition, arguments, execution, result, meta)
 			}
 		}
 	}
@@ -336,7 +359,7 @@ func decodeArgumentsRewrite(tool tools.Tool, stdout bashStreamOutput) (*rewritte
 
 // buildToolEventPayload encodes the event within hooks.MaxPayloadBytes: arguments over half
 // of it are left out, and the result is cut to the rest.
-func buildToolEventPayload(hooks sessionfs.HooksSettings, event string, definition tools.Definition, arguments map[string]any, execution tools.ExecutionContext, result string) string {
+func buildToolEventPayload(hooks sessionfs.HooksSettings, event string, definition tools.Definition, arguments map[string]any, execution tools.ExecutionContext, result string, meta *tools.ToolMeta) string {
 	maximum := int(hooks.MaxPayloadBytes)
 	payload := toolEventPayload{
 		Event:         event,
@@ -352,7 +375,11 @@ func buildToolEventPayload(hooks sessionfs.HooksSettings, event string, definiti
 		payload.ArgumentsOmitted = true
 	}
 	if event == hookEventPostTool {
-		payload.Status = resultStatus(result)
+		if meta != nil && meta.V != 0 {
+			copied := *meta
+			payload.ResultMeta = &copied
+		}
+		payload.Status = postToolStatus(execution.ResultFormat, result, meta)
 		payload.Result, payload.ResultCut = cutUTF8(result, int64(maximum/2))
 	}
 	for {
@@ -379,6 +406,33 @@ func buildToolEventPayload(hooks sessionfs.HooksSettings, event string, definiti
 		payload.Result, _ = cutUTF8(payload.Result, smaller)
 		payload.ResultCut = true
 	}
+}
+
+func metaStatus(m tools.ToolMeta) string {
+	if m.Status != "" {
+		return string(m.Status)
+	}
+	if m.OK {
+		return string(tools.StatusOK)
+	}
+	return string(tools.StatusError)
+}
+
+func postToolStatus(format tools.ResultFormat, result string, meta *tools.ToolMeta) string {
+	hasMeta := meta != nil && meta.V != 0
+	if format == tools.ResultFormatV2 {
+		if hasMeta {
+			return metaStatus(*meta)
+		}
+		return resultStatus(result)
+	}
+	if status := resultStatus(result); status != "" {
+		return status
+	}
+	if hasMeta {
+		return metaStatus(*meta)
+	}
+	return ""
 }
 
 // resultStatus reads the status of a native tool result, whose first line is a JSON header.

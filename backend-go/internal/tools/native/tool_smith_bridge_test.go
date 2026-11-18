@@ -703,3 +703,252 @@ func TestToolSmithWorkDirNamesTheLimitWhenNoPathFits(t *testing.T) {
 		t.Fatalf("expected a clear limit error, got %v", err)
 	}
 }
+
+func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
+	validator, err := tools.CompileSchema(bridgeAnySchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqValidator, err := tools.CompileSchema(json.RawMessage(`{"type":"object","required":["path"],"properties":{"path":{"type":"string"}},"additionalProperties":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	openBridgeConn := func(t *testing.T, root string, format tools.ResultFormat, list []tools.Tool) (*toolSmithBridge, func(id int, tool string, args string) map[string]any) {
+		t.Helper()
+		dir := shortTempDir(t)
+		names := make([]string, len(list))
+		for i, tl := range list {
+			names[i] = tl.Definition.Name
+		}
+		settings := bridgeSettings(t, root, names...)
+		bridge, err := startToolSmithBridge(context.Background(), dir, settings, list, tools.ExecutionContext{
+			CallID:        "c",
+			WorkspaceRoot: root,
+			ResultFormat:  format,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := net.Dial("unix", bridge.socketPath)
+		if err != nil {
+			bridge.Close()
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			conn.Close()
+			bridge.Close()
+		})
+		reader := bufio.NewReader(conn)
+		call := func(id int, tool string, args string) map[string]any {
+			t.Helper()
+			frame := `{"id":` + strconv.Itoa(id) + `,"token":"` + bridge.token + `","tool":"` + tool + `","arguments":` + args + `}` + "\n"
+			if _, err := conn.Write([]byte(frame)); err != nil {
+				t.Fatal(err)
+			}
+			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				t.Fatalf("no reply for %s: %v", tool, err)
+			}
+			var reply map[string]any
+			if err := json.Unmarshal(line, &reply); err != nil {
+				t.Fatalf("decode reply %q: %v", line, err)
+			}
+			return reply
+		}
+		return bridge, call
+	}
+
+	makeRes := func(callID string) tools.Result {
+		opts := tools.ResultOptions{
+			ID:      callID,
+			Status:  tools.StatusOK,
+			Summary: "v1 summary",
+			Information: []tools.Information{
+				{Key: "changed", Value: true},
+				{Key: "count", Value: "2"},
+			},
+			Content: &tools.Content{Text: "hello body"},
+		}
+		return tools.Result{
+			Head: []tools.Information{
+				{Key: "changed", Value: true},
+				{Key: "path", Value: "a.txt"},
+			},
+			Body:  "hello body",
+			Notes: []string{"wrapper note"},
+			Meta: tools.ToolMeta{
+				V:      1,
+				OK:     true,
+				Status: tools.StatusOK,
+			},
+			V1:             &opts,
+			V1ExtraContent: []tools.Content{{Text: "wrapper note"}},
+		}
+	}
+
+	resTool := tools.Tool{
+		Definition: tools.Definition{ID: "native.res_tool", Source: "native", Name: "res_tool", InputSchema: bridgeAnySchema},
+		Validator:  validator,
+		ReadOnly:   true,
+		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+			return makeRes(execution.CallID), nil
+		},
+	}
+
+	t.Run("ExecuteResult under v1 matches parseToolEnvelope", func(t *testing.T) {
+		root := t.TempDir()
+		_, call := openBridgeConn(t, root, tools.ResultFormatV1, []tools.Tool{resTool})
+		reply := call(1, "res_tool", `{}`)
+
+		rendered, err := tools.Render(tools.ResultFormatV1, "c.n1", makeRes("c.n1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := parseToolEnvelope(rendered)
+		want.ID = json.RawMessage(`1`)
+		wantRaw, _ := json.Marshal(want)
+		var wantMap map[string]any
+		_ = json.Unmarshal(wantRaw, &wantMap)
+		if !reflectDeepEqualJSON(reply, wantMap) {
+			t.Fatalf("v1 reply = %#v, want %#v", reply, wantMap)
+		}
+	})
+
+	t.Run("ExecuteResult under v2 populates ok, status, content(+notes), and info", func(t *testing.T) {
+		root := t.TempDir()
+		_, call := openBridgeConn(t, root, tools.ResultFormatV2, []tools.Tool{resTool})
+		reply := call(1, "res_tool", `{}`)
+		if reply["ok"] != true || reply["status"] != "ok" {
+			t.Fatalf("ok/status = %v/%v", reply["ok"], reply["status"])
+		}
+		if reply["content"] != "hello body\n\nwrapper note" {
+			t.Fatalf("content = %q", reply["content"])
+		}
+		info, _ := reply["info"].(map[string]any)
+		if info["changed"] != true || info["path"] != "a.txt" {
+			t.Fatalf("info = %#v", info)
+		}
+	})
+
+	t.Run("v2 nonzero exit, error/msg/enc, internal fallback, and mixed state", func(t *testing.T) {
+		root := t.TempDir()
+		exit1 := 1
+		execFake := tools.Tool{
+			Definition: tools.Definition{ID: "native.exec", Source: "native", Name: "exec", InputSchema: bridgeAnySchema},
+			Validator:  validator,
+			ReadOnly:   true,
+			ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+				return tools.Result{
+					Head: []tools.Information{{Key: "exit", Value: 1}},
+					Body: "err out",
+					Meta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: &exit1},
+				}, nil
+			},
+		}
+		encErrTool := tools.Tool{
+			Definition: tools.Definition{ID: "native.enc_err", Source: "native", Name: "enc_err", InputSchema: bridgeAnySchema},
+			Validator:  validator,
+			ReadOnly:   true,
+			ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+				return tools.Result{
+					Error: "binary_denied",
+					Msg:   "cannot decode binary",
+					Enc:   "base64",
+					Body:  "AAEC",
+					Meta:  tools.ToolMeta{V: 1, OK: false, Code: "binary_denied", Status: tools.StatusForbidden},
+				}, nil
+			},
+		}
+		internalTool := tools.Tool{
+			Definition: tools.Definition{ID: "native.internal_err", Source: "native", Name: "internal_err", InputSchema: bridgeAnySchema},
+			Validator:  validator,
+			ReadOnly:   true,
+			ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+				return tools.Result{}, context.DeadlineExceeded
+			},
+		}
+		legacyExec := bridgeTestTool(t, "legacy", true, func(map[string]any) string { return "legacy body" })
+
+		_, call := openBridgeConn(t, root, tools.ResultFormatV2, []tools.Tool{execFake, encErrTool, internalTool, legacyExec})
+
+		// 3. nonzero exit
+		rExit := call(1, "exec", `{}`)
+		infoExit, _ := rExit["info"].(map[string]any)
+		if rExit["ok"] != false || rExit["status"] != "error" || infoExit["exit"] != float64(1) || infoExit["error_code"] != "nonzero_exit" {
+			t.Fatalf("nonzero exit reply = %#v", rExit)
+		}
+
+		// 4. error/msg/enc:base64
+		rEnc := call(2, "enc_err", `{}`)
+		infoEnc, _ := rEnc["info"].(map[string]any)
+		if rEnc["ok"] != false || rEnc["status"] != "forbidden" || rEnc["summary"] != "cannot decode binary" || infoEnc["error_code"] != "binary_denied" || infoEnc["encoding"] != "base64" {
+			t.Fatalf("enc_err reply = %#v", rEnc)
+		}
+
+		// 5. internal -> meta.Code ("tool_execution_failed")
+		rInt := call(3, "internal_err", `{}`)
+		infoInt, _ := rInt["info"].(map[string]any)
+		if rInt["ok"] != false || rInt["status"] != "error" || infoInt["error_code"] != "tool_execution_failed" {
+			t.Fatalf("internal reply = %#v", rInt)
+		}
+
+		// 6. mixed state: unconverted Execute printing v1 envelope under v2
+		rLeg := call(4, "legacy", `{}`)
+		infoLeg, _ := rLeg["info"].(map[string]any)
+		if rLeg["ok"] != true || rLeg["status"] != "ok" || rLeg["summary"] != "done legacy" || rLeg["content"] != "legacy body" || infoLeg["kind"] != "file" {
+			t.Fatalf("mixed legacy reply = %#v", rLeg)
+		}
+	})
+
+	t.Run("stats.writes excludes blocked and invalid_input under v2", func(t *testing.T) {
+		root := t.TempDir()
+		hookSettings := eventSettings([]sessionfs.ToolEventHook{{
+			Name:     "blocker",
+			Match:    "blocked_write",
+			Blocking: true,
+			Argv:     []string{"sh", "-c", "exit 1"},
+		}}, nil)
+		blockedWrite := WithToolEventHooks(tools.Tool{
+			Definition: tools.Definition{ID: "native.blocked_write", Source: "native", Name: "blocked_write", InputSchema: bridgeAnySchema},
+			Validator:  validator,
+			ReadOnly:   false,
+			ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+				return tools.Result{Body: "should not run", Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
+			},
+		}, hookSettings, "")
+		validatedWrite := tools.Tool{
+			Definition: tools.Definition{ID: "native.validated_write", Source: "native", Name: "validated_write", InputSchema: json.RawMessage(`{"type":"object","required":["path"],"properties":{"path":{"type":"string"}},"additionalProperties":false}`)},
+			Validator:  reqValidator,
+			ReadOnly:   false,
+			ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+				return tools.Result{Body: "written", Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
+			},
+		}
+
+		bridge, call := openBridgeConn(t, root, tools.ResultFormatV2, []tools.Tool{blockedWrite, validatedWrite})
+		rBlocked := call(1, "blocked_write", `{}`)
+		if rBlocked["status"] != "blocked" || rBlocked["ok"] != false {
+			t.Fatalf("blocked reply = %#v", rBlocked)
+		}
+		rInvalid := call(2, "validated_write", `{}`)
+		if rInvalid["status"] != "invalid_input" || rInvalid["ok"] != false {
+			t.Fatalf("invalid reply = %#v", rInvalid)
+		}
+		rOK := call(3, "validated_write", `{"path":"a.txt"}`)
+		if rOK["status"] != "ok" || rOK["ok"] != true {
+			t.Fatalf("ok reply = %#v", rOK)
+		}
+		stats := bridge.Close()
+		if stats.calls != 3 || stats.writes != 1 {
+			t.Fatalf("stats = %+v, want calls=3 writes=1", stats)
+		}
+	})
+}
+
+func reflectDeepEqualJSON(a, b map[string]any) bool {
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(ab) == string(bb)
+}

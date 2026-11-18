@@ -206,7 +206,7 @@ func TestToolEventPayloadStaysWithinItsBudgetWhenJSONEscapesGrowIt(t *testing.T)
 	settings := eventSettings(nil, nil)
 	settings.MaxPayloadBytes = 2048
 	text := strings.Repeat("<a href=\"x\">&\n", 2000)
-	payload := buildToolEventPayload(settings, "post_tool", tools.Definition{ID: "read", Name: "read"}, map[string]any{"q": "<"}, tools.ExecutionContext{}, text)
+	payload := buildToolEventPayload(settings, "post_tool", tools.Definition{ID: "read", Name: "read"}, map[string]any{"q": "<"}, tools.ExecutionContext{}, text, nil)
 	if len(payload) > 2048 {
 		t.Fatalf("payload is %d bytes for a 2048-byte budget", len(payload))
 	}
@@ -216,7 +216,7 @@ func TestToolEventPayloadStaysWithinItsBudgetWhenJSONEscapesGrowIt(t *testing.T)
 	}
 	escaped := strings.Repeat("<", 400)
 	settings.MaxPayloadBytes = 1024
-	payload = buildToolEventPayload(settings, "pre_tool", tools.Definition{ID: "read", Name: "read"}, map[string]any{"q": escaped}, tools.ExecutionContext{}, "")
+	payload = buildToolEventPayload(settings, "pre_tool", tools.Definition{ID: "read", Name: "read"}, map[string]any{"q": escaped}, tools.ExecutionContext{}, "", nil)
 	if len(payload) > 1024 || !strings.Contains(payload, `"arguments_omitted":true`) {
 		t.Fatalf("escaped arguments must be left out when they overflow, got %d bytes: %s", len(payload), payload)
 	}
@@ -236,7 +236,7 @@ func TestToolEventPayloadStaysWithinItsBudget(t *testing.T) {
 	settings.MaxPayloadBytes = 1024
 	definition := tools.Definition{ID: "read", Name: "read"}
 	huge := strings.Repeat("é", 4000)
-	payload := buildToolEventPayload(settings, "post_tool", definition, map[string]any{"text": huge}, tools.ExecutionContext{}, huge)
+	payload := buildToolEventPayload(settings, "post_tool", definition, map[string]any{"text": huge}, tools.ExecutionContext{}, huge, nil)
 	if len(payload) > 1024+256 {
 		t.Fatalf("payload is %d bytes for a 1024-byte budget", len(payload))
 	}
@@ -247,4 +247,275 @@ func TestToolEventPayloadStaysWithinItsBudget(t *testing.T) {
 	if !decoded.ArgumentsOmitted || !decoded.ResultCut || decoded.Result == "" {
 		t.Errorf("payload = %+v", decoded)
 	}
+}
+
+func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","additionalProperties":true}`)
+	validator, err := tools.CompileSchema(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readStdinJSON := func(t *testing.T, path string) (toolEventPayload, map[string]any) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		var payload toolEventPayload
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("unmarshal payload %q: %v", raw, err)
+		}
+		var rawMap map[string]any
+		if err := json.Unmarshal(raw, &rawMap); err != nil {
+			t.Fatalf("unmarshal map %q: %v", raw, err)
+		}
+		return payload, rawMap
+	}
+
+	t.Run("ExecuteResult under v1 and v2", func(t *testing.T) {
+		root := t.TempDir()
+		postPath := filepath.Join(root, "post.json")
+		settings := eventSettings(nil, []sessionfs.ToolEventHook{quietEventHook("audit", "*", `cat > `+postPath)})
+
+		resTool := tools.Tool{
+			Definition: tools.Definition{ID: "res_ok", Source: "native", Name: "res_ok"},
+			Validator:  validator,
+			ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+				opts := tools.ResultOptions{
+					ID:      execution.CallID,
+					Status:  tools.StatusForbidden,
+					Summary: "denied",
+					Content: &tools.Content{Text: "body-text"},
+				}
+				return tools.Result{
+					Error: "forbidden",
+					Body:  "body-text",
+					Meta: tools.ToolMeta{
+						V:      1,
+						OK:     false,
+						Code:   "forbidden",
+						Status: tools.StatusError,
+					},
+					V1: &opts,
+				}, nil
+			},
+		}
+		catV1, err := tools.NewCatalog([]tools.Tool{WithToolEventHooks(resTool, settings, "")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
+
+		// v1: status equals v1 header ("forbidden"), result_meta present.
+		if _, _, err := catV1.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c1", "res_ok", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		pV1, _ := readStdinJSON(t, postPath)
+		if pV1.Status != "forbidden" {
+			t.Fatalf("v1 post_tool status = %q, want forbidden (v1 header)", pV1.Status)
+		}
+		if pV1.ResultMeta == nil || pV1.ResultMeta.V != 1 || pV1.ResultMeta.OK || pV1.ResultMeta.Code != "forbidden" || pV1.ResultMeta.Status != tools.StatusError {
+			t.Fatalf("v1 result_meta = %+v", pV1.ResultMeta)
+		}
+
+		// v2: status comes from meta ("error"), result_meta present.
+		if _, _, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c2", "res_ok", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		pV2, _ := readStdinJSON(t, postPath)
+		if pV2.Status != "error" {
+			t.Fatalf("v2 post_tool status = %q, want error (from meta)", pV2.Status)
+		}
+		if pV2.ResultMeta == nil || pV2.ResultMeta.V != 1 || pV2.ResultMeta.OK || pV2.ResultMeta.Code != "forbidden" || pV2.ResultMeta.Status != tools.StatusError {
+			t.Fatalf("v2 result_meta = %+v", pV2.ResultMeta)
+		}
+	})
+
+	t.Run("v2 exec nonzero exit D8 gate", func(t *testing.T) {
+		root := t.TempDir()
+		postPath := filepath.Join(root, "post.json")
+		settings := eventSettings(nil, []sessionfs.ToolEventHook{quietEventHook("audit", "*", `cat > `+postPath)})
+
+		exit1 := 1
+		execFake := tools.Tool{
+			Definition: tools.Definition{ID: "exec", Source: "native", Name: "exec"},
+			Validator:  validator,
+			ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+				opts := tools.ResultOptions{
+					ID:      execution.CallID,
+					Status:  tools.StatusError,
+					Summary: "exit 1",
+					Content: &tools.Content{Text: "stderr line"},
+				}
+				return tools.Result{
+					Head: []tools.Information{{Key: "exit", Value: 1}},
+					Body: "stderr line",
+					Meta: tools.ToolMeta{
+						V:        1,
+						OK:       false,
+						Code:     "nonzero_exit",
+						Status:   tools.StatusError,
+						ExitCode: &exit1,
+					},
+					V1: &opts,
+				}, nil
+			},
+		}
+		catV2, err := tools.NewCatalog([]tools.Tool{WithToolEventHooks(execFake, settings, "")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
+
+		if _, _, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-exec", "exec", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := readStdinJSON(t, postPath)
+		if p.Status != "error" {
+			t.Fatalf("status = %q, want error", p.Status)
+		}
+		if !strings.HasPrefix(p.Result, `{"exit":1}`+"\n") {
+			t.Fatalf(`result = %q, want v2 {"exit":1} head`, p.Result)
+		}
+		if p.ResultMeta == nil || p.ResultMeta.OK || p.ResultMeta.Code != "nonzero_exit" || p.ResultMeta.ExitCode == nil || *p.ResultMeta.ExitCode != 1 {
+			t.Fatalf("result_meta = %+v", p.ResultMeta)
+		}
+	})
+
+	t.Run("ExecuteOutput with and without MetaSink writes", func(t *testing.T) {
+		root := t.TempDir()
+		postPath := filepath.Join(root, "post.json")
+		settings := eventSettings(nil, []sessionfs.ToolEventHook{quietEventHook("audit", "*", `cat > `+postPath)})
+
+		writingTool := tools.Tool{
+			Definition: tools.Definition{ID: "mcp:s:write_meta", Source: "mcp", Name: "write_meta"},
+			Validator:  validator,
+			ExecuteOutput: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
+				if execution.MetaSink != nil {
+					*execution.MetaSink = tools.ToolMeta{
+						V:      1,
+						OK:     false,
+						Code:   "mcp_error",
+						Status: tools.StatusError,
+					}
+				}
+				return json.RawMessage(`[{"type":"input_text","text":"oops"}]`), nil
+			},
+		}
+		silentTool := tools.Tool{
+			Definition: tools.Definition{ID: "mcp:s:silent", Source: "mcp", Name: "silent"},
+			Validator:  validator,
+			ExecuteOutput: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (json.RawMessage, error) {
+				return json.RawMessage(`[{"type":"input_text","text":"hit"}]`), nil
+			},
+		}
+
+		catV1, err := tools.NewCatalog(WithToolEventHooksAll([]tools.Tool{writingTool, silentTool}, settings, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
+
+		// 1) Writing tool: reaches result_meta and copies to outer sink.
+		outerMeta, err := func() (*tools.ToolMeta, error) {
+			_, meta, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-w", "write_meta", `{}`), tools.ExecutionContext{WorkspaceRoot: root})
+			return meta, err
+		}()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outerMeta == nil || outerMeta.OK || outerMeta.Code != "mcp_error" || outerMeta.Status != tools.StatusError {
+			t.Fatalf("outerMeta = %+v, want mcp_error copy", outerMeta)
+		}
+		pWrite, _ := readStdinJSON(t, postPath)
+		if pWrite.Status != "error" || pWrite.ResultMeta == nil || pWrite.ResultMeta.Code != "mcp_error" || pWrite.ResultMeta.OK {
+			t.Fatalf("writing ExecuteOutput payload = %+v", pWrite)
+		}
+
+		// 2) Silent tool under v1 and v2: no result_meta, status absent, outer sink holds catalog default.
+		for _, tc := range []struct {
+			name string
+			cat  *tools.Catalog
+		}{
+			{"v1", catV1},
+			{"v2", catV2},
+		} {
+			_ = os.Remove(postPath)
+			_, meta, err := tc.cat.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-s-"+tc.name, "silent", `{}`), tools.ExecutionContext{WorkspaceRoot: root})
+			if err != nil {
+				t.Fatalf("%s error = %v", tc.name, err)
+			}
+			if meta == nil || meta.V != 1 || !meta.OK || meta.Status != tools.StatusOK {
+				t.Fatalf("%s outer meta = %+v, want catalog default OK", tc.name, meta)
+			}
+			_, rawMap := readStdinJSON(t, postPath)
+			if _, has := rawMap["result_meta"]; has {
+				t.Fatalf("%s unexpected result_meta in %v", tc.name, rawMap)
+			}
+			if _, has := rawMap["status"]; has {
+				t.Fatalf("%s unexpected status in %v", tc.name, rawMap)
+			}
+		}
+	})
+
+	t.Run("legacy Execute with no meta", func(t *testing.T) {
+		root := t.TempDir()
+		postPath := filepath.Join(root, "post.json")
+		settings := eventSettings(nil, []sessionfs.ToolEventHook{quietEventHook("audit", "*", `cat > `+postPath)})
+
+		legacy := tools.Tool{
+			Definition: tools.Definition{ID: "legacy_exec", Source: "native", Name: "legacy_exec"},
+			Validator:  validator,
+			Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+				return tools.RenderToolResult(tools.ResultOptions{
+					ID:      execution.CallID,
+					Status:  tools.StatusOK,
+					Summary: "done",
+				})
+			},
+		}
+		catV1, err := tools.NewCatalog([]tools.Tool{WithToolEventHooks(legacy, settings, "")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := catV1.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-leg", "legacy_exec", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
+			t.Fatal(err)
+		}
+		p, rawMap := readStdinJSON(t, postPath)
+		if p.Status != "ok" {
+			t.Fatalf("legacy status = %q, want ok", p.Status)
+		}
+		if _, has := rawMap["result_meta"]; has {
+			t.Fatalf("legacy unexpected result_meta in %v", rawMap)
+		}
+	})
+
+	t.Run("MaxPayloadBytes 1024 keeps result_meta while cutting result", func(t *testing.T) {
+		settings := eventSettings(nil, nil)
+		settings.MaxPayloadBytes = 1024
+		exit1 := 1
+		meta := &tools.ToolMeta{
+			V:        1,
+			OK:       false,
+			Code:     "nonzero_exit",
+			Status:   tools.StatusError,
+			ExitCode: &exit1,
+		}
+		huge := strings.Repeat("x<", 2000)
+		payload := buildToolEventPayload(settings, hookEventPostTool, tools.Definition{ID: "exec", Name: "exec"}, map[string]any{"cmd": "false"}, tools.ExecutionContext{CallID: "c-b", ResultFormat: tools.ResultFormatV2}, huge, meta)
+		if len(payload) > 1024 {
+			t.Fatalf("payload len = %d > 1024", len(payload))
+		}
+		var decoded toolEventPayload
+		if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if !decoded.ResultCut || decoded.Result == "" {
+			t.Fatalf("expected cut non-empty result: %+v", decoded)
+		}
+		if decoded.ResultMeta == nil || decoded.ResultMeta.Code != "nonzero_exit" || decoded.ResultMeta.ExitCode == nil || *decoded.ResultMeta.ExitCode != 1 || decoded.Status != "error" {
+			t.Fatalf("result_meta not preserved: %+v", decoded)
+		}
+	})
 }

@@ -795,7 +795,7 @@
           "type": "array",
           "maxItems": 32,
           "default": [],
-          "description": "Commands run after a tool call, in the order listed. Each one reads the event as JSON on stdin (event, tool, tool_id, call_id, agent, workspace_root, arguments, status, result, result_cut) and runs in the workspace root. A command never blocks or fails the call; its outcome is appended to the call's own result. Applies to native and MCP tools, and to sub-agents (the agent field names them).",
+          "description": "Commands run after a tool call, in the order listed. Each one reads the event as JSON on stdin (event, tool, tool_id, call_id, agent, workspace_root, arguments, status, result, result_cut, result_meta; result_meta is the core result meta {v, ok, code?, status?, exit_code?, signal?, state?}, present when the call's own meta is known) and runs in the workspace root. A command never blocks or fails the call; its outcome is appended to the call's own result. Applies to native and MCP tools, and to sub-agents (the agent field names them).",
           "items": {
             "type": "object",
             "required": ["name", "argv"],

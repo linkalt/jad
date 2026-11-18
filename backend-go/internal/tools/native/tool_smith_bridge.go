@@ -491,13 +491,13 @@ func (b *toolSmithBridge) handleFrame(line []byte) bridgeResponse {
 	// dispatch sets ViaRunner (ForNested clears it), and on a copy, so no other call inherits it.
 	execution := b.execution
 	execution.ViaRunner = true
-	output, err := b.catalog.ExecuteFunctionCall(b.ctx, call, execution)
+	output, meta, err := b.catalog.ExecuteFunctionCallWithMeta(b.ctx, call, execution)
 	response := bridgeResponse{ID: id, Info: map[string]any{}}
 	if err != nil {
 		response.Status = string(tools.StatusError)
 		response.Summary = "the call failed: " + err.Error()
 	} else {
-		response = b.nestedResponse(id, output)
+		response = b.nestedResponse(id, output, meta)
 	}
 	b.statsMu.Lock()
 	if writes && err == nil && response.Status != string(tools.StatusBlocked) && response.Status != string(tools.StatusInvalidInput) {
@@ -509,7 +509,7 @@ func (b *toolSmithBridge) handleFrame(line []byte) bridgeResponse {
 	return response
 }
 
-func (b *toolSmithBridge) nestedResponse(id json.RawMessage, output json.RawMessage) bridgeResponse {
+func (b *toolSmithBridge) nestedResponse(id json.RawMessage, output json.RawMessage, meta *tools.ToolMeta) bridgeResponse {
 	var item struct {
 		Output json.RawMessage `json:"output"`
 	}
@@ -521,12 +521,62 @@ func (b *toolSmithBridge) nestedResponse(id json.RawMessage, output json.RawMess
 			text = asString
 		}
 	}
-	response := parseToolEnvelope(text)
+	var response bridgeResponse
+	if b.execution.ResultFormat == tools.ResultFormatV2 && meta != nil && meta.V != 0 && resultStatus(text) == "" {
+		response = parseV2ToolResult(text, meta)
+	} else {
+		response = parseToolEnvelope(text)
+	}
 	response.ID = id
 	cut, truncated := tools.CutText(response.Content, b.settings.NestedResultMaxBytes)
 	if truncated {
 		response.Content = cut
 		response.Info["truncated"] = true
+	}
+	return response
+}
+
+func parseV2ToolResult(text string, meta *tools.ToolMeta) bridgeResponse {
+	status := metaStatus(*meta)
+	response := bridgeResponse{
+		OK:     meta.OK,
+		Status: status,
+		Info:   map[string]any{},
+	}
+	headLine, body, _ := strings.Cut(text, "\n")
+	var head map[string]any
+	if json.Unmarshal([]byte(headLine), &head) == nil && head != nil {
+		response.Content = body
+		for key, val := range head {
+			switch key {
+			case "error", "msg", "enc":
+				continue
+			default:
+				response.Info[key] = val
+			}
+		}
+		if enc, _ := head["enc"].(string); enc == "base64" {
+			response.Info["encoding"] = "base64"
+		}
+		if errCode, _ := head["error"].(string); errCode != "" && errCode != "internal" {
+			response.Info["error_code"] = errCode
+		} else if meta.Code != "" {
+			response.Info["error_code"] = meta.Code
+		}
+		if msg, ok := head["msg"].(string); ok && msg != "" {
+			response.Summary = msg
+		} else if meta.Code != "" {
+			response.Summary = meta.Code
+		} else {
+			response.Summary = status
+		}
+		return response
+	}
+	response.Content = text
+	if meta.Code != "" {
+		response.Summary = meta.Code
+	} else {
+		response.Summary = status
 	}
 	return response
 }
