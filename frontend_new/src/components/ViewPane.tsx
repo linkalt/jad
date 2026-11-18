@@ -177,8 +177,6 @@ export type ViewPaneProps = {
   isStreaming: boolean;
   /** The run asked for a draft answer and waits for it. */
   pendingDraft: boolean;
-  /** The reasoning effort the run uses, as the model drawer shows it. */
-  effort: string | undefined;
   /** The provider the next run's model comes from, for the title strip. */
   provider: string | undefined;
   /** The model the next run uses, for the title strip. */
@@ -293,7 +291,6 @@ export function ViewPane({
   profileMessageCaller,
   isStreaming,
   pendingDraft,
-  effort,
   provider,
   model,
   effortLabel,
@@ -725,8 +722,6 @@ export function ViewPane({
                   <Fragment key={message.id}>
                     <TranscriptRow
                       message={message}
-                      model={session?.model}
-                      effort={effort}
                       onLoadFull={onLoadFull}
                       isFrontCompactionSelectable={isFrontCompactionSelectionMode}
                       isFrontCompactionSelected={
@@ -760,11 +755,7 @@ export function ViewPane({
                       width="100%"
                       xstyle={styles.assistantBubble}
                       name={
-                        <AssistantIdentity
-                          model={session?.model}
-                          effort={effort}
-                          isRunning={isStreaming}
-                        />
+                        <AssistantIdentity isRunning={isStreaming} />
                       }
                       metadata={
                         // The owned terminal message shows the server's delivery fact exactly as its canonical row will.

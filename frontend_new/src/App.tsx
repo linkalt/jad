@@ -4468,7 +4468,6 @@ function App({
       modelChoice,
       isStreaming: isRunning && pending === undefined,
       pendingDraft: isRunning && pending !== undefined,
-      effort: modelChoice?.effort,
       provider: modelChoice?.option?.provider,
       model: modelChoice?.option?.id,
       effortLabel:
@@ -4717,7 +4716,6 @@ function App({
                         profileMessageCaller={pane.profileMessageCaller}
                         isStreaming={pane.isStreaming}
                         pendingDraft={pane.pendingDraft}
-                        effort={pane.effort}
                         provider={pane.provider}
                         model={pane.model}
                         effortLabel={pane.effortLabel}

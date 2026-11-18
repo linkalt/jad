@@ -1,6 +1,6 @@
 import {Avatar, ChatMessage, ChatMessageBubble, ChatMessageMetadata, ChatSystemMessage, HStack, Icon, IconButton, Text, VStack} from '@astryxdesign/core';
 import {type CSSProperties, memo} from 'react';
-import {type MessageRecord, type Session} from '../app-types';
+import {type MessageRecord} from '../app-types';
 import appConfig from '../config.json';
 import {deepEqual} from '../deepEqual';
 import {userMessageImages} from '../image-attachments';
@@ -29,6 +29,26 @@ const userBubbleStyle: CSSProperties = {
   maxWidth: `min(100%, max(80%, ${appConfig.user_bubble_min_width}px))`,
 };
 
+const primaryLabelStyle: CSSProperties = {overflowWrap: 'anywhere', textAlign: 'end', maxWidth: '100%'};
+
+/**
+ * The primary model the server recorded when it accepted this user message, or
+ * undefined: only a complete `prepared_primary` pair is shown, and an effort only
+ * when one was recorded. Nothing is guessed from the session or the catalog.
+ */
+export function primaryModelLabel(message: MessageRecord): string | undefined {
+  const settings = message.sender === 'user' ? message.settings : undefined;
+  if (
+    settings?.scope !== 'prepared_primary' ||
+    settings.provider === undefined ||
+    settings.model === undefined
+  ) {
+    return undefined;
+  }
+  const effort = settings.reasoning?.effort;
+  return `Primary model: ${settings.provider} / ${settings.model}${effort === undefined ? '' : ` · ${effort}`}`;
+}
+
 export function isActiveTranscriptUserMessage(message: MessageRecord): boolean {
   return message.sender === 'user' && /^session-user-o(0|[1-9][0-9]*)$/.test(message.id);
 }
@@ -45,8 +65,6 @@ export function isActiveTranscriptUserMessage(message: MessageRecord): boolean {
 export const TranscriptRow = memo(
   function TranscriptRow({
     message,
-    model,
-    effort,
     onLoadFull,
     isFrontCompactionSelectable = false,
     isFrontCompactionSelected = false,
@@ -54,8 +72,6 @@ export const TranscriptRow = memo(
     onFork,
   }: {
     message: MessageRecord;
-    model: Session['model'] | undefined;
-    effort?: string;
     onLoadFull?: (message: MessageRecord) => void | Promise<void>;
     isFrontCompactionSelectable?: boolean;
     isFrontCompactionSelected?: boolean;
@@ -108,6 +124,7 @@ export const TranscriptRow = memo(
         : {...deferredRowStyle(message.id), ...selectionStyle};
 
       const userImages = userMessageImages(message);
+      const primaryLabel = primaryModelLabel(message);
 
       return (
         <ChatMessage
@@ -150,6 +167,9 @@ export const TranscriptRow = memo(
                   <MarkdownText density="compact" contentWidth="100%" isStreaming={false}>{userImages.text}</MarkdownText>
                 </ChatMessageBubble>
               )}
+              {primaryLabel !== undefined && (
+                <Text type="supporting" color="secondary" style={primaryLabelStyle}>{primaryLabel}</Text>
+              )}
               <ChatMessageMetadata
                 footer={
                   <HStack align="center" gap={2}>
@@ -182,8 +202,6 @@ export const TranscriptRow = memo(
     return (
       <AssistantMessage
         message={message}
-        model={model}
-        effort={effort}
         onLoadFull={onLoadFull}
         onForkAfter={onFork === undefined || message.status === 'streaming' ? undefined : () => onFork(message, true)}
       />
@@ -193,8 +211,6 @@ export const TranscriptRow = memo(
   // so fall back to a structural compare when identities differ.
   (previous, next) =>
     (previous.message === next.message || deepEqual(previous.message, next.message)) &&
-    (previous.model === next.model || deepEqual(previous.model, next.model)) &&
-    previous.effort === next.effort &&
     previous.isFrontCompactionSelectable === next.isFrontCompactionSelectable &&
     previous.isFrontCompactionSelected === next.isFrontCompactionSelected &&
     previous.onSelectFrontCompaction === next.onSelectFrontCompaction &&

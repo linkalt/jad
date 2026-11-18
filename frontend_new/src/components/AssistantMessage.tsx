@@ -1,7 +1,7 @@
 import {Avatar, ChatMessage, ChatMessageBubble, ChatMessageMetadata, ChatToolCalls, HStack, Icon, IconButton, StatusDot, Text, VStack} from '@astryxdesign/core';
 import {spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
-import {type MessageRecord, type Session} from '../app-types';
+import {type MessageRecord} from '../app-types';
 import {formatDeliveredTime} from '../message-annotations';
 import appConfig from '../config.json';
 import {copyActionLabel, useCopyToClipboard} from '../copy-to-clipboard';
@@ -21,14 +21,6 @@ const styles = stylex.create({
   assistantIdentity: {
     minWidth: 0,
     maxWidth: '100%',
-  },
-  assistantModel: {
-    minWidth: 0,
-    maxWidth: '100%',
-    flexShrink: 1,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
   },
 });
 
@@ -55,7 +47,8 @@ function AgentAvatar({isRunning = false}: {isRunning?: boolean}) {
 }
 
 /**
- * The sender identity line: the Astra avatar, then the provider and the model.
+ * The sender identity line: the Astra avatar, then a stable role label. The model
+ * a turn was asked to use belongs to the user message that started it, not here.
  *
  * The avatar belongs to this line, not to `ChatMessage`'s `avatar` slot: that
  * slot reserves a column as wide as the avatar plus the root gap, so every
@@ -63,26 +56,11 @@ function AgentAvatar({isRunning = false}: {isRunning?: boolean}) {
  * this line the avatar adds no indent of its own, and the live row keeps its
  * "working" dot.
  */
-export function AssistantIdentity({
-  model,
-  effort,
-  isRunning = false,
-}: {
-  model?: Session['model'];
-  effort?: string;
-  isRunning?: boolean;
-}) {
-  const providerName = model?.provider?.trim() || 'provider_name';
-  const modelId = model?.model?.trim() || 'model_id';
-
+export function AssistantIdentity({isRunning = false}: {isRunning?: boolean}) {
   return (
     <HStack align="center" gap={2} xstyle={styles.assistantIdentity}>
       <AgentAvatar isRunning={isRunning} />
-      <Text type="label" weight="semibold">{providerName}</Text>
-      <Text type="supporting" color="secondary" xstyle={styles.assistantModel}>
-        {modelId}
-      </Text>
-      {effort ? <Text type="supporting" color="secondary">{effort}</Text> : null}
+      <Text type="label" weight="semibold">Assistant</Text>
     </HStack>
   );
 }
@@ -156,14 +134,10 @@ export function MessageDeliveryStatus({message}: {message: {deliveredAt?: string
 
 export function AssistantMessage({
   message,
-  model,
-  effort,
   onLoadFull,
   onForkAfter,
 }: {
   message: MessageRecord;
-  model?: Session['model'];
-  effort?: string;
   onLoadFull?: (message: MessageRecord) => void | Promise<void>;
   /** Forks the conversation through the end of this message's turn. */
   onForkAfter?: () => void;
@@ -183,7 +157,7 @@ export function AssistantMessage({
         variant="ghost"
         width="100%"
         xstyle={styles.assistantBubble}
-        name={<AssistantIdentity model={model} effort={effort} />}
+        name={<AssistantIdentity />}
         metadata={
           <ChatMessageMetadata
             footer={
