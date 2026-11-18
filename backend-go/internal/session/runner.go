@@ -277,6 +277,10 @@ type PersistedInput struct {
 	// false when the input had no visible text.
 	MessageOffset int64
 	HasMessage    bool
+	// Settings is the settings value the initiating append wrote on that message record, as it
+	// reads back (PersistInitiatingInputWithMeta only; empty otherwise). An empty Scope means
+	// none; a non-empty Provider and Model are the admitted locked primary selection.
+	Settings transcript.SettingsMeta
 	// history is the handle PersistInput read the history with. Run keeps using
 	// it, so the first round expands only the records appended since.
 	history *transcript.InputHistory
@@ -321,9 +325,28 @@ func PersistInputWithMeta(store *transcript.TurnStore, input json.RawMessage, ne
 	})
 }
 
-// persistInput is the one path of PersistInputWithImages and PersistInputWithMeta; appendItems
-// is the store append they differ in. The order is fixed: validation, images, tool-call repair,
-// session turn, append.
+// PersistInitiatingInputWithMeta is PersistInputWithMeta for the initiating input of a run
+// that carries its settings on one message record (transcript.AppendInitiatingInputItemsWithMeta):
+// prepared is an optional offer of the locked primary selection, written only when admitted
+// whole, and MessageOffset, HasMessage and Settings of the result describe that one record.
+// Both facts are copied when it is called. No run option selects it yet.
+func PersistInitiatingInputWithMeta(store *transcript.TurnStore, input json.RawMessage, nextSessionTurn func() (int64, error), images *imagestore.Store, preferences transcript.MetadataPreferences, meta transcript.InputMeta, prepared *transcript.SettingsMeta) (*PersistedInput, error) {
+	if store == nil {
+		return nil, errors.New("transcript turn store is required")
+	}
+	meta = meta.Clone()
+	if prepared != nil {
+		copied := *prepared
+		prepared = &copied
+	}
+	return persistInput(store, input, nextSessionTurn, images, func(items ...[]byte) (transcript.InputAppendResult, error) {
+		return store.AppendInitiatingInputItemsWithMeta(preferences, meta, prepared, items...)
+	})
+}
+
+// persistInput is the one path of PersistInputWithImages, PersistInputWithMeta and
+// PersistInitiatingInputWithMeta; appendItems is the store append they differ in. The order is
+// fixed: validation, images, tool-call repair, session turn, append.
 func persistInput(store *transcript.TurnStore, input json.RawMessage, nextSessionTurn func() (int64, error), images *imagestore.Store, appendItems func(items ...[]byte) (transcript.InputAppendResult, error)) (*PersistedInput, error) {
 	inputItems, err := NormalizeInput(input)
 	if err != nil {
@@ -357,6 +380,7 @@ func persistInput(store *transcript.TurnStore, input json.RawMessage, nextSessio
 		Items:         len(inputItems),
 		MessageOffset: appended.MessageOffset,
 		HasMessage:    appended.HasMessage,
+		Settings:      appended.Settings,
 		history:       history,
 	}, nil
 }

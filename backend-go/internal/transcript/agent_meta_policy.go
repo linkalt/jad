@@ -33,13 +33,36 @@ type InputMeta struct {
 // facts instead of the store's legacy options. All the user message records of the batch get
 // the same MetaField value (one time, one set of facts).
 func (s *TurnStore) AppendInputItemsWithMeta(preferences MetadataPreferences, meta InputMeta, items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(false, items, preferences, meta.Clone())
+	return s.appendInputItems(inputAppend{items: items, preferences: preferences, meta: meta.Clone()})
 }
 
 // AppendSteerInputItemsWithMeta is AppendSteerInputItemsAt with the caller's own
 // MetadataPreferences and facts.
 func (s *TurnStore) AppendSteerInputItemsWithMeta(preferences MetadataPreferences, meta InputMeta, items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(true, items, preferences, meta.Clone())
+	return s.appendInputItems(inputAppend{steer: true, items: items, preferences: preferences, meta: meta.Clone()})
+}
+
+// AppendInitiatingInputItemsWithMeta is AppendInputItemsWithMeta for the initiating input of a
+// run, where the settings belong to one record only: the first user message of the batch that
+// the web-ui projection shows (the same visibility rule as InputAppendResult.MessageOffset).
+// That record alone carries the settings; every other user record of the batch carries the
+// same stored time and ui hint and no settings, and records that are not user messages carry
+// nothing. MessageOffset is the offset of that same record, not of the last visible one.
+//
+// prepared, when not nil, is offered instead of meta.Settings: it is written only when its
+// complete provider and model pair is admitted (a valid pair, under prepared_primary, that
+// fits the cap with the parts before it). Otherwise meta.Settings is written as in every other
+// append, and when that is not available or does not fit no settings are written. Settings in
+// the result is the value actually written, as it reads back; an empty Scope means none. A batch
+// with no visible user message writes no settings and reports no offset and no settings. Both
+// facts are copied when the append starts, as in AppendInputItemsWithMeta.
+func (s *TurnStore) AppendInitiatingInputItemsWithMeta(preferences MetadataPreferences, meta InputMeta, prepared *SettingsMeta, items ...[]byte) (InputAppendResult, error) {
+	offer := &initiatingOffer{}
+	if prepared != nil {
+		copied := *prepared
+		offer.prepared = &copied
+	}
+	return s.appendInputItems(inputAppend{items: items, preferences: preferences, meta: meta.Clone(), initiating: offer})
 }
 
 // legacyMetadataPreferences is what the appends without preferences write: the stored time
@@ -57,10 +80,20 @@ func (s *TurnStore) legacyMetadataPreferences() MetadataPreferences {
 // were copied when the append was called (InputMeta.Clone), so a caller that reuses its structs
 // while the append waits for the store lock cannot change the value.
 func (s *TurnStore) batchMeta(preferences MetadataPreferences, meta InputMeta) []byte {
+	storedAt, ui := s.batchStoredAtAndUI(preferences, meta)
+	var settings *SettingsMeta
+	if preferences.TurnSettings {
+		settings = meta.Settings
+	}
+	return encodeRecordMeta(storedAt, ui, settings, preferences.MaxBytes)
+}
+
+// batchStoredAtAndUI is the part of a batch's MetaField that every user record shares: the
+// stored time, read once, and the ui hint, each only when its preference is set.
+func (s *TurnStore) batchStoredAtAndUI(preferences MetadataPreferences, meta InputMeta) (string, *UIMeta) {
 	var (
 		storedAt string
 		ui       *UIMeta
-		settings *SettingsMeta
 	)
 	if preferences.UserTimestamp {
 		storedAt = s.now().UTC().Format(metaStoredAtLayout)
@@ -68,10 +101,45 @@ func (s *TurnStore) batchMeta(preferences MetadataPreferences, meta InputMeta) [
 	if preferences.UIHints {
 		ui = meta.UI
 	}
-	if preferences.TurnSettings {
-		settings = meta.Settings
+	return storedAt, ui
+}
+
+// initiatingMeta returns the MetaField value of the user records of an initiating batch that
+// carry no settings, the value of its representative record, and the settings that value
+// admitted. Both values share one stored time and ui hint. The caller uses the representative
+// value for one record only, so a batch with no visible user message carries no settings. The
+// prepared offer is used only when it was admitted whole with its provider and model pair (read
+// back from the value, so a selector normalization or a cap drop is what is reported);
+// otherwise the requested settings are written as any append writes them, and what they
+// admitted is reported. Like batchMeta it runs once per batch under the store lock and never
+// fails.
+func (s *TurnStore) initiatingMeta(preferences MetadataPreferences, meta InputMeta, prepared *SettingsMeta) (others, representative []byte, admitted SettingsMeta) {
+	storedAt, ui := s.batchStoredAtAndUI(preferences, meta)
+	others = encodeRecordMeta(storedAt, ui, nil, preferences.MaxBytes)
+	if !preferences.TurnSettings {
+		return others, others, SettingsMeta{}
 	}
-	return encodeRecordMeta(storedAt, ui, settings, preferences.MaxBytes)
+	if prepared != nil {
+		value := encodeRecordMeta(storedAt, ui, prepared, preferences.MaxBytes)
+		// The codec reads the pair whole and only under prepared_primary, so a provider is a lock.
+		if got := admittedSettings(value); got.Provider != "" {
+			return others, value, got
+		}
+	}
+	value := encodeRecordMeta(storedAt, ui, meta.Settings, preferences.MaxBytes)
+	return others, value, admittedSettings(value)
+}
+
+// admittedSettings reads the settings part back from an encoded MetaField value; the zero
+// value when there is none.
+func admittedSettings(value []byte) SettingsMeta {
+	if value == nil {
+		return SettingsMeta{}
+	}
+	if settings := decodeMeta(value, true).Settings; settings != nil {
+		return *settings
+	}
+	return SettingsMeta{}
 }
 
 // ResponseCommitOptions holds a caller's complete optional metadata choice and run identity for

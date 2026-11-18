@@ -38,21 +38,44 @@ type InputAppendResult struct {
 	// the records has visible text.
 	MessageOffset int64
 	HasMessage    bool
+	// Settings is the settings value the initiating append wrote on the record at
+	// MessageOffset, as it reads back from that record (AppendInitiatingInputItemsWithMeta
+	// only; every other append leaves it empty). An empty Scope means no settings were
+	// written. A non-empty Provider and Model are an admitted locked primary selection.
+	Settings SettingsMeta
 }
 
 // AppendInputItemsAt is AppendInputItems that also reports the offset of the
 // batch's visible user message.
 func (s *TurnStore) AppendInputItemsAt(items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(false, items, s.legacyMetadataPreferences(), InputMeta{})
+	return s.appendInputItems(inputAppend{items: items, preferences: s.legacyMetadataPreferences()})
 }
 
 // AppendSteerInputItemsAt is AppendInputItemsAt for a steering message of a running run:
 // each record also carries SessionInputSteerField, so compaction keeps it in the run's turn.
 func (s *TurnStore) AppendSteerInputItemsAt(items ...[]byte) (InputAppendResult, error) {
-	return s.appendInputItems(true, items, s.legacyMetadataPreferences(), InputMeta{})
+	return s.appendInputItems(inputAppend{steer: true, items: items, preferences: s.legacyMetadataPreferences()})
 }
 
-func (s *TurnStore) appendInputItems(steer bool, items [][]byte, preferences MetadataPreferences, inputMeta InputMeta) (InputAppendResult, error) {
+// inputAppend is one append of an input batch. initiating, when not nil, selects the
+// initiating mode: the first visible user record alone carries the settings, and the result
+// reports that record and the settings it carries (see initiatingMeta).
+type inputAppend struct {
+	steer       bool
+	items       [][]byte
+	preferences MetadataPreferences
+	meta        InputMeta
+	initiating  *initiatingOffer
+}
+
+// initiatingOffer is the optional prepared settings an initiating append may admit instead of
+// the requested ones. prepared is a copy the append owns.
+type initiatingOffer struct {
+	prepared *SettingsMeta
+}
+
+func (s *TurnStore) appendInputItems(request inputAppend) (InputAppendResult, error) {
+	items, steer := request.items, request.steer
 	if s == nil || s.journal == nil {
 		return InputAppendResult{}, errors.New("turn store is not initialized")
 	}
@@ -86,11 +109,33 @@ func (s *TurnStore) appendInputItems(steer bool, items [][]byte, preferences Met
 	}
 	batchID := hex.EncodeToString(batchBytes[:])
 	// One time for the whole batch, fixed before the append: a failed append is cut back and
-	// never retried, so no record is ever written with another value.
-	meta := s.batchMeta(preferences, inputMeta)
+	// never retried, so no record is ever written with another value. An initiating batch
+	// shares that time and ui hint between its records, and only its representative record
+	// (the first visible user message) also carries the settings.
+	representative := -1
+	var (
+		meta, representativeMeta []byte
+		admitted                 SettingsMeta
+	)
+	if request.initiating == nil {
+		meta = s.batchMeta(request.preferences, request.meta)
+		representativeMeta = meta
+	} else {
+		for index, item := range canonicalItems {
+			if isVisibleUserInput(item) {
+				representative = index
+				break
+			}
+		}
+		meta, representativeMeta, admitted = s.initiatingMeta(request.preferences, request.meta, request.initiating.prepared)
+	}
 	persisted := make([][]byte, len(canonicalItems))
 	for index, item := range canonicalItems {
-		persistedItem, err := persistInputItem(item, batchID, index, steer, meta)
+		itemMeta := meta
+		if index == representative {
+			itemMeta = representativeMeta
+		}
+		persistedItem, err := persistInputItem(item, batchID, index, steer, itemMeta)
 		if err != nil {
 			return InputAppendResult{}, fmt.Errorf("persist input item %d: %w", index, err)
 		}
@@ -101,6 +146,13 @@ func (s *TurnStore) appendInputItems(steer bool, items [][]byte, preferences Met
 		return InputAppendResult{}, fmt.Errorf("append input batch: %w", err)
 	}
 	var result InputAppendResult
+	if request.initiating != nil {
+		// The initiating result is the record that carries the settings, the first visible one.
+		if representative >= 0 {
+			result = InputAppendResult{MessageOffset: offsets[representative], HasMessage: true, Settings: admitted}
+		}
+		return result, nil
+	}
 	for index, item := range canonicalItems {
 		if isVisibleUserInput(item) {
 			result.MessageOffset, result.HasMessage = offsets[index], true
