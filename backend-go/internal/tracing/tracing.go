@@ -31,6 +31,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 )
 
 // instrumentationName names the tracer, as the instrumentation scope of every span.
@@ -273,7 +274,12 @@ func startToolCallSpan(ctx context.Context, tool, callID string) (context.Contex
 
 // EndToolCall ends a tool call span with the size of the output item.
 func EndToolCall(span trace.Span, output json.RawMessage, err error) {
-	recordToolCall(span, output, err)
+	EndToolCallWithMeta(span, output, tools.ResultFormatV1, nil, err)
+}
+
+// EndToolCallWithMeta ends a tool call span with the output size and format-aware metadata status.
+func EndToolCallWithMeta(span trace.Span, output json.RawMessage, format tools.ResultFormat, meta *tools.ToolMeta, err error) {
+	recordToolCall(span, output, format, meta, err)
 	if span.IsRecording() {
 		span.SetAttributes(attribute.Int("jad.tool.output_bytes", len(output)))
 		if err != nil {

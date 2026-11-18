@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 )
 
 // pointsOf returns the data points of metric name in a pushed request, each as its
@@ -179,5 +180,154 @@ func TestMetricsURLFollowsTheOTLPVariables(t *testing.T) {
 		if got := metricsURL(tc.configured, lookup(tc.env)); got != tc.want {
 			t.Errorf("metricsURL(%q, %v) = %q, want %q", tc.configured, tc.env, got, tc.want)
 		}
+	}
+}
+
+func TestEndToolCallWithMetaStatus(t *testing.T) {
+	wrapOutput := func(text string) json.RawMessage {
+		raw, err := json.Marshal(struct {
+			Type   string `json:"type"`
+			CallID string `json:"call_id"`
+			Output string `json:"output"`
+		}{Type: "function_call_output", CallID: "c1", Output: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	cases := []struct {
+		name   string
+		format tools.ResultFormat
+		meta   *tools.ToolMeta
+		output json.RawMessage
+		err    error
+		want   string
+	}{
+		{
+			name:   "v2 known error meta with v2 head",
+			format: tools.ResultFormatV2,
+			meta:   &tools.ToolMeta{V: 1, OK: false, Status: tools.StatusError, Code: "x"},
+			output: wrapOutput(`{"error":"x"}`),
+			want:   "error",
+		},
+		{
+			name:   "v2 known not_found meta wins",
+			format: tools.ResultFormatV2,
+			meta:   &tools.ToolMeta{V: 1, OK: false, Status: tools.StatusNotFound},
+			output: wrapOutput(`{"error":"x"}`),
+			want:   "not_found",
+		},
+		{
+			name:   "v2 known ok meta empty status",
+			format: tools.ResultFormatV2,
+			meta:   &tools.ToolMeta{V: 1, OK: true},
+			output: wrapOutput("ok"),
+			want:   "ok",
+		},
+		{
+			name:   "v2 known failed meta empty status",
+			format: tools.ResultFormatV2,
+			meta:   &tools.ToolMeta{V: 1, OK: false},
+			output: wrapOutput("fail"),
+			want:   "error",
+		},
+		{
+			name:   "v2 nil meta nonzero exit",
+			format: tools.ResultFormatV2,
+			output: wrapOutput(`{"exit":1}`),
+			want:   "error",
+		},
+		{
+			name:   "v2 nil meta signal",
+			format: tools.ResultFormatV2,
+			output: wrapOutput(`{"signal":"SIGKILL"}`),
+			want:   "error",
+		},
+		{
+			name:   "v2 nil meta zero exit",
+			format: tools.ResultFormatV2,
+			output: wrapOutput(`{"exit":0}`),
+			want:   "ok",
+		},
+		{
+			name:   "v2 nil meta empty object",
+			format: tools.ResultFormatV2,
+			output: wrapOutput(`{}`),
+			want:   "ok",
+		},
+		{
+			name:   "v2 nil meta plain text",
+			format: tools.ResultFormatV2,
+			output: wrapOutput("plain text"),
+			want:   "ok",
+		},
+		{
+			name:   "v2 nil meta v1 header",
+			format: tools.ResultFormatV2,
+			output: wrapOutput(`{"id":"c","status":"not_found","summary":"s"}`),
+			want:   "not_found",
+		},
+		{
+			name:   "v1 header beats known meta",
+			format: tools.ResultFormatV1,
+			meta:   &tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			output: wrapOutput(`{"id":"c","status":"not_found","summary":"s"}`),
+			want:   "not_found",
+		},
+		{
+			name:   "v1 no header known error meta",
+			format: tools.ResultFormatV1,
+			meta:   &tools.ToolMeta{V: 1, OK: false, Status: tools.StatusError},
+			output: wrapOutput("plain text"),
+			want:   "error",
+		},
+		{
+			name:   "v1 no header nil meta",
+			format: tools.ResultFormatV1,
+			output: wrapOutput("plain text"),
+			want:   "ok",
+		},
+		{
+			name:   "v1 error json text nil meta stays ok",
+			format: tools.ResultFormatV1,
+			output: wrapOutput(`{"error":"x"}`),
+			want:   "ok",
+		},
+		{
+			name:   "err non-nil v1",
+			format: tools.ResultFormatV1,
+			meta:   &tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			output: wrapOutput(`{"id":"c","status":"ok","summary":"s"}`),
+			err:    errors.New("boom"),
+			want:   "error",
+		},
+		{
+			name:   "err non-nil v2",
+			format: tools.ResultFormatV2,
+			meta:   &tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			output: wrapOutput(`{}`),
+			err:    errors.New("boom"),
+			want:   "error",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := newMetricsRecorder(sessionfs.DefaultMetricsSettings(), time.Now())
+			restore := InstallMetrics(recorder)
+			defer restore()
+
+			ctx, run := StartRun(context.Background(), "s", "p", "t", "")
+			_, span := StartToolCall(ctx, json.RawMessage(`{"name":"read","call_id":"c1"}`))
+			EndToolCallWithMeta(span, tc.output, tc.format, tc.meta, tc.err)
+			EndRun(run, "completed", nil)
+
+			calls := pointsOf(t, recorder.snapshot("jad-test", time.Now()), metricToolCalls)
+			wantKey := "gen_ai.tool.name=read\x00jad.tool.status=" + tc.want + "\x00"
+			if len(calls) != 1 || calls[wantKey] == nil {
+				t.Fatalf("calls = %v, want single key %q", calls, wantKey)
+			}
+		})
 	}
 }

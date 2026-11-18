@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 )
 
 // Metrics: server.metrics records counts, durations and token usage of runs, model requests
@@ -221,36 +222,89 @@ func recordModelRequest(span trace.Span, event json.RawMessage, err error) {
 	recorder.observe(metricTokenUsage, recorder.tokenBuckets, float64(usage.OutputTokens), "gen_ai.operation.name", "chat", "gen_ai.request.model", wrapped.model, "gen_ai.token.type", "output")
 }
 
-func recordToolCall(span trace.Span, output json.RawMessage, err error) {
+func recordToolCall(span trace.Span, output json.RawMessage, format tools.ResultFormat, meta *tools.ToolMeta, err error) {
 	wrapped := metricsOf(span)
 	if wrapped == nil {
 		return
 	}
 	status := "error"
 	if err == nil {
-		status = toolResultStatus(output)
+		status = toolCallStatus(output, format, meta)
 	}
 	wrapped.recorder.add(metricToolCalls, metricKindSum, 1, "gen_ai.tool.name", wrapped.tool, "jad.tool.status", status)
 	wrapped.recorder.observe(metricToolDuration, wrapped.recorder.durationBuckets, wrapped.seconds(), "gen_ai.tool.name", wrapped.tool)
 }
 
-// toolResultStatus reads the status of a native tool result (the first line of the output
-// text is {"id","status","summary"}); other output counts as ok.
-func toolResultStatus(output json.RawMessage) string {
+func toolCallStatus(output json.RawMessage, format tools.ResultFormat, meta *tools.ToolMeta) string {
+	known := meta != nil && meta.V != 0
+	line := outputFirstLine(output)
+	if format == tools.ResultFormatV2 {
+		if known {
+			return metaStatus(meta)
+		}
+		if status := toolResultStatus(line); status != "" {
+			return status
+		}
+		if v2HeadFailed(line) {
+			return "error"
+		}
+		return "ok"
+	}
+	if status := toolResultStatus(line); status != "" {
+		return status
+	}
+	if known {
+		return metaStatus(meta)
+	}
+	return "ok"
+}
+
+func metaStatus(m *tools.ToolMeta) string {
+	if m.Status != "" {
+		return string(m.Status)
+	}
+	if m.OK {
+		return string(tools.StatusOK)
+	}
+	return string(tools.StatusError)
+}
+
+func outputFirstLine(output json.RawMessage) string {
 	var item struct {
 		Output string `json:"output"`
 	}
 	if json.Unmarshal(output, &item) != nil {
-		return "ok"
+		return ""
 	}
 	line, _, _ := strings.Cut(item.Output, "\n")
+	return line
+}
+
+// toolResultStatus reads the v1 status header from the first line of output text,
+// returning "" when absent.
+func toolResultStatus(line string) string {
 	var header struct {
 		Status string `json:"status"`
 	}
-	if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &header) != nil || header.Status == "" {
-		return "ok"
+	if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &header) != nil {
+		return ""
 	}
 	return header.Status
+}
+
+func v2HeadFailed(line string) bool {
+	if !strings.HasPrefix(line, "{") {
+		return false
+	}
+	var head struct {
+		Error  string  `json:"error"`
+		Exit   float64 `json:"exit"`
+		Signal string  `json:"signal"`
+	}
+	if json.Unmarshal([]byte(line), &head) != nil {
+		return false
+	}
+	return head.Error != "" || head.Exit != 0 || head.Signal != ""
 }
 
 // SetupMetrics installs the metrics recorder for settings and starts pushing every

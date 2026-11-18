@@ -316,8 +316,8 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 			callExecution.NestedParallel = nestedParallel
 			callExecution.NestedOrdered = scheduling == "ordered"
 			callCtx, span := tracing.StartToolCall(ctx, call)
-			output, err := catalog.ExecuteFunctionCall(callCtx, call, callExecution)
-			tracing.EndToolCall(span, output, err)
+			output, meta, err := catalog.ExecuteFunctionCallWithMeta(callCtx, call, callExecution)
+			tracing.EndToolCallWithMeta(span, output, format, meta, err)
 			return output, err
 		},
 		func(_ json.RawMessage, output json.RawMessage) error {
