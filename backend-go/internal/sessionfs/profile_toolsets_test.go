@@ -500,3 +500,34 @@ func TestOwnToolsetOverridesCodeContextMaxListBytes(t *testing.T) {
 		t.Fatalf("NativeCodeContext = %+v, want MaxListBytes 2048", config.NativeCodeContext)
 	}
 }
+
+func TestProfileToolsetSchemaCodeContextMaxListBytesBoundsAndMirror(t *testing.T) {
+	profileSchema := readSchemaJSON(t, "profile-toolset.schema.json")
+	settingSchema := readSchemaJSON(t, "setting.schema.json")
+	profileProp := profileSchema["properties"].(map[string]any)["set"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
+	settingProp := settingSchema["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
+	if !reflect.DeepEqual(profileProp, settingProp) {
+		t.Fatalf("profile-toolset max_list_bytes = %#v, want mirror of setting.schema.json %#v", profileProp, settingProp)
+	}
+	compiled := compileSchema(t, "profile-toolset.schema.json")
+	for _, tc := range []struct {
+		name   string
+		value  string
+		accept bool
+	}{
+		{"minimum", `1`, true},
+		{"maximum", `10485760`, true},
+		{"zero", `0`, false},
+		{"over maximum", `10485761`, false},
+		{"string", `"16384"`, false},
+		{"boolean", `true`, false},
+		{"non-integral", `1.5`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"schema_version":1,"based_on":"global:coding/full","set":{"native":{"code_context":{"max_list_bytes":` + tc.value + `}}}}`
+			if got := schemaAccepts(t, compiled, raw); got != tc.accept {
+				t.Errorf("profile-toolset.schema.json accepts %s = %v, want %v", tc.value, got, tc.accept)
+			}
+		})
+	}
+}

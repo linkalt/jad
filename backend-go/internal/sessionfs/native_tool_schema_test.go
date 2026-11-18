@@ -129,6 +129,13 @@ func TestNativeToolSchemasAgreeWithTheLoader(t *testing.T) {
 		{"load_tool load max at the maximum", "load_tool", `{"lazy_load_max":100}`, true},
 		{"load_tool load max zero", "load_tool", `{"lazy_load_max":0}`, false},
 		{"load_tool load max over the maximum", "load_tool", `{"lazy_load_max":101}`, false},
+		{"code_context max_list_bytes at minimum", "code_context", `{"max_list_bytes":1}`, true},
+		{"code_context max_list_bytes at maximum", "code_context", `{"max_list_bytes":10485760}`, true},
+		{"code_context max_list_bytes zero", "code_context", `{"max_list_bytes":0}`, false},
+		{"code_context max_list_bytes over maximum", "code_context", `{"max_list_bytes":10485761}`, false},
+		{"code_context max_list_bytes string", "code_context", `{"max_list_bytes":"16384"}`, false},
+		{"code_context max_list_bytes boolean", "code_context", `{"max_list_bytes":true}`, false},
+		{"code_context max_list_bytes fractional", "code_context", `{"max_list_bytes":1.5}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

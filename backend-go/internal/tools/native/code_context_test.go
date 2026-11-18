@@ -43,8 +43,12 @@ type codeContextFixture struct {
 
 func newCodeContextFixture(t *testing.T, mutate func(*sessionfs.NativeCodeContextSettings)) *codeContextFixture {
 	t.Helper()
-	root := t.TempDir()
-	settings := codeContextTestSettings(filepath.Join(t.TempDir(), "ctx"))
+	return newCodeContextFixtureAt(t, t.TempDir(), filepath.Join(t.TempDir(), "ctx"), mutate)
+}
+
+func newCodeContextFixtureAt(t *testing.T, root, storage string, mutate func(*sessionfs.NativeCodeContextSettings)) *codeContextFixture {
+	t.Helper()
+	settings := codeContextTestSettings(storage)
 	if mutate != nil {
 		mutate(&settings)
 	}
@@ -407,85 +411,133 @@ func TestCodeContextSampleDefinitionMatchesTheGoSchema(t *testing.T) {
 }
 
 func TestCodeContextListByteBudgetExactFitAndStickyOverflow(t *testing.T) {
-	// Measure exact header + two entries (with UTF-8 and multiline text), then set
-	// MaxListBytes to fit #1 and #2 exactly, while #3 overflows and stays header-only
-	// along with a smaller #4.
-	fFull := newCodeContextFixture(t, nil)
-	fFull.write("a.go", numbered("a", 5))
-	fFull.write("b.go", numbered("b", 5))
-	fFull.write("c.go", numbered("c", 5))
-	fFull.write("d.go", numbered("d", 5))
-	fFull.call(`{"action":"read","task":"T-LIST","path":"a.go","start":1,"end":2,"priority":1,"description":"αβγ line1\nline2"}`)
-	fFull.call(`{"action":"read","task":"T-LIST","path":"b.go","start":1,"end":2,"priority":2,"description":"second"}`)
-	fFull.call(`{"action":"read","task":"T-LIST","path":"c.go","start":1,"end":2,"priority":3,"description":"long third description that causes overflow"}`)
-	fFull.call(`{"action":"read","task":"T-LIST","path":"d.go","start":1,"end":2,"priority":4,"description":"x"}`)
-	fFull.write("c.go", "\n\n"+numbered("c", 5))
-	fFull.write("d.go", "changed\n"+numbered("d", 5)[2:])
-	full := fFull.call(`{"action":"list","task":"T-LIST"}`)
-	marker := "\n#3 p3 c.go:3-4"
-	idx := strings.Index(full, marker)
-	if idx < 0 {
+	setup := func(maxListBytes int64) *codeContextFixture {
+		f := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) {
+			settings.MaxListBytes = maxListBytes
+		})
+		f.write("a.go", numbered("a", 5))
+		f.write("b.go", numbered("b", 5))
+		f.write("c.go", numbered("c", 5))
+		f.write("d.go", numbered("d", 5))
+		f.call(`{"action":"read","task":"T-LIST","path":"a.go","start":1,"end":2,"priority":1,"description":"αβγ line1\nline2"}`)
+		f.call(`{"action":"read","task":"T-LIST","path":"b.go","start":1,"end":2,"priority":2,"description":"second"}`)
+		longDesc := strings.Repeat("w", 150)
+		f.call(`{"action":"read","task":"T-LIST","path":"c.go","start":1,"end":2,"priority":3,"description":"` + longDesc + `"}`)
+		f.call(`{"action":"read","task":"T-LIST","path":"d.go","start":1,"end":2,"priority":4,"description":"x"}`)
+		// Make #3 moved and #4 stale.
+		f.write("c.go", "\n\n"+numbered("c", 5))
+		f.write("d.go", "changed\n"+numbered("d", 5)[2:])
+		return f
+	}
+
+	full := setup(16_384).call(`{"action":"list","task":"T-LIST"}`)
+	marker3 := "\n#3 p3 c.go:3-4 [moved from 1-2]  "
+	idx3 := strings.Index(full, marker3)
+	if idx3 < 0 {
 		t.Fatalf("missing #3 in full list:\n%s", full)
 	}
-	exactFitBudget := int64(idx + 1) // includes trailing newline of #2
+	marker4 := "\n#4 p4 d.go:1-2 [stale: "
+	idx4 := strings.Index(full, marker4)
+	if idx4 < 0 {
+		t.Fatalf("missing #4 in full list:\n%s", full)
+	}
+	baseLen := int64(idx3 + 1) // summary + #1 (UTF-8 multiline) + #2
+	full3Len := int64(idx4 - idx3)
+	hdr3Len := int64(len("#3 p3 c.go:3-4 [moved from 1-2]\n"))
+	full4Len := int64(len(full) - (idx4 + 1))
 
-	// Update MaxListBytes to exactFitBudget on a copy of the fixture.
-	f := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) {
-		settings.MaxListBytes = exactFitBudget
+	t.Run("exact fit at equality", func(t *testing.T) {
+		got := setup(baseLen).call(`{"action":"list","task":"T-LIST"}`)
+		wantNote := "(descriptions of 2 entries left out: max_list_bytes is " + strconv.FormatInt(baseLen, 10) + "; find searches them, get with ids prints them)\n"
+		if !strings.Contains(got, "#1 p1 a.go:1-2  αβγ line1\n  line2\n") {
+			t.Fatalf("entry #1 description should fit:\n%s", got)
+		}
+		if !strings.Contains(got, "#2 p2 b.go:1-2  second\n") {
+			t.Fatalf("entry #2 description should fit at equality:\n%s", got)
+		}
+		if strings.Contains(got, strings.Repeat("w", 150)) || strings.Contains(got, "  x\n") {
+			t.Fatalf("overflowed #3 and #4 should omit descriptions:\n%s", got)
+		}
+		if !strings.HasSuffix(got, wantNote) {
+			t.Fatalf("missing or wrong omission footer:\n%s", got)
+		}
+
+		// One byte below baseLen must overflow #2 as well.
+		gotLess := setup(baseLen - 1).call(`{"action":"list","task":"T-LIST"}`)
+		if strings.Contains(gotLess, "  second\n") {
+			t.Fatalf("entry #2 should overflow at baseLen-1:\n%s", gotLess)
+		}
+		if !strings.Contains(gotLess, "#2 p2 b.go:1-2\n") {
+			t.Fatalf("entry #2 header should remain at baseLen-1:\n%s", gotLess)
+		}
+		wantLessNote := "(descriptions of 3 entries left out: max_list_bytes is " + strconv.FormatInt(baseLen-1, 10) + "; find searches them, get with ids prints them)\n"
+		if !strings.HasSuffix(gotLess, wantLessNote) {
+			t.Fatalf("missing or wrong omission footer at baseLen-1:\n%s", gotLess)
+		}
 	})
-	f.write("a.go", numbered("a", 5))
-	f.write("b.go", numbered("b", 5))
-	f.write("c.go", numbered("c", 5))
-	f.write("d.go", numbered("d", 5))
-	f.call(`{"action":"read","task":"T-LIST","path":"a.go","start":1,"end":2,"priority":1,"description":"αβγ line1\nline2"}`)
-	f.call(`{"action":"read","task":"T-LIST","path":"b.go","start":1,"end":2,"priority":2,"description":"second"}`)
-	f.call(`{"action":"read","task":"T-LIST","path":"c.go","start":1,"end":2,"priority":3,"description":"long third description that causes overflow"}`)
-	f.call(`{"action":"read","task":"T-LIST","path":"d.go","start":1,"end":2,"priority":4,"description":"x"}`)
 
-	// Make #4 stale and #3 moved by editing c.go and d.go.
-	f.write("c.go", "\n\n"+numbered("c", 5))
-	f.write("d.go", "changed\n"+numbered("d", 5)[2:])
-
-	got := f.call(`{"action":"list","task":"T-LIST"}`)
-	wantNote := "(descriptions of 2 entries left out: max_list_bytes is " + strconv.FormatInt(exactFitBudget, 10) + "; find searches them, get with ids prints them)\n"
-	if !strings.Contains(got, "#1 p1 a.go:1-2  αβγ line1\n  line2\n") {
-		t.Fatalf("entry #1 description should fit:\n%s", got)
-	}
-	if !strings.Contains(got, "#2 p2 b.go:1-2  second\n") {
-		t.Fatalf("entry #2 description should fit at equality:\n%s", got)
-	}
-	if strings.Contains(got, "long third description") || strings.Contains(got, "  x\n") {
-		t.Fatalf("overflowed #3 and sticky #4 should omit descriptions:\n%s", got)
-	}
-	if !strings.Contains(got, "#3 p3 c.go:3-4 [moved from 1-2]\n") {
-		t.Fatalf("entry #3 should retain moved note in header-only form:\n%s", got)
-	}
-	if !strings.Contains(got, "#4 p4 d.go:1-2 [stale: ") {
-		t.Fatalf("entry #4 should retain stale note in header-only form:\n%s", got)
-	}
-	if !strings.HasSuffix(got, wantNote) {
-		t.Fatalf("missing or wrong omission footer:\n%s", got)
-	}
+	t.Run("sticky overflow even when later entry would fit remaining budget", func(t *testing.T) {
+		stickyBudget := baseLen + hdr3Len + full4Len
+		if baseLen+full3Len <= stickyBudget {
+			t.Fatalf("invalid test budget: baseLen(%d)+full3Len(%d) <= stickyBudget(%d)", baseLen, full3Len, stickyBudget)
+		}
+		if baseLen+hdr3Len+full4Len > stickyBudget {
+			t.Fatalf("invalid test budget: baseLen(%d)+hdr3Len(%d)+full4Len(%d) > stickyBudget(%d)", baseLen, hdr3Len, full4Len, stickyBudget)
+		}
+		got := setup(stickyBudget).call(`{"action":"list","task":"T-LIST"}`)
+		wantNote := "(descriptions of 2 entries left out: max_list_bytes is " + strconv.FormatInt(stickyBudget, 10) + "; find searches them, get with ids prints them)\n"
+		if !strings.Contains(got, "#1 p1 a.go:1-2  αβγ line1\n  line2\n") {
+			t.Fatalf("entry #1 description should fit:\n%s", got)
+		}
+		if !strings.Contains(got, "#2 p2 b.go:1-2  second\n") {
+			t.Fatalf("entry #2 description should fit:\n%s", got)
+		}
+		if strings.Contains(got, strings.Repeat("w", 150)) {
+			t.Fatalf("overflowed #3 should omit description:\n%s", got)
+		}
+		if strings.Contains(got, "  x\n") {
+			t.Fatalf("sticky overflow must omit #4 description even though %d+%d+%d <= %d:\n%s", baseLen, hdr3Len, full4Len, stickyBudget, got)
+		}
+		if !strings.Contains(got, "#3 p3 c.go:3-4 [moved from 1-2]\n") {
+			t.Fatalf("entry #3 should retain moved note in header-only form:\n%s", got)
+		}
+		if !strings.Contains(got, "#4 p4 d.go:1-2 [stale: ") {
+			t.Fatalf("entry #4 should retain stale note in header-only form:\n%s", got)
+		}
+		if !strings.HasSuffix(got, wantNote) {
+			t.Fatalf("missing or wrong omission footer:\n%s", got)
+		}
+	})
 }
 
 func TestCodeContextListByteBudgetUnconditionalHeaderAndNoEmptyWithheldNote(t *testing.T) {
-	// Even when task_description and check notes exceed MaxListBytes, they are printed in full,
-	// and entries without descriptions that overflow do not emit an omission footer.
-	f := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) {
-		settings.MaxListBytes = 10
-	})
-	f.write("a.go", numbered("a", 5))
-	f.write("b.go", numbered("b", 5))
-	f.call(`{"action":"read","task":"T-HDR","task_description":"long task description exceeding ten bytes","path":"a.go","start":1,"end":2,"priority":1}`)
-	f.call(`{"action":"read","task":"T-HDR","path":"b.go","start":1,"end":2,"priority":2}`)
-	f.write("a.go", "\n"+numbered("a", 5))
+	// Seed a task with a normal storage cap, trigger a relocation, then list the same
+	// task with MaxListBytes=10 and a MaxStorageBytes too small to save the relocation.
+	// Task description, the actual relocation-save check note, and header-only entries
+	// all survive without a withheld-descriptions footer.
+	root := t.TempDir()
+	storage := filepath.Join(t.TempDir(), "ctx")
+	fSeed := newCodeContextFixtureAt(t, root, storage, nil)
+	fSeed.write("a.go", numbered("a", 5))
+	fSeed.write("b.go", numbered("b", 5))
+	fSeed.call(`{"action":"read","task":"T-HDR","task_description":"long task description exceeding ten bytes","path":"a.go","start":1,"end":2,"priority":1}`)
+	fSeed.call(`{"action":"read","task":"T-HDR","path":"b.go","start":1,"end":2,"priority":2}`)
+	fSeed.write("a.go", "\n"+numbered("a", 5))
 
-	got := f.call(`{"action":"list","task":"T-HDR"}`)
-	if !strings.Contains(got, "task description: long task description exceeding ten bytes\n") {
+	fList := newCodeContextFixtureAt(t, root, storage, func(settings *sessionfs.NativeCodeContextSettings) {
+		settings.MaxListBytes = 10
+		settings.MaxStorageBytes = 100
+	})
+	got := fList.call(`{"action":"list","task":"T-HDR"}`)
+	if !strings.Contains(got, "1 relocated") {
+		t.Fatalf("summary count missing relocated:\n%s", got)
+	}
+	if !strings.Contains(got, "\ntask description: long task description exceeding ten bytes\n") {
 		t.Fatalf("task description must be unconditional:\n%s", got)
 	}
-	if !strings.Contains(got, "1 relocated") {
-		t.Fatalf("check note must be unconditional:\n%s", got)
+	if !strings.Contains(got, "\nthe relocated ranges could not be saved (code_context storage of task T-HDR would be ") ||
+		!strings.Contains(got, "; max_storage_bytes is 100); they are shown where the code is now\n") {
+		t.Fatalf("relocation-save check note missing:\n%s", got)
 	}
 	if !strings.Contains(got, "#1 p1 a.go:2-3 [moved from 1-2]\n") || !strings.Contains(got, "#2 p2 b.go:1-2\n") {
 		t.Fatalf("all entry headers and notes must be retained:\n%s", got)
