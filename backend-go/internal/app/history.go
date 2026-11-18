@@ -24,7 +24,11 @@ type historyReference struct {
 }
 
 type historyBlock struct {
-	ETag     string
+	// ETag is the block's validator: Base and the delivery sample it was read under.
+	ETag string
+	// Base is the part of the validator that describes the backup itself; the history
+	// message count is kept under it.
+	Base     string
 	Messages []webui.Message
 }
 
@@ -47,15 +51,17 @@ func (r *Resolver) ReadSessionHistory(ctx context.Context, reference, profile, i
 }
 
 // historyResponse answers the history route for a loaded session. The ETag comes from
-// file stamps alone, so a client that already holds the block gets 304 without the
-// backup being read and normalized.
+// file stamps and the delivery sample alone, so a client that already holds the block gets 304
+// without the backup being read and normalized. The delivery sample is taken here, before
+// anything is read, and is the one the returned block is tagged with.
 func (r *Resolver) historyResponse(ctx context.Context, config sessionfs.SessionConfig, ifNoneMatch string) (httpapi.CatalogResponse, error) {
-	if version, ok, err := r.historyVersion(config); err != nil {
+	delivery := r.deliverySample(config)
+	if version, ok, err := r.historyVersion(config, delivery); err != nil {
 		return httpapi.CatalogResponse{}, err
 	} else if ok && httpapi.ETagMatches(ifNoneMatch, `"`+version+`"`) {
 		return httpapi.CatalogResponse{ETag: `"` + version + `"`, NotModified: true}, nil
 	}
-	block, err := r.readHistoryBlock(ctx, config)
+	block, err := r.readHistoryBlock(ctx, config, delivery)
 	if err != nil {
 		return httpapi.CatalogResponse{}, err
 	}
@@ -69,6 +75,7 @@ func (r *Resolver) historyResponse(ctx context.Context, config sessionfs.Session
 	if httpapi.ETagMatches(ifNoneMatch, etag) {
 		return httpapi.CatalogResponse{ETag: etag, NotModified: true}, nil
 	}
+	r.newDeliveryProjection(config, "").apply(block.Messages)
 	messages := webui.CapMessages(r.attachSubagentSnapshots(ctx, config, block.Messages), r.catalog.MaxInlinePartBytes, nil)
 	if messages == nil {
 		messages = []webui.Message{}
@@ -98,13 +105,16 @@ func (r *Resolver) ReadSessionMessage(ctx context.Context, reference, profile, m
 		return nil, mapSessionError(err)
 	}
 	if cursor == nil {
-		block, err := r.readHistoryBlock(ctx, config)
+		// No validator is returned here, so the block is read under no delivery sample.
+		block, err := r.readHistoryBlock(ctx, config, "")
 		if err != nil {
 			return nil, err
 		}
 		for _, message := range block.Messages {
 			if message.ID == messageID {
-				return json.Marshal(r.attachSubagentSnapshots(ctx, config, []webui.Message{message})[0])
+				found := []webui.Message{message}
+				r.newDeliveryProjection(config, "").apply(found)
+				return json.Marshal(r.attachSubagentSnapshots(ctx, config, found)[0])
 			}
 		}
 		return nil, &httpapi.StatusError{Code: 404, Message: "message not found"}
@@ -125,7 +135,9 @@ func (r *Resolver) ReadSessionMessage(ctx context.Context, reference, profile, m
 				// images are fetched by this cursor.
 				message.Cursor = cursor
 			}
-			return json.Marshal(r.attachSubagentSnapshots(ctx, config, []webui.Message{message})[0])
+			found := []webui.Message{message}
+			r.newDeliveryProjection(config, "").apply(found)
+			return json.Marshal(r.attachSubagentSnapshots(ctx, config, found)[0])
 		}
 	}
 	return nil, &httpapi.StatusError{Code: 404, Message: "message not found"}
@@ -234,9 +246,10 @@ func (r *Resolver) readTurnRecords(ctx context.Context, config sessionfs.Session
 
 // readHistoryBlock reads and normalizes the history block. Its ETag is taken before the
 // backup is read: a backup replaced in between then yields a block newer than its ETag,
-// which the next request refetches, never an older block under the newer ETag.
-func (r *Resolver) readHistoryBlock(ctx context.Context, config sessionfs.SessionConfig) (historyBlock, error) {
-	etag, ok, err := r.historyVersion(config)
+// which the next request refetches, never an older block under the newer ETag. The delivery
+// sample is the caller's, taken even earlier, so the block is no older than it either.
+func (r *Resolver) readHistoryBlock(ctx context.Context, config sessionfs.SessionConfig, delivery string) (historyBlock, error) {
+	base, ok, err := r.historyBase(config)
 	if err != nil || !ok {
 		return historyBlock{}, err
 	}
@@ -248,14 +261,30 @@ func (r *Resolver) readHistoryBlock(ctx context.Context, config sessionfs.Sessio
 	if err != nil {
 		return historyBlock{}, err
 	}
-	return historyBlock{ETag: etag, Messages: messages}, nil
+	return historyBlock{ETag: historyETag(base, delivery), Base: base, Messages: messages}, nil
 }
 
-// historyVersion is the ETag of the history block, from the backup's stamp, the
+// historyVersion is the ETag of the history block for a delivery sample: historyBase and the
+// sample (see deliverySample), so a record published since the block was read changes it
+// even when no file of the backup did. ok is false when the session keeps no backup.
+func (r *Resolver) historyVersion(config sessionfs.SessionConfig, delivery string) (etag string, ok bool, err error) {
+	base, ok, err := r.historyBase(config)
+	if err != nil || !ok {
+		return "", ok, err
+	}
+	return historyETag(base, delivery), true, nil
+}
+
+func historyETag(base, delivery string) string {
+	return strings.Trim(makeETag(base+"|"+delivery), `"`)
+}
+
+// historyBase is what identifies the history block's backup, from the backup's stamp, the
 // transcript's identity, the turn count and the inline cap the block is served with (a
 // browser holding a block cut at another cap must refetch it); ok is false when the
-// session keeps no backup. It reads no record.
-func (r *Resolver) historyVersion(config sessionfs.SessionConfig) (etag string, ok bool, err error) {
+// session keeps no backup. It reads no record. The message count is kept under it, so a
+// delivery record never makes a snapshot read the backup just to refill a count.
+func (r *Resolver) historyBase(config sessionfs.SessionConfig) (base string, ok bool, err error) {
 	if config.BackupTurns <= 0 {
 		return "", false, nil
 	}
@@ -279,21 +308,23 @@ func (r *Resolver) historyVersion(config sessionfs.SessionConfig) (etag string, 
 	return strings.Trim(makeETag(key), `"`), true, nil
 }
 
-// historyReferenceFor is the snapshot's reference to the history block: its ETag and
-// message count. The count is kept with its ETag on the shared session, so a snapshot
-// reads the backup only after the backup or the transcript identity changed.
-func (r *Resolver) historyReferenceFor(ctx context.Context, config sessionfs.SessionConfig, shared *sharedSession) (*historyReference, error) {
-	etag, ok, err := r.historyVersion(config)
+// historyReferenceFor is the snapshot's reference to the history block: its ETag, for the
+// snapshot's own delivery sample, and message count. The count is kept with the block's base
+// on the shared session, so a snapshot reads the backup only after the backup or the
+// transcript identity changed.
+func (r *Resolver) historyReferenceFor(ctx context.Context, config sessionfs.SessionConfig, shared *sharedSession, delivery string) (*historyReference, error) {
+	base, ok, err := r.historyBase(config)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return &historyReference{}, nil
 	}
-	if count, hit := shared.cachedHistoryCount(etag); hit {
+	if count, hit := shared.cachedHistoryCount(base); hit {
+		etag := historyETag(base, delivery)
 		return &historyReference{ETag: &etag, Count: count}, nil
 	}
-	block, err := r.readHistoryBlock(ctx, config)
+	block, err := r.readHistoryBlock(ctx, config, delivery)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +332,7 @@ func (r *Resolver) historyReferenceFor(ctx context.Context, config sessionfs.Ses
 	if block.ETag != "" {
 		etagValue := block.ETag
 		reference.ETag = &etagValue
-		shared.keepHistoryCount(block.ETag, len(block.Messages))
+		shared.keepHistoryCount(block.Base, len(block.Messages))
 	}
 	return reference, nil
 }

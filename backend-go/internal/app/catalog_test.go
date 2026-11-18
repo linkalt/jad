@@ -69,7 +69,7 @@ func TestConditionalCatalogResponsesSkipTranscriptReads(t *testing.T) {
 	}
 
 	emptyRuns := httpapi.SessionRunSummaries{}
-	snapshotETag := sessionVersionForCatalog(location, config, resolver.catalog.MaxInlinePartBytes, emptyRuns)
+	snapshotETag := resolver.snapshotVersion(location, config, emptyRuns, resolver.deliverySample(config))
 	snapshot, err := resolver.ReadSessionSnapshot(ctx, location.Reference, "", httpapi.SnapshotOptions{}, snapshotETag, nil)
 	if err != nil {
 		t.Fatalf("conditional snapshot: %v", err)

@@ -149,6 +149,15 @@ type Resolver struct {
 	newPersistentSubagentManager func(native.SubagentManagerOptions) *native.SubagentManager
 	// openStore opens one transcript store; tests replace it to hold a build open.
 	openStore func(sessionfs.SessionConfig, transcript.TurnStoreOptions, transcript.DurabilityMode) (*sharedSession, error)
+
+	// deliveries is the publication revision of each transcript's delivery records, the
+	// validator half a directory stamp cannot give (deliveryRevisions).
+	deliveries deliveryRevisions
+	// deliveryStamp replaces fileStamp for the delivery directory in tests.
+	deliveryStamp func(path string) string
+	// afterDeliveryProjection, when set (a test), runs after each read's rows got their
+	// delivery and before the read's validators are finished.
+	afterDeliveryProjection func()
 }
 
 // errStoreForgotten is what a caller gets when its session was deleted while its transcript

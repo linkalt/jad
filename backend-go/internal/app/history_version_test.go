@@ -36,7 +36,7 @@ func TestHistoryRouteAnswersAMatchingETagWithoutReadingTheBackup(t *testing.T) {
 	if _, err := resolver.historyResponse(context.Background(), config, ""); err == nil {
 		t.Fatal("reading the unreadable backup did not fail")
 	}
-	version, ok, err := resolver.historyVersion(config)
+	version, ok, err := resolver.historyVersion(config, resolver.deliverySample(config))
 	if err != nil || !ok {
 		t.Fatalf("historyVersion = %q, %v, %v", version, ok, err)
 	}
@@ -71,13 +71,17 @@ func TestSnapshotHistoryReferenceKeepsTheCountWithItsETag(t *testing.T) {
 	config := historyTestConfig(t, historyUserLine)
 	resolver := &Resolver{}
 	shared := &sharedSession{}
-	first, err := resolver.historyReferenceFor(context.Background(), config, shared)
+	first, err := resolver.historyReferenceFor(context.Background(), config, shared, resolver.deliverySample(config))
 	if err != nil || first.ETag == nil || first.Count != 1 {
 		t.Fatalf("first reference = %+v, %v", first, err)
 	}
 	// A count kept under the current ETag is answered without a read.
-	shared.keepHistoryCount(*first.ETag, 42)
-	cached, err := resolver.historyReferenceFor(context.Background(), config, shared)
+	base, _, err := resolver.historyBase(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared.keepHistoryCount(base, 42)
+	cached, err := resolver.historyReferenceFor(context.Background(), config, shared, resolver.deliverySample(config))
 	if err != nil || cached.Count != 42 || cached.ETag == nil || *cached.ETag != *first.ETag {
 		t.Fatalf("cached reference = %+v, %v; want the kept count 42", cached, err)
 	}
@@ -85,7 +89,7 @@ func TestSnapshotHistoryReferenceKeepsTheCountWithItsETag(t *testing.T) {
 	if err := os.WriteFile(config.MessagesBackupPath, []byte(historyUserLine+historyUserLine), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	edited, err := resolver.historyReferenceFor(context.Background(), config, shared)
+	edited, err := resolver.historyReferenceFor(context.Background(), config, shared, resolver.deliverySample(config))
 	if err != nil || edited.Count != 2 || edited.ETag == nil || *edited.ETag == *first.ETag {
 		t.Fatalf("reference after an edit = %+v, %v; want 2 messages under a new ETag", edited, err)
 	}
@@ -93,7 +97,7 @@ func TestSnapshotHistoryReferenceKeepsTheCountWithItsETag(t *testing.T) {
 	if err := os.Remove(config.MessagesBackupPath); err != nil {
 		t.Fatal(err)
 	}
-	none, err := resolver.historyReferenceFor(context.Background(), config, shared)
+	none, err := resolver.historyReferenceFor(context.Background(), config, shared, resolver.deliverySample(config))
 	if err != nil || none.ETag != nil || none.Count != 0 {
 		t.Fatalf("reference without a backup = %+v, %v", none, err)
 	}
@@ -114,7 +118,7 @@ func TestHistoryETagChangesWithTheInlineCap(t *testing.T) {
 	if err != nil || again.NotModified || strings.Contains(string(again.Body), `"truncated"`) {
 		t.Fatalf("after the cap changed: %+v, %v; want the whole block, not 304", again, err)
 	}
-	snapshot, err := whole.historyReferenceFor(context.Background(), config, &sharedSession{})
+	snapshot, err := whole.historyReferenceFor(context.Background(), config, &sharedSession{}, whole.deliverySample(config))
 	if err != nil || snapshot.ETag == nil || `"`+*snapshot.ETag+`"` != again.ETag {
 		t.Fatalf("snapshot reference %+v, %v does not name the block the route serves (%s)", snapshot, err, again.ETag)
 	}

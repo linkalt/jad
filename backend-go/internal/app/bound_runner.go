@@ -459,7 +459,15 @@ func (r boundRunner) RecordDelivery(turnID string, at time.Time) (transcript.Del
 	if r.shared == nil || r.shared.store == nil {
 		return transcript.DeliveryResult{}, errors.New("bound session runner is not initialized")
 	}
-	return r.shared.store.RecordDelivery(turnID, at)
+	result, err := r.shared.store.RecordDelivery(turnID, at)
+	// A record that became visible moves the transcript's delivery revision, which every
+	// snapshot and history version carries. It also does so when the call reports only that
+	// the directory's durability is unconfirmed: the record is visible to readers either way.
+	// A repeat, a refused record and a failed write add nothing readers could see.
+	if result.Visible && !result.AlreadyRecorded && r.resolver != nil {
+		r.resolver.deliveries.advance(filepath.Clean(r.config.MessagesPath))
+	}
+	return result, err
 }
 
 // executePlanInput is the input of a run that carries out a plan: plan_mode.execute_prompt,

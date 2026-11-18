@@ -395,7 +395,11 @@ func (r *Resolver) ReadSessionSnapshot(ctx context.Context, reference, profile s
 	if runStates != nil {
 		runs = runStates.SessionRuns(location.Reference, config.Profile)
 	}
-	etag := sessionVersionForCatalog(location, config, r.catalog.MaxInlinePartBytes, runs)
+	// The delivery sample is taken once, before anything is read, and is the delivery part of
+	// both the early check and the final validator: no row built after this point can be
+	// tagged with a later delivery version than the one it was read under.
+	delivery := r.deliverySample(config)
+	etag := r.snapshotVersion(location, config, runs, delivery)
 	if httpapi.ETagMatches(ifNoneMatch, etag) {
 		return httpapi.CatalogResponse{ETag: etag, NotModified: true}, nil
 	}
@@ -408,7 +412,8 @@ func (r *Resolver) ReadSessionSnapshot(ctx context.Context, reference, profile s
 	if err != nil {
 		return httpapi.CatalogResponse{}, fmt.Errorf("read session transcript %q: %w", location.Reference, err)
 	}
-	messages, page, err := r.readMessagePage(ctx, config, shared.store, index, options)
+	projection := r.newDeliveryProjection(config, runningTurn(runs, config.Profile))
+	messages, page, err := r.readMessagePage(ctx, config, shared.store, index, options, projection)
 	if err != nil {
 		return httpapi.CatalogResponse{}, err
 	}
@@ -416,11 +421,11 @@ func (r *Resolver) ReadSessionSnapshot(ctx context.Context, reference, profile s
 	// history block, and a page does not restate it.
 	var historyRef *historyReference
 	if options.Before == nil {
-		if historyRef, err = r.historyReferenceFor(ctx, config, shared); err != nil {
+		if historyRef, err = r.historyReferenceFor(ctx, config, shared, delivery); err != nil {
 			return httpapi.CatalogResponse{}, err
 		}
 	}
-	etag = sessionVersionForCatalog(location, config, r.catalog.MaxInlinePartBytes, runs)
+	etag = r.snapshotVersion(location, config, runs, delivery)
 	item := makeSessionListRecord(location, config, index.turns, index.usage, runs)
 	body, err := makeSnapshotBody(item, messages, page, historyRef, shared.store.ReadRunErrors())
 	if err != nil {
@@ -429,7 +434,7 @@ func (r *Resolver) ReadSessionSnapshot(ctx context.Context, reference, profile s
 	return httpapi.CatalogResponse{Body: body, ETag: etag}, nil
 }
 
-func (r *Resolver) readMessagePage(ctx context.Context, config sessionfs.SessionConfig, store *transcript.TurnStore, index transcriptIndex, options httpapi.SnapshotOptions) ([]json.RawMessage, sessionPage, error) {
+func (r *Resolver) readMessagePage(ctx context.Context, config sessionfs.SessionConfig, store *transcript.TurnStore, index transcriptIndex, options httpapi.SnapshotOptions, projection *deliveryProjection) ([]json.RawMessage, sessionPage, error) {
 	page := sessionPage{Generation: index.generation}
 	messages := make([]json.RawMessage, 0)
 	beforeIndex := len(index.starts)
@@ -496,6 +501,7 @@ func (r *Resolver) readMessagePage(ctx context.Context, config sessionfs.Session
 	if err != nil {
 		return nil, sessionPage{}, err
 	}
+	projection.apply(normalized)
 	normalized = webui.CapMessages(r.attachSubagentSnapshots(ctx, config, normalized), r.catalog.MaxInlinePartBytes, nil)
 	messages = make([]json.RawMessage, 0, len(normalized))
 	for _, message := range normalized {
@@ -796,6 +802,13 @@ func sessionVersionForCatalog(location sessionfs.Location, config sessionfs.Sess
 		fmt.Sprint(maxInlinePartBytes),
 		string(runState),
 	}, "|"))
+}
+
+// snapshotVersion is the snapshot's validator: the list's version of the session plus the
+// delivery sample the snapshot's rows were read under. It is for the snapshot route only; the
+// session list does not carry delivery.
+func (r *Resolver) snapshotVersion(location sessionfs.Location, config sessionfs.SessionConfig, runs httpapi.SessionRunSummaries, delivery string) string {
+	return makeETag(sessionVersionForCatalog(location, config, r.catalog.MaxInlinePartBytes, runs) + "|" + delivery)
 }
 
 func sessionVersionForLocation(location sessionfs.Location, config sessionfs.SessionConfig) string {
