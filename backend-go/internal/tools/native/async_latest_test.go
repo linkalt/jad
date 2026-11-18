@@ -48,7 +48,18 @@ type latestFixture struct{ execAsyncFixture }
 
 func newLatestFixture(t *testing.T) latestFixture {
 	t.Helper()
-	f := newExecAsyncFixture(t)
+	return newLatestFixtureOn(t, newExecAsyncFixture(t))
+}
+
+// newShortBlockLatestFixture is newLatestFixture over newShortBlockExecFixture, for the test
+// whose short positive block_ms must expire into a handle.
+func newShortBlockLatestFixture(t *testing.T) latestFixture {
+	t.Helper()
+	return newLatestFixtureOn(t, newShortBlockExecFixture(t))
+}
+
+func newLatestFixtureOn(t *testing.T, f execAsyncFixture) latestFixture {
+	t.Helper()
 	settings := execTestSettings()
 	settings.Child = bashTestSettings(t, f.root)
 	settings.Child.TimeoutMs, settings.Child.MaxTimeoutMs = 20_000, 30_000
@@ -146,7 +157,7 @@ func TestLatestCutsTheFrontWithAMarkerAndStripsControlCodes(t *testing.T) {
 }
 
 func TestLatestStartToolReturnsTheBlockAndWaitContinuesFromIt(t *testing.T) {
-	f := newLatestFixture(t)
+	f := newShortBlockLatestFixture(t)
 	out := f.run(t, "s1", `{"lang":"bash","code":"echo early; sleep 30","block_ms":300}`)
 	id := execRunIDOf(t, out)
 	if !strings.Contains(execField(out, "latest"), "early") {
@@ -235,7 +246,7 @@ func (d *fakeLatestDriver) latest(id string, _ latestInfo, prev any, _ asyncmgr.
 }
 
 func TestLatestForExecAndToolSmithHandles(t *testing.T) {
-	f := newExecAsyncFixture(t)
+	f := newShortBlockExecFixture(t)
 	started := f.run(t, "s1", `{"code":"echo exec-early; sleep 30","block_ms":400}`)
 	id := execRunIDOf(t, started)
 	if !strings.Contains(execField(started, "latest"), "exec-early") {

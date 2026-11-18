@@ -202,7 +202,7 @@ func TestExecHandleSurvivesTheCallIsStoppedByAsyncStopAndByTheOwnerFanOut(t *tes
 func TestExecHandleFoundRunningAfterARestartIsLost(t *testing.T) {
 	f := newExecAsyncFixture(t)
 	id := execRunIDOf(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
-	second, err := NewAsyncHost(f.host.dir, shortBlockConfig(), nil)
+	second, err := NewAsyncHost(f.host.dir, asyncmgr.DefaultConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestExecSchemaAndDescriptionOfferBlockMs(t *testing.T) {
 // are written after that.
 func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	root := t.TempDir()
-	cfg := shortBlockConfig()
+	cfg := asyncmgr.DefaultConfig()
 	cfg.StopWaitMs = 200
 	host, err := NewAsyncHost(filepath.Join(root, ".async"), cfg, nil)
 	if err != nil {

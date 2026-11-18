@@ -113,7 +113,7 @@ func TestSubagentSlowChildReturnsARunIdAndKeepsRunning(t *testing.T) {
 func TestSubagentAsyncWaitNeverStartsASecondChild(t *testing.T) {
 	release := make(chan struct{})
 	launcher := blockedLauncher(release, nil)
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
 	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":10}`))
 	for range 3 {
 		asyncCall(t, catalog, `{"action":"status","id":"`+id+`"}`)
