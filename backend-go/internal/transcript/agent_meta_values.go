@@ -2,13 +2,14 @@ package transcript
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
 
 const (
 	// MetaSettings is the MetaField sub-key holding a SettingsMeta: the settings that were
-	// requested (or, for a historical prepared_primary scope, prepared) for the turn an
+	// requested, or the primary selection locked (prepared_primary scope) for the turn an
 	// initiating user batch started. A hint for display and diagnosis only.
 	MetaSettings = "settings"
 	// MetaUI is the MetaField sub-key holding a UIMeta: correlation hints for the web UI.
@@ -22,6 +23,10 @@ const (
 	MetaVersion = 1
 	// ClientMessageIDMaxBytes bounds a client correlation token (ValidClientMessageID).
 	ClientMessageIDMaxBytes = 128
+	// MetaProviderMaxBytes and MetaModelMaxBytes bound the provider and model identifiers of
+	// a locked primary selection (validMetaProvider, validMetaModel).
+	MetaProviderMaxBytes = 64
+	MetaModelMaxBytes    = 256
 
 	metaVersionKey       = "version"
 	metaScopeKey         = "scope"
@@ -29,13 +34,16 @@ const (
 	metaReasoningKey     = "reasoning"
 	metaEffortKey        = "effort"
 	metaModeKey          = "mode"
+	metaProviderKey      = "provider"
+	metaModelKey         = "model"
 	metaTurnIDKey        = "turn_id"
 	metaClientMessageKey = "client_message_id"
 	metaKindKey          = "kind"
 )
 
 // MetaScope says what the values of a SettingsMeta describe. Neither scope means the model
-// that actually answered.
+// that actually answered: requested is what the caller asked for, prepared_primary is the
+// primary selection of the turn (the model tried first, before any fallback).
 type MetaScope string
 
 const (
@@ -64,11 +72,22 @@ const (
 // SettingsMeta is version 1 of MetaSettings. An empty string is a value that is not known
 // and is neither written nor read: ReasoningEffort "" means the effort was not explicitly
 // selected (a provider default), which is different from an explicit "none".
+//
+// Provider and Model are the locked primary selection: the provider and the resolved model
+// ID the turn selected first. They are an additive pair under MetaScopePreparedPrimary only
+// and are written and read both or neither, each as a bounded identifier (validMetaProvider,
+// validMetaModel). A pair does not prove which model answered, since a fallback may. They are
+// never inferred from ModelRef, from the scope alone or from historical provider, modelid
+// or path fields; a pair that is partial, invalid or outside that scope is empty here. When
+// the pair is valid and ModelRef equals Model, the writer omits model_ref and the reader
+// leaves ModelRef empty (a selector is a distinct diagnostic, not a copy of the identity).
 type SettingsMeta struct {
 	Scope           MetaScope
 	ModelRef        string
 	ReasoningEffort string
 	Mode            MetaMode
+	Provider        string
+	Model           string
 }
 
 // UIMeta is version 1 of MetaUI. An empty field is not known and is neither written nor read.
@@ -177,7 +196,8 @@ func versionedFields(raw []byte) []jsonField {
 
 // decodeSettingsMeta reads a settings sub-object: absent without a supported version and a
 // known scope. Any other known field with a wrong type or value is left out on its own;
-// unknown fields are ignored.
+// unknown fields are ignored. The locked provider and model pair is read only under
+// prepared_primary and only whole (decodePreparedIdentity).
 func decodeSettingsMeta(raw []byte) *SettingsMeta {
 	fields := versionedFields(raw)
 	if fields == nil {
@@ -204,7 +224,23 @@ func decodeSettingsMeta(raw []byte) *SettingsMeta {
 			settings.Mode = MetaMode(mode)
 		}
 	}
+	if settings.Scope == MetaScopePreparedPrimary {
+		settings.Provider, settings.Model = decodePreparedIdentity(fields)
+	}
 	return &settings
+}
+
+// decodePreparedIdentity reads the locked primary pair of a prepared_primary settings
+// object: both a valid provider and a valid model, or neither.
+func decodePreparedIdentity(fields []jsonField) (provider, model string) {
+	providerRaw, _ := fieldValue(fields, metaProviderKey)
+	modelRaw, _ := fieldValue(fields, metaModelKey)
+	provider, providerOK := metaString(providerRaw)
+	model, modelOK := metaString(modelRaw)
+	if !providerOK || !modelOK || !validMetaProvider(provider) || !validMetaModel(model) {
+		return "", ""
+	}
+	return provider, model
 }
 
 // decodeUIMeta reads a ui sub-object: absent without a supported version. Each known field
@@ -243,6 +279,56 @@ func metaString(raw []byte) (string, bool) {
 	return value, true
 }
 
+// validMetaProvider reports whether value is a conventional provider token: 1 to
+// MetaProviderMaxBytes bytes of ASCII letters and digits, starting with one, with only '.',
+// '_' and '-' besides. A URL, path, whitespace and control byte is not one.
+func validMetaProvider(value string) bool {
+	if value == "" || len(value) > MetaProviderMaxBytes || !metaAlnum(value[0]) {
+		return false
+	}
+	for index := 1; index < len(value); index++ {
+		if c := value[index]; !metaAlnum(c) && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// validMetaModel reports whether value is a model ID, namespaced ones included: 1 to
+// MetaModelMaxBytes bytes of ASCII letters and digits, starting with one, with only '.', '_',
+// '-', '+', ':' and '/' besides. '/' separates non-empty segments, none of them "." or "..",
+// so an absolute or traversal path, a URL ("//") and a Windows drive path never qualify.
+func validMetaModel(value string) bool {
+	if value == "" || len(value) > MetaModelMaxBytes || !metaAlnum(value[0]) {
+		return false
+	}
+	for index := 1; index < len(value); index++ {
+		switch c := value[index]; {
+		case metaAlnum(c), c == '.', c == '_', c == '-', c == '+', c == ':', c == '/':
+		default:
+			return false
+		}
+	}
+	if len(value) >= 3 && value[1] == ':' && value[2] == '/' {
+		return false // a drive path
+	}
+	for start := 0; start <= len(value); {
+		end := strings.IndexByte(value[start:], '/')
+		if end < 0 {
+			end = len(value) - start
+		}
+		if segment := value[start : start+end]; segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+		start += end + 1
+	}
+	return true
+}
+
+func metaAlnum(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
 func validMetaMode(mode MetaMode) bool { return mode == MetaModeNormal || mode == MetaModePlan }
 
 func validMetaKind(kind MetaKind) bool {
@@ -258,9 +344,11 @@ func validMetaKind(kind MetaKind) bool {
 // whole, never shortened, in the order of priority stored_at, ui, settings: a part that does
 // not fit with the ones before it is left out, and a later part that still fits is kept. A
 // known value that cannot be stored truthfully (empty, not UTF-8, longer than the cap before
-// encoding, an unknown enum or an invalid client token) is left out on its own; settings
-// without a known scope, and ui with no known field, are left out whole. It never fails:
-// metadata is optional. maxBytes of zero or less means DefaultMetaMaxBytes, and it is never
+// encoding, an unknown enum or an invalid client token) is left out on its own, and a
+// provider and model pair that is partial, invalid or not under prepared_primary is left
+// out as a pair without touching the rest of the settings; settings without a known scope,
+// and ui with no known field, are left out whole. It never fails: metadata is optional.
+// maxBytes of zero or less means DefaultMetaMaxBytes, and it is never
 // above MetaEnvelopeMaxBytes. With only storedAt and a positive maxBytes it writes what
 // encodeMeta writes.
 func encodeRecordMeta(storedAt string, ui *UIMeta, settings *SettingsMeta, maxBytes int) []byte {
@@ -312,7 +400,10 @@ func encodeSettingsMeta(settings *SettingsMeta, maxBytes int) []byte {
 		{key: metaVersionKey, value: []byte("1")},
 		{key: metaScopeKey, value: appendJSONString(nil, string(settings.Scope))},
 	}
-	if value, ok := encodableMetaString(settings.ModelRef, maxBytes); ok {
+	// A valid locked pair is written whole, after mode; model_ref then keeps only a selector
+	// that differs from the model ID.
+	locked := settings.Scope == MetaScopePreparedPrimary && validMetaProvider(settings.Provider) && validMetaModel(settings.Model)
+	if value, ok := encodableMetaString(settings.ModelRef, maxBytes); ok && !(locked && value == settings.Model) {
 		fields = append(fields, jsonField{key: metaModelRefKey, value: appendJSONString(nil, value)})
 	}
 	if value, ok := encodableMetaString(settings.ReasoningEffort, maxBytes); ok {
@@ -320,6 +411,11 @@ func encodeSettingsMeta(settings *SettingsMeta, maxBytes int) []byte {
 	}
 	if validMetaMode(settings.Mode) {
 		fields = append(fields, jsonField{key: metaModeKey, value: appendJSONString(nil, string(settings.Mode))})
+	}
+	if locked {
+		fields = append(fields,
+			jsonField{key: metaProviderKey, value: appendJSONString(nil, settings.Provider)},
+			jsonField{key: metaModelKey, value: appendJSONString(nil, settings.Model)})
 	}
 	return encodeJSONObject(fields)
 }
