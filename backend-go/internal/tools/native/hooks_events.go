@@ -39,7 +39,7 @@ type toolEventPayload struct {
 // returns an error runs no post_tool command. It wraps Execute and ExecuteOutput alike, so
 // native and MCP tools are covered. It runs just before the call itself.
 func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEnv string) tools.Tool {
-	if !hooks.ToolEventsActive() {
+	if !hooks.ToolEventsActive() || (tool.Execute == nil && tool.ExecuteResult == nil && tool.ExecuteOutput == nil) {
 		return tool
 	}
 	pre := toolEventHooksFor(hooks.PreTool, tool.Definition)
@@ -89,7 +89,11 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 			}
 			preReport, blockedBy, arguments, execution := firePre(ctx, arguments, execution)
 			if blockedBy != "" {
-				return blockedResult(execution.CallID, tool.Definition.Name, blockedBy, preReport), nil
+				res := blockedResult(execution.CallID, tool.Definition.Name, blockedBy, preReport)
+				if execution.MetaSink != nil {
+					*execution.MetaSink = res.Meta
+				}
+				return tools.Render(execution.ResultFormat, execution.CallID, res)
 			}
 			result, err := inner(ctx, arguments, execution)
 			if err != nil {
@@ -100,7 +104,44 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 			if report == "" {
 				return result, nil
 			}
+			if execution.ResultFormat == tools.ResultFormatV2 && resultStatus(result) == "" {
+				return tools.Render(tools.ResultFormatV2, execution.CallID, tools.Result{
+					Body:        result,
+					PreRendered: true,
+					Notes:       []string{report},
+				})
+			}
 			return tools.AppendContent(result, tools.Content{Text: report})
+		}
+	}
+	if inner := tool.ExecuteResult; inner != nil {
+		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+			if delegating(arguments) {
+				return inner(ctx, arguments, execution)
+			}
+			preReport, blockedBy, arguments, execution := firePre(ctx, arguments, execution)
+			if blockedBy != "" {
+				return blockedResult(execution.CallID, tool.Definition.Name, blockedBy, preReport), nil
+			}
+			res, err := inner(ctx, arguments, execution)
+			if err != nil {
+				return res, err
+			}
+			var postReport string
+			if len(post) > 0 {
+				rendered, renderErr := tools.Render(execution.ResultFormat, execution.CallID, res)
+				if renderErr != nil {
+					return tools.Result{}, renderErr
+				}
+				postReport, _ = fire(ctx, hookEventPostTool, post, arguments, execution, rendered)
+			}
+			report := joinHookReports(preReport, postReport)
+			if report == "" {
+				return res, nil
+			}
+			res.Notes = append(res.Notes, report)
+			res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: report})
+			return res, nil
 		}
 	}
 	if inner := tool.ExecuteOutput; inner != nil {
@@ -110,7 +151,18 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 			}
 			preReport, blockedBy, arguments, execution := firePre(ctx, arguments, execution)
 			if blockedBy != "" {
-				return json.Marshal(blockedResult(execution.CallID, tool.Definition.Name, blockedBy, preReport))
+				res := blockedResult(execution.CallID, tool.Definition.Name, blockedBy, preReport)
+				if execution.MetaSink != nil {
+					*execution.MetaSink = res.Meta
+				}
+				text, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+				if err != nil {
+					return nil, err
+				}
+				if execution.ResultFormat == tools.ResultFormatV2 {
+					return tools.MarshalJSON(text)
+				}
+				return json.Marshal(text)
 			}
 			output, err := inner(ctx, arguments, execution)
 			if err != nil {
@@ -121,7 +173,7 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 			if report == "" {
 				return output, nil
 			}
-			return appendOutputText(output, report), nil
+			return appendOutputText(execution.ResultFormat, execution.CallID, output, report), nil
 		}
 	}
 	return tool
@@ -161,8 +213,8 @@ func joinHookReports(reports ...string) string {
 
 // blockedResult is the result of a call a blocking pre_tool command stopped: the same
 // "blocked" envelope an unapproved call gets, with the hooks' report as its content.
-func blockedResult(callID, toolName, hookName, report string) string {
-	result, err := tools.RenderToolResult(tools.ResultOptions{
+func blockedResult(callID, toolName, hookName, report string) tools.Result {
+	opts := tools.ResultOptions{
 		ID:      callID,
 		Status:  tools.StatusBlocked,
 		Summary: "Not run: pre_tool hook " + hookName + " blocked this call.",
@@ -173,11 +225,19 @@ func blockedResult(callID, toolName, hookName, report string) string {
 			{Key: "hook", Value: hookName},
 		},
 		Content: &tools.Content{Text: report},
-	})
-	if err != nil {
-		return ""
 	}
-	return result
+	return tools.Result{
+		Error: "blocked_by_hook",
+		Head:  []tools.Information{{Key: "hook", Value: hookName}},
+		Body:  report,
+		Meta: tools.ToolMeta{
+			V:      1,
+			OK:     false,
+			Code:   "blocked_by_hook",
+			Status: tools.StatusBlocked,
+		},
+		V1: &opts,
+	}
 }
 
 // rewrittenArguments are the arguments a pre_tool rewrite command gave, decoded and as JSON.
@@ -346,10 +406,25 @@ func outputResultText(output json.RawMessage) string {
 // appendOutputText adds a hook report to a tool output: as a content section to an output that is
 // a text (load_tool's), and as a text part to one that is a list of parts. Any other shape is
 // returned as it was, so a report can never corrupt an output.
-func appendOutputText(output json.RawMessage, text string) json.RawMessage {
+func appendOutputText(format tools.ResultFormat, callID string, output json.RawMessage, text string) json.RawMessage {
 	// A tool whose output value is a text (load_tool) gets the report the way a text tool does.
 	var result string
 	if json.Unmarshal(output, &result) == nil {
+		if format == tools.ResultFormatV2 && resultStatus(result) == "" {
+			appended, err := tools.Render(tools.ResultFormatV2, callID, tools.Result{
+				Body:        result,
+				PreRendered: true,
+				Notes:       []string{text},
+			})
+			if err != nil {
+				return output
+			}
+			encoded, err := tools.MarshalJSON(appended)
+			if err != nil {
+				return output
+			}
+			return encoded
+		}
 		appended, err := tools.AppendContent(result, tools.Content{Text: text})
 		if err != nil {
 			return output

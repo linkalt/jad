@@ -25,41 +25,67 @@ type fileStamp struct {
 // did. A call nobody listens to (no OnFileChange) is not scanned. A scan that reaches
 // hooks.shell_scan_max_files reports nothing and says so in the result.
 func WithShellChangeScan(tool tools.Tool, hooks sessionfs.HooksSettings) tools.Tool {
-	if !hooks.ShellScanActive() || tool.Execute == nil {
+	if !hooks.ShellScanActive() || (tool.Execute == nil && tool.ExecuteResult == nil) {
 		return tool
 	}
-	inner := tool.Execute
-	tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-		if execution.OnFileChange == nil || execution.WorkspaceRoot == "" {
-			return inner(ctx, arguments, execution)
+	if inner := tool.Execute; inner != nil {
+		tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+			if execution.OnFileChange == nil || execution.WorkspaceRoot == "" {
+				return inner(ctx, arguments, execution)
+			}
+			// An overlay run's files are read through its holder (viewPath).
+			before, complete := scanWorkspaceFiles(viewPath(execution.WorkspaceRoot), hooks)
+			result, err := inner(ctx, arguments, execution)
+			if err != nil {
+				return result, err
+			}
+			if note := finishShellChangeScan(before, complete, execution, hooks); note != "" {
+				return appendShellScanNote(result, note)
+			}
+			return result, nil
 		}
-		// An overlay run's files are read through its holder (viewPath).
-		before, complete := scanWorkspaceFiles(viewPath(execution.WorkspaceRoot), hooks)
-		result, err := inner(ctx, arguments, execution)
-		if err != nil {
-			return result, err
+	}
+	if inner := tool.ExecuteResult; inner != nil {
+		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+			if execution.OnFileChange == nil || execution.WorkspaceRoot == "" {
+				return inner(ctx, arguments, execution)
+			}
+			// An overlay run's files are read through its holder (viewPath).
+			before, complete := scanWorkspaceFiles(viewPath(execution.WorkspaceRoot), hooks)
+			res, err := inner(ctx, arguments, execution)
+			if err != nil {
+				return res, err
+			}
+			if note := finishShellChangeScan(before, complete, execution, hooks); note != "" {
+				res.Notes = append(res.Notes, note)
+				res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: note})
+			}
+			return res, nil
 		}
-		if !complete {
-			return appendShellScanNote(result, fmt.Sprintf("Changed files were not looked for: the workspace holds more than %d files (hooks.shell_scan_max_files).", hooks.ShellScanMaxFiles))
-		}
-		after, complete := scanWorkspaceFiles(viewPath(execution.WorkspaceRoot), hooks)
-		if !complete {
-			return appendShellScanNote(result, fmt.Sprintf("Changed files were not looked for: the workspace holds more than %d files (hooks.shell_scan_max_files).", hooks.ShellScanMaxFiles))
-		}
-		changes := diffWorkspaceFiles(before, after)
-		reported := changes
-		if int64(len(reported)) > hooks.ShellMaxChangedFiles {
-			reported = reported[:hooks.ShellMaxChangedFiles]
-		}
-		for _, change := range reported {
-			execution.OnFileChange(change.path, change.action)
-		}
-		if len(reported) < len(changes) {
-			return appendShellScanNote(result, fmt.Sprintf("The call changed %d files; only the first %d were reported (hooks.shell_max_changed_files).", len(changes), len(reported)))
-		}
-		return result, nil
 	}
 	return tool
+}
+
+func finishShellChangeScan(before map[string]fileStamp, beforeComplete bool, execution tools.ExecutionContext, hooks sessionfs.HooksSettings) string {
+	if !beforeComplete {
+		return fmt.Sprintf("Changed files were not looked for: the workspace holds more than %d files (hooks.shell_scan_max_files).", hooks.ShellScanMaxFiles)
+	}
+	after, complete := scanWorkspaceFiles(viewPath(execution.WorkspaceRoot), hooks)
+	if !complete {
+		return fmt.Sprintf("Changed files were not looked for: the workspace holds more than %d files (hooks.shell_scan_max_files).", hooks.ShellScanMaxFiles)
+	}
+	changes := diffWorkspaceFiles(before, after)
+	reported := changes
+	if int64(len(reported)) > hooks.ShellMaxChangedFiles {
+		reported = reported[:hooks.ShellMaxChangedFiles]
+	}
+	for _, change := range reported {
+		execution.OnFileChange(change.path, change.action)
+	}
+	if len(reported) < len(changes) {
+		return fmt.Sprintf("The call changed %d files; only the first %d were reported (hooks.shell_max_changed_files).", len(changes), len(reported))
+	}
+	return ""
 }
 
 type fileChange struct {

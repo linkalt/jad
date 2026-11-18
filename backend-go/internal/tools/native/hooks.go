@@ -20,37 +20,63 @@ import (
 // a failed call, a rejected path and an unchanged file do not. The check never changes
 // the status of the call; its outcome is text for the model.
 func WithPostEditHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEnv string) tools.Tool {
-	if !hooks.PostEditActive() {
+	if !hooks.PostEditActive() || (tool.Execute == nil && tool.ExecuteResult == nil) {
 		return tool
 	}
-	inner := tool.Execute
-	tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-		// apply_patch changes several files in one call; each changed (not deleted) file is
-		// checked once, in the order it was changed.
-		var changed []string
+	captureChanged := func(execution tools.ExecutionContext, changed *[]string) tools.ExecutionContext {
 		outer := execution.OnFileChange
 		execution.OnFileChange = func(path, action string) {
-			if action != "deleted" && !slices.Contains(changed, path) {
-				changed = append(changed, path)
+			if action != "deleted" && !slices.Contains(*changed, path) {
+				*changed = append(*changed, path)
 			}
 			if outer != nil {
 				outer(path, action)
 			}
 		}
-		result, err := inner(ctx, arguments, execution)
-		if err != nil || len(changed) == 0 {
-			return result, err
-		}
+		return execution
+	}
+	collectReports := func(ctx context.Context, execution tools.ExecutionContext, changed []string) string {
 		var reports []string
 		for _, path := range changed {
 			if report := runPostEditHooks(ctx, hooks, apiKeyEnv, execution, path); report != "" {
 				reports = append(reports, report)
 			}
 		}
-		if len(reports) == 0 {
-			return result, nil
+		return strings.Join(reports, "\n")
+	}
+	if inner := tool.Execute; inner != nil {
+		tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+			// apply_patch changes several files in one call; each changed (not deleted) file is
+			// checked once, in the order it was changed.
+			var changed []string
+			execution = captureChanged(execution, &changed)
+			result, err := inner(ctx, arguments, execution)
+			if err != nil || len(changed) == 0 {
+				return result, err
+			}
+			report := collectReports(ctx, execution, changed)
+			if report == "" {
+				return result, nil
+			}
+			return tools.AppendContent(result, tools.Content{Text: report})
 		}
-		return tools.AppendContent(result, tools.Content{Text: strings.Join(reports, "\n")})
+	}
+	if inner := tool.ExecuteResult; inner != nil {
+		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+			var changed []string
+			execution = captureChanged(execution, &changed)
+			res, err := inner(ctx, arguments, execution)
+			if err != nil || len(changed) == 0 {
+				return res, err
+			}
+			report := collectReports(ctx, execution, changed)
+			if report == "" {
+				return res, nil
+			}
+			res.Notes = append(res.Notes, report)
+			res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: report})
+			return res, nil
+		}
 	}
 	return tool
 }
