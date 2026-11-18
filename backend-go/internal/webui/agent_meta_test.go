@@ -572,12 +572,57 @@ func TestProjectUserSettingsRequiresPreparedScopeAndWholePair(t *testing.T) {
 		"provider only":   {&transcript.SettingsMeta{Scope: prepared, Provider: "openai"}, false},
 		"model only":      {&transcript.SettingsMeta{Scope: prepared, Model: "gpt-5"}, false},
 	} {
-		got := projectUserSettings(tc.in)
+		got := ProjectUserSettings(tc.in)
 		if got == nil || (got.Provider != "" && got.Model != "") != tc.pair || (!tc.pair && (got.Provider != "" || got.Model != "")) {
 			t.Fatalf("%s: %+v, want pair=%v", name, got, tc.pair)
 		}
 	}
-	if projectUserSettings(nil) != nil {
+	if ProjectUserSettings(nil) != nil {
 		t.Fatal("nil settings project")
+	}
+}
+
+// The effort bound applies to a complete pair only; a row without one projects as before.
+func TestProjectUserSettingsBoundsTheEffortOfACompletePairOnly(t *testing.T) {
+	prepared := transcript.MetaScopePreparedPrimary
+	long := strings.Repeat("e", MaxUserEffortBytes+1)
+	for name, tc := range map[string]struct {
+		effort string
+		want   string // "" means no reasoning
+	}{
+		"explicit none":       {"none", "none"},
+		"dots and dashes":     {"xhigh-2.5_a", "xhigh-2.5_a"},
+		"empty":               {"", ""},
+		"longest allowed":     {strings.Repeat("e", MaxUserEffortBytes), strings.Repeat("e", MaxUserEffortBytes)},
+		"one byte over":       {long, ""},
+		"space":               {"high effort", ""},
+		"non-ascii":           {"h\u00efgh", ""},
+		"slash":               {"a/b", ""},
+		"newline":             {"high\n", ""},
+		"huge but admissible": {strings.Repeat("e", 3000), ""},
+	} {
+		got := ProjectUserSettings(&transcript.SettingsMeta{Scope: prepared, Provider: "openai", Model: "gpt-5", ReasoningEffort: tc.effort})
+		if got == nil || got.Provider != "openai" || got.Model != "gpt-5" {
+			t.Fatalf("%s: pair lost: %+v", name, got)
+		}
+		if tc.want == "" && got.Reasoning != nil || tc.want != "" && (got.Reasoning == nil || got.Reasoning.Effort != tc.want) {
+			t.Fatalf("%s: reasoning = %+v, want %q", name, got.Reasoning, tc.want)
+		}
+	}
+	for name, in := range map[string]*transcript.SettingsMeta{
+		"requested":        {Scope: transcript.MetaScopeRequested, ReasoningEffort: long},
+		"prepared no pair": {Scope: prepared, ReasoningEffort: long},
+		"half pair":        {Scope: prepared, Provider: "openai", ReasoningEffort: long},
+	} {
+		got := ProjectUserSettings(in)
+		if got == nil || got.Reasoning == nil || got.Reasoning.Effort != long || got.Provider != "" || got.Model != "" {
+			t.Fatalf("%s changed: %+v", name, got)
+		}
+	}
+}
+
+func TestWireEffortRequiresANonemptyBoundedToken(t *testing.T) {
+	if wireEffort("") || !wireEffort("none") || wireEffort("a b") || wireEffort(strings.Repeat("a", MaxUserEffortBytes+1)) {
+		t.Fatal("wireEffort does not follow the token rule")
 	}
 }

@@ -94,7 +94,7 @@ type MessageSettingsReasoning struct {
 
 // MessageSettings holds the allowlisted per-turn settings projection from __agent_meta.settings.
 // Local provenance fields (model_ref, profile, model_path, modelid, app_version) are
-// intentionally omitted; provider and model appear only on user rows via projectUserSettings.
+// intentionally omitted; provider and model appear only on user rows via ProjectUserSettings.
 type MessageSettings struct {
 	Version   int                       `json:"version"`
 	Scope     string                    `json:"scope"`

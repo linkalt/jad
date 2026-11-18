@@ -8,6 +8,7 @@ import (
 	"jad/backend-go/internal/logging"
 	"jad/backend-go/internal/session"
 	"jad/backend-go/internal/transcript"
+	"jad/backend-go/internal/webui"
 )
 
 type inputAcceptedPayload struct {
@@ -15,6 +16,10 @@ type inputAcceptedPayload struct {
 	HasMessage      bool   `json:"has_message"`
 	MessageID       string `json:"message_id,omitempty"`
 	ClientMessageID string `json:"client_message_id,omitempty"`
+	// Settings is the admitted locked primary selection of the visible user message, the
+	// canonical projection of that record. It is present only with message_id and a whole
+	// provider and model pair; any other marker keeps its keys unchanged.
+	Settings *webui.MessageSettings `json:"settings,omitempty"`
 }
 
 type steerAppendMarker struct {
@@ -69,14 +74,20 @@ func sanitizeSteerSequence(sequence uint64) uint64 {
 
 func buildInputAcceptedPayload(turnID, clientMessageID string, input session.PersistedInput) inputAcceptedPayload {
 	var messageID string
+	var settings *webui.MessageSettings
 	if input.HasMessage {
 		messageID = fmt.Sprintf("session-user-o%d", input.MessageOffset)
+		// Only the admitted read-back of the append is used, never a requested or prepared offer.
+		if projected := webui.ProjectUserSettings(&input.Settings); projected != nil && projected.Provider != "" {
+			settings = projected
+		}
 	}
 	return inputAcceptedPayload{
 		TurnID:          turnID,
 		HasMessage:      input.HasMessage,
 		MessageID:       messageID,
 		ClientMessageID: sanitizeClientMessageID(clientMessageID),
+		Settings:        settings,
 	}
 }
 
