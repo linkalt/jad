@@ -53,9 +53,28 @@ func (f pathFailure) render(callID string) string {
 	return tools.ExecutionError(callID, f.status, f.code, f.summary, f.information...)
 }
 
+func (f pathFailure) result(requestedPath string) tools.Result {
+	if f.ok() {
+		return tools.Result{}
+	}
+	res := tools.ExecutionErrorResult("", f.status, f.code, f.summary, f.information...)
+	for _, info := range f.information {
+		if info.Key == "path" {
+			res.Head = []tools.Information{{Key: "path", Value: requestedPath}}
+			break
+		}
+	}
+	return res
+}
+
 func resolveExistingTarget(requestedPath, workspaceRoot string, policy sessionfs.NativePathPolicy, callID string) (resolvedTarget, string) {
 	target, failure := resolveExistingTargetFailure(requestedPath, workspaceRoot, policy)
 	return target, failure.render(callID)
+}
+
+func resolveExistingTargetResult(requestedPath, workspaceRoot string, policy sessionfs.NativePathPolicy) (resolvedTarget, tools.Result, bool) {
+	target, failure := resolveExistingTargetFailure(requestedPath, workspaceRoot, policy)
+	return target, failure.result(requestedPath), failure.ok()
 }
 
 func resolveExistingTargetFailure(requestedPath, workspaceRoot string, policy sessionfs.NativePathPolicy) (resolvedTarget, pathFailure) {

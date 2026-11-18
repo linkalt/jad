@@ -174,9 +174,9 @@ type libraryListing struct {
 	maxResults     int64
 }
 
-// renderLibraryListing is the shared shape of the two listings: the legend, the entries, the
-// problems block capped at list_max_results, the truncation information and the result envelope.
-func renderLibraryListing(listing libraryListing) string {
+// libraryListingResult builds the shared Result for the two listings: the legend, the entries,
+// the problems block capped at list_max_results, v1 truncation information, and v2 cut/shown head.
+func libraryListingResult(listing libraryListing) tools.Result {
 	shownProblems := listing.problems
 	if int64(len(shownProblems)) > listing.maxResults {
 		shownProblems = shownProblems[:listing.maxResults]
@@ -198,17 +198,37 @@ func renderLibraryListing(listing libraryListing) string {
 			lines = append(lines, fmt.Sprintf("- …and %d more", hidden))
 		}
 	}
-	options := tools.ResultOptions{ID: listing.callID, Status: tools.StatusOK, Summary: listing.summary}
+	body := ""
+	if len(lines) > 0 {
+		body = strings.Join(lines, "\n")
+	}
+	options := tools.ResultOptions{Status: tools.StatusOK, Summary: listing.summary}
+	var head []tools.Information
 	if listing.shown < listing.matched || listing.scanned < listing.files {
+		shownCut := libraryShownCut(listing.shown, listing.matched, listing.scanned, listing.files)
 		options.Information = append(options.Information,
 			tools.Information{Key: "truncated", Value: true},
-			tools.Information{Key: "shown", Value: libraryShownCut(listing.shown, listing.matched, listing.scanned, listing.files)},
+			tools.Information{Key: "shown", Value: shownCut},
 			tools.Information{Key: "suggestion", Value: librarySuggestion(listing.scanned, listing.files)})
+		head = []tools.Information{
+			{Key: "cut", Value: true},
+			{Key: "shown", Value: shownCut},
+		}
 	}
-	if len(lines) > 0 {
-		options.Content = &tools.Content{Text: strings.Join(lines, "\n")}
+	if body != "" {
+		options.Content = &tools.Content{Text: body}
 	}
-	result, err := tools.RenderToolResult(options)
+	return tools.Result{
+		Head: head,
+		Body: body,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &options,
+	}
+}
+
+// renderLibraryListing is the shared v1 string wrapper around libraryListingResult.
+func renderLibraryListing(listing libraryListing) string {
+	result, err := tools.Render(tools.ResultFormatV1, listing.callID, libraryListingResult(listing))
 	if err != nil {
 		return tools.ExecutionError(listing.callID, tools.StatusError, "list_failed", "The result could not be rendered",
 			tools.Information{Key: "system_error", Value: err.Error()})
