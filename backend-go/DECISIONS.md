@@ -6249,3 +6249,14 @@ production behaviour changed.
   JSON bytes). The figures of one machine are in the task handover; no threshold is set and no
   optimisation was made. The default benchmark directory is often tmpfs (set `TURN_BENCH_DIR`
   for a real disk), so durability costs there are not representative.
+
+## Start block floor `min_block_ms` (T-031, Go, 2026-11-18)
+
+Setting `tools.native.async.min_block_ms`. The runtime and settings were delivered in T-031 steps 1 and 2; this entry records the contract, and the docs are the only change in this step.
+
+- **Setting.** Integer milliseconds, 0 to 21600000, default 10000. `null` or omitted uses the default; `0` turns the floor off. A profile's own toolset cannot set it: like `max_block_ms`, it is a limit on what the tool may start.
+- **Rule.** `asyncmgr.Config.BlockDuration` is the one clamp. An explicit positive `block_ms` on `exec`, `tool_smith`, `subagent` or `profile_message` (local and remote starts) is raised to `min_block_ms`, then clamped to `max_block_ms`, which wins when it is lower. The start call still returns as soon as the work ends; the floor only lengthens how long a call that can return a handle waits for its result. `block_ms: 0` still starts in the background. An omitted `block_ms` takes the existing default (per-tool `default_block_ms`, or the async default for a held batch) and is not floored. The `async` wait, `wait_ms` and the work's `timeout_ms` are unchanged.
+- **Why.** Some agents pass `block_ms: 1000` to simple commands that finish just after a second, and then make an extra `async` call. With the floor those commands return inline.
+- **Compatibility.** The model-facing tool text is unchanged on purpose. Changing a `block_ms` description would change the published definitions of four tools, the installed definition files that must match them, and the catalog and run-baseline pins. The floor is documented in the settings schema and in `design_async_manager.md` §6.1 and §11 instead.
+- **Accepted limitation.** A model is not told about the floor in the tool description; it is applied by the backend.
+- **Gap log.** None open.

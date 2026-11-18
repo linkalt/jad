@@ -112,11 +112,12 @@ Two kinds of tools: the **start tools** (`process`, `subagent`, later `tool_smit
 
 Current parameter names (checked): `process` has `timeout_ms` = max time `wait` blocks (`sample/tools/native/process.json:18`); `subagent` has `wait_ms` = max time to wait for the answer (`sample/tools/native/subagent.json:26`). The agent config key `timeout_ms` (child lifetime, `native_subagent_settings.go:57`, `subagent_manager.go:452`) is not a tool parameter.
 
-*(decided, Q2)* One start-block parameter on every async tool: `block_ms` (integer >= 0, most time the call blocks; 0 returns a handle at once; clamped to `max_block_ms`; omitted = `default_block_ms`). `timeout_ms` keeps meaning "lifetime of the work" (the agent's setting; for `process` an optional kill-after limit is NOT added now). The `async` tool's wait action has its own `wait_ms`. `process.timeout_ms` and `subagent.wait_ms` are removed.
+*(decided, Q2)* One start-block parameter on every async tool: `block_ms` (integer >= 0, most time the call blocks; 0 returns a handle at once; omitted = `default_block_ms`; an explicit positive value is raised to `min_block_ms` and clamped to `max_block_ms`, see the effective budget below). `timeout_ms` keeps meaning "lifetime of the work" (the agent's setting; for `process` an optional kill-after limit is NOT added now). The `async` tool's wait action has its own `wait_ms`. `process.timeout_ms` and `subagent.wait_ms` are removed.
 
 Behaviour:
 
-- Finished within `block_ms`: today's normal result (process: exit + bounded logs; subagent: answer), plus `id` for re-reading.
+- **Effective budget** *(T-031, `tools.native.async.min_block_ms`, default 10000 ms)*: an explicit positive `block_ms` is raised to `min_block_ms` and then clamped to `max_block_ms`, so `max_block_ms` wins when it is lower. The budget is only how long the start call waits for its result. With the defaults, `block_ms: 1000` waits **up to** 10 s: work that finishes sooner returns at once, and work still running at the end returns a handle as below. A call whose work has ended returns at once, so the floor never holds a finished call for the whole budget; it never changes how long the work may run (`timeout_ms`). `block_ms: 0` still returns a handle at once. An omitted `block_ms` takes the applicable default (the per-tool `default_block_ms`, or the async default for a held batch): it is clamped but not floored. The `async` wait (`wait_ms`, or `block_ms` taken as its alias) is not floored. The floor changes only how long a start call that can return a handle waits; it does not make a call that runs to completion detachable (exec with no async host or owner, and a blocking writer sub-agent under Q6 and §21). Setting `min_block_ms` to 0 turns the floor off.
+- Finished within the effective budget: today's normal result (process: exit + bounded logs; subagent: answer), plus `id` for re-reading.
 - Not finished: `{status: ok, state: running, id, kind}` and one hint line. The work keeps running.
 - The start call's context ending stops the *wait*, never the work (decision 2). Reverses `subagent_call.go:255-261`; no-op for process, which already ignores run ctx.
 - *(decided, Q6; **superseded for opted-in agents by section 21**: with `tools.native.subagent.background_writers` on, a writer none of whose tools asks for approval is a handle)* **Writer sub-agents stay blocking in phase 1**: they never return a handle, never enter the async index, and `block_ms` is ignored for them, as `wait_ms` is today unless `allow_detached_writers` (`subagent_call.go:104-113`). Reason: their approvals go through the parent call's requester and the checkpoint is taken for that call (`childApproval`, `detachGate`, `subagent_call.go:126-210`); a handle that outlives the call has nobody to ask. Consequence: decision 2 does not apply to writers until a separate approval design exists. `allow_detached_writers` is left as it is (default false) and is not part of phase 1.
@@ -325,7 +326,8 @@ No supervisor, so shutdown ends all handles (order and grace as `resolver.go:825
 | `max_handles` | 16 | live (queued+running) handles per owner |
 | `max_handles_total` | 64 | live handles per server |
 | `default_block_ms` | 10 000 | start tools, `block_ms` omitted |
-| `max_block_ms` | 120 000 | clamp for `block_ms` |
+| `max_block_ms` | 120 000 | clamp for `block_ms`, applied after `min_block_ms`; it wins over `min_block_ms` when lower |
+| `min_block_ms` | 10 000 | floor for an explicit positive start `block_ms` (§6.1); 0 turns it off; never applies to `block_ms` 0, an omitted `block_ms` or the `async` wait; a profile's own toolset cannot set it |
 | `default_wait_ms` / `max_wait_ms` | 10 000 / 120 000 | `async` wait |
 | `wait_max_signals` | 10 | most signals per wait |
 | `list_default_limit` / `list_max_limit` | 10 / 50 | list page |
