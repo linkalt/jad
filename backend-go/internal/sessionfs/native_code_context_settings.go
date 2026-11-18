@@ -16,7 +16,9 @@ const (
 	defaultNativeCodeContextMaxFileBytes        int64 = 4 * 1024 * 1024
 	// defaultNativeCodeContextMaxOutputBytes is about 100K tokens of code: the ceiling of
 	// one get, not a target.
-	defaultNativeCodeContextMaxOutputBytes  int64 = 400_000
+	defaultNativeCodeContextMaxOutputBytes int64 = 400_000
+	// defaultNativeCodeContextMaxListBytes bounds one task list before descriptions are left out.
+	defaultNativeCodeContextMaxListBytes    int64 = 16_384
 	defaultNativeCodeContextMaxStorageBytes int64 = 1 * 1024 * 1024
 	// defaultNativeCodeContextDefaultPriority is the priority of a range read without one:
 	// secondary, until the caller ranks it.
@@ -29,7 +31,7 @@ const (
 	maxNativeCodeContextMaxBatchItems       int64 = 1_000
 )
 
-var nativeCodeContextKeys = []string{"storage_dir", "paths", "max_entries", "max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_storage_bytes", "relocate", "default_priority", "max_find_results", "max_scan_tasks", "max_batch_items"}
+var nativeCodeContextKeys = []string{"storage_dir", "paths", "max_entries", "max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_list_bytes", "max_storage_bytes", "relocate", "default_priority", "max_find_results", "max_scan_tasks", "max_batch_items"}
 
 // NativeCodeContextSettings configure native.code_context: a per-task list of exact
 // source ranges, each with a description, that get reads back as code.
@@ -49,7 +51,10 @@ type NativeCodeContextSettings struct {
 	MaxFileBytes int64
 	// MaxOutputBytes bounds the code of one get; entries of the highest priority numbers
 	// are left out first.
-	MaxOutputBytes  int64
+	MaxOutputBytes int64
+	// MaxListBytes bounds a task's list output; once the next full entry would exceed it,
+	// that entry and all remaining entries are printed as header lines only.
+	MaxListBytes    int64
 	MaxStorageBytes int64
 	// Relocate moves a range whose saved bytes are no longer at its lines but occur
 	// exactly once elsewhere in the file to where they are now.
@@ -108,6 +113,7 @@ func normalizeNativeCodeContextSettings(setting map[string]json.RawMessage, glob
 		{"max_range_lines", &settings.MaxRangeLines, defaultNativeCodeContextMaxRangeLines, 1, maxNativeCodeContextMaxRangeLines},
 		{"max_file_bytes", &settings.MaxFileBytes, defaultNativeCodeContextMaxFileBytes, 1, maxNativeToolBytes},
 		{"max_output_bytes", &settings.MaxOutputBytes, defaultNativeCodeContextMaxOutputBytes, 1, maxNativeToolBytes},
+		{"max_list_bytes", &settings.MaxListBytes, defaultNativeCodeContextMaxListBytes, 1, maxNativeToolBytes},
 		{"max_storage_bytes", &settings.MaxStorageBytes, defaultNativeCodeContextMaxStorageBytes, 1, maxNativeToolBytes},
 		{"default_priority", &settings.DefaultPriority, defaultNativeCodeContextDefaultPriority, 1, 6},
 		{"max_find_results", &settings.MaxFindResults, defaultNativeCodeContextMaxFindResults, 1, maxNativeCodeContextMaxFindResults},

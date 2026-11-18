@@ -487,3 +487,16 @@ func TestOwnToolsetRefusesMinBlockMs(t *testing.T) {
 		t.Errorf("min_block_ms refused as %q, want %q", rule.refused["min_block_ms"], refusedToolLimit)
 	}
 }
+
+func TestOwnToolsetOverridesCodeContextMaxListBytes(t *testing.T) {
+	o := newOwnToolsetFixture(t, leanCoder)
+	wsPut(t, o.base, `{"schema_version":1,"native":{"code_context":{"max_list_bytes":4096}}}`)
+	wsPut(t, o.own, `{"schema_version":1,"based_on":"global:coding/full","set":{"native":{"code_context":{"max_list_bytes":2048}}}}`)
+	config, err := o.load(t, "dev/coder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.NativeCodeContext == nil || config.NativeCodeContext.MaxListBytes != 2048 {
+		t.Fatalf("NativeCodeContext = %+v, want MaxListBytes 2048", config.NativeCodeContext)
+	}
+}

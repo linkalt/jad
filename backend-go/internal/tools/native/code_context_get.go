@@ -122,14 +122,33 @@ func codeContextList(call codeContextCall, reader codeContextReader, store codeC
 	if checked.note != "" {
 		output.WriteString(checked.note + "\n")
 	}
+	var entryBuf strings.Builder
+	budget := reader.settings.MaxListBytes
+	withheld := 0
+	overflowed := false
 	for _, entry := range checked.entries {
-		writeCodeContextEntry(&output, entry, codeContextWhere(entry), codeContextNote(checked.statuses[entry.ID]))
+		where := codeContextWhere(entry)
+		note := codeContextNote(checked.statuses[entry.ID])
+		if !overflowed {
+			entryBuf.Reset()
+			writeCodeContextEntry(&entryBuf, entry, where, note)
+			if int64(output.Len()+entryBuf.Len()) <= budget {
+				output.WriteString(entryBuf.String())
+				continue
+			}
+			overflowed = true
+		}
+		writeCodeContextEntryHeader(&output, entry, where, note)
+		if entry.Description != "" {
+			withheld++
+		}
+	}
+	if withheld > 0 {
+		fmt.Fprintf(&output, "(descriptions of %d entries left out: max_list_bytes is %d; find searches them, get with ids prints them)\n", withheld, budget)
 	}
 	return output.String()
 }
 
-// writeCodeContextEntry writes one entry: "#id p<priority> where [note]", then its
-// description, the first line on the same line and the rest indented below.
 func writeCodeContextEntryHeader(output *strings.Builder, entry codeContextEntry, where, note string) {
 	writeCodeContextEntryPrefix(output, entry, where, note)
 	output.WriteByte('\n')
@@ -142,6 +161,8 @@ func writeCodeContextEntryPrefix(output *strings.Builder, entry codeContextEntry
 	}
 }
 
+// writeCodeContextEntry writes one entry: "#id p<priority> where [note]", then its
+// description, the first line on the same line and the rest indented below.
 func writeCodeContextEntry(output *strings.Builder, entry codeContextEntry, where, note string) {
 	writeCodeContextEntryPrefix(output, entry, where, note)
 	if entry.Description == "" {

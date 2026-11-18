@@ -45,7 +45,7 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "code_context",
-		wantErr:   "tools.native.code_context.unknown_setting_key is not supported; supported keys are default_priority, max_batch_items, max_description_chars, max_entries, max_file_bytes, max_find_results, max_output_bytes, max_range_lines, max_scan_tasks, max_storage_bytes, paths, relocate, storage_dir",
+		wantErr:   "tools.native.code_context.unknown_setting_key is not supported; supported keys are default_priority, max_batch_items, max_description_chars, max_entries, max_file_bytes, max_find_results, max_list_bytes, max_output_bytes, max_range_lines, max_scan_tasks, max_storage_bytes, paths, relocate, storage_dir",
 	},
 	{
 		namespace: "native",

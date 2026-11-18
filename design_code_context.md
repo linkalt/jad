@@ -132,6 +132,7 @@ A reverted file makes its entries current again. Only the profile that changed t
 | `max_range_lines` | 2000 | lines per entry |
 | `max_file_bytes` | 4 MiB | largest file a range is read from |
 | `max_output_bytes` | 400000 | code blocks of one `get` (about 100K tokens; a ceiling, not a target) |
+| `max_list_bytes` | 16384 | descriptions of one task `list` (past it, remaining entries print as header lines only) |
 | `max_storage_bytes` | 1 MiB | largest task file |
 | `relocate` | true | move a range to the single place its saved bytes are now |
 | `default_priority` | 6 | priority of a range `read` saves without one |
