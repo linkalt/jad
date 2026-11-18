@@ -85,7 +85,7 @@ func (f execAsyncFixture) runCtx(ctx context.Context, t *testing.T, owner string
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, err := f.exec.Execute(ctx, f.exec.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner})
+	out, err := execToolText(f.exec, ctx, f.exec.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestExecWithoutAHostOrAnOwnerRunsToItsEnd(t *testing.T) {
 		if host != nil {
 			owner = ""
 		}
-		out, err := tool.Execute(context.Background(), tool.NormalizeArguments(map[string]any{"code": "sleep 0.3; echo inline-result", "block_ms": json.Number("0")}),
+		out, err := execToolText(tool, context.Background(), tool.NormalizeArguments(map[string]any{"code": "sleep 0.3; echo inline-result", "block_ms": json.Number("0")}),
 			tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: owner})
 		if err != nil || !strings.Contains(execContent(out), "inline-result") || execField(out, "run") != "" {
 			t.Fatalf("%s: must run to its end: %s %v", name, out, err)
@@ -314,7 +314,7 @@ func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, err := execTool.Execute(context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
+	out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	reopened.Close()
 	// A run that would start after Close is refused: it would be registered without anyone
 	// to complete it.
-	late, err := execTool.Execute(context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
+	late, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}

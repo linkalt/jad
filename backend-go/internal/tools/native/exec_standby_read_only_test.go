@@ -48,8 +48,9 @@ func standbyStarts(t *testing.T) func(time.Duration) []string {
 func takeStandbyFor(t *testing.T, settings sessionfs.NativeExecSettings, root string, planMode bool) {
 	t.Helper()
 	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, PlanMode: planMode}
-	plan, problem := planExec(map[string]any{"lang": "python", "code": "1"}, settings, execution)
-	if problem != "" {
+	plan, problemRes, ok := planExec(map[string]any{"lang": "python", "code": "1"}, settings, execution)
+	if !ok {
+		problem, _ := tools.Render(tools.ResultFormatV1, execution.CallID, problemRes)
 		t.Fatal(problem)
 	}
 	if process := takeExecStandby(plan, settings, "", execution, planMode, ".", nil, nil, nil); process != nil {

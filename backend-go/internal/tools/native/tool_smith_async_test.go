@@ -263,8 +263,12 @@ func TestToolSmithAsyncRunPanicFailsTheHandleNotTheServer(t *testing.T) {
 	host := newTestAsyncHost(t)
 	host.attachShell(toolSmithAsync)
 	block := int64(5000)
-	out, err := startShellAsync(context.Background(), host, toolSmithAsync, time.Hour, tools.ExecutionContext{CallID: "call_panic", SessionKey: "s1"},
+	res, err := startShellAsync(context.Background(), host, toolSmithAsync, time.Hour, tools.ExecutionContext{CallID: "call_panic", SessionKey: "s1"},
 		"script: panic", &block, func(context.Context) shellRunResult { panic("boom") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "call_panic", res)
 	if err != nil {
 		t.Fatal(err)
 	}

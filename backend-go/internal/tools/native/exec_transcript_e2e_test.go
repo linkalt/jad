@@ -204,7 +204,7 @@ func (f *e2eFixture) execute(t *testing.T, sandbox *sessionfs.SandboxSettings, l
 	ctx, cancel := context.WithTimeout(context.Background(), e2eTimeout)
 	defer cancel()
 	arguments := tool.NormalizeArguments(map[string]any{"lang": lang, "code": code})
-	text, err := tool.Execute(ctx, arguments, tools.ExecutionContext{CallID: "e2e", WorkspaceRoot: f.root, SessionDir: t.TempDir(), Run: f.run})
+	text, err := execToolText(tool, ctx, arguments, tools.ExecutionContext{CallID: "e2e", WorkspaceRoot: f.root, SessionDir: t.TempDir(), Run: f.run})
 	if err != nil {
 		t.Fatal(err)
 	}

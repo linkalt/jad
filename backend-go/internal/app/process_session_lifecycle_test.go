@@ -95,7 +95,13 @@ func (p processHandleFixture) start(t *testing.T, sessionKey, command string) ha
 	pidFile := filepath.Join(p.storage, fmt.Sprintf("pid-%d", time.Now().UnixNano()))
 	code := fmt.Sprintf("echo $$ > %q; exec bash -c %q", pidFile, command)
 	arguments := p.exec.NormalizeArguments(map[string]any{"code": code, "block_ms": json.Number("0")})
-	out, err := p.exec.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: p.f.cwd, SessionDir: p.storage, SessionKey: sessionKey})
+	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: p.f.cwd, SessionDir: p.storage, SessionKey: sessionKey}
+	res, err := p.exec.ExecuteResult(context.Background(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Meta.V = 1
+	out, err := tools.Render(execution.ResultFormat, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}

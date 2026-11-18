@@ -90,6 +90,15 @@ func execField(result, key string) string {
 // executeNativeExec runs the program to its end: the shape the tests use for the sync path,
 // which is the registered tool with no async host (P6BM-19: it lives here because only tests
 // call it).
+func execToolText(tool tools.Tool, ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+	res, err := tool.ExecuteResult(ctx, arguments, execution)
+	if err != nil {
+		return "", err
+	}
+	res.Meta.V = 1
+	return tools.Render(execution.ResultFormat, execution.CallID, res)
+}
+
 func executeNativeExec(
 	ctx context.Context,
 	arguments map[string]any,
@@ -97,7 +106,11 @@ func executeNativeExec(
 	apiKeyEnv string,
 	execution tools.ExecutionContext,
 ) string {
-	text, _ := executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execution, execution.PlanMode, nil)
+	res, _ := executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execution, execution.PlanMode, nil)
+	text, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
+	if err != nil {
+		return ""
+	}
 	return text
 }
 
@@ -666,7 +679,7 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 			t.Fatal(err)
 		}
 		runAsync := func(code string) string {
-			out, err := execTool.Execute(context.Background(), execTool.NormalizeArguments(map[string]any{
+			out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(map[string]any{
 				"code": code, "block_ms": json.Number("0"),
 			}), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 			if err != nil {

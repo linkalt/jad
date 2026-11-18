@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"jad/backend-go/internal/asyncmgr"
+	"jad/backend-go/internal/tools"
 )
 
 const asyncKindToolSmith asyncmgr.Kind = "tool_smith"
@@ -27,7 +28,15 @@ func startToolSmithAsync(ctx context.Context, host *AsyncHost, script toolSmithS
 	execution.RequestInteraction = nil
 	execution.OnInteractionResolved = nil
 	script.execution = execution
-	return startShellAsync(ctx, host, toolSmithAsync, shellStopBound(script.settings.Child), execution, shellLabel(toolSmithAsync, script.body), blockMs, func(runCtx context.Context) shellRunResult {
+	res, err := startShellAsync(ctx, host, toolSmithAsync, shellStopBound(script.settings.Child), execution, shellLabel(toolSmithAsync, script.body), blockMs, func(runCtx context.Context) shellRunResult {
 		return runToolSmithScript(runCtx, script)
 	})
+	if err != nil {
+		return "", err
+	}
+	text, renderErr := tools.Render(tools.ResultFormatV1, execution.CallID, res)
+	if renderErr != nil {
+		return "", nil
+	}
+	return text, nil
 }

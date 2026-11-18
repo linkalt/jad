@@ -233,11 +233,14 @@ func execHelperCall(file string, lang sessionfs.NativeExecLang) string {
 	return call + "   " + file
 }
 
-func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSettings, execution tools.ExecutionContext) string {
+func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSettings, execution tools.ExecutionContext) tools.Result {
 	callID := execution.CallID
 	for _, key := range []string{"lang", "input"} {
 		if value, has := arguments[key]; has && value != nil {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input", key+" is only for running; give code, or call exec with no parameters (or only filters) to list the saved helpers")
+			summary := key + " is only for running; give code, or call exec with no parameters (or only filters) to list the saved helpers"
+			res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", summary)
+			res.Msg, _, _ = strings.Cut(summary, ";")
+			return res
 		}
 	}
 	var filters []toolSmithFilter
@@ -245,7 +248,9 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 	for _, item := range given {
 		text, ok := item.(string)
 		if !ok {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input", "filters must be strings")
+			res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", "filters must be strings")
+			res.Msg = "filters must be strings"
+			return res
 		}
 		if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
 			filters = append(filters, newToolSmithFilter(text))
@@ -258,13 +263,13 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 	case errors.Is(err, fs.ErrNotExist):
 		// a library that was never created simply has no helpers
 	case err != nil:
-		return tools.ExecutionError(callID, tools.StatusError, "list_failed", "The function library could not be opened",
+		return tools.ExecutionErrorResult("", tools.StatusError, "list_failed", "The function library could not be opened",
 			tools.Information{Key: "functions_dir", Value: settings.FunctionsDir},
 			tools.Information{Key: "system_error", Value: err.Error()})
 	default:
 		files, scanned, strays, err = scanExecHelpers(dir, settings)
 		if err != nil {
-			return tools.ExecutionError(callID, tools.StatusError, "list_failed", "The function library could not be read",
+			return tools.ExecutionErrorResult("", tools.StatusError, "list_failed", "The function library could not be read",
 				tools.Information{Key: "functions_dir", Value: settings.FunctionsDir},
 				tools.Information{Key: "system_error", Value: err.Error()})
 		}
@@ -315,7 +320,7 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 	if len(problems) > 0 {
 		summary += fmt.Sprintf(", %d malformed", len(problems))
 	}
-	return renderLibraryListing(libraryListing{
+	return libraryListingResult(libraryListing{
 		callID:         callID,
 		legend:         execListLegend,
 		entries:        entries,

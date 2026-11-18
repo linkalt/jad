@@ -78,7 +78,7 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 
 	const parentKey = "sess|a"
 	parentExec := tools.ExecutionContext{CallID: "p", WorkspaceRoot: dir, SessionDir: dir, SessionKey: parentKey}
-	out, err := process.Execute(context.Background(), map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}, parentExec)
+	out, err := execToolText(process, context.Background(), map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}, parentExec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,15 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 			if tool.NormalizeArguments != nil {
 				arguments = tool.NormalizeArguments(arguments)
 			}
-			result, err := tool.Execute(ctx, arguments, exec)
+			var (
+				result string
+				err    error
+			)
+			if tool.ExecuteResult != nil {
+				result, err = execToolText(tool, ctx, arguments, exec)
+			} else {
+				result, err = tool.Execute(ctx, arguments, exec)
+			}
 			if err != nil {
 				fail("call error", err.Error())
 			}

@@ -119,7 +119,8 @@ func (setup standbyContextSetup) call(t *testing.T, settings sessionfs.NativeExe
 	t.Helper()
 	_ = os.Remove(filepath.Join(setup.out, "view.json"))
 	arguments := normalizeExecArguments(map[string]any{"lang": "python", "code": standbyContextCode}, settings.DefaultLang)
-	text, _ := executeNativeExecAsync(context.Background(), arguments, settings, "", execution, ownerPlanMode, nil)
+	res, _ := executeNativeExecAsync(context.Background(), arguments, settings, "", execution, ownerPlanMode, nil)
+	text, _ := tools.Render(tools.ResultFormatV1, execution.CallID, res)
 	if got := execContent(text); got != "done\n" {
 		t.Fatalf("the call did not run to its end: %q\n%s", got, text)
 	}
@@ -418,7 +419,7 @@ json.dump({"env": env, "manifest": manifest, "work_dir": os.path.dirname(os.envi
 			"code":      probeCode,
 			"read_only": readOnly,
 		})
-		text, execErr := execTool.Execute(context.Background(), args, execution)
+		text, execErr := execToolText(execTool, context.Background(), args, execution)
 		if execErr != nil {
 			t.Fatalf("read_only=%v Execute error: %v", readOnly, execErr)
 		}

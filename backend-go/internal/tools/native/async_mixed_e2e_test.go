@@ -61,7 +61,7 @@ func newMixedHandles(t *testing.T) mixedHandles {
 // startExec starts code in bash and returns the id of its handle.
 func (m mixedHandles) startExec(ctx context.Context, t *testing.T, execution tools.ExecutionContext, code string, blockMs int) string {
 	t.Helper()
-	out, err := m.exec.Execute(ctx, map[string]any{"lang": "bash", "code": code, "block_ms": json.Number(fmt.Sprint(blockMs))}, execution)
+	out, err := execToolText(m.exec, ctx, map[string]any{"lang": "bash", "code": code, "block_ms": json.Number(fmt.Sprint(blockMs))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -267,6 +267,8 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 	}
 	lines = append(lines, script.notes...)
 	result.text = appendToolSmithInformation(result.text, lines)
+	// text now carries the tool_smith lines; 8d builds the Result.
+	result.result = tools.Result{}
 	return result
 }
 

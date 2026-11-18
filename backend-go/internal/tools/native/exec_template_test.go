@@ -470,11 +470,12 @@ func TestExecCodeFileWriteErrorCarriesTheCall(t *testing.T) {
 		},
 		DefaultLang: "filemode", CodeMaxBytes: 4096, InputMaxBytes: 512, ArgMaxBytes: 4096, ResultMaxBytes: 512,
 	}
-	plan, problem := planExec(map[string]any{"lang": "filemode", "code": "1"}, settings, tools.ExecutionContext{CallID: "call_file"})
-	if problem != "" {
+	plan, problemRes, ok := planExec(map[string]any{"lang": "filemode", "code": "1"}, settings, tools.ExecutionContext{CallID: "call_file"})
+	if !ok {
+		problem, _ := tools.Render(tools.ResultFormatV1, "call_file", problemRes)
 		t.Fatalf("planExec: %s", problem)
 	}
-	_, _, _, problem = plan.prepare(filepath.Join(t.TempDir(), "missing"))
+	_, _, _, problem := plan.prepare(filepath.Join(t.TempDir(), "missing"))
 	if problem == "" {
 		t.Fatal("a prepare into a missing directory must fail")
 	}
@@ -494,7 +495,11 @@ func TestExecListCapsTheProblemsItShows(t *testing.T) {
 		}
 	}
 	settings.ListMaxResults = 2
-	content := execContent(executeExecList(map[string]any{}, settings, tools.ExecutionContext{CallID: "list", WorkspaceRoot: root}))
+	listText, err := tools.Render(tools.ResultFormatV1, "list", executeExecList(map[string]any{}, settings, tools.ExecutionContext{CallID: "list", WorkspaceRoot: root}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := execContent(listText)
 	if got := strings.Count(content, "- stray_"); got != 2 {
 		t.Fatalf("listed %d stray entries, want 2:\n%s", got, content)
 	}
@@ -510,8 +515,9 @@ func TestExecTemplateLeavesTheProgramAlone(t *testing.T) {
 	root, settings := execTemplateSettings(nil)
 	defer os.RemoveAll(root)
 	code := `console.log("{template}", "{file}", "{code}")`
-	plan, problem := planExec(map[string]any{"lang": "node", "code": code}, settings, tools.ExecutionContext{WorkspaceRoot: root})
-	if problem != "" {
+	plan, problemRes, ok := planExec(map[string]any{"lang": "node", "code": code}, settings, tools.ExecutionContext{WorkspaceRoot: root})
+	if !ok {
+		problem, _ := tools.Render(tools.ResultFormatV1, "", problemRes)
 		t.Fatalf("planExec: %s", problem)
 	}
 	workDir := t.TempDir()

@@ -263,7 +263,7 @@ open(os.environ["JAD_RESULT"], "w").write(exe + "|" + str(code))
 `
 	call := func() string {
 		arguments := tool.NormalizeArguments(map[string]any{"lang": "python", "code": code})
-		text, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root})
+		text, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root})
 		if err != nil {
 			t.Fatal(err)
 		}

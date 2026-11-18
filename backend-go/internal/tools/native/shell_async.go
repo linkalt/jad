@@ -46,8 +46,8 @@ type shellRun struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	// text is the rendered result; it is set before done closes.
-	text string
+	// result is the structured result; it is set before done closes.
+	result tools.Result
 
 	mu     sync.Mutex
 	reason string
@@ -263,15 +263,28 @@ func shellStopBound(settings sessionfs.NativeBashSettings) time.Duration {
 	return time.Duration(settings.KillGraceMs)*time.Millisecond + deadline + drain
 }
 
+// built returns r.result when already built, or a temporary PreRendered adapter for
+// unconverted tool_smith paths (removed in 8d).
+func (r shellRunResult) built() tools.Result {
+	if r.result.Meta.V != 0 {
+		return r.result
+	}
+	return tools.Result{
+		PreRendered: true,
+		Body:        r.text,
+		Meta:        tools.LegacyMeta(r.text),
+	}
+}
+
 // startShellAsync runs the child as a handle of the async manager and blocks up to blockMs
 // for it. run gets a context of its own: only a stop, the child's timeout or the end of the
 // server ends it, never the end of the call.
-func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, stopBound time.Duration, execution tools.ExecutionContext, label string, blockMs *int64, run func(context.Context) shellRunResult) (string, error) {
+func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, stopBound time.Duration, execution tools.ExecutionContext, label string, blockMs *int64, run func(context.Context) shellRunResult) (tools.Result, error) {
 	callID := execution.CallID
 	owner, _ := handleOwner(execution)
 	random := make([]byte, 4)
 	if _, err := rand.Read(random); err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The run id could not be created",
+		return tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The run id could not be created",
 			tools.Information{Key: "system_error", Value: err.Error()}), nil
 	}
 	id := spec.idPrefix + hex.EncodeToString(random)
@@ -286,7 +299,9 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 	// and a registration made after Close would leave a handle nothing ever completes.
 	if !host.adoptShellRun(handle) {
 		cancel()
-		return tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The server is shutting down"), nil
+		res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The server is shutting down")
+		res.Msg = "the server is shutting down"
+		return res, nil
 	}
 	if err := host.Manager().Register(asyncmgr.Registration{ID: id, Owner: owner, Kind: spec.kind, Label: label, Lineage: RunLineageOf(ctx)}); err != nil {
 		host.dropShellRun(id)
@@ -295,7 +310,7 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 		if errors.Is(err, asyncmgr.ErrCapacity) {
 			code = "async_capacity_reached"
 		}
-		return tools.ExecutionError(callID, tools.StatusError, code, err.Error()), nil
+		return tools.ExecutionErrorResult("", tools.StatusError, code, err.Error()), nil
 	}
 	host.sweepShellResults(spec)
 	go func() {
@@ -303,7 +318,7 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 		defer cancel()
 		// A panic in the run (template, staging, the script itself) must fail this handle, not
 		// take the server down and leave the handle running: it is logged, completed as failed
-		// and dropped. Registered after close(handle.done), so it runs first and the text is
+		// and dropped. Registered after close(handle.done), so it runs first and the result is
 		// set before done closes (P6BM-03).
 		defer func() {
 			recovered := recover()
@@ -311,15 +326,23 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 				return
 			}
 			slog.Error("async run failed inside the server", "run", id, "kind", string(spec.kind), "panic", recovered)
-			handle.text = tools.ExecutionError(callID, tools.StatusError, "internal_error", "The run failed inside the server",
+			res := tools.ExecutionErrorResult("", tools.StatusError, "internal_error", "The run failed inside the server",
 				tools.Information{Key: "system_error", Value: fmt.Sprint(recovered)})
-			_, _ = host.Manager().Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "internal error", Summary: oneLine(handle.text)})
+			res.Retry = true
+			handle.result = res
+			summaryText, _ := tools.Render(tools.ResultFormatV1, callID, res)
+			_, _ = host.Manager().Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "internal error", Summary: oneLine(summaryText)})
 			host.dropShellRun(id)
 		}()
 		result := run(runCtx)
-		handle.text = result.text
+		res := result.built()
+		handle.result = res
+		stored, renderErr := tools.Render(execution.ResultFormat, callID, res)
+		if renderErr != nil {
+			stored = result.text
+		}
 		ref := host.shellResultPath(spec, id)
-		if err := os.MkdirAll(filepath.Dir(ref), 0o700); err != nil || os.WriteFile(ref, []byte(result.text), 0o600) != nil {
+		if err := os.MkdirAll(filepath.Dir(ref), 0o700); err != nil || os.WriteFile(ref, []byte(stored), 0o600) != nil {
 			ref = ""
 		}
 		outcome := shellAsyncResult(result, handle.stopReason(), int(host.Config().SummaryMaxBytes))
@@ -336,27 +359,32 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 	case <-handle.done:
 	case <-timer.C:
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return tools.Result{}, ctx.Err()
 	}
 	select {
 	case <-handle.done:
 		host.Manager().MarkRead(owner, id)
-		return handle.text, nil
+		return handle.result, nil
 	default:
 	}
-	text, err := tools.RenderToolResult(tools.ResultOptions{
-		ID:      callID,
-		Status:  tools.StatusOK,
-		Summary: fmt.Sprintf("%s %s is still running. Do not start it again: use the async tool with id %s to wait for the result (action wait), look at it (status) or stop it", spec.noun, id, id),
-		Information: append([]tools.Information{
-			{Key: "run", Value: id},
-			{Key: "state", Value: "running"},
-		}, host.latestInformation(owner, id)...),
-	})
-	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "tool_output_failed", "The result could not be rendered"), nil
+	latest := host.latestText(owner, id)
+	info := []tools.Information{
+		{Key: "run", Value: id},
+		{Key: "state", Value: "running"},
 	}
-	return text, nil
+	if latest != "" {
+		info = append(info, tools.Information{Key: "latest", Value: latest})
+	}
+	return tools.Result{
+		Head: []tools.Information{{Key: "run", Value: id}},
+		Body: latest,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: "running"},
+		V1: &tools.ResultOptions{
+			Status:      tools.StatusOK,
+			Summary:     fmt.Sprintf("%s %s is still running. Do not start it again: use the async tool with id %s to wait for the result (action wait), look at it (status) or stop it", spec.noun, id, id),
+			Information: info,
+		},
+	}, nil
 }
 
 // shellLabel is the first line of the program, cut for the handle list.

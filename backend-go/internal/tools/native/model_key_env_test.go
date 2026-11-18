@@ -68,7 +68,7 @@ func TestASharedExecToolHidesEachConcurrentCallsOwnRunKey(t *testing.T) {
 			defer group.Done()
 			<-start
 			execution := withKeys(tools.ExecutionContext{CallID: fmt.Sprintf("c%d", index), WorkspaceRoot: root, SessionDir: root}, key)
-			output, err := tool.Execute(context.Background(), map[string]any{"lang": "bash", "code": keyProbe}, execution)
+			output, err := execToolText(tool, context.Background(), map[string]any{"lang": "bash", "code": keyProbe}, execution)
 			if err != nil {
 				errs <- err.Error()
 				return
@@ -111,7 +111,7 @@ func TestAnExecStandbyIsNotSharedAcrossRunsOnDifferentModels(t *testing.T) {
 			call := func(key string) string {
 				t.Helper()
 				execution := withKeys(tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root}, key)
-				output, err := tool.Execute(context.Background(), map[string]any{"lang": lang, "code": probes[lang]}, execution)
+				output, err := execToolText(tool, context.Background(), map[string]any{"lang": lang, "code": probes[lang]}, execution)
 				if err != nil {
 					t.Fatal(err)
 				}

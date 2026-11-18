@@ -111,7 +111,7 @@ func NewExecTool(settings sessionfs.NativeExecSettings, apiKeyEnv string, host *
 		NormalizeArguments: func(arguments map[string]any) map[string]any {
 			return normalizeExecArguments(arguments, settings.DefaultLang)
 		},
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			// JAD_PLAN_MODE is the owning run's plan mode, taken before read_only forces it.
 			return executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execReadOnlyExecution(arguments, execution), execution.PlanMode, host)
 		},
@@ -296,14 +296,14 @@ func executeNativeExecAsync(
 	execution tools.ExecutionContext,
 	ownerPlanMode bool,
 	host *AsyncHost,
-) (string, error) {
+) (tools.Result, error) {
 	settings.Child.Policy = workspacePolicy(settings.Child.Policy, execution)
 	callID := execution.CallID
 	if !execGiven(arguments, "code") {
 		return executeExecList(arguments, settings, execution), nil
 	}
-	plan, problem := planExec(arguments, settings, execution)
-	if problem != "" {
+	plan, problem, ok := planExec(arguments, settings, execution)
+	if !ok {
 		return problem, nil
 	}
 	cwd := "."
@@ -315,7 +315,8 @@ func executeNativeExecAsync(
 		if plan.lang.Template != "" {
 			text, err := execTemplateText(settings, plan.lang, plan.langName, execution.WorkspaceRoot)
 			if err != nil {
-				return shellRunResult{text: execTemplateError(callID, plan, err)}
+				res := execTemplateErrorResult(plan, err)
+				return shellRunResult{text: renderShellV1(callID, res), result: res}
 			}
 			template = text
 		}
@@ -329,12 +330,14 @@ func executeNativeExecAsync(
 		} else {
 			tmp, err := callTempDir(childCallSandbox("exec", settings.Child, execution), execution)
 			if err != nil {
-				return shellRunResult{text: sandboxTempError(callID, err)}
+				res := sandboxTempErrorResult(err)
+				return shellRunResult{text: renderShellV1(callID, res), result: res}
 			}
 			created, err := makeExecWorkDir(tmp)
 			if err != nil {
-				return shellRunResult{text: tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The working files could not be created",
-					tools.Information{Key: "system_error", Value: err.Error()})}
+				res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The working files could not be created",
+					tools.Information{Key: "system_error", Value: err.Error()})
+				return shellRunResult{text: renderShellV1(callID, res), result: res}
 			}
 			workDir = created
 		}
@@ -344,12 +347,14 @@ func executeNativeExecAsync(
 			if standby != nil {
 				standby.stop()
 			}
-			return shellRunResult{text: execCodeFileError(callID, err)}
+			res := execCodeFileErrorResult(err)
+			return shellRunResult{text: renderShellV1(callID, res), result: res}
 		}
 		if standby == nil {
 			// A standby's directory already holds the same template: it is part of its key.
 			if err := writeStandbyFiles(launch.templateFiles); err != nil {
-				return shellRunResult{text: execTemplateError(callID, plan, err)}
+				res := execTemplateErrorResult(plan, err)
+				return shellRunResult{text: renderShellV1(callID, res), result: res}
 			}
 		}
 		child := shellChildRun{
@@ -376,7 +381,7 @@ func executeNativeExecAsync(
 		return runShellChildDetailed(ctx, child, settings.Child, apiKeyEnv, execution)
 	}
 	if _, canHandle := handleOwner(execution); host == nil || !canHandle {
-		return run(ctx).text, nil
+		return run(ctx).result, nil
 	}
 	var blockMs *int64
 	if value, ok := safeInteger(arguments["block_ms"]); ok {
@@ -486,15 +491,26 @@ func (plan execPlan) prepare(workDir string) (file string, argv []string, stdin,
 	return launch.file, launch.argv, launch.stdin, ""
 }
 
-func execCodeFileError(callID string, err error) string {
-	return tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The code file could not be written",
+func execCodeFileErrorResult(err error) tools.Result {
+	return tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The code file could not be written",
 		tools.Information{Key: "system_error", Value: err.Error()})
 }
 
-func execTemplateError(callID string, plan execPlan, err error) string {
-	return tools.ExecutionError(callID, tools.StatusError, "template_failed", "The template for "+plan.langName+" could not be prepared",
+func execCodeFileError(callID string, err error) string {
+	text, renderErr := tools.Render(tools.ResultFormatV1, callID, execCodeFileErrorResult(err))
+	if renderErr != nil {
+		return ""
+	}
+	return text
+}
+
+func execTemplateErrorResult(plan execPlan, err error) tools.Result {
+	suggestion := "fix or remove functions_dir/" + plan.langName + "/_template" + plan.lang.Ext
+	res := tools.ExecutionErrorResult("", tools.StatusError, "template_failed", "The template for "+plan.langName+" could not be prepared",
 		tools.Information{Key: "system_error", Value: err.Error()},
-		tools.Information{Key: "suggestion", Value: "fix or remove functions_dir/" + plan.langName + "/_template" + plan.lang.Ext})
+		tools.Information{Key: "suggestion", Value: suggestion})
+	res.Msg = suggestion
+	return res
 }
 
 // makeExecWorkDir is the private scratch directory of one exec run or standby, in the call's
@@ -612,23 +628,26 @@ func execGiven(arguments map[string]any, key string) bool {
 	return present && value != nil
 }
 
-// planExec validates the call and returns the plan, or a rendered error naming the keys at fault.
-func planExec(arguments map[string]any, settings sessionfs.NativeExecSettings, execution tools.ExecutionContext) (execPlan, string) {
+// planExec validates the call and returns the plan, or a Result naming the keys at fault.
+func planExec(arguments map[string]any, settings sessionfs.NativeExecSettings, execution tools.ExecutionContext) (execPlan, tools.Result, bool) {
 	callID := execution.CallID
-	invalid := func(code, summary string, more ...tools.Information) (execPlan, string) {
-		return execPlan{}, tools.ExecutionError(callID, tools.StatusInvalidInput, code, summary, more...)
+	invalid := func(code, msg, summary string, more ...tools.Information) (execPlan, tools.Result, bool) {
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, code, summary, more...)
+		res.Msg = msg
+		return execPlan{}, res, false
 	}
 	if execGiven(arguments, "filters") {
-		return invalid("conflicting_input", "filters is only for listing; call exec with no parameters (or only filters)")
+		return invalid("conflicting_input", "filters is only for listing", "filters is only for listing; call exec with no parameters (or only filters)")
 	}
 	stdin := ""
 	if value, present := arguments["input"]; present && value != nil {
 		encoded, err := json.Marshal(value)
 		if err != nil {
-			return invalid("invalid_input", "input is not valid JSON data", tools.Information{Key: "system_error", Value: err.Error()})
+			return invalid("invalid_input", "input is not valid JSON data", "input is not valid JSON data", tools.Information{Key: "system_error", Value: err.Error()})
 		}
 		if size := int64(len(encoded)) + 1; size > settings.InputMaxBytes {
-			return invalid("input_too_large", fmt.Sprintf("input is %d bytes, over the limit of %d", size, settings.InputMaxBytes),
+			summary := fmt.Sprintf("input is %d bytes, over the limit of %d", size, settings.InputMaxBytes)
+			return invalid("input_too_large", summary, summary,
 				tools.Information{Key: "suggestion", Value: "write the data to a file in earlier exec calls and pass its path in input"})
 		}
 		stdin = string(encoded) + "\n"
@@ -636,38 +655,42 @@ func planExec(arguments map[string]any, settings sessionfs.NativeExecSettings, e
 	return planExecCode(arguments, settings, stdin, callID, invalid)
 }
 
-func planExecCode(arguments map[string]any, settings sessionfs.NativeExecSettings, stdin, callID string, invalid func(code, summary string, more ...tools.Information) (execPlan, string)) (execPlan, string) {
+func planExecCode(arguments map[string]any, settings sessionfs.NativeExecSettings, stdin, callID string, invalid func(code, msg, summary string, more ...tools.Information) (execPlan, tools.Result, bool)) (execPlan, tools.Result, bool) {
 	rawLang, _ := arguments["lang"].(string)
 	if rawLang == "" {
-		return invalid("invalid_lang", "The language is empty")
+		return invalid("invalid_lang", "", "The language is empty")
 	}
 	requested := trimJSSpace(rawLang)
 	code, _ := arguments["code"].(string)
 	if trimJSSpace(code) == "" {
-		return invalid("invalid_code", "The code is empty")
+		return invalid("invalid_code", "", "The code is empty")
 	}
 	name, lang, found := findExecLang(settings, requested)
 	if !found {
-		return invalid("unknown_lang", "Unknown language: "+requested,
+		plan, res, ok := invalid("unknown_lang", "", "Unknown language: "+requested,
 			tools.Information{Key: "available", Value: strings.Join(settings.LangNames, ", ")},
 			tools.Information{Key: "suggestion", Value: "use one of the available names, or add the interpreter to tools.native.exec.runners"})
+		res.Fix = map[string]any{"one_of": settings.LangNames}
+		return plan, res, ok
 	}
 	if codeBytes := int64(len(code)); codeBytes > settings.CodeMaxBytes {
-		return invalid("code_too_large", fmt.Sprintf("code is %d bytes, over the limit of %d", codeBytes, settings.CodeMaxBytes),
+		summary := fmt.Sprintf("code is %d bytes, over the limit of %d", codeBytes, settings.CodeMaxBytes)
+		return invalid("code_too_large", summary, summary,
 			tools.Information{Key: "suggestion", Value: "write the program to a file in several exec calls (cat >> file) and run the file"})
 	}
 	if lang.Mode == sessionfs.NativeExecModeArg {
 		if int64(len(code)) > settings.ArgMaxBytes {
-			return invalid("code_too_large",
-				fmt.Sprintf("code is %d bytes, over the limit of %d for a runner that takes it as an argument", len(code), settings.ArgMaxBytes),
+			summary := fmt.Sprintf("code is %d bytes, over the limit of %d for a runner that takes it as an argument", len(code), settings.ArgMaxBytes)
+			return invalid("code_too_large", summary, summary,
 				tools.Information{Key: "suggestion", Value: "write the program to a file in several exec calls (cat >> file) and run the file, or give the runner mode file"})
 		}
 		if strings.ContainsRune(code, 0) {
-			return invalid("invalid_code", "code contains a NUL byte, which an argument cannot carry")
+			return invalid("invalid_code", "code contains a NUL byte", "code contains a NUL byte, which an argument cannot carry")
 		}
 	}
 	if stdin != "" && lang.Mode == sessionfs.NativeExecModeStdin {
-		return invalid("input_unsupported", "runner "+name+" reads its code from stdin, so a call with input cannot use it",
+		summary := "runner " + name + " reads its code from stdin, so a call with input cannot use it"
+		return invalid("input_unsupported", summary, summary,
 			tools.Information{Key: "suggestion", Value: "set tools.native.exec.runners." + name + ".mode to arg or file"})
 	}
 	// A call without lang was given the default, so a failure may mean the code was
@@ -688,5 +711,5 @@ func planExecCode(arguments map[string]any, settings sessionfs.NativeExecSetting
 		code:     code,
 		stdin:    stdin,
 		callID:   callID,
-	}, ""
+	}, tools.Result{}, true
 }
