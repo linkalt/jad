@@ -245,6 +245,11 @@ export interface WebUiMessage {
   /** Non-authoritative allowlisted requested/prepared settings (`__agent_meta.settings`). */
   settings?: WebUiMessageSettings;
   /**
+   * Server UTC time the whole turn finished successfully. Only the terminal frames of such a run and the
+   * canonical rows of its turn carry it; absent means unknown, never failed or still running.
+   */
+  deliveredAt?: string;
+  /**
    * Metadata-free authoritative render provenance: distinct response IDs in
    * first-contribution order, omitted when unavailable or incomplete.
    */

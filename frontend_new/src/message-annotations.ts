@@ -221,9 +221,69 @@ export function parseMessageResponseIds(value: unknown): string[] | undefined {
   return out;
 }
 
+const DELIVERED_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?Z$/;
+
 /**
- * Returns a shallow copy of `message` with sanitized optional `ui`, `settings`, and
- * `responseIds` fields without mutating the caller's object or turning bad annotations
+ * The server's explicit whole-turn delivery time: UTC RFC 3339, seconds with an optional fraction of up
+ * to nanoseconds (Go's RFC3339Nano output), real calendar values. Anything else is absent; the original
+ * string is returned unchanged so no precision is lost.
+ */
+export function parseDeliveredAt(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const match = DELIVERED_AT_PATTERN.exec(value);
+  if (match === null) {
+    return undefined;
+  }
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [
+    number, number, number, number, number, number,
+  ];
+  if (hour > 23 || minute > 59 || second > 59) {
+    return undefined;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return undefined;
+  }
+  return value;
+}
+
+/**
+ * The delivery time as the viewer's local hour and minute, the style of the row's own time. Undefined
+ * when the value is not a valid delivery time, so no clock is ever invented.
+ */
+export function formatDeliveredTime(deliveredAt: unknown): string | undefined {
+  const valid = parseDeliveredAt(deliveredAt);
+  if (valid === undefined) {
+    return undefined;
+  }
+  // Only the minute is shown, so the fraction is dropped before the platform parser sees it.
+  const ms = Date.parse(valid.replace(/\.\d+Z$/, 'Z'));
+  return Number.isNaN(ms)
+    ? undefined
+    : new Date(ms).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+}
+
+/**
+ * `full` (a whole-message fetch) with the delivery fact of `current`, the published canonical row of the
+ * same id: a fetch only enriches content, so an earlier fetch cannot erase the row's proof and a stale one
+ * cannot stamp a row the snapshot did not.
+ */
+export function withCurrentDelivery<T extends {deliveredAt?: string}>(
+  full: T,
+  current: {deliveredAt?: string},
+): T {
+  if (full.deliveredAt === current.deliveredAt) {
+    return full;
+  }
+  const {deliveredAt: _stale, ...rest} = full;
+  return (current.deliveredAt === undefined ? rest : {...rest, deliveredAt: current.deliveredAt}) as T;
+}
+
+/**
+ * Returns a shallow copy of `message` with sanitized optional `ui`, `settings`, `responseIds` and
+ * `deliveredAt` fields without mutating the caller's object or turning bad annotations
  * into message-level errors.
  */
 export function sanitizeMessageAnnotations<T extends object>(message: T): T {
@@ -231,10 +291,16 @@ export function sanitizeMessageAnnotations<T extends object>(message: T): T {
   const ui = parseMessageUI(record.ui);
   const settings = parseMessageSettings(record.settings);
   const responseIds = parseMessageResponseIds(record.responseIds);
+  // Only a finished assistant message can carry the whole-turn proof; anywhere else the claim is absent.
+  const deliveredAt =
+    record.sender === 'assistant' && record.status !== 'streaming'
+      ? parseDeliveredAt(record.deliveredAt)
+      : undefined;
   const next: Record<string, unknown> = {...record};
   delete next.ui;
   delete next.settings;
   delete next.responseIds;
+  delete next.deliveredAt;
   if (ui !== undefined) {
     next.ui = ui;
   }
@@ -243,6 +309,9 @@ export function sanitizeMessageAnnotations<T extends object>(message: T): T {
   }
   if (responseIds !== undefined) {
     next.responseIds = responseIds;
+  }
+  if (deliveredAt !== undefined) {
+    next.deliveredAt = deliveredAt;
   }
   return next as T;
 }

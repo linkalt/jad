@@ -2,6 +2,7 @@ import {Avatar, ChatMessage, ChatMessageBubble, ChatMessageMetadata, ChatToolCal
 import {spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {type MessageRecord, type Session} from '../app-types';
+import {formatDeliveredTime} from '../message-annotations';
 import appConfig from '../config.json';
 import {copyActionLabel, useCopyToClipboard} from '../copy-to-clipboard';
 import {deferredRowStyle, useRowHeightRef} from '../row-defer';
@@ -128,18 +129,29 @@ export function CopyMessageButton({text, noun}: {text: string; noun: string}) {
  * which the component renders verbatim: `6:16 PM  📋 ✓✓ Delivered` on an
  * assistant row, `✓✓ Read` on a user row.
  */
-export function DeliveryStatus({status}: {status: 'read' | 'delivered'}) {
+export function DeliveryStatus({status, at}: {status: 'read' | 'delivered'; at?: string}) {
   const label = status === 'read' ? 'Read' : 'Delivered';
+  const text = at === undefined ? label : `${label} ${at}`;
   return (
     <HStack
       align="center"
       gap={1}
-      aria-label={`Message ${label.toLowerCase()}`}
+      aria-label={`Message ${text.toLowerCase()}`}
     >
       <Icon icon="checkDouble" size="xsm" color="inherit" />
-      <Text type="inherit" color="inherit">{label}</Text>
+      <Text type="inherit" color="inherit">{text}</Text>
     </HStack>
   );
+}
+
+/**
+ * The delivery status of an assistant message, from the server's explicit whole-turn fact only. It is
+ * absent while the turn runs and for a turn that failed, stopped or is unknown: neither the message's
+ * `status` nor its creation `timestamp` is evidence of delivery, and no time is ever invented.
+ */
+export function MessageDeliveryStatus({message}: {message: {deliveredAt?: string; status?: string}}) {
+  const at = message.status === 'streaming' ? undefined : formatDeliveredTime(message.deliveredAt);
+  return at === undefined ? null : <DeliveryStatus status="delivered" at={at} />;
 }
 
 export function AssistantMessage({
@@ -190,7 +202,7 @@ export function AssistantMessage({
                     onClick={onForkAfter}
                   />
                 ) : null}
-                <DeliveryStatus status="delivered" />
+                <MessageDeliveryStatus message={message} />
               </HStack>
             }
           />

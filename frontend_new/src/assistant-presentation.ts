@@ -30,6 +30,7 @@ import {
   canHandoffLiveAssistantToCanonical,
   filterAttachedRunAssistantRows,
   isLiveAssistantMessageCovered,
+  liveAwaitsCanonicalDelivery,
   type ActiveTranscriptMessage,
 } from './active-run-transcript.ts';
 import type {WebUiMessage, WebUiPart} from './api.ts';
@@ -182,13 +183,19 @@ export function shouldRetireAssistantPresentation(
     return true;
   }
   const settled = record.settledRevision === record.revision;
+  const ownedTurnId = record.turnId ?? null;
   const covered =
     record.notice !== true &&
     isLiveAssistantMessageCovered(op.messages, record.message, {
       isLiveSettled: settled,
       hasUnrepresentedActiveContent: !settled,
-      ownedTurnId: record.turnId ?? null,
-    });
+      ownedTurnId,
+    }) &&
+    // A snapshot from before the success still shows the turn without its delivery fact: the terminal
+    // message stays until a fresh row carries it. A clean one that began after confirmed server end is
+    // authoritative and retires it through the barrier, so a row that cannot represent the fact never
+    // strands the live message.
+    !liveAwaitsCanonicalDelivery(op.messages, record.message, ownedTurnId);
   // Content the terminal did not witness is unproven by it, whatever its clean flag says.
   const witnessed = record.terminalRevision === record.revision;
   return canHandoffLiveAssistantToCanonical({
@@ -250,6 +257,11 @@ export interface AssistantRenderSelection<M> {
   readonly covered: boolean;
 }
 
+function withoutDelivery(message: WebUiMessage): WebUiMessage {
+  const {deliveredAt: _unsettled, ...rest} = message;
+  return rest;
+}
+
 /**
  * What a pane shows for its assistant presentation. Coverage is judged against `canonical` (the view's
  * unsuppressed canonical rows, before overlays, history and windowing); suppression applies to `rows`
@@ -276,13 +288,16 @@ export function selectAssistantRender<M extends ActiveTranscriptMessage>(
       isLiveSettled: settled,
       hasUnrepresentedActiveContent: !settled,
       ownedTurnId,
-    })
+    }) &&
+    !liveAwaitsCanonicalDelivery(canonical, message, ownedTurnId)
   ) {
     return {rows, liveMessage: null, covered: true};
   }
+  // Content after the settled revision is not what the turn's success covered.
+  const shown = settled || message.deliveredAt === undefined ? message : withoutDelivery(message);
   return {
-    rows: filterAttachedRunAssistantRows(rows, {hasLiveAttachedRun: true, ownedTurnId, liveMessage: message}),
-    liveMessage: message,
+    rows: filterAttachedRunAssistantRows(rows, {hasLiveAttachedRun: true, ownedTurnId, liveMessage: shown}),
+    liveMessage: shown,
     covered: false,
   };
 }

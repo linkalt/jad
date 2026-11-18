@@ -22,6 +22,7 @@
  */
 
 import {
+  parseDeliveredAt,
   parseMessageResponseIds,
   parseMessageUI,
   type WebUiMessageUI,
@@ -37,6 +38,8 @@ export interface ActiveTranscriptMessage extends SenderMessage {
   readonly status?: 'streaming' | 'complete';
   readonly ui?: WebUiMessageUI | unknown;
   readonly responseIds?: readonly string[] | unknown;
+  /** The server's whole-turn delivery time, when this message carries the proof. */
+  readonly deliveredAt?: string | unknown;
 }
 
 export interface ActiveRunEvidence<
@@ -263,6 +266,40 @@ export function isLiveAssistantMessageCovered<
   }
 
   return liveResponseIds.every(id => coveredIds.has(id));
+}
+
+/**
+ * Whether the settled live message holds the whole-turn delivery proof that a canonical row attributable
+ * to its turn (exact `ui.turnId`) does not carry yet: the row is the older, pre-success projection. While
+ * it is, the one owned terminal message stays the representation; a fresh row with the fact replaces it.
+ * A row without turn attribution (legacy, metadata off, ambiguous) is never waited for.
+ */
+export function liveAwaitsCanonicalDelivery<
+  Message extends ActiveTranscriptMessage,
+  LiveMessage extends ActiveTranscriptMessage = ActiveTranscriptMessage,
+>(
+  canonical: readonly Message[],
+  liveMessage: LiveMessage | null | undefined,
+  ownedTurnId?: string | null,
+): boolean {
+  if (
+    liveMessage == null ||
+    liveMessage.sender !== 'assistant' ||
+    liveMessage.status === 'streaming' ||
+    parseDeliveredAt(liveMessage.deliveredAt) === undefined
+  ) {
+    return false;
+  }
+  const turn = resolveEffectiveTurnId(ownedTurnId, liveMessage);
+  if (!turn.valid || turn.turnId === undefined) {
+    return false;
+  }
+  return canonical.some(
+    row =>
+      row.sender === 'assistant' &&
+      parseMessageUI(row.ui)?.turnId === turn.turnId &&
+      parseDeliveredAt(row.deliveredAt) === undefined,
+  );
 }
 
 /**

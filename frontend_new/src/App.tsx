@@ -9,6 +9,7 @@ import * as stylex from '@stylexjs/stylex';
 import {Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {type ActivityNotification, type NewActivityNotification, hasUnreadActivityError, isRunOutcomeUnknown, markActivityNotificationsRead, prependActivityNotification, runOutcomeUnknownNotification, unreadActivityNotificationCount} from './activity-notifications';
 import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, runStreamFailureTerminal, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
+import {withCurrentDelivery} from './message-annotations';
 import {createCoalescedRefresh} from './coalesced-refresh';
 import {type ColorScheme} from './color-scheme';
 import {FrontCompactionIcon, ResetChatIcon, StateContextIcon} from './components/AppIcons';
@@ -343,9 +344,10 @@ function App({
     useState<PendingPresentationState>(EMPTY_PENDING_PRESENTATION);
 
   /**
-   * Turns a compaction removed, folded from the backup. They are static between
-   * compactions, so a block is fetched once per identity the snapshot hands out
-   * — a committed step re-sends the live tail, not the history. One block per
+   * Turns a compaction removed, folded from the backup. A block is fetched once
+   * per identity the snapshot hands out — a committed step re-sends the live
+   * tail, not the history. The identity changes with a compaction and with a
+   * turn's delivery fact (the rows carry it), so either refetches. One block per
    * view: leaving a row must not take that row's history with it.
    */
   const [historyBlocks, setHistoryBlocks] =
@@ -1167,8 +1169,13 @@ function App({
       }
       let changed = false;
       const next = messages.map(message => {
-        const full = overlay.get(message.id);
-        if (full === undefined || deepEqual(full, message)) {
+        const hydrated = overlay.get(message.id);
+        if (hydrated === undefined) {
+          return message;
+        }
+        // The overlay enriches content only: the published row owns its delivery fact.
+        const full = withCurrentDelivery(hydrated, message);
+        if (deepEqual(full, message)) {
           return message;
         }
         changed = true;
@@ -1218,23 +1225,25 @@ function App({
               return current;
             }
             const next = [...existing];
-            next[index] = full;
+            // The row published meanwhile owns the delivery fact; this fetch only fills in content.
+            next[index] = withCurrentDelivery(full, existing[index]!);
             return {...current, [uiId]: next};
           });
-          // A message from the history block is not part of the thread.
-          const block = historyBlocksRef.current[uiId];
-          if (block !== undefined) {
-            const index = block.messages.findIndex(candidate => candidate.id === message.id);
-            if (index >= 0) {
-              const messages = [...block.messages];
-              messages[index] = full;
-              updateHistoryBlocks(blocks =>
-                lifecycle.isIncarnationCurrent(uiId, incarnation)
-                  ? putHistoryBlock(blocks, uiId, {...block, messages})
-                  : blocks,
-              );
+          // A message from the history block is not part of the thread. The block is read when the update
+          // runs, so a block restated while this fetch was in flight keeps its own delivery facts.
+          updateHistoryBlocks(blocks => {
+            const block = blocks[uiId];
+            if (block === undefined || !lifecycle.isIncarnationCurrent(uiId, incarnation)) {
+              return blocks;
             }
-          }
+            const index = block.messages.findIndex(candidate => candidate.id === message.id);
+            if (index < 0) {
+              return blocks;
+            }
+            const messages = [...block.messages];
+            messages[index] = withCurrentDelivery(full, block.messages[index]!);
+            return putHistoryBlock(blocks, uiId, {...block, messages});
+          });
         })
         .catch(error => {
           console.warn('Unable to load the full message:', error);

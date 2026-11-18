@@ -11,7 +11,7 @@
  * `App` renders exactly one of them.
  */
 
-import {ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, Heading, HStack, Icon, IconButton, Spinner, Text, VStack, VisuallyHidden} from '@astryxdesign/core';
+import {ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatMessageMetadata, Heading, HStack, Icon, IconButton, Spinner, Text, VStack, VisuallyHidden} from '@astryxdesign/core';
 import {type ResizableRegion, ResizeHandle, useResizable} from '@astryxdesign/core/Resizable';
 import {pixel} from '@astryxdesign/core/Resizable/utils';
 import {Tooltip} from '@astryxdesign/core/Tooltip';
@@ -23,6 +23,7 @@ import {type MessageRecord, type RunRetryState, type Session} from '../app-types
 import {type AssistantPresentation} from '../assistant-presentation';
 import appConfig from '../config.json';
 import {type HistoryBlocks} from '../history-blocks';
+import {formatDeliveredTime} from '../message-annotations';
 import {type AttachedFile, type AttachedImage} from '../image-attachments';
 import {paneTitleParts} from '../pane-title';
 import {type PendingPresentationState} from '../pending-input-integration';
@@ -36,7 +37,7 @@ import {profileMessageBusyNote, profileMessageRunLabel} from '../session-views';
 import {useActiveTranscript} from '../use-active-transcript';
 import {useRowWidth} from '../use-row-width';
 import {type AsyncWaitReleaseRecord, type WaitPanelView} from '../wait-controls';
-import {AssistantIdentity} from './AssistantMessage';
+import {AssistantIdentity, MessageDeliveryStatus} from './AssistantMessage';
 import {type ComposerInsertActions, type ComposerSubmitOptions, ComposerPane} from './ComposerPane';
 import {ComposerErrorBoundary} from './ComposerErrorBoundary';
 import {JadReadme} from './JadReadme';
@@ -764,6 +765,23 @@ export function ViewPane({
                           effort={effort}
                           isRunning={isStreaming}
                         />
+                      }
+                      metadata={
+                        // The owned terminal message shows the server's delivery fact exactly as its canonical row will.
+                        isLive &&
+                        liveMessage?.status !== 'streaming' &&
+                        formatDeliveredTime(liveMessage?.deliveredAt) !== undefined ? (
+                          <ChatMessageMetadata
+                            footer={
+                              <HStack align="center" gap={2}>
+                                {liveMessage?.timestamp ? (
+                                  <Text type="inherit" color="inherit">{liveMessage.timestamp}</Text>
+                                ) : null}
+                                <MessageDeliveryStatus message={liveMessage!} />
+                              </HStack>
+                            }
+                          />
+                        ) : undefined
                       }
                     >
                       {isLive && liveMessage ? (
