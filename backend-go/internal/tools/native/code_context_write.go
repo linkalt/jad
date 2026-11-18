@@ -23,9 +23,10 @@ type codeContextResult struct {
 	path string
 	// data is the whole file the item read, at path, so the task's other entries of
 	// that file are checked without reading it again.
-	data    []byte
-	print   bool
-	changed bool
+	data            []byte
+	print           bool
+	describedByCall bool
+	changed         bool
 }
 
 // errCodeContextAllFailed ends a mutation whose every item failed, so nothing is written.
@@ -153,14 +154,23 @@ func codeContextStaleInFilesRead(document codeContextDocument, results []codeCon
 func writeCodeContextResult(output *strings.Builder, result codeContextResult, budget int64) int64 {
 	if !result.print {
 		if result.kept {
-			writeCodeContextEntry(output, result.entry, codeContextWhere(result.entry), "")
+			if result.describedByCall {
+				writeCodeContextEntryHeader(output, result.entry, codeContextWhere(result.entry), "")
+			} else {
+				writeCodeContextEntry(output, result.entry, codeContextWhere(result.entry), "")
+			}
 		}
 		return 0
 	}
 	start, end := result.entry.Start, result.entry.End
 	fmt.Fprintf(output, "=== %s lines %d-%d ===\n", result.path, start, end)
 	if result.kept {
-		writeCodeContextEntry(output, result.entry, fmt.Sprintf("lines %d-%d", start, end), "")
+		where := fmt.Sprintf("lines %d-%d", start, end)
+		if result.describedByCall {
+			writeCodeContextEntryHeader(output, result.entry, where, "")
+		} else {
+			writeCodeContextEntry(output, result.entry, where, "")
+		}
 	}
 	printed := int64(len(result.code))
 	if printed > budget {
@@ -199,7 +209,7 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 	if failure != "" {
 		return codeContextResult{failure: failure}
 	}
-	result := codeContextResult{code: read.content, path: read.path, data: read.data, print: !call.has["description"], kept: true}
+	result := codeContextResult{code: read.content, path: read.path, data: read.data, print: !call.has["description"], describedByCall: call.has["description"], kept: true}
 	holds := func(entry codeContextEntry) bool {
 		content, _, ok := codeContextLines(read.data, entry.Start, entry.End)
 		return ok && codeContextSHA256(content) == entry.ContentSHA256
@@ -291,7 +301,7 @@ func applyCodeContextUpdate(document *codeContextDocument, call codeContextCall,
 	setCodeContextFields(&entry, call)
 	entry.UpdatedBy, entry.UpdatedAt, entry.Generation = by, codeContextTimestamp(), document.Generation
 	document.Entries[index] = entry
-	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, changed: true, summary: fmt.Sprintf("#%d updated", entry.ID)}
+	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, describedByCall: call.has["description"], changed: true, summary: fmt.Sprintf("#%d updated", entry.ID)}
 }
 
 // setCodeContextFields sets the description and priority the call gives.

@@ -18,10 +18,10 @@ func TestCodeContextBatchReadRunsEveryItemInOneWrite(t *testing.T) {
 		{"start":4,"end":5,"description":"second","priority":1},
 		{"start":1,"end":2,"description":"first again"}]}`)
 	want := "code_context task T-30, generation 1: 3 of 4 items done\n" +
-		"item 1: #1 saved\n#1 p2 b.go:1-2  first\n" +
+		"item 1: #1 saved\n#1 p2 b.go:1-2\n" +
 		"item 2 failed (range_outside_file): b.go has 10 lines; the range is 20-21\n" +
-		"item 3: #2 saved\n#2 p1 b.go:4-5  second\n" +
-		"item 4: #1 updated\n#1 p2 b.go:1-2  first again\n"
+		"item 3: #2 saved\n#2 p1 b.go:4-5\n" +
+		"item 4: #1 updated\n#1 p2 b.go:1-2\n"
 	if got != want {
 		t.Fatalf("batch read answered:\n%s\nwant:\n%s", got, want)
 	}
@@ -36,7 +36,7 @@ func TestCodeContextBatchUpdateAndMissingFields(t *testing.T) {
 	f.call(`{"action":"read","task":"T-31","path":"u.go","priority":3,"items":[{"start":1,"end":2,"description":"one"},{"start":3,"end":4,"description":"two"}]}`)
 	got := f.call(`{"action":"update","task":"T-31","items":[{"id":1,"description":"one, described"},{"id":9,"description":"none"},{"id":2,"priority":1},{"priority":2}]}`)
 	want := "code_context task T-31, generation 2: 2 of 4 items done\n" +
-		"item 1: #1 updated\n#1 p3 u.go:1-2  one, described\n" +
+		"item 1: #1 updated\n#1 p3 u.go:1-2\n" +
 		"item 2 failed (entry_not_found): task T-31 has no entry 9\n" +
 		"item 3: #2 updated\n#2 p1 u.go:3-4  two\n" +
 		"item 4 failed (missing_fields): update needs id\n"
@@ -113,5 +113,22 @@ func TestCodeContextItemsShapeAndIDs(t *testing.T) {
 	}
 	if got := f.call(`{"action":"get","task":"T-34","items":[{"id":2}]}`); codeBlock(t, got, "s.go") != "s2\n" {
 		t.Fatalf("get with id items did not print that entry:\n%s", got)
+	}
+}
+
+func TestCodeContextBatchInheritedDescriptionIsNotEchoed(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+	f.write("b.go", numbered("b", 6))
+	got := f.call(`{"action":"read","task":"T-32","path":"b.go","description":"shared desc","items":[
+		{"start":1,"end":2},
+		{"start":3,"end":4,"description":"item desc"}]}`)
+	want := "code_context task T-32, generation 1: 2 of 2 items done\n" +
+		"item 1: #1 saved\n#1 p6 b.go:1-2\n" +
+		"item 2: #2 saved\n#2 p6 b.go:3-4\n"
+	if got != want {
+		t.Fatalf("batch read with inherited description answered:\n%s\nwant:\n%s", got, want)
+	}
+	if list := f.call(`{"action":"list","task":"T-32"}`); list != "code_context task T-32, generation 1: 2 entries\n#1 p6 b.go:1-2  shared desc\n#2 p6 b.go:3-4  item desc\n" {
+		t.Fatalf("list after batch read:\n%s", list)
 	}
 }

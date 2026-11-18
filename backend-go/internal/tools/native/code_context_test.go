@@ -115,12 +115,12 @@ func TestCodeContextSaveListAndGetPrintExactCode(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("pkg/a.go", numbered("a", 10))
 	added := f.call(`{"action":"read","task":"T-001","path":"pkg/a.go","start":3,"end":5,"priority":1,"description":"  Builds the matcher.\nThe cap lives here.  "}`)
-	if added != "code_context task T-001, generation 1: #1 saved\n#1 p1 pkg/a.go:3-5  Builds the matcher.\n  The cap lives here.\n" {
+	if added != "code_context task T-001, generation 1: #1 saved\n#1 p1 pkg/a.go:3-5\n" {
 		t.Fatalf("read with a description = %s", added)
 	}
 	// The same range again is not a second entry.
 	again := f.call(`{"action":"read","task":"T-001","path":"./pkg/a.go","start":3,"end":5}`)
-	if !strings.HasPrefix(again, "code_context task T-001, generation 1: already saved as #1") || codeBlock(t, again, "pkg/a.go") != "a3\na4\na5\n" {
+	if !strings.HasPrefix(again, "code_context task T-001, generation 1: already saved as #1; get it with ids next time\n=== pkg/a.go lines 3-5 ===\n#1 p1 lines 3-5  Builds the matcher.\n  The cap lives here.\n") || codeBlock(t, again, "pkg/a.go") != "a3\na4\na5\n" {
 		t.Fatalf("read of a saved range = %s", again)
 	}
 	if listed := f.call(`{"action":"list","task":"T-001"}`); listed != "code_context task T-001, generation 1: 1 entries\n#1 p1 pkg/a.go:3-5  Builds the matcher.\n  The cap lives here.\n" {

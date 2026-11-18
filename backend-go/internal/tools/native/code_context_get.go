@@ -130,11 +130,20 @@ func codeContextList(call codeContextCall, reader codeContextReader, store codeC
 
 // writeCodeContextEntry writes one entry: "#id p<priority> where [note]", then its
 // description, the first line on the same line and the rest indented below.
-func writeCodeContextEntry(output *strings.Builder, entry codeContextEntry, where, note string) {
+func writeCodeContextEntryHeader(output *strings.Builder, entry codeContextEntry, where, note string) {
+	writeCodeContextEntryPrefix(output, entry, where, note)
+	output.WriteByte('\n')
+}
+
+func writeCodeContextEntryPrefix(output *strings.Builder, entry codeContextEntry, where, note string) {
 	fmt.Fprintf(output, "#%d p%d %s", entry.ID, entry.Priority, where)
 	if note != "" {
 		output.WriteString(" [" + note + "]")
 	}
+}
+
+func writeCodeContextEntry(output *strings.Builder, entry codeContextEntry, where, note string) {
+	writeCodeContextEntryPrefix(output, entry, where, note)
 	if entry.Description == "" {
 		output.WriteString("  (no description)\n")
 		return
