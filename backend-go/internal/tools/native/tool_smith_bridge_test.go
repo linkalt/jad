@@ -76,7 +76,8 @@ func bridgeNested(list ...tools.Tool) *ToolSmithNested {
 
 func runWithBridge(ctx context.Context, root string, settings sessionfs.NativeToolSmithSettings, nested *ToolSmithNested, execution tools.ExecutionContext, function string) string {
 	execution.CallID, execution.WorkspaceRoot, execution.SessionDir = "smith-call", root, root
-	result, _ := executeToolSmith(ctx, normalizeToolSmithArguments(smithRun(function, nil)), settings, "", nested, execution, nil)
+	res, _ := executeToolSmith(ctx, normalizeToolSmithArguments(smithRun(function, nil)), settings, "", nested, execution, nil)
+	result, _ := tools.Render(tools.ResultFormatV1, execution.CallID, res)
 	return result
 }
 

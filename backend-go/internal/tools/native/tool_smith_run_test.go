@@ -47,9 +47,10 @@ func toolSmithTestSettings(t *testing.T, root string) sessionfs.NativeToolSmithS
 }
 
 func runToolSmith(ctx context.Context, root string, settings sessionfs.NativeToolSmithSettings, arguments map[string]any) string {
-	result, _ := executeToolSmith(ctx, normalizeToolSmithArguments(arguments), settings, "", nil, tools.ExecutionContext{
+	res, _ := executeToolSmith(ctx, normalizeToolSmithArguments(arguments), settings, "", nil, tools.ExecutionContext{
 		CallID: "smith-call", WorkspaceRoot: root, SessionDir: root,
 	}, nil)
+	result, _ := tools.Render(tools.ResultFormatV1, "smith-call", res)
 	return result
 }
 

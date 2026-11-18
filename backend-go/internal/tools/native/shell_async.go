@@ -263,19 +263,6 @@ func shellStopBound(settings sessionfs.NativeBashSettings) time.Duration {
 	return time.Duration(settings.KillGraceMs)*time.Millisecond + deadline + drain
 }
 
-// built returns r.result when already built, or a temporary PreRendered adapter for
-// unconverted tool_smith paths (removed in 8d).
-func (r shellRunResult) built() tools.Result {
-	if r.result.Meta.V != 0 {
-		return r.result
-	}
-	return tools.Result{
-		PreRendered: true,
-		Body:        r.text,
-		Meta:        tools.LegacyMeta(r.text),
-	}
-}
-
 // startShellAsync runs the child as a handle of the async manager and blocks up to blockMs
 // for it. run gets a context of its own: only a stop, the child's timeout or the end of the
 // server ends it, never the end of the call.
@@ -335,7 +322,7 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 			host.dropShellRun(id)
 		}()
 		result := run(runCtx)
-		res := result.built()
+		res := result.result
 		handle.result = res
 		stored, renderErr := tools.Render(execution.ResultFormat, callID, res)
 		if renderErr != nil {

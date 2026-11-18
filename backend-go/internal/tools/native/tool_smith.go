@@ -79,7 +79,7 @@ func NewToolSmithTool(settings sessionfs.NativeToolSmithSettings, apiKeyEnv stri
 			_, hasCode := arguments["code"]
 			return hasCode
 		},
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeToolSmith(ctx, arguments, settings, apiKeyEnv, nested, execution, host)
 		},
 	}, nil
@@ -119,41 +119,48 @@ func executeToolSmith(
 	nested *ToolSmithNested,
 	execution tools.ExecutionContext,
 	host *AsyncHost,
-) (string, error) {
+) (tools.Result, error) {
 	settings.Child.Policy = workspacePolicy(settings.Child.Policy, execution)
-	callID := execution.CallID
 	if _, hasCode := arguments["code"]; !hasCode {
 		return executeToolSmithList(arguments, settings, execution), nil
 	}
 	body, _ := arguments["code"].(string)
 	if strings.TrimSpace(body) == "" {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input", "code is empty",
-			tools.Information{Key: "suggestion", Value: "example: " + toolSmithRunExample}), nil
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", "code is empty",
+			tools.Information{Key: "suggestion", Value: "example: " + toolSmithRunExample})
+		res.Msg = "code is empty"
+		return res, nil
 	}
 	input := map[string]any{}
 	if given, present := arguments["input"]; present && given != nil {
 		object, ok := given.(map[string]any)
 		if !ok {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input", "input must be an object"), nil
+			res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", "input must be an object")
+			res.Msg = "input must be an object"
+			return res, nil
 		}
 		input = object
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input", "input is not valid JSON data",
-			tools.Information{Key: "system_error", Value: err.Error()}), nil
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", "input is not valid JSON data",
+			tools.Information{Key: "system_error", Value: err.Error()})
+		res.Msg = "input is not valid JSON data"
+		return res, nil
 	}
 	if size := int64(len(body) + len(inputJSON)); size > settings.CodeMaxBytes {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input",
-			fmt.Sprintf("code and input are %d bytes, over the limit of %d", size, settings.CodeMaxBytes),
-			tools.Information{Key: "suggestion", Value: "save the code as a library function and call it, or shorten the input"}), nil
+		summary := fmt.Sprintf("code and input are %d bytes, over the limit of %d", size, settings.CodeMaxBytes)
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", summary,
+			tools.Information{Key: "suggestion", Value: "save the code as a library function and call it, or shorten the input"})
+		res.Msg = summary
+		return res, nil
 	}
 	script := toolSmithScript{body: body, inputJSON: inputJSON, settings: settings, apiKeyEnv: apiKeyEnv, nested: nested, execution: execution}
 	if _, hasFilters := arguments["filters"]; hasFilters {
 		script.notes = []string{"ignored: filters"}
 	}
 	if _, canHandle := handleOwner(execution); host == nil || !canHandle {
-		return runToolSmithScript(ctx, script).text, nil
+		return runToolSmithScript(ctx, script).result, nil
 	}
 	var blockMs *int64
 	if value, ok := safeInteger(arguments["block_ms"]); ok {
@@ -195,19 +202,22 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 	} else {
 		tmp, err := callTempDir(callSandbox("tool_smith", settings.Child.Sandbox, execution), execution)
 		if err != nil {
-			return shellRunResult{text: sandboxTempError(callID, err)}
+			res := sandboxTempErrorResult(err)
+			return shellRunResult{text: renderShellV1(callID, res), result: res}
 		}
 		created, err := makeToolSmithPrivateDir(tmp)
 		if err != nil {
-			return shellRunResult{text: tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The working files could not be created",
-				tools.Information{Key: "system_error", Value: err.Error()})}
+			res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The working files could not be created",
+				tools.Information{Key: "system_error", Value: err.Error()})
+			return shellRunResult{text: renderShellV1(callID, res), result: res}
 		}
 		workDir = created
 		if bridged {
 			if token, err = newToolSmithToken(); err != nil {
 				os.RemoveAll(workDir)
-				return shellRunResult{text: tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The tool bridge could not be started",
-					tools.Information{Key: "system_error", Value: err.Error()})}
+				res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The tool bridge could not be started",
+					tools.Information{Key: "system_error", Value: err.Error()})
+				return shellRunResult{text: renderShellV1(callID, res), result: res}
 			}
 		}
 	}
@@ -222,20 +232,23 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 		files = append(launch.files, files...)
 	}
 	if err := writeStandbyFiles(files); err != nil {
-		return shellRunResult{text: tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The script files could not be written",
-			tools.Information{Key: "system_error", Value: err.Error()})}
+		res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The script files could not be written",
+			tools.Information{Key: "system_error", Value: err.Error()})
+		return shellRunResult{text: renderShellV1(callID, res), result: res}
 	}
 	if err := stageToolSmithFunctions(workDir, settings, execution.WorkspaceRoot); err != nil {
-		return shellRunResult{text: tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The saved functions could not be staged",
-			tools.Information{Key: "system_error", Value: err.Error()})}
+		res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The saved functions could not be staged",
+			tools.Information{Key: "system_error", Value: err.Error()})
+		return shellRunResult{text: renderShellV1(callID, res), result: res}
 	}
 	var bridge *toolSmithBridge
 	if bridged {
 		var err error
 		bridge, err = startToolSmithBridgeWithToken(ctx, workDir, settings, allowed, execution, token)
 		if err != nil {
-			return shellRunResult{text: tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The tool bridge could not be started",
-				tools.Information{Key: "system_error", Value: err.Error()})}
+			res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The tool bridge could not be started",
+				tools.Information{Key: "system_error", Value: err.Error()})
+			return shellRunResult{text: renderShellV1(callID, res), result: res}
 		}
 		defer bridge.Close()
 	}
@@ -243,8 +256,9 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 	if standby == nil {
 		ended, err := os.Open(os.DevNull)
 		if err != nil {
-			return shellRunResult{text: tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The script's fd 3 could not be opened",
-				tools.Information{Key: "system_error", Value: err.Error()})}
+			res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The script's fd 3 could not be opened",
+				tools.Information{Key: "system_error", Value: err.Error()})
+			return shellRunResult{text: renderShellV1(callID, res), result: res}
 		}
 		defer ended.Close()
 		extraFiles = []*os.File{ended}
@@ -266,9 +280,20 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 		lines = bridge.Close().informationLines()
 	}
 	lines = append(lines, script.notes...)
-	result.text = appendToolSmithInformation(result.text, lines)
-	// text now carries the tool_smith lines; 8d builds the Result.
-	result.result = tools.Result{}
+	if len(lines) > 0 {
+		result.result.Notes = append(result.result.Notes, strings.Join(lines, "\n"))
+		if result.result.V1 != nil {
+			v1 := *result.result.V1
+			v1.Information = append([]tools.Information(nil), v1.Information...)
+			for _, line := range lines {
+				if key, value, ok := strings.Cut(line, ": "); ok {
+					v1.Information = append(v1.Information, tools.Information{Key: key, Value: value})
+				}
+			}
+			result.result.V1 = &v1
+		}
+		result.text = renderShellV1(callID, result.result)
+	}
 	return result
 }
 

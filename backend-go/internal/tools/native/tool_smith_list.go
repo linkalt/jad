@@ -76,14 +76,16 @@ func toolSmithInside(root, path string) bool {
 	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
 }
 
-func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToolSmithSettings, execution tools.ExecutionContext) string {
+func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToolSmithSettings, execution tools.ExecutionContext) tools.Result {
 	callID := execution.CallID
 	var filters []toolSmithFilter
 	given, _ := arguments["filters"].([]any)
 	for _, item := range given {
 		text, ok := item.(string)
 		if !ok {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input", "filters must be strings")
+			res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", "filters must be strings")
+			res.Msg = "filters must be strings"
+			return res
 		}
 		if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
 			filters = append(filters, newToolSmithFilter(text))
@@ -96,13 +98,13 @@ func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToo
 	case errors.Is(err, fs.ErrNotExist):
 		// a library that was never created simply has no functions
 	case err != nil:
-		return tools.ExecutionError(callID, tools.StatusError, "list_failed", "The function library could not be opened",
+		return tools.ExecutionErrorResult("", tools.StatusError, "list_failed", "The function library could not be opened",
 			tools.Information{Key: "functions_dir", Value: settings.FunctionsDir},
 			tools.Information{Key: "system_error", Value: err.Error()})
 	default:
 		entries, err := os.ReadDir(viewPath(dir))
 		if err != nil {
-			return tools.ExecutionError(callID, tools.StatusError, "list_failed", "The function library could not be read",
+			return tools.ExecutionErrorResult("", tools.StatusError, "list_failed", "The function library could not be read",
 				tools.Information{Key: "functions_dir", Value: settings.FunctionsDir},
 				tools.Information{Key: "system_error", Value: err.Error()})
 		}
@@ -142,7 +144,7 @@ func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToo
 	if len(problems) > 0 {
 		summary += fmt.Sprintf(", %d malformed file%s", len(problems), pluralSuffix(len(problems)))
 	}
-	return renderLibraryListing(libraryListing{
+	return libraryListingResult(libraryListing{
 		callID:         callID,
 		legend:         []string{toolSmithListLegend},
 		entries:        entries,
@@ -224,16 +226,6 @@ func libraryListingResult(listing libraryListing) tools.Result {
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 		V1:   &options,
 	}
-}
-
-// renderLibraryListing is the shared v1 string wrapper around libraryListingResult.
-func renderLibraryListing(listing libraryListing) string {
-	result, err := tools.Render(tools.ResultFormatV1, listing.callID, libraryListingResult(listing))
-	if err != nil {
-		return tools.ExecutionError(listing.callID, tools.StatusError, "list_failed", "The result could not be rendered",
-			tools.Information{Key: "system_error", Value: err.Error()})
-	}
-	return result
 }
 
 // libraryShownCut is the "shown" information of a truncated listing: how many entries were shown

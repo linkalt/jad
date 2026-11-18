@@ -115,7 +115,7 @@ func runShellChild(
 }
 
 // shellRunResult is a rendered shell child result with what it was made from. child and
-// answer are nil when the run failed before the child started. A zero result means "not built yet".
+// answer are nil when the run failed before the child started.
 type shellRunResult struct {
 	text   string
 	result tools.Result

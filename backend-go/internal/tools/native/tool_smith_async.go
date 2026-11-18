@@ -19,7 +19,7 @@ var toolSmithAsync = shellAsyncSpec{
 
 // startToolSmithAsync runs the script as a handle of the async manager and blocks up to
 // blockMs for it.
-func startToolSmithAsync(ctx context.Context, host *AsyncHost, script toolSmithScript, blockMs *int64) (string, error) {
+func startToolSmithAsync(ctx context.Context, host *AsyncHost, script toolSmithScript, blockMs *int64) (tools.Result, error) {
 	execution := script.execution
 	// The interaction hooks are dropped on purpose: the call has already returned, so a
 	// question raised by a nested tool now has no one to answer it and no call to render it
@@ -28,15 +28,7 @@ func startToolSmithAsync(ctx context.Context, host *AsyncHost, script toolSmithS
 	execution.RequestInteraction = nil
 	execution.OnInteractionResolved = nil
 	script.execution = execution
-	res, err := startShellAsync(ctx, host, toolSmithAsync, shellStopBound(script.settings.Child), execution, shellLabel(toolSmithAsync, script.body), blockMs, func(runCtx context.Context) shellRunResult {
+	return startShellAsync(ctx, host, toolSmithAsync, shellStopBound(script.settings.Child), execution, shellLabel(toolSmithAsync, script.body), blockMs, func(runCtx context.Context) shellRunResult {
 		return runToolSmithScript(runCtx, script)
 	})
-	if err != nil {
-		return "", err
-	}
-	text, renderErr := tools.Render(tools.ResultFormatV1, execution.CallID, res)
-	if renderErr != nil {
-		return "", nil
-	}
-	return text, nil
 }

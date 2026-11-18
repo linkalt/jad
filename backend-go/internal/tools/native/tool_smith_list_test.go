@@ -35,7 +35,8 @@ func runToolSmithList(root string, settings sessionfs.NativeToolSmithSettings, f
 	for index, filter := range filters {
 		items[index] = filter
 	}
-	return executeToolSmithList(map[string]any{"filters": items}, settings, tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root})
+	out, _ := tools.Render(tools.ResultFormatV1, "list-call", executeToolSmithList(map[string]any{"filters": items}, settings, tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root}))
+	return out
 }
 
 func TestToolSmithListParsesHeaderAndSignature(t *testing.T) {
@@ -217,7 +218,7 @@ func TestToolSmithListDoesNotFollowFileSymlinksOutOfTheLibrary(t *testing.T) {
 func TestToolSmithListRejectsNonStringFilters(t *testing.T) {
 	root := t.TempDir()
 	listTestWrite(t, root, "fn/a.ts", listTestFunction("a", "A"))
-	result := executeToolSmithList(map[string]any{"filters": []any{"a", 123.0}}, listTestSettings("fn"), tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root})
+	result, _ := tools.Render(tools.ResultFormatV1, "list-call", executeToolSmithList(map[string]any{"filters": []any{"a", 123.0}}, listTestSettings("fn"), tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root}))
 	if execField(result, "error_code") != "invalid_input" || !strings.Contains(result, "filters must be strings") {
 		t.Fatalf("result:\n%s", result)
 	}

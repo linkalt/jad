@@ -149,7 +149,11 @@ func TestAToolSmithStandbyIsNotSharedAcrossRunsOnDifferentModels(t *testing.T) {
 		t.Helper()
 		execution := withKeys(tools.ExecutionContext{CallID: "smith-call", WorkspaceRoot: root, SessionDir: root}, key)
 		code := "console.log(`A=[${process.env.KEY_A ?? ''}] B=[${process.env.KEY_B ?? ''}]`);"
-		result, err := executeToolSmith(context.Background(), normalizeToolSmithArguments(map[string]any{"code": code}), settings, "OWNER_KEY", nil, execution, nil)
+		res, err := executeToolSmith(context.Background(), normalizeToolSmithArguments(map[string]any{"code": code}), settings, "OWNER_KEY", nil, execution, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +184,11 @@ func TestToolSmithScriptHidesTheCallsRunKey(t *testing.T) {
 	settings := fakeToolSmithSettings(t, root, keyProbe)
 	settings.Child.Env = keyEnv
 	execution := withKeys(tools.ExecutionContext{CallID: "smith-call", WorkspaceRoot: root, SessionDir: root}, "KEY_B")
-	result, err := executeToolSmith(context.Background(), normalizeToolSmithArguments(map[string]any{"code": "return 1;"}), settings, "OWNER_KEY", nil, execution, nil)
+	res, err := executeToolSmith(context.Background(), normalizeToolSmithArguments(map[string]any{"code": "return 1;"}), settings, "OWNER_KEY", nil, execution, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}

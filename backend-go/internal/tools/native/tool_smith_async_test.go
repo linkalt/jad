@@ -75,7 +75,7 @@ func (f toolSmithAsyncFixture) run(t *testing.T, owner string, arguments string)
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, err := f.smith.Execute(context.Background(), f.smith.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner})
+	out, err := execToolText(f.smith, context.Background(), f.smith.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,11 @@ func TestToolSmithWithoutParametersListsTheLibrary(t *testing.T) {
 	listTestWrite(t, root, ".jad/functions/grep_all.ts", listTestFunction("grep_all", "Search"))
 	settings := listTestSettings(".jad/functions")
 	call := func(arguments map[string]any) string {
-		out, err := executeToolSmith(context.Background(), arguments, settings, "", nil, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root}, nil)
+		res, err := executeToolSmith(context.Background(), arguments, settings, "", nil, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := tools.Render(tools.ResultFormatV1, "c", res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +222,7 @@ func TestToolSmithRunSurvivesTheEndOfTheCallAndIsStoppedByTheOwnerFanOut(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan string, 1)
 	go func() {
-		out, _ := f.smith.Execute(ctx, f.smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
+		out, _ := execToolText(f.smith, ctx, f.smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
 			tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: "s1"})
 		done <- out
 	}()
@@ -249,7 +253,7 @@ func TestToolSmithRunWithoutAHostRunsToItsEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := smith.Execute(context.Background(), smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
+	out, err := execToolText(smith, context.Background(), smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
 		tools.ExecutionContext{CallID: "smith", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 	if err != nil || !strings.Contains(execContent(out), "blocked-result") {
 		t.Fatalf("a session without the async tool must run to its end: %s %v", out, err)

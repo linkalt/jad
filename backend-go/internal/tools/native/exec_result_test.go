@@ -320,3 +320,111 @@ func TestToolSmithAsyncV1KeepsInformationLines(t *testing.T) {
 		t.Fatalf("case (9) stored file = %q, %v", stored, err)
 	}
 }
+
+func newExecResultCatalogs(t *testing.T, settings sessionfs.NativeExecSettings, host *AsyncHost) (v1 *tools.Catalog, v2 *tools.Catalog) {
+	t.Helper()
+	tool, err := NewExecTool(settings, "", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err = tools.NewCatalog([]tools.Tool{tool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2 = v1.WithResultFormat(tools.ResultFormatV2)
+	return v1, v2
+}
+
+func TestExecResultV1AndV2WrongLangHintSpillCutAndPathRefusal(t *testing.T) {
+	requireInterpreters(t, "bash")
+	root := t.TempDir()
+	execCtx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root}
+
+	// (10) Wrong-lang "hint" gated by lang_mismatch_exit_codes
+	hintSettings := execTestSettings()
+	hintSettings.Child = bashTestSettings(t, root)
+	bashLang := hintSettings.Langs["bash"]
+	bashLang.LangMismatchExitCodes = []int{2}
+	shLang := hintSettings.Langs["sh"]
+	shLang.LangMismatchExitCodes = []int{2}
+	hintSettings.Langs = map[string]sessionfs.NativeExecLang{"bash": bashLang, "sh": shLang}
+	hintSettings.LangNames = []string{"bash", "sh"}
+	v1Hint, v2Hint := newExecResultCatalogs(t, hintSettings, nil)
+
+	// Default lang omitted + matching exit code 2 -> v2 "hint", v1 "suggestion"
+	outV1, _ := callExecCatalogWithMeta(t, v1Hint, `{"code":"exit 2"}`, execCtx)
+	wantAdvice := "ran as lang=bash, the default when lang is omitted; if the code is for another interpreter, pass lang (available: bash, sh)"
+	if execField(outV1, "error_code") != "nonzero_exit" || execField(outV1, "suggestion") != wantAdvice {
+		t.Fatalf("case (10a) v1 output = %s", outV1)
+	}
+	outV2, metaV2 := callExecCatalogWithMeta(t, v2Hint, `{"code":"exit 2"}`, execCtx)
+	wantHintV2 := `{"exit":2,"hint":"` + wantAdvice + `"}` + "\n"
+	if outV2 != wantHintV2 || strings.Contains(outV2, "suggestion") {
+		t.Fatalf("case (10a) v2 output = %q, want %q", outV2, wantHintV2)
+	}
+	if metaV2 == nil || metaV2.OK || metaV2.Code != "nonzero_exit" || metaV2.ExitCode == nil || *metaV2.ExitCode != 2 {
+		t.Fatalf("case (10a) v2 meta = %+v", metaV2)
+	}
+
+	// Explicit non-default lang -> no hint in v2, no suggestion in v1
+	outV1, _ = callExecCatalogWithMeta(t, v1Hint, `{"lang":"sh","code":"exit 2"}`, execCtx)
+	if execField(outV1, "suggestion") != "" {
+		t.Fatalf("case (10b) explicit lang v1 carried suggestion: %s", outV1)
+	}
+	outV2, _ = callExecCatalogWithMeta(t, v2Hint, `{"lang":"sh","code":"exit 2"}`, execCtx)
+	if outV2 != `{"exit":2}`+"\n" {
+		t.Fatalf("case (10b) explicit lang v2 = %q, want {\"exit\":2}\n", outV2)
+	}
+
+	// Default lang omitted + non-matching exit code 3 -> no hint in v2, no suggestion in v1
+	outV1, _ = callExecCatalogWithMeta(t, v1Hint, `{"code":"exit 3"}`, execCtx)
+	if execField(outV1, "suggestion") != "" {
+		t.Fatalf("case (10c) non-matching exit v1 carried suggestion: %s", outV1)
+	}
+	outV2, _ = callExecCatalogWithMeta(t, v2Hint, `{"code":"exit 3"}`, execCtx)
+	if outV2 != `{"exit":3}`+"\n" {
+		t.Fatalf("case (10c) non-matching exit v2 = %q, want {\"exit\":3}\n", outV2)
+	}
+
+	// (11) Spill cut (v2 {"cut":{"omitted":N,"full":"..."}}, v1 keeps omitted_bytes/stdout_full)
+	spillSettings := execTestSettings()
+	spillSettings.Child = bashTestSettings(t, root)
+	spillSettings.Child.Stdout = sessionfs.NativeBashStreamBudget{HeadBytes: 8, TailBytes: 8}
+	spillSettings.Child.Spill = sessionfs.NativeBashSpillSettings{
+		Enabled: true, Keep: "truncated_only", CapBytes: 4096, StorageDir: filepath.Join(root, ".bash-output"),
+	}
+	spillSettings.Langs = map[string]sessionfs.NativeExecLang{"bash": bashLang}
+	spillSettings.LangNames = []string{"bash"}
+	v1Spill, v2Spill := newExecResultCatalogs(t, spillSettings, nil)
+
+	spillArgs := `{"lang":"bash","code":"printf 'abcdefghijklmnopqrstuvwxyz0123456789'"}`
+	outV1, _ = callExecCatalogWithMeta(t, v1Spill, spillArgs, execCtx)
+	if execField(outV1, "omitted_bytes") != "20" || !strings.HasPrefix(execField(outV1, "stdout_full"), ".bash-output/") {
+		t.Fatalf("case (11) v1 output = %s", outV1)
+	}
+	outV2, _ = callExecCatalogWithMeta(t, v2Spill, spillArgs, execCtx)
+	spillPattern := regexp.MustCompile(`^\{"cut":\{"omitted":20,"full":"\.bash-output/[^"]+"\}\}
+`)
+	if !spillPattern.MatchString(outV2) || !strings.Contains(outV2, "abcdefgh") || !strings.Contains(outV2, "23456789") {
+		t.Fatalf("case (11) v2 output = %q", outV2)
+	}
+
+	// (12) H11 cwd: "../outside" -> v1 path_outside_workspace, v2 {"error":"path_outside_workspace","path":"../outside"}
+
+	outsideArgs := `{"lang":"bash","code":"echo x","cwd":"../outside"}`
+	outV1, metaV1 := callExecCatalogWithMeta(t, v1Hint, outsideArgs, execCtx)
+	if !strings.Contains(outV1, `"status":"forbidden"`) || execField(outV1, "error_code") != "path_outside_workspace" || execField(outV1, "path") != "../outside" {
+		t.Fatalf("case (12) v1 output = %s", outV1)
+	}
+	if metaV1 == nil || metaV1.OK || metaV1.Code != "path_outside_workspace" || metaV1.Status != tools.StatusForbidden {
+		t.Fatalf("case (12) v1 meta = %+v", metaV1)
+	}
+	outV2, metaV2 = callExecCatalogWithMeta(t, v2Hint, outsideArgs, execCtx)
+	wantOutsideV2 := `{"error":"path_outside_workspace","path":"../outside"}` + "\n"
+	if outV2 != wantOutsideV2 {
+		t.Fatalf("case (12) v2 output = %q, want %q", outV2, wantOutsideV2)
+	}
+	if metaV2 == nil || metaV2.OK || metaV2.Code != "path_outside_workspace" || metaV2.Status != tools.StatusForbidden {
+		t.Fatalf("case (12) v2 meta = %+v", metaV2)
+	}
+}
