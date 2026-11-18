@@ -58,7 +58,7 @@ import {type ConversationPanelId} from './right-panel';
 import {selectionQuoteTarget} from './selection-target';
 import {sessionFromSnapshot} from './session-mapping';
 import {isSessionRunning, sessionUiStateForRun, withSnapshotRun} from './session-run-status';
-import {type PinnedView, type SessionListRow, activeKeyAfterPrune, isPinnedViewKey, nextRecentViewKeys, profileLabel, profileOfViewKey, prunePinnedViews, restoreViews, retainedPinnedViewKeys, rowProfileMessageCaller, rowRunStatus, sessionListGroups, sessionRefOfViewKey, setGroupCollapsed, viewKey, viewLabel, withPaneViewKeys} from './session-views';
+import {type PinnedView, type SessionListRow, activeKeyAfterPrune, isPinnedViewKey, nextRecentViewKeys, profileLabel, profileOfViewKey, prunePinnedViews, restoreViews, retainedViewKeys, rowProfileMessageCaller, rowRunStatus, sessionListGroups, sessionRefOfViewKey, setGroupCollapsed, viewKey, viewLabel} from './session-views';
 import {builtInSlashCommands, type SlashCommandName} from './slash-commands';
 import {stopRunAfterConfirmation} from './stop-run';
 import {readCollapsedGroups, readStoredPanes, readStoredViews, writeCollapsedGroups, writeStoredPanes, writeStoredViews} from './stored-views';
@@ -3139,24 +3139,18 @@ function App({
     const recentKeys = nextRecentViewKeys(recentPinnedViewKeysRef.current, activeViewKey, pinnedKeys);
     recentPinnedViewKeysRef.current = recentKeys;
 
-    // A later visit to an evicted pinned view hydrates from the transcript again.
-    const retainedViewKeys = new Set(knownIds);
-    for (const key of retainedPinnedViewKeys(
+    // A later visit to an evicted view hydrates from the transcript again. A view this client streams a run
+    // for stays: its controller and attempt live there.
+    const retainedKeysWithPanes = retainedViewKeys({
+      knownIds,
       pinnedKeys,
       recentKeys,
       activeViewKey,
-      appConfig.session_view_cache_max,
-      runningViewKeys,
-    )) {
-      retainedViewKeys.add(key);
-    }
-    const activeSessionRef = sessionRefOfViewKey(activeViewKey);
-    if (knownIds.has(activeSessionRef)) {
-      retainedViewKeys.add(activeViewKey);
-    }
-    // The warm-cache cap must not evict a pane: a key outside the retained set
-    // has its snapshot load skipped, so the pane stays blank until it is focused.
-    const retainedKeysWithPanes = withPaneViewKeys(retainedViewKeys, panes.keys);
+      cacheMax: appConfig.session_view_cache_max,
+      runningKeys: runningViewKeys,
+      locallyOwnedKeys: activeRunViewKeysRef.current,
+      paneKeys: panes.keys,
+    });
     const previousViewKeys = previousViewKeysRef.current;
     previousViewKeysRef.current = retainedKeysWithPanes;
     if (previousViewKeys !== null) {

@@ -183,6 +183,50 @@ export function withPaneViewKeys(
   return next;
 }
 
+/**
+ * Every view key whose caches stay after a pane/pin/running/session change.
+ *
+ * Besides the known sessions, the retained pins, the active view and the panes
+ * on screen, a known session's view that this client itself runs a stream for
+ * stays. The stream controller, its attempt and the live presentation belong to
+ * that view; evicting it on a profile switch would drop the attempt while the
+ * stream still runs, so every later frame would be refused. The exemption lasts
+ * exactly as long as `locallyOwnedKeys` holds the key and never keeps a session
+ * the server no longer lists.
+ */
+export function retainedViewKeys(input: {
+  knownIds: ReadonlySet<string>;
+  pinnedKeys: ReadonlySet<string>;
+  recentKeys: readonly string[];
+  activeViewKey: string;
+  cacheMax: number;
+  runningKeys: ReadonlySet<string>;
+  locallyOwnedKeys: ReadonlySet<string>;
+  paneKeys: Iterable<string>;
+}): Set<string> {
+  const retained = new Set(input.knownIds);
+  for (const key of retainedPinnedViewKeys(
+    input.pinnedKeys,
+    input.recentKeys,
+    input.activeViewKey,
+    input.cacheMax,
+    input.runningKeys,
+  )) {
+    retained.add(key);
+  }
+  if (input.knownIds.has(sessionRefOfViewKey(input.activeViewKey))) {
+    retained.add(input.activeViewKey);
+  }
+  for (const key of input.locallyOwnedKeys) {
+    if (input.knownIds.has(sessionRefOfViewKey(key))) {
+      retained.add(key);
+    }
+  }
+  // The warm-cache cap must not evict a pane: a key outside the retained set
+  // has its snapshot load skipped, so the pane stays blank until it is focused.
+  return withPaneViewKeys(retained, input.paneKeys);
+}
+
 /** One row of the left list. */
 export type SessionListRow = {
   /** The view this row opens: `session` or `session\u0000profile`. */
