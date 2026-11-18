@@ -449,6 +449,14 @@ test('both steer POST boundaries: real request token and sequence, rejection ret
   void attemptId;
 });
 
+// T-030 Step 10: the admitted primary settings reach the owned initiating overlay through the lifecycle's
+// presentation channel (`onPendingInputs` -> `applyPendingPresentationOp`), once and only for that overlay.
+const PRIMARY = {version: 1, scope: 'prepared_primary', provider: 'ollama', model: 'qwen3:30b-a3b', reasoning: {effort: 'high'}, mode: 'plan'};
+const OTHER_PRIMARY = {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'gpt-5'};
+const acceptance = (extra = {}) => ({turn_id: 'turn-1', has_message: true, message_id: 'session-user-o9', ...extra});
+const overlayOf = (app, viewKey) => app.react.presentation[viewKey]?.items.filter(item => item.message.sender === 'user');
+const pendingMessage = (messageId, text) => ({id: messageId, sender: 'user', text, timestamp: 't'});
+
 test('initiating failure: only a definitive start rejection removes the bubble; provider failure, lost markers, disconnect and late failures do not', async () => {
   // A non-retryable start response is a typed rejection with the server's message.
   responses.push(Response.json({error: 'bad input'}, {status: 400}));
@@ -481,15 +489,34 @@ test('initiating failure: only a definitive start rejection removes the bubble; 
   const accepted = createAppHarness(['root:s1']);
   const run = accepted.submit('root:s1', 'saved');
   accepted.lifecycle.bindRunTurnId('root:s1', run.attemptId, 'turn-1');
-  accepted.lifecycle.noteInputAccepted('root:s1', run.attemptId, {turn_id: 'turn-1', has_message: true, message_id: 'session-user-o4'});
+  // The exact marker admits the primary settings (the shared complete fixture), independent of any provider answer.
+  accepted.lifecycle.noteInputAccepted('root:s1', run.attemptId, {
+    turn_id: 'turn-1',
+    has_message: true,
+    message_id: 'session-user-o4',
+    ...(run.action.clientMessageId === undefined ? {} : {client_message_id: run.action.clientMessageId}),
+    settings: PRIMARY,
+  });
+  accepted.flushReact();
+  assert.equal(overlayOf(accepted, 'root:s1').length, 1);
+  assert.deepEqual(overlayOf(accepted, 'root:s1')[0].message.settings, PRIMARY, 'accepted: settings shown before any provider response');
   assert.equal(accepted.lifecycle.failPendingInputRequest('root:s1', run.attemptId, run.action.localId), undefined);
   accepted.lifecycle.noteRunTerminal('root:s1', run.attemptId, {outcome: 'failed'});
+  accepted.flushReact();
+  assert.deepEqual(accepted.rendered('root:s1'), ['user:saved'], 'the failure neither removes nor duplicates the row');
+  assert.equal(overlayOf(accepted, 'root:s1').length, 1);
+  assert.deepEqual(overlayOf(accepted, 'root:s1')[0].message.settings, PRIMARY, 'failed turn: the same single row keeps the accepted settings');
   const after = deferred();
   const afterRun = accepted.snapshot('root:s1', after);
-  after.resolve(ok([userRow('session-user-o4', 'saved')]));
+  after.resolve(ok([{...userRow('session-user-o4', 'saved'), settings: PRIMARY}]));
   await afterRun;
   accepted.flushReact();
   assert.deepEqual(accepted.rendered('root:s1'), ['user:saved']);
+  assert.equal(accepted.react.presentation['root:s1'], undefined, 'no overlay remains after the saved row is published');
+  const handedOff = mergePendingOverlays(accepted.react.threads['root:s1'], accepted.react.presentation['root:s1']);
+  assert.equal(handedOff.length, 1);
+  assert.equal(handedOff[0].id, 'session-user-o4', 'the saved row, not the overlay');
+  assert.deepEqual(handedOff[0].settings, PRIMARY, 'the saved row carries equivalent settings');
 
   // Old server (no markers at all): a terminal label alone, whatever it says, is no server-end evidence,
   // so a post-terminal snapshot does not take the bubble over (see the S16-R1 suite for real producers).
@@ -1467,14 +1494,6 @@ test('App wiring (source, supplementary): one creation per action, both callback
   assert.match(pane, /pendingInputs,\s*historyBlocks,\s*viewKey,/);
   assert.match(hook, /mergePendingOverlays\(canonicalMessages, pendingView\)/);
 });
-
-// T-030 Step 10: the admitted primary settings reach the owned initiating overlay through the lifecycle's
-// presentation channel (`onPendingInputs` -> `applyPendingPresentationOp`), once and only for that overlay.
-const PRIMARY = {version: 1, scope: 'prepared_primary', provider: 'ollama', model: 'qwen3:30b-a3b', reasoning: {effort: 'high'}, mode: 'plan'};
-const OTHER_PRIMARY = {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'gpt-5'};
-const acceptance = (extra = {}) => ({turn_id: 'turn-1', has_message: true, message_id: 'session-user-o9', ...extra});
-const overlayOf = (app, viewKey) => app.react.presentation[viewKey]?.items.filter(item => item.message.sender === 'user');
-const pendingMessage = (messageId, text) => ({id: messageId, sender: 'user', text, timestamp: 't'});
 
 test('T-030 settings reach the one initiating overlay in both orders, before any provider frame, and never twice', () => {
   // Enqueue before accept: the existing overlay gains the settings through one queued presentation op.
