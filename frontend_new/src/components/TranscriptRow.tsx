@@ -1,3 +1,4 @@
+import * as stylex from '@stylexjs/stylex';
 import {Avatar, ChatMessage, ChatMessageBubble, ChatMessageMetadata, ChatSystemMessage, HStack, Icon, IconButton, Text, VStack} from '@astryxdesign/core';
 import {type CSSProperties, memo} from 'react';
 import {type MessageRecord} from '../app-types';
@@ -29,7 +30,16 @@ const userBubbleStyle: CSSProperties = {
   maxWidth: `min(100%, max(80%, ${appConfig.user_bubble_min_width}px))`,
 };
 
-const primaryLabelStyle: CSSProperties = {overflowWrap: 'anywhere', textAlign: 'end', maxWidth: '100%'};
+const styles = stylex.create({
+  // The label sits in the user column, whose width the bubble sets. A valid provider or model token can be
+  // one long unbreakable run, so it takes at most the column's width and may break anywhere instead of
+  // widening the row; minWidth lets the flex item shrink below its content.
+  primaryLabel: {
+    maxWidth: '100%',
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+  },
+});
 
 /**
  * The primary model the server recorded when it accepted this user message, or
@@ -59,7 +69,8 @@ export function isActiveTranscriptUserMessage(message: MessageRecord): boolean {
  * A few hundred turns render tens of thousands of DOM nodes, and every App
  * state change — an outside click, a panel toggle, the session poll — used to
  * rebuild all of them, because the rows were created inline during App's render.
- * Only these two props drive a row's output, so React can skip the subtree
+ * The message (which carries the recorded primary selection) and the selection
+ * and fork callbacks drive a row's output, so React can skip the subtree
  * whenever they are unchanged.
  */
 export const TranscriptRow = memo(
@@ -168,7 +179,7 @@ export const TranscriptRow = memo(
                 </ChatMessageBubble>
               )}
               {primaryLabel !== undefined && (
-                <Text type="supporting" color="secondary" style={primaryLabelStyle}>{primaryLabel}</Text>
+                <Text type="supporting" color="secondary" justify="end" xstyle={styles.primaryLabel}>{primaryLabel}</Text>
               )}
               <ChatMessageMetadata
                 footer={
@@ -207,7 +218,7 @@ export const TranscriptRow = memo(
       />
     );
   },
-  // The poll and the session list rebuild messages and models as fresh objects,
+  // The poll and the session list rebuild messages as fresh objects,
   // so fall back to a structural compare when identities differ.
   (previous, next) =>
     (previous.message === next.message || deepEqual(previous.message, next.message)) &&

@@ -3,29 +3,14 @@
 import assert from 'node:assert/strict';
 import {after, test} from 'node:test';
 import React from 'react';
-import {renderToStaticMarkup} from 'react-dom/server';
 
 const {sanitizeMessageAnnotations} = await import('./message-annotations.ts');
-const {createServer} = await import('vite');
 const {readFileSync} = await import('node:fs');
-const server = await createServer({
-  root: new URL('..', import.meta.url).pathname,
-  server: {middlewareMode: true},
-  appType: 'custom',
-  logLevel: 'error',
-});
-const {TranscriptRow, primaryModelLabel} = await server.ssrLoadModule('/src/components/TranscriptRow.tsx');
-const {AssistantIdentity} = await server.ssrLoadModule('/src/components/AssistantMessage.tsx');
-after(async () => {
-  delete globalThis.window;
-  await server.close();
-});
+const {loadTranscriptRowRenderer} = await import('./transcript-row-render.mjs');
+const renderer = await loadTranscriptRowRenderer();
+const {primaryModelLabel, AssistantIdentity, renderText: render, renderRow: row} = renderer;
+after(() => renderer.close());
 
-const text = html => html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-const render = element => {
-  globalThis.window = {localStorage: {getItem: () => null, setItem() {}, removeItem() {}}};
-  return text(renderToStaticMarkup(element));
-};
 const count = (html, needle) => html.split(needle).length - 1;
 const wire = (extra = {}) => ({
   version: 1, scope: 'prepared_primary', provider: 'ollama', model: 'qwen3:30b-a3b',
@@ -35,7 +20,6 @@ const user = (settings, extra = {}) => sanitizeMessageAnnotations({
   id: 'session-user-o0', sender: 'user', text: 'q', timestamp: '3:00 PM',
   parts: [{type: 'text', text: 'q'}], ...(settings === undefined ? {} : {settings}), ...extra,
 });
-const row = message => render(React.createElement(TranscriptRow, {message}));
 
 test('an accepted user row shows the primary pair and effort exactly once', () => {
   const html = row(user(wire()));
@@ -51,8 +35,10 @@ test('a known effort of none is shown and an absent effort is not invented', () 
 });
 
 test('an attachment-only user row still shows the label', () => {
-  const message = user(wire(), {text: '', parts: [{type: 'file', name: 'a.txt'}]});
-  assert.equal(count(row(message), 'Primary model:'), 1);
+  const message = user(wire(), {text: '[file: a.pdf]', parts: [{type: 'text', text: '[file: a.pdf]', files: ['a.pdf']}]});
+  const html = row(message);
+  assert.ok(html.includes('a.pdf'), 'the attachment is rendered');
+  assert.equal(count(html, 'Primary model:'), 1);
 });
 
 test('legacy, optimistic, requested, half-pair and invalid-pair rows show no label', () => {
@@ -69,11 +55,22 @@ test('legacy, optimistic, requested, half-pair and invalid-pair rows show no lab
   }
 });
 
-test('two saved inputs keep their own selections, whatever the pane now selects', () => {
+test('rows keep their own recorded selections; the row takes only the message, never a pane selection', () => {
   const a = user(wire({provider: 'p1', model: 'm1'}), {id: 'session-user-o0'});
   const b = user(wire({provider: 'p2', model: 'm2'}), {id: 'session-user-o2'});
   assert.ok(row(a).includes('p1 / m1') && !row(a).includes('p2'));
   assert.ok(row(b).includes('p2 / m2') && !row(b).includes('p1'));
+  // The only input is the message: the pane's current selection feeds the title/drawer, not the row.
+  const read = name => readFileSync(new URL(`./components/${name}`, import.meta.url), 'utf8');
+  const props = read('ViewPane.tsx').match(/<TranscriptRow[\s\S]*?\/>/)[0];
+  assert.match(props, /message=\{message\}/);
+  assert.doesNotMatch(props, /provider|model|effort|settings/);
+});
+
+test('a canonical user row renders the label with an explicit user role', () => {
+  const message = user(wire());
+  assert.equal(message.sender, 'user');
+  assert.equal(count(row(message), 'Primary model:'), 1);
 });
 
 test('assistant rows and the live identity carry a role label and no model identity', () => {

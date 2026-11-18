@@ -44,6 +44,9 @@ const {
   settleRunCleanup,
   settledSubmitServerEnded,
 } = await import('./transcript-lifecycle.ts');
+const {loadTranscriptRowRenderer} = await import('./transcript-row-render.mjs');
+const rowRenderer = await loadTranscriptRowRenderer();
+after(() => rowRenderer.close());
 const {default: appConfig} = await import('./config.json', {with: {type: 'json'}});
 const {stopRunAfterConfirmation} = await import('./stop-run.ts');
 const {isRunOutcomeUnknown} = await import('./activity-notifications.ts');
@@ -1696,14 +1699,27 @@ test('T-030 the settings operation patches only an existing overlay and keeps it
   assert.deepEqual(late['root:s1'].items.map(entry => entry.localId), ['l2']);
 });
 
+const PRIMARY_LABEL = 'Primary model: ollama / qwen3:30b-a3b · high';
+const assistantRow = (id, text) => ({id, sender: 'assistant', text, timestamp: 't', parts: [{type: 'text', text}], status: 'complete'});
+/** Renders the pane's real row list (canonical rows plus overlays) through the production row component. */
+const labelCount = (app, viewKey) => {
+  const rows = mergePendingOverlays(app.react.threads[viewKey] ?? [], app.react.presentation[viewKey]);
+  const html = rowRenderer.renderRows(rows);
+  assert.equal(html.filter(item => item.includes('Primary model')).length, html.filter(item => item.includes(PRIMARY_LABEL)).length);
+  return html.filter(item => item.includes(PRIMARY_LABEL)).length;
+};
+
 test('T-030 the real snapshot publication keeps the overlay with its settings until the saved row is published', async () => {
   const app = createAppHarness(['root:s1']);
   const view = 'root:s1';
   const {attemptId, action} = app.submit(view, 'hello');
+  app.flushReact();
+  assert.equal(labelCount(app, view), 0, 'before acceptance: the optimistic row has no label');
   app.lifecycle.bindRunTurnId(view, attemptId, 'turn-1');
   app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: action.clientMessageId, settings: PRIMARY}));
   app.flushReact();
   assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+  assert.equal(labelCount(app, view), 1, 'accepted, before any provider frame: one label on the user row');
 
   // The saved row carries the same settings. The snapshot's own updaters are queued but React has not run
   // them; a newer marker then makes the real ticket check reject the canonical write.
@@ -1717,16 +1733,18 @@ test('T-030 the real snapshot publication keeps the overlay with its settings un
   assert.equal(app.react.threads[view], undefined, 'the stale canonical write was rejected');
   assert.deepEqual(app.rendered(view), ['user:hello'], 'one row: the overlay');
   assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY, 'the rejected publication kept the settings');
+  assert.equal(labelCount(app, view), 1, 'rejected publication: the same single label');
 
   // The next published snapshot leaves exactly the saved row, with the same settings.
   const next = deferred();
   const nextRun = app.snapshot(view, next);
-  next.resolve(ok([saved]));
+  next.resolve(ok([saved, assistantRow('session-assistant-o10', 'answer'), assistantRow('session-assistant-o11', 'final')]));
   await nextRun;
   app.flushReact();
-  assert.deepEqual(app.rendered(view), ['user:hello']);
+  assert.deepEqual(app.rendered(view), ['user:hello', 'assistant:answer', 'assistant:final']);
   assert.equal(app.react.presentation[view], undefined);
-  const rows = mergePendingOverlays(app.react.threads[view], app.react.presentation[view]);
+  assert.equal(labelCount(app, view), 1, 'saved row plus assistant/tool rounds: the same single label, no leftover overlay');
+  const rows = mergePendingOverlays(app.react.threads[view], app.react.presentation[view]).slice(0, 1);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].id, 'session-user-o9');
   assert.deepEqual(rows[0].settings, PRIMARY);
@@ -1738,6 +1756,7 @@ test('T-030 the real snapshot publication keeps the overlay with its settings un
   fetched.resolve(ok([saved]));
   await freshRun;
   fresh.flushReact();
+  assert.equal(labelCount(fresh, view), 1, 'fresh snapshot load: the same label');
   const freshRows = mergePendingOverlays(fresh.react.threads[view], fresh.react.presentation[view]);
   assert.deepEqual(freshRows.map(row => [row.id, row.text]), [['session-user-o9', 'hello']]);
   assert.deepEqual(freshRows[0].settings, PRIMARY);
