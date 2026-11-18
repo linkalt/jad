@@ -323,6 +323,22 @@ func (frozen frozenOutput) renderWithProducedBytes(stdoutProducedBytes, stderrPr
 	}
 }
 
+func (output bashRenderedOutput) v2Text() string {
+	switch {
+	case output.stdout.text == "" && output.stderr.text == "":
+		return ""
+	case output.stderr.text == "":
+		return output.stdout.text
+	case output.stdout.text == "":
+		return "[stderr]\n" + output.stderr.text
+	default:
+		if strings.HasSuffix(output.stdout.text, "\n") {
+			return output.stdout.text + "[stderr]\n" + output.stderr.text
+		}
+		return output.stdout.text + "\n[stderr]\n" + output.stderr.text
+	}
+}
+
 func sanitizeBashOutput(value string, stripANSI bool) string {
 	value = strings.ToValidUTF8(value, "\uFFFD")
 	if !stripANSI {

@@ -508,10 +508,19 @@ func execWorkDirIn(tmp string) func() (string, error) {
 	return func() (string, error) { return makeExecWorkDir(tmp) }
 }
 
+// sandboxTempErrorResult is the Result of a call whose sandbox temp folder could not be made.
+func sandboxTempErrorResult(err error) tools.Result {
+	return tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The sandbox's temp folder could not be made",
+		tools.Information{Key: "system_error", Value: err.Error()})
+}
+
 // sandboxTempError is the result of a call whose sandbox temp folder could not be made.
 func sandboxTempError(callID string, err error) string {
-	return tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The sandbox's temp folder could not be made",
-		tools.Information{Key: "system_error", Value: err.Error()})
+	text, err := tools.Render(tools.ResultFormatV1, callID, sandboxTempErrorResult(err))
+	if err != nil {
+		return ""
+	}
+	return text
 }
 
 // takeExecStandby returns a waiting interpreter started exactly as this call would start one,
