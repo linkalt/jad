@@ -28,7 +28,6 @@ func assertNoPrivateSentinels(t *testing.T, label, encoded string, sentinels ...
 		"profile",
 		"model_path",
 		"modelid",
-		"provider",
 		"app_version",
 		"unknown_key",
 		"source",
@@ -96,6 +95,11 @@ func TestNormalizeTranscriptProjectsAllowlistedAgentMetaAndIsolatesFailures(t *t
 	// Historical prepared_primary without mode/reasoning: scope-only settings is valid.
 	preparedScopeUser := userLine(`,"__agent_meta":{"settings":{"version":1,"scope":"prepared_primary","model_ref":"SECRET_PREP_REF","profile":"SECRET_PREP_PROF","model_path":"/secret/prep.json","modelid":"SECRET_PREP_ID","provider":"SECRET_PREP_PROV","app_version":"SECRET_PREP_VER"}}`)
 
+	pairUser := func(scope, extra string) string {
+		return userLine(`,"__agent_meta":{"settings":{"version":1,"scope":"` + scope + `"` + extra + `}}`)
+	}
+	pairFields := `,"model_ref":"SECRET_PAIR_REF","provider":"openai","model":"gpt-5","mode":"normal"`
+
 	// Assistant response carrying user-only fields that must NOT be forwarded.
 	assistantWithUserHints := respLine("r1", `,"__agent_meta":{`+
 		`"stored_at":"`+storedAt+`",`+
@@ -130,6 +134,26 @@ func TestNormalizeTranscriptProjectsAllowlistedAgentMetaAndIsolatesFailures(t *t
 		"historical prepared_primary scope-only without reasoning or mode": {
 			raw:          preparedScopeUser,
 			wantSettings: &MessageSettings{Version: 1, Scope: "prepared_primary"},
+		},
+		"prepared pair projects without ui hints": {
+			raw:          pairUser("prepared_primary", pairFields),
+			wantSettings: &MessageSettings{Version: 1, Scope: "prepared_primary", Mode: "normal", Provider: "openai", Model: "gpt-5"},
+		},
+		"requested scope withholds a pair": {
+			raw:          pairUser("requested", pairFields),
+			wantSettings: &MessageSettings{Version: 1, Scope: "requested", Mode: "normal"},
+		},
+		"half pair is withheld": {
+			raw:          pairUser("prepared_primary", `,"provider":"openai"`),
+			wantSettings: &MessageSettings{Version: 1, Scope: "prepared_primary"},
+		},
+		"invalid pair is withheld": {
+			raw:          pairUser("prepared_primary", `,"provider":"open ai","model":"gpt-5"`),
+			wantSettings: &MessageSettings{Version: 1, Scope: "prepared_primary"},
+		},
+		"assistant withholds a valid pair": {
+			raw:          respLine("r2", `,"__agent_meta":{"settings":{"version":1,"scope":"prepared_primary"`+pairFields+`}}`),
+			wantSettings: &MessageSettings{Version: 1, Scope: "prepared_primary", Mode: "normal"},
 		},
 		"assistant projects turnId only and ignores stored_at": {
 			raw:          assistantWithUserHints,
@@ -520,4 +544,40 @@ func TestSubagentBuilderDoesNotLeakPrivateAgentMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoPrivateSentinels(t, "subagent snapshot", string(encoded))
+}
+
+func TestMessageSettingsEqualComparesTheSelectionPair(t *testing.T) {
+	base := MessageSettings{Version: 1, Scope: "prepared_primary", Provider: "openai", Model: "gpt-5"}
+	same := base
+	if !messageSettingsEqual(&base, &same) {
+		t.Fatal("equal pairs differ")
+	}
+	provider, model := base, base
+	provider.Provider = "other"
+	model.Model = "other"
+	if messageSettingsEqual(&base, &provider) || messageSettingsEqual(&base, &model) {
+		t.Fatal("a differing pair member compares equal")
+	}
+}
+
+// The projection checks scope and both members itself, whatever built the value.
+func TestProjectUserSettingsRequiresPreparedScopeAndWholePair(t *testing.T) {
+	prepared := transcript.MetaScopePreparedPrimary
+	for name, tc := range map[string]struct {
+		in   *transcript.SettingsMeta
+		pair bool
+	}{
+		"whole pair":      {&transcript.SettingsMeta{Scope: prepared, Provider: "openai", Model: "gpt-5"}, true},
+		"requested scope": {&transcript.SettingsMeta{Scope: transcript.MetaScopeRequested, Provider: "openai", Model: "gpt-5"}, false},
+		"provider only":   {&transcript.SettingsMeta{Scope: prepared, Provider: "openai"}, false},
+		"model only":      {&transcript.SettingsMeta{Scope: prepared, Model: "gpt-5"}, false},
+	} {
+		got := projectUserSettings(tc.in)
+		if got == nil || (got.Provider != "" && got.Model != "") != tc.pair || (!tc.pair && (got.Provider != "" || got.Model != "")) {
+			t.Fatalf("%s: %+v, want pair=%v", name, got, tc.pair)
+		}
+	}
+	if projectUserSettings(nil) != nil {
+		t.Fatal("nil settings project")
+	}
 }

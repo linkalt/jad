@@ -53,3 +53,16 @@ func projectSettings(settings *transcript.SettingsMeta) *MessageSettings {
 	}
 	return projected
 }
+
+// projectUserSettings is projectSettings plus the locked primary provider and model of a
+// decoded or admitted prepared_primary record. The codec admits the pair whole or not at
+// all; a pair under any other scope, or one half, is not a selection and is withheld.
+func projectUserSettings(settings *transcript.SettingsMeta) *MessageSettings {
+	projected := projectSettings(settings)
+	if projected == nil || settings.Scope != transcript.MetaScopePreparedPrimary || settings.Provider == "" || settings.Model == "" {
+		return projected
+	}
+	projected.Provider = settings.Provider
+	projected.Model = settings.Model
+	return projected
+}

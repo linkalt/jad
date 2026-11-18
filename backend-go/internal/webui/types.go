@@ -93,13 +93,17 @@ type MessageSettingsReasoning struct {
 }
 
 // MessageSettings holds the allowlisted per-turn settings projection from __agent_meta.settings.
-// Local provenance and identity fields (model_ref, profile, model_path, modelid, provider,
-// app_version) are intentionally omitted.
+// Local provenance fields (model_ref, profile, model_path, modelid, app_version) are
+// intentionally omitted; provider and model appear only on user rows via projectUserSettings.
 type MessageSettings struct {
 	Version   int                       `json:"version"`
 	Scope     string                    `json:"scope"`
 	Reasoning *MessageSettingsReasoning `json:"reasoning,omitempty"`
 	Mode      string                    `json:"mode,omitempty"`
+	// Provider and Model are the locked primary selection of a user row, present together
+	// and only at prepared_primary scope.
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
 }
 
 type Message struct {
@@ -370,7 +374,7 @@ func messageSettingsEqual(a, b *MessageSettings) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.Version != b.Version || a.Scope != b.Scope || a.Mode != b.Mode {
+	if a.Version != b.Version || a.Scope != b.Scope || a.Mode != b.Mode || a.Provider != b.Provider || a.Model != b.Model {
 		return false
 	}
 	if a.Reasoning == b.Reasoning {

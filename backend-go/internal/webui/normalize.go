@@ -230,7 +230,7 @@ func userMessage(fields map[string]json.RawMessage, key string, entry Transcript
 		Timestamp: timestamp,
 		Parts:     []Part{{Type: "text", Text: text, Images: images, Files: files}},
 		UI:        projectUserUI(meta.UI),
-		Settings:  projectSettings(meta.Settings),
+		Settings:  projectUserSettings(meta.Settings),
 	}
 	setCursor(&message, entry)
 	return &message
