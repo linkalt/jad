@@ -86,10 +86,16 @@ export interface InitiatingAcceptanceSlot {
   readonly clientMessageId?: string;
   readonly evidenceFrontier?: number;
   /**
-   * The complete prepared-primary settings of the first exact acceptance (`has_message: true` with the
-   * persisted `message_id`). Absent when that acceptance carried none; a later replay never fills it.
+   * The complete prepared-primary settings of the first compatible exact acceptance (`has_message: true`
+   * with the persisted `message_id`). Absent when that acceptance carried none; a later replay never
+   * fills it.
    */
   readonly settings?: WebUiMessageSettings;
+  /**
+   * Set once the settings decision (including "none") was made. This is separate from the merged
+   * identity evidence above: a marker whose identity contradicts the slot does not decide.
+   */
+  readonly settingsDecided?: boolean;
 }
 
 export interface CompactSteerMarker {
@@ -715,23 +721,29 @@ export function applyInputAcceptedMarker(
       ? options.frontier
       : undefined;
 
-  // Settings are admitted once, by the marker that first makes the slot an exact acceptance, and only
-  // when that marker itself proves the row and does not contradict the slot's client identity.
-  const slotClientConflict =
-    prevSlot?.clientMessageId !== undefined &&
-    clientMessageId !== undefined &&
-    prevSlot.clientMessageId !== clientMessageId;
-  const prevExact = prevSlot?.hasMessage === true && prevSlot.messageId !== undefined;
-  const incomingSettings =
-    !prevExact &&
-    !slotClientConflict &&
+  // The settings decision is made once, by the first marker that itself proves the exact visible row
+  // (`has_message: true` plus `message_id`) and is compatible with what is already known: the slot's
+  // persisted identity, the entry's persisted identity, and any known client identity. A marker that
+  // contradicts that evidence does not decide; a later fully compatible marker for the row may.
+  const initiatingEntry = view.entries.find(entry => entry.origin === 'initiating');
+  const clientContradicts = (known: string | undefined, other: string | undefined): boolean =>
+    known !== undefined && other !== undefined && known !== other;
+  const decidesSettings =
+    prevSlot?.settingsDecided !== true &&
     hasMessage === true &&
     messageId !== undefined &&
     nextHasMessage === true &&
-    nextMessageId === messageId
-      ? admittedPrimarySettings(options.event.settings)
-      : undefined;
+    nextMessageId === messageId &&
+    !clientContradicts(prevSlot?.clientMessageId, clientMessageId) &&
+    !clientContradicts(initiatingEntry?.clientMessageId, clientMessageId) &&
+    !clientContradicts(initiatingEntry?.clientMessageId, nextClientId) &&
+    (initiatingEntry?.persistedMessageId === undefined ||
+      initiatingEntry.persistedMessageId === messageId);
+  const incomingSettings = decidesSettings
+    ? admittedPrimarySettings(options.event.settings)
+    : undefined;
   const nextSettings = prevSlot?.settings ?? incomingSettings;
+  const nextSettingsDecided = prevSlot?.settingsDecided === true || decidesSettings;
 
   const nextSlot: InitiatingAcceptanceSlot = {
     ...(nextHasMessage === undefined ? {} : {hasMessage: nextHasMessage}),
@@ -739,6 +751,7 @@ export function applyInputAcceptedMarker(
     ...(nextClientId === undefined ? {} : {clientMessageId: nextClientId}),
     ...(nextFrontier === undefined ? {} : {evidenceFrontier: nextFrontier}),
     ...(nextSettings === undefined ? {} : {settings: nextSettings}),
+    ...(nextSettingsDecided ? {settingsDecided: true} : {}),
   };
 
   let nextEntries = view.entries;

@@ -1565,6 +1565,66 @@ test('T-030 the first exact acceptance decides, including no settings; contradic
     assert.deepEqual(run([{turn_id: 'turn-1', client_message_id: 'client-1'}, acceptance({client_message_id: 'client-1', settings: PRIMARY})], enqueueFirst), PRIMARY);
     // A different turn or an unowned attempt never reaches the entry.
     assert.equal(run([acceptance({turn_id: 'turn-other', settings: PRIMARY})], enqueueFirst), undefined);
+    // Conflicting client identity: the merged evidence is exact (client-1, o9) but nothing was decided, so
+    // the first later marker that is itself exact and compatible is the first decision.
+    const conflicting = [{turn_id: 'turn-1', client_message_id: 'client-1'}, acceptance({client_message_id: 'client-2', settings: OTHER_PRIMARY})];
+    assert.equal(run(conflicting, enqueueFirst), undefined);
+    assert.deepEqual(run([...conflicting, acceptance({client_message_id: 'client-1', settings: PRIMARY})], enqueueFirst), PRIMARY);
+    assert.deepEqual(run([...conflicting, acceptance({settings: PRIMARY})], enqueueFirst), PRIMARY);
+    // A compatible marker for another persisted row never decides; the right row still can.
+    assert.deepEqual(run([...conflicting, acceptance({message_id: 'session-user-o8', client_message_id: 'client-1', settings: OTHER_PRIMARY}), acceptance({client_message_id: 'client-1', settings: PRIMARY})], enqueueFirst), PRIMARY);
+    // Once decided, neither a decided omission, a changed value nor another row's marker fills or replaces.
+    assert.equal(run([...conflicting, acceptance({client_message_id: 'client-1'}), acceptance({client_message_id: 'client-1', settings: PRIMARY})], enqueueFirst), undefined);
+    assert.deepEqual(run([...conflicting, acceptance({client_message_id: 'client-1', settings: PRIMARY}), acceptance({client_message_id: 'client-1', settings: OTHER_PRIMARY}), acceptance({message_id: 'session-user-o8', client_message_id: 'client-1', settings: OTHER_PRIMARY})], enqueueFirst), PRIMARY);
+  }
+});
+
+test('T-030 only the first settings decision queues an operation; omissions, other rows and changed values queue none', () => {
+  const setup = () => {
+    const app = createAppHarness(['root:s1']);
+    const view = 'root:s1';
+    const {attemptId, action} = app.submit(view, 'hello');
+    app.lifecycle.bindRunTurnId(view, attemptId, 'turn-1');
+    app.flushReact();
+    return {app, view, attemptId, client: action.clientMessageId};
+  };
+  const queuedBy = (app, work) => {
+    app.flushReact();
+    const before = app.queue.length;
+    work();
+    return app.queue.length - before;
+  };
+  // A decided omission: later exact markers (any value, any row) queue nothing and fill nothing.
+  {
+    const {app, view, attemptId, client} = setup();
+    app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: client}));
+    app.flushReact();
+    for (const replay of [{settings: PRIMARY}, {message_id: 'session-user-o8', settings: PRIMARY}]) {
+      assert.equal(queuedBy(app, () => app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: client, ...replay}))), 0);
+    }
+    app.flushReact();
+    assert.equal(overlayOf(app, view)[0].message.settings, undefined);
+  }
+  // A decided value: a different persisted row or a changed value queues nothing and replaces nothing.
+  {
+    const {app, view, attemptId, client} = setup();
+    app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: client, settings: PRIMARY}));
+    app.flushReact();
+    for (const replay of [{message_id: 'session-user-o8', settings: OTHER_PRIMARY}, {settings: OTHER_PRIMARY}, {settings: PRIMARY}]) {
+      assert.equal(queuedBy(app, () => app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: client, ...replay}))), 0);
+    }
+    app.flushReact();
+    assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+  }
+  // A contradictory exact marker queues nothing; the first compatible one queues exactly one operation.
+  {
+    const {app, view, attemptId, client} = setup();
+    app.lifecycle.noteInputAccepted(view, attemptId, {turn_id: 'turn-1', client_message_id: client});
+    assert.equal(queuedBy(app, () => app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: 'client-other', settings: OTHER_PRIMARY}))), 0);
+    assert.equal(queuedBy(app, () => app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: client, settings: PRIMARY}))), 1);
+    app.flushReact();
+    assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+    assert.equal(queuedBy(app, () => app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: client, settings: PRIMARY}))), 0);
   }
 });
 
@@ -1593,6 +1653,7 @@ test('T-030 settings stay with their own view and attempt; an attach without an 
   const {attemptId} = attach.lifecycle.beginRunAttempt('root:t1', {kind: 'attach', turnId: 'turn-1'});
   attach.lifecycle.noteInputAccepted('root:t1', attemptId, acceptance({settings: PRIMARY}));
   assert.equal(attach.queue.filter(Boolean).length, 1, 'only the attempt operation is queued');
+  assert.equal(attach.refreshes.length > 0, true, 'the existing refresh request is still made');
   attach.flushReact();
   assert.equal(attach.react.presentation['root:t1'], undefined);
 });
@@ -1616,7 +1677,7 @@ test('T-030 the settings operation patches only an existing overlay and keeps it
   assert.deepEqual(late['root:s1'].items.map(entry => entry.localId), ['l2']);
 });
 
-test('T-030 delayed canonical publication keeps the overlay with its settings, then exactly one saved row', () => {
+test('T-030 the real snapshot publication keeps the overlay with its settings until the saved row is published', async () => {
   const app = createAppHarness(['root:s1']);
   const view = 'root:s1';
   const {attemptId, action} = app.submit(view, 'hello');
@@ -1625,19 +1686,41 @@ test('T-030 delayed canonical publication keeps the overlay with its settings, t
   app.flushReact();
   assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
 
-  // The snapshot retired the action but React has not published its canonical rows: the overlay stays.
-  const localId = overlayOf(app, view)[0].localId;
-  const saved = [{...userRow('session-user-o9', 'hello'), settings: PRIMARY}];
-  const retire = published => ({kind: 'canonical', viewKey: view, ordinal: 1, retiredLocalIds: [localId], isPublished: () => published});
-  app.react.presentation = applyPendingPresentationOp(app.react.presentation, retire(false));
-  assert.deepEqual(app.rendered(view), ['user:hello']);
-  assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+  // The saved row carries the same settings. The snapshot's own updaters are queued but React has not run
+  // them; a newer marker then makes the real ticket check reject the canonical write.
+  const saved = {...userRow('session-user-o9', 'hello'), settings: PRIMARY};
+  const first = deferred();
+  const run = app.snapshot(view, first);
+  first.resolve(ok([saved]));
+  assert.equal((await run).applied, true);
+  app.lifecycle.noteSteer(view, attemptId, {turn_id: 'turn-1', sequence: 9, has_message: false, persisted_through: 1});
+  app.flushReact();
+  assert.equal(app.react.threads[view], undefined, 'the stale canonical write was rejected');
+  assert.deepEqual(app.rendered(view), ['user:hello'], 'one row: the overlay');
+  assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY, 'the rejected publication kept the settings');
 
-  // The saved row publishes: one row only, the canonical one with equivalent settings.
-  app.setThreads(() => ({[view]: saved}));
-  app.react.presentation = applyPendingPresentationOp(app.react.presentation, retire(true));
+  // The next published snapshot leaves exactly the saved row, with the same settings.
+  const next = deferred();
+  const nextRun = app.snapshot(view, next);
+  next.resolve(ok([saved]));
+  await nextRun;
   app.flushReact();
   assert.deepEqual(app.rendered(view), ['user:hello']);
   assert.equal(app.react.presentation[view], undefined);
-  assert.deepEqual(app.react.threads[view][0].settings, PRIMARY);
+  const rows = mergePendingOverlays(app.react.threads[view], app.react.presentation[view]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, 'session-user-o9');
+  assert.deepEqual(rows[0].settings, PRIMARY);
+
+  // A fresh view with only the saved snapshot shows the same row and value, and has no overlay.
+  const fresh = createAppHarness([view]);
+  const fetched = deferred();
+  const freshRun = fresh.snapshot(view, fetched);
+  fetched.resolve(ok([saved]));
+  await freshRun;
+  fresh.flushReact();
+  const freshRows = mergePendingOverlays(fresh.react.threads[view], fresh.react.presentation[view]);
+  assert.deepEqual(freshRows.map(row => [row.id, row.text]), [['session-user-o9', 'hello']]);
+  assert.deepEqual(freshRows[0].settings, PRIMARY);
+  assert.equal(fresh.react.presentation[view], undefined);
 });
