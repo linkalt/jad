@@ -26,7 +26,7 @@ var codeContextInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "action":{"type":"string","enum":["read","update","drop","get","list","find","clear"],"description":"read prints lines and saves them; with a description it saves them without printing. update changes an entry by id. drop removes ids. get prints the saved code. list shows the entries, or without task the tasks (the default). find searches descriptions and paths. clear deletes the task."},
-    "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023."},
+    "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023; required except when listing tasks."},
     "task_description":{"type":"string","minLength":1,"description":"read, update: what the task is about."},
     "id":{"type":"integer","minimum":1,"description":"update: the entry."},
     "ids":{"type":"array","items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"minItems":1,"description":"drop, get: entry ids, or ranges of ids such as \"1-20\"; get without ids prints all."},
@@ -45,7 +45,10 @@ var codeContextInputSchema = json.RawMessage(`{
       "priority":{"type":"integer","minimum":1,"maximum":6}
     },"additionalProperties":false}}
   },
-  "additionalProperties":false
+  "additionalProperties":false,
+  "allOf":[
+    {"if":{"properties":{"action":{"enum":["read","update","drop","get","find","clear"]}},"required":["action"]},"then":{"required":["task"]}}
+  ]
 }`)
 
 // NewCodeContextTool constructs native.code_context: per task, a list of exact source

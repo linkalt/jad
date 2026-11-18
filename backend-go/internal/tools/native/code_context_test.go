@@ -285,7 +285,7 @@ func TestCodeContextDropClearAndRefusals(t *testing.T) {
 		`{"action":"read","task":"T-6","path":"d.go","start":1}`: "error_code: missing_fields",
 		`{"action":"update","task":"T-6","description":"d"}`:     "error_code: missing_fields",
 		`{"action":"list","task":"T-6","task_description":"x"}`:  "error_code: invalid_field",
-		`{"action":"clear"}`:                                     "error_code: invalid_task",
+		`{"action":"clear"}`:                                     "error_code: validation_failed",
 		`{"action":"update","task":"T-6","id":3}`:                "error_code: entry_not_found",
 	} {
 		if got := f.call(arguments); !strings.Contains(got, want) {
@@ -564,7 +564,7 @@ func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
 	// Pattern issue on task
 	patternOut := f.call(`{"action":"list","task":"../x"}`)
 	if !strings.Contains(patternOut, `"summary":"Invalid arguments for code_context: 1 issue"`) ||
-		!strings.Contains(patternOut, `issue_1: task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023.`) ||
+		!strings.Contains(patternOut, `issue_1: task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`) ||
 		strings.Contains(patternOut, "ajv_errors") {
 		t.Fatalf("pattern output:\n%s", patternOut)
 	}
@@ -591,5 +591,75 @@ func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
 	}
 	if strings.Index(nestedOut, "issue_4:") > strings.Index(nestedOut, "example_operation:") {
 		t.Fatalf("example_operation must appear after issues:\n%s", nestedOut)
+	}
+}
+
+func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+	const wantIssue = "issue_1: task: missing; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ (Task key, e.g. T-023; required except when listing tasks)"
+
+	for _, arguments := range []string{
+		`{"action":"get"}`,
+		`{"action":" GET "}`,
+		`{"action":"read"}`,
+		`{"action":"update"}`,
+		`{"action":"drop"}`,
+		`{"action":"find"}`,
+		`{"action":"clear"}`,
+	} {
+		got := f.call(arguments)
+		for _, want := range []string{
+			`"status":"invalid_input"`,
+			`"summary":"Invalid arguments for code_context: 1 issue"`,
+			"error_type: schema",
+			"error_code: validation_failed",
+			wantIssue,
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s missing %q in:\n%s", arguments, want, got)
+			}
+		}
+		for _, forbid := range []string{"invalid_task", "ajv_errors", "issue_2:"} {
+			if strings.Contains(got, forbid) {
+				t.Errorf("%s unexpectedly contained %q in:\n%s", arguments, forbid, got)
+			}
+		}
+	}
+
+	// Present but malformed task reports pattern mismatch, not missing.
+	for _, tc := range []struct {
+		arguments string
+		wantGot   string
+	}{
+		{`{"action":"get","task":"../x"}`, `issue_1: task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
+		{`{"action":"get","task":""}`, `issue_1: task: got ""; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
+	} {
+		got := f.call(tc.arguments)
+		if !strings.Contains(got, "error_code: validation_failed") || !strings.Contains(got, tc.wantGot) {
+			t.Errorf("%s = %s, want %q", tc.arguments, got, tc.wantGot)
+		}
+		if strings.Contains(got, "task: missing") || strings.Contains(got, "invalid_task") {
+			t.Errorf("%s unexpectedly reported missing/invalid_task:\n%s", tc.arguments, got)
+		}
+	}
+
+	// Omitted/default/explicit list still succeed without task, and valid get still runs.
+	for _, arguments := range []string{`{}`, `{"action":"list"}`, `{"action":" LIST "}`} {
+		if got := f.call(arguments); got != "code_context: no tasks yet; read a range with a task to start one\n" {
+			t.Errorf("%s = %q", arguments, got)
+		}
+	}
+	if got := f.call(`{"action":"get","task":"T-999"}`); !strings.Contains(got, "the task has no entries") {
+		t.Errorf("valid get without entries = %q", got)
+	}
+
+	// Native guard remains a defensive backstop if Execute is called directly without schema validation.
+	tool, err := NewCodeContextTool(codeContextTestSettings(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := tool.Execute(context.Background(), map[string]any{"action": "get"}, f.execution)
+	if err != nil || !strings.Contains(direct, "error_code: invalid_task") {
+		t.Fatalf("direct Execute backstop = %q, %v; want error_code: invalid_task", direct, err)
 	}
 }
