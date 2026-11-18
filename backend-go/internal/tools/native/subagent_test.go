@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
@@ -76,8 +77,19 @@ func withExecutors(t *testing.T, list ...tools.Tool) []tools.Tool {
 // buildSubagentCatalog returns a catalog holding the parent tools and the subagent tool.
 func buildSubagentCatalog(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
 	t.Helper()
+	return buildSubagentCatalogOn(t, newTestAsyncHost(t), settings, launcher, parent...)
+}
+
+// buildShortBlockSubagentCatalog is buildSubagentCatalog over newShortBlockAsyncHost, for the
+// calls whose short positive block_ms must expire into a handle.
+func buildShortBlockSubagentCatalog(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
+	t.Helper()
+	return buildSubagentCatalogOn(t, newShortBlockAsyncHost(t), settings, launcher, parent...)
+}
+
+func buildSubagentCatalogOn(t *testing.T, host *AsyncHost, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
+	t.Helper()
 	parentTools := withExecutors(t, parent...)
-	host := newTestAsyncHost(t)
 	manager := NewSubagentManager()
 	t.Cleanup(func() { _ = manager.Close() })
 	tool, err := newSubagentToolAsync(settings, parentTools, nil, launcher, nil, manager, host)
@@ -90,9 +102,23 @@ func buildSubagentCatalog(t *testing.T, settings sessionfs.NativeSubagentSetting
 // testSessionKey is the session the test helpers call as unless a test names another.
 const testSessionKey = "test"
 
+// newTestAsyncHost is a host over the production async default, min_block_ms included: a
+// short positive block_ms is raised to it. Tests that need such a block to expire into a
+// handle use newShortBlockAsyncHost.
 func newTestAsyncHost(t *testing.T) *AsyncHost {
 	t.Helper()
-	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
+	return newAsyncHostOver(t, asyncmgr.DefaultConfig())
+}
+
+// newShortBlockAsyncHost is newTestAsyncHost with the explicit-block_ms floor off.
+func newShortBlockAsyncHost(t *testing.T) *AsyncHost {
+	t.Helper()
+	return newAsyncHostOver(t, shortBlockConfig())
+}
+
+func newAsyncHostOver(t *testing.T, config asyncmgr.Config) *AsyncHost {
+	t.Helper()
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

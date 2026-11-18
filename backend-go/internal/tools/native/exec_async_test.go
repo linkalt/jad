@@ -29,7 +29,14 @@ func newExecAsyncFixture(t *testing.T) execAsyncFixture {
 
 func newExecAsyncFixtureTimeout(t *testing.T, timeoutMs int64) execAsyncFixture {
 	t.Helper()
-	return newExecAsyncFixtureConfig(t, timeoutMs, func(c *asyncmgr.Config) { c.MinBlockMs = 0 })
+	return newExecAsyncFixtureConfig(t, timeoutMs, func(*asyncmgr.Config) {})
+}
+
+// newShortBlockExecFixture is newExecAsyncFixture over shortBlockConfig, for the tests whose
+// short positive block_ms must expire into a handle.
+func newShortBlockExecFixture(t *testing.T) execAsyncFixture {
+	t.Helper()
+	return newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) { c.MinBlockMs = 0 })
 }
 
 // shortBlockConfig is the production async default with the explicit-block_ms floor
@@ -42,8 +49,8 @@ func shortBlockConfig() asyncmgr.Config {
 }
 
 // newExecAsyncFixtureConfig is the fixture over a host whose async config the tweak adjusts
-// from the production default (floor included); newExecAsyncFixtureTimeout and the other
-// fixtures turn the floor off through shortBlockConfig.
+// from the production default (floor included); only the named short-block variants turn the
+// floor off.
 func newExecAsyncFixtureConfig(t *testing.T, timeoutMs int64, tweak func(*asyncmgr.Config)) execAsyncFixture {
 	t.Helper()
 	requireInterpreters(t, "bash")
@@ -135,7 +142,7 @@ func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.
 
 func TestExecOutlastingBlockMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t *testing.T) {
 	tmp := useOwnTempDir(t)
-	f := newExecAsyncFixture(t)
+	f := newShortBlockExecFixture(t)
 	baseline := runtime.NumGoroutine()
 	started := f.run(t, "s1", `{"code":"sleep 1; echo slow-answer","block_ms":50}`)
 	id := execRunIDOf(t, started)

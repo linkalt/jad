@@ -43,8 +43,19 @@ type toolSmithAsyncFixture struct {
 
 func newToolSmithAsyncFixture(t *testing.T, shellScript string) toolSmithAsyncFixture {
 	t.Helper()
+	return newToolSmithAsyncFixtureOn(t, shellScript, newTestAsyncHost(t))
+}
+
+// newShortBlockToolSmithFixture is the fixture over newShortBlockAsyncHost, for the tests whose
+// short positive block_ms must expire into a handle.
+func newShortBlockToolSmithFixture(t *testing.T, shellScript string) toolSmithAsyncFixture {
+	t.Helper()
+	return newToolSmithAsyncFixtureOn(t, shellScript, newShortBlockAsyncHost(t))
+}
+
+func newToolSmithAsyncFixtureOn(t *testing.T, shellScript string, host *AsyncHost) toolSmithAsyncFixture {
+	t.Helper()
 	root := t.TempDir()
-	host := newTestAsyncHost(t)
 	smith, err := NewToolSmithTool(fakeToolSmithSettings(t, root, shellScript), "", nil, host)
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +172,7 @@ func TestToolSmithRunWithinBlockMsReturnsTheResultAndConsumesTheSignal(t *testin
 
 func TestToolSmithEndToEndBlockMsHandleWaitOnceStopAndNoGoroutineLeak(t *testing.T) {
 	tmp := useOwnTempDir(t)
-	f := newToolSmithAsyncFixture(t, `sleep 1; echo slow-answer > "$EXEC_RESULT"`)
+	f := newShortBlockToolSmithFixture(t, `sleep 1; echo slow-answer > "$EXEC_RESULT"`)
 	baseline := runtime.NumGoroutine()
 	started := f.run(t, "s1", `{"code":"return 1;","block_ms":50}`)
 	id := smithRunIDOf(t, started)

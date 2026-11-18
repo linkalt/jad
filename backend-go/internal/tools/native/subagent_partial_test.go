@@ -22,7 +22,7 @@ func cutOffLauncher(text, dir string) *fakeLauncher {
 func TestSubagentTimeoutSignalCarriesThePartialTextAndTheTranscript(t *testing.T) {
 	agent := agentNamed("slow")
 	agent.TimeoutMS = 60
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agent), cutOffLauncher("found two files so far", "/tmp/kids/call-1"), readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agent), cutOffLauncher("found two files so far", "/tmp/kids/call-1"), readOnlyTool("read"))
 	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
 
 	output := asyncWait(t, catalog)
@@ -40,7 +40,7 @@ func TestSubagentTimeoutSignalCarriesThePartialTextAndTheTranscript(t *testing.T
 }
 
 func TestSubagentStopSignalCarriesThePartialTextAndTheTranscript(t *testing.T) {
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), cutOffLauncher("half a list", "/tmp/kids/call-2"), readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agentNamed("explore")), cutOffLauncher("half a list", "/tmp/kids/call-2"), readOnlyTool("read"))
 	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
 	output := asyncCall(t, catalog, `{"action":"stop","id":"`+id+`"}`)
 	for _, want := range []string{id, "stopped", "/tmp/kids/call-2/messages.jsonl", "half a list"} {
@@ -53,7 +53,7 @@ func TestSubagentStopSignalCarriesThePartialTextAndTheTranscript(t *testing.T) {
 func TestSubagentCutOffWithoutTextStillNamesTheTranscript(t *testing.T) {
 	agent := agentNamed("slow")
 	agent.TimeoutMS = 60
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agent), cutOffLauncher("", "/tmp/kids/call-3"), readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agent), cutOffLauncher("", "/tmp/kids/call-3"), readOnlyTool("read"))
 	runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
 
 	output := asyncWait(t, catalog)
@@ -70,7 +70,7 @@ func TestSubagentPartialTextIsCutToTheSummaryLimit(t *testing.T) {
 	agent.TimeoutMS = 60
 	settings := subagentSettings(agent)
 	settings.ResultMaxBytes = 10
-	catalog, _ := buildSubagentCatalog(t, settings, cutOffLauncher(strings.Repeat("x", 100), "/tmp/kids/call-4"), readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, settings, cutOffLauncher(strings.Repeat("x", 100), "/tmp/kids/call-4"), readOnlyTool("read"))
 	runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
 
 	output := asyncWait(t, catalog)

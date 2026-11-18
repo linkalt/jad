@@ -33,7 +33,12 @@ func nestingSettings(agents ...sessionfs.NativeSubagentAgent) sessionfs.NativeSu
 // agent, over a parent that has read and async.
 func nestingFixture(t *testing.T, settings sessionfs.NativeSubagentSettings, behaviours map[string]nestedBehaviour) (*tools.Catalog, *SubagentManager, *AsyncHost) {
 	t.Helper()
-	host := newTestAsyncHost(t)
+	return nestingFixtureOn(t, newTestAsyncHost(t), settings, behaviours)
+}
+
+// nestingFixtureOn is nestingFixture over the given host.
+func nestingFixtureOn(t *testing.T, host *AsyncHost, settings sessionfs.NativeSubagentSettings, behaviours map[string]nestedBehaviour) (*tools.Catalog, *SubagentManager, *AsyncHost) {
+	t.Helper()
 	asyncTool, err := NewAsyncTool(host)
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +282,7 @@ func TestNestedRunBelongsToTheSessionThatStartedTheTree(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	grandchild := make(chan string, 1)
-	catalog, manager, _ := nestingFixture(t, nestingSettings(nestingAgent("boss", "read", "subagent", "async"), nestingAgent("leaf", "read")),
+	catalog, manager, _ := nestingFixtureOn(t, newShortBlockAsyncHost(t), nestingSettings(nestingAgent("boss", "read", "subagent", "async"), nestingAgent("leaf", "read")),
 		map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				grandchild <- childCall(t, ctx, request, "subagent", `{"task":"deep","agent":"leaf","block_ms":5}`)

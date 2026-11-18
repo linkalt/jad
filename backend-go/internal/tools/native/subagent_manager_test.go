@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/tools"
 )
 
@@ -80,7 +81,7 @@ func runIDOf(t *testing.T, output string) string {
 func TestSubagentSlowChildReturnsARunIdAndKeepsRunning(t *testing.T) {
 	release := make(chan struct{})
 	var cancelled atomic.Int64
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, &cancelled), readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, &cancelled), readOnlyTool("read"))
 
 	started := time.Now()
 	output := subagentCall(t, catalog, `{"task":"slow search","block_ms":30}`)
@@ -150,7 +151,7 @@ func TestSubagentZeroBlockDetachesAtOnce(t *testing.T) {
 func TestSubagentBlockIsClampedToTheAsyncCap(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
-	config := shortBlockConfig()
+	config := asyncmgr.DefaultConfig()
 	config.DefaultBlockMs, config.MaxBlockMs = 10, 40
 	f := newSubagentAsyncFixture(t, config, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
 	started := time.Now()
@@ -167,7 +168,7 @@ func TestSubagentAsyncStopCancelsADetachedChild(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	var cancelled atomic.Int64
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, &cancelled), readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, &cancelled), readOnlyTool("read"))
 	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":10}`))
 
 	output := asyncCall(t, catalog, `{"action":"stop","id":"`+id+`"}`)
@@ -186,7 +187,7 @@ func TestSubagentAsyncStopCancelsADetachedChild(t *testing.T) {
 func TestSubagentTimeoutAfterDetachingIsSignalledAsTimedOut(t *testing.T) {
 	agent := agentNamed("slow")
 	agent.TimeoutMS = 60
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agent), blockedLauncher(make(chan struct{}), nil), readOnlyTool("read"))
+	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agent), blockedLauncher(make(chan struct{}), nil), readOnlyTool("read"))
 	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
 	output := asyncWait(t, catalog)
 	for _, want := range []string{id, "timed_out"} {

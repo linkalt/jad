@@ -161,7 +161,7 @@ func TestSubagentRunThatWasGoingAtARestartIsLostWithItsPartialWork(t *testing.T)
 	}}
 	firstManager := NewPersistentSubagentManager(SubagentManagerOptions{StorageDir: root, Keep: 10})
 	t.Cleanup(func() { _ = firstManager.Close() })
-	host := newTestAsyncHost(t)
+	host := newShortBlockAsyncHost(t)
 	settings := subagentSettings(agentNamed("explore"))
 	settings.StorageDir = root
 	parent := withExecutors(t, readOnlyTool("read"))

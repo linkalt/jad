@@ -17,7 +17,7 @@ import (
 // summary_max_bytes (512) by wait and to status_summary_max_bytes (4096) by status.
 func TestSubagentBackgroundAnswerIsDeliveredWholeByWaitAndStatus(t *testing.T) {
 	dir := t.TempDir()
-	host, err := NewAsyncHost(filepath.Join(dir, ".async"), shortBlockConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(dir, ".async"), asyncmgr.DefaultConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -174,7 +174,7 @@ func TestExecDoesNotLeakTheStdinWriterWhenTheProgramNeverReads(t *testing.T) {
 }
 
 func TestExecInputWorksThroughAHandle(t *testing.T) {
-	f := newExecAsyncFixture(t)
+	f := newShortBlockExecFixture(t)
 	started := f.run(t, "s1", `{"code":"sleep 0.3; cat","input":{"k":1},"block_ms":10}`)
 	execRunIDOf(t, started)
 	waited := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})

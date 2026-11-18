@@ -136,7 +136,7 @@ func TestSubagentFinalAnswerIsSavedWholeBehindRef(t *testing.T) {
 	settings := subagentSettings(agentNamed("explore"))
 	settings.ResultMaxBytes = 1024
 	open := holdUntilHandle(t, launcher)
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), settings, launcher)
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
 	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
@@ -159,7 +159,7 @@ func TestSubagentShortFinalAnswerIsNotCutAndHasNoTranscriptBeforeOne(t *testing.
 		return SubagentResult{Text: "found it"}, nil
 	}}
 	open := holdUntilHandle(t, launcher)
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), launcher)
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
 	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
@@ -322,7 +322,7 @@ func TestExternalRunOutcomeIsTheWholeAnswerBeyondResultMaxBytes(t *testing.T) {
 	}}
 	settings := subagentSettings(agentNamed("explore"))
 	settings.ResultMaxBytes = 1024
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), settings, launcher)
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	var run *ExternalRun
 	ctx := WithExternalRun(context.Background(), func(r *ExternalRun) { run = r })
 	arguments := map[string]any{"task": "look", "agent": "explore"}
@@ -353,7 +353,7 @@ func TestLocalRunDoesNotKeepItsWholeAnswerInMemory(t *testing.T) {
 	settings := subagentSettings(agentNamed("explore"))
 	settings.ResultMaxBytes = 1024
 	open := holdUntilHandle(t, launcher)
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), settings, launcher)
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
 	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)

@@ -98,7 +98,7 @@ func TestSubagentAsyncStatesKeepTheirNameAndAreNotOK(t *testing.T) {
 	}}
 	settings := subagentSettings(agentNamed("explore"))
 	settings.Agents[0].TimeoutMS = 100
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), settings, launcher)
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	var detonate sync.Once
 	// Registered after the fixture's own cleanups, so it runs before them and frees a held child.
 	t.Cleanup(func() { detonate.Do(func() { close(explode) }) })
@@ -129,7 +129,7 @@ func TestSubagentAsyncStatesKeepTheirNameAndAreNotOK(t *testing.T) {
 
 func TestSubagentAsyncStopIsNonBlockingAndEndsAsStopped(t *testing.T) {
 	var cancelled atomic.Int64
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(make(chan struct{}), &cancelled))
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(make(chan struct{}), &cancelled))
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "x", "block_ms": int64(0)}))
 	started := time.Now()
 	if n := f.host.Manager().CancelOwner("s1", "user_stop"); n != 1 {
@@ -149,7 +149,7 @@ func TestSubagentAsyncStopIsNonBlockingAndEndsAsStopped(t *testing.T) {
 
 func TestSubagentStopCountsAnAsyncRunOnce(t *testing.T) {
 	var cancelled atomic.Int64
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(make(chan struct{}), &cancelled))
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(make(chan struct{}), &cancelled))
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "x", "block_ms": int64(0)}))
 	if n := f.manager.CancelUnmanagedOwner("s1", "user_stop"); n != 0 {
 		t.Fatalf("sub-agent manager counted a handle the async manager stops: %d", n)
@@ -166,7 +166,7 @@ func TestSubagentStopCountsAnAsyncRunOnce(t *testing.T) {
 }
 
 func TestSubagentStartOverTheAsyncCapCreatesNoRun(t *testing.T) {
-	config := shortBlockConfig()
+	config := asyncmgr.DefaultConfig()
 	config.MaxHandles = 1
 	release := make(chan struct{})
 	defer close(release)
@@ -187,7 +187,7 @@ func TestSubagentStartOverTheAsyncCapCreatesNoRun(t *testing.T) {
 func TestSubagentWriterIsNeverAHandle(t *testing.T) {
 	settings := subagentSettings(sessionfs.NativeSubagentAgent{Name: "writer", MaxToolRounds: 5, TimeoutMS: 5000, HasTools: true, Tools: []string{"exec"}})
 	dir := t.TempDir()
-	host, err := NewAsyncHost(filepath.Join(dir, ".async"), shortBlockConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(dir, ".async"), asyncmgr.DefaultConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSubagentWriterIsNeverAHandle(t *testing.T) {
 }
 
 func TestSubagentReportedInTheCallConsumesItsSignal(t *testing.T) {
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), &fakeLauncher{})
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), &fakeLauncher{})
 	out := f.start(t, "s1", map[string]any{"task": "quick", "block_ms": int64(5000)})
 	if !strings.Contains(out, "found it") {
 		t.Fatalf("out = %s", out)

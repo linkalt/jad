@@ -186,7 +186,7 @@ func TestLatestOfSeveralHandlesInOneWaitAndFinishedOnesAreUnchanged(t *testing.T
 }
 
 func TestLatestTotalIsCappedAcrossHandles(t *testing.T) {
-	cfg := shortBlockConfig()
+	cfg := asyncmgr.DefaultConfig()
 	cfg.LatestBytes, cfg.LatestTotalBytes, cfg.LatestValueBytes = 100, 150, 40
 	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), cfg, nil)
 	if err != nil {
@@ -272,7 +272,7 @@ func TestLatestActivityShowsCallsAndRepliesNeverReasoningAndOnlyNewSteps(t *test
 		answerLine(1, 1, map[string]any{"type": "reasoning", "summary": []any{map[string]any{"text": "PRIVATE-MUSING"}}}, callItem("c1", "read", `{"path":"/a/very/long/path/that/goes/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/file.go"}`)),
 		resultLine("c1", "package a"),
 	)
-	cfg := shortBlockConfig()
+	cfg := asyncmgr.DefaultConfig()
 	now := time.Now()
 	info := latestInfo{state: asyncmgr.StateRunning, started: now.Add(-3 * time.Second)}
 	text, next := activityLatest(path, info, nil, cfg, now, true)
@@ -303,7 +303,7 @@ func TestLatestActivityHonoursTheLineCap(t *testing.T) {
 		lines = append(lines, answerLine(1, i, callItem(fmt.Sprintf("c%d", i), "read", fmt.Sprintf(`{"path":"f%d.go"}`, i))), resultLine(fmt.Sprintf("c%d", i), "ok"))
 	}
 	writeActivity(t, path, lines...)
-	cfg := shortBlockConfig()
+	cfg := asyncmgr.DefaultConfig()
 	text, _ := activityLatest(path, latestInfo{state: asyncmgr.StateRunning, started: time.Now()}, nil, cfg, time.Now(), true)
 	if strings.Count(text, "call read") != int(cfg.LatestLines) || !strings.Contains(text, "f6.go") || strings.Contains(text, "f3.go") {
 		t.Fatalf("want the last %d calls only:\n%s", cfg.LatestLines, text)
@@ -473,7 +473,7 @@ func TestLatestIsNotShownForAFinishedHandle(t *testing.T) {
 }
 
 func TestLatestForARunningToolSmithShowsNewOutputOnlyThenNothingNew(t *testing.T) {
-	f := newToolSmithAsyncFixture(t, `echo smith-early; sleep 30`)
+	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`)
 	started := f.run(t, "s1", `{"code":"return 1;","block_ms":600}`)
 	id := smithRunIDOf(t, started)
 	if !strings.Contains(execField(started, "latest"), "smith-early") {
@@ -581,7 +581,7 @@ func TestLatestActivityIndexesOnlyTheTailAppendedSinceItsCursor(t *testing.T) {
 	// there to be a turn start to resume at; that is what a run's second turn looks like.
 	writeActivity(t, path, append(head, userLine("and more"))...)
 	appendActivity(t, path, messageLine("FIRST-NEWS"))
-	cfg := shortBlockConfig()
+	cfg := asyncmgr.DefaultConfig()
 	now := time.Now()
 	info := latestInfo{state: asyncmgr.StateRunning, started: now.Add(-time.Minute)}
 	text, next := activityLatest(path, info, nil, cfg, now, true)
@@ -640,7 +640,7 @@ func messageLine(text string) string {
 // path: every branch keeps its news and the last step, as "last transcript step", and none
 // names the file. The same branches with namePath keep "transcript: <path>" as before.
 func TestLatestActivityWithoutPathNamesOnlyTheLastTranscriptStep(t *testing.T) {
-	cfg := shortBlockConfig()
+	cfg := asyncmgr.DefaultConfig()
 	now := time.Now()
 	info := latestInfo{state: asyncmgr.StateRunning, started: now.Add(-3 * time.Second)}
 

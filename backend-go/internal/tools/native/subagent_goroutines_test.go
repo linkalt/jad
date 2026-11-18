@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/tools"
 )
 
@@ -32,7 +33,7 @@ func TestSubagentRunCyclesLeaveNoGoroutines(t *testing.T) {
 func TestSubagentManagerCloseWithDetachedRunsLeavesNoGoroutines(t *testing.T) {
 	before := baselineCount()
 	for index := 0; index < 20; index++ {
-		host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
+		host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -16,7 +16,7 @@ import (
 func TestSubagentStateContextTags(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), localTagsSettings(agentNamed("explore")), blockedLauncher(release, nil))
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), localTagsSettings(agentNamed("explore")), blockedLauncher(release, nil))
 	tagged := runIDOf(t, f.start(t, "s1", map[string]any{"task": "go", "tags": []any{"alpha", "b c"}, "block_ms": int64(0)}))
 	plain := runIDOf(t, f.start(t, "s1", map[string]any{"task": "plain", "block_ms": int64(0)}))
 	section, err := CollectSubagentStateContext(f.manager, "s1", sessionfs.NativeSubagentStateContextSettings{States: []string{"queued", "running"}, Limit: 5})
@@ -43,7 +43,7 @@ func TestSubagentStateContextTags(t *testing.T) {
 }
 
 func TestAsyncStateContextTagsAndCut(t *testing.T) {
-	config := shortBlockConfig()
+	config := asyncmgr.DefaultConfig()
 	config.ResponseMaxBytes = config.SummaryMaxBytes + asyncmgr.EntryOverheadBytes
 	settings := localTagsSettings(agentNamed("explore"))
 	settings.MaxTagChars = 200
@@ -152,7 +152,7 @@ func TestTranscriptsLiveRunTags(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	f := newRunsFixture(t)
-	async := newSubagentAsyncFixture(t, shortBlockConfig(), localTagsSettings(agentNamed("explore")), blockedLauncher(release, nil))
+	async := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), localTagsSettings(agentNamed("explore")), blockedLauncher(release, nil))
 	id := runIDOf(t, async.start(t, runOwn, map[string]any{"task": "go", "tags": []any{"live", "t|1"}, "block_ms": int64(0)}))
 	plain := runIDOf(t, async.start(t, runOwn, map[string]any{"task": "plain", "block_ms": int64(0)}))
 	f.target.Runs = async.manager

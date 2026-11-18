@@ -58,7 +58,7 @@ func TestSubagentLocalTagsQueued(t *testing.T) {
 	}}
 	settings := localTagsSettings(agentNamed("explore"))
 	settings.MaxConcurrent = 1
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), settings, launcher)
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	// This hook runs after registration but before publication or launcher startup.
 	f.manager.afterBegin = func(id string) {
 		entry, err := f.host.Manager().Status("s1", id)
@@ -126,7 +126,7 @@ func TestSubagentLocalTagsQueued(t *testing.T) {
 	}
 	// Terminal/read rows must retain the registration metadata through async restart.
 	f.host.Close()
-	recovered, err := NewAsyncHost(filepath.Join(f.dir, ".async"), shortBlockConfig(), nil)
+	recovered, err := NewAsyncHost(filepath.Join(f.dir, ".async"), asyncmgr.DefaultConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 					return SubagentResult{Text: "partial"}, ctx.Err()
 				}
 			}}
-			f := newSubagentAsyncFixture(t, shortBlockConfig(), localTagsSettings(agentNamed("explore")), launcher)
+			f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), localTagsSettings(agentNamed("explore")), launcher)
 			id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "go", "tags": []any{"task"}, "block_ms": int64(0)}))
 			run := f.manager.byID(id)
 			if state == subagentRunStopped {
@@ -188,7 +188,7 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 	// Stop before a queued child's launcher is called, not just a running child.
 	settings := localTagsSettings(agentNamed("explore"))
 	settings.MaxConcurrent = 1
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), settings, blockedLauncher(make(chan struct{}), nil))
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, blockedLauncher(make(chan struct{}), nil))
 	f.start(t, "s1", map[string]any{"task": "hold", "block_ms": int64(0)})
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "queued", "tags": []any{"queued"}, "block_ms": int64(0)}))
 	if _, err := f.host.Manager().Stop(context.Background(), "s1", id, "user_stop"); err != nil {
@@ -464,7 +464,7 @@ func TestSubagentLocalTagsNoParentInheritance(t *testing.T) {
 		}
 		return SubagentResult{Text: "answer"}, nil
 	}}
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), settings, launcher)
+	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
 	out := f.start(t, "s1", map[string]any{"task": "parent", "agent": "nester", "tags": []any{"parent"}, "block_ms": int64(5000)})
 	if !strings.Contains(out, "finished") || !strings.Contains(out, "tags: [\"parent\"]") {
 		t.Fatalf("parent = %s", out)
@@ -481,7 +481,7 @@ func TestSubagentLocalTagsNoParentInheritance(t *testing.T) {
 }
 
 func TestSubagentLocalTagsTightAsyncOutput(t *testing.T) {
-	config := shortBlockConfig()
+	config := asyncmgr.DefaultConfig()
 	config.ResponseMaxBytes = config.SummaryMaxBytes + asyncmgr.EntryOverheadBytes
 	settings := localTagsSettings(agentNamed("explore"))
 	settings.MaxTagChars = 200

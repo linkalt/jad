@@ -259,7 +259,7 @@ func TestExecAndProfileMessageHandlesRecordTheCallsLineage(t *testing.T) {
 // reached, and nothing is left behind once the manager closes.
 func TestLineageCancelRacesWithStartsAndEnds(t *testing.T) {
 	baseline := baselineCount()
-	host, err := NewAsyncHost(t.TempDir()+"/.async", shortBlockConfig(), nil)
+	host, err := NewAsyncHost(t.TempDir()+"/.async", asyncmgr.DefaultConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

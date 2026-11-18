@@ -31,11 +31,13 @@ func subagentCallAs(t *testing.T, catalog *tools.Catalog, sessionKey, arguments 
 
 // sharedManagerCatalogs builds two tools over one manager, as two sessions that share a
 // storage directory get.
+// Every caller starts runs with a block_ms of a few milliseconds that must expire into a
+// handle, so the host has the explicit-block_ms floor off.
 func sharedManagerCatalogs(t *testing.T, launcher SubagentLauncher) (*tools.Catalog, *tools.Catalog, *SubagentManager) {
 	t.Helper()
 	manager := NewSubagentManager()
 	t.Cleanup(func() { _ = manager.Close() })
-	host := newTestAsyncHost(t)
+	host := newShortBlockAsyncHost(t)
 	build := func() *tools.Catalog {
 		parent := withExecutors(t, readOnlyTool("read"))
 		tool, err := newSubagentToolAsync(subagentSettings(agentNamed("explore")), parent, nil, launcher, nil, manager, host)
@@ -122,7 +124,7 @@ func TestSubagentCancelOwnerReachesAQueuedRun(t *testing.T) {
 	manager := NewSubagentManager()
 	t.Cleanup(func() { _ = manager.Close() })
 	parent := withExecutors(t, readOnlyTool("read"))
-	host := newTestAsyncHost(t)
+	host := newShortBlockAsyncHost(t)
 	tool, err := newSubagentToolAsync(settings, parent, nil, blockedLauncher(release, nil), nil, manager, host)
 	if err != nil {
 		t.Fatal(err)

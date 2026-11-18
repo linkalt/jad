@@ -51,7 +51,7 @@ func TestSubagentResultNamesTheChildTranscriptInEveryOutcome(t *testing.T) {
 		}
 		return SubagentResult{Text: "late"}, nil
 	})
-	catalog, _ = buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), running, readOnlyTool("read"))
+	catalog, _ = buildShortBlockSubagentCatalog(t, subagentSettings(agentNamed("explore")), running, readOnlyTool("read"))
 	out := subagentCall(t, catalog, `{"task":"x","block_ms":50}`)
 	close(release)
 	wantTranscriptKey(t, "still running", out, want)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/remoteapi"
 	"jad/backend-go/internal/sessionfs"
@@ -62,7 +63,7 @@ func newRemoteSubagentFixtureOn(t *testing.T, p *peer, mutate func(*sessionfs.Na
 	previous := remoteOnThisHost
 	remoteOnThisHost = func(entry remote.Entry) bool { return entry.Name != "peer" && previous(entry) }
 	t.Cleanup(func() { remoteOnThisHost = previous })
-	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
