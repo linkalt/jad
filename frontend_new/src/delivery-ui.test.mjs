@@ -44,6 +44,7 @@ const server = await createServer({
 });
 const {AssistantMessage, MessageDeliveryStatus} = await server.ssrLoadModule('/src/components/AssistantMessage.tsx');
 const {TranscriptRow} = await server.ssrLoadModule('/src/components/TranscriptRow.tsx');
+const {ViewPane} = await server.ssrLoadModule('/src/components/ViewPane.tsx');
 
 after(async () => {
   globalThis.fetch = originalFetch;
@@ -366,10 +367,148 @@ test('content that arrived after the settled revision never shows the terminal p
   assert.equal(selection.liveMessage.deliveredAt, undefined);
 });
 
-test('the owned live bubble renders the same delivery footer as the canonical row', () => {
-  const pane = readFileSync(new URL('./components/ViewPane.tsx', import.meta.url), 'utf8');
-  assert.match(pane, /formatDeliveredTime\(liveMessage\?\.deliveredAt\) !== undefined/);
-  assert.match(pane, /<MessageDeliveryStatus message=\{liveMessage!\} \/>/);
-  const row = readFileSync(new URL('./components/AssistantMessage.tsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(row, /<DeliveryStatus status="delivered" \/>/);
+// --- the real ViewPane across the whole turn: running, owned terminal, canonical takeover, reload ---
+
+const noop = () => {};
+const rawPane = ({threads, presentation, isRunning}) => {
+  globalThis.window = {localStorage: {getItem: () => null, setItem() {}, removeItem() {}}};
+  return renderToStaticMarkup(React.createElement(ViewPane, {
+    viewKey: VIEW,
+    label: 'chat',
+    session: undefined,
+    profile: undefined,
+    isLive: true,
+    isRunning,
+    isStreaming: isRunning,
+    pendingDraft: false,
+    effort: undefined,
+    provider: undefined,
+    model: undefined,
+    effortLabel: undefined,
+    hasLiveAttachedRun: isRunning,
+    isFocused: true,
+    isReadmeShown: false,
+    isDivided: false,
+    composerSessionId: 's1',
+    onSubmitComposer: () => false,
+    onStopComposer: noop,
+    isComposerDisabled: false,
+    placeholder: '',
+    defaultPanel: null,
+    panelStorageId: 'delivery-ui',
+    isPanelAtWindowEdge: false,
+    onUsePrompt: noop,
+    onUseTemplate: noop,
+    onUseSkill: noop,
+    onRegisterComposerInsert: noop,
+    slashCommands: undefined,
+    onSlashCommand: noop,
+    onSlashError: noop,
+    onComposerError: noop,
+    showHeader: false,
+    threads: {[VIEW]: threads},
+    pendingInputs: {},
+    historyBlocks: {},
+    failures: undefined,
+    assistantPresentation: presentation,
+    reconnect: undefined,
+    retry: undefined,
+    page: undefined,
+    isFrontCompactionSelectionMode: false,
+    isFrontCompactionConfirmationOpen: false,
+    frontCompactionTargetMessageId: undefined,
+    onSelectFrontCompaction: undefined,
+    onLoadFull: noop,
+    onLoadOlderTurns: noop,
+    onFocus: noop,
+    onClose: undefined,
+  }));
+};
+// What the viewer reads: the unique body text of each representation of the turn, and the delivery lines.
+const LIVE_BODY = 'LIVE-BODY';
+const CANON_BODY = 'CANON-BODY';
+const STALE_BODY = 'STALE-BODY';
+const WORKING = 'Astra is working through the request';
+const count = (haystack, needle) => haystack.split(needle).length - 1;
+function view(options) {
+  const raw = rawPane(options);
+  const visible = text(raw);
+  return {
+    live: count(visible, LIVE_BODY),
+    canonical: count(visible, CANON_BODY),
+    stale: count(visible, STALE_BODY),
+    placeholder: count(visible, WORKING),
+    // visible lines, not the accessibility labels that repeat them
+    delivered: count(visible, 'Delivered'),
+    deliveredAt: count(visible, `Delivered ${formatDeliveredTime(DELIVERED)}`),
+    labels: count(raw, 'aria-label="Message delivered'),
+    created: count(visible, CREATED),
+    visible,
+  };
+}
+const body = value => ({text: value, parts: [{type: 'text', text: value}]});
+async function snapshotOf(rows) {
+  responses.push(jsonResponse({sessions: [], messages: rows, page: {has_more: false}}));
+  return (await fetchSession('s1')).value.messages;
+}
+
+test('the real pane shows one turn representation and a truthful Delivered through running, handoff and reload', async () => {
+  assert.notEqual(formatDeliveredTime(DELIVERED), CREATED, 'the completion time is not the creation time');
+  // the question has its own time so only the turn's creation time is counted
+  const asker = {...user, timestamp: '2:00 PM'};
+  const toolCall = {type: 'tool_call', callId: 'c1', name: 'sleep', arguments: '{}'};
+  const running = liveTerminal({
+    status: 'streaming',
+    text: LIVE_BODY,
+    parts: [{type: 'text', text: LIVE_BODY}, toolCall],
+  });
+  let state = applyLifecycleOpToAssistant({}, {kind: 'attempt', viewKey: VIEW, attemptId: 1, turnId: TURN});
+  state = applyAssistantPresentationOp(state, {kind: 'message', viewKey: VIEW, attemptId: 1, message: running});
+
+  // The committed same-turn canonical row says complete but carries no proof, as the server projects it mid-run.
+  const stale = await snapshotOf([asker, canonicalRow({...body(STALE_BODY)})]);
+  assert.equal(stale[1].status, 'complete');
+  assert.equal('deliveredAt' in stale[1], false);
+
+  // 1. owned running content: one representation, no placeholder, and no Delivered anywhere.
+  const mid = view({threads: stale, presentation: state[VIEW], isRunning: true});
+  assert.deepEqual([mid.live, mid.stale, mid.canonical, mid.placeholder], [1, 0, 0, 0], mid.visible);
+  assert.equal(mid.delivered + mid.labels, 0, 'a turn still streaming is never delivered');
+
+  // 2. successful owned terminal while the canonical row is still the stale one.
+  const done = liveTerminal({
+    deliveredAt: DELIVERED,
+    text: LIVE_BODY,
+    parts: [{type: 'text', text: LIVE_BODY}],
+  });
+  state = applyAssistantPresentationOp(state, {kind: 'message', viewKey: VIEW, attemptId: 1, message: done});
+  state = applyLifecycleOpToAssistant(state, {kind: 'terminal', viewKey: VIEW, attemptId: 1});
+  const terminal = view({threads: stale, presentation: state[VIEW], isRunning: false});
+  assert.deepEqual([terminal.live, terminal.stale, terminal.canonical, terminal.placeholder], [1, 0, 0, 0], terminal.visible);
+  assert.deepEqual([terminal.delivered, terminal.deliveredAt, terminal.labels], [1, 1, 1], terminal.visible);
+  assert.equal(terminal.created, 1, 'the creation time stays beside, separate from the completion time');
+  // a pre-success snapshot cannot retire the proof-carrying live message
+  assert.equal(applyAssistantPresentationOp(state, canonicalOp(stale, false)), state);
+
+  // 3. a fresh decoded snapshot carrying the fact takes over, first while the record still exists, then retired.
+  const fresh = await snapshotOf([asker, canonicalRow({...body(CANON_BODY), deliveredAt: DELIVERED})]);
+  assert.equal(fresh[1].deliveredAt, DELIVERED);
+  const takeover = view({threads: fresh, presentation: state[VIEW], isRunning: false});
+  assert.deepEqual([takeover.live, takeover.stale, takeover.canonical], [0, 0, 1], takeover.visible);
+  assert.deepEqual([takeover.delivered, takeover.deliveredAt, takeover.labels], [1, 1, 1], takeover.visible);
+  const retired = applyAssistantPresentationOp(state, canonicalOp(fresh, false));
+  assert.equal(VIEW in retired, false, 'the proof-carrying canonical row retires the live presentation');
+  const afterRetire = view({threads: fresh, presentation: retired[VIEW], isRunning: false});
+  assert.deepEqual([afterRetire.live, afterRetire.stale, afterRetire.canonical], [0, 0, 1], afterRetire.visible);
+  assert.deepEqual([afterRetire.delivered, afterRetire.deliveredAt, afterRetire.labels], [1, 1, 1], afterRetire.visible);
+
+  // 4. a reload: another decoded snapshot into a pane with no local presentation at all.
+  const reloaded = await snapshotOf([asker, canonicalRow({...body(CANON_BODY), deliveredAt: DELIVERED})]);
+  const reload = view({threads: reloaded, presentation: undefined, isRunning: false});
+  assert.deepEqual([reload.live, reload.stale, reload.canonical, reload.placeholder], [0, 0, 1, 0], reload.visible);
+  assert.deepEqual([reload.delivered, reload.deliveredAt, reload.labels], [1, 1, 1], reload.visible);
+
+  // A reload of a canonical row that has no fact never invents one, nor a time.
+  const unproved = view({threads: stale, presentation: undefined, isRunning: false});
+  assert.deepEqual([unproved.stale, unproved.delivered, unproved.labels], [1, 0, 0], unproved.visible);
 });
