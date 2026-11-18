@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -69,6 +70,24 @@ func TestArgumentIssuesTranslationTable(t *testing.T) {
 			schema:   `{"type":"object","properties":{"action":{"type":"string","enum":["read","update","drop","get","list","find","clear"]}}}`,
 			instance: `{"action":"fetch"}`,
 			wantLine: `action: got "fetch"; want one of: read, update, drop, get, list, find, clear`,
+		},
+		{
+			name:     "enum with single-rune prefix match (distance > 2)",
+			schema:   `{"type":"object","properties":{"action":{"type":"string","enum":["create","get","list"]}}}`,
+			instance: `{"action":"c"}`,
+			wantLine: `action: got "c"; want one of: create, get, list; did you mean "create"?`,
+		},
+		{
+			name:     "enum empty string makes no closest-name guess",
+			schema:   `{"type":"object","properties":{"action":{"type":"string","enum":["create","get"]}}}`,
+			instance: `{"action":""}`,
+			wantLine: `action: got ""; want one of: create, get`,
+		},
+		{
+			name:     "additionalProperties with single-rune prefix match",
+			schema:   `{"type":"object","properties":{"create":{"type":"string"},"get":{"type":"string"}},"additionalProperties":false}`,
+			instance: `{"c":"x"}`,
+			wantLine: `c: unknown property; did you mean "create"?`,
 		},
 		{
 			name:     "enum with valid edit-distance-1 match",
@@ -454,8 +473,36 @@ func TestArgumentIssuesAnyOfAndOneOf(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines := DescribeArgumentIssues(issues)
-		if len(lines) != 1 || lines[0] != `got "x"; want exactly one matching schema; matched 2 schemas` {
+		if len(lines) != 1 || lines[0] != `got "x"; want exactly one matching schema; matched multiple schemas` {
 			t.Fatalf("lines = %#v", lines)
+		}
+	})
+
+	t.Run("overlapping oneOf with three matching branches and controls", func(t *testing.T) {
+		v3 := mustCompileTestValidator(t, `{"oneOf":[{"type":"string"},{"type":"string","minLength":1},{"type":"string","maxLength":5}]}`)
+		issues, err := v3.validateArguments([]byte(`"x"`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || lines[0] != `got "x"; want exactly one matching schema; matched multiple schemas` {
+			t.Fatalf("3-branch overlap lines = %#v", lines)
+		}
+
+		v2 := mustCompileTestValidator(t, `{"oneOf":[{"type":"string"},{"type":"integer"}]}`)
+		noMatchIssues, err := v2.validateArguments([]byte(`true`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := DescribeArgumentIssues(noMatchIssues); len(got) != 1 || got[0] != `got true; want string, or integer` {
+			t.Fatalf("no-match lines = %#v", got)
+		}
+		validIssues, err := v2.validateArguments([]byte(`"ok"`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(validIssues) != 0 {
+			t.Fatalf("valid non-overlap control = %#v, want empty", validIssues)
 		}
 	})
 
@@ -654,4 +701,188 @@ func TestArgumentIssuesRetainsUnknownPropertyForHints(t *testing.T) {
 	if orig := DescribeArgumentIssues(issues); orig[0] == lines[0] {
 		t.Fatalf("original issues mutated: %#v", orig)
 	}
+}
+
+func TestArgumentIssuesUnionCyclesAndRecursiveSchemas(t *testing.T) {
+	t.Run("same-instance local ref back to enclosing union terminates safely", func(t *testing.T) {
+		v := mustCompileTestValidator(t, `{"anyOf":[{"type":"string","minLength":2},{"$ref":"#"}]}`)
+
+		issuesNum, err := v.validateArguments([]byte(`123`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(123) error = %v", err)
+		}
+		linesNum := DescribeArgumentIssues(issuesNum)
+		if len(linesNum) != 1 || linesNum[0] != `got 123; want string length >= 2, or value` {
+			t.Fatalf("linesNum = %#v", linesNum)
+		}
+
+		// Even when branch 0 accepts strings, the cyclic ref branch is unknown so the translator stays conservative.
+		issuesShort, err := v.validateArguments([]byte(`"a"`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(short) error = %v", err)
+		}
+		linesShort := DescribeArgumentIssues(issuesShort)
+		if len(linesShort) != 1 || linesShort[0] != `got "a"; want string length >= 2, or value` {
+			t.Fatalf("linesShort = %#v", linesShort)
+		}
+	})
+
+	t.Run("indirect combinator and ref cycle terminates with combined diagnostic", func(t *testing.T) {
+		v := mustCompileTestValidator(t, `{
+			"definitions":{
+				"a":{"anyOf":[{"type":"integer","minimum":10},{"$ref":"#/definitions/b"}]},
+				"b":{"allOf":[{"type":"integer"},{"$ref":"#/definitions/a"}]}
+			},
+			"$ref":"#/definitions/a"
+		}`)
+		issues, err := v.validateArguments([]byte(`5`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments() error = %v", err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || !strings.HasPrefix(lines[0], `got 5; want `) || strings.Contains(lines[0], "RefCycle") || strings.Contains(lines[0], "causing reference cycle") {
+			t.Fatalf("lines = %#v", lines)
+		}
+	})
+
+	t.Run("legitimate recursive schema descending into instance children reports nested failure", func(t *testing.T) {
+		v := mustCompileTestValidator(t, `{
+			"type":"object",
+			"properties":{
+				"name":{"type":"string","minLength":1},
+				"child":{"anyOf":[{"type":"null"},{"$ref":"#"}]}
+			},
+			"required":["name"]
+		}`)
+
+		validIssues, err := v.validateArguments([]byte(`{"name":"root","child":{"name":"leaf","child":null}}`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(valid) error = %v", err)
+		}
+		if len(validIssues) != 0 {
+			t.Fatalf("validIssues = %#v, want empty", validIssues)
+		}
+
+		issues, err := v.validateArguments([]byte(`{"name":"root","child":{"name":"ok","child":{"child":null}}}`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(nested invalid) error = %v", err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || lines[0] != `child.child.name: missing; want string length >= 1` {
+			t.Fatalf("lines = %#v, want [child.child.name: missing; want string length >= 1]", lines)
+		}
+	})
+
+	t.Run("recursive union without explicit object type still reports child leaf failure", func(t *testing.T) {
+		v := mustCompileTestValidator(t, `{
+			"definitions":{
+				"node":{
+					"anyOf":[
+						{"type":"string","minLength":2},
+						{
+							"allOf":[
+								{"type":"object"},
+								{
+									"properties":{
+										"label":{"type":"string"},
+										"next":{"$ref":"#/definitions/node"}
+									},
+									"required":["label","next"]
+								}
+							]
+						}
+					]
+				}
+			},
+			"$ref":"#/definitions/node"
+		}`)
+		issues, err := v.validateArguments([]byte(`{"label":"ok","next":"x"}`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments() error = %v", err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || lines[0] != `next: got "x"; want at least 2 characters` {
+			t.Fatalf("lines = %#v, want [next: got \"x\"; want at least 2 characters]", lines)
+		}
+	})
+}
+
+func TestArgumentIssuesExactNumericBounds(t *testing.T) {
+	t.Run("high-precision decimal minimum and valid boundary control", func(t *testing.T) {
+		v := mustCompileTestValidator(t, `{"type":"number","minimum":0.10000000000000000001}`)
+
+		issues, err := v.validateArguments([]byte(`0.1`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(0.1) error = %v", err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || lines[0] != `got 0.1; want >= 0.10000000000000000001` {
+			t.Fatalf("lines = %#v, want [got 0.1; want >= 0.10000000000000000001]", lines)
+		}
+
+		validIssues, err := v.validateArguments([]byte(`0.10000000000000000001`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(boundary) error = %v", err)
+		}
+		if len(validIssues) != 0 {
+			t.Fatalf("validIssues = %#v, want empty", validIssues)
+		}
+	})
+
+	t.Run("exponent notation preserved through local ref", func(t *testing.T) {
+		v := mustCompileTestValidator(t, `{
+			"type":"object",
+			"properties":{"eps":{"$ref":"#/definitions/tiny"}},
+			"definitions":{"tiny":{"type":"number","minimum":1e-20}}
+		}`)
+
+		issues, err := v.validateArguments([]byte(`{"eps":0}`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(0) error = %v", err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || lines[0] != `eps: got 0; want >= 1e-20` {
+			t.Fatalf("lines = %#v, want [eps: got 0; want >= 1e-20]", lines)
+		}
+
+		validIssues, err := v.validateArguments([]byte(`{"eps":1e-20}`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(1e-20) error = %v", err)
+		}
+		if len(validIssues) != 0 {
+			t.Fatalf("validIssues = %#v, want empty", validIssues)
+		}
+	})
+
+	t.Run("overlong numeric bound falls back to truthful neutral comparison", func(t *testing.T) {
+		overlongBound := "0." + strings.Repeat("0", 110) + "1"
+		v := mustCompileTestValidator(t, fmt.Sprintf(`{"type":"number","minimum":%s}`, overlongBound))
+
+		issues, err := v.validateArguments([]byte(`0`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(0) error = %v", err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || lines[0] != `got 0; want a larger value` {
+			t.Fatalf("lines = %#v, want [got 0; want a larger value]", lines)
+		}
+	})
+
+	t.Run("exact rational fallback without schema spelling", func(t *testing.T) {
+		r, ok := new(big.Rat).SetString("0.10000000000000000001")
+		if !ok {
+			t.Fatal("SetString failed")
+		}
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", r); got != ">= 0.10000000000000000001" {
+			t.Fatalf("formatNumericComparisonWant(terminating) = %q", got)
+		}
+		third := big.NewRat(1, 3)
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", third); got != ">= 1/3" {
+			t.Fatalf("formatNumericComparisonWant(1/3) = %q", got)
+		}
+		huge := new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(50), nil))
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", huge); got != "a larger value" {
+			t.Fatalf("formatNumericComparisonWant(1e-50 fallback) = %q", got)
+		}
+	})
 }

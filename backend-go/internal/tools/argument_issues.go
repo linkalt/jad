@@ -406,19 +406,19 @@ func translateValidationError(
 		}}
 
 	case *kind.Minimum:
-		return numericComparisonIssue(validationErr, instance, ">=", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "minimum", ">=", typed.Want)
 
 	case *kind.Maximum:
-		return numericComparisonIssue(validationErr, instance, "<=", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "maximum", "<=", typed.Want)
 
 	case *kind.ExclusiveMinimum:
-		return numericComparisonIssue(validationErr, instance, ">", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "exclusiveMinimum", ">", typed.Want)
 
 	case *kind.ExclusiveMaximum:
-		return numericComparisonIssue(validationErr, instance, "<", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "exclusiveMaximum", "<", typed.Want)
 
 	case *kind.MultipleOf:
-		return numericComparisonIssue(validationErr, instance, "multiple of", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "multipleOf", "multiple of", typed.Want)
 
 	case *kind.UniqueItems:
 		segs := instancePathSegments(instance, validationErr.InstanceLocation)
@@ -443,7 +443,7 @@ func translateValidationError(
 		if node, _ := resolveSchemaNode(schemaDoc, schemaPointerFromURL(validationErr.SchemaURL)); node != nil {
 			if m, ok := node.(map[string]any); ok {
 				if containsSchema, ok := m["contains"]; ok {
-					if summary := summarizeSchemaExpectation(schemaDoc, containsSchema, 0); summary != "" && summary != "value" {
+					if summary := summarizeSchemaExpectation(schemaDoc, containsSchema, nil, 0); summary != "" && summary != "value" {
 						want = "at least 1 item matching " + summary
 					}
 				}
@@ -472,13 +472,13 @@ func fallbackArgumentIssue(validationErr *jsonschema.ValidationError, instance a
 	}
 }
 
-func numericComparisonIssue(validationErr *jsonschema.ValidationError, instance any, op string, limit *big.Rat) []ArgumentIssue {
+func numericComparisonIssue(validationErr *jsonschema.ValidationError, schemaDoc any, instance any, keyword, op string, limit *big.Rat) []ArgumentIssue {
 	segs := instancePathSegments(instance, validationErr.InstanceLocation)
 	val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 	return []ArgumentIssue{{
 		Path:        formatPathSegments(segs),
 		Got:         formatGotValue(val),
-		Want:        op + " " + formatRatNumber(limit),
+		Want:        formatNumericComparisonWant(schemaDoc, validationErr.SchemaURL, keyword, op, limit),
 		segments:    segs,
 		specificity: issueSpecificityLeaf,
 	}}
@@ -526,27 +526,35 @@ func translateUnionError(
 			Path:        formatPathSegments(segs),
 			Got:         formatGotValue(val),
 			Want:        "exactly one matching schema",
-			Hint:        fmt.Sprintf("matched %d schemas", len(matchedSubschemas)),
+			Hint:        "matched multiple schemas",
 			segments:    segs,
 			specificity: issueSpecificityCombinator,
 		}}
 	}
 
 	ptr := schemaPointerFromURL(validationErr.SchemaURL)
-	node, _ := resolveSchemaNode(schemaDoc, ptr)
+	node, resolvedPtr := resolveSchemaNode(schemaDoc, ptr)
 	var branches []any
 	if nodeMap, ok := node.(map[string]any); ok {
 		branches, _ = nodeMap[keyword].([]any)
 	}
 
+	activeRefs := make(map[string]struct{}, 4)
+	activeRefs[ptr] = struct{}{}
+	activeRefs[resolvedPtr] = struct{}{}
+
 	if len(branches) > 0 && len(validationErr.Causes) == len(branches) {
 		var compatible []int
+		uncertain := false
 		for i, branch := range branches {
-			if branchAcceptsValueType(schemaDoc, branch, val) {
+			switch branchAcceptsValueType(schemaDoc, branch, val, activeRefs) {
+			case branchCompatible:
 				compatible = append(compatible, i)
+			case branchUnknown:
+				uncertain = true
 			}
 		}
-		if len(compatible) == 1 {
+		if !uncertain && len(compatible) == 1 {
 			branchIssues := translateValidationError(validationErr.Causes[compatible[0]], schemaDoc, propOrder, instance, printer)
 			if len(branchIssues) > 0 {
 				if desc := schemaNodeDescriptionSentence(schemaDoc, validationErr.SchemaURL); desc != "" {
@@ -564,7 +572,7 @@ func translateUnionError(
 	var expectations []string
 	seen := make(map[string]struct{}, len(branches))
 	for _, branch := range branches {
-		exp := summarizeSchemaExpectation(schemaDoc, branch, 0)
+		exp := summarizeSchemaExpectation(schemaDoc, branch, activeRefs, 0)
 		if exp == "" {
 			continue
 		}
@@ -613,7 +621,7 @@ func requiredPropertyWant(schemaDoc any, schemaURL, propName string) string {
 		}
 		resolvedProp, _ := resolveSchemaValue(schemaDoc, propSchema, 0)
 		if expectation == "" {
-			if exp := summarizeSchemaExpectation(schemaDoc, resolvedProp, 0); exp != "" && exp != "value" {
+			if exp := summarizeSchemaExpectation(schemaDoc, resolvedProp, nil, 0); exp != "" && exp != "value" {
 				expectation = exp
 			}
 		}
@@ -825,20 +833,39 @@ func schemaPropertyNames(schemaDoc any, propOrder map[string][]string, schemaURL
 	return names
 }
 
-func summarizeSchemaExpectation(schemaDoc any, schema any, depth int) string {
+func summarizeSchemaExpectation(schemaDoc any, schema any, activeRefs map[string]struct{}, depth int) string {
 	if depth > 6 {
 		return "value"
 	}
-	resolved, _ := resolveSchemaValue(schemaDoc, schema, 0)
-	if b, ok := resolved.(bool); ok {
+	if b, ok := schema.(bool); ok {
 		if b {
 			return "any value"
 		}
 		return "nothing"
 	}
-	m, ok := resolved.(map[string]any)
+	m, ok := schema.(map[string]any)
 	if !ok {
 		return "value"
+	}
+	if ref, hasRef := m["$ref"].(string); hasRef {
+		if !strings.HasPrefix(ref, "#") {
+			return "value"
+		}
+		refPtr := schemaPointerFromURL(ref)
+		if _, seen := activeRefs[refPtr]; seen {
+			return "value"
+		}
+		target, found := lookupJSONPointer(schemaDoc, refPtr)
+		if !found {
+			return "value"
+		}
+		nextRefs := activeRefs
+		if nextRefs == nil {
+			nextRefs = make(map[string]struct{}, 4)
+		}
+		nextRefs[refPtr] = struct{}{}
+		defer delete(nextRefs, refPtr)
+		return summarizeSchemaExpectation(schemaDoc, target, nextRefs, depth+1)
 	}
 
 	if constVal, hasConst := m["const"]; hasConst {
@@ -850,11 +877,17 @@ func summarizeSchemaExpectation(schemaDoc any, schema any, depth int) string {
 	for _, comb := range []string{"anyOf", "oneOf"} {
 		if subs, ok := m[comb].([]any); ok && len(subs) > 0 {
 			var parts []string
+			seenParts := make(map[string]struct{}, len(subs))
 			for _, sub := range subs {
-				part := summarizeSchemaExpectation(schemaDoc, sub, depth+1)
-				if part != "" {
-					parts = append(parts, part)
+				part := summarizeSchemaExpectation(schemaDoc, sub, activeRefs, depth+1)
+				if part == "" {
+					continue
 				}
+				if _, dup := seenParts[part]; dup {
+					continue
+				}
+				seenParts[part] = struct{}{}
+				parts = append(parts, part)
 			}
 			if len(parts) > 0 {
 				return strings.Join(parts, ", or ")
@@ -946,80 +979,178 @@ func summarizeSchemaExpectation(schemaDoc any, schema any, depth int) string {
 	return "value"
 }
 
-func branchAcceptsValueType(schemaDoc any, branch any, val any) bool {
-	resolved, _ := resolveSchemaValue(schemaDoc, branch, 0)
-	if b, ok := resolved.(bool); ok {
-		return b
+type branchCompatibility uint8
+
+const (
+	branchIncompatible branchCompatibility = iota
+	branchCompatible
+	branchUnknown
+)
+
+const (
+	maxCompatTraversalDepth = 32
+	maxCompatTraversalSteps = 256
+)
+
+type compatTraversal struct {
+	schemaDoc  any
+	activeRefs map[string]struct{}
+	steps      int
+}
+
+func branchAcceptsValueType(schemaDoc any, branch any, val any, seedRefs map[string]struct{}) branchCompatibility {
+	activeRefs := make(map[string]struct{}, len(seedRefs)+4)
+	for ptr := range seedRefs {
+		activeRefs[ptr] = struct{}{}
 	}
-	m, ok := resolved.(map[string]any)
+	traversal := compatTraversal{
+		schemaDoc:  schemaDoc,
+		activeRefs: activeRefs,
+	}
+	return traversal.check(branch, val, 0)
+}
+
+func (t *compatTraversal) check(branch any, val any, depth int) branchCompatibility {
+	t.steps++
+	if depth >= maxCompatTraversalDepth || t.steps > maxCompatTraversalSteps {
+		return branchUnknown
+	}
+	if b, ok := branch.(bool); ok {
+		if b {
+			return branchCompatible
+		}
+		return branchIncompatible
+	}
+	m, ok := branch.(map[string]any)
 	if !ok {
-		return true
+		return branchCompatible
+	}
+	if ref, hasRef := m["$ref"].(string); hasRef {
+		if !strings.HasPrefix(ref, "#") {
+			return branchUnknown
+		}
+		refPtr := schemaPointerFromURL(ref)
+		if _, seen := t.activeRefs[refPtr]; seen {
+			return branchUnknown
+		}
+		target, found := lookupJSONPointer(t.schemaDoc, refPtr)
+		if !found {
+			return branchUnknown
+		}
+		t.activeRefs[refPtr] = struct{}{}
+		compat := t.check(target, val, depth+1)
+		delete(t.activeRefs, refPtr)
+		return compat
 	}
 
 	if rawType, hasType := m["type"]; hasType {
-		switch t := rawType.(type) {
+		switch tp := rawType.(type) {
 		case string:
-			if !valueMatchesJSONType(val, t) {
-				return false
+			if !valueMatchesJSONType(val, tp) {
+				return branchIncompatible
 			}
 		case []any:
 			matched := false
-			for _, item := range t {
+			for _, item := range tp {
 				if s, ok := item.(string); ok && valueMatchesJSONType(val, s) {
 					matched = true
 					break
 				}
 			}
 			if !matched {
-				return false
+				return branchIncompatible
 			}
 		}
-		return true
+		return branchCompatible
 	}
 
 	if constVal, hasConst := m["const"]; hasConst {
-		return valueHasCompatibleKind(val, constVal)
+		if valueHasCompatibleKind(val, constVal) {
+			return branchCompatible
+		}
+		return branchIncompatible
 	}
 	if enumSlice, ok := m["enum"].([]any); ok && len(enumSlice) > 0 {
 		for _, item := range enumSlice {
 			if valueHasCompatibleKind(val, item) {
-				return true
+				return branchCompatible
 			}
 		}
-		return false
+		return branchIncompatible
 	}
+
+	hasCombinator := false
+	result := branchCompatible
 	for _, comb := range []string{"anyOf", "oneOf"} {
 		if subs, ok := m[comb].([]any); ok && len(subs) > 0 {
+			hasCombinator = true
+			combCompat := branchIncompatible
 			for _, sub := range subs {
-				if branchAcceptsValueType(schemaDoc, sub, val) {
-					return true
+				subCompat := t.check(sub, val, depth+1)
+				if subCompat == branchCompatible {
+					combCompat = branchCompatible
+					break
+				}
+				if subCompat == branchUnknown {
+					combCompat = branchUnknown
 				}
 			}
-			return false
+			result = combineBranchAnd(result, combCompat)
+			if result == branchIncompatible {
+				return branchIncompatible
+			}
 		}
 	}
 	if subs, ok := m["allOf"].([]any); ok && len(subs) > 0 {
+		hasCombinator = true
+		allCompat := branchCompatible
 		for _, sub := range subs {
-			if !branchAcceptsValueType(schemaDoc, sub, val) {
-				return false
+			allCompat = combineBranchAnd(allCompat, t.check(sub, val, depth+1))
+			if allCompat == branchIncompatible {
+				return branchIncompatible
 			}
 		}
-		return true
+		result = combineBranchAnd(result, allCompat)
+	}
+	if hasCombinator {
+		return result
 	}
 
 	if hasAnyKey(m, "properties", "required", "minProperties", "maxProperties", "additionalProperties", "propertyNames", "dependencies", "dependentRequired", "dependentSchemas") {
-		return valueMatchesJSONType(val, "object")
+		if valueMatchesJSONType(val, "object") {
+			return branchCompatible
+		}
+		return branchIncompatible
 	}
 	if hasAnyKey(m, "items", "prefixItems", "additionalItems", "minItems", "maxItems", "uniqueItems", "contains") {
-		return valueMatchesJSONType(val, "array")
+		if valueMatchesJSONType(val, "array") {
+			return branchCompatible
+		}
+		return branchIncompatible
 	}
 	if hasAnyKey(m, "minLength", "maxLength", "pattern") {
-		return valueMatchesJSONType(val, "string")
+		if valueMatchesJSONType(val, "string") {
+			return branchCompatible
+		}
+		return branchIncompatible
 	}
 	if hasAnyKey(m, "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf") {
-		return valueMatchesJSONType(val, "number")
+		if valueMatchesJSONType(val, "number") {
+			return branchCompatible
+		}
+		return branchIncompatible
 	}
-	return true
+	return branchCompatible
+}
+
+func combineBranchAnd(a, b branchCompatibility) branchCompatibility {
+	if a == branchIncompatible || b == branchIncompatible {
+		return branchIncompatible
+	}
+	if a == branchUnknown || b == branchUnknown {
+		return branchUnknown
+	}
+	return branchCompatible
 }
 
 func hasAnyKey(m map[string]any, keys ...string) bool {
@@ -1311,7 +1442,7 @@ func closestName(got string, candidates []string) (string, bool) {
 		lowerCand := strings.ToLower(cand)
 		candRunes := []rune(lowerCand)
 		dist := runeEditDistance(gotRunes, candRunes)
-		isPrefix := len(gotRunes) >= 2 && len(candRunes) >= 2 && (strings.HasPrefix(lowerCand, lowerGot) || strings.HasPrefix(lowerGot, lowerCand))
+		isPrefix := strings.HasPrefix(lowerCand, lowerGot) || strings.HasPrefix(lowerGot, lowerCand)
 		if dist > 2 && !isPrefix {
 			continue
 		}
@@ -1658,15 +1789,188 @@ func cutWithEllipsis(text string, maxBytes int) string {
 	return cut + "..."
 }
 
-func formatRatNumber(value *big.Rat) string {
+const (
+	maxExactNumericBoundBytes  = 80
+	maxExactDecimalBoundDigits = 40
+	maxExactRatBoundBytes      = 40
+)
+
+func formatNumericComparisonWant(schemaDoc any, schemaURL, keyword, op string, limit *big.Rat) string {
+	if spelling, ok := lookupSchemaNumericSpelling(schemaDoc, schemaURL, keyword, limit); ok {
+		return op + " " + spelling
+	}
+	if exact, ok := formatExactRat(limit); ok {
+		return op + " " + exact
+	}
+	switch op {
+	case ">=", ">":
+		return "a larger value"
+	case "<=", "<":
+		return "a smaller value"
+	case "multiple of":
+		return "a valid multiple"
+	default:
+		return "a valid number"
+	}
+}
+
+func lookupSchemaNumericSpelling(schemaDoc any, schemaURL, keyword string, limit *big.Rat) (string, bool) {
+	if schemaDoc == nil || limit == nil || keyword == "" {
+		return "", false
+	}
+	ptr := schemaPointerFromURL(schemaURL)
+	current, ok := lookupJSONPointer(schemaDoc, ptr)
+	if !ok {
+		return "", false
+	}
+	visited := make(map[string]struct{}, 4)
+	for depth := 0; depth < 16; depth++ {
+		m, ok := current.(map[string]any)
+		if !ok {
+			return "", false
+		}
+		if rawVal, exists := m[keyword]; exists {
+			if spelling, matched := exactNumericSpellingIfMatches(rawVal, limit); matched {
+				return spelling, true
+			}
+		}
+		switch keyword {
+		case "exclusiveMinimum":
+			if ex, _ := m["exclusiveMinimum"].(bool); ex {
+				if rawVal, exists := m["minimum"]; exists {
+					if spelling, matched := exactNumericSpellingIfMatches(rawVal, limit); matched {
+						return spelling, true
+					}
+				}
+			}
+		case "exclusiveMaximum":
+			if ex, _ := m["exclusiveMaximum"].(bool); ex {
+				if rawVal, exists := m["maximum"]; exists {
+					if spelling, matched := exactNumericSpellingIfMatches(rawVal, limit); matched {
+						return spelling, true
+					}
+				}
+			}
+		}
+		ref, hasRef := m["$ref"].(string)
+		if !hasRef || !strings.HasPrefix(ref, "#") {
+			return "", false
+		}
+		refPtr := schemaPointerFromURL(ref)
+		if _, seen := visited[refPtr]; seen {
+			return "", false
+		}
+		visited[refPtr] = struct{}{}
+		next, ok := lookupJSONPointer(schemaDoc, refPtr)
+		if !ok {
+			return "", false
+		}
+		current = next
+	}
+	return "", false
+}
+
+func exactNumericSpellingIfMatches(rawVal any, limit *big.Rat) (string, bool) {
+	var spelling string
+	switch v := rawVal.(type) {
+	case json.Number:
+		spelling = v.String()
+	case int:
+		spelling = strconv.Itoa(v)
+	case int64:
+		spelling = strconv.FormatInt(v, 10)
+	case float64:
+		spelling = strconv.FormatFloat(v, 'g', -1, 64)
+	default:
+		return "", false
+	}
+	if spelling == "" || len(spelling) > maxExactNumericBoundBytes {
+		return "", false
+	}
+	parsed, ok := new(big.Rat).SetString(spelling)
+	if !ok || parsed.Cmp(limit) != 0 {
+		return "", false
+	}
+	return spelling, true
+}
+
+func formatExactRat(value *big.Rat) (string, bool) {
 	if value == nil {
-		return "0"
+		return "0", true
 	}
 	if value.IsInt() {
-		return value.Num().String()
+		s := value.Num().String()
+		if len(s) > maxExactNumericBoundBytes {
+			return "", false
+		}
+		return s, true
 	}
-	f, _ := value.Float64()
-	return strconv.FormatFloat(f, 'f', -1, 64)
+
+	denom := new(big.Int).Set(value.Denom())
+	c2, c5 := 0, 0
+	zero := big.NewInt(0)
+	one := big.NewInt(1)
+	two := big.NewInt(2)
+	five := big.NewInt(5)
+	q := new(big.Int)
+	rem := new(big.Int)
+
+	for {
+		q.QuoRem(denom, two, rem)
+		if rem.Cmp(zero) != 0 {
+			break
+		}
+		denom.Set(q)
+		c2++
+	}
+	for {
+		q.QuoRem(denom, five, rem)
+		if rem.Cmp(zero) != 0 {
+			break
+		}
+		denom.Set(q)
+		c5++
+	}
+
+	if denom.Cmp(one) == 0 {
+		scale := c2
+		if c5 > scale {
+			scale = c5
+		}
+		if scale <= maxExactDecimalBoundDigits {
+			scaled := new(big.Int).Abs(value.Num())
+			if scale > c2 {
+				mul := new(big.Int).Exp(two, big.NewInt(int64(scale-c2)), nil)
+				scaled.Mul(scaled, mul)
+			}
+			if scale > c5 {
+				mul := new(big.Int).Exp(five, big.NewInt(int64(scale-c5)), nil)
+				scaled.Mul(scaled, mul)
+			}
+			digits := scaled.String()
+			var out string
+			if len(digits) <= scale {
+				out = "0." + strings.Repeat("0", scale-len(digits)) + digits
+			} else {
+				split := len(digits) - scale
+				out = digits[:split] + "." + digits[split:]
+			}
+			out = strings.TrimRight(out, "0")
+			out = strings.TrimRight(out, ".")
+			if value.Sign() < 0 {
+				out = "-" + out
+			}
+			if len(out) <= maxExactNumericBoundBytes {
+				return out, true
+			}
+		}
+	}
+
+	ratStr := value.RatString()
+	if len(ratStr) <= maxExactRatBoundBytes {
+		return ratStr, true
+	}
+	return "", false
 }
 
 func formatSchemaNumber(val any) string {
