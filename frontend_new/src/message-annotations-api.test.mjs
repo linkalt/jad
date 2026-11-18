@@ -211,6 +211,32 @@ test('sanitizes projected ui, settings, and responseIds across fetchSession, fet
   assert.deepEqual(listed.value[0].messages?.[0].responseIds, ['resp-1', 'resp-2']);
 });
 
+test('saved-message readers keep the complete admitted primary pair on user rows only', async () => {
+  requests.length = 0;
+  responses.length = 0;
+  const admitted = {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'qwen3:30b-a3b', mode: 'plan', reasoning: {effort: 'high'}};
+  const wire = () => ({...admitted, reasoning: {...admitted.reasoning}, model_ref: 'secret-ref', model_path: '/etc/secret', raw: {x: 1}});
+  const user = id => baseMessage({id, sender: 'user', ui: {turnId: 't-1'}, settings: wire()});
+  const assistant = baseMessage({id: 'resp-p', sender: 'assistant', status: 'complete', ui: {turnId: 't-1'}, settings: wire()});
+  responses.push(
+    jsonResponse({id: 'sess-p', session_name: 'P', turns: 1, messages: [user('session-user-p1'), assistant]}),
+    jsonResponse({messages: [user('session-user-p2'), assistant]}),
+    jsonResponse({message: user('session-user-p3')}),
+  );
+  const page = await fetchSession('sess-p');
+  assert.deepEqual(page.value.messages[0].settings, admitted);
+  assert.equal('provider' in (page.value.messages[1].settings ?? {}), false);
+  assert.equal('model' in (page.value.messages[1].settings ?? {}), false);
+  const history = await fetchSessionHistory('sess-p');
+  assert.deepEqual(history.value.messages[0].settings, admitted);
+  assert.equal('model' in (history.value.messages[1].settings ?? {}), false);
+  const single = await fetchSessionMessage('sess-p', 'session-user-p3');
+  assert.deepEqual(single.settings, admitted);
+  for (const got of [page.value.messages[0].settings, history.value.messages[0].settings, single.settings]) {
+    for (const k of ['model_ref', 'model_path', 'raw']) assert.equal(k in got, false);
+  }
+});
+
 test('sanitizeMessageAnnotations never mutates caller objects and preserves core invalid error behavior', async () => {
   const frozenInput = Object.freeze(
     baseMessage({
