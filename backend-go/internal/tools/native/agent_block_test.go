@@ -36,6 +36,24 @@ func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}
+	floored := config
+	floored.MinBlockMs = 5_000
+	for name, tc := range map[string]struct {
+		arguments    map[string]any
+		toolDefault  int64
+		batchWaiting bool
+		want         time.Duration
+	}{
+		"floor raises a request":   {map[string]any{"block_ms": json.Number("250")}, 90_000, false, 5 * time.Second},
+		"floor keeps zero":         {map[string]any{"block_ms": json.Number("0")}, 90_000, false, 0},
+		"floor skips tool default": {map[string]any{}, 1_000, false, time.Second},
+		"floor skips held batch":   {map[string]any{}, 90_000, true, 10 * time.Second},
+		"floor skips async dflt":   {map[string]any{}, 0, false, 10 * time.Second},
+	} {
+		if got := agentBlock(floored, tc.arguments, tc.toolDefault, tc.batchWaiting); got != tc.want {
+			t.Errorf("min_block_ms 5 s, %s: %v, want %v", name, got, tc.want)
+		}
+	}
 	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), config, nil)
 	if err != nil {
 		t.Fatal(err)

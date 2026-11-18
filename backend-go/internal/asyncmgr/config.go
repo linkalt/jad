@@ -11,10 +11,13 @@ const MaxSSEIDs = 100
 
 // Config is every number the manager uses. Each field is a tools.native.async key.
 type Config struct {
-	MaxHandles         int64 `json:"max_handles"`
-	MaxHandlesTotal    int64 `json:"max_handles_total"`
-	DefaultBlockMs     int64 `json:"default_block_ms"`
-	MaxBlockMs         int64 `json:"max_block_ms"`
+	MaxHandles      int64 `json:"max_handles"`
+	MaxHandlesTotal int64 `json:"max_handles_total"`
+	DefaultBlockMs  int64 `json:"default_block_ms"`
+	MaxBlockMs      int64 `json:"max_block_ms"`
+	// MinBlockMs floors an explicit positive block_ms of a start tool; zero disables it and
+	// max_block_ms still wins. It never applies to an omitted block_ms or to wait_ms.
+	MinBlockMs         int64 `json:"min_block_ms"`
 	DefaultWaitMs      int64 `json:"default_wait_ms"`
 	MaxWaitMs          int64 `json:"max_wait_ms"`
 	WaitMaxSignals     int64 `json:"wait_max_signals"`
@@ -111,6 +114,9 @@ func (c Config) Validate() error {
 		if field.value < 1 {
 			return fmt.Errorf("%s must be at least 1", field.name)
 		}
+	}
+	if c.MinBlockMs < 0 {
+		return fmt.Errorf("min_block_ms must not be negative")
 	}
 	if c.RetentionDays < 0 || c.UnreadTTLDays < 0 || c.StopWaitMs < 0 || c.PeerCheckMs < 0 {
 		return fmt.Errorf("retention_days, unread_ttl_days, stop_wait_ms and peer_check_ms must not be negative")

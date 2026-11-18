@@ -370,18 +370,19 @@ func (s *subagentTool) blockFor(arguments map[string]any, execution tools.Execut
 	return agentBlock(s.async.Config(), arguments, s.settings.DefaultBlockMs, execution.BatchWaiting)
 }
 
-// agentBlock is the block of a subagent or profile_message call: the call's block_ms, else the
-// tool's own default (zero: the async default_block_ms), clamped to max_block_ms. A call that
-// other calls of its response wait behind (batchWaiting) and that names no block_ms takes the
-// async default_block_ms instead of the tool's own, so the long default does not delay them.
+// agentBlock is the block of a subagent or profile_message call: the call's block_ms (an
+// explicit positive one is raised to min_block_ms), else the tool's own default (zero: the
+// async default_block_ms, never floored), clamped to max_block_ms. A call that other calls of
+// its response wait behind (batchWaiting) and that names no block_ms takes the async
+// default_block_ms instead of the tool's own, so the long default does not delay them.
 func agentBlock(config asyncmgr.Config, arguments map[string]any, toolDefault int64, batchWaiting bool) time.Duration {
-	var asked *int64
 	if value, ok := safeInteger(arguments["block_ms"]); ok {
-		asked = &value
-	} else if toolDefault > 0 && !batchWaiting {
-		asked = &toolDefault
+		return config.BlockDuration(&value)
 	}
-	return config.BlockDuration(asked)
+	if toolDefault > 0 && !batchWaiting {
+		config.DefaultBlockMs = toolDefault
+	}
+	return config.BlockDuration(nil)
 }
 
 // await waits for a run to end, for at most wait (a negative wait has no limit), and

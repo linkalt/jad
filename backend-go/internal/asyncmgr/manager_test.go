@@ -52,6 +52,47 @@ func TestBlockAndWaitDurationClamp(t *testing.T) {
 	}
 }
 
+// TestBlockDurationMinBlock: an explicit positive block_ms is floored at min_block_ms, the cap
+// wins over the floor, and nil, zero and negative requests are not floored.
+func TestBlockDurationMinBlock(t *testing.T) {
+	ptr := func(v int64) *int64 { return &v }
+	for name, tc := range map[string]struct {
+		min, def, max int64
+		ask           *int64
+		want          time.Duration
+	}{
+		"below the floor":      {10_000, 5_000, 120_000, ptr(1_000), 10 * time.Second},
+		"equal to the floor":   {10_000, 5_000, 120_000, ptr(10_000), 10 * time.Second},
+		"above the floor":      {10_000, 5_000, 120_000, ptr(30_000), 30 * time.Second},
+		"above the cap":        {10_000, 5_000, 120_000, ptr(500_000), 120 * time.Second},
+		"cap below the floor":  {10_000, 2_000, 3_000, ptr(1_000), 3 * time.Second},
+		"omitted, low default": {10_000, 2_000, 120_000, nil, 2 * time.Second},
+		"zero":                 {10_000, 5_000, 120_000, ptr(0), 0},
+		"negative":             {10_000, 5_000, 120_000, ptr(-5), 0},
+		"floor disabled":       {0, 5_000, 120_000, ptr(250), 250 * time.Millisecond},
+	} {
+		cfg := DefaultConfig()
+		cfg.MinBlockMs, cfg.DefaultBlockMs, cfg.MaxBlockMs = tc.min, tc.def, tc.max
+		if got := cfg.BlockDuration(tc.ask); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+	cfg := DefaultConfig()
+	cfg.MinBlockMs = -1
+	if cfg.Validate() == nil {
+		t.Error("negative min_block_ms accepted")
+	}
+	cfg.MinBlockMs = 500_000 // above max_block_ms: the cap wins, no ordering rule
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("min_block_ms above the cap rejected: %v", err)
+	}
+	wait := int64(1_000)
+	cfg.MinBlockMs = 10_000
+	if cfg.WaitDuration(&wait) != time.Second {
+		t.Error("min_block_ms floored wait_ms")
+	}
+}
+
 func TestRegisterRejectsBadInput(t *testing.T) {
 	f := newFixture(t, nil)
 	f.start(t, "s1", "a")
