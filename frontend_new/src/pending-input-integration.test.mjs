@@ -44,6 +44,7 @@ const {
   settleRunCleanup,
   settledSubmitServerEnded,
 } = await import('./transcript-lifecycle.ts');
+const {sanitizeMessageAnnotations} = await import('./message-annotations.ts');
 const {loadTranscriptRowRenderer} = await import('./transcript-row-render.mjs');
 const rowRenderer = await loadTranscriptRowRenderer();
 after(() => rowRenderer.close());
@@ -1700,13 +1701,26 @@ test('T-030 the settings operation patches only an existing overlay and keeps it
 });
 
 const PRIMARY_LABEL = 'Primary model: ollama / qwen3:30b-a3b · high';
-const assistantRow = (id, text) => ({id, sender: 'assistant', text, timestamp: 't', parts: [{type: 'text', text}], status: 'complete'});
-/** Renders the pane's real row list (canonical rows plus overlays) through the production row component. */
+const TOOL_NAME = 'readfile';
+const assistantRow = (id, text, {tool = false} = {}) => ({
+  id, sender: 'assistant', text, timestamp: 't', status: 'complete',
+  parts: [
+    {type: 'text', text},
+    ...(tool
+      ? [{type: 'tool_call', callId: `call-${id}`, name: TOOL_NAME, arguments: '{"path":"a"}'},
+         {type: 'tool_result', callId: `call-${id}`, status: 'success', output: 'ok'}]
+      : []),
+  ],
+});
+const occurrences = (text, needle) => text.split(needle).length - 1;
+/** The pane's real row list (canonical rows plus overlays) rendered through the production ViewPane. */
+const paneOf = (app, viewKey, overrides) =>
+  rowRenderer.renderPane(viewKey, mergePendingOverlays(app.react.threads[viewKey] ?? [], app.react.presentation[viewKey]), overrides);
+/** Occurrences of the label in the whole rendered pane; every occurrence of the phrase must be the expected label. */
 const labelCount = (app, viewKey) => {
-  const rows = mergePendingOverlays(app.react.threads[viewKey] ?? [], app.react.presentation[viewKey]);
-  const html = rowRenderer.renderRows(rows);
-  assert.equal(html.filter(item => item.includes('Primary model')).length, html.filter(item => item.includes(PRIMARY_LABEL)).length);
-  return html.filter(item => item.includes(PRIMARY_LABEL)).length;
+  const text = paneOf(app, viewKey);
+  assert.equal(occurrences(text, 'Primary model:'), occurrences(text, PRIMARY_LABEL), 'only the expected label text is shown');
+  return occurrences(text, PRIMARY_LABEL);
 };
 
 test('T-030 the real snapshot publication keeps the overlay with its settings until the saved row is published', async () => {
@@ -1738,15 +1752,18 @@ test('T-030 the real snapshot publication keeps the overlay with its settings un
   // The next published snapshot leaves exactly the saved row, with the same settings.
   const next = deferred();
   const nextRun = app.snapshot(view, next);
-  next.resolve(ok([saved, assistantRow('session-assistant-o10', 'answer'), assistantRow('session-assistant-o11', 'final')]));
+  next.resolve(ok([saved, assistantRow('session-assistant-o10', 'answer', {tool: true}), assistantRow('session-assistant-o11', 'final')]));
   await nextRun;
   app.flushReact();
   assert.deepEqual(app.rendered(view), ['user:hello', 'assistant:answer', 'assistant:final']);
   assert.equal(app.react.presentation[view], undefined);
+  const pane = paneOf(app, view);
   assert.equal(labelCount(app, view), 1, 'saved row plus assistant/tool rounds: the same single label, no leftover overlay');
-  const rows = mergePendingOverlays(app.react.threads[view], app.react.presentation[view]).slice(0, 1);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, 'session-user-o9');
+  assert.equal(occurrences(pane, TOOL_NAME), 1, 'the saved tool work is rendered, independently of the label');
+  assert.ok(pane.indexOf(PRIMARY_LABEL) < pane.indexOf('Assistant'), 'the label sits on the user row before the assistant rows');
+  assert.equal(pane.slice(pane.indexOf('Assistant')).includes('Primary model'), false, 'nothing after the user row carries a label');
+  const rows = mergePendingOverlays(app.react.threads[view], app.react.presentation[view]);
+  assert.deepEqual(rows.map(row => row.id), ['session-user-o9', 'session-assistant-o10', 'session-assistant-o11']);
   assert.deepEqual(rows[0].settings, PRIMARY);
 
   // A fresh view with only the saved snapshot shows the same row and value, and has no overlay.
@@ -1761,4 +1778,61 @@ test('T-030 the real snapshot publication keeps the overlay with its settings un
   assert.deepEqual(freshRows.map(row => [row.id, row.text]), [['session-user-o9', 'hello']]);
   assert.deepEqual(freshRows[0].settings, PRIMARY);
   assert.equal(fresh.react.presentation[view], undefined);
+});
+
+test('T-030 a direct run and a delegated target each show only their own recorded selection, never the next-run choice', async () => {
+  const direct = 'root:s1';
+  const target = 'root:t1';
+  const app = createAppHarness([direct, target]);
+  const DELEGATED = {version: 1, scope: 'prepared_primary', provider: 'anthropic', model: 'claude-target', reasoning: {effort: 'low'}};
+  const DELEGATED_LABEL = 'Primary model: anthropic / claude-target · low';
+  // The pane's current choice for its next run differs from both recorded selections.
+  const nextRun = {provider: 'NEXTPROV', model: 'NEXTMODEL', effortLabel: 'max'};
+  const show = viewKey => {
+    rowRenderer.takePaneTitleInputs();
+    const text = paneOf(app, viewKey, nextRun);
+    const titles = rowRenderer.takePaneTitleInputs();
+    assert.equal(titles.length, 1);
+    // The real pane gave the title helper the next-run choice, and the rows never saw it.
+    assert.deepEqual([titles[0].provider, titles[0].model, titles[0].effort], ['NEXTPROV', 'NEXTMODEL', 'max']);
+    assert.equal(/NEXTPROV|NEXTMODEL/.test(text), false, 'the next-run choice is not in any row');
+    assert.ok(occurrences(text, 'Primary model:') <= 1, 'at most one label per pane');
+    return text;
+  };
+
+  // Direct: an owned overlay accepted with the settings. Delegated: an attach with no local overlay.
+  const {attemptId, action} = app.submit(direct, 'ask');
+  app.lifecycle.bindRunTurnId(direct, attemptId, 'turn-1');
+  const attach = app.lifecycle.beginRunAttempt(target, {kind: 'attach', turnId: 'turn-2'});
+  app.lifecycle.noteInputAccepted(direct, attemptId, acceptance({client_message_id: action.clientMessageId, settings: PRIMARY}));
+  app.lifecycle.noteInputAccepted(target, attach.attemptId, acceptance({turn_id: 'turn-2', message_id: 'session-user-o3', settings: DELEGATED}));
+  app.flushReact();
+  assert.equal(app.react.presentation[target], undefined, 'the delegated view has no local overlay');
+  assert.equal(overlayOf(app, direct).length, 1);
+  let directText = show(direct);
+  let targetText = show(target);
+  assert.equal(occurrences(directText, PRIMARY_LABEL), 1);
+  assert.equal(directText.includes('anthropic'), false);
+  assert.equal(targetText.includes('Primary model'), false, 'the delegated view shows nothing until its saved row is published');
+
+  // The saved rows arrive through the real snapshot publication path, with the wire shape the browser sanitizes.
+  const wireUser = (id, settings) => sanitizeMessageAnnotations({...userRow(id, 'ask'), parts: [{type: 'text', text: 'ask'}], settings});
+  const publish = async (viewKey, rows) => {
+    const def = deferred();
+    const run = app.snapshot(viewKey, def);
+    def.resolve(ok(rows));
+    await run;
+    app.flushReact();
+  };
+  await publish(direct, [wireUser('session-user-o9', PRIMARY), assistantRow('session-assistant-o10', 'answer', {tool: true})]);
+  await publish(target, [wireUser('session-user-o3', DELEGATED), assistantRow('session-assistant-o4', 'target answer', {tool: true})]);
+  assert.equal(app.react.presentation[direct], undefined);
+  directText = show(direct);
+  targetText = show(target);
+  assert.equal(occurrences(directText, PRIMARY_LABEL), 1);
+  assert.equal(occurrences(targetText, DELEGATED_LABEL), 1);
+  assert.equal(directText.includes('anthropic'), false, 'the direct view never shows the delegated selection');
+  assert.equal(targetText.includes('ollama'), false, 'the delegated view never shows the direct selection');
+  assert.equal(occurrences(directText, TOOL_NAME), 1);
+  assert.equal(occurrences(targetText, TOOL_NAME), 1);
 });
