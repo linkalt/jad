@@ -26,6 +26,8 @@ const (
 	metaVersionKey       = "version"
 	metaScopeKey         = "scope"
 	metaModelRefKey      = "model_ref"
+	metaProviderKey      = "provider"
+	metaModelKey         = "model"
 	metaReasoningKey     = "reasoning"
 	metaEffortKey        = "effort"
 	metaModeKey          = "mode"
@@ -86,6 +88,9 @@ type RecordMeta struct {
 	StoredAt string
 	Settings *SettingsMeta
 	UI       *UIMeta
+	// AnsweringModel is the observation a committed response record carries: nil when absent,
+	// of another version or without a valid provider and model.
+	AnsweringModel *AnsweringModelMeta
 }
 
 // ValidClientMessageID reports whether value may be stored as a client correlation token:
@@ -154,6 +159,9 @@ func decodeMeta(raw []byte, validate bool) RecordMeta {
 	}
 	if value, exists := fieldValue(fields, MetaUI); exists {
 		meta.UI = decodeUIMeta(value)
+	}
+	if value, exists := fieldValue(fields, MetaAnsweringModel); exists {
+		meta.AnsweringModel = decodeAnsweringModelMeta(value)
 	}
 	return meta
 }
@@ -253,32 +261,48 @@ func validMetaKind(kind MetaKind) bool {
 	return false
 }
 
+// metaParts are the facts one MetaField value is made of; a nil or empty one is not offered.
+type metaParts struct {
+	storedAt  string
+	ui        *UIMeta
+	settings  *SettingsMeta
+	answering *AnsweringModelMeta // normalized by the caller
+}
+
 // encodeRecordMeta returns the MetaField value holding storedAt (when not empty), ui and
-// settings (when not nil), or nil when none of them fits in maxBytes. The parts are admitted
-// whole, never shortened, in the order of priority stored_at, ui, settings: a part that does
-// not fit with the ones before it is left out, and a later part that still fits is kept. A
-// known value that cannot be stored truthfully (empty, not UTF-8, longer than the cap before
-// encoding, an unknown enum or an invalid client token) is left out on its own; settings
-// without a known scope, and ui with no known field, are left out whole. It never fails:
-// metadata is optional. maxBytes of zero or less means DefaultMetaMaxBytes, and it is never
-// above MetaEnvelopeMaxBytes. With only storedAt and a positive maxBytes it writes what
-// encodeMeta writes.
+// settings (when not nil), or nil when none of them fits in maxBytes. See encodeMetaParts.
 func encodeRecordMeta(storedAt string, ui *UIMeta, settings *SettingsMeta, maxBytes int) []byte {
+	value, _ := encodeMetaParts(metaParts{storedAt: storedAt, ui: ui, settings: settings}, maxBytes)
+	return value
+}
+
+// encodeMetaParts returns the MetaField value holding the parts, or nil when none of them fits
+// in maxBytes, and whether the answering model was admitted. The parts are admitted whole,
+// never shortened, in the order of priority stored_at, ui, settings, answering_model: a part
+// that does not fit with the ones before it is left out, and a later part that still fits is
+// kept. A known value that cannot be stored truthfully (empty, not UTF-8, longer than the cap
+// before encoding, an unknown enum or an invalid client token) is left out on its own;
+// settings without a known scope, and ui with no known field, are left out whole. It never
+// fails: metadata is optional. maxBytes of zero or less means DefaultMetaMaxBytes, and it is
+// never above MetaEnvelopeMaxBytes. With only storedAt and a positive maxBytes it writes what
+// encodeMeta writes.
+func encodeMetaParts(meta metaParts, maxBytes int) ([]byte, bool) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMetaMaxBytes
 	}
 	if maxBytes > MetaEnvelopeMaxBytes {
 		maxBytes = MetaEnvelopeMaxBytes
 	}
-	var parts [3]jsonField
-	if value, ok := encodableMetaString(storedAt, maxBytes); ok {
+	var parts [4]jsonField
+	if value, ok := encodableMetaString(meta.storedAt, maxBytes); ok {
 		parts[0] = jsonField{key: MetaStoredAt, value: appendJSONString(nil, value)}
 	}
-	parts[1] = jsonField{key: MetaUI, value: encodeUIMeta(ui, maxBytes)}
-	parts[2] = jsonField{key: MetaSettings, value: encodeSettingsMeta(settings, maxBytes)}
+	parts[1] = jsonField{key: MetaUI, value: encodeUIMeta(meta.ui, maxBytes)}
+	parts[2] = jsonField{key: MetaSettings, value: encodeSettingsMeta(meta.settings, maxBytes)}
+	parts[3] = jsonField{key: MetaAnsweringModel, value: encodeAnsweringModelMeta(meta.answering)}
 
 	// Admit the parts by priority while the object, braces and commas included, fits.
-	admitted, size := [3]bool{}, len("{}")
+	admitted, size := [4]bool{}, len("{}")
 	for index, part := range parts {
 		if part.value == nil {
 			continue
@@ -291,17 +315,17 @@ func encodeRecordMeta(storedAt string, ui *UIMeta, settings *SettingsMeta, maxBy
 			admitted[index], size = true, size+cost
 		}
 	}
-	// Written in the order stored_at, settings, ui.
-	fields := make([]jsonField, 0, 3)
-	for _, index := range [3]int{0, 2, 1} {
+	// Written in the order stored_at, settings, ui, answering_model.
+	fields := make([]jsonField, 0, 4)
+	for _, index := range [4]int{0, 2, 1, 3} {
 		if admitted[index] {
 			fields = append(fields, parts[index])
 		}
 	}
 	if len(fields) == 0 {
-		return nil
+		return nil, false
 	}
-	return encodeJSONObject(fields)
+	return encodeJSONObject(fields), admitted[3]
 }
 
 func encodeSettingsMeta(settings *SettingsMeta, maxBytes int) []byte {

@@ -259,7 +259,11 @@ func TestEncodeRecordMetaWithOnlyStoredAtIsTheLegacyEncoding(t *testing.T) {
 }
 
 func sameRecordMeta(got, want RecordMeta) bool {
-	if got.StoredAt != want.StoredAt || (got.Settings == nil) != (want.Settings == nil) || (got.UI == nil) != (want.UI == nil) {
+	if got.StoredAt != want.StoredAt || (got.Settings == nil) != (want.Settings == nil) || (got.UI == nil) != (want.UI == nil) ||
+		(got.AnsweringModel == nil) != (want.AnsweringModel == nil) {
+		return false
+	}
+	if got.AnsweringModel != nil && *got.AnsweringModel != *want.AnsweringModel {
 		return false
 	}
 	if got.Settings != nil && *got.Settings != *want.Settings {
