@@ -93,6 +93,8 @@ var agentConfigFields = map[string]agentConfigField{
 	"ImageStore": fieldLayer, "BackupTurns": fieldLayer, "Compaction": fieldLayer, "Persistence": fieldLayer,
 	"FrontCompaction": fieldLayer, "FrontCompactionConfig": fieldLayer, "Instructions": fieldLayer, "PromptDocuments": fieldLayer,
 	"ProjectInstructionFiles": fieldLayer,
+	// ToolsResultFormat: tools.result_format from root, session and profile; toolsets cannot set it (compose drops tools before addToolsets).
+	"ToolsResultFormat": fieldLayer,
 }
 
 // The R3a evidence: every SessionConfig field is classified, the layer fields are equal in the
