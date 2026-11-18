@@ -29,9 +29,22 @@ func newExecAsyncFixture(t *testing.T) execAsyncFixture {
 
 func newExecAsyncFixtureTimeout(t *testing.T, timeoutMs int64) execAsyncFixture {
 	t.Helper()
+	return newExecAsyncFixtureConfig(t, timeoutMs, func(*asyncmgr.Config) {})
+}
+
+// newExecAsyncFixtureConfig is the fixture over a host whose async config the tweak adjusts
+// from the default; every other fixture keeps the unmodified default.
+func newExecAsyncFixtureConfig(t *testing.T, timeoutMs int64, tweak func(*asyncmgr.Config)) execAsyncFixture {
+	t.Helper()
 	requireInterpreters(t, "bash")
 	root := t.TempDir()
-	host := newTestAsyncHost(t)
+	cfg := asyncmgr.DefaultConfig()
+	tweak(&cfg)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
 	settings := execTestSettings()
 	settings.Child = bashTestSettings(t, root)
 	settings.Child.TimeoutMs = timeoutMs
@@ -92,8 +105,14 @@ func (f execAsyncFixture) waitState(t *testing.T, owner, id string, want asyncmg
 }
 
 func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.T) {
-	f := newExecAsyncFixture(t)
-	out := f.run(t, "s1", `{"code":"echo quick","block_ms":5000}`)
+	// The omitted default and the explicit request are both 1 ms, so only the min_block_ms
+	// floor can keep the 0.3 s command inline: ignoring the floor or dropping the request
+	// turns this into a running handle.
+	f := newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) {
+		c.DefaultBlockMs = 1
+		c.MinBlockMs = 10_000
+	})
+	out := f.run(t, "s1", `{"code":"sleep 0.3; echo quick","block_ms":1}`)
 	if !strings.Contains(out, `"status":"ok"`) || !strings.Contains(execContent(out), "quick") || execField(out, "run") != "" {
 		t.Fatalf("result:\n%s", out)
 	}
