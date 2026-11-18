@@ -33,7 +33,6 @@ import {
   type ActiveTranscriptMessage,
 } from './active-run-transcript.ts';
 import type {WebUiMessage, WebUiPart} from './api.ts';
-import {parseMessageUI} from './message-annotations.ts';
 import {applyPart, applyPartDelta} from './messagePatch.ts';
 import type {PendingPresentationOp} from './pending-input-integration.ts';
 import type {RunTerminalOutcome} from './transcript-snapshot-state.ts';
@@ -249,22 +248,6 @@ export interface AssistantRenderSelection<M> {
   readonly liveMessage: WebUiMessage | null;
   /** A live message exists but its current settled revision is wholly covered by canonical rows. */
   readonly covered: boolean;
-  /**
-   * The synthetic "working" placeholder is redundant: no live message is shown, and the canonical rows already
-   * carry an assistant row positively identified as the active run's. Never true for a real live message.
-   */
-  readonly placeholderCovered: boolean;
-}
-
-/** Whether a canonical assistant row carries the validated `ui.turnId` of the active run. */
-function hasCanonicalAssistantForTurn(
-  canonical: readonly ActiveTranscriptMessage[],
-  turnId: string | undefined,
-): boolean {
-  if (turnId === undefined || turnId === '') {
-    return false;
-  }
-  return canonical.some(row => row.sender === 'assistant' && parseMessageUI(row.ui)?.turnId === turnId);
 }
 
 /**
@@ -277,23 +260,14 @@ export function selectAssistantRender<M extends ActiveTranscriptMessage>(
   canonical: readonly ActiveTranscriptMessage[],
   rows: readonly M[],
   record: AssistantPresentation | undefined,
-  activeTurnId?: string,
 ): AssistantRenderSelection<M> {
   const message = record?.message ?? null;
   if (record === undefined || message === null) {
-    // No live content: the working placeholder only repeats a canonical row proven to be this run's. A record
-    // already bound to another turn withholds the proof.
-    const conflicting = record?.turnId !== undefined && record.turnId !== activeTurnId;
-    return {
-      rows,
-      liveMessage: null,
-      covered: false,
-      placeholderCovered: !conflicting && hasCanonicalAssistantForTurn(canonical, activeTurnId),
-    };
+    return {rows, liveMessage: null, covered: false};
   }
   if (record.notice === true) {
     // No provenance: it stands beside the canonical rows and hides none of them.
-    return {rows, liveMessage: message, covered: false, placeholderCovered: false};
+    return {rows, liveMessage: message, covered: false};
   }
   const settled = record.settledRevision === record.revision;
   const ownedTurnId = record.turnId ?? null;
@@ -304,12 +278,11 @@ export function selectAssistantRender<M extends ActiveTranscriptMessage>(
       ownedTurnId,
     })
   ) {
-    return {rows, liveMessage: null, covered: true, placeholderCovered: false};
+    return {rows, liveMessage: null, covered: true};
   }
   return {
     rows: filterAttachedRunAssistantRows(rows, {hasLiveAttachedRun: true, ownedTurnId, liveMessage: message}),
     liveMessage: message,
     covered: false,
-    placeholderCovered: false,
   };
 }

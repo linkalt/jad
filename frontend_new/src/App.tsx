@@ -4420,29 +4420,14 @@ function App({
     const sessionRecord = sessions.find(session => session.id === sessionRef);
     const record = rowSessions[key] ?? sessionRecord;
     const profile = profileOfViewKey(key);
-    const runDescriptor = rowRunStatus(row, sessionRecord);
-    const runStatus = runDescriptor?.status;
+    const runStatus = rowRunStatus(row, sessionRecord)?.status;
     const isLive = record !== undefined;
-    const isLocallyRunning = runningViewKeys.has(key);
-    const isRunning = isSessionRunning(isLocallyRunning, runStatus);
+    const isRunning = isSessionRunning(runningViewKeys.has(key), runStatus);
     const profileMessageCaller = rowProfileMessageCaller(row, sessionRecord);
     // The model the next run uses: the pane's title strip names its provider and
     // id, and the effort it will run at (the stored pick, else the option's own).
     const modelChoice = record === undefined ? undefined : resolveRunModelChoice(record);
     const assistantPresentation = assistantPresentationByView[key];
-    const hasLiveAttachedRun =
-      isLive && (runStatus === 'running' || attachedRunViewKeysRef.current.has(key));
-    // The active run, only where it is proven: this client's own turn while it runs here (never a poll that
-    // may be stale before a local start has an id), else this pane's own running server descriptor. A
-    // disagreement proves nothing.
-    const serverTurnId = runStatus === 'running' ? runDescriptor?.turn_id : undefined;
-    const localTurnId = isLocallyRunning ? runInteractionStatesByView[key]?.turnId : undefined;
-    const provenTurnId = isLocallyRunning
-      ? localTurnId !== undefined && (serverTurnId === undefined || serverTurnId === localTurnId)
-        ? localTurnId
-        : undefined
-      : serverTurnId;
-    const activeTurnId = isLive && isRunning && hasLiveAttachedRun ? provenTurnId : undefined;
     const interactionState = runInteractionStatesByView[key];
     // A retained ended run's message may still mirror the interaction it held; only an own running run asks.
     const pending = interactionState?.received
@@ -4482,8 +4467,9 @@ function App({
           ? undefined
           : modelChoice.effort ??
             (modelChoice.option === undefined ? undefined : defaultEffortFor(modelChoice.option)),
-      hasLiveAttachedRun,
-      activeTurnId,
+      hasLiveAttachedRun:
+        isLive &&
+        (runStatus === 'running' || attachedRunViewKeysRef.current.has(key)),
       assistantPresentation,
       isFrontCompactionSelectionMode: isFrontCompactionMode && !isFrontCompactionConfirmationOpen,
       isFrontCompactionConfirmationOpen,
@@ -4727,7 +4713,6 @@ function App({
                         model={pane.model}
                         effortLabel={pane.effortLabel}
                         hasLiveAttachedRun={pane.hasLiveAttachedRun}
-                        activeTurnId={pane.activeTurnId}
                         isFocused={isFocusedPane}
                         isReadmeShown={readmeInPane && isFocusedPane}
                         isHidden={!shownPaneKeys.includes(paneViewKey)}

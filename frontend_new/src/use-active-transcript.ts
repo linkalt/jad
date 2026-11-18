@@ -33,7 +33,6 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
   failures,
   isRunning,
   assistantPresentation,
-  activeTurnId,
 }: {
   threads: Readonly<Record<string, Message[]>>;
   pendingInputs?: PendingPresentationState<Message>;
@@ -42,8 +41,6 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
   failures: readonly SessionRunFailure[] | undefined;
   isRunning: boolean;
   assistantPresentation: AssistantPresentation | undefined;
-  /** The run this pane is live, running and attached to; proves a canonical row belongs to it. */
-  activeTurnId?: string;
 }) {
   const canonicalMessages = threads[viewKey] ?? [];
   const pendingView = pendingInputs?.[viewKey];
@@ -56,8 +53,8 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
   // The owned assistant presentation: coverage is judged on the unsuppressed canonical rows; only the
   // assistant rows the shown live message stands for are suppressed (overlays are never assistant rows).
   const assistant = useMemo(
-    () => selectAssistantRender(canonicalMessages, threadMessages, assistantPresentation, activeTurnId),
-    [canonicalMessages, threadMessages, assistantPresentation, activeTurnId],
+    () => selectAssistantRender(canonicalMessages, threadMessages, assistantPresentation),
+    [canonicalMessages, threadMessages, assistantPresentation],
   );
   // The history block renders ahead of the transcript: it holds the turns a
   // compaction removed, which are older than everything the transcript carries.
@@ -102,7 +99,6 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
     placedFailures,
     liveMessage: assistant.liveMessage,
     liveCovered: assistant.covered,
-    placeholderCovered: assistant.placeholderCovered,
     liveToolParts,
   };
 }

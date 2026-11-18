@@ -185,8 +185,6 @@ export type ViewPaneProps = {
   /** The reasoning effort the next run uses, for the title strip. */
   effortLabel: string | undefined;
   hasLiveAttachedRun: boolean;
-  /** The proven active run of a live, running, attached pane; absent when unproven. */
-  activeTurnId?: string;
   isFocused: boolean;
   isReadmeShown: boolean;
   /** False when the pane is mounted but not on screen (a phone shows one pane). */
@@ -299,7 +297,6 @@ export function ViewPane({
   model,
   effortLabel,
   hasLiveAttachedRun,
-  activeTurnId,
   isFocused,
   isReadmeShown,
   isHidden,
@@ -359,7 +356,6 @@ export function ViewPane({
     placedFailures,
     liveMessage,
     liveCovered,
-    placeholderCovered,
     liveToolParts,
   } = useActiveTranscript<MessageRecord>({
     threads,
@@ -369,7 +365,6 @@ export function ViewPane({
     failures,
     isRunning,
     assistantPresentation,
-    activeTurnId,
   });
   // The rows keep one fork handler while messages come and go; it reads the list when used.
   const forkMessagesRef = useRef(visibleMessages);
@@ -752,7 +747,7 @@ export function ViewPane({
                 ))}
                 {/* A retained live message (ended run awaiting handoff) shows without the run's spinner. */}
                 {((isLive && liveMessage !== null) ||
-                  (isRunning && (!isLive || hasLiveAttachedRun) && !liveCovered && !placeholderCovered)) && (
+                  (isRunning && (!isLive || hasLiveAttachedRun) && !liveCovered)) && (
                   <ChatMessage
                     sender="assistant"
                     ref={liveRowHeightRef}
