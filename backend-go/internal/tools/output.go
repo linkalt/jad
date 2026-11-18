@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -182,4 +184,358 @@ func contentToken(content string) (string, error) {
 			return token, nil
 		}
 	}
+}
+
+// ResultFormat selects the model-visible tool output format.
+type ResultFormat string
+
+const (
+	ResultFormatV1 ResultFormat = "v1"
+	ResultFormatV2 ResultFormat = "v2"
+)
+
+// Result is the structured result returned by converted tools (ExecuteResult).
+// Model-visible fields (v2): Error, Msg, Retry, Fix, Head, Body, Enc, Notes.
+// Compatibility-only fields (v1, deleted in P5): V1, V1ExtraContent.
+// Runtime meta-only field (never rendered in v2 model text): Meta.
+type Result struct {
+	Error string        // "" = success; otherwise stable snake_case error code (model-visible)
+	Msg   string        // agent-actionable detail only when Error alone is insufficient (model-visible)
+	Retry bool          // true when retrying the same call may succeed (model-visible)
+	Fix   any           // optional corrected argument hint (e.g. {"allowed":[...]}) (model-visible)
+	Head  []Information // ordered extra head fields (omitted when zero/empty; shared keys preferred) (model-visible)
+	Body  string        // raw UTF-8 text (or base64 if Enc == "base64") (model-visible)
+	Enc   string        // "" (utf8) or "base64" (model-visible)
+	Notes []string      // wrapper-appended agent reports (post_edit, post_tool, shell_changes) (model-visible)
+	Meta  ToolMeta      // runtime non-UI core metadata; never rendered in v2 model text
+
+	// PreRendered is true only when WithLazyGate passes through an inner catalog's already-rendered
+	// string unchanged (so outer Render does not double-wrap v1 or v2 output), while still
+	// appending outer Notes / V1ExtraContent and carrying Meta.
+	PreRendered bool
+
+	// V1 holds the exact legacy envelope fields for byte-identical v1 rendering during P0-P4.
+	// Never read on the v2 path. Nil only when the caller accepts synthesized v1 rendering
+	// (e.g. generic catalog errors). Deleted in P5.
+	V1 *ResultOptions
+	// V1ExtraContent holds trailing AppendContent blocks from wrappers under v1. Deleted in P5.
+	V1ExtraContent []Content
+}
+
+// ToolMeta is the runtime in-memory core metadata returned alongside a tool result for
+// non-UI program consumers (hooks, tool_smith_bridge, load_tool, transcript_remote).
+// Never rendered in v2 model text.
+type ToolMeta struct {
+	V        int    `json:"v"`                   // always 1
+	OK       bool   `json:"ok"`                  // true iff logical call succeeded (false for nonzero_exit!)
+	Code     string `json:"code,omitempty"`      // stable error_code or "nonzero_exit"
+	Status   Status `json:"status,omitempty"`    // v1 status ("ok","error","invalid_input","forbidden","not_found","blocked","unsupported_encoding")
+	ExitCode *int   `json:"exit_code,omitempty"` // exec child exit code (pointer so 0 vs unset is distinct)
+	Signal   string `json:"signal,omitempty"`    // exec child signal
+	State    string `json:"state,omitempty"`     // run/handle state ("done","running","stopped",...)
+}
+
+// Fail constructs an error Result with core ToolMeta initialized.
+func Fail(code, msg string, head ...Information) Result {
+	return Result{
+		Error: code,
+		Msg:   msg,
+		Head:  head,
+		Meta: ToolMeta{
+			V:      1,
+			OK:     false,
+			Code:   code,
+			Status: StatusError,
+		},
+	}
+}
+
+// Render formats a Result according to format. Empty format defaults to ResultFormatV1.
+func Render(format ResultFormat, callID string, r Result) (string, error) {
+	switch format {
+	case "", ResultFormatV1:
+		return renderResultV1(callID, r)
+	case ResultFormatV2:
+		return renderResultV2(r)
+	default:
+		return "", fmt.Errorf("unsupported result format %q", format)
+	}
+}
+
+func renderResultV1(callID string, r Result) (string, error) {
+	var (
+		text string
+		err  error
+	)
+	switch {
+	case r.PreRendered:
+		text = r.Body
+	case r.V1 != nil:
+		opts := *r.V1
+		opts.ID = callID
+		text, err = RenderToolResult(opts)
+		if err != nil {
+			return "", err
+		}
+	default:
+		status := r.Meta.Status
+		if status == "" {
+			if r.Error != "" {
+				status = StatusError
+			} else {
+				status = StatusOK
+			}
+		}
+		summary := r.Msg
+		if summary == "" {
+			summary = r.Error
+		}
+		var info []Information
+		if r.Error != "" {
+			info = make([]Information, 0, 2+len(r.Head))
+			info = append(info,
+				Information{Key: "error_type", Value: "execution"},
+				Information{Key: "error_code", Value: r.Error},
+			)
+			info = append(info, r.Head...)
+		} else {
+			info = r.Head
+		}
+		var content *Content
+		if r.Body != "" {
+			content = &Content{Text: r.Body, Encoding: r.Enc}
+		}
+		text, err = RenderToolResult(ResultOptions{
+			ID:          callID,
+			Status:      status,
+			Summary:     summary,
+			Information: info,
+			Content:     content,
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	for _, extra := range r.V1ExtraContent {
+		text, err = AppendContent(text, extra)
+		if err != nil {
+			return "", err
+		}
+	}
+	return text, nil
+}
+
+func renderResultV2(r Result) (string, error) {
+	if r.PreRendered {
+		return joinBodyAndNotes(r.Body, r.Notes), nil
+	}
+	headFields, err := collectV2HeadFields(r)
+	if err != nil {
+		return "", err
+	}
+	headJSON, err := marshalV2Head(headFields)
+	if err != nil {
+		return "", err
+	}
+	body := joinBodyAndNotes(r.Body, r.Notes)
+	if body == "" {
+		return string(headJSON) + "\n", nil
+	}
+	var out strings.Builder
+	out.Grow(len(headJSON) + 1 + len(body))
+	out.Write(headJSON)
+	out.WriteByte('\n')
+	out.WriteString(body)
+	return out.String(), nil
+}
+
+func collectV2HeadFields(r Result) ([]Information, error) {
+	var (
+		shared    [8]Information
+		hasShared [8]bool
+		custom    []Information
+	)
+	if len(r.Head) > 0 {
+		seen := make(map[string]struct{}, len(r.Head))
+		for _, item := range r.Head {
+			switch item.Key {
+			case "error", "msg", "retry", "fix", "enc":
+				return nil, fmt.Errorf("head key %q conflicts with reserved head field", item.Key)
+			}
+			if _, exists := seen[item.Key]; exists {
+				return nil, fmt.Errorf("duplicate head key %q", item.Key)
+			}
+			seen[item.Key] = struct{}{}
+			if isZeroHeadValue(item.Value) {
+				continue
+			}
+			if idx := sharedHeadKeyIndex(item.Key); idx >= 0 {
+				shared[idx] = item
+				hasShared[idx] = true
+				continue
+			}
+			custom = append(custom, item)
+		}
+	}
+	if r.Error == "" && len(custom) == 0 && r.Enc != "base64" {
+		anyShared := false
+		for _, ok := range hasShared {
+			if ok {
+				anyShared = true
+				break
+			}
+		}
+		if !anyShared {
+			return nil, nil
+		}
+	}
+
+	fields := make([]Information, 0, 5+len(r.Head))
+	if r.Error != "" {
+		fields = append(fields, Information{Key: "error", Value: r.Error})
+		if r.Msg != "" {
+			fields = append(fields, Information{Key: "msg", Value: r.Msg})
+		}
+		if r.Retry {
+			fields = append(fields, Information{Key: "retry", Value: true})
+		}
+		if !isZeroHeadValue(r.Fix) {
+			fields = append(fields, Information{Key: "fix", Value: r.Fix})
+		}
+	}
+	for i := range shared {
+		if hasShared[i] {
+			fields = append(fields, shared[i])
+		}
+	}
+	fields = append(fields, custom...)
+	if r.Enc == "base64" {
+		fields = append(fields, Information{Key: "enc", Value: "base64"})
+	}
+	return fields, nil
+}
+
+func sharedHeadKeyIndex(key string) int {
+	switch key {
+	case "next":
+		return 0
+	case "cut":
+		return 1
+	case "run":
+		return 2
+	case "exit":
+		return 3
+	case "signal":
+		return 4
+	case "pending":
+		return 5
+	case "user":
+		return 6
+	case "ignored":
+		return 7
+	default:
+		return -1
+	}
+}
+
+func marshalV2Head(fields []Information) ([]byte, error) {
+	if len(fields) == 0 {
+		return []byte("{}"), nil
+	}
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	buffer.WriteByte('{')
+	for i, field := range fields {
+		if i > 0 {
+			buffer.WriteByte(',')
+		}
+		if err := encoder.Encode(field.Key); err != nil {
+			return nil, err
+		}
+		buffer.Truncate(buffer.Len() - 1)
+		buffer.WriteByte(':')
+		if err := encoder.Encode(field.Value); err != nil {
+			return nil, err
+		}
+		buffer.Truncate(buffer.Len() - 1)
+	}
+	buffer.WriteByte('}')
+	return replaceJSONStringSeparators(buffer.Bytes()), nil
+}
+
+func isZeroHeadValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	switch v := value.(type) {
+	case string:
+		return v == ""
+	case bool:
+		return !v
+	case int:
+		return v == 0
+	case int64:
+		return v == 0
+	case float64:
+		return v == 0
+	case json.Number:
+		if v == "" || v == "0" {
+			return true
+		}
+		f, err := strconv.ParseFloat(string(v), 64)
+		return err == nil && f == 0
+	}
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
+	case reflect.Pointer:
+		return rv.IsNil()
+	case reflect.String:
+		return rv.Len() == 0
+	case reflect.Bool:
+		return !rv.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int() == 0
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return rv.Uint() == 0
+	case reflect.Float32, reflect.Float64:
+		return rv.Float() == 0
+	case reflect.Slice, reflect.Map:
+		return rv.Len() == 0
+	case reflect.Interface, reflect.Chan, reflect.Func:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
+func joinBodyAndNotes(body string, notes []string) string {
+	if len(notes) == 0 {
+		return body
+	}
+	var b strings.Builder
+	wroteNote := false
+	for _, note := range notes {
+		if note == "" {
+			continue
+		}
+		if !wroteNote {
+			if body != "" {
+				b.WriteString(body)
+				if strings.HasSuffix(body, "\n") {
+					b.WriteByte('\n')
+				} else {
+					b.WriteString("\n\n")
+				}
+			}
+			wroteNote = true
+		} else {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(note)
+	}
+	if !wroteNote {
+		return body
+	}
+	return b.String()
 }
