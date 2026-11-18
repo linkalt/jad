@@ -21,6 +21,7 @@ type lazyRun struct {
 	// It is nil for an item refused before it starts, whose output is the refusal.
 	call   json.RawMessage
 	output json.RawMessage
+	meta   *tools.ToolMeta
 }
 
 // lazyRunJudge is what the batch needs of the dispatching catalog beyond dispatching: the
@@ -42,10 +43,10 @@ type lazyRunJudge interface {
 func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, arguments map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
 	targets, ok := loadToolDelegateRuns(arguments)
 	if !ok {
-		return textOutput(invalidLoadToolInput(execution, "runs must be a non-empty list of objects with run (a tool name) and optionally arguments (an object), and nothing else"))
+		return refuseLoadTool(execution, invalidLoadToolInput(execution, "runs must be a non-empty list of objects with run (a tool name) and optionally arguments (an object), and nothing else"))
 	}
 	if len(targets) > loadMax {
-		return textOutput(tools.ExecutionError(execution.CallID, tools.StatusError, "batch_too_large",
+		return refuseLoadTool(execution, tools.ExecutionError(execution.CallID, tools.StatusError, "batch_too_large",
 			fmt.Sprintf("runs lists %d tools, the limit is %d (tools.lazy_load_max); nothing was run", len(targets), loadMax),
 			tools.Information{Key: "limit", Value: loadMax},
 			tools.Information{Key: "requested", Value: len(targets)}))
@@ -55,7 +56,16 @@ func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, argument
 		runs[index] = prepareLazyRun(set, target, execution)
 	}
 	executeLazyRuns(ctx, runs, execution)
-	return combineLazyRuns(runs)
+	output, err := combineLazyRuns(runs)
+	if err != nil {
+		return nil, err
+	}
+	if execution.MetaSink != nil {
+		if agg, ok := aggregateLazyMeta(runs); ok {
+			*execution.MetaSink = agg
+		}
+	}
+	return output, nil
 }
 
 // prepareLazyRun resolves one item. A refusal is kept as the item's output; nothing is dispatched.
@@ -63,12 +73,12 @@ func prepareLazyRun(set *tools.LazySet, target tools.DelegateTarget, execution t
 	run := lazyRun{target: target.Target}
 	name, refusal := resolveLazyTarget(set, target.Target, execution)
 	if refusal != "" {
-		run.output = refusalOutput(refusal)
+		run.output, run.meta = refusalWithMeta(refusal)
 		return run
 	}
 	call, err := tools.FunctionCall(execution.CallID, name, target.Arguments)
 	if err != nil {
-		run.output = refusalOutput(tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "invalid_input",
+		run.output, run.meta = refusalWithMeta(tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "invalid_input",
 			fmt.Sprintf("the arguments of %s cannot be encoded", target.Target)))
 		return run
 	}
@@ -108,7 +118,7 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 		slots <- struct{}{}
 		if err := ctx.Err(); err != nil {
 			<-slots
-			run.output = refusalOutput(tools.ExecutionError(execution.CallID, tools.StatusError, "not_run",
+			run.output, run.meta = refusalWithMeta(tools.ExecutionError(execution.CallID, tools.StatusError, "not_run",
 				"This tool was not run because the run was stopped first.", tools.Information{Key: "tool", Value: run.target}))
 			continue
 		}
@@ -128,25 +138,70 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					slog.Error("lazy tool run panicked", "tool", run.name, "call_id", execution.CallID, "panic", recovered)
-					run.output = failedRunOutput(execution, run)
+					run.output, run.meta = failedRunOutput(execution, run)
 				}
 			}()
 			nested := execution
 			nested.ViaRunner = true
-			output, err := tools.DispatchCall(ctx, nested.Dispatcher, run.name, run.arguments, nested)
+			nested.MetaSink = nil
+			var (
+				output json.RawMessage
+				meta   *tools.ToolMeta
+				err    error
+			)
+			if metaDispatcher, hasMeta := nested.Dispatcher.(tools.MetaDispatcher); hasMeta {
+				output, meta, err = tools.DispatchCallWithMeta(ctx, metaDispatcher, run.name, run.arguments, nested)
+			} else {
+				output, err = tools.DispatchCall(ctx, nested.Dispatcher, run.name, run.arguments, nested)
+			}
 			if err != nil {
 				slog.Error("lazy tool run failed", "tool", run.name, "call_id", execution.CallID, "error", err)
-				run.output = failedRunOutput(execution, run)
+				run.output, run.meta = failedRunOutput(execution, run)
 				return
 			}
 			run.output = output
+			run.meta = meta
 		}(run, leaf)
 	}
 	wg.Wait()
 }
 
-func failedRunOutput(execution tools.ExecutionContext, run *lazyRun) json.RawMessage {
-	return refusalOutput(tools.ExecutionError(execution.CallID, tools.StatusError, "tool_execution_failed", "Tool "+run.name+" failed during execution"))
+func failedRunOutput(execution tools.ExecutionContext, run *lazyRun) (json.RawMessage, *tools.ToolMeta) {
+	return refusalWithMeta(tools.ExecutionError(execution.CallID, tools.StatusError, "tool_execution_failed", "Tool "+run.name+" failed during execution"))
+}
+
+func refusalWithMeta(text string) (json.RawMessage, *tools.ToolMeta) {
+	meta := tools.LegacyMeta(text)
+	return refusalOutput(text), &meta
+}
+
+func aggregateLazyMeta(runs []lazyRun) (tools.ToolMeta, bool) {
+	if len(runs) == 0 {
+		return tools.ToolMeta{}, false
+	}
+	var firstFailCode string
+	failed := false
+	for _, run := range runs {
+		if run.meta == nil || run.meta.V == 0 {
+			return tools.ToolMeta{}, false
+		}
+		if !run.meta.OK && !failed {
+			failed = true
+			firstFailCode = run.meta.Code
+		}
+	}
+	if !failed {
+		return tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}, true
+	}
+	if firstFailCode == "" {
+		firstFailCode = "tool_execution_failed"
+	}
+	return tools.ToolMeta{
+		V:      1,
+		OK:     false,
+		Code:   firstFailCode,
+		Status: tools.StatusError,
+	}, true
 }
 
 // refusalOutput is a text result as an output value.

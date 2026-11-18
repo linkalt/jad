@@ -1206,6 +1206,9 @@ func causeClass(err error) string {
 	return ""
 }
 
+// LegacyMeta synthesizes ToolMeta from a v1 tool envelope text.
+func LegacyMeta(text string) ToolMeta { return synthesizeLegacyMeta(text) }
+
 func synthesizeLegacyMeta(text string) ToolMeta {
 	headerLine, rest, _ := strings.Cut(text, "\n")
 	var header struct {
