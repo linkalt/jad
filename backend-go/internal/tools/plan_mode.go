@@ -69,6 +69,12 @@ func planModeCalls(tool Tool) Tool {
 			return execute(ctx, arguments, execution)
 		}
 	}
+	if execute := tool.ExecuteResult; execute != nil {
+		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (Result, error) {
+			execution.PlanMode = true
+			return execute(ctx, arguments, execution)
+		}
+	}
 	if execute := tool.ExecuteOutput; execute != nil {
 		tool.ExecuteOutput = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
 			execution.PlanMode = true
@@ -95,16 +101,31 @@ func planModeGuard(tool Tool) Tool {
 		tool.MayChangeFiles = func(arguments map[string]any) bool { return reason(arguments, nil) != "" }
 	}
 	tool.PlanGuarded = true
-	refusal := func(arguments map[string]any, execution ExecutionContext) string {
-		if summary := reason(arguments, &execution); summary != "" {
-			return ExecutionError(execution.CallID, StatusForbidden, PlanModeErrorCode, summary)
+	refusalResult := func(arguments map[string]any, execution ExecutionContext) (Result, bool) {
+		summary := reason(arguments, &execution)
+		if summary == "" {
+			return Result{}, false
 		}
-		return ""
+		res := ExecutionErrorResult(execution.CallID, StatusForbidden, PlanModeErrorCode, summary)
+		res.Msg = summary
+		return res, true
 	}
 	if execute := tool.Execute; execute != nil {
 		tool.Execute = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (string, error) {
-			if refused := refusal(arguments, execution); refused != "" {
-				return refused, nil
+			if res, refused := refusalResult(arguments, execution); refused {
+				if execution.MetaSink != nil {
+					*execution.MetaSink = res.Meta
+				}
+				return Render(execution.ResultFormat, execution.CallID, res)
+			}
+			execution.PlanGuarded = true
+			return execute(ctx, arguments, execution)
+		}
+	}
+	if execute := tool.ExecuteResult; execute != nil {
+		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (Result, error) {
+			if res, refused := refusalResult(arguments, execution); refused {
+				return res, nil
 			}
 			execution.PlanGuarded = true
 			return execute(ctx, arguments, execution)
@@ -112,8 +133,15 @@ func planModeGuard(tool Tool) Tool {
 	}
 	if execute := tool.ExecuteOutput; execute != nil {
 		tool.ExecuteOutput = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
-			if refused := refusal(arguments, execution); refused != "" {
-				return MarshalJSON(refused)
+			if res, refused := refusalResult(arguments, execution); refused {
+				if execution.MetaSink != nil {
+					*execution.MetaSink = res.Meta
+				}
+				text, err := Render(execution.ResultFormat, execution.CallID, res)
+				if err != nil {
+					return nil, err
+				}
+				return MarshalJSON(text)
 			}
 			execution.PlanGuarded = true
 			return execute(ctx, arguments, execution)

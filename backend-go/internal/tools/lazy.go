@@ -188,43 +188,94 @@ func WithLazyGate(entry LazyEntry, _ *LazySet) Tool {
 	if err != nil {
 		panic(fmt.Sprintf("lazy tool %s: %v", real.Definition.Name, err))
 	}
-	refused := func(execution ExecutionContext) string {
-		return ExecutionError(execution.CallID, StatusError, "lazy_tool_not_loaded",
+	refusedResult := func(execution ExecutionContext) Result {
+		res := ExecutionErrorResult(execution.CallID, StatusError, "lazy_tool_not_loaded",
 			fmt.Sprintf("Tool %s is lazy: it is not called directly. Call %s with run %q and the tool's arguments in arguments; describe it first with %s names [%q]", real.Definition.Name, sessionfs.LoadToolName, real.Definition.Name, sessionfs.LoadToolName, real.Definition.Name),
 			Information{Key: "tool", Value: real.Definition.Name},
 			Information{Key: "run", Value: sessionfs.LoadToolName})
+		res.Fix = map[string]any{"use": sessionfs.LoadToolName}
+		return res
 	}
-	if real.ExecuteOutput != nil {
+	switch {
+	case real.ExecuteOutput != nil:
 		gated.ExecuteOutput = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
 			if !execution.ViaRunner {
-				return json.Marshal(refused(execution))
+				res := refusedResult(execution)
+				if execution.MetaSink != nil {
+					*execution.MetaSink = res.Meta
+				}
+				text, err := Render(execution.ResultFormat, execution.CallID, res)
+				if err != nil {
+					return nil, err
+				}
+				if execution.ResultFormat == ResultFormatV2 {
+					return MarshalJSON(text)
+				}
+				return json.Marshal(text)
 			}
-			return callInner(ctx, inner, arguments, execution)
+			output, innerMeta, err := callInnerWithMeta(ctx, inner, arguments, execution)
+			if err != nil {
+				return nil, err
+			}
+			if execution.MetaSink != nil && innerMeta != nil {
+				*execution.MetaSink = *innerMeta
+			}
+			return output, nil
 		}
-		return gated
-	}
-	gated.Execute = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (string, error) {
-		if !execution.ViaRunner {
-			return refused(execution), nil
+	case real.ExecuteResult != nil:
+		gated.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (Result, error) {
+			if !execution.ViaRunner {
+				return refusedResult(execution), nil
+			}
+			output, innerMeta, err := callInnerWithMeta(ctx, inner, arguments, execution)
+			if err != nil {
+				return Result{}, err
+			}
+			var text string
+			if err := json.Unmarshal(output, &text); err != nil {
+				return Result{}, err
+			}
+			var meta ToolMeta
+			if innerMeta != nil {
+				meta = *innerMeta
+			}
+			return Result{
+				Body:        text,
+				PreRendered: true,
+				Meta:        meta,
+			}, nil
 		}
-		output, err := callInner(ctx, inner, arguments, execution)
-		if err != nil {
-			return "", err
+	default:
+		gated.Execute = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (string, error) {
+			if !execution.ViaRunner {
+				res := refusedResult(execution)
+				if execution.MetaSink != nil {
+					*execution.MetaSink = res.Meta
+				}
+				return Render(execution.ResultFormat, execution.CallID, res)
+			}
+			output, innerMeta, err := callInnerWithMeta(ctx, inner, arguments, execution)
+			if err != nil {
+				return "", err
+			}
+			var text string
+			if err := json.Unmarshal(output, &text); err != nil {
+				return "", err
+			}
+			if execution.MetaSink != nil && innerMeta != nil {
+				*execution.MetaSink = *innerMeta
+			}
+			return text, nil
 		}
-		var text string
-		if err := json.Unmarshal(output, &text); err != nil {
-			return "", err
-		}
-		return text, nil
 	}
 	return gated
 }
 
-// callInner runs one call through the catalog of the real tool and returns its output value.
-// The catalog fills the call's name and call ID itself, so the envelope carries only the
-// arguments as the provider sends them: a JSON string.
-func callInner(ctx context.Context, inner *Catalog, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
-	return DispatchCall(ctx, inner, execution.ToolName, arguments, execution)
+// callInnerWithMeta runs one call through the catalog of the real tool and returns its output
+// value alongside per-call ToolMeta. The catalog fills the call's name and call ID itself, so the
+// envelope carries only the arguments as the provider sends them: a JSON string.
+func callInnerWithMeta(ctx context.Context, inner *Catalog, arguments map[string]any, execution ExecutionContext) (json.RawMessage, *ToolMeta, error) {
+	return DispatchCallWithMeta(ctx, inner, execution.ToolName, arguments, execution)
 }
 
 // FunctionCall is the function_call item of a call to the tool named name with the given arguments,
@@ -237,24 +288,45 @@ func FunctionCall(callID, name string, arguments map[string]any) (json.RawMessag
 	return json.Marshal(map[string]string{"type": "function_call", "call_id": callID, "name": name, "arguments": string(encoded)})
 }
 
-// DispatchCall runs one call of the tool named name through the dispatcher, with the given
-// arguments and the execution context as it is, and returns the output value of the
-// function_call_output the dispatcher answers with. The call keeps the call ID of the execution, so a
-// runner's nested call is the same call to the model.
-func DispatchCall(ctx context.Context, dispatcher Dispatcher, name string, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
-	call, err := FunctionCall(execution.CallID, name, arguments)
+func dispatchCallEnvelope(
+	callID string,
+	name string,
+	arguments map[string]any,
+	exec func(call json.RawMessage) (json.RawMessage, *ToolMeta, error),
+) (json.RawMessage, *ToolMeta, error) {
+	call, err := FunctionCall(callID, name, arguments)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	envelope, err := dispatcher.ExecuteFunctionCall(ctx, call, execution)
+	envelope, meta, err := exec(call)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var result struct {
 		Output json.RawMessage `json:"output"`
 	}
 	if err := json.Unmarshal(envelope, &result); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return result.Output, nil
+	return result.Output, meta, nil
+}
+
+// DispatchCall runs one call of the tool named name through the dispatcher, with the given
+// arguments and the execution context as it is, and returns the output value of the
+// function_call_output the dispatcher answers with. The call keeps the call ID of the execution, so a
+// runner's nested call is the same call to the model.
+func DispatchCall(ctx context.Context, dispatcher Dispatcher, name string, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
+	output, _, err := dispatchCallEnvelope(execution.CallID, name, arguments, func(call json.RawMessage) (json.RawMessage, *ToolMeta, error) {
+		envelope, err := dispatcher.ExecuteFunctionCall(ctx, call, execution)
+		return envelope, nil, err
+	})
+	return output, err
+}
+
+// DispatchCallWithMeta runs one call of the tool named name through the meta-capable dispatcher,
+// returning both the output value of the function_call_output and the per-call ToolMeta.
+func DispatchCallWithMeta(ctx context.Context, dispatcher MetaDispatcher, name string, arguments map[string]any, execution ExecutionContext) (json.RawMessage, *ToolMeta, error) {
+	return dispatchCallEnvelope(execution.CallID, name, arguments, func(call json.RawMessage) (json.RawMessage, *ToolMeta, error) {
+		return dispatcher.ExecuteFunctionCallWithMeta(ctx, call, execution)
+	})
 }
