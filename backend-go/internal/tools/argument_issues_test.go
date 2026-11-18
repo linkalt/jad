@@ -885,4 +885,257 @@ func TestArgumentIssuesExactNumericBounds(t *testing.T) {
 			t.Fatalf("formatNumericComparisonWant(1e-50 fallback) = %q", got)
 		}
 	})
+
+	t.Run("large-rational magnitude guard bounds work while preserving exact caps", func(t *testing.T) {
+		// Exact 80-digit integer (10^80 - 1, BitLen == 266) passes guard; 10^80 (81 digits) falls back.
+		ten := big.NewInt(10)
+		maxInt := new(big.Int).Sub(new(big.Int).Exp(ten, big.NewInt(80), nil), big.NewInt(1))
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", new(big.Rat).SetInt(maxInt)); got != ">= "+maxInt.String() {
+			t.Fatalf("formatNumericComparisonWant(10^80-1) = %q", got)
+		}
+		overInt := new(big.Int).Exp(ten, big.NewInt(80), nil)
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", new(big.Rat).SetInt(overInt)); got != "a larger value" {
+			t.Fatalf("formatNumericComparisonWant(10^80) = %q", got)
+		}
+
+		// Exact 40-digit terminating decimal (10^-40, Denom BitLen == 133) passes guard.
+		exactScale40 := new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(ten, big.NewInt(40), nil))
+		wantScale40 := ">= 0." + strings.Repeat("0", 39) + "1"
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", exactScale40); got != wantScale40 {
+			t.Fatalf("formatNumericComparisonWant(1e-40) = %q, want %q", got, wantScale40)
+		}
+
+		// Scale > 40 but compact fraction fits within 40 bytes (1/2^41, 1/5^41).
+		pow2_41 := new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Lsh(big.NewInt(1), 41))
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", pow2_41); got != ">= 1/2199023255552" {
+			t.Fatalf("formatNumericComparisonWant(1/2^41) = %q", got)
+		}
+		pow5_41 := new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(big.NewInt(5), big.NewInt(41), nil))
+		if got := formatNumericComparisonWant(nil, "", "minimum", ">=", pow5_41); got != ">= 1/45474735088646411895751953125" {
+			t.Fatalf("formatNumericComparisonWant(1/5^41) = %q", got)
+		}
+
+		// Huge denominators/numerators exceeding BitLen caps fall back cleanly to neutral text.
+		hugeCases := []struct {
+			name string
+			op   string
+			rat  *big.Rat
+			want string
+		}{
+			{
+				name: "huge power-of-2 denominator",
+				op:   ">=",
+				rat:  new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Lsh(big.NewInt(1), 2000)),
+				want: "a larger value",
+			},
+			{
+				name: "huge power-of-5 denominator",
+				op:   "<=",
+				rat:  new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(big.NewInt(5), big.NewInt(1000), nil)),
+				want: "a smaller value",
+			},
+			{
+				name: "huge decimal denominator",
+				op:   "multiple of",
+				rat:  new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(ten, big.NewInt(1000), nil)),
+				want: "a valid multiple",
+			},
+			{
+				name: "huge integer",
+				op:   ">",
+				rat:  new(big.Rat).SetInt(new(big.Int).Exp(ten, big.NewInt(2000), nil)),
+				want: "a larger value",
+			},
+			{
+				name: "huge numerator with non-terminating denominator",
+				op:   "<",
+				rat:  new(big.Rat).SetFrac(new(big.Int).Exp(ten, big.NewInt(70), nil), big.NewInt(3)),
+				want: "a smaller value",
+			},
+		}
+		for _, tc := range hugeCases {
+			if got := formatNumericComparisonWant(nil, "", "minimum", tc.op, tc.rat); got != tc.want {
+				t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
+			}
+		}
+	})
+}
+
+func TestArgumentIssuesLegacyAndModernExclusiveBounds(t *testing.T) {
+	t.Run("legacy boolean exclusiveMinimum and exclusiveMaximum in union and required", func(t *testing.T) {
+		vUnion := mustCompileTestValidator(t, `{
+			"$schema":"http://json-schema.org/draft-04/schema#",
+			"anyOf":[
+				{"type":"number","minimum":1,"exclusiveMinimum":true},
+				{"type":"string","minLength":2}
+			]
+		}`)
+
+		// Incompatible value triggers the combined union summary from summarizeSchemaExpectation.
+		issuesUnion, err := vUnion.validateArguments([]byte(`true`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(true) error = %v", err)
+		}
+		linesUnion := DescribeArgumentIssues(issuesUnion)
+		if len(linesUnion) != 1 || linesUnion[0] != `got true; want number > 1, or string length >= 2` {
+			t.Fatalf("linesUnion = %#v", linesUnion)
+		}
+		// Boundary value matching only the numeric branch focuses on the leaf comparison detail.
+		issuesAtBoundary, err := vUnion.validateArguments([]byte(`1`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(1) error = %v", err)
+		}
+		linesAtBoundary := DescribeArgumentIssues(issuesAtBoundary)
+		if len(linesAtBoundary) != 1 || linesAtBoundary[0] != `got 1; want > 1` {
+			t.Fatalf("linesAtBoundary = %#v", linesAtBoundary)
+		}
+		if valid, err := vUnion.validateArguments([]byte(`1.5`), nil); err != nil || len(valid) != 0 {
+			t.Fatalf("validateArguments(1.5) = (%#v, %v), want valid", valid, err)
+		}
+
+		// Two compatible numeric branches render the combined legacy-boolean union summary.
+		vNumericUnion := mustCompileTestValidator(t, `{
+			"$schema":"http://json-schema.org/draft-04/schema#",
+			"anyOf":[
+				{"type":"number","minimum":1,"exclusiveMinimum":true},
+				{"type":"number","maximum":0,"exclusiveMaximum":false}
+			]
+		}`)
+		issuesNumUnion, err := vNumericUnion.validateArguments([]byte(`0.5`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(0.5) error = %v", err)
+		}
+		linesNumUnion := DescribeArgumentIssues(issuesNumUnion)
+		if len(linesNumUnion) != 1 || linesNumUnion[0] != `got 0.5; want number > 1, or number <= 0` {
+			t.Fatalf("linesNumUnion = %#v", linesNumUnion)
+		}
+
+		vRequired := mustCompileTestValidator(t, `{
+			"$schema":"http://json-schema.org/draft-04/schema#",
+			"type":"object",
+			"properties":{
+				"minStrict":{"type":"number","minimum":1,"exclusiveMinimum":true},
+				"minInclusive":{"type":"number","minimum":1,"exclusiveMinimum":false},
+				"maxStrict":{"type":"number","maximum":5,"exclusiveMaximum":true},
+				"maxInclusive":{"type":"number","maximum":5,"exclusiveMaximum":false}
+			},
+			"required":["minStrict","minInclusive","maxStrict","maxInclusive"]
+		}`)
+
+		issuesMissing, err := vRequired.validateArguments([]byte(`{}`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments({}) error = %v", err)
+		}
+		linesMissing := DescribeArgumentIssues(issuesMissing)
+		wantMissing := []string{
+			`maxInclusive: missing; want number <= 5`,
+			`maxStrict: missing; want number < 5`,
+			`minInclusive: missing; want number >= 1`,
+			`minStrict: missing; want number > 1`,
+		}
+		if len(linesMissing) != len(wantMissing) {
+			t.Fatalf("linesMissing = %#v, want %#v", linesMissing, wantMissing)
+		}
+		for i := range wantMissing {
+			if linesMissing[i] != wantMissing[i] {
+				t.Fatalf("linesMissing[%d] = %q, want %q", i, linesMissing[i], wantMissing[i])
+			}
+		}
+
+		// Valid and invalid direct-comparison decisions stay exact and unchanged.
+		if valid, err := vRequired.validateArguments([]byte(`{"minStrict":1.1,"minInclusive":1,"maxStrict":4.9,"maxInclusive":5}`), nil); err != nil || len(valid) != 0 {
+			t.Fatalf("validateArguments(valid boundary) = (%#v, %v), want valid", valid, err)
+		}
+		issuesDirect, err := vRequired.validateArguments([]byte(`{"minStrict":1,"minInclusive":0,"maxStrict":5,"maxInclusive":6}`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(direct invalid) error = %v", err)
+		}
+		linesDirect := DescribeArgumentIssues(issuesDirect)
+		wantDirect := []string{
+			`minStrict: got 1; want > 1`,
+			`minInclusive: got 0; want >= 1`,
+			`maxStrict: got 5; want < 5`,
+			`maxInclusive: got 6; want <= 5`,
+		}
+		if len(linesDirect) != len(wantDirect) {
+			t.Fatalf("linesDirect = %#v, want %#v", linesDirect, wantDirect)
+		}
+		for i := range wantDirect {
+			if linesDirect[i] != wantDirect[i] {
+				t.Fatalf("linesDirect[%d] = %q, want %q", i, linesDirect[i], wantDirect[i])
+			}
+		}
+	})
+
+	t.Run("orphan boolean without type or sibling omits invented bound", func(t *testing.T) {
+		// Uncompiled/schema-map summary path when an orphan boolean appears without a sibling bound.
+		summary := summarizeSchemaExpectation(nil, map[string]any{
+			"type":             "number",
+			"exclusiveMinimum": true,
+			"exclusiveMaximum": false,
+		}, nil, 0)
+		if summary != "number" {
+			t.Fatalf("summarizeSchemaExpectation(orphan bools) = %q, want %q", summary, "number")
+		}
+		summaryNoType := summarizeSchemaExpectation(nil, map[string]any{
+			"exclusiveMinimum": true,
+		}, nil, 0)
+		if summaryNoType != "number" {
+			t.Fatalf("summarizeSchemaExpectation(orphan bool without type) = %q, want %q", summaryNoType, "number")
+		}
+		v := mustCompileTestValidator(t, `{
+			"$schema":"http://json-schema.org/draft-04/schema#",
+			"anyOf":[
+				{"type":"number","minimum":1,"exclusiveMinimum":true},
+				{"type":"boolean"}
+			]
+		}`)
+		issues, err := v.validateArguments([]byte(`"bad"`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments() error = %v", err)
+		}
+		lines := DescribeArgumentIssues(issues)
+		if len(lines) != 1 || lines[0] != `got "bad"; want number > 1, or boolean` {
+			t.Fatalf("lines = %#v", lines)
+		}
+		if valid, err := v.validateArguments([]byte(`2`), nil); err != nil || len(valid) != 0 {
+			t.Fatalf("validateArguments(2) = (%#v, %v), want valid", valid, err)
+		}
+	})
+
+	t.Run("modern numeric exclusive bounds preserve exact spellings in union and direct checks", func(t *testing.T) {
+		v := mustCompileTestValidator(t, `{
+			"anyOf":[
+				{"type":"number","exclusiveMinimum":1e-20,"exclusiveMaximum":5.5},
+				{"type":"boolean"}
+			]
+		}`)
+		issuesUnion, err := v.validateArguments([]byte(`"bad"`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(bad) error = %v", err)
+		}
+		linesUnion := DescribeArgumentIssues(issuesUnion)
+		if len(linesUnion) != 1 || linesUnion[0] != `got "bad"; want number > 1e-20, < 5.5, or boolean` {
+			t.Fatalf("linesUnion = %#v", linesUnion)
+		}
+		if valid, err := v.validateArguments([]byte(`1`), nil); err != nil || len(valid) != 0 {
+			t.Fatalf("validateArguments(1) = (%#v, %v), want valid", valid, err)
+		}
+
+		vDirect := mustCompileTestValidator(t, `{"type":"number","exclusiveMinimum":1e-20,"exclusiveMaximum":5.5}`)
+		issuesMin, err := vDirect.validateArguments([]byte(`1e-20`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(1e-20) error = %v", err)
+		}
+		if lines := DescribeArgumentIssues(issuesMin); len(lines) != 1 || lines[0] != `got 1e-20; want > 1e-20` {
+			t.Fatalf("linesMin = %#v", lines)
+		}
+		issuesMax, err := vDirect.validateArguments([]byte(`5.5`), nil)
+		if err != nil {
+			t.Fatalf("validateArguments(5.5) error = %v", err)
+		}
+		if lines := DescribeArgumentIssues(issuesMax); len(lines) != 1 || lines[0] != `got 5.5; want < 5.5` {
+			t.Fatalf("linesMax = %#v", lines)
+		}
+	})
 }

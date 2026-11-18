@@ -917,18 +917,8 @@ func summarizeSchemaExpectation(schemaDoc any, schema any, activeRefs map[string
 	}
 
 	var qualifiers []string
-	if minVal, ok := m["minimum"]; ok {
-		qualifiers = append(qualifiers, ">= "+formatSchemaNumber(minVal))
-	}
-	if exMin, ok := m["exclusiveMinimum"]; ok {
-		qualifiers = append(qualifiers, "> "+formatSchemaNumber(exMin))
-	}
-	if maxVal, ok := m["maximum"]; ok {
-		qualifiers = append(qualifiers, "<= "+formatSchemaNumber(maxVal))
-	}
-	if exMax, ok := m["exclusiveMaximum"]; ok {
-		qualifiers = append(qualifiers, "< "+formatSchemaNumber(exMax))
-	}
+	qualifiers = appendNumericBoundQualifiers(qualifiers, m["minimum"], m["exclusiveMinimum"], ">=", ">")
+	qualifiers = appendNumericBoundQualifiers(qualifiers, m["maximum"], m["exclusiveMaximum"], "<=", "<")
 	if minLen, ok := schemaInt(m["minLength"]); ok && minLen > 0 {
 		qualifiers = append(qualifiers, fmt.Sprintf("length >= %d", minLen))
 	}
@@ -1793,6 +1783,15 @@ const (
 	maxExactNumericBoundBytes  = 80
 	maxExactDecimalBoundDigits = 40
 	maxExactRatBoundBytes      = 40
+
+	// BitLen upper bounds derived from the byte/digit caps above using
+	// ceil(n * 3.322) >= ceil(n * log2(10)) for 10^n:
+	// - Integer <= 80 bytes is < 10^80 (BitLen <= 266).
+	// - Decimal denominator <= 10^40 (2^40 * 5^40) has BitLen <= 133.
+	// - Compact "num/denom" <= 40 bytes has each part <= 38 bytes (< 10^38, BitLen <= 127).
+	maxExactNumericBitLen      = (maxExactNumericBoundBytes*3322 + 999) / 1000
+	maxExactDecimalDenomBitLen = (maxExactDecimalBoundDigits*3322 + 999) / 1000
+	maxExactRatComponentBitLen = ((maxExactRatBoundBytes-2)*3322 + 999) / 1000
 )
 
 func formatNumericComparisonWant(schemaDoc any, schemaURL, keyword, op string, limit *big.Rat) string {
@@ -1899,6 +1898,9 @@ func formatExactRat(value *big.Rat) (string, bool) {
 		return "0", true
 	}
 	if value.IsInt() {
+		if value.Num().BitLen() > maxExactNumericBitLen {
+			return "", false
+		}
 		s := value.Num().String()
 		if len(s) > maxExactNumericBoundBytes {
 			return "", false
@@ -1906,85 +1908,104 @@ func formatExactRat(value *big.Rat) (string, bool) {
 		return s, true
 	}
 
-	denom := new(big.Int).Set(value.Denom())
-	c2, c5 := 0, 0
-	zero := big.NewInt(0)
-	one := big.NewInt(1)
-	two := big.NewInt(2)
-	five := big.NewInt(5)
-	q := new(big.Int)
-	rem := new(big.Int)
-
-	for {
-		q.QuoRem(denom, two, rem)
-		if rem.Cmp(zero) != 0 {
-			break
-		}
-		denom.Set(q)
-		c2++
-	}
-	for {
-		q.QuoRem(denom, five, rem)
-		if rem.Cmp(zero) != 0 {
-			break
-		}
-		denom.Set(q)
-		c5++
+	num := value.Num()
+	rawDenom := value.Denom()
+	maxDenomBitLen := max(maxExactDecimalDenomBitLen, maxExactRatComponentBitLen)
+	maxNumBitLen := max(maxExactNumericBitLen, maxExactRatComponentBitLen)
+	if num.BitLen() > maxNumBitLen || rawDenom.BitLen() > maxDenomBitLen {
+		return "", false
 	}
 
-	if denom.Cmp(one) == 0 {
-		scale := c2
-		if c5 > scale {
-			scale = c5
-		}
-		if scale <= maxExactDecimalBoundDigits {
-			scaled := new(big.Int).Abs(value.Num())
-			if scale > c2 {
-				mul := new(big.Int).Exp(two, big.NewInt(int64(scale-c2)), nil)
-				scaled.Mul(scaled, mul)
+	if rawDenom.BitLen() <= maxExactDecimalDenomBitLen && num.BitLen() <= maxExactNumericBitLen {
+		c2 := int(rawDenom.TrailingZeroBits())
+		if c2 <= maxExactDecimalBoundDigits {
+			denom := new(big.Int).Rsh(rawDenom, uint(c2))
+			c5 := 0
+			five := big.NewInt(5)
+			q := new(big.Int)
+			rem := new(big.Int)
+			for c5 <= maxExactDecimalBoundDigits {
+				q.QuoRem(denom, five, rem)
+				if rem.Sign() != 0 {
+					break
+				}
+				denom.Set(q)
+				c5++
 			}
-			if scale > c5 {
-				mul := new(big.Int).Exp(five, big.NewInt(int64(scale-c5)), nil)
-				scaled.Mul(scaled, mul)
-			}
-			digits := scaled.String()
-			var out string
-			if len(digits) <= scale {
-				out = "0." + strings.Repeat("0", scale-len(digits)) + digits
-			} else {
-				split := len(digits) - scale
-				out = digits[:split] + "." + digits[split:]
-			}
-			out = strings.TrimRight(out, "0")
-			out = strings.TrimRight(out, ".")
-			if value.Sign() < 0 {
-				out = "-" + out
-			}
-			if len(out) <= maxExactNumericBoundBytes {
-				return out, true
+			if c5 <= maxExactDecimalBoundDigits && denom.IsUint64() && denom.Uint64() == 1 {
+				scale := max(c2, c5)
+				scaled := new(big.Int).Abs(num)
+				if scale > c2 {
+					mul := new(big.Int).Exp(big.NewInt(2), big.NewInt(int64(scale-c2)), nil)
+					scaled.Mul(scaled, mul)
+				}
+				if scale > c5 {
+					mul := new(big.Int).Exp(five, big.NewInt(int64(scale-c5)), nil)
+					scaled.Mul(scaled, mul)
+				}
+				digits := scaled.String()
+				var out string
+				if len(digits) <= scale {
+					out = "0." + strings.Repeat("0", scale-len(digits)) + digits
+				} else {
+					split := len(digits) - scale
+					out = digits[:split] + "." + digits[split:]
+				}
+				out = strings.TrimRight(out, "0")
+				out = strings.TrimRight(out, ".")
+				if value.Sign() < 0 {
+					out = "-" + out
+				}
+				if len(out) <= maxExactNumericBoundBytes {
+					return out, true
+				}
 			}
 		}
 	}
 
-	ratStr := value.RatString()
-	if len(ratStr) <= maxExactRatBoundBytes {
-		return ratStr, true
+	if num.BitLen() <= maxExactRatComponentBitLen && rawDenom.BitLen() <= maxExactRatComponentBitLen {
+		ratStr := value.RatString()
+		if len(ratStr) <= maxExactRatBoundBytes {
+			return ratStr, true
+		}
 	}
 	return "", false
 }
 
-func formatSchemaNumber(val any) string {
+func appendNumericBoundQualifiers(qualifiers []string, inclusiveVal, exclusiveVal any, inclusiveOp, exclusiveOp string) []string {
+	if exBool, isBool := exclusiveVal.(bool); isBool {
+		if numStr, ok := formatSchemaNumber(inclusiveVal); ok {
+			if exBool {
+				return append(qualifiers, exclusiveOp+" "+numStr)
+			}
+			return append(qualifiers, inclusiveOp+" "+numStr)
+		}
+		return qualifiers
+	}
+	if numStr, ok := formatSchemaNumber(inclusiveVal); ok {
+		qualifiers = append(qualifiers, inclusiveOp+" "+numStr)
+	}
+	if exStr, ok := formatSchemaNumber(exclusiveVal); ok {
+		qualifiers = append(qualifiers, exclusiveOp+" "+exStr)
+	}
+	return qualifiers
+}
+
+func formatSchemaNumber(val any) (string, bool) {
 	switch v := val.(type) {
 	case json.Number:
-		return v.String()
+		s := v.String()
+		return s, s != ""
 	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case float32:
+		return strconv.FormatFloat(float64(v), 'f', -1, 32), true
 	case int:
-		return strconv.Itoa(v)
+		return strconv.Itoa(v), true
 	case int64:
-		return strconv.FormatInt(v, 10)
+		return strconv.FormatInt(v, 10), true
 	default:
-		return fmt.Sprint(v)
+		return "", false
 	}
 }
 
