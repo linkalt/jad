@@ -42,17 +42,23 @@ func (r remoteSettings) allowed(name string) bool { return slices.Contains(r.nam
 
 // executeRemote sends the message to remote:<name>/<session>/<category>/<profile> and follows the
 // run the way a local message is followed: an answer within block_ms, else a handle.
-func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, reference, message string) (string, error) {
+func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, reference, message string) (tools.Result, error) {
 	callID := execution.CallID
 	if p.remotes.directory == nil || len(p.remotes.names) == 0 {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "remote_unavailable",
-			"This session does not enable remote profiles (tools.native.profile_message.remotes; in the workspace layout each binding also needs a key in remote_keys)"), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "remote_unavailable",
+			"This session does not enable remote profiles (tools.native.profile_message.remotes; in the workspace layout each binding also needs a key in remote_keys)")
+		res.Msg = "remote profiles are not enabled in this session"
+		return res, nil
 	}
 	name, _, _ := remote.Split(reference)
 	if !p.remotes.allowed(name) {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "unknown_remote",
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "unknown_remote",
 			fmt.Sprintf("Remote %s is not available to message", name),
-			tools.Information{Key: "available", Value: strings.Join(p.remotes.names, ", ")}), nil
+			tools.Information{Key: "available", Value: strings.Join(p.remotes.names, ", ")})
+		if len(p.remotes.names) > 0 {
+			res.Fix = map[string]any{"one_of": boundedChoices(p.remotes.names, 20)}
+		}
+		return res, nil
 	}
 	target, err := p.remotes.directory.ParseProfile(reference)
 	if err != nil {
@@ -60,10 +66,13 @@ func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[st
 	}
 	entry, err := p.remotes.directory.Entry(name)
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "remote_unavailable", remoteProblem(name, err)), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "remote_unavailable", remoteProblem(name, err))
+		res.Retry = true
+		res.Msg = remoteProblem(name, err)
+		return res, nil
 	}
 	if !entry.Allows(target.Scope()) {
-		return tools.ExecutionError(callID, tools.StatusForbidden, "remote_not_allowed",
+		return tools.ExecutionErrorResult(callID, tools.StatusForbidden, "remote_not_allowed",
 			fmt.Sprintf("Profile %s is not among the profiles this session may reach on remote %s", target.Scope(), name)), nil
 	}
 	// context_trigger acts on this server's profiles only: a remote server's history is never
@@ -73,8 +82,10 @@ func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[st
 	var notes []tools.Information
 	switch p.settings.ContextTrigger.Action {
 	case sessionfs.ProfileMessageContextReset:
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "context_trigger_unsupported",
-			fmt.Sprintf("Profile %s is on a remote server, and tools.native.profile_message.context_trigger action reset cannot reset a remote profile. Nothing was sent", reference)), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "context_trigger_unsupported",
+			fmt.Sprintf("Profile %s is on a remote server, and tools.native.profile_message.context_trigger action reset cannot reset a remote profile. Nothing was sent", reference))
+		res.Msg = "context_trigger reset cannot run on a remote profile"
+		return res, nil
 	case sessionfs.ProfileMessageContextCompact:
 		notes = []tools.Information{{Key: "context_trigger", Value: "compact was not applied: a remote profile is never compacted by a caller's context_trigger"}}
 	}
@@ -352,6 +363,10 @@ func remoteWorktree(remoteName string, lines []remote.WorktreeLine) *DelegatedWo
 		parts = append(parts, line.Key+": "+line.Value)
 	}
 	result.Text = strings.Join(parts, "; ")
+	if wt := worktreeV2FromInformation(result.Information); wt != nil {
+		wt.Remote = remoteName
+		result.v2 = wt
+	}
 	return result
 }
 

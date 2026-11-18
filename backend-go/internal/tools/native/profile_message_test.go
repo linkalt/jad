@@ -171,7 +171,7 @@ func TestProfileMessageCallerCancelReturnsACancelledResult(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	output, err := tool.Execute(ctx, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{CallID: "call_1", SessionKey: "s1:main"})
+	output, err := execToolText(tool, ctx, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{CallID: "call_1", SessionKey: "s1:main"})
 	if err != nil {
 		t.Fatalf("error = %v, want a rendered result", err)
 	}

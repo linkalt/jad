@@ -35,6 +35,7 @@ type DelegatedWorktreeResult struct {
 	// one line, for an async handle's summary.
 	Information []tools.Information
 	Text        string
+	v2          *worktreeV2
 }
 
 // OpenDelegatedWorktree creates the run's worktree from the repository that holds
@@ -197,5 +198,5 @@ func (d *DelegatedWorktree) Close(ctx context.Context, execution tools.Execution
 		record.Path = d.tree.Path
 	}
 	view := subagentRunView{worktree: &record}
-	return DelegatedWorktreeResult{Information: worktreeInformation(view), Text: worktreeText(view)}
+	return DelegatedWorktreeResult{Information: worktreeInformation(view), Text: worktreeText(view), v2: worktreeHead(&record)}
 }

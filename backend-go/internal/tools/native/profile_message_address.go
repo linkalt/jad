@@ -48,9 +48,11 @@ func (p *profileMessageTool) parseLocal(profile string) (localAddress, error) {
 }
 
 // invalidProfileRef is the answer for an address that is none of the valid forms.
-func (p *profileMessageTool) invalidProfileRef(callID, profile string) string {
-	return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_profile_ref",
+func (p *profileMessageTool) invalidProfileRef(callID, profile string) tools.Result {
+	res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_profile_ref",
 		fmt.Sprintf("%q is not a valid profile address; write %s", profile, sessionfs.MessageRefForms))
+	res.Msg = "write " + sessionfs.MessageRefForms
+	return res
 }
 
 // requestedActions are the actions a call asks for, message first: the context_trigger of the
@@ -70,7 +72,9 @@ func (p *profileMessageTool) requestedActions(model string) []string {
 }
 
 // deniedAnswer is the answer for a call the caller's own toolset denies.
-func (p *profileMessageTool) deniedAnswer(callID, label string, refusal *sessionfs.MessageRefusal) string {
-	return tools.ExecutionError(callID, tools.StatusForbidden, "profile_denied", profileDeniedText(label, refusal.By, refusal.Action),
+func (p *profileMessageTool) deniedAnswer(callID, label string, refusal *sessionfs.MessageRefusal) tools.Result {
+	res := tools.ExecutionErrorResult(callID, tools.StatusForbidden, "profile_denied", profileDeniedText(label, refusal.By, refusal.Action),
 		tools.Information{Key: "by", Value: refusal.By}, tools.Information{Key: "action", Value: refusal.Action})
+	res.Head = []tools.Information{{Key: "by", Value: refusal.By}, {Key: "action", Value: refusal.Action}}
+	return res
 }

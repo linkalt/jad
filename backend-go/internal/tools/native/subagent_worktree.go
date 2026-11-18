@@ -318,6 +318,91 @@ func movedScope(scope *tools.PathScope, from, to string) *tools.PathScope {
 	return moved
 }
 
+// worktreeV2 is the collapsed worktree object for v2 tool heads (no worktree_next or host path).
+type worktreeV2 struct {
+	Remote      string `json:"remote,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Base        string `json:"base,omitempty"`
+	Stat        string `json:"stat,omitempty"`
+	Conflicts   string `json:"conflicts,omitempty"`
+	Target      string `json:"target,omitempty"`
+	Uncommitted string `json:"uncommitted,omitempty"`
+	Start       string `json:"start,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Note        string `json:"note,omitempty"`
+}
+
+func worktreeHead(record *subagentWorktree) *worktreeV2 {
+	if record == nil {
+		return nil
+	}
+	wt := &worktreeV2{Note: record.Note}
+	switch {
+	case record.Commit == "" && record.Error == "" && record.Branch != "":
+		wt.Branch = record.Branch
+	case record.Changed:
+		wt.Branch = record.Branch
+		wt.Base = shortCommit(record.Base)
+		wt.Stat = record.Stat
+		wt.Conflicts = record.conflictsText()
+		wt.Target = record.Target
+		if record.Uncommitted != nil {
+			wt.Uncommitted = record.uncommittedText()
+		}
+		if record.Start != "" {
+			wt.Start = record.startText()
+		}
+	case record.Error == "":
+		if record.Note == "" {
+			return nil
+		}
+		return wt
+	}
+	if record.Error != "" {
+		wt.Error = record.Error
+		if wt.Branch == "" {
+			wt.Branch = record.Branch
+		}
+	}
+	return wt
+}
+
+func worktreeV2FromInformation(info []tools.Information) *worktreeV2 {
+	var wt worktreeV2
+	for _, item := range info {
+		s, ok := item.Value.(string)
+		if !ok || s == "" {
+			continue
+		}
+		switch item.Key {
+		case "worktree_branch":
+			wt.Branch = s
+		case "worktree_base":
+			wt.Base = shortCommit(s)
+		case "worktree_changes":
+			if !strings.HasPrefix(s, "none") {
+				wt.Stat = s
+			}
+		case "worktree_target":
+			wt.Target = s
+		case "worktree_conflicts":
+			wt.Conflicts = s
+		case "worktree_uncommitted":
+			wt.Uncommitted = s
+		case "worktree_start":
+			wt.Start = s
+		case "worktree_error":
+			wt.Error = s
+		case "worktree_note":
+			wt.Note = s
+		}
+	}
+	if wt == (worktreeV2{}) {
+		return nil
+	}
+	return &wt
+}
+
 // worktreeInformation is what a run's result says about its worktree: the branch that
 // holds its changes and how to use it, or that it changed nothing.
 func worktreeInformation(run subagentRunView) []tools.Information {

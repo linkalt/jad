@@ -91,8 +91,12 @@ func newBoundClient(t *testing.T, entryURL, workspace, extra string) *remoteClie
 
 func (c *remoteClient) call(target string, block int64) string {
 	c.t.Helper()
-	out, err := c.message.Execute(context.Background(), map[string]any{"profile": target, "message": "what is the answer", "block_ms": json.Number(fmt.Sprint(block))},
+	res, err := c.message.ExecuteResult(context.Background(), map[string]any{"profile": target, "message": "what is the answer", "block_ms": json.Number(fmt.Sprint(block))},
 		tools.ExecutionContext{CallID: "call", SessionKey: c.owner})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "call", res)
 	if err != nil {
 		c.t.Fatal(err)
 	}

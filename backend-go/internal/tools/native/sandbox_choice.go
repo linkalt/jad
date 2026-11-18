@@ -51,6 +51,26 @@ func sandboxUnavailable(callID string, problem *sandboxProblem, choices []sessio
 	return tools.ExecutionError(callID, tools.StatusInvalidInput, sandboxUnavailableCode, problem.message, information...)
 }
 
+// sandboxUnavailableResult is the dual v1/v2 Result of a refused sandbox argument.
+func sandboxUnavailableResult(problem *sandboxProblem, choices []sessionfs.SandboxChoice) tools.Result {
+	var information []tools.Information
+	if problem.widens != "" {
+		information = append(information, tools.Information{Key: "widens", Value: problem.widens})
+	} else {
+		information = append(information, tools.Information{Key: "available", Value: strings.Join(sessionfs.SandboxChoiceNames(choices), ", ")})
+	}
+	res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, sandboxUnavailableCode, problem.message, information...)
+	if problem.widens != "" {
+		res.Head = []tools.Information{{Key: "widens", Value: problem.widens}}
+		res.Msg = problem.message
+	} else if names := sessionfs.SandboxChoiceNames(choices); len(names) > 0 {
+		res.Fix = map[string]any{"one_of": names}
+	} else {
+		res.Msg = problem.message
+	}
+	return res
+}
+
 // lookupSandboxChoice is the choice named name among choices; what offers them is "sub-agents"
 // or "profile messages", for the message when there is none.
 func lookupSandboxChoice(name string, choices []sessionfs.SandboxChoice, what string) (sessionfs.SandboxChoice, *sandboxProblem) {

@@ -97,13 +97,17 @@ func TestProfileMessageModelInformation(t *testing.T) {
 					started := make(chan struct{})
 					go func() { <-started; r.finish(outcome) }()
 					plan := profileInformationPlan{run: run, start: func() { close(started) }}
-					var out string
+					var res tools.Result
 					var err error
 					if mode == "inline" {
-						out, err = p.runInline(context.Background(), "call", "review/reviewer", plan)
+						res, err = p.runInline(context.Background(), "call", "review/reviewer", plan)
 					} else {
-						out, err = p.runHandle(context.Background(), "call", "review/reviewer", "check", "owner", plan, 5*time.Second)
+						res, err = p.runHandle(context.Background(), "call", "review/reviewer", "check", "owner", plan, 5*time.Second)
 					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					out, err := tools.Render(tools.ResultFormatV1, "call", res)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -138,7 +142,11 @@ func TestProfileMessageModelInformationRunningAndQueued(t *testing.T) {
 			}
 			defer r.finish(ProfileMessageOutcome{Text: "done"})
 			run := &profileInformationRun{controlRun: r, model: model}
-			out, err := p.runHandle(context.Background(), "call", "review/reviewer", "check", "owner", profileInformationPlan{run: run}, 0)
+			res, err := p.runHandle(context.Background(), "call", "review/reviewer", "check", "owner", profileInformationPlan{run: run}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := tools.Render(tools.ResultFormatV1, "call", res)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -163,7 +171,11 @@ func TestProfileMessageModelInformationCancellationAndStartFailure(t *testing.T)
 	run := &profileInformationRun{controlRun: r, model: "/models/shared.json@high"}
 	ctx, cancel := context.WithCancel(context.Background())
 	plan := profileInformationPlan{run: run, start: cancel}
-	out, err := p.runInline(ctx, "call", "review/reviewer", plan)
+	res, err := p.runInline(ctx, "call", "review/reviewer", plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,13 +190,17 @@ func TestProfileMessageModelInformationCancellationAndStartFailure(t *testing.T)
 	defer r.finish(ProfileMessageOutcome{})
 	ctx, cancel = context.WithCancel(context.Background())
 	plan = profileInformationPlan{run: &profileInformationRun{controlRun: r, model: run.model}, start: cancel}
-	out, err = p.runHandle(ctx, "call", "review/reviewer", "check", "owner", plan, time.Second)
-	if !errors.Is(err, context.Canceled) || out != "" {
-		t.Fatalf("want propagated cancellation, got %q, %v", out, err)
+	res, err = p.runHandle(ctx, "call", "review/reviewer", "check", "owner", plan, time.Second)
+	if !errors.Is(err, context.Canceled) || res.Body != "" {
+		t.Fatalf("want propagated cancellation, got %+v, %v", res, err)
 	}
 
 	plan = profileInformationPlan{err: ErrProfileNoAnswer}
-	out, err = p.runHandle(context.Background(), "call", "review/reviewer", "check", "owner", plan, 0)
+	res, err = p.runHandle(context.Background(), "call", "review/reviewer", "check", "owner", plan, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = tools.Render(tools.ResultFormatV1, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -156,16 +156,19 @@ func (h *AsyncHost) beginProfileMessageWaits(owner string, ids []string) func() 
 // runHandle sends the message as a handle of the async manager and blocks up to block_ms
 // for its end. The handle outlives the call: the call ending stops the wait, never the
 // message.
-func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, message, owner string, plan ProfileMessagePlan, block time.Duration) (string, error) {
+func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, message, owner string, plan ProfileMessagePlan, block time.Duration) (tools.Result, error) {
 	host := p.host
 	random := make([]byte, 4)
 	if _, err := rand.Read(random); err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "spawn_failed", "The message id could not be created",
+		return tools.ExecutionErrorResult(callID, tools.StatusError, "spawn_failed", "The message id could not be created",
 			tools.Information{Key: "system_error", Value: err.Error()}), nil
 	}
 	id := "pm_" + hex.EncodeToString(random)
 	if err := host.registerProfileMessage(id, asyncmgr.Registration{ID: id, Owner: owner, Kind: asyncKindProfileMessage, Label: handleLabel(profile + ": " + oneLine(message)), Queued: true, Lineage: RunLineageOf(ctx)}); err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, registerErrorCode(err), err.Error()), nil
+		code := registerErrorCode(err)
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, code, err.Error())
+		res.Retry = code == "async_capacity_reached"
+		return res, nil
 	}
 	run, err := plan.Start(ctx)
 	if err != nil {
@@ -174,7 +177,7 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 		_, _ = manager.Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: boundedReason(err.Error())})
 		manager.MarkRead(owner, id)
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return tools.Result{}, ctx.Err()
 		}
 		return p.renderFailure(callID, profile, err, transcriptInformation(plan)...), nil
 	}
@@ -218,7 +221,7 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 		return p.renderOutcome(callID, profile, run.Outcome(), profileMessageInformation(plan, run))
 	case <-timer.C:
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return tools.Result{}, ctx.Err()
 	}
 	select {
 	case <-ended:
@@ -234,20 +237,34 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 			state, note = "queued", "is busy, so the message waits its turn"
 		}
 	}
-	text, err := tools.RenderToolResult(tools.ResultOptions{
-		ID:     callID,
-		Status: tools.StatusOK,
-		Summary: fmt.Sprintf("Profile %s %s (message %s). Do not send the message again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or stop it",
-			profile, note, id, id),
-		Information: append(append([]tools.Information{
-			{Key: "run", Value: id},
-			{Key: "state", Value: state},
-		}, profileMessageInformation(plan, run)...), host.latestInformation(owner, id)...),
-	})
-	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "tool_output_failed", "The result could not be rendered"), nil
+	latest := host.latestText(owner, id)
+	info := append([]tools.Information{
+		{Key: "run", Value: id},
+		{Key: "state", Value: state},
+	}, profileMessageInformation(plan, run)...)
+	if latest != "" {
+		info = append(info, tools.Information{Key: "latest", Value: latest})
 	}
-	return text, nil
+	head := []tools.Information{{Key: "run", Value: id}}
+	if state == "queued" {
+		head = append(head, tools.Information{Key: "state", Value: "queued"})
+	}
+	return tools.Result{
+		Head: head,
+		Body: latest,
+		Meta: tools.ToolMeta{
+			V:      1,
+			OK:     true,
+			Status: tools.StatusOK,
+			State:  state,
+		},
+		V1: &tools.ResultOptions{
+			Status: tools.StatusOK,
+			Summary: fmt.Sprintf("Profile %s %s (message %s). Do not send the message again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or stop it",
+				profile, note, id, id),
+			Information: info,
+		},
+	}, nil
 }
 
 // profileMessageAsyncResult maps how a message ended to the unified result. The answer, or

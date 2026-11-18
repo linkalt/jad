@@ -273,6 +273,16 @@ func (o ProfileMessageOutcome) worktreeInformation() []tools.Information {
 	return o.Worktree.Information
 }
 
+func (o ProfileMessageOutcome) worktreeV2() *worktreeV2 {
+	if o.Worktree == nil {
+		return nil
+	}
+	if o.Worktree.v2 != nil {
+		return o.Worktree.v2
+	}
+	return worktreeV2FromInformation(o.Worktree.Information)
+}
+
 // ProfileMessageRun is a message in flight. It outlives the call that started it: only Stop
 // (or the message's own end) ends it.
 type ProfileMessageRun interface {
@@ -438,7 +448,7 @@ func newProfileMessageTool(settings sessionfs.NativeProfileMessageSettings, suba
 		ExampleOperation:   profileMessageExample,
 		MayChangeFiles:     func(map[string]any) bool { return true },
 		NormalizeArguments: normalizeProfileMessageArguments,
-		Execute:            runtime.execute,
+		ExecuteResult:      runtime.execute,
 	}, nil
 }
 
@@ -484,7 +494,7 @@ func normalizeProfileMessageArguments(arguments map[string]any) map[string]any {
 	return arguments
 }
 
-func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 	callID := execution.CallID
 	profile, _ := arguments["profile"].(string)
 	message, _ := arguments["message"].(string)
@@ -492,10 +502,14 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 	sandboxName, _ := arguments["sandbox"].(string)
 	if _, _, isRemote := remote.Split(profile); isRemote {
 		if model != "" {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "model_unavailable", "A remote profile answers with its remote's own model; leave model out"), nil
+			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "model_unavailable", "A remote profile answers with its remote's own model; leave model out")
+			res.Msg = "remote profile uses its own model; omit model"
+			return res, nil
 		}
 		if sandboxName != "" {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, sandboxUnavailableCode, "A remote profile answers in its remote's own environment; leave sandbox out"), nil
+			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, sandboxUnavailableCode, "A remote profile answers in its remote's own environment; leave sandbox out")
+			res.Msg = "remote profile uses its own environment; omit sandbox"
+			return res, nil
 		}
 		return p.executeRemote(ctx, arguments, execution, profile, message)
 	}
@@ -503,7 +517,7 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 	if sandboxName != "" {
 		chosen, problem := lookupSandboxChoice(sandboxName, p.settings.SandboxChoices, "profile messages")
 		if problem != nil {
-			return sandboxUnavailable(callID, problem, p.settings.SandboxChoices), nil
+			return sandboxUnavailableResult(problem, p.settings.SandboxChoices), nil
 		}
 		choice = &chosen
 	}
@@ -555,11 +569,13 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 	}
 	var sandboxErr *ProfileSandboxError
 	if errors.As(err, &sandboxErr) && sandboxErr.Choice != "" {
-		return sandboxUnavailable(callID, sandboxErr.sandboxProblem(), p.settings.SandboxChoices), nil
+		return sandboxUnavailableResult(sandboxErr.sandboxProblem(), p.settings.SandboxChoices), nil
 	}
 	if errors.As(err, &sandboxErr) {
-		return tools.ExecutionError(callID, tools.StatusForbidden, "sandbox_widens",
-			fmt.Sprintf("Profile %s cannot be messaged from this run: its sandbox reaches more than this run's (%s)", label, sandboxErr.Message)), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusForbidden, "sandbox_widens",
+			fmt.Sprintf("Profile %s cannot be messaged from this run: its sandbox reaches more than this run's (%s)", label, sandboxErr.Message))
+		res.Msg = sandboxErr.Message
+		return res, nil
 	}
 	var denied *ProfileDeniedError
 	if errors.As(err, &denied) {
@@ -567,8 +583,10 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 	}
 	var modelErr *ProfileModelError
 	if errors.As(err, &modelErr) {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "model_unavailable",
-			fmt.Sprintf("Profile %s cannot answer with model %s: %s", label, modelErr.Model, modelErr.Message)), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "model_unavailable",
+			fmt.Sprintf("Profile %s cannot answer with model %s: %s", label, modelErr.Model, modelErr.Message))
+		res.Msg = modelErr.Message
+		return res, nil
 	}
 	if err != nil {
 		return p.renderFailure(callID, label, err, transcriptInformation(plan)...), nil
@@ -584,21 +602,41 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 	return p.runHandle(ctx, callID, label, message, owner, plan, block)
 }
 
-// unknownProfile is the answer for a target that is not allowed and for one that does not
-// exist, so the two cannot be told apart.
-func (p *profileMessageTool) unknownProfile(callID, profile string) string {
-	return tools.ExecutionError(callID, tools.StatusInvalidInput, "unknown_profile",
-		fmt.Sprintf("Profile %s is not available to message", profile),
-		tools.Information{Key: "available", Value: strings.Join(p.targets, ", ")})
+func boundedChoices(items []string, limit int) []string {
+	if len(items) == 0 || limit <= 0 {
+		return nil
+	}
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	copied := make([]string, len(items))
+	copy(copied, items)
+	return copied
 }
 
-func cancelledMessage(callID, profile string, information ...tools.Information) string {
-	return tools.ExecutionError(callID, tools.StatusError, "cancelled", fmt.Sprintf("Message to profile %s was cancelled", profile), information...)
+// unknownProfile is the answer for a target that is not allowed and for one that does not
+// exist, so the two cannot be told apart.
+func (p *profileMessageTool) unknownProfile(callID, profile string) tools.Result {
+	res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "unknown_profile",
+		fmt.Sprintf("Profile %s is not available to message", profile),
+		tools.Information{Key: "available", Value: strings.Join(p.targets, ", ")})
+	if len(p.targets) > 0 {
+		res.Fix = map[string]any{"one_of": boundedChoices(p.targets, 20)}
+	} else {
+		res.Msg = "no profiles available to message"
+	}
+	return res
+}
+
+func cancelledMessage(callID, profile string, information ...tools.Information) tools.Result {
+	res := tools.ExecutionErrorResult(callID, tools.StatusError, "cancelled", fmt.Sprintf("Message to profile %s was cancelled", profile), information...)
+	res.Meta.State = "stopped"
+	return res
 }
 
 // runInline is the call of a session or child that cannot collect a handle later: it waits
 // for the end of the message, and ending the call stops the target run.
-func (p *profileMessageTool) runInline(ctx context.Context, callID, profile string, plan ProfileMessagePlan) (string, error) {
+func (p *profileMessageTool) runInline(ctx context.Context, callID, profile string, plan ProfileMessagePlan) (tools.Result, error) {
 	run, err := plan.Start(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -619,9 +657,13 @@ func (p *profileMessageTool) runInline(ctx context.Context, callID, profile stri
 }
 
 // renderOutcome renders how a message ended: the answer, or the named failure.
-func (p *profileMessageTool) renderOutcome(callID, profile string, outcome ProfileMessageOutcome, transcripts []tools.Information) (string, error) {
+func (p *profileMessageTool) renderOutcome(callID, profile string, outcome ProfileMessageOutcome, transcripts []tools.Information) (tools.Result, error) {
 	if outcome.Err != nil {
-		return p.renderFailure(callID, profile, outcome.Err, append(append([]tools.Information(nil), transcripts...), outcome.worktreeInformation()...)...), nil
+		res := p.renderFailure(callID, profile, outcome.Err, append(append([]tools.Information(nil), transcripts...), outcome.worktreeInformation()...)...)
+		if wt := outcome.worktreeV2(); wt != nil {
+			res.Head = append(res.Head, tools.Information{Key: "worktree", Value: wt})
+		}
+		return res, nil
 	}
 	text, cut := cutUTF8(strings.TrimSpace(outcome.Text), int64(p.settings.ResultMaxBytes))
 	information := append([]tools.Information{{Key: "profile", Value: profile}}, transcripts...)
@@ -629,18 +671,91 @@ func (p *profileMessageTool) renderOutcome(callID, profile string, outcome Profi
 		information = append(information, tools.Information{Key: "truncated", Value: true})
 	}
 	information = append(information, outcome.worktreeInformation()...)
-	return tools.RenderToolResult(tools.ResultOptions{
-		ID:          callID,
-		Status:      tools.StatusOK,
-		Summary:     fmt.Sprintf("Profile %s answered", profile),
-		Information: information,
-		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	})
+	var head []tools.Information
+	if cut || outcome.Cut {
+		head = append(head, tools.Information{Key: "cut", Value: true})
+	}
+	if wt := outcome.worktreeV2(); wt != nil {
+		head = append(head, tools.Information{Key: "worktree", Value: wt})
+	}
+	return tools.Result{
+		Head: head,
+		Body: text,
+		Meta: tools.ToolMeta{
+			V:      1,
+			OK:     true,
+			Status: tools.StatusOK,
+			State:  "done",
+		},
+		V1: &tools.ResultOptions{
+			Status:      tools.StatusOK,
+			Summary:     fmt.Sprintf("Profile %s answered", profile),
+			Information: information,
+			Content:     &tools.Content{Encoding: "utf8", Text: text},
+		},
+	}, nil
 }
 
-func (p *profileMessageTool) renderFailure(callID, profile string, err error, information ...tools.Information) string {
-	code, message := p.failure(profile, err)
-	return tools.ExecutionError(callID, tools.StatusError, code, message, information...)
+func (p *profileMessageTool) renderFailure(callID, profile string, err error, information ...tools.Information) tools.Result {
+	code, message, v2Msg, retry, state := p.failureDetail(profile, err)
+	res := tools.ExecutionErrorResult(callID, tools.StatusError, code, message, information...)
+	res.Msg = v2Msg
+	res.Retry = retry
+	res.Meta.State = state
+	return res
+}
+
+func (p *profileMessageTool) failureDetail(profile string, err error) (code, message, v2Msg string, retry bool, state string) {
+	code, message = p.failure(profile, err)
+	state = "failed"
+	switch {
+	case errors.Is(err, ErrProfileSameTranscript):
+	case errors.Is(err, ErrProfileBusy):
+		retry = true
+		var busy *ProfileBusyError
+		var parts []string
+		if errors.As(err, &busy) {
+			if busy.HeldBy != "" {
+				parts = append(parts, "held by "+busy.HeldBy)
+			}
+			if busy.QueueFull > 0 {
+				parts = append(parts, fmt.Sprintf("queue full (%d)", busy.QueueFull))
+			}
+		}
+		v2Msg = strings.Join(parts, "; ")
+	case errors.Is(err, ErrProfileStopped):
+		state = "stopped"
+	case errors.Is(err, ErrProfileNoAnswer):
+	case errors.Is(err, ErrProfileChainTooLong):
+		v2Msg = fmt.Sprintf("max chain %d reached", p.settings.MaxChain)
+	case errors.Is(err, ErrRunTreeParentGone):
+	case errors.Is(err, ErrRunTreeLimit):
+		retry = true
+	case errors.Is(err, errProfileDepthExceeded):
+		v2Msg = fmt.Sprintf("max depth %d reached", p.maxDepth)
+	case errors.Is(err, ErrProfileCycle):
+	case errors.Is(err, ErrProfileTimeout), errors.Is(err, context.DeadlineExceeded):
+		retry = true
+		v2Msg = fmt.Sprintf("timed out after %d ms", p.settings.TimeoutMs)
+	case errors.Is(err, ErrRemoteLost):
+	default:
+		var remoteFailed *RemoteFailedError
+		if errors.As(err, &remoteFailed) {
+			retry = remoteFailed.Code == "remote_unavailable" || remoteFailed.Code == "remote_too_many_runs"
+			v2Msg = remoteFailed.Message
+			break
+		}
+		var trigger *ContextTriggerError
+		if errors.As(err, &trigger) {
+			v2Msg = fmt.Sprintf("%s: %s", trigger.Action, trigger.Reason)
+			break
+		}
+		var failed *ProfileFailedError
+		if errors.As(err, &failed) {
+			v2Msg = failed.Message
+		}
+	}
+	return code, message, v2Msg, retry, state
 }
 
 // failure names a message that did not end in an answer: the error code and its text.

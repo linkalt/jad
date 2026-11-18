@@ -281,7 +281,7 @@ func (f *remoteMessageFixture) send(t *testing.T, target string, block int64, ex
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
-	out, err := f.message.Execute(context.Background(), map[string]any{"profile": target, "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
+	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": target, "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestRemoteProfileMessageBusyAndTokenErrorsNeverContainTheToken(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, _ := tool.Execute(context.Background(), map[string]any{"profile": remoteTarget, "message": "x"}, tools.ExecutionContext{CallID: "c"})
+	result, _ := execToolText(tool, context.Background(), map[string]any{"profile": remoteTarget, "message": "x"}, tools.ExecutionContext{CallID: "c"})
 	if !strings.Contains(result, "did not accept this server's token") {
 		t.Fatalf("wrong token:\n%s", result)
 	}
