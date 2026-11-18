@@ -211,10 +211,21 @@ test('sanitizes projected ui, settings, and responseIds across fetchSession, fet
   assert.deepEqual(listed.value[0].messages?.[0].responseIds, ['resp-1', 'resp-2']);
 });
 
+// One complete admitted prepared-primary value shared by the saved-message readers and the live/replayed
+// input marker, so both ingress paths are held to the same expectation.
+const ADMITTED_PRIMARY_SETTINGS = Object.freeze({
+  version: 1,
+  scope: 'prepared_primary',
+  provider: 'openai',
+  model: 'qwen3:30b-a3b',
+  mode: 'plan',
+  reasoning: Object.freeze({effort: 'high'}),
+});
+
 test('saved-message readers keep the complete admitted primary pair on user rows only', async () => {
   requests.length = 0;
   responses.length = 0;
-  const admitted = {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'qwen3:30b-a3b', mode: 'plan', reasoning: {effort: 'high'}};
+  const admitted = ADMITTED_PRIMARY_SETTINGS;
   const wire = () => ({...admitted, reasoning: {...admitted.reasoning}, model_ref: 'secret-ref', model_path: '/etc/secret', raw: {x: 1}});
   const user = id => baseMessage({id, sender: 'user', ui: {turnId: 't-1'}, settings: wire()});
   const assistant = baseMessage({id: 'resp-p', sender: 'assistant', status: 'complete', ui: {turnId: 't-1'}, settings: wire()});
@@ -821,7 +832,7 @@ test('canonical settings keep an admitted provider/model pair on user rows only,
 });
 
 test('input markers carry the admitted pair through stream and replay, and drop it without proof', async () => {
-  const okSettings = primary({reasoning: {effort: 'high'}, mode: 'normal', model_ref: 'secret'});
+  const okSettings = {...ADMITTED_PRIMARY_SETTINGS, reasoning: {...ADMITTED_PRIMARY_SETTINGS.reasoning}, model_ref: 'secret'};
   const events = () => [
     {event: 'run', data: {turn_id: 't-set', started_at: '2026-01-01T00:00:00Z', status: 'running'}},
     {event: 'input', data: {turn_id: 't-set', has_message: true, message_id: 'session-user-o1', client_message_id: 'tok', settings: okSettings}},
@@ -837,7 +848,7 @@ test('input markers carry the admitted pair through stream and replay, and drop 
   ];
   const expected = [
     {turn_id: 't-set', has_message: true, message_id: 'session-user-o1', client_message_id: 'tok',
-      settings: {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'qwen3:30b-a3b', reasoning: {effort: 'high'}, mode: 'normal'}},
+      settings: ADMITTED_PRIMARY_SETTINGS},
     {turn_id: 't-set', has_message: false},
     {turn_id: 't-set', has_message: true},
     {turn_id: 't-set'},
