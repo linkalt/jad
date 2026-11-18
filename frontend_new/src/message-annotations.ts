@@ -31,6 +31,9 @@ export interface WebUiMessageSettingsReasoning {
 export interface WebUiMessageSettings {
   version: 1;
   scope: WebUiMessageSettingsScope;
+  /** Admitted primary selection; present only together with `model`, only under `prepared_primary`. */
+  provider?: string;
+  model?: string;
   reasoning?: WebUiMessageSettingsReasoning;
   mode?: WebUiMessageSettingsMode;
 }
@@ -44,6 +47,8 @@ export interface RunInputAcceptedEvent {
   has_message?: boolean;
   message_id?: string;
   client_message_id?: string;
+  /** Admitted primary provider/model of the accepted visible user row; absent unless the marker proves it. */
+  settings?: WebUiMessageSettings;
 }
 
 /**
@@ -182,19 +187,57 @@ export function parseMessageUI(value: unknown): WebUiMessageUI | undefined {
   };
 }
 
+const PROVIDER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const MODEL_CHARS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+:/-]{0,255}$/;
+const EFFORT_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const MODEL_URI_PREFIX_PATTERN = /^(?:file|https?):/i;
+
+function isWireProvider(value: unknown): value is string {
+  return typeof value === 'string' && PROVIDER_PATTERN.test(value);
+}
+
+/** Mirrors the Go codec's `validMetaModel`: namespaced IDs and tags pass; paths, drive paths and URIs do not. */
+function isWireModel(value: unknown): value is string {
+  if (typeof value !== 'string' || !MODEL_CHARS_PATTERN.test(value)) {
+    return false;
+  }
+  if (value.includes(':/') || MODEL_URI_PREFIX_PATTERN.test(value)) {
+    return false;
+  }
+  return value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
+}
+
 /**
  * Sanitizes projected `settings` (`version: 1`, `scope: 'requested' | 'prepared_primary'`)
  * and explicitly constructs allowlisted fields so unknown/private fields are never retained.
+ * With `allowPrimary`, a complete valid provider/model pair under `prepared_primary` is also kept,
+ * and then the effort must be a wire-safe token; a partial or invalid pair is dropped as a pair only.
  */
-export function parseMessageSettings(value: unknown): WebUiMessageSettings | undefined {
+export function parseMessageSettings(
+  value: unknown,
+  allowPrimary = false,
+): WebUiMessageSettings | undefined {
   if (!isRecord(value) || value.version !== 1 || !isMessageSettingsScope(value.scope)) {
     return undefined;
   }
   const mode = isMessageSettingsMode(value.mode) ? value.mode : undefined;
-  const effort = isRecord(value.reasoning) ? nonemptyString(value.reasoning.effort) : undefined;
+  let effort = isRecord(value.reasoning) ? nonemptyString(value.reasoning.effort) : undefined;
+  let pair: {provider: string; model: string} | undefined;
+  if (
+    allowPrimary &&
+    value.scope === 'prepared_primary' &&
+    isWireProvider(value.provider) &&
+    isWireModel(value.model)
+  ) {
+    pair = {provider: value.provider, model: value.model};
+    if (effort !== undefined && !EFFORT_PATTERN.test(effort)) {
+      effort = undefined;
+    }
+  }
   return {
     version: 1,
     scope: value.scope,
+    ...(pair === undefined ? {} : pair),
     ...(effort === undefined ? {} : {reasoning: {effort}}),
     ...(mode === undefined ? {} : {mode}),
   };
@@ -289,7 +332,7 @@ export function withCurrentDelivery<T extends {deliveredAt?: string}>(
 export function sanitizeMessageAnnotations<T extends object>(message: T): T {
   const record = message as Record<string, unknown>;
   const ui = parseMessageUI(record.ui);
-  const settings = parseMessageSettings(record.settings);
+  const settings = parseMessageSettings(record.settings, record.sender === 'user');
   const responseIds = parseMessageResponseIds(record.responseIds);
   // Only a finished assistant message can carry the whole-turn proof; anywhere else the claim is absent.
   const deliveredAt =
@@ -340,12 +383,18 @@ export function parseRunInputAcceptedEvent(value: unknown): RunInputAcceptedEven
   if (turnId === undefined) {
     return undefined;
   }
+  const identity = extractMessageIdentity(value);
+  const settings =
+    identity.has_message === true && identity.message_id !== undefined
+      ? parseMessageSettings(value.settings, true)
+      : undefined;
   return {
     turn_id: turnId,
-    ...extractMessageIdentity(value),
+    ...identity,
     ...(isValidClientMessageId(value.client_message_id)
       ? {client_message_id: value.client_message_id}
       : {}),
+    ...(settings?.provider === undefined ? {} : {settings}),
   };
 }
 

@@ -751,3 +751,85 @@ test('input event with missing or non-boolean has_message never trusts message_i
   assert.equal('has_message' in seen[1], false);
   assert.equal('message_id' in seen[1], false);
 });
+
+const primary = (extra = {}) => ({version: 1, scope: 'prepared_primary', provider: 'openai', model: 'qwen3:30b-a3b', ...extra});
+
+test('canonical settings keep an admitted provider/model pair on user rows only, atomically', () => {
+  const user = overrides => sanitizeMessageAnnotations(baseMessage({sender: 'user', settings: primary(overrides)})).settings;
+  assert.deepEqual(user(), {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'qwen3:30b-a3b'});
+  assert.equal(user({model: 'org/team/m+1.2_x:tag'}).model, 'org/team/m+1.2_x:tag');
+  assert.equal(user({provider: 'a'.repeat(64)}).provider, 'a'.repeat(64));
+  assert.equal(user({model: 'a'.repeat(256)}).model, 'a'.repeat(256));
+  // Effort: bounded token kept (including none); bad effort omitted alone.
+  assert.deepEqual(user({reasoning: {effort: 'none'}, mode: 'plan'}).reasoning, {effort: 'none'});
+  assert.equal(user({reasoning: {effort: 'x'.repeat(64)}}).reasoning.effort, 'x'.repeat(64));
+  for (const bad of ['x'.repeat(65), 'a b', 'é', 'a/b']) {
+    const got = user({reasoning: {effort: bad}, mode: 'plan'});
+    assert.equal('reasoning' in got, false, bad);
+    assert.equal(got.model, 'qwen3:30b-a3b');
+    assert.equal(got.mode, 'plan');
+  }
+  // Invalid or partial pair is dropped as a pair; scope, mode and legacy effort survive.
+  const badModels = ['a'.repeat(257), '/abs', 'a//b', 'a/./b', 'a/../b', 'a/', 'C:/x', 'a:/x', 'FILE:x', 'Http:x', 'https:x', '-x', 'a b', 'é', ''];
+  for (const model of badModels) {
+    const got = user({model, mode: 'plan', reasoning: {effort: 'x'.repeat(65)}});
+    assert.equal('provider' in got || 'model' in got, false, model);
+    assert.deepEqual(got, {version: 1, scope: 'prepared_primary', mode: 'plan', reasoning: {effort: 'x'.repeat(65)}});
+  }
+  for (const provider of ['a'.repeat(65), '', '-a', 'a/b', 'a b', 'é', 5]) {
+    assert.equal('provider' in user({provider}), false, String(provider));
+    assert.equal('model' in user({provider}), false);
+  }
+  assert.equal('model' in sanitizeMessageAnnotations(baseMessage({settings: {...primary(), model: undefined}})).settings, false);
+  assert.equal('provider' in user({provider: undefined}), false);
+  // Wrong scope and non-user roles never carry the pair.
+  assert.equal('model' in user({scope: 'requested'}), false);
+  for (const sender of ['assistant', 'system', undefined]) {
+    const got = sanitizeMessageAnnotations(baseMessage({sender, settings: primary({reasoning: {effort: 'x'.repeat(65)}})})).settings;
+    assert.deepEqual(got, {version: 1, scope: 'prepared_primary', reasoning: {effort: 'x'.repeat(65)}});
+  }
+  // Private fields are still withheld.
+  const leaked = user({model_ref: 'secret', profile: 'p', reasoning: {effort: 'high', provider: 'x'}});
+  assert.deepEqual(Object.keys(leaked).sort(), ['model', 'provider', 'reasoning', 'scope', 'version']);
+  assert.deepEqual(leaked.reasoning, {effort: 'high'});
+});
+
+test('input markers carry the admitted pair through stream and replay, and drop it without proof', async () => {
+  const okSettings = primary({reasoning: {effort: 'high'}, mode: 'normal', model_ref: 'secret'});
+  const events = () => [
+    {event: 'run', data: {turn_id: 't-set', started_at: '2026-01-01T00:00:00Z', status: 'running'}},
+    {event: 'input', data: {turn_id: 't-set', has_message: true, message_id: 'session-user-o1', client_message_id: 'tok', settings: okSettings}},
+    {event: 'input', data: {turn_id: 't-set', has_message: false, message_id: 'session-user-o2', settings: primary()}},
+    {event: 'input', data: {turn_id: 't-set', has_message: true, settings: primary()}},
+    {event: 'input', data: {turn_id: 't-set', message_id: 'session-user-o3', settings: primary()}},
+    {event: 'input', data: {turn_id: 't-set', has_message: true, message_id: 'session-user-o4', settings: primary({model: 'file:x'})}},
+    {event: 'input', data: {turn_id: 't-set', has_message: true, message_id: 'session-user-o5', settings: primary({scope: 'requested'})}},
+    {event: 'input', data: {turn_id: 't-set', has_message: true, message_id: 'session-user-o6', settings: {version: 1, scope: 'prepared_primary', model: 'm'}}},
+    {event: 'input', data: {turn_id: 't-set', has_message: true, message_id: 'session-user-o7', settings: primary({reasoning: {effort: 'x'.repeat(65)}})}},
+    {event: 'input', data: {turn_id: 't-set', has_message: true, message_id: 'session-user-o8', settings: 'bad'}},
+    {event: 'done', data: {}},
+  ];
+  const expected = [
+    {turn_id: 't-set', has_message: true, message_id: 'session-user-o1', client_message_id: 'tok',
+      settings: {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'qwen3:30b-a3b', reasoning: {effort: 'high'}, mode: 'normal'}},
+    {turn_id: 't-set', has_message: false},
+    {turn_id: 't-set', has_message: true},
+    {turn_id: 't-set'},
+    {turn_id: 't-set', has_message: true, message_id: 'session-user-o4'},
+    {turn_id: 't-set', has_message: true, message_id: 'session-user-o5'},
+    {turn_id: 't-set', has_message: true, message_id: 'session-user-o6'},
+    {turn_id: 't-set', has_message: true, message_id: 'session-user-o7',
+      settings: {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'qwen3:30b-a3b'}},
+    {turn_id: 't-set', has_message: true, message_id: 'session-user-o8'},
+  ];
+  requests.length = 0;
+  responses.length = 0;
+  responses.push(streamResponse(events()), streamResponse(events()));
+  const streamed = [];
+  await streamSessionRun('s1', 'hi', {onInputAccepted: ev => streamed.push(ev)});
+  const attached = [];
+  await attachSessionRun('s1', {onInputAccepted: ev => attached.push(ev)});
+  assert.deepEqual(streamed, expected);
+  assert.deepEqual(attached, expected);
+  assert.equal('model_ref' in streamed[0].settings, false);
+});
