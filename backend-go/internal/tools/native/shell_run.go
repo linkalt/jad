@@ -78,6 +78,9 @@ type shellProgram struct {
 	setting string
 	// failureSuggestion is advice added to a non-zero exit, when the caller knows a likely cause.
 	failureSuggestion string
+	// suggestionExitCodes gates failureSuggestion to listed exit codes when non-nil; nil advises
+	// on any known non-zero exit, and a non-nil empty slice turns the suggestion off.
+	suggestionExitCodes []int
 	// subject names what ran in summaries ("Command" when empty).
 	subject string
 }
@@ -552,12 +555,22 @@ func renderBashExecutionResult(callID, cwd, shell string, timeoutMs int64, resul
 		if result.hasExitCode && (result.exitCode == 126 || result.exitCode == 127) {
 			fields = append(fields, tools.Information{Key: "hint", Value: "exit code 127 means the command was not found; 126 means it is not executable"})
 		}
-		if program != nil && program.failureSuggestion != "" {
+		if shouldSuggestWrongLang(program, result) {
 			fields = append(fields, tools.Information{Key: "suggestion", Value: program.failureSuggestion})
 		}
 		return render(tools.StatusError, subject+" exited with "+exitCode, fields...)
 	}
 	return render(tools.StatusOK, fmt.Sprintf("%s completed in %d ms", subject, result.durationMs))
+}
+
+func shouldSuggestWrongLang(program *shellProgram, result bashChildResult) bool {
+	if program == nil || program.failureSuggestion == "" || !result.hasExitCode {
+		return false
+	}
+	if program.suggestionExitCodes == nil {
+		return true
+	}
+	return slices.Contains(program.suggestionExitCodes, result.exitCode)
 }
 
 // prependEnvironmentList sets name to dir followed by the list separator and the value name

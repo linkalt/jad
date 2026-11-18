@@ -213,6 +213,10 @@ hint: the complete output is in .bash-output/bash-c1.stdout.log; read or grep it
   will surface as `nonzero_exit` — read `exit_code` in that case.
 * Exit codes 126/127 get a hint (`command not found or not executable`), the most common recoverable
   mistake.
+* For `exec`'s shared non-zero child renderer (T-032), the default-language suggestion ("ran as lang=…, the
+  default when lang is omitted") is emitted only when the child exited with a known exit code matching the
+  runner's `tools.native.exec.runners.<name>.lang_mismatch_exit_codes` (nil/absent advises on any known
+  non-zero exit; `[]` disables it), leaving the 126/127 hint independent.
 * Suggestions stay operational: for a timeout, raise `timeout_ms`/`max_timeout_ms` or narrow the
   command; for a missing shell, point at `tools.native.bash.shell`.
 

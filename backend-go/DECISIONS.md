@@ -6261,3 +6261,12 @@ Setting `tools.native.async.min_block_ms`. The runtime and settings were deliver
 - **Compatibility.** The model-facing tool text is unchanged on purpose. Changing a `block_ms` description would change the published definitions of four tools, the installed definition files that must match them, and the catalog and run-baseline pins. The floor is documented in the settings schema and in `design_async_manager.md` §6.1 and §11 instead.
 - **Accepted limitation.** A model is not told about the floor in the tool description; it is applied by the backend.
 - **Gap log.** None open.
+
+## `exec` default-language suggestion gated by `lang_mismatch_exit_codes` (T-032, Go, 2026-11-18)
+
+When `exec` runs `default_lang` and exits non-zero, the default-language suggestion (`ran as lang=<name>, the default when lang is omitted; ...`) is now gated on known exit codes that indicate code written for another interpreter rather than attached to every non-zero exit.
+
+- **Runner setting.** `tools.native.exec.runners.<name>.lang_mismatch_exit_codes` is a list of exit codes (`1..255`). Absent or top-level `null` yields `nil` (advise on any known non-zero exit); `[]` yields a non-nil empty slice (never advise); populated lists advise only on listed exit codes. String, fractional, boolean, null, or out-of-range array elements are rejected in both the loader (`configSafeInteger` with `int` bounds check) and `sample/schemes/setting.schema.json`.
+- **Built-in defaults and replacement.** Built-ins: `bash` and `sh` `[2, 127]`; `python`, `node`, `ts`, `deno`, `ruby`, `lua`, and `r` `[1]`; `perl` and `php` `[255]`. Configured runners replace the built-in struct whole, so a replacement omitting `lang_mismatch_exit_codes` keeps `nil` rather than inheriting the built-in list. Profile own-toolsets still refuse `runners`.
+- **Execution and rendering.** `planExecCode` copies `LangMismatchExitCodes` onto `shellProgram.suggestionExitCodes` when the resolved canonical runner equals `DefaultLang` (preserving nil vs. empty and treating aliases/explicit canonical names of `DefaultLang` uniformly). `renderBashExecutionResult` adds `suggestion` only when `result.hasExitCode` is true and the exit code matches (or the list is `nil`). Unknown exits (`!hasExitCode`), non-default runners, `status`, `error_code`, `exit_code`, output, and the independent `126`/`127` hint are unchanged.
+- **Gap log.** None open.

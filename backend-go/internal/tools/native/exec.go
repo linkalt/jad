@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -663,14 +664,18 @@ func planExecCode(arguments map[string]any, settings sessionfs.NativeExecSetting
 	// A call without lang was given the default, so a failure may mean the code was
 	// written for another interpreter (a model that assumes Python sends Python).
 	failureSuggestion := ""
+	var suggestionExitCodes []int
 	if name == settings.DefaultLang {
 		failureSuggestion = defaultLangSuggestion(name, settings.LangNames)
+		if lang.LangMismatchExitCodes != nil {
+			suggestionExitCodes = slices.Clone(lang.LangMismatchExitCodes)
+		}
 	}
 	return execPlan{
 		label:    shellLabel(execAsync, code),
 		langName: name,
 		lang:     lang,
-		program:  shellProgram{name: name, setting: "tools.native.exec.runners." + name + ".argv", failureSuggestion: failureSuggestion},
+		program:  shellProgram{name: name, setting: "tools.native.exec.runners." + name + ".argv", failureSuggestion: failureSuggestion, suggestionExitCodes: suggestionExitCodes},
 		code:     code,
 		stdin:    stdin,
 		callID:   callID,

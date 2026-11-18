@@ -1256,6 +1256,15 @@
                         "minLength": 1,
                         "maxLength": 65536,
                         "description": "A standby shim of your own, for an interpreter without a built-in one. It stands in for {code} (mode arg) or is written to {file} (mode file), and must: read the call's code from fd 3 to its end and close fd 3; exit at once with no output when the code is empty; when it cannot run the code exactly as the runner's argv would (for example a syntax error), write F to fd 4 and exit with no output, and the call then runs in a fresh interpreter; otherwise write R to fd 4, close it, and run the code. Standard input, output and error, the working directory, the environment and $JAD_RESULT are the call's. Not with mode stdin or standby."
+                      },
+                      "lang_mismatch_exit_codes": {
+                        "type": ["array", "null"],
+                        "items": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 255
+                        },
+                        "description": "Exit codes that trigger the default-language suggestion when this runner is default_lang and exits non-zero. Absent or null advises on any known non-zero exit; [] turns the suggestion off. Built-ins: bash and sh [2, 127]; python, node, ts, deno, ruby, lua and r [1]; perl and php [255]. A configured runner that replaces a built-in without setting this key does not inherit its built-in list."
                       }
                     },
                     "additionalProperties": false

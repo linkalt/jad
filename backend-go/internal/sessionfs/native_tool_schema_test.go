@@ -136,6 +136,17 @@ func TestNativeToolSchemasAgreeWithTheLoader(t *testing.T) {
 		{"code_context max_list_bytes string", "code_context", `{"max_list_bytes":"16384"}`, false},
 		{"code_context max_list_bytes boolean", "code_context", `{"max_list_bytes":true}`, false},
 		{"code_context max_list_bytes fractional", "code_context", `{"max_list_bytes":1.5}`, false},
+		{"exec runner lang_mismatch_exit_codes null", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":null}}}`, true},
+		{"exec runner lang_mismatch_exit_codes empty", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[]}}}`, true},
+		{"exec runner lang_mismatch_exit_codes bounds", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[1,255]}}}`, true},
+		{"exec runner lang_mismatch_exit_codes not array", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":"2"}}}`, false},
+		{"exec runner lang_mismatch_exit_codes string item", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":["2"]}}}`, false},
+		{"exec runner lang_mismatch_exit_codes fraction item", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[1.5]}}}`, false},
+		{"exec runner lang_mismatch_exit_codes bool item", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[true]}}}`, false},
+		{"exec runner lang_mismatch_exit_codes null item", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[null]}}}`, false},
+		{"exec runner lang_mismatch_exit_codes zero", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[0]}}}`, false},
+		{"exec runner lang_mismatch_exit_codes negative", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[-1]}}}`, false},
+		{"exec runner lang_mismatch_exit_codes over 255", "exec", `{"runners":{"x":{"argv":["x","{code}"],"lang_mismatch_exit_codes":[256]}}}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

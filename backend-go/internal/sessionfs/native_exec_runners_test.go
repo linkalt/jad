@@ -1,6 +1,7 @@
 package sessionfs
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -197,5 +198,77 @@ func TestExecRunnersAddPHPLuaDenoAndR(t *testing.T) {
 	}
 	if exec.Langs["r"].Aliases[0] != "rscript" {
 		t.Errorf("r aliases = %v", exec.Langs["r"].Aliases)
+	}
+}
+
+func TestExecRunnersLangMismatchExitCodesDefaultsAndConfig(t *testing.T) {
+	config, err := loadSetting(t, nativeTools(map[string]any{"exec": map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDefaults := map[string][]int{
+		"bash":   {2, 127},
+		"sh":     {2, 127},
+		"python": {1},
+		"node":   {1},
+		"ts":     {1},
+		"deno":   {1},
+		"ruby":   {1},
+		"lua":    {1},
+		"r":      {1},
+		"perl":   {255},
+		"php":    {255},
+	}
+	for name, want := range wantDefaults {
+		if got := config.NativeExec.Langs[name].LangMismatchExitCodes; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: LangMismatchExitCodes = %#v, want %#v", name, got, want)
+		}
+	}
+
+	custom, err := loadSetting(t, nativeTools(map[string]any{"exec": map[string]any{
+		"runners": map[string]any{
+			"bash":   map[string]any{"argv": []any{"bash", "-c", "{code}"}},
+			"python": map[string]any{"argv": []any{"python3", "-c", "{code}"}, "lang_mismatch_exit_codes": nil},
+			"none":   map[string]any{"argv": []any{"sh", "-c", "{code}"}, "lang_mismatch_exit_codes": []any{}},
+			"listed": map[string]any{"argv": []any{"sh", "-c", "{code}"}, "lang_mismatch_exit_codes": []any{1, 255}},
+		},
+	}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	langs := custom.NativeExec.Langs
+	if langs["bash"].LangMismatchExitCodes != nil {
+		t.Errorf("replaced bash without key = %#v, want nil (must not inherit built-in)", langs["bash"].LangMismatchExitCodes)
+	}
+	if langs["python"].LangMismatchExitCodes != nil {
+		t.Errorf("explicit null = %#v, want nil", langs["python"].LangMismatchExitCodes)
+	}
+	if langs["none"].LangMismatchExitCodes == nil || len(langs["none"].LangMismatchExitCodes) != 0 {
+		t.Errorf("explicit empty = %#v, want non-nil empty slice", langs["none"].LangMismatchExitCodes)
+	}
+	if !reflect.DeepEqual(langs["listed"].LangMismatchExitCodes, []int{1, 255}) {
+		t.Errorf("listed = %#v, want [1 255]", langs["listed"].LangMismatchExitCodes)
+	}
+
+	for name, value := range map[string]any{
+		"not array":     "2",
+		"object":        map[string]any{},
+		"string item":   []any{"2"},
+		"fraction item": []any{1.5},
+		"bool item":     []any{true},
+		"null item":     []any{nil},
+		"zero":          []any{0},
+		"negative":      []any{-1},
+		"over 255":      []any{256},
+		"over safe int": []any{float64(9007199254740992)},
+	} {
+		_, err := loadSetting(t, nativeTools(map[string]any{"exec": map[string]any{
+			"runners": map[string]any{
+				"x": map[string]any{"argv": []any{"x", "{code}"}, "lang_mismatch_exit_codes": value},
+			},
+		}}))
+		if err == nil || !strings.Contains(err.Error(), "tools.native.exec.runners.x.lang_mismatch_exit_codes") {
+			t.Errorf("%s: err = %v, want lang_mismatch_exit_codes error", name, err)
+		}
 	}
 }

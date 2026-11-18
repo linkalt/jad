@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"math"
 	"regexp"
 	"strings"
 )
@@ -73,6 +74,8 @@ const (
 	nativeExecCodePlaceholder     = "{code}"
 	nativeExecTemplatePlaceholder = "{template}"
 	maxNativeExecArgv             = 32
+	minNativeExecExitCode         = int64(1)
+	maxNativeExecExitCode         = int64(255)
 )
 
 var (
@@ -82,7 +85,7 @@ var (
 		"standby_idle_ms", "standby_max", "standby_pool",
 	}
 	nativeExecKeys     = append(append([]string{}, nativeBashStyleKeys...), nativeExecOwnKeys...)
-	nativeExecLangKeys = []string{"aliases", "argv", "ext", "lib_env", "mode", "standby", "standby_code", "template"}
+	nativeExecLangKeys = []string{"aliases", "argv", "ext", "lang_mismatch_exit_codes", "lib_env", "mode", "standby", "standby_code", "template"}
 
 	nativeExecTemplates = []string{NativeExecTemplateJS, NativeExecTemplatePython, NativeExecTemplateRuby, NativeExecTemplatePerl, NativeExecTemplatePHP, NativeExecTemplateLua, NativeExecTemplateR, NativeExecTemplateDeno}
 	// nativeExecTemplateOutsideArgv names how a template that is not in argv is found.
@@ -121,6 +124,10 @@ type NativeExecLang struct {
 	// its interpreter. The shim takes the place of {code} (mode arg) or is the {file} (mode file).
 	Standby     string
 	StandbyCode string
+	// LangMismatchExitCodes lists the exit codes that suggest the code was written for another
+	// interpreter when this runner is the default. nil means unset (advise on any known non-zero
+	// exit); a non-nil empty slice turns the suggestion off.
+	LangMismatchExitCodes []int
 }
 
 // NativeExecSettings holds the normalized settings of native.exec. Child is how its
@@ -175,17 +182,17 @@ func (s NativeExecSettings) ReadOnlyEnforced() bool {
 func defaultNativeExecLangs() ([]string, map[string]NativeExecLang) {
 	names := []string{"python", "node", "bash", "sh", "ruby", "perl", "ts", "php", "lua", "deno", "r"}
 	return names, map[string]NativeExecLang{
-		"python": {Argv: []string{"python3", "-c", "{code}"}, Mode: NativeExecModeArg, Ext: ".py", Aliases: []string{"python3", "py"}, LibEnv: "PYTHONPATH", Template: NativeExecTemplatePython, Standby: NativeExecStandbyPython},
-		"node":   {Argv: []string{"node", "-r", "{template}", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".js", Aliases: []string{"nodejs", "js", "javascript"}, LibEnv: "NODE_PATH", Template: NativeExecTemplateJS, Standby: NativeExecStandbyJS},
-		"bash":   {Argv: []string{"bash", "-c", "{code}", "exec"}, Mode: NativeExecModeArg, Ext: ".sh", Aliases: []string{"shell"}, LibEnv: "PATH"},
-		"sh":     {Argv: []string{"sh", "-c", "{code}", "exec"}, Mode: NativeExecModeArg, Ext: ".sh", Aliases: []string{}, LibEnv: "PATH"},
-		"ruby":   {Argv: []string{"ruby", "-r", "{template}", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".rb", Aliases: []string{"rb"}, LibEnv: "RUBYLIB", Template: NativeExecTemplateRuby, Standby: NativeExecStandbyRuby},
-		"perl":   {Argv: []string{"perl", "-MJadFn", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".pl", Aliases: []string{}, LibEnv: "PERL5LIB", Template: NativeExecTemplatePerl},
-		"ts":     {Argv: []string{"bun", "--no-install", "--preload", "{template}", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".ts", Aliases: []string{"typescript", "bun"}, LibEnv: "NODE_PATH", Template: NativeExecTemplateJS},
-		"php":    {Argv: []string{"php", "-d", "auto_prepend_file={template}", "{file}"}, Mode: NativeExecModeFile, Ext: ".php", Aliases: []string{}, Template: NativeExecTemplatePHP, Standby: NativeExecStandbyPipe},
-		"lua":    {Argv: []string{"lua", "-e", "dofile[[{template}]]", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".lua", Aliases: []string{}, Template: NativeExecTemplateLua},
-		"deno":   {Argv: []string{"deno", "run", "--allow-all", "--preload", "{template}", "{file}"}, Mode: NativeExecModeFile, Ext: ".ts", Aliases: []string{}, Template: NativeExecTemplateDeno, Standby: NativeExecStandbyPipe},
-		"r":      {Argv: []string{"Rscript", "{file}"}, Mode: NativeExecModeFile, Ext: ".R", Aliases: []string{"rscript"}, Template: NativeExecTemplateR, Standby: NativeExecStandbyPipe},
+		"python": {Argv: []string{"python3", "-c", "{code}"}, Mode: NativeExecModeArg, Ext: ".py", Aliases: []string{"python3", "py"}, LibEnv: "PYTHONPATH", Template: NativeExecTemplatePython, Standby: NativeExecStandbyPython, LangMismatchExitCodes: []int{1}},
+		"node":   {Argv: []string{"node", "-r", "{template}", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".js", Aliases: []string{"nodejs", "js", "javascript"}, LibEnv: "NODE_PATH", Template: NativeExecTemplateJS, Standby: NativeExecStandbyJS, LangMismatchExitCodes: []int{1}},
+		"bash":   {Argv: []string{"bash", "-c", "{code}", "exec"}, Mode: NativeExecModeArg, Ext: ".sh", Aliases: []string{"shell"}, LibEnv: "PATH", LangMismatchExitCodes: []int{2, 127}},
+		"sh":     {Argv: []string{"sh", "-c", "{code}", "exec"}, Mode: NativeExecModeArg, Ext: ".sh", Aliases: []string{}, LibEnv: "PATH", LangMismatchExitCodes: []int{2, 127}},
+		"ruby":   {Argv: []string{"ruby", "-r", "{template}", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".rb", Aliases: []string{"rb"}, LibEnv: "RUBYLIB", Template: NativeExecTemplateRuby, Standby: NativeExecStandbyRuby, LangMismatchExitCodes: []int{1}},
+		"perl":   {Argv: []string{"perl", "-MJadFn", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".pl", Aliases: []string{}, LibEnv: "PERL5LIB", Template: NativeExecTemplatePerl, LangMismatchExitCodes: []int{255}},
+		"ts":     {Argv: []string{"bun", "--no-install", "--preload", "{template}", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".ts", Aliases: []string{"typescript", "bun"}, LibEnv: "NODE_PATH", Template: NativeExecTemplateJS, LangMismatchExitCodes: []int{1}},
+		"php":    {Argv: []string{"php", "-d", "auto_prepend_file={template}", "{file}"}, Mode: NativeExecModeFile, Ext: ".php", Aliases: []string{}, Template: NativeExecTemplatePHP, Standby: NativeExecStandbyPipe, LangMismatchExitCodes: []int{255}},
+		"lua":    {Argv: []string{"lua", "-e", "dofile[[{template}]]", "-e", "{code}"}, Mode: NativeExecModeArg, Ext: ".lua", Aliases: []string{}, Template: NativeExecTemplateLua, LangMismatchExitCodes: []int{1}},
+		"deno":   {Argv: []string{"deno", "run", "--allow-all", "--preload", "{template}", "{file}"}, Mode: NativeExecModeFile, Ext: ".ts", Aliases: []string{}, Template: NativeExecTemplateDeno, Standby: NativeExecStandbyPipe, LangMismatchExitCodes: []int{1}},
+		"r":      {Argv: []string{"Rscript", "{file}"}, Mode: NativeExecModeFile, Ext: ".R", Aliases: []string{"rscript"}, Template: NativeExecTemplateR, Standby: NativeExecStandbyPipe, LangMismatchExitCodes: []int{1}},
 	}
 }
 
@@ -442,6 +449,21 @@ func normalizeNativeExecLang(raw json.RawMessage, path string) (NativeExecLang, 
 			}
 			lang.Aliases = append(lang.Aliases, alias)
 		}
+	}
+	if value, present := nullableField(fields, "lang_mismatch_exit_codes"); present {
+		var rawCodes []json.RawMessage
+		if json.Unmarshal(value, &rawCodes) != nil || rawCodes == nil {
+			return NativeExecLang{}, configError("%s.lang_mismatch_exit_codes must be an array of exit codes (%d to %d)", path, minNativeExecExitCode, maxNativeExecExitCode)
+		}
+		codes := make([]int, 0, len(rawCodes))
+		for index, item := range rawCodes {
+			code, ok := configSafeInteger(item)
+			if !ok || code < minNativeExecExitCode || code > maxNativeExecExitCode || code < int64(math.MinInt) || code > int64(math.MaxInt) {
+				return NativeExecLang{}, configError("%s.lang_mismatch_exit_codes[%d] must be a safe integer between %d and %d", path, index, minNativeExecExitCode, maxNativeExecExitCode)
+			}
+			codes = append(codes, int(code))
+		}
+		lang.LangMismatchExitCodes = codes
 	}
 	return lang, nil
 }

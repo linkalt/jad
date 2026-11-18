@@ -16,7 +16,16 @@ import (
 // built-in runners exactly as configured, with the test's own child settings.
 func builtinExecSettings(t *testing.T, root string) sessionfs.NativeExecSettings {
 	t.Helper()
-	fixture := layouttest.Write(t, layouttest.Spec{Native: map[string]any{"exec": map[string]any{}}})
+	return builtinExecSettingsWithDefault(t, root, "")
+}
+
+func builtinExecSettingsWithDefault(t *testing.T, root, defaultLang string) sessionfs.NativeExecSettings {
+	t.Helper()
+	execCfg := map[string]any{}
+	if defaultLang != "" {
+		execCfg["default_lang"] = defaultLang
+	}
+	fixture := layouttest.Write(t, layouttest.Spec{Native: map[string]any{"exec": execCfg}})
 	loaded, err := sessionfs.Load(sessionfs.LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
 	if err != nil {
 		t.Fatal(err)
@@ -199,4 +208,55 @@ var execScratchPath = regexp.MustCompile(regexp.QuoteMeta(os.TempDir()) + `/exec
 // execScratchFree hides the per-call scratch directory a file runner's messages name.
 func execScratchFree(rendered string) string {
 	return execScratchPath.ReplaceAllString(rendered, "<scratch>")
+}
+
+// TestExecBuiltinRunnersMismatchExitCodes confirms each built-in runner's default
+// lang_mismatch_exit_codes against its real interpreter through the production config and catalog
+// entry points with harmless wrong-language code and omitted lang.
+func TestExecBuiltinRunnersMismatchExitCodes(t *testing.T) {
+	cases := []struct {
+		name         string
+		lang         string
+		interpreters []string
+		code         string
+		wantExit     string
+	}{
+		{"bash/syntax_2", "bash", []string{"bash"}, "print(1)", "2"},
+		{"bash/not_found_127", "bash", []string{"bash"}, "const x = 1", "127"},
+		{"sh/syntax_2", "sh", []string{"bash", "sh"}, "print(1)", "2"},
+		{"sh/not_found_127", "sh", []string{"bash", "sh"}, "const x = 1", "127"},
+		{"python", "python", []string{"bash", "python3"}, "echo hello", "1"},
+		{"node", "node", []string{"bash", "node"}, "def f(): pass", "1"},
+		{"ts", "ts", []string{"bash", "bun"}, "def f(): pass", "1"},
+		{"deno", "deno", []string{"bash", "deno"}, "def f(): pass", "1"},
+		{"ruby", "ruby", []string{"bash", "ruby"}, "const x = 1", "1"},
+		{"lua", "lua", []string{"bash", "lua"}, "def f(): pass", "1"},
+		{"r", "r", []string{"bash", "Rscript"}, "def f(): pass", "1"},
+		{"perl", "perl", []string{"bash", "perl"}, "def f(): pass", "255"},
+		{"php", "php", []string{"bash", "php"}, "<?php def f(): pass", "255"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requireInterpreters(t, tc.interpreters...)
+			isolateStandbyPool(t)
+			root := t.TempDir()
+			settings := builtinExecSettingsWithDefault(t, root, tc.lang)
+			args, err := json.Marshal(map[string]any{"code": tc.code})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := callExecThroughTheCatalog(t, root, settings, string(args))
+			if !strings.Contains(got, `"status":"error"`) || execField(got, "error_code") != "nonzero_exit" {
+				t.Fatalf("result = %s", got)
+			}
+			if exitCode := execField(got, "exit_code"); exitCode != tc.wantExit {
+				t.Fatalf("exit_code = %q, want %q\n%s", exitCode, tc.wantExit, got)
+			}
+			wantPrefix := "ran as lang=" + tc.lang + ", the default when lang is omitted;"
+			if suggestion := execField(got, "suggestion"); !strings.HasPrefix(suggestion, wantPrefix) {
+				t.Fatalf("suggestion = %q, want prefix %q\n%s", suggestion, wantPrefix, got)
+			}
+			t.Logf("confirmed runner=%s executable=%s exit_code=%s suggestion=present", tc.lang, tc.interpreters[len(tc.interpreters)-1], tc.wantExit)
+		})
+	}
 }
