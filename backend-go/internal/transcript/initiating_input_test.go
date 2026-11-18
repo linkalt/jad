@@ -2,7 +2,6 @@ package transcript
 
 import (
 	"bytes"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -344,39 +343,60 @@ func TestLegacyAndSteerAppendsKeepTheirLastOffsetAndReportNoSettings(t *testing.
 	}
 }
 
-// The facts are copied before the append waits for the store lock, so a caller that reuses its
-// structs meanwhile cannot change what is written or reported.
-func TestInitiatingAppendCopiesTheFactsBeforeTheLockWait(t *testing.T) {
-	journal, store := policyStore(t, false)
-	offer := *initPrepared
-	requested := *initRequested
-	ui := *policyUIFacts
-	store.mu.Lock()
-	done := make(chan InputAppendResult, 1)
-	go func() {
-		result, _ := store.AppendInitiatingInputItemsWithMeta(initPrefs, InputMeta{Settings: &requested, UI: &ui}, &offer, initFirst)
-		done <- result
-	}()
-	// The goroutine copies the facts before it blocks on the lock; reuse the structs only
-	// after it had the chance to run.
-	for range 100 {
-		select {
-		case <-done:
-			t.Fatal("the append did not wait for the store lock")
-		default:
-		}
-		runtime.Gosched()
+// The append takes its own copies of the offered facts, so a caller that reuses its structs
+// cannot change what is written or reported. The store clock is read synchronously after the
+// public entry made its copies and before the settings and ui hint are encoded, so the caller's
+// structs are edited there; no scheduling is involved. The ordering of those copies before the
+// store lock is a property of the production calls, not something this test detects.
+func TestInitiatingAppendIgnoresTheCallersLaterEditsToItsFacts(t *testing.T) {
+	cases := []struct {
+		name     string
+		prepared *SettingsMeta
+		want     SettingsMeta
+		inRecord string
+	}{
+		{"prepared offer wins", initPrepared, *initPrepared, `"provider":"anthropic"`},
+		{"requested settings fallback", nil, *initRequested, `"model_ref":"alias@none"`},
 	}
-	offer.Model, offer.Provider = "other", "other"
-	requested.ModelRef, ui.TurnID = "changed", "changed"
-	store.mu.Unlock()
-	result := <-done
-	if result.Settings.Model != "claude-x" || result.Settings.Provider != "anthropic" {
-		t.Fatalf("result = %+v follows the caller's later edit", result.Settings)
-	}
-	rep := initMetaOf(transcriptLines(t, journal.path)[0])
-	if strings.Contains(rep, "other") || strings.Contains(rep, "changed") {
-		t.Fatalf("record %s follows the caller's later edit", rep)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			journal, store := policyStore(t, true)
+			at := store.now()
+			var offer *SettingsMeta
+			if tc.prepared != nil {
+				copied := *tc.prepared
+				offer = &copied
+			}
+			requested := *initRequested
+			ui := *policyUIFacts
+			edited := false
+			store.now = func() time.Time {
+				edited = true
+				if offer != nil {
+					offer.Provider, offer.Model, offer.ModelRef = "other", "other", "other"
+				}
+				requested.ModelRef, requested.ReasoningEffort = "changed", "changed"
+				ui.TurnID, ui.ClientMessageID = "changed", "changed"
+				return at
+			}
+			result, err := store.AppendInitiatingInputItemsWithMeta(initPrefs, InputMeta{Settings: &requested, UI: &ui}, offer, initFirst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !edited {
+				t.Fatal("the clock callback did not run, so no edit was made")
+			}
+			if result.Settings != tc.want {
+				t.Fatalf("result = %+v follows the caller's edit, want %+v", result.Settings, tc.want)
+			}
+			rep := initMetaOf(transcriptLines(t, journal.path)[0])
+			if strings.Contains(rep, "other") || strings.Contains(rep, "changed") {
+				t.Fatalf("record %s follows the caller's edit", rep)
+			}
+			if !strings.Contains(rep, tc.inRecord) || !strings.Contains(rep, `"turn_id":"turn_1"`) {
+				t.Fatalf("record %s lost the original facts", rep)
+			}
+		})
 	}
 }
 
