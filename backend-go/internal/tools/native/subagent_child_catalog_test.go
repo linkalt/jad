@@ -360,3 +360,47 @@ func BenchmarkSubagentChoiceCall(b *testing.B) {
 		f.call(b, f.catalog, `{"task":"x","agent":"nester","sandbox":"reader"}`, 0)
 	}
 }
+
+func TestAssembleChildrenBindsResultFormat(t *testing.T) {
+	// Default assembled fixture (ResultFormat: "") and non-assembled fixture (NewSubagentMCP) both yield v1.
+	fV1Assembled := newAssembledChildCatalogFixture(t, "/work")
+	_, childV1Assembled, _ := fV1Assembled.call(t, fV1Assembled.catalog, `{"task":"x","agent":"nester"}`, 0)
+	if childV1Assembled == nil || childV1Assembled.ResultFormat() != tools.ResultFormatV1 {
+		t.Fatalf("assembled default child ResultFormat = %v, want v1", childV1Assembled)
+	}
+
+	fV1Legacy := newChildCatalogFixture(t, "/work")
+	_, childV1Legacy, _ := fV1Legacy.call(t, fV1Legacy.catalog, `{"task":"x","agent":"nester"}`, 0)
+	if childV1Legacy == nil || childV1Legacy.ResultFormat() != tools.ResultFormatV1 {
+		t.Fatalf("legacy NewSubagentMCP child ResultFormat = %v, want v1", childV1Legacy)
+	}
+
+	// Re-assembling with ResultFormatV2 binds the child catalogs to v2.
+	look, slow := childCatalogMCP(t, "srv", "look"), childCatalogMCP(t, "srv", "slow")
+	set := tools.NewLazySet([]string{"mcp:srv:slow"}, 256, nil)
+	set.Bind([]tools.Tool{look, slow})
+	loadTool, err := NewLoadToolTool(set, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsetHooks := eventSettings([]sessionfs.ToolEventHook{eventHook("toolset", "*", "true")}, nil)
+	toolsetMCP := map[string]ToolsetMCP{searchToolset: {Tools: []tools.Tool{childCatalogMCP(t, "zvec", "search")}, Hooks: toolsetHooks}}
+	ownerHooks := eventSettings([]sessionfs.ToolEventHook{eventHook("owner", "*", "true")}, nil)
+	if err := fV1Assembled.mcp.AssembleChildren(ChildParts{
+		Lazy:         set,
+		LoadTool:     &loadTool,
+		MCP:          NewMCPCopies([]tools.Tool{look, slow}, toolsetMCP, set, ownerHooks, ""),
+		ResultFormat: tools.ResultFormatV2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, childV2, _ := fV1Assembled.call(t, fV1Assembled.catalog, `{"task":"x","agent":"nester"}`, 0)
+	if childV2 == nil || childV2.ResultFormat() != tools.ResultFormatV2 {
+		t.Fatalf("assembled v2 child ResultFormat = %v, want v2", childV2)
+	}
+	// Sandbox-choice variant built lazily under s.mu.RLock also inherits v2.
+	_, childV2Choice, _ := fV1Assembled.call(t, fV1Assembled.catalog, `{"task":"x","agent":"nester","sandbox":"reader"}`, 0)
+	if childV2Choice == nil || childV2Choice.ResultFormat() != tools.ResultFormatV2 {
+		t.Fatalf("assembled v2 choice child ResultFormat = %v, want v2", childV2Choice)
+	}
+}

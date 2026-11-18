@@ -65,8 +65,9 @@ func assembleRegisteredCatalog(config sessionfs.SessionConfig, parts catalogPart
 	// (run_mcp.go). Each agent's catalogs are built once (the subagent tool was made by
 	// NewAssembledSubagentMCP, so it built none), each with the agent's own filter; the owner's
 	// allow list and strict entries apply to its own catalog only (buildToolCatalog).
+	format := tools.ResultFormat(config.ToolsResultFormat)
 	subagentMCP := parts.subagentMCP
-	if err := subagentMCP.AssembleChildren(native.ChildParts{Lazy: parts.lazy, LoadTool: owner.LoadTool, RunMCP: parts.runMCP, MCP: copies}); err != nil {
+	if err := subagentMCP.AssembleChildren(native.ChildParts{Lazy: parts.lazy, LoadTool: owner.LoadTool, RunMCP: parts.runMCP, MCP: copies, ResultFormat: format}); err != nil {
 		return nil, mapSessionError(&sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)})
 	}
 	// The agent list names which agents change files, which depends on the MCP tools just bound.
@@ -74,6 +75,7 @@ func assembleRegisteredCatalog(config sessionfs.SessionConfig, parts catalogPart
 	if err != nil {
 		return nil, mapSessionError(err)
 	}
+	registered = registered.WithResultFormat(format)
 	if err := checkHookMatches(config, registered.Definitions(), warn); err != nil {
 		return nil, mapSessionError(err)
 	}

@@ -219,10 +219,11 @@ func NewAssembledSubagentMCP(hooks sessionfs.HooksSettings, apiKeyEnv string) *S
 // none), the loader of an isolated run's MCP servers, and the build's MCP copies, the same ones the
 // owner's catalog holds.
 type ChildParts struct {
-	Lazy     *tools.LazySet
-	LoadTool *tools.Tool
-	RunMCP   RunMCPLoader
-	MCP      MCPCopies
+	Lazy         *tools.LazySet
+	LoadTool     *tools.Tool
+	RunMCP       RunMCPLoader
+	MCP          MCPCopies
+	ResultFormat tools.ResultFormat
 }
 
 // AssembleChildren gives the subagent tool every part its children's catalogs depend on and then
@@ -238,7 +239,7 @@ func (m *SubagentMCP) AssembleChildren(parts ChildParts) error {
 	s := m.tool
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lazy, s.loadTool, s.runMCP = parts.Lazy, parts.LoadTool, parts.RunMCP
+	s.lazy, s.loadTool, s.runMCP, s.resultFormat = parts.Lazy, parts.LoadTool, parts.RunMCP, parts.ResultFormat
 	return s.bindMCPLocked(parts.MCP)
 }
 
@@ -387,6 +388,8 @@ type subagentTool struct {
 	// runMCP starts the stdio MCP servers of an isolated run's own (SubagentMCP.SetRunMCP); nil
 	// leaves every run on the session's servers. Guarded by mu.
 	runMCP RunMCPLoader
+	// resultFormat is the session's configured tool result format, bound by AssembleChildren. Guarded by mu.
+	resultFormat tools.ResultFormat
 }
 
 // NewSubagentTool builds the subagent tool over the already built tools of the same
