@@ -23,8 +23,9 @@ const schemaLocation = "memory://native-tool/schema.json"
 // without modifying them. Schemas without an explicit $schema use Draft-07,
 // matching the TypeScript AJV configuration used for native tools.
 type SchemaValidator struct {
-	compiled *jsonschema.Schema
-	document any
+	compiled  *jsonschema.Schema
+	document  any
+	propOrder map[string][]string
 }
 
 // ValidationIssue is the stable AJV-shaped subset surfaced in native tool
@@ -143,7 +144,7 @@ func CompileSchema(raw []byte) (*SchemaValidator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("compile JSON Schema: %w", err)
 	}
-	return &SchemaValidator{compiled: compiled, document: schema}, nil
+	return &SchemaValidator{compiled: compiled, document: schema, propOrder: collectSchemaPropertyOrder(raw)}, nil
 }
 
 // Validate reports an empty issue slice for valid instances. Invalid JSON is an
