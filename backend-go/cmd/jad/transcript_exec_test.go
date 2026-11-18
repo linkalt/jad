@@ -254,13 +254,25 @@ func TestTranscriptExecValidationIsExitTwoWithAHeadOnStdout(t *testing.T) {
 			t.Errorf("%s: stderr %q body %q", name, result.stderr, result.body())
 		}
 	}
-	// The catalog's hint stands in for the text of a property the schema rejects.
+	// The catalog's rejected-property hint takes precedence over closest-name/allowed hints.
 	hint := runExec(t, "", "read", `{"offset":1}`).head(t)["msg"].(string)
-	if strings.Contains(hint, "additional") || !strings.Contains(hint, "turns") {
-		t.Fatalf("the rejected-property hint: %q", hint)
+	wantHint := "offset: unknown property; transcript has no offset; select by turns or cursor"
+	if hint != wantHint {
+		t.Fatalf("the rejected-property hint = %q, want %q", hint, wantHint)
 	}
-	if unknown := runExec(t, "", "read", `{"turn":"1"}`).head(t)["msg"].(string); !strings.Contains(unknown, "turn") {
-		t.Fatalf("the unknown key is not named: %q", unknown)
+	unknown := runExec(t, "", "read", `{"turn":"1"}`).head(t)["msg"].(string)
+	wantUnknown := `turn: unknown property; did you mean "turns"?`
+	if unknown != wantUnknown || strings.Contains(unknown, "unknown key:") {
+		t.Fatalf("the unknown property msg = %q, want %q", unknown, wantUnknown)
+	}
+	multi := runExec(t, "", "read", `{"turn":"1","turns":1}`)
+	multiHead := multi.wantError(t, exitUsage, "validation_failed")
+	if multi.stderr != "" || multi.body() != "" {
+		t.Fatalf("multi: stderr %q body %q", multi.stderr, multi.body())
+	}
+	wantMulti := `turn: unknown property; did you mean "turns"?; turns: got 1; want string`
+	if gotMulti, _ := multiHead["msg"].(string); gotMulti != wantMulti {
+		t.Fatalf("multi msg = %q, want %q", gotMulti, wantMulti)
 	}
 }
 

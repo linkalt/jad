@@ -29,20 +29,9 @@ func TestCompileSchemaMatchesDraft7NativeKeywordsAndLocalRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	if len(issues) == 0 {
-		t.Fatal("Validate() accepted an instance missing the conditional id")
-	}
-	foundRequired := false
-	for _, issue := range issues {
-		if issue.Keyword == "required" && issue.Params["missingProperty"] == "id" {
-			foundRequired = true
-			if issue.SchemaPath == "" || issue.InstancePath != "" {
-				t.Fatalf("required issue paths = (%q, %q)", issue.SchemaPath, issue.InstancePath)
-			}
-		}
-	}
-	if !foundRequired {
-		t.Fatalf("Validate() issues = %#v; missing required-property detail", issues)
+	lines := DescribeArgumentIssues(issues)
+	if len(lines) != 1 || lines[0] != "id: missing; want string length >= 1" {
+		t.Fatalf("Validate() lines = %#v, want [\"id: missing; want string length >= 1\"]", lines)
 	}
 
 	valid, err := validator.Validate([]byte(`{"action":"get","id":"non-empty"}`))
@@ -57,17 +46,9 @@ func TestCompileSchemaMatchesDraft7NativeKeywordsAndLocalRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Validate(invalid referenced property) error = %v", err)
 	}
-	foundMinLength := false
-	for _, issue := range badReference {
-		if issue.Keyword == "minLength" {
-			foundMinLength = true
-			if !strings.HasSuffix(issue.SchemaPath, "/definitions/nonEmpty/minLength") {
-				t.Fatalf("referenced schema path = %q", issue.SchemaPath)
-			}
-		}
-	}
-	if !foundMinLength {
-		t.Fatalf("Validate(invalid referenced property) issues = %#v", badReference)
+	badLines := DescribeArgumentIssues(badReference)
+	if len(badLines) != 1 || badLines[0] != `id: got ""; want at least 1 character` {
+		t.Fatalf("Validate(invalid referenced property) lines = %#v", badLines)
 	}
 }
 
@@ -78,7 +59,7 @@ func TestCompileSchemaRejectsExternalReferences(t *testing.T) {
 	}
 }
 
-func TestSchemaValidatorRejectsInvalidJSONAndSerializesAJVShapedIssues(t *testing.T) {
+func TestSchemaValidatorRejectsInvalidJSONAndReportsArgumentIssues(t *testing.T) {
 	validator, err := CompileSchema([]byte(`{
 		"type":"object",
 		"properties":{"name":{"type":"string"}},
@@ -96,25 +77,17 @@ func TestSchemaValidatorRejectsInvalidJSONAndSerializesAJVShapedIssues(t *testin
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	if len(issues) < 2 {
-		t.Fatalf("Validate() issues = %#v, want missing and additional-property errors", issues)
+	lines := DescribeArgumentIssues(issues)
+	want := []string{
+		"extra: unknown property; allowed: name",
+		"name: missing; want string",
 	}
-	for _, issue := range issues {
-		if issue.Keyword == "required" && issue.Params["missingProperty"] == "name" {
-			encoded, err := json.Marshal(issue)
-			if err != nil {
-				t.Fatalf("Marshal(issue) error = %v", err)
-			}
-			if !strings.Contains(string(encoded), `"instancePath":""`) || !strings.Contains(string(encoded), `"schemaPath":`) {
-				t.Fatalf("serialized issue = %s, want AJV-shaped paths", encoded)
-			}
-			return
-		}
+	if len(lines) != len(want) || lines[0] != want[0] || lines[1] != want[1] {
+		t.Fatalf("Validate() lines = %#v, want %#v", lines, want)
 	}
-	t.Fatalf("Validate() issues = %#v, missing AJV-shaped required-property issue", issues)
 }
 
-func TestSchemaValidatorMapsDraft2020FalseItemsToAJVError(t *testing.T) {
+func TestSchemaValidatorRejectsDraft2020ExtraTupleItems(t *testing.T) {
 	validator, err := CompileSchema([]byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"pair":{"type":"array","prefixItems":[{"type":"string"},{"type":"integer"}],"items":false}},"required":["pair"]}`))
 	if err != nil {
 		t.Fatalf("CompileSchema() error = %v", err)
@@ -123,12 +96,12 @@ func TestSchemaValidatorMapsDraft2020FalseItemsToAJVError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	for _, issue := range issues {
-		if issue.Keyword == "items" && issue.InstancePath == "/pair" && issue.SchemaPath == "#/properties/pair/items" && issue.Params["limit"] == 2 && issue.Message == "must NOT have more than 2 items" {
-			return
-		}
+	if len(issues) != 1 || issues[0].Path != "pair[2]" {
+		t.Fatalf("Validate() issues = %#v, want one issue at pair[2]", issues)
 	}
-	t.Fatalf("Validate() issues = %#v, want AJV-shaped items error", issues)
+	if lines := DescribeArgumentIssues(issues); len(lines) != 1 || lines[0] != "pair[2]: not allowed here" {
+		t.Fatalf("Validate() lines = %#v, want [\"pair[2]: not allowed here\"]", lines)
+	}
 }
 
 func TestUninitializedSchemaValidatorReturnsError(t *testing.T) {

@@ -358,8 +358,7 @@ func loadDefinitions(paths []string) (map[string]tools.Definition, error) {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: invalid tool definition document: %v", path, err)}
 		}
 		if len(issues) > 0 {
-			encoded, _ := json.Marshal(issues)
-			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: invalid tool definition document: %s", path, encoded)}
+			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: invalid tool definition document: %s", path, strings.Join(tools.DescribeArgumentIssues(issues), "; "))}
 		}
 		var document struct {
 			Tools []json.RawMessage `json:"tools"`

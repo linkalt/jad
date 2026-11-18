@@ -136,18 +136,21 @@ func TestManagerConnectsStdioAndMapsMultimodalToolResults(t *testing.T) {
 
 	validationIssues, validationErr := echo.Validator.Validate([]byte(`{"text":"bad tuple","pair":["word",42,true]}`))
 	if validationErr != nil || len(validationIssues) != 1 {
-		t.Fatalf("Draft 2020-12 validation = (%#v, %v), want one AJV-shaped items issue", validationIssues, validationErr)
+		t.Fatalf("Draft 2020-12 validation = (%#v, %v), want one ArgumentIssue", validationIssues, validationErr)
 	}
-	if issue := validationIssues[0]; issue.Keyword != "items" || issue.InstancePath != "/pair" || issue.SchemaPath != "#/properties/pair/items" || issue.Params["limit"] != 2 {
-		t.Fatalf("Draft 2020-12 validation issue = %+v, want items error with limit 2", issue)
+	if issue := validationIssues[0]; issue.Path != "pair[2]" {
+		t.Fatalf("Draft 2020-12 validation issue = %+v, want path pair[2]", issue)
+	}
+	if lines := tools.DescribeArgumentIssues(validationIssues); len(lines) != 1 || lines[0] != "pair[2]: not allowed here" {
+		t.Fatalf("Draft 2020-12 validation lines = %#v, want [\"pair[2]: not allowed here\"]", lines)
 	}
 	invalid := marshalFunctionCall(t, "call-invalid", echo.Definition.Name, `{"text":"bad tuple","pair":["word",42,true]}`)
 	invalidOutput, err := catalog.ExecuteFunctionCall(context.Background(), invalid, tools.ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall(invalid schema) error = %v", err)
 	}
-	if !strings.Contains(string(invalidOutput), "invalid_input") {
-		t.Fatalf("Draft 2020-12 prefixItems did not reject extra tuple entries: %s", invalidOutput)
+	if !strings.Contains(string(invalidOutput), "invalid_input") || !strings.Contains(string(invalidOutput), "validation_failed") || !strings.Contains(string(invalidOutput), "issue_1: pair[2]: not allowed here") {
+		t.Fatalf("Draft 2020-12 prefixItems did not reject extra tuple entries in new issue shape: %s", invalidOutput)
 	}
 
 	if manager.Close() != nil {

@@ -695,7 +695,7 @@ func TestArgumentIssuesRetainsUnknownPropertyForHints(t *testing.T) {
 	if len(issues) != 1 || issues[0].unknownProperty != "command" {
 		t.Fatalf("issues = %#v, want unknownProperty == \"command\"", issues)
 	}
-	hinted := applyArgumentIssueHints(issues, map[string]string{"command": "send code instead"})
+	hinted := ApplyArgumentIssueHints(issues, map[string]string{"command": "send code instead"})
 	lines := DescribeArgumentIssues(hinted)
 	if len(lines) != 1 || lines[0] != "command: unknown property; send code instead" {
 		t.Fatalf("lines = %#v", lines)
@@ -1193,9 +1193,9 @@ func TestWithOmittedArgumentValues(t *testing.T) {
 	}
 
 	// Original shared validator stays unaffected.
-	baseIssues, err := base.validateArguments([]byte(`{"input":["ok"],"assets":{"u-1":{"format":"gif","data_base64":"Q0FOQVJZ"}}}`), nil)
+	baseIssues, err := base.Validate([]byte(`{"input":["ok"],"assets":{"u-1":{"format":"gif","data_base64":"Q0FOQVJZ"}}}`))
 	if err != nil {
-		t.Fatalf("base.validateArguments() error = %v", err)
+		t.Fatalf("base.Validate() error = %v", err)
 	}
 	if lines := DescribeArgumentIssues(baseIssues); len(lines) != 1 || lines[0] != `assets["u-1"].format: got "gif"; want one of: png, jpg, jpeg` {
 		t.Fatalf("base lines = %#v", lines)
@@ -1204,14 +1204,14 @@ func TestWithOmittedArgumentValues(t *testing.T) {
 	// Opted-in validator omits protected Got values at assets and descendants,
 	// preserves true missing fields, preserves unrelated bad fields, and does
 	// not match sibling prefix keys (assets2) or nested same-named keys (other.assets).
-	optedIssues, err := opted.validateArguments([]byte(`{
+	optedIssues, err := opted.Validate([]byte(`{
 		"input": 123,
 		"assets": {"u-1": {"data_base64": "SECRET_DATA"}},
 		"assets2": 456,
 		"other": {"assets": 789}
-	}`), nil)
+	}`))
 	if err != nil {
-		t.Fatalf("opted.validateArguments() error = %v", err)
+		t.Fatalf("opted.Validate() error = %v", err)
 	}
 	lines := DescribeArgumentIssues(optedIssues)
 	wantLines := []string{
@@ -1235,9 +1235,9 @@ func TestWithOmittedArgumentValues(t *testing.T) {
 	}
 
 	// Root issue on malformed argument omits the root payload.
-	rootIssues, err := opted.validateArguments([]byte(`["SECRET_ROOT"]`), nil)
+	rootIssues, err := opted.Validate([]byte(`["SECRET_ROOT"]`))
 	if err != nil {
-		t.Fatalf("opted.validateArguments(root array) error = %v", err)
+		t.Fatalf("opted.Validate(root array) error = %v", err)
 	}
 	rootLines := DescribeArgumentIssues(rootIssues)
 	if len(rootLines) != 1 || rootLines[0] != `got <omitted>; want object` {
@@ -1245,9 +1245,9 @@ func TestWithOmittedArgumentValues(t *testing.T) {
 	}
 
 	// Counts under a protected property keep their normal count rendering.
-	countIssues, err := opted.validateArguments([]byte(`{"input":["ok"],"assets":{}}`), nil)
+	countIssues, err := opted.Validate([]byte(`{"input":["ok"],"assets":{}}`))
 	if err != nil {
-		t.Fatalf("opted.validateArguments(empty assets) error = %v", err)
+		t.Fatalf("opted.Validate(empty assets) error = %v", err)
 	}
 	countLines := DescribeArgumentIssues(countIssues)
 	if len(countLines) != 1 || countLines[0] != `assets: got 0 properties; want at least 1` {
@@ -1256,14 +1256,14 @@ func TestWithOmittedArgumentValues(t *testing.T) {
 
 	// Chained WithOmittedArgumentValues copies without mutating the intermediate validator.
 	chained := opted.WithOmittedArgumentValues("assets2")
-	optedAfter, err := opted.validateArguments([]byte(`{"input":["ok"],"assets2":42}`), nil)
+	optedAfter, err := opted.Validate([]byte(`{"input":["ok"],"assets2":42}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := DescribeArgumentIssues(optedAfter); len(got) != 1 || got[0] != `assets2: got 42; want string` {
 		t.Fatalf("intermediate validator mutated: %#v", got)
 	}
-	chainedIssues, err := chained.validateArguments([]byte(`{"input":["ok"],"assets2":42,"assets":"SECRET"}`), nil)
+	chainedIssues, err := chained.Validate([]byte(`{"input":["ok"],"assets2":42,"assets":"SECRET"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

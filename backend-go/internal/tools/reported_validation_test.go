@@ -6,28 +6,42 @@ import (
 	"testing"
 )
 
-func TestReportedValidationIssuesBoundsAndSubstitutesHints(t *testing.T) {
+func TestApplyArgumentIssueHintsBoundsAndSubstitutesWithoutMutating(t *testing.T) {
 	tool := Tool{RejectedProperties: map[string]string{"offset": "no offset here"}}
-	issues := []ValidationIssue{
-		{Message: "must NOT have additional properties", Params: map[string]any{"additionalProperty": "offset"}},
-		{Message: "must NOT have additional properties", Params: map[string]any{"additionalProperty": "other"}},
+	validator, err := CompileSchema([]byte(`{
+		"type":"object",
+		"properties":{"turns":{"type":"string"}},
+		"additionalProperties":false
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues, err := validator.Validate([]byte(`{"offset":1,"other":2}`))
+	if err != nil {
+		t.Fatal(err)
 	}
 	for index := range 40 {
-		issues = append(issues, ValidationIssue{Message: fmt.Sprintf("issue %d %s", index, strings.Repeat("x", 500)), Params: map[string]any{}})
+		issues = append(issues, literalArgumentIssue(fmt.Sprintf("item_%d", index), strings.Repeat("x", 500)))
 	}
-	reported := ReportedValidationIssues(tool, issues)
-	if reported[0].Message != "no offset here" || reported[1].Message != "must NOT have additional properties" {
-		t.Fatalf("hints: %q / %q", reported[0].Message, reported[1].Message)
+	origHint := issues[0].Hint
+	hinted := ApplyArgumentIssueHints(issues, tool.RejectedProperties)
+	if hinted[0].Hint != "no offset here" || hinted[1].Hint != issues[1].Hint {
+		t.Fatalf("hints: %q / %q", hinted[0].Hint, hinted[1].Hint)
 	}
-	if len(reported) != maxReportedValidationIssues+1 || !strings.Contains(reported[len(reported)-1].Message, "more issues omitted") {
-		t.Fatalf("%d issues, last %q", len(reported), reported[len(reported)-1].Message)
+	if issues[0].Hint != origHint {
+		t.Fatal("the caller's issues were mutated")
 	}
-	for _, issue := range reported[:maxReportedValidationIssues] {
-		if len(issue.Message) > maxReportedValidationTextSize+len("...") {
-			t.Fatalf("an issue text of %d bytes", len(issue.Message))
+
+	lines := DescribeArgumentIssues(hinted)
+	if len(lines) != maxReportedValidationIssues+1 || lines[maxReportedValidationIssues] != "22 more issues omitted" {
+		t.Fatalf("%d lines, last %q", len(lines), lines[len(lines)-1])
+	}
+	if lines[0] != "offset: unknown property; no offset here" || lines[1] != "other: unknown property; allowed: turns" {
+		t.Fatalf("unexpected first lines: %#v", lines[:2])
+	}
+	for _, line := range lines[:maxReportedValidationIssues] {
+		if len(line) > maxReportedValidationTextSize {
+			t.Fatalf("a line of %d bytes exceeds %d: %q", len(line), maxReportedValidationTextSize, line)
 		}
-	}
-	if issues[0].Message != "must NOT have additional properties" {
-		t.Fatal("the caller's issues were changed")
 	}
 }

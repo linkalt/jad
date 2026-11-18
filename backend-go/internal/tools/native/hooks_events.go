@@ -267,7 +267,8 @@ func decodeArgumentsRewrite(tool tools.Tool, stdout bashStreamOutput) (*rewritte
 			return nil, fmt.Errorf("the new arguments could not be checked: %v", err)
 		}
 		if len(issues) > 0 {
-			return nil, fmt.Errorf("the new arguments do not match the tool's schema: %s", issues[0].Message)
+			lines := tools.DescribeArgumentIssues(tools.ApplyArgumentIssueHints(issues, tool.RejectedProperties))
+			return nil, fmt.Errorf("the new arguments do not match the tool's schema: %s", lines[0])
 		}
 	}
 	return &rewrittenArguments{arguments: arguments, raw: append(json.RawMessage(nil), envelope.Arguments...)}, nil

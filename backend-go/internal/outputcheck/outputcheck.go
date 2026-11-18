@@ -5,7 +5,6 @@ package outputcheck
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -68,20 +67,8 @@ func JSONText(text string) string {
 }
 
 // DescribeIssues names at most MaxReportedIssues mismatches, each cut to MaxReportedIssueBytes.
-func DescribeIssues(issues []tools.ValidationIssue) string {
-	parts := make([]string, 0, MaxReportedIssues+1)
-	for index, issue := range issues {
-		if index == MaxReportedIssues {
-			parts = append(parts, fmt.Sprintf("and %d more", len(issues)-index))
-			break
-		}
-		path := issue.InstancePath
-		if path == "" {
-			path = "/"
-		}
-		parts = append(parts, CutText(path, MaxReportedIssueBytes)+": "+CutText(issue.Message, MaxReportedIssueBytes))
-	}
-	return strings.Join(parts, "; ")
+func DescribeIssues(issues []tools.ArgumentIssue) string {
+	return strings.Join(tools.DescribeBoundedArgumentIssues(issues, MaxReportedIssues, MaxReportedIssueBytes), "; ")
 }
 
 // CutText cuts text to about maximum bytes, at a rune boundary.

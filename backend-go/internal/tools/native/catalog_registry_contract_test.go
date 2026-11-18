@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -234,9 +235,13 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 			NativeExec:          &sessionfs.NativeExecSettings{},
 			NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		})
-		wantBadDoc := badDoc + `: invalid tool definition document: [{"instancePath":"","schemaPath":"#/required","keyword":"required","params":{"missingProperty":"tools"},"message":"must have required property 'tools'"}]`
+		wantBadDoc := badDoc + ": invalid tool definition document: tools: missing; want array at least 1 item"
 		if err == nil || err.Error() != wantBadDoc {
 			t.Fatalf("invalid doc err = %v, want %q", err, wantBadDoc)
+		}
+		var configErr *sessionfs.ConfigError
+		if !errors.As(err, &configErr) {
+			t.Fatalf("invalid doc err type = %T, want *sessionfs.ConfigError", err)
 		}
 
 		src, err := os.ReadFile(sampleManifestPath("native", "async"))

@@ -64,18 +64,29 @@ func TestPreToolRewriteChangesTheArgumentsTheCallRunsWith(t *testing.T) {
 }
 
 func TestPreToolRewriteThatCannotBeUsedBlocksTheCall(t *testing.T) {
-	for name, script := range map[string]string{
-		"not json":       `echo nope`,
-		"no arguments":   `echo '{"args":{}}'`,
-		"schema refuses": `echo '{"arguments":{"pattern":"p","extra":1}}'`,
-		"not an object":  `echo '{"arguments":[1]}'`,
+	for name, tc := range map[string]struct {
+		script   string
+		wantText string
+		omitText string
+	}{
+		"not json":           {script: `echo nope`},
+		"no arguments":       {script: `echo '{"args":{}}'`},
+		"schema refuses":     {script: `echo '{"arguments":{"pattern":"p","extra":1}}'`, wantText: `the new arguments do not match the tool's schema: extra: unknown property; allowed: pattern, limit`},
+		"schema multi first": {script: `echo '{"arguments":{"extra":1}}'`, wantText: `the new arguments do not match the tool's schema: extra: unknown property; allowed: pattern, limit`, omitText: `pattern: missing`},
+		"not an object":      {script: `echo '{"arguments":[1]}'`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			settings := eventSettings([]sessionfs.ToolEventHook{rewriteHook("fix", script)}, nil)
+			settings := eventSettings([]sessionfs.ToolEventHook{rewriteHook("fix", tc.script)}, nil)
 			tool, seen, _ := argumentTool(t)
 			output := runEventTool(t, WithToolEventHooks(tool, settings, ""), t.TempDir(), map[string]any{"pattern": "wide"})
 			if len(*seen) != 0 || !strings.Contains(output, "blocked_by_hook") || !strings.Contains(output, "rewrite refused") {
 				t.Fatalf("seen %v, output:\n%s", *seen, output)
+			}
+			if tc.wantText != "" && !strings.Contains(output, tc.wantText) {
+				t.Fatalf("output missing %q:\n%s", tc.wantText, output)
+			}
+			if tc.omitText != "" && strings.Contains(output, tc.omitText) {
+				t.Fatalf("output should report only first issue, unexpectedly contained %q:\n%s", tc.omitText, output)
 			}
 		})
 	}

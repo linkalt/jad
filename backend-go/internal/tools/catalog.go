@@ -873,7 +873,7 @@ func (c *Catalog) ExecuteFunctionCall(ctx context.Context, call json.RawMessage,
 		return nil, fmt.Errorf("validate arguments for tool %s: %w", name, err)
 	}
 	if len(issues) > 0 {
-		issues = applyArgumentIssueHints(issues, tool.RejectedProperties)
+		issues = ApplyArgumentIssueHints(issues, tool.RejectedProperties)
 		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, issues, tool.ExampleOperation))
 	}
 	if !isObject {
@@ -997,23 +997,6 @@ func refusedCallArguments(raw json.RawMessage) map[string]any {
 		return map[string]any{}
 	}
 	return object
-}
-
-// ReportedValidationIssues is the report of a failed validation of tool's arguments: the issues
-// bounded in count and size, with the tool's own hint in place of the text of a rejected
-// property. The catalog and a caller that validates without it report the same text.
-func ReportedValidationIssues(tool Tool, issues []ValidationIssue) []ValidationIssue {
-	// The report is persisted and re-sent on every round, so it must not
-	// grow with the arguments: keep a sample and count the rest.
-	issues = boundValidationIssues(issues)
-	for index, issue := range issues {
-		if property, _ := issue.Params["additionalProperty"].(string); property != "" {
-			if hint, ok := tool.RejectedProperties[property]; ok {
-				issues[index].Message = hint
-			}
-		}
-	}
-	return issues
 }
 
 // DecodeArguments decodes a call's JSON arguments the way the catalog does before a tool

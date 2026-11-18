@@ -134,7 +134,9 @@ func literalArgumentIssue(path, message string) ArgumentIssue {
 	}
 }
 
-func applyArgumentIssueHints(issues []ArgumentIssue, rejected map[string]string) []ArgumentIssue {
+// ApplyArgumentIssueHints returns a copy of issues with Hint replaced for any
+// unknown property present in rejected, without mutating the input slice.
+func ApplyArgumentIssueHints(issues []ArgumentIssue, rejected map[string]string) []ArgumentIssue {
 	if len(issues) == 0 || len(rejected) == 0 {
 		return append([]ArgumentIssue(nil), issues...)
 	}

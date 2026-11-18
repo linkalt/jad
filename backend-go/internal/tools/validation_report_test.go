@@ -87,8 +87,8 @@ func TestCatalogBoundsASchemaValidationReport(t *testing.T) {
 	}
 }
 
-// The full list stays the validator's contract: only the model-facing report is
-// bounded, and the AJV shape of a small failure is unchanged.
+// The full deduplicated list stays the validator's contract: only the rendered
+// report is bounded, and small failures keep every issue without an omission line.
 func TestSchemaValidationReportKeepsEveryIssueForSmallFailures(t *testing.T) {
 	validator, err := CompileSchema(tallyTool(t).Definition.InputSchema)
 	if err != nil {
@@ -101,22 +101,35 @@ func TestSchemaValidationReportKeepsEveryIssueForSmallFailures(t *testing.T) {
 	if len(issues) != 1 {
 		t.Fatalf("Validate() returned %d issues, want 1", len(issues))
 	}
-	bounded := boundValidationIssues(issues)
-	if len(bounded) != 1 {
-		t.Fatalf("boundValidationIssues() returned %d issues, want 1", len(bounded))
+	lines := DescribeArgumentIssues(issues)
+	if len(lines) != 1 || lines[0] != `a[0]: got "x"; want integer` {
+		t.Fatalf("DescribeArgumentIssues() = %#v", lines)
 	}
-	if bounded[0].InstancePath != "/a/0" || bounded[0].Keyword != "type" || bounded[0].Message != "must be integer" {
-		t.Fatalf("issue changed: %+v", bounded[0])
-	}
-	big, err := validator.Validate([]byte(`{"a":["x","y","z"]}`))
+	three, err := validator.Validate([]byte(`{"a":["x","y","z"]}`))
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	if len(big) != 3 {
-		t.Fatalf("Validate() returned %d issues, want 3", len(big))
+	if len(three) != 3 {
+		t.Fatalf("Validate() returned %d issues, want 3", len(three))
 	}
-	if kept := boundValidationIssues(big); len(kept) != 3 || kept[2].Message == "0 more issues omitted" {
-		t.Fatalf("a report below the cap changed: %+v", kept)
+	if kept := DescribeArgumentIssues(three); len(kept) != 3 || strings.Contains(kept[2], "omitted") {
+		t.Fatalf("a report below the cap changed: %#v", kept)
+	}
+
+	manyArgs, err := json.Marshal(tallyArguments(25, "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	many, err := validator.Validate(manyArgs)
+	if err != nil {
+		t.Fatalf("Validate(25) error = %v", err)
+	}
+	if len(many) != 25 {
+		t.Fatalf("Validate(25) returned %d issues, want uncapped 25", len(many))
+	}
+	manyLines := DescribeArgumentIssues(many)
+	if len(manyLines) != maxReportedValidationIssues+1 || manyLines[maxReportedValidationIssues] != "5 more issues omitted" {
+		t.Fatalf("DescribeArgumentIssues(25) = %#v", manyLines)
 	}
 }
 

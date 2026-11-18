@@ -117,7 +117,7 @@ func TestRunOutputSchemaRefusesAnAnswerThatDoesNotMatch(t *testing.T) {
 
 	for name, test := range map[string]struct{ answer, reason string }{
 		"not json":       {"forty-two", "is not JSON"},
-		"wrong type":     {`{"answer":"42"}`, "/answer"},
+		"wrong type":     {`{"answer":"42"}`, `answer: got "42"; want integer`},
 		"missing member": {`{}`, "does not match the output schema"},
 	} {
 		provider.mu.Lock()

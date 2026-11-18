@@ -82,15 +82,10 @@ func runTranscriptExec(kind execTranscriptKind, args []string, streams commandSt
 		return &exitError{code: exitFailed, err: fmt.Errorf("validate the input: %w", err)}
 	}
 	if len(issues) > 0 {
-		for index, issue := range issues {
-			// The key is named, as the catalog's hint for a rejected property names its own.
-			if property, _ := issue.Params["additionalProperty"].(string); property != "" {
-				if _, hinted := tool.RejectedProperties[property]; !hinted {
-					issues[index].Message = "unknown key: " + property
-				}
-			}
-		}
-		return writeExecHead(streams, exitUsage, execHead{Error: "validation_failed", Msg: validationText(tools.ReportedValidationIssues(tool, issues))})
+		return writeExecHead(streams, exitUsage, execHead{
+			Error: "validation_failed",
+			Msg:   strings.Join(tools.DescribeArgumentIssues(tools.ApplyArgumentIssueHints(issues, tool.RejectedProperties)), "; "),
+		})
 	}
 	if subject := kind.unavailable(arguments, os.Getenv); subject != "" {
 		return writeExecHead(streams, exitFailed, execHead{Error: "context_unavailable", Msg: subject + " " + execUnavailableSuffix, Use: kind.use})
@@ -151,20 +146,6 @@ func stdinIsData(stdin io.Reader) bool {
 	}
 	info, err := file.Stat()
 	return err == nil && info.Mode()&os.ModeCharDevice == 0
-}
-
-// validationText joins what the validator reported, like the catalog's report, naming the
-// property of an issue that has one.
-func validationText(issues []tools.ValidationIssue) string {
-	texts := make([]string, 0, len(issues))
-	for _, issue := range issues {
-		text := issue.Message
-		if path := strings.TrimPrefix(issue.InstancePath, "/"); path != "" {
-			text = path + ": " + text
-		}
-		texts = append(texts, text)
-	}
-	return strings.Join(texts, "; ")
 }
 
 func writeExecHead(streams commandStreams, code int, head execHead) error {

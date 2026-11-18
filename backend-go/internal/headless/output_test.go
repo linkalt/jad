@@ -30,7 +30,7 @@ func TestOutputCheckBoundsTheReportedIssues(t *testing.T) {
 	}
 	result := Result{Status: StatusCompleted, Text: `{"a":"x","b":"x","c":"x","d":"x","e":"x","f":"x","g":"x"}`}
 	schema.check(&result)
-	if result.Status != StatusInvalidOutput || len(result.Output) != 0 || !strings.Contains(result.Error, "and 2 more") || strings.Count(result.Error, "; ") != maxReportedOutputIssues {
+	if result.Status != StatusInvalidOutput || len(result.Output) != 0 || !strings.Contains(result.Error, "the final answer does not match the output schema: ") || !strings.Contains(result.Error, "2 more issues omitted") || strings.Contains(result.Error, "f: ") || strings.Contains(result.Error, "g: ") {
 		t.Fatalf("seven issues should be reported as five and a count: %+v", result)
 	}
 	if got := cutText(strings.Repeat("é", 200), 201); got != strings.Repeat("é", 100)+"..." {
