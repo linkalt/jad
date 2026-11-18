@@ -50,6 +50,7 @@ const {
 } = await import('./pending-input-integration.ts');
 const {retainedViewKeys, viewKey: profileViewKey} = await import('./session-views.ts');
 const {removedViewKeys} = await import('./view-cache.ts');
+const {replaceFocusedPane, singlePane} = await import('./pane-layout.ts');
 const {
   EMPTY_ASSISTANT_PRESENTATION,
   applyAssistantPresentationOp,
@@ -1159,27 +1160,30 @@ test('working placeholder: hidden only once a canonical assistant row is proven 
   assert.equal(selectAssistantRender(rows, rows, notice, T).placeholderCovered, false);
 });
 
-// T-029 ownership: a profile switch must not evict the view whose stream this client owns. The retention
-// calculation is the production `retainedViewKeys` and `removedViewKeys` App's retention effect runs; the
-// eviction is the lifecycle's `disposeViews`, as App's `forgetViewCaches` calls it.
+// T-029 ownership: a profile switch must not evict the view whose stream this client owns. The pane arrangement
+// is the production `singlePane`/`replaceFocusedPane` (what choosing a session-list row does), the retention
+// calculation is the production `retainedViewKeys` and `removedViewKeys` App's retention effect runs on that
+// arrangement, and the eviction is the lifecycle's `disposeViews`, as App's `forgetViewCaches` calls it.
+// Observed shape: an unpinned profile variant (A) of a known session is replaced in the focused pane by the
+// session's own default view (B).
 const VIEW_A = profileViewKey('s1', 'p1');
-const VIEW_B = profileViewKey('s2', 'p1');
-const KNOWN = new Set(['s1', 's2']);
+const VIEW_B = profileViewKey('s1');
+const KNOWN = new Set(['s1']);
 
 function createRetention(app, known = KNOWN) {
   let previous = null;
-  /** The effect after a pane/pin/running/session change: panes unpinned, focus on `active`. */
-  return (active, paneKeys) => {
+  /** The effect after a pane/pin/running/session change: nothing pinned, focus and panes from `panes`. */
+  return panes => {
     const owned = new Set([...app.resources.running].filter(([, running]) => running).map(([key]) => key));
     const next = retainedViewKeys({
       knownIds: known,
-      pinnedKeys: new Set(paneKeys),
+      pinnedKeys: new Set(),
       recentKeys: [],
-      activeViewKey: active,
+      activeViewKey: panes.focusedKey,
       cacheMax: 2,
       runningKeys: new Set(),
       locallyOwnedKeys: owned,
-      paneKeys,
+      paneKeys: panes.keys,
     });
     const removed = previous === null ? new Set() : removedViewKeys(previous, next);
     previous = next;
@@ -1193,60 +1197,81 @@ function createRetention(app, known = KNOWN) {
   };
 }
 
-test('ownership: an unpinned view streaming for this client survives a profile switch away and back, keeps its attempt, accepts frames while away and hands off; eviction follows the release', async () => {
+test('ownership: an unpinned view streaming for this client survives a real pane replacement away and back with its original attempt, shows one representation when a matching canonical snapshot lands mid-stream, and is evictable only after release and handoff', async () => {
   for (const kind of ['submit', 'attach']) {
     const app = createAppHarness([VIEW_A, VIEW_B]);
     const retain = createRetention(app);
-    retain(VIEW_A, [VIEW_A]);
-    await app.applySnapshot(VIEW_A, [userRow('u0', 'before'), replyRow('a0', 'before reply')]);
+    const away = replaceFocusedPane(singlePane(VIEW_A), VIEW_B);
+    const back = replaceFocusedPane(away, VIEW_A);
+    assert.deepEqual(away.keys, [VIEW_B], `${kind}: the switch removes A from the pane arrangement`);
+    assert.deepEqual(back.keys, [VIEW_A], kind);
+    retain(singlePane(VIEW_A));
+    const history = [userRow('u0', 'before'), replyRow('a0', 'before reply')];
+    await app.applySnapshot(VIEW_A, history);
     const stream = openStream();
     responses.push(stream.response);
     const run = runStream(app, kind, {viewKey: VIEW_A});
-    // Switch away before the server has named the turn.
-    assert.equal(retain(VIEW_B, [VIEW_B]).has(VIEW_A), false, `${kind}: the owned view is not evicted`);
+    const originalController = app.runAbortRefs.current.get(VIEW_A);
+    assert.equal(originalController, run.controller, kind);
+
+    // Switch away before the first frame: for submit the server has not named the turn yet, for attach the turn is
+    // already known to the attempt.
+    assert.equal(retain(away).has(VIEW_A), false, `${kind}: the owned view is not evicted by the pane replacement`);
+    assert.equal(app.lifecycle.getViewState(VIEW_A).activeAttempt.attemptId, run.attemptId, `${kind}: attempt kept away`);
     stream.send('run', RUN);
-    stream.send('ui.message', {message: live('ans', {status: 'streaming'})});
+    const liveRow = (text, extra = {}) =>
+      live(text, {status: 'streaming', ...RESP(['resp-1']), ui: {turnId: 'turn-1', kind: 'assistant'}, ...extra});
+    stream.send('ui.message', {message: liveRow('ans')});
     await settle();
     app.flushReact();
-    const attemptId = app.lifecycle.getViewState(VIEW_A).activeAttempt.attemptId;
-    assert.equal(app.lifecycle.isAttemptCurrent(VIEW_A, attemptId), true, kind);
     assert.equal(app.rendered(VIEW_A).at(-1), 'live:ans', `${kind}: a frame while away is applied`);
 
-    // Back on the view: same attempt, same controller, later frames still accepted.
-    assert.equal(retain(VIEW_A, [VIEW_A]).has(VIEW_A), false, kind);
-    assert.equal(app.lifecycle.getViewState(VIEW_A).activeAttempt.attemptId, attemptId, `${kind}: same attempt`);
-    assert.equal(app.runAbortRefs.current.get(VIEW_A), run.controller, kind);
+    // Back on the view while the run is still streaming: the same attempt and controller, not a re-attach.
+    assert.equal(retain(back).has(VIEW_A), false, kind);
+    assert.equal(app.lifecycle.getViewState(VIEW_A).activeAttempt.attemptId, run.attemptId, `${kind}: same attempt on return`);
+    assert.equal(app.lifecycle.isAttemptCurrent(VIEW_A, run.attemptId), true, kind);
+    assert.equal(app.runAbortRefs.current.get(VIEW_A), originalController, `${kind}: same controller on return`);
+
+    // Mid-stream (no terminal yet) a canonical snapshot carries this turn's committed response beside distinct
+    // history: exactly one active representation of the response, the history untouched.
+    const midStream = [...history, userRow('u1', 'question'), withUi(replyRow('a1', 'ans', RESP(['resp-1'])), {turnId: 'turn-1', kind: 'assistant'})];
+    await app.applySnapshot(VIEW_A, midStream);
+    const overlap = app.rendered(VIEW_A);
+    assert.deepEqual(overlap, ['user:before', 'assistant:before reply', 'user:question', 'live:ans'], `${kind}: one representation`);
+    assert.equal(overlap.filter(row => row.endsWith(':ans')).length, 1, kind);
+    assert.notEqual(app.record(VIEW_A), undefined, `${kind}: the open run keeps its presentation`);
+
+    // A later accepted delta after the return, still one representation.
     stream.send('ui.delta', {id: 'live-1', index: 0, append: 'wer'});
     await settle();
     app.flushReact();
-    assert.equal(app.rendered(VIEW_A).at(-1), 'live:answer', `${kind}: a later frame is applied`);
+    assert.deepEqual(app.rendered(VIEW_A), ['user:before', 'assistant:before reply', 'user:question', 'live:answer'], `${kind}: later frame applied once`);
 
-    // Terminal while away again: the owned release ends, the canonical copy replaces the live one.
-    retain(VIEW_B, [VIEW_B]);
-    stream.send('completed', {message: live('answer')});
+    // Terminal while away again: ownership ends with the release, the canonical copy replaces the live one.
+    assert.equal(retain(away).has(VIEW_A), false, kind);
+    stream.send('completed', {message: live('answer', {...RESP(['resp-1']), ui: {turnId: 'turn-1', kind: 'assistant'}})});
     stream.send('done', {});
     stream.close();
     await run.done;
     app.flushReact();
-    const persisted = [
-      userRow('u0', 'before'),
-      replyRow('a0', 'before reply'),
-      userRow('u1', 'question'),
-      replyRow('a1', 'answer'),
-    ];
+    assert.equal(app.lifecycle.getViewState(VIEW_A).lastTerminal.outcome, 'completed', kind);
+    assert.equal(app.runAbortRefs.current.has(VIEW_A), false, `${kind}: controller released`);
+    assert.equal(app.resources.running.get(VIEW_A), false, `${kind}: no longer locally owned`);
+    const persisted = [...history, userRow('u1', 'question'), withUi(replyRow('a1', 'answer', RESP(['resp-1'])), {turnId: 'turn-1', kind: 'assistant'})];
     await app.applySnapshot(VIEW_A, persisted);
     assert.equal(app.record(VIEW_A), undefined, `${kind}: handed off`);
     assert.deepEqual(app.rendered(VIEW_A), ['user:before', 'assistant:before reply', 'user:question', 'assistant:answer'], kind);
-    // The release ended ownership: the offscreen unpinned view is now evictable.
-    assert.deepEqual([...retain(VIEW_B, [VIEW_B])], [VIEW_A], `${kind}: evicted once no longer owned`);
+    // One tested ordering (handoff before the next retention calculation), not a claim that an offscreen view
+    // can never be evicted before its refresh: once released and not on screen, the view is evictable.
+    assert.deepEqual([...retain(away)], [VIEW_A], `${kind}: evicted once no longer owned`);
     assert.equal(app.lifecycle.getViewState(VIEW_A), undefined, kind);
   }
 });
 
-test('ownership: retention keeps a locally owned key only for a known session; a stale server-running report or an unowned key does not keep it', async () => {
+test('ownership policy: retention exempts only a locally owned key of a known session; an unpinned key named only in runningKeys, an unknown session and another profile are not kept', async () => {
   const base = {
     knownIds: KNOWN,
-    pinnedKeys: new Set([VIEW_B]),
+    pinnedKeys: new Set(),
     recentKeys: [],
     activeViewKey: VIEW_B,
     cacheMax: 2,
@@ -1255,7 +1280,11 @@ test('ownership: retention keeps a locally owned key only for a known session; a
     paneKeys: [VIEW_B],
   };
   assert.equal(retainedViewKeys({...base, locallyOwnedKeys: new Set([VIEW_A])}).has(VIEW_A), true);
-  assert.equal(retainedViewKeys(base).has(VIEW_A), false, 'a stale server running report never reaches the owned set');
+  assert.equal(retainedViewKeys(base).has(VIEW_A), false, 'not owned, not on screen: evicted');
+  // Policy boundary of the pure input separation: the running set only protects pinned keys, so an unpinned key
+  // named there without local ownership gets no exemption. That App feeds `locallyOwnedKeys` from the local run
+  // ownership set and never from the server poll is established by App's wiring, not by this input.
+  assert.equal(retainedViewKeys({...base, runningKeys: new Set([VIEW_A])}).has(VIEW_A), false);
   const ghost = profileViewKey('gone', 'p1');
   assert.equal(retainedViewKeys({...base, locallyOwnedKeys: new Set([ghost])}).has(ghost), false, 'an unknown session is not kept');
   // Independent profiles: owning one profile of a session keeps no other.
