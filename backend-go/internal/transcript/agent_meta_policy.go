@@ -10,8 +10,7 @@ package transcript
 type MetadataPreferences struct {
 	// UserTimestamp writes MetaStoredAt.
 	UserTimestamp bool
-	// TurnSettings writes the MetaSettings of InputMeta, when it has one, and the
-	// MetaAnsweringModel of a committed response (ResponseCommitOptions.AnsweringModel).
+	// TurnSettings writes the MetaSettings of InputMeta, when it has one.
 	TurnSettings bool
 	// UIHints writes the MetaUI of InputMeta, when it has one.
 	UIHints bool
@@ -76,40 +75,20 @@ func (s *TurnStore) batchMeta(preferences MetadataPreferences, meta InputMeta) [
 }
 
 // ResponseCommitOptions holds a caller's complete optional metadata choice and run identity for
-// one committed response record. It is a value owned by the caller: Metadata.UIHints writes the
-// RunTurnID as a trailing __agent_meta.ui object (version and turn_id), Metadata.TurnSettings
-// writes AnsweringModel as __agent_meta.answering_model (the two are independent), and
-// Metadata.MaxBytes caps the value, admitting ui before answering_model. The zero value writes
-// nothing, never inheriting store-level UserTimestamp or MetaMaxBytes defaults.
+// one committed response record. It is a value owned by the caller: only Metadata.UIHints and
+// Metadata.MaxBytes affect the response, and only RunTurnID is written (as a trailing
+// __agent_meta.ui object with version and turn_id). The zero value writes nothing, never
+// inheriting store-level UserTimestamp or MetaMaxBytes defaults.
 type ResponseCommitOptions struct {
 	Metadata  MetadataPreferences
 	RunTurnID string
-	// AnsweringModel is the execution identity the application observed for the attempt that
-	// produced this response; nil is not observed. An observation that is not storable is left
-	// out without failing the commit (see AdmitAnsweringModel).
-	AnsweringModel *AnsweringModelMeta
-}
-
-// responseMeta returns the MetaField value of one response record and the observation it
-// holds, which is the single calculation behind the writer and AdmitAnsweringModel.
-func responseMeta(options ResponseCommitOptions) ([]byte, *AnsweringModelMeta) {
-	var parts metaParts
-	if options.Metadata.UIHints && options.RunTurnID != "" {
-		parts.ui = &UIMeta{TurnID: options.RunTurnID}
-	}
-	if options.Metadata.TurnSettings {
-		parts.answering = normalizeAnsweringModel(options.AnsweringModel)
-	}
-	value, admitted := encodeMetaParts(parts, options.Metadata.MaxBytes)
-	if !admitted {
-		return value, nil
-	}
-	return value, parts.answering
 }
 
 func responseMetaValue(options ResponseCommitOptions) []byte {
-	value, _ := responseMeta(options)
-	return value
+	if !options.Metadata.UIHints || options.RunTurnID == "" {
+		return nil
+	}
+	return encodeRecordMeta("", &UIMeta{TurnID: options.RunTurnID}, nil, options.Metadata.MaxBytes)
 }
 
 func completionSuffix(options ResponseCommitOptions) []byte {
