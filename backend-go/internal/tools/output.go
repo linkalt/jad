@@ -87,17 +87,21 @@ func AppendContent(result string, content Content) (string, error) {
 	return result + fmt.Sprintf("\n--- CONTENT token=%s encoding=%s ---\n%s\n--- END CONTENT token=%s ---\n", token, encoding, content.Text, token), nil
 }
 
-func ExecutionError(id string, status Status, code, summary string, information ...Information) string {
+func executionErrorOptions(id string, status Status, code, summary string, information ...Information) ResultOptions {
 	entries := []Information{{Key: "error_type", Value: "execution"}, {Key: "error_code", Value: code}}
 	entries = append(entries, information...)
-	result, err := RenderToolResult(ResultOptions{ID: id, Status: status, Summary: summary, Information: entries})
+	return ResultOptions{ID: id, Status: status, Summary: summary, Information: entries}
+}
+
+func ExecutionError(id string, status Status, code, summary string, information ...Information) string {
+	result, err := RenderToolResult(executionErrorOptions(id, status, code, summary, information...))
 	if err != nil {
 		return ""
 	}
 	return result
 }
 
-func SchemaError(id, summary string, issues []ArgumentIssue, example json.RawMessage) string {
+func schemaErrorOptions(id, summary string, issues []ArgumentIssue, example json.RawMessage) ResultOptions {
 	switch len(issues) {
 	case 0:
 	case 1:
@@ -112,21 +116,41 @@ func SchemaError(id, summary string, issues []ArgumentIssue, example json.RawMes
 	if len(example) > 0 {
 		entries = append(entries, Information{Key: "example_operation", Value: example})
 	}
-	result, err := RenderToolResult(ResultOptions{ID: id, Status: StatusInvalidInput, Summary: summary, Information: entries})
+	return ResultOptions{ID: id, Status: StatusInvalidInput, Summary: summary, Information: entries}
+}
+
+func SchemaError(id, summary string, issues []ArgumentIssue, example json.RawMessage) string {
+	result, err := RenderToolResult(schemaErrorOptions(id, summary, issues, example))
 	if err != nil {
 		return ""
 	}
 	return result
 }
 
+func unknownToolOptions(id, name string) ResultOptions {
+	return executionErrorOptions(id, StatusError, "unknown_tool", fmt.Sprintf("Tool %s is not available", name), Information{Key: "tool", Value: name})
+}
+
 func UnknownToolError(id, name string) string {
-	return ExecutionError(id, StatusError, "unknown_tool", fmt.Sprintf("Tool %s is not available", name), Information{Key: "tool", Value: name})
+	result, err := RenderToolResult(unknownToolOptions(id, name))
+	if err != nil {
+		return ""
+	}
+	return result
+}
+
+func invalidArgumentsJSONOptions(id, name string, example json.RawMessage) ResultOptions {
+	return schemaErrorOptions(id, fmt.Sprintf("Invalid JSON arguments for %s", name), []ArgumentIssue{
+		literalArgumentIssue("", "tool arguments must be valid JSON"),
+	}, example)
 }
 
 func InvalidArgumentsJSONError(id, name string, example json.RawMessage) string {
-	return SchemaError(id, fmt.Sprintf("Invalid JSON arguments for %s", name), []ArgumentIssue{
-		literalArgumentIssue("", "tool arguments must be valid JSON"),
-	}, example)
+	result, err := RenderToolResult(invalidArgumentsJSONOptions(id, name, example))
+	if err != nil {
+		return ""
+	}
+	return result
 }
 
 func valueText(value any) string {
@@ -192,6 +216,9 @@ type ResultFormat string
 const (
 	ResultFormatV1 ResultFormat = "v1"
 	ResultFormatV2 ResultFormat = "v2"
+
+	// DefaultResultFormat is the format used when neither execution nor catalog specifies one.
+	DefaultResultFormat = ResultFormatV1
 )
 
 // Result is the structured result returned by converted tools (ExecuteResult).
@@ -250,10 +277,13 @@ func Fail(code, msg string, head ...Information) Result {
 	}
 }
 
-// Render formats a Result according to format. Empty format defaults to ResultFormatV1.
+// Render formats a Result according to format. Empty format resolves through DefaultResultFormat.
 func Render(format ResultFormat, callID string, r Result) (string, error) {
+	if format == "" {
+		format = DefaultResultFormat
+	}
 	switch format {
-	case "", ResultFormatV1:
+	case ResultFormatV1:
 		return renderResultV1(callID, r)
 	case ResultFormatV2:
 		return renderResultV2(r)

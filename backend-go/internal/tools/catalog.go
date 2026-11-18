@@ -168,6 +168,14 @@ type ExecutionContext struct {
 	// them. The pointed values are shared and read-only.
 	Run   *RunInfo
 	Round *RoundInfo
+	// ResultFormat selects the model-visible tool output format ("v1" or "v2").
+	// It is run-scoped and preserved by ForNested; empty falls back to the
+	// catalog's result format or DefaultResultFormat.
+	ResultFormat ResultFormat
+	// MetaSink receives the per-call core ToolMeta written by wrappers or
+	// multimodal executors. It is per-call and cleared by ForNested so a nested
+	// call never overwrites its parent's meta.
+	MetaSink *ToolMeta
 }
 
 // MCPRouter says whether a call to the MCP tool definition, of the server set key names
@@ -194,12 +202,19 @@ type Dispatcher interface {
 	Has(name string) bool
 }
 
+// MetaDispatcher extends Dispatcher for callers that also consume per-call ToolMeta.
+// *Catalog implements it.
+type MetaDispatcher interface {
+	Dispatcher
+	ExecuteFunctionCallWithMeta(ctx context.Context, call json.RawMessage, execution ExecutionContext) (json.RawMessage, *ToolMeta, error)
+}
+
 // executionContextPerCall names the fields of ExecutionContext that describe one call
 // rather than the run it belongs to. The catalog fills them for every call it dispatches,
 // so ForNested clears them; every other field carries over to the nested call.
 // TestForNestedKeepsEveryRunScopedField walks all the fields and fails when one is
 // neither copied nor listed here.
-var executionContextPerCall = []string{"CallID", "ToolName", "RawArguments", "BatchWaiting", "Dispatcher", "ViaRunner", "LeafBudget", "NestedParallel", "NestedOrdered", "WaitControl"}
+var executionContextPerCall = []string{"CallID", "ToolName", "RawArguments", "BatchWaiting", "Dispatcher", "ViaRunner", "LeafBudget", "NestedParallel", "NestedOrdered", "WaitControl", "MetaSink"}
 
 // ForNested returns the context of a call made inside this one: a nested call of a
 // tool_smith script, or the tools of a sub-agent. The whole run scope carries over — above
@@ -219,6 +234,7 @@ func (e ExecutionContext) ForNested() ExecutionContext {
 	nested.NestedParallel = 0
 	nested.NestedOrdered = false
 	nested.WaitControl = nil
+	nested.MetaSink = nil
 	return nested
 }
 
@@ -304,6 +320,9 @@ type Tool struct {
 	// shown instead of "must NOT have additional properties".
 	RejectedProperties map[string]string
 	Execute            func(context.Context, map[string]any, ExecutionContext) (string, error)
+	// ExecuteResult is the structured result executor rendered by the catalog according
+	// to the effective ResultFormat.
+	ExecuteResult func(context.Context, map[string]any, ExecutionContext) (Result, error)
 	// ExecuteOutput is for tools whose provider-facing output is a JSON value
 	// other than a string, such as MCP's multimodal content array.
 	ExecuteOutput func(context.Context, map[string]any, ExecutionContext) (json.RawMessage, error)
@@ -320,8 +339,9 @@ type Catalog struct {
 	// encoded caches each tool's Responses definition, index-aligned with tools. A tool is
 	// encoded the first time it is listed, so the run loop does not re-marshal every schema on
 	// every round. The bytes are shared and must not be written to. Guarded by encodedMu.
-	encodedMu sync.Mutex
-	encoded   []json.RawMessage
+	encodedMu    sync.Mutex
+	encoded      []json.RawMessage
+	resultFormat ResultFormat
 }
 
 // NewCatalog validates the tool set and rejects duplicate exposed names.
@@ -334,10 +354,20 @@ func NewCatalog(tools []Tool) (*Catalog, error) {
 		if tool.Validator == nil {
 			return nil, fmt.Errorf("tool %s has no compiled input schema", tool.Definition.Name)
 		}
-		if tool.Execute == nil && tool.ExecuteOutput == nil {
+		executors := 0
+		if tool.Execute != nil {
+			executors++
+		}
+		if tool.ExecuteResult != nil {
+			executors++
+		}
+		if tool.ExecuteOutput != nil {
+			executors++
+		}
+		if executors == 0 {
 			return nil, fmt.Errorf("tool %s has no executor", tool.Definition.Name)
 		}
-		if tool.Execute != nil && tool.ExecuteOutput != nil {
+		if executors > 1 {
 			return nil, fmt.Errorf("tool %s has multiple executors", tool.Definition.Name)
 		}
 		if _, exists := catalog.byName[tool.Definition.Name]; exists {
@@ -349,16 +379,65 @@ func NewCatalog(tools []Tool) (*Catalog, error) {
 	return catalog, nil
 }
 
+// WithResultFormat returns a copy of the catalog whose default result format is format.
+// The receiver is unchanged.
+func (c *Catalog) WithResultFormat(format ResultFormat) *Catalog {
+	if c == nil {
+		return nil
+	}
+	byName := make(map[string]Tool, len(c.byName))
+	for name, tool := range c.byName {
+		byName[name] = tool
+	}
+	return &Catalog{
+		tools:        append([]Tool(nil), c.tools...),
+		byName:       byName,
+		delegating:   c.delegating,
+		encoded:      make([]json.RawMessage, len(c.tools)),
+		resultFormat: format,
+	}
+}
+
+// ResultFormat returns the effective result format configured on the catalog,
+// falling back to DefaultResultFormat when unset or nil.
+func (c *Catalog) ResultFormat() ResultFormat {
+	if c != nil && c.resultFormat != "" {
+		return c.resultFormat
+	}
+	return DefaultResultFormat
+}
+
+func (c *Catalog) effectiveResultFormat(execution ExecutionContext) ResultFormat {
+	if execution.ResultFormat != "" {
+		return execution.ResultFormat
+	}
+	return c.ResultFormat()
+}
+
 // MergeCatalogs composes immutable catalogs in order and rejects duplicate
 // provider-facing names across their boundaries.
 func MergeCatalogs(catalogs ...*Catalog) (*Catalog, error) {
 	combined := make([]Tool, 0)
+	var format ResultFormat
 	for _, catalog := range catalogs {
-		if catalog != nil {
-			combined = append(combined, catalog.tools...)
+		if catalog == nil {
+			continue
 		}
+		if catalog.resultFormat != "" {
+			if format == "" {
+				format = catalog.resultFormat
+			} else if format != catalog.resultFormat {
+				return nil, fmt.Errorf("cannot merge catalogs with different result formats (%q vs %q)", format, catalog.resultFormat)
+			}
+		}
+		combined = append(combined, catalog.tools...)
 	}
-	return NewCatalog(combined)
+	merged, err := NewCatalog(combined)
+	if err != nil {
+		return nil, err
+	}
+	merged.resultFormat = format
+	return merged, nil
 }
 
 // WithDescription is a catalog like c in which the tool with the given ID has the given description.
@@ -380,7 +459,12 @@ func (c *Catalog) WithDescription(id, description string) (*Catalog, error) {
 	if !changed {
 		return c, nil
 	}
-	return NewCatalog(described)
+	updated, err := NewCatalog(described)
+	if err != nil {
+		return nil, err
+	}
+	updated.resultFormat = c.resultFormat
+	return updated, nil
 }
 
 // Filter splits the catalog by keep. The first result holds the tools keep accepts, in
@@ -404,6 +488,9 @@ func (c *Catalog) Filter(keep func(Definition) bool) (*Catalog, []Definition, er
 		dropped = append(dropped, definition)
 	}
 	catalog, err := NewCatalog(kept)
+	if catalog != nil {
+		catalog.resultFormat = c.resultFormat
+	}
 	return catalog, dropped, err
 }
 
@@ -815,23 +902,46 @@ func (c *Catalog) SourceOf(call json.RawMessage) string {
 // function_call_output item. It leaves argument values unchanged unless the
 // tool explicitly supplies a normalization function.
 func (c *Catalog) ExecuteFunctionCall(ctx context.Context, call json.RawMessage, execution ExecutionContext) (json.RawMessage, error) {
+	output, _, err := c.ExecuteFunctionCallWithMeta(ctx, call, execution)
+	return output, err
+}
+
+// ExecuteFunctionCallWithMeta validates arguments, executes the tool, and returns
+// both the Responses function_call_output item and per-call core ToolMeta.
+func (c *Catalog) ExecuteFunctionCallWithMeta(ctx context.Context, call json.RawMessage, execution ExecutionContext) (json.RawMessage, *ToolMeta, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(call, &fields); err != nil || fields == nil {
-		return nil, errors.New("function call must be a JSON object")
+		return nil, nil, errors.New("function call must be a JSON object")
 	}
 	var callID string
 	if json.Unmarshal(fields["call_id"], &callID) != nil || callID == "" {
-		return nil, errors.New("function call is missing call_id")
+		return nil, nil, errors.New("function call is missing call_id")
 	}
 	var name string
 	_ = json.Unmarshal(fields["name"], &name)
+	format := c.effectiveResultFormat(execution)
 	tool, exists := c.byName[name]
 	if !exists {
-		return encodeFunctionCallOutput(callID, UnknownToolError(callID, name))
+		opts := unknownToolOptions(callID, name)
+		res := Result{
+			Error: "unknown_tool",
+			Meta: ToolMeta{
+				V:      1,
+				OK:     false,
+				Code:   "unknown_tool",
+				Status: StatusError,
+			},
+			V1: &opts,
+		}
+		if match, ok := closestName(name, c.listedToolNames()); ok {
+			res.Fix = map[string]any{"one_of": []string{match}}
+		}
+		return encodeCatalogResult(format, callID, res)
 	}
 	execution.CallID = callID
 	execution.ToolName = tool.Definition.Name
 	execution.Dispatcher = c
+	execution.ResultFormat = format
 	if tool.Refused != nil && tool.Refused(execution) {
 		// The tool's own Execute refuses the call, so the arguments are not checked against the schema.
 		// The wrappers still see what the model sent, so a pre_tool command reports the real call.
@@ -840,19 +950,50 @@ func (c *Catalog) ExecuteFunctionCall(ctx context.Context, call json.RawMessage,
 
 	var rawArguments string
 	if json.Unmarshal(fields["arguments"], &rawArguments) != nil {
-		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, []ArgumentIssue{
-			literalArgumentIssue("", "function call arguments must be a JSON string"),
-		}, tool.ExampleOperation))
+		const msg = "function call arguments must be a JSON string"
+		issues := []ArgumentIssue{literalArgumentIssue("", msg)}
+		opts := schemaErrorOptions(callID, "Invalid arguments for "+name, issues, tool.ExampleOperation)
+		res := Result{
+			Error: "validation_failed",
+			Msg:   msg,
+			Meta: ToolMeta{
+				V:      1,
+				OK:     false,
+				Code:   "validation_failed",
+				Status: StatusInvalidInput,
+			},
+			V1: &opts,
+		}
+		return encodeCatalogResult(format, callID, res)
 	}
 	arguments := []byte(rawArguments)
 	execution.RawArguments = append(json.RawMessage(nil), arguments...)
 	if !json.Valid(arguments) {
-		return encodeFunctionCallOutput(callID, InvalidArgumentsJSONError(callID, name, tool.ExampleOperation))
+		var discard any
+		decodeErr := json.Unmarshal(arguments, &discard)
+		msg := ""
+		var syntaxErr *json.SyntaxError
+		if errors.As(decodeErr, &syntaxErr) {
+			msg = fmt.Sprintf("invalid JSON at byte %d", syntaxErr.Offset)
+		}
+		opts := invalidArgumentsJSONOptions(callID, name, tool.ExampleOperation)
+		res := Result{
+			Error: "validation_failed",
+			Msg:   msg,
+			Meta: ToolMeta{
+				V:      1,
+				OK:     false,
+				Code:   "validation_failed",
+				Status: StatusInvalidInput,
+			},
+			V1: &opts,
+		}
+		return encodeCatalogResult(format, callID, res)
 	}
 
 	decoded, err := jsonschemaDecode(arguments)
 	if err != nil {
-		return nil, fmt.Errorf("decode arguments for tool %s: %w", name, err)
+		return nil, nil, fmt.Errorf("decode arguments for tool %s: %w", name, err)
 	}
 	object, isObject := decoded.(map[string]any)
 	if isObject && tool.NormalizeArguments != nil {
@@ -861,53 +1002,241 @@ func (c *Catalog) ExecuteFunctionCall(ctx context.Context, call json.RawMessage,
 			// The model sees the generic result below, so this line is the only
 			// trace a panicking normalizer leaves.
 			logToolFailure(name, callID, err)
-			return encodeFunctionCallOutput(callID, ExecutionError(callID, StatusError, "tool_execution_failed", "Tool "+name+" failed during execution"))
+			return encodeCatalogResult(format, callID, internalExecutionFailure(callID, name, err))
 		}
 		arguments, err = json.Marshal(object)
 		if err != nil {
-			return nil, fmt.Errorf("encode normalized arguments for tool %s: %w", name, err)
+			return nil, nil, fmt.Errorf("encode normalized arguments for tool %s: %w", name, err)
 		}
 	}
 	issues, err := validateRecovered(tool.Validator, arguments, execution.RawArguments)
 	if err != nil {
-		return nil, fmt.Errorf("validate arguments for tool %s: %w", name, err)
+		return nil, nil, fmt.Errorf("validate arguments for tool %s: %w", name, err)
 	}
 	if len(issues) > 0 {
 		issues = ApplyArgumentIssueHints(issues, tool.RejectedProperties)
-		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, issues, tool.ExampleOperation))
+		opts := schemaErrorOptions(callID, "Invalid arguments for "+name, issues, tool.ExampleOperation)
+		res := Result{
+			Error: "validation_failed",
+			Msg:   strings.Join(DescribeArgumentIssues(issues), "; "),
+			Meta: ToolMeta{
+				V:      1,
+				OK:     false,
+				Code:   "validation_failed",
+				Status: StatusInvalidInput,
+			},
+			V1: &opts,
+		}
+		return encodeCatalogResult(format, callID, res)
 	}
 	if !isObject {
-		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, []ArgumentIssue{
-			literalArgumentIssue("", "arguments must be a JSON object"),
-		}, tool.ExampleOperation))
+		const msg = "arguments must be a JSON object"
+		issues := []ArgumentIssue{literalArgumentIssue("", msg)}
+		opts := schemaErrorOptions(callID, "Invalid arguments for "+name, issues, tool.ExampleOperation)
+		res := Result{
+			Error: "validation_failed",
+			Msg:   msg,
+			Meta: ToolMeta{
+				V:      1,
+				OK:     false,
+				Code:   "validation_failed",
+				Status: StatusInvalidInput,
+			},
+			V1: &opts,
+		}
+		return encodeCatalogResult(format, callID, res)
 	}
 	return c.runTool(ctx, callID, tool, object, execution)
 }
 
+func (c *Catalog) listedToolNames() []string {
+	if c == nil {
+		return nil
+	}
+	names := make([]string, 0, len(c.tools))
+	for _, tool := range c.tools {
+		if tool.Listed != nil && !tool.Listed() {
+			continue
+		}
+		names = append(names, tool.Definition.Name)
+	}
+	return names
+}
+
+func encodeCatalogResult(format ResultFormat, callID string, res Result) (json.RawMessage, *ToolMeta, error) {
+	text, err := Render(format, callID, res)
+	if err != nil {
+		return nil, nil, err
+	}
+	encoded, err := encodeFunctionCallOutput(callID, text)
+	if err != nil {
+		return nil, nil, err
+	}
+	meta := res.Meta
+	return encoded, &meta, nil
+}
+
 // runTool runs a tool whose arguments have passed the checks (or that is refused) and encodes its
-// output as a function_call_output item.
-func (c *Catalog) runTool(ctx context.Context, callID string, tool Tool, object map[string]any, execution ExecutionContext) (json.RawMessage, error) {
+// output as a function_call_output item alongside per-call core ToolMeta.
+func (c *Catalog) runTool(ctx context.Context, callID string, tool Tool, object map[string]any, execution ExecutionContext) (json.RawMessage, *ToolMeta, error) {
 	name := tool.Definition.Name
-	var err error
-	var output json.RawMessage
-	if tool.ExecuteOutput != nil {
-		output, err = executeOutputRecovered(tool, ctx, object, execution)
+	var meta ToolMeta
+	execution.MetaSink = &meta
+
+	switch {
+	case tool.ExecuteOutput != nil:
+		meta = ToolMeta{V: 1, OK: true, Status: StatusOK}
+		output, err := executeOutputRecovered(tool, ctx, object, execution)
 		if err != nil || !json.Valid(output) {
 			logToolFailure(name, callID, err)
-			output, _ = json.Marshal(ExecutionError(callID, StatusError, "tool_execution_failed", "Tool "+name+" failed during execution"))
+			res := internalExecutionFailure(callID, name, err)
+			text, renderErr := Render(execution.ResultFormat, callID, res)
+			if renderErr != nil {
+				return nil, nil, fmt.Errorf("render function call output for tool %s: %w", name, renderErr)
+			}
+			var marshalErr error
+			if execution.ResultFormat == ResultFormatV2 {
+				output, marshalErr = MarshalJSON(text)
+			} else {
+				output, marshalErr = json.Marshal(text)
+			}
+			if marshalErr != nil {
+				return nil, nil, fmt.Errorf("encode function call output for tool %s: %w", name, marshalErr)
+			}
+			meta = res.Meta
 		}
-	} else {
+		encoded, err := encodeFunctionCallOutputValue(callID, output)
+		if err != nil {
+			return nil, nil, err
+		}
+		return encoded, &meta, nil
+
+	case tool.ExecuteResult != nil:
+		res, executeErr := executeResultRecovered(tool, ctx, object, execution)
+		if executeErr != nil {
+			logToolFailure(name, callID, executeErr)
+			res = internalExecutionFailure(callID, name, executeErr)
+		}
+		res.Meta.V = 1
+		meta = res.Meta
+		text, renderErr := Render(execution.ResultFormat, callID, res)
+		if renderErr != nil {
+			return nil, nil, fmt.Errorf("render function call output for tool %s: %w", name, renderErr)
+		}
+		encoded, err := encodeFunctionCallOutput(callID, text)
+		if err != nil {
+			return nil, nil, err
+		}
+		return encoded, &meta, nil
+
+	default:
 		result, executeErr := executeRecovered(tool, ctx, object, execution)
 		if executeErr != nil {
 			logToolFailure(name, callID, executeErr)
-			result = ExecutionError(callID, StatusError, "tool_execution_failed", "Tool "+name+" failed during execution")
+			res := internalExecutionFailure(callID, name, executeErr)
+			text, renderErr := Render(execution.ResultFormat, callID, res)
+			if renderErr != nil {
+				return nil, nil, fmt.Errorf("render function call output for tool %s: %w", name, renderErr)
+			}
+			meta = res.Meta
+			if execution.ResultFormat == ResultFormatV2 {
+				encoded, err := encodeFunctionCallOutput(callID, text)
+				if err != nil {
+					return nil, nil, err
+				}
+				return encoded, &meta, nil
+			}
+			output, err := json.Marshal(text)
+			if err != nil {
+				return nil, nil, fmt.Errorf("encode function call output for tool %s: %w", name, err)
+			}
+			encoded, err := encodeFunctionCallOutputValue(callID, output)
+			if err != nil {
+				return nil, nil, err
+			}
+			return encoded, &meta, nil
 		}
-		output, err = json.Marshal(result)
+		output, err := json.Marshal(result)
 		if err != nil {
-			return nil, fmt.Errorf("encode function call output for tool %s: %w", name, err)
+			return nil, nil, fmt.Errorf("encode function call output for tool %s: %w", name, err)
+		}
+		encoded, err := encodeFunctionCallOutputValue(callID, output)
+		if err != nil {
+			return nil, nil, err
+		}
+		if meta.V == 0 {
+			meta = synthesizeLegacyMeta(result)
+		}
+		return encoded, &meta, nil
+	}
+}
+
+func internalExecutionFailure(callID, name string, err error) Result {
+	opts := executionErrorOptions(callID, StatusError, "tool_execution_failed", "Tool "+name+" failed during execution")
+	var head []Information
+	if cause := causeClass(err); cause != "" {
+		head = []Information{{Key: "cause", Value: cause}}
+	}
+	return Result{
+		Error: "internal",
+		Retry: true,
+		Head:  head,
+		Meta: ToolMeta{
+			V:      1,
+			OK:     false,
+			Code:   "tool_execution_failed",
+			Status: StatusError,
+		},
+		V1: &opts,
+	}
+}
+
+func causeClass(err error) string {
+	if err == nil {
+		return ""
+	}
+	var panicErr toolPanicError
+	if errors.As(err, &panicErr) {
+		return "panic"
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "cancelled"
+	}
+	return ""
+}
+
+func synthesizeLegacyMeta(text string) ToolMeta {
+	headerLine, rest, _ := strings.Cut(text, "\n")
+	var header struct {
+		Status Status `json:"status"`
+	}
+	if json.Unmarshal([]byte(headerLine), &header) != nil || header.Status == "" {
+		return ToolMeta{V: 1, OK: true, Status: StatusOK}
+	}
+	meta := ToolMeta{
+		V:      1,
+		OK:     header.Status == StatusOK,
+		Status: header.Status,
+	}
+	var block string
+	var found bool
+	if block, found = strings.CutPrefix(rest, "\n--- INFORMATION ---\n"); !found {
+		block, found = strings.CutPrefix(rest, "--- INFORMATION ---\n")
+	}
+	if !found {
+		return meta
+	}
+	infoText, _, _ := strings.Cut(block, "\n--- CONTENT token=")
+	for _, line := range strings.Split(infoText, "\n") {
+		if line == "" {
+			break
+		}
+		if code, ok := strings.CutPrefix(line, "error_code: "); ok {
+			meta.Code = code
+			break
 		}
 	}
-	return encodeFunctionCallOutputValue(callID, output)
+	return meta
 }
 
 // A call runs on a batch worker goroutine that nothing above can recover, so a
@@ -915,6 +1244,11 @@ func (c *Catalog) runTool(ctx context.Context, callID string, tool Tool, object 
 func executeRecovered(tool Tool, ctx context.Context, arguments map[string]any, execution ExecutionContext) (result string, err error) {
 	defer recoverToolPanic(&err)
 	return tool.Execute(ctx, arguments, execution)
+}
+
+func executeResultRecovered(tool Tool, ctx context.Context, arguments map[string]any, execution ExecutionContext) (result Result, err error) {
+	defer recoverToolPanic(&err)
+	return tool.ExecuteResult(ctx, arguments, execution)
 }
 
 func executeOutputRecovered(tool Tool, ctx context.Context, arguments map[string]any, execution ExecutionContext) (output json.RawMessage, err error) {
@@ -937,9 +1271,17 @@ func validateRecovered(validator *SchemaValidator, arguments, orderSource []byte
 	return validator.validateArguments(arguments, orderSource)
 }
 
+type toolPanicError struct {
+	value any
+}
+
+func (e toolPanicError) Error() string {
+	return fmt.Sprintf("tool panicked: %v", e.value)
+}
+
 func recoverToolPanic(err *error) {
 	if recovered := recover(); recovered != nil {
-		*err = fmt.Errorf("tool panicked: %v", recovered)
+		*err = toolPanicError{value: recovered}
 	}
 }
 

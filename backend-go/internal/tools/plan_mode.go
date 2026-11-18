@@ -31,7 +31,12 @@ func (c *Catalog) PlanMode(allow []string) (*Catalog, error) {
 			kept = append(kept, planModeCalls(tool))
 		}
 	}
-	return NewCatalog(kept)
+	planned, err := NewCatalog(kept)
+	if err != nil {
+		return nil, err
+	}
+	planned.resultFormat = c.resultFormat
+	return planned, nil
 }
 
 // Only returns the catalog narrowed to the tools the entries cover (tools.allow entries:
@@ -48,7 +53,12 @@ func (c *Catalog) Only(entries []string) (*Catalog, error) {
 			kept = append(kept, tool)
 		}
 	}
-	return NewCatalog(kept)
+	narrowed, err := NewCatalog(kept)
+	if err != nil {
+		return nil, err
+	}
+	narrowed.resultFormat = c.resultFormat
+	return narrowed, nil
 }
 
 // planModeCalls marks every call of tool as a plan-mode call.

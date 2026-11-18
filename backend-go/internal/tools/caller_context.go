@@ -66,6 +66,9 @@ type CallerContext struct {
 	// caller's folder, for one) and sets its own; it never inherits them.
 	Run   *RunInfo
 	Round *RoundInfo
+	// ResultFormat is the caller's ExecutionContext.ResultFormat. It is not handed on: a run
+	// the caller starts renders in its own catalog's format.
+	ResultFormat ResultFormat
 	// RemoteCaller is "remote:<token id>" when the remote API made the call, "" for a local one.
 	RemoteCaller string
 	// ModelChoice and SandboxChoice are the model and sandbox the call named; empty when it
@@ -104,6 +107,7 @@ func (e ExecutionContext) Caller() CallerContext {
 		MCPRoute:              e.MCPRoute,
 		Run:                   e.Run,
 		Round:                 e.Round,
+		ResultFormat:          e.ResultFormat,
 	}
 }
 
