@@ -167,6 +167,9 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 		run.finish("failed", failureEvents(failure))
 		return
 	}
+	// The server time the whole turn was decided successful: after the runner, its tools,
+	// steering and stop hooks are done, before any delivery record is written.
+	completedAt := time.Now()
 	if run.onResult != nil {
 		run.onResult(result.Event)
 	}
@@ -185,9 +188,92 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 		run.finish("failed", failureEvents(failure))
 		return
 	}
+	terminal = recordDelivery(run, runner, result, message, verdict, terminal, completedAt, emitter, logger)
 	// The terminal full message supersedes any append-only snapshot still waiting.
 	emitter.discard()
 	run.finish("completed", terminal)
+}
+
+// recordDelivery keeps the durable fact that the whole turn succeeded and returns the terminal
+// frames to publish: the proof-bearing ones when the fact is visible, the given no-proof
+// ones in every other case. It never fails the run: the run's outcome was decided by the
+// runner, so a storage problem only loses the proof (logged) and a problem after the fact
+// is published only loses its durability confirmation (logged).
+//
+// The proof is a claim on the successful ending (activeRun.claimCompletion) taken after every
+// fallible preparation: a stop that came first wins and leaves no proof, and a stop that comes
+// later does not cancel the finishing run. The claim is a flag only; the record is written
+// outside every run lock.
+func recordDelivery(run *activeRun, runner RunSession, result session.RunResult, message webUIMessage, verdict *outputcheck.Verdict, plain []streamEvent, completedAt time.Time, emitter *messageStreamEmitter, logger *slog.Logger) []streamEvent {
+	recorder, ok := runner.(deliveryRecorder)
+	if !ok || !deliveryEligible(result, run.turnID) {
+		return plain
+	}
+	// The frames that carry the proof are built from the validated message and the time only,
+	// before the claim: the time is a string, so the final frames cannot fail to encode
+	// once the fact is published.
+	proof := message
+	proof.DeliveredAt = transcript.FormatDeliveredAt(completedAt)
+	proofTerminal, err := encodeTerminalEvents(proof, verdict)
+	if err != nil {
+		logger.Warn("delivery proof not recorded: cannot encode the terminal message", slog.Any("error", err))
+		return plain
+	}
+	if !run.claimCompletion() {
+		return plain
+	}
+	// Nothing coalesced may publish while the record is written.
+	emitter.discard()
+	delivery, err := writeDelivery(recorder, run.turnID, completedAt)
+	if err != nil {
+		logger.Warn("failed to record turn delivery", slog.Bool("visible", delivery.Visible), slog.Any("error", err))
+	}
+	if !delivery.Visible {
+		return plain
+	}
+	if delivery.Record.DeliveredAt.Equal(completedAt.UTC()) {
+		return proofTerminal
+	}
+	// A record from an earlier attempt keeps its own time.
+	proof.DeliveredAt = transcript.FormatDeliveredAt(delivery.Record.DeliveredAt)
+	recorded, err := encodeTerminalEvents(proof, verdict)
+	if err != nil {
+		logger.Warn("delivery proof not published: cannot encode the terminal message", slog.Any("error", err))
+		return plain
+	}
+	return recorded
+}
+
+// writeDelivery calls the recorder and turns a panic in it into an error: the run is over and
+// must finish as completed, with no proof, not as a failed run.
+func writeDelivery(recorder deliveryRecorder, turnID string, at time.Time) (result transcript.DeliveryResult, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result, err = transcript.DeliveryResult{}, fmt.Errorf("delivery recorder panicked: %v", recovered)
+		}
+	}()
+	return recorder.RecordDelivery(turnID, at)
+}
+
+// deliveryEligible reports whether the runner's result is a whole turn that ended in a finished
+// answer attributable to the run: the turn it ran is this one, its last response was
+// committed, that response is a completed one (not incomplete, failed or cancelled), and the run
+// did not end because the user declined a draft. The outer event type alone is not enough:
+// a response.incomplete is reported as response.completed, and a nonempty text is not proof.
+func deliveryEligible(result session.RunResult, turnID string) bool {
+	if turnID == "" || result.TurnID != turnID || result.Declined || result.Commit.LineHash == "" {
+		return false
+	}
+	var envelope struct {
+		Type     string `json:"type"`
+		Response struct {
+			Status string `json:"status"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(result.Event, &envelope) != nil || envelope.Type != "response.completed" {
+		return false
+	}
+	return envelope.Response.Status == "" || envelope.Response.Status == "completed"
 }
 
 // publishRunUsage sends the session's usage summary, and cost_usd, what this run's priced
@@ -221,6 +307,13 @@ type subagentSnapshotter interface {
 // cache beside the transcript. A session without one simply records nothing.
 type runErrorRecorder interface {
 	RecordRunError(transcript.RunErrorEntry) error
+}
+
+// deliveryRecorder is implemented by a run session that can keep the durable fact that a run
+// turn finished successfully, beside its transcript. A session without one records nothing,
+// so its terminal frames carry no delivery time.
+type deliveryRecorder interface {
+	RecordDelivery(turnID string, at time.Time) (transcript.DeliveryResult, error)
 }
 
 // recordRunFailure keeps one failed run, never changing the run's outcome: a

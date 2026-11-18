@@ -294,6 +294,10 @@ type activeRun struct {
 	supportsInteraction bool
 	// steer holds the messages POST /run/steer sent; the run stores them before its next round.
 	steer *session.SteerQueue
+	// completing is set, under mu, once the run's goroutine has claimed the successful ending
+	// (claimCompletion). From then on a stop does not cancel it and does not report having
+	// stopped the run: the run finishes as completed.
+	completing bool
 	// onCommitted and onResult observe the run's committed responses and its final
 	// response. They are set before the run starts and called on the run's goroutine.
 	onCommitted func(event json.RawMessage)
@@ -970,11 +974,26 @@ func (r *activeRun) finish(status string, terminal []streamEvent) {
 func (r *activeRun) stop() stopRunResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.status != "running" {
+	if r.status != "running" || r.completing {
 		return stopRunResult{}
 	}
 	r.cancel()
 	return stopRunResult{Stopped: true, TurnID: r.turnID}
+}
+
+// claimCompletion decides, once, the race between a stop and the successful end of the run.
+// It reports true when the run is still running and no stop has cancelled it: the claim is
+// then taken, and a later stop neither cancels the run nor reports stopping it. It reports
+// false when the stop (or the end of the run) came first. It only flips a flag under the run
+// mutex; the caller does its slow work after it returns.
+func (r *activeRun) claimCompletion() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.status != "running" || r.completing || r.ctx.Err() != nil {
+		return false
+	}
+	r.completing = true
+	return true
 }
 
 func (r *activeRun) context() context.Context {

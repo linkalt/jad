@@ -143,9 +143,9 @@ func TestRunWithPersistedInputIsNotRefusedByTheBudgetAgain(t *testing.T) {
 	}
 }
 
-// A declined draft ends the round it happened in; a steering message's round after it is
-// an ordinary round, so the stop hooks run when it ends.
-func TestStopHookRunsAfterASteeredRoundThatFollowsADecline(t *testing.T) {
+// declineCatalog is a catalog whose only tool is a draft the user declines.
+func declineCatalog(t *testing.T) *tools.Catalog {
+	t.Helper()
 	schema := json.RawMessage(`{"type":"object","additionalProperties":false}`)
 	validator, err := tools.CompileSchema(schema)
 	if err != nil {
@@ -167,6 +167,59 @@ func TestStopHookRunsAfterASteeredRoundThatFollowsADecline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return catalog
+}
+
+const declineDraftRound = `{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-draft","name":"request_draft","arguments":"{}"}}`
+
+// A run that ends because the user declined a draft did not finish an answer: the result says so,
+// so nothing treats it as a whole successful turn. A steered round after the decline is
+// an ordinary round and its answer is a finished one.
+func TestRunResultReportsADeclinedDraft(t *testing.T) {
+	draftRound := []responses.Event{
+		{Type: "response.output_item.done", Raw: json.RawMessage(declineDraftRound)},
+		{Type: "response.completed", Raw: json.RawMessage(`{"type":"response.completed","response":{"id":"resp-draft","status":"completed","output":[]}}`)},
+	}
+	store, _, _ := newTestStore(t, transcript.ResponseMetadataMinimal)
+	runner, err := NewRunner(store, &scriptedStreamer{rounds: [][]responses.Event{draftRound}}, ModelSettings{Model: "gpt-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runner.Run(context.Background(), json.RawMessage(`"plan it"`), RunOptions{ToolCatalog: declineCatalog(t), MaxToolRounds: 3})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !result.Declined {
+		t.Fatal("a run that ended on a declined draft must report Declined")
+	}
+
+	steered := NewSteerQueue(4)
+	streamer := &pushingStreamer{scriptedStreamer: scriptedStreamer{rounds: [][]responses.Event{draftRound, finalAnswerRound("done", 1)}}}
+	streamer.before = func(index int) {
+		if index == 0 {
+			if _, err := steered.Push(json.RawMessage(`"do it differently"`)); err != nil {
+				t.Errorf("Push() error = %v", err)
+			}
+		}
+	}
+	store, _, _ = newTestStore(t, transcript.ResponseMetadataMinimal)
+	runner, err = NewRunner(store, streamer, ModelSettings{Model: "gpt-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = runner.Run(context.Background(), json.RawMessage(`"plan it"`), RunOptions{ToolCatalog: declineCatalog(t), MaxToolRounds: 3, Steer: steered})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Declined {
+		t.Fatal("a steered round after the decline ended in an answer: Declined must be false")
+	}
+}
+
+// A declined draft ends the round it happened in; a steering message's round after it is
+// an ordinary round, so the stop hooks run when it ends.
+func TestStopHookRunsAfterASteeredRoundThatFollowsADecline(t *testing.T) {
+	catalog := declineCatalog(t)
 	item := `{"type":"function_call","call_id":"call-draft","name":"request_draft","arguments":"{}"}`
 	draftRound := []responses.Event{
 		{Type: "response.output_item.done", Raw: json.RawMessage(`{"type":"response.output_item.done","output_index":0,"item":` + item + `}`)},

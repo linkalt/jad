@@ -368,6 +368,9 @@ type RunResult struct {
 	TurnID string
 	Event  json.RawMessage
 	Commit transcript.CommitResult
+	// Declined is set when the run ended because the user declined a draft: the last response
+	// still has calls that were not carried out, so it is not a finished answer.
+	Declined bool
 	// providerEventDelivered tracks whether streamer.Stream invoked its event callback
 	// at least once for this response attempt so pre-event retries stay strictly bounded.
 	providerEventDelivered bool
@@ -736,6 +739,7 @@ func (r *Runner) Run(ctx context.Context, input json.RawMessage, options RunOpti
 		// A steering message that is still waiting gets one more round, unless a cap is
 		// reached (the message is then reported dropped).
 		if options.Steer.closeIfEmpty() {
+			run.result.Declined = run.declined
 			return run.result, nil
 		}
 		if _, err := runLimit(run.usedTokens, run.meter, run.options); err != nil {

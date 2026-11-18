@@ -120,6 +120,11 @@ type Message struct {
 	// order. Nil/omitted when none are known or when complete attribution cannot
 	// be proven.
 	ResponseIDs []string `json:"responseIds,omitempty"`
+	// DeliveredAt is the server time (UTC, RFC 3339 with fractional seconds) at which the
+	// whole run turn finished successfully. Only the terminal frames of such a run and the
+	// canonical rows of its turn carry it; it is absent while the run is going and for a turn
+	// that failed, was stopped or has no durable record. Absent means unknown, never failed.
+	DeliveredAt string `json:"deliveredAt,omitempty"`
 }
 
 // TokenUsage contains token counts reported by one or more Responses.

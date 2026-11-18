@@ -441,6 +441,27 @@ func (r boundRunner) RecordRunError(entry transcript.RunErrorEntry) error {
 	return r.shared.store.RecordRunError(entry, r.config.Persistence.RunErrorCacheMaxEntries)
 }
 
+// RecordDelivery keeps the fact that the run turn finished successfully, in the delivery
+// directory beside the session's canonical transcript (transcript.RecordDelivery). The
+// write goes through the cached store the transcript is read with, so the same path serves
+// both. It records nothing, and reports no error, when the profile does not write the UI
+// hints that tie a transcript row to the run turn: without them the fact would not be
+// attributable to any row, so there is no proof to keep. The result's Visible is false then.
+func (r boundRunner) RecordDelivery(turnID string, at time.Time) (transcript.DeliveryResult, error) {
+	if !r.config.Persistence.Meta.UIHints {
+		return transcript.DeliveryResult{}, nil
+	}
+	release, err := r.hold()
+	if err != nil {
+		return transcript.DeliveryResult{}, err
+	}
+	defer release()
+	if r.shared == nil || r.shared.store == nil {
+		return transcript.DeliveryResult{}, errors.New("bound session runner is not initialized")
+	}
+	return r.shared.store.RecordDelivery(turnID, at)
+}
+
 // executePlanInput is the input of a run that carries out a plan: plan_mode.execute_prompt,
 // then the person's own text, when there is any, on a new paragraph. The run route lets
 // only a text input (or none) through with execute_plan.
