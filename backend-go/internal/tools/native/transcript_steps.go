@@ -181,21 +181,31 @@ func (w *transcriptWalk) result(record transcriptRecord) {
 	}
 }
 
-// transcriptResultStatus reads the status of a tool result envelope, whose first line is a JSON object
-// with a status; any status other than ok is an error. A result without an envelope (empty, plain text,
-// content parts) is ok, since the tool ran and recorded an output.
+// transcriptResultStatus reads the status of a tool result from line 1: a v1 JSON envelope
+// with status (anything other than "ok" is "error"), or a v2 JSON head with error, exit != 0, or signal.
+// A result without either head (empty, plain text, content parts) is "ok".
 func transcriptResultStatus(text string) string {
 	first, _, _ := strings.Cut(text, "\n")
 	var envelope struct {
 		Status string `json:"status"`
 	}
-	if json.Unmarshal([]byte(first), &envelope) != nil || envelope.Status == "" {
-		return "ok"
+	if json.Unmarshal([]byte(first), &envelope) == nil && envelope.Status != "" {
+		if envelope.Status == "ok" {
+			return "ok"
+		}
+		return "error"
 	}
-	if envelope.Status == "ok" {
-		return "ok"
+	if strings.HasPrefix(first, "{") {
+		var head struct {
+			Error  string  `json:"error"`
+			Exit   float64 `json:"exit"`
+			Signal string  `json:"signal"`
+		}
+		if json.Unmarshal([]byte(first), &head) == nil && (head.Error != "" || head.Exit != 0 || head.Signal != "") {
+			return "error"
+		}
 	}
-	return "error"
+	return "ok"
 }
 
 // visit takes one transcript line in file order.

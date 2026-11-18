@@ -428,9 +428,11 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 		Environment:   runEnvironment(config),
 		Run:           buildProfileRunInfo(config, bound.layout, bound.requestedModel),
 	}
+	var startMeta *tools.ToolMeta
 	go func() {
 		finished <- callSubagentTool(func() json.RawMessage {
-			output, _ := catalog.ExecuteFunctionCall(runCtx, call, execution)
+			output, meta, _ := catalog.ExecuteFunctionCallWithMeta(runCtx, call, execution)
+			startMeta = meta
 			return output
 		})
 	}()
@@ -457,7 +459,9 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 		return &remoteSubagentRun{run: run, runs: b.runs}, nil
 	case output := <-finished:
 		cancel()
-		return nil, subagentStartFailure(output)
+		// startMeta is written before callSubagentTool returns and sends on finished,
+		// so this receive provides happens-before; the observed branch never reads it.
+		return nil, subagentStartFailure(output, catalog.ResultFormat(), startMeta)
 	case <-ctx.Done():
 		cancel()
 		return nil, ctx.Err()
@@ -480,15 +484,29 @@ func callSubagentTool(call func() json.RawMessage) (output json.RawMessage) {
 
 // subagentStartFailure turns the error result of a subagent call that never started a run
 // into a client-safe refusal.
-func subagentStartFailure(output json.RawMessage) error {
+func subagentStartFailure(output json.RawMessage, format tools.ResultFormat, meta *tools.ToolMeta) error {
 	var item struct {
 		Output string `json:"output"`
 	}
 	_ = json.Unmarshal(output, &item)
 	code := ""
-	for _, line := range strings.Split(item.Output, "\n") {
-		if value, ok := strings.CutPrefix(line, "error_code: "); ok {
-			code = strings.TrimSpace(value)
+	if format == tools.ResultFormatV2 {
+		if meta != nil && meta.V != 0 && !meta.OK && meta.Code != "" {
+			code = meta.Code
+		} else if first, _, _ := strings.Cut(item.Output, "\n"); strings.HasPrefix(first, "{") {
+			var head struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal([]byte(first), &head) == nil && head.Error != "" {
+				code = head.Error
+			}
+		}
+	}
+	if code == "" {
+		for _, line := range strings.Split(item.Output, "\n") {
+			if value, ok := strings.CutPrefix(line, "error_code: "); ok {
+				code = strings.TrimSpace(value)
+			}
 		}
 	}
 	switch code {
