@@ -605,7 +605,7 @@ func TestExecuteToolRoundRefusesRepeatedCallID(t *testing.T) {
 	}
 
 	store, _, _ := newTestStore(t, transcript.ResponseMetadataMode(""))
-	persisted, err := appendToolOutputs(store, calls, round.Completed, "x", "y")
+	persisted, err := appendToolOutputs(store, tools.DefaultResultFormat, calls, round.Completed, "x", "y")
 	if err != nil {
 		t.Fatal(err)
 	}

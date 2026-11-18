@@ -1019,6 +1019,7 @@ func (c *Catalog) ExecuteFunctionCallWithMeta(ctx context.Context, call json.Raw
 		res := Result{
 			Error: "validation_failed",
 			Msg:   strings.Join(DescribeArgumentIssues(issues), "; "),
+			Fix:   argumentIssuesFix(issues),
 			Meta: ToolMeta{
 				V:      1,
 				OK:     false,

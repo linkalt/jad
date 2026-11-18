@@ -93,6 +93,22 @@ func executionErrorOptions(id string, status Status, code, summary string, infor
 	return ResultOptions{ID: id, Status: status, Summary: summary, Information: entries}
 }
 
+// ExecutionErrorResult builds a dual v1/v2 error Result using the canonical v1
+// execution-error options while keeping v2 to {"error": code}.
+func ExecutionErrorResult(id string, status Status, code, summary string, information ...Information) Result {
+	opts := executionErrorOptions(id, status, code, summary, information...)
+	return Result{
+		Error: code,
+		Meta: ToolMeta{
+			V:      1,
+			OK:     false,
+			Code:   code,
+			Status: status,
+		},
+		V1: &opts,
+	}
+}
+
 func ExecutionError(id string, status Status, code, summary string, information ...Information) string {
 	result, err := RenderToolResult(executionErrorOptions(id, status, code, summary, information...))
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,8 @@ type ArgumentIssue struct {
 	missing         bool
 	segments        []pathSegment
 	specificity     int
+	allowed         []string
+	oneOf           []any
 }
 
 type pathSegment struct {
@@ -148,6 +151,7 @@ func ApplyArgumentIssueHints(issues []ArgumentIssue, rejected map[string]string)
 		}
 		if hint, ok := rejected[prop]; ok && hint != "" {
 			updated[index].Hint = hint
+			updated[index].allowed = nil
 		}
 	}
 	return updated
@@ -242,6 +246,10 @@ func translateValidationError(
 			} else if len(allowed) > 0 {
 				hint = formatAllowedPropertiesHint(allowed)
 			}
+			var issueAllowed []string
+			if len(allowed) > 0 && len(allowed) <= maxAllowedPropertyNamesHint && !shouldOmitArgumentValues(segs, omitted) {
+				issueAllowed = append([]string(nil), allowed...)
+			}
 			issues = append(issues, ArgumentIssue{
 				Path:            formatPathSegments(segs),
 				Hint:            hint,
@@ -249,6 +257,7 @@ func translateValidationError(
 				unknownProperty: prop,
 				segments:        segs,
 				specificity:     issueSpecificityLeaf,
+				allowed:         issueAllowed,
 			})
 		}
 		return issues
@@ -290,6 +299,10 @@ func translateValidationError(
 				hint = fmt.Sprintf("did you mean %q?", match)
 			}
 		}
+		var oneOf []any
+		if len(typed.Want) > 0 && len(typed.Want) <= maxAllowedPropertyNamesHint && !shouldOmitArgumentValues(segs, omitted) && allJSONScalars(typed.Want) {
+			oneOf = append([]any(nil), typed.Want...)
+		}
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
 			Got:         formatProtectedLiteralGot(typed.Got, segs, omitted),
@@ -297,6 +310,7 @@ func translateValidationError(
 			Hint:        hint,
 			segments:    segs,
 			specificity: issueSpecificityLeaf,
+			oneOf:       oneOf,
 		}}
 
 	case *kind.Const:
@@ -1201,6 +1215,53 @@ func valueHasCompatibleKind(got, target any) bool {
 			return isJSONNumeric(got)
 		}
 		return false
+	}
+}
+
+func argumentIssuesFix(issues []ArgumentIssue) any {
+	switch len(issues) {
+	case 0:
+		return nil
+	case 1:
+		if len(issues[0].allowed) > 0 {
+			return map[string]any{"allowed": append([]string(nil), issues[0].allowed...)}
+		}
+		if len(issues[0].oneOf) > 0 {
+			return map[string]any{"one_of": append([]any(nil), issues[0].oneOf...)}
+		}
+		return nil
+	default:
+		first := issues[0].allowed
+		if len(first) == 0 {
+			return nil
+		}
+		for _, issue := range issues[1:] {
+			if !slices.Equal(issue.allowed, first) {
+				return nil
+			}
+		}
+		return map[string]any{"allowed": append([]string(nil), first...)}
+	}
+}
+
+func allJSONScalars(values []any) bool {
+	for _, val := range values {
+		if !isJSONScalar(val) {
+			return false
+		}
+	}
+	return true
+}
+
+func isJSONScalar(val any) bool {
+	if val == nil {
+		return true
+	}
+	switch val.(type) {
+	case string, bool:
+		return true
+	default:
+		return isJSONNumeric(val)
 	}
 }
 

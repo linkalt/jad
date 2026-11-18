@@ -25,7 +25,7 @@ func repairPendingToolCalls(store *transcript.TurnStore, reader *transcript.Inpu
 	if len(calls) == 0 {
 		return nil
 	}
-	_, err = appendToolOutputs(store, calls, nil, "tool_result_missing", "A previous tool call has no persisted result and was not rerun automatically.")
+	_, err = appendToolOutputs(store, tools.DefaultResultFormat, calls, nil, "tool_result_missing", "A previous tool call has no persisted result and was not rerun automatically.")
 	return err
 }
 
@@ -133,7 +133,7 @@ func callIDField(fields map[string]json.RawMessage) string {
 	return callID
 }
 
-func appendToolOutputs(store *transcript.TurnStore, calls, completed []json.RawMessage, errorCode, summary string) ([]json.RawMessage, error) {
+func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, calls, completed []json.RawMessage, errorCode, summary string) ([]json.RawMessage, error) {
 	completedByCallID := make(map[string]json.RawMessage, len(completed))
 	for _, output := range completed {
 		if callID := functionCallID(output); callID != "" {
@@ -157,7 +157,7 @@ func appendToolOutputs(store *transcript.TurnStore, calls, completed []json.RawM
 			ordered = append(ordered, output)
 			continue
 		}
-		output, err := missingToolOutput(callID, errorCode, summary)
+		output, err := missingToolOutput(format, callID, errorCode, summary)
 		if err != nil {
 			return nil, err
 		}
@@ -176,8 +176,11 @@ func appendToolOutputs(store *transcript.TurnStore, calls, completed []json.RawM
 	return ordered, nil
 }
 
-func missingToolOutput(callID, errorCode, summary string) (json.RawMessage, error) {
-	result := tools.ExecutionError(callID, tools.StatusError, errorCode, summary)
+func missingToolOutput(format tools.ResultFormat, callID, errorCode, summary string) (json.RawMessage, error) {
+	result, err := tools.Render(format, callID, tools.ExecutionErrorResult(callID, tools.StatusError, errorCode, summary))
+	if err != nil {
+		return nil, fmt.Errorf("render missing native tool output: %w", err)
+	}
 	encoded, err := json.Marshal(struct {
 		Type   string `json:"type"`
 		CallID string `json:"call_id"`
@@ -255,6 +258,10 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 		}
 	}
 
+	format := execution.ResultFormat
+	if format == "" {
+		format = catalog.ResultFormat()
+	}
 	byCallID := make(map[string]json.RawMessage, len(calls))
 	toExecute := make([]json.RawMessage, 0, len(calls))
 	seen := make(map[string]struct{}, len(calls))
@@ -265,7 +272,7 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 			return round, errors.New("function call is missing call_id")
 		}
 		if _, repeated := seen[callID]; repeated {
-			output, err := missingToolOutput(callID, "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
+			output, err := missingToolOutput(format, callID, "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
 			if err != nil {
 				return round, err
 			}
@@ -274,7 +281,7 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 		}
 		seen[callID] = struct{}{}
 		if decisionIndex >= 0 && index != decisionIndex {
-			output, err := missingToolOutput(callID, "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
+			output, err := missingToolOutput(format, callID, "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
 			if err != nil {
 				return round, err
 			}
