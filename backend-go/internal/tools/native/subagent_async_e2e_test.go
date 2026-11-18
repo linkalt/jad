@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/tools"
 )
 
@@ -17,7 +16,7 @@ import (
 func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 	before := baselineCount()
 	{
-		host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
+		host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

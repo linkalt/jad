@@ -14,7 +14,7 @@ const maxNativeAsyncValue int64 = 10_000_000
 const maxNativeAsyncDays int64 = 100_000
 
 var nativeAsyncKeys = []string{
-	"max_handles", "max_handles_total", "default_block_ms", "max_block_ms", "default_wait_ms", "max_wait_ms",
+	"max_handles", "max_handles_total", "default_block_ms", "max_block_ms", "min_block_ms", "default_wait_ms", "max_wait_ms",
 	"wait_max_signals", "list_default_limit", "list_max_limit", "summary_max_bytes", "status_summary_max_bytes",
 	"response_max_bytes", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "stop_wait_ms", "sse_max_ids", "index_flush_ms",
 	"peer_check_ms",
@@ -64,7 +64,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 	config := asyncmgr.DefaultConfig()
 	targets := map[string]*int64{
 		"max_handles": &config.MaxHandles, "max_handles_total": &config.MaxHandlesTotal,
-		"default_block_ms": &config.DefaultBlockMs, "max_block_ms": &config.MaxBlockMs,
+		"default_block_ms": &config.DefaultBlockMs, "max_block_ms": &config.MaxBlockMs, "min_block_ms": &config.MinBlockMs,
 		"default_wait_ms": &config.DefaultWaitMs, "max_wait_ms": &config.MaxWaitMs,
 		"wait_max_signals": &config.WaitMaxSignals, "list_default_limit": &config.ListDefaultLimit,
 		"list_max_limit": &config.ListMaxLimit, "summary_max_bytes": &config.SummaryMaxBytes,
@@ -83,7 +83,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 			continue
 		}
 		minimum := int64(1)
-		if key == "retention_days" || key == "unread_ttl_days" || key == "stop_wait_ms" || key == "sse_max_ids" || key == "index_flush_ms" || key == "peer_check_ms" {
+		if key == "min_block_ms" || key == "retention_days" || key == "unread_ttl_days" || key == "stop_wait_ms" || key == "sse_max_ids" || key == "index_flush_ms" || key == "peer_check_ms" {
 			minimum = 0
 		}
 		maximum := maxNativeAsyncValue

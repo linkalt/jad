@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
@@ -93,7 +92,7 @@ const testSessionKey = "test"
 
 func newTestAsyncHost(t *testing.T) *AsyncHost {
 	t.Helper()
-	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -100,7 +100,7 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "async",
-		wantErr:   "tools.native.async.unknown_setting_key is not supported; supported keys are default_block_ms, default_wait_ms, index_flush_ms, keep_finished, latest_bytes, latest_lines, latest_scan_max_bytes, latest_total_bytes, latest_value_bytes, list_default_limit, list_max_limit, max_block_ms, max_handles, max_handles_total, max_wait_ms, peer_check_ms, response_max_bytes, retention_days, sse_max_ids, status_summary_max_bytes, stop_wait_ms, summary_max_bytes, unread_max, unread_ttl_days, wait_max_signals, waiting_conversation",
+		wantErr:   "tools.native.async.unknown_setting_key is not supported; supported keys are default_block_ms, default_wait_ms, index_flush_ms, keep_finished, latest_bytes, latest_lines, latest_scan_max_bytes, latest_total_bytes, latest_value_bytes, list_default_limit, list_max_limit, max_block_ms, max_handles, max_handles_total, max_wait_ms, min_block_ms, peer_check_ms, response_max_bytes, retention_days, sse_max_ids, status_summary_max_bytes, stop_wait_ms, summary_max_bytes, unread_max, unread_ttl_days, wait_max_signals, waiting_conversation",
 	},
 }
 

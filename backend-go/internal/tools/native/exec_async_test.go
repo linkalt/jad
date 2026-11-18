@@ -29,11 +29,21 @@ func newExecAsyncFixture(t *testing.T) execAsyncFixture {
 
 func newExecAsyncFixtureTimeout(t *testing.T, timeoutMs int64) execAsyncFixture {
 	t.Helper()
-	return newExecAsyncFixtureConfig(t, timeoutMs, func(*asyncmgr.Config) {})
+	return newExecAsyncFixtureConfig(t, timeoutMs, func(c *asyncmgr.Config) { c.MinBlockMs = 0 })
+}
+
+// shortBlockConfig is the production async default with the explicit-block_ms floor
+// (min_block_ms) off, for tests whose deliberately short positive block_ms must expire
+// rather than be raised to 10 s. Tests of the floor itself use asyncmgr.DefaultConfig().
+func shortBlockConfig() asyncmgr.Config {
+	cfg := asyncmgr.DefaultConfig()
+	cfg.MinBlockMs = 0
+	return cfg
 }
 
 // newExecAsyncFixtureConfig is the fixture over a host whose async config the tweak adjusts
-// from the default; every other fixture keeps the unmodified default.
+// from the production default (floor included); newExecAsyncFixtureTimeout and the other
+// fixtures turn the floor off through shortBlockConfig.
 func newExecAsyncFixtureConfig(t *testing.T, timeoutMs int64, tweak func(*asyncmgr.Config)) execAsyncFixture {
 	t.Helper()
 	requireInterpreters(t, "bash")
@@ -105,12 +115,11 @@ func (f execAsyncFixture) waitState(t *testing.T, owner, id string, want asyncmg
 }
 
 func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.T) {
-	// The omitted default and the explicit request are both 1 ms, so only the min_block_ms
-	// floor can keep the 0.3 s command inline: ignoring the floor or dropping the request
-	// turns this into a running handle.
+	// The omitted default and the explicit request are both 1 ms, so only the production
+	// min_block_ms floor (the DefaultConfig 10 s) can keep the 0.3 s command inline: ignoring
+	// the floor or dropping the request turns this into a running handle.
 	f := newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) {
 		c.DefaultBlockMs = 1
-		c.MinBlockMs = 10_000
 	})
 	out := f.run(t, "s1", `{"code":"sleep 0.3; echo quick","block_ms":1}`)
 	if !strings.Contains(out, `"status":"ok"`) || !strings.Contains(execContent(out), "quick") || execField(out, "run") != "" {
@@ -186,7 +195,7 @@ func TestExecHandleSurvivesTheCallIsStoppedByAsyncStopAndByTheOwnerFanOut(t *tes
 func TestExecHandleFoundRunningAfterARestartIsLost(t *testing.T) {
 	f := newExecAsyncFixture(t)
 	id := execRunIDOf(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
-	second, err := NewAsyncHost(f.host.dir, asyncmgr.DefaultConfig(), nil)
+	second, err := NewAsyncHost(f.host.dir, shortBlockConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +283,7 @@ func TestExecSchemaAndDescriptionOfferBlockMs(t *testing.T) {
 // are written after that.
 func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	root := t.TempDir()
-	cfg := asyncmgr.DefaultConfig()
+	cfg := shortBlockConfig()
 	cfg.StopWaitMs = 200
 	host, err := NewAsyncHost(filepath.Join(root, ".async"), cfg, nil)
 	if err != nil {

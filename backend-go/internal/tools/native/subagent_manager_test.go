@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/tools"
 )
 
@@ -151,7 +150,7 @@ func TestSubagentZeroBlockDetachesAtOnce(t *testing.T) {
 func TestSubagentBlockIsClampedToTheAsyncCap(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
-	config := asyncmgr.DefaultConfig()
+	config := shortBlockConfig()
 	config.DefaultBlockMs, config.MaxBlockMs = 10, 40
 	f := newSubagentAsyncFixture(t, config, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
 	started := time.Now()

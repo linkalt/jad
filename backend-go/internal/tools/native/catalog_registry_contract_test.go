@@ -10,7 +10,6 @@ import (
 	"slices"
 	"testing"
 
-	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
@@ -62,7 +61,7 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		NativeExec:               &sessionfs.NativeExecSettings{},
 		ExtensionLSP:             &sessionfs.NativeLSPSettings{},
 		NativeReadImage:          &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
-		NativeAsync:              &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()},
+		NativeAsync:              &sessionfs.NativeAsyncSettings{Config: shortBlockConfig()},
 		NativeTask:               &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
 		NativeCodeContext:        &sessionfs.NativeCodeContextSettings{StorageDir: filepath.Join(storageRoot, "code_context")},
 		NativeRecords:            &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(storageRoot, "records")},

@@ -28,7 +28,7 @@ func newMixedHandles(t *testing.T) mixedHandles {
 	t.Helper()
 	requireInterpreters(t, "bash")
 	dir := t.TempDir()
-	host, err := NewAsyncHost(filepath.Join(dir, ".async"), asyncmgr.DefaultConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(dir, ".async"), shortBlockConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

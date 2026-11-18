@@ -140,7 +140,7 @@ type profileMessageHandleFixture struct {
 
 func newProfileMessageHandleFixture(t *testing.T, mutate func(*sessionfs.NativeProfileMessageSettings), config func(*asyncmgr.Config)) *profileMessageHandleFixture {
 	t.Helper()
-	cfg := asyncmgr.DefaultConfig()
+	cfg := shortBlockConfig()
 	if config != nil {
 		config(&cfg)
 	}
@@ -406,7 +406,7 @@ func TestProfileMessageFromAChildIsAHandleOnlyWhenTheChildHasTheAsyncTool(t *tes
 func TestProfileMessageHandleFoundRunningAfterARestartIsLost(t *testing.T) {
 	f := newProfileMessageHandleFixture(t, nil, nil)
 	id := handleIDPattern.FindString(f.send(t, sessionCaller, 0))
-	second, err := NewAsyncHost(filepath.Join(f.dir, ".async"), asyncmgr.DefaultConfig(), nil)
+	second, err := NewAsyncHost(filepath.Join(f.dir, ".async"), shortBlockConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

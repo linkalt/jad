@@ -93,6 +93,26 @@ func TestBlockDurationMinBlock(t *testing.T) {
 	}
 }
 
+// TestDefaultConfigFloorsShortExplicitBlock: the production defaults give an explicit short
+// block_ms a 10 s budget, keep zero as an immediate start, and leave omitted and wait separate.
+func TestDefaultConfigFloorsShortExplicitBlock(t *testing.T) {
+	cfg := DefaultConfig()
+	one, zero, wait := int64(1_000), int64(0), int64(1_000)
+	if got := cfg.BlockDuration(&one); got != 10*time.Second {
+		t.Errorf("block_ms 1000 = %v, want 10s", got)
+	}
+	if got := cfg.BlockDuration(&zero); got != 0 {
+		t.Errorf("block_ms 0 = %v, want 0", got)
+	}
+	cfg.DefaultBlockMs = 2_000
+	if got := cfg.BlockDuration(nil); got != 2*time.Second {
+		t.Errorf("omitted block_ms = %v, want the 2s default", got)
+	}
+	if got := cfg.WaitDuration(&wait); got != time.Second {
+		t.Errorf("wait_ms 1000 = %v, want 1s", got)
+	}
+}
+
 func TestRegisterRejectsBadInput(t *testing.T) {
 	f := newFixture(t, nil)
 	f.start(t, "s1", "a")

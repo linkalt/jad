@@ -83,7 +83,7 @@ const EntryOverheadBytes = 1024
 func DefaultConfig() Config {
 	return Config{
 		MaxHandles: 16, MaxHandlesTotal: 64,
-		DefaultBlockMs: 10_000, MaxBlockMs: 120_000,
+		DefaultBlockMs: 10_000, MaxBlockMs: 120_000, MinBlockMs: 10_000,
 		DefaultWaitMs: 120_000, MaxWaitMs: 120_000,
 		WaitMaxSignals: 10, ListDefaultLimit: 10, ListMaxLimit: 50,
 		SummaryMaxBytes: 512, StatusSummaryBytes: 4096, ResponseMaxBytes: 8192,

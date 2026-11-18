@@ -46,13 +46,13 @@ func asyncConfig(t *testing.T) sessionfs.SessionConfig {
 		SettingPath:         filepath.Join(dir, "setting.json"),
 		ToolDefinitionPaths: []string{sampleAsyncManifest},
 		StoragePaths:        sessionfs.SessionStoragePaths{ToolStorage: filepath.Join(dir, "tools")},
-		NativeAsync:         &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()},
+		NativeAsync:         &sessionfs.NativeAsyncSettings{Config: shortBlockConfig()},
 	}
 }
 
 func newAsyncToolFixture(t *testing.T) (tools.Tool, *AsyncHost, *asyncFakeDriver) {
 	t.Helper()
-	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func (noopDriver) Stop(string, string) {}
 // handle_foreign, instead of waiting out the stop wait and reporting it still running.
 func TestAsyncToolStopRefusesAnotherServersHandle(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), ".async")
-	theirs, err := asyncmgr.Open(asyncmgr.Options{Dir: dir, Config: asyncmgr.DefaultConfig(), Server: asyncmgr.ServerID{PID: 100, Start: 1}})
+	theirs, err := asyncmgr.Open(asyncmgr.Options{Dir: dir, Config: shortBlockConfig(), Server: asyncmgr.ServerID{PID: 100, Start: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestAsyncToolStopRefusesAnotherServersHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	mine, err := asyncmgr.Open(asyncmgr.Options{
-		Dir: dir, Config: asyncmgr.DefaultConfig(), Server: asyncmgr.ServerID{PID: 200, Start: 2},
+		Dir: dir, Config: shortBlockConfig(), Server: asyncmgr.ServerID{PID: 200, Start: 2},
 		ServerAlive: func(id asyncmgr.ServerID) bool { return id.PID == 100 }, StopWait: 10 * time.Second,
 	})
 	if err != nil {
@@ -562,7 +562,7 @@ func TestAsyncToolPublishMessagesBeforeBlockingWithReadyOrZeroPending(t *testing
 
 func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	// Subcase A: wait_ms: 0 poll NEVER qualifies even when min_wait_ms == 0.
-	cfgZeroMin := asyncmgr.DefaultConfig()
+	cfgZeroMin := shortBlockConfig()
 	cfgZeroMin.WaitingConversation.MinWaitMs = 0
 	toolZero, hostZero := newAsyncToolWithConfig(t, cfgZeroMin)
 	if err := hostZero.Manager().Register(asyncmgr.Registration{ID: "hz", Owner: "s1", Kind: "fake"}); err != nil {
@@ -579,7 +579,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	}
 
 	// Subcase B: effectiveWait < min_wait_ms does not qualify.
-	cfgMin := asyncmgr.DefaultConfig()
+	cfgMin := shortBlockConfig()
 	cfgMin.WaitingConversation.MinWaitMs = 500
 	toolMin, hostMin := newAsyncToolWithConfig(t, cfgMin)
 	if err := hostMin.Manager().Register(asyncmgr.Registration{ID: "hm", Owner: "s1", Kind: "fake"}); err != nil {
@@ -596,7 +596,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	}
 
 	// Subcase C: waiting_conversation.enabled == false does not qualify.
-	cfgDisabled := asyncmgr.DefaultConfig()
+	cfgDisabled := shortBlockConfig()
 	cfgDisabled.WaitingConversation.Enabled = false
 	cfgDisabled.WaitingConversation.MinWaitMs = 10
 	toolDis, hostDis := newAsyncToolWithConfig(t, cfgDisabled)
@@ -628,7 +628,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	}
 
 	// Subcase E: eligible wait registers StartWait once and settles Finish(false) on timeout.
-	cfgElig := asyncmgr.DefaultConfig()
+	cfgElig := shortBlockConfig()
 	cfgElig.WaitingConversation.MinWaitMs = 20
 	toolElig, hostElig := newAsyncToolWithConfig(t, cfgElig)
 	if err := hostElig.Manager().Register(asyncmgr.Registration{ID: "he", Owner: "s1", Kind: "fake"}); err != nil {
@@ -657,7 +657,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 }
 
 func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
-	cfg := asyncmgr.DefaultConfig()
+	cfg := shortBlockConfig()
 	cfg.WaitingConversation.MinWaitMs = 30_000
 	tool, host := newAsyncToolWithConfig(t, cfg)
 	if err := host.Manager().Register(asyncmgr.Registration{ID: "h1", Owner: "s1", Kind: "fake"}); err != nil {
@@ -704,7 +704,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 	}
 
 	// 4. Disabled config STILL never qualifies even when messages != "" and IsConversationActive() == true.
-	cfgDisabled := asyncmgr.DefaultConfig()
+	cfgDisabled := shortBlockConfig()
 	cfgDisabled.WaitingConversation.Enabled = false
 	toolDis, hostDis := newAsyncToolWithConfig(t, cfgDisabled)
 	if err := hostDis.Manager().Register(asyncmgr.Registration{ID: "h2", Owner: "s1", Kind: "fake"}); err != nil {
@@ -725,7 +725,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 }
 
 func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
-	cfg := asyncmgr.DefaultConfig()
+	cfg := shortBlockConfig()
 	cfg.WaitingConversation.MinWaitMs = 100
 	tool, host := newAsyncToolWithConfig(t, cfg, "progress line 1")
 	m := host.Manager()

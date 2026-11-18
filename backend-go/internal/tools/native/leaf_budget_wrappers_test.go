@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
@@ -23,7 +22,7 @@ import (
 // caught by review. Known gap: a synchronous tool_smith script can still fan out nested leaf calls
 // with no bound, the unbounded nested fan-out accepted for this round.
 func TestWrappersDoNotOptIntoTheLeafBudget(t *testing.T) {
-	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

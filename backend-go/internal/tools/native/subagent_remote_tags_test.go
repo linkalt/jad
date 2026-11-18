@@ -216,7 +216,7 @@ func TestRemoteSubagentFreshTagsInlineAndHandled(t *testing.T) {
 		}
 		// A restart of the async folder keeps the handle's tags.
 		f.host.Close()
-		recovered, err := NewAsyncHost(f.host.dir, asyncmgr.DefaultConfig(), nil)
+		recovered, err := NewAsyncHost(f.host.dir, shortBlockConfig(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

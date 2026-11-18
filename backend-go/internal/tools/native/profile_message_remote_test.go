@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/remoteapi"
 	"jad/backend-go/internal/sessionfs"
@@ -256,7 +255,7 @@ func newRemoteMessageFixtureOn(t *testing.T, p *peer, mutate func(*sessionfs.Nat
 		return ""
 	})
 	t.Cleanup(hub.Close)
-	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortBlockConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -109,7 +109,7 @@ func transcriptsOwnRule() ownKeyRule {
 var ownToolsetTools = map[string]map[string]ownKeyRule{
 	"native": {
 		"async": ownToolRule([]string{"default_block_ms", "default_wait_ms", "wait_max_signals", "list_default_limit", "list_max_limit", "summary_max_bytes", "status_summary_max_bytes", "response_max_bytes", "latest_bytes", "latest_lines", "latest_value_bytes"},
-			refuseKeys(refusedToolLimit, "max_handles", "max_handles_total", "max_block_ms", "max_wait_ms", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "latest_total_bytes", "latest_scan_max_bytes"),
+			refuseKeys(refusedToolLimit, "max_handles", "max_handles_total", "max_block_ms", "min_block_ms", "max_wait_ms", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "latest_total_bytes", "latest_scan_max_bytes"),
 			refuseKeys(refusedToolEngine, "stop_wait_ms", "sse_max_ids", "index_flush_ms", "peer_check_ms", "waiting_conversation")),
 		"exec": ownToolRule([]string{"timeout_ms", "max_bytes", "max_line_chars", "stdin_max_bytes", "strip_ansi", "arg_max_bytes", "code_max_bytes", "default_lang", "function_max_bytes", "input_max_bytes", "line_aware", "list_header_bytes", "list_max_files", "list_max_results", "result_max_bytes"},
 			append(bashStyleRefused("paths"), refuseKeys(refusedToolCommand, "runners"))...),
