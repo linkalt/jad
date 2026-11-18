@@ -114,7 +114,7 @@ var layoutSettingKeys = map[string]struct{}{
 	"provider_retry": {}, "provider_stream": {}, "provider_network": {}, "max_run_tokens": {}, "max_run_cost_usd": {}, "max_run_duration_ms": {}, "model_fallback": {}, "checkpoint": {}, "plan_mode": {},
 	"hooks": {}, "image_resize": {}, "image_store": {}, "persistence": {}, "front_compaction": {},
 	"compaction": {}, "http_debug": {}, "cwd": {}, "env_file": {}, "tool_storage_dir": {},
-	"session_files": {}, "sandbox": {}, "budget": {}, "project_instructions": {},
+	"session_files": {}, "sandbox": {}, "budget": {}, "project_instructions": {}, "tools": {},
 }
 
 // layoutSessionFile is <sessions root>/<id>.json.
@@ -300,6 +300,9 @@ func checkLayoutSettings(settings map[string]json.RawMessage, where string) erro
 		}
 	}
 	if len(unknown) == 0 {
+		if raw, ok := settings["tools"]; ok {
+			return checkLayoutTools(raw, where)
+		}
 		return nil
 	}
 	sort.Strings(unknown)
@@ -318,4 +321,9 @@ func checkLayoutSettings(settings map[string]json.RawMessage, where string) erro
 // JAD never rewrites the file: the key stays until its owner deletes the line.
 func legacyCategoryNote(path string) string {
 	return path + ": session key category is no longer used and is ignored; delete the line"
+}
+
+func checkLayoutTools(raw json.RawMessage, where string) error {
+	_, _, err := normalizeToolsResultFormat(raw, where)
+	return err
 }

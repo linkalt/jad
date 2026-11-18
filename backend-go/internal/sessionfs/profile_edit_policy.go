@@ -18,7 +18,7 @@ var selfEditTopKeys = []string{"schema_version", "description", "name", "prompt_
 // selfEditTuningSettings are the settings a self-edit may change under on: how the profile's
 // runs are tuned. Every other setting (ceilings, sandbox, budget, hooks, env_file, cwd,
 // tool_storage_dir, plan_mode, session_files, statecontext, checkpoint, persistence,
-// image_store, http_debug, project_instructions) only under full (decider S5).
+// image_store, http_debug, project_instructions, tools) only under full (decider S5).
 var selfEditTuningSettings = []string{"compaction", "front_compaction", "max_parallel_tool_calls", "tool_call_scheduling", "max_tool_rounds", "provider_retry", "provider_stream", "provider_network", "image_resize", "model_fallback"}
 
 // SelfEditableKeys lists what a self-edit may change at level, for profile config. Under full

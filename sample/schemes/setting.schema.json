@@ -401,6 +401,19 @@
         }
       }
     },
+    "layout_tools": {
+      "type": "object",
+      "description": "Tool-output settings allowed in catalog-layout settings and defaults. Tool definitions (native, extension, mcp) belong in toolset files, not here.",
+      "additionalProperties": false,
+      "properties": {
+        "result_format": {
+          "type": ["string", "null"],
+          "enum": ["v1", "v2", null],
+          "default": "v1",
+          "description": "Wire format for tool results returned to the model (\"v1\" legacy, \"v2\" Appendix A). null or omitted uses the default."
+        }
+      }
+    },
     "layout_settings": {
       "type": "object",
       "propertyNames": {
@@ -431,7 +444,8 @@
           "session_files",
           "sandbox",
           "budget",
-          "project_instructions"
+          "project_instructions",
+          "tools"
         ]
       },
       "properties": {
@@ -506,6 +520,9 @@
         },
         "project_instructions": {
           "$ref": "#/properties/project_instructions"
+        },
+        "tools": {
+          "$ref": "#/$defs/layout_tools"
         },
         "cwd": {
           "type": "string",
