@@ -168,7 +168,7 @@ func TestNativeTaskSchemaAndArgumentAliases(t *testing.T) {
 		t.Fatalf("missing add title should fail in Execute:\n%s", missing)
 	}
 	invalid := runTaskTool(t, store, settings, 11, map[string]any{"action": "add", "title": ""})
-	if !strings.Contains(invalid, "error_type: schema") || !strings.Contains(invalid, "ajv_errors:") {
+	if !strings.Contains(invalid, "error_type: schema") || !strings.Contains(invalid, "issue_1: title:") {
 		t.Fatalf("empty add title should fail schema validation:\n%s", invalid)
 	}
 	added := runTaskTool(t, store, settings, 2, map[string]any{"title": "New task"})

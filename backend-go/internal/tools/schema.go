@@ -23,9 +23,10 @@ const schemaLocation = "memory://native-tool/schema.json"
 // without modifying them. Schemas without an explicit $schema use Draft-07,
 // matching the TypeScript AJV configuration used for native tools.
 type SchemaValidator struct {
-	compiled  *jsonschema.Schema
-	document  any
-	propOrder map[string][]string
+	compiled              *jsonschema.Schema
+	document              any
+	propOrder             map[string][]string
+	omittedArgumentValues map[string]struct{}
 }
 
 // ValidationIssue is the stable AJV-shaped subset surfaced in native tool
@@ -145,6 +146,35 @@ func CompileSchema(raw []byte) (*SchemaValidator, error) {
 		return nil, fmt.Errorf("compile JSON Schema: %w", err)
 	}
 	return &SchemaValidator{compiled: compiled, document: schema, propOrder: collectSchemaPropertyOrder(raw)}, nil
+}
+
+// WithOmittedArgumentValues returns a shallow copy of v that omits reported Got
+// values and library fallback prose at the root and under any named top-level
+// property. It reuses the compiled schema and metadata without mutating v.
+func (v *SchemaValidator) WithOmittedArgumentValues(properties ...string) *SchemaValidator {
+	if v == nil {
+		return nil
+	}
+	copied := *v
+	if len(v.omittedArgumentValues) == 0 && len(properties) == 0 {
+		copied.omittedArgumentValues = nil
+		return &copied
+	}
+	omitted := make(map[string]struct{}, len(v.omittedArgumentValues)+len(properties))
+	for prop := range v.omittedArgumentValues {
+		omitted[prop] = struct{}{}
+	}
+	for _, prop := range properties {
+		if prop != "" {
+			omitted[prop] = struct{}{}
+		}
+	}
+	if len(omitted) > 0 {
+		copied.omittedArgumentValues = omitted
+	} else {
+		copied.omittedArgumentValues = nil
+	}
+	return &copied
 }
 
 // Validate reports an empty issue slice for valid instances. Invalid JSON is an

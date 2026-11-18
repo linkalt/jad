@@ -692,3 +692,69 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 		}
 	})
 }
+
+func TestExecCatalogRejectedPropertyPrecedenceAndControls(t *testing.T) {
+	requireInterpreters(t, "bash")
+	root := t.TempDir()
+	settings := execTestSettings()
+	settings.Child = bashTestSettings(t, root)
+	tool, err := NewExecTool(settings, "", nil)
+	if err != nil {
+		t.Fatalf("NewExecTool: %v", err)
+	}
+	catalog, err := tools.NewCatalog([]tools.Tool{tool})
+	if err != nil {
+		t.Fatalf("NewCatalog: %v", err)
+	}
+	call := func(id, arguments string) string {
+		t.Helper()
+		raw, err := json.Marshal(map[string]string{
+			"type":      "function_call",
+			"call_id":   id,
+			"name":      "exec",
+			"arguments": arguments,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := catalog.ExecuteFunctionCall(context.Background(), raw, tools.ExecutionContext{
+			CallID:        id,
+			WorkspaceRoot: root,
+			SessionDir:    root,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var item struct {
+			Output string `json:"output"`
+		}
+		if err := json.Unmarshal(out, &item); err != nil {
+			t.Fatal(err)
+		}
+		return item.Output
+	}
+
+	// "language" is a prefix of "lang", so RejectedProperties must win over closestName ("did you mean").
+	rejectedOut := call("exec-rejected", `{"language":"bash","code":"echo hi"}`)
+	if !strings.Contains(rejectedOut, `"summary":"Invalid arguments for exec: 1 issue"`) ||
+		!strings.Contains(rejectedOut, "issue_1: language: unknown property; exec has no language; use lang\n") ||
+		strings.Contains(rejectedOut, "did you mean") ||
+		strings.Contains(rejectedOut, "ajv_errors") {
+		t.Fatalf("exec rejected-property output:\n%s", rejectedOut)
+	}
+	if strings.Index(rejectedOut, "issue_1:") > strings.Index(rejectedOut, "example_operation:") {
+		t.Fatalf("example_operation must appear after issue_1:\n%s", rejectedOut)
+	}
+
+	// Normal execution succeeds through the catalog.
+	okOut := call("exec-ok", `{"lang":"bash","code":"echo hi"}`)
+	if execContent(okOut) != "hi\n" {
+		t.Fatalf("normal catalog exec output:\n%s", okOut)
+	}
+
+	// Preserved native refusal control for unknown_lang.
+	unknownLang := call("exec-unknown-lang", `{"lang":"nope","code":"echo hi"}`)
+	if !strings.Contains(unknownLang, "error_code: unknown_lang") {
+		t.Fatalf("unknown_lang refusal control:\n%s", unknownLang)
+	}
+}

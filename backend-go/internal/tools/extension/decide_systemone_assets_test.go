@@ -232,6 +232,14 @@ func TestDecideSystemoneAssetsRefusalPrecedence(t *testing.T) {
 }
 
 func TestDecideSystemoneAssetsSchemaRefusals(t *testing.T) {
+	wantLines := map[string]string{
+		"assets is a string": "issue_1: assets: got <omitted>; want object",
+		"assets is an array": "issue_1: assets: got <omitted>; want object",
+		"value is a string":  `issue_1: assets["u-1"]: got <omitted>; want object`,
+		"data is an object":  `issue_1: assets["u-1"].data_base64: got <omitted>; want string`,
+		"format is missing":  `issue_1: assets["u-1"].format: missing; want one of: png, jpg, jpeg`,
+		"data is missing":    `issue_1: assets["u-1"].data_base64: missing; want string`,
+	}
 	for name, assets := range map[string]string{
 		"assets is a string":  `"` + assetCanary + `"`,
 		"assets is an array":  `[` + assetOK + `]`,
@@ -254,8 +262,44 @@ func TestDecideSystemoneAssetsSchemaRefusals(t *testing.T) {
 			if strings.Contains(output, assetCanary) {
 				t.Fatalf("image data in the refusal:\n%s", output)
 			}
+			if wantLine, ok := wantLines[name]; ok && !strings.Contains(output, wantLine) {
+				t.Fatalf("missing %q in:\n%s", wantLine, output)
+			}
 		})
 	}
+}
+
+func TestDecideSystemoneAssetsRootAndUnrelatedFieldOmission(t *testing.T) {
+	t.Run("root malformed argument containing canary", func(t *testing.T) {
+		rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
+		output := rig.call(t, `["`+assetCanary+`"]`)
+		rig.refused(t, output, "validation_failed", "issue_1: got <omitted>; want object")
+		if strings.Contains(output, assetCanary) {
+			t.Fatalf("image data in root refusal:\n%s", output)
+		}
+	})
+
+	t.Run("unrelated bad field keeps normal Got while valid assets present", func(t *testing.T) {
+		rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
+		output := rig.call(t, `{"input":123,"assets":{"u-1":`+assetOK+`},"questions":`+assetsQ+`}`)
+		rig.refused(t, output, "validation_failed", "issue_1: input: got 123; want array")
+		if strings.Contains(output, assetCanary) {
+			t.Fatalf("image data leaked on unrelated field error:\n%s", output)
+		}
+	})
+
+	t.Run("unrelated bad field keeps normal Got alongside omitted asset error", func(t *testing.T) {
+		rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
+		output := rig.call(t, `{"input":123,"assets":{"u-1":{"format":"gif","data_base64":"`+assetCanary+`"}},"questions":`+assetsQ+`}`)
+		rig.refused(t, output, "validation_failed", "Invalid arguments for decide_systemone: 2 issues")
+		if !strings.Contains(output, "issue_1: input: got 123; want array") ||
+			!strings.Contains(output, `issue_2: assets["u-1"].format: got <omitted>; want one of: png, jpg, jpeg`) {
+			t.Fatalf("unexpected mixed issues:\n%s", output)
+		}
+		if strings.Contains(output, assetCanary) {
+			t.Fatalf("image data leaked in mixed refusal:\n%s", output)
+		}
+	})
 }
 
 // An empty object is no assets at all, so it can never switch the images header on.

@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"golang.org/x/text/message"
 )
 
 func mustCompileTestValidator(t *testing.T, schema string) *SchemaValidator {
@@ -1138,4 +1141,162 @@ func TestArgumentIssuesLegacyAndModernExclusiveBounds(t *testing.T) {
 			t.Fatalf("linesMax = %#v", lines)
 		}
 	})
+}
+
+type fakeSecretErrorKind struct {
+	text string
+}
+
+func (k fakeSecretErrorKind) KeywordPath() []string { return []string{"x-fake"} }
+func (k fakeSecretErrorKind) LocalizedString(_ *message.Printer) string {
+	return k.text
+}
+
+func TestWithOmittedArgumentValues(t *testing.T) {
+	var nilValidator *SchemaValidator
+	if nilValidator.WithOmittedArgumentValues("assets") != nil {
+		t.Fatal("nil.WithOmittedArgumentValues() != nil")
+	}
+
+	schema := `{
+		"type": "object",
+		"properties": {
+			"input": {"type": "array", "items": {"type": "string"}},
+			"assets": {
+				"type": "object",
+				"minProperties": 1,
+				"additionalProperties": {
+					"type": "object",
+					"properties": {
+						"format": {"type": "string", "enum": ["png", "jpg", "jpeg"]},
+						"data_base64": {"type": "string", "pattern": "^[A-Za-z0-9+/=]+$"}
+					},
+					"required": ["format", "data_base64"],
+					"additionalProperties": false
+				}
+			},
+			"assets2": {"type": "string"},
+			"other": {
+				"type": "object",
+				"properties": {
+					"assets": {"type": "string"}
+				}
+			}
+		},
+		"required": ["input"],
+		"additionalProperties": false
+	}`
+	base := mustCompileTestValidator(t, schema)
+	opted := base.WithOmittedArgumentValues("assets")
+	if opted == base {
+		t.Fatal("WithOmittedArgumentValues returned receiver instead of shallow copy")
+	}
+
+	// Original shared validator stays unaffected.
+	baseIssues, err := base.validateArguments([]byte(`{"input":["ok"],"assets":{"u-1":{"format":"gif","data_base64":"Q0FOQVJZ"}}}`), nil)
+	if err != nil {
+		t.Fatalf("base.validateArguments() error = %v", err)
+	}
+	if lines := DescribeArgumentIssues(baseIssues); len(lines) != 1 || lines[0] != `assets["u-1"].format: got "gif"; want one of: png, jpg, jpeg` {
+		t.Fatalf("base lines = %#v", lines)
+	}
+
+	// Opted-in validator omits protected Got values at assets and descendants,
+	// preserves true missing fields, preserves unrelated bad fields, and does
+	// not match sibling prefix keys (assets2) or nested same-named keys (other.assets).
+	optedIssues, err := opted.validateArguments([]byte(`{
+		"input": 123,
+		"assets": {"u-1": {"data_base64": "SECRET_DATA"}},
+		"assets2": 456,
+		"other": {"assets": 789}
+	}`), nil)
+	if err != nil {
+		t.Fatalf("opted.validateArguments() error = %v", err)
+	}
+	lines := DescribeArgumentIssues(optedIssues)
+	wantLines := []string{
+		`input: got 123; want array`,
+		`assets["u-1"].data_base64: got <omitted>; want a string matching ^[A-Za-z0-9+/=]+$`,
+		`assets["u-1"].format: missing; want one of: png, jpg, jpeg`,
+		`assets2: got 456; want string`,
+		`other.assets: got 789; want string`,
+	}
+	if len(lines) != len(wantLines) {
+		t.Fatalf("got %d lines %#v, want %d %#v", len(lines), lines, len(wantLines), wantLines)
+	}
+	for i := range wantLines {
+		if lines[i] != wantLines[i] {
+			t.Fatalf("line[%d] = %q, want %q", i, lines[i], wantLines[i])
+		}
+	}
+	joined := strings.Join(lines, "\n")
+	if strings.Contains(joined, "SECRET_DATA") {
+		t.Fatalf("protected value leaked in lines:\n%s", joined)
+	}
+
+	// Root issue on malformed argument omits the root payload.
+	rootIssues, err := opted.validateArguments([]byte(`["SECRET_ROOT"]`), nil)
+	if err != nil {
+		t.Fatalf("opted.validateArguments(root array) error = %v", err)
+	}
+	rootLines := DescribeArgumentIssues(rootIssues)
+	if len(rootLines) != 1 || rootLines[0] != `got <omitted>; want object` {
+		t.Fatalf("rootLines = %#v", rootLines)
+	}
+
+	// Counts under a protected property keep their normal count rendering.
+	countIssues, err := opted.validateArguments([]byte(`{"input":["ok"],"assets":{}}`), nil)
+	if err != nil {
+		t.Fatalf("opted.validateArguments(empty assets) error = %v", err)
+	}
+	countLines := DescribeArgumentIssues(countIssues)
+	if len(countLines) != 1 || countLines[0] != `assets: got 0 properties; want at least 1` {
+		t.Fatalf("countLines = %#v", countLines)
+	}
+
+	// Chained WithOmittedArgumentValues copies without mutating the intermediate validator.
+	chained := opted.WithOmittedArgumentValues("assets2")
+	optedAfter, err := opted.validateArguments([]byte(`{"input":["ok"],"assets2":42}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := DescribeArgumentIssues(optedAfter); len(got) != 1 || got[0] != `assets2: got 42; want string` {
+		t.Fatalf("intermediate validator mutated: %#v", got)
+	}
+	chainedIssues, err := chained.validateArguments([]byte(`{"input":["ok"],"assets2":42,"assets":"SECRET"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := DescribeArgumentIssues(chainedIssues); len(got) != 2 || got[0] != `assets2: got <omitted>; want string` || got[1] != `assets: got <omitted>; want object` {
+		t.Fatalf("chained issues = %#v", got)
+	}
+}
+
+func TestProtectedFallbackProseIsNeutral(t *testing.T) {
+	omitted := map[string]struct{}{"assets": {}}
+	// Root fallback
+	rootErr := &jsonschema.ValidationError{ErrorKind: fakeSecretErrorKind{text: `bad value "SECRET"`}}
+	if got := formatArgumentIssue(fallbackArgumentIssue(rootErr, map[string]any{}, nil, omitted)); got != "does not match the schema" {
+		t.Fatalf("protected root fallback = %q", got)
+	}
+	// Protected child fallback
+	childErr := &jsonschema.ValidationError{
+		InstanceLocation: []string{"assets", "u-1"},
+		ErrorKind:        fakeSecretErrorKind{text: `bad value "SECRET"`},
+	}
+	inst := map[string]any{"assets": map[string]any{"u-1": "SECRET"}}
+	if got := formatArgumentIssue(fallbackArgumentIssue(childErr, inst, nil, omitted)); got != `assets["u-1"]: does not match the schema` {
+		t.Fatalf("protected child fallback = %q", got)
+	}
+	// Unprotected path and default translator preserve LocalizedString.
+	otherErr := &jsonschema.ValidationError{
+		InstanceLocation: []string{"input"},
+		ErrorKind:        fakeSecretErrorKind{text: `custom library prose`},
+	}
+	if got := formatArgumentIssue(fallbackArgumentIssue(otherErr, map[string]any{"input": "x"}, nil, omitted)); got != `input: custom library prose` {
+		t.Fatalf("unprotected fallback = %q", got)
+	}
+	if got := formatArgumentIssue(fallbackArgumentIssue(rootErr, map[string]any{}, nil, nil)); got != `bad value "SECRET"` {
+		t.Fatalf("default root fallback = %q", got)
+	}
 }

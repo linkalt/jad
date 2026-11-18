@@ -254,7 +254,7 @@ func TestSubagentRemovedArgumentsAreRejected(t *testing.T) {
 		"wait_ms": `{"task":"x","wait_ms":5}`,
 	} {
 		out := subagentCall(t, catalog, arguments)
-		if !strings.Contains(out, "error_code: invalid_input") && !strings.Contains(out, "additional") && !strings.Contains(out, "not allowed") {
+		if !strings.Contains(out, "error_code: validation_failed") || !strings.Contains(out, name+": unknown property") {
 			t.Errorf("%s was not rejected:\n%s", name, out)
 		}
 	}

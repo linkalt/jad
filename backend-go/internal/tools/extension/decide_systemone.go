@@ -111,6 +111,7 @@ func newDecideSystemoneTool(settings sessionfs.ExtensionDecideSystemoneSettings,
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile decide_systemone schema: %w", err)
 	}
+	validator = validator.WithOmittedArgumentValues("assets")
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          DecideSystemoneToolID,

@@ -136,7 +136,9 @@ func TestCatalogValidatesNormalizesAndExecutesWithoutCoercion(t *testing.T) {
 		t.Fatalf("ExecuteFunctionCall(extra property) error = %v", err)
 	}
 	_, extraText := decodeOutput(t, extra)
-	if !strings.Contains(extraText, "additionalProperty") || !strings.Contains(extraText, "extra") {
+	if !strings.Contains(extraText, "Invalid arguments for echo: 1 issue") ||
+		!strings.Contains(extraText, "issue_1: extra: unknown property; allowed: command") ||
+		strings.Contains(extraText, "ajv_errors") {
 		t.Fatalf("extra-property validation output = %s", extraText)
 	}
 }
@@ -148,8 +150,8 @@ func TestCatalogConvertsBadCallsAndExecutionFailuresToToolOutputs(t *testing.T) 
 		call     json.RawMessage
 		wantText string
 	}{
-		{name: "invalid JSON arguments", call: callJSON(t, "bad-json", "echo", `{"command":`), wantText: "tool arguments must be valid JSON"},
-		{name: "non-string arguments", call: callJSON(t, "bad-type", "echo", json.RawMessage(`{"command":"hello"}`)), wantText: "function call arguments must be a JSON string"},
+		{name: "invalid JSON arguments", call: callJSON(t, "bad-json", "echo", `{"command":`), wantText: `"summary":"Invalid JSON arguments for echo: 1 issue"}` + "\n\n--- INFORMATION ---\nerror_type: schema\nerror_code: validation_failed\nissue_1: tool arguments must be valid JSON\nexample_operation:"},
+		{name: "non-string arguments", call: callJSON(t, "bad-type", "echo", json.RawMessage(`{"command":"hello"}`)), wantText: `"summary":"Invalid arguments for echo: 1 issue"}` + "\n\n--- INFORMATION ---\nerror_type: schema\nerror_code: validation_failed\nissue_1: function call arguments must be a JSON string\nexample_operation:"},
 		{name: "unknown tool", call: callJSON(t, "unknown", "missing", `{"command":"x"}`), wantText: "unknown_tool"},
 		{name: "executor error", call: callJSON(t, "execution-error", "echo", `{"command":"x"}`), wantText: "tool_execution_failed"},
 	}
@@ -209,9 +211,14 @@ func TestCatalogConvertsToolPanicsToToolOutputs(t *testing.T) {
 func TestSchemaErrorKeepsExampleKeyOrder(t *testing.T) {
 	tool := testTool(t)
 	tool.ExampleOperation = json.RawMessage(`{"path":"example.txt","content":"...","contentEncoding":"utf8"}`)
-	rendered := SchemaError("call", "Invalid arguments for echo", []map[string]string{{"keyword": "type", "message": "m"}}, tool.ExampleOperation)
-	if !strings.Contains(rendered, `example_operation: {"path":"example.txt","content":"...","contentEncoding":"utf8"}`) {
-		t.Fatalf("example key order was not preserved:\n%s", rendered)
+	rendered := SchemaError("call", "Invalid arguments for echo", []ArgumentIssue{literalArgumentIssue("command", "got 5; want string")}, tool.ExampleOperation)
+	issueIdx := strings.Index(rendered, "issue_1: command: got 5; want string")
+	exampleIdx := strings.Index(rendered, `example_operation: {"path":"example.txt","content":"...","contentEncoding":"utf8"}`)
+	if issueIdx < 0 || exampleIdx < 0 || issueIdx > exampleIdx {
+		t.Fatalf("expected issue_1 before ordered example_operation:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "Invalid arguments for echo: 1 issue") {
+		t.Fatalf("expected singular issue count in summary:\n%s", rendered)
 	}
 	if without := SchemaError("call", "s", nil, nil); strings.Contains(without, "example_operation") {
 		t.Fatalf("a missing example must be omitted:\n%s", without)
@@ -422,5 +429,83 @@ func TestCatalogWithDescriptionReplacesOnlyThatToolsDescription(t *testing.T) {
 	var none *Catalog
 	if same, err := none.WithDescription("x", "y"); err != nil || same != nil {
 		t.Fatalf("a nil catalog stays nil: %v", err)
+	}
+}
+
+func TestCatalogPermissiveSchemaNonObjectFallbackAndDedupedSummaryCount(t *testing.T) {
+	permissiveSchema := json.RawMessage(`{}`)
+	permissiveValidator, err := CompileSchema(permissiveSchema)
+	if err != nil {
+		t.Fatalf("CompileSchema(permissive) error = %v", err)
+	}
+	permissive := Tool{
+		Definition: Definition{
+			ID:          "native.permissive",
+			Source:      "native",
+			Name:        "permissive",
+			Description: "Permissive schema tool.",
+			InputSchema: permissiveSchema,
+		},
+		Validator:        permissiveValidator,
+		ExampleOperation: json.RawMessage(`{"ok":true}`),
+		Execute:          func(context.Context, map[string]any, ExecutionContext) (string, error) { return "ok", nil },
+	}
+
+	dedupeSchema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"code": {
+				"allOf": [
+					{"type": "string", "minLength": 5},
+					{"type": "string", "pattern": "^[a-z]+$"}
+				]
+			}
+		},
+		"required": ["code"]
+	}`)
+	dedupeValidator, err := CompileSchema(dedupeSchema)
+	if err != nil {
+		t.Fatalf("CompileSchema(dedupe) error = %v", err)
+	}
+	dedupe := Tool{
+		Definition: Definition{
+			ID:          "native.dedupe",
+			Source:      "native",
+			Name:        "dedupe",
+			Description: "Dedupe test tool.",
+			InputSchema: dedupeSchema,
+		},
+		Validator: dedupeValidator,
+		Execute:   func(context.Context, map[string]any, ExecutionContext) (string, error) { return "ok", nil },
+	}
+
+	catalog := newTestCatalog(t, permissive, dedupe)
+
+	// Non-object JSON with a schema that permits non-objects reaches the !isObject fallback.
+	nonObjOut, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "non-obj", "permissive", `[1,2]`), ExecutionContext{})
+	if err != nil {
+		t.Fatalf("ExecuteFunctionCall(non-obj) error = %v", err)
+	}
+	_, nonObjText := decodeOutput(t, nonObjOut)
+	if !strings.Contains(nonObjText, "Invalid arguments for permissive: 1 issue") ||
+		!strings.Contains(nonObjText, "issue_1: arguments must be a JSON object") ||
+		strings.Contains(nonObjText, "ajv_errors") {
+		t.Fatalf("non-object fallback output:\n%s", nonObjText)
+	}
+	if strings.Index(nonObjText, "issue_1:") > strings.Index(nonObjText, `example_operation: {"ok":true}`) {
+		t.Fatalf("example_operation must appear after issue_1:\n%s", nonObjText)
+	}
+
+	// Overlapping allOf errors on the same path dedupe to 1 issue in the summary.
+	dedupeOut, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "dedupe-1", "dedupe", `{"code":"1"}`), ExecutionContext{})
+	if err != nil {
+		t.Fatalf("ExecuteFunctionCall(dedupe) error = %v", err)
+	}
+	_, dedupeText := decodeOutput(t, dedupeOut)
+	if !strings.Contains(dedupeText, "Invalid arguments for dedupe: 1 issue") ||
+		!strings.Contains(dedupeText, "issue_1: code:") ||
+		strings.Contains(dedupeText, "issue_2:") ||
+		strings.Contains(dedupeText, "ajv_errors") {
+		t.Fatalf("dedupe summary output:\n%s", dedupeText)
 	}
 }

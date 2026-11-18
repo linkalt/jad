@@ -95,12 +95,21 @@ func ExecutionError(id string, status Status, code, summary string, information 
 	return result
 }
 
-func SchemaError(id, summary string, issues any, example json.RawMessage) string {
+func SchemaError(id, summary string, issues []ArgumentIssue, example json.RawMessage) string {
+	switch len(issues) {
+	case 0:
+	case 1:
+		summary += ": 1 issue"
+	default:
+		summary = fmt.Sprintf("%s: %d issues", summary, len(issues))
+	}
 	entries := []Information{{Key: "error_type", Value: "schema"}, {Key: "error_code", Value: "validation_failed"}}
+	for index, line := range DescribeArgumentIssues(issues) {
+		entries = append(entries, Information{Key: fmt.Sprintf("issue_%d", index+1), Value: line})
+	}
 	if len(example) > 0 {
 		entries = append(entries, Information{Key: "example_operation", Value: example})
 	}
-	entries = append(entries, Information{Key: "ajv_errors", Value: issues})
 	result, err := RenderToolResult(ResultOptions{ID: id, Status: StatusInvalidInput, Summary: summary, Information: entries})
 	if err != nil {
 		return ""
@@ -113,10 +122,9 @@ func UnknownToolError(id, name string) string {
 }
 
 func InvalidArgumentsJSONError(id, name string, example json.RawMessage) string {
-	return SchemaError(id, fmt.Sprintf("Invalid JSON arguments for %s", name), []map[string]string{{
-		"keyword": "parse",
-		"message": "tool arguments must be valid JSON",
-	}}, example)
+	return SchemaError(id, fmt.Sprintf("Invalid JSON arguments for %s", name), []ArgumentIssue{
+		literalArgumentIssue("", "tool arguments must be valid JSON"),
+	}, example)
 }
 
 func valueText(value any) string {

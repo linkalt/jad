@@ -64,14 +64,26 @@ func TestCatalogBoundsASchemaValidationReport(t *testing.T) {
 	}
 	_, text := decodeOutput(t, output)
 	t.Logf("arguments=%d bytes report=%d bytes", len(encodedArguments), len(text))
-	if !strings.Contains(text, `980 more issues omitted`) {
-		t.Fatalf("report does not count the dropped issues:\n%s", text)
+	if !strings.Contains(text, "Invalid arguments for tally: 1000 issues") {
+		t.Fatalf("report summary missing full deduped issue count:\n%s", text)
+	}
+	if !strings.Contains(text, "issue_21: 980 more issues omitted") {
+		t.Fatalf("report does not count the dropped issues as the trailing numbered line:\n%s", text)
+	}
+	if strings.Contains(text, "issue_22:") {
+		t.Fatalf("report emitted more than 20 issue lines plus omission marker:\n%s", text)
 	}
 	if len(text) > 2*len(encodedArguments) {
 		t.Fatalf("report of %d bytes amplifies %d bytes of arguments", len(text), len(encodedArguments))
 	}
-	if count := strings.Count(text, `"keyword":"type"`); count != maxReportedValidationIssues {
+	if count := strings.Count(text, `: got "x"; want integer`); count != maxReportedValidationIssues {
 		t.Fatalf("report keeps %d issues, want %d", count, maxReportedValidationIssues)
+	}
+	if strings.Contains(text, "ajv_errors") {
+		t.Fatalf("report still contains ajv_errors:\n%s", text)
+	}
+	if strings.Index(text, "issue_21:") > strings.Index(text, `example_operation: {"a":[1,2]}`) {
+		t.Fatalf("example_operation must appear after issues:\n%s", text)
 	}
 }
 
@@ -125,7 +137,18 @@ func TestSchemaValidationReportCutsTheTextOfOneIssue(t *testing.T) {
 	if strings.Contains(text, long) {
 		t.Fatal("the report holds the whole property name")
 	}
-	if !strings.Contains(text, strings.Repeat("p", maxReportedValidationTextSize)+"...") {
-		t.Fatalf("expected a cut property name:\n%s", text)
+	if !strings.Contains(text, "Invalid arguments for tally: 2 issues") {
+		t.Fatalf("expected 2 issues in summary:\n%s", text)
+	}
+	if !strings.Contains(text, "issue_2: "+strings.Repeat("p", maxReportedValidationTextSize-3)+"...") {
+		t.Fatalf("expected a 200-byte cut property name:\n%s", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "issue_2: ") {
+			val := strings.TrimPrefix(line, "issue_2: ")
+			if len(val) > maxReportedValidationTextSize {
+				t.Fatalf("issue_2 value length = %d, want <= %d: %q", len(val), maxReportedValidationTextSize, val)
+			}
+		}
 	}
 }

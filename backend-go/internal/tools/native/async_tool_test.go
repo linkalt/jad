@@ -887,3 +887,48 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		}
 	}
 }
+
+func TestAsyncCatalogValidationReportsAgentIssueText(t *testing.T) {
+	catalog, err := BuildCatalog(asyncConfig(t))
+	if err != nil {
+		t.Fatalf("BuildCatalog: %v", err)
+	}
+	call := func(id, arguments string) string {
+		t.Helper()
+		raw, err := json.Marshal(map[string]string{
+			"type":      "function_call",
+			"call_id":   id,
+			"name":      "async",
+			"arguments": arguments,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := catalog.ExecuteFunctionCall(context.Background(), raw, tools.ExecutionContext{SessionKey: "s1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var item struct {
+			Output string `json:"output"`
+		}
+		if err := json.Unmarshal(out, &item); err != nil {
+			t.Fatal(err)
+		}
+		return item.Output
+	}
+
+	invalid := call("async-bad", `{"action":"wait","wait_ms":"10"}`)
+	if !strings.Contains(invalid, `"summary":"Invalid arguments for async: 1 issue"`) ||
+		!strings.Contains(invalid, "error_type: schema\nerror_code: validation_failed\nissue_1: wait_ms: got \"10\"; want integer\n") ||
+		strings.Contains(invalid, "ajv_errors") {
+		t.Fatalf("async type issue output:\n%s", invalid)
+	}
+	if strings.Index(invalid, "issue_1:") > strings.Index(invalid, "example_operation:") {
+		t.Fatalf("example_operation must follow issue_1:\n%s", invalid)
+	}
+
+	valid := call("async-ok", `{"action":"list"}`)
+	if strings.Contains(valid, `"status":"invalid_input"`) || strings.Contains(valid, "validation_failed") {
+		t.Fatalf("valid async list failed:\n%s", valid)
+	}
+}

@@ -840,10 +840,9 @@ func (c *Catalog) ExecuteFunctionCall(ctx context.Context, call json.RawMessage,
 
 	var rawArguments string
 	if json.Unmarshal(fields["arguments"], &rawArguments) != nil {
-		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, []map[string]string{{
-			"keyword": "type",
-			"message": "function call arguments must be a JSON string",
-		}}, tool.ExampleOperation))
+		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, []ArgumentIssue{
+			literalArgumentIssue("", "function call arguments must be a JSON string"),
+		}, tool.ExampleOperation))
 	}
 	arguments := []byte(rawArguments)
 	execution.RawArguments = append(json.RawMessage(nil), arguments...)
@@ -869,19 +868,18 @@ func (c *Catalog) ExecuteFunctionCall(ctx context.Context, call json.RawMessage,
 			return nil, fmt.Errorf("encode normalized arguments for tool %s: %w", name, err)
 		}
 	}
-	issues, err := validateRecovered(tool.Validator, arguments)
+	issues, err := validateRecovered(tool.Validator, arguments, execution.RawArguments)
 	if err != nil {
 		return nil, fmt.Errorf("validate arguments for tool %s: %w", name, err)
 	}
 	if len(issues) > 0 {
-		issues = ReportedValidationIssues(tool, issues)
+		issues = applyArgumentIssueHints(issues, tool.RejectedProperties)
 		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, issues, tool.ExampleOperation))
 	}
 	if !isObject {
-		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, []map[string]string{{
-			"keyword": "type",
-			"message": "arguments must be a JSON object",
-		}}, tool.ExampleOperation))
+		return encodeFunctionCallOutput(callID, SchemaError(callID, "Invalid arguments for "+name, []ArgumentIssue{
+			literalArgumentIssue("", "arguments must be a JSON object"),
+		}, tool.ExampleOperation))
 	}
 	return c.runTool(ctx, callID, tool, object, execution)
 }
@@ -934,9 +932,9 @@ func normalizeRecovered(tool Tool, object map[string]any) (normalized map[string
 
 // validateRecovered validates inside the same boundary, so a panicking schema
 // library becomes an error instead of ending the process.
-func validateRecovered(validator *SchemaValidator, arguments []byte) (issues []ValidationIssue, err error) {
+func validateRecovered(validator *SchemaValidator, arguments, orderSource []byte) (issues []ArgumentIssue, err error) {
 	defer recoverToolPanic(&err)
-	return validator.Validate(arguments)
+	return validator.validateArguments(arguments, orderSource)
 }
 
 func recoverToolPanic(err *error) {

@@ -323,7 +323,7 @@ func TestNativeTaskNullOpsIsASchemaError(t *testing.T) {
 		{"ops": "x"},
 	} {
 		output := runTaskTool(t, store, settings, index, arguments)
-		if !strings.Contains(output, "error_code: validation_failed") || !strings.Contains(output, "/ops") {
+		if !strings.Contains(output, "error_code: validation_failed") || !strings.Contains(output, "issue_1: ops:") {
 			t.Errorf("arguments %v:\n%s", arguments, output)
 		}
 	}

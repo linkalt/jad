@@ -549,3 +549,47 @@ func TestCodeContextListByteBudgetUnconditionalHeaderAndNoEmptyWithheldNote(t *t
 		t.Fatalf("no omission footer when no nonempty description was withheld:\n%s", got)
 	}
 }
+
+func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+
+	// Union issue on ids[]
+	unionOut := f.call(`{"action":"get","task":"T-1","ids":[true]}`)
+	if !strings.Contains(unionOut, `"summary":"Invalid arguments for code_context: 1 issue"`) ||
+		!strings.Contains(unionOut, `issue_1: ids[0]: got true; want integer >= 1, or a string matching ^[1-9][0-9]*(-[1-9][0-9]*)?$`) ||
+		strings.Contains(unionOut, "ajv_errors") {
+		t.Fatalf("union output:\n%s", unionOut)
+	}
+
+	// Pattern issue on task
+	patternOut := f.call(`{"action":"list","task":"../x"}`)
+	if !strings.Contains(patternOut, `"summary":"Invalid arguments for code_context: 1 issue"`) ||
+		!strings.Contains(patternOut, `issue_1: task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023.`) ||
+		strings.Contains(patternOut, "ajv_errors") {
+		t.Fatalf("pattern output:\n%s", patternOut)
+	}
+
+	// Nested + document order preserved even after NormalizeArguments lowercases action and copies the map.
+	nestedOut := f.call(`{"action":" UPDATE ","items":[{"end":"x","start":0,"id":"bad"}],"task":"../x"}`)
+	if !strings.Contains(nestedOut, `"summary":"Invalid arguments for code_context: 4 issues"`) ||
+		strings.Contains(nestedOut, "ajv_errors") {
+		t.Fatalf("nested summary:\n%s", nestedOut)
+	}
+	wantOrder := []string{
+		`issue_1: items[0].end: got "x"; want integer`,
+		`issue_2: items[0].start: got 0; want >= 1`,
+		`issue_3: items[0].id: got "bad"; want integer`,
+		`issue_4: task: got "../x"; want a string matching`,
+	}
+	prevIdx := -1
+	for _, want := range wantOrder {
+		idx := strings.Index(nestedOut, want)
+		if idx < 0 || idx <= prevIdx {
+			t.Fatalf("missing or out-of-order %q in:\n%s", want, nestedOut)
+		}
+		prevIdx = idx
+	}
+	if strings.Index(nestedOut, "issue_4:") > strings.Index(nestedOut, "example_operation:") {
+		t.Fatalf("example_operation must appear after issues:\n%s", nestedOut)
+	}
+}

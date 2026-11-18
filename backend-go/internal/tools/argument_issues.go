@@ -21,6 +21,7 @@ import (
 
 const (
 	maxArgumentIssueGotBytes          = 60
+	omittedArgumentGot                = "<omitted>"
 	maxArgumentIssueRequiredWantBytes = 120
 	maxArgumentIssueLineBytes         = maxReportedValidationTextSize
 	maxArgumentIssues                 = maxReportedValidationIssues
@@ -167,7 +168,7 @@ func (v *SchemaValidator) validateArguments(raw []byte, orderSource []byte) ([]A
 			return nil, fmt.Errorf("validate JSON instance: %w", err)
 		}
 		printer := message.NewPrinter(language.English)
-		issues := translateValidationError(validationErr, v.document, v.propOrder, instance, printer)
+		issues := translateValidationError(validationErr, v.document, v.propOrder, instance, printer, v.omittedArgumentValues)
 		issues = deduplicateArgumentIssues(issues)
 		source := orderSource
 		if len(bytes.TrimSpace(source)) == 0 {
@@ -186,6 +187,7 @@ func translateValidationError(
 	propOrder map[string][]string,
 	instance any,
 	printer *message.Printer,
+	omitted map[string]struct{},
 ) []ArgumentIssue {
 	if validationErr == nil {
 		return nil
@@ -194,19 +196,19 @@ func translateValidationError(
 	switch typed := validationErr.ErrorKind.(type) {
 	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
 		if len(validationErr.Causes) == 0 {
-			return []ArgumentIssue{fallbackArgumentIssue(validationErr, instance, printer)}
+			return []ArgumentIssue{fallbackArgumentIssue(validationErr, instance, printer, omitted)}
 		}
 		var issues []ArgumentIssue
 		for _, cause := range validationErr.Causes {
-			issues = append(issues, translateValidationError(cause, schemaDoc, propOrder, instance, printer)...)
+			issues = append(issues, translateValidationError(cause, schemaDoc, propOrder, instance, printer, omitted)...)
 		}
 		return issues
 
 	case *kind.AnyOf:
-		return translateUnionError(validationErr, schemaDoc, propOrder, instance, printer, "anyOf", nil)
+		return translateUnionError(validationErr, schemaDoc, propOrder, instance, printer, "anyOf", nil, omitted)
 
 	case *kind.OneOf:
-		return translateUnionError(validationErr, schemaDoc, propOrder, instance, printer, "oneOf", typed.Subschemas)
+		return translateUnionError(validationErr, schemaDoc, propOrder, instance, printer, "oneOf", typed.Subschemas, omitted)
 
 	case *kind.FalseSchema, *kind.Not:
 		segs := instancePathSegments(instance, validationErr.InstanceLocation)
@@ -254,14 +256,14 @@ func translateValidationError(
 		segs := appendPathSegment(baseSegs, pathSegment{key: typed.Property})
 		want := "valid property name"
 		if len(validationErr.Causes) > 0 {
-			childIssues := translateValidationError(validationErr.Causes[0], schemaDoc, propOrder, typed.Property, printer)
+			childIssues := translateValidationError(validationErr.Causes[0], schemaDoc, propOrder, typed.Property, printer, nil)
 			if len(childIssues) > 0 && childIssues[0].Want != "" {
 				want = childIssues[0].Want
 			}
 		}
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(typed.Property),
+			Got:         formatProtectedLiteralGot(typed.Property, segs, omitted),
 			Want:        want,
 			segments:    segs,
 			specificity: issueSpecificityLeaf,
@@ -269,11 +271,10 @@ func translateValidationError(
 
 	case *kind.Type:
 		segs := instancePathSegments(instance, validationErr.InstanceLocation)
-		val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 		wantTypes := schemaDeclaredTypes(schemaDoc, validationErr.SchemaURL, typed.Want)
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(val),
+			Got:         formatProtectedGotValue(instance, validationErr.InstanceLocation, segs, omitted),
 			Want:        strings.Join(wantTypes, " or "),
 			segments:    segs,
 			specificity: issueSpecificityLeaf,
@@ -289,7 +290,7 @@ func translateValidationError(
 		}
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(typed.Got),
+			Got:         formatProtectedLiteralGot(typed.Got, segs, omitted),
 			Want:        formatEnumWant(typed.Want),
 			Hint:        hint,
 			segments:    segs,
@@ -308,7 +309,7 @@ func translateValidationError(
 		}
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(typed.Got),
+			Got:         formatProtectedLiteralGot(typed.Got, segs, omitted),
 			Want:        formatCompactJSON(typed.Want),
 			Hint:        hint,
 			segments:    segs,
@@ -320,7 +321,7 @@ func translateValidationError(
 		hint := schemaNodeDescriptionSentence(schemaDoc, validationErr.SchemaURL)
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(typed.Got),
+			Got:         formatProtectedLiteralGot(typed.Got, segs, omitted),
 			Want:        "a string matching " + typed.Want,
 			Hint:        hint,
 			segments:    segs,
@@ -329,10 +330,9 @@ func translateValidationError(
 
 	case *kind.MinLength:
 		segs := instancePathSegments(instance, validationErr.InstanceLocation)
-		val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(val),
+			Got:         formatProtectedGotValue(instance, validationErr.InstanceLocation, segs, omitted),
 			Want:        fmt.Sprintf("at least %d %s", typed.Want, pluralWord(typed.Want, "character", "characters")),
 			segments:    segs,
 			specificity: issueSpecificityLeaf,
@@ -340,10 +340,9 @@ func translateValidationError(
 
 	case *kind.MaxLength:
 		segs := instancePathSegments(instance, validationErr.InstanceLocation)
-		val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(val),
+			Got:         formatProtectedGotValue(instance, validationErr.InstanceLocation, segs, omitted),
 			Want:        fmt.Sprintf("at most %d %s", typed.Want, pluralWord(typed.Want, "character", "characters")),
 			segments:    segs,
 			specificity: issueSpecificityLeaf,
@@ -406,30 +405,29 @@ func translateValidationError(
 		}}
 
 	case *kind.Minimum:
-		return numericComparisonIssue(validationErr, schemaDoc, instance, "minimum", ">=", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "minimum", ">=", typed.Want, omitted)
 
 	case *kind.Maximum:
-		return numericComparisonIssue(validationErr, schemaDoc, instance, "maximum", "<=", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "maximum", "<=", typed.Want, omitted)
 
 	case *kind.ExclusiveMinimum:
-		return numericComparisonIssue(validationErr, schemaDoc, instance, "exclusiveMinimum", ">", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "exclusiveMinimum", ">", typed.Want, omitted)
 
 	case *kind.ExclusiveMaximum:
-		return numericComparisonIssue(validationErr, schemaDoc, instance, "exclusiveMaximum", "<", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "exclusiveMaximum", "<", typed.Want, omitted)
 
 	case *kind.MultipleOf:
-		return numericComparisonIssue(validationErr, schemaDoc, instance, "multipleOf", "multiple of", typed.Want)
+		return numericComparisonIssue(validationErr, schemaDoc, instance, "multipleOf", "multiple of", typed.Want, omitted)
 
 	case *kind.UniqueItems:
 		segs := instancePathSegments(instance, validationErr.InstanceLocation)
-		val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 		i, j := typed.Duplicates[0], typed.Duplicates[1]
 		if i > j {
 			i, j = j, i
 		}
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(val),
+			Got:         formatProtectedGotValue(instance, validationErr.InstanceLocation, segs, omitted),
 			Want:        "unique items",
 			Hint:        fmt.Sprintf("items %d and %d are identical", i, j),
 			segments:    segs,
@@ -438,7 +436,6 @@ func translateValidationError(
 
 	case *kind.Contains:
 		segs := instancePathSegments(instance, validationErr.InstanceLocation)
-		val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 		want := "at least 1 matching item"
 		if node, _ := resolveSchemaNode(schemaDoc, schemaPointerFromURL(validationErr.SchemaURL)); node != nil {
 			if m, ok := node.(map[string]any); ok {
@@ -451,33 +448,36 @@ func translateValidationError(
 		}
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(val),
+			Got:         formatProtectedGotValue(instance, validationErr.InstanceLocation, segs, omitted),
 			Want:        want,
 			segments:    segs,
 			specificity: issueSpecificityLeaf,
 		}}
 
 	default:
-		return []ArgumentIssue{fallbackArgumentIssue(validationErr, instance, printer)}
+		return []ArgumentIssue{fallbackArgumentIssue(validationErr, instance, printer, omitted)}
 	}
 }
 
-func fallbackArgumentIssue(validationErr *jsonschema.ValidationError, instance any, printer *message.Printer) ArgumentIssue {
+func fallbackArgumentIssue(validationErr *jsonschema.ValidationError, instance any, printer *message.Printer, omitted map[string]struct{}) ArgumentIssue {
 	segs := instancePathSegments(instance, validationErr.InstanceLocation)
+	msg := "does not match the schema"
+	if !shouldOmitArgumentValues(segs, omitted) {
+		msg = singleLineText(validationErr.ErrorKind.LocalizedString(printer))
+	}
 	return ArgumentIssue{
 		Path:        formatPathSegments(segs),
-		message:     singleLineText(validationErr.ErrorKind.LocalizedString(printer)),
+		message:     msg,
 		segments:    segs,
 		specificity: issueSpecificityFallback,
 	}
 }
 
-func numericComparisonIssue(validationErr *jsonschema.ValidationError, schemaDoc any, instance any, keyword, op string, limit *big.Rat) []ArgumentIssue {
+func numericComparisonIssue(validationErr *jsonschema.ValidationError, schemaDoc any, instance any, keyword, op string, limit *big.Rat, omitted map[string]struct{}) []ArgumentIssue {
 	segs := instancePathSegments(instance, validationErr.InstanceLocation)
-	val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 	return []ArgumentIssue{{
 		Path:        formatPathSegments(segs),
-		Got:         formatGotValue(val),
+		Got:         formatProtectedGotValue(instance, validationErr.InstanceLocation, segs, omitted),
 		Want:        formatNumericComparisonWant(schemaDoc, validationErr.SchemaURL, keyword, op, limit),
 		segments:    segs,
 		specificity: issueSpecificityLeaf,
@@ -518,13 +518,14 @@ func translateUnionError(
 	printer *message.Printer,
 	keyword string,
 	matchedSubschemas []int,
+	omitted map[string]struct{},
 ) []ArgumentIssue {
 	segs := instancePathSegments(instance, validationErr.InstanceLocation)
 	val, _ := lookupInstanceValue(instance, validationErr.InstanceLocation)
 	if len(matchedSubschemas) > 0 {
 		return []ArgumentIssue{{
 			Path:        formatPathSegments(segs),
-			Got:         formatGotValue(val),
+			Got:         formatProtectedLiteralGot(val, segs, omitted),
 			Want:        "exactly one matching schema",
 			Hint:        "matched multiple schemas",
 			segments:    segs,
@@ -555,7 +556,7 @@ func translateUnionError(
 			}
 		}
 		if !uncertain && len(compatible) == 1 {
-			branchIssues := translateValidationError(validationErr.Causes[compatible[0]], schemaDoc, propOrder, instance, printer)
+			branchIssues := translateValidationError(validationErr.Causes[compatible[0]], schemaDoc, propOrder, instance, printer, omitted)
 			if len(branchIssues) > 0 {
 				if desc := schemaNodeDescriptionSentence(schemaDoc, validationErr.SchemaURL); desc != "" {
 					for i := range branchIssues {
@@ -590,7 +591,7 @@ func translateUnionError(
 	}
 	return []ArgumentIssue{{
 		Path:        formatPathSegments(segs),
-		Got:         formatGotValue(val),
+		Got:         formatProtectedLiteralGot(val, segs, omitted),
 		Want:        want,
 		Hint:        schemaNodeDescriptionSentence(schemaDoc, validationErr.SchemaURL),
 		segments:    segs,
@@ -1338,6 +1339,35 @@ func lookupInstanceValue(instance any, loc []string) (any, bool) {
 		}
 	}
 	return cur, true
+}
+
+func shouldOmitArgumentValues(segs []pathSegment, omitted map[string]struct{}) bool {
+	if len(omitted) == 0 {
+		return false
+	}
+	if len(segs) == 0 {
+		return true
+	}
+	if segs[0].isIndex {
+		return false
+	}
+	_, ok := omitted[segs[0].key]
+	return ok
+}
+
+func formatProtectedGotValue(instance any, loc []string, segs []pathSegment, omitted map[string]struct{}) string {
+	if shouldOmitArgumentValues(segs, omitted) {
+		return omittedArgumentGot
+	}
+	val, _ := lookupInstanceValue(instance, loc)
+	return formatGotValue(val)
+}
+
+func formatProtectedLiteralGot(val any, segs []pathSegment, omitted map[string]struct{}) string {
+	if shouldOmitArgumentValues(segs, omitted) {
+		return omittedArgumentGot
+	}
+	return formatGotValue(val)
 }
 
 func formatGotValue(val any) string {
