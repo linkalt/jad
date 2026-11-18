@@ -81,6 +81,13 @@ func requested(modelRef, effort string, mode transcript.MetaMode) *transcript.Se
 	return &transcript.SettingsMeta{Scope: transcript.MetaScopeRequested, ModelRef: modelRef, ReasoningEffort: effort, Mode: mode}
 }
 
+// locked is the settings of an initiating input whose run loaded its model: the requested
+// selector and mode with the locked primary selection (provider and model ID) and the effort
+// that load applied.
+func locked(modelRef, effort string, mode transcript.MetaMode, provider, model string) *transcript.SettingsMeta {
+	return &transcript.SettingsMeta{Scope: transcript.MetaScopePreparedPrimary, ModelRef: modelRef, ReasoningEffort: effort, Mode: mode, Provider: provider, Model: model}
+}
+
 func uiHint(turnID, clientMessageID string, kind transcript.MetaKind) *transcript.UIMeta {
 	return &transcript.UIMeta{TurnID: turnID, ClientMessageID: clientMessageID, Kind: kind}
 }
@@ -237,8 +244,8 @@ func TestOwnersOfOneTranscriptRecordWithTheirOwnPolicy(t *testing.T) {
 	runBound(t, boundRunnerOf(t, f, "dev/coder"), `"c2 defaults again"`, session.RunOptions{})
 
 	records := metaRecords(t, coderConfig.MessagesPath)
-	coderSettings := requested("openai/small", "", transcript.MetaModeNormal)
-	reviewerSettings := requested("openai/large", "", transcript.MetaModeNormal)
+	coderSettings := locked("openai/small", "", transcript.MetaModeNormal, "openai", "model-small")
+	reviewerSettings := locked("openai/large", "", transcript.MetaModeNormal, "openai", "model-large")
 	for _, want := range []struct {
 		text     string
 		stamped  bool
@@ -332,7 +339,7 @@ func TestContinuationsRecordWithTheRunsOwnPolicy(t *testing.T) {
 		}
 		records := metaRecords(t, bound.config.MessagesPath)
 		label := func(text string) string { return text + " " + test.turnID }
-		checkMeta(t, label("input"), recordsWith(records, `"start"`)[0], test.stamped, requested("openai/small", "", transcript.MetaModeNormal),
+		checkMeta(t, label("input"), recordsWith(records, `"start"`)[0], test.stamped, locked("openai/small", "", transcript.MetaModeNormal, "openai", "model-small"),
 			uiHint(test.turnID, wantClient, transcript.MetaKindUser))
 		for text, ui := range map[string]*transcript.UIMeta{
 			"steer while it works": uiHint(stopTurnID, test.wantSteerClient, transcript.MetaKindSteer),
@@ -384,7 +391,7 @@ func TestInitiatingUIKindAndFlags(t *testing.T) {
 		"ui off, settings on": {
 			meta:     sessionfs.PersistenceMeta{TurnSettings: true, MaxBytes: 4096},
 			options:  session.RunOptions{TurnID: "t-off", ClientMessageID: "c-off"},
-			settings: requested("openai/small", "", transcript.MetaModeNormal),
+			settings: locked("openai/small", "", transcript.MetaModeNormal, "openai", "model-small"),
 		},
 		"all off": {
 			meta:    sessionfs.PersistenceMeta{MaxBytes: 4096},
@@ -407,7 +414,9 @@ func TestInitiatingUIKindAndFlags(t *testing.T) {
 // The requested settings are what the request asked for, known before the run is prepared:
 // the model of the selector as named or of the profile's default (never with its "@<effort>"
 // suffix; an explicit "@none" is the separate effort), the effort
-// only when one was selected, and the mode. Every user record of one input gets the value.
+// only when one was selected, and the mode, with the provider and model ID the run's model load
+// locks. Only the first user record of one input carries them; the others carry the stored time
+// and the ui hint alone.
 func TestInputRecordsTheRequestedSettings(t *testing.T) {
 	f := newLayoutFixture(t)
 	large := map[string]any{}
@@ -430,15 +439,15 @@ func TestInputRecordsTheRequestedSettings(t *testing.T) {
 	runBound(t, resolve(""), `"default selector"`, session.RunOptions{})
 	runBound(t, resolve("openai/large@none"), `"explicit none"`, session.RunOptions{})
 	runBound(t, resolve("openai/large@high"), `"explicit high"`, session.RunOptions{Plan: true})
-	runBound(t, resolve("openai/large"), `[{"type":"message","role":"user","content":"first of two"},{"type":"message","role":"user","content":"second of two"}]`, session.RunOptions{})
+	runBound(t, resolve("openai/large"), `[{"type":"message","role":"user","content":[{"type":"input_text","text":"first of two"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"second of two"}]}]`, session.RunOptions{})
 
 	records := metaRecords(t, boundRunnerOf(t, f, "dev/coder").config.MessagesPath)
 	for text, want := range map[string]*transcript.SettingsMeta{
-		"default selector": requested("openai/small", "", transcript.MetaModeNormal),
-		"explicit none":    requested("openai/large", "none", transcript.MetaModeNormal),
-		"explicit high":    requested("openai/large", "high", transcript.MetaModePlan),
-		"first of two":     requested("openai/large", "", transcript.MetaModeNormal),
-		"second of two":    requested("openai/large", "", transcript.MetaModeNormal),
+		"default selector": locked("openai/small", "", transcript.MetaModeNormal, "openai", "model-small"),
+		"explicit none":    locked("openai/large", "none", transcript.MetaModeNormal, "openai", "model-large"),
+		"explicit high":    locked("openai/large", "high", transcript.MetaModePlan, "openai", "model-large"),
+		"first of two":     locked("openai/large", "", transcript.MetaModeNormal, "openai", "model-large"),
+		"second of two":    nil,
 	} {
 		found := recordsWith(records, text)
 		if len(found) != 1 {
@@ -459,10 +468,12 @@ func TestInputAndSettingsAreStoredBeforePreparationFails(t *testing.T) {
 	for name, fail := range map[string]struct {
 		model  string
 		adjust func(*sessionfs.SessionConfig)
+		// loaded is whether the model file loads, so the input locks the primary selection.
+		loaded bool
 	}{
 		"model":      {model: `{"provider":"openai","api_key_env":"not a name"}`},
-		"credential": {model: `{"provider":"openai","model":"model-small","api_key_env":"FIXTURE_UNSET_KEY"}`},
-		"tools": {adjust: func(config *sessionfs.SessionConfig) {
+		"credential": {model: `{"provider":"openai","model":"model-small","api_key_env":"FIXTURE_UNSET_KEY"}`, loaded: true},
+		"tools": {loaded: true, adjust: func(config *sessionfs.SessionConfig) {
 			config.ProfileTools = sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:ghost:lookup"}}
 		}},
 	} {
@@ -493,6 +504,9 @@ func TestInputAndSettingsAreStoredBeforePreparationFails(t *testing.T) {
 			)
 			if on {
 				settings, ui = requested("openai/small", "", transcript.MetaModeNormal), userUI
+				if fail.loaded {
+					settings = locked("openai/small", "", transcript.MetaModeNormal, "openai", "model-small")
+				}
 			}
 			checkMeta(t, name, records[0], on, settings, ui)
 		}
@@ -532,8 +546,8 @@ func TestProfileMessageTargetRecordsWithItsOwnPolicy(t *testing.T) {
 			}
 			ui = uiHint(got.TurnID, "", transcript.MetaKindUser)
 		}
-		checkMeta(t, "target", found[0], false, requested("openai/large", "", transcript.MetaModeNormal), ui)
-		checkMeta(t, "caller", recordsWith(metaRecords(t, coder.config.MessagesPath), "start the chain")[0], true, requested("openai/small", "", transcript.MetaModeNormal),
+		checkMeta(t, "target", found[0], false, locked("openai/large", "", transcript.MetaModeNormal, "openai", "model-large"), ui)
+		checkMeta(t, "caller", recordsWith(metaRecords(t, coder.config.MessagesPath), "start the chain")[0], true, locked("openai/small", "", transcript.MetaModeNormal, "openai", "model-small"),
 			uiHint("caller-turn", "caller-client", transcript.MetaKindUser))
 	}
 }
@@ -626,5 +640,5 @@ func TestLayoutDefaultRecordsThePlainModel(t *testing.T) {
 	if len(found) != 1 {
 		t.Fatalf("%d records", len(found))
 	}
-	checkMeta(t, "layout default", found[0], true, requested("openai/large", "high", transcript.MetaModeNormal), userUI)
+	checkMeta(t, "layout default", found[0], true, locked("openai/large", "high", transcript.MetaModeNormal, "openai", "model-large"), userUI)
 }

@@ -63,11 +63,13 @@ func TestSubagentChildTranscriptInheritsTheRecordingPolicy(t *testing.T) {
 		if len(children) != 1 {
 			t.Fatalf("%s: child task records = %d", name, len(children))
 		}
-		want := func(modelRef string) *transcript.SettingsMeta {
+		// The parent's run loads its model before the input is stored, so its record locks the
+		// primary selection; a child task's record keeps the requested settings.
+		want := func(settings *transcript.SettingsMeta) *transcript.SettingsMeta {
 			if !test.settings {
 				return nil
 			}
-			return requested(modelRef, "", transcript.MetaModeNormal)
+			return settings
 		}
 		var childUI, parentUI *transcript.UIMeta
 		parent := metaRecords(t, filepath.Join(f.stateDir, "messages.jsonl"))
@@ -79,8 +81,8 @@ func TestSubagentChildTranscriptInheritsTheRecordingPolicy(t *testing.T) {
 			}
 			parentUI = uiHint(parent[0].meta.UI.TurnID, "", transcript.MetaKindUser)
 		}
-		checkMeta(t, name+" child", children[0], test.stamped, want("openai/child"), childUI)
-		checkMeta(t, name+" parent", parent[0], test.stamped, want("openai/parent"), parentUI)
+		checkMeta(t, name+" child", children[0], test.stamped, want(requested("openai/child", "", transcript.MetaModeNormal)), childUI)
+		checkMeta(t, name+" parent", parent[0], test.stamped, want(locked("openai/parent", "", transcript.MetaModeNormal, "openai", "parent-model")), parentUI)
 		parentResponses := 0
 		for _, record := range parent[1:] {
 			if strings.HasPrefix(record.line, `{"type":"response.completed"`) {

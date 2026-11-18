@@ -48,6 +48,24 @@ func requestedSettings(config sessionfs.SessionConfig, requestedModel string, pl
 	}
 }
 
+// preparedSettings offers the locked primary selection of a run for its initiating input, from
+// the model configuration the run was loaded with: the provider and the model ID of the primary
+// model, the effort only when the request selected one (Model.Effort is empty for a provider
+// default, which is never recorded as chosen), and the selector and mode of the requested
+// settings. It says what the run was dispatched with first, not which model answered (a fallback
+// may). The transcript admits it whole or not at all and then writes the requested settings
+// instead, so a provider or model identifier the writer refuses never changes the record.
+func preparedSettings(requested *transcript.SettingsMeta, loaded sessionfs.SessionConfig) *transcript.SettingsMeta {
+	return &transcript.SettingsMeta{
+		Scope:           transcript.MetaScopePreparedPrimary,
+		ModelRef:        requested.ModelRef,
+		ReasoningEffort: loaded.Model.Effort,
+		Mode:            requested.Mode,
+		Provider:        loaded.Model.Provider,
+		Model:           loaded.Model.Name,
+	}
+}
+
 // modelIdentity is the reference without its selected effort suffix, or as written when it is a
 // literal identity. A reference that cannot be parsed is left out (empty), never an error.
 func modelIdentity(reference string, literal bool) string {

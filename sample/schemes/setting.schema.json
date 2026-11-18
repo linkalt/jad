@@ -1046,7 +1046,7 @@
             },
             "turn_settings": {
               "type": "boolean",
-              "description": "Record `settings` (the settings requested for a turn: model selector, mode, reasoning effort) on the user messages that start it. A record of what was asked for, never used to run anything. With false it is not written.",
+              "description": "Record `settings` on the first visible user message that starts a turn: the model selector, mode and reasoning effort that were asked for, and, when the model file could be read, the provider and model ID the turn started with (scope `prepared_primary`; a fallback model may still answer). A record for display and diagnosis, never used to run anything. With false it is not written.",
               "default": true
             },
             "ui_hints": {

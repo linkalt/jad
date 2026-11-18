@@ -135,7 +135,20 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 		Settings: requestedSettings(r.config, r.requestedModel, options.Plan),
 		UI:       session.InitiatingUI(options.TurnID, options.ClientMessageID, options.ExecutePlan),
 	}
-	persisted, err := session.PersistInputWithMeta(r.shared.store, input, nextSessionTurn, newImageStore(r.config.ImageStore), preferences, requested)
+	// The model file is read once, here: the input records the primary selection this load
+	// locks (the first visible user record carries it, whole or not at all), and the run is
+	// prepared and dispatched with this same value, so an edit to a shared model file made
+	// while the input is accepted cannot make the record and the request disagree. A failed load
+	// is not returned yet: the input is stored with the settings the request asked for and
+	// accepted first, and the error then ends the run where preparation failed before. A load
+	// that succeeds locks the selection even if the tools, the credential or the pricing fail
+	// later. r.config stays the unloaded configuration for what runs before the load is used.
+	loaded, loadErr := r.config.WithModel()
+	var lockOffer *transcript.SettingsMeta
+	if loadErr == nil {
+		lockOffer = preparedSettings(requested.Settings, loaded)
+	}
+	persisted, err := session.PersistInitiatingInputWithMeta(r.shared.store, input, nextSessionTurn, newImageStore(r.config.ImageStore), preferences, requested, lockOffer)
 	if err != nil {
 		return session.RunResult{}, err
 	}
@@ -152,7 +165,10 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	}
 	var lineageKey string
 	defer func() { r.resolver.releaseMCPScopeAfter(mcpHold, lineageKey) }()
-	prepared, err := r.resolver.prepareRun(ctx, r.shared, r.config, mcpHold)
+	if loadErr != nil {
+		return session.RunResult{}, loadErr
+	}
+	prepared, err := r.resolver.prepareRun(ctx, r.shared, loaded, mcpHold)
 	if err != nil {
 		return session.RunResult{}, err
 	}

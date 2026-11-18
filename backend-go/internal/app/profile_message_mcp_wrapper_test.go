@@ -162,7 +162,11 @@ func TestConfinedRunsAndTheTargetsOwnRunKeepTheirOwnServers(t *testing.T) {
 		if hold != nil {
 			holds[runner.mcpScope()] = hold
 		}
-		prepared, err := resolver.prepareRun(ctx, runner.shared, runner.config, hold)
+		loaded, err := runner.config.WithModel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := resolver.prepareRun(ctx, runner.shared, loaded, hold)
 		if err != nil {
 			t.Fatal(err)
 		}

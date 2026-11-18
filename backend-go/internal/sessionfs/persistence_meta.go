@@ -21,7 +21,8 @@ const (
 type PersistenceMeta struct {
 	// UserTimestamp writes "stored_at" (the time JAD stored the record) on every user message.
 	UserTimestamp bool
-	// TurnSettings writes "settings" (the settings requested for a turn) on its user messages.
+	// TurnSettings writes "settings" (what the turn asked for and the primary model it started
+	// with) on the first visible user message of the input that starts it.
 	TurnSettings bool
 	// UIHints writes "ui" (display hints such as the message kind and run) on user messages
 	// and responses.

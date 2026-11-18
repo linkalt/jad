@@ -578,15 +578,13 @@ type preparedRun struct {
 	recordsStore *native.RecordsStore
 }
 
-// prepareRun reads the model file, builds the tool catalog (connecting MCP
-// servers), resolves the credential and returns the shared runner. The steps and
-// their order follow the TypeScript run: model, then tools, then the client.
+// prepareRun builds the tool catalog (connecting MCP servers), resolves the credential and
+// returns the shared runner, in the order of the TypeScript run: model, then tools, then the
+// client. config must already carry its model (SessionConfig.WithModel succeeded): the caller
+// loads the model file once, records the selection that load locks with the input, and prepares
+// and dispatches the run with that same value, so prepareRun never reads the model file again.
 // The caller holds shared.runMu, which also guards shared.runners.
-func (r *Resolver) prepareRun(ctx context.Context, shared *sharedSession, settings sessionfs.SessionConfig, mcpScope *mcpScopeHold) (preparedRun, error) {
-	config, err := settings.WithModel()
-	if err != nil {
-		return preparedRun{}, err
-	}
+func (r *Resolver) prepareRun(ctx context.Context, shared *sharedSession, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (preparedRun, error) {
 	toolCatalog, taskStore, recordsStore, err := r.buildToolCatalog(ctx, config, mcpScope)
 	if err != nil {
 		return preparedRun{}, err
