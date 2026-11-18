@@ -1114,8 +1114,45 @@ test('App/hook/pane wiring (source, supplementary): one owned presentation, no l
   // Both creation boundaries anchor after live content that is not canonical yet.
   assert.equal((app.match(/pendingAnchorFor\(\s*threadsRef\.current\[(?:viewKey|sessionId)\],\s*assistantPresentationRef\.current\[(?:viewKey|sessionId)\]\?\.message != null,\s*\)/g) ?? []).length, 2);
 
-  assert.match(hook, /selectAssistantRender\(canonicalMessages, threadMessages, assistantPresentation\)/);
+  assert.match(hook, /selectAssistantRender\(canonicalMessages, threadMessages, assistantPresentation, activeTurnId\)/);
   assert.doesNotMatch(hook, /suppressAttachedRunTranscriptTail/);
-  assert.match(pane, /\(\(isLive && liveMessage !== null\) \|\|\s*\(isRunning && \(!isLive \|\| hasLiveAttachedRun\) && !liveCovered\)\)/);
+  assert.match(pane, /\(\(isLive && liveMessage !== null\) \|\|\s*\(isRunning && \(!isLive \|\| hasLiveAttachedRun\) && !liveCovered && !placeholderCovered\)\)/);
   assert.match(pane, /isRunning=\{isStreaming\}/);
+});
+
+test('working placeholder: hidden only once a canonical assistant row is proven to be the active run\'s and no real live content shows', () => {
+  const T = 'turn-9';
+  const own = (id, steps) => withUi({...replyRow(id, '', steps === undefined ? {} : {steps})}, {turnId: T});
+  const rows = [userRow('u1', 'q'), own('a1')];
+  const placeholder = (canonical, record, ...turn) => selectAssistantRender(canonical, canonical, record, ...(turn.length === 0 ? [T] : turn)).placeholderCovered;
+  const emptyRecord = (turnId) => ({attemptId: 1, ...(turnId === undefined ? {} : {turnId}), message: null, revision: 0});
+
+  // The diagnosed input: remounted pane, no record, canonical assistant already carrying the active turn.
+  assert.equal(placeholder(rows, undefined), true, 'absent record, early complete row with zero steps');
+  assert.equal(placeholder([userRow('u1', 'q'), own('a1', [{id: 's1'}])], undefined), true, 'later tool-bearing row');
+  // Present-but-empty record: bound to the same turn or unbound still hides; bound to another turn does not.
+  assert.equal(placeholder(rows, emptyRecord()), true);
+  assert.equal(placeholder(rows, emptyRecord(T)), true);
+  assert.equal(placeholder(rows, emptyRecord('other')), false, 'conflicting bound turn');
+  // Missing or conflicting evidence keeps the placeholder.
+  assert.equal(placeholder(rows, undefined, undefined), false, 'no active turn id');
+  assert.equal(placeholder(rows, undefined, 'turn-1'), false, 'different active turn');
+  assert.equal(placeholder([], undefined), false, 'no rows');
+  assert.equal(placeholder([userRow('u1', 'q', {turnId: T})], undefined), false, 'user-only same-turn row');
+  assert.equal(placeholder([userRow('u1', 'q'), replyRow('a0', 'old')], undefined), false, 'earlier assistant without the id');
+  assert.equal(placeholder([userRow('u1', 'q'), withUi(replyRow('a0', 'old'), {turnId: 'turn-1'})], undefined), false, 'distinct turn assistant');
+  // Rows and coverage are untouched by the placeholder decision.
+  const selection = selectAssistantRender(rows, rows, undefined, T);
+  assert.equal(selection.rows, rows);
+  assert.equal(selection.liveMessage, null);
+  assert.equal(selection.covered, false);
+
+  // Real live content: never placeholder-covered, and it still suppresses/hands off exactly as before.
+  const withMessage = {attemptId: 1, turnId: T, message: live('hi', {status: 'streaming', ui: {turnId: T}}), revision: 1};
+  const liveSelection = selectAssistantRender(rows, rows, withMessage, T);
+  assert.equal(liveSelection.placeholderCovered, false);
+  assert.notEqual(liveSelection.liveMessage, null);
+  assert.equal(liveSelection.rows.some(row => row.sender === 'assistant'), false, 'matching canonical row still deduplicated');
+  const notice = {attemptId: 1, message: live('done'), revision: 1, notice: true};
+  assert.equal(selectAssistantRender(rows, rows, notice, T).placeholderCovered, false);
 });
