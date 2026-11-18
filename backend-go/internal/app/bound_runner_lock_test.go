@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"jad/backend-go/internal/httpapi"
 	"jad/backend-go/internal/session"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools/native"
@@ -101,9 +104,9 @@ func TestInputLocksTheModelTheRunIsDispatchedWith(t *testing.T) {
 
 // Whatever the preparation does after the input is accepted, the record keeps what the model
 // load decided: a credential failure leaves the lock, a failed model load leaves the requested
-// settings (and the load error ends the run after the acceptance), and a profile without
-// turn_settings writes none. The acceptance and its offset describe the first visible user
-// record of an input with two.
+// settings (and the load error itself, not a later one, ends the run after the acceptance), and
+// a profile without turn_settings writes none. The acceptance and its offset describe the first
+// visible user record of an input with two.
 func TestAcceptedInputReportsTheLockAndTheFirstVisibleRecord(t *testing.T) {
 	const twoVisible = `[{"type":"message","role":"user","content":[{"type":"input_text","text":"first of two"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"second of two"}]}]`
 	lockedSmall := locked("openai/small", "", transcript.MetaModeNormal, "openai", "model-small")
@@ -111,10 +114,11 @@ func TestAcceptedInputReportsTheLockAndTheFirstVisibleRecord(t *testing.T) {
 		name, model string
 		settings    bool
 		want        *transcript.SettingsMeta
+		credential  bool
 	}{
-		{"credential failure locks", `{"provider":"openai","model":"model-small","api_key_env":"FIXTURE_UNSET_KEY"}`, true, lockedSmall},
-		{"load failure keeps the request", `{"provider":"openai","api_key_env":"not a name"}`, true, requested("openai/small", "", transcript.MetaModeNormal)},
-		{"opt-out writes none", `{"provider":"openai","model":"model-small","api_key_env":"FIXTURE_UNSET_KEY"}`, false, nil},
+		{"credential failure locks", `{"provider":"openai","model":"model-small","api_key_env":"FIXTURE_UNSET_KEY"}`, true, lockedSmall, true},
+		{"load failure keeps the request", `{"provider":"openai","api_key_env":"not a name"}`, true, requested("openai/small", "", transcript.MetaModeNormal), false},
+		{"opt-out writes none", `{"provider":"openai","model":"model-small","api_key_env":"FIXTURE_UNSET_KEY"}`, false, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLayoutFixture(t)
@@ -141,6 +145,18 @@ func TestAcceptedInputReportsTheLockAndTheFirstVisibleRecord(t *testing.T) {
 			accepted, calls, err := run(twoVisible)
 			if err == nil || calls != 1 {
 				t.Fatalf("run error = %v, acceptance calls = %d: the failure must follow the acceptance", err, calls)
+			}
+			// The two failures have different origins: the credential check of the prepared run is
+			// a 422 status error naming the unset variable; the model load failure is the config
+			// error of the model file (here: no model name) and carries neither.
+			var status *httpapi.StatusError
+			isStatus := errors.As(err, &status)
+			if tc.credential {
+				if !isStatus || status.Code != http.StatusUnprocessableEntity || !strings.Contains(status.Message, "FIXTURE_UNSET_KEY") {
+					t.Fatalf("run error = %v, want the 422 credential failure naming FIXTURE_UNSET_KEY", err)
+				}
+			} else if isStatus || !strings.Contains(err.Error(), "model must be a non-empty string") || strings.Contains(err.Error(), "FIXTURE_UNSET_KEY") {
+				t.Fatalf("run error = %v, want the model load failure (model must be a non-empty string), not the credential one", err)
 			}
 			data, readErr := os.ReadFile(bound.config.MessagesPath)
 			if readErr != nil {

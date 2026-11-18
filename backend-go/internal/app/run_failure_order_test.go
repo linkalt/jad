@@ -13,10 +13,11 @@ import (
 	"jad/backend-go/internal/sessionfs/layouttest"
 )
 
-// A run stores the user message first and only then reads the model file,
-// connects tool servers and resolves the credential, as the TypeScript backend
-// does. A failure in any of those steps is reported on the event stream (HTTP
-// 200 with an error event), and the message stays in the transcript.
+// A run stores the user message before it connects tool servers and resolves the credential.
+// The model file is read just before the message is appended, so that the locked model is
+// stored with it, but a failure of that read is returned only after the message is stored and
+// accepted. A failure in any of these steps is reported on the event stream (HTTP 200 with an
+// error event), and the message stays in the transcript.
 func TestRunStoresInputBeforeModelToolsAndCredentialAreResolved(t *testing.T) {
 	cases := []struct {
 		name  string
