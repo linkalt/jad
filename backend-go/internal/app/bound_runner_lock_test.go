@@ -147,11 +147,25 @@ func TestAcceptedInputReportsTheLockAndTheFirstVisibleRecord(t *testing.T) {
 				t.Fatal(readErr)
 			}
 			marker := strings.Index(string(data), `"text":"first of two"`)
+			if marker < 0 {
+				t.Fatalf("the first visible user record is missing from the transcript:\n%s", data)
+			}
 			first := strings.LastIndex(string(data[:marker]), "\n") + 1
-			if marker < 0 || first == 0 || !accepted.HasMessage || accepted.MessageOffset != int64(first) {
+			if first == 0 {
+				t.Fatalf("the first visible user record has no record before it, so its offset proves nothing:\n%s", data)
+			}
+			if !accepted.HasMessage || accepted.MessageOffset != int64(first) {
 				t.Fatalf("accepted offset = %d (has message %v), the first visible record starts at %d", accepted.MessageOffset, accepted.HasMessage, first)
 			}
 			records := metaRecords(t, bound.config.MessagesPath)
+			only := func(text string) metaRecord {
+				t.Helper()
+				found := recordsWith(records, text)
+				if len(found) != 1 {
+					t.Fatalf("%d stored records contain %q, want exactly one", len(found), text)
+				}
+				return found[0]
+			}
 			checkSettings := func(label string, record metaRecord, want *transcript.SettingsMeta) {
 				t.Helper()
 				switch {
@@ -161,8 +175,8 @@ func TestAcceptedInputReportsTheLockAndTheFirstVisibleRecord(t *testing.T) {
 					t.Errorf("%s settings %+v, want %+v", label, record.meta.Settings, *want)
 				}
 			}
-			checkSettings("first", recordsWith(records, "first of two")[0], tc.want)
-			checkSettings("second", recordsWith(records, "second of two")[0], nil)
+			checkSettings("first", only("first of two"), tc.want)
+			checkSettings("second", only("second of two"), nil)
 			if tc.want == nil {
 				if accepted.Settings != (transcript.SettingsMeta{}) {
 					t.Errorf("accepted settings = %+v, want none", accepted.Settings)

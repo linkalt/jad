@@ -102,10 +102,11 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 		}
 		return index.usage.TurnCount + 1, nil
 	}
-	// Once the run lock is held, the user input is stored before anything that can
-	// still fail (an unreadable model file, an unreachable tool server, a missing
-	// credential): the message is not lost, and the next run repairs and continues
-	// from it. A run that gives up while waiting for the lock stores nothing.
+	// Once the run lock is held, the user input is stored before the run can fail on the
+	// model it names, an unreachable tool server or a missing credential: the message is not
+	// lost, and the next run repairs and continues from it. (The model file itself is read
+	// just before the input is stored, below; a failed read is only reported after the input
+	// is stored and accepted.) A run that gives up while waiting for the lock stores nothing.
 	// The prompt_submit commands run first: one that blocks leaves nothing stored.
 	if options.ExecutePlan {
 		if input, err = executePlanInput(input, r.config.PlanMode); err != nil {
