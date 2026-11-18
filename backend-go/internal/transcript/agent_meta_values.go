@@ -297,7 +297,10 @@ func validMetaProvider(value string) bool {
 // validMetaModel reports whether value is a model ID, namespaced ones included: 1 to
 // MetaModelMaxBytes bytes of ASCII letters and digits, starting with one, with only '.', '_',
 // '-', '+', ':' and '/' besides. '/' separates non-empty segments, none of them "." or "..",
-// so an absolute or traversal path, a URL ("//") and a Windows drive path never qualify.
+// so an absolute or traversal path, a URL ("//") and a Windows drive path never qualify. Neither
+// does anything with ":/" in it, nor a "file:", "http:" or "https:" prefix in any letter case, so
+// a single-slash or opaque URI is out too. A tag such as "qwen3:30b-a3b" is no scheme and stays.
+// This is a lexical guard, not proof of provenance: the value must still come from the loaded model.
 func validMetaModel(value string) bool {
 	if value == "" || len(value) > MetaModelMaxBytes || !metaAlnum(value[0]) {
 		return false
@@ -312,6 +315,9 @@ func validMetaModel(value string) bool {
 	if len(value) >= 3 && value[1] == ':' && value[2] == '/' {
 		return false // a drive path
 	}
+	if strings.Contains(value, ":/") || metaURIScheme(value) {
+		return false // a URI or path
+	}
 	for start := 0; start <= len(value); {
 		end := strings.IndexByte(value[start:], '/')
 		if end < 0 {
@@ -323,6 +329,16 @@ func validMetaModel(value string) bool {
 		start += end + 1
 	}
 	return true
+}
+
+// metaURIScheme reports whether value starts with "file:", "http:" or "https:" in any letter case.
+func metaURIScheme(value string) bool {
+	for _, scheme := range [...]string{"file:", "http:", "https:"} {
+		if len(value) >= len(scheme) && strings.EqualFold(value[:len(scheme)], scheme) {
+			return true
+		}
+	}
+	return false
 }
 
 func metaAlnum(c byte) bool {

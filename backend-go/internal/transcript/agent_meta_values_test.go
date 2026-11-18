@@ -411,6 +411,40 @@ func TestPreparedIdentifierBounds(t *testing.T) {
 	}
 }
 
+func TestPreparedPairRejectsURIShapedModelsOnBothSides(t *testing.T) {
+	pair := func(model string) string {
+		return `{"version":1,"scope":"prepared_primary","provider":"openai","model":"` + model + `","mode":"plan"}`
+	}
+	for _, model := range []string{
+		"file:/var/private/models/primary.json", "https:/private.example/model", "http:/x/m", "FILE:/var/m", "Https:/x/m",
+		"file:private/model.json", "https:private.example/model", "HTTP:x", "File:m", "a:/b", "m:/", "s3:/bucket/model", "ftp:/h/m", "ssh:/host/models/m",
+	} {
+		if validMetaModel(model) {
+			t.Errorf("validMetaModel(%q) = true", model)
+		}
+		// Write: the pair is left out whole, the other fields are kept.
+		got := string(encodeSettingsMeta(&SettingsMeta{Scope: MetaScopePreparedPrimary, Provider: "openai", Model: model, Mode: MetaModePlan}, MetaEnvelopeMaxBytes))
+		if want := preparedHead + `,"mode":"plan"}`; got != want {
+			t.Errorf("write %q: %s, want %s", model, got, want)
+		}
+		// Read: the same stored value yields no lock, the legacy fields stay.
+		read := ReadMeta(metaRecord(`{"settings":` + pair(model) + `}`)).Settings
+		if want := (SettingsMeta{Scope: MetaScopePreparedPrimary, Mode: MetaModePlan}); read == nil || *read != want {
+			t.Errorf("read %q: %+v, want %+v", model, read, want)
+		}
+	}
+	// Valid tags and namespaces still lock.
+	for _, model := range []string{"qwen3:30b-a3b", "anthropic/claude-3.5-sonnet:beta", "us.anthropic.claude-3-5-sonnet-20241022-v2:0", "filemodel", "httpx:1", "file-1:2", "models/file:x"} {
+		if !validMetaModel(model) {
+			t.Errorf("validMetaModel(%q) = false", model)
+		}
+		read := ReadMeta(metaRecord(`{"settings":` + pair(model) + `}`)).Settings
+		if want := (SettingsMeta{Scope: MetaScopePreparedPrimary, Provider: "openai", Model: model, Mode: MetaModePlan}); read == nil || *read != want {
+			t.Errorf("read %q: %+v, want %+v", model, read, want)
+		}
+	}
+}
+
 func TestPreparedPairIsAdmittedWholeUnderTheEnvelopeCap(t *testing.T) {
 	ui := &UIMeta{TurnID: "turn_1", Kind: MetaKindUser}
 	settings := &SettingsMeta{Scope: MetaScopePreparedPrimary, ModelRef: "alias@high", ReasoningEffort: "high", Mode: MetaModeNormal,
