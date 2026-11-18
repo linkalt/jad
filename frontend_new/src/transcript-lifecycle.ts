@@ -308,6 +308,9 @@ export function createTranscriptLifecycle(
     const applied = applyPending(progress.frontier);
     pending = applied.state;
     emitRemovals(viewKey, applied.dispositions);
+    if (applied.settingsPatch !== undefined) {
+      emit({kind: 'settings', viewKey, ...applied.settingsPatch});
+    }
     if (progress.requestRefresh || applied.legacyRefreshHint) {
       options.onRequestRefresh?.(viewKey);
     }
@@ -635,11 +638,18 @@ export function createTranscriptLifecycle(
         return false;
       }
       pending = next;
+      // An acceptance that arrived first already put its settings on the pending entry's message.
+      const accepted = next.views[viewKey]?.entries.find(entry => entry.localId === input.localId);
+      const acceptedSettings =
+        input.origin === 'initiating' ? accepted?.message.settings : undefined;
       emit({
         kind: 'add',
         viewKey,
         localId: input.localId,
-        message: input.message,
+        message:
+          acceptedSettings === undefined
+            ? input.message
+            : {...input.message, settings: {...acceptedSettings}},
         anchor: input.anchor,
       });
       return true;

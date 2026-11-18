@@ -1467,3 +1467,177 @@ test('App wiring (source, supplementary): one creation per action, both callback
   assert.match(pane, /pendingInputs,\s*historyBlocks,\s*viewKey,/);
   assert.match(hook, /mergePendingOverlays\(canonicalMessages, pendingView\)/);
 });
+
+// T-030 Step 10: the admitted primary settings reach the owned initiating overlay through the lifecycle's
+// presentation channel (`onPendingInputs` -> `applyPendingPresentationOp`), once and only for that overlay.
+const PRIMARY = {version: 1, scope: 'prepared_primary', provider: 'ollama', model: 'qwen3:30b-a3b', reasoning: {effort: 'high'}, mode: 'plan'};
+const OTHER_PRIMARY = {version: 1, scope: 'prepared_primary', provider: 'openai', model: 'gpt-5'};
+const acceptance = (extra = {}) => ({turn_id: 'turn-1', has_message: true, message_id: 'session-user-o9', ...extra});
+const overlayOf = (app, viewKey) => app.react.presentation[viewKey]?.items.filter(item => item.message.sender === 'user');
+const pendingMessage = (messageId, text) => ({id: messageId, sender: 'user', text, timestamp: 't'});
+
+test('T-030 settings reach the one initiating overlay in both orders, before any provider frame, and never twice', () => {
+  // Enqueue before accept: the existing overlay gains the settings through one queued presentation op.
+  {
+    const app = createAppHarness(['root:s1']);
+    const view = 'root:s1';
+    const {attemptId, action} = app.submit(view, 'hello');
+    app.lifecycle.bindRunTurnId(view, attemptId, 'turn-1');
+    app.flushReact();
+    assert.equal(overlayOf(app, view)[0].message.settings, undefined);
+    app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: action.clientMessageId, settings: PRIMARY}));
+    assert.equal(app.queue.length > 0, true);
+    app.flushReact();
+    assert.equal(overlayOf(app, view).length, 1);
+    assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+    assert.equal(overlayOf(app, view)[0].message.text, 'hello');
+    // Replays (changed value, no settings, incomplete) neither emit an operation nor change the overlay.
+    for (const replay of [{settings: OTHER_PRIMARY}, {}, {settings: {version: 1, scope: 'prepared_primary', provider: 'x'}}]) {
+      app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: action.clientMessageId, ...replay}));
+      app.flushReact();
+      assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+    }
+  }
+  // Accept before enqueue: the add carries the settings already, from the entry, not the creation message.
+  {
+    const app = createAppHarness(['root:s1']);
+    const view = 'root:s1';
+    const {attemptId} = app.lifecycle.beginRunAttempt(view, {kind: 'submit'});
+    app.lifecycle.bindRunTurnId(view, attemptId, 'turn-1');
+    app.lifecycle.noteInputAccepted(view, attemptId, acceptance({settings: PRIMARY}));
+    app.flushReact();
+    assert.equal(app.react.presentation[view], undefined, 'no overlay exists before its creation');
+    const action = createPendingInputAction({randomUUID: fixedUuid});
+    const creation = pendingMessage(action.localId, 'hello');
+    app.lifecycle.enqueuePendingInput(view, attemptId, {
+      origin: 'initiating',
+      localId: action.localId,
+      message: creation,
+      ...(action.clientMessageId === undefined ? {} : {clientMessageId: action.clientMessageId}),
+      anchor: pendingAnchorFor(undefined),
+    });
+    app.flushReact();
+    assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+    assert.equal(creation.settings, undefined, 'the caller\'s creation message is not mutated');
+  }
+});
+
+test('T-030 the first exact acceptance decides, including no settings; contradictory or unproven markers admit none', () => {
+  const run = (markers, enqueueFirst = true) => {
+    const app = createAppHarness(['root:s1']);
+    const view = 'root:s1';
+    const {attemptId} = app.lifecycle.beginRunAttempt(view, {kind: 'submit'});
+    app.lifecycle.bindRunTurnId(view, attemptId, 'turn-1');
+    const add = () =>
+      app.lifecycle.enqueuePendingInput(view, attemptId, {
+        origin: 'initiating',
+        localId: 'local-1',
+        message: pendingMessage('local-1', 'hello'),
+        clientMessageId: 'client-1',
+        anchor: {kind: 'end'},
+      });
+    if (enqueueFirst) {
+      add();
+    }
+    for (const marker of markers) {
+      app.lifecycle.noteInputAccepted(view, attemptId, marker);
+    }
+    if (!enqueueFirst) {
+      add();
+    }
+    app.flushReact();
+    return overlayOf(app, view)[0].message.settings;
+  };
+  for (const enqueueFirst of [true, false]) {
+    // No settings first: a later replay with settings does not fill it.
+    assert.equal(run([acceptance({client_message_id: 'client-1'}), acceptance({client_message_id: 'client-1', settings: PRIMARY})], enqueueFirst), undefined);
+    // Not proven by the marker itself: no visible row, or no persisted id.
+    assert.equal(run([{turn_id: 'turn-1', has_message: false, settings: PRIMARY}], enqueueFirst), undefined);
+    assert.equal(run([{turn_id: 'turn-1', has_message: true, settings: PRIMARY}], enqueueFirst), undefined);
+    assert.equal(run([{turn_id: 'turn-1', client_message_id: 'client-1', settings: PRIMARY}], enqueueFirst), undefined);
+    // A scope other than prepared_primary or an incomplete pair is not the admitted selection.
+    assert.equal(run([acceptance({settings: {version: 1, scope: 'requested', provider: 'ollama', model: 'm'}})], enqueueFirst), undefined);
+    assert.equal(run([acceptance({settings: {version: 1, scope: 'prepared_primary', model: 'm'}})], enqueueFirst), undefined);
+    // A contradictory client identity does not admit, and the entry's own identity must agree.
+    assert.equal(run([{turn_id: 'turn-1', client_message_id: 'client-1'}, acceptance({client_message_id: 'client-2', settings: PRIMARY})], enqueueFirst), undefined);
+    assert.equal(run([acceptance({client_message_id: 'client-2', settings: PRIMARY})], enqueueFirst), undefined);
+    // An identity-only frame first leaves the first exact acceptance to the later frame.
+    assert.deepEqual(run([{turn_id: 'turn-1', client_message_id: 'client-1'}, acceptance({client_message_id: 'client-1', settings: PRIMARY})], enqueueFirst), PRIMARY);
+    // A different turn or an unowned attempt never reaches the entry.
+    assert.equal(run([acceptance({turn_id: 'turn-other', settings: PRIMARY})], enqueueFirst), undefined);
+  }
+});
+
+test('T-030 settings stay with their own view and attempt; an attach without an overlay only refreshes', () => {
+  const app = createAppHarness(['root:s1', 'root:s2']);
+  const first = app.submit('root:s1', 'one');
+  const second = app.submit('root:s2', 'two');
+  app.lifecycle.bindRunTurnId('root:s1', first.attemptId, 'turn-1');
+  app.lifecycle.bindRunTurnId('root:s2', second.attemptId, 'turn-2');
+  app.flushReact();
+  app.lifecycle.noteInputAccepted('root:s1', first.attemptId, acceptance({client_message_id: first.action.clientMessageId, settings: PRIMARY}));
+  // A marker for the other view's turn, and one for a stale attempt, change nothing.
+  app.lifecycle.noteInputAccepted('root:s2', second.attemptId, acceptance({settings: PRIMARY}));
+  app.lifecycle.noteInputAccepted('root:s2', second.attemptId + 5, acceptance({turn_id: 'turn-2', settings: PRIMARY}));
+  app.flushReact();
+  assert.deepEqual(overlayOf(app, 'root:s1')[0].message.settings, PRIMARY);
+  assert.equal(overlayOf(app, 'root:s2')[0].message.settings, undefined);
+  // An unretained view is ignored entirely.
+  app.retained.delete('root:s1');
+  const queued = app.queue.length;
+  app.lifecycle.noteInputAccepted('root:s1', first.attemptId, acceptance({settings: OTHER_PRIMARY}));
+  assert.equal(app.queue.length, queued);
+
+  // An attach with no overlay: no settings operation, only the existing refresh.
+  const attach = createAppHarness(['root:t1']);
+  const {attemptId} = attach.lifecycle.beginRunAttempt('root:t1', {kind: 'attach', turnId: 'turn-1'});
+  attach.lifecycle.noteInputAccepted('root:t1', attemptId, acceptance({settings: PRIMARY}));
+  assert.equal(attach.queue.filter(Boolean).length, 1, 'only the attempt operation is queued');
+  attach.flushReact();
+  assert.equal(attach.react.presentation['root:t1'], undefined);
+});
+
+test('T-030 the settings operation patches only an existing overlay and keeps its anchor and retirement', () => {
+  const item = (localId, extra = {}) => ({localId, message: pendingMessage(localId, localId), anchor: {kind: 'after', messageId: 'a1'}, ...extra});
+  const base = {'root:s1': {items: [item('l1'), item('l2', {retiredAtOrdinal: 3})], canonicalOrdinal: 1}};
+  const patched = applyPendingPresentationOp(base, {kind: 'settings', viewKey: 'root:s1', localId: 'l2', settings: PRIMARY});
+  const retired = patched['root:s1'].items[1];
+  assert.deepEqual(retired.message.settings, PRIMARY);
+  assert.equal(retired.retiredAtOrdinal, 3);
+  assert.deepEqual(retired.anchor, {kind: 'after', messageId: 'a1'});
+  assert.equal(patched['root:s1'].items[0].message.settings, undefined);
+  // First gain only; unknown ids and unknown views create nothing.
+  assert.equal(applyPendingPresentationOp(patched, {kind: 'settings', viewKey: 'root:s1', localId: 'l2', settings: OTHER_PRIMARY}), patched);
+  assert.equal(applyPendingPresentationOp(base, {kind: 'settings', viewKey: 'root:s1', localId: 'gone', settings: PRIMARY}), base);
+  assert.equal(applyPendingPresentationOp(base, {kind: 'settings', viewKey: 'root:other', localId: 'l1', settings: PRIMARY}), base);
+  // A removed overlay is not resurrected by a late patch.
+  const removed = applyPendingPresentationOp(base, {kind: 'remove', viewKey: 'root:s1', localIds: ['l1']});
+  const late = applyPendingPresentationOp(removed, {kind: 'settings', viewKey: 'root:s1', localId: 'l1', settings: PRIMARY});
+  assert.deepEqual(late['root:s1'].items.map(entry => entry.localId), ['l2']);
+});
+
+test('T-030 delayed canonical publication keeps the overlay with its settings, then exactly one saved row', () => {
+  const app = createAppHarness(['root:s1']);
+  const view = 'root:s1';
+  const {attemptId, action} = app.submit(view, 'hello');
+  app.lifecycle.bindRunTurnId(view, attemptId, 'turn-1');
+  app.lifecycle.noteInputAccepted(view, attemptId, acceptance({client_message_id: action.clientMessageId, settings: PRIMARY}));
+  app.flushReact();
+  assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+
+  // The snapshot retired the action but React has not published its canonical rows: the overlay stays.
+  const localId = overlayOf(app, view)[0].localId;
+  const saved = [{...userRow('session-user-o9', 'hello'), settings: PRIMARY}];
+  const retire = published => ({kind: 'canonical', viewKey: view, ordinal: 1, retiredLocalIds: [localId], isPublished: () => published});
+  app.react.presentation = applyPendingPresentationOp(app.react.presentation, retire(false));
+  assert.deepEqual(app.rendered(view), ['user:hello']);
+  assert.deepEqual(overlayOf(app, view)[0].message.settings, PRIMARY);
+
+  // The saved row publishes: one row only, the canonical one with equivalent settings.
+  app.setThreads(() => ({[view]: saved}));
+  app.react.presentation = applyPendingPresentationOp(app.react.presentation, retire(true));
+  app.flushReact();
+  assert.deepEqual(app.rendered(view), ['user:hello']);
+  assert.equal(app.react.presentation[view], undefined);
+  assert.deepEqual(app.react.threads[view][0].settings, PRIMARY);
+});

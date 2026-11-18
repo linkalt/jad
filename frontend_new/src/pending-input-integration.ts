@@ -21,7 +21,7 @@
  */
 
 import type {MessageRecord} from './app-types.ts';
-import {isValidClientMessageId} from './message-annotations.ts';
+import {isValidClientMessageId, type WebUiMessageSettings} from './message-annotations.ts';
 import type {PendingInputDisposition} from './pending-run-inputs.ts';
 import type {TranscriptLifecycle} from './transcript-lifecycle.ts';
 
@@ -76,6 +76,16 @@ export type PendingPresentationOp =
       readonly anchor: PendingOverlayAnchor;
     }
   | {readonly kind: 'remove'; readonly viewKey: string; readonly localIds: readonly string[]}
+  /**
+   * The accepted settings of an overlay that already exists, once. It patches only that overlay's own
+   * settings: anchor and retirement are kept, and no overlay is ever created or brought back.
+   */
+  | {
+      readonly kind: 'settings';
+      readonly viewKey: string;
+      readonly localId: string;
+      readonly settings: WebUiMessageSettings;
+    }
   | {
       readonly kind: 'canonical';
       readonly viewKey: string;
@@ -148,6 +158,18 @@ export function applyPendingPresentationOp(
       return items.length === view.items.length
         ? state
         : withView(state, op.viewKey, {...view, items});
+    }
+    case 'settings': {
+      const index = view?.items.findIndex(item => item.localId === op.localId) ?? -1;
+      if (view === undefined || index < 0 || view.items[index].message.settings !== undefined) {
+        return state;
+      }
+      const items = view.items.slice();
+      items[index] = {
+        ...items[index],
+        message: {...items[index].message, settings: {...op.settings}},
+      };
+      return {...state, [op.viewKey]: {...view, items}};
     }
     case 'canonical': {
       if (view === undefined) {

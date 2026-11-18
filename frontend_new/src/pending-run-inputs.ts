@@ -37,12 +37,14 @@ import type {MessageRecord} from './app-types.ts';
 import {
   isValidClientMessageId,
   parseMessageUI,
+  parseMessageSettings,
   parseNonnegativeSafeInteger,
   parseSteerSequence,
   type RunInputAcceptedEvent,
   type RunSteerDroppedEvent,
   type RunSteerEvent,
   type RunSteerStateEvent,
+  type WebUiMessageSettings,
 } from './message-annotations.ts';
 
 export type PendingInputOrigin = 'initiating' | 'steer';
@@ -83,6 +85,11 @@ export interface InitiatingAcceptanceSlot {
   readonly messageId?: string;
   readonly clientMessageId?: string;
   readonly evidenceFrontier?: number;
+  /**
+   * The complete prepared-primary settings of the first exact acceptance (`has_message: true` with the
+   * persisted `message_id`). Absent when that acceptance carried none; a later replay never fills it.
+   */
+  readonly settings?: WebUiMessageSettings;
 }
 
 export interface CompactSteerMarker {
@@ -128,6 +135,8 @@ export interface MarkerApplyResult {
   readonly applied: boolean;
   readonly legacyRefreshHint: boolean;
   readonly dispositions: readonly PendingInputDisposition[];
+  /** Set once, when an already-enqueued initiating overlay first gains the accepted settings. */
+  readonly settingsPatch?: {readonly localId: string; readonly settings: WebUiMessageSettings};
 }
 
 export interface ReconcileSnapshotInput {
@@ -163,6 +172,25 @@ function cloneMessageRecord(message: MessageRecord): MessageRecord {
     ...(message.tools === undefined ? {} : {tools: [...message.tools]}),
     ...(message.responseIds === undefined ? {} : {responseIds: [...message.responseIds]}),
   };
+}
+
+function copySettings(settings: WebUiMessageSettings): WebUiMessageSettings {
+  return {
+    ...settings,
+    ...(settings.reasoning === undefined ? {} : {reasoning: {...settings.reasoning}}),
+  };
+}
+
+/** The complete prepared-primary settings a marker carries, or undefined for anything else. */
+function admittedPrimarySettings(
+  settings: WebUiMessageSettings | undefined,
+): WebUiMessageSettings | undefined {
+  const parsed = parseMessageSettings(settings, true);
+  return parsed?.scope === 'prepared_primary' &&
+    parsed.provider !== undefined &&
+    parsed.model !== undefined
+    ? parsed
+    : undefined;
 }
 
 function updateView(
@@ -404,6 +432,9 @@ function enqueueEntry(
     if (!clientConflict && (slot.hasMessage === true || slot.hasMessage === false)) {
       nextEntry = {
         ...nextEntry,
+        ...(slot.hasMessage === true && slot.messageId !== undefined && slot.settings !== undefined
+          ? {message: {...clonedMessage, settings: copySettings(slot.settings)}}
+          : {}),
         hasMessage: slot.hasMessage,
         ...(slot.messageId === undefined ? {} : {persistedMessageId: slot.messageId}),
         ...(slot.evidenceFrontier === undefined
@@ -684,14 +715,34 @@ export function applyInputAcceptedMarker(
       ? options.frontier
       : undefined;
 
+  // Settings are admitted once, by the marker that first makes the slot an exact acceptance, and only
+  // when that marker itself proves the row and does not contradict the slot's client identity.
+  const slotClientConflict =
+    prevSlot?.clientMessageId !== undefined &&
+    clientMessageId !== undefined &&
+    prevSlot.clientMessageId !== clientMessageId;
+  const prevExact = prevSlot?.hasMessage === true && prevSlot.messageId !== undefined;
+  const incomingSettings =
+    !prevExact &&
+    !slotClientConflict &&
+    hasMessage === true &&
+    messageId !== undefined &&
+    nextHasMessage === true &&
+    nextMessageId === messageId
+      ? admittedPrimarySettings(options.event.settings)
+      : undefined;
+  const nextSettings = prevSlot?.settings ?? incomingSettings;
+
   const nextSlot: InitiatingAcceptanceSlot = {
     ...(nextHasMessage === undefined ? {} : {hasMessage: nextHasMessage}),
     ...(nextMessageId === undefined ? {} : {messageId: nextMessageId}),
     ...(nextClientId === undefined ? {} : {clientMessageId: nextClientId}),
     ...(nextFrontier === undefined ? {} : {evidenceFrontier: nextFrontier}),
+    ...(nextSettings === undefined ? {} : {settings: nextSettings}),
   };
 
   let nextEntries = view.entries;
+  let settingsPatch: MarkerApplyResult['settingsPatch'];
   const initIdx = view.entries.findIndex(entry => entry.origin === 'initiating');
   if (initIdx >= 0) {
     const entry = view.entries[initIdx];
@@ -705,8 +756,17 @@ export function applyInputAcceptedMarker(
         entry.persistedMessageId ??
         (mergedHasMessage === true ? nextMessageId : undefined);
       const mergedFrontier = entry.evidenceFrontier ?? nextFrontier;
+      const gainedSettings =
+        incomingSettings !== undefined &&
+        entry.message.settings === undefined &&
+        (entry.persistedMessageId === undefined || entry.persistedMessageId === messageId)
+          ? copySettings(incomingSettings)
+          : undefined;
       const updated: PendingRunInputEntry = {
         ...entry,
+        ...(gainedSettings === undefined
+          ? {}
+          : {message: {...entry.message, settings: gainedSettings}}),
         hasMessage: mergedHasMessage,
         ...(mergedMessageId === undefined ? {} : {persistedMessageId: mergedMessageId}),
         ...(mergedFrontier === undefined ? {} : {evidenceFrontier: mergedFrontier}),
@@ -715,6 +775,9 @@ export function applyInputAcceptedMarker(
       const updatedEntries = view.entries.slice();
       updatedEntries[initIdx] = updated;
       nextEntries = updatedEntries;
+      if (gainedSettings !== undefined) {
+        settingsPatch = {localId: entry.localId, settings: copySettings(gainedSettings)};
+      }
     }
   }
 
@@ -727,6 +790,7 @@ export function applyInputAcceptedMarker(
     applied: true,
     legacyRefreshHint: false,
     dispositions: [],
+    ...(settingsPatch === undefined ? {} : {settingsPatch}),
   };
 }
 
