@@ -372,22 +372,112 @@ func TestDeliveryDurabilityModes(t *testing.T) {
 				synced = append(synced, path)
 				return nil
 			}
-			if _, err := store.RecordDelivery("web-1", deliveryTime); err != nil {
-				t.Fatal(err)
+			for _, turnID := range []string{"web-1", "web-2"} {
+				if _, err := store.RecordDelivery(turnID, deliveryTime); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if _, err := store.RecordDelivery("web-2", deliveryTime); err != nil {
-				t.Fatal(err)
-			}
-			want := []string{DeliveryDirectory(messages), dir, DeliveryDirectory(messages)}
+			// Each new publication syncs the directory and then its parent, even when the
+			// directory already existed.
+			want := []string{DeliveryDirectory(messages), dir, DeliveryDirectory(messages), dir}
 			if mode == DurabilityProcess {
 				want = nil
 			}
 			if strings.Join(synced, "|") != strings.Join(want, "|") {
-				t.Fatalf("directory syncs = %v, want %v (the parent only for the new directory)", synced, want)
+				t.Fatalf("directory syncs = %v, want %v", synced, want)
+			}
+			// Observing a record that already exists is read-only and claims no new durability.
+			synced = nil
+			if again, err := store.RecordDelivery("web-2", deliveryTime.Add(time.Hour)); err != nil || !again.AlreadyRecorded {
+				t.Fatalf("repeat = %+v, %v", again, err)
+			}
+			if len(synced) != 0 {
+				t.Fatalf("an existing record must not sync: %v", synced)
 			}
 			if _, ok := ReadDelivery(messages, "web-2"); !ok {
 				t.Fatal("record not readable")
 			}
 		})
+	}
+}
+
+// An existing delivery directory proves nothing about its own entry in the parent: an earlier
+// attempt may have created it and failed before syncing the parent, and a store opened after a
+// restart cannot know. A later publication for a different turn must still sync the parent and
+// report a failure of it next to the visible record.
+func TestDeliveryExistingDirectoryStillSyncsParent(t *testing.T) {
+	parentErr := errors.New("parent sync failed")
+	cases := map[string]func(t *testing.T, store *TurnStore, journal *Journal, messages string){
+		"earlier publication failed its parent sync": func(t *testing.T, store *TurnStore, journal *Journal, messages string) {
+			journal.dirSyncHook = func(path string) error {
+				if path == filepath.Dir(messages) {
+					return parentErr
+				}
+				return nil
+			}
+			if result, err := store.RecordDelivery("web-1", deliveryTime); !errors.Is(err, parentErr) || !result.Visible {
+				t.Fatalf("first = %+v, %v", result, err)
+			}
+		},
+		"earlier attempt created the directory and never published": func(t *testing.T, _ *TurnStore, _ *Journal, messages string) {
+			if err := os.Mkdir(DeliveryDirectory(messages), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, prepare := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, journal, messages, _ := newRunErrorTestStore(t)
+			prepare(t, store, journal, messages)
+			// A store reopened over the same files has no memory of the earlier attempt.
+			reopenedJournal, err := NewJournal(messages, DurabilityStrict)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := NewTurnStore(reopenedJournal, filepath.Join(filepath.Dir(messages), "staging"), TurnStoreOptions{MaxItemBytes: 1 << 20})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var synced []string
+			reopenedJournal.dirSyncHook = func(path string) error {
+				synced = append(synced, path)
+				if path == filepath.Dir(messages) {
+					return parentErr
+				}
+				return nil
+			}
+			result, err := reopened.RecordDelivery("web-2", deliveryTime)
+			if !errors.Is(err, parentErr) || !result.Visible || !result.Record.DeliveredAt.Equal(deliveryTime) {
+				t.Fatalf("result = %+v, err = %v; want visible proof with the parent sync error", result, err)
+			}
+			if want := []string{DeliveryDirectory(messages), filepath.Dir(messages)}; strings.Join(synced, "|") != strings.Join(want, "|") {
+				t.Fatalf("directory syncs = %v, want %v", synced, want)
+			}
+			if got, ok := ReadDelivery(messages, "web-2"); !ok || !got.DeliveredAt.Equal(deliveryTime) {
+				t.Fatalf("the published fact must stay readable: %+v, %v", got, ok)
+			}
+		})
+	}
+}
+
+// A failure to sync the directory itself must not hide the attempt to sync its parent entry,
+// and both failures are reported with the proof.
+func TestDeliveryReportsBothDirectorySyncFailures(t *testing.T) {
+	store, journal, messages, _ := newRunErrorTestStore(t)
+	childErr, parentErr := errors.New("child sync failed"), errors.New("parent sync failed")
+	var synced []string
+	journal.dirSyncHook = func(path string) error {
+		synced = append(synced, path)
+		if path == DeliveryDirectory(messages) {
+			return childErr
+		}
+		return parentErr
+	}
+	result, err := store.RecordDelivery("web-1", deliveryTime)
+	if !errors.Is(err, childErr) || !errors.Is(err, parentErr) || !result.Visible {
+		t.Fatalf("result = %+v, err = %v", result, err)
+	}
+	if want := []string{DeliveryDirectory(messages), filepath.Dir(messages)}; strings.Join(synced, "|") != strings.Join(want, "|") {
+		t.Fatalf("directory syncs = %v, want %v", synced, want)
 	}
 }

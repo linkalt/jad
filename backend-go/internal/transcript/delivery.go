@@ -115,9 +115,9 @@ func readDeliveryFile(path, turnID string) (DeliveryRecord, bool) {
 //
 // The rename of a fully written, synced temporary file is the single visibility point. An
 // error before it leaves nothing usable and returns Visible false. An error after it (syncing
-// the directory entries) returns Visible true with the error, so the caller keeps the proof
-// and reports the durability problem separately. It never creates the transcript's own
-// directory, and with the process durability mode it does not sync.
+// the directory, then its entry in the parent) returns Visible true with the error, so the
+// caller keeps the proof and reports the durability problem separately. It never creates the
+// transcript's own directory, and with the process durability mode it does not sync.
 func (s *TurnStore) RecordDelivery(turnID string, at time.Time) (DeliveryResult, error) {
 	if s == nil || s.journal == nil {
 		return DeliveryResult{}, errors.New("turn store is not initialized")
@@ -142,10 +142,7 @@ func (s *TurnStore) RecordDelivery(turnID string, at time.Time) (DeliveryResult,
 	if existing, ok := readDeliveryFile(path, turnID); ok {
 		return DeliveryResult{Record: existing, Visible: true, AlreadyRecorded: true}, nil
 	}
-	created := false
-	if err := os.Mkdir(directory, 0o755); err == nil {
-		created = true
-	} else if !errors.Is(err, os.ErrExist) {
+	if err := os.Mkdir(directory, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return DeliveryResult{}, fmt.Errorf("create delivery directory: %w", err)
 	}
 	if err := writeDeliveryFile(directory, path, encoded, sync); err != nil {
@@ -153,13 +150,19 @@ func (s *TurnStore) RecordDelivery(turnID string, at time.Time) (DeliveryResult,
 	}
 	result := DeliveryResult{Record: DeliveryRecord{TurnID: turnID, DeliveredAt: at.UTC()}, Visible: true}
 	if sync {
+		// An existing directory is no proof that its own entry was ever synced: an earlier
+		// attempt, or a run before a restart, may have created it and failed or crashed before
+		// the parent sync. Every new publication therefore syncs the directory and then its
+		// parent. A failure here is reported next to the proof, never instead of it.
+		var syncErrors []error
 		if err := s.journal.syncDirectory(directory); err != nil {
-			return result, fmt.Errorf("delivery record published but its directory sync failed: %w", err)
+			syncErrors = append(syncErrors, fmt.Errorf("delivery record published but its directory sync failed: %w", err))
 		}
-		if created {
-			if err := s.journal.syncDirectory(filepath.Dir(directory)); err != nil {
-				return result, fmt.Errorf("delivery record published but its new directory entry sync failed: %w", err)
-			}
+		if err := s.journal.syncDirectory(filepath.Dir(directory)); err != nil {
+			syncErrors = append(syncErrors, fmt.Errorf("delivery record published but its directory entry sync failed: %w", err))
+		}
+		if len(syncErrors) > 0 {
+			return result, errors.Join(syncErrors...)
 		}
 	}
 	return result, nil
