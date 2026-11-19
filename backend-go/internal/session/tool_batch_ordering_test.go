@@ -20,32 +20,35 @@ func orderingTools(t *testing.T) []tools.Tool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := func(id string, status tools.Status, text string) (string, error) {
-		return tools.RenderToolResult(tools.ResultOptions{ID: id, Status: status, Summary: "done", Content: &tools.Content{Text: text}})
+	result := func(status tools.Status, text string) (tools.Result, error) {
+		if status != tools.StatusOK {
+			return tools.Result{Error: "failed", Msg: text, Meta: tools.ToolMeta{Status: status}}, nil
+		}
+		return okResult(text), nil
 	}
-	edit := func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+	edit := func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 		path := filepath.Join(execution.WorkspaceRoot, arguments["path"].(string))
 		content, err := os.ReadFile(path)
 		oldText, newText := arguments["oldText"].(string), arguments["newText"].(string)
 		if err != nil || !strings.Contains(string(content), oldText) {
-			return result(execution.CallID, tools.StatusError, "oldText not found")
+			return result(tools.StatusError, "oldText not found")
 		}
 		if err := os.WriteFile(path, []byte(strings.Replace(string(content), oldText, newText, 1)), 0o644); err != nil {
-			return result(execution.CallID, tools.StatusError, err.Error())
+			return result(tools.StatusError, err.Error())
 		}
-		return result(execution.CallID, tools.StatusOK, "")
+		return result(tools.StatusOK, "")
 	}
-	read := func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+	read := func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 		content, err := os.ReadFile(filepath.Join(execution.WorkspaceRoot, arguments["path"].(string)))
 		if err != nil {
-			return result(execution.CallID, tools.StatusError, err.Error())
+			return result(tools.StatusError, err.Error())
 		}
-		return result(execution.CallID, tools.StatusOK, string(content))
+		return result(tools.StatusOK, string(content))
 	}
 	schema := json.RawMessage(`{"type":"object"}`)
 	return []tools.Tool{
-		{Definition: tools.Definition{ID: "test:edit", Source: "native", Name: "edit", InputSchema: schema}, Validator: validator, Execute: edit},
-		{Definition: tools.Definition{ID: "test:read", Source: "native", Name: "read", InputSchema: schema}, Validator: validator, ReadOnly: true, Execute: read},
+		{Definition: tools.Definition{ID: "test:edit", Source: "native", Name: "edit", InputSchema: schema}, Validator: validator, ExecuteResult: edit},
+		{Definition: tools.Definition{ID: "test:read", Source: "native", Name: "read", InputSchema: schema}, Validator: validator, ReadOnly: true, ExecuteResult: read},
 	}
 }
 
@@ -95,7 +98,7 @@ func runChainedResponse(t *testing.T, limit int, scheduling string) orderingOutc
 	}
 	outcome := orderingOutcome{editsOK: true, order: strings.Join(order, ",")}
 	for _, id := range []string{"e1", "e2", "e3"} {
-		if !strings.Contains(outputs[id], `\"status\":\"ok\"`) {
+		if outputs[id] == "" || strings.Contains(outputs[id], `\"error\"`) {
 			outcome.editsOK = false
 		}
 	}

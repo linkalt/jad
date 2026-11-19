@@ -128,7 +128,7 @@ func TestAnEndedMessageRunStaysTheParentOfTheWorkItLeft(t *testing.T) {
 			}
 		}
 	}
-	if got := p.wait(t, p.handle(t, p.send(t, "alpha-1"))); !strings.Contains(got, `"state":"done"`) {
+	if got := p.wait(t, p.handle(t, p.send(t, "alpha-1"))); !hasAsyncState(got, "done") {
 		t.Fatalf("the message did not complete:\n%s", got)
 	}
 	reference, err := r.CanonicalSessionReference("local:demo")

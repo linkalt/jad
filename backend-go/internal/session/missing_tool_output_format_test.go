@@ -11,58 +11,36 @@ import (
 	"jad/backend-go/internal/transcript"
 )
 
-func TestMissingToolOutputFormat(t *testing.T) {
+func TestMissingToolOutputIsV2(t *testing.T) {
 	const (
 		callID  = "call-missing-1"
 		code    = "tool_result_missing"
 		summary = "Summary prose that must not leak into v2."
 	)
-
-	wantLegacy, err := tools.MarshalJSON(struct {
+	got, meta, err := missingToolOutput(callID, code, summary)
+	if err != nil {
+		t.Fatalf("missingToolOutput() error = %v", err)
+	}
+	var env struct {
 		Type   string `json:"type"`
 		CallID string `json:"call_id"`
 		Output string `json:"output"`
-	}{
-		Type:   "function_call_output",
-		CallID: callID,
-		Output: tools.ExecutionError(callID, tools.StatusError, code, summary),
-	})
-	if err != nil {
-		t.Fatalf("tools.MarshalJSON(legacy) error = %v", err)
 	}
-
-	got, _, err := missingToolOutput(tools.ResultFormatV1, callID, code, summary)
-	if err != nil {
-		t.Fatalf("missingToolOutput(v1) error = %v", err)
+	if err := json.Unmarshal(got, &env); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
 	}
-	if !bytes.Equal(got, wantLegacy) {
-		t.Fatalf("missingToolOutput(v1) =\n%s\nwant:\n%s", got, wantLegacy)
+	if env.Type != "function_call_output" || env.CallID != callID {
+		t.Fatalf("missingToolOutput(): unexpected envelope = %+v", env)
 	}
-
-	// The empty format follows tools.DefaultResultFormat, which is v2.
-	for _, format := range []tools.ResultFormat{"", tools.ResultFormatV2} {
-		gotV2, _, err := missingToolOutput(format, callID, code, summary)
-		if err != nil {
-			t.Fatalf("missingToolOutput(%q) error = %v", format, err)
-		}
-		var env struct {
-			Type   string `json:"type"`
-			CallID string `json:"call_id"`
-			Output string `json:"output"`
-		}
-		if err := json.Unmarshal(gotV2, &env); err != nil {
-			t.Fatalf("Unmarshal(%q) error = %v", format, err)
-		}
-		if env.Type != "function_call_output" || env.CallID != callID {
-			t.Fatalf("missingToolOutput(%q): unexpected envelope = %+v", format, env)
-		}
-		wantOut := `{"error":"tool_result_missing"}` + "\n"
-		if env.Output != wantOut {
-			t.Fatalf("missingToolOutput(%q) output = %q, want %q", format, env.Output, wantOut)
-		}
-		if strings.Contains(env.Output, "Summary prose") {
-			t.Fatalf("missingToolOutput(%q) leaked summary prose: %q", format, env.Output)
-		}
+	wantOut := `{"error":"tool_result_missing"}` + "\n"
+	if env.Output != wantOut {
+		t.Fatalf("missingToolOutput() output = %q, want %q", env.Output, wantOut)
+	}
+	if strings.Contains(env.Output, "Summary prose") {
+		t.Fatalf("missingToolOutput() leaked summary prose: %q", env.Output)
+	}
+	if meta == nil || meta.OK || meta.Code != code || meta.Status != tools.StatusError || meta.Summary != summary {
+		t.Fatalf("missingToolOutput() meta = %+v", meta)
 	}
 }
 
@@ -111,66 +89,27 @@ func TestExecuteToolRoundPlaceholderFormats(t *testing.T) {
 		return item.Output
 	}
 
-	for _, tc := range []struct {
-		name    string
-		catalog *tools.Catalog
-		format  tools.ResultFormat
-	}{
-		{name: "default unbound catalog uses v2 placeholders", catalog: baseCatalog, format: tools.ResultFormatV2},
-		{name: "catalog bound to v1 gives v1 placeholders", catalog: baseCatalog.WithResultFormat(tools.ResultFormatV1), format: tools.ResultFormatV1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			round, err := executeToolRound(context.Background(), tc.catalog, calls, tools.ExecutionContext{}, 4, "", nil, nil)
-			if err != nil {
-				t.Fatalf("executeToolRound() error = %v", err)
-			}
-			if len(round.Completed) != 4 {
-				t.Fatalf("completed len = %d, want 4", len(round.Completed))
-			}
-			// Index 0: deferred behind user decision; Index 1: duplicate_call_id; Index 3: deferred behind user decision.
-			wantDup, _, _ := missingToolOutput(tc.format, "call-dup", "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
-			if !bytes.Equal(round.Completed[1], wantDup) {
-				t.Fatalf("%s duplicate placeholder =\n%s\nwant:\n%s", tc.format, round.Completed[1], wantDup)
-			}
-			wantDef, _, _ := missingToolOutput(tc.format, "call-after", "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
-			if !bytes.Equal(round.Completed[3], wantDef) {
-				t.Fatalf("%s decision placeholder =\n%s\nwant:\n%s", tc.format, round.Completed[3], wantDef)
-			}
-		})
+	round, err := executeToolRound(context.Background(), baseCatalog, calls, tools.ExecutionContext{}, 4, "", nil, nil)
+	if err != nil {
+		t.Fatalf("executeToolRound() error = %v", err)
 	}
-
-	t.Run("catalog bound to v2 gives v2 placeholders", func(t *testing.T) {
-		catV2 := baseCatalog.WithResultFormat(tools.ResultFormatV2)
-		round, err := executeToolRound(context.Background(), catV2, calls, tools.ExecutionContext{}, 4, "", nil, nil)
-		if err != nil {
-			t.Fatalf("executeToolRound() error = %v", err)
-		}
-		if len(round.Completed) != 4 {
-			t.Fatalf("completed len = %d, want 4", len(round.Completed))
-		}
-		if got := decodeOut(t, round.Completed[0]); got != `{"error":"user_decision_required"}`+"\n" {
-			t.Fatalf("completed[0] output = %q", got)
-		}
-		if got := decodeOut(t, round.Completed[1]); got != `{"error":"duplicate_call_id"}`+"\n" {
-			t.Fatalf("completed[1] output = %q", got)
-		}
-		if got := decodeOut(t, round.Completed[3]); got != `{"error":"user_decision_required"}`+"\n" {
-			t.Fatalf("completed[3] output = %q", got)
-		}
-	})
-
-	t.Run("execution ResultFormat overrides unbound catalog", func(t *testing.T) {
-		round, err := executeToolRound(context.Background(), baseCatalog, calls, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2}, 4, "", nil, nil)
-		if err != nil {
-			t.Fatalf("executeToolRound() error = %v", err)
-		}
-		if got := decodeOut(t, round.Completed[1]); got != `{"error":"duplicate_call_id"}`+"\n" {
-			t.Fatalf("completed[1] output = %q", got)
-		}
-		if got := decodeOut(t, round.Completed[3]); got != `{"error":"user_decision_required"}`+"\n" {
-			t.Fatalf("completed[3] output = %q", got)
-		}
-	})
+	if len(round.Completed) != 4 {
+		t.Fatalf("completed len = %d, want 4", len(round.Completed))
+	}
+	// Index 0 and 3: deferred behind the user decision; index 1: duplicate_call_id.
+	if got := decodeOut(t, round.Completed[0]); got != `{"error":"user_decision_required"}`+"\n" {
+		t.Fatalf("completed[0] output = %q", got)
+	}
+	if got := decodeOut(t, round.Completed[1]); got != `{"error":"duplicate_call_id"}`+"\n" {
+		t.Fatalf("completed[1] output = %q", got)
+	}
+	if got := decodeOut(t, round.Completed[3]); got != `{"error":"user_decision_required"}`+"\n" {
+		t.Fatalf("completed[3] output = %q", got)
+	}
+	wantDup, _, _ := missingToolOutput("call-dup", "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
+	if !bytes.Equal(round.Completed[1], wantDup) {
+		t.Fatalf("duplicate placeholder =\n%s\nwant:\n%s", round.Completed[1], wantDup)
+	}
 }
 
 func TestAppendToolOutputsV2PlaceholderAndPassthrough(t *testing.T) {
@@ -182,7 +121,7 @@ func TestAppendToolOutputsV2PlaceholderAndPassthrough(t *testing.T) {
 	completed := []json.RawMessage{
 		json.RawMessage(`{"type":"function_call_output","call_id":"call-ok","output":"{\"custom\":true}\npayload"}`),
 	}
-	persisted, _, err := appendToolOutputs(store, tools.ResultFormatV2, calls, completed, nil, nil, "tool_execution_failed", "Execution stopped early.")
+	persisted, _, err := appendToolOutputs(store, calls, completed, nil, nil, "tool_execution_failed", "Execution stopped early.")
 	if err != nil {
 		t.Fatalf("appendToolOutputs() error = %v", err)
 	}

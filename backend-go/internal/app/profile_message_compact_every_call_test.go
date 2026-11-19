@@ -137,7 +137,7 @@ func TestCompactTriggerQueuedMessagesEachCompactWhenStarted(t *testing.T) {
 	var handles []string
 	for _, text := range []string{"alpha-1 please", "alpha-2 please"} {
 		out := p.sendAs(t, callerRunContext(t, p.f, 1), tools.ExecutionContext{SessionKey: p.owner}, text)
-		if !strings.Contains(out, "state: queued") {
+		if !strings.Contains(out, `"state":"queued"`) {
 			t.Fatalf("a message to a busy target must queue:\n%s", out)
 		}
 		handles = append(handles, p.handle(t, out))

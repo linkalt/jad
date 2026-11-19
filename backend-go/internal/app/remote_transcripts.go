@@ -155,10 +155,10 @@ func (b remoteBackend) Transcript(ctx context.Context, request remoteapi.Transcr
 	res, err := tool.ExecuteResult(ctx, request.Arguments, tools.ExecutionContext{
 		CallID:       "remote",
 		SessionKey:   remoteTranscriptCaller,
-		ResultFormat: tools.ResultFormatV1,
+		ResultFormat: tools.ResultFormatV2,
 	})
 	if err != nil {
 		return "", err
 	}
-	return tools.Render(tools.ResultFormatV1, "remote", res)
+	return tools.Render(tools.ResultFormatV2, "remote", res)
 }

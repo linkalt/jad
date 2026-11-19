@@ -148,7 +148,6 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 	if err != nil {
 		return SessionConfig{}, err
 	}
-	config.ToolsResultFormat = built.toolsResultFormat
 	if config.NativeLoadTool != nil && len(built.loadToolDerived) > 0 {
 		config.NativeLoadTool.ToolsetLazy = built.loadToolDerived
 		config.NativeLoadTool.ToolsetLazySources = built.loadToolDerivedSources
@@ -348,7 +347,6 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 				if config.AgentToolsets == nil {
 					config.AgentToolsets = make(map[string]SessionConfig)
 				}
-				derived.ToolsResultFormat = c.toolsResultFormat
 				derived.ToolsetFiles = c.toolsetFiles
 				config.AgentToolsets[key] = derived
 				continue
@@ -621,10 +619,6 @@ type layoutCompose struct {
 	// compose.
 	toolsetFiles []ToolsetFile
 	nativeFiles  map[string]string
-	// toolsResultFormat and effectiveTools record tools.result_format extracted from layout
-	// settings before delete(setting, "tools") and applyToolsets.
-	toolsResultFormat string
-	effectiveTools    json.RawMessage
 }
 
 func (c *layoutCompose) warn(format string, args ...any) {
@@ -671,13 +665,6 @@ func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[
 	}
 	c.sessionLayer = sessionLayer
 	setting := mergeSettings(mergeSettings(c.layout.Defaults, sessionLayer), profile.Settings)
-	toolsFormat, effectiveTools, err := normalizeToolsResultFormat(setting["tools"], c.sessionPath)
-	if err != nil {
-		return nil, nil, err
-	}
-	c.toolsResultFormat = toolsFormat
-	c.effectiveTools = effectiveTools
-	delete(setting, "tools")
 	if raw, set := setting["cwd"]; !set || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		// Falling back to the root folder would run tools inside .jad/.
 		return nil, nil, configError("%s: cwd is required; set defaults.cwd in the root setting, cwd or settings.cwd in the session, or settings.cwd in the profile", c.sessionPath)
@@ -1250,40 +1237,4 @@ func otherThan(ids []string, own string) []string {
 		}
 	}
 	return others
-}
-
-func normalizeToolsResultFormat(raw json.RawMessage, where string) (string, json.RawMessage, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return DefaultToolsResultFormat, nil, nil
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
-		return "", nil, configError("%s: tools must be an object", where)
-	}
-	for _, key := range slices.Sorted(maps.Keys(obj)) {
-		switch key {
-		case "native", "extension", "mcp":
-			return "", nil, configError("%s: settings may not carry tools.%s; configure tools in a toolset file", where, key)
-		case "result_format":
-		default:
-			return "", nil, configError("%s: unknown key tools.%s (only tools.result_format is allowed in settings)", where, key)
-		}
-	}
-	val, ok := obj["result_format"]
-	if !ok || bytes.Equal(bytes.TrimSpace(val), []byte("null")) {
-		return DefaultToolsResultFormat, nil, nil
-	}
-	var format string
-	if err := json.Unmarshal(val, &format); err != nil {
-		return "", nil, configError("%s: tools.result_format must be %q, %q, or null", where, ToolsResultFormatV1, ToolsResultFormatV2)
-	}
-	if format != ToolsResultFormatV1 && format != ToolsResultFormatV2 {
-		return "", nil, configError("%s: tools.result_format %q must be %q or %q", where, format, ToolsResultFormatV1, ToolsResultFormatV2)
-	}
-	effective, err := json.Marshal(map[string]string{"result_format": format})
-	if err != nil {
-		return "", nil, err
-	}
-	return format, effective, nil
 }

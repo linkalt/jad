@@ -18,10 +18,12 @@ func planCheckpointCatalog(t *testing.T) *tools.Catalog {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execute := func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ran", nil }
+	execute := func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+		return okResult("ran"), nil
+	}
 	execTool := tools.Tool{
 		Definition: tools.Definition{ID: "native:exec", Source: "native", Name: "exec", InputSchema: json.RawMessage(`{"type":"object"}`)},
-		Validator:  validator, ReadOnly: true, Execute: execute,
+		Validator:  validator, ReadOnly: true, ExecuteResult: execute,
 		MayChangeFiles: func(arguments map[string]any) bool {
 			readOnly, _ := arguments["read_only"].(bool)
 			return arguments["code"] != nil && !readOnly
@@ -29,7 +31,7 @@ func planCheckpointCatalog(t *testing.T) *tools.Catalog {
 	}
 	subagentTool := tools.Tool{
 		Definition: tools.Definition{ID: "native:subagent", Source: "native", Name: "subagent", InputSchema: json.RawMessage(`{"type":"object"}`)},
-		Validator:  validator, ReadOnly: true, Execute: execute,
+		Validator:  validator, ReadOnly: true, ExecuteResult: execute,
 		MayChangeFiles: func(arguments map[string]any) bool { return arguments["agent"] == "fixer" },
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{execTool, subagentTool})

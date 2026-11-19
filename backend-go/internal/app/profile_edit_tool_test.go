@@ -67,11 +67,11 @@ func (f *profileToolFixture) call(tool tools.Tool, arguments string) string {
 		f.t.Fatalf("%s: schema: %v %v", arguments, issues, err)
 	}
 	f.calls++
-	result, err := tool.ExecuteResult(context.Background(), parsed, tools.ExecutionContext{SessionKey: profileToolOwner, CallID: "call", RawArguments: []byte(arguments)})
+	result, err := tool.ExecuteResult(context.Background(), parsed, tools.ExecutionContext{SessionKey: profileToolOwner, CallID: "call", ResultFormat: tools.ResultFormatV2, RawArguments: []byte(arguments)})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "call", result)
+	out, err := tools.Render(tools.ResultFormatV2, "call", result)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func (f *profileToolFixture) config() (revision string, documents map[string]str
 		Documents map[string]string `json:"documents"`
 	}
 	out := f.call(f.info, `{"section":"config"}`)
-	if err := json.Unmarshal([]byte(out), &view); err != nil || view.Revision == "" {
+	if err := json.Unmarshal([]byte(v2ResultBody(out)), &view); err != nil || view.Revision == "" {
 		f.t.Fatalf("config = %s (%v)", out, err)
 	}
 	return view.Revision, view.Documents, view.Contents
@@ -113,11 +113,11 @@ type editAnswer struct {
 func (f *profileToolFixture) answer(out string) editAnswer {
 	f.t.Helper()
 	var answer editAnswer
-	if _, code, found := strings.Cut(out, "error_code: "); found {
-		answer.Code, _, _ = strings.Cut(code, "\n")
+	if code := v2ResultError(out); code != "" {
+		answer.Code = code
 		return answer
 	}
-	if err := json.Unmarshal([]byte(out), &answer); err != nil {
+	if err := json.Unmarshal([]byte(v2ResultBody(out)), &answer); err != nil {
 		f.t.Fatalf("not JSON: %s", out)
 	}
 	return answer

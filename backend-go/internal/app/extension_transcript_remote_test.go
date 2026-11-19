@@ -63,7 +63,6 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildCatalogWith: %v", err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	run := func(name string, arguments map[string]any) string {
 		t.Helper()
 		encoded, _ := json.Marshal(map[string]any{"run": name, "arguments": arguments})

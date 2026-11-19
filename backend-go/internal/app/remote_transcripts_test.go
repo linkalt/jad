@@ -81,18 +81,18 @@ func startRemoteReaders(t *testing.T, server *remoteServer, allow bool, names ..
 
 func (r remoteReaders) run(t *testing.T, tool tools.Tool, arguments map[string]any) string {
 	t.Helper()
-	res, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: r.client.owner})
+	res, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "call", ResultFormat: tools.ResultFormatV2, SessionKey: r.client.owner})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "call", res)
+	out, err := tools.Render(tools.ResultFormatV2, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-var remoteCursorLine = regexp.MustCompile(`(?m)^cursor: (\S+)$`)
+var remoteCursorLine = regexp.MustCompile(`"cursor":"([^"]+)"`)
 
 func TestRemoteTranscriptsListAndReadWithoutPathsOrTokens(t *testing.T) {
 	server, _ := e2eServer(t)
@@ -110,14 +110,11 @@ func TestRemoteTranscriptsListAndReadWithoutPathsOrTokens(t *testing.T) {
 	}
 
 	read := readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/profile:demo/dev/coder"})
-	if !strings.Contains(read, "forty-two") || !strings.Contains(read, "oldest step first") {
+	if !strings.Contains(read, "forty-two") || v2ResultError(read) != "" {
 		t.Fatalf("list:\n%s", read)
 	}
 	if strings.Contains(read, "transcript: ") || strings.Contains(read, file) || strings.Contains(read, "messages.jsonl") {
 		t.Fatalf("a remote read must show no file:\n%s", read)
-	}
-	if !strings.Contains(read, `remote:peer/profile:demo/dev/coder`) {
-		t.Fatalf("the header must name the path to reuse:\n%s", read)
 	}
 
 	detail := readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/profile:demo/dev/coder", "step": "1.1"})
@@ -149,13 +146,13 @@ func TestRemoteTranscriptCursorIsWrappedAndContinues(t *testing.T) {
 		t.Fatalf("first page is the newest steps:\n%s", first)
 	}
 	next := readers.run(t, readers.transcript, map[string]any{"cursor": match[1]})
-	if strings.Contains(next, "error_code") || !strings.Contains(next, "20.1 ") || !strings.Contains(next, "1.0 ") || strings.Contains(next, "21.0 ") {
+	if v2ResultError(next) != "" || !strings.Contains(next, "20.1 ") || !strings.Contains(next, "1.0 ") || strings.Contains(next, "21.0 ") {
 		t.Fatalf("the cursor continues toward older steps:\n%s", next)
 	}
 	if out := readers.run(t, readers.transcript, map[string]any{"cursor": match[1], "path": "remote:peer/profile:demo/dev/coder"}); !strings.Contains(out, "conflicting_selectors") {
 		t.Fatalf("cursor with path:\n%s", out)
 	}
-	if out := readers.run(t, readers.transcript, map[string]any{"cursor": "remote:peer/@@@"}); !strings.Contains(out, "error_code") {
+	if out := readers.run(t, readers.transcript, map[string]any{"cursor": "remote:peer/@@@"}); v2ResultError(out) == "" {
 		t.Fatalf("a forged cursor must fail on the remote, not crash:\n%s", out)
 	}
 	off := startRemoteReaders(t, server, false)
@@ -189,7 +186,7 @@ func TestRemoteTranscriptSwitchOffTokenDeniedAndScope(t *testing.T) {
 		t.Fatalf("path: is never read on a remote:\n%s", out)
 	}
 	out = on.run(t, on.transcript, map[string]any{"path": "remote:peer/profile:demo/dev/coder"})
-	if !strings.Contains(out, "error_code") || strings.Contains(out, "forty-two") || strings.Contains(out, "demo.json") {
+	if v2ResultError(out) == "" || strings.Contains(out, "forty-two") || strings.Contains(out, "demo.json") {
 		t.Fatalf("a profile outside the token's globs must not be readable:\n%s", out)
 	}
 	listed := on.run(t, on.transcripts, map[string]any{"path": "remote:peer/session:demo"})

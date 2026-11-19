@@ -120,13 +120,6 @@ const (
 	PromptCacheKeySession = "session"
 )
 
-// Tool result formats for SessionConfig.ToolsResultFormat.
-const (
-	ToolsResultFormatV1      = "v1"
-	ToolsResultFormatV2      = "v2"
-	DefaultToolsResultFormat = ToolsResultFormatV2
-)
-
 // Provider protocols a model file can name in api.
 const (
 	APIResponses         = providerprotocol.Responses
@@ -311,9 +304,6 @@ type SessionConfig struct {
 	// ProfileTools is the selected profile's optional tool allow-list; without it the
 	// model sees every registered tool (Go only).
 	ProfileTools ProfileToolSettings
-	// ToolsResultFormat is the normalized tool result format ("v1" or "v2") from
-	// catalog-layout settings; empty on legacy setting.json loads.
-	ToolsResultFormat string
 	// Hooks holds the optional checks that run after write and edit; off by default (Go only).
 	Hooks       HooksSettings
 	ImageResize ImageResizeSettings

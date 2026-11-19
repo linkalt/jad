@@ -33,11 +33,6 @@ func (c *layoutCompose) settingSources(profileSettings, composed map[string]json
 			effective[key] = value
 		}
 	}
-	if len(c.effectiveTools) > 0 {
-		effective["tools"] = c.effectiveTools
-	} else {
-		delete(effective, "tools")
-	}
 	return &SettingSources{Layers: layers, Effective: effective}
 }
 

@@ -1236,7 +1236,7 @@ func (r *Runner) compactAutomatically(compactionOptions transcript.CompactionOpt
 func (r *Runner) enforceToolLimits(calls []json.RawMessage, round int, usedTokens int64, meter *CostMeter, options RunOptions, refreshAfterCompaction func() error) error {
 	if round >= options.MaxToolRounds {
 		summary := fmt.Sprintf("Tool execution was not started because the %d-round limit was reached.", options.MaxToolRounds)
-		if _, _, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, nil, nil, options.Metadata, "tool_round_limit", summary); err != nil {
+		if _, _, err := appendToolOutputs(r.store, calls, nil, nil, options.Metadata, "tool_round_limit", summary); err != nil {
 			return err
 		}
 		if err := refreshAfterCompaction(); err != nil {
@@ -1254,7 +1254,7 @@ func (r *Runner) enforceToolLimits(calls []json.RawMessage, round int, usedToken
 	if code == "" {
 		return limit
 	}
-	if _, _, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, nil, nil, options.Metadata, code, "Tool execution was not started. "+limit.Error()); err != nil {
+	if _, _, err := appendToolOutputs(r.store, calls, nil, nil, options.Metadata, code, "Tool execution was not started. "+limit.Error()); err != nil {
 		return err
 	}
 	if err := refreshAfterCompaction(); err != nil {
@@ -1336,7 +1336,7 @@ func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle,
 	// Large images go to the store first; the transcript keeps a reference. The live
 	// stream above already carried the original result.
 	persisted, _ := options.ImageStore.ExternalizeAll(completed)
-	outputs, persistedMeta, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, persisted, toolRun.MetaByCallID, options.Metadata, errorCode, errorSummary)
+	outputs, persistedMeta, err := appendToolOutputs(r.store, calls, persisted, toolRun.MetaByCallID, options.Metadata, errorCode, errorSummary)
 	if err != nil {
 		return false, err
 	}

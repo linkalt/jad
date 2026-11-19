@@ -27,13 +27,13 @@ func leafTool(t *testing.T, release <-chan struct{}, executed chan<- string) too
 		Definition: tools.Definition{ID: "native.leaf", Source: "native", Name: "leaf", Description: "Leaf.", InputSchema: schema},
 		Validator:  validator,
 		LeafBudget: true,
-		Execute: func(ctx context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			executed <- execution.CallID
 			select {
 			case <-release:
-				return "done", nil
+				return okResult("done"), nil
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return tools.Result{}, ctx.Err()
 			}
 		},
 	}
@@ -96,9 +96,9 @@ func TestLeafTokenIsReleasedOnError(t *testing.T) {
 	failing := tools.Tool{
 		Definition: tools.Definition{ID: "native.leaf", Source: "native", Name: "leaf", Description: "Leaf.", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		LeafBudget: true,
-		Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			calls <- execution.CallID
-			return "", errors.New("boom")
+			return tools.Result{}, errors.New("boom")
 		},
 	}
 	validator, err := tools.CompileSchema(json.RawMessage(`{"type":"object"}`))

@@ -25,11 +25,11 @@ func TestToolRoundTellsACallWhenLaterCallsWaitBehindIt(t *testing.T) {
 		tool := tools.Tool{
 			Definition: tools.Definition{ID: "native:" + name, Name: name, Source: "native", Description: name, InputSchema: schema},
 			ReadOnly:   true, Validator: validator,
-			Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+			ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 				mu.Lock()
 				seen[execution.CallID] = execution.BatchWaiting
 				mu.Unlock()
-				return "ok", nil
+				return okResult("ok"), nil
 			},
 		}
 		if writes {

@@ -51,7 +51,7 @@ func TestMetricsRecordRunsModelRequestsAndToolCalls(t *testing.T) {
 	_, failed := StartModelRequest(ctx, "gpt-test", 1)
 	EndModelRequest(failed, nil, context.DeadlineExceeded)
 	_, read := StartToolCall(ctx, json.RawMessage(`{"name":"read","call_id":"c1"}`))
-	EndToolCall(read, json.RawMessage(`{"type":"function_call_output","call_id":"c1","output":"{\"id\":\"c1\",\"status\":\"not_found\",\"summary\":\"no file\"}\n"}`), nil)
+	EndToolCallWithMeta(read, json.RawMessage(`{"type":"function_call_output","call_id":"c1","output":"{\"error\":\"not_found\"}\n"}`), &tools.ToolMeta{V: 1, Code: "not_found", Status: tools.StatusNotFound}, nil)
 	_, bash := StartToolCall(ctx, json.RawMessage(`{"name":"bash","call_id":"c2"}`))
 	EndToolCall(bash, nil, errors.New("boom"))
 	_, mcp := StartToolCall(ctx, json.RawMessage(`{"name":"mcp__docs__search","call_id":"c3"}`))
@@ -198,113 +198,78 @@ func TestEndToolCallWithMetaStatus(t *testing.T) {
 
 	cases := []struct {
 		name   string
-		format tools.ResultFormat
 		meta   *tools.ToolMeta
 		output json.RawMessage
 		err    error
 		want   string
 	}{
 		{
-			name:   "v2 known error meta with v2 head",
-			format: tools.ResultFormatV2,
+			name:   "known error meta with v2 head",
 			meta:   &tools.ToolMeta{V: 1, OK: false, Status: tools.StatusError, Code: "x"},
 			output: wrapOutput(`{"error":"x"}`),
 			want:   "error",
 		},
 		{
-			name:   "v2 known not_found meta wins",
-			format: tools.ResultFormatV2,
+			name:   "known not_found meta wins",
 			meta:   &tools.ToolMeta{V: 1, OK: false, Status: tools.StatusNotFound},
 			output: wrapOutput(`{"error":"x"}`),
 			want:   "not_found",
 		},
 		{
-			name:   "v2 known ok meta empty status",
-			format: tools.ResultFormatV2,
+			name:   "known ok meta beats a failed-looking head",
+			meta:   &tools.ToolMeta{V: 1, OK: true},
+			output: wrapOutput(`{"error":"x"}`),
+			want:   "ok",
+		},
+		{
+			name:   "known ok meta empty status",
 			meta:   &tools.ToolMeta{V: 1, OK: true},
 			output: wrapOutput("ok"),
 			want:   "ok",
 		},
 		{
-			name:   "v2 known failed meta empty status",
-			format: tools.ResultFormatV2,
+			name:   "known failed meta empty status",
 			meta:   &tools.ToolMeta{V: 1, OK: false},
 			output: wrapOutput("fail"),
 			want:   "error",
 		},
 		{
-			name:   "v2 nil meta nonzero exit",
-			format: tools.ResultFormatV2,
+			name:   "nil meta error head",
+			output: wrapOutput(`{"error":"x"}`),
+			want:   "error",
+		},
+		{
+			name:   "nil meta nonzero exit",
 			output: wrapOutput(`{"exit":1}`),
 			want:   "error",
 		},
 		{
-			name:   "v2 nil meta signal",
-			format: tools.ResultFormatV2,
+			name:   "nil meta signal",
 			output: wrapOutput(`{"signal":"SIGKILL"}`),
 			want:   "error",
 		},
 		{
-			name:   "v2 nil meta zero exit",
-			format: tools.ResultFormatV2,
+			name:   "nil meta zero exit",
 			output: wrapOutput(`{"exit":0}`),
 			want:   "ok",
 		},
 		{
-			name:   "v2 nil meta empty object",
-			format: tools.ResultFormatV2,
+			name:   "nil meta empty object",
 			output: wrapOutput(`{}`),
 			want:   "ok",
 		},
 		{
-			name:   "v2 nil meta plain text",
-			format: tools.ResultFormatV2,
+			name:   "nil meta plain text",
 			output: wrapOutput("plain text"),
 			want:   "ok",
 		},
 		{
-			name:   "v2 nil meta v1 header",
-			format: tools.ResultFormatV2,
+			name:   "nil meta v1 status header is not read",
 			output: wrapOutput(`{"id":"c","status":"not_found","summary":"s"}`),
-			want:   "not_found",
-		},
-		{
-			name:   "v1 header beats known meta",
-			format: tools.ResultFormatV1,
-			meta:   &tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			output: wrapOutput(`{"id":"c","status":"not_found","summary":"s"}`),
-			want:   "not_found",
-		},
-		{
-			name:   "v1 no header known error meta",
-			format: tools.ResultFormatV1,
-			meta:   &tools.ToolMeta{V: 1, OK: false, Status: tools.StatusError},
-			output: wrapOutput("plain text"),
-			want:   "error",
-		},
-		{
-			name:   "v1 no header nil meta",
-			format: tools.ResultFormatV1,
-			output: wrapOutput("plain text"),
 			want:   "ok",
 		},
 		{
-			name:   "v1 error json text nil meta stays ok",
-			format: tools.ResultFormatV1,
-			output: wrapOutput(`{"error":"x"}`),
-			want:   "ok",
-		},
-		{
-			name:   "err non-nil v1",
-			format: tools.ResultFormatV1,
-			meta:   &tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			output: wrapOutput(`{"id":"c","status":"ok","summary":"s"}`),
-			err:    errors.New("boom"),
-			want:   "error",
-		},
-		{
-			name:   "err non-nil v2",
-			format: tools.ResultFormatV2,
+			name:   "err non-nil",
 			meta:   &tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 			output: wrapOutput(`{}`),
 			err:    errors.New("boom"),
@@ -320,7 +285,7 @@ func TestEndToolCallWithMetaStatus(t *testing.T) {
 
 			ctx, run := StartRun(context.Background(), "s", "p", "t", "")
 			_, span := StartToolCall(ctx, json.RawMessage(`{"name":"read","call_id":"c1"}`))
-			EndToolCallWithMeta(span, tc.output, tc.format, tc.meta, tc.err)
+			EndToolCallWithMeta(span, tc.output, tc.meta, tc.err)
 			EndRun(run, "completed", nil)
 
 			calls := pointsOf(t, recorder.snapshot("jad-test", time.Now()), metricToolCalls)

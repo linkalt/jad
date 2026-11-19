@@ -147,7 +147,7 @@ func TestStartRunPanicIsRecoveredOnTheManagersGoroutine(t *testing.T) {
 	if !reached.Load() {
 		t.Fatalf("the run never reached the injected panic:\n%s", output)
 	}
-	if !strings.Contains(output, `"status":"error"`) || !strings.Contains(output, "sub-agent launcher panicked") {
+	if v2ResultError(output) == "" || !strings.Contains(output, "sub-agent launcher panicked") {
 		t.Fatalf("output = %s, want a failed run naming the recovered panic", output)
 	}
 	if f.requests.Load() != 0 {

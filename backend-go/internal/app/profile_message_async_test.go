@@ -103,11 +103,12 @@ func (p *pmFixture) callerCtx(t *testing.T, profile string) context.Context {
 func (p *pmFixture) sendAs(t *testing.T, ctx context.Context, execution tools.ExecutionContext, text string) string {
 	t.Helper()
 	execution.CallID = "call"
+	execution.ResultFormat = tools.ResultFormatV2
 	res, err := p.message.ExecuteResult(ctx, map[string]any{"profile": "review/reviewer", "message": text, "block_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "call", res)
+	out, err := tools.Render(tools.ResultFormatV2, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,11 +122,11 @@ func (p *pmFixture) send(t *testing.T, text string) string {
 
 func (p *pmFixture) asyncAs(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
-	res, err := p.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner})
+	res, err := p.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", ResultFormat: tools.ResultFormatV2, SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "async", res)
+	out, err := tools.Render(tools.ResultFormatV2, "async", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,10 +180,10 @@ func TestProfileMessageQueuesFirstComeFirstServedAndEachHandleKeepsItsOwnAnswerA
 	second := p.handle(t, p.send(t, "alpha-2 please"))
 	helperOut := p.sendAs(t, p.callerCtx(t, "review/helper"), tools.ExecutionContext{SessionKey: helperOwner}, "alpha-3 please")
 	third := p.handle(t, helperOut)
-	if !strings.Contains(helperOut, "state: queued") {
+	if !strings.Contains(helperOut, `"state":"queued"`) {
 		t.Fatalf("a message to a busy target must queue:\n%s", helperOut)
 	}
-	if list := p.list(t); strings.Count(list, `"state":"queued"`) != 2 || strings.Contains(list, third) {
+	if list := p.list(t); asyncListStates(list, "queued") != 2 || strings.Contains(list, third) {
 		t.Fatalf("the owner's list must show its two queued messages and not the other caller's:\n%s", list)
 	}
 	release()
@@ -216,10 +217,11 @@ func TestProfileMessageQueueCapFailsFastAndLeavesNoHandle(t *testing.T) {
 	first := p.handle(t, p.send(t, "alpha-1"))
 	second := p.handle(t, p.send(t, "alpha-2"))
 	out := p.send(t, "alpha-3")
-	if !strings.Contains(out, "profile_busy") || !strings.Contains(out, "2 messages are already waiting") || pmHandle.MatchString(out) {
+	if !strings.Contains(out, "profile_busy") || !strings.Contains(out, "queue full (2)") || pmHandle.MatchString(out) {
 		t.Fatalf("a message over the cap must fail at once:\n%s", out)
 	}
-	if list := p.list(t); !strings.Contains(list, "counts: {\"active\":2,\"unread\":0,") {
+	// The v2 list names each handle's state; it carries no counts.
+	if list := p.list(t); asyncListStates(list, "queued")+asyncListStates(list, "running") != 2 {
 		t.Fatalf("the refused message left a live or unread handle:\n%s", list)
 	}
 	release()
@@ -243,7 +245,7 @@ func TestProfileMessageBusyWaitMsIsTheLongestAQueuedMessageWaits(t *testing.T) {
 	defer release()
 	id := p.handle(t, p.send(t, "alpha-1"))
 	got := p.wait(t, id)
-	for _, want := range []string{id, "failed", "profile_busy", "still busy after waiting 150 ms"} {
+	for _, want := range []string{id, "failed", "is busy with a user run", "still busy after waiting 150 ms"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("wait lacks %q:\n%s", want, got)
 		}
@@ -286,7 +288,7 @@ func TestProfileMessageStopOfARunningMessageStopsTheTargetAndKeepsNoLiveHandle(t
 	p.f.mu.Unlock()
 	id := p.handle(t, p.send(t, "alpha-1"))
 	awaitSignal(t, p.f.reached, "the target's provider request")
-	if list := p.list(t); !strings.Contains(list, `"state":"running"`) {
+	if list := p.list(t); asyncListStates(list, "running") == 0 {
 		t.Fatalf("a message the target is working on must be running:\n%s", list)
 	}
 	if out := p.asyncAs(t, p.owner, map[string]any{"action": "stop", "id": id}); !strings.Contains(out, "stopped") {
@@ -317,7 +319,7 @@ func TestProfileMessageResetAndDeleteReachQueuedAndRunningMessages(t *testing.T)
 	awaitSignal(t, p.f.cancelled, "the running target request to be cancelled")
 	pollFor(t, "both messages to end after the reset", func() bool {
 		list := p.list(t)
-		return !strings.Contains(list, `"state":"queued"`) && !strings.Contains(list, `"state":"running"`)
+		return asyncListStates(list, "queued") == 0 && asyncListStates(list, "running") == 0
 	})
 	if got := p.asyncAs(t, p.owner, map[string]any{"action": "wait", "wait_ms": json.Number("0")}); strings.Contains(got, running) || strings.Contains(got, queued) {
 		t.Fatalf("a reset must drop the signals of the history it ended:\n%s", got)
@@ -354,10 +356,10 @@ func TestProfileMessageFromANestedChildIsOwnedByTheChildAndKeepsTheChainGuard(t 
 	}
 	// The child acts as the session's profile: it cannot message that profile back.
 	cycle := p.message
-	res, err := cycle.ExecuteResult(ctx, map[string]any{"profile": "dev/coder", "message": "hi", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "c", SessionKey: p.owner, ProcessOwner: "sub_00000001", ProcessAsync: true, AgentDepth: 1})
+	res, err := cycle.ExecuteResult(ctx, map[string]any{"profile": "dev/coder", "message": "hi", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "c", ResultFormat: tools.ResultFormatV2, SessionKey: p.owner, ProcessOwner: "sub_00000001", ProcessAsync: true, AgentDepth: 1})
 	out = ""
 	if err == nil {
-		out, err = tools.Render(tools.ResultFormatV1, "c", res)
+		out, err = tools.Render(tools.ResultFormatV2, "c", res)
 	}
 	if err != nil || !strings.Contains(out, "profile_cycle") {
 		t.Fatalf("a child of dev/coder messaging dev/coder: %s, %v", out, err)
@@ -428,11 +430,12 @@ func TestProfileMessageConcurrentArrivalsQueueInOrderWithoutARace(t *testing.T) 
 func (p *pmFixture) sendTo(t *testing.T, ctx context.Context, execution tools.ExecutionContext, profile, text string, blockMs int) string {
 	t.Helper()
 	execution.CallID = "call"
+	execution.ResultFormat = tools.ResultFormatV2
 	res, err := p.message.ExecuteResult(ctx, map[string]any{"profile": profile, "message": text, "block_ms": json.Number(fmt.Sprint(blockMs))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "call", res)
+	out, err := tools.Render(tools.ResultFormatV2, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}

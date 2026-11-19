@@ -27,12 +27,14 @@ func loadToolCatalog(t *testing.T, release <-chan struct{}, executed chan<- stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	execute := func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ran", nil }
+	execute := func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+		return okResult("ran"), nil
+	}
 	leaf := leafTool(t, release, executed)
 	leaf.Definition.ID, leaf.Definition.Source = "extension.leaf", "extension"
 	lazy := []tools.Tool{
-		{Definition: tools.Definition{ID: "mcp:docs:write", Source: "mcp", Server: "docs", Name: "mcp_docs_write_0123456789", Description: "Write.", InputSchema: schema}, Validator: validator, Execute: execute},
-		{Definition: tools.Definition{ID: "extension.peek", Source: "extension", Name: "peek", Description: "Peek.", InputSchema: schema}, Validator: validator, ReadOnly: true, PlanGuarded: true, Execute: execute},
+		{Definition: tools.Definition{ID: "mcp:docs:write", Source: "mcp", Server: "docs", Name: "mcp_docs_write_0123456789", Description: "Write.", InputSchema: schema}, Validator: validator, ExecuteResult: execute},
+		{Definition: tools.Definition{ID: "extension.peek", Source: "extension", Name: "peek", Description: "Peek.", InputSchema: schema}, Validator: validator, ReadOnly: true, PlanGuarded: true, ExecuteResult: execute},
 		leaf,
 	}
 	set := tools.NewLazySet([]string{"mcp:docs:write", "peek", "leaf"}, 256, nil)
@@ -42,7 +44,7 @@ func loadToolCatalog(t *testing.T, release <-chan struct{}, executed chan<- stri
 		t.Fatal(err)
 	}
 	// exec is a native tool: always listed, never lazy, so it is registered as it is.
-	registered := []tools.Tool{loadTool, {Definition: tools.Definition{ID: "native.exec", Source: "native", Name: "exec", Description: "Run.", InputSchema: schema}, Validator: validator, ReadOnly: true, Execute: execute}}
+	registered := []tools.Tool{loadTool, {Definition: tools.Definition{ID: "native.exec", Source: "native", Name: "exec", Description: "Run.", InputSchema: schema}, Validator: validator, ReadOnly: true, ExecuteResult: execute}}
 	for _, tool := range lazy {
 		gated, ok := set.GateFor(tool)
 		if !ok {

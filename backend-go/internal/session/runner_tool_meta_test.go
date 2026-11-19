@@ -39,7 +39,6 @@ func newMetaSleepCatalog(t *testing.T) *tools.Catalog {
 			return tools.Result{
 				Body: "done",
 				Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: "done", Summary: summary, MS: milliseconds, Tags: []string{"t1"}},
-				V1:   &tools.ResultOptions{Status: tools.StatusOK, Summary: summary, Content: &tools.Content{Encoding: "utf8", Text: "done"}},
 			}, nil
 		},
 	}})
@@ -205,8 +204,8 @@ func TestRunnerPublishesDeferredPlaceholderWithToolMeta(t *testing.T) {
 		{
 			Definition: tools.Definition{ID: "native.lookup", Source: "native", Name: "lookup", InputSchema: schema},
 			Validator:  validator,
-			Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-				return "unexpected execution", nil
+			ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+				return okResult("unexpected execution"), nil
 			},
 		},
 		{
@@ -217,7 +216,6 @@ func TestRunnerPublishesDeferredPlaceholderWithToolMeta(t *testing.T) {
 				return tools.Result{
 					Body: "accepted",
 					Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, Summary: "draft accepted"},
-					V1:   &tools.ResultOptions{Status: tools.StatusOK, Summary: "draft accepted"},
 				}, nil
 			},
 		},
@@ -280,16 +278,17 @@ func TestRunnerPublishesDeferredPlaceholderWithToolMeta(t *testing.T) {
 	}
 }
 
-// A call without an output of its own gets a failure that keeps <, > and & as they are, with
-// the metadata of that failure; a limit refusal persists it, a repair writes none.
+// A call without an output of its own gets a v2 failure naming only its code, with the
+// metadata of that failure, whose summary keeps <, > and & as they are; a limit refusal
+// persists it, a repair writes none.
 func TestMissingToolOutputMetaAndRefusalPersistence(t *testing.T) {
 	summary := "Stopped <early> & cleanly"
-	output, meta, err := missingToolOutput(tools.ResultFormatV1, "call-x", "tool_round_limit", summary)
+	output, meta, err := missingToolOutput("call-x", "tool_round_limit", summary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(output), `\u003c`) || strings.Contains(string(output), `\u0026`) || !strings.Contains(string(output), "<early> & cleanly") {
-		t.Fatalf("output is HTML-escaped: %s", output)
+	if want := `{"type":"function_call_output","call_id":"call-x","output":"{\"error\":\"tool_round_limit\"}\n"}`; string(output) != want {
+		t.Fatalf("output = %s, want %s", output, want)
 	}
 	if want := (&tools.ToolMeta{V: 1, OK: false, Code: "tool_round_limit", Status: tools.StatusError, Summary: summary}); !reflect.DeepEqual(meta, want) {
 		t.Fatalf("meta = %+v, want %+v", meta, want)

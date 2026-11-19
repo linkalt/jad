@@ -22,8 +22,8 @@ func bigOutputCatalog(t *testing.T) *tools.Catalog {
 	catalog, err := tools.NewCatalog([]tools.Tool{{
 		Definition: tools.Definition{ID: "native.lookup", Source: "native", Name: "lookup", Description: "Look up.", InputSchema: schema},
 		Validator:  validator,
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-			return "START" + strings.Repeat("x", 2992) + "END", nil
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return okResult("START" + strings.Repeat("x", 2992) + "END"), nil
 		},
 	}})
 	if err != nil {

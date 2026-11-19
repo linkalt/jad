@@ -461,7 +461,7 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 		cancel()
 		// startMeta is written before callSubagentTool returns and sends on finished,
 		// so this receive provides happens-before; the observed branch never reads it.
-		return nil, subagentStartFailure(output, catalog.ResultFormat(), startMeta)
+		return nil, subagentStartFailure(output, startMeta)
 	case <-ctx.Done():
 		cancel()
 		return nil, ctx.Err()
@@ -484,28 +484,21 @@ func callSubagentTool(call func() json.RawMessage) (output json.RawMessage) {
 
 // subagentStartFailure turns the error result of a subagent call that never started a run
 // into a client-safe refusal.
-func subagentStartFailure(output json.RawMessage, format tools.ResultFormat, meta *tools.ToolMeta) error {
-	var item struct {
-		Output string `json:"output"`
-	}
-	_ = json.Unmarshal(output, &item)
+func subagentStartFailure(output json.RawMessage, meta *tools.ToolMeta) error {
 	code := ""
-	if format == tools.ResultFormatV2 {
-		if meta != nil && meta.V != 0 && !meta.OK && meta.Code != "" {
-			code = meta.Code
-		} else if first, _, _ := strings.Cut(item.Output, "\n"); strings.HasPrefix(first, "{") {
+	if meta != nil && meta.V != 0 && !meta.OK && meta.Code != "" {
+		code = meta.Code
+	} else {
+		var item struct {
+			Output string `json:"output"`
+		}
+		_ = json.Unmarshal(output, &item)
+		if first, _, _ := strings.Cut(item.Output, "\n"); strings.HasPrefix(first, "{") {
 			var head struct {
 				Error string `json:"error"`
 			}
 			if json.Unmarshal([]byte(first), &head) == nil && head.Error != "" {
 				code = head.Error
-			}
-		}
-	}
-	if code == "" {
-		for _, line := range strings.Split(item.Output, "\n") {
-			if value, ok := strings.CutPrefix(line, "error_code: "); ok {
-				code = strings.TrimSpace(value)
 			}
 		}
 	}

@@ -268,11 +268,11 @@ func TestAppFallbackRunnerPopulatesRoundInfoAndPreservesRunInfo(t *testing.T) {
 			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		},
 		Validator: validator,
-		Execute: func(_ context.Context, _ map[string]any, exec tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, _ map[string]any, exec tools.ExecutionContext) (tools.Result, error) {
 			mu.Lock()
 			observed = append(observed, exec)
 			mu.Unlock()
-			return "ok", nil
+			return tools.Result{Body: "ok", Meta: tools.ToolMeta{OK: true, Status: tools.StatusOK}}, nil
 		},
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{probe})

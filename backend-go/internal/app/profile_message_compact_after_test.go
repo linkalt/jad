@@ -140,7 +140,7 @@ func TestProfileMessageQueuedCompactAfterRaisedInTheSameCallerRunStillCompacts(t
 	queuedSend := func(text string) string {
 		t.Helper()
 		out := p.sendAs(t, callerRunContext(t, p.f, 1), tools.ExecutionContext{SessionKey: p.owner}, text)
-		if !strings.Contains(out, "state: queued") {
+		if !strings.Contains(out, `"state":"queued"`) {
 			t.Fatalf("a message to a busy target must queue:\n%s", out)
 		}
 		return p.handle(t, out)

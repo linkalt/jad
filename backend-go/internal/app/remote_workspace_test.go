@@ -287,7 +287,7 @@ func TestRemoteTranscriptsOfARowAreOfItsWorkspace(t *testing.T) {
 		t.Helper()
 		status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?path="+url.QueryEscape(path), secret, nil)
 		out, _ := body["output"].(string)
-		return status == 200 && !strings.Contains(out, "error_code"), out
+		return status == 200 && v2ResultError(out) == "", out
 	}
 	for _, c := range []struct {
 		secret, path string
@@ -315,10 +315,10 @@ func TestRemoteTranscriptsOfARowAreOfItsWorkspace(t *testing.T) {
 		t.Fatalf("140 steps exceed one page, so a cursor is expected:\n%s", first)
 	}
 	cursor := url.QueryEscape(match[1])
-	if status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?cursor="+cursor, rowBSecret, nil); status != 200 || strings.Contains(fmt.Sprint(body["output"]), "error_code") {
+	if status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?cursor="+cursor, rowBSecret, nil); status != 200 || v2ResultError(fmt.Sprint(body["output"])) != "" {
 		t.Fatalf("the cursor did not continue for its own row: %d %v", status, body)
 	}
-	if status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?cursor="+cursor, remoteTestSecret, nil); status == 200 && !strings.Contains(fmt.Sprint(body["output"]), "error_code") {
+	if status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?cursor="+cursor, remoteTestSecret, nil); status == 200 && v2ResultError(fmt.Sprint(body["output"])) == "" {
 		t.Fatalf("another row continued a cursor of a session outside its workspace: %v", body)
 	}
 }

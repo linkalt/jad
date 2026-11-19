@@ -66,7 +66,7 @@ func TestRunnerPopulatesRoundInfoAndIsolatesRounds(t *testing.T) {
 			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		},
 		Validator: validator,
-		Execute: func(ctx context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			mu.Lock()
 			before := hiddenListedCalls
 			mu.Unlock()
@@ -81,7 +81,7 @@ func TestRunnerPopulatesRoundInfoAndIsolatesRounds(t *testing.T) {
 				routes:           routes,
 			})
 			mu.Unlock()
-			return "ok", nil
+			return okResult("ok"), nil
 		},
 	}
 	lazyTool := tools.Tool{
@@ -96,8 +96,8 @@ func TestRunnerPopulatesRoundInfoAndIsolatesRounds(t *testing.T) {
 		Validator: validator,
 		Lazy:      true,
 		Listed:    func() bool { return false },
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-			return "lazy", nil
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return okResult("lazy"), nil
 		},
 	}
 	hiddenTool := tools.Tool{
@@ -115,8 +115,8 @@ func TestRunnerPopulatesRoundInfoAndIsolatesRounds(t *testing.T) {
 			mu.Unlock()
 			return false
 		},
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-			return "hidden", nil
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return okResult("hidden"), nil
 		},
 	}
 
@@ -271,9 +271,9 @@ func TestRunnerOverflowRetryReusesAnsweringModelHolder(t *testing.T) {
 					InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 				},
 				Validator: validator,
-				Execute: func(_ context.Context, _ map[string]any, exec tools.ExecutionContext) (string, error) {
+				ExecuteResult: func(_ context.Context, _ map[string]any, exec tools.ExecutionContext) (tools.Result, error) {
 					gotAnswer = exec.Round.Answer
-					return "ok", nil
+					return okResult("ok"), nil
 				},
 			}
 			catalog, err := tools.NewCatalog([]tools.Tool{probe})
@@ -362,10 +362,10 @@ func TestRunToolPassesContextAndExecutionToExecuteOutputAndRefused(t *testing.T)
 		},
 		Validator: validator,
 		Refused:   func(tools.ExecutionContext) bool { return true },
-		Execute: func(ctx context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			sawRefusedCtx = ctx.Value(ctxKey{})
 			sawRefusedExec = execution
-			return "refused", nil
+			return okResult("refused"), nil
 		},
 	}
 

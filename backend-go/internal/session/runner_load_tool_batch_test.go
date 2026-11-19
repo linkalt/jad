@@ -72,15 +72,15 @@ func TestExecuteToolRoundGivesACallItsShareOfTheParallelismBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+	record := func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 		mu.Lock()
 		seen[execution.CallID] = execution
 		mu.Unlock()
-		return "ok", nil
+		return okResult("ok"), nil
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{
-		{Definition: tools.Definition{ID: "native.reader", Source: "native", Name: "reader", InputSchema: schema}, Validator: validator, ReadOnly: true, Execute: record},
-		{Definition: tools.Definition{ID: "native.writer", Source: "native", Name: "writer", InputSchema: schema}, Validator: validator, Execute: record},
+		{Definition: tools.Definition{ID: "native.reader", Source: "native", Name: "reader", InputSchema: schema}, Validator: validator, ReadOnly: true, ExecuteResult: record},
+		{Definition: tools.Definition{ID: "native.writer", Source: "native", Name: "writer", InputSchema: schema}, Validator: validator, ExecuteResult: record},
 	})
 	if err != nil {
 		t.Fatal(err)

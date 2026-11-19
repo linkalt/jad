@@ -26,94 +26,65 @@ func TestSubagentStartFailure(t *testing.T) {
 	tests := []struct {
 		name        string
 		output      json.RawMessage
-		format      tools.ResultFormat
 		meta        *tools.ToolMeta
 		wantErr     error
 		wantRefusal string
 		wantMsgSub  string
 	}{
 		{
-			name:    "v1_subagent_busy",
-			output:  wrap("something\nerror_code: subagent_busy"),
-			format:  tools.ResultFormatV1,
-			wantErr: remoteapi.ErrBusy,
-		},
-		{
-			name:    "v1_unknown_agent",
-			output:  wrap("something\nerror_code: unknown_agent"),
-			format:  tools.ResultFormatV1,
-			wantErr: remoteapi.ErrUnknownTarget,
-		},
-		{
-			name:       "v1_ignores_meta",
-			output:     wrap("plain text without error_code"),
-			format:     tools.ResultFormatV1,
-			meta:       &tools.ToolMeta{V: 1, OK: false, Code: "subagent_busy"},
-			wantMsgSub: "did not start a run",
-		},
-		{
-			name:    "v2_meta_wins_over_head",
+			name:    "meta_wins_over_head",
 			output:  wrap(`{"error":"x"}`),
-			format:  tools.ResultFormatV2,
 			meta:    &tools.ToolMeta{V: 1, OK: false, Code: "subagent_busy"},
 			wantErr: remoteapi.ErrBusy,
 		},
 		{
-			name:    "v2_meta_unknown_agent",
+			name:    "meta_unknown_agent",
 			output:  wrap(`{"error":"x"}`),
-			format:  tools.ResultFormatV2,
 			meta:    &tools.ToolMeta{V: 1, OK: false, Code: "unknown_agent"},
 			wantErr: remoteapi.ErrUnknownTarget,
 		},
 		{
-			name:    "v2_nil_meta_head_subagent_busy",
+			name:    "nil_meta_head_subagent_busy",
 			output:  wrap(`{"error":"subagent_busy","msg":"m"}`),
-			format:  tools.ResultFormatV2,
 			wantErr: remoteapi.ErrBusy,
 		},
 		{
-			name:    "v2_nil_meta_v1_text_fallback",
-			output:  wrap("something\nerror_code: unknown_agent"),
-			format:  tools.ResultFormatV2,
+			name:    "nil_meta_head_unknown_agent",
+			output:  wrap(`{"error":"unknown_agent"}` + "\n"),
 			wantErr: remoteapi.ErrUnknownTarget,
 		},
 		{
-			name:       "v2_ok_meta_plain_text",
+			name:       "nil_meta_v1_error_code_text_is_not_read",
+			output:     wrap("something\nerror_code: unknown_agent"),
+			wantMsgSub: "did not start a run",
+		},
+		{
+			name:       "ok_meta_plain_text",
 			output:     wrap("plain text"),
-			format:     tools.ResultFormatV2,
 			meta:       &tools.ToolMeta{V: 1, OK: true},
 			wantMsgSub: "did not start a run",
 		},
 		{
-			name:        "v1_other_code_refusal",
-			output:      wrap("error_code: x"),
-			format:      tools.ResultFormatV1,
-			wantRefusal: "x",
-		},
-		{
-			name:        "v2_other_code_refusal",
+			name:        "other_code_refusal",
 			output:      wrap(`{"error":"ignored"}`),
-			format:      tools.ResultFormatV2,
 			meta:        &tools.ToolMeta{V: 1, OK: false, Code: "x"},
 			wantRefusal: "x",
 		},
 		{
-			name:       "v1_nil_output_nil_meta",
-			output:     nil,
-			format:     tools.ResultFormatV1,
-			wantMsgSub: "did not start a run",
+			name:        "nil_meta_other_head_code_refusal",
+			output:      wrap(`{"error":"x"}`),
+			wantRefusal: "x",
 		},
 		{
-			name:       "v2_nil_output_nil_meta",
+			name:       "nil_output_nil_meta",
 			output:     nil,
-			format:     tools.ResultFormatV2,
 			wantMsgSub: "did not start a run",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := subagentStartFailure(tc.output, tc.format, tc.meta)
+			err := subagentStartFailure(tc.output, tc.meta)
 			if err == nil {
 				t.Fatalf("subagentStartFailure returned nil, want error")
 			}

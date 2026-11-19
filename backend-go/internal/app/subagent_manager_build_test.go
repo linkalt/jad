@@ -228,7 +228,7 @@ func TestResolverClosedDuringABuildClosesTheManagerAndPublishesNothing(t *testin
 	}
 	// The orphan was closed: a start through it is refused and the launcher never runs.
 	var launches atomic.Int64
-	orphanTool := subagentOrphanCatalog(t, workspace, orphans[0], &launches).WithResultFormat(tools.ResultFormatV2)
+	orphanTool := subagentOrphanCatalog(t, workspace, orphans[0], &launches)
 	t.Cleanup(func() { _ = orphans[0].Close() })
 	if out := subagentOutputOf(t, orphanTool); !strings.HasPrefix(out, `{"error":"subagent_unavailable"`) {
 		t.Errorf("a start through the orphan manager was not refused:\n%s", out)

@@ -201,7 +201,7 @@ func TestScaleToolBatchFanOutThroughExecuteToolRound(t *testing.T) {
 			Definition: tools.Definition{ID: "native.leaf", Source: "native", Name: "leaf", Description: "Leaf.", InputSchema: schema},
 			Validator:  validator,
 			LeafBudget: true,
-			Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+			ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
 				current := active.Add(1)
 				for {
 					peak := peakActive.Load()
@@ -211,7 +211,7 @@ func TestScaleToolBatchFanOutThroughExecuteToolRound(t *testing.T) {
 				}
 				<-release
 				active.Add(-1)
-				return "done", nil
+				return okResult("done"), nil
 			},
 		}})
 		if err != nil {

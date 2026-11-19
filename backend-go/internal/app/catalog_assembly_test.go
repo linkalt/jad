@@ -110,8 +110,8 @@ func countingTools(list []tools.Tool, calls *atomic.Int32) []tools.Tool {
 				return execute(ctx, arguments, execution)
 			}
 		}
-		if execute := tool.Execute; execute != nil {
-			tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		if execute := tool.ExecuteResult; execute != nil {
+			tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 				calls.Add(1)
 				return execute(ctx, arguments, execution)
 			}
@@ -253,47 +253,19 @@ func TestCatalogAssemblyChecksTheHooksMatches(t *testing.T) {
 	}
 }
 
-func TestCatalogAssemblyBindsResultFormat(t *testing.T) {
+func TestCatalogAssemblyRendersV2Results(t *testing.T) {
 	f, config, _ := assemblyFixture(t)
 	ctx := context.Background()
-
-	cases := []struct {
-		configured string
-		want       tools.ResultFormat
-	}{
-		{configured: "", want: tools.ResultFormatV2},
-		{configured: "v1", want: tools.ResultFormatV1},
-		{configured: "v2", want: tools.ResultFormatV2},
+	parts, _, _, err := f.service.resolver.acquireCatalogParts(ctx, config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2Catalog, err := assembleRegisteredCatalog(config, parts, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	var v2Catalog *tools.Catalog
-	for _, tc := range cases {
-		parts, _, _, err := f.service.resolver.acquireCatalogParts(ctx, config, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg := config
-		cfg.ToolsResultFormat = tc.configured
-		registered, err := assembleRegisteredCatalog(cfg, parts, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := registered.ResultFormat(); got != tc.want {
-			t.Errorf("ToolsResultFormat=%q: registered.ResultFormat() = %q, want %q", tc.configured, got, tc.want)
-		}
-		exposed, _, err := applyProfileTools(cfg, registered)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := exposed.ResultFormat(); got != tc.want {
-			t.Errorf("ToolsResultFormat=%q: exposed.ResultFormat() = %q, want %q", tc.configured, got, tc.want)
-		}
-		if tc.want == tools.ResultFormatV2 {
-			v2Catalog = registered
-		}
-	}
-
-	// Under v2, an unknown-tool call and a schema-error call render v2 heads with no v1 header.
+	// An unknown-tool call and a schema-error call render v2 heads with no v1 header.
 	unknownCall := json.RawMessage(`{"type":"function_call","call_id":"c-unk","name":"no_such_tool","arguments":"{}"}`)
 	output, meta, err := v2Catalog.ExecuteFunctionCallWithMeta(ctx, unknownCall, tools.ExecutionContext{CallID: "c-unk"})
 	if err != nil {

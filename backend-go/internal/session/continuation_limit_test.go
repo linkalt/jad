@@ -155,13 +155,13 @@ func declineCatalog(t *testing.T) *tools.Catalog {
 		Definition:           tools.Definition{ID: "native.request_draft", Source: "native", Name: "request_draft", InputSchema: schema},
 		Validator:            validator,
 		RequiresUserDecision: true,
-		Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			reason := "not now"
 			answer := tools.InteractionAnswer{Decision: tools.InteractionDecline, Outcome: tools.InteractionAnswered, Reason: &reason}
 			if err := execution.OnInteractionResolved(tools.InteractionIdentity{Tool: "request_draft", ToolCallID: execution.CallID}, answer, json.RawMessage(`{}`)); err != nil {
-				return "", err
+				return tools.Result{}, err
 			}
-			return `{"decision":"decline"}`, nil
+			return okResult(`{"decision":"decline"}`), nil
 		},
 	}})
 	if err != nil {

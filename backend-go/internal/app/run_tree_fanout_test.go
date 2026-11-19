@@ -107,7 +107,7 @@ func TestFanOutsReleaseAQueuedOrRunningMessagesNode(t *testing.T) {
 			}
 			// A reset or delete drops the caller's records of the handle; a stop keeps them.
 			if name == "stop" {
-				if got := p.wait(t, id); !strings.Contains(got, `"state":"stopped"`) {
+				if got := p.wait(t, id); !hasAsyncState(got, "stopped") {
 					t.Fatalf("the queued message did not stop:\n%s", got)
 				}
 			}
@@ -144,7 +144,7 @@ func TestFanOutsReleaseAQueuedOrRunningMessagesNode(t *testing.T) {
 			id := p.handle(t, p.send(t, "alpha-1"))
 			awaitSignal(t, running, "the fan-out during the target's run")
 			if name == "stop" {
-				if got := p.wait(t, id); !strings.Contains(got, `"state":"stopped"`) {
+				if got := p.wait(t, id); !hasAsyncState(got, "stopped") {
 					t.Fatalf("the running message did not stop:\n%s", got)
 				}
 			}

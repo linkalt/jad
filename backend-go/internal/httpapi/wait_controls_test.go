@@ -231,22 +231,23 @@ func TestWaitControlsPublishMessagesLatestReplyAndReplay(t *testing.T) {
 			args = asyncTool.NormalizeArguments(args)
 		}
 		execCtx := options.ToolExecution
+		execCtx.ResultFormat = tools.ResultFormatV2
 		execCtx.CallID = "call-wait-1"
 		execCtx.SessionKey = owner
 		res1, err := asyncTool.ExecuteResult(ctx, args, execCtx)
 		if err != nil {
 			return session.RunResult{}, err
 		}
-		out1, err := tools.Render(tools.ResultFormatV1, execCtx.CallID, res1)
+		out1, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, res1)
 		if err != nil {
 			return session.RunResult{}, err
 		}
+		if conversation := res1.Meta.Conversation; conversation == nil || conversation.Reason != "user_released_wait" {
+			return session.RunResult{}, fmt.Errorf("released wait meta conversation = %+v, want user_released_wait", conversation)
+		}
 		for _, want := range []string{
-			`"reason":"user_released_wait"`,
-			`"message":"How long this async run?"`,
-			`pending: 1`,
-			`signals: []`,
-			`async(action=\"wait\"`,
+			`"user":"How long this async run?"`,
+			`"pending":1`,
 		} {
 			if !strings.Contains(out1, want) {
 				return session.RunResult{}, fmt.Errorf("released wait output missing %q:\n%s", want, out1)
@@ -478,22 +479,23 @@ func TestWaitReleaseEmptyMessageAndSettledConflict(t *testing.T) {
 			args = asyncTool.NormalizeArguments(args)
 		}
 		execCtx := options.ToolExecution
+		execCtx.ResultFormat = tools.ResultFormatV2
 		execCtx.CallID = "call-empty-1"
 		execCtx.SessionKey = owner
 		res, err := asyncTool.ExecuteResult(ctx, args, execCtx)
 		if err != nil {
 			return session.RunResult{}, err
 		}
-		out, err := tools.Render(tools.ResultFormatV1, execCtx.CallID, res)
+		out, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, res)
 		if err != nil {
 			return session.RunResult{}, err
 		}
+		if conversation := res.Meta.Conversation; conversation == nil || conversation.Reason != "user_released_wait" {
+			return session.RunResult{}, fmt.Errorf("empty-message released wait meta conversation = %+v, want user_released_wait", conversation)
+		}
 		for _, want := range []string{
-			`"reason":"user_released_wait"`,
-			`"message":""`,
-			`without a message`,
-			`pending: 1`,
-			`signals: []`,
+			`"user":""`,
+			`"pending":1`,
 		} {
 			if !strings.Contains(out, want) {
 				return session.RunResult{}, fmt.Errorf("empty-message released output missing %q:\n%s", want, out)
@@ -865,6 +867,7 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 	allowFinish := make(chan struct{})
 	runner := runnerFunc(func(ctx context.Context, _ json.RawMessage, options session.RunOptions) (session.RunResult, error) {
 		execCtx := options.ToolExecution
+		execCtx.ResultFormat = tools.ResultFormatV2
 		execCtx.SessionKey = owner
 		wc := execCtx.WaitControl
 		if wc == nil {
@@ -877,9 +880,9 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		res1, err := asyncTool.ExecuteResult(ctx, args1, execCtx)
 		var out1 string
 		if err == nil {
-			out1, err = tools.Render(tools.ResultFormatV1, execCtx.CallID, res1)
+			out1, err = tools.Render(tools.ResultFormatV2, execCtx.CallID, res1)
 		}
-		if err != nil || !strings.Contains(out1, `"message":"Question 1"`) {
+		if err != nil || !strings.Contains(out1, `"user":"Question 1"`) {
 			return session.RunResult{}, fmt.Errorf("turn 1 wait failed: err=%v out=%s", err, out1)
 		}
 		if !wc.IsConversationActive() {
@@ -892,9 +895,9 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		res2, err := asyncTool.ExecuteResult(ctx, args2, execCtx)
 		var out2 string
 		if err == nil {
-			out2, err = tools.Render(tools.ResultFormatV1, execCtx.CallID, res2)
+			out2, err = tools.Render(tools.ResultFormatV2, execCtx.CallID, res2)
 		}
-		if err != nil || !strings.Contains(out2, `"message":"Follow-up 2"`) {
+		if err != nil || !strings.Contains(out2, `"user":"Follow-up 2"`) {
 			return session.RunResult{}, fmt.Errorf("turn 2 wait failed: err=%v out=%s", err, out2)
 		}
 
@@ -904,9 +907,9 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		res3, err := asyncTool.ExecuteResult(ctx, args3, execCtx)
 		var out3 string
 		if err == nil {
-			out3, err = tools.Render(tools.ResultFormatV1, execCtx.CallID, res3)
+			out3, err = tools.Render(tools.ResultFormatV2, execCtx.CallID, res3)
 		}
-		if err != nil || !strings.Contains(out3, `"message":"Follow-up 3"`) {
+		if err != nil || !strings.Contains(out3, `"user":"Follow-up 3"`) {
 			return session.RunResult{}, fmt.Errorf("turn 3 wait failed: err=%v out=%s", err, out3)
 		}
 

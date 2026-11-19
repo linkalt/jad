@@ -18,16 +18,18 @@ func hookedCatalog(t *testing.T) *tools.Catalog {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execute := func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "", nil }
+	execute := func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+		return okResult(""), nil
+	}
 	catalog, err := tools.NewCatalog([]tools.Tool{
 		{
 			Definition: tools.Definition{ID: "test:subagent", Source: "native", Name: "subagent", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			Validator:  validator, ReadOnly: true, Execute: execute,
+			Validator:  validator, ReadOnly: true, ExecuteResult: execute,
 			MayChangeFiles: func(arguments map[string]any) bool { return arguments["agent"] == "fixer" },
 		},
 		{
 			Definition: tools.Definition{ID: "test:read", Source: "native", Name: "read", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			Validator:  validator, ReadOnly: true, Execute: execute,
+			Validator:  validator, ReadOnly: true, ExecuteResult: execute,
 		},
 	})
 	if err != nil {

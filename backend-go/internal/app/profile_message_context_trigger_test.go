@@ -709,7 +709,7 @@ func TestContextTriggerResetKeepsQueuedMessages(t *testing.T) {
 	queuedSend := func(text string) string {
 		t.Helper()
 		out := p.sendAs(t, callerRunContext(t, p.f, 1), tools.ExecutionContext{SessionKey: p.owner}, text)
-		if !strings.Contains(out, "state: queued") {
+		if !strings.Contains(out, `"state":"queued"`) {
 			t.Fatalf("a message to a busy target must queue:\n%s", out)
 		}
 		return p.handle(t, out)
@@ -764,7 +764,7 @@ func TestContextTriggerBusyTargetDoesNotResetAndTheCallQueues(t *testing.T) {
 	writeTargetTranscript(t, p.f, userLine+ctxCompletedLine("old", 5))
 	release := p.holdTranscript(t)
 	out := p.sendAs(t, callerRunContext(t, p.f, 1), tools.ExecutionContext{SessionKey: p.owner}, "alpha-1 please")
-	if !strings.Contains(out, "state: queued") || len(*resets) != 0 {
+	if !strings.Contains(out, `"state":"queued"`) || len(*resets) != 0 {
 		t.Fatalf("resets %v, out:\n%s", *resets, out)
 	}
 	release()
@@ -875,14 +875,14 @@ func TestContextTriggerResetFailureOfAQueuedMessageEndsItAndTheLineGoesOn(t *tes
 	queuedSend := func(text string) string {
 		t.Helper()
 		out := p.sendAs(t, callerRunContext(t, p.f, 1), tools.ExecutionContext{SessionKey: p.owner}, text)
-		if !strings.Contains(out, "state: queued") {
+		if !strings.Contains(out, `"state":"queued"`) {
 			t.Fatalf("a message to a busy target must queue:\n%s", out)
 		}
 		return p.handle(t, out)
 	}
 	first, second := queuedSend("alpha-1 please"), queuedSend("alpha-2 please")
 	release()
-	if got := p.wait(t, first); !strings.Contains(got, "context_trigger_failed") || strings.Contains(got, "disk on fire") {
+	if got := p.wait(t, first); !strings.Contains(got, "the context_trigger reset of its history could not run") || strings.Contains(got, "disk on fire") {
 		t.Fatalf("first handle:\n%s", got)
 	}
 	if got := p.wait(t, second); !strings.Contains(got, "answer for alpha-2") {

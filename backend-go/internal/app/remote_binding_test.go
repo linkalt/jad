@@ -109,7 +109,7 @@ func bindingClient(t *testing.T, entryURL, workspace string) *remoteClient {
 func TestBindingClientReachesAServerThroughAWorkspaceRow(t *testing.T) {
 	server, _ := e2eServer(t)
 	client := bindingClient(t, server.url, "local")
-	if out := client.call("remote:peer/demo/dev/coder", 30_000); !strings.Contains(out, "answered") || strings.Contains(out, "error_code") || strings.Contains(out, e2eToken) {
+	if out := client.call("remote:peer/demo/dev/coder", 30_000); !strings.HasPrefix(out, "{}\n") || v2ResultError(out) != "" || strings.Contains(out, e2eToken) {
 		t.Fatalf("a row with * globs:\n%s", out)
 	}
 	for _, ref := range []string{"remote:peer/dev/coder", "remote:peer/local:demo/dev/coder", "remote:peer/demo/dev/coder/extra"} {

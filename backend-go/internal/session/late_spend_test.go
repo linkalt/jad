@@ -42,11 +42,11 @@ func TestBackgroundChildSpendAfterTheCallersLastRoundReachesTheBudget(t *testing
 	catalog, err := tools.NewCatalog([]tools.Tool{{
 		Definition: tools.Definition{ID: "native.lookup", Source: "native", Name: "lookup", Description: "Look up.", InputSchema: schema},
 		Validator:  validator,
-		Execute: func(ctx context.Context, _ map[string]any, _ tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
 			callerMeter = CostMeterFrom(ctx)
 			// A foreground child's spend, which the next round records.
 			NewCostMeter(callerMeter).Add(0.25)
-			return "started", nil
+			return okResult("started"), nil
 		},
 	}})
 	if err != nil {

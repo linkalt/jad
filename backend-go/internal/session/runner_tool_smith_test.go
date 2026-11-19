@@ -190,12 +190,12 @@ func TestRunnerToolSmithRunWithNestedReadPersistsOneFunctionCallOutput(t *testin
 	read := tools.Tool{
 		Definition: tools.Definition{ID: "native.peek", Source: "native", Name: "peek", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		Validator:  validator, ReadOnly: true,
-		Execute: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			content, err := os.ReadFile(filepath.Join(execution.WorkspaceRoot, arguments["path"].(string)))
 			if err != nil {
-				return tools.ExecutionError(execution.CallID, tools.StatusError, "unreadable", err.Error()), nil
+				return tools.ExecutionErrorResult(execution.CallID, tools.StatusError, "unreadable", err.Error()), nil
 			}
-			return tools.RenderToolResult(tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: "read", Content: &tools.Content{Text: string(content)}})
+			return tools.Result{Body: string(content), Meta: tools.ToolMeta{OK: true, Status: tools.StatusOK, Summary: "read"}}, nil
 		},
 	}
 	nested := &native.ToolSmithNested{}

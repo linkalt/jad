@@ -16,12 +16,15 @@ import (
 	"jad/backend-go/internal/transcript"
 )
 
-//go:embed testdata/native-request-draft.messages.jsonl
+// The Node-era testdata/native-request-draft.messages.jsonl is frozen and no longer read: its
+// tool result is the removed v1 format. This Go-era golden holds the v2 result.
+//
+//go:embed testdata/native-request-draft.v2.messages.jsonl
 var nativeRequestDraftMessagesGolden []byte
 
 var transcriptBatchIDPattern = regexp.MustCompile(`"__agent_session_input_batch_id":"[0-9a-f]{32}"`)
 
-func TestRunnerNativeRequestDraftMessagesJSONLMatchesNodeGolden(t *testing.T) {
+func TestRunnerNativeRequestDraftMessagesJSONLMatchesGolden(t *testing.T) {
 	store, journal, _ := newTestStore(t, transcript.ResponseMetadataFull)
 	tool, err := native.NewRequestDraftTool(sessionfs.NativeRequestDraftSettings{
 		TimeoutMS: 5_000, HeadlessAutoAcceptTimeoutMS: 1_000, MaxTimeoutMS: 10_000, ExtendMS: 2_000,
@@ -44,10 +47,9 @@ func TestRunnerNativeRequestDraftMessagesJSONLMatchesNodeGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The golden is a frozen Node-era fixture, so the run stays on the v1 wire format.
 	result, err := runner.Run(context.Background(), json.RawMessage(`"clarify ambiguous task"`), RunOptions{
 		TurnID:        "golden-request-draft",
-		ToolCatalog:   catalog.WithResultFormat(tools.ResultFormatV1),
+		ToolCatalog:   catalog,
 		MaxToolRounds: 1,
 		ToolExecution: tools.ExecutionContext{
 			RequestInteraction: func(_ context.Context, identity tools.InteractionIdentity, question tools.InteractionQuestion) (tools.InteractionAnswer, error) {
@@ -81,7 +83,7 @@ func TestRunnerNativeRequestDraftMessagesJSONLMatchesNodeGolden(t *testing.T) {
 	got := transcriptBatchIDPattern.ReplaceAll(transcriptBytes.Bytes(), []byte(`"__agent_session_input_batch_id":"<batch-id>"`))
 	want := strings.ReplaceAll(string(nativeRequestDraftMessagesGolden), "\r\n", "\n")
 	if !bytes.Equal(got, []byte(want)) {
-		t.Fatalf("messages.jsonl differs from Node golden after normalizing generated batch IDs\n got: %s\nwant: %s", got, want)
+		t.Fatalf("messages.jsonl differs from the golden after normalizing generated batch IDs\n got: %s\nwant: %s", got, want)
 	}
 }
 

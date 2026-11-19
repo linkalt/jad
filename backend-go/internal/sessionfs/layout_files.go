@@ -114,7 +114,7 @@ var layoutSettingKeys = map[string]struct{}{
 	"provider_retry": {}, "provider_stream": {}, "provider_network": {}, "max_run_tokens": {}, "max_run_cost_usd": {}, "max_run_duration_ms": {}, "model_fallback": {}, "checkpoint": {}, "plan_mode": {},
 	"hooks": {}, "image_resize": {}, "image_store": {}, "persistence": {}, "front_compaction": {},
 	"compaction": {}, "http_debug": {}, "cwd": {}, "env_file": {}, "tool_storage_dir": {},
-	"session_files": {}, "sandbox": {}, "budget": {}, "project_instructions": {}, "tools": {},
+	"session_files": {}, "sandbox": {}, "budget": {}, "project_instructions": {},
 }
 
 // layoutSessionFile is <sessions root>/<id>.json.
@@ -293,6 +293,9 @@ func checkLayoutSettings(settings map[string]json.RawMessage, where string) erro
 	if err := rejectRemovedOpenAIOAuthSetting(settings, where); err != nil {
 		return err
 	}
+	if err := rejectRemovedToolsSetting(settings, where); err != nil {
+		return err
+	}
 	var unknown []string
 	for key := range settings {
 		if _, ok := layoutSettingKeys[key]; !ok {
@@ -300,9 +303,6 @@ func checkLayoutSettings(settings map[string]json.RawMessage, where string) erro
 		}
 	}
 	if len(unknown) == 0 {
-		if raw, ok := settings["tools"]; ok {
-			return checkLayoutTools(raw, where)
-		}
 		return nil
 	}
 	sort.Strings(unknown)
@@ -323,7 +323,24 @@ func legacyCategoryNote(path string) string {
 	return path + ": session key category is no longer used and is ignored; delete the line"
 }
 
-func checkLayoutTools(raw json.RawMessage, where string) error {
-	_, _, err := normalizeToolsResultFormat(raw, where)
-	return err
+// rejectRemovedToolsSetting refuses a tools key in a layout settings object, naming the
+// removed tools.result_format: v2 is the only tool result format, so the key is refused,
+// never ignored. Tools themselves are configured in toolset files.
+func rejectRemovedToolsSetting(settings map[string]json.RawMessage, where string) error {
+	raw, exists := settings["tools"]
+	if !exists {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) == nil {
+		if _, ok := obj["result_format"]; ok {
+			return configError("%s: tools.result_format was removed; v2 is now the only tool result format, so delete tools.result_format from settings", where)
+		}
+		for _, key := range []string{"native", "extension", "mcp"} {
+			if _, ok := obj[key]; ok {
+				return configError("%s: settings may not carry tools.%s; configure tools in a toolset file", where, key)
+			}
+		}
+	}
+	return configError("%s: settings may not carry tools (tools.result_format was removed); configure tools in a toolset file", where)
 }

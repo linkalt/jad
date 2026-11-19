@@ -48,8 +48,8 @@ func newLookupCatalog(t *testing.T) *tools.Catalog {
 	catalog, err := tools.NewCatalog([]tools.Tool{{
 		Definition: tools.Definition{ID: "native.lookup", Source: "native", Name: "lookup", Description: "Look up one query.", InputSchema: schema},
 		Validator:  validator,
-		Execute: func(_ context.Context, args map[string]any, execution tools.ExecutionContext) (string, error) {
-			return fmt.Sprintf("%s:%s", execution.CallID, args["query"]), nil
+		ExecuteResult: func(_ context.Context, args map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+			return okResult(fmt.Sprintf("%s:%s", execution.CallID, args["query"])), nil
 		},
 	}})
 	if err != nil {
@@ -152,18 +152,18 @@ func TestRunnerDefersEveryCoBatchedCallUntilUserDecisionIsResolved(t *testing.T)
 		{
 			Definition: tools.Definition{ID: "native.lookup", Source: "native", Name: "lookup", InputSchema: schema},
 			Validator:  validator,
-			Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+			ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
 				otherExecutions++
-				return "unexpected execution", nil
+				return okResult("unexpected execution"), nil
 			},
 		},
 		{
 			Definition:           tools.Definition{ID: "native.request_draft", Source: "native", Name: "request_draft", InputSchema: schema},
 			Validator:            validator,
 			RequiresUserDecision: true,
-			Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+			ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
 				decisionExecutions++
-				return `{"decision":"accept"}`, nil
+				return okResult(`{"decision":"accept"}`), nil
 			},
 		},
 	})
@@ -210,13 +210,13 @@ func TestRunnerStopsAfterDeclinedUserDecisionWithoutAnotherProviderRound(t *test
 		Definition:           tools.Definition{ID: "native.request_draft", Source: "native", Name: "request_draft", InputSchema: schema},
 		Validator:            validator,
 		RequiresUserDecision: true,
-		Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			reason := "not now"
 			answer := tools.InteractionAnswer{Decision: tools.InteractionDecline, Outcome: tools.InteractionAnswered, Reason: &reason}
 			if err := execution.OnInteractionResolved(tools.InteractionIdentity{Tool: "request_draft", ToolCallID: execution.CallID}, answer, json.RawMessage(`{}`)); err != nil {
-				return "", err
+				return tools.Result{}, err
 			}
-			return `{"decision":"decline"}`, nil
+			return okResult(`{"decision":"decline"}`), nil
 		},
 	}})
 	if err != nil {
@@ -331,7 +331,7 @@ func newSleepCatalog(t *testing.T) (*tools.Catalog, *atomic.Int64) {
 	catalog, err := tools.NewCatalog([]tools.Tool{{
 		Definition: tools.Definition{ID: "native.sleep", Source: "native", Name: "sleep", Description: "Sleep.", InputSchema: schema},
 		Validator:  validator,
-		Execute: func(ctx context.Context, args map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, args map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			now := active.Add(1)
 			for {
 				seen := peak.Load()
@@ -344,9 +344,9 @@ func newSleepCatalog(t *testing.T) (*tools.Catalog, *atomic.Int64) {
 			select {
 			case <-time.After(time.Duration(milliseconds) * time.Millisecond):
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return tools.Result{}, ctx.Err()
 			}
-			return "done " + execution.CallID, nil
+			return okResult("done " + execution.CallID), nil
 		},
 	}})
 	if err != nil {
@@ -577,9 +577,9 @@ func TestExecuteToolRoundRefusesRepeatedCallID(t *testing.T) {
 	catalog, err := tools.NewCatalog([]tools.Tool{{
 		Definition: tools.Definition{ID: "native.lookup", Source: "native", Name: "lookup", InputSchema: schema},
 		Validator:  validator,
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
 			executions++
-			return `{"id":"c","status":"ok","summary":"done"}` + "\n", nil
+			return okResult("done"), nil
 		},
 	}})
 	if err != nil {
@@ -605,7 +605,7 @@ func TestExecuteToolRoundRefusesRepeatedCallID(t *testing.T) {
 	}
 
 	store, _, _ := newTestStore(t, transcript.ResponseMetadataMode(""))
-	persisted, _, err := appendToolOutputs(store, tools.DefaultResultFormat, calls, round.Completed, nil, nil, "x", "y")
+	persisted, _, err := appendToolOutputs(store, calls, round.Completed, nil, nil, "x", "y")
 	if err != nil {
 		t.Fatal(err)
 	}

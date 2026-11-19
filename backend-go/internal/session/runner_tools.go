@@ -26,7 +26,7 @@ func repairPendingToolCalls(store *transcript.TurnStore, reader *transcript.Inpu
 		return nil
 	}
 	// A repair writes no tool metadata: it has no run owner whose persistence.meta applies.
-	_, _, err = appendToolOutputs(store, tools.DefaultResultFormat, calls, nil, nil, nil, "tool_result_missing", "A previous tool call has no persisted result and was not rerun automatically.")
+	_, _, err = appendToolOutputs(store, calls, nil, nil, nil, "tool_result_missing", "A previous tool call has no persisted result and was not rerun automatically.")
 	return err
 }
 
@@ -139,7 +139,7 @@ func callIDField(fields map[string]json.RawMessage) string {
 // items (without metadata) and the tool metadata of each call id. With metaPrefs set, each
 // function_call_output record carries its tool metadata as __agent_meta.tool when
 // metaPrefs.ToolResults allows it; with metaPrefs nil no metadata is written.
-func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, calls, completed []json.RawMessage, metaByCallID map[string]*tools.ToolMeta, metaPrefs *transcript.MetadataPreferences, errorCode, summary string) ([]json.RawMessage, map[string]*transcript.ToolMeta, error) {
+func appendToolOutputs(store *transcript.TurnStore, calls, completed []json.RawMessage, metaByCallID map[string]*tools.ToolMeta, metaPrefs *transcript.MetadataPreferences, errorCode, summary string) ([]json.RawMessage, map[string]*transcript.ToolMeta, error) {
 	completedByCallID := make(map[string]json.RawMessage, len(completed))
 	for _, output := range completed {
 		if callID := functionCallID(output); callID != "" {
@@ -167,7 +167,7 @@ func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, c
 			}
 			continue
 		}
-		output, meta, err := missingToolOutput(format, callID, errorCode, summary)
+		output, meta, err := missingToolOutput(callID, errorCode, summary)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -195,8 +195,8 @@ func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, c
 
 // missingToolOutput is the failure result of a call that has no output of its own, with the
 // tool metadata of that failure.
-func missingToolOutput(format tools.ResultFormat, callID, errorCode, summary string) (json.RawMessage, *tools.ToolMeta, error) {
-	result, err := tools.Render(format, callID, tools.ExecutionErrorResult(callID, tools.StatusError, errorCode, summary))
+func missingToolOutput(callID, errorCode, summary string) (json.RawMessage, *tools.ToolMeta, error) {
+	result, err := tools.Render(tools.ResultFormatV2, callID, tools.ExecutionErrorResult(callID, tools.StatusError, errorCode, summary))
 	if err != nil {
 		return nil, nil, fmt.Errorf("render missing native tool output: %w", err)
 	}
@@ -329,10 +329,6 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 		}
 	}
 
-	format := execution.ResultFormat
-	if format == "" {
-		format = catalog.ResultFormat()
-	}
 	byCallID := make(map[string]json.RawMessage, len(calls))
 	toExecute := make([]json.RawMessage, 0, len(calls))
 	seen := make(map[string]struct{}, len(calls))
@@ -343,7 +339,7 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 			return round, errors.New("function call is missing call_id")
 		}
 		if _, repeated := seen[callID]; repeated {
-			output, _, err := missingToolOutput(format, callID, "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
+			output, _, err := missingToolOutput(callID, "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
 			if err != nil {
 				return round, err
 			}
@@ -352,7 +348,7 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 		}
 		seen[callID] = struct{}{}
 		if decisionIndex >= 0 && index != decisionIndex {
-			output, meta, err := missingToolOutput(format, callID, "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
+			output, meta, err := missingToolOutput(callID, "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
 			if err != nil {
 				return round, err
 			}
@@ -389,7 +385,7 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 			callExecution.NestedOrdered = scheduling == "ordered"
 			callCtx, span := tracing.StartToolCall(ctx, call)
 			output, meta, err := catalog.ExecuteFunctionCallWithMeta(callCtx, call, callExecution)
-			tracing.EndToolCallWithMeta(span, output, format, meta, err)
+			tracing.EndToolCallWithMeta(span, output, meta, err)
 			return executedCall{output: output, meta: meta}, err
 		},
 		func(_ json.RawMessage, executed executedCall) error {

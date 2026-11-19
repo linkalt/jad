@@ -46,7 +46,7 @@ func TestProfileMessageQueuedCompletionLeavesNoGoroutines(t *testing.T) {
 		release := p.holdTranscript(t)
 		queued := p.handle(t, p.send(t, "alpha-1"))
 		release()
-		if got := p.wait(t, queued); !strings.Contains(got, `"state":"done"`) {
+		if got := p.wait(t, queued); !hasAsyncState(got, "done") {
 			t.Fatalf("the queued message did not complete:\n%s", got)
 		}
 		awaitTargetSessionFree(t, p.f)
@@ -87,7 +87,7 @@ func TestProfileMessageStopOfAQueuedMessageBehindTheHeadFinishesItWhileTheHeadWa
 	if outcome := behind.Outcome(); outcome.Err != native.ErrProfileStopped {
 		t.Fatalf("outcome = %+v, want stopped", outcome)
 	}
-	if got := p.asyncAs(t, p.owner, map[string]any{"action": "status", "id": head}); !strings.Contains(got, `"state":"queued"`) {
+	if got := p.asyncAs(t, p.owner, map[string]any{"action": "status", "id": head}); !hasAsyncState(got, "queued") {
 		t.Fatalf("the head must still be waiting for the transcript:\n%s", got)
 	}
 }
@@ -99,7 +99,7 @@ func TestProfileMessageQueueWaitEndingAtOnceFinishesTheMessage(t *testing.T) {
 	release := p.holdTranscript(t)
 	defer release()
 	id := p.handle(t, p.send(t, "alpha-1"))
-	if got := p.wait(t, id); !strings.Contains(got, "profile_busy") {
+	if got := p.wait(t, id); !strings.Contains(got, "is busy with a user run") {
 		t.Fatalf("the message must expire with profile_busy:\n%s", got)
 	}
 	if served := p.order.served(); len(served) != 0 {

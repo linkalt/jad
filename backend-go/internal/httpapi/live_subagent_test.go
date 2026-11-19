@@ -219,7 +219,7 @@ func TestLiveHandedOffResultOfAChildWithNoStepCarriesAZeroStepSummary(t *testing
 	}
 }
 
-// TestLiveV2ResultsTakeTheirFactsFromTheToolMeta: under tools.result_format v2 a result's
+// TestLiveV2ResultsTakeTheirFactsFromTheToolMeta: a v2 result's
 // text carries no status line and no INFORMATION section; the live publish reads the
 // status, the subagent facts (handed off, cut, tags) and an async wait's release record from
 // the tool meta the runner settled with it, matching the v1 summaries, and the published JSON

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,7 +53,7 @@ func TestResolverSharesOneSubagentManagerPerStorageDirAndClosesIt(t *testing.T) 
 	waitFor(t, "the child to be cancelled by Close", func() bool { return cancelled.Load() == 1 })
 
 	// A start through the closed manager is refused: the launcher is not called again.
-	if out := subagentOutput(t, tool); !strings.Contains(out, `"status":"error"`) {
+	if out := subagentOutput(t, tool); v2ResultError(out) == "" {
 		t.Fatalf("a start through the closed manager was not refused:\n%s", out)
 	}
 	if launches.Load() != 1 {
@@ -100,18 +99,20 @@ func subagentLifecycleParent(t *testing.T) []tools.Tool {
 		t.Fatal(err)
 	}
 	read := tools.Tool{Definition: tools.Definition{ID: "native.read", Source: "native", Name: "read", Description: "read"}, ReadOnly: true, Validator: validator}
-	read.Execute = func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ok", nil }
+	read.ExecuteResult = func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+		return tools.Result{Body: "ok", Meta: tools.ToolMeta{OK: true, Status: tools.StatusOK}}, nil
+	}
 	return []tools.Tool{read}
 }
 
 // subagentOutput starts one run through tool with a task and returns the tool result text.
 func subagentOutput(t *testing.T, tool tools.Tool) string {
 	t.Helper()
-	res, err := tool.ExecuteResult(context.Background(), map[string]any{"task": "x", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "call", SessionKey: "session"})
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{"task": "x", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "call", ResultFormat: tools.ResultFormatV2, SessionKey: "session"})
 	if err != nil {
 		return ""
 	}
-	output, _ := tools.Render(tools.ResultFormatV1, "call", res)
+	output, _ := tools.Render(tools.ResultFormatV2, "call", res)
 	return output
 }
 

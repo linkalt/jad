@@ -6,8 +6,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-
-	"jad/backend-go/internal/tools"
 )
 
 // The sub-agent tool call runs on its own goroutine so the run it starts can be
@@ -27,7 +25,7 @@ func TestCallSubagentToolRecoversAPanic(t *testing.T) {
 		t.Fatalf("the recovered panic left no log line: %q", logged.String())
 	}
 	// The caller reports the panic as the ordinary "no run started" refusal.
-	if err := subagentStartFailure(output, tools.ResultFormatV1, nil); err == nil || !strings.Contains(err.Error(), "did not start a run") {
+	if err := subagentStartFailure(output, nil); err == nil || !strings.Contains(err.Error(), "did not start a run") {
 		t.Fatalf("subagentStartFailure(nil) = %v, want the ordinary refusal", err)
 	}
 }

@@ -10,10 +10,6 @@ import (
 	"jad/backend-go/internal/transcript"
 )
 
-// v2SubagentSession is the setting that makes a subagent fixture's session render its tool
-// results as v2 (no status line, no INFORMATION section).
-var v2SubagentSession = map[string]any{"tools": map[string]any{"result_format": "v2"}}
-
 // persistedSubagentToolMeta is the __agent_meta.tool of the session's only subagent result,
 // failing when the output still reads as v1.
 func persistedSubagentToolMeta(t *testing.T, f subagentFixture) *transcript.ToolMeta {
@@ -62,12 +58,12 @@ func toolResultStatuses(t *testing.T, body []byte) []string {
 	return statuses
 }
 
-// TestV2SubagentResultHasTheSameSummaryLiveAndOnReplay: with tools.result_format v2 the
+// TestV2SubagentResultHasTheSameSummaryLiveAndOnReplay: the v2
 // subagent result carries none of the v1 text the web UI used to read; its status and
 // summary (agent, steps) come from __agent_meta.tool, live and after a reload alike, and
 // the child's host transcript path never reaches the browser.
 func TestV2SubagentResultHasTheSameSummaryLiveAndOnReplay(t *testing.T) {
-	f := newSubagentFixture(t, map[string]any{"model": "child.json", "instructions": "You are the explorer.", "description": "Finds facts.", "__session": v2SubagentSession})
+	f := newSubagentFixture(t, map[string]any{"model": "child.json", "instructions": "You are the explorer.", "description": "Finds facts."})
 	live := f.run(t)
 	if !strings.Contains(live, "event: completed") {
 		t.Fatalf("run did not complete:\n%s", live)
@@ -98,7 +94,7 @@ func TestV2SubagentResultHasTheSameSummaryLiveAndOnReplay(t *testing.T) {
 // read as handed off from its meta state (running), so it has a zero-step summary marked
 // as omitting the child's last text, live and on replay, now naming the agent too.
 func TestV2HandedOffChildHasASummaryLiveAndOnReplay(t *testing.T) {
-	f := newSubagentFixture(t, map[string]any{"model": "child.json", "__session": v2SubagentSession})
+	f := newSubagentFixture(t, map[string]any{"model": "child.json"})
 	f.provider.handoffOnly = true
 	f.provider.childBlocks = true
 	f.provider.childEntered = make(chan struct{}, 1)

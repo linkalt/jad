@@ -123,7 +123,7 @@ func (p *pmFixture) startPlan(t *testing.T, request native.ProfileMessageRequest
 func TestProfileMessageRunHoldsItsTreeNodeUntilItEnds(t *testing.T) {
 	t.Run("answered", func(t *testing.T) {
 		p := newPMFixture(t, nil)
-		if got := p.wait(t, p.handle(t, p.send(t, "alpha-1"))); !strings.Contains(got, `"state":"done"`) {
+		if got := p.wait(t, p.handle(t, p.send(t, "alpha-1"))); !hasAsyncState(got, "done") {
 			t.Fatalf("the message did not complete:\n%s", got)
 		}
 		awaitEmptyRunTree(t, p.f.service.resolver)
@@ -185,7 +185,7 @@ func TestProfileMessageRunHoldsItsTreeNodeUntilItEnds(t *testing.T) {
 		p := newPMFixture(t, func(s *sessionfs.NativeProfileMessageSettings) { s.BusyWaitMs = 1 })
 		release := p.holdTranscript(t)
 		defer release()
-		if got := p.wait(t, p.handle(t, p.send(t, "alpha-1"))); !strings.Contains(got, "profile_busy") {
+		if got := p.wait(t, p.handle(t, p.send(t, "alpha-1"))); !strings.Contains(got, "is busy with a user run") {
 			t.Fatalf("the message must expire with profile_busy:\n%s", got)
 		}
 		awaitEmptyRunTree(t, p.f.service.resolver)
@@ -243,7 +243,7 @@ func TestProfileMessageIsRefusedAtTheRootCeilingOfItsCallersTree(t *testing.T) {
 	root := seedTree(t, p.f.service.resolver, "other\x00session", 1, 1)
 	before := len(p.f.service.resolver.runTree.Nodes())
 	out := p.sendAs(t, p.callerCtx(t, "dev/coder"), tools.ExecutionContext{SessionKey: p.owner, RunNode: root, ChainDepth: 1}, "alpha-1")
-	if !strings.Contains(out, "profile_limit_reached") || !strings.Contains(out, "max_runs_per_root") {
+	if v2ResultError(out) != "profile_limit_reached" {
 		t.Fatalf("want profile_limit_reached:\n%s", out)
 	}
 	if served := p.order.served(); len(served) != 0 {
@@ -297,14 +297,14 @@ func TestProfileMessageWithoutASubagentSectionUsesTheDefaultRootCap(t *testing.T
 	for _, tc := range []struct {
 		below int
 		want  string
-	}{{15, `"state":"done"`}, {16, "profile_limit_reached"}} {
+	}{{15, "done"}, {16, "profile_limit_reached"}} {
 		p := newPMFixture(t, nil)
 		root := seedTree(t, p.f.service.resolver, "other\x00session", 0, tc.below)
 		out := p.sendAs(t, p.callerCtx(t, "dev/coder"), tools.ExecutionContext{SessionKey: p.owner, RunNode: root, ChainDepth: 1}, "alpha-1")
 		if strings.Contains(out, "pm_") {
 			out = p.wait(t, p.handle(t, out))
 		}
-		if !strings.Contains(out, tc.want) {
+		if !hasAsyncState(out, tc.want) && v2ResultError(out) != tc.want {
 			t.Fatalf("%d below the root: want %s:\n%s", tc.below, tc.want, out)
 		}
 	}

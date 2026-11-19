@@ -23,9 +23,9 @@ func recordingCatalog(t *testing.T, executed *[]string) *tools.Catalog {
 	catalog, err := tools.NewCatalog([]tools.Tool{{
 		Definition: tools.Definition{ID: "native.lookup", Source: "native", Name: "lookup", Description: "Look up one query.", InputSchema: schema},
 		Validator:  validator,
-		Execute: func(_ context.Context, args map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, args map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			*executed = append(*executed, execution.CallID)
-			return fmt.Sprintf("%s:%s", execution.CallID, args["query"]), nil
+			return okResult(fmt.Sprintf("%s:%s", execution.CallID, args["query"])), nil
 		},
 	}})
 	if err != nil {

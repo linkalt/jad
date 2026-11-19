@@ -50,13 +50,14 @@ func asyncWaitCall(ctx context.Context, asyncTool tools.Tool, options session.Ru
 		args = asyncTool.NormalizeArguments(args)
 	}
 	execution := options.ToolExecution
+	execution.ResultFormat = tools.ResultFormatV2
 	execution.CallID = callID
 	execution.SessionKey = owner
 	res, err := asyncTool.ExecuteResult(ctx, args, execution)
 	if err != nil {
 		return "", err
 	}
-	return tools.Render(tools.ResultFormatV1, callID, res)
+	return tools.Render(tools.ResultFormatV2, callID, res)
 }
 
 // streamWaitControls attaches to a profile's run stream and sends every wait_controls state on it.
@@ -239,7 +240,7 @@ func TestDelegatedRunWaitReleaseTargetsOnlyThatRunAndCall(t *testing.T) {
 
 	select {
 	case out := <-executorOut:
-		for _, want := range []string{`"reason":"user_released_wait"`, "focus on the tests first", "pending: 1"} {
+		for _, want := range []string{`"user":"focus on the tests first"`, `"pending":1`} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("Executor's async result misses %q:\n%s", want, out)
 			}
@@ -281,7 +282,7 @@ func TestDelegatedRunWaitReleaseTargetsOnlyThatRunAndCall(t *testing.T) {
 	}
 	select {
 	case out := <-masterOut:
-		if strings.Contains(out, "user_released_wait") {
+		if strings.Contains(out, `"user":`) {
 			t.Fatalf("Master's wait was released by the user: %s", out)
 		}
 	case <-time.After(5 * time.Second):
@@ -402,7 +403,7 @@ func TestDelegatedRunWaitReleaseRacesWaitAndRunFinish(t *testing.T) {
 				t.Fatalf("iter %d: a lost release = %v, want 409 or 404", i, releaseErr)
 			}
 		}
-		if strings.Contains(out, "user_released_wait") && !strings.Contains(out, "race message") {
+		if strings.Contains(out, `"user":`) && !strings.Contains(out, "race message") {
 			t.Fatalf("iter %d: a released wait lost its message:\n%s", i, out)
 		}
 		if _, err := run.releaseWait(waitID, fmt.Sprintf("req-del-race-after-%d", i), "late"); err == nil {

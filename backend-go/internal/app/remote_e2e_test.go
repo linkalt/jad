@@ -92,11 +92,11 @@ func newBoundClient(t *testing.T, entryURL, workspace, extra string) *remoteClie
 func (c *remoteClient) call(target string, block int64) string {
 	c.t.Helper()
 	res, err := c.message.ExecuteResult(context.Background(), map[string]any{"profile": target, "message": "what is the answer", "block_ms": json.Number(fmt.Sprint(block))},
-		tools.ExecutionContext{CallID: "call", SessionKey: c.owner})
+		tools.ExecutionContext{CallID: "call", ResultFormat: tools.ResultFormatV2, SessionKey: c.owner})
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "call", res)
+	out, err := tools.Render(tools.ResultFormatV2, "call", res)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -105,11 +105,11 @@ func (c *remoteClient) call(target string, block int64) string {
 
 func (c *remoteClient) asyncCall(arguments map[string]any) string {
 	c.t.Helper()
-	res, err := c.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: c.owner})
+	res, err := c.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", ResultFormat: tools.ResultFormatV2, SessionKey: c.owner})
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "async", res)
+	out, err := tools.Render(tools.ResultFormatV2, "async", res)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestRemoteE2EProfileMessageOverTCP(t *testing.T) {
 	server, f := e2eServer(t)
 	client := startRemoteClient(t, server.url, "")
 	out := client.call("remote:peer/demo/dev/coder", 30_000)
-	if !strings.Contains(out, "answered") || !strings.Contains(out, "parent saw") {
+	if !strings.HasPrefix(out, "{}\n") || !strings.Contains(out, "parent saw") {
 		t.Fatalf("result:\n%s", out)
 	}
 	if got := f.provider.forModel("parent-model"); len(got) == 0 || !strings.Contains(got[0].Text, "what is the answer") {
@@ -218,7 +218,7 @@ func TestRemoteE2EConnectionDropBecomesLostAndTheRemoteKeepsItsRun(t *testing.T)
 	}
 	server.gate.cut.Store(true)
 	waited := client.asyncCall(map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("20000")})
-	if !strings.Contains(waited, `"state":"lost"`) {
+	if !hasAsyncState(waited, "lost") {
 		t.Fatalf("a long outage must end the handle as lost:\n%s", waited)
 	}
 	reference, _ := server.service.resolver.CanonicalSessionReference("local:demo")
@@ -243,7 +243,7 @@ func TestRemoteE2ERefusalsFromTheServerReachTheModelWithoutLeaks(t *testing.T) {
 	https := "https://" + strings.TrimPrefix(server.url, "http://")
 	client = startRemoteClient(t, https, "")
 	out = client.call("remote:peer/demo/dev/coder", 5000)
-	if !strings.Contains(out, "error_code") || strings.Contains(out, e2eToken) {
+	if v2ResultError(out) == "" || strings.Contains(out, e2eToken) {
 		t.Fatalf("an https remote must be refused:\n%s", out)
 	}
 }
@@ -251,7 +251,7 @@ func TestRemoteE2ERefusalsFromTheServerReachTheModelWithoutLeaks(t *testing.T) {
 func TestRemoteE2ELocalProfileMessageIsUnchangedWithoutRemotes(t *testing.T) {
 	p := newPMFixture(t, nil)
 	out := p.send(t, "alpha-1")
-	if !strings.Contains(out, "pm_") && !strings.Contains(out, "answered") {
+	if !strings.Contains(out, "pm_") && !strings.HasPrefix(out, "{}\n") {
 		t.Fatalf("local message:\n%s", out)
 	}
 	if strings.Contains(p.message.Definition.Description, "Remote profiles on other JAD servers") {

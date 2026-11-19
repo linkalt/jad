@@ -9,20 +9,37 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// renderedSubagentResult renders a subagent result the way the native and remote subagent
-// tools do (tools.RenderToolResult, a []string tags value as compact JSON), so these tests
-// read the real line format rather than a hand-written copy of it.
+// renderedSubagentResult writes a subagent result in the historical v1 line format (a JSON
+// header line, then the information section and an optional content section) that persisted
+// transcripts may still hold and the web UI still reads (a read-only fallback). Values are
+// written as the v1 renderer wrote them: a one-line string as is, anything else as compact JSON.
 func renderedSubagentResult(t *testing.T, information []tools.Information, content string) string {
 	t.Helper()
-	options := tools.ResultOptions{ID: "c1", Status: tools.StatusOK, Summary: "Agent explore finished", Information: information}
-	if content != "" {
-		options.Content = &tools.Content{Text: content}
-	}
-	output, err := tools.RenderToolResult(options)
+	header, err := tools.MarshalJSON(struct {
+		ID      string `json:"id"`
+		Status  string `json:"status"`
+		Summary string `json:"summary"`
+	}{ID: "c1", Status: "ok", Summary: "Agent explore finished"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return output
+	lines := []string{string(header), "", "--- INFORMATION ---"}
+	for _, item := range information {
+		value, ok := item.Value.(string)
+		if !ok || strings.Contains(value, "\n") {
+			encoded, err := tools.MarshalJSON(item.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value = string(encoded)
+		}
+		lines = append(lines, item.Key+": "+value)
+	}
+	if content != "" {
+		const token = "r_historical"
+		lines = append(lines, "", "--- CONTENT token="+token+" encoding=utf8 ---", content, "--- END CONTENT token="+token+" ---")
+	}
+	return strings.Join(lines, "\n") + "\n"
 }
 
 func subagentCallFor(t *testing.T, arguments, output string) SubagentCall {
