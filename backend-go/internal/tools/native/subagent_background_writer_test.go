@@ -33,6 +33,13 @@ func backgroundCatalog(t *testing.T, settings sessionfs.NativeSubagentSettings, 
 	return catalogWithAsync(t, host, parentTools, tool), manager, host
 }
 
+// backgroundCatalogV2 is backgroundCatalog with the catalog bound to the v2 result format.
+func backgroundCatalogV2(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, *SubagentManager, *AsyncHost) {
+	t.Helper()
+	catalog, manager, host := backgroundCatalog(t, settings, launcher, parent...)
+	return catalog.WithResultFormat(tools.ResultFormatV2), manager, host
+}
+
 // writingLauncher records one changed file, then holds the child until release closes or it
 // is stopped.
 func writingLauncher(release chan struct{}, cancelled *atomic.Int64) *fakeLauncher {
@@ -80,17 +87,17 @@ func callReturnsWithin(t *testing.T, catalog *tools.Catalog, arguments string, w
 func TestBackgroundWriterIsHandedOffAndCollectedThroughAsync(t *testing.T) {
 	baseline := baselineCount()
 	release := make(chan struct{})
-	catalog, manager, host := backgroundCatalog(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
+	catalog, manager, host := backgroundCatalogV2(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
 	out, returned := callReturnsWithin(t, catalog, `{"task":"fix","block_ms":0}`, 2*time.Second)
 	if !returned {
 		close(release)
 		t.Fatal("a writer with background_writers on and no ask tool did not return a handle for block_ms 0")
 	}
 	id := runIDOf(t, out)
-	for _, want := range []string{"still running", "can change files", "checkpoint"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("handoff result lacks %q:\n%s", want, out)
-		}
+	// v2: a bare run head over the latest activity; the "can change files" / checkpoint guidance
+	// belonged to the v1 summary.
+	if !strings.HasPrefix(out, `{"run":"sub_`) || !strings.Contains(out, "running") || strings.Contains(out, `"error"`) {
+		t.Errorf("handoff result is not a running handle:\n%s", out)
 	}
 	if got := manager.BackgroundWriters(testSessionKey); got != 1 {
 		t.Errorf("background writers = %d, want 1", got)
@@ -118,7 +125,7 @@ func TestBackgroundWriterOffByDefaultStillRunsToItsEnd(t *testing.T) {
 	release := make(chan struct{})
 	settings := backgroundWriterSettings(1, writerAgent("fixer", "read", "exec"))
 	settings.BackgroundWriters = false
-	catalog, _, _ := backgroundCatalog(t, settings, writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
+	catalog, _, _ := backgroundCatalogV2(t, settings, writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
 	defer close(release)
 	if out, returned := callReturnsWithin(t, catalog, `{"task":"fix","block_ms":0}`, 200*time.Millisecond); returned {
 		t.Fatalf("a writer was handed off without background_writers:\n%s", out)
@@ -127,9 +134,9 @@ func TestBackgroundWriterOffByDefaultStillRunsToItsEnd(t *testing.T) {
 
 func TestBackgroundWriterIsHandedOffWhenTheListNamesIt(t *testing.T) {
 	release := make(chan struct{})
-	catalog, _, _ := backgroundCatalog(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
+	catalog, _, _ := backgroundCatalogV2(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
 	defer close(release)
-	if out, returned := callReturnsWithin(t, catalog, `{"task":"fix","block_ms":0}`, 2*time.Second); !returned || !strings.Contains(out, "still running") {
+	if out, returned := callReturnsWithin(t, catalog, `{"task":"fix","block_ms":0}`, 2*time.Second); !returned || !strings.HasPrefix(out, `{"run":"sub_`) || !strings.Contains(out, "running") {
 		t.Fatalf("a writer was not handed off though nothing else gates it:\n%s", out)
 	}
 }
@@ -162,7 +169,7 @@ func TestBackgroundSafeNeedsTheSettingTheAsyncHostAndAWriter(t *testing.T) {
 
 func TestBackgroundWriterOverTheCapRunsToItsEndAndSaysWhy(t *testing.T) {
 	release := make(chan struct{})
-	catalog, manager, _ := backgroundCatalog(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
+	catalog, manager, _ := backgroundCatalogV2(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
 	first, returned := callReturnsWithin(t, catalog, `{"task":"one","block_ms":0}`, 2*time.Second)
 	if !returned {
 		close(release)
@@ -183,10 +190,10 @@ func TestBackgroundWriterOverTheCapRunsToItsEndAndSaysWhy(t *testing.T) {
 	close(release)
 	select {
 	case out := <-second:
-		for _, want := range []string{"Agent fixer finished", "Not handed off", "max_background_writers"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("the capped call's result lacks %q:\n%s", want, out)
-			}
+		// v2 renders the finished run (head with its changed file, then the answer); the v1
+		// "Not handed off ... max_background_writers" note is not part of it.
+		if !strings.HasPrefix(out, `{"run":"sub_`) || !strings.Contains(out, `"changed":["a.go"]`) || !strings.HasSuffix(out, "\nfixed") || strings.Contains(out, "running") {
+			t.Errorf("the capped call did not run to its end:\n%s", out)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the capped call did not return after the children ended")
@@ -196,11 +203,11 @@ func TestBackgroundWriterOverTheCapRunsToItsEndAndSaysWhy(t *testing.T) {
 
 func TestBackgroundWriterCapIsPerSession(t *testing.T) {
 	release := make(chan struct{})
-	catalog, manager, _ := backgroundCatalog(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
+	catalog, manager, _ := backgroundCatalogV2(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(release, nil), readOnlyTool("read"), writeTool("exec"))
 	defer close(release)
 	for _, session := range []string{"alpha", "beta"} {
 		out := subagentCallAs(t, catalog, session, `{"task":"x","block_ms":0}`)
-		if !strings.Contains(out, "still running") {
+		if !strings.HasPrefix(out, `{"run":"sub_`) || !strings.Contains(out, "running") {
 			t.Fatalf("session %s: its first writer was not handed off:\n%s", session, out)
 		}
 		if got := manager.BackgroundWriters(session); got != 1 {
@@ -229,7 +236,7 @@ func TestBackgroundWriterIsReachedByStopResetAndDelete(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			baseline := baselineCount()
 			var cancelled atomic.Int64
-			catalog, manager, host := backgroundCatalog(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(make(chan struct{}), &cancelled), readOnlyTool("read"), writeTool("exec"))
+			catalog, manager, host := backgroundCatalogV2(t, backgroundWriterSettings(1, writerAgent("fixer", "read", "exec")), writingLauncher(make(chan struct{}), &cancelled), readOnlyTool("read"), writeTool("exec"))
 			id := runIDOf(t, subagentCall(t, catalog, `{"task":"fix","block_ms":0}`))
 			stop(t, catalog, host, id)
 			eventually(t, "the writer to be cancelled", func() bool { return cancelled.Load() == 1 })

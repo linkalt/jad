@@ -120,7 +120,7 @@ func TestSubagentWriterIsNeverHandedOffAndBlockMSIsIgnored(t *testing.T) {
 	release := make(chan struct{})
 	var cancelled atomic.Int64
 	launcher := blockedLauncher(release, &cancelled)
-	catalog, _ := buildSubagentCatalog(t, writeSettings(writerAgent("fixer", "read", "exec")), launcher, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, writeSettings(writerAgent("fixer", "read", "exec")), launcher, readOnlyTool("read"), writeTool("exec"))
 	done := make(chan string, 1)
 	go func() { done <- subagentCall(t, catalog, `{"task":"fix","block_ms":0}`) }()
 	select {
@@ -131,7 +131,7 @@ func TestSubagentWriterIsNeverHandedOffAndBlockMSIsIgnored(t *testing.T) {
 	close(release)
 	select {
 	case out := <-done:
-		if strings.Contains(out, "still running") {
+		if !strings.HasSuffix(out, "\nlate answer") || strings.Contains(out, "running") {
 			t.Fatalf("the writer's result is a handoff:\n%s", out)
 		}
 	case <-time.After(3 * time.Second):
@@ -142,10 +142,10 @@ func TestSubagentWriterIsNeverHandedOffAndBlockMSIsIgnored(t *testing.T) {
 func TestSubagentReaderIsStillHandedOffNextToWriters(t *testing.T) {
 	release := make(chan struct{})
 	var cancelled atomic.Int64
-	catalog, _ := buildSubagentCatalog(t, writeSettings(writerAgent("reader", "read"), writerAgent("fixer", "read", "exec")), blockedLauncher(release, &cancelled), readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, writeSettings(writerAgent("reader", "read"), writerAgent("fixer", "read", "exec")), blockedLauncher(release, &cancelled), readOnlyTool("read"), writeTool("exec"))
 	defer close(release)
-	out := subagentCall(t, catalog, `{"agent":"reader","task":"look","block_ms":0}`)
-	if !strings.Contains(out, "still running") {
+	out, meta := subagentCallMeta(t, catalog, `{"agent":"reader","task":"look","block_ms":0}`)
+	if !strings.HasPrefix(out, `{"run":"sub_`) || meta.State != subagentRunRunning {
 		t.Fatalf("a read-only agent lost its handoff:\n%s", out)
 	}
 }
@@ -159,16 +159,16 @@ func TestSubagentWriterTimeoutStillBoundsTheCallAndWarnsAboutChanges(t *testing.
 		cancelled.Add(1)
 		return SubagentResult{Text: "edited a.go, was about to edit b.go"}, ctx.Err()
 	}}
-	catalog, _ := buildSubagentCatalog(t, writeSettings(writer), launcher, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, writeSettings(writer), launcher, readOnlyTool("read"), writeTool("exec"))
 	started := time.Now()
-	out := subagentCall(t, catalog, `{"task":"fix"}`)
+	out, meta := subagentCallMeta(t, catalog, `{"task":"fix"}`)
 	if time.Since(started) > 5*time.Second {
 		t.Fatalf("the call outlived the agent's timeout: %v", time.Since(started))
 	}
-	for _, want := range []string{"error_code: subagent_timeout", "It can change files, so some changes may already be made", "edited a.go, was about to edit b.go", "partial: true"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("timeout result lacks %q:\n%s", want, out)
-		}
+	// v2 keeps the code and the partial text; the "may already be made" warning and the partial
+	// flag belonged to the v1 summary and information.
+	if !strings.HasPrefix(out, `{"error":"subagent_timeout","retry":true,"run":"sub_`) || !strings.HasSuffix(out, "\nedited a.go, was about to edit b.go") || meta.State != subagentRunTimedOut {
+		t.Errorf("timeout result (meta %+v):\n%s", meta, out)
 	}
 	if cancelled.Load() != 1 {
 		t.Errorf("the child was cancelled %d times, want 1", cancelled.Load())
@@ -182,8 +182,8 @@ func TestSubagentReadOnlyTimeoutHasNoChangesWarning(t *testing.T) {
 		<-ctx.Done()
 		return SubagentResult{}, ctx.Err()
 	}}
-	catalog, _ := buildSubagentCatalog(t, writeSettings(reader), launcher, readOnlyTool("read"))
-	if out := subagentCall(t, catalog, `{"task":"look"}`); strings.Contains(out, "change files") {
+	catalog, _ := buildSubagentCatalogV2(t, writeSettings(reader), launcher, readOnlyTool("read"))
+	if out := subagentCall(t, catalog, `{"task":"look"}`); !strings.HasPrefix(out, `{"error":"subagent_timeout"`) || strings.Contains(out, `"changed`) || strings.Contains(out, "change files") {
 		t.Fatalf("a read-only agent's timeout warns about changes:\n%s", out)
 	}
 }
@@ -192,8 +192,8 @@ func TestSubagentWriterFailureAndStopWarnAboutChanges(t *testing.T) {
 	boom := &fakeLauncher{run: func(context.Context, SubagentRequest) (SubagentResult, error) {
 		return SubagentResult{}, errTest("provider down")
 	}}
-	catalog, _ := buildSubagentCatalog(t, writeSettings(writerAgent("fixer", "read", "exec")), boom, readOnlyTool("read"), writeTool("exec"))
-	if out := subagentCall(t, catalog, `{"task":"fix"}`); !strings.Contains(out, "subagent_failed") || !strings.Contains(out, "some changes may already be made") {
+	catalog, _ := buildSubagentCatalogV2(t, writeSettings(writerAgent("fixer", "read", "exec")), boom, readOnlyTool("read"), writeTool("exec"))
+	if out := subagentCall(t, catalog, `{"task":"fix"}`); !strings.HasPrefix(out, `{"error":"subagent_failed","msg":"provider down","run":"sub_`) {
 		t.Fatalf("failed writer result:\n%s", out)
 	}
 
@@ -213,6 +213,7 @@ func TestSubagentWriterFailureAndStopWarnAboutChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopCatalog, _ := tools.NewCatalog(append(parent, tool))
+	stopCatalog = stopCatalog.WithResultFormat(tools.ResultFormatV2)
 	result := make(chan string, 1)
 	go func() { result <- subagentCall(t, stopCatalog, `{"task":"fix"}`) }()
 	<-entered
@@ -223,7 +224,7 @@ func TestSubagentWriterFailureAndStopWarnAboutChanges(t *testing.T) {
 	manager.stop(manager.get(views[0].id, testSessionKey))
 	select {
 	case out := <-result:
-		if !strings.Contains(out, "was stopped") || !strings.Contains(out, "some changes may already be made") {
+		if !strings.HasPrefix(out, `{"run":"sub_`) || !strings.Contains(out, `"state":"stopped"`) || !strings.HasSuffix(out, "\nhalf done") {
 			t.Fatalf("stopped writer result:\n%s", out)
 		}
 	case <-time.After(3 * time.Second):

@@ -32,7 +32,10 @@ func newInteractionFixture(t *testing.T, afterCall <-chan struct{}) interactionF
 			<-afterCall
 		}
 		call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "d1", "name": "request_draft", "arguments": `{"draft":{"goal":"ship"}}`})
-		raw, err := request.Tools.ExecuteFunctionCall(ctx, call, request.Execution)
+		// The child's own call renders v2, like its owner's.
+		execution := request.Execution
+		execution.ResultFormat = tools.ResultFormatV2
+		raw, err := request.Tools.ExecuteFunctionCall(ctx, call, execution)
 		if err != nil {
 			results <- "error: " + err.Error()
 			return SubagentResult{Text: "done"}, nil
@@ -51,7 +54,7 @@ func newInteractionFixture(t *testing.T, afterCall <-chan struct{}) interactionF
 	if err != nil {
 		t.Fatal(err)
 	}
-	return interactionFixture{catalog: catalog, results: results}
+	return interactionFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), results: results}
 }
 
 func (f interactionFixture) call(t *testing.T, arguments string, request tools.InteractionHandler) string {
@@ -92,7 +95,7 @@ func TestChildRequestDraftReachesTheParentsChannel(t *testing.T) {
 	var asked atomic.Int64
 	f.call(t, `{"task":"x"}`, accepting(&asked))
 	got := f.result(t)
-	if asked.Load() != 1 || !strings.Contains(got, `decision\": \"decline`) {
+	if asked.Load() != 1 || !strings.Contains(got, `decision\":\"decline`) {
 		t.Fatalf("asked %d times, child saw %s: want the parent's channel asked once and its decline returned", asked.Load(), got)
 	}
 }
@@ -102,7 +105,7 @@ func TestChildRequestDraftReachesTheParentsChannel(t *testing.T) {
 func TestChildRequestDraftWithNoChannelGetsTheHeadlessFallback(t *testing.T) {
 	f := newInteractionFixture(t, nil)
 	f.call(t, `{"task":"x"}`, nil)
-	if got := f.result(t); !strings.Contains(got, `decision\": \"accept`) || strings.Contains(got, "error") {
+	if got := f.result(t); !strings.Contains(got, `decision\":\"accept`) || strings.Contains(got, "error") {
 		t.Fatalf("a child of a headless parent saw %s, want the headless fallback", got)
 	}
 }
@@ -117,12 +120,12 @@ func TestBackgroundChildRequestDraftFailsClosedOnceItsCallReturned(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			release := make(chan struct{})
 			f := newInteractionFixture(t, release)
-			if out := f.call(t, `{"task":"x","block_ms":0}`, handler()); !strings.Contains(out, "still running") {
+			if out := f.call(t, `{"task":"x","block_ms":0}`, handler()); !strings.Contains(out, `{\"run\":\"sub_`) || !strings.Contains(out, "running") {
 				t.Fatalf("the child was not handed off:\n%s", out)
 			}
 			close(release)
 			got := f.result(t)
-			if !strings.Contains(got, "tool_execution_failed") || strings.Contains(got, "decision") {
+			if !strings.Contains(got, `{\"error\":\"internal\"`) || strings.Contains(got, "decision") {
 				t.Fatalf("a question of a child that outlived its call got %s, want a failed call that is not an acceptance", got)
 			}
 		})

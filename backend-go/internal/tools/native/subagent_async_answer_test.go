@@ -45,7 +45,7 @@ func TestSubagentBackgroundAnswerIsDeliveredWholeByWaitAndStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1"}
+	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1", ResultFormat: tools.ResultFormatV2}
 	out, err := execToolText(sub, context.Background(), map[string]any{"task": "look", "block_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
@@ -54,34 +54,30 @@ func TestSubagentBackgroundAnswerIsDeliveredWholeByWaitAndStatus(t *testing.T) {
 	close(release)
 	waitForState(t, host, "s1", id, asyncmgr.StateDone)
 
+	// v2 delivers the answer as the body of the run's block: "== <id> done", then the whole answer.
 	answerOf := func(output string) string {
 		t.Helper()
-		for _, key := range []string{"signals: ", "entry: "} {
-			start := strings.Index(output, "\n"+key)
-			if start < 0 {
-				continue
-			}
-			line := output[start+1+len(key):]
-			line = line[:strings.IndexByte(line, '\n')]
-			var entry asyncmgr.Entry
-			if strings.HasPrefix(line, "[") {
-				var entries []asyncmgr.Entry
-				if err := json.Unmarshal([]byte(line), &entries); err != nil || len(entries) != 1 {
-					t.Fatalf("signals %q: %v", line, err)
-				}
-				entry = entries[0]
-			} else if err := json.Unmarshal([]byte(line), &entry); err != nil {
-				t.Fatalf("entry %q: %v", line, err)
-			}
-			return entry.Summary
+		_, rest, found := strings.Cut(output, "== "+id+" done\n")
+		if !found {
+			t.Fatalf("no entry in:\n%s", output)
 		}
-		t.Fatalf("no entry in:\n%s", output)
-		return ""
+		return strings.TrimSpace(rest)
 	}
-	if got := answerOf(callAsync(t, async, "s1", map[string]any{"action": "status", "id": id})); got != answer {
+	callV2 := func(arguments map[string]any) string {
+		t.Helper()
+		if async.NormalizeArguments != nil {
+			arguments = async.NormalizeArguments(arguments)
+		}
+		out, err := execToolText(async, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := answerOf(callV2(map[string]any{"action": "status", "id": id})); got != answer {
 		t.Errorf("status delivered %d of the answer's %d bytes", len(got), len(answer))
 	}
-	if got := answerOf(callAsync(t, async, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0")})); got != answer {
+	if got := answerOf(callV2(map[string]any{"action": "wait", "wait_ms": json.Number("0")})); got != answer {
 		t.Errorf("wait delivered %d of the answer's %d bytes", len(got), len(answer))
 	}
 }

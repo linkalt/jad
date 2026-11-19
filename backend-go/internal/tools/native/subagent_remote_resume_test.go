@@ -36,14 +36,14 @@ func remoteCallOf(t *testing.T, catalog *tools.Catalog, owner, caller, arguments
 // names the source and a new run.
 func TestRemoteCallerResumesARunItStarted(t *testing.T) {
 	root := t.TempDir()
-	catalog, manager := persistedCatalog(t, root, transcribingLauncher(t, root), 10)
+	catalog, manager := persistedCatalogV2(t, root, transcribingLauncher(t, root), 10)
 	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5000}`)
 	source := manager.list(testSessionKey)[0].id
 	if caller := manager.byID(source).caller; caller != "remote:tok1" {
 		t.Fatalf("the run does not record the remote caller that started it: %q", caller)
 	}
 	out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","block_ms":5000}`)
-	if !strings.Contains(out, "resumed_from: "+source) {
+	if v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("the remote resume does not name its source %s:\n%s", source, out)
 	}
 }
@@ -125,7 +125,7 @@ func TestLocalCallCannotResumeAnotherSessionsRun(t *testing.T) {
 // a missing transcript. The source is left as it was in each case.
 func TestRemoteResumeRefusalsMatchTheLocalOnes(t *testing.T) {
 	root := t.TempDir()
-	catalog, manager := persistedCatalog(t, root, transcribingLauncher(t, root), 10)
+	catalog, manager := persistedCatalogV2(t, root, transcribingLauncher(t, root), 10)
 	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5000}`)
 	source := manager.list(testSessionKey)[0].id
 	dir := manifestOf(t, root, source).Dir
@@ -143,7 +143,7 @@ func TestRemoteResumeRefusalsMatchTheLocalOnes(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	if out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`"}`); !strings.Contains(out, "is gone") {
+	if out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`"}`); !strings.HasPrefix(out, `{"error":"unknown_run"`) {
 		t.Fatalf("a remote resume with the transcript gone was not refused as gone:\n%s", out)
 	}
 	if state := manager.byID(source).view().state; state != subagentRunDone {
@@ -184,14 +184,14 @@ func TestRemoteResumeGoesThroughTheManagersStart(t *testing.T) {
 		}
 		return SubagentResult{Text: "done", Rounds: 1}, nil
 	}}
-	catalog, manager := persistedCatalog(t, root, launcher, 10)
+	catalog, manager := persistedCatalogV2(t, root, launcher, 10)
 	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5}`)
 	source := manager.list(testSessionKey)[0].id
 	manager.mu.Lock()
 	manager.runs[source].state = subagentRunDone
 	manager.mu.Unlock()
 	out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","block_ms":5}`)
-	if !strings.Contains(out, "resumed_from: "+source) {
+	if v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("the remote resume did not start:\n%s", out)
 	}
 	runs := manager.list(testSessionKey)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,28 @@ type subagentAsyncFixture struct {
 	tool    tools.Tool
 	async   tools.Tool
 	dir     string
+	format  tools.ResultFormat // the result format start and callAsync render under; "" is the default
+}
+
+// newSubagentAsyncFixtureV2 is newSubagentAsyncFixture rendering every call under v2.
+func newSubagentAsyncFixtureV2(t *testing.T, config asyncmgr.Config, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher) subagentAsyncFixture {
+	t.Helper()
+	f := newSubagentAsyncFixture(t, config, settings, launcher)
+	f.format = tools.ResultFormatV2
+	return f
+}
+
+// callAsync calls the async tool as owner under the fixture's result format.
+func (f subagentAsyncFixture) callAsync(t *testing.T, owner string, arguments map[string]any) string {
+	t.Helper()
+	if f.async.NormalizeArguments != nil {
+		arguments = f.async.NormalizeArguments(arguments)
+	}
+	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: owner, ResultFormat: f.format})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func newSubagentAsyncFixture(t *testing.T, config asyncmgr.Config, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher) subagentAsyncFixture {
@@ -48,19 +71,23 @@ func newSubagentAsyncFixture(t *testing.T, config asyncmgr.Config, settings sess
 
 func (f subagentAsyncFixture) start(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
+	out, _ := f.startMeta(t, owner, arguments)
+	return out
+}
+
+// startMeta is start that also returns the call's meta, which holds what v2 keeps out of the text
+// (tags, agent, state, status).
+func (f subagentAsyncFixture) startMeta(t *testing.T, owner string, arguments map[string]any) (string, tools.ToolMeta) {
+	t.Helper()
 	if f.tool.NormalizeArguments != nil {
 		arguments = f.tool.NormalizeArguments(arguments)
 	}
-	out, err := execToolText(f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: owner})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return execToolTextMeta(t, f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: owner, ResultFormat: f.format})
 }
 
 func TestSubagentRunIsAnAsyncHandleOwnedByTheSession(t *testing.T) {
 	release := make(chan struct{})
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
+	f := newSubagentAsyncFixtureV2(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
 	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "find the retry delay", "block_ms": int64(5)}))
 	entry, err := f.host.Manager().Status("s1", id)
 	if err != nil || entry.Kind != "subagent" || entry.State != asyncmgr.StateRunning || !strings.Contains(entry.Label, "explore") {
@@ -69,18 +96,20 @@ func TestSubagentRunIsAnAsyncHandleOwnedByTheSession(t *testing.T) {
 	if _, err := f.host.Manager().Status("s2", id); err == nil {
 		t.Fatal("another session sees the handle")
 	}
-	if detail := callAsync(t, f.async, "s1", map[string]any{"action": "status", "id": id}); !strings.Contains(detail, "find the retry delay") {
+	if detail := f.callAsync(t, "s1", map[string]any{"action": "status", "id": id}); !strings.Contains(detail, "find the retry delay") {
 		t.Errorf("status lacks the task:\n%s", detail)
 	}
 	close(release)
-	out := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": int64(5000)})
-	for _, want := range []string{id, "done", "late answer", filepath.Join(f.dir, ".async", "subagent", id+".txt")} {
+	out := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": int64(5000)})
+	for _, want := range []string{"== " + id + " done", "late answer"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("wait output lacks %q:\n%s", want, out)
 		}
 	}
-	if !strings.Contains(out, "\"ok\":true") {
-		t.Errorf("want ok:true:\n%s", out)
+	// v2 text names neither the result file nor ok: the entry holds both.
+	entry, err = f.host.Manager().Status("s1", id)
+	if err != nil || !entry.OK || entry.State != asyncmgr.StateDone || entry.Ref != filepath.Join(f.dir, ".async", "subagent", id+".txt") {
+		t.Errorf("finished entry = %+v, err = %v", entry, err)
 	}
 }
 
@@ -98,31 +127,39 @@ func TestSubagentAsyncStatesKeepTheirNameAndAreNotOK(t *testing.T) {
 	}}
 	settings := subagentSettings(agentNamed("explore"))
 	settings.Agents[0].TimeoutMS = 100
-	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
+	f := newSubagentAsyncFixtureV2(t, asyncmgr.DefaultConfig(), settings, launcher)
 	var detonate sync.Once
 	// Registered after the fixture's own cleanups, so it runs before them and frees a held child.
 	t.Cleanup(func() { detonate.Do(func() { close(explode) }) })
 	failed := runIDOf(t, f.start(t, "s1", map[string]any{"task": "boom", "block_ms": int64(0)}))
 	detonate.Do(func() { close(explode) })
 	timedOut := runIDOf(t, f.start(t, "s1", map[string]any{"task": "slow", "block_ms": int64(0)}))
+	// A signal is a v2 "== <id> <state>" block; the loop is bounded so a missing signal fails the
+	// test rather than hanging it.
 	got := map[string]string{}
+	deadline := time.Now().Add(20 * time.Second)
 	for len(got) < 2 {
-		out := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": int64(5000)})
+		if time.Now().After(deadline) {
+			t.Fatalf("signals so far: %v", got)
+		}
+		out := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": int64(5000)})
 		for _, id := range []string{failed, timedOut} {
-			if strings.Contains(out, `"id":"`+id+`","kind":"subagent","state"`) {
+			// "== <id> latest" is a run still going, not a signal.
+			if regexp.MustCompile("== " + id + ` (done|failed|stopped|timed_out|lost)`).MatchString(out) {
 				got[id] = out
 			}
 		}
 	}
-	if out := got[failed]; !strings.Contains(out, "failed") || !strings.Contains(out, "provider exploded") {
+	if out := got[failed]; !strings.Contains(out, "== "+failed+" failed") || !strings.Contains(out, "provider exploded") {
 		t.Errorf("failed signal:\n%s", out)
 	}
-	if out := got[timedOut]; !strings.Contains(out, "timed_out") || !strings.Contains(out, "partial work") {
+	if out := got[timedOut]; !strings.Contains(out, "== "+timedOut+" timed_out") || !strings.Contains(out, "partial work") {
 		t.Errorf("timed_out signal:\n%s", out)
 	}
-	for _, out := range got {
-		if strings.Contains(out, "\"ok\":true") {
-			t.Errorf("a non-done state is ok:\n%s", out)
+	// ok is in the entry, not the v2 text.
+	for _, id := range []string{failed, timedOut} {
+		if entry, err := f.host.Manager().Status("s1", id); err != nil || entry.OK {
+			t.Errorf("a non-done state is ok: %+v, err = %v", entry, err)
 		}
 	}
 }
@@ -199,8 +236,8 @@ func TestSubagentWriterIsNeverAHandle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := execToolText(tool, context.Background(), map[string]any{"task": "edit"}, tools.ExecutionContext{CallID: "w", SessionKey: "s1"})
-	if err != nil || !strings.Contains(out, "finished") {
+	out, err := execToolText(tool, context.Background(), map[string]any{"task": "edit"}, tools.ExecutionContext{CallID: "w", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+	if err != nil || !strings.HasPrefix(out, `{"run":"sub_`) || !strings.HasSuffix(out, "\nfound it") {
 		t.Fatalf("out = %s, err = %v", out, err)
 	}
 	if counts := host.Manager().Counts("s1"); counts.Total != 0 {

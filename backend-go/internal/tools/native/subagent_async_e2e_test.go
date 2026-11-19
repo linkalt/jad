@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/tools"
 )
 
@@ -39,12 +40,12 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		catalog := catalogWithAsync(t, host, parent, tool)
+		catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
 
 		// The start call runs under a context that ends with the run, as a model turn does.
 		turn, endTurn := context.WithCancel(context.Background())
 		started := time.Now()
-		out, err := execToolText(tool, turn, map[string]any{"task": "long search", "block_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1"})
+		out, err := execToolText(tool, turn, map[string]any{"task": "long search", "block_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +53,7 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 			t.Fatalf("a 50 ms block took %v", time.Since(started))
 		}
 		id := runIDOf(t, out)
-		if !strings.Contains(out, "still running") || !strings.Contains(out, "async tool") {
+		if !strings.HasPrefix(out, `{"run":"`+id+`"}`) || !strings.Contains(out, "running") {
 			t.Fatalf("no handle returned:\n%s", out)
 		}
 		endTurn()
@@ -63,10 +64,14 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 		}
 		close(release)
 		waited := asyncCallAs(t, catalog, "s1", `{"action":"wait","wait_ms":5000}`)
-		for _, want := range []string{id, "\"state\":\"done\"", "\"ok\":true", "the answer is 42", "\"kind\":\"subagent\""} {
+		for _, want := range []string{"== " + id + " done", "the answer is 42"} {
 			if !strings.Contains(waited, want) {
 				t.Errorf("wait lacks %q:\n%s", want, waited)
 			}
+		}
+		// v2 text names neither the kind nor ok: the entry holds both.
+		if entry, err := host.Manager().Status("s1", id); err != nil || !entry.OK || entry.Kind != asyncKindSubagent || entry.State != asyncmgr.StateDone {
+			t.Errorf("finished entry = %+v, err = %v", entry, err)
 		}
 		if again := asyncCallAs(t, catalog, "s1", `{"action":"wait","wait_ms":0}`); strings.Contains(again, id) {
 			t.Errorf("the signal was delivered twice:\n%s", again)
@@ -75,7 +80,7 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 		// Stop a second run through the async tool.
 		second := runIDOf(t, subagentCallAs(t, catalog, "s1", `{"task":"stop me","block_ms":0}`))
 		stopped := asyncCallAs(t, catalog, "s1", `{"action":"stop","id":"`+second+`"}`)
-		if !strings.Contains(stopped, "stopped") || !strings.Contains(stopped, second) {
+		if !strings.HasPrefix(stopped, `{"state":"stopped"`) {
 			t.Errorf("stop result:\n%s", stopped)
 		}
 		if counts := host.Manager().Counts("s1"); counts.Active != 0 {

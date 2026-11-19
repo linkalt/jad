@@ -117,11 +117,31 @@ func (f *remoteSubagentFixture) call(t *testing.T, arguments map[string]any) str
 	if _, ok := arguments["task"]; !ok {
 		arguments["task"] = "find the answer"
 	}
-	out, err := execToolText(f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey})
+	out, err := execToolText(f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey, ResultFormat: f.format})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// callMeta is call that also returns the run's meta, where its tags are: v2 never shows them to
+// the model.
+func (f *remoteSubagentFixture) callMeta(t *testing.T, arguments map[string]any) (string, tools.ToolMeta) {
+	t.Helper()
+	arguments["agent"] = remoteAgent
+	if _, ok := arguments["task"]; !ok {
+		arguments["task"] = "find the answer"
+	}
+	execution := tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey, ResultFormat: f.format}
+	res, err := f.tool.ExecuteResult(context.Background(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(f.format, execution.CallID, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, res.Meta.Clone()
 }
 
 // handles are the caller's async handles, newest first. It is also read from the peer's start hook,
@@ -159,11 +179,11 @@ func TestRemoteSubagentFreshTagsInlineAndHandled(t *testing.T) {
 		p := startTagsPeer(t, nil)
 		f := newTagsFixture(t, p)
 		finishNext(t, p, 0, "the answer")
-		tagged := f.call(t, map[string]any{"tags": []any{" Alpha", "beta", "alpha"}, "block_ms": json.Number("5000")})
+		tagged, taggedMeta := f.callMeta(t, map[string]any{"tags": []any{" Alpha", "beta", "alpha"}, "block_ms": json.Number("5000")})
 		finishNext(t, p, 1, "the answer")
-		untagged := f.call(t, map[string]any{"block_ms": json.Number("5000")})
-		if value := informationValue(tagged, "tags"); value != `["alpha","beta"]` {
-			t.Fatalf("tagged inline result tags = %q:\n%s", value, tagged)
+		untagged, untaggedMeta := f.callMeta(t, map[string]any{"block_ms": json.Number("5000")})
+		if !reflect.DeepEqual(taggedMeta.Tags, []string{"alpha", "beta"}) || untaggedMeta.Tags != nil {
+			t.Fatalf("tagged inline meta tags = %q, untagged = %q:\n%s", taggedMeta.Tags, untaggedMeta.Tags, tagged)
 		}
 		posts := p.wire.posts()
 		if len(posts) != 2 || bodyTags(t, posts[0]) != `["alpha","beta"]` || bodyTags(t, posts[1]) != "" {
@@ -172,13 +192,12 @@ func TestRemoteSubagentFreshTagsInlineAndHandled(t *testing.T) {
 		if subs := p.backend.subs; !reflect.DeepEqual(subs[0].Tags, []string{"alpha", "beta"}) || subs[1].Tags != nil {
 			t.Fatalf("peer requests = %+v", subs)
 		}
-		// The tagged result is the untagged one plus its one tags line.
-		withoutTags := strings.Replace(tagged, "tags: [\"alpha\",\"beta\"]\n", "", 1)
-		if remoteRunPattern.ReplaceAllString(withoutTags, "rr_x") != remoteRunPattern.ReplaceAllString(untagged, "rr_x") {
-			t.Fatalf("tagged and untagged results differ beyond the tags line:\n%s\n----\n%s", tagged, untagged)
+		// v2 never shows tags to the model: the tagged result is the untagged one byte for byte.
+		if remoteRunPattern.ReplaceAllString(tagged, "rr_x") != remoteRunPattern.ReplaceAllString(untagged, "rr_x") {
+			t.Fatalf("tagged and untagged results differ:\n%s\n----\n%s", tagged, untagged)
 		}
-		if strings.Contains(untagged, "tags") {
-			t.Fatalf("an untagged result names tags:\n%s", untagged)
+		if strings.Contains(tagged, "tags") || strings.Contains(untagged, "tags") {
+			t.Fatalf("a v2 result names tags:\n%s\n----\n%s", tagged, untagged)
 		}
 	})
 	t.Run("handled", func(t *testing.T) {
@@ -186,23 +205,27 @@ func TestRemoteSubagentFreshTagsInlineAndHandled(t *testing.T) {
 		f := newTagsFixture(t, p)
 		atStart := make(chan []asyncmgr.ListItem, 2)
 		p.backend.onSubagentStart = func() { atStart <- f.handles() }
-		pending := f.call(t, map[string]any{"tags": []any{"alpha"}, "block_ms": json.Number("0")})
+		pending, pendingMeta := f.callMeta(t, map[string]any{"tags": []any{"alpha"}, "block_ms": json.Number("0")})
 		id := remoteRunHandle.FindString(pending)
-		if id == "" || informationValue(pending, "tags") != `["alpha"]` || informationValue(pending, "state") != "running" {
-			t.Fatalf("pending result:\n%s", pending)
+		if id == "" || !reflect.DeepEqual(pendingMeta.Tags, []string{"alpha"}) || pendingMeta.State != subagentRunRunning {
+			t.Fatalf("pending result (meta %+v):\n%s", pendingMeta, pending)
 		}
 		if items := <-atStart; len(items) != 1 || items[0].ID != id || !reflect.DeepEqual(items[0].Tags, []string{"alpha"}) {
 			t.Fatalf("handles when the remote run started = %+v", items)
 		}
-		if list := f.asyncCall(t, map[string]any{"action": "list"}); !strings.Contains(list, `"tags":["alpha"]`) {
+		// v2 text never shows tags; the handle carries them for the UI.
+		if list := f.asyncCall(t, map[string]any{"action": "list"}); !strings.Contains(list, id+" running remote_subagent: ") || strings.Contains(list, "tags") {
 			t.Fatalf("live list:\n%s", list)
 		}
-		if status := f.asyncCall(t, map[string]any{"action": "status", "id": id}); !strings.Contains(status, `"tags":["alpha"]`) {
+		if items := f.handles(); len(items) != 1 || items[0].ID != id || !reflect.DeepEqual(items[0].Tags, []string{"alpha"}) {
+			t.Fatalf("live handle = %+v", items)
+		}
+		if status := f.asyncCall(t, map[string]any{"action": "status", "id": id}); !strings.Contains(status, "remote agent run") || strings.Contains(status, "tags") {
 			t.Fatalf("live status:\n%s", status)
 		}
 		finishNext(t, p, 0, "found it")
 		waited := f.asyncCall(t, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
-		if !strings.Contains(waited, `"state":"done"`) || !strings.Contains(waited, `"tags":["alpha"]`) {
+		if !strings.Contains(waited, "== "+id+" done") || !strings.Contains(waited, "found it") || strings.Contains(waited, "tags") {
 			t.Fatalf("wait:\n%s", waited)
 		}
 		// An untagged handle shows no tags anywhere.
@@ -233,7 +256,7 @@ func sourceRun(t *testing.T, f *remoteSubagentFixture, p *tagsPeer, tags []any) 
 	t.Helper()
 	finishNext(t, p, len(p.backend.subs), "source answer")
 	out := f.call(t, map[string]any{"tags": tags, "block_ms": json.Number("5000")})
-	reference := informationValue(out, "remote_run")
+	reference, _ := v2HeadOf(t, out)["remote_run"].(string)
 	if reference == "" {
 		t.Fatalf("source run:\n%s", out)
 	}
@@ -249,10 +272,10 @@ func TestRemoteResumeOmittedTagsArePreflightedForTheHandle(t *testing.T) {
 	atStart := make(chan []asyncmgr.ListItem, 1)
 	p.backend.onSubagentStart = func() { atStart <- f.handles() }
 	before := len(p.wire.all())
-	pending := f.call(t, map[string]any{"resume": source, "task": "more", "block_ms": json.Number("0")})
+	pending, pendingMeta := f.callMeta(t, map[string]any{"resume": source, "task": "more", "block_ms": json.Number("0")})
 	id := remoteRunHandle.FindString(pending)
-	if id == "" || informationValue(pending, "tags") != `["alpha","beta"]` {
-		t.Fatalf("pending resume:\n%s", pending)
+	if id == "" || !reflect.DeepEqual(pendingMeta.Tags, []string{"alpha", "beta"}) {
+		t.Fatalf("pending resume (meta %+v):\n%s", pendingMeta, pending)
 	}
 	if items := <-atStart; len(items) != 1 || items[0].ID != id || !reflect.DeepEqual(items[0].Tags, []string{"alpha", "beta"}) {
 		t.Fatalf("handles when the resumed run started = %+v", items)
@@ -266,7 +289,7 @@ func TestRemoteResumeOmittedTagsArePreflightedForTheHandle(t *testing.T) {
 	}
 	finishNext(t, p, 1, "more found")
 	waited := f.asyncCall(t, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
-	if !strings.Contains(waited, `"state":"done"`) || !strings.Contains(waited, `"tags":["alpha","beta"]`) {
+	if !strings.Contains(waited, "== "+id+" done") || !strings.Contains(waited, "more found") || strings.Contains(waited, "tags") {
 		t.Fatalf("wait:\n%s", waited)
 	}
 }
@@ -280,12 +303,12 @@ func TestRemoteInlineResumeOmittedTagsHasNoPreflight(t *testing.T) {
 	inline := newSyncRemoteTool(t, f)
 	before := len(p.wire.all())
 	finishNext(t, p, 1, "more found")
-	out, err := execToolText(inline, context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": source, "block_ms": json.Number("5000")}, remoteCaller)
+	res, err := inline.ExecuteResult(context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": source, "block_ms": json.Number("5000")}, f.callerContext(remoteCaller))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if informationValue(out, "tags") != `["alpha"]` {
-		t.Fatalf("inline resume result:\n%s", out)
+	if !reflect.DeepEqual(res.Meta.Tags, []string{"alpha"}) || res.Error != "" || res.Body != "more found" {
+		t.Fatalf("inline resume result (meta %+v): %+v", res.Meta, res)
 	}
 	if sent := p.wire.all()[before:]; len(sent) == 0 || sent[0].method != http.MethodPost {
 		t.Fatalf("an inline resume read before its start: %+v", sent)
@@ -301,9 +324,9 @@ func TestRemoteResumePreflightNotFoundContinuesUntagged(t *testing.T) {
 	atStart := make(chan []asyncmgr.ListItem, 1)
 	p.backend.onSubagentStart = func() { atStart <- f.handles() }
 	finishNext(t, p, 0, "more found")
-	out := f.resumeRemote(t, 5000)
-	if informationValue(out, "tags") != `["kept"]` || !strings.Contains(out, "finished") {
-		t.Fatalf("resume result:\n%s", out)
+	out, meta := f.resumeRemoteMeta(t, 5000)
+	if !reflect.DeepEqual(meta.Tags, []string{"kept"}) || !strings.HasSuffix(out, "\nmore found") || meta.State != subagentRunDone {
+		t.Fatalf("resume result (meta %+v):\n%s", meta, out)
 	}
 	if items := <-atStart; len(items) != 1 || items[0].Tags != nil {
 		t.Fatalf("handles when the resumed run started = %+v", items)
@@ -341,13 +364,13 @@ func TestRemoteResumePreflightFailureRefusesBeforeAnyWork(t *testing.T) {
 // sent as a literal [] rather than null.
 func TestRemoteResumeExplicitTagsReplaceOrClear(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		tags  []any
-		body  string
-		want  []string
-		shown string
+		name      string
+		tags      []any
+		body      string
+		want      []string
+		shownTags []string
 	}{
-		{name: "replace", tags: []any{"Gamma"}, body: `["gamma"]`, want: []string{"gamma"}, shown: `["gamma"]`},
+		{name: "replace", tags: []any{"Gamma"}, body: `["gamma"]`, want: []string{"gamma"}, shownTags: []string{"gamma"}},
 		{name: "clear", tags: []any{}, body: `[]`, want: []string{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -358,9 +381,9 @@ func TestRemoteResumeExplicitTagsReplaceOrClear(t *testing.T) {
 			p.backend.onSubagentStart = func() { atStart <- f.handles() }
 			before := len(p.wire.all())
 			finishNext(t, p, 1, "more found")
-			out := f.call(t, map[string]any{"resume": source, "task": "more", "tags": test.tags, "block_ms": json.Number("5000")})
-			if informationValue(out, "tags") != test.shown || !strings.Contains(out, "finished") {
-				t.Fatalf("result:\n%s", out)
+			out, meta := f.callMeta(t, map[string]any{"resume": source, "task": "more", "tags": test.tags, "block_ms": json.Number("5000")})
+			if !reflect.DeepEqual(meta.Tags, test.shownTags) || !strings.HasSuffix(out, "\nmore found") {
+				t.Fatalf("result (meta %+v):\n%s", meta, out)
 			}
 			if sent := p.wire.all()[before:]; sent[0].method != http.MethodPost || bodyTags(t, sent[0].body) != test.body {
 				t.Fatalf("requests = %+v", sent)
@@ -434,9 +457,9 @@ func TestRemoteStoppedAndFailedResultsShowTags(t *testing.T) {
 			p := startTagsPeer(t, nil)
 			f := newTagsFixture(t, p)
 			go func() { p.backend.run(t, 0).finish(end) }()
-			out := f.call(t, map[string]any{"tags": []any{"alpha"}, "block_ms": json.Number("5000")})
-			if informationValue(out, "tags") != `["alpha"]` {
-				t.Fatalf("%s result:\n%s", name, out)
+			out, meta := f.callMeta(t, map[string]any{"tags": []any{"alpha"}, "block_ms": json.Number("5000")})
+			if !reflect.DeepEqual(meta.Tags, []string{"alpha"}) || meta.State != name {
+				t.Fatalf("%s result (meta %+v):\n%s", name, meta, out)
 			}
 		})
 	}
@@ -446,5 +469,5 @@ func TestRemoteStoppedAndFailedResultsShowTags(t *testing.T) {
 // newTagsFixture is a sub-agent fixture on the tags peer with tag limits set, as configuration does.
 func newTagsFixture(t *testing.T, p *tagsPeer) *remoteSubagentFixture {
 	t.Helper()
-	return newRemoteSubagentFixtureOn(t, p.peer, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags, s.MaxTagChars = 4, 20 })
+	return newRemoteSubagentFixtureOn(t, p.peer, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags, s.MaxTagChars = 4, 20 }).v2()
 }

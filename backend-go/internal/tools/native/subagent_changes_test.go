@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -25,12 +26,12 @@ func changesLauncher(files ...string) *fakeLauncher {
 func TestSubagentResultListsTheFilesAWriterChanged(t *testing.T) {
 	settings := writeSettings(writerAgent("fixer", "read", "exec"))
 	settings.ChangedFilesMax = 100
-	catalog, _ := buildSubagentCatalog(t, settings, changesLauncher("src/a.go", "src/b.go", "src/a.go"), readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, changesLauncher("src/a.go", "src/b.go", "src/a.go"), readOnlyTool("read"), writeTool("exec"))
 	out := subagentCall(t, catalog, `{"task":"fix"}`)
-	if !strings.Contains(out, "written_files: src/a.go (created), src/b.go (created)") {
+	if head := v2HeadOf(t, out); !reflect.DeepEqual(head["changed"], []any{"src/a.go", "src/b.go"}) {
 		t.Fatalf("the finished result does not list the files once each, in order:\n%s", out)
 	}
-	if strings.Contains(out, "written_files_omitted") {
+	if strings.Contains(out, "changed_omitted") {
 		t.Fatalf("nothing was left out:\n%s", out)
 	}
 }
@@ -38,19 +39,20 @@ func TestSubagentResultListsTheFilesAWriterChanged(t *testing.T) {
 func TestSubagentResultSaysWhenAWriterChangedNoFile(t *testing.T) {
 	settings := writeSettings(writerAgent("fixer", "read", "exec"))
 	settings.ChangedFilesMax = 100
-	catalog, _ := buildSubagentCatalog(t, settings, changesLauncher(), readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, changesLauncher(), readOnlyTool("read"), writeTool("exec"))
 	out := subagentCall(t, catalog, `{"task":"fix"}`)
-	if !strings.Contains(out, "written_files: none (exec's changes are listed only with hooks.shell_changes scan)") {
-		t.Fatalf("an empty list must say so, because exec's changes need the scan:\n%s", out)
+	// v2 has no "none" note: an empty list leaves the head with the run id alone, no changed key.
+	if head := v2HeadOf(t, out); len(head) != 1 || head["run"] == nil {
+		t.Fatalf("a writer that changed no file must report a bare run head:\n%s", out)
 	}
 }
 
 func TestSubagentChangedFilesAreCappedAndTheRestCounted(t *testing.T) {
 	settings := writeSettings(writerAgent("fixer", "read", "exec"))
 	settings.ChangedFilesMax = 2
-	catalog, _ := buildSubagentCatalog(t, settings, changesLauncher("a", "b", "c", "d", "a"), readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, changesLauncher("a", "b", "c", "d", "a"), readOnlyTool("read"), writeTool("exec"))
 	out := subagentCall(t, catalog, `{"task":"fix"}`)
-	if !strings.Contains(out, "written_files: a (created), b (created)\n") || !strings.Contains(out, "written_files_omitted: 2") {
+	if head := v2HeadOf(t, out); !reflect.DeepEqual(head["changed"], []any{"a", "b"}) || head["changed_omitted"] != float64(2) {
 		t.Fatalf("two kept, two counted (a repeat of a kept file is not a new file):\n%s", out)
 	}
 }
@@ -58,15 +60,15 @@ func TestSubagentChangedFilesAreCappedAndTheRestCounted(t *testing.T) {
 func TestSubagentChangedFilesOffAndReadersSayNothing(t *testing.T) {
 	off := writeSettings(writerAgent("fixer", "read", "exec"))
 	off.ChangedFilesMax = 0
-	catalog, _ := buildSubagentCatalog(t, off, changesLauncher(), readOnlyTool("read"), writeTool("exec"))
-	if out := subagentCall(t, catalog, `{"task":"fix"}`); strings.Contains(out, "written_files") {
+	catalog, _ := buildSubagentCatalogV2(t, off, changesLauncher(), readOnlyTool("read"), writeTool("exec"))
+	if out := subagentCall(t, catalog, `{"task":"fix"}`); strings.Contains(out, `"changed`) {
 		t.Fatalf("changed_files_max 0 still printed a list:\n%s", out)
 	}
 	reader := writeSettings(writerAgent("reader", "read"))
 	reader.ChangedFilesMax = 100
 	launcher := &fakeLauncher{}
-	catalog, _ = buildSubagentCatalog(t, reader, launcher, readOnlyTool("read"), writeTool("exec"))
-	if out := subagentCall(t, catalog, `{"task":"look"}`); strings.Contains(out, "written_files") {
+	catalog, _ = buildSubagentCatalogV2(t, reader, launcher, readOnlyTool("read"), writeTool("exec"))
+	if out := subagentCall(t, catalog, `{"task":"look"}`); strings.Contains(out, `"changed`) {
 		t.Fatalf("a read-only agent printed a file list:\n%s", out)
 	}
 	if launcher.requests[0].Execution.OnFileChange != nil {
@@ -83,12 +85,12 @@ func TestSubagentCutOffWriterStillListsWhatItChanged(t *testing.T) {
 		<-ctx.Done()
 		return SubagentResult{Text: "partway", Rounds: 1}, ctx.Err()
 	}}
-	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
 	out := subagentCall(t, catalog, `{"task":"fix"}`)
-	for _, want := range []string{"subagent_timeout", "some changes may already be made", "written_files: src/half.go (created)"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("timeout result lacks %q:\n%s", want, out)
-		}
+	// v2 has no "some changes may already be made" note: the changed list in the head says it.
+	head := v2HeadOf(t, out)
+	if head["error"] != "subagent_timeout" || !reflect.DeepEqual(head["changed"], []any{"src/half.go"}) {
+		t.Errorf("a cut-off writer must name the timeout and what it changed:\n%s", out)
 	}
 }
 
@@ -170,19 +172,16 @@ func TestSubagentChangedFilesListIsCutToTheResultLimit(t *testing.T) {
 	for i := range 40 {
 		files = append(files, fmt.Sprintf("generated/%03d/%s.go", i, strings.Repeat("deep", 20)))
 	}
-	catalog, _ := buildSubagentCatalog(t, settings, changesLauncher(files...), readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, changesLauncher(files...), readOnlyTool("read"), writeTool("exec"))
 	out := subagentCall(t, catalog, `{"task":"fix"}`)
-	line := ""
-	for _, text := range strings.Split(out, "\n") {
-		if strings.HasPrefix(text, "written_files: ") {
-			line = text
-		}
+	head := v2HeadOf(t, out)
+	changed, _ := head["changed"].([]any)
+	list, _ := json.Marshal(changed)
+	if len(list) > 512 {
+		t.Fatalf("the changed list is %d bytes, over result_max_bytes 512:\n%s", len(list), out)
 	}
-	if len(line) > 512+len("written_files: ") {
-		t.Fatalf("the written_files value is %d bytes, over result_max_bytes 512:\n%s", len(line), out)
-	}
-	kept := strings.Count(line, " (created)")
-	if !strings.Contains(out, fmt.Sprintf("written_files_omitted: %d\n", 40-kept)) {
+	kept := len(changed)
+	if kept == 0 || kept == 40 || head["changed_omitted"] != float64(40-kept) {
 		t.Fatalf("the %d files the cut left out are not all counted (kept %d):\n%s", 40-kept, kept, out)
 	}
 }

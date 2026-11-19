@@ -190,6 +190,66 @@ func subagentCallWith(t *testing.T, ctx context.Context, catalog *tools.Catalog,
 	return item.Output
 }
 
+// execToolTextMeta is execToolText that also returns the result's meta.
+func execToolTextMeta(t *testing.T, tool tools.Tool, ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, tools.ToolMeta) {
+	t.Helper()
+	res, err := tool.ExecuteResult(ctx, arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Meta.V = 1
+	out, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, res.Meta.Clone()
+}
+
+// v2HeadOf decodes the JSON head (the first line) of a v2 result.
+func v2HeadOf(t *testing.T, output string) map[string]any {
+	t.Helper()
+	line, _, _ := strings.Cut(output, "\n")
+	var head map[string]any
+	if err := json.Unmarshal([]byte(line), &head); err != nil {
+		t.Fatalf("not a v2 head %q: %v\nin:\n%s", line, err, output)
+	}
+	return head
+}
+
+// buildSubagentCatalogV2 is buildSubagentCatalog with the catalog bound to the v2 result format.
+func buildSubagentCatalogV2(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
+	t.Helper()
+	catalog, tool := buildSubagentCatalog(t, settings, launcher, parent...)
+	return catalog.WithResultFormat(tools.ResultFormatV2), tool
+}
+
+// buildShortBlockSubagentCatalogV2 is buildShortBlockSubagentCatalog with the catalog bound to v2.
+func buildShortBlockSubagentCatalogV2(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
+	t.Helper()
+	catalog, tool := buildShortBlockSubagentCatalog(t, settings, launcher, parent...)
+	return catalog.WithResultFormat(tools.ResultFormatV2), tool
+}
+
+// subagentCallMeta is subagentCall under the v2 result format that also returns the call's meta.
+func subagentCallMeta(t *testing.T, catalog *tools.Catalog, arguments string) (string, tools.ToolMeta) {
+	t.Helper()
+	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_9", "name": "subagent", "arguments": arguments})
+	raw, meta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(), call, tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey, ResultFormat: tools.ResultFormatV2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item struct {
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &item); err != nil {
+		t.Fatal(err)
+	}
+	if meta == nil {
+		t.Fatalf("no meta for:\n%s", item.Output)
+	}
+	return item.Output, meta.Clone()
+}
+
 func toolNames(catalog *tools.Catalog) []string {
 	var names []string
 	for _, definition := range catalog.Definitions() {
@@ -200,15 +260,17 @@ func toolNames(catalog *tools.Catalog) []string {
 
 func TestSubagentSmallestCallRunsTheOnlyAgentAndRendersTheAnswer(t *testing.T) {
 	launcher := &fakeLauncher{}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"), readOnlyTool("grep"))
-	output := subagentCall(t, catalog, `{"task":"find the retry delay"}`)
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"), readOnlyTool("grep"))
+	output, meta := subagentCallMeta(t, catalog, `{"task":"find the retry delay"}`)
 
-	for _, want := range []string{`"status":"ok"`, "Agent explore finished", "agent: explore", "rounds: 2", "tokens: 1234", "found it"} {
-		if !strings.Contains(output, want) {
-			t.Errorf("output lacks %q:\n%s", want, output)
-		}
+	// v2: a run id head and the answer as the body; the agent, status and summary live in meta.
+	if !strings.HasPrefix(output, `{"run":"sub_`) || !strings.HasSuffix(output, "\nfound it") || strings.Contains(output, `"error"`) {
+		t.Errorf("output is not a run head over the answer:\n%s", output)
 	}
-	if strings.Contains(output, "truncated") {
+	if !meta.OK || meta.Status != tools.StatusOK || meta.State != subagentRunDone || meta.Agent != "explore" || meta.Summary != "Agent explore finished" {
+		t.Errorf("meta = %+v", meta)
+	}
+	if strings.Contains(output, "truncated") || strings.Contains(output, `"cut"`) || meta.Truncated {
 		t.Errorf("a short answer was reported as cut:\n%s", output)
 	}
 	if len(launcher.requests) != 1 {
@@ -315,21 +377,22 @@ func TestSubagentNeedsAtLeastOneToolToGiveAChild(t *testing.T) {
 
 func TestSubagentSelectsTheNamedAgentAndExplainsAMissingOrUnknownName(t *testing.T) {
 	launcher := &fakeLauncher{}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("fast"), agentNamed("deep")), launcher, readOnlyTool("read"))
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("fast"), agentNamed("deep")), launcher, readOnlyTool("read"))
 
-	output := subagentCall(t, catalog, `{"task":"x","agent":"deep"}`)
-	if !strings.Contains(output, "agent: deep") || launcher.requests[0].Agent.Name != "deep" {
-		t.Fatalf("named agent not used:\n%s", output)
+	output, meta := subagentCallMeta(t, catalog, `{"task":"x","agent":"deep"}`)
+	if meta.Agent != "deep" || !meta.OK || launcher.requests[0].Agent.Name != "deep" {
+		t.Fatalf("named agent not used (meta %+v):\n%s", meta, output)
 	}
 	// A blank agent is treated as absent, and then two agents make the call ambiguous.
 	for _, arguments := range []string{`{"task":"x"}`, `{"task":"x","agent":"  "}`} {
 		output = subagentCall(t, catalog, arguments)
-		if !strings.Contains(output, "error_code: unknown_agent") || !strings.Contains(output, "Several agents are configured") || !strings.Contains(output, "available: fast, deep") {
+		// v2 names the choices in the fix and drops the explanation the v1 summary carried.
+		if output != "{\"error\":\"unknown_agent\",\"fix\":{\"one_of\":[\"fast\",\"deep\"]}}\n" {
 			t.Errorf("%s did not explain the ambiguity:\n%s", arguments, output)
 		}
 	}
 	output = subagentCall(t, catalog, `{"task":"x","agent":"slow"}`)
-	if !strings.Contains(output, "error_code: unknown_agent") || !strings.Contains(output, `No agent named \"slow\"`) && !strings.Contains(output, `No agent named "slow"`) {
+	if output != "{\"error\":\"unknown_agent\",\"fix\":{\"one_of\":[\"fast\",\"deep\"]}}\n" {
 		t.Errorf("unknown agent not explained:\n%s", output)
 	}
 	if len(launcher.requests) != 1 {
@@ -339,9 +402,9 @@ func TestSubagentSelectsTheNamedAgentAndExplainsAMissingOrUnknownName(t *testing
 
 func TestSubagentTrimsAnAgentNameAndRejectsBadArguments(t *testing.T) {
 	launcher := &fakeLauncher{}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("fast"), agentNamed("deep")), launcher, readOnlyTool("read"))
-	if output := subagentCall(t, catalog, `{"task":"x","agent":" deep "}`); !strings.Contains(output, "agent: deep") {
-		t.Fatalf("a padded name was not trimmed:\n%s", output)
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("fast"), agentNamed("deep")), launcher, readOnlyTool("read"))
+	if output, meta := subagentCallMeta(t, catalog, `{"task":"x","agent":" deep "}`); meta.Agent != "deep" || !meta.OK {
+		t.Fatalf("a padded name was not trimmed (meta %+v):\n%s", meta, output)
 	}
 	for name, arguments := range map[string]string{
 		"extra key":   `{"task":"x","timeout":5}`,
@@ -349,13 +412,13 @@ func TestSubagentTrimsAnAgentNameAndRejectsBadArguments(t *testing.T) {
 		"not json":    `{`,
 	} {
 		output := subagentCall(t, catalog, arguments)
-		if !strings.Contains(output, "error_type: schema") && !strings.Contains(output, "validation_failed") {
+		if !strings.HasPrefix(output, `{"error":"validation_failed"`) {
 			t.Errorf("%s was not rejected by the schema:\n%s", name, output)
 		}
 	}
 	// A missing, empty or blank task is not an error: it asks for the agent list.
 	for name, arguments := range map[string]string{"missing": `{}`, "empty": `{"task":""}`, "blank": `{"task":"   "}`} {
-		if output := subagentCall(t, catalog, arguments); !strings.Contains(output, "2 agents available") {
+		if output := subagentCall(t, catalog, arguments); !strings.Contains(output, "fast") || !strings.Contains(output, "deep") || strings.Contains(output, `"error"`) {
 			t.Errorf("%s task did not list the agents:\n%s", name, output)
 		}
 	}
@@ -370,10 +433,10 @@ func TestSubagentCutsALongAnswerOnARuneBoundaryAndSaysSo(t *testing.T) {
 	}}
 	settings := subagentSettings(agentNamed("explore"))
 	settings.ResultMaxBytes = 11 // an odd limit that lands inside a two-byte rune
-	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"))
-	output := subagentCall(t, catalog, `{"task":"x"}`)
-	if !strings.Contains(output, "truncated: true") {
-		t.Fatalf("a cut answer was not flagged:\n%s", output)
+	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"))
+	output, meta := subagentCallMeta(t, catalog, `{"task":"x"}`)
+	if !strings.Contains(output, `"cut":true`) || !meta.Truncated {
+		t.Fatalf("a cut answer was not flagged (meta truncated %v):\n%s", meta.Truncated, output)
 	}
 	if !strings.Contains(output, strings.Repeat("é", 5)) || strings.Contains(output, strings.Repeat("é", 6)) {
 		t.Fatalf("answer was not cut to 5 whole runes (10 of 11 bytes):\n%s", output)
@@ -387,10 +450,10 @@ func TestSubagentReportsAFailedChildWithABoundedReasonAndNoRawBody(t *testing.T)
 	launcher := &fakeLauncher{run: func(context.Context, SubagentRequest) (SubagentResult, error) {
 		return SubagentResult{}, errors.New("POST /v1/responses: 500 " + strings.Repeat("secret-body ", 200))
 	}}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
-	output := subagentCall(t, catalog, `{"task":"x"}`)
-	if !strings.Contains(output, "error_code: subagent_failed") || !strings.Contains(output, "Agent explore failed: POST /v1/responses: 500") {
-		t.Fatalf("failure not reported:\n%s", output)
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
+	output, meta := subagentCallMeta(t, catalog, `{"task":"x"}`)
+	if !strings.HasPrefix(output, `{"error":"subagent_failed","msg":"POST /v1/responses: 500`) || meta.OK || meta.Code != "subagent_failed" || meta.Status != tools.StatusError {
+		t.Fatalf("failure not reported (meta %+v):\n%s", meta, output)
 	}
 	if len(output) > 1200 {
 		t.Fatalf("the failure text was not bounded: %d bytes", len(output))
@@ -404,12 +467,11 @@ func TestSubagentEmptyAnswerIsAnErrorWithTheUsage(t *testing.T) {
 	launcher := &fakeLauncher{run: func(context.Context, SubagentRequest) (SubagentResult, error) {
 		return SubagentResult{Text: " \n ", Rounds: 3, Tokens: 77}, nil
 	}}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
-	output := subagentCall(t, catalog, `{"task":"x"}`)
-	for _, want := range []string{"error_code: subagent_empty_result", "rounds: 3", "tokens: 77"} {
-		if !strings.Contains(output, want) {
-			t.Errorf("output lacks %q:\n%s", want, output)
-		}
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
+	output, meta := subagentCallMeta(t, catalog, `{"task":"x"}`)
+	// v2 carries the code in the head; the usage (rounds, tokens) is a v1-only report.
+	if !strings.HasPrefix(output, `{"error":"subagent_empty_result","run":"sub_`) || meta.OK || meta.Code != "subagent_empty_result" || meta.State != subagentRunDone {
+		t.Errorf("empty answer not reported (meta %+v):\n%s", meta, output)
 	}
 }
 
@@ -425,11 +487,11 @@ func TestSubagentTimeoutIsReportedAsATimeoutNotAFailure(t *testing.T) {
 			return SubagentResult{}, errors.New("the child's context never ended")
 		}
 	}}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agent), launcher, readOnlyTool("read"))
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agent), launcher, readOnlyTool("read"))
 	started := time.Now()
-	output := subagentCall(t, catalog, `{"task":"x"}`)
-	if !strings.Contains(output, "error_code: subagent_timeout") || !strings.Contains(output, "did not finish within 20 ms") {
-		t.Fatalf("timeout not reported:\n%s", output)
+	output, meta := subagentCallMeta(t, catalog, `{"task":"x"}`)
+	if !strings.HasPrefix(output, `{"error":"subagent_timeout","retry":true,"run":"sub_`) || meta.State != subagentRunTimedOut || meta.Summary != "Agent slow did not finish within 20 ms" {
+		t.Fatalf("timeout not reported (meta %+v):\n%s", meta, output)
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("the call took %v for a 20 ms timeout", elapsed)
@@ -558,9 +620,9 @@ func TestSubagentWaitingForASlotEndsWhenTheParentStops(t *testing.T) {
 }
 
 func TestSubagentWithoutALauncherAnswersThatRunsAreUnavailable(t *testing.T) {
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), nil, readOnlyTool("read"))
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), nil, readOnlyTool("read"))
 	output := subagentCall(t, catalog, `{"task":"x"}`)
-	if !strings.Contains(output, "error_code: subagent_unavailable") {
+	if !strings.HasPrefix(output, `{"error":"subagent_unavailable"`) {
 		t.Fatalf("output:\n%s", output)
 	}
 }
@@ -1046,12 +1108,15 @@ func TestSubagentCallWithoutATaskListsEveryAgentWithItsDescription(t *testing.T)
 	for _, name := range []string{"one", "two", "three"} {
 		many = append(many, describedAgent(name, "Does "+name+".\nSecond line."))
 	}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(many...), launcher, readOnlyTool("read"))
-	output := subagentCall(t, catalog, `{}`)
-	for _, want := range []string{`"status":"ok"`, "3 agents available", "agents: 3", "one: Does one. Second line.", "three: Does three. Second line."} {
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(many...), launcher, readOnlyTool("read"))
+	output, meta := subagentCallMeta(t, catalog, `{}`)
+	for _, want := range []string{"one: Does one. Second line.", "two: Does two. Second line.", "three: Does three. Second line."} {
 		if !strings.Contains(output, want) {
 			t.Errorf("list result lacks %q:\n%s", want, output)
 		}
+	}
+	if !strings.HasPrefix(output, "{}\n") || !meta.OK || meta.Status != tools.StatusOK {
+		t.Errorf("list is not an ok result with an empty head (meta %+v):\n%s", meta, output)
 	}
 	if len(launcher.requests) != 0 {
 		t.Fatalf("listing started %d children", len(launcher.requests))
@@ -1090,14 +1155,14 @@ func TestSubagentWithZeroAgentsExplainsHowToCreateOne(t *testing.T) {
 	launcher := &fakeLauncher{}
 	settings := subagentSettings()
 	settings.ConfiguredAgentDirs = []string{"/proj/.jad/subagents", "/shared/agents"}
-	catalog, tool := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"))
+	catalog, tool := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"))
 	for _, want := range []string{"No agents are configured", "/proj/.jad/subagents or /shared/agents", "agent.json", "next message"} {
 		if !strings.Contains(tool.Definition.Description, want) {
 			t.Errorf("description lacks %q:\n%s", want, tool.Definition.Description)
 		}
 	}
 	list := subagentCall(t, catalog, `{}`)
-	for _, want := range []string{`"status":"ok"`, "0 agents available", "No agents are configured", "/proj/.jad/subagents"} {
+	for _, want := range []string{"No agents are configured", "/proj/.jad/subagents"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("list lacks %q:\n%s", want, list)
 		}
@@ -1126,11 +1191,11 @@ func TestSubagentWithZeroAgentsAndNoFolderSaysToDefineOneInline(t *testing.T) {
 
 func TestSubagentListWorksWhereChildrenCannotRun(t *testing.T) {
 	// No launcher: a task answers "unavailable", but the list needs no launcher.
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(describedAgent("a", "Does a.")), nil, readOnlyTool("read"))
-	if output := subagentCall(t, catalog, `{}`); !strings.Contains(output, "1 agent available") || !strings.Contains(output, "a: Does a.") {
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(describedAgent("a", "Does a.")), nil, readOnlyTool("read"))
+	if output := subagentCall(t, catalog, `{}`); !strings.HasPrefix(output, "{}\n") || !strings.Contains(output, "a: Does a.") {
 		t.Fatalf("list without a launcher:\n%s", output)
 	}
-	if output := subagentCall(t, catalog, `{"task":"x"}`); !strings.Contains(output, "subagent_unavailable") {
+	if output := subagentCall(t, catalog, `{"task":"x"}`); !strings.HasPrefix(output, `{"error":"subagent_unavailable"`) {
 		t.Fatalf("task without a launcher:\n%s", output)
 	}
 }
@@ -1138,8 +1203,8 @@ func TestSubagentListWorksWhereChildrenCannotRun(t *testing.T) {
 func TestSubagentListIsCutAtTheResultLimit(t *testing.T) {
 	settings := subagentSettings(describedAgent("alpha", strings.Repeat("d", 100)), describedAgent("beta", strings.Repeat("e", 100)))
 	settings.ResultMaxBytes = 60
-	catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{}, readOnlyTool("read"))
-	if output := subagentCall(t, catalog, `{}`); !strings.Contains(output, "truncated: true") {
+	catalog, _ := buildSubagentCatalogV2(t, settings, &fakeLauncher{}, readOnlyTool("read"))
+	if output := subagentCall(t, catalog, `{}`); !strings.HasPrefix(output, `{"cut":true}`) {
 		t.Fatalf("a long list was not marked truncated:\n%s", output)
 	}
 }

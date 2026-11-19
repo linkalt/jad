@@ -119,7 +119,7 @@ func TestIsolatedAgentWorksInAWorktreeAndReturnsABranch(t *testing.T) {
 	child := &worktreeChild{executions: make(chan tools.ExecutionContext, 1), policy: policy, files: map[string]string{"a.txt": "changed\n", "new.txt": "new\n", "keep/secret.txt": "stolen\n"}}
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
-	catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{run: child.run}, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, &fakeLauncher{run: child.run}, readOnlyTool("read"), writeTool("exec"))
 
 	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"fix it","block_ms":3000}`)
 	execution := <-child.executions
@@ -127,11 +127,19 @@ func TestIsolatedAgentWorksInAWorktreeAndReturnsABranch(t *testing.T) {
 		t.Fatalf("child root %q, origin %q", execution.WorkspaceRoot, execution.WorkspaceOrigin)
 	}
 	head := strings.TrimSpace(gitCommand(t, repo, "rev-parse", "HEAD"))
-	for _, want := range []string{"worktree_branch: jad/sub_", "worktree_changes: 2 files changed", "git merge jad/sub_", "path_denied",
-		"worktree_target: " + head, "worktree_conflicts: none (it merges cleanly into HEAD " + head[:12] + ")"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("result lacks %q:\n%s", want, out)
-		}
+	// v2 folds the worktree outcome into one head object (the v1 merge hint is not part of it).
+	worktree, _ := v2HeadOf(t, out)["worktree"].(map[string]any)
+	if branch, _ := worktree["branch"].(string); !strings.HasPrefix(branch, "jad/sub_") {
+		t.Fatalf("result lacks the branch:\n%s", out)
+	}
+	if stat, _ := worktree["stat"].(string); !strings.HasPrefix(stat, "2 files changed") {
+		t.Fatalf("result lacks the change stat:\n%s", out)
+	}
+	if worktree["target"] != head || worktree["conflicts"] != "none (it merges cleanly into HEAD "+head[:12]+")" {
+		t.Fatalf("result lacks the merge target or conflicts:\n%s", out)
+	}
+	if !strings.Contains(out, "path_denied") {
+		t.Fatalf("result lacks the denied path:\n%s", out)
 	}
 	// The session's files are as they were, and the worktree folder is gone.
 	if data, _ := os.ReadFile(filepath.Join(repo, "a.txt")); string(data) != "a\n" {
@@ -179,10 +187,11 @@ func TestIsolatedRunThatChangesNothingLeavesNoBranch(t *testing.T) {
 	child := &worktreeChild{executions: make(chan tools.ExecutionContext, 1), policy: sessionfs.NativePathPolicy{}}
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
-	catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{run: child.run}, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, &fakeLauncher{run: child.run}, readOnlyTool("read"), writeTool("exec"))
 	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"look","block_ms":3000}`)
 	<-child.executions
-	if !strings.Contains(out, "worktree_changes: none (its worktree and branch were removed)") {
+	// A run that changed nothing has no worktree key in v2: its worktree and branch were removed.
+	if head := v2HeadOf(t, out); len(head) != 1 || head["run"] == nil {
 		t.Fatalf("result:\n%s", out)
 	}
 	if branches := gitCommand(t, repo, "branch", "--list", "jad/*"); branches != "" {
@@ -199,7 +208,7 @@ func TestIsolatedRunOutsideARepositoryFails(t *testing.T) {
 	launcher := &fakeLauncher{}
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
-	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
 	out := worktreeCall(t, catalog, t.TempDir(), `{"agent":"fixer","task":"x","block_ms":3000}`)
 	if !strings.Contains(out, "subagent_failed") || !strings.Contains(out, "not inside a git repository") || len(launcher.requests) != 0 {
 		t.Fatalf("result (launches %d):\n%s", len(launcher.requests), out)
@@ -225,7 +234,7 @@ func TestIsolatedResumeStartsFromTheRunsBranch(t *testing.T) {
 	}}
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
-	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
 	first := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"one","block_ms":3000}`)
 	<-child.executions
 	run := runIDOf(t, first)
@@ -235,7 +244,9 @@ func TestIsolatedResumeStartsFromTheRunsBranch(t *testing.T) {
 	if seen != "first\n" {
 		t.Fatalf("the resumed run saw a.txt = %q, want the first run's change\n%s", seen, second)
 	}
-	if !strings.Contains(second, "worktree_changes: 1 file changed") || !strings.Contains(second, "resumed_from: "+run) {
+	secondHead := v2HeadOf(t, second)
+	secondTree, _ := secondHead["worktree"].(map[string]any)
+	if stat, _ := secondTree["stat"].(string); !strings.HasPrefix(stat, "1 file changed") || secondHead["resumed_from"] != run {
 		t.Fatalf("second result:\n%s", second)
 	}
 }
@@ -277,9 +288,9 @@ func TestIsolatedRunIsAHandleAndItsWaitNamesTheBranch(t *testing.T) {
 	}}
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
-	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
 	started := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"later","block_ms":0}`)
-	if !strings.Contains(started, "is still running") || strings.Contains(started, "goes on after this turn ends") {
+	if !strings.HasPrefix(started, `{"run":"sub_`) || !strings.Contains(started, "running") {
 		t.Fatalf("start:\n%s", started)
 	}
 	close(release)

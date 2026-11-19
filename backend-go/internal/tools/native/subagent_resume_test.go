@@ -12,6 +12,13 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
+// persistedCatalogV2 is persistedCatalog with the catalog bound to the v2 result format.
+func persistedCatalogV2(t *testing.T, dir string, launcher SubagentLauncher, keep int) (*tools.Catalog, *SubagentManager) {
+	t.Helper()
+	catalog, manager := persistedCatalog(t, dir, launcher, keep)
+	return catalog.WithResultFormat(tools.ResultFormatV2), manager
+}
+
 // finishedSource runs one task to its end under owner and returns the id of the finished run.
 func finishedSource(t *testing.T, catalog *tools.Catalog, manager *SubagentManager, owner string) string {
 	t.Helper()
@@ -26,7 +33,7 @@ func resumeCall(t *testing.T, catalog *tools.Catalog, owner, arguments string) s
 
 func TestResumeOfAnUnknownOrOtherOwnersRunIsUnknown(t *testing.T) {
 	root := t.TempDir()
-	catalog, manager := persistedCatalog(t, root, &fakeLauncher{}, 10)
+	catalog, manager := persistedCatalogV2(t, root, &fakeLauncher{}, 10)
 	id := finishedSource(t, catalog, manager, testSessionKey)
 	for name, args := range map[string]string{
 		"unknown id":       `{"resume":"sub_ffffffff","task":"more"}`,
@@ -38,7 +45,7 @@ func TestResumeOfAnUnknownOrOtherOwnersRunIsUnknown(t *testing.T) {
 				owner = "someone-else"
 			}
 			out := resumeCall(t, catalog, owner, args)
-			if !strings.Contains(out, "error_code: unknown_run") {
+			if !strings.HasPrefix(out, `{"error":"unknown_run"`) {
 				t.Fatalf("output = %s, want unknown_run", out)
 			}
 		})
@@ -50,12 +57,12 @@ func TestResumeOfAnUnknownOrOtherOwnersRunIsUnknown(t *testing.T) {
 func TestResumeMustBeAString(t *testing.T) {
 	root := t.TempDir()
 	launched := 0
-	catalog, _ := persistedCatalog(t, root, &fakeLauncher{run: func(context.Context, SubagentRequest) (SubagentResult, error) {
+	catalog, _ := persistedCatalogV2(t, root, &fakeLauncher{run: func(context.Context, SubagentRequest) (SubagentResult, error) {
 		launched++
 		return SubagentResult{Text: "unreachable"}, nil
 	}}, 10)
 	out := resumeCall(t, catalog, testSessionKey, `{"resume":5,"task":"more"}`)
-	if !strings.Contains(out, "Invalid arguments for subagent") {
+	if !strings.HasPrefix(out, `{"error":"validation_failed"`) || !strings.Contains(out, "resume") {
 		t.Fatalf("output = %s, want a schema rejection", out)
 	}
 	if launched != 0 {
@@ -81,14 +88,14 @@ func transcribingLauncher(t *testing.T, root string) *fakeLauncher {
 
 func TestResumeLeavesTheSourceRunUnchanged(t *testing.T) {
 	root := t.TempDir()
-	catalog, manager := persistedCatalog(t, root, transcribingLauncher(t, root), 10)
+	catalog, manager := persistedCatalogV2(t, root, transcribingLauncher(t, root), 10)
 	id := finishedSource(t, catalog, manager, testSessionKey)
 	before, err := os.ReadFile(filepath.Join(manifestDirOf(root), id+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more"}`)
-	if !strings.Contains(out, "resumed_from: "+id) {
+	if v2HeadOf(t, out)["resumed_from"] != id {
 		t.Fatalf("result does not name the source run:\n%s", out)
 	}
 	after, err := os.ReadFile(filepath.Join(manifestDirOf(root), id+".json"))
@@ -126,28 +133,28 @@ func TestResumeRefusesARunThatIsNotFinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := catalogWithAsync(t, host, parent, tool)
+	catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
 	out := subagentCallAs(t, catalog, testSessionKey, `{"task":"slow","block_ms":5}`)
 	id := runIDOf(t, out)
 	if state := manager.byID(id).view().state; state != subagentRunRunning {
 		t.Fatalf("source state = %q, want running", state)
 	}
 	got := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more"}`)
-	if !strings.Contains(got, "resume_active") || !strings.Contains(got, "still running") {
+	if !strings.HasPrefix(got, `{"error":"resume_active"`) {
 		t.Fatalf("a running source was not refused:\n%s", got)
 	}
 }
 
 func TestResumeRefusesAnAgentThatIsNotTheSourcesAndInheritsWhenOmitted(t *testing.T) {
 	root := t.TempDir()
-	catalog, manager := persistedCatalog(t, root, transcribingLauncher(t, root), 10)
+	catalog, manager := persistedCatalogV2(t, root, transcribingLauncher(t, root), 10)
 	id := finishedSource(t, catalog, manager, testSessionKey)
 	mismatch := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more","agent":"other"}`)
 	if !strings.Contains(mismatch, "resume_agent_mismatch") {
 		t.Fatalf("a different agent was not refused:\n%s", mismatch)
 	}
 	inherited := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more"}`)
-	if !strings.Contains(inherited, "resumed_from: "+id) {
+	if v2HeadOf(t, inherited)["resumed_from"] != id {
 		t.Fatalf("omitting agent did not inherit the source's agent:\n%s", inherited)
 	}
 }
@@ -169,13 +176,13 @@ func TestResumeRefusesASourceWithAnUnansweredToolCall(t *testing.T) {
 
 func TestResumeRefusesAMissingTranscriptAndSaysItIsGone(t *testing.T) {
 	root := t.TempDir()
-	catalog, manager := persistedCatalog(t, root, transcribingLauncher(t, root), 10)
+	catalog, manager := persistedCatalogV2(t, root, transcribingLauncher(t, root), 10)
 	id := finishedSource(t, catalog, manager, testSessionKey)
 	if err := os.RemoveAll(manifestOf(t, root, id).Dir); err != nil {
 		t.Fatal(err)
 	}
 	got := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more"}`)
-	if !strings.Contains(got, "unknown_run") || !strings.Contains(got, "is gone") {
+	if !strings.HasPrefix(got, `{"error":"unknown_run"`) {
 		t.Fatalf("a missing transcript was not refused as gone:\n%s", got)
 	}
 }
@@ -207,9 +214,9 @@ func TestResumeRefusesALostRun(t *testing.T) {
 	first := catalogWithAsync(t, host, parent, firstTool)
 	id := runIDOf(t, subagentCallAs(t, first, testSessionKey, `{"task":"slow","block_ms":5}`))
 	// The server dies here: the manifest still says running. The restart reads it as lost.
-	catalog, _ := persistedCatalog(t, root, &fakeLauncher{}, 10)
+	catalog, _ := persistedCatalogV2(t, root, &fakeLauncher{}, 10)
 	got := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more"}`)
-	if !strings.Contains(got, "resume_lost") || !strings.Contains(got, "cannot be resumed") {
+	if !strings.HasPrefix(got, `{"error":"resume_lost"`) {
 		t.Fatalf("a lost run was not refused:\n%s", got)
 	}
 }
@@ -248,14 +255,14 @@ func TestResumedRunIsAnAsyncHandleAndWaitStatusStopWorkOnIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := catalogWithAsync(t, host, parent, tool)
+	catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	// The source has ended; only the resumed run is held until its handle is in hand.
 	open := holdUntilHandle(t, launcher)
 	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","block_ms":0}`)
 	resumed := runIDOf(t, out)
 	open()
-	if !strings.Contains(out, "resumed_from: "+source) {
+	if v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("result lacks resumed_from:\n%s", out)
 	}
 	if got := manager.byID(resumed); got == nil || got.resumedFrom != source {
@@ -353,7 +360,7 @@ func TestResumedLocalRunAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := catalogWithAsync(t, host, parent, tool)
+	catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	// The source was written under another agent definition, so the resume carries a config note.
 	manager.byID(source).config = "an older definition"
@@ -366,7 +373,7 @@ func TestResumedLocalRunAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
 	if !strings.Contains(waited, resumed) {
 		t.Fatalf("the async wait does not report the resumed run %s:\n%s", resumed, waited)
 	}
-	for _, want := range []string{`"resumed_from":"` + source + `"`, `"config_note":"The agent definition changed`} {
+	for _, want := range []string{"resumed_from: " + source + "\n", "config_note: The agent definition changed"} {
 		if !strings.Contains(waited, want) {
 			t.Fatalf("the async wait of a resumed local run lacks %s:\n%s", want, waited)
 		}

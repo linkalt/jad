@@ -47,7 +47,18 @@ func TestChildGetsAsyncOnlyWhenItsToolsListNamesIt(t *testing.T) {
 	}
 }
 
-var exitSevenPattern = regexp.MustCompile(`"code":"7"`)
+// exitSevenPattern is a v2 async signal line of a run that exited with code 7.
+var exitSevenPattern = regexp.MustCompile(`== exec_[0-9a-f]+ done \(7\)`)
+
+// execRunIDV2 is the exec run id in the head of a v2 result.
+func execRunIDV2(t *testing.T, result string) string {
+	t.Helper()
+	id, _ := v2HeadOf(t, result)["run"].(string)
+	if !execRunID.MatchString(id) {
+		t.Fatalf("no exec run id in:\n%s", result)
+	}
+	return id
+}
 
 // A child with exec and async starts a program with a short block, waits for it with its
 // own async tool and reads the exit code; its async tool never sees or stops a handle of
@@ -77,12 +88,12 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 	manager := NewSubagentManager()
 
 	const parentKey = "sess|a"
-	parentExec := tools.ExecutionContext{CallID: "p", WorkspaceRoot: dir, SessionDir: dir, SessionKey: parentKey}
+	parentExec := tools.ExecutionContext{CallID: "p", WorkspaceRoot: dir, SessionDir: dir, SessionKey: parentKey, ResultFormat: tools.ResultFormatV2}
 	out, err := execToolText(process, context.Background(), map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}, parentExec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parentProcess := execRunIDOf(t, out)
+	parentProcess := execRunIDV2(t, out)
 
 	var ids struct{ finished, stopped, left, run string }
 	var failures []string
@@ -92,6 +103,7 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 	launcher := &fakeLauncher{run: func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 		exec := request.Execution
 		exec.CallID = "c"
+		exec.ResultFormat = tools.ResultFormatV2
 		exec.WorkspaceRoot = dir
 		exec.SessionDir = dir
 		ids.run = exec.ProcessOwner
@@ -113,12 +125,12 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 			}
 			return result
 		}
-		ids.finished = execRunIDOf(t, call(process, map[string]any{"lang": "bash", "code": "sleep 0.3; exit 7", "block_ms": json.Number("50")}))
+		ids.finished = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 0.3; exit 7", "block_ms": json.Number("50")}))
 		if got := call(async, map[string]any{"action": "wait", "wait_ms": json.Number("5000")}); !exitSevenPattern.MatchString(got) || !strings.Contains(got, ids.finished) {
 			fail("child wait did not give the exit code", got)
 		}
-		ids.stopped = execRunIDOf(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}))
-		ids.left = execRunIDOf(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}))
+		ids.stopped = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}))
+		ids.left = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}))
 		listed := call(async, map[string]any{"action": "list"})
 		if !strings.Contains(listed, ids.stopped) || !strings.Contains(listed, ids.left) || strings.Contains(listed, parentProcess) {
 			fail("child list must hold its own handles only", listed)
@@ -129,7 +141,7 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 				fail("child "+action+" of the parent's handle must be not found", got)
 			}
 		}
-		if got := call(async, map[string]any{"action": "stop", "id": ids.stopped}); !strings.Contains(got, ids.stopped) {
+		if got := call(async, map[string]any{"action": "stop", "id": ids.stopped}); !strings.HasPrefix(got, `{"state":"stopped"`) {
 			fail("child stop of its own handle", got)
 		}
 		return SubagentResult{Text: "done", Rounds: 1, Tokens: 1}, nil

@@ -107,7 +107,7 @@ func TestSubagentTagsSchemaAllChoices(t *testing.T) {
 }
 
 func TestSubagentTagsRuntimeRefusesBeforeAnyWork(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags = 1; s.MaxTagChars = 2 })
+	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags = 1; s.MaxTagChars = 2 }).v2()
 	var requests atomic.Int32
 	f.peer.handler.mu.Lock()
 	next := f.peer.handler.next
@@ -130,9 +130,9 @@ func TestSubagentTagsRuntimeRefusesBeforeAnyWork(t *testing.T) {
 						args["resume"] = "peer/rr_0123456789abcdef"
 					}
 				}
-				out, err := execToolText(f.tool, context.Background(), args, remoteCaller)
-				if err != nil || !strings.Contains(out, "invalid_tags") || !strings.Contains(out, "invalid_input") {
-					t.Fatalf("%s: %q %v", raw, out, err)
+				out, meta := execToolTextMeta(t, f.tool, context.Background(), args, f.callerContext(remoteCaller))
+				if !strings.HasPrefix(out, `{"error":"invalid_tags"`) || meta.Code != "invalid_tags" || meta.Status != tools.StatusInvalidInput {
+					t.Fatalf("%s: %q (meta %+v)", raw, out, meta)
 				}
 			}
 		})

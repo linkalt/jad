@@ -60,6 +60,21 @@ func nestingFixtureOn(t *testing.T, host *AsyncHost, settings sessionfs.NativeSu
 	return catalog, manager, host
 }
 
+// nestingFixtureV2 is nestingFixture with the owner's catalog bound to the v2 result format; its
+// children are called through childCallV2.
+func nestingFixtureV2(t *testing.T, settings sessionfs.NativeSubagentSettings, behaviours map[string]nestedBehaviour) (*tools.Catalog, *SubagentManager, *AsyncHost) {
+	t.Helper()
+	catalog, manager, host := nestingFixture(t, settings, behaviours)
+	return catalog.WithResultFormat(tools.ResultFormatV2), manager, host
+}
+
+// childCallV2 is childCall rendered under the v2 result format.
+func childCallV2(t *testing.T, ctx context.Context, request SubagentRequest, name, arguments string) string {
+	t.Helper()
+	request.Execution.ResultFormat = tools.ResultFormatV2
+	return childCall(t, ctx, request, name, arguments)
+}
+
 // childCall calls a tool of a child's own catalog the way the child's runner does.
 func childCall(t *testing.T, ctx context.Context, request SubagentRequest, name, arguments string) string {
 	t.Helper()
@@ -91,14 +106,14 @@ func holdUntilCancelled(cancelled *atomic.Int64) nestedBehaviour {
 func TestNestedStartIsRefusedBeyondMaxDepth(t *testing.T) {
 	var midSaw, midGate, bossSaw string
 	var owner *tools.Catalog
-	catalog, _, _ := nestingFixture(t, nestingSettings(nestingAgent("boss", "read", "subagent"), nestingAgent("mid", "read", "subagent"), nestingAgent("leaf", "read")),
+	catalog, _, _ := nestingFixtureV2(t, nestingSettings(nestingAgent("boss", "read", "subagent"), nestingAgent("mid", "read", "subagent"), nestingAgent("leaf", "read")),
 		map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-				bossSaw = childCall(t, ctx, request, "subagent", `{"task":"go on","agent":"mid"}`)
+				bossSaw = childCallV2(t, ctx, request, "subagent", `{"task":"go on","agent":"mid"}`)
 				return SubagentResult{Text: "boss done"}, nil
 			},
 			"mid": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-				midSaw = childCall(t, ctx, request, "subagent", `{"task":"go on","agent":"leaf"}`)
+				midSaw = childCallV2(t, ctx, request, "subagent", `{"task":"go on","agent":"leaf"}`)
 				// The tool is hidden at the deepest level; the depth check is the gate behind it.
 				call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "gate", "name": "subagent", "arguments": `{"task":"go on","agent":"leaf"}`})
 				raw, err := owner.ExecuteFunctionCall(ctx, call, request.Execution)
@@ -113,13 +128,13 @@ func TestNestedStartIsRefusedBeyondMaxDepth(t *testing.T) {
 			},
 		})
 	owner = catalog
-	if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.Contains(out, "Agent boss finished") {
+	if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.HasPrefix(out, `{"run":"sub_`) || !strings.HasSuffix(out, "\nboss done") {
 		t.Fatalf("boss: %s", out)
 	}
-	if !strings.Contains(bossSaw, "Agent mid finished") {
+	if !strings.HasPrefix(bossSaw, `{"run":"sub_`) || !strings.HasSuffix(bossSaw, "\nmid done") {
 		t.Errorf("a child at depth 1 could not start a child at depth 2: %s", bossSaw)
 	}
-	if strings.Contains(midSaw, "Agent leaf finished") || !strings.Contains(midSaw, "unknown_tool") {
+	if strings.HasPrefix(midSaw, `{"run":"sub_`) || !strings.Contains(midSaw, "unknown_tool") {
 		t.Errorf("a child at depth 2 was offered the subagent tool or started a third level: %s", midSaw)
 	}
 	if !strings.Contains(midGate, "subagent_depth_exceeded") {
@@ -141,21 +156,21 @@ func TestNestedStartsAreBoundedPerRootAndPerSessionAndNeverQueue(t *testing.T) {
 			var outputs []string
 			settings := nestingSettings(nestingAgent("boss", "read", "subagent", "async"), nestingAgent("leaf", "read"))
 			tc.tune(&settings)
-			catalog, manager, _ := nestingFixture(t, settings, map[string]nestedBehaviour{
+			catalog, manager, _ := nestingFixtureV2(t, settings, map[string]nestedBehaviour{
 				"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 					for range 3 {
-						outputs = append(outputs, childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
+						outputs = append(outputs, childCallV2(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
 					}
 					return SubagentResult{Text: "started"}, nil
 				},
 				"leaf": holdUntilCancelled(nil),
 			})
-			if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.Contains(out, "Agent boss finished") {
+			if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.HasPrefix(out, `{"run":"sub_`) || !strings.HasSuffix(out, "\nstarted") {
 				t.Fatalf("boss: %s", out)
 			}
 			started, refused := 0, ""
 			for _, out := range outputs {
-				if strings.Contains(out, "is still running") {
+				if strings.HasPrefix(out, `{"run":"sub_`) && !strings.Contains(out, `"error"`) {
 					started++
 				} else if refused == "" {
 					refused = out

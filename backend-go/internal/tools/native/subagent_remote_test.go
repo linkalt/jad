@@ -41,6 +41,13 @@ type remoteSubagentFixture struct {
 	async   tools.Tool
 	local   *fakeLauncher
 	manager *SubagentManager
+	format  tools.ResultFormat // the result format start, asyncCall and resumeRemote render under; "" is the default
+}
+
+// v2 makes the fixture render every call under the v2 result format.
+func (f *remoteSubagentFixture) v2() *remoteSubagentFixture {
+	f.format = tools.ResultFormatV2
+	return f
 }
 
 func newRemoteSubagentFixture(t *testing.T, grant string, mutate func(*sessionfs.NativeSubagentSettings)) *remoteSubagentFixture {
@@ -104,6 +111,9 @@ func (f *remoteSubagentFixture) start(t *testing.T, agent string, block int64, e
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
+	if execution.ResultFormat == "" {
+		execution.ResultFormat = f.format
+	}
 	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "find the answer", "agent": agent, "block_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +123,7 @@ func (f *remoteSubagentFixture) start(t *testing.T, agent string, block int64, e
 
 func (f *remoteSubagentFixture) asyncCall(t *testing.T, arguments map[string]any) string {
 	t.Helper()
-	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: remoteCaller.SessionKey})
+	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: remoteCaller.SessionKey, ResultFormat: f.format})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +131,10 @@ func (f *remoteSubagentFixture) asyncCall(t *testing.T, arguments map[string]any
 }
 
 func TestRemoteSubagentAnswersWithinBlockMs(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "the answer is 42"}) }()
 	out := f.start(t, remoteAgent, 5000, remoteCaller)
-	if !strings.Contains(out, "the answer is 42") || !strings.Contains(out, "finished") {
+	if !strings.HasPrefix(out, `{"remote_run":"peer/rr_`) || !strings.HasSuffix(out, "\nthe answer is 42") || strings.Contains(out, `"error"`) {
 		t.Fatalf("result:\n%s", out)
 	}
 	request := f.peer.backend.subs[0]
@@ -134,57 +144,57 @@ func TestRemoteSubagentAnswersWithinBlockMs(t *testing.T) {
 	if f.local.count() != 0 {
 		t.Fatal("a remote agent started a local child")
 	}
-	if strings.Contains(out, "transcript:") {
+	if strings.Contains(out, "transcript") {
 		t.Fatalf("a remote result must not name a transcript file:\n%s", out)
 	}
 }
 
 func TestRemoteSubagentHandleWaitStatusAndStop(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	out := f.start(t, remoteAgent, 0, remoteCaller)
 	id := remoteRunHandle.FindString(out)
-	if id == "" || !strings.Contains(out, "still running") {
+	if id == "" || !strings.HasPrefix(out, `{"run":"`+id+`","remote_run":"peer/rr_`) || !strings.Contains(out, "running") {
 		t.Fatalf("expected a handle:\n%s", out)
 	}
 	if status := f.asyncCall(t, map[string]any{"action": "status", "id": id}); !strings.Contains(status, "remote agent") || !strings.Contains(status, "running") {
 		t.Fatalf("status:\n%s", status)
 	}
-	if list := f.asyncCall(t, map[string]any{"action": "list"}); !strings.Contains(list, `"kind":"remote_subagent"`) {
+	if list := f.asyncCall(t, map[string]any{"action": "list"}); !strings.Contains(list, id+" running remote_subagent: ") {
 		t.Fatalf("list:\n%s", list)
 	}
 	go func() {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "found it"})
 	}()
 	waited := f.asyncCall(t, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
-	if !strings.Contains(waited, "found it") || !strings.Contains(waited, `"state":"done"`) {
+	if !strings.Contains(waited, "found it") || !strings.Contains(waited, "== "+id+" done") {
 		t.Fatalf("wait:\n%s", waited)
 	}
 
 	second := remoteRunHandle.FindString(f.start(t, remoteAgent, 0, remoteCaller))
 	run := f.peer.backend.run(t, 1)
 	stopped := f.asyncCall(t, map[string]any{"action": "stop", "id": second})
-	if !strings.Contains(stopped, `"state":"stopped"`) {
+	if !strings.HasPrefix(stopped, `{"state":"stopped"`) {
 		t.Fatalf("stop:\n%s", stopped)
 	}
 	eventually(t, "the async stop to reach the remote run", func() bool { return len(run.stops()) > 0 })
 }
 
 func TestRemoteSubagentConnectionDropBecomesLost(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	id := remoteRunHandle.FindString(f.start(t, remoteAgent, 0, remoteCaller))
 	f.peer.handler.cut.Store(true)
 	waited := f.asyncCall(t, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("20000")})
-	if !strings.Contains(waited, `"state":"lost"`) || !strings.Contains(waited, "may still be running there") {
+	if !strings.Contains(waited, "== "+id+" lost") || !strings.Contains(waited, "may still be running there") {
 		t.Fatalf("a dropped connection must end the handle as lost:\n%s", waited)
 	}
 }
 
 func TestRemoteSubagentLocalTimeoutStopsTheRemoteRun(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.RemoteTimeoutMs = 400 })
+	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.RemoteTimeoutMs = 400 }).v2()
 	id := remoteRunHandle.FindString(f.start(t, remoteAgent, 0, remoteCaller))
 	run := f.peer.backend.run(t, 0)
 	waited := f.asyncCall(t, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
-	if !strings.Contains(waited, `"state":"timed_out"`) {
+	if !strings.Contains(waited, "== "+id+" timed_out") {
 		t.Fatalf("timeout:\n%s", waited)
 	}
 	eventually(t, "the remote run to be asked to stop after the local timeout", func() bool { return len(run.stops()) > 0 })
@@ -201,9 +211,9 @@ func TestRemoteSubagentRefusals(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := newRemoteSubagentFixture(t, c.grant, nil)
+			f := newRemoteSubagentFixture(t, c.grant, nil).v2()
 			out := f.start(t, c.agent, 5000, remoteCaller)
-			if !strings.Contains(out, "error_code: "+c.want) {
+			if !strings.HasPrefix(out, `{"error":"`+c.want+`"`) {
 				t.Fatalf("want %s:\n%s", c.want, out)
 			}
 			if len(f.peer.backend.subs) != 0 {
@@ -341,7 +351,7 @@ func TestRemoteSubagentStartRefusedByAClosedHubStopsTheRemoteRun(t *testing.T) {
 // A remote agent is gated by the nesting depth the way a local one is, and by nothing else:
 // the run caps count local runs only.
 func TestRemoteSubagentStartHonoursMaxDepth(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.MaxDepth = 2 })
+	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.MaxDepth = 2 }).v2()
 	atMax := remoteCaller
 	atMax.AgentDepth, atMax.RootRun, atMax.RunNode = 2, "sub_00000001", seedRunRoot(t, f.manager)
 	out := f.start(t, remoteAgent, 0, atMax)
@@ -351,7 +361,7 @@ func TestRemoteSubagentStartHonoursMaxDepth(t *testing.T) {
 	below := remoteCaller
 	below.AgentDepth, below.RootRun, below.RunNode = 1, "sub_00000001", seedRunRoot(t, f.manager)
 	go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "ok"}) }()
-	if out := f.start(t, remoteAgent, 5000, below); !strings.Contains(out, "finished") || len(f.peer.backend.subs) != 1 {
+	if out := f.start(t, remoteAgent, 5000, below); !strings.HasPrefix(out, `{"remote_run":"peer/rr_`) || !strings.HasSuffix(out, "\nok") || len(f.peer.backend.subs) != 1 {
 		t.Fatalf("a remote start one level below max_depth was refused:\n%s", out)
 	}
 }
@@ -457,30 +467,20 @@ func TestReleaseRemoteTwiceDoesNotFreeAnotherRunsPlace(t *testing.T) {
 // "<name>/rr_…", and it names the run the call started (the remote's own id for it, which the
 // peer hands out). The async handle stays the run key on both.
 func TestRemoteInlineAndAsyncNameTheRemoteRunTheSameWay(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "inline answer"}) }()
 	inline := f.start(t, remoteAgent, 5000, remoteCaller)
 
 	go func() { f.peer.backend.run(t, 1).finish(remoteapi.RunResult{State: "done", Text: "async answer"}) }()
 	started := f.start(t, remoteAgent, 0, remoteCaller)
 	for _, out := range []string{inline, started} {
-		if ref := informationValue(out, "remote_run"); !regexp.MustCompile(`^peer/rr_[0-9a-f]{16}$`).MatchString(ref) {
+		if ref, _ := v2HeadOf(t, out)["remote_run"].(string); !regexp.MustCompile(`^peer/rr_[0-9a-f]{16}$`).MatchString(ref) {
 			t.Fatalf("remote_run is %q, want peer/rr_<16 hex>:\n%s", ref, out)
 		}
 	}
-	if informationValue(started, "run") == "" {
+	if run, _ := v2HeadOf(t, started)["run"].(string); !remoteRunHandle.MatchString(run) {
 		t.Fatalf("the async result lost its run key:\n%s", started)
 	}
-}
-
-// informationValue is the value of one information key of a rendered result, or "".
-func informationValue(out, key string) string {
-	for _, line := range strings.Split(out, "\n") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), key+": "); ok {
-			return value
-		}
-	}
-	return ""
 }
 
 // A remote resume names the source as "<name>/rr_…", the form remote_run shows. A value of another
@@ -513,59 +513,78 @@ func TestRemoteResumeRejectsAWrongFormBeforeAnyRequest(t *testing.T) {
 // A remote resume's result names its source and its config note, as a local resume's does: the
 // peer's view carries both, the client decodes them from the wire, and the caller's result shows them.
 func TestRemoteResumeResultNamesItsSourceAndConfigNote(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	go func() {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "the answer is 42", ResumedFrom: "rr_0123456789abcdef", ConfigNote: "the agent changed since the source run"})
 	}()
-	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "block_ms": json.Number("5000")}, remoteCaller)
+	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "block_ms": json.Number("5000")}, f.callerContext(remoteCaller))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"resumed_from: rr_0123456789abcdef", "config_note: the agent changed since the source run"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("the remote resume result lacks %q:\n%s", want, out)
-		}
+	head := v2HeadOf(t, out)
+	if head["resumed_from"] != "rr_0123456789abcdef" || head["config_note"] != "the agent changed since the source run" {
+		t.Fatalf("the remote resume result lacks its source and config note:\n%s", out)
 	}
+}
+
+// callerContext is execution under the fixture's result format.
+func (f *remoteSubagentFixture) callerContext(execution tools.ExecutionContext) tools.ExecutionContext {
+	if execution.ResultFormat == "" {
+		execution.ResultFormat = f.format
+	}
+	return execution
 }
 
 // resumeRemote starts a resume of the remote run rr_0123456789abcdef with block_ms as given.
 func (f *remoteSubagentFixture) resumeRemote(t *testing.T, block int64) string {
-	t.Helper()
-	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "block_ms": json.Number(fmt.Sprint(block))}, remoteCaller)
-	if err != nil {
-		t.Fatal(err)
-	}
+	out, _ := f.resumeRemoteMeta(t, block)
 	return out
 }
 
+// resumeRemoteMeta is resumeRemote that also returns the run's meta.
+func (f *remoteSubagentFixture) resumeRemoteMeta(t *testing.T, block int64) (string, tools.ToolMeta) {
+	t.Helper()
+	execution := f.callerContext(remoteCaller)
+	if execution.CallID == "" {
+		execution.CallID = "call"
+	}
+	res, err := f.tool.ExecuteResult(context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "block_ms": json.Number(fmt.Sprint(block))}, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, res.Meta.Clone()
+}
+
 func TestRemoteResumeStoppedResultNamesItsSourceAndConfigNote(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	go func() {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "stopped", Reason: "caller_cancelled", Text: "partial", ResumedFrom: "rr_0123456789abcdef", ConfigNote: "the agent changed since the source run"})
 	}()
 	out := f.resumeRemote(t, 5000)
-	for _, want := range []string{"was stopped", "resumed_from: rr_0123456789abcdef", "config_note: the agent changed since the source run"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("the stopped remote resume result lacks %q:\n%s", want, out)
-		}
+	head := v2HeadOf(t, out)
+	if head["state"] != "stopped" || head["resumed_from"] != "rr_0123456789abcdef" || head["config_note"] != "the agent changed since the source run" || !strings.HasSuffix(out, "\npartial") {
+		t.Fatalf("the stopped remote resume result lacks its state, source or config note:\n%s", out)
 	}
 }
 
 func TestRemoteResumeFailedResultNamesItsSourceAndConfigNote(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	go func() {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "failed", Code: "profile_failed", Message: "boom", ResumedFrom: "rr_0123456789abcdef", ConfigNote: "the agent changed since the source run"})
 	}()
 	out := f.resumeRemote(t, 5000)
-	for _, want := range []string{"subagent_failed", "resumed_from: rr_0123456789abcdef", "config_note: the agent changed since the source run"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("the failed remote resume result lacks %q:\n%s", want, out)
-		}
+	head := v2HeadOf(t, out)
+	if head["error"] != "subagent_failed" || head["resumed_from"] != "rr_0123456789abcdef" || head["config_note"] != "the agent changed since the source run" {
+		t.Fatalf("the failed remote resume result lacks its code, source or config note:\n%s", out)
 	}
 }
 
 func TestRemoteResumeAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	id := remoteRunHandle.FindString(f.resumeRemote(t, 0))
 	if id == "" {
 		t.Fatal("the resume did not become a handle")
@@ -574,7 +593,7 @@ func TestRemoteResumeAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "the answer is 42", ResumedFrom: "rr_0123456789abcdef", ConfigNote: "the agent changed since the source run"})
 	}()
 	waited := f.asyncCall(t, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
-	for _, want := range []string{`"resumed_from":"rr_0123456789abcdef"`, `"config_note":"the agent changed since the source run"`} {
+	for _, want := range []string{"resumed_from: rr_0123456789abcdef", "config_note: the agent changed since the source run"} {
 		if !strings.Contains(waited, want) {
 			t.Fatalf("the async wait of a remote resume lacks %s:\n%s", want, waited)
 		}
