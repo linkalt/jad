@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"jad/backend-go/internal/tools"
 )
 
 // selectCodeContextEntries picks the entries the call's ids and id ranges name (all
@@ -104,7 +106,7 @@ func codeContextIDSpans(ids []int64) string {
 
 // codeContextList answers list with a task: one line per entry, by priority, checked
 // against its file, and its description.
-func codeContextList(call codeContextCall, reader codeContextReader, store codeContextStore, by string) string {
+func codeContextList(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	document, err := store.load(call.task)
 	if err != nil {
 		return codeContextStoreFailure(reader.execution.CallID, err)
@@ -146,7 +148,44 @@ func codeContextList(call codeContextCall, reader codeContextReader, store codeC
 	if withheld > 0 {
 		fmt.Fprintf(&output, "(descriptions of %d entries left out: max_list_bytes is %d; find searches them, get with ids prints them)\n", withheld, budget)
 	}
-	return output.String()
+
+	var v2Out strings.Builder
+	if checked.document.Description != "" {
+		v2Out.WriteString("task description: " + strings.ReplaceAll(checked.document.Description, "\n", "\n  ") + "\n")
+	}
+	if checked.note != "" {
+		v2Out.WriteString(checked.note + "\n")
+	}
+	var v2EntryBuf strings.Builder
+	v2Withheld := 0
+	v2Overflowed := false
+	for _, entry := range checked.entries {
+		where := codeContextWhere(entry)
+		note := codeContextNote(checked.statuses[entry.ID])
+		if !v2Overflowed {
+			v2EntryBuf.Reset()
+			writeCodeContextEntry(&v2EntryBuf, entry, where, note)
+			if int64(v2Out.Len()+v2EntryBuf.Len()) <= budget {
+				v2Out.WriteString(v2EntryBuf.String())
+				continue
+			}
+			v2Overflowed = true
+		}
+		writeCodeContextEntryHeader(&v2Out, entry, where, note)
+		if entry.Description != "" {
+			v2Withheld++
+		}
+	}
+	if v2Withheld > 0 {
+		fmt.Fprintf(&v2Out, "(%d descriptions omitted; max_list_bytes=%d)\n", v2Withheld, budget)
+	}
+
+	return codeContextOKResult(
+		reader.execution.ResultFormat,
+		output.String(),
+		[]tools.Information{{Key: "gen", Value: checked.document.Generation}},
+		v2Out.String(),
+	)
 }
 
 func writeCodeContextEntryHeader(output *strings.Builder, entry codeContextEntry, where, note string) {
@@ -203,7 +242,7 @@ type codeContextBlock struct {
 	content    []byte
 }
 
-func codeContextGet(call codeContextCall, reader codeContextReader, store codeContextStore, by string) string {
+func codeContextGet(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	document, err := store.load(call.task)
 	if err != nil {
 		return codeContextStoreFailure(reader.execution.CallID, err)
@@ -280,7 +319,49 @@ func codeContextGet(call codeContextCall, reader codeContextReader, store codeCo
 			}
 		}
 	}
-	return output.String()
+
+	var v2Out strings.Builder
+	if document.Description != "" {
+		v2Out.WriteString("task description: " + strings.ReplaceAll(document.Description, "\n", "\n  ") + "\n")
+	}
+	if checked.note != "" {
+		v2Out.WriteString(checked.note + "\n")
+	}
+	if len(missing) > 0 {
+		v2Out.WriteString("no entry " + strings.Join(missing, ", ") + "\n")
+	}
+	for _, rendered := range shown {
+		if v2Out.Len() > 0 {
+			v2Out.WriteByte('\n')
+		}
+		v2Out.WriteString(rendered)
+	}
+	if len(stale) > 0 {
+		if v2Out.Len() > 0 {
+			v2Out.WriteByte('\n')
+		}
+		v2Out.WriteString("=== stale (code not shown) ===\n")
+		for _, entry := range stale {
+			writeCodeContextEntry(&v2Out, entry, codeContextWhere(entry), codeContextNote(statuses[entry.ID]))
+		}
+	}
+	if leftEntries > 0 {
+		if v2Out.Len() > 0 {
+			v2Out.WriteByte('\n')
+		}
+		v2Out.WriteString("=== left out (max_output_bytes) ===\n")
+		for _, block := range left {
+			for _, entry := range block.entries {
+				fmt.Fprintf(&v2Out, "#%d p%d %s\n", entry.ID, entry.Priority, codeContextWhere(entry))
+			}
+		}
+	}
+	return codeContextOKResult(
+		reader.execution.ResultFormat,
+		output.String(),
+		[]tools.Information{{Key: "gen", Value: document.Generation}},
+		v2Out.String(),
+	)
 }
 
 // mergeCodeContextBlocks joins the current entries of each file whose ranges overlap or

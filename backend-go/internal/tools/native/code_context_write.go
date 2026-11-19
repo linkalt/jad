@@ -1,7 +1,6 @@
 package native
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,9 +11,10 @@ import (
 
 // codeContextResult is what one read or update item did to the task.
 type codeContextResult struct {
-	// failure is a rendered tool error; the item changed nothing.
-	failure string
-	summary string
+	// failure is a typed item error; the item changed nothing.
+	failure   *codeContextItemError
+	summary   string
+	v2Summary string
 	// entry is the entry as the item left it; kept is false when nothing was saved.
 	entry codeContextEntry
 	kept  bool
@@ -36,7 +36,7 @@ var errCodeContextAllFailed = errors.New("every item failed")
 // applied in order to the task in one write; one that fails is reported on its line and
 // does not stop the others. When every item fails nothing is written and the answer is a
 // tool error.
-func codeContextWrite(call codeContextCall, reader codeContextReader, store codeContextStore, by string) string {
+func codeContextWrite(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	callID := reader.execution.CallID
 	batch := call.has["items"]
 	items := call.items
@@ -45,9 +45,9 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 	}
 	results := make([]codeContextResult, len(items))
 	for index, item := range items {
-		results[index].failure = validateCodeContextItem(item, reader.settings, callID)
-		if missing := codeContextMissingFields(item); results[index].failure == "" && missing != "" {
-			results[index].failure = tools.ExecutionError(callID, tools.StatusInvalidInput, "missing_fields", missing)
+		results[index].failure = validateCodeContextItem(item, reader.settings)
+		if missing := codeContextMissingFields(item); results[index].failure == nil && missing != "" {
+			results[index].failure = &codeContextItemError{status: tools.StatusInvalidInput, code: "missing_fields", summary: missing}
 		}
 	}
 	done := 0
@@ -57,7 +57,7 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 			document.Description, changed = call.taskDescription, true
 		}
 		for index, item := range items {
-			if results[index].failure != "" {
+			if results[index].failure != nil {
 				continue
 			}
 			if item.action == "update" {
@@ -65,7 +65,7 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 			} else {
 				results[index] = applyCodeContextRead(document, item, reader, by)
 			}
-			if results[index].failure == "" {
+			if results[index].failure == nil {
 				done++
 				changed = changed || results[index].changed
 			}
@@ -88,6 +88,8 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 		return codeContextStoreFailure(callID, err)
 	}
 
+	stale := codeContextStaleInFilesRead(document, results, reader)
+
 	var parts []string
 	if call.has["task_description"] {
 		parts = append(parts, "task description set")
@@ -98,7 +100,7 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 	case len(items) == 1:
 		parts = append(parts, results[0].summary)
 	}
-	if stale := codeContextStaleInFilesRead(document, results, reader); len(stale) > 0 {
+	if len(stale) > 0 {
 		parts = append(parts, "stale in the files read: "+codeContextIDSpans(stale)+" (get them with ids for why)")
 	}
 	var output strings.Builder
@@ -106,16 +108,47 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 	budget := reader.settings.MaxOutputBytes
 	for index, result := range results {
 		if batch {
-			if result.failure != "" {
-				failure := parseCodeContextItemFailure(result.failure)
-				fmt.Fprintf(&output, "item %d failed (%s): %s\n", index+1, failure.code, failure.summary)
+			if result.failure != nil {
+				fmt.Fprintf(&output, "item %d failed (%s): %s\n", index+1, result.failure.code, oneLine(result.failure.summary))
 				continue
 			}
 			fmt.Fprintf(&output, "item %d: %s\n", index+1, result.summary)
 		}
 		budget -= writeCodeContextResult(&output, result, budget)
 	}
-	return output.String()
+
+	var v2Out strings.Builder
+	switch {
+	case !batch && len(items) == 0:
+		// task_description-only update emits empty body in v2
+	case !batch && len(items) == 1:
+		v2Out.WriteString(results[0].v2Summary)
+		if len(stale) > 0 {
+			v2Out.WriteString("; stale " + codeContextIDSpans(stale))
+		}
+		v2Out.WriteByte('\n')
+		writeCodeContextResult(&v2Out, results[0], reader.settings.MaxOutputBytes)
+	default:
+		if len(stale) > 0 {
+			v2Out.WriteString("stale " + codeContextIDSpans(stale) + "\n")
+		}
+		v2Budget := reader.settings.MaxOutputBytes
+		for index, result := range results {
+			if result.failure != nil {
+				fmt.Fprintf(&v2Out, "item %d failed (%s): %s\n", index+1, result.failure.code, oneLine(result.failure.summary))
+				continue
+			}
+			fmt.Fprintf(&v2Out, "item %d: %s\n", index+1, result.v2Summary)
+			v2Budget -= writeCodeContextResult(&v2Out, result, v2Budget)
+		}
+	}
+
+	return codeContextOKResult(
+		reader.execution.ResultFormat,
+		output.String(),
+		[]tools.Information{{Key: "gen", Value: document.Generation}},
+		v2Out.String(),
+	)
 }
 
 // codeContextStaleInFilesRead checks the task's entries of the files the call's items
@@ -125,7 +158,7 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 func codeContextStaleInFilesRead(document codeContextDocument, results []codeContextResult, reader codeContextReader) []int64 {
 	checker := newCodeContextChecker(reader)
 	for _, result := range results {
-		if result.failure == "" && result.path != "" {
+		if result.failure == nil && result.path != "" {
 			if _, read := checker.files[result.path]; !read {
 				checker.files[result.path] = &codeContextFile{data: result.data, sha256: codeContextSHA256(result.data)}
 			}
@@ -186,17 +219,22 @@ func writeCodeContextResult(output *strings.Builder, result codeContextResult, b
 }
 
 // codeContextAllFailed is the tool error of a call none of whose items was done.
-func codeContextAllFailed(callID string, batch bool, results []codeContextResult) string {
+func codeContextAllFailed(callID string, batch bool, results []codeContextResult) tools.Result {
 	if !batch {
-		return results[0].failure
+		return results[0].failure.toResult(callID)
 	}
 	information := make([]tools.Information, 0, len(results))
+	var v2Body strings.Builder
 	for index, result := range results {
-		failure := parseCodeContextItemFailure(result.failure)
-		information = append(information, tools.Information{Key: fmt.Sprintf("item_%d", index+1), Value: failure.code + ": " + failure.summary})
+		failure := result.failure
+		summary := oneLine(failure.summary)
+		information = append(information, tools.Information{Key: fmt.Sprintf("item_%d", index+1), Value: failure.code + ": " + summary})
+		fmt.Fprintf(&v2Body, "item %d (%s): %s\n", index+1, failure.code, summary)
 	}
-	first := parseCodeContextItemFailure(results[0].failure)
-	return tools.ExecutionError(callID, first.status, "all_items_failed", fmt.Sprintf("none of the %d items was done; item 1: %s", len(results), first.summary), information...)
+	first := results[0].failure
+	res := tools.ExecutionErrorResult(callID, first.status, "all_items_failed", fmt.Sprintf("none of the %d items was done; item 1: %s", len(results), oneLine(first.summary)), information...)
+	res.Body = v2Body.String()
+	return res
 }
 
 // applyCodeContextRead saves lines start..end. Without a description it prints them:
@@ -204,9 +242,8 @@ func codeContextAllFailed(callID string, batch bool, results []codeContextResult
 // stale entry refreshes that entry. With a description the caller has seen the code, so
 // it is saved, or the entry of the same range described, without printing it.
 func applyCodeContextRead(document *codeContextDocument, call codeContextCall, reader codeContextReader, by string) codeContextResult {
-	callID := reader.execution.CallID
 	read, failure := reader.readRange(call.path, call.start, call.end)
-	if failure != "" {
+	if failure != nil {
 		return codeContextResult{failure: failure}
 	}
 	result := codeContextResult{code: read.content, path: read.path, data: read.data, print: !call.has["description"], describedByCall: call.has["description"], kept: true}
@@ -220,12 +257,16 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 	if exact >= 0 {
 		entry := document.Entries[exact]
 		if holds(entry) && !call.has["description"] && !call.has["priority"] {
-			result.entry, result.summary = entry, fmt.Sprintf("already saved as #%d; get it with ids next time", entry.ID)
+			result.entry = entry
+			result.summary = fmt.Sprintf("already saved as #%d; get it with ids next time", entry.ID)
+			result.v2Summary = fmt.Sprintf("already #%d", entry.ID)
 			return result
 		}
 		result.summary = fmt.Sprintf("#%d updated", entry.ID)
+		result.v2Summary = fmt.Sprintf("updated #%d", entry.ID)
 		if !holds(entry) && result.print {
 			result.summary = fmt.Sprintf("#%d held other code; it now holds the code below, so check its description still holds", entry.ID)
+			result.v2Summary = fmt.Sprintf("updated #%d (code changed; check description)", entry.ID)
 		}
 		read.store(&entry)
 		setCodeContextFields(&entry, call)
@@ -239,7 +280,9 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 			if entry.Path == read.path && entry.Start <= call.start && entry.End >= call.end && holds(entry) {
 				result.entry = entry
 				result.entry.Start, result.entry.End = call.start, call.end
-				result.kept, result.summary = false, fmt.Sprintf("these lines are inside #%d (lines %d-%d); get it with ids next time", entry.ID, entry.Start, entry.End)
+				result.kept = false
+				result.summary = fmt.Sprintf("these lines are inside #%d (lines %d-%d); get it with ids next time", entry.ID, entry.Start, entry.End)
+				result.v2Summary = fmt.Sprintf("inside #%d (%d-%d)", entry.ID, entry.Start, entry.End)
 				return result
 			}
 		}
@@ -247,10 +290,10 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 	if int64(len(document.Entries)) >= reader.settings.MaxEntries {
 		summary := fmt.Sprintf("the task already has %d entries; max_entries is %d", len(document.Entries), reader.settings.MaxEntries)
 		if !result.print {
-			return codeContextResult{failure: tools.ExecutionError(callID, tools.StatusInvalidInput, "too_many_entries", summary)}
+			return codeContextResult{failure: &codeContextItemError{status: tools.StatusInvalidInput, code: "too_many_entries", summary: summary}}
 		}
 		result.entry = codeContextEntry{Start: call.start, End: call.end}
-		result.kept, result.summary = false, "not saved: "+summary
+		result.kept, result.summary, result.v2Summary = false, "not saved: "+summary, "not saved: "+summary
 		return result
 	}
 	entry := codeContextEntry{
@@ -261,9 +304,12 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 	setCodeContextFields(&entry, call)
 	document.NextID++
 	document.Entries = append(document.Entries, entry)
-	result.entry, result.changed, result.summary = entry, true, fmt.Sprintf("#%d saved", entry.ID)
+	result.entry, result.changed = entry, true
+	result.summary = fmt.Sprintf("#%d saved", entry.ID)
+	result.v2Summary = fmt.Sprintf("saved #%d", entry.ID)
 	if entry.Description == "" {
 		result.summary += ", no description yet"
+		result.v2Summary += " (no description)"
 	}
 	return result
 }
@@ -271,10 +317,9 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 // applyCodeContextUpdate changes entry id: its range, read again, its description and
 // its priority. The id is kept.
 func applyCodeContextUpdate(document *codeContextDocument, call codeContextCall, reader codeContextReader, by string) codeContextResult {
-	callID := reader.execution.CallID
 	index := slices.IndexFunc(document.Entries, func(entry codeContextEntry) bool { return entry.ID == call.id })
 	if index < 0 {
-		return codeContextResult{failure: tools.ExecutionError(callID, tools.StatusNotFound, "entry_not_found", fmt.Sprintf("task %s has no entry %d", call.task, call.id))}
+		return codeContextResult{failure: &codeContextItemError{status: tools.StatusNotFound, code: "entry_not_found", summary: fmt.Sprintf("task %s has no entry %d", call.task, call.id)}}
 	}
 	entry := document.Entries[index]
 	path, start, end := entry.Path, entry.Start, entry.End
@@ -288,12 +333,12 @@ func applyCodeContextUpdate(document *codeContextDocument, call codeContextCall,
 		end = call.end
 	}
 	read, failure := reader.readRange(path, start, end)
-	if failure != "" {
+	if failure != nil {
 		return codeContextResult{failure: failure}
 	}
 	for _, other := range document.Entries {
 		if other.ID != entry.ID && other.Path == read.path && other.Start == start && other.End == end {
-			return codeContextResult{failure: tools.ExecutionError(callID, tools.StatusInvalidInput, "duplicate_entry", fmt.Sprintf("entry %d already reads this range; drop one of them", other.ID))}
+			return codeContextResult{failure: &codeContextItemError{status: tools.StatusInvalidInput, code: "duplicate_entry", summary: fmt.Sprintf("entry %d already reads this range; drop one of them", other.ID)}}
 		}
 	}
 	entry.Path, entry.Start, entry.End = read.path, start, end
@@ -301,7 +346,7 @@ func applyCodeContextUpdate(document *codeContextDocument, call codeContextCall,
 	setCodeContextFields(&entry, call)
 	entry.UpdatedBy, entry.UpdatedAt, entry.Generation = by, codeContextTimestamp(), document.Generation
 	document.Entries[index] = entry
-	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, describedByCall: call.has["description"], changed: true, summary: fmt.Sprintf("#%d updated", entry.ID)}
+	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, describedByCall: call.has["description"], changed: true, summary: fmt.Sprintf("#%d updated", entry.ID), v2Summary: fmt.Sprintf("updated #%d", entry.ID)}
 }
 
 // setCodeContextFields sets the description and priority the call gives.
@@ -312,31 +357,4 @@ func setCodeContextFields(entry *codeContextEntry, call codeContextCall) {
 	if call.has["priority"] {
 		entry.Priority = call.priority
 	}
-}
-
-// codeContextItemFailure is one item's tool error, read back from its rendered form.
-type codeContextItemFailure struct {
-	status  tools.Status
-	code    string
-	summary string
-}
-
-func parseCodeContextItemFailure(rendered string) codeContextItemFailure {
-	failure := codeContextItemFailure{status: tools.StatusError, code: "failed", summary: oneLine(rendered)}
-	header, rest, _ := strings.Cut(rendered, "\n")
-	var fields struct {
-		Status  tools.Status `json:"status"`
-		Summary string       `json:"summary"`
-	}
-	if json.Unmarshal([]byte(header), &fields) != nil {
-		return failure
-	}
-	failure.status, failure.summary = fields.Status, oneLine(fields.Summary)
-	for _, line := range strings.Split(rest, "\n") {
-		if code, found := strings.CutPrefix(line, "error_code: "); found {
-			failure.code = code
-			break
-		}
-	}
-	return failure
 }

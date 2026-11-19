@@ -32,11 +32,11 @@ type codeContextHit struct {
 
 // codeContextFind answers find: the task's entries whose path or description contain the
 // query's words, those with every word first, checked against their files.
-func codeContextFind(call codeContextCall, reader codeContextReader, store codeContextStore, by string) string {
+func codeContextFind(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	callID := reader.execution.CallID
 	terms := codeContextTerms(call.query)
 	if len(terms) == 0 {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_query", "query has no words to look for")
+		return codeContextErrorResult(callID, tools.StatusInvalidInput, "invalid_query", "query has no words to look for")
 	}
 	document, err := store.load(call.task)
 	if err != nil {
@@ -98,5 +98,26 @@ func codeContextFind(call codeContextCall, reader codeContextReader, store codeC
 	for _, entry := range checked.entries {
 		writeCodeContextEntry(&output, entry, codeContextWhere(entry), codeContextNote(checked.statuses[entry.ID]))
 	}
-	return output.String()
+
+	var v2Out strings.Builder
+	if len(hits) > 0 {
+		if !every {
+			v2Out.WriteString("partial match\n")
+		}
+		if more > 0 {
+			fmt.Fprintf(&v2Out, "(%d more omitted; max_find_results=%d)\n", more, reader.settings.MaxFindResults)
+		}
+		if checked.note != "" {
+			v2Out.WriteString(checked.note + "\n")
+		}
+		for _, entry := range checked.entries {
+			writeCodeContextEntry(&v2Out, entry, codeContextWhere(entry), codeContextNote(checked.statuses[entry.ID]))
+		}
+	}
+	return codeContextOKResult(
+		reader.execution.ResultFormat,
+		output.String(),
+		[]tools.Information{{Key: "gen", Value: checked.document.Generation}},
+		v2Out.String(),
+	)
 }

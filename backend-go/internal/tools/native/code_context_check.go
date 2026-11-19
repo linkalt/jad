@@ -79,7 +79,7 @@ func (c *codeContextChecker) file(path string) *codeContextFile {
 	}
 	data, _, failure, reason := c.reader.readFile(path)
 	file := &codeContextFile{data: data, sha256: codeContextSHA256(data)}
-	if failure != "" {
+	if failure != nil {
 		file = &codeContextFile{reason: reason}
 	}
 	c.files[path] = file

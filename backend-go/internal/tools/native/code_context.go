@@ -73,7 +73,7 @@ func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Too
 		Validator:          validator,
 		ExampleOperation:   json.RawMessage(`{"action":"get","task":"T-001"}`),
 		NormalizeArguments: normalizeCodeContextArguments,
-		Execute: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeCodeContext(arguments, execution, settings, store), nil
 		},
 	}, nil
@@ -269,10 +269,44 @@ func codeContextCaller(execution tools.ExecutionContext) string {
 	return "session"
 }
 
-func executeCodeContext(arguments map[string]any, execution tools.ExecutionContext, settings sessionfs.NativeCodeContextSettings, store codeContextStore) string {
+func codeContextOKResult(format tools.ResultFormat, v1Text string, head []tools.Information, v2Body string) tools.Result {
+	meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
+	if format != tools.ResultFormatV2 {
+		return tools.Result{Body: v1Text, PreRendered: true, Meta: meta}
+	}
+	return tools.Result{Head: head, Body: v2Body, Meta: meta}
+}
+
+func codeContextErrorResult(callID string, status tools.Status, code, summary string) tools.Result {
+	res := tools.ExecutionErrorResult(callID, status, code, summary)
+	res.Msg = summary
+	return res
+}
+
+type codeContextItemError struct {
+	status  tools.Status
+	code    string
+	summary string
+	result  *tools.Result
+}
+
+func (e *codeContextItemError) toResult(callID string) tools.Result {
+	if e.result != nil {
+		res := *e.result
+		if res.V1 != nil {
+			opts := *res.V1
+			opts.ID = callID
+			res.V1 = &opts
+		}
+		return res
+	}
+	return codeContextErrorResult(callID, e.status, e.code, e.summary)
+}
+
+func executeCodeContext(arguments map[string]any, execution tools.ExecutionContext, settings sessionfs.NativeCodeContextSettings, store codeContextStore) tools.Result {
 	call := parseCodeContextCall(arguments)
 	callID := execution.CallID
-	if failure := validateCodeContextCall(call, settings, callID); failure != "" {
+	if failure, ok := validateCodeContextCall(call, settings, callID); !ok {
 		return failure
 	}
 	reader := codeContextReader{settings: settings, execution: execution}
@@ -280,13 +314,13 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 	switch call.action {
 	case "list":
 		if call.task == "" {
-			return codeContextTasks(store, settings, callID)
+			return codeContextTasks(store, settings, execution)
 		}
 		return codeContextList(call, reader, store, by)
 	case "read", "update":
 		return codeContextWrite(call, reader, store, by)
 	case "drop":
-		return codeContextDrop(call, callID, store, settings, by)
+		return codeContextDrop(call, execution, store, settings, by)
 	case "get":
 		return codeContextGet(call, reader, store, by)
 	case "find":
@@ -297,18 +331,28 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 			return codeContextStoreFailure(callID, err)
 		}
 		if !removed {
-			return fmt.Sprintf("code_context task %s has no entries; nothing to clear\n", call.task)
+			return codeContextOKResult(
+				execution.ResultFormat,
+				fmt.Sprintf("code_context task %s has no entries; nothing to clear\n", call.task),
+				[]tools.Information{{Key: "empty", Value: true}},
+				"",
+			)
 		}
-		return fmt.Sprintf("code_context task %s cleared\n", call.task)
+		return codeContextOKResult(
+			execution.ResultFormat,
+			fmt.Sprintf("code_context task %s cleared\n", call.task),
+			nil,
+			"",
+		)
 	}
-	return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_action", "action must be read, update, drop, get, list, find or clear")
+	return codeContextErrorResult(callID, tools.StatusInvalidInput, "invalid_action", "action must be read, update, drop, get, list, find or clear")
 }
 
 // validateCodeContextCall checks what each action requires, the task, the lengths of the
-// descriptions and the priorities. A failure is a rendered tool error.
-func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCodeContextSettings, callID string) string {
-	invalid := func(code, summary string) string {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, code, summary)
+// descriptions and the priorities.
+func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCodeContextSettings, callID string) (tools.Result, bool) {
+	invalid := func(code, summary string) (tools.Result, bool) {
+		return codeContextErrorResult(callID, tools.StatusInvalidInput, code, summary), false
 	}
 	if !codeContextTaskPattern.MatchString(call.task) && (call.task != "" || call.action != "list") {
 		return invalid("invalid_task", "task must be a plain name such as T-023")
@@ -341,18 +385,29 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 	if call.has["task_description"] && !validCodeContextDescription(call.taskDescription, settings) {
 		return invalid("invalid_description", fmt.Sprintf("task_description is empty or longer than %d characters", settings.MaxDescriptionChars))
 	}
-	return validateCodeContextItem(call, settings, callID)
+	if failure := validateCodeContextItem(call, settings); failure != nil {
+		return failure.toResult(callID), false
+	}
+	return tools.Result{}, true
 }
 
 // validateCodeContextItem checks the fields of one read or update.
-func validateCodeContextItem(call codeContextCall, settings sessionfs.NativeCodeContextSettings, callID string) string {
+func validateCodeContextItem(call codeContextCall, settings sessionfs.NativeCodeContextSettings) *codeContextItemError {
 	if call.has["description"] && !validCodeContextDescription(call.description, settings) {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_description", fmt.Sprintf("description is empty or longer than %d characters", settings.MaxDescriptionChars))
+		return &codeContextItemError{
+			status:  tools.StatusInvalidInput,
+			code:    "invalid_description",
+			summary: fmt.Sprintf("description is empty or longer than %d characters", settings.MaxDescriptionChars),
+		}
 	}
 	if call.has["priority"] && (call.priority < 1 || call.priority > 6) {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_priority", "priority must be 1 to 6")
+		return &codeContextItemError{
+			status:  tools.StatusInvalidInput,
+			code:    "invalid_priority",
+			summary: "priority must be 1 to 6",
+		}
 	}
-	return ""
+	return nil
 }
 
 func validCodeContextDescription(text string, settings sessionfs.NativeCodeContextSettings) bool {
@@ -370,27 +425,18 @@ func codeContextMissingFields(call codeContextCall) string {
 	return ""
 }
 
-func codeContextStoreFailure(callID string, err error) string {
+func codeContextStoreFailure(callID string, err error) tools.Result {
 	var storeErr *codeContextStoreError
 	if errors.As(err, &storeErr) {
-		return tools.ExecutionError(callID, tools.StatusError, "code_context_storage", storeErr.message)
+		return codeContextErrorResult(callID, tools.StatusError, "code_context_storage", storeErr.message)
 	}
-	var failure *codeContextFailure
-	if errors.As(err, &failure) {
-		return failure.text
-	}
-	return tools.ExecutionError(callID, tools.StatusError, "code_context_failed", oneLine(err.Error()))
+	return codeContextErrorResult(callID, tools.StatusError, "code_context_failed", oneLine(err.Error()))
 }
-
-// codeContextFailure carries a rendered tool error out of a store operation.
-type codeContextFailure struct{ text string }
-
-func (f *codeContextFailure) Error() string { return "code_context call refused" }
 
 // errCodeContextNoChange ends a mutation without writing.
 var errCodeContextNoChange = errors.New("no change")
 
-func codeContextDrop(call codeContextCall, callID string, store codeContextStore, settings sessionfs.NativeCodeContextSettings, by string) string {
+func codeContextDrop(call codeContextCall, execution tools.ExecutionContext, store codeContextStore, settings sessionfs.NativeCodeContextSettings, by string) tools.Result {
 	var dropped []int64
 	var missing []string
 	document, err := store.mutate(call.task, by, settings.MaxStorageBytes, func(document *codeContextDocument) error {
@@ -410,7 +456,7 @@ func codeContextDrop(call codeContextCall, callID string, store codeContextStore
 		return nil
 	})
 	if err != nil && !errors.Is(err, errCodeContextNoChange) {
-		return codeContextStoreFailure(callID, err)
+		return codeContextStoreFailure(execution.CallID, err)
 	}
 	var output strings.Builder
 	fmt.Fprintf(&output, "code_context task %s", call.task)
@@ -423,7 +469,17 @@ func codeContextDrop(call codeContextCall, callID string, store codeContextStore
 		fmt.Fprintf(&output, "; no entry %s", strings.Join(missing, ", "))
 	}
 	output.WriteString("\n")
-	return output.String()
+
+	v2Body := ""
+	if len(missing) > 0 {
+		v2Body = "no entry " + strings.Join(missing, ", ") + "\n"
+	}
+	return codeContextOKResult(
+		execution.ResultFormat,
+		output.String(),
+		[]tools.Information{{Key: "gen", Value: document.Generation}},
+		v2Body,
+	)
 }
 
 // selects reports whether the call's ids or id ranges name id.
@@ -480,28 +536,37 @@ func (r codeContextRead) store(entry *codeContextEntry) {
 	entry.ContentBytes, entry.HeadSHA256 = int64(len(r.content)), codeContextSHA256(codeContextHead(r.content))
 }
 
-// readFile reads the whole file the path names. A failure is a rendered tool error, and
+// readFile reads the whole file the path names. A failure is a typed item error, and
 // reason is the short form a stale entry reports.
-func (r codeContextReader) readFile(path string) (data []byte, display string, failure string, reason string) {
+func (r codeContextReader) readFile(path string) (data []byte, display string, failure *codeContextItemError, reason string) {
 	callID := r.execution.CallID
-	target, failure := resolveExistingTarget(path, r.execution.WorkspaceRoot, scopedPolicy(r.settings.Policy, r.execution), callID)
-	if failure != "" {
-		if strings.Contains(failure, "error_code: not_found") {
-			return nil, "", failure, "the file no longer exists"
+	target, pf := resolveExistingTargetFailure(path, r.execution.WorkspaceRoot, scopedPolicy(r.settings.Policy, r.execution))
+	if !pf.ok() {
+		res := pf.result(path)
+		reason = "the file can no longer be read here"
+		if pf.code == "not_found" {
+			reason = "the file no longer exists"
 		}
-		return nil, "", failure, "the file can no longer be read here"
+		return nil, "", &codeContextItemError{status: pf.status, code: pf.code, summary: pf.summary, result: &res}, reason
 	}
 	info, err := os.Lstat(target.openPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, "", tools.ExecutionError(callID, tools.StatusNotFound, "not_found", "Could not find "+target.errorPath), "the file no longer exists"
+			summary := "Could not find " + target.errorPath
+			res := tools.ExecutionErrorResult(callID, tools.StatusNotFound, "not_found", summary)
+			res.Head = []tools.Information{{Key: "path", Value: path}}
+			return nil, "", &codeContextItemError{status: tools.StatusNotFound, code: "not_found", summary: summary, result: &res}, "the file no longer exists"
 		}
-		return nil, "", tools.ExecutionError(callID, tools.StatusError, "read_failed", target.errorPath+" cannot be read"), "the file cannot be read"
+		return nil, "", &codeContextItemError{status: tools.StatusError, code: "read_failed", summary: target.errorPath + " cannot be read"}, "the file cannot be read"
 	}
 	if !info.Mode().IsRegular() {
-		return nil, "", tools.ExecutionError(callID, tools.StatusInvalidInput, "not_a_file", target.errorPath+" is not a regular file"), "the path is no longer a regular file"
+		return nil, "", &codeContextItemError{status: tools.StatusInvalidInput, code: "not_a_file", summary: target.errorPath + " is not a regular file"}, "the path is no longer a regular file"
 	}
-	tooLarge := tools.ExecutionError(callID, tools.StatusInvalidInput, "file_too_large", fmt.Sprintf("%s is larger than max_file_bytes (%d)", target.errorPath, r.settings.MaxFileBytes))
+	tooLarge := &codeContextItemError{
+		status:  tools.StatusInvalidInput,
+		code:    "file_too_large",
+		summary: fmt.Sprintf("%s is larger than max_file_bytes (%d)", target.errorPath, r.settings.MaxFileBytes),
+	}
 	if info.Size() > r.settings.MaxFileBytes {
 		return nil, "", tooLarge, "the file is now larger than max_file_bytes"
 	}
@@ -510,33 +575,32 @@ func (r codeContextReader) readFile(path string) (data []byte, display string, f
 		if strings.Contains(err.Error(), "past configured limit") {
 			return nil, "", tooLarge, "the file is now larger than max_file_bytes"
 		}
-		return nil, "", tools.ExecutionError(callID, tools.StatusError, "read_failed", target.errorPath+" cannot be read: "+oneLine(err.Error())), "the file cannot be read"
+		return nil, "", &codeContextItemError{status: tools.StatusError, code: "read_failed", summary: target.errorPath + " cannot be read: " + oneLine(err.Error())}, "the file cannot be read"
 	}
-	return data, target.displayPath, "", ""
+	return data, target.displayPath, nil, ""
 }
 
 // readRange reads lines start..end of path for read and update, refusing a range the
 // file does not hold.
-func (r codeContextReader) readRange(path string, start, end int64) (codeContextRead, string) {
-	callID := r.execution.CallID
+func (r codeContextReader) readRange(path string, start, end int64) (codeContextRead, *codeContextItemError) {
 	if start < 1 || end < start {
-		return codeContextRead{}, tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_range", "start must be at least 1 and end at least start")
+		return codeContextRead{}, &codeContextItemError{status: tools.StatusInvalidInput, code: "invalid_range", summary: "start must be at least 1 and end at least start"}
 	}
 	if end-start+1 > r.settings.MaxRangeLines {
-		return codeContextRead{}, tools.ExecutionError(callID, tools.StatusInvalidInput, "range_too_long", fmt.Sprintf("the range has %d lines; max_range_lines is %d", end-start+1, r.settings.MaxRangeLines))
+		return codeContextRead{}, &codeContextItemError{status: tools.StatusInvalidInput, code: "range_too_long", summary: fmt.Sprintf("the range has %d lines; max_range_lines is %d", end-start+1, r.settings.MaxRangeLines)}
 	}
 	data, display, failure, _ := r.readFile(path)
-	if failure != "" {
+	if failure != nil {
 		return codeContextRead{}, failure
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return codeContextRead{}, tools.ExecutionError(callID, tools.StatusInvalidInput, "not_text", display+" is not a text file")
+		return codeContextRead{}, &codeContextItemError{status: tools.StatusInvalidInput, code: "not_text", summary: display + " is not a text file"}
 	}
 	content, lines, ok := codeContextLines(data, start, end)
 	if !ok {
-		return codeContextRead{}, tools.ExecutionError(callID, tools.StatusInvalidInput, "range_outside_file", fmt.Sprintf("%s has %d lines; the range is %d-%d", display, lines, start, end))
+		return codeContextRead{}, &codeContextItemError{status: tools.StatusInvalidInput, code: "range_outside_file", summary: fmt.Sprintf("%s has %d lines; the range is %d-%d", display, lines, start, end)}
 	}
-	return codeContextRead{path: display, data: data, content: content, fileSHA256: codeContextSHA256(data), contentSHA256: codeContextSHA256(content)}, ""
+	return codeContextRead{path: display, data: data, content: content, fileSHA256: codeContextSHA256(data), contentSHA256: codeContextSHA256(content)}, nil
 }
 
 // codeContextLines returns the exact bytes of lines start..end (1-based, inclusive),

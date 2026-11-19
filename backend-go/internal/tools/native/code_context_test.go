@@ -329,7 +329,11 @@ func TestCodeContextHonorsItsPathRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write("secret/key.go", "k\n")
-	output, err := tool.Execute(context.Background(), map[string]any{"action": "read", "task": "T-7", "path": "secret/key.go", "start": json.Number("1"), "end": json.Number("1"), "priority": json.Number("1"), "description": "d"}, f.execution)
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "read", "task": "T-7", "path": "secret/key.go", "start": json.Number("1"), "end": json.Number("1"), "priority": json.Number("1"), "description": "d"}, f.execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV1, f.execution.CallID, res)
 	if err != nil || !strings.Contains(output, "error_code: path_denied") {
 		t.Fatalf("denied path = %s, %v", output, err)
 	}
@@ -344,19 +348,23 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 	executor, _ := NewCodeContextTool(codeContextTestSettings(shared))
 	reviewer, _ := NewCodeContextTool(codeContextTestSettings(shared))
 	add := map[string]any{"action": "read", "task": "T-8", "path": "s.go", "start": json.Number("1"), "end": json.Number("2"), "priority": json.Number("1"), "description": "d"}
-	if _, err := executor.Execute(context.Background(), add, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00jad/reviewer"}); err != nil {
+	if _, err := executor.ExecuteResult(context.Background(), add, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00jad/reviewer"}); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := reviewer.Execute(context.Background(), map[string]any{"action": "get", "task": "T-8"}, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00jad/reviewer0", AgentName: "checker"})
+	gotRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "get", "task": "T-8"}, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00jad/reviewer0", AgentName: "checker"})
+	got, _ := tools.Render(tools.ResultFormatV1, "", gotRes)
 	if !strings.Contains(got, "s1\ns2\n") {
 		t.Fatalf("shared get = %s", got)
 	}
-	listed, _ := reviewer.Execute(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	listedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	listed, _ := tools.Render(tools.ResultFormatV1, "", listedRes)
 	if !strings.Contains(listed, "T-8: 1 entries, generation 1, by jad/reviewer, ") {
 		t.Fatalf("the task list does not name the profile that wrote it = %s", listed)
 	}
-	updated, _ := reviewer.Execute(context.Background(), map[string]any{"action": "update", "task": "T-8", "id": json.Number("1")}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
-	listed, _ = reviewer.Execute(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "id": json.Number("1")}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	updated, _ := tools.Render(tools.ResultFormatV1, "", updatedRes)
+	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	listed, _ = tools.Render(tools.ResultFormatV1, "", listedRes)
 	if !strings.Contains(updated, "#1 updated") || !strings.Contains(listed, "T-8: 1 entries, generation 2, by checker, ") {
 		t.Fatalf("update by a sub-agent = %s\n%s", updated, listed)
 	}
@@ -658,7 +666,11 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, err := tool.Execute(context.Background(), map[string]any{"action": "get"}, f.execution)
+	directRes, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "get"}, f.execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := tools.Render(tools.ResultFormatV1, f.execution.CallID, directRes)
 	if err != nil || !strings.Contains(direct, "error_code: invalid_task") {
 		t.Fatalf("direct Execute backstop = %q, %v; want error_code: invalid_task", direct, err)
 	}
