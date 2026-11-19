@@ -17,8 +17,8 @@ import (
 type latestInfo struct {
 	state   asyncmgr.State
 	started time.Time
-	// inline is set when the news goes into the result of the call that started the handle,
-	// which names the transcript itself.
+	// inline is set when the news goes into the result of the call that started the handle
+	// (which names the transcript itself) or for v2 async calls (which omit host paths per Q5).
 	inline bool
 }
 
@@ -45,7 +45,7 @@ func (h *AsyncHost) latestBlocks(owner string, ids []string) []latestBlock {
 	return h.latestBlocksIn(owner, ids, false)
 }
 
-// latestBlocksIn is latestBlocks with inline, see latestInfo.
+// latestBlocksIn is latestBlocks with inline (omitting host transcript paths for start tools and v2 async calls), see latestInfo.
 func (h *AsyncHost) latestBlocksIn(owner string, ids []string, inline bool) []latestBlock {
 	cfg := h.Config()
 	budget := int(cfg.LatestTotalBytes)

@@ -108,7 +108,7 @@ func BenchmarkSubagentDetachedWake(b *testing.B) {
 		if err != nil || subagentRunIDPattern.FindString(out) == "" {
 			b.Fatalf("no run id in %s (err %v)", out, err)
 		}
-		waited, err := asyncTool.Execute(context.Background(), map[string]any{"action": "wait", "wait_ms": int64(5000)}, exec)
+		waited, err := execToolText(asyncTool, context.Background(), map[string]any{"action": "wait", "wait_ms": int64(5000)}, exec)
 		if err != nil || !strings.Contains(waited, "done") {
 			b.Fatalf("wait = %s (err %v)", waited, err)
 		}

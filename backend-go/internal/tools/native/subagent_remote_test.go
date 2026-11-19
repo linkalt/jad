@@ -113,7 +113,7 @@ func (f *remoteSubagentFixture) start(t *testing.T, agent string, block int64, e
 
 func (f *remoteSubagentFixture) asyncCall(t *testing.T, arguments map[string]any) string {
 	t.Helper()
-	out, err := f.async.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: remoteCaller.SessionKey})
+	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: remoteCaller.SessionKey})
 	if err != nil {
 		t.Fatal(err)
 	}

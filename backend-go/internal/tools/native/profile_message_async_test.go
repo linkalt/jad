@@ -183,7 +183,7 @@ func (f *profileMessageHandleFixture) send(t *testing.T, execution tools.Executi
 func (f *profileMessageHandleFixture) asyncCall(t *testing.T, execution tools.ExecutionContext, arguments map[string]any) string {
 	t.Helper()
 	execution.CallID = "async"
-	out, err := f.async.Execute(context.Background(), arguments, execution)
+	out, err := execToolText(f.async, context.Background(), arguments, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -73,7 +73,7 @@ func callAsync(t *testing.T, tool tools.Tool, owner string, arguments map[string
 	if tool.NormalizeArguments != nil {
 		arguments = tool.NormalizeArguments(arguments)
 	}
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: owner})
+	output, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestAsyncToolWaitEndsWhenTheCallIsCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
-	_, err := tool.Execute(ctx, map[string]any{"action": "wait", "wait_ms": json.Number("60000")}, tools.ExecutionContext{SessionKey: "s1"})
+	_, err := tool.ExecuteResult(ctx, map[string]any{"action": "wait", "wait_ms": json.Number("60000")}, tools.ExecutionContext{SessionKey: "s1"})
 	if err != context.Canceled {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -478,7 +478,7 @@ func TestAsyncToolMessagesValidationAndMayChangeFiles(t *testing.T) {
 	exact := "  " + strings.Repeat("b", asyncMaxMessagesBytes) + "  "
 	wc := &recordingWaitControl{}
 	normalized := tool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": exact})
-	out, err = tool.Execute(context.Background(), normalized, tools.ExecutionContext{
+	out, err = execToolText(tool, context.Background(), normalized, tools.ExecutionContext{
 		CallID: "c-exact", SessionKey: "s1", WaitControl: wc,
 	})
 	if err != nil {
@@ -498,7 +498,7 @@ func TestAsyncToolMessagesValidationAndMayChangeFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	normalizedBlank := tool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": "   \t\n  "})
-	out, err = tool.Execute(context.Background(), normalizedBlank, tools.ExecutionContext{
+	out, err = execToolText(tool, context.Background(), normalizedBlank, tools.ExecutionContext{
 		CallID: "c-blank", SessionKey: "s1", WaitControl: wcBlank,
 	})
 	if err != nil {
@@ -517,7 +517,7 @@ func TestAsyncToolPublishMessagesBeforeBlockingWithReadyOrZeroPending(t *testing
 	tool, host, _ := newAsyncToolFixture(t)
 	wc := &recordingWaitControl{}
 	// Case 1: Pending == 0 -> PublishMessages called, StartWait NOT called.
-	out, err := tool.Execute(context.Background(), map[string]any{
+	out, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("60000"), "messages": "checking now",
 	}, tools.ExecutionContext{CallID: "c-zero", SessionKey: "s1", WaitControl: wc})
 	if err != nil {
@@ -542,7 +542,7 @@ func TestAsyncToolPublishMessagesBeforeBlockingWithReadyOrZeroPending(t *testing
 		t.Fatal(err)
 	}
 	wc2 := &recordingWaitControl{}
-	out, err = tool.Execute(context.Background(), map[string]any{
+	out, err = execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("60000"), "messages": "almost ready",
 	}, tools.ExecutionContext{CallID: "c-ready", SessionKey: "s1", WaitControl: wc2})
 	if err != nil {
@@ -569,7 +569,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	wcPoll := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
-	if _, err := toolZero.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(toolZero, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("0"),
 	}, tools.ExecutionContext{CallID: "c-poll", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
 		t.Fatal(err)
@@ -586,7 +586,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	wcShort := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
-	if _, err := toolMin.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(toolMin, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"),
 	}, tools.ExecutionContext{CallID: "c-short", SessionKey: "s1", WaitControl: wcShort}); err != nil {
 		t.Fatal(err)
@@ -604,7 +604,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	wcDis := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
-	if _, err := toolDis.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(toolDis, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("30"),
 	}, tools.ExecutionContext{CallID: "c-dis", SessionKey: "s1", WaitControl: wcDis}); err != nil {
 		t.Fatal(err)
@@ -618,7 +618,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	parentCtx := tools.ExecutionContext{CallID: "c-parent", SessionKey: "s1", WaitControl: wcNested}
 	nestedCtx := parentCtx.ForNested()
 	nestedCtx.CallID = "c-nested"
-	if _, err := toolZero.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(toolZero, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("30"),
 	}, nestedCtx); err != nil {
 		t.Fatal(err)
@@ -636,7 +636,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	}
 	sess := newRecordingWaitSession(tools.WaitControlSettlement{})
 	wcElig := &recordingWaitControl{nextSession: sess}
-	if _, err := toolElig.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(toolElig, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("30"), "messages": "still running",
 	}, tools.ExecutionContext{CallID: "c-elig", SessionKey: "s1", WaitControl: wcElig}); err != nil {
 		t.Fatal(err)
@@ -666,7 +666,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 
 	// 1. Short wait (< MinWaitMs) WITH messages still qualifies as stoppable.
 	wcMsg := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
-	if _, err := tool.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"), "messages": "Replying while waiting",
 	}, tools.ExecutionContext{CallID: "c-short-msg", SessionKey: "s1", WaitControl: wcMsg}); err != nil {
 		t.Fatal(err)
@@ -680,7 +680,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 		conversationActive: true,
 		nextSession:        newRecordingWaitSession(tools.WaitControlSettlement{}),
 	}
-	if _, err := tool.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"),
 	}, tools.ExecutionContext{CallID: "c-short-active", SessionKey: "s1", WaitControl: wcActive}); err != nil {
 		t.Fatal(err)
@@ -694,7 +694,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 		conversationActive: true,
 		nextSession:        newRecordingWaitSession(tools.WaitControlSettlement{}),
 	}
-	if _, err := tool.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("0"), "messages": "Quick poll note",
 	}, tools.ExecutionContext{CallID: "c-poll-active", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
 		t.Fatal(err)
@@ -714,7 +714,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 		conversationActive: true,
 		nextSession:        newRecordingWaitSession(tools.WaitControlSettlement{}),
 	}
-	if _, err := toolDis.Execute(context.Background(), map[string]any{
+	if _, err := execToolText(toolDis, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"), "messages": "Should not register",
 	}, tools.ExecutionContext{CallID: "c-dis-active", SessionKey: "s1", WaitControl: wcDis}); err != nil {
 		t.Fatal(err)
@@ -751,7 +751,7 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		close(sess.releaseCh)
 	}()
 
-	out, err := tool.Execute(context.Background(), map[string]any{
+	out, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
 	}, tools.ExecutionContext{CallID: "c-rel", SessionKey: "s1", WaitControl: wc})
 	if err != nil {
@@ -795,7 +795,7 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		}
 		close(sessEmpty.releaseCh)
 	}()
-	outEmpty, err := tool.Execute(context.Background(), map[string]any{
+	outEmpty, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
 	}, tools.ExecutionContext{CallID: "c-empty", SessionKey: "s1", WaitControl: wcEmpty})
 	if err != nil {
@@ -832,7 +832,7 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		}
 		_, _ = m.Complete("finishing", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "quick-done"})
 	}()
-	outRace, err := tool.Execute(context.Background(), map[string]any{
+	outRace, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
 	}, tools.ExecutionContext{CallID: "c-race", SessionKey: "s1", WaitControl: wcRace})
 	if err != nil {
@@ -871,7 +871,7 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		}
 		_, _ = m.Complete("live", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "live-done"})
 	}()
-	outZero, err := tool.Execute(context.Background(), map[string]any{
+	outZero, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
 	}, tools.ExecutionContext{CallID: "c-zero-pend", SessionKey: "s1", WaitControl: wcZero})
 	if err != nil {

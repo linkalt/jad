@@ -78,7 +78,7 @@ func NewAsyncTool(host *AsyncHost) (tools.Tool, error) {
 		MayChangeFiles:     func(arguments map[string]any) bool { return asyncActionFor(arguments) == asyncActionStop },
 		NormalizeArguments: normalizeAsyncArguments,
 		RejectedProperties: map[string]string{asyncBlockAlias: "async takes wait_ms; block_ms is the start tools' name for it. Send wait_ms only."},
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeAsync(ctx, host, arguments, execution)
 		},
 	}, nil
@@ -150,21 +150,27 @@ func asyncActionFor(arguments map[string]any) string {
 	}
 }
 
-func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 	callID := execution.CallID
 	action := asyncActionFor(arguments)
 	allowed, known := asyncActionFields[action]
 	if !known {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_action", "action must be wait, list, status or stop"), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_action", "action must be wait, list, status or stop")
+		res.Fix = map[string]any{"one_of": []string{asyncActionWait, asyncActionList, asyncActionStatus, asyncActionStop}}
+		return res, nil
 	}
 	for _, field := range asyncFieldNames {
 		if _, present := arguments[field]; present && !containsName(allowed, field) {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_field",
-				fmt.Sprintf("%s does not accept %s", action, field), tools.Information{Key: "field", Value: field}), nil
+			msg := fmt.Sprintf("%s does not accept %s", action, field)
+			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_field", msg, tools.Information{Key: "field", Value: field})
+			res.Msg = msg
+			res.Head = []tools.Information{{Key: "field", Value: field}}
+			return res, nil
 		}
 	}
 	manager := host.Manager()
 	cfg := host.Config()
+	omitPath := execution.ResultFormat == tools.ResultFormatV2
 	// A sub-agent's async tool sees only the handles its own run owns.
 	owner := execution.SessionKey
 	if execution.ProcessOwner != "" {
@@ -186,8 +192,10 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		}
 		messages := asyncText(arguments["messages"])
 		if len(messages) > asyncMaxMessagesBytes {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_messages",
-				fmt.Sprintf("messages must be at most %d bytes", asyncMaxMessagesBytes)), nil
+			msg := fmt.Sprintf("messages must be at most %d bytes", asyncMaxMessagesBytes)
+			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_messages", msg)
+			res.Msg = msg
+			return res, nil
 		}
 		if execution.WaitControl != nil && messages != "" {
 			execution.WaitControl.PublishMessages(callID, messages)
@@ -253,10 +261,13 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		case errors.Is(err, asyncmgr.ErrUnknownHandle):
 			return asyncUnknownHandle(callID, err), nil
 		case err != nil && (ctx.Err() != nil):
-			return "", ctx.Err()
+			return tools.Result{}, ctx.Err()
 		case err != nil:
-			return tools.ExecutionError(callID, tools.StatusError, "async_wait_failed", err.Error()), nil
+			res := tools.ExecutionErrorResult(callID, tools.StatusError, "async_wait_failed", err.Error())
+			res.Msg = err.Error()
+			return res, nil
 		}
+		blocks := host.latestBlocksIn(owner, host.liveHandleIDs(owner, ids), omitPath)
 		information := []tools.Information{
 			{Key: "action", Value: action},
 			{Key: "signals", Value: nonNilEntries(result.Signals)},
@@ -279,12 +290,37 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 				},
 			})
 		}
-		information = appendLatest(information, host.latestBlocks(owner, host.liveHandleIDs(owner, ids)))
+		information = appendLatest(information, blocks)
 		summary := fmt.Sprintf("%d signal(s), %d pending", len(result.Signals), result.Pending)
 		if settlement.UserReleased {
 			summary = userReleasedWaitSummary(settlement.Message, result.Pending)
 		}
-		return renderAsync(callID, summary, information)
+
+		var head []tools.Information
+		if result.Pending > 0 {
+			head = append(head, tools.Information{Key: "pending", Value: result.Pending})
+		}
+		if result.More {
+			head = append(head, tools.Information{Key: "more", Value: true})
+		}
+		if result.Dropped > 0 {
+			head = append(head, tools.Information{Key: "dropped", Value: result.Dropped})
+		}
+		if settlement.UserReleased {
+			msg := settlement.Message
+			head = append(head, tools.Information{Key: "user", Value: &msg})
+		}
+		sections := make([]string, 0, len(result.Signals)+len(blocks))
+		for _, sig := range result.Signals {
+			sections = append(sections, formatAsyncEntryBlock(sig))
+		}
+		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
+		return tools.Result{
+			Head: head,
+			Body: strings.Join(sections, "\n\n"),
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
+		}, nil
 	case asyncActionList:
 		limit := int64(0)
 		if value, ok := safeInteger(arguments["limit"]); ok {
@@ -296,12 +332,21 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		}
 		result, err := manager.List(query)
 		if err != nil {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_list", err.Error()), nil
+			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_list", err.Error())
+			res.Msg = err.Error()
+			return res, nil
 		}
 		items := result.Items
 		if items == nil {
 			items = []asyncmgr.ListItem{}
 		}
+		var live []string
+		for _, item := range items {
+			if !item.State.Terminal() {
+				live = append(live, item.ID)
+			}
+		}
+		blocks := host.latestBlocksIn(owner, live, omitPath)
 		information := []tools.Information{
 			{Key: "action", Value: action},
 			{Key: "counts", Value: result.Counts},
@@ -313,18 +358,55 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		if result.Dropped > 0 {
 			information = append(information, tools.Information{Key: "dropped_unread", Value: result.Dropped})
 		}
-		var live []string
-		for _, item := range items {
-			if !item.State.Terminal() {
-				live = append(live, item.ID)
+		information = appendLatest(information, blocks)
+		summary := fmt.Sprintf("%d handle(s) listed, %d active", len(items), result.Counts.Active)
+
+		var head []tools.Information
+		if result.Next != "" {
+			next := map[string]any{
+				"action": asyncActionList,
+				"cursor": result.Next,
 			}
+			if query.State != "" {
+				next["state"] = query.State
+			}
+			if query.Kind != "" {
+				next["kind"] = string(query.Kind)
+			}
+			if query.Limit > 0 {
+				next["limit"] = query.Limit
+			}
+			head = append(head, tools.Information{Key: "next", Value: next})
 		}
-		information = appendLatest(information, host.latestBlocks(owner, live))
-		return renderAsync(callID, fmt.Sprintf("%d handle(s) listed, %d active", len(items), result.Counts.Active), information)
+		if result.Dropped > 0 {
+			head = append(head, tools.Information{Key: "dropped", Value: result.Dropped})
+		}
+		itemLines := make([]string, 0, len(items))
+		for _, item := range items {
+			line := fmt.Sprintf("%s %s %s", item.ID, item.State, item.Kind)
+			if item.Label != "" {
+				line += ": " + item.Label
+			}
+			itemLines = append(itemLines, line)
+		}
+		var sections []string
+		if len(itemLines) > 0 {
+			sections = append(sections, strings.Join(itemLines, "\n"))
+		}
+		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
+		return tools.Result{
+			Head: head,
+			Body: strings.Join(sections, "\n\n"),
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
+		}, nil
 	}
 	id := asyncText(arguments["id"])
 	if id == "" {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_target", action+" requires id"), nil
+		msg := action + " requires id"
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
+		res.Msg = msg
+		return res, nil
 	}
 	var entry asyncmgr.Entry
 	var err error
@@ -332,7 +414,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		entry, err = manager.Status(owner, id)
 	} else {
 		if current, statusErr := manager.Status(owner, id); statusErr == nil && current.State == asyncmgr.StateLost {
-			return tools.ExecutionError(callID, tools.StatusBlocked, "handle_lost", "The work belongs to a previous backend instance and cannot be safely signaled", tools.Information{Key: "id", Value: id}), nil
+			return tools.ExecutionErrorResult(callID, tools.StatusBlocked, "handle_lost", "The work belongs to a previous backend instance and cannot be safely signaled", tools.Information{Key: "id", Value: id}), nil
 		}
 		entry, err = manager.Stop(ctx, owner, id, asyncStopReason)
 	}
@@ -340,16 +422,84 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		return asyncUnknownHandle(callID, err), nil
 	}
 	if errors.Is(err, asyncmgr.ErrForeignHandle) {
-		return tools.ExecutionError(callID, tools.StatusBlocked, "handle_foreign", "The work runs in another backend server that shares this tool storage; only that server can stop it", tools.Information{Key: "id", Value: id}), nil
+		return tools.ExecutionErrorResult(callID, tools.StatusBlocked, "handle_foreign", "The work runs in another backend server that shares this tool storage; only that server can stop it", tools.Information{Key: "id", Value: id}), nil
 	}
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "async_"+action+"_failed", err.Error()), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "async_"+action+"_failed", err.Error())
+		res.Msg = err.Error()
+		return res, nil
 	}
 	information := []tools.Information{{Key: "action", Value: action}, {Key: "entry", Value: entry}}
+	summary := fmt.Sprintf("%s %s is %s", entry.Kind, entry.ID, entry.State)
 	if action == asyncActionStatus {
-		information = appendLatest(information, host.latestBlocks(owner, []string{id}))
+		blocks := host.latestBlocksIn(owner, []string{id}, omitPath)
+		information = appendLatest(information, blocks)
+		sections := make([]string, 0, 1+len(blocks))
+		sections = append(sections, formatAsyncEntryBlock(entry))
+		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
+		return tools.Result{
+			Body: strings.Join(sections, "\n\n"),
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State)},
+			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
+		}, nil
 	}
-	return renderAsync(callID, fmt.Sprintf("%s %s is %s", entry.Kind, entry.ID, entry.State), information)
+	return tools.Result{
+		Head: []tools.Information{{Key: "state", Value: string(entry.State)}},
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State)},
+		V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
+	}, nil
+}
+
+func formatAsyncEntryBlock(e asyncmgr.Entry) string {
+	var header string
+	switch {
+	case e.State == asyncmgr.StateDone && e.OK:
+		header = fmt.Sprintf("== %s done", e.ID)
+	case e.State == asyncmgr.StateDone && !e.OK:
+		switch {
+		case e.Code != "" && e.Reason != "":
+			header = fmt.Sprintf("== %s done (%s): %s", e.ID, e.Code, e.Reason)
+		case e.Code != "":
+			header = fmt.Sprintf("== %s done (%s)", e.ID, e.Code)
+		case e.Reason != "":
+			header = fmt.Sprintf("== %s done: %s", e.ID, e.Reason)
+		default:
+			header = fmt.Sprintf("== %s done (not ok)", e.ID)
+		}
+	case e.State.Terminal():
+		switch {
+		case e.Reason != "":
+			header = fmt.Sprintf("== %s %s: %s", e.ID, e.State, e.Reason)
+		case e.Code != "":
+			header = fmt.Sprintf("== %s %s: %s", e.ID, e.State, e.Code)
+		default:
+			header = fmt.Sprintf("== %s %s", e.ID, e.State)
+		}
+	default:
+		header = fmt.Sprintf("== %s %s", e.ID, e.State)
+	}
+	if e.Cut {
+		header += " [cut]"
+	}
+	lines := []string{header}
+	if e.ResumedFrom != "" {
+		lines = append(lines, "resumed_from: "+e.ResumedFrom)
+	}
+	if e.ConfigNote != "" {
+		lines = append(lines, "config_note: "+e.ConfigNote)
+	}
+	if e.Summary != "" {
+		lines = append(lines, e.Summary)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func formatAsyncLatestBlocks(blocks []latestBlock) []string {
+	out := make([]string, 0, len(blocks))
+	for _, b := range blocks {
+		out = append(out, fmt.Sprintf("== %s latest\n%s", b.ID, b.Text))
+	}
+	return out
 }
 
 // appendLatest adds one "latest" line per block: id, kind, then the block text.
@@ -382,14 +532,6 @@ func nonNilEntries(entries []asyncmgr.Entry) []asyncmgr.Entry {
 	return entries
 }
 
-func asyncUnknownHandle(callID string, err error) string {
-	return tools.ExecutionError(callID, tools.StatusNotFound, "unknown_handle", "No handle of yours has that id", tools.Information{Key: "detail", Value: err.Error()})
-}
-
-func renderAsync(callID, summary string, information []tools.Information) (string, error) {
-	result, err := tools.RenderToolResult(tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information})
-	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "tool_output_failed", "The async result could not be rendered"), nil
-	}
-	return result, nil
+func asyncUnknownHandle(callID string, err error) tools.Result {
+	return tools.ExecutionErrorResult(callID, tools.StatusNotFound, "unknown_handle", "No handle of yours has that id", tools.Information{Key: "detail", Value: err.Error()})
 }

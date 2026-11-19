@@ -167,8 +167,12 @@ func (p processHandleFixture) stop(h handle) {
 
 func (p processHandleFixture) wait(t *testing.T, owner string) string {
 	t.Helper()
-	out, err := p.async.Execute(context.Background(), map[string]any{"action": "wait", "wait_ms": json.Number("0")},
+	res, err := p.async.ExecuteResult(context.Background(), map[string]any{"action": "wait", "wait_ms": json.Number("0")},
 		tools.ExecutionContext{CallID: "w", WorkspaceRoot: p.f.cwd, SessionKey: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "w", res)
 	if err != nil {
 		t.Fatal(err)
 	}

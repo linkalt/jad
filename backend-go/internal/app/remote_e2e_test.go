@@ -105,7 +105,11 @@ func (c *remoteClient) call(target string, block int64) string {
 
 func (c *remoteClient) asyncCall(arguments map[string]any) string {
 	c.t.Helper()
-	out, err := c.async.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: c.owner})
+	res, err := c.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: c.owner})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "async", res)
 	if err != nil {
 		c.t.Fatal(err)
 	}

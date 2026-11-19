@@ -290,7 +290,7 @@ func (f *remoteMessageFixture) send(t *testing.T, target string, block int64, ex
 
 func (f *remoteMessageFixture) asyncCall(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
-	out, err := f.async.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner})
+	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}

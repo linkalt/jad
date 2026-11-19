@@ -233,7 +233,11 @@ func TestWaitControlsPublishMessagesLatestReplyAndReplay(t *testing.T) {
 		execCtx := options.ToolExecution
 		execCtx.CallID = "call-wait-1"
 		execCtx.SessionKey = owner
-		out1, err := asyncTool.Execute(ctx, args, execCtx)
+		res1, err := asyncTool.ExecuteResult(ctx, args, execCtx)
+		if err != nil {
+			return session.RunResult{}, err
+		}
+		out1, err := tools.Render(tools.ResultFormatV1, execCtx.CallID, res1)
 		if err != nil {
 			return session.RunResult{}, err
 		}
@@ -476,7 +480,11 @@ func TestWaitReleaseEmptyMessageAndSettledConflict(t *testing.T) {
 		execCtx := options.ToolExecution
 		execCtx.CallID = "call-empty-1"
 		execCtx.SessionKey = owner
-		out, err := asyncTool.Execute(ctx, args, execCtx)
+		res, err := asyncTool.ExecuteResult(ctx, args, execCtx)
+		if err != nil {
+			return session.RunResult{}, err
+		}
+		out, err := tools.Render(tools.ResultFormatV1, execCtx.CallID, res)
 		if err != nil {
 			return session.RunResult{}, err
 		}
@@ -866,7 +874,11 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		// Turn 1: initial long wait (>= MinWaitMs 30s), released by user with message 1.
 		execCtx.CallID = "call-turn-1"
 		args1 := asyncTool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": float64(60_000)})
-		out1, err := asyncTool.Execute(ctx, args1, execCtx)
+		res1, err := asyncTool.ExecuteResult(ctx, args1, execCtx)
+		var out1 string
+		if err == nil {
+			out1, err = tools.Render(tools.ResultFormatV1, execCtx.CallID, res1)
+		}
 		if err != nil || !strings.Contains(out1, `"message":"Question 1"`) {
 			return session.RunResult{}, fmt.Errorf("turn 1 wait failed: err=%v out=%s", err, out1)
 		}
@@ -877,7 +889,11 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		// Turn 2: model replies with short wait (5000ms < MinWaitMs 30000ms) + messages -> MUST still register as stoppable!
 		execCtx.CallID = "call-turn-2"
 		args2 := asyncTool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": float64(5_000), "messages": "Answer 1"})
-		out2, err := asyncTool.Execute(ctx, args2, execCtx)
+		res2, err := asyncTool.ExecuteResult(ctx, args2, execCtx)
+		var out2 string
+		if err == nil {
+			out2, err = tools.Render(tools.ResultFormatV1, execCtx.CallID, res2)
+		}
 		if err != nil || !strings.Contains(out2, `"message":"Follow-up 2"`) {
 			return session.RunResult{}, fmt.Errorf("turn 2 wait failed: err=%v out=%s", err, out2)
 		}
@@ -885,7 +901,11 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		// Turn 3: model calls short wait WITHOUT messages (still active conversation) -> MUST still register as stoppable!
 		execCtx.CallID = "call-turn-3"
 		args3 := asyncTool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": float64(5_000)})
-		out3, err := asyncTool.Execute(ctx, args3, execCtx)
+		res3, err := asyncTool.ExecuteResult(ctx, args3, execCtx)
+		var out3 string
+		if err == nil {
+			out3, err = tools.Render(tools.ResultFormatV1, execCtx.CallID, res3)
+		}
 		if err != nil || !strings.Contains(out3, `"message":"Follow-up 3"`) {
 			return session.RunResult{}, fmt.Errorf("turn 3 wait failed: err=%v out=%s", err, out3)
 		}

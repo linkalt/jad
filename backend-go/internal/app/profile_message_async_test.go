@@ -121,7 +121,11 @@ func (p *pmFixture) send(t *testing.T, text string) string {
 
 func (p *pmFixture) asyncAs(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
-	out, err := p.async.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner})
+	res, err := p.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "async", res)
 	if err != nil {
 		t.Fatal(err)
 	}

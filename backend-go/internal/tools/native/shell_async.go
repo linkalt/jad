@@ -317,7 +317,7 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 				tools.Information{Key: "system_error", Value: fmt.Sprint(recovered)})
 			res.Retry = true
 			handle.result = res
-			summaryText, _ := tools.Render(tools.ResultFormatV1, callID, res)
+			summaryText, _ := tools.Render(execution.ResultFormat, callID, res)
 			_, _ = host.Manager().Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "internal error", Summary: oneLine(summaryText)})
 			host.dropShellRun(id)
 		}()
@@ -332,7 +332,7 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 		if err := os.MkdirAll(filepath.Dir(ref), 0o700); err != nil || os.WriteFile(ref, []byte(stored), 0o600) != nil {
 			ref = ""
 		}
-		outcome := shellAsyncResult(result, handle.stopReason(), int(host.Config().SummaryMaxBytes))
+		outcome := shellAsyncResult(result, stored, handle.stopReason(), int(host.Config().SummaryMaxBytes))
 		outcome.Ref = ref
 		// The signal is queued before done closes, so a call released by done finds it, and
 		// the run leaves the map only once it is complete, so Close cannot miss it.
@@ -387,10 +387,14 @@ func shellLabel(spec shellAsyncSpec, body string) string {
 // timeout is timed_out, a failure before or while starting is failed, any exit is done (ok
 // when the code is 0 and no signal ended it). The summary is the program's answer, else the
 // tail of its output.
-func shellAsyncResult(run shellRunResult, stopReason string, summaryMax int) asyncmgr.Result {
+func shellAsyncResult(run shellRunResult, storedText, stopReason string, summaryMax int) asyncmgr.Result {
 	child := run.child
 	if child == nil || child.spawnError != nil {
-		return asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "the program could not be started", Summary: oneLine(run.text), Cut: false}
+		summary := oneLine(storedText)
+		if summary == "" {
+			summary = oneLine(run.text)
+		}
+		return asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "the program could not be started", Summary: summary, Cut: false}
 	}
 	text := child.output.text
 	if run.answer != nil {
