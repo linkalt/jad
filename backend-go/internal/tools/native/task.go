@@ -33,7 +33,7 @@ var taskInputSchema = json.RawMessage(`{
     "tag":{"type":"string","description":"List filter."},
     "q":{"type":"string","description":"List: words found in title, tags or document paths."},
     "limit":{"type":"integer","minimum":1},
-    "offset":{"type":"integer","minimum":0,"description":"List: skip this many."},
+    "cursor":{"type":"string","minLength":1,"description":"List: page cursor from next."},
     "detail":{"type":"boolean","description":"List: add document paths and update time."},
     "ops":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
   },
@@ -161,10 +161,8 @@ func normalizeTaskID(id string) string {
 // normalizeTaskFields normalizes the fields of one call or of one op. A call that has
 // ops infers no action, so ops stays the only field of a valid batch.
 func normalizeTaskFields(arguments map[string]any, inferAction bool) map[string]any {
-	normalized := make(map[string]any, len(arguments)+1)
-	for key, value := range arguments {
-		normalized[key] = value
-	}
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
 	if _, hasID := normalized["id"]; !hasID {
 		if taskID, exists := arguments["taskId"]; exists {
 			normalized["id"] = taskID
@@ -225,14 +223,10 @@ func normalizeTaskFields(arguments map[string]any, inferAction bool) map[string]
 	if documents, exists := normalized["documents"]; exists {
 		normalized["documents"] = normalizeTaskArray(documents, false)
 	}
-	if limit, ok := safeInteger(normalized["limit"]); ok {
-		if limit < 1 {
-			limit = 1
-		}
-		normalized["limit"] = json.Number(fmt.Sprint(limit))
-	}
-	if offset, ok := safeInteger(normalized["offset"]); ok {
-		normalized["offset"] = json.Number(fmt.Sprint(max(offset, 0)))
+	tools.NormalizeIntMin(normalized, "limit", 1)
+	normalizeTaskOffset(normalized)
+	if cursor, ok := normalized["cursor"].(string); ok {
+		normalized["cursor"] = strings.TrimSpace(cursor)
 	}
 	if _, exists := normalized["action"]; !exists && inferAction {
 		id, isString := normalized["id"].(string)
@@ -257,6 +251,58 @@ func normalizeTaskFields(arguments map[string]any, inferAction bool) map[string]
 		}
 	}
 	return normalized
+}
+
+// normalizeTaskOffset turns a list offset (I2), clamped to 0, into the page cursor that
+// replaced it. An offset next to an equal cursor is dropped; one next to a different cursor,
+// or one that is not a whole number, is kept for the schema or the list check to refuse.
+func normalizeTaskOffset(normalized map[string]any) {
+	if _, hasOffset := normalized["offset"]; !hasOffset {
+		return
+	}
+	tools.NormalizeIntMin(normalized, "offset", 0)
+	offset, ok := tools.SafeInteger(normalized["offset"])
+	if !ok || offset < 0 {
+		return
+	}
+	encoded := strconv.FormatInt(offset, 10)
+	existing, hasCursor := normalized["cursor"]
+	if !hasCursor {
+		normalized["cursor"] = encoded
+		delete(normalized, "offset")
+		return
+	}
+	if cursor, ok := existing.(string); ok && strings.TrimSpace(cursor) == encoded {
+		delete(normalized, "offset")
+	}
+}
+
+// encodeTaskOffsetCursor is the page cursor of a list offset: the offset in base 10.
+func encodeTaskOffsetCursor(offset int) string {
+	return strconv.Itoa(offset)
+}
+
+// decodeTaskOffsetCursor reads a page cursor back into its offset. Only a string of ASCII
+// digits naming a safe integer is a cursor; signs, fractions and empty text are not.
+func decodeTaskOffsetCursor(raw any) (int64, bool) {
+	text, ok := raw.(string)
+	if !ok {
+		return 0, false
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, false
+	}
+	for _, r := range text {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	offset, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || offset < 0 || offset > 9_007_199_254_740_991 {
+		return 0, false
+	}
+	return offset, true
 }
 
 func normalizeTaskArray(value any, lower bool) any {
@@ -391,8 +437,8 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 
 	switch action {
 	case taskActionList:
-		if !taskNoExtra(arguments, "action", "status", "priority", "tag", "q", "limit", "offset", "detail") {
-			return fail("invalid_list", "List accepts only status, priority, tag, q, limit, offset, and detail")
+		if !taskNoExtra(arguments, "action", "status", "priority", "tag", "q", "limit", "cursor", "detail") {
+			return fail("invalid_list", "List accepts only status, priority, tag, q, limit, cursor, and detail")
 		}
 		if _, exists := arguments["status"]; exists && arguments["status"] != "all" && !hasTaskStatus {
 			return fail("invalid_status", "Task status is invalid")
@@ -409,10 +455,10 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 			return fail("invalid_list", "List detail must be true or false")
 		}
 		offset := int64(0)
-		if raw, exists := arguments["offset"]; exists {
-			value, ok := safeInteger(raw)
-			if !ok || value < 0 {
-				return fail("invalid_list", "List offset must be a whole number of 0 or more")
+		if raw, exists := arguments["cursor"]; exists {
+			value, ok := decodeTaskOffsetCursor(raw)
+			if !ok {
+				return fail("invalid_list", "List cursor must be a valid page cursor")
 			}
 			offset = value
 		}
@@ -577,8 +623,9 @@ func taskListLineV2(task TaskRecord, detail bool) string {
 
 // renderTaskList is the result of a flat list call: the lines that fit max_list_bytes,
 // and, when matches remain (cut by the limit or by the bytes), has_more / next and the
-// offset of the next page. The first line is always shown, even when it alone is over the
-// budget, so next_offset / next.offset always moves past it and paging cannot stall.
+// offset of the next page (v2: as a page cursor). The first line is always shown, even when it
+// alone is over the budget, so next_offset / next.cursor always moves past it and paging cannot
+// stall.
 func renderTaskList(callID string, listed TaskListResult, filter TaskListFilter, detail, hasLimit bool, settings sessionfs.NativeTaskSettings) tools.Result {
 	offset := filter.Offset
 	v1Lines := make([]string, 0, len(listed.Tasks))
@@ -622,7 +669,7 @@ func renderTaskList(callID string, listed TaskListResult, filter TaskListFilter,
 	if offset+len(v2Lines) < listed.Total {
 		next := map[string]any{
 			"action": "list",
-			"offset": offset + len(v2Lines),
+			"cursor": encodeTaskOffsetCursor(offset + len(v2Lines)),
 		}
 		if filter.Status != "" {
 			next["status"] = filter.Status

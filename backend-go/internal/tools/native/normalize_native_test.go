@@ -3,10 +3,13 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
@@ -255,6 +258,21 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 		"profile_message": {normalizeProfileMessageArguments, func() map[string]any {
 			return map[string]any{"profile": " dev/a ", "message": "hi", "block_ms": "-5"}
 		}},
+		"records": {normalizeRecordsArguments, func() map[string]any {
+			return map[string]any{"op": "GET", "ref": "note/1", "limit": "0"}
+		}},
+		"task": {normalizeTaskArguments, func() map[string]any {
+			return map[string]any{"op": "list", "offset": "5", "limit": "0"}
+		}},
+		"task ops": {normalizeTaskArguments, func() map[string]any {
+			return map[string]any{"ops": []any{map[string]any{"operation": "list", "offset": 2}}}
+		}},
+		"code_context": {normalizeCodeContextArguments, func() map[string]any {
+			return map[string]any{"op": "update", "task": "T-1", "id": 1, "start": "2"}
+		}},
+		"async": {normalizeAsyncArguments, func() map[string]any {
+			return map[string]any{"id": " job ", "state": "TIMED OUT"}
+		}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -267,5 +285,220 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 				t.Fatalf("normalizer changed nothing: %#v", got)
 			}
 		})
+	}
+}
+
+// toolMeta runs arguments through a real tool's catalog (normalizer, schema and executor) and
+// answers the result's meta (not OK when the schema refused the call).
+func toolMeta(t *testing.T, tool tools.Tool, execution tools.ExecutionContext, arguments string) *tools.ToolMeta {
+	t.Helper()
+	_, meta := toolCall(t, tool, execution, arguments)
+	return meta
+}
+
+func toolCall(t *testing.T, tool tools.Tool, execution tools.ExecutionContext, arguments string) (string, *tools.ToolMeta) {
+	t.Helper()
+	catalog, err := tools.NewCatalog([]tools.Tool{tool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
+	encoded, err := json.Marshal(map[string]any{"type": "function_call", "call_id": "c1", "name": tool.Definition.Name, "arguments": arguments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution.CallID = "c1"
+	raw, meta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(), encoded, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item struct {
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &item); err != nil {
+		t.Fatal(err)
+	}
+	return item.Output, meta
+}
+
+func TestNormalizeRecordsArguments(t *testing.T) {
+	tool, err := NewRecordsTool(recordsTestSettings(t.TempDir()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := newNormalizeProbe(t, tool)
+	probe.accepted(t, `{"op":"list","type":"note"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"operation":" GET ","type":"note","ref":"note/1"}`, map[string]any{"action": "get", "operation": nil})
+	probe.accepted(t, `{"action":"get","operation":"Get","type":"note","ref":"note/1"}`, map[string]any{"action": "get", "operation": nil})
+	probe.refused(t, `{"action":"get","op":"delete","type":"note","ref":"note/1"}`)
+	// I6: the type of a ref-based call comes from the ref; a type that was sent is kept.
+	probe.accepted(t, `{"action":"get","ref":"note/1"}`, map[string]any{"type": "note"})
+	probe.accepted(t, `{"action":"delete","ref":"note/1"}`, map[string]any{"type": "note"})
+	probe.accepted(t, `{"action":"get","type":"task","ref":"note/1"}`, map[string]any{"type": "task"})
+	probe.accepted(t, `{"action":"get","ref":"plain"}`, map[string]any{"type": nil})
+	probe.refused(t, `{"action":"get","type":"","ref":"note/1"}`)
+	probe.accepted(t, `{"action":"list","type":"note","order":"OLDEST"}`, map[string]any{"order": "oldest"})
+	probe.accepted(t, `{"action":"list","type":"note","limit":"2"}`, map[string]any{"limit": 2})
+	probe.accepted(t, `{"action":"list","type":"note","limit":"0"}`, map[string]any{"limit": 1})
+	probe.refused(t, `{"action":"list","type":"note","limit":"many"}`)
+	probe.refused(t, `{"action":"nothing","type":"note"}`)
+
+	// The derived type reaches the store: a get by ref alone finds the record.
+	out, created := toolCall(t, tool, tools.ExecutionContext{}, `{"op":"create","type":"note","data":{"a":1}}`)
+	ref := regexp.MustCompile(`note/[^\s"]+`).FindString(out)
+	if created == nil || !created.OK || ref == "" {
+		t.Fatalf("create meta = %+v, output:\n%s", created, out)
+	}
+	if out, meta := toolCall(t, tool, tools.ExecutionContext{}, `{"action":"get","ref":"`+ref+`"}`); meta == nil || !meta.OK {
+		t.Fatalf("get by ref alone meta = %+v, output:\n%s", meta, out)
+	}
+	if meta := toolMeta(t, tool, tools.ExecutionContext{}, `{"action":"get","type":"task","ref":"`+ref+`"}`); meta == nil || meta.OK {
+		t.Fatalf("get with a type the ref does not have: meta = %+v", meta)
+	}
+}
+
+func TestNormalizeTaskArguments(t *testing.T) {
+	tool, err := NewTaskTool(taskTestSettings(filepath.Join(t.TempDir(), "tasks")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := newNormalizeProbe(t, tool)
+	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"operation":"get","id":"1"}`, map[string]any{"action": "get", "operation": nil, "id": "T-001"})
+	probe.refused(t, `{"action":"list","op":"get"}`)
+	probe.accepted(t, `{"ops":[{"op":"list","offset":2},{"operation":"get","id":"1"}]}`, map[string]any{"ops": []any{
+		map[string]any{"action": "list", "cursor": "2"},
+		map[string]any{"action": "get", "id": "T-001"},
+	}})
+	// I2: offset becomes the page cursor.
+	probe.accepted(t, `{"action":"list","offset":5}`, map[string]any{"cursor": "5", "offset": nil})
+	probe.accepted(t, `{"action":"list","offset":"5"}`, map[string]any{"cursor": "5", "offset": nil})
+	probe.accepted(t, `{"action":"list","offset":-4}`, map[string]any{"cursor": "0", "offset": nil})
+	probe.accepted(t, `{"action":"list","offset":3,"cursor":" 3 "}`, map[string]any{"cursor": "3", "offset": nil})
+	probe.refused(t, `{"action":"list","offset":3,"cursor":"4"}`)
+	probe.refused(t, `{"action":"list","offset":"x"}`)
+	probe.refused(t, `{"action":"list","offset":1.5}`)
+	probe.accepted(t, `{"action":"list","limit":"3"}`, map[string]any{"limit": 3})
+	probe.accepted(t, `{"action":"list","limit":"0"}`, map[string]any{"limit": 1})
+	probe.refused(t, `{"action":"list","cursor":""}`)
+
+	for _, cursor := range []string{"abc", "-1", "1.5", "+2"} {
+		meta := toolMeta(t, tool, tools.ExecutionContext{}, `{"action":"list","cursor":"`+cursor+`"}`)
+		if meta == nil || meta.OK || meta.Code != "invalid_list" || meta.Status != tools.StatusInvalidInput {
+			t.Fatalf("cursor %q: meta = %+v", cursor, meta)
+		}
+	}
+	if meta := toolMeta(t, tool, tools.ExecutionContext{}, `{"action":"list","offset":"2"}`); meta == nil || !meta.OK {
+		t.Fatalf("list by offset meta = %+v", meta)
+	}
+}
+
+func TestNormalizeCodeContextArguments(t *testing.T) {
+	root, tool, _ := newCodeContextResultTestEnv(t, nil)
+	probe := newNormalizeProbe(t, tool)
+	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"operation":"GET","task":"T-1","ids":1}`, map[string]any{"action": "get", "operation": nil, "ids": []any{1}})
+	probe.refused(t, `{"op":"get","ids":1}`)
+	probe.refused(t, `{"action":"get","op":"drop","task":"T-1"}`)
+	// I4: one id, as id or as a scalar ids, is ids.
+	probe.accepted(t, `{"action":"drop","task":"T-1","id":2}`, map[string]any{"ids": []any{2}, "id": nil})
+	probe.accepted(t, `{"action":"get","task":"T-1","id":"2"}`, map[string]any{"ids": []any{"2"}, "id": nil})
+	probe.accepted(t, `{"action":"update","task":"T-1","id":2,"description":"d"}`, map[string]any{"ids": []any{2}, "id": nil})
+	probe.accepted(t, `{"action":"get","task":"T-1","ids":"1 - 5"}`, map[string]any{"ids": []any{"1-5"}})
+	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":[1]}`, map[string]any{"ids": []any{1}, "id": nil})
+	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":"1"}`, map[string]any{"ids": []any{"1"}, "id": nil})
+	probe.accepted(t, `{"action":"get","task":"T-1","id":"1 - 3","ids":"1-3"}`, map[string]any{"ids": []any{"1-3"}, "id": nil})
+	probe.refused(t, `{"action":"get","task":"T-1","id":"1-3","ids":["1-4"]}`)
+	probe.refused(t, `{"action":"get","task":"T-1","id":1,"ids":[2]}`)
+	probe.refused(t, `{"action":"get","task":"T-1","id":1,"ids":[1,2]}`)
+	probe.refused(t, `{"action":"read","task":"T-1","id":1,"path":"a","start":1,"end":1}`)
+	// I9: whole numbers as text, without clamping.
+	probe.accepted(t, `{"action":"read","task":"T-1","path":"a","start":"1","end":"3","priority":"2"}`, map[string]any{"start": 1, "end": 3, "priority": 2})
+	probe.accepted(t, `{"action":"update","task":"T-1","items":[{"id":"2","start":"1","end":"4","priority":"5"}]}`, map[string]any{"items": []any{map[string]any{"id": 2, "start": 1, "end": 4, "priority": 5}}})
+	probe.refused(t, `{"action":"read","task":"T-1","path":"a","start":"0","end":"3"}`)
+	probe.refused(t, `{"action":"read","task":"T-1","items":[{"path":"a","start":"0","end":"1"}]}`)
+	probe.refused(t, `{"action":"read","task":"T-1","path":"a","start":"one","end":"3"}`)
+
+	writeTestWorkspaceFile(t, root, "a.go", "one\ntwo\nthree\n")
+	run := func(arguments string) *tools.ToolMeta {
+		t.Helper()
+		return toolMeta(t, tool, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00executor"}, arguments)
+	}
+	for _, line := range []string{"1", "2"} {
+		if meta := run(`{"action":"read","task":"T-1","path":"a.go","start":` + line + `,"end":` + line + `,"description":"line ` + line + `"}`); meta == nil || !meta.OK {
+			t.Fatalf("read line %s meta = %+v", line, meta)
+		}
+	}
+	for _, arguments := range []string{
+		`{"action":"update","task":"T-1","ids":1,"description":"by scalar ids"}`,
+		`{"action":"update","task":"T-1","ids":[1],"description":"by one ids"}`,
+		`{"action":"update","task":"T-1","id":1,"description":"by id"}`,
+		`{"action":"update","task":"T-1","items":[{"id":2,"description":"by item id"}]}`,
+	} {
+		if meta := run(arguments); meta == nil || !meta.OK {
+			t.Fatalf("%s: meta = %+v", arguments, meta)
+		}
+	}
+	for _, arguments := range []string{
+		`{"action":"update","task":"T-1","ids":[1,2],"description":"two"}`,
+		`{"action":"update","task":"T-1","ids":"1-3","description":"range"}`,
+	} {
+		if meta := run(arguments); meta == nil || meta.OK || meta.Code != "invalid_id" {
+			t.Fatalf("%s: meta = %+v, want invalid_id", arguments, meta)
+		}
+	}
+}
+
+func TestNormalizeAsyncArguments(t *testing.T) {
+	tool, host, _ := newAsyncToolFixture(t)
+	probe := newNormalizeProbe(t, tool)
+	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"operation":"Kill","id":"h1"}`, map[string]any{"action": "stop", "operation": nil, "ids": []any{"h1"}})
+	probe.refused(t, `{"action":"list","op":"wait"}`)
+	probe.accepted(t, `{"action":"list","state":"timed-out"}`, map[string]any{"state": "timed_out"})
+	probe.accepted(t, `{"action":"list","state":"TIMED OUT"}`, map[string]any{"state": "timed_out"})
+	probe.accepted(t, `{"action":"wait","wait_ms":"250"}`, map[string]any{"wait_ms": 250})
+	probe.accepted(t, `{"action":"wait","wait_ms":"-1"}`, map[string]any{"wait_ms": 0})
+	probe.accepted(t, `{"action":"list","limit":"5"}`, map[string]any{"limit": 5})
+	probe.accepted(t, `{"action":"list","limit":"0"}`, map[string]any{"limit": 1})
+	// A bare id asks for status, never a wait; I4 makes the one id ids.
+	probe.accepted(t, `{"id":"job"}`, map[string]any{"action": "status", "ids": []any{"job"}, "id": nil})
+	probe.accepted(t, `{"action":"wait","id":"h1"}`, map[string]any{"ids": []any{"h1"}, "id": nil})
+	probe.accepted(t, `{"action":"wait","ids":"h1"}`, map[string]any{"ids": []any{"h1"}})
+	probe.accepted(t, `{"ids":"h1"}`, map[string]any{"ids": []any{"h1"}, "action": nil})
+	probe.accepted(t, `{"action":"status","id":"h1","ids":[" h1"]}`, map[string]any{"ids": []any{" h1"}, "id": nil})
+	probe.refused(t, `{"action":"status","id":"a","ids":["b"]}`)
+	probe.refused(t, `{"action":"status","id":"a","ids":["a","b"]}`)
+
+	execution := tools.ExecutionContext{SessionKey: "s1"}
+	for _, id := range []string{"h1", "h2", "h3"} {
+		if err := host.Manager().Register(asyncmgr.Registration{ID: id, Owner: "s1", Kind: "fake"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, arguments := range []string{
+		`{"action":"status","ids":"h1"}`,
+		`{"action":"status","ids":["h1"]}`,
+		`{"action":"status","id":"h1"}`,
+		`{"id":"h1"}`,
+		`{"action":"stop","ids":"h1"}`,
+		`{"action":"stop","ids":["h2"]}`,
+		`{"action":"stop","id":"h3"}`,
+	} {
+		if meta := toolMeta(t, tool, execution, arguments); meta == nil || !meta.OK {
+			t.Fatalf("%s: meta = %+v", arguments, meta)
+		}
+	}
+	for _, action := range []string{"status", "stop"} {
+		for _, ids := range []string{`[]`, `["a","b"]`, `[""]`, `" "`} {
+			arguments := `{"action":"` + action + `","ids":` + ids + `}`
+			meta := toolMeta(t, tool, execution, arguments)
+			if meta == nil || meta.OK || meta.Code != "invalid_target" || meta.Status != tools.StatusInvalidInput {
+				t.Fatalf("%s: meta = %+v, want invalid_target", arguments, meta)
+			}
+		}
+	}
+	if !strings.Contains(string(tool.Definition.InputSchema), `"ids"`) || strings.Contains(string(tool.Definition.InputSchema), `"id":`) {
+		t.Fatalf("async schema must take ids only: %s", tool.Definition.InputSchema)
 	}
 }

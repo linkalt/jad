@@ -273,7 +273,8 @@ func TestAsyncToolRejectsFieldsOfOtherActions(t *testing.T) {
 	tool, _, _ := newAsyncToolFixture(t)
 	for name, arguments := range map[string]map[string]any{
 		"list with wait_ms": {"action": "list", "wait_ms": json.Number("1")},
-		"wait with id":      {"action": "wait", "id": "x"},
+		"wait with state":   {"action": "wait", "state": "active"},
+		"list with ids":     {"action": "list", "ids": []any{"x"}},
 		"status with kind":  {"action": "status", "id": "x", "kind": "process"},
 	} {
 		if out := callAsync(t, tool, "s1", arguments); !strings.Contains(out, "invalid_field") {
@@ -917,9 +918,11 @@ func TestAsyncCatalogValidationReportsAgentIssueText(t *testing.T) {
 		return item.Output
 	}
 
-	invalid := call("async-bad", `{"action":"wait","wait_ms":"10"}`)
+	// A decimal string such as "10" is normalized to an integer (I9); text that is no number
+	// still reaches the schema.
+	invalid := call("async-bad", `{"action":"wait","wait_ms":"ten"}`)
 	if !strings.Contains(invalid, `"summary":"Invalid arguments for async: 1 issue"`) ||
-		!strings.Contains(invalid, "error_type: schema\nerror_code: validation_failed\nissue_1: wait_ms: got \"10\"; want integer\n") ||
+		!strings.Contains(invalid, "error_type: schema\nerror_code: validation_failed\nissue_1: wait_ms: got \"ten\"; want integer\n") ||
 		strings.Contains(invalid, "ajv_errors") {
 		t.Fatalf("async type issue output:\n%s", invalid)
 	}

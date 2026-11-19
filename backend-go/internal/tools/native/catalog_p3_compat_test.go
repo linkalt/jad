@@ -70,21 +70,20 @@ func builtDefinition(t *testing.T, catalog *tools.Catalog, name string) tools.De
 	return tools.Definition{}
 }
 
-// Since S13-2 the current exec, profile_message and subagent schemas carry the P3 descriptions, so
-// they differ from the frozen copies; task keeps its pre-P3 schema until S14. The copies are
-// separate values, so editing a current schema does not move them.
+// Since S13-2 the current exec, profile_message and subagent schemas carry the P3 descriptions, and
+// since S14-2 the task schema takes cursor for offset, so they differ from the frozen copies; task
+// keeps its pre-P3 description until S15. The copies are separate values, so editing a current
+// schema does not move them.
 func TestFrozenPreP3SchemasDifferFromTheCurrentOnes(t *testing.T) {
 	for name, pair := range map[string][2]json.RawMessage{
 		"exec":            {execInputSchemaPreP3, execInputSchema},
 		"profile_message": {profileMessageInputSchemaPreP3, profileMessageInputSchema},
 		"subagent":        {subagentInputSchemaPreP3, subagentInputSchema},
+		"task":            {taskInputSchemaPreP3, taskInputSchema},
 	} {
 		if same, err := sameJSON(pair[0], pair[1]); err != nil || same {
 			t.Errorf("%s: frozen pre-P3 schema still equals the current one (%v, %v)", name, same, err)
 		}
-	}
-	if same, err := sameJSON(taskInputSchemaPreP3, taskInputSchema); err != nil || !same {
-		t.Errorf("task: frozen pre-P3 schema differs from the current one before S14 (%v, %v)", same, err)
 	}
 	if taskDescriptionPreP3 != taskDescription {
 		t.Errorf("taskDescriptionPreP3 = %q, want the baseline %q", taskDescriptionPreP3, taskDescription)

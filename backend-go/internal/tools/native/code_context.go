@@ -28,8 +28,7 @@ var codeContextInputSchema = json.RawMessage(`{
     "action":{"type":"string","enum":["read","update","drop","get","list","find","clear"],"description":"read prints lines and saves them; with a description it saves them without printing. update changes an entry by id. drop removes ids. get prints the saved code. list shows the entries, or without task the tasks (the default). find searches descriptions and paths. clear deletes the task."},
     "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023; required except when listing tasks."},
     "task_description":{"type":"string","minLength":1,"description":"read, update: what the task is about."},
-    "id":{"type":"integer","minimum":1,"description":"update: the entry."},
-    "ids":{"type":"array","items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"minItems":1,"description":"drop, get: entry ids, or ranges of ids such as \"1-20\"; get without ids prints all."},
+    "ids":{"type":["integer","string","array"],"minimum":1,"pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$","minItems":1,"items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"description":"update, drop, get: entry id(s) or ranges such as \"1-20\"; get without ids prints all."},
     "path":{"type":"string","minLength":1,"description":"File, relative to cwd."},
     "start":{"type":"integer","minimum":1,"description":"First line, 1-based."},
     "end":{"type":"integer","minimum":1,"description":"Last line, inclusive."},
@@ -80,9 +79,10 @@ func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Too
 }
 
 func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
-	normalized := make(map[string]any, len(arguments))
-	for key, value := range arguments {
-		normalized[key] = value
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
+	for _, key := range []string{"start", "end", "priority"} {
+		tools.NormalizeInt(normalized, key)
 	}
 	for _, key := range []string{"action", "task", "path", "query"} {
 		if text, ok := normalized[key].(string); ok {
@@ -108,6 +108,9 @@ func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
 					}
 					trimmed[key] = value
 				}
+				for _, key := range []string{"id", "start", "end", "priority"} {
+					tools.NormalizeInt(trimmed, key)
+				}
 				copied[index] = trimmed
 			}
 		}
@@ -122,15 +125,18 @@ func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
 			}
 		}
 	}
-	// A single id, or a single range, is accepted where ids is expected.
-	if _, hasIDs := normalized["ids"]; !hasIDs && (action == "drop" || action == "get") {
-		if id, exists := normalized["id"]; exists {
+	// A single id, or a single range, is accepted where ids is expected (I4). An id next to
+	// an equal single ids is dropped; one next to different ids is kept for the schema to
+	// refuse, so neither wins silently.
+	tools.NormalizeScalarToArray(normalized, "ids")
+	if id, hasID := normalized["id"]; hasID && (action == "update" || action == "drop" || action == "get") {
+		ids, hasIDs := normalized["ids"]
+		if !hasIDs {
 			normalized["ids"] = []any{id}
 			delete(normalized, "id")
+		} else if list, ok := ids.([]any); ok && len(list) == 1 && sameCodeContextID(id, list[0]) {
+			delete(normalized, "id")
 		}
-	}
-	if text, ok := normalized["ids"].(string); ok {
-		normalized["ids"] = []any{text}
 	}
 	if ids, ok := normalized["ids"].([]any); ok {
 		copied := make([]any, len(ids))
@@ -143,6 +149,31 @@ func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
 		normalized["ids"] = copied
 	}
 	return normalized
+}
+
+// sameCodeContextID answers whether two spellings name the same id: equal whole numbers, or
+// equal text once spaces are removed, as they are from ids.
+func sameCodeContextID(a, b any) bool {
+	if left, ok := codeContextIDNumber(a); ok {
+		if right, ok := codeContextIDNumber(b); ok {
+			return left == right
+		}
+	}
+	left, leftText := a.(string)
+	right, rightText := b.(string)
+	return leftText && rightText && strings.Join(strings.Fields(left), "") == strings.Join(strings.Fields(right), "")
+}
+
+func codeContextIDNumber(value any) (int64, bool) {
+	if number, ok := tools.SafeInteger(value); ok {
+		return number, true
+	}
+	text, ok := value.(string)
+	if !ok {
+		return 0, false
+	}
+	number, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+	return number, err == nil
 }
 
 // codeContextItemIDs answers the ids of items that each hold only an id.
@@ -255,6 +286,10 @@ func parseCodeContextFields(arguments map[string]any, base *codeContextCall) cod
 			*target, call.has[key] = value, true
 		}
 	}
+	// update names its entry by id; normalization moves that id into ids (I4).
+	if base == nil && call.action == "update" && !call.has["id"] && len(call.ids) == 1 && len(call.idRanges) == 0 && len(call.badIDs) == 0 {
+		call.id, call.has["id"] = call.ids[0], true
+	}
 	return call
 }
 
@@ -366,6 +401,12 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 	if int64(len(call.items)) > settings.MaxBatchItems {
 		return invalid("too_many_items", fmt.Sprintf("the call has %d items; max_batch_items is %d", len(call.items), settings.MaxBatchItems))
 	}
+	if len(call.badIDs) > 0 {
+		return invalid("invalid_id", fmt.Sprintf("ids holds %s, which is not an entry id; ids are whole numbers from 1, or ranges such as \"1-20\"", call.badIDs[0]))
+	}
+	if call.action == "update" && call.has["ids"] && (len(call.ids) != 1 || len(call.idRanges) > 0) {
+		return invalid("invalid_id", "update takes a single entry id")
+	}
 	switch {
 	case call.action == "drop" && !call.has["ids"]:
 		return invalid("missing_fields", "drop needs ids")
@@ -373,9 +414,6 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 		return invalid("missing_fields", "find needs query")
 	case call.action == "update" && !call.has["items"] && !call.has["id"] && !call.has["task_description"]:
 		return invalid("missing_fields", "update needs id, items or task_description")
-	}
-	if len(call.badIDs) > 0 {
-		return invalid("invalid_id", fmt.Sprintf("ids holds %s, which is not an entry id; ids are whole numbers from 1, or ranges such as \"1-20\"", call.badIDs[0]))
 	}
 	for _, span := range call.idRanges {
 		if span[0] < 1 || span[1] < span[0] {

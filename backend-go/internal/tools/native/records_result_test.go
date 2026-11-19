@@ -257,8 +257,11 @@ func TestRecordsResultListAndSearch(t *testing.T) {
 	if !ok {
 		t.Fatalf("v2 list1 missing next: %+v", headList1)
 	}
-	if nextList["operation"] != "list" || nextList["type"] != "item" || nextList["cursor"] == "" || nextList["limit"] != float64(2) {
+	if nextList["action"] != "list" || nextList["type"] != "item" || nextList["cursor"] == "" || nextList["limit"] != float64(2) {
 		t.Fatalf("v2 list1 next = %+v", nextList)
+	}
+	if _, hasOperation := nextList["operation"]; hasOperation {
+		t.Fatalf("v2 list1 next must name action, not operation: %+v", nextList)
 	}
 	if _, hasFilter := nextList["filter"]; hasFilter {
 		t.Fatalf("v2 list1 next must omit filter: %+v", nextList)
@@ -274,7 +277,7 @@ func TestRecordsResultListAndSearch(t *testing.T) {
 		}
 	}
 	for _, leak := range []string{"operation", "type", "count", "has_more", "Summary"} {
-		// Note: "operation" and "type" appear inside "next", so check head keys directly.
+		// Note: "action" and "type" appear inside "next", so check head keys directly.
 		if _, exists := headList1[leak]; exists {
 			t.Fatalf("v2 list1 top-level head leaked %q: %+v", leak, headList1)
 		}
@@ -308,8 +311,11 @@ func TestRecordsResultListAndSearch(t *testing.T) {
 	}
 	headSearch1, bodySearch1 := parseRecordsV2Output(t, outSearch1)
 	nextSearch, ok := headSearch1["next"].(map[string]any)
-	if !ok || nextSearch["operation"] != "search" || nextSearch["query"] != "needle" || nextSearch["limit"] != float64(2) {
+	if !ok || nextSearch["action"] != "search" || nextSearch["query"] != "needle" || nextSearch["limit"] != float64(2) {
 		t.Fatalf("v2 search1 next = %+v", headSearch1)
+	}
+	if _, hasOperation := nextSearch["operation"]; hasOperation {
+		t.Fatalf("v2 search1 next must name action, not operation: %+v", nextSearch)
 	}
 	if len(strings.Split(bodySearch1, "\n")) != 2 {
 		t.Fatalf("v2 search1 body = %q", bodySearch1)

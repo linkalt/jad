@@ -19,7 +19,7 @@
           "tag": {"type": "string", "description": "List filter."},
           "q": {"type": "string", "description": "List: words found in title, tags or document paths."},
           "limit": {"type": "integer", "minimum": 1},
-          "offset": {"type": "integer", "minimum": 0, "description": "List: skip this many."},
+          "cursor": {"type": "string", "minLength": 1, "description": "List: page cursor from next."},
           "detail": {"type": "boolean", "description": "List: add document paths and update time."},
           "ops": {"type": "array", "minItems": 1, "items": {"type": "object"}, "description": "Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
         },

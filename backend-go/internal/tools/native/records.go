@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -17,10 +15,10 @@ const recordsToolID = "native.records"
 
 var recordsInputSchema = json.RawMessage(`{
   "type":"object",
-  "required":["operation","type"],
+  "required":["action"],
   "additionalProperties":false,
   "properties":{
-    "operation":{"type":"string","enum":["create","get","list","search","update","delete"],"description":"Create assigns and returns a ref for a new record. Use that exact returned ref for get/update/delete; never invent a ref or create a duplicate just to obtain one. List or search first if checking for an existing record. Delete removes a record for good."},
+    "action":{"type":"string","enum":["create","get","list","search","update","delete"],"description":"Create assigns and returns a ref for a new record. Use that exact returned ref for get/update/delete; never invent a ref or create a duplicate just to obtain one. List or search first if checking for an existing record. Delete removes a record for good."},
     "type":{"type":"string","minLength":1},
     "ref":{"type":"string","minLength":1,"description":"For get/update/delete, use the exact ref returned by create, list or search; never invent one. Create assigns and returns its ref."},
     "data":{"type":"object"},
@@ -32,11 +30,11 @@ var recordsInputSchema = json.RawMessage(`{
     "if_match":{"type":"string","minLength":1,"description":"Optional current ETag for update or delete. On mismatch, the call is rejected and the current_etag is returned; omitted means an unconditional call."}
   },
   "allOf":[
-    {"if":{"properties":{"operation":{"const":"create"}}},"then":{"properties":{"data":{}},"required":["data"]}},
-    {"if":{"properties":{"operation":{"const":"get"}}},"then":{"properties":{"ref":{}},"required":["ref"]}},
-    {"if":{"properties":{"operation":{"const":"search"}}},"then":{"properties":{"query":{}},"required":["query"]}},
-    {"if":{"properties":{"operation":{"const":"update"}}},"then":{"properties":{"ref":{},"data":{}},"required":["ref","data"]}},
-    {"if":{"properties":{"operation":{"const":"delete"}}},"then":{"properties":{"ref":{}},"required":["ref"]}}
+    {"if":{"properties":{"action":{"const":"create"}}},"then":{"properties":{"data":{}},"required":["data"]}},
+    {"if":{"properties":{"action":{"const":"get"}}},"then":{"properties":{"ref":{}},"required":["ref"]}},
+    {"if":{"properties":{"action":{"const":"search"}}},"then":{"properties":{"query":{}},"required":["query"]}},
+    {"if":{"properties":{"action":{"const":"update"}}},"then":{"properties":{"ref":{},"data":{}},"required":["ref","data"]}},
+    {"if":{"properties":{"action":{"const":"delete"}}},"then":{"properties":{"ref":{}},"required":["ref"]}}
   ]
 }`)
 
@@ -85,41 +83,21 @@ func NewRecordsTool(settings sessionfs.NativeRecordsSettings, store *RecordsStor
 }
 
 func normalizeRecordsArguments(args map[string]any) map[string]any {
-	normalized := make(map[string]any, len(args))
-	for key, value := range args {
-		normalized[key] = value
-	}
-	if integer, ok := recordsSafeInteger(normalized["limit"]); ok {
-		if integer < 1 {
-			integer = 1
+	normalized := tools.CloneArguments(args)
+	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
+	tools.NormalizeEnum(normalized, "action", "")
+	tools.NormalizeEnum(normalized, "order", "")
+	// I6: a ref names its type ("note/1" is of type "note"). A type the caller sent, even an
+	// empty or mismatched one, is kept so the schema or the store refuses it.
+	if _, hasType := normalized["type"]; !hasType {
+		if ref, ok := normalized["ref"].(string); ok {
+			if prefix, _, found := strings.Cut(ref, "/"); found && prefix != "" {
+				normalized["type"] = prefix
+			}
 		}
-		normalized["limit"] = json.Number(fmt.Sprint(integer))
 	}
+	tools.NormalizeIntMin(normalized, "limit", 1)
 	return normalized
-}
-
-func recordsSafeInteger(value any) (int64, bool) {
-	const maxSafe = int64(9_007_199_254_740_991)
-	switch number := value.(type) {
-	case json.Number:
-		parsed, err := strconv.ParseFloat(number.String(), 64)
-		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < -float64(maxSafe) || parsed > float64(maxSafe) || math.Trunc(parsed) != parsed {
-			return 0, false
-		}
-		return int64(parsed), true
-	case int:
-		parsed := int64(number)
-		return parsed, parsed >= -maxSafe && parsed <= maxSafe
-	case int64:
-		return number, number >= -maxSafe && number <= maxSafe
-	case float64:
-		if number < -float64(maxSafe) || number > float64(maxSafe) || number != float64(int64(number)) {
-			return 0, false
-		}
-		return int64(number), true
-	default:
-		return 0, false
-	}
 }
 
 func recordsInvalidInput(callID, code, msg string) tools.Result {
@@ -130,7 +108,7 @@ func recordsInvalidInput(callID, code, msg string) tools.Result {
 
 func executeNativeRecords(args map[string]any, execution tools.ExecutionContext, toolContext recordsToolContext) (tools.Result, error) {
 	callID := execution.CallID
-	operation, okOperation := args["operation"].(string)
+	operation, okOperation := args["action"].(string)
 	recordType, okType := args["type"].(string)
 	if !okOperation || !okType || !validRecordsOperation(recordsOperation(operation)) {
 		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid operation and type"), nil
@@ -147,7 +125,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 	switch recordsOperation(operation) {
 	case recordsCreate:
 		data, ok := args["data"].(map[string]any)
-		if !ok || !recordsOnlyKeys(args, "operation", "type", "data") {
+		if !ok || !recordsOnlyKeys(args, "action", "type", "data") {
 			return recordsInvalidInput(callID, "invalid_create", "Create requires only type and an object data payload"), nil
 		}
 		value := recordsArgumentData(execution.RawArguments, data)
@@ -158,7 +136,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		return renderRecordsItem(callID, recordsCreate, item, "Record created")
 	case recordsGet:
 		ref, ok := args["ref"].(string)
-		if !ok || !recordsOnlyKeys(args, "operation", "type", "ref") {
+		if !ok || !recordsOnlyKeys(args, "action", "type", "ref") {
 			return recordsInvalidInput(callID, "invalid_get", "Get requires only type and ref"), nil
 		}
 		item, err := store.Get(recordType, ref, settings)
@@ -170,7 +148,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		ref, okRef := args["ref"].(string)
 		data, okData := args["data"].(map[string]any)
 		if_match, ifMatchExists := args["if_match"]
-		if !okRef || !okData || (ifMatchExists && func() bool { _, ok := if_match.(string); return !ok }()) || !recordsOnlyKeys(args, "operation", "type", "ref", "if_match", "data") {
+		if !okRef || !okData || (ifMatchExists && func() bool { _, ok := if_match.(string); return !ok }()) || !recordsOnlyKeys(args, "action", "type", "ref", "if_match", "data") {
 			return recordsInvalidInput(callID, "invalid_update", "Update requires type, ref, and an object data payload; if_match is optional"), nil
 		}
 		ifMatch, _ := if_match.(string)
@@ -184,7 +162,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		ref, okRef := args["ref"].(string)
 		ifMatchValue, ifMatchExists := args["if_match"]
 		ifMatch, okIfMatch := ifMatchValue.(string)
-		if !okRef || (ifMatchExists && !okIfMatch) || !recordsOnlyKeys(args, "operation", "type", "ref", "if_match") {
+		if !okRef || (ifMatchExists && !okIfMatch) || !recordsOnlyKeys(args, "action", "type", "ref", "if_match") {
 			return recordsInvalidInput(callID, "invalid_delete", "Delete requires type and ref; if_match is optional"), nil
 		}
 		item, err := store.delete(recordType, ref, ifMatch, settings, prefixMatch)
@@ -199,15 +177,15 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		}
 		query, okQuery := args["query"].(string)
 		if recordsOperation(operation) == recordsList {
-			if !okFilter || !recordsOnlyKeys(args, "operation", "type", "filter", "limit", "order", "cursor") {
+			if !okFilter || !recordsOnlyKeys(args, "action", "type", "filter", "limit", "order", "cursor") {
 				return recordsInvalidInput(callID, "invalid_list", "List accepts type, filter, limit, order, and cursor"), nil
 			}
-		} else if !okFilter || !okQuery || !recordsOnlyKeys(args, "operation", "type", "query", "filter", "limit", "order", "cursor") {
+		} else if !okFilter || !okQuery || !recordsOnlyKeys(args, "action", "type", "query", "filter", "limit", "order", "cursor") {
 			return recordsInvalidInput(callID, "invalid_search", "Search requires type and query; it accepts filter, limit, order, and cursor"), nil
 		}
 		var requestedLimit int64
 		if args["limit"] != nil {
-			if parsed, ok := recordsSafeInteger(args["limit"]); ok {
+			if parsed, ok := tools.SafeInteger(args["limit"]); ok {
 				requestedLimit = parsed
 			}
 		}
@@ -260,9 +238,9 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		var head []tools.Information
 		if result.NextCursor != "" {
 			next := map[string]any{
-				"operation": operation,
-				"type":      recordType,
-				"cursor":    result.NextCursor,
+				"action": operation,
+				"type":   recordType,
+				"cursor": result.NextCursor,
 			}
 			if recordsOperation(operation) == recordsSearch {
 				next["query"] = query

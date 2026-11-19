@@ -250,10 +250,13 @@ func TestTaskResultListPagination(t *testing.T) {
 		if !ok {
 			t.Fatalf("v2 page 1 missing next: %#v", head1)
 		}
-		if nextArgs["action"] != "list" || nextArgs["offset"] != float64(2) || nextArgs["status"] != "in-progress" ||
+		if nextArgs["action"] != "list" || nextArgs["cursor"] != "2" || nextArgs["status"] != "in-progress" ||
 			nextArgs["priority"] != "high" || nextArgs["tag"] != "api" || nextArgs["q"] != "Alpha" ||
 			nextArgs["limit"] != float64(2) || nextArgs["detail"] != true {
 			t.Fatalf("v2 next object mismatch: %#v", nextArgs)
+		}
+		if _, hasOffset := nextArgs["offset"]; hasOffset {
+			t.Fatalf("v2 next must carry cursor, not offset: %#v", nextArgs)
 		}
 
 		// Live round-trip: pass next directly back to task
@@ -289,14 +292,52 @@ func TestTaskResultListPagination(t *testing.T) {
 			t.Fatalf("page1 body = %q", body1)
 		}
 		next1, ok := head1["next"].(map[string]any)
-		if !ok || next1["offset"] != float64(1) {
+		if !ok || next1["cursor"] != "1" {
 			t.Fatalf("page1 next = %#v", head1["next"])
+		}
+		if _, hasOffset := next1["offset"]; hasOffset {
+			t.Fatalf("page1 next must carry cursor, not offset: %#v", next1)
 		}
 
 		page2, _ := callTaskCatalog(t, tool, tools.ResultFormatV2, next1)
 		head2, body2 := parseTaskV2Output(t, page2)
 		if len(head2) != 0 || strings.Count(body2, "\n") != 0 || body2 == "" || body2 == body1 {
 			t.Fatalf("page2 head=%#v body=%q (page1=%q)", head2, body2, body1)
+		}
+	})
+}
+
+func TestTaskResultListCursor(t *testing.T) {
+	tool, _, _ := newTaskResultTestTool(t, 1024)
+	for _, title := range []string{"one", "two", "three"} {
+		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": title})
+	}
+
+	t.Run("invalid_cursor_is_invalid_list", func(t *testing.T) {
+		for _, cursor := range []any{"abc", "-1", "+1", "1.5", "", " ", 2} {
+			result, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "list", "cursor": cursor}, tools.ExecutionContext{CallID: "c"})
+			if err != nil || result.Meta.OK || result.Meta.Code != "invalid_list" || result.Meta.Status != tools.StatusInvalidInput {
+				t.Fatalf("cursor %#v: meta = %+v, err = %v", cursor, result.Meta, err)
+			}
+		}
+		for _, cursor := range []string{"abc", "-1"} {
+			_, meta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"action": "list", "cursor": cursor})
+			if meta == nil || meta.OK || meta.Code != "invalid_list" {
+				t.Fatalf("catalog cursor %q: meta = %+v", cursor, meta)
+			}
+		}
+	})
+
+	t.Run("v2_batch_list_header_names_the_cursor", func(t *testing.T) {
+		out, meta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"ops": []any{
+			map[string]any{"action": "list", "limit": 1},
+			map[string]any{"action": "list", "cursor": "1", "limit": 1},
+		}})
+		if meta == nil || !meta.OK {
+			t.Fatalf("v2 batch meta = %+v, out = %s", meta, out)
+		}
+		if !strings.Contains(out, "1 list 1 of 3, cursor 1\n") || !strings.Contains(out, "2 list 1 of 3, cursor 2\n") || strings.Contains(out, "next_offset") {
+			t.Fatalf("v2 batch list headers:\n%s", out)
 		}
 	})
 }

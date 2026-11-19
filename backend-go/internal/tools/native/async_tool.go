@@ -30,9 +30,8 @@ var asyncInputSchema = json.RawMessage(`{
   "properties":{
     "action":{"type":"string","enum":["wait","list","status","stop"]},
     "wait_ms":{"type":"integer","minimum":0,"description":"wait: most time to block; 0 polls."},
-    "ids":{"type":"array","items":{"type":"string"},"maxItems":32,"description":"wait: only these handles. Default: all yours."},
+    "ids":{"type":["string","array"],"items":{"type":"string"},"maxItems":32,"description":"wait: only these handles (default all). status, stop: one handle id."},
     "messages":{"type":"string","description":"wait: optional reply shown to the user in the UI while you continue waiting. Use this to answer a user message from a previous interrupted wait without ending the turn."},
-    "id":{"type":"string","description":"status, stop: handle id."},
     "state":{"type":"string","enum":["active","done","failed","stopped","timed_out","lost","all"],"description":"list: default active."},
     "kind":{"type":"string","description":"list: process, subagent, ..."},
     "limit":{"type":"integer","minimum":1,"description":"list: page size."},
@@ -42,12 +41,14 @@ var asyncInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-// asyncActionFields are the fields each action accepts besides action itself.
+// asyncActionFields are the fields each action accepts besides action itself. status and stop
+// also take id from a direct call (not through the catalog's normalization, which turns id
+// into ids, I4).
 var asyncActionFields = map[string][]string{
 	asyncActionWait:   {"wait_ms", "ids", "messages"},
 	asyncActionList:   {"state", "kind", "limit", "cursor"},
-	asyncActionStatus: {"id"},
-	asyncActionStop:   {"id"},
+	asyncActionStatus: {"ids", "id"},
+	asyncActionStop:   {"ids", "id"},
 }
 
 var asyncFieldNames = []string{"wait_ms", "ids", "messages", "id", "state", "kind", "limit", "cursor"}
@@ -91,16 +92,14 @@ const asyncDescription = "Manage background work started by other tools. wait: b
 const asyncBlockAlias = "block_ms"
 
 func normalizeAsyncArguments(arguments map[string]any) map[string]any {
-	normalized := make(map[string]any, len(arguments))
-	for key, value := range arguments {
-		normalized[key] = value
-	}
+	normalized := tools.CloneArguments(arguments)
 	if value, ok := normalized[asyncBlockAlias]; ok {
 		if _, both := normalized["wait_ms"]; !both {
 			delete(normalized, asyncBlockAlias)
 			normalized["wait_ms"] = value
 		}
 	}
+	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
 	for _, key := range []string{"action", "id", "state", "kind", "cursor", "messages"} {
 		if value, ok := normalized[key].(string); ok {
 			normalized[key] = strings.TrimSpace(value)
@@ -116,19 +115,38 @@ func normalizeAsyncArguments(arguments map[string]any) map[string]any {
 		}
 		normalized["action"] = action
 	}
-	if state, ok := normalized["state"].(string); ok {
-		normalized["state"] = strings.ToLower(state)
+	tools.NormalizeEnum(normalized, "state", "_")
+	tools.NormalizeIntMin(normalized, "wait_ms", 0)
+	tools.NormalizeIntMin(normalized, "limit", 1)
+	// A bare id asks for that handle's status. It is inferred here, before id becomes ids,
+	// because ids alone means wait.
+	if action, _ := normalized["action"].(string); action == "" {
+		_, hasWait := normalized["wait_ms"]
+		_, hasIDs := normalized["ids"]
+		_, hasID := normalized["id"]
+		if !hasWait && !hasIDs && hasID {
+			normalized["action"] = asyncActionStatus
+		}
 	}
-	for _, key := range []string{"wait_ms", "limit"} {
-		if number, ok := safeInteger(normalized[key]); ok {
-			minimum := int64(0)
-			if key == "limit" {
-				minimum = 1
-			}
-			normalized[key] = json.Number(fmt.Sprint(max(number, minimum)))
+	// I4: one handle id, as id or as a scalar ids, is ids. An id next to an equal single ids is
+	// dropped; one next to different ids is kept for the schema to refuse.
+	tools.NormalizeScalarToArray(normalized, "ids")
+	if id, hasID := normalized["id"]; hasID {
+		ids, hasIDs := normalized["ids"]
+		if !hasIDs {
+			normalized["ids"] = []any{id}
+			delete(normalized, "id")
+		} else if list, ok := ids.([]any); ok && len(list) == 1 && sameAsyncID(id, list[0]) {
+			delete(normalized, "id")
 		}
 	}
 	return normalized
+}
+
+func sameAsyncID(a, b any) bool {
+	left, leftText := a.(string)
+	right, rightText := b.(string)
+	return leftText && rightText && strings.TrimSpace(left) == strings.TrimSpace(right)
 }
 
 // asyncActionFor is the action of a call: explicit, else inferred. Nothing at all is a
@@ -401,9 +419,9 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 		}, nil
 	}
-	id := asyncText(arguments["id"])
-	if id == "" {
-		msg := action + " requires id"
+	id, ok := asyncTargetID(arguments)
+	if !ok {
+		msg := action + " requires exactly one handle id in ids"
 		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
 		res.Msg = msg
 		return res, nil
@@ -518,6 +536,31 @@ func userReleasedWaitSummary(message string, pending int) string {
 		return fmt.Sprintf("User stopped this async wait and has a message for you: %q\nBackground handles are still running (%d pending). Reply to the user by calling async(action=\"wait\", wait_ms=..., messages=\"...\") so your reply pops up in the UI while you keep waiting.", message, pending)
 	}
 	return fmt.Sprintf("User stopped this async wait without a message (%d pending). Check the latest status and either reply/continue via async(action=\"wait\", ...) or finish if appropriate.", pending)
+}
+
+// asyncTargetID is the one handle a status or stop names: ids holding exactly one non-empty
+// id, or, for a direct call without ids, id.
+func asyncTargetID(arguments map[string]any) (string, bool) {
+	raw, has := arguments["ids"]
+	if !has {
+		raw = arguments["id"]
+	}
+	var ids []string
+	switch typed := raw.(type) {
+	case string:
+		ids = []string{typed}
+	case []string:
+		ids = typed
+	case []any:
+		for _, item := range typed {
+			ids = append(ids, asyncText(item))
+		}
+	}
+	if len(ids) != 1 {
+		return "", false
+	}
+	id := strings.TrimSpace(ids[0])
+	return id, id != ""
 }
 
 func asyncText(value any) string {

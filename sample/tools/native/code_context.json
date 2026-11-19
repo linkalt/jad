@@ -32,13 +32,15 @@
             "minLength": 1,
             "description": "read, update: what the task is about."
           },
-          "id": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "update: the entry."
-          },
           "ids": {
-            "type": "array",
+            "type": [
+              "integer",
+              "string",
+              "array"
+            ],
+            "minimum": 1,
+            "pattern": "^[1-9][0-9]*(-[1-9][0-9]*)?$",
+            "minItems": 1,
             "items": {
               "anyOf": [
                 {
@@ -51,8 +53,7 @@
                 }
               ]
             },
-            "minItems": 1,
-            "description": "drop, get: entry ids, or ranges of ids such as \"1-20\"; get without ids prints all."
+            "description": "update, drop, get: entry id(s) or ranges such as \"1-20\"; get without ids prints all."
           },
           "path": {
             "type": "string",

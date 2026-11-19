@@ -56,9 +56,8 @@ func TestSubagentTagsNormalizationAndLimits(t *testing.T) {
 			if !reflect.DeepEqual(args, want) {
 				t.Fatalf("runtime normalization = %#v, want %#v", args, want)
 			}
-			normalizeSubagentArguments(args)
-			if !reflect.DeepEqual(args, want) {
-				t.Fatalf("not idempotent: %#v", args)
+			if again := normalizeSubagentArguments(args); !reflect.DeepEqual(again, want) {
+				t.Fatalf("not idempotent: %#v", again)
 			}
 		})
 	}

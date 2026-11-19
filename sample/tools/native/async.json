@@ -24,20 +24,19 @@
             "description": "wait: most time to block; 0 polls."
           },
           "ids": {
-            "type": "array",
+            "type": [
+              "string",
+              "array"
+            ],
             "items": {
               "type": "string"
             },
             "maxItems": 32,
-            "description": "wait: only these handles. Default: all yours."
+            "description": "wait: only these handles (default all). status, stop: one handle id."
           },
           "messages": {
             "type": "string",
             "description": "wait: optional reply shown to the user in the UI while you continue waiting. Use this to answer a user message from a previous interrupted wait without ending the turn."
-          },
-          "id": {
-            "type": "string",
-            "description": "status, stop: handle id."
           },
           "state": {
             "type": "string",

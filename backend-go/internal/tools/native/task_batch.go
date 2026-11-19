@@ -144,7 +144,7 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 				if len(v2Shown) == 0 {
 					v2Header += taskBatchOverBudget
 				} else {
-					v2Header += fmt.Sprintf(", next_offset %d", next)
+					v2Header += fmt.Sprintf(", cursor %s", encodeTaskOffsetCursor(next))
 				}
 			}
 			v2Lines = append(v2Lines, v2Header)
