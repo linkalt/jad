@@ -41,11 +41,11 @@ var execInputSchema = json.RawMessage(`{
   "properties":{
     "lang":{"type":"string","minLength":1,"description":"Interpreter name, e.g. python, node, bash. Defaults to {{default_lang}}."},
     "code":{"type":"string","minLength":1,"description":"Program source, run by the interpreter named by lang. A plain command is lang bash with the command as code."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"Only with no code: list the saved helpers whose name or description matches every filter, case-insensitive. A filter with * or ? is a wildcard pattern (read*, *file*); any other is a substring."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"Only with no code: list helpers whose name or description has every filter (any case; * ? wildcards, else substring)."},
     "input":{"description":"Any JSON value, written to the program's standard input as one line of JSON. Without input, stdin is empty."},
     "cwd":{"type":"string","minLength":1,"description":"Directory to run in, relative to the workspace root or absolute. Defaults to the workspace root."},
     "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result (timeout {{timeout_ms}} ms). If still running, returns a run handle for async wait."},
-    "read_only":{"type":"boolean","description":"Set true for a call that changes no file: searching, listing, printing files, git log, diff or status. Read-only calls of one response may run at the same time. The call runs in a sandbox where only the plan-mode writable paths (by default the temp folder) can be written; on a host where no such sandbox works, read_only does not count and the call runs in order. In plan mode every call runs in that sandbox, and where there is none plan mode refuses calls with code."}
+    "read_only":{"type":"boolean","description":"True: no file changes; runs sandboxed, maybe in parallel. With no sandbox: in order; plan mode refuses calls with code."}
   },
   "additionalProperties":false
 }`)
@@ -91,7 +91,7 @@ const execReadOnlyIgnorableText = "Set true for a call that changes no file: sea
 // written then still holds (see requireExecDefinition).
 var execInputSchemaIgnorable = schemaWithPropertyDescription(execInputSchemaPreP3, execReadOnlyProperty, execReadOnlyIgnorableText)
 
-const execDescription = "Call with no parameters (or only filters, e.g. read*) to list the saved helpers per language. Run inline code in an interpreter (python, node, bash, ...). Use it to compute, filter or combine data in one call; a plain command is lang bash with the command as code. Code calls the saved helpers of its own language through fn (fn.<name>(...) in python, node, ts, deno, ruby and lua; fn->name(...) in perl; $fn->name(...) in php; fn$name(...) in r; found when the call is made, so a helper the program just wrote works) or by a bare command name (bash); the listing shows exactly what to type and which member runs. php code is a file, so it starts with <?php. Helpers may also import each other. Another language's helper is run as a subprocess from the directory in $JAD_FUNCTIONS_DIR. Pass data as input: the program reads it from stdin as JSON. Print the answer to stdout; for a short structured answer write to the file named by $JAD_RESULT to see it ahead of the raw output. The file named by $JAD_CONTEXT_FILE is a JSON manifest of the profile or subagent that owns this call (its config files, model, tools and prompt) and of every JAD_* variable. It waits up to wait_ms (default lang {{default_lang}}, timeout {{timeout_ms}} ms). A result with run is still running; collect with async wait; never re-run. Read cut.full with exec (sed/tail/rg) instead of re-running."
+const execDescription = "Run code in an interpreter (python, node, bash, ...) to compute, filter or combine data in one call; a command is lang bash. With no code (or only filters, e.g. read*) it lists saved helpers; code calls them as the listing shows (fn.<name>(...)). Pass data as input (stdin JSON). Print the answer to stdout; write a short structured answer to the file $JAD_RESULT. $JAD_CONTEXT_FILE describes this profile. Waits up to wait_ms (default lang {{default_lang}}, timeout {{timeout_ms}} ms). A result with run is still running; collect with async wait; never re-run. Read cut.full with exec."
 
 // NewExecTool constructs native.exec. How a child runs comes from its own settings (Child);
 // exec adds the interpreter table, argv without a shell, line-aware cutting and a result file.

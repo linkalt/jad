@@ -24,15 +24,15 @@ const transcriptToolID = "native.transcript"
 var transcriptInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "path":{"type":"string","minLength":1,"description":"Which transcript to read; omit it for your own (a sub-agent reads its own run). profile:<category>/<name> is another profile in this session and profile:<session>/<category>/<name> one in another session; subagent:<run id> (sub_xxxxxxxx) is a run of your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id> a run of another profile. {{allow_path_note}} {{allow_remote_note}} The header of a read and a not-found error give the exact path to reuse."},
-    "turns":{"type":"string","minLength":1,"description":"List mode: which turns to list: 3, 3-7, -5 (the last five) or 12- (from turn 12). A turn is a user message and the answer to it. Default: every turn, a page at a time."},
+    "path":{"type":"string","minLength":1,"description":"Omit for own; profile:/subagent: for another profile. {{allow_path_note}} {{allow_remote_note}} The header gives paths."},
+    "turns":{"type":"string","minLength":1,"description":"List mode: turns 3, 3-7, -5 (last five) or 12- (from 12). A turn is a user message and its answer. Default: all, paged."},
     "source":{"type":"string","enum":["messages","backup"],"description":"messages (default) is the live transcript; backup is messages.backup.jsonl, the history before the last compaction."},
     "role":{"type":"string","enum":["user","assistant","tool"],"description":"List mode: only steps of this role; tool is a tool call (with its result)."},
     "tool":{"type":"string","minLength":1,"description":"List mode: only calls of tools whose name matches; * and ? are wildcards (read, exec*)."},
-    "search":{"type":"string","minLength":1,"description":"List mode: only steps whose whole text (a call's arguments and result too) contains this, case-insensitive; the line shows only the preview."},
+    "search":{"type":"string","minLength":1,"description":"List mode: steps whose whole text (call arguments and result too) contains this, case-insensitive."},
     "context":{"type":"integer","minimum":0,"description":"With search: how many steps to list on each side of a match. Default 0."},
-    "step":{"type":"string","minLength":1,"description":"Detail mode: read one step whole, 3.2 (turn 3, step 2), or a range 3.1-3.4, which comes back in transcript order, starting at its oldest step. Step numbers come from the list. Not with turns, role, tool, search or context."},
-    "part":{"type":"string","enum":["call","result","both","reasoning"],"description":"With step: both (default) is a tool call and its result and the text of a message; call is the call and messages only, result the results only, reasoning the reasoning steps only (they are never listed)."},
+    "step":{"type":"string","minLength":1,"description":"Detail mode: one step whole, 3.2 (turn 3, step 2), or a range 3.1-3.4. Not with turns, role, tool, search or context."},
+    "part":{"type":"string","enum":["call","result","both","reasoning"],"description":"With step: both (default): a call and its result, or a message. call: calls, messages. result. reasoning (never listed)."},
     "cursor":{"type":"string","minLength":1,"description":"Continue where the previous response stopped; use the cursor it gave. Not with turns, step or part."}
   },
   "additionalProperties":false

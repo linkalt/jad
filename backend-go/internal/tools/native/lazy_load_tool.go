@@ -27,13 +27,13 @@ var loadToolInputSchema = json.RawMessage(`{
       "type":"array",
       "minItems":1,
       "uniqueItems":true,
-      "description":"Describe lazy tools: their tool names or patterns, in one call: a tool name, mcp:<server>:<tool>, mcp:<server>:* or * (every lazy tool). Returns each tool's name, id, description and inputSchema. Omit names, run and items to list the lazy tools. At most {{lazy_load_max}} matched tools. Not together with run or items.",
+      "description":"Describe lazy tools: name or pattern (mcp:<server>:<tool>, mcp:<server>:*, *). At most {{lazy_load_max}} matched tools.",
       "items":{"type":"string","minLength":1}
     },
     "run":{
       "type":"string",
       "minLength":1,
-      "description":"Run one lazy tool: its exact tool name or mcp:<server>:<tool>, no pattern. Give its arguments in arguments, as its inputSchema says (see names). Not together with names or items."
+      "description":"Run one lazy tool by exact name or mcp:<server>:<tool> (no pattern), with arguments as its inputSchema says."
     },
     "arguments":{
       "type":"object",
@@ -43,7 +43,7 @@ var loadToolInputSchema = json.RawMessage(`{
     "items":{
       "type":"array",
       "minItems":1,
-      "description":"Run several lazy tools in one call: each item is run (the exact tool name or mcp:<server>:<tool>, no pattern) and arguments (as that tool's inputSchema says, default {}). At most {{lazy_load_max}} items. Tools that change nothing run together; if any of them can change state they run one after another in this order. The results come back in this order, each under a heading naming its run; one failing run does not stop the others. Not together with names, run or arguments.",
+      "description":"Run several: each {run, arguments}. At most {{lazy_load_max}} items. Read-only ones run together, else in order.",
       "items":{
         "type":"object",
         "properties":{

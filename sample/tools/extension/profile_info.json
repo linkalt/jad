@@ -12,7 +12,7 @@
           "path": {
             "type": "string",
             "minLength": 1,
-            "description": "Default self. profile:<category>/<name> or profile:<session>/<category>/<name>: another profile (summary only). session or session:<id>: list its profiles. agent:<name>: an agent definition (summary, config, effective). remote:<binding>/profile:<session>/<category>/<name>: summary only."
+            "description": "Omit: you. profile:[<session>/]<category>/<name>, remote:<binding>/profile:...: summary. session[:<id>]. agent:<name>."
           },
           "section": {
             "type": "string",
@@ -22,7 +22,7 @@
               "effective",
               "history"
             ],
-            "description": "summary (default): context tokens. config: your profile file, its revision (profile_edit's if_match), your own documents, models, toolsets with revisions. effective: settings you run with and their source. history: your changes, newest first. Of a profile, not summary: own only."
+            "description": "summary (default): context tokens. config: your file, revision, own files. effective: settings, source. history."
           },
           "filters": {
             "type": "array",

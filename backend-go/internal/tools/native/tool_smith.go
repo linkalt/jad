@@ -36,7 +36,7 @@ var toolSmithInputSchema = json.RawMessage(`{
     "filters":{
       "type":"array",
       "items":{"type":"string"},
-      "description":"Only with no code: list the saved functions whose name or description matches every filter, case-insensitive. A filter with * or ? is a wildcard pattern (read*, *file*); any other is a substring."
+      "description":"Only with no code: list functions whose name or description has every filter (any case; * ? wildcards, else substring)."
     },
     "code":{"type":"string","description":"TypeScript async function body to run. Write output with console.log; return is optional."},
     "input":{"type":"object","additionalProperties":true,"description":"JSON data bound to the input variable of the function body."},
@@ -45,7 +45,7 @@ var toolSmithInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-const toolSmithDescription = "Call with no parameters (or only filters, e.g. read*) to list the saved functions of the library; each entry starts with the call expression to type, fn.<name>(input), then the file and description. Give code to execute a TypeScript function body in a child process, waiting up to wait_ms (at most {{max_wait_ms}} ms). Write output with console.log: stdout is the result of the script. return is optional and only for structured values; a returned value is shown in a [result] block, and a body without return gives no [result] block; input is bound to the input variable. If the script is still running you get an id and it keeps going: use the async tool to wait for, list, inspect or stop it. Saved functions are reusable files called as fn.<name>(input) inside a function body. The script runs with full interpreter privileges: the nested tools list, the profile's allow and deny limit only the tools.* bridge, not what the script itself can do."
+const toolSmithDescription = "Call with no code (optionally filters, e.g. read*) to list the saved functions; each entry starts with the call to type, fn.<name>(input). Give code to run a TypeScript function body in a child process, waiting up to wait_ms (at most {{max_wait_ms}} ms). Write output with console.log; stdout is the result. A returned value is shown in a [result] block; a body without return gives none. input is bound to the input variable. A result with an id is still running; collect with async wait. The script runs with full interpreter privileges: allow and deny limit only the tools.* bridge."
 
 // NewToolSmithTool creates the tool_smith tool. It is ReadOnly so several calls may
 // share a response, and a call with code says so through MayChangeFiles.

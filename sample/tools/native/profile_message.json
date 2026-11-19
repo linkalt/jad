@@ -21,11 +21,11 @@
           },
           "model": {
             "type": "string",
-            "description": "Model ID the profile answers this message with, optionally with @<effort>: one of the models that profile lists. Omit to use the profile's model default."
+            "description": "Model ID for this message, optionally with @<effort>: one the profile lists. Omit for the profile's model default."
           },
           "sandbox": {
             "type": "string",
-            "description": "Sandbox template the profile answers this message in: one of the sandboxes listed below. Omit to use the profile's own sandbox. It can only narrow that sandbox; one that would widen it is refused."
+            "description": "Sandbox template for this message: one listed below. Omit for the profile's own. Can only narrow, never widen."
           },
           "wait_ms": {
             "type": "integer",

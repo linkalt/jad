@@ -20,9 +20,9 @@ const (
   "properties":{
     "task":{"type":"string","minLength":1,"description":"Self-contained instructions. The agent sees nothing of this conversation. Omit to list the agents."},
     "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},
-    "tags":{"type":"array","items":{"type":"string"},"description":"Task labels: trimmed, lowercased, blanks removed and deduplicated. On resume, omit to inherit; an array replaces tags, and [] clears them."},
-    "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue from its transcript. The new run is a copy: the old run is not changed, and the result names it as resumed_from."},
-    "wait_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer (at most {{max_wait_ms}} ms); 0 returns a run id at once. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
+    "tags":{"type":"array","items":{"type":"string"},"description":"Task labels, normalized (trimmed, lowercased, deduplicated). On resume: omit to inherit; an array replaces, [] clears."},
+    "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue as a new run; the old run is unchanged."},
+    "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block (at most {{max_wait_ms}} ms); 0 returns a run id at once. Agents marked [runs to its end] ignore it."}
   },
   "additionalProperties":false
 }`

@@ -28,7 +28,7 @@ var DecideSystemoneInputSchema = json.RawMessage(`{
         {"type":"object","properties":{"type":{"type":"string","enum":["text"]},"text":{"type":"string","minLength":1}},"required":["type","text"],"additionalProperties":false},
         {"type":"object","properties":{"type":{"type":"string","enum":["json"]},"value":{}},"required":["type","value"],"additionalProperties":false}
       ]},
-      "description":"What to evaluate, in order: a string or {type:text,text}, {type:json,value} for structured data. Every question is asked about all of it."
+      "description":"What to evaluate, in order: strings, {type:text,text} or {type:json,value}. Every question is asked about all of it."
     },
     "questions":{
       "type":"array",
@@ -37,9 +37,9 @@ var DecideSystemoneInputSchema = json.RawMessage(`{
         "type":"object",
         "properties":{
           "name":{"type":"string","minLength":1,"description":"Label of the answer. Defaults to q1, q2, ..."},
-          "type":{"type":"string","enum":["predicate","choice","score","box"],"description":"Inferred when omitted: choices gives choice, levels gives score, otherwise predicate. box is never inferred: set it, with instructions naming the target in an image."},
+          "type":{"type":"string","enum":["predicate","choice","score","box"],"description":"Inferred if omitted: choices gives choice, levels score, else predicate. Set box yourself, naming the image target."},
           "instructions":{"anyOf":[{"type":"string","minLength":1},{"type":"object"},{"type":"array"},{"type":"null"}],"description":"The question, with observable criteria: text, or a JSON object or array. Optional."},
-          "criteria":{"anyOf":[{"type":"object"},{"type":"array","minItems":1},{"type":"null"}],"description":"Native criteria. predicate: {true,false} meanings; choice (set type): {label: meaning}, 1-255; score (set type): ordered meanings, lowest first, 1-10. Not with choices or levels."},
+          "criteria":{"anyOf":[{"type":"object"},{"type":"array","minItems":1},{"type":"null"}],"description":"predicate: {true,false} meanings. With type set: choice {label: meaning}, 1-255; score: meanings, lowest first, 1-10."},
           "choices":{"type":"array","minItems":1,"items":{"anyOf":[{"type":"string","minLength":1},{"type":"object","properties":{"value":{"type":"string","minLength":1},"description":{"type":"string"}},"required":["value"],"additionalProperties":false}]},"description":"Options for a choice question: a value, or a value with when it applies."},
           "levels":{"type":"array","minItems":1,"items":{"anyOf":[{"type":"string","minLength":1},{"type":"object","properties":{"label":{"type":"string","minLength":1},"description":{"type":"string"}},"required":["label"],"additionalProperties":false}]},"description":"Ordered levels for a score question, lowest first: a label, or a label with its criteria."}
         },
@@ -49,7 +49,7 @@ var DecideSystemoneInputSchema = json.RawMessage(`{
     "assets":{
       "type":"object",
       "additionalProperties":{"type":"object","properties":{"format":{"type":"string","enum":["png","jpg","jpeg"]},"data_base64":{"type":"string"},"type":{"type":"string","enum":["image"]}},"required":["format","data_base64"],"additionalProperties":false},
-      "description":"Images by reference. Key: a reference you choose (a UUID is safest), written verbatim in the input, instructions or criteria; every reference must appear. Value: a PNG or JPEG as standard padded base64. A box question needs one."
+      "description":"Images: key is a reference (UUID safest) that must appear in input, instructions or criteria; value PNG/JPEG base64."
     }
   },
   "required":["input","questions"],

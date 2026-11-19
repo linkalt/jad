@@ -57,7 +57,7 @@
                 }
               ]
             },
-            "description": "What to evaluate, in order: a string or {type:text,text}, {type:json,value} for structured data. Every question is asked about all of it."
+            "description": "What to evaluate, in order: strings, {type:text,text} or {type:json,value}. Every question is asked about all of it."
           },
           "questions": {
             "type": "array",
@@ -78,7 +78,7 @@
                     "score",
                     "box"
                   ],
-                  "description": "Inferred when omitted: choices gives choice, levels gives score, otherwise predicate. box is never inferred: set it, with instructions naming the target in an image."
+                  "description": "Inferred if omitted: choices gives choice, levels score, else predicate. Set box yourself, naming the image target."
                 },
                 "instructions": {
                   "anyOf": [
@@ -111,7 +111,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Native criteria. predicate: {true,false} meanings; choice (set type): {label: meaning}, 1-255; score (set type): ordered meanings, lowest first, 1-10. Not with choices or levels."
+                  "description": "predicate: {true,false} meanings. With type set: choice {label: meaning}, 1-255; score: meanings, lowest first, 1-10."
                 },
                 "choices": {
                   "type": "array",
@@ -204,7 +204,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "Images by reference. Key: a reference you choose (a UUID is safest), written verbatim in the input, instructions or criteria; every reference must appear. Value: a PNG or JPEG as standard padded base64. A box question needs one."
+            "description": "Images: key is a reference (UUID safest) that must appear in input, instructions or criteria; value PNG/JPEG base64."
           }
         },
         "required": [

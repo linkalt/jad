@@ -20,7 +20,7 @@
             "type": "string"
           },
           "part": {
-            "description": "With step: both (default) is a tool call and its result and the text of a message; call is the call and messages only, result the results only, reasoning the reasoning steps only (they are never listed).",
+            "description": "With step: both (default): a call and its result, or a message. call: calls, messages. result. reasoning (never listed).",
             "enum": [
               "call",
               "result",
@@ -30,7 +30,7 @@
             "type": "string"
           },
           "path": {
-            "description": "Which transcript to read; omit it for your own (a sub-agent reads its own run). profile:<category>/<name> is another profile in this session and profile:<session>/<category>/<name> one in another session; subagent:<run id> (sub_xxxxxxxx) is a run of your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id> a run of another profile. {{allow_path_note}} {{allow_remote_note}} The header of a read and a not-found error give the exact path to reuse.",
+            "description": "Omit for own; profile:/subagent: for another profile. {{allow_path_note}} {{allow_remote_note}} The header gives paths.",
             "minLength": 1,
             "type": "string"
           },
@@ -44,7 +44,7 @@
             "type": "string"
           },
           "search": {
-            "description": "List mode: only steps whose whole text (a call's arguments and result too) contains this, case-insensitive; the line shows only the preview.",
+            "description": "List mode: steps whose whole text (call arguments and result too) contains this, case-insensitive.",
             "minLength": 1,
             "type": "string"
           },
@@ -57,7 +57,7 @@
             "type": "string"
           },
           "step": {
-            "description": "Detail mode: read one step whole, 3.2 (turn 3, step 2), or a range 3.1-3.4, which comes back in transcript order, starting at its oldest step. Step numbers come from the list. Not with turns, role, tool, search or context.",
+            "description": "Detail mode: one step whole, 3.2 (turn 3, step 2), or a range 3.1-3.4. Not with turns, role, tool, search or context.",
             "minLength": 1,
             "type": "string"
           },
@@ -67,7 +67,7 @@
             "type": "string"
           },
           "turns": {
-            "description": "List mode: which turns to list: 3, 3-7, -5 (the last five) or 12- (from turn 12). A turn is a user message and the answer to it. Default: every turn, a page at a time.",
+            "description": "List mode: turns 3, 3-7, -5 (last five) or 12- (from 12). A turn is a user message and its answer. Default: all, paged.",
             "minLength": 1,
             "type": "string"
           }

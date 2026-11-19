@@ -18,8 +18,8 @@ const transcriptsToolID = "native.transcripts"
 var transcriptsInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "path":{"type":"string","minLength":1,"description":"What to list: profile:<category>/<name> (or profile:<session>/<category>/<name>) for the sub-agent runs of one profile; sessions for the sessions; remote:<name>/session:<id> (or remote:<name>) for a remote JAD server's sessions and remote:<name>/profile:<session>/<category>/<name> for its runs, only when allow_remote is on. The profiles of a session are listed by profile_info (path session or session:<id>)."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"Only items whose name matches every filter, case-insensitive. A filter with * or ? is a wildcard pattern (dev*, *coder); any other is a substring. For runs the agent name and the parent call id are matched too."},
+    "path":{"type":"string","minLength":1,"description":"profile:[<session>/]<category>/<name>: its runs. sessions. remote:<name>[/session:<id>] or remote:<name>/profile:..."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"Names matching every filter, case-insensitive; * ? wildcards, else substring. Runs also match agent and parent call id."},
     "status":{"type":"string","enum":["queued","running","done","failed","timed_out","stopped","lost"],"description":"Only sub-agent runs in this state. Only with a profile: path."},
     "limit":{"type":"integer","minimum":1,"description":"Most items in this response; capped by the configuration."},
     "cursor":{"type":"string","minLength":1,"description":"Continue where the previous response stopped; use the cursor it gave. Not with path, filters or status."}

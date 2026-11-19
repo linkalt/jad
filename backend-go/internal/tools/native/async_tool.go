@@ -31,7 +31,7 @@ var asyncInputSchema = json.RawMessage(`{
     "action":{"type":"string","enum":["wait","list","status","stop"]},
     "wait_ms":{"type":"integer","minimum":0,"description":"wait: most time to block; 0 polls."},
     "ids":{"type":["string","array"],"items":{"type":"string"},"maxItems":32,"description":"wait: only these handles (default all). status, stop: one handle id."},
-    "messages":{"type":"string","description":"wait: optional reply shown to the user in the UI while you continue waiting. Use this to answer a user message from a previous interrupted wait without ending the turn."},
+    "messages":{"type":"string","description":"wait: optional reply shown to the user while you keep waiting; answers a user message from an interrupted wait."},
     "state":{"type":"string","enum":["active","done","failed","stopped","timed_out","lost","all"],"description":"list: default active."},
     "kind":{"type":"string","description":"list: process, subagent, ..."},
     "limit":{"type":"integer","minimum":1,"description":"list: page size."},

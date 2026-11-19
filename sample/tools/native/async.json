@@ -36,7 +36,7 @@
           },
           "messages": {
             "type": "string",
-            "description": "wait: optional reply shown to the user in the UI while you continue waiting. Use this to answer a user message from a previous interrupted wait without ending the turn."
+            "description": "wait: optional reply shown to the user while you keep waiting; answers a user message from an interrupted wait."
           },
           "state": {
             "type": "string",

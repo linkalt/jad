@@ -18,7 +18,7 @@ import (
 
 const lspToolID = "extension.lsp"
 
-const lspDescription = "Code intelligence from the project's language servers (for example gopls, pyright, typescript-language-server, rust-analyzer): exact answers where grep guesses. diagnostics lists the compiler and linter errors and warnings of a file as the server sees it now (use it after an edit). definition, references, type_definition and implementation find where a symbol is declared, used, typed or implemented; hover shows its type and documentation; symbols outlines a file; workspace_symbols searches symbol names across the project (path picks the language). Point at a symbol with line (1-based) and either column (1-based) or symbol, its text on that line. Results are file:line:column with the line's text. The server sees the files as saved on disk."
+const lspDescription = "Code intelligence from the project's language servers (gopls, pyright, typescript-language-server, rust-analyzer): exact answers where grep guesses. diagnostics: a file's current compiler and linter findings (check after edits). definition, references, type_definition, implementation: where a symbol is declared, used, typed or implemented; hover: type and docs; symbols: file outline; workspace_symbols: search names (path picks the language). Point at a symbol with line and column (1-based) or symbol, its text on that line. Results are file:line:column with the line's text; files as saved."
 
 var lspInputSchema = json.RawMessage(`{
   "type":"object",

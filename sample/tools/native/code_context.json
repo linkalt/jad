@@ -20,7 +20,7 @@
               "find",
               "clear"
             ],
-            "description": "read prints lines and saves them; with a description it saves them without printing. update changes an entry by id. drop removes ids. get prints the saved code. list shows the entries, or without task the tasks (the default). find searches descriptions and paths. clear deletes the task."
+            "description": "read: print+save lines (description: save only). update, drop: by id. get: saved code. list: entries/tasks. find. clear."
           },
           "task": {
             "type": "string",

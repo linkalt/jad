@@ -23,13 +23,13 @@ var requestDraftInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "title":{"type":"string","description":"One line naming what the draft decides, shown above it."},
-    "draft":{"type":"object","description":"Your structured understanding: the fields the user should confirm or correct (goal, scope, constraints, assumptions, open questions, …). Any shape is allowed; keep it small enough to read at a glance.","additionalProperties":true}
+    "draft":{"type":"object","description":"Fields for the user to confirm or correct (goal, scope, constraints, assumptions, open questions). Any shape; small.","additionalProperties":true}
   },
   "required":["draft"],
   "additionalProperties":false
 }`)
 
-const requestDraftDescription = "Present how you read the user's request as a JSON draft and wait for an interactive user to accept, edit or decline it. Call it alone before starting work when the request could reasonably be read in more than one way, or when a wrong reading would waste the turn. The backend will defer other calls from the same response until after the decision and a fresh plan. Without an interactive client, the backend accepts the draft after {{headless_timeout_ms}} ms. The result carries `decision` (accept = proceed as drafted, update = proceed with `draft`, the user's edited version, decline = do not proceed), `status` (answered, timed_out or cancelled; `answered` alone does not mean approval), the user's `reason` when they decline, and, when the user changed something, `changed` — the paths they added, removed or corrected. Consider the decline reason as context, but treat decline, timeout or cancellation as no approval; do not proceed."
+const requestDraftDescription = "Show how you read the user's request as a JSON draft and wait for them to accept, edit or decline it. Call it alone before starting work when the request has more than one reasonable reading or a wrong one would waste the turn; other calls of that response wait for the decision. Without an interactive client the draft is accepted after {{headless_timeout_ms}} ms. Result: decision (accept; update: proceed with the user's edited draft; decline), status (answered, timed_out, cancelled; answered is not approval), reason, changed paths. Treat decline, timeout or cancellation as no approval."
 
 // NewRequestDraftTool creates the user-decision tool with its per-session policy.
 func NewRequestDraftTool(settings sessionfs.NativeRequestDraftSettings) (tools.Tool, error) {

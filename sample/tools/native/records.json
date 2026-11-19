@@ -11,16 +11,16 @@
         "required": ["action"],
         "additionalProperties": false,
         "properties": {
-          "action": {"type": "string", "enum": ["create", "get", "list", "search", "update", "delete"], "description": "Create assigns and returns a ref for a new record. Use that exact returned ref for get/update/delete; never invent a ref or create a duplicate just to obtain one. List or search first if checking for an existing record. Delete removes a record for good."},
+          "action": {"type": "string", "enum": ["create", "get", "list", "search", "update", "delete"], "description": "create returns a new record's ref; get/update/delete take that exact ref, never an invented one. delete is permanent."},
           "type": {"type": "string", "minLength": 1},
-          "ref": {"type": "string", "minLength": 1, "description": "For get/update/delete, use the exact ref returned by create, list or search; never invent one. Create assigns and returns its ref."},
+          "ref": {"type": "string", "minLength": 1, "description": "The exact ref from create, list or search, for get/update/delete; never invent one."},
           "data": {"type": "object"},
           "query": {"type": "string", "minLength": 1, "description": "For search: words that must all appear, ignoring case, in the record's string or number values; keys are not searched."},
           "filter": {"type": "object", "description": "Top-level or dotted-path exact-match filter for list and search; omitted values inherit from a persistent cursor."},
           "limit": {"type": "integer", "minimum": 1},
           "order": {"type": "string", "enum": ["newest", "oldest"], "description": "List and search order; when omitted while continuing, the cursor order is used."},
-          "cursor": {"type": "string", "minLength": 1, "description": "Cursor returned by list or search, given back to the same operation with the same type, query and filter; it continues even if the last record it returned was deleted since."},
-          "if_match": {"type": "string", "minLength": 1, "description": "Optional current ETag for update or delete. On mismatch, the call is rejected and the current_etag is returned; omitted means an unconditional call."}
+          "cursor": {"type": "string", "minLength": 1, "description": "From list or search; give it back with the same operation, type, query and filter. Survives deletion of its last record."},
+          "if_match": {"type": "string", "minLength": 1, "description": "Optional current ETag for update or delete; on mismatch the call is rejected with current_etag. Omit: unconditional."}
         },
         "allOf": [
           {"if": {"properties": {"action": {"const": "create"}}}, "then": {"properties": {"data": {}}, "required": ["data"]}},

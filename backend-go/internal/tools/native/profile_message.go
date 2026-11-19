@@ -19,12 +19,12 @@ const profileMessageToolID = "native.profile_message"
 // profileMessageModelProperty is the schema line of the model argument; the tool has it only
 // with tools.native.profile_message.model_choice on.
 const profileMessageModelProperty = `
-    "model":{"type":"string","description":"Model ID the profile answers this message with, optionally with @<effort>: one of the models that profile lists. Omit to use the profile's model default."},`
+    "model":{"type":"string","description":"Model ID for this message, optionally with @<effort>: one the profile lists. Omit for the profile's model default."},`
 
 // profileMessageSandboxProperty is the schema line of the sandbox argument; the tool has it
 // only with tools.native.profile_message.sandbox_choice set.
 const profileMessageSandboxProperty = `
-    "sandbox":{"type":"string","description":"Sandbox template the profile answers this message in: one of the sandboxes listed below. Omit to use the profile's own sandbox. It can only narrow that sandbox; one that would widen it is refused."},`
+    "sandbox":{"type":"string","description":"Sandbox template for this message: one listed below. Omit for the profile's own. Can only narrow, never widen."},`
 
 var profileMessageInputSchema = json.RawMessage(`{
   "type":"object",

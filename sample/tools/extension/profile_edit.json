@@ -56,7 +56,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "Own documents by path, as profile_info config lists them. Each: content (whole text) creates or replaces, or delete:true; if_match is its revision, required to replace or delete."
+            "description": "Own documents by path (see profile_info config). Each: content (whole text) or delete:true; if_match to replace/delete."
           },
           "models": {
             "type": "array",
