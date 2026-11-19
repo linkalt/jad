@@ -1,6 +1,7 @@
 import appConfig from './config.json' with {type: 'json'};
 import {createAuthenticatedFetch} from './api-auth.ts';
 import type {ModelOption} from './app-types.ts';
+import type {AsyncWaitReleaseRecord} from './wait-controls.ts';
 import {requestApiToken} from './token-request.ts';
 import {
   parseCheckpointList,
@@ -133,6 +134,12 @@ export interface WebUiToolResultPart {
    * steps are read once, on demand, with `fetchSubagentTranscript`.
    */
   subagent?: WebUiSubagentSummary;
+  /**
+   * Why an async wait released the conversation, as the server read it from the result's
+   * metadata. Absent when the result carries none: the panel then reads the `conversation:`
+   * line of `output` (`parseAsyncWaitReleaseRecord`), which only a v1 result has.
+   */
+  conversation?: AsyncWaitReleaseRecord;
   truncated?: WebUiPartTruncation;
 }
 
@@ -1778,6 +1785,33 @@ export function validSubagentSummary(value: unknown): WebUiSubagentSummary | und
 }
 
 /**
+ * The async release record of a tool result when it is well formed, otherwise `undefined`.
+ * Like the subagent summary it is optional extra data: the caller drops a malformed one and
+ * keeps the result. A record needs a non-empty string `reason`; a blank `message` and a
+ * number that is not finite are left out (a zero is kept), so the record is never half-read
+ * into something the panel would show wrongly. The result is a new object.
+ */
+export function validAsyncConversation(raw: unknown): AsyncWaitReleaseRecord | undefined {
+  if (!isRecord(raw) || typeof raw.reason !== 'string' || raw.reason.length === 0) {
+    return undefined;
+  }
+  const record: AsyncWaitReleaseRecord = {reason: raw.reason};
+  if (typeof raw.message === 'string') {
+    const message = raw.message.trim();
+    if (message.length > 0) {
+      record.message = message;
+    }
+  }
+  if (typeof raw.elapsedMs === 'number' && Number.isFinite(raw.elapsedMs)) {
+    record.elapsedMs = raw.elapsedMs;
+  }
+  if (typeof raw.remainingMs === 'number' && Number.isFinite(raw.remainingMs)) {
+    record.remainingMs = raw.remainingMs;
+  }
+  return record;
+}
+
+/**
  * The transcript when its frame is well formed: an optional agent and steps with an id, a
  * status and a list of parts. A part the client cannot read is dropped from its step, so one
  * bad part does not hide the rest of the child's work; a bad frame is no transcript
@@ -1856,6 +1890,15 @@ function isWebUiPart(value: unknown): value is WebUiPart {
         delete value.subagent;
       } else {
         value.subagent = summary;
+      }
+    }
+    // The same for the async release record.
+    if (value.conversation !== undefined) {
+      const conversation = validAsyncConversation(value.conversation);
+      if (conversation === undefined) {
+        delete value.conversation;
+      } else {
+        value.conversation = conversation;
       }
     }
     // The server omits an empty output (Go `omitempty`): a tool that printed nothing still

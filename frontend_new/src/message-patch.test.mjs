@@ -98,6 +98,17 @@ test('tool deltas do not rebuild the message text projections', () => {
   assert.equal(result.reasoningContent, original.reasoningContent);
 });
 
+test('a tool result keeps its structured async conversation across deltas and part replacement', () => {
+  const conversation = {reason: 'user_released_wait', message: 'hi', elapsedMs: 1, remainingMs: 2};
+  const original = makeMessage([
+    {type: 'tool_call', callId: 'c1', name: 'async', arguments: '{}'},
+    {type: 'tool_result', callId: 'c1', output: 'out', status: 'success', conversation},
+  ]);
+  assert.deepEqual(applyPartDelta(original, 1, 'put').parts[1].conversation, conversation);
+  const replaced = applyPart(original, 1, {...original.parts[1], output: 'done'});
+  assert.deepEqual(replaced.parts[1].conversation, conversation);
+});
+
 test('delta results match a full projection rebuild across mixed parts and whitespace', () => {
   const samples = [
     [{type: 'text', text: 'one'}, {type: 'text', text: 'two'}],

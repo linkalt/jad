@@ -1028,6 +1028,60 @@ test('summary tags: valid ones are kept as an owned copy, malformed ones drop on
   }
 });
 
+test('an async release record is kept as an owned, trimmed copy; a malformed one is dropped from a result that stays', async () => {
+  requests.length = 0;
+  responses.length = 0;
+  const run = {turn_id: 'turn-1', started_at: '2026-01-01T00:00:00.000Z', status: 'running'};
+  const result = conversation => ({type: 'tool_result', callId: 'c', output: 'ok', status: 'success', ...(conversation === undefined ? {} : {conversation})});
+  const withPart = (id, part) => ({id, sender: 'assistant', status: 'streaming', text: 'x', timestamp: 't', parts: [part]});
+  const full = {reason: 'user_released_wait', message: 'How long left?', elapsedMs: 0, remainingMs: 9850};
+  responses.push(streamResponse([
+    {event: 'run', data: run},
+    {event: 'ui.message', data: {message: withPart('full', result({...full, message: '  How long left?  '}))}},
+    {event: 'ui.message', data: {message: withPart('plain', result({reason: 'user_released_wait'}))}},
+    {event: 'ui.message', data: {message: withPart('blank', result({reason: 'user_released_wait', message: '  \n', elapsedMs: 5}))}},
+    {event: 'ui.message', data: {message: withPart('bad-numbers', result({reason: 'r', elapsedMs: '5', remainingMs: null}))}},
+    {event: 'ui.message', data: {message: withPart('bad-message', result({reason: 'r', message: 7, remainingMs: 3}))}},
+    {event: 'ui.message', data: {message: withPart('no-reason', result({message: 'hi'}))}},
+    {event: 'ui.message', data: {message: withPart('empty-reason', result({reason: ''}))}},
+    {event: 'ui.message', data: {message: withPart('num-reason', result({reason: 3}))}},
+    {event: 'ui.message', data: {message: withPart('array', result(['a']))}},
+    {event: 'ui.message', data: {message: withPart('scalar', result('released'))}},
+    {event: 'ui.message', data: {message: withPart('null', result(null))}},
+    {event: 'ui.part', data: {id: 'full', index: 1, part: result({reason: 'user_released_wait', message: ' hi ', remainingMs: 0})}},
+    {event: 'ui.part', data: {id: 'full', index: 2, part: result({message: 'no reason'})}},
+    {event: 'completed', data: {message: message('complete', 'done'), committed: true}},
+    {event: 'done', data: {}},
+  ]));
+  const seen = [];
+  const parts = [];
+  await streamSessionRun('session-1', 'hello', {
+    onMessage: value => seen.push([value.id, value.parts[0].type, value.parts[0].conversation]),
+    onPart: (id, index, part) => parts.push(part),
+  });
+  assert.deepEqual(seen, [
+    ['full', 'tool_result', full],
+    ['plain', 'tool_result', {reason: 'user_released_wait'}],
+    ['blank', 'tool_result', {reason: 'user_released_wait', elapsedMs: 5}],
+    ['bad-numbers', 'tool_result', {reason: 'r'}],
+    ['bad-message', 'tool_result', {reason: 'r', remainingMs: 3}],
+    ['no-reason', 'tool_result', undefined],
+    ['empty-reason', 'tool_result', undefined],
+    ['num-reason', 'tool_result', undefined],
+    ['array', 'tool_result', undefined],
+    ['scalar', 'tool_result', undefined],
+    ['null', 'tool_result', undefined],
+  ]);
+  // A malformed record never costs the result: the part stays whole.
+  assert.deepEqual(parts, [
+    result({reason: 'user_released_wait', message: 'hi', remainingMs: 0}),
+    result(),
+  ]);
+  assert.equal('conversation' in parts[1], false);
+  // Left-out fields are absent, not undefined.
+  assert.deepEqual(Object.keys(seen[2][2]), ['reason', 'elapsedMs']);
+});
+
 test('a tool result with no output (Go omits an empty one) is a result with empty output', async () => {
   requests.length = 0;
   responses.length = 0;

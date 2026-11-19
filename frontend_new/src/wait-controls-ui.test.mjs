@@ -308,7 +308,10 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
     );
     // A stored session keeps no live messages: the record in the result is the
     // only place the user's own message is left.
-    assert.ok(activityGroupSrc.includes('parseAsyncWaitReleaseRecord(result.output)'));
+    assert.ok(
+      activityGroupSrc.includes('result.conversation ?? parseAsyncWaitReleaseRecord(result.output)'),
+      'the structured record comes first, the result text is the v1 fallback',
+    );
     assert.ok(activityGroupSrc.includes('waitControl.onOpenWaitBox(call.callId, messages, release)'));
     assert.equal(activityGroupSrc.includes('StackItem size="fill"'), false);
     // A tight box around the glyph: its own surface and border, capped so the
@@ -489,6 +492,48 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
         },
       });
 
+      // A result with the structured record and no `conversation:` line (a v2 result) reads
+      // the same; when both exist the structured record wins.
+      const structured = {
+        reason: 'user_released_wait',
+        message: 'from the field',
+        elapsedMs: 10,
+        remainingMs: 20,
+      };
+      const finishedWith = (output, conversation) => ({
+        type: 'tools',
+        items: [
+          finishedGroup.items[0],
+          {
+            index: 1,
+            part: {
+              type: 'tool_result',
+              callId: 'c_async',
+              status: 'success',
+              output,
+              ...(conversation === undefined ? {} : {conversation}),
+            },
+          },
+        ],
+      });
+      const idle = {turn_id: 't1', seq: 3, active: []};
+      await renderGroup(idle, finishedWith('stopped: User stopped this async wait', structured));
+      await React.act(() => {
+        stopIconButton().dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+      });
+      assert.deepEqual(openedBoxes.at(-1), {callId: 'c_async', msg: undefined, release: structured});
+      const both = finishedGroup.items[1].part.output;
+      await renderGroup(idle, finishedWith(both, structured));
+      await React.act(() => {
+        stopIconButton().dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+      });
+      assert.deepEqual(openedBoxes.at(-1), {callId: 'c_async', msg: undefined, release: structured});
+      const openedBefore = openedBoxes.length;
+      // Neither a record nor a line: no control, as before.
+      await renderGroup(idle, finishedWith('stopped: nothing to say'));
+      assert.equal(document.querySelectorAll('button').length, 0);
+      assert.equal(openedBoxes.length, openedBefore);
+
       // A wait with no messages yet: the same icon, unmarked, and it still opens the panel.
       await renderGroup({
         ...waitControls,
@@ -501,8 +546,7 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
       await React.act(() => {
         stopButton.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
       });
-      assert.equal(openedBoxes.length, 3);
-      assert.deepEqual(openedBoxes[2], {callId: 'c_async', msg: undefined, release: undefined});
+      assert.deepEqual(openedBoxes.at(-1), {callId: 'c_async', msg: undefined, release: undefined});
 
       // Outside WaitControlsContext (e.g. SubagentTranscript), the control does not render.
       await React.act(() =>

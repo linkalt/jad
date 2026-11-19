@@ -915,11 +915,13 @@ function WebUiActivityGroup({
    * What an async call's result recorded of the conversation the user had with it.
    *
    * A live wait keeps its messages in the stream; a stored session keeps none, so
-   * the message the user released the wait with — written into the result as
-   * `conversation: {...}` — is the only trace of it left for the panel to show.
+   * the message the user released the wait with is the only trace of it left for the
+   * panel to show. The server sends it as the structured `conversation` field of the
+   * result; a v1 result has none, so the `conversation: {...}` line written into its
+   * text is read instead.
    */
   const releaseRecordOf = (result: WebUiToolResult | undefined): AsyncWaitReleaseRecord | undefined =>
-    result === undefined ? undefined : parseAsyncWaitReleaseRecord(result.output);
+    result === undefined ? undefined : (result.conversation ?? parseAsyncWaitReleaseRecord(result.output));
   const waitControlCallIds = new Set<string>();
   if (waitControl !== null) {
     for (const {call, result} of groupCalls) {
