@@ -107,7 +107,11 @@ func subagentLifecycleParent(t *testing.T) []tools.Tool {
 // subagentOutput starts one run through tool with a task and returns the tool result text.
 func subagentOutput(t *testing.T, tool tools.Tool) string {
 	t.Helper()
-	output, _ := tool.Execute(context.Background(), map[string]any{"task": "x", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "call", SessionKey: "session"})
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{"task": "x", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "call", SessionKey: "session"})
+	if err != nil {
+		return ""
+	}
+	output, _ := tools.Render(tools.ResultFormatV1, "call", res)
 	return output
 }
 

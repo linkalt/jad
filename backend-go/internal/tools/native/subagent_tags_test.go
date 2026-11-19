@@ -131,7 +131,7 @@ func TestSubagentTagsRuntimeRefusesBeforeAnyWork(t *testing.T) {
 						args["resume"] = "peer/rr_0123456789abcdef"
 					}
 				}
-				out, err := f.tool.Execute(context.Background(), args, remoteCaller)
+				out, err := execToolText(f.tool, context.Background(), args, remoteCaller)
 				if err != nil || !strings.Contains(out, "invalid_tags") || !strings.Contains(out, "invalid_input") {
 					t.Fatalf("%s: %q %v", raw, out, err)
 				}
@@ -160,7 +160,11 @@ func TestSubagentTagsRuntimeRefusesBeforeAnyWork(t *testing.T) {
 
 func TestSubagentTagsDirectStartGuard(t *testing.T) {
 	s := &subagentTool{settings: sessionfs.NativeSubagentSettings{MaxTags: 1, MaxTagChars: 2}}
-	out, err := s.startRunFrom(context.Background(), "call", "go", map[string]any{"tags": []any{nil}}, tools.ExecutionContext{}, resumeStart{})
+	res, err := s.startRunFrom(context.Background(), "call", "go", map[string]any{"tags": []any{nil}}, tools.ExecutionContext{}, resumeStart{})
+	var out string
+	if err == nil {
+		out, err = tools.Render(tools.ResultFormatV1, "call", res)
+	}
 	if err != nil || !strings.Contains(out, "invalid_tags") {
 		t.Fatalf("direct start = %q %v", out, err)
 	}
@@ -179,11 +183,11 @@ func TestSubagentTagsCatalogAndDirectRuntimeCanonicalize(t *testing.T) {
 		}
 	}
 	args := map[string]any{"task": "go", "tags": []any{" A ", "a", ""}}
-	out, err := tool.Execute(context.Background(), args, tools.ExecutionContext{CallID: "direct", SessionKey: testSessionKey})
+	out, err := execToolText(tool, context.Background(), args, tools.ExecutionContext{CallID: "direct", SessionKey: testSessionKey})
 	if err != nil || !strings.Contains(out, "found it") || !reflect.DeepEqual(args["tags"], []any{"a"}) {
 		t.Fatalf("direct = %q %v, tags %v", out, err, args["tags"])
 	}
-	out, err = tool.Execute(context.Background(), map[string]any{"task": "go", "tags": []any{"abc"}}, tools.ExecutionContext{CallID: "long", SessionKey: testSessionKey})
+	out, err = execToolText(tool, context.Background(), map[string]any{"task": "go", "tags": []any{"abc"}}, tools.ExecutionContext{CallID: "long", SessionKey: testSessionKey})
 	if err != nil || !strings.Contains(out, "invalid_tags") {
 		t.Fatalf("configured length = %q %v", out, err)
 	}

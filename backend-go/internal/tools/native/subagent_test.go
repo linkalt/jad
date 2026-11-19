@@ -453,7 +453,7 @@ func TestSubagentStoppingTheParentCancelsTheChildAndIsNotReportedAsAFailure(t *t
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		output, err := tool.Execute(ctx, map[string]any{"task": "x"}, tools.ExecutionContext{CallID: "call_1"})
+		output, err := execToolText(tool, ctx, map[string]any{"task": "x"}, tools.ExecutionContext{CallID: "call_1"})
 		done <- outcome{output, err}
 	}()
 	<-entered
@@ -531,14 +531,14 @@ func TestSubagentWaitingForASlotEndsWhenTheParentStops(t *testing.T) {
 	settings.MaxConcurrent = 1
 	_, tool := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"))
 	go func() {
-		_, _ = tool.Execute(context.Background(), map[string]any{"task": "first"}, tools.ExecutionContext{CallID: "a"})
+		_, _ = tool.ExecuteResult(context.Background(), map[string]any{"task": "first"}, tools.ExecutionContext{CallID: "a"})
 	}()
 	<-started
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := tool.Execute(ctx, map[string]any{"task": "second"}, tools.ExecutionContext{CallID: "b"})
+		_, err := tool.ExecuteResult(ctx, map[string]any{"task": "second"}, tools.ExecutionContext{CallID: "b"})
 		done <- err
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -606,7 +606,7 @@ func TestSubagentChildNeverGetsASubagentToolEvenIfOneIsAmongTheParentTools(t *te
 	nested.Definition.ID = subagentToolID
 	launcher := &fakeLauncher{}
 	_, tool := buildSubagentCatalogFrom(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"), nested)
-	if _, err := tool.Execute(context.Background(), map[string]any{"task": "x"}, tools.ExecutionContext{CallID: "c"}); err != nil {
+	if _, err := tool.ExecuteResult(context.Background(), map[string]any{"task": "x"}, tools.ExecutionContext{CallID: "c"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(toolNames(launcher.requests[0].Tools), ","); got != "read" {

@@ -117,7 +117,7 @@ func (f *remoteSubagentFixture) call(t *testing.T, arguments map[string]any) str
 	if _, ok := arguments["task"]; !ok {
 		arguments["task"] = "find the answer"
 	}
-	out, err := f.tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey})
+	out, err := execToolText(f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestRemoteInlineResumeOmittedTagsHasNoPreflight(t *testing.T) {
 	inline := newSyncRemoteTool(t, f)
 	before := len(p.wire.all())
 	finishNext(t, p, 1, "more found")
-	out, err := inline.Execute(context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": source, "block_ms": json.Number("5000")}, remoteCaller)
+	out, err := execToolText(inline, context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": source, "block_ms": json.Number("5000")}, remoteCaller)
 	if err != nil {
 		t.Fatal(err)
 	}

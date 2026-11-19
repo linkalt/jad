@@ -631,7 +631,7 @@ func TestRemoteSubagentResultCarriesTheRemotesWorktreeLines(t *testing.T) {
 	tool := &subagentTool{settings: sessionfs.NativeSubagentSettings{ResultMaxBytes: 1000}}
 	target := remote.Target{Remote: "peer", Session: "main", Profile: "dev/coder", Agent: "finder"}
 	outcome := ProfileMessageOutcome{Text: "done it", Worktree: remoteWorktree("peer", []remote.WorktreeLine{{Key: "worktree_branch", Value: "jad/sub_1"}})}
-	out, err := tool.renderRemoteOutcome("call_1", target, "remote:peer/rr_0123456789abcdef", nil, outcome)
+	out, err := tools.Render(tools.ResultFormatV1, "call_1", tool.renderRemoteOutcome("call_1", target, "remote:peer/rr_0123456789abcdef", nil, outcome))
 	if err != nil || !strings.Contains(out, "worktree_remote: remote peer:") || !strings.Contains(out, "worktree_branch: jad/sub_1") {
 		t.Fatalf("result:\n%s\n%v", out, err)
 	}
@@ -639,7 +639,7 @@ func TestRemoteSubagentResultCarriesTheRemotesWorktreeLines(t *testing.T) {
 		t.Fatalf("summary = %q", result.Summary)
 	}
 	outcome.Err, outcome.Text = ErrProfileNoAnswer, ""
-	if out, _ := tool.renderRemoteOutcome("call_1", target, "", nil, outcome); !strings.Contains(out, "worktree_branch: jad/sub_1") {
+	if out, _ := tools.Render(tools.ResultFormatV1, "call_1", tool.renderRemoteOutcome("call_1", target, "", nil, outcome)); !strings.Contains(out, "worktree_branch: jad/sub_1") {
 		t.Fatalf("failure:\n%s", out)
 	}
 	if remoteWorktree("peer", nil) != nil {

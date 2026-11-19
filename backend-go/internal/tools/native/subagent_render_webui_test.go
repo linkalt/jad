@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/webui"
 )
 
@@ -37,7 +38,7 @@ func TestRenderedSubagentResultsSayWhetherTheyOmitTheChildsLastText(t *testing.T
 	arguments := `{"agent":"explore","task":"look"}`
 	for _, tc := range cases {
 		tc.run.agent, tc.run.dir = "explore", "/store/c-0a1b2c3d"
-		output, err := (&subagentTool{}).renderRun("c", tc.run)
+		output, err := tools.Render(tools.ResultFormatV1, "c", (&subagentTool{}).renderRun("c", tc.run, ""))
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

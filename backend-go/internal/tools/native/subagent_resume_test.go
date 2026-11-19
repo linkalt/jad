@@ -270,7 +270,7 @@ func TestAChildCannotResumeARun(t *testing.T) {
 	// A child with depth 1 names a run of its session: the refusal comes before any lookup.
 	launcher := &fakeLauncher{}
 	_, tool := buildSubagentCatalogFrom(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
-	out, err := tool.Execute(context.Background(), map[string]any{"task": "more", "resume": source}, tools.ExecutionContext{CallID: "c", SessionKey: testSessionKey, AgentDepth: 1})
+	out, err := execToolText(tool, context.Background(), map[string]any{"task": "more", "resume": source}, tools.ExecutionContext{CallID: "c", SessionKey: testSessionKey, AgentDepth: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

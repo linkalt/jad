@@ -170,7 +170,7 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 			if view.state != state || !reflect.DeepEqual(view.tags, []string{"task"}) {
 				t.Fatalf("terminal = %+v", view)
 			}
-			output, err := (&subagentTool{}).renderRun("call", view)
+			output, err := tools.Render(tools.ResultFormatV1, "call", (&subagentTool{}).renderRun("call", view, ""))
 			if err != nil || strings.Count(output, "tags: [\"task\"]") != 1 {
 				t.Fatalf("render = %q %v", output, err)
 			}
@@ -207,12 +207,12 @@ func TestSubagentLocalTagsRendering(t *testing.T) {
 	for _, state := range []string{subagentRunQueued, subagentRunRunning, subagentRunDone, subagentRunFailed, subagentRunStopped, subagentRunTimedOut, subagentRunLost} {
 		for _, text := range []string{"answer", ""} {
 			plain := subagentRunView{state: state, agent: "explore", result: SubagentResult{Text: text}, dir: "/transcript", resumedFrom: "source", sandbox: "box", cut: true, resultMax: 1}
-			before, err := (&subagentTool{}).renderRun("call", plain)
+			before, err := tools.Render(tools.ResultFormatV1, "call", (&subagentTool{}).renderRun("call", plain, ""))
 			if err != nil {
 				t.Fatal(err)
 			}
 			plain.tags = tags
-			after, err := (&subagentTool{}).renderRun("call", plain)
+			after, err := tools.Render(tools.ResultFormatV1, "call", (&subagentTool{}).renderRun("call", plain, ""))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -326,7 +326,7 @@ func TestSubagentLocalTagsLoweredLimits(t *testing.T) {
 					t.Fatal(err)
 				}
 				calls := launcher.count()
-				output, err := tool.Execute(context.Background(), map[string]any{"task": "more", "resume": source}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
+				output, err := execToolText(tool, context.Background(), map[string]any{"task": "more", "resume": source}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
 				if err != nil || !strings.Contains(output, "invalid_tags") || !strings.Contains(output, "invalid_input") {
 					t.Fatalf("inherited refusal = %q %v", output, err)
 				}
@@ -343,7 +343,7 @@ func TestSubagentLocalTagsLoweredLimits(t *testing.T) {
 					t.Fatalf("reservation leak: %d %d %d", running, queued, writers)
 				}
 				for _, tags := range [][]any{{"ok"}, {}, {" "}} {
-					output, err = tool.Execute(context.Background(), map[string]any{"task": "more", "resume": source, "tags": tags, "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
+					output, err = execToolText(tool, context.Background(), map[string]any{"task": "more", "resume": source, "tags": tags, "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
 					if err != nil || !strings.Contains(output, "finished") {
 						t.Fatalf("replacement/clear refused = %q %v", output, err)
 					}
@@ -434,7 +434,7 @@ func TestSubagentLocalTagsNoAsyncExternal(t *testing.T) {
 			if external {
 				ctx = WithExternalRun(ctx, func(run *ExternalRun) { observed = run })
 			}
-			out, err := tool.Execute(ctx, map[string]any{"task": "go", "tags": []any{" LOCAL "}}, tools.ExecutionContext{CallID: "call", SessionKey: "s1"})
+			out, err := execToolText(tool, ctx, map[string]any{"task": "go", "tags": []any{" LOCAL "}}, tools.ExecutionContext{CallID: "call", SessionKey: "s1"})
 			if err != nil || !strings.Contains(out, "tags: [\"local\"]") || !strings.Contains(out, "found it") {
 				t.Fatalf("result = %q %v", out, err)
 			}

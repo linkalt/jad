@@ -39,18 +39,6 @@ type sandboxProblem struct {
 	message, widens string
 }
 
-// sandboxUnavailable is the error result of a refused sandbox argument; an unknown name lists
-// the choices, a widening one names what it would widen.
-func sandboxUnavailable(callID string, problem *sandboxProblem, choices []sessionfs.SandboxChoice) string {
-	var information []tools.Information
-	if problem.widens != "" {
-		information = append(information, tools.Information{Key: "widens", Value: problem.widens})
-	} else {
-		information = append(information, tools.Information{Key: "available", Value: strings.Join(sessionfs.SandboxChoiceNames(choices), ", ")})
-	}
-	return tools.ExecutionError(callID, tools.StatusInvalidInput, sandboxUnavailableCode, problem.message, information...)
-}
-
 // sandboxUnavailableResult is the dual v1/v2 Result of a refused sandbox argument.
 func sandboxUnavailableResult(problem *sandboxProblem, choices []sessionfs.SandboxChoice) tools.Result {
 	var information []tools.Information

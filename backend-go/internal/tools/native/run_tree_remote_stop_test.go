@@ -55,7 +55,7 @@ func TestNestedRemoteHandleNodeIsReleasedAfterSessionStopResetDelete(t *testing.
 				nested := remoteCaller
 				nested.CallID, nested.AgentDepth, nested.RootRun, nested.RunNode = "call", 1, "sub_00000001", root
 				ctx := WithRunLineage(context.Background(), []string{lineage})
-				out, err := f.tool.Execute(ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("0")}, nested)
+				out, err := execToolText(f.tool, ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("0")}, nested)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -103,7 +103,7 @@ func TestNestedBlockingRemoteNodeIsReleasedAfterItsCallIsCancelled(t *testing.T)
 	defer cancel()
 	returned := make(chan error, 1)
 	go func() {
-		out, err := f.tool.Execute(ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("5000")}, nested)
+		out, err := execToolText(f.tool, ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("5000")}, nested)
 		if err == nil {
 			t.Errorf("a cancelled blocking call answered:\n%s", out)
 		}

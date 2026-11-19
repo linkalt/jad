@@ -92,7 +92,7 @@ func TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	out, err := sub.Execute(context.Background(), map[string]any{"task": "look"}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1"})
+	out, err := execToolText(sub, context.Background(), map[string]any{"task": "look"}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1"})
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatal(err)

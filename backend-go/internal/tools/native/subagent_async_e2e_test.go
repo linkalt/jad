@@ -44,7 +44,7 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 		// The start call runs under a context that ends with the run, as a model turn does.
 		turn, endTurn := context.WithCancel(context.Background())
 		started := time.Now()
-		out, err := tool.Execute(turn, map[string]any{"task": "long search", "block_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1"})
+		out, err := execToolText(tool, turn, map[string]any{"task": "long search", "block_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1"})
 		if err != nil {
 			t.Fatal(err)
 		}

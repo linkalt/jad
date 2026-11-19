@@ -52,6 +52,33 @@ func changedInformation(run subagentRunView) []tools.Information {
 	return information
 }
 
+func subagentRunOutcomeHead(run subagentRunView) []tools.Information {
+	var head []tools.Information
+	if len(run.files) > 0 {
+		paths := make([]string, len(run.files))
+		for i, file := range run.files {
+			paths[i] = file.Path
+		}
+		head = append(head, tools.Information{Key: "changed", Value: paths})
+	}
+	if run.filesOmitted > 0 {
+		head = append(head, tools.Information{Key: "changed_omitted", Value: run.filesOmitted})
+	}
+	if wt := worktreeHead(run.worktree); wt != nil {
+		head = append(head, tools.Information{Key: "worktree", Value: wt})
+	}
+	if run.resumedFrom != "" {
+		head = append(head, tools.Information{Key: "resumed_from", Value: run.resumedFrom})
+	}
+	if run.configNote != "" {
+		head = append(head, tools.Information{Key: "config_note", Value: run.configNote})
+	}
+	if run.processesStopped > 0 {
+		head = append(head, tools.Information{Key: "stopped_processes", Value: run.processesStopped})
+	}
+	return head
+}
+
 func changedFilesInformation(run subagentRunView) []tools.Information {
 	if !run.tracked {
 		return nil

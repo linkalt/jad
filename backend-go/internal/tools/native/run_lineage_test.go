@@ -334,7 +334,7 @@ func TestRemoteSubagentHandleRecordsTheCallsLineage(t *testing.T) {
 	execution := remoteCaller
 	execution.CallID = "call"
 	under := WithRunLineage(context.Background(), []string{"demo\x00dev/coder", "profile_run_4"})
-	out, err := f.tool.Execute(under, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("0")}, execution)
+	out, err := execToolText(f.tool, under, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -253,7 +253,7 @@ func TestQueuedRunIsRefusedAsActiveWhenResumed(t *testing.T) {
 func TestRemoteResumeFromAChildIsRefusedBeforeAnyRequest(t *testing.T) {
 	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.MaxDepth = 3 })
 	ctx := WithRemoteCaller(context.Background(), "remote:peer")
-	out, err := f.tool.Execute(ctx, map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef"},
+	out, err := execToolText(f.tool, ctx, map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef"},
 		tools.ExecutionContext{CallID: "call_child", AgentDepth: 1})
 	if err != nil {
 		t.Fatal(err)

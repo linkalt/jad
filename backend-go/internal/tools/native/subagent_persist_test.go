@@ -44,7 +44,7 @@ func restoredOutput(t *testing.T, manager *SubagentManager, owner, id string) st
 		return "error_code: unknown_run"
 	}
 	run.loadText()
-	out, err := (&subagentTool{}).renderRun("c", run.view())
+	out, err := tools.Render(tools.ResultFormatV1, "c", (&subagentTool{}).renderRun("c", run.view(), ""))
 	if err != nil {
 		t.Fatal(err)
 	}

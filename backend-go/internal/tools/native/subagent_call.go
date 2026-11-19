@@ -20,9 +20,9 @@ import (
 // execute runs one call of the subagent tool: a call with a task starts a run and blocks up
 // to block_ms for it; a call without a task lists the agents. Waiting for, inspecting and
 // stopping a run that outlived its call belong to the async tool.
-func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 	if !s.normalizeAndValidateTags(arguments) {
-		return tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
+		return tools.ExecutionErrorResult(execution.CallID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
 	}
 	task, _ := arguments["task"].(string)
 	task = strings.TrimSpace(task)
@@ -31,14 +31,16 @@ func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, ex
 		// where children cannot run.
 		s.mu.RLock()
 		defer s.mu.RUnlock()
-		return renderSubagentList(execution.CallID, s.agents, s.settings.ResultMaxBytes, s.settings, s.agentMarker)
+		return renderSubagentList(s.agents, s.settings.ResultMaxBytes, s.settings, s.agentMarker), nil
 	}
 	// A call made below a plan-mode call that planModeGuard let through is judged as the top call is
 	// (ExecutionContext.PlanGuarded): a child that may only read cannot start one that writes,
 	// and no depth widens what plan mode allows. A call an allow entry kept whole is not guarded.
 	if execution.PlanGuarded {
 		if refusal := s.planModeRefusal(arguments, &execution); refusal != "" {
-			return tools.ExecutionError(execution.CallID, tools.StatusForbidden, tools.PlanModeErrorCode, refusal), nil
+			res := tools.ExecutionErrorResult(execution.CallID, tools.StatusForbidden, tools.PlanModeErrorCode, refusal)
+			res.Msg = refusal
+			return res, nil
 		}
 	}
 	// A child may not resume, a remote run included: a run it could continue is the session's
@@ -51,10 +53,16 @@ func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, ex
 	agent, _ := arguments["agent"].(string)
 	if strings.HasPrefix(agent, remote.Prefix) {
 		if _, named := arguments["model"].(string); named {
-			return tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "model_unavailable", "A remote agent runs on its remote's own model; leave model out"), nil
+			msg := "A remote agent runs on its remote's own model; leave model out"
+			res := tools.ExecutionErrorResult(execution.CallID, tools.StatusInvalidInput, "model_unavailable", msg)
+			res.Msg = msg
+			return res, nil
 		}
 		if _, named := arguments["sandbox"].(string); named {
-			return tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, sandboxUnavailableCode, "A remote agent runs in its remote's own environment; leave sandbox out"), nil
+			msg := "A remote agent runs in its remote's own environment; leave sandbox out"
+			res := tools.ExecutionErrorResult(execution.CallID, tools.StatusInvalidInput, sandboxUnavailableCode, msg)
+			res.Msg = msg
+			return res, nil
 		}
 		return s.startRemote(ctx, execution.CallID, agent, task, arguments, execution)
 	}
@@ -98,26 +106,32 @@ func childEnvironment(execution tools.ExecutionContext, agent sessionfs.NativeSu
 	return &tools.Environment{Sandbox: narrowed}, nil
 }
 
-func (s *subagentTool) startRun(ctx context.Context, callID, task string, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+func (s *subagentTool) startRun(ctx context.Context, callID, task string, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 	return s.startRunFrom(ctx, callID, task, arguments, execution, resumeStart{})
 }
 
 // startRunFrom starts a run; a resume passes the run it continues in from.
-func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, arguments map[string]any, execution tools.ExecutionContext, from resumeStart) (string, error) {
+func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, arguments map[string]any, execution tools.ExecutionContext, from resumeStart) (tools.Result, error) {
 	if !s.normalizeAndValidateTags(arguments) {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
+		return tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
 	}
 	tags, validTags := s.effectiveTags(arguments, from.tags)
 	if !validTags {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
+		return tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
 	}
 	if from.from != "" {
 		arguments = withAgent(arguments, from.agent)
 	}
 	agent, problem := s.selectAgent(arguments)
 	if problem != "" {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "unknown_agent", problem,
-			tools.Information{Key: "available", Value: s.agentNames()}), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "unknown_agent", problem,
+			tools.Information{Key: "available", Value: s.agentNames()})
+		if names := s.agentNameList(); len(names) > 0 {
+			res.Fix = map[string]any{"one_of": boundedChoices(names, 20)}
+		} else {
+			res.Msg = problem
+		}
+		return res, nil
 	}
 	// Taken before a sandbox choice changes the agent: the key names the servers the agent's
 	// tools were listed from.
@@ -138,16 +152,21 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 		if from.from != "" && sandboxName == from.sandbox {
 			sandboxRefused.message = fmt.Sprintf("Run %s ran in sandbox %s, which cannot be used now: %s", from.from, sandboxName, sandboxRefused.message)
 		}
-		return sandboxUnavailable(callID, sandboxRefused, s.settings.SandboxChoices), nil
+		return sandboxUnavailableResult(sandboxRefused, s.settings.SandboxChoices), nil
 	}
 	if s.launcher == nil {
-		return tools.ExecutionError(callID, tools.StatusError, "subagent_unavailable", "Sub-agent runs are not available in this session"), nil
+		msg := "Sub-agent runs are not available in this session"
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_unavailable", msg)
+		res.Msg = msg
+		return res, nil
 	}
 	// A child at the deepest level gets no subagent tool: a call to it could only be refused.
 	catalog, childCatalog := s.catalogsFor(agent, sandboxName, s.depthExceeded(execution.RunDepth()+1))
 	if catalog == nil {
-		return tools.ExecutionError(callID, tools.StatusError, "subagent_unavailable",
-			fmt.Sprintf("The MCP tools of agent %s were not loaded", agent.config.Name)), nil
+		msg := fmt.Sprintf("The MCP tools of agent %s were not loaded", agent.config.Name)
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_unavailable", msg)
+		res.Msg = msg
+		return res, nil
 	}
 	// What any run above the child denies is its ceiling (U3), as a sandbox is: the child's catalog
 	// loses those tools for this call only, the agent's cached ones stay whole, and one no entry
@@ -156,7 +175,10 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// a changed definition.
 	childCatalog, narrowErr := childCatalog.WithoutDenied(execution.Deny)
 	if narrowErr != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "subagent_unavailable", "The agent's tools could not be narrowed by this run's tools.deny: "+narrowErr.Error()), nil
+		msg := "The agent's tools could not be narrowed by this run's tools.deny: " + narrowErr.Error()
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_unavailable", msg)
+		res.Msg = msg
+		return res, nil
 	}
 	// An agent that may nest is a writer when it can start one (nestsWriter): the checkpoint and the
 	// ordered slot of this call are the only ones its grandchild's writes have, and a handle would
@@ -186,11 +208,13 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	childExecution.RunTools = func(definition tools.Definition) bool { return childCatalog.Has(definition.Name) }
 	environment, err := childEnvironment(execution, agent.config)
 	if err != nil && sandboxName != "" {
-		return sandboxUnavailable(callID, widensProblem(sandboxName, err), s.settings.SandboxChoices), nil
+		return sandboxUnavailableResult(widensProblem(sandboxName, err), s.settings.SandboxChoices), nil
 	}
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusForbidden, "sandbox_widens", "The agent's sandbox reaches more than this run's, so it cannot start here: "+err.Error(),
-			tools.Information{Key: "agent", Value: agent.config.Name}), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusForbidden, "sandbox_widens", "The agent's sandbox reaches more than this run's, so it cannot start here: "+err.Error(),
+			tools.Information{Key: "agent", Value: agent.config.Name})
+		res.Msg = err.Error()
+		return res, nil
 	}
 	childExecution.Environment = environment
 	// A writer becomes a handle only when it is allowed to (background_writers) and its
@@ -220,7 +244,10 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	}
 	config, err := subagentFingerprint(agent.config, catalog)
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "subagent_unavailable", "The agent definition could not be fingerprinted: "+err.Error()), nil
+		msg := "The agent definition could not be fingerprinted: " + err.Error()
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_unavailable", msg)
+		res.Msg = msg
+		return res, nil
 	}
 	run, err := s.manager.start(subagentStart{
 		config:         config,
@@ -265,18 +292,30 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 			s.manager.releaseWriter(execution.SessionKey)
 		}
 		code := "subagent_unavailable"
+		var retry bool
+		var msg string
 		switch {
 		case errors.Is(err, errSubagentQueueFull), errors.Is(err, errSubagentNoSlot):
 			code = "subagent_busy"
+			retry = true
 		case errors.Is(err, errSubagentDepth):
 			code = "subagent_depth_exceeded"
 		case errors.Is(err, errSubagentRunLimit):
 			code = "subagent_limit_reached"
+			retry = true
+			msg = err.Error()
 		}
 		if errors.Is(err, asyncmgr.ErrCapacity) {
 			code = "async_capacity_reached"
+			retry = true
+			msg = ""
+		} else if code == "subagent_unavailable" {
+			msg = err.Error()
 		}
-		return tools.ExecutionError(callID, tools.StatusError, code, err.Error()), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, code, err.Error())
+		res.Retry = retry
+		res.Msg = msg
+		return res, nil
 	}
 	if observe != nil {
 		observe(&ExternalRun{run: run})
@@ -335,8 +374,8 @@ func (s *subagentTool) depthExceeded(depth int) bool {
 	return depthExceeds(depth, int(s.settings.MaxDepth))
 }
 
-func depthExceededError(callID string) string {
-	return tools.ExecutionError(callID, tools.StatusError, "subagent_depth_exceeded",
+func depthExceededError(callID string) tools.Result {
+	return tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_depth_exceeded",
 		"A sub-agent cannot start another one from this depth (tools.native.subagent.max_depth)")
 }
 
@@ -388,19 +427,19 @@ func agentBlock(config asyncmgr.Config, arguments map[string]any, toolDefault in
 // await waits for a run to end, for at most wait (a negative wait has no limit), and
 // renders where it stands. When ownsRun is set and ctx ends first, the run is cancelled
 // and awaited, so the child has stopped when the call returns.
-func (s *subagentTool) await(ctx context.Context, callID string, run *subagentRun, wait time.Duration, ownsRun bool) (string, error) {
+func (s *subagentTool) await(ctx context.Context, callID string, run *subagentRun, wait time.Duration, ownsRun bool) (tools.Result, error) {
 	var expired <-chan time.Time
 	if wait >= 0 {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		expired = timer.C
 	}
-	cancelled := func() (string, error) {
+	cancelled := func() (tools.Result, error) {
 		if ownsRun {
 			s.manager.stop(run)
 			<-run.done
 		}
-		return "", ctx.Err()
+		return tools.Result{}, ctx.Err()
 	}
 	select {
 	case <-run.done:
@@ -409,9 +448,9 @@ func (s *subagentTool) await(ctx context.Context, callID string, run *subagentRu
 		return cancelled()
 	}
 	view := run.view()
-	var latest []tools.Information
+	var latestText string
 	if run.async != nil && (view.state == subagentRunQueued || view.state == subagentRunRunning) {
-		latest = s.async.latestInformation(run.handleOwner, run.id)
+		latestText = s.async.latestText(run.handleOwner, run.id)
 		// The latest block leaves the transcript path to the transcript item. The folder is set
 		// once and never cleared, so a view taken after the block names it whenever the block saw it.
 		view = run.view()
@@ -419,7 +458,7 @@ func (s *subagentTool) await(ctx context.Context, callID string, run *subagentRu
 	if run.async != nil && view.state != subagentRunQueued && view.state != subagentRunRunning {
 		run.async.markRead(run.id)
 	}
-	return s.renderRun(callID, view, latest...)
+	return s.renderRun(callID, view, latestText), nil
 }
 
 // partialInformation adds what a cut-off run left behind to a result: a flag that the
@@ -491,10 +530,14 @@ func stopReasonNote(run subagentRunView) string {
 	return ": " + run.reason
 }
 
-func (s *subagentTool) renderRun(callID string, run subagentRunView, latest ...tools.Information) (string, error) {
+func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText string) tools.Result {
 	switch run.state {
 	case subagentRunQueued, subagentRunRunning:
-		return tools.RenderToolResult(tools.ResultOptions{
+		var latest []tools.Information
+		if latestText != "" {
+			latest = []tools.Information{{Key: "latest", Value: latestText}}
+		}
+		v1 := tools.ResultOptions{
 			ID:     callID,
 			Status: tools.StatusOK,
 			Summary: fmt.Sprintf("Agent %s is still %s (run %s). Do not start the task again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or cancel it (stop)%s",
@@ -505,16 +548,43 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latest ...t
 				{Key: "elapsed_ms", Value: run.elapsed.Milliseconds()},
 				{Key: "limit_ms", Value: run.timeoutMS},
 			}, run, latest...),
-		})
+		}
+		head := []tools.Information{{Key: "run", Value: run.id}}
+		if run.state == subagentRunQueued {
+			head = append(head, tools.Information{Key: "state", Value: subagentRunQueued})
+		}
+		if wt := worktreeHead(run.worktree); wt != nil {
+			head = append(head, tools.Information{Key: "worktree", Value: wt})
+		}
+		if run.resumedFrom != "" {
+			head = append(head, tools.Information{Key: "resumed_from", Value: run.resumedFrom})
+		}
+		return tools.Result{
+			Head: head,
+			Body: latestText,
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: run.state},
+			V1:   &v1,
+		}
 	case subagentRunStopped:
 		information := []tools.Information{{Key: "rounds", Value: run.result.Rounds}, {Key: "tokens", Value: run.result.Tokens}}
-		return tools.RenderToolResult(tools.ResultOptions{
+		v1 := tools.ResultOptions{
 			ID:          callID,
 			Status:      tools.StatusOK,
 			Summary:     fmt.Sprintf("Agent %s was stopped (run %s)%s%s", run.agent, run.id, stopReasonNote(run), changesNote(run)),
 			Information: partialInformation(information, run),
 			Content:     partialContent(run),
-		})
+		}
+		text := strings.TrimSpace(run.result.Text)
+		head := append([]tools.Information{{Key: "run", Value: run.id}, {Key: "state", Value: subagentRunStopped}}, subagentRunOutcomeHead(run)...)
+		if text != "" && run.cut {
+			head = append(head, tools.Information{Key: "cut", Value: true})
+		}
+		return tools.Result{
+			Head: head,
+			Body: text,
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped},
+			V1:   &v1,
+		}
 	case subagentRunTimedOut:
 		information := []tools.Information{
 			{Key: "error_type", Value: "execution"},
@@ -524,13 +594,26 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latest ...t
 			{Key: "rounds", Value: run.result.Rounds},
 			{Key: "tokens", Value: run.result.Tokens},
 		}
-		return tools.RenderToolResult(tools.ResultOptions{
+		v1 := tools.ResultOptions{
 			ID:          callID,
 			Status:      tools.StatusError,
 			Summary:     fmt.Sprintf("Agent %s did not finish within %d ms%s", run.agent, run.timeoutMS, changesNote(run)),
 			Information: partialInformation(information, run),
 			Content:     partialContent(run),
-		})
+		}
+		text := strings.TrimSpace(run.result.Text)
+		head := append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
+		if text != "" && run.cut {
+			head = append(head, tools.Information{Key: "cut", Value: true})
+		}
+		return tools.Result{
+			Error: "subagent_timeout",
+			Retry: true,
+			Head:  head,
+			Body:  text,
+			Meta:  tools.ToolMeta{V: 1, OK: false, Code: "subagent_timeout", Status: tools.StatusError, State: subagentRunTimedOut},
+			V1:    &v1,
+		}
 	case subagentRunLost:
 		information := []tools.Information{
 			{Key: "error_type", Value: "execution"},
@@ -540,28 +623,48 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latest ...t
 			{Key: "rounds", Value: run.result.Rounds},
 			{Key: "tokens", Value: run.result.Tokens},
 		}
-		return tools.RenderToolResult(tools.ResultOptions{
+		v1 := tools.ResultOptions{
 			ID:     callID,
 			Status: tools.StatusError,
 			Summary: fmt.Sprintf("Agent %s was lost: the server stopped while it was going (run %s). The child did not survive. Start the task again only if the partial work below is not enough%s",
 				run.agent, run.id, changesNote(run)),
 			Information: partialInformation(information, run),
 			Content:     partialContent(run),
-		})
+		}
+		text := strings.TrimSpace(run.result.Text)
+		head := append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
+		if text != "" && run.cut {
+			head = append(head, tools.Information{Key: "cut", Value: true})
+		}
+		return tools.Result{
+			Error: "subagent_lost",
+			Head:  head,
+			Body:  text,
+			Meta:  tools.ToolMeta{V: 1, OK: false, Code: "subagent_lost", Status: tools.StatusError, State: subagentRunLost},
+			V1:    &v1,
+		}
 	case subagentRunFailed:
-		return tools.ExecutionError(callID, tools.StatusError, "subagent_failed",
-			fmt.Sprintf("Agent %s failed: %s%s", run.agent, boundedReason(run.reason), changesNote(run)),
-			withTranscript(append([]tools.Information{{Key: "agent", Value: run.agent}}, changedInformation(run)...), run)...), nil
+		reason := boundedReason(run.reason)
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_failed",
+			fmt.Sprintf("Agent %s failed: %s%s", run.agent, reason, changesNote(run)),
+			withTranscript(append([]tools.Information{{Key: "agent", Value: run.agent}}, changedInformation(run)...), run)...)
+		res.Msg = reason
+		res.Head = append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
+		res.Meta.State = subagentRunFailed
+		return res
 	}
 	text := strings.TrimSpace(run.result.Text)
 	if text == "" {
-		return tools.ExecutionError(callID, tools.StatusError, "subagent_empty_result",
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_empty_result",
 			fmt.Sprintf("Agent %s finished without an answer", run.agent),
 			withTranscript(append([]tools.Information{
 				{Key: "agent", Value: run.agent},
 				{Key: "rounds", Value: run.result.Rounds},
 				{Key: "tokens", Value: run.result.Tokens},
-			}, changedInformation(run)...), run)...), nil
+			}, changedInformation(run)...), run)...)
+		res.Head = append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
+		res.Meta.State = subagentRunDone
+		return res
 	}
 	// The manager cut the answer to the limit when the run ended; this only reports it.
 	information := []tools.Information{
@@ -573,13 +676,23 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latest ...t
 		information = append(information, tools.Information{Key: "truncated", Value: true})
 	}
 	information = withTranscript(append(information, changedInformation(run)...), run)
-	return tools.RenderToolResult(tools.ResultOptions{
+	v1 := tools.ResultOptions{
 		ID:          callID,
 		Status:      tools.StatusOK,
 		Summary:     fmt.Sprintf("Agent %s finished", run.agent),
 		Information: information,
 		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	})
+	}
+	head := append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
+	if run.cut {
+		head = append(head, tools.Information{Key: "cut", Value: true})
+	}
+	return tools.Result{
+		Head: head,
+		Body: text,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone},
+		V1:   &v1,
+	}
 }
 
 // childSubagentRunInfo builds the child run's initial RunInfo before SubagentManager.start

@@ -141,7 +141,7 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err = sub.Execute(context.Background(), map[string]any{"task": "serve"}, tools.ExecutionContext{CallID: "s", WorkspaceRoot: dir, SessionKey: parentKey})
+	out, err = execToolText(sub, context.Background(), map[string]any{"task": "serve"}, tools.ExecutionContext{CallID: "s", WorkspaceRoot: dir, SessionKey: parentKey})
 	if err != nil {
 		t.Fatal(err)
 	}

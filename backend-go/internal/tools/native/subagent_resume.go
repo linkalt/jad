@@ -81,7 +81,7 @@ func checkResumeTranscript(id string, source resumeSource) (string, *resumeProbl
 // are not changed: the new run gets its own id and a copy of the transcript. A local call and a
 // remote one (the caller on its context, see WithRemoteCaller) share this core; only the identity
 // check differs, and the new run records the caller it was started for.
-func (s *subagentTool) startResume(ctx context.Context, callID, id, task string, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+func (s *subagentTool) startResume(ctx context.Context, callID, id, task string, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 	caller := remoteCallerOf(ctx)
 	agentName, _ := arguments["agent"].(string)
 	source, problem := s.checkResumeSource(id, execution.SessionKey, caller, agentName)
@@ -147,6 +147,10 @@ func configNoteFor(from resumeStart, config string) string {
 
 // refuseResume is the error a refused resume returns: every refusal is invalid input, so the
 // model can correct the call.
-func refuseResume(callID string, problem *resumeProblem) (string, error) {
-	return tools.ExecutionError(callID, tools.StatusInvalidInput, problem.code, problem.message), nil
+func refuseResume(callID string, problem *resumeProblem) (tools.Result, error) {
+	res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, problem.code, problem.message)
+	if problem.code == "resume_agent_mismatch" {
+		res.Msg = problem.message
+	}
+	return res, nil
 }

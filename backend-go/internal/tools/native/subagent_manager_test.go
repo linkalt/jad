@@ -209,7 +209,7 @@ func TestSubagentCancellingTheStartCallDoesNotStopTheRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := tool.Execute(ctx, map[string]any{"task": "x", "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "c", SessionKey: testSessionKey})
+		_, err := tool.ExecuteResult(ctx, map[string]any{"task": "x", "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "c", SessionKey: testSessionKey})
 		done <- err
 	}()
 	eventually(t, "the child to start", func() bool { return launcher.count() == 1 })
@@ -233,7 +233,7 @@ func TestSubagentRunWithoutAHandleStillDiesWithItsCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := tool.Execute(ctx, map[string]any{"task": "x"}, tools.ExecutionContext{CallID: "c"})
+		_, err := tool.ExecuteResult(ctx, map[string]any{"task": "x"}, tools.ExecutionContext{CallID: "c"})
 		done <- err
 	}()
 	eventually(t, "the child to start", func() bool { return launcher.count() == 1 })

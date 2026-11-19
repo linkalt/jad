@@ -51,7 +51,7 @@ func (f subagentAsyncFixture) start(t *testing.T, owner string, arguments map[st
 	if f.tool.NormalizeArguments != nil {
 		arguments = f.tool.NormalizeArguments(arguments)
 	}
-	out, err := f.tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: owner})
+	out, err := execToolText(f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestSubagentWriterIsNeverAHandle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tool.Execute(context.Background(), map[string]any{"task": "edit"}, tools.ExecutionContext{CallID: "w", SessionKey: "s1"})
+	out, err := execToolText(tool, context.Background(), map[string]any{"task": "edit"}, tools.ExecutionContext{CallID: "w", SessionKey: "s1"})
 	if err != nil || !strings.Contains(out, "finished") {
 		t.Fatalf("out = %s, err = %v", out, err)
 	}

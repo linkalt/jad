@@ -540,7 +540,7 @@ func newSubagentToolDescribed(settings sessionfs.NativeSubagentSettings, parentT
 		MayChangeFiles:     runtime.callMayChangeFiles,
 		PlanModeRefusal:    runtime.planModeRefusal,
 		NormalizeArguments: normalizeSubagentArguments,
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return runtime.execute(ctx, arguments, execution)
 		},
 	}
@@ -905,7 +905,7 @@ func changeMarker(agent sessionfs.NativeSubagentAgent, background bool) string {
 
 // renderSubagentList is the result of a call with no task: one line per agent. The runs
 // are listed by the async tool.
-func renderSubagentList(callID string, agents []subagentAgent, maxBytes int64, settings sessionfs.NativeSubagentSettings, mark func(subagentAgent) string) (string, error) {
+func renderSubagentList(agents []subagentAgent, maxBytes int64, settings sessionfs.NativeSubagentSettings, mark func(subagentAgent) string) tools.Result {
 	lines := make([]string, 0, len(agents)+1)
 	if len(agents) == 0 {
 		lines = append(lines, noAgentsText(settings))
@@ -919,20 +919,27 @@ func renderSubagentList(callID string, agents []subagentAgent, maxBytes int64, s
 	}
 	text, cut := cutUTF8(strings.Join(lines, "\n"), maxBytes)
 	information := []tools.Information{{Key: "agents", Value: len(agents)}}
+	var head []tools.Information
 	if cut {
 		information = append(information, tools.Information{Key: "truncated", Value: true})
+		head = []tools.Information{{Key: "cut", Value: true}}
 	}
 	plural := "s"
 	if len(agents) == 1 {
 		plural = ""
 	}
-	return tools.RenderToolResult(tools.ResultOptions{
-		ID:          callID,
+	v1 := tools.ResultOptions{
 		Status:      tools.StatusOK,
 		Summary:     fmt.Sprintf("%d agent%s available", len(agents), plural),
 		Information: information,
 		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	})
+	}
+	return tools.Result{
+		Head: head,
+		Body: text,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1,
+	}
 }
 
 // newSubagentAgent builds one agent from the native tools it may be offered. Its own settings
@@ -1198,14 +1205,18 @@ func (s *subagentTool) selectAgent(arguments map[string]any) (subagentAgent, str
 	return subagentAgent{}, fmt.Sprintf("No agent named %q.", name)
 }
 
-func (s *subagentTool) agentNames() string {
+func (s *subagentTool) agentNameList() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	names := make([]string, 0, len(s.agents))
 	for _, agent := range s.agents {
 		names = append(names, agent.config.Name)
 	}
-	return strings.Join(names, ", ")
+	return names
+}
+
+func (s *subagentTool) agentNames() string {
+	return strings.Join(s.agentNameList(), ", ")
 }
 
 // subagentReasonBytes bounds an error text copied into a result, so a provider error

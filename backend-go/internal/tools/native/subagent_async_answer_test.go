@@ -46,7 +46,7 @@ func TestSubagentBackgroundAnswerIsDeliveredWholeByWaitAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1"}
-	out, err := sub.Execute(context.Background(), map[string]any{"task": "look", "block_ms": json.Number("0")}, execution)
+	out, err := execToolText(sub, context.Background(), map[string]any{"task": "look", "block_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

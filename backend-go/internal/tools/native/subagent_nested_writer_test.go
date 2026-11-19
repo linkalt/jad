@@ -257,7 +257,7 @@ func TestRemoteOnThisHostIsNeverHandedOff(t *testing.T) {
 	}
 	replies := make(chan reply, 1)
 	go func() {
-		out, err := f.tool.Execute(context.Background(), map[string]any{"task": "edit", "agent": near, "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
+		out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "edit", "agent": near, "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
 		replies <- reply{out, err}
 	}()
 	run := f.peer.backend.run(t, 0)
@@ -295,7 +295,7 @@ func TestRemoteOnThisHostIsStoppedWithItsCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errs := make(chan error, 1)
 	go func() {
-		_, err := f.tool.Execute(ctx, map[string]any{"task": "edit", "agent": "remote:near/main/review/reviewer/explore", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
+		_, err := f.tool.ExecuteResult(ctx, map[string]any{"task": "edit", "agent": "remote:near/main/review/reviewer/explore", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
 		errs <- err
 	}()
 	run := f.peer.backend.run(t, 0)
@@ -323,7 +323,7 @@ func TestRemoteEntryEditedBetweenSchedulingAndStartIsRefused(t *testing.T) {
 	if f.tool.MayChangeFiles(call) {
 		t.Fatal("the classification changed with the file: scheduling and start would read different entries")
 	}
-	out, err := f.tool.Execute(context.Background(), call, tools.ExecutionContext{CallID: "moved", SessionKey: remoteCaller.SessionKey})
+	out, err := execToolText(f.tool, context.Background(), call, tools.ExecutionContext{CallID: "moved", SessionKey: remoteCaller.SessionKey})
 	if err != nil {
 		t.Fatal(err)
 	}

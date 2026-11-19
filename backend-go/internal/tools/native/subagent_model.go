@@ -78,7 +78,13 @@ func withCallModel(agent sessionfs.NativeSubagentAgent, arguments map[string]any
 	return agent, ""
 }
 
-func modelUnavailable(callID, problem string, models map[string]string) string {
-	return tools.ExecutionError(callID, tools.StatusInvalidInput, "model_unavailable", problem,
-		tools.Information{Key: "available", Value: strings.Join(modelChoices(models), ", ")})
+func modelUnavailable(callID, problem string, models map[string]string) tools.Result {
+	choices := modelChoices(models)
+	res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "model_unavailable", problem,
+		tools.Information{Key: "available", Value: strings.Join(choices, ", ")})
+	res.Msg = problem
+	if len(choices) > 0 {
+		res.Fix = map[string]any{"one_of": boundedChoices(choices, 20)}
+	}
+	return res
 }

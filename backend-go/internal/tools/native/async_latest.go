@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"jad/backend-go/internal/asyncmgr"
-	"jad/backend-go/internal/tools"
 )
 
 // latestInfo is what the manager knows about a live handle when a driver is asked for news.
@@ -383,9 +382,3 @@ func remoteLatest(r *remoteRun, info latestInfo, now time.Time) string {
 }
 
 // latestInformation is the "latest" line a start tool adds to its still-running result.
-func (h *AsyncHost) latestInformation(owner, id string) []tools.Information {
-	if text := h.latestText(owner, id); text != "" {
-		return []tools.Information{{Key: "latest", Value: text}}
-	}
-	return nil
-}

@@ -97,7 +97,7 @@ func TestTurnEndsWithExecAndSubagentRunningAndTheNextWaitCollectsBoth(t *testing
 		turn, endTurn := context.WithCancel(context.Background())
 		exec := tools.ExecutionContext{CallID: "c", WorkspaceRoot: m.dir, SessionDir: m.dir, SessionKey: "sess|a"}
 		processID := m.startExec(turn, t, exec, "sleep 0.4; exit 3", 20)
-		out, err := m.sub.Execute(turn, map[string]any{"task": "research", "block_ms": json.Number("20")}, exec)
+		out, err := execToolText(m.sub, turn, map[string]any{"task": "research", "block_ms": json.Number("20")}, exec)
 		if err != nil {
 			t.Fatal(err)
 		}
