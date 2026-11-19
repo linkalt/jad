@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/session"
+	"jad/backend-go/internal/transcript"
 	"jad/backend-go/internal/webui"
 )
 
@@ -46,10 +47,10 @@ func TestLiveSubagentResultCarriesTheSummaryAndNoOtherToolDoes(t *testing.T) {
 		return encoded
 	}
 	runner := &snapshotRunner{}
-	publishToolResult(run, streaming, emitter, item("sub"), runner, nil)
-	publishToolResult(run, streaming, emitter, item("msg"), runner, nil)
-	publishToolResult(run, streaming, emitter, item("sub2"), nil, nil)
-	publishToolResult(run, streaming, emitter, item("unknown-call"), runner, nil)
+	publishToolResult(run, streaming, emitter, item("sub"), nil, runner, nil)
+	publishToolResult(run, streaming, emitter, item("msg"), nil, runner, nil)
+	publishToolResult(run, streaming, emitter, item("sub2"), nil, nil, nil)
+	publishToolResult(run, streaming, emitter, item("unknown-call"), nil, runner, nil)
 
 	final := published[len(published)-1]
 	bySnapshot := map[string]*webui.SubagentSummary{}
@@ -95,7 +96,7 @@ func TestLiveSubagentResultSaysWhetherItOmitsTheLastText(t *testing.T) {
 	runner := &snapshotRunner{}
 	for _, callID := range []string{"handed", "ended", "cut"} {
 		item, _ := json.Marshal(map[string]string{"type": "function_call_output", "call_id": callID, "output": outputs[callID]})
-		publishToolResult(run, streaming, emitter, item, runner, nil)
+		publishToolResult(run, streaming, emitter, item, nil, runner, nil)
 	}
 	summaries := map[string]*webui.SubagentSummary{}
 	for _, part := range published[len(published)-1].Parts {
@@ -141,9 +142,9 @@ func TestLiveSubagentResultCarriesTheTagsTheResultReports(t *testing.T) {
 	for _, callID := range []string{"resumed", "handed", "plain"} {
 		item, _ := json.Marshal(map[string]string{"type": "function_call_output", "call_id": callID, "output": outputs[callID]})
 		if callID == "handed" {
-			publishToolResult(run, streaming, emitter, item, runner, nil)
+			publishToolResult(run, streaming, emitter, item, nil, runner, nil)
 		} else {
-			publishToolResult(run, streaming, emitter, item, full, nil)
+			publishToolResult(run, streaming, emitter, item, nil, full, nil)
 		}
 	}
 	encoded := map[string]string{}
@@ -202,7 +203,7 @@ func TestLiveHandedOffResultOfAChildWithNoStepCarriesAZeroStepSummary(t *testing
 	runner := &emptyRunner{}
 	for _, callID := range []string{"handed", "sync"} {
 		item, _ := json.Marshal(map[string]string{"type": "function_call_output", "call_id": callID, "output": outputs[callID]})
-		publishToolResult(run, streaming, emitter, item, runner, nil)
+		publishToolResult(run, streaming, emitter, item, nil, runner, nil)
 	}
 	summaries := map[string]*webui.SubagentSummary{}
 	for _, part := range published[len(published)-1].Parts {
@@ -215,5 +216,78 @@ func TestLiveHandedOffResultOfAChildWithNoStepCarriesAZeroStepSummary(t *testing
 	}
 	if summaries["sync"] != nil {
 		t.Fatalf("a synchronous result of a child with no step has a summary: %+v", summaries["sync"])
+	}
+}
+
+// TestLiveV2ResultsTakeTheirFactsFromTheToolMeta: under tools.result_format v2 a result's
+// text carries no status line and no INFORMATION section; the live publish reads the
+// status, the subagent facts (handed off, cut, tags) and an async wait's release record from
+// the tool meta the runner settled with it, matching the v1 summaries, and the published JSON
+// never names the child's host transcript path.
+func TestLiveV2ResultsTakeTheirFactsFromTheToolMeta(t *testing.T) {
+	registry := newRunRegistry(time.Minute, 1<<30, 0)
+	run, err := registry.begin("key", "turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published []webui.Message
+	emitter := newMessageStreamEmitter(0, func(message webui.Message) error { published = append(published, message); return nil })
+	streaming := webui.NewStreamingRun("turn", "now")
+	streaming.Complete(json.RawMessage(`{"type":"response.completed","response":{"id":"r","output":[
+		{"type":"function_call","call_id":"handed","name":"subagent","arguments":"{}"},
+		{"type":"function_call","call_id":"ended","name":"subagent","arguments":"{}"},
+		{"type":"function_call","call_id":"cut","name":"subagent","arguments":"{}"},
+		{"type":"function_call","call_id":"failed","name":"subagent","arguments":"{\"agent\":\"planner\"}"},
+		{"type":"function_call","call_id":"wait","name":"async","arguments":"{}"}]}}`))
+	const hostPath = "/home/someone/.jad/sessions/child-secret/messages.jsonl"
+	elapsed, remaining := int64(1200), int64(0)
+	results := []struct {
+		callID, output string
+		meta           *transcript.ToolMeta
+	}{
+		{"handed", "{\"id\":\"sub_0a1b2c3d\",\"state\":\"running\"}\nAgent explore is still running", &transcript.ToolMeta{V: 1, OK: true, State: "running", Agent: "explore", Transcript: hostPath, Tags: []string{"auth"}}},
+		{"ended", "the answer", &transcript.ToolMeta{V: 1, OK: true, State: "done", Agent: "explore", Transcript: hostPath}},
+		{"cut", "the head of the ans", &transcript.ToolMeta{V: 1, OK: true, State: "done", Agent: "explore", Transcript: hostPath, Truncated: true}},
+		{"failed", "{\"error\":\"unknown_agent\"}", &transcript.ToolMeta{V: 1, OK: false, Code: "unknown_agent"}},
+		{"wait", "released", &transcript.ToolMeta{V: 1, OK: true, Conversation: &transcript.AsyncConversation{Reason: "user_released_wait", Message: " go on ", ElapsedMS: &elapsed, RemainingMS: &remaining}}},
+	}
+	runner := &snapshotRunner{}
+	for _, result := range results {
+		item, _ := json.Marshal(map[string]string{"type": "function_call_output", "call_id": result.callID, "output": result.output})
+		publishToolResult(run, streaming, emitter, item, result.meta, runner, nil)
+	}
+	parts := map[string]webui.Part{}
+	for _, part := range published[len(published)-1].Parts {
+		if part.Type == "tool_result" {
+			parts[part.CallID] = part
+		}
+	}
+	for callID, want := range map[string]struct {
+		status  string
+		summary *webui.SubagentSummary
+	}{
+		"handed": {"success", &webui.SubagentSummary{Agent: "explore", Steps: 1, OmitsLastText: true, Tags: []string{"auth"}}},
+		"ended":  {"success", &webui.SubagentSummary{Agent: "explore", Steps: 1}},
+		"cut":    {"success", &webui.SubagentSummary{Agent: "explore", Steps: 1, OmitsLastText: true}},
+		"failed": {"error", &webui.SubagentSummary{Agent: "planner", Steps: 1, OmitsLastText: true}},
+		"wait":   {"success", nil},
+	} {
+		part := parts[callID]
+		if part.Status != want.status || !reflect.DeepEqual(part.Subagent, want.summary) {
+			t.Errorf("%s part = status %q summary %+v, want %q %+v", callID, part.Status, part.Subagent, want.status, want.summary)
+		}
+	}
+	if len(runner.asked) != 4 || runner.asked[0].Transcript != hostPath || !runner.asked[0].HandedOff || runner.asked[1].HandedOff {
+		t.Fatalf("session asked %+v", runner.asked)
+	}
+	encoded, err := json.Marshal(published[len(published)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "child-secret") {
+		t.Fatalf("published message leaks the child's host path: %s", encoded)
+	}
+	if !strings.Contains(string(encoded), `"conversation":{"reason":"user_released_wait","message":"go on","elapsedMs":1200,"remainingMs":0}`) {
+		t.Fatalf("published message lacks the release record: %s", encoded)
 	}
 }

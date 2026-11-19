@@ -142,8 +142,8 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 			}
 			return emitter.push(message)
 		},
-		OnToolResult: func(item json.RawMessage) {
-			publishToolResult(run, normalizedRun, emitter, item, runner, logger)
+		OnToolResultWithMeta: func(item json.RawMessage, meta *transcript.ToolMeta) {
+			publishToolResult(run, normalizedRun, emitter, item, meta, runner, logger)
 		},
 	})
 	// A run that failed before the session runner took its queue (a blocked prompt, a model
@@ -432,14 +432,17 @@ func abortReason(ctx context.Context) string {
 // for the live image route first, then the message part that counts them is published. One
 // projection serves both, so the images are kept under the call id the part reports.
 //
+// meta is the tool metadata the runner settled with item (nil when it has none); it decides
+// the part's status and, for a subagent call, which child the result describes.
+//
 // The result of a subagent call also carries the summary of its child (agent and the
 // number of steps it has completed): a synchronous call settles after the child ended, so
 // all of them are counted; a call that left the child running gets the count so far. Either
 // way the summary says whether the result omits the child's last text
 // (webui.SubagentSummaryOf), and the open message does not change as the child goes on. The steps are not published; the browser reads them from the subagent route
 // when asked.
-func publishToolResult(run *activeRun, streaming *webui.StreamingRun, emitter *messageStreamEmitter, item json.RawMessage, runner RunSession, logger *slog.Logger) {
-	part, ok := streaming.ProjectToolResult(item)
+func publishToolResult(run *activeRun, streaming *webui.StreamingRun, emitter *messageStreamEmitter, item json.RawMessage, meta *transcript.ToolMeta, runner RunSession, logger *slog.Logger) {
+	part, ok := streaming.ProjectToolResultWithMeta(item, meta)
 	if !ok {
 		return
 	}

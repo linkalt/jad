@@ -6,7 +6,7 @@ import (
 )
 
 func TestPartsEqualCoversEveryPartField(t *testing.T) {
-	want := []string{"Type", "Text", "CallID", "Name", "Arguments", "Output", "Status", "Target", "Raw", "Citations", "Images", "InlineImages", "Files", "Partial", "Truncated", "Subagent"}
+	want := []string{"Type", "Text", "CallID", "Name", "Arguments", "Output", "Status", "Target", "Raw", "Citations", "Images", "InlineImages", "Files", "Partial", "Truncated", "Subagent", "SubagentMeta", "AsyncConversation"}
 	partType := reflect.TypeOf(Part{})
 	if partType.NumField() != len(want) {
 		t.Fatalf("Part has %d fields, partsEqual covers %d: compare the new field in partsEqual and update this list", partType.NumField(), len(want))
@@ -58,6 +58,50 @@ func partVariants() []Part {
 		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{"x"}}},
 		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{"y"}}},
 		{Subagent: &SubagentSummary{Agent: "a", Steps: 2, Tags: []string{"x", "y"}}},
+		{SubagentMeta: &SubagentToolMeta{}},
+		{SubagentMeta: &SubagentToolMeta{Agent: "a"}},
+		{SubagentMeta: &SubagentToolMeta{Agent: "a"}},
+		{SubagentMeta: &SubagentToolMeta{Agent: "b"}},
+		{SubagentMeta: &SubagentToolMeta{Transcript: "t"}},
+		{SubagentMeta: &SubagentToolMeta{State: "running"}},
+		{SubagentMeta: &SubagentToolMeta{Code: "c"}},
+		{SubagentMeta: &SubagentToolMeta{Truncated: true}},
+		{SubagentMeta: &SubagentToolMeta{Tags: []string{}}},
+		{SubagentMeta: &SubagentToolMeta{Tags: []string{"x"}}},
+		{SubagentMeta: &SubagentToolMeta{Tags: []string{"x"}}},
+		{SubagentMeta: &SubagentToolMeta{Tags: []string{"y"}}},
+		{AsyncConversation: &AsyncConversation{}},
+		{AsyncConversation: &AsyncConversation{Reason: "r"}},
+		{AsyncConversation: &AsyncConversation{Reason: "r"}},
+		{AsyncConversation: &AsyncConversation{Reason: "s"}},
+		{AsyncConversation: &AsyncConversation{Reason: "r", Message: "m"}},
+		{AsyncConversation: &AsyncConversation{Reason: "r", ElapsedMS: int64Pointer(0)}},
+		{AsyncConversation: &AsyncConversation{Reason: "r", ElapsedMS: int64Pointer(0)}},
+		{AsyncConversation: &AsyncConversation{Reason: "r", ElapsedMS: int64Pointer(5)}},
+		{AsyncConversation: &AsyncConversation{Reason: "r", RemainingMS: int64Pointer(0)}},
+		{AsyncConversation: &AsyncConversation{Reason: "r", RemainingMS: int64Pointer(7)}},
+	}
+}
+
+func int64Pointer(value int64) *int64 { return &value }
+
+func TestSubagentToolMetasAndAsyncConversationsEqualCoverEveryField(t *testing.T) {
+	for _, check := range []struct {
+		value any
+		want  []string
+	}{
+		{SubagentToolMeta{}, []string{"Agent", "Transcript", "State", "Code", "Truncated", "Tags"}},
+		{AsyncConversation{}, []string{"Reason", "Message", "ElapsedMS", "RemainingMS"}},
+	} {
+		valueType := reflect.TypeOf(check.value)
+		if valueType.NumField() != len(check.want) {
+			t.Fatalf("%s has %d fields, its equality covers %d: compare the new field there and update this list", valueType.Name(), valueType.NumField(), len(check.want))
+		}
+		for index, name := range check.want {
+			if valueType.Field(index).Name != name {
+				t.Fatalf("%s field %d = %s, want %s: update its equality and this list", valueType.Name(), index, valueType.Field(index).Name, name)
+			}
+		}
 	}
 }
 

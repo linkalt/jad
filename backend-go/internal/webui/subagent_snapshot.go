@@ -142,10 +142,11 @@ type SubagentCall struct {
 	// written and which the snapshot therefore leaves out. It is not part of what identifies
 	// the child, so a reader does not key on it.
 	OmitsLastText bool
-	// HandedOff is set when the result names the run's state, so the call returned while the
-	// child was still queued or running. Its summary exists before the child's first step.
+	// HandedOff is set when the call returned while the child was still queued or running:
+	// the result's text names the run's state, or its tool meta names queued or running. Its
+	// summary exists before the child's first step.
 	HandedOff bool
-	// Tags are the labels the result's information reports for the child run, as the tool
+	// Tags are the labels the result's tool meta or information reports for the child run, as the tool
 	// resolved them (a resumed run's inherited ones included); nil when it reports none or
 	// none that can be read. They never come from the call's arguments, which a resumed call
 	// can leave out. Like OmitsLastText they do not identify the child.
@@ -160,24 +161,46 @@ func IsSubagentTool(name string) bool {
 }
 
 // SubagentCallOf describes the child of a tool result when its tool call is the subagent
-// tool. The agent is read from the result's information first (it names the agent that
-// ran), then from the call's arguments.
+// tool. The facts come from the result's tool metadata (SubagentMeta) when it has any, else
+// from the information its text prints; the agent, when neither names it, from the call's
+// arguments.
 func SubagentCallOf(call, result Part) (SubagentCall, bool) {
 	if call.Type != "tool_call" || result.Type != "tool_result" || !IsSubagentTool(call.Name) || call.CallID == "" || call.CallID != result.CallID {
 		return SubagentCall{}, false
 	}
+	if meta := result.SubagentMeta; meta != nil {
+		// The metadata names the state of every run, ended ones included: only a queued or
+		// running child was handed off. As with the text, an ended result holds the child's
+		// last text unless it was cut or failed with a code other than subagent_timeout.
+		handedOff := meta.State == "queued" || meta.State == "running"
+		omits := handedOff || meta.Truncated || (meta.Code != "" && meta.Code != "subagent_timeout")
+		agent := meta.Agent
+		if agent == "" {
+			agent = callAgent(call)
+		}
+		return SubagentCall{CallID: call.CallID, Agent: agent, Transcript: meta.Transcript, OmitsLastText: omits, HandedOff: handedOff, Tags: slices.Clone(meta.Tags)}, true
+	}
 	information := subagentInformation(result.Output)
 	agent := information.agent
-	if agent == "" && call.Arguments != nil {
-		var arguments struct {
-			Agent string `json:"agent"`
-		}
-		if json.Unmarshal([]byte(*call.Arguments), &arguments) == nil {
-			agent = strings.TrimSpace(arguments.Agent)
-		}
+	if agent == "" {
+		agent = callAgent(call)
 	}
 	omits := information.state != "" || information.truncated || (information.errorCode != "" && information.errorCode != "subagent_timeout")
 	return SubagentCall{CallID: call.CallID, Agent: agent, Transcript: information.transcript, OmitsLastText: omits, HandedOff: information.state != "", Tags: information.tags}, true
+}
+
+// callAgent is the agent a subagent call's arguments name, empty when they name none.
+func callAgent(call Part) string {
+	if call.Arguments == nil {
+		return ""
+	}
+	var arguments struct {
+		Agent string `json:"agent"`
+	}
+	if json.Unmarshal([]byte(*call.Arguments), &arguments) != nil {
+		return ""
+	}
+	return strings.TrimSpace(arguments.Agent)
 }
 
 // subagentResultInformation is what the reader takes from a subagent result's information.
@@ -487,7 +510,7 @@ func (b *SubagentBuilder) addResult(offset int64, line []byte, head subagentHead
 	output := cutUTF8(read.Output, limit)
 	// Images stay with the child's transcript: the browser fetches them by the parent's
 	// session, so they would not resolve there.
-	result := Part{Type: "tool_result", CallID: read.CallID, Output: output, Status: read.Status}
+	result := Part{Type: "tool_result", CallID: read.CallID, Output: output, Status: read.Status, AsyncConversation: read.AsyncConversation}
 	if len(output) < len(read.Output) {
 		result.Truncated = &PartTruncation{Bytes: len(read.Output)}
 	}

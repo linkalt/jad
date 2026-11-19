@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/imagestore"
+	"jad/backend-go/internal/transcript"
 )
 
 // NormalizeTranscript converts JSONL transcript entries into frontend messages.
@@ -298,23 +299,108 @@ func toolResult(fields map[string]json.RawMessage, key string) (*Part, string) {
 
 // toolResultOutput is toolResult that also returns the output it read.
 func toolResultOutput(fields map[string]json.RawMessage, key string) (*Part, string, toolOutput) {
+	return toolResultOutputWithMeta(fields, key, nil)
+}
+
+// toolResultOutputWithMeta is toolResultOutput with the result's tool metadata: meta when
+// given (the live run passes what the runner settled), else the record's __agent_meta.tool.
+func toolResultOutputWithMeta(fields map[string]json.RawMessage, key string, meta *transcript.ToolMeta) (*Part, string, toolOutput) {
+	return toolResultOutputOf(fields, key, effectiveToolMeta(fields, meta))
+}
+
+// toolResultOutputOf is toolResultOutputWithMeta for the metadata already resolved, nil
+// when the result has none. The metadata decides the status and carries the subagent and
+// async facts; without it the status is read from the output's first line.
+func toolResultOutputOf(fields map[string]json.RawMessage, key string, toolMeta *transcript.ToolMeta) (*Part, string, toolOutput) {
 	callID := toolResultCallID(fields, key)
 	read := readToolOutput(fields["output"])
 	output := read.text
-	status := "unknown"
+	part := &Part{Type: "tool_result", CallID: callID, Output: output, Images: read.images, InlineImages: read.inlineImages}
+	if toolMeta == nil {
+		part.Status = statusFromHead(output)
+		return part, callID, read
+	}
+	part.Status = "error"
+	if toolMeta.OK {
+		part.Status = "success"
+	}
+	part.SubagentMeta = subagentToolMetaOf(toolMeta)
+	part.AsyncConversation = asyncConversationOf(toolMeta.Conversation)
+	return part, callID, read
+}
+
+// effectiveToolMeta is meta, or when it is nil the tool metadata of the record.
+func effectiveToolMeta(fields map[string]json.RawMessage, meta *transcript.ToolMeta) *transcript.ToolMeta {
+	if meta != nil {
+		return meta
+	}
+	return decodeRecordMeta(fields).Tool
+}
+
+// statusFromHead is the status of a result without tool metadata, read from the JSON
+// object on its first line: its "status" ("ok" is success, any other value an error), else
+// a non-empty "error" or "signal" or a non-zero "exit" (the head of a failed v2 result),
+// else unknown.
+func statusFromHead(output string) string {
 	firstLine, _, _ := strings.Cut(output, "\n")
 	var parsed map[string]json.RawMessage
-	if json.Unmarshal([]byte(firstLine), &parsed) == nil {
-		if state := stringField(parsed["status"]); state != "" {
-			if state == "ok" {
-				status = "success"
-			} else {
-				status = "error"
-			}
-		}
+	if json.Unmarshal([]byte(firstLine), &parsed) != nil {
+		return "unknown"
 	}
-	part := &Part{Type: "tool_result", CallID: callID, Output: output, Status: status, Images: read.images, InlineImages: read.inlineImages}
-	return part, callID, read
+	if state := stringField(parsed["status"]); state != "" {
+		if state == "ok" {
+			return "success"
+		}
+		return "error"
+	}
+	if headValueSet(parsed["error"]) || headValueSet(parsed["signal"]) {
+		return "error"
+	}
+	var exit float64
+	if raw, ok := parsed["exit"]; ok && json.Unmarshal(raw, &exit) == nil && exit != 0 {
+		return "error"
+	}
+	return "unknown"
+}
+
+// headValueSet reports whether a head value is present and not null, false, "" or empty.
+func headValueSet(raw json.RawMessage) bool {
+	value := strings.TrimSpace(string(raw))
+	switch value {
+	case "", "null", "false", `""`, "{}", "[]":
+		return false
+	}
+	return true
+}
+
+// subagentToolMetaOf is the subagent part of meta, nil when it names none of it.
+func subagentToolMetaOf(meta *transcript.ToolMeta) *SubagentToolMeta {
+	if meta.Agent == "" && meta.Transcript == "" && meta.State == "" && meta.Code == "" && !meta.Truncated && len(meta.Tags) == 0 {
+		return nil
+	}
+	return &SubagentToolMeta{Agent: meta.Agent, Transcript: meta.Transcript, State: meta.State, Code: meta.Code, Truncated: meta.Truncated, Tags: slices.Clone(meta.Tags)}
+}
+
+// asyncConversationOf is the browser's copy of an async wait's release record, nil when
+// there is none or it names no reason.
+func asyncConversationOf(conversation *transcript.AsyncConversation) *AsyncConversation {
+	if conversation == nil || conversation.Reason == "" {
+		return nil
+	}
+	return &AsyncConversation{
+		Reason:      conversation.Reason,
+		Message:     strings.TrimSpace(conversation.Message),
+		ElapsedMS:   cloneInt64(conversation.ElapsedMS),
+		RemainingMS: cloneInt64(conversation.RemainingMS),
+	}
+}
+
+func cloneInt64(value *int64) *int64 {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
 }
 
 // toolResultCallID is the call id a tool result part reports: the record's, or one made

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"jad/backend-go/internal/transcript"
 )
 
 const mcpToolErrorText = "MCP server reported a tool error."
@@ -264,10 +266,16 @@ func (r *StreamingRun) AddToolResult(raw json.RawMessage) (Message, bool) {
 // caller can use the same part (and its call id) before the message shows it. Pass it to
 // AddToolResultPart with no other change to the run in between.
 func (r *StreamingRun) ProjectToolResult(raw json.RawMessage) (Part, bool) {
+	return r.ProjectToolResultWithMeta(raw, nil)
+}
+
+// ProjectToolResultWithMeta is ProjectToolResult for a result whose tool metadata the
+// runner settled with it (nil when it has none): see ToolResultPartWithMeta.
+func (r *StreamingRun) ProjectToolResultWithMeta(raw json.RawMessage, meta *transcript.ToolMeta) (Part, bool) {
 	if r == nil {
 		return Part{}, false
 	}
-	return ToolResultPart(raw, len(r.parts))
+	return ToolResultPartWithMeta(raw, meta, len(r.parts))
 }
 
 // ToolCall is the newest tool_call part the run shows for callID, which tells a caller
@@ -753,13 +761,24 @@ func streamStringPointer(value string) *string { return &value }
 // ToolResultPart projects a persisted function_call_output item to the
 // frontend's renderable tool-result part.
 func ToolResultPart(raw json.RawMessage, key any) (Part, bool) {
+	return ToolResultPartWithMeta(raw, nil, key)
+}
+
+// ToolResultPartWithMeta is ToolResultPart with the result's tool metadata: meta when given,
+// else the item's __agent_meta.tool. With metadata its OK decides the status; only a result
+// without any is judged by its MCP error text or its first line.
+func ToolResultPartWithMeta(raw json.RawMessage, meta *transcript.ToolMeta, key any) (Part, bool) {
 	fields, err := rawObject(raw)
 	if err != nil || stringField(fields["type"]) != "function_call_output" {
 		return Part{}, false
 	}
-	part, _, read := toolResultOutput(fields, fmt.Sprint(key))
+	toolMeta := effectiveToolMeta(fields, meta)
+	part, _, read := toolResultOutputOf(fields, fmt.Sprint(key), toolMeta)
 	if part == nil {
 		return Part{}, false
+	}
+	if toolMeta != nil {
+		return *part, true
 	}
 	if read.parts != nil {
 		part.Status = "success"

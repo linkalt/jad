@@ -56,6 +56,35 @@ type Part struct {
 	// had (see SubagentSummary); the steps themselves are fetched on demand. It is set
 	// only on a tool_result of the subagent tool and never changed once set.
 	Subagent *SubagentSummary `json:"subagent,omitempty"`
+	// SubagentMeta is what the tool result's __agent_meta.tool says about a subagent child
+	// (SubagentCallOf reads it before the result's text). It stays on the server: the
+	// transcript path it holds is a host path, so it is never sent to the browser.
+	SubagentMeta *SubagentToolMeta `json:"-"`
+	// AsyncConversation is why an async wait released the conversation, from the result's
+	// __agent_meta.tool; absent when the result carries no such record.
+	AsyncConversation *AsyncConversation `json:"conversation,omitempty"`
+}
+
+// SubagentToolMeta is the subagent part of a tool result's metadata (transcript.ToolMeta):
+// the agent, the child's transcript path, its run state, the error code, whether the
+// result was cut, and the run's tags. Server-side only (Part.SubagentMeta).
+type SubagentToolMeta struct {
+	Agent      string
+	Transcript string
+	State      string
+	Code       string
+	Truncated  bool
+	Tags       []string
+}
+
+// AsyncConversation is the release record of an async wait as the browser reads it
+// (AsyncWaitReleaseRecord in frontend_new/src/wait-controls.ts): the reason, the trimmed
+// message the user sent with it, and the wait's elapsed and remaining times.
+type AsyncConversation struct {
+	Reason      string `json:"reason"`
+	Message     string `json:"message,omitempty"`
+	ElapsedMS   *int64 `json:"elapsedMs,omitempty"`
+	RemainingMS *int64 `json:"remainingMs,omitempty"`
 }
 
 // Step describes the part range produced by one assistant response step.
@@ -319,7 +348,23 @@ func partsEqual(a, b Part) bool {
 		stringsEqual(a.Images, b.Images) && a.InlineImages == b.InlineImages && stringsEqual(a.Files, b.Files) &&
 		a.Partial == b.Partial &&
 		(a.Truncated == b.Truncated || a.Truncated != nil && b.Truncated != nil && *a.Truncated == *b.Truncated) &&
-		subagentSummariesEqual(a.Subagent, b.Subagent)
+		subagentSummariesEqual(a.Subagent, b.Subagent) &&
+		subagentToolMetasEqual(a.SubagentMeta, b.SubagentMeta) &&
+		asyncConversationsEqual(a.AsyncConversation, b.AsyncConversation)
+}
+
+func subagentToolMetasEqual(a, b *SubagentToolMeta) bool {
+	return a == b || a != nil && b != nil && a.Agent == b.Agent && a.Transcript == b.Transcript &&
+		a.State == b.State && a.Code == b.Code && a.Truncated == b.Truncated && stringsEqual(a.Tags, b.Tags)
+}
+
+func asyncConversationsEqual(a, b *AsyncConversation) bool {
+	return a == b || a != nil && b != nil && a.Reason == b.Reason && a.Message == b.Message &&
+		int64PointersEqual(a.ElapsedMS, b.ElapsedMS) && int64PointersEqual(a.RemainingMS, b.RemainingMS)
+}
+
+func int64PointersEqual(a, b *int64) bool {
+	return a == b || a != nil && b != nil && *a == *b
 }
 
 func subagentSummariesEqual(a, b *SubagentSummary) bool {

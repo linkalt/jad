@@ -298,15 +298,16 @@ func TestHandedOffChildWithNoStepHasASummaryLiveAndOnReplay(t *testing.T) {
 	t.Cleanup(func() { close(f.provider.childRelease) })
 
 	live := f.run(t)
-	if !strings.Contains(live, `"subagent":{"steps":0,"omitsLastText":true}`) {
+	// The result's text names no agent, but its tool meta (read first) does.
+	if !strings.Contains(live, `"subagent":{"agent":"explore","steps":0,"omitsLastText":true}`) {
 		t.Fatalf("the live tool result of a handed-off child with no step has no zero-step summary:\n%s", live)
 	}
 	summaries, results := subagentSnapshotOf(t, f.sessionSnapshot(t))
 	if results != 1 || len(summaries) != 1 {
 		t.Fatalf("replayed tool results = %d, with a summary = %d, want 1 and 1", results, len(summaries))
 	}
-	if got := summaries[0]; len(got) != 2 || got["steps"] != float64(0) || got["omitsLastText"] != true {
-		t.Fatalf("replayed summary = %v, want steps 0 and omitsLastText true", got)
+	if got := summaries[0]; len(got) != 3 || got["agent"] != "explore" || got["steps"] != float64(0) || got["omitsLastText"] != true {
+		t.Fatalf("replayed summary = %v, want agent explore, steps 0 and omitsLastText true", got)
 	}
 }
 

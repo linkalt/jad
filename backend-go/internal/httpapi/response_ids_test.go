@@ -116,6 +116,10 @@ func TestLiveStreamLateAttachCacheAndTerminalReplayPreserveResponseIDs(t *testin
 		if options.OnResponseCommitted != nil {
 			options.OnResponseCommitted(step1Completed, transcript.CommitResult{})
 		}
+		// The runner publishes each result to both callbacks; the handler listens with meta.
+		if options.OnToolResultWithMeta != nil {
+			options.OnToolResultWithMeta(json.RawMessage(`{"type":"function_call_output","call_id":"call-1","output":"ok"}`), nil)
+		}
 		if options.OnToolResult != nil {
 			options.OnToolResult(json.RawMessage(`{"type":"function_call_output","call_id":"call-1","output":"ok"}`))
 		}
