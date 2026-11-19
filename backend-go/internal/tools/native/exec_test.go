@@ -75,7 +75,7 @@ func execToolText(tool tools.Tool, ctx context.Context, arguments map[string]any
 		return "", err
 	}
 	res.Meta.V = 1
-	return tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	return tools.Render(res)
 }
 
 func executeNativeExec(
@@ -86,7 +86,7 @@ func executeNativeExec(
 	execution tools.ExecutionContext,
 ) string {
 	res, _ := executeNativeExecAsync(ctx, arguments, settings, apiKeyEnv, execution, execution.PlanMode, nil)
-	text, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	text, err := tools.Render(res)
 	if err != nil {
 		return ""
 	}
@@ -629,7 +629,7 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 				failureSuggestion:   defaultLangSuggestion("bash", []string{"bash", "python"}),
 				suggestionExitCodes: list,
 			})
-			rendered, err := tools.Render(tools.ResultFormatV2, "call-1", res)
+			rendered, err := tools.Render(res)
 			if err != nil {
 				t.Fatal(err)
 			}

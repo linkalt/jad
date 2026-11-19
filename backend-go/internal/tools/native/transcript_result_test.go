@@ -27,7 +27,7 @@ func execResultAndRender(t *testing.T, tool tools.Tool, arguments map[string]any
 	if err != nil {
 		t.Fatalf("ExecuteResult: %v", err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -254,11 +254,11 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 		text:     strings.Repeat("A", 120),
 	}
 	cutDetRes := (nativeTranscriptOutput{responseMaxBytes: 50}).renderDetail(execCtx, cutPage)
-	cutDetV2, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, cutDetRes)
+	cutDetV2, err := tools.Render(cutDetRes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cutDetAgent, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, (agentTranscriptOutput{responseMaxBytes: 50}).renderDetail(execCtx, cutPage))
+	cutDetAgent, err := tools.Render((agentTranscriptOutput{responseMaxBytes: 50}).renderDetail(execCtx, cutPage))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 		tools.Information{Key: "path", Value: "/abs/secret"},
 		tools.Information{Key: "use", Value: "extension.transcript"},
 	)
-	renderedUse, err := tools.Render(tools.ResultFormatV2, "c1", failWithUse)
+	renderedUse, err := tools.Render(failWithUse)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if !reflect.DeepEqual(agentRes.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
 		t.Fatalf("agent result = %+v", agentRes)
 	}
-	v2AgentOut, err := tools.Render(tools.ResultFormatV2, "ca", agentRes)
+	v2AgentOut, err := tools.Render(agentRes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,11 +484,11 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	// skipped:1 rendering parity between nativeTranscriptsOutput and agentTranscriptsOutput.
 	skipPage := transcriptsPage{levelKind: "runs", skipped: 1, notes: []string{"this profile has no sub-agent storage"}}
 	skipRes := (nativeTranscriptsOutput{}).render(execCtx, skipPage)
-	skipV2Out, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, skipRes)
+	skipV2Out, err := tools.Render(skipRes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	skipAgentOut, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, (agentTranscriptsOutput{}).render(execCtx, skipPage))
+	skipAgentOut, err := tools.Render((agentTranscriptsOutput{}).render(execCtx, skipPage))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 		tools.Information{Key: "system_error", Value: filepath.Join(f.dir, "secret.json")},
 		tools.Information{Key: "valid", Value: "sessions"},
 	)
-	leakV2, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, leakFail)
+	leakV2, err := tools.Render(leakFail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	if !resOwn.Meta.OK || resOwn.Meta.Status != tools.StatusOK {
 		t.Fatalf("agent transcripts own runs = %+v", resOwn)
 	}
-	ownOut, err := tools.Render(tools.ResultFormatV2, "ca", resOwn)
+	ownOut, err := tools.Render(resOwn)
 	if err != nil {
 		t.Fatal(err)
 	}

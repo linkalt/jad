@@ -31,7 +31,7 @@ func TestLanguageServerStartsInTheSandbox(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		output, err := tools.Render(tools.ResultFormatV2, "lsp-call", result)
+		output, err := tools.Render(result)
 		if err != nil {
 			t.Fatal(err)
 		}

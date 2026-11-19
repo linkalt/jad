@@ -185,7 +185,7 @@ func TestShellChangeScanReportsTheFilesACommandChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "c", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestShellChangeScanReportsTheFilesACommandChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err = tools.Render(tools.ResultFormatV2, "c", res)
+	output, err = tools.Render(res)
 	if err != nil || len(changes) != 0 || !strings.Contains(output, "hooks.shell_scan_max_files") {
 		t.Fatalf("changes %v, output:\n%s", changes, output)
 	}
@@ -224,7 +224,7 @@ func TestShellChangeScanIsOffByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "c", res)
+	output, err := tools.Render(res)
 	if err != nil || called || strings.Contains(output, "shell_scan") {
 		t.Fatalf("called %t output %s", called, output)
 	}

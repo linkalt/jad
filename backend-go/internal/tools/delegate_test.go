@@ -196,9 +196,9 @@ func TestLeafBudgetIsNeverSetOnARunner(t *testing.T) {
 func TestCatalogSetsTheDispatcherOfEveryCall(t *testing.T) {
 	var seen ExecutionContext
 	probe := lazyTool(t, "native.probe", "native", "probe")
-	probe.Execute = func(_ context.Context, _ map[string]any, execution ExecutionContext) (string, error) {
+	probe.ExecuteResult = func(_ context.Context, _ map[string]any, execution ExecutionContext) (Result, error) {
 		seen = execution
-		return "ok", nil
+		return Result{Body: "ok", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
 	}
 	catalog, err := NewCatalog([]Tool{probe})
 	if err != nil {

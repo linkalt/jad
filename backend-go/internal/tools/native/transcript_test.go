@@ -88,7 +88,7 @@ func runTranscript(t *testing.T, settings sessionfs.NativeTranscriptSettings, pa
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func runTranscript(t *testing.T, settings sessionfs.NativeTranscriptSettings, pa
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentOut, err := tools.Render(tools.ResultFormatV2, execution.CallID, agentRes)
+	agentOut, err := tools.Render(agentRes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +445,7 @@ func TestTranscriptRefusesAChildWhenAllowChildrenIsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := tool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "c1", AgentDepth: 1})
-	out, _ := tools.Render(tools.ResultFormatV2, "c1", res)
+	out, _ := tools.Render(res)
 	if err != nil || !strings.Contains(out, "transcript_children_denied") {
 		t.Fatalf("out = %q, err = %v", out, err)
 	}
@@ -532,7 +532,7 @@ func TestTranscriptReadsTheBackupAndAKeepsItsCursorOnIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := tools.Render(tools.ResultFormatV2, "c", res)
+		out, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -559,7 +559,7 @@ func TestTranscriptBackupMissingSaysSo(t *testing.T) {
 	path := threeTurns(t)
 	tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: path, Backup: path + ".none"}, nil, nil)
 	res, _ := tool.ExecuteResult(t.Context(), map[string]any{"source": "backup"}, tools.ExecutionContext{CallID: "c"})
-	out, _ := tools.Render(tools.ResultFormatV2, "c", res)
+	out, _ := tools.Render(res)
 	if !strings.Contains(out, "no_transcript") || !strings.Contains(out, "backup") {
 		t.Fatalf("out = %s", out)
 	}

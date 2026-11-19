@@ -110,7 +110,6 @@ func TestManagerConnectsStdioAndMapsMultimodalToolResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	call := marshalFunctionCall(t, "call-mcp", echo.Definition.Name, `{"text":"hello from MCP","pair":["word",42]}`)
 	output, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{})
 	if err != nil {

@@ -267,7 +267,7 @@ func TestTranscriptsTypedFieldsOtherProfileAndOutsideSymlink(t *testing.T) {
 	}
 	for _, args := range []string{`{}`, `{"path":"profile:dev/reviewer"}`} {
 		gotRes := nilOutputTool.execute(context.Background(), mustParseJSONMap(t, args), tools.ExecutionContext{CallID: "c1", SessionKey: runOwn})
-		got, err := tools.Render(tools.ResultFormatV2, "c1", gotRes)
+		got, err := tools.Render(gotRes)
 		if err != nil {
 			t.Fatal(err)
 		}

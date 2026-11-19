@@ -59,7 +59,7 @@ func executeNativeBash(ctx context.Context, arguments map[string]any, settings s
 	}
 	settings.Policy = workspacePolicy(settings.Policy, execution)
 	res := runShellChildDetailed(ctx, shellChildRun{file: settings.Shell, argv: argv, stdin: stdin, cwd: cwd, timeoutMs: timeout}, settings, apiKeyEnv, execution).result
-	text, _ := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	text, _ := tools.Render(res)
 	return text
 }
 

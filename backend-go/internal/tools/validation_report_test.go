@@ -25,8 +25,8 @@ func tallyTool(t *testing.T) Tool {
 		},
 		Validator:        validator,
 		ExampleOperation: json.RawMessage(`{"a":[1,2]}`),
-		Execute: func(context.Context, map[string]any, ExecutionContext) (string, error) {
-			return "ok", nil
+		ExecuteResult: func(context.Context, map[string]any, ExecutionContext) (Result, error) {
+			return Result{Body: "ok", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
 		},
 	}
 }
@@ -52,7 +52,7 @@ func tallyArguments(count int, item any) map[string]any {
 // its report must not grow with the argument list. Without the bound, 1,000 bad
 // items turn 4 KB of arguments into a ~162 KB result (40x).
 func TestCatalogBoundsASchemaValidationReport(t *testing.T) {
-	catalog := newTestCatalog(t, tallyTool(t)).WithResultFormat(ResultFormatV2)
+	catalog := newTestCatalog(t, tallyTool(t))
 	arguments := tallyArguments(1000, "x")
 	encodedArguments, err := json.Marshal(arguments)
 	if err != nil {
@@ -139,7 +139,7 @@ func TestSchemaValidationReportKeepsEveryIssueForSmallFailures(t *testing.T) {
 // The strings inside one issue can grow on their own: the instance path names
 // properties from the arguments, and an enum carries values from the schema.
 func TestSchemaValidationReportCutsTheTextOfOneIssue(t *testing.T) {
-	catalog := newTestCatalog(t, tallyTool(t)).WithResultFormat(ResultFormatV2)
+	catalog := newTestCatalog(t, tallyTool(t))
 	long := strings.Repeat("p", 1000)
 	output, err := catalog.ExecuteFunctionCall(context.Background(), tallyCall(t, "call-wide", map[string]any{"a": []any{"x"}, long: 1}), ExecutionContext{})
 	if err != nil {

@@ -22,7 +22,7 @@ func TestNativeTaskOutputMatchesNodeMessagesJSONLGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "call-task-add", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,7 @@ func TestPlanModeKeepsReadOnlyToolsAndAllowEntries(t *testing.T) {
 	agent.MayChangeFiles = func(arguments map[string]any) bool { return arguments["command"] == "write" }
 	mcpTool := namedTool(t, base, "mcp:docs:search", "mcp_docs_search")
 	mcpTool.Definition.Source = "mcp"
-	catalog := newTestCatalog(t, reader, writer, task, agent, mcpTool).WithResultFormat(ResultFormatV2)
+	catalog := newTestCatalog(t, reader, writer, task, agent, mcpTool)
 
 	planned, err := catalog.PlanMode([]string{"task", "mcp:docs:*"})
 	if err != nil {
@@ -120,9 +120,9 @@ func TestPlanModeMarksTheCallsOfKeptTools(t *testing.T) {
 		tool := namedTool(t, base, "native."+name, name)
 		tool.ReadOnly = readOnly
 		tool.ExecuteOutput = nil
-		tool.Execute = func(_ context.Context, _ map[string]any, execution ExecutionContext) (string, error) {
+		tool.ExecuteResult = func(_ context.Context, _ map[string]any, execution ExecutionContext) (Result, error) {
 			seen = append(seen, execution.PlanMode)
-			return `{"status":"ok"}`, nil
+			return Result{Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
 		}
 		return tool
 	}
@@ -155,9 +155,9 @@ func TestPlanModeMarksGuardedCallsForNestedRuns(t *testing.T) {
 	tool := namedTool(t, testTool(t), "native.subagent", "subagent")
 	tool.ReadOnly = true
 	tool.MayChangeFiles = func(map[string]any) bool { return false }
-	tool.Execute = func(_ context.Context, _ map[string]any, execution ExecutionContext) (string, error) {
+	tool.ExecuteResult = func(_ context.Context, _ map[string]any, execution ExecutionContext) (Result, error) {
 		seen = execution
-		return "ok", nil
+		return Result{Body: "ok", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
 	}
 	catalog := newTestCatalog(t, tool)
 	for name, tc := range map[string]struct {

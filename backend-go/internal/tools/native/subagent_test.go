@@ -200,7 +200,7 @@ func execToolTextMeta(t *testing.T, tool tools.Tool, ctx context.Context, argume
 		t.Fatal(err)
 	}
 	res.Meta.V = 1
-	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

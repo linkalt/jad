@@ -188,12 +188,11 @@ func executeExecTool(tool tools.Tool, arguments map[string]any) (output string, 
 		ToolName:      tool.Definition.Name,
 		WorkspaceRoot: workspace,
 		SessionKey:    execTranscriptSession + "\x00" + execTranscriptProfile,
-		ResultFormat:  tools.ResultFormatV2,
 	})
 	if err != nil {
 		return "", err
 	}
-	return tools.Render(tools.ResultFormatV2, execTranscriptCallID, res)
+	return tools.Render(res)
 }
 
 // newExecTranscriptTool builds the tool of kind from the variables the run was given. The files

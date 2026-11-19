@@ -68,7 +68,7 @@ func runAgentTranscript(t *testing.T, tool tools.Tool, arguments map[string]any,
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func TestAgentTranscriptPathErrorsAndInfoAllowlistStripPaths(t *testing.T) {
 		tools.Information{Key: "path", Value: "rel/path.jsonl"},
 		tools.Information{Key: "available", Value: []string{"dev/coder", "/abs/hidden"}},
 	)
-	out, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, failRes)
+	out, err := tools.Render(failRes)
 	if err != nil {
 		t.Fatal(err)
 	}

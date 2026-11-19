@@ -130,7 +130,7 @@ func TestToolSmithWithoutParametersListsTheLibrary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := tools.Render(tools.ResultFormatV2, "c", res)
+		out, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +300,7 @@ func TestToolSmithAsyncRunPanicFailsTheHandleNotTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, "call_panic", res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

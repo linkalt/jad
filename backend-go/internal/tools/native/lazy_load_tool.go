@@ -241,7 +241,7 @@ func loadToolTextResult(text string) tools.Result {
 // renderLoadToolResult renders a result of load_tool itself in v2 and gives its
 // metadata to the call's sink.
 func renderLoadToolResult(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, error) {
-	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	rendered, err := tools.Render(res)
 	if err != nil {
 		return nil, err
 	}

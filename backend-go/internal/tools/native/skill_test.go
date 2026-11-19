@@ -65,7 +65,7 @@ func (f skillFixture) run(t *testing.T, arguments string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "call_1", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestSkillToolDefaultsToTheEmbeddedDirectoryOfTheGlobalFolder(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "call_1", res)
+	output, err := tools.Render(res)
 	if err != nil || !strings.Contains(output, "default-dir: In the default directory.") {
 		t.Fatalf("output = %s (err %v)", output, err)
 	}

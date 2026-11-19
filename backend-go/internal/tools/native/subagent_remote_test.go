@@ -544,7 +544,7 @@ func (f *remoteSubagentFixture) resumeRemoteMeta(t *testing.T, block int64) (str
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

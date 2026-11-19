@@ -20,7 +20,7 @@ func executeResultV2(tool tools.Tool, ctx context.Context, arguments map[string]
 	if err != nil {
 		return "", err
 	}
-	return tools.Render(tools.ResultFormatV2, execution.CallID, result)
+	return tools.Render(result)
 }
 
 func callExtensionTool(t *testing.T, tool tools.Tool, arguments string) (string, *tools.ToolMeta) {
@@ -167,7 +167,7 @@ func TestWebSearchTimeoutAndCancelV2(t *testing.T) {
 	if err != nil || result.Error != "search_cancelled" || result.Retry || result.Msg != "" {
 		t.Fatalf("cancel %+v err %v", result, err)
 	}
-	if text, _ := tools.Render(tools.ResultFormatV2, "c", result); text != "{\"error\":\"search_cancelled\"}\n" {
+	if text, _ := tools.Render(result); text != "{\"error\":\"search_cancelled\"}\n" {
 		t.Fatalf("v2 %q", text)
 	}
 }

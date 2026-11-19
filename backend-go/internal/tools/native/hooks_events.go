@@ -98,7 +98,7 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 			}
 			var postReport string
 			if len(post) > 0 {
-				rendered, renderErr := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+				rendered, renderErr := tools.Render(res)
 				if renderErr != nil {
 					return tools.Result{}, renderErr
 				}
@@ -125,7 +125,7 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 				if execution.MetaSink != nil {
 					*execution.MetaSink = res.Meta
 				}
-				text, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+				text, err := tools.Render(res)
 				if err != nil {
 					return nil, err
 				}

@@ -196,77 +196,27 @@ func WithLazyGate(entry LazyEntry, _ *LazySet) Tool {
 		res.Fix = map[string]any{"use": sessionfs.LoadToolName}
 		return res
 	}
-	switch {
-	case real.ExecuteOutput != nil:
-		gated.ExecuteOutput = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
-			if !execution.ViaRunner {
-				res := refusedResult(execution)
-				if execution.MetaSink != nil {
-					*execution.MetaSink = res.Meta
-				}
-				text, err := Render(execution.ResultFormat, execution.CallID, res)
-				if err != nil {
-					return nil, err
-				}
-				if execution.ResultFormat == ResultFormatV2 {
-					return MarshalJSON(text)
-				}
-				return json.Marshal(text)
+	gated.ExecuteResult = nil
+	gated.ExecuteOutput = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
+		if !execution.ViaRunner {
+			res := refusedResult(execution)
+			if execution.MetaSink != nil {
+				*execution.MetaSink = res.Meta
 			}
-			output, innerMeta, err := callInnerWithMeta(ctx, inner, arguments, execution)
+			text, err := Render(res)
 			if err != nil {
 				return nil, err
 			}
-			if execution.MetaSink != nil && innerMeta != nil {
-				*execution.MetaSink = *innerMeta
-			}
-			return output, nil
+			return MarshalJSON(text)
 		}
-	case real.ExecuteResult != nil:
-		gated.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (Result, error) {
-			if !execution.ViaRunner {
-				return refusedResult(execution), nil
-			}
-			output, innerMeta, err := callInnerWithMeta(ctx, inner, arguments, execution)
-			if err != nil {
-				return Result{}, err
-			}
-			var text string
-			if err := json.Unmarshal(output, &text); err != nil {
-				return Result{}, err
-			}
-			var meta ToolMeta
-			if innerMeta != nil {
-				meta = *innerMeta
-			}
-			return Result{
-				Body:        text,
-				PreRendered: true,
-				Meta:        meta,
-			}, nil
+		output, innerMeta, err := callInnerWithMeta(ctx, inner, arguments, execution)
+		if err != nil {
+			return nil, err
 		}
-	default:
-		gated.Execute = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (string, error) {
-			if !execution.ViaRunner {
-				res := refusedResult(execution)
-				if execution.MetaSink != nil {
-					*execution.MetaSink = res.Meta
-				}
-				return Render(execution.ResultFormat, execution.CallID, res)
-			}
-			output, innerMeta, err := callInnerWithMeta(ctx, inner, arguments, execution)
-			if err != nil {
-				return "", err
-			}
-			var text string
-			if err := json.Unmarshal(output, &text); err != nil {
-				return "", err
-			}
-			if execution.MetaSink != nil && innerMeta != nil {
-				*execution.MetaSink = *innerMeta
-			}
-			return text, nil
+		if execution.MetaSink != nil && innerMeta != nil {
+			*execution.MetaSink = *innerMeta
 		}
+		return output, nil
 	}
 	return gated
 }

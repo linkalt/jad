@@ -39,7 +39,7 @@ func TestRenderedSubagentResultsSayWhetherTheyOmitTheChildsLastText(t *testing.T
 	for _, tc := range cases {
 		tc.run.agent, tc.run.dir = "explore", "/store/c-0a1b2c3d"
 		res := (&subagentTool{}).renderRun("c", tc.run, "")
-		output, err := tools.Render(tools.ResultFormatV2, "c", res)
+		output, err := tools.Render(res)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

@@ -97,7 +97,7 @@ func TestProfileMessageModelInformation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					out, err := tools.Render(tools.ResultFormatV2, "call", res)
+					out, err := tools.Render(res)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -132,7 +132,7 @@ func TestProfileMessageModelInformationRunningAndQueued(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := tools.Render(tools.ResultFormatV2, "call", res)
+			out, err := tools.Render(res)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,7 +168,7 @@ func TestProfileMessageModelInformationCancellationAndStartFailure(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, "call", res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestProfileMessageModelInformationCancellationAndStartFailure(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err = tools.Render(tools.ResultFormatV2, "call", res)
+	out, err = tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

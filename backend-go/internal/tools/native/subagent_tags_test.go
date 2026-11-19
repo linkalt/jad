@@ -162,7 +162,7 @@ func TestSubagentTagsDirectStartGuard(t *testing.T) {
 	res, err := s.startRunFrom(context.Background(), "call", "go", map[string]any{"tags": []any{nil}}, tools.ExecutionContext{}, resumeStart{})
 	var out string
 	if err == nil {
-		out, err = tools.Render(tools.ResultFormatV2, "call", res)
+		out, err = tools.Render(res)
 	}
 	if err != nil || !strings.Contains(out, "invalid_tags") {
 		t.Fatalf("direct start = %q %v", out, err)

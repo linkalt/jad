@@ -2,11 +2,8 @@ package tools
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"reflect"
 	"strconv"
 	"strings"
@@ -31,72 +28,8 @@ type Information struct {
 	Value any
 }
 
-// Content optionally appends a bounded or streamed content section to a result.
-type Content struct {
-	Text     string
-	Encoding string
-}
-
-// ResultOptions describes the stable text envelope returned by native tools.
-type ResultOptions struct {
-	ID          string
-	Status      Status
-	Summary     string
-	Information []Information
-	Content     *Content
-}
-
-func RenderToolResult(options ResultOptions) (string, error) {
-	header, err := MarshalJSON(struct {
-		ID      string `json:"id"`
-		Status  Status `json:"status"`
-		Summary string `json:"summary"`
-	}{ID: options.ID, Status: options.Status, Summary: options.Summary})
-	if err != nil {
-		return "", err
-	}
-	lines := []string{string(header), "", "--- INFORMATION ---"}
-	for _, item := range options.Information {
-		lines = append(lines, item.Key+": "+valueText(item.Value))
-	}
-	if options.Content != nil {
-		encoding := options.Content.Encoding
-		if encoding != "base64" {
-			encoding = "utf8"
-		}
-		token, err := contentToken(options.Content.Text)
-		if err != nil {
-			return "", err
-		}
-		lines = append(lines, "", fmt.Sprintf("--- CONTENT token=%s encoding=%s ---", token, encoding), options.Content.Text, fmt.Sprintf("--- END CONTENT token=%s ---", token))
-	}
-	return strings.Join(lines, "\n") + "\n", nil
-}
-
-// AppendContent adds a content section to a result RenderToolResult produced without
-// one, in the same layout RenderToolResult gives a result that has one.
-func AppendContent(result string, content Content) (string, error) {
-	encoding := content.Encoding
-	if encoding != "base64" {
-		encoding = "utf8"
-	}
-	token, err := contentToken(content.Text)
-	if err != nil {
-		return "", err
-	}
-	return result + fmt.Sprintf("\n--- CONTENT token=%s encoding=%s ---\n%s\n--- END CONTENT token=%s ---\n", token, encoding, content.Text, token), nil
-}
-
-func executionErrorOptions(id string, status Status, code, summary string, information ...Information) ResultOptions {
-	entries := []Information{{Key: "error_type", Value: "execution"}, {Key: "error_code", Value: code}}
-	entries = append(entries, information...)
-	return ResultOptions{ID: id, Status: status, Summary: summary, Information: entries}
-}
-
-// ExecutionErrorResult builds a dual v1/v2 error Result using the canonical v1
-// execution-error options while keeping v2 to {"error": code}.
-func ExecutionErrorResult(id string, status Status, code, summary string, information ...Information) Result {
-	opts := executionErrorOptions(id, status, code, summary, information...)
+// ExecutionErrorResult builds an error Result with {"error": code} and core ToolMeta.
+func ExecutionErrorResult(_ string, status Status, code, _ string, _ ...Information) Result {
 	return Result{
 		Error: code,
 		Meta: ToolMeta{
@@ -105,97 +38,7 @@ func ExecutionErrorResult(id string, status Status, code, summary string, inform
 			Code:   code,
 			Status: status,
 		},
-		V1: &opts,
 	}
-}
-
-func ExecutionError(id string, status Status, code, summary string, information ...Information) string {
-	result, err := RenderToolResult(executionErrorOptions(id, status, code, summary, information...))
-	if err != nil {
-		return ""
-	}
-	return result
-}
-
-func schemaErrorOptions(id, summary string, issues []ArgumentIssue, example json.RawMessage) ResultOptions {
-	switch len(issues) {
-	case 0:
-	case 1:
-		summary += ": 1 issue"
-	default:
-		summary = fmt.Sprintf("%s: %d issues", summary, len(issues))
-	}
-	entries := []Information{{Key: "error_type", Value: "schema"}, {Key: "error_code", Value: "validation_failed"}}
-	for index, line := range DescribeArgumentIssues(issues) {
-		entries = append(entries, Information{Key: fmt.Sprintf("issue_%d", index+1), Value: line})
-	}
-	if len(example) > 0 {
-		entries = append(entries, Information{Key: "example_operation", Value: example})
-	}
-	return ResultOptions{ID: id, Status: StatusInvalidInput, Summary: summary, Information: entries}
-}
-
-func SchemaError(id, summary string, issues []ArgumentIssue, example json.RawMessage) string {
-	result, err := RenderToolResult(schemaErrorOptions(id, summary, issues, example))
-	if err != nil {
-		return ""
-	}
-	return result
-}
-
-func unknownToolOptions(id, name string) ResultOptions {
-	return executionErrorOptions(id, StatusError, "unknown_tool", fmt.Sprintf("Tool %s is not available", name), Information{Key: "tool", Value: name})
-}
-
-func UnknownToolError(id, name string) string {
-	result, err := RenderToolResult(unknownToolOptions(id, name))
-	if err != nil {
-		return ""
-	}
-	return result
-}
-
-func invalidArgumentsJSONOptions(id, name string, example json.RawMessage) ResultOptions {
-	return schemaErrorOptions(id, fmt.Sprintf("Invalid JSON arguments for %s", name), []ArgumentIssue{
-		literalArgumentIssue("", "tool arguments must be valid JSON"),
-	}, example)
-}
-
-func InvalidArgumentsJSONError(id, name string, example json.RawMessage) string {
-	result, err := RenderToolResult(invalidArgumentsJSONOptions(id, name, example))
-	if err != nil {
-		return ""
-	}
-	return result
-}
-
-func valueText(value any) string {
-	if text, ok := value.(string); ok {
-		if strings.Contains(text, "\n") {
-			encoded, err := MarshalJSON(text)
-			if err == nil {
-				return string(encoded)
-			}
-		}
-		return text
-	}
-	if value == nil {
-		return "null"
-	}
-	if number, ok := value.(json.Number); ok {
-		return number.String()
-	}
-	if boolean, ok := value.(bool); ok {
-		return fmt.Sprint(boolean)
-	}
-	if stringer, ok := value.(fmt.Stringer); ok {
-		return stringer.String()
-	}
-	encoded, err := MarshalJSON(value)
-	if err != nil {
-		return "null"
-	}
-	return string(encoded)
 }
 
 // MarshalJSON is the one marshaler for the bytes the model and messages.jsonl see: compact,
@@ -213,34 +56,9 @@ func MarshalJSON(value any) ([]byte, error) {
 	return replaceJSONStringSeparators(bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'})), nil
 }
 
-func contentToken(content string) (string, error) {
-	for {
-		var random [16]byte
-		if _, err := io.ReadFull(rand.Reader, random[:]); err != nil {
-			return "", fmt.Errorf("generate content token: %w", err)
-		}
-		token := "r_" + base64.RawURLEncoding.EncodeToString(random[:])
-		if !strings.Contains(content, "--- END CONTENT token="+token+" ---") {
-			return token, nil
-		}
-	}
-}
-
-// ResultFormat selects the model-visible tool output format.
-type ResultFormat string
-
-const (
-	ResultFormatV1 ResultFormat = "v1"
-	ResultFormatV2 ResultFormat = "v2"
-
-	// DefaultResultFormat is the format used when neither execution nor catalog specifies one.
-	DefaultResultFormat = ResultFormatV2
-)
-
-// Result is the structured result returned by converted tools (ExecuteResult).
-// Model-visible fields (v2): Error, Msg, Retry, Fix, Head, Body, Enc, Notes.
-// Compatibility-only fields (v1, deleted in P5): V1, V1ExtraContent.
-// Runtime meta-only field (never rendered in v2 model text): Meta.
+// Result is the structured result returned by ExecuteResult tools.
+// Model-visible fields: Error, Msg, Retry, Fix, Head, Body, Enc, Notes.
+// Runtime meta-only field (never rendered in model text): Meta.
 type Result struct {
 	Error string        // "" = success; otherwise stable snake_case error code (model-visible)
 	Msg   string        // agent-actionable detail only when Error alone is insufficient (model-visible)
@@ -250,19 +68,7 @@ type Result struct {
 	Body  string        // raw UTF-8 text (or base64 if Enc == "base64") (model-visible)
 	Enc   string        // "" (utf8) or "base64" (model-visible)
 	Notes []string      // wrapper-appended agent reports (post_edit, post_tool, shell_changes) (model-visible)
-	Meta  ToolMeta      // runtime non-UI core metadata; never rendered in v2 model text
-
-	// PreRendered is true only when WithLazyGate passes through an inner catalog's already-rendered
-	// string unchanged (so outer Render does not double-wrap v1 or v2 output), while still
-	// appending outer Notes / V1ExtraContent and carrying Meta.
-	PreRendered bool
-
-	// V1 holds the exact legacy envelope fields for byte-identical v1 rendering during P0-P4.
-	// Never read on the v2 path. Nil only when the caller accepts synthesized v1 rendering
-	// (e.g. generic catalog errors). Deleted in P5.
-	V1 *ResultOptions
-	// V1ExtraContent holds trailing AppendContent blocks from wrappers under v1. Deleted in P5.
-	V1ExtraContent []Content
+	Meta  ToolMeta      // runtime non-UI core metadata; never rendered in model text
 }
 
 // ToolMeta is the runtime in-memory core metadata returned alongside a tool result for
@@ -341,88 +147,8 @@ func Fail(code, msg string, head ...Information) Result {
 	}
 }
 
-// Render formats a Result according to format. Empty format resolves through DefaultResultFormat.
-func Render(format ResultFormat, callID string, r Result) (string, error) {
-	if format == "" {
-		format = DefaultResultFormat
-	}
-	switch format {
-	case ResultFormatV1:
-		return renderResultV1(callID, r)
-	case ResultFormatV2:
-		return renderResultV2(r)
-	default:
-		return "", fmt.Errorf("unsupported result format %q", format)
-	}
-}
-
-func renderResultV1(callID string, r Result) (string, error) {
-	var (
-		text string
-		err  error
-	)
-	switch {
-	case r.PreRendered:
-		text = r.Body
-	case r.V1 != nil:
-		opts := *r.V1
-		opts.ID = callID
-		text, err = RenderToolResult(opts)
-		if err != nil {
-			return "", err
-		}
-	default:
-		status := r.Meta.Status
-		if status == "" {
-			if r.Error != "" {
-				status = StatusError
-			} else {
-				status = StatusOK
-			}
-		}
-		summary := r.Msg
-		if summary == "" {
-			summary = r.Error
-		}
-		var info []Information
-		if r.Error != "" {
-			info = make([]Information, 0, 2+len(r.Head))
-			info = append(info,
-				Information{Key: "error_type", Value: "execution"},
-				Information{Key: "error_code", Value: r.Error},
-			)
-			info = append(info, r.Head...)
-		} else {
-			info = r.Head
-		}
-		var content *Content
-		if r.Body != "" {
-			content = &Content{Text: r.Body, Encoding: r.Enc}
-		}
-		text, err = RenderToolResult(ResultOptions{
-			ID:          callID,
-			Status:      status,
-			Summary:     summary,
-			Information: info,
-			Content:     content,
-		})
-		if err != nil {
-			return "", err
-		}
-	}
-	for _, extra := range r.V1ExtraContent {
-		text, err = AppendContent(text, extra)
-		if err != nil {
-			return "", err
-		}
-	}
-	return text, nil
-}
-
-func renderResultV2(r Result) (string, error) {
-	if r.PreRendered {
-		return joinBodyAndNotes(r.Body, r.Notes), nil
-	}
+// Render formats a Result as a single-line JSON head followed by the body and notes.
+func Render(r Result) (string, error) {
 	headFields, err := collectV2HeadFields(r)
 	if err != nil {
 		return "", err

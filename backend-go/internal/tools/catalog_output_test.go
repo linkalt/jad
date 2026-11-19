@@ -12,7 +12,7 @@ func TestCatalogPreservesJSONValueOutput(t *testing.T) {
 	tool.Definition.ID = "mcp:fixture:echo"
 	tool.Definition.Source = "mcp"
 	tool.Definition.Name = "mcp_fixture_echo"
-	tool.Execute = nil
+	tool.ExecuteResult = nil
 	tool.ExecuteOutput = func(context.Context, map[string]any, ExecutionContext) (json.RawMessage, error) {
 		return json.RawMessage(`[{"type":"input_text","text":"hello"},{"type":"input_image","image_url":"data:image/png;base64,AA==","detail":"auto"}]`), nil
 	}

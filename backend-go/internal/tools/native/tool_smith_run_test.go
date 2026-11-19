@@ -50,7 +50,7 @@ func runToolSmith(ctx context.Context, root string, settings sessionfs.NativeToo
 	res, _ := executeToolSmith(ctx, normalizeToolSmithArguments(arguments), settings, "", nil, tools.ExecutionContext{
 		CallID: "smith-call", WorkspaceRoot: root, SessionDir: root,
 	}, nil)
-	result, _ := tools.Render(tools.ResultFormatV2, "smith-call", res)
+	result, _ := tools.Render(res)
 	return result
 }
 

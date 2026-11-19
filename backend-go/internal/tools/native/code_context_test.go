@@ -354,7 +354,7 @@ func TestCodeContextHonorsItsPathRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, f.execution.CallID, res)
+	output, err := tools.Render(res)
 	if err != nil || ccCode(t, output) != "path_denied" {
 		t.Fatalf("denied path = %s, %v", output, err)
 	}
@@ -373,19 +373,19 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 		t.Fatal(err)
 	}
 	gotRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "get", "task": "T-8"}, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00jad/reviewer0", AgentName: "checker"})
-	got, _ := tools.Render(tools.ResultFormatV2, "", gotRes)
+	got, _ := tools.Render(gotRes)
 	if !strings.Contains(got, "s1\ns2\n") {
 		t.Fatalf("shared get = %s", got)
 	}
 	listedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
-	listed, _ := tools.Render(tools.ResultFormatV2, "", listedRes)
+	listed, _ := tools.Render(listedRes)
 	if !strings.Contains(listed, "T-8: 1 entries, generation 1, by jad/reviewer, ") {
 		t.Fatalf("the task list does not name the profile that wrote it = %s", listed)
 	}
 	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "id": json.Number("1")}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
-	updated, _ := tools.Render(tools.ResultFormatV2, "", updatedRes)
+	updated, _ := tools.Render(updatedRes)
 	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
-	listed, _ = tools.Render(tools.ResultFormatV2, "", listedRes)
+	listed, _ = tools.Render(listedRes)
 	if !strings.Contains(updated, "updated #1") || !strings.Contains(listed, "T-8: 1 entries, generation 2, by checker, ") {
 		t.Fatalf("update by a sub-agent = %s\n%s", updated, listed)
 	}
@@ -673,7 +673,7 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, err := tools.Render(tools.ResultFormatV2, f.execution.CallID, directRes)
+	direct, err := tools.Render(directRes)
 	if err != nil || ccCode(t, direct) != "invalid_task" {
 		t.Fatalf("direct Execute backstop = %q, %v; want invalid_task", direct, err)
 	}

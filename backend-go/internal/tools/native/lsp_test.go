@@ -38,7 +38,7 @@ func callLSP(t *testing.T, settings sessionfs.NativeLSPSettings, root string, ar
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "call-1", result)
+	output, err := tools.Render(result)
 	if err != nil {
 		t.Fatal(err)
 	}

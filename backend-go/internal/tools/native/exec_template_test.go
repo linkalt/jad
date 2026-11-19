@@ -472,7 +472,7 @@ func TestExecCodeFileWriteErrorResult(t *testing.T) {
 	}
 	plan, problemRes, ok := planExec(map[string]any{"lang": "filemode", "code": "1"}, settings, tools.ExecutionContext{CallID: "call_file"})
 	if !ok {
-		problem, _ := tools.Render(tools.ResultFormatV2, "call_file", problemRes)
+		problem, _ := tools.Render(problemRes)
 		t.Fatalf("planExec: %s", problem)
 	}
 	launch := plan.launch(filepath.Join(t.TempDir(), "missing"), plan.code, "code", nil, nil, nil)
@@ -481,7 +481,7 @@ func TestExecCodeFileWriteErrorResult(t *testing.T) {
 		t.Fatal("writing code files into a missing directory must fail")
 	}
 	res := execCodeFileErrorResult(err)
-	problem, renderErr := tools.Render(tools.ResultFormatV2, "call_file", res)
+	problem, renderErr := tools.Render(res)
 	if renderErr != nil {
 		t.Fatal(renderErr)
 	}
@@ -501,7 +501,7 @@ func TestExecListCapsTheProblemsItShows(t *testing.T) {
 		}
 	}
 	settings.ListMaxResults = 2
-	listText, err := tools.Render(tools.ResultFormatV2, "list", executeExecList(map[string]any{}, settings, tools.ExecutionContext{CallID: "list", WorkspaceRoot: root}))
+	listText, err := tools.Render(executeExecList(map[string]any{}, settings, tools.ExecutionContext{CallID: "list", WorkspaceRoot: root}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestExecTemplateLeavesTheProgramAlone(t *testing.T) {
 	code := `console.log("{template}", "{file}", "{code}")`
 	plan, problemRes, ok := planExec(map[string]any{"lang": "node", "code": code}, settings, tools.ExecutionContext{WorkspaceRoot: root})
 	if !ok {
-		problem, _ := tools.Render(tools.ResultFormatV2, "", problemRes)
+		problem, _ := tools.Render(problemRes)
 		t.Fatalf("planExec: %s", problem)
 	}
 	workDir := t.TempDir()

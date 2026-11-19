@@ -148,7 +148,7 @@ func TestPathFailureResultAndResolveExistingTargetResult(t *testing.T) {
 				t.Fatalf("res.Retry = true, want false")
 			}
 
-			gotV2, err := tools.Render(tools.ResultFormatV2, "c", res)
+			gotV2, err := tools.Render(res)
 			if err != nil {
 				t.Fatalf("Render(V2) error = %v", err)
 			}
@@ -259,7 +259,7 @@ func TestLibraryListingResult(t *testing.T) {
 				t.Fatalf("res.Meta = %+v, want %+v", res.Meta, wantMeta)
 			}
 
-			gotV2, err := tools.Render(tools.ResultFormatV2, "c", res)
+			gotV2, err := tools.Render(res)
 			if err != nil {
 				t.Fatalf("Render(V2) error = %v", err)
 			}

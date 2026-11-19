@@ -346,7 +346,7 @@ func TestProfileEditFailureCodes(t *testing.T) {
 		if err != nil || string(res.Meta.Status) != test.status {
 			t.Errorf("%T: meta status = %q, want %q (err %v)", test.err, res.Meta.Status, test.status, err)
 		}
-		out, err := tools.Render(tools.ResultFormatV2, "call_1", res)
+		out, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}

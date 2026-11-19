@@ -45,7 +45,7 @@ func restoredOutputMeta(t *testing.T, manager *SubagentManager, owner, id string
 	}
 	run.loadText()
 	res := (&subagentTool{}).renderRun("c", run.view(), "")
-	out, err := tools.Render(tools.ResultFormatV2, "c", res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

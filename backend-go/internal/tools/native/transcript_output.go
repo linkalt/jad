@@ -203,7 +203,7 @@ func buildTranscriptDetailHead(page transcriptDetailPage, cut bool) []tools.Info
 }
 
 func renderTranscriptHeadLine(head []tools.Information) (string, error) {
-	return tools.Render(tools.ResultFormatV2, "", tools.Result{Head: head})
+	return tools.Render(tools.Result{Head: head})
 }
 
 func applyAgentBodyBudget(body string, headNoCutLen, headWithCutLen int, responseMaxBytes int64) (string, bool) {

@@ -192,7 +192,7 @@ func TestToolSmithResultV2ValidationRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			gotV2, err := tools.Render(tools.ResultFormatV2, "smith-call", res)
+			gotV2, err := tools.Render(res)
 			if err != nil {
 				t.Fatal(err)
 			}

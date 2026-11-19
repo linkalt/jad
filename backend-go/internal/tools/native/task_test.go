@@ -166,7 +166,7 @@ func TestNativeTaskActionErrorsLimitsAndCorruptStorage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("direct missing id error = %v", err)
 	}
-	missingID, err := tools.Render(tools.ResultFormatV2, "direct-missing-id", missingIDRes)
+	missingID, err := tools.Render(missingIDRes)
 	if err != nil || v2HeadOf(t, missingID)["error"] != "missing_task_id" {
 		t.Fatalf("direct missing id output:\n%s; error = %v", missingID, err)
 	}

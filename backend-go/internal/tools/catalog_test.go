@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -34,11 +33,14 @@ func testTool(t *testing.T) Tool {
 			}
 			return args
 		},
-		Execute: func(_ context.Context, args map[string]any, execution ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, args map[string]any, execution ExecutionContext) (Result, error) {
 			if execution.CallID == "execution-error" {
-				return "", errors.New("private error details")
+				return Result{}, errors.New("private error details")
 			}
-			return "echo:" + args["command"].(string), nil
+			return Result{
+				Body: "echo:" + args["command"].(string),
+				Meta: ToolMeta{OK: true, Status: StatusOK},
+			}, nil
 		},
 	}
 }
@@ -50,13 +52,6 @@ func newTestCatalog(t *testing.T, tools ...Tool) *Catalog {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
 	return catalog
-}
-
-// newV1TestCatalog binds the catalog to the v1 result format explicitly: the tests that use it
-// assert the v1 envelope text and must not depend on the default format.
-func newV1TestCatalog(t *testing.T, tools ...Tool) *Catalog {
-	t.Helper()
-	return newTestCatalog(t, tools...).WithResultFormat(ResultFormatV1)
 }
 
 func callJSON(t *testing.T, callID, name string, arguments any) json.RawMessage {
@@ -90,7 +85,7 @@ func decodeOutput(t *testing.T, raw json.RawMessage) (string, string) {
 }
 
 func TestCatalogBuildsNonStrictResponsesFunctionDefinitions(t *testing.T) {
-	catalog := newV1TestCatalog(t, testTool(t))
+	catalog := newTestCatalog(t, testTool(t))
 	definitions, err := catalog.ResponseTools()
 	if err != nil {
 		t.Fatalf("ResponseTools() error = %v", err)
@@ -117,13 +112,13 @@ func TestCatalogBuildsNonStrictResponsesFunctionDefinitions(t *testing.T) {
 }
 
 func TestCatalogValidatesNormalizesAndExecutesWithoutCoercion(t *testing.T) {
-	catalog := newV1TestCatalog(t, testTool(t))
+	catalog := newTestCatalog(t, testTool(t))
 	output, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "call-1", "echo", `{"command":"  hello  "}`), ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall() error = %v", err)
 	}
 	callID, text := decodeOutput(t, output)
-	if callID != "call-1" || !strings.Contains(text, "echo:hello") {
+	if callID != "call-1" || text != "{}\necho:hello" {
 		t.Fatalf("function output = (%q, %q)", callID, text)
 	}
 
@@ -132,7 +127,7 @@ func TestCatalogValidatesNormalizesAndExecutesWithoutCoercion(t *testing.T) {
 		t.Fatalf("ExecuteFunctionCall(invalid) error = %v", err)
 	}
 	_, invalidText := decodeOutput(t, invalid)
-	if !strings.Contains(invalidText, `"status":"invalid_input"`) {
+	if !strings.Contains(invalidText, `"error":"validation_failed"`) {
 		t.Fatalf("invalid output = %s", invalidText)
 	}
 	if strings.Contains(invalidText, `"command":"5"`) {
@@ -144,24 +139,25 @@ func TestCatalogValidatesNormalizesAndExecutesWithoutCoercion(t *testing.T) {
 		t.Fatalf("ExecuteFunctionCall(extra property) error = %v", err)
 	}
 	_, extraText := decodeOutput(t, extra)
-	if !strings.Contains(extraText, "Invalid arguments for echo: 1 issue") ||
-		!strings.Contains(extraText, "issue_1: extra: unknown property; allowed: command") ||
+	if !strings.Contains(extraText, `"error":"validation_failed"`) ||
+		!strings.Contains(extraText, `"extra: unknown property; allowed: command"`) ||
+		!strings.Contains(extraText, `"fix":{"allowed":["command"]}`) ||
 		strings.Contains(extraText, "ajv_errors") {
 		t.Fatalf("extra-property validation output = %s", extraText)
 	}
 }
 
 func TestCatalogConvertsBadCallsAndExecutionFailuresToToolOutputs(t *testing.T) {
-	catalog := newV1TestCatalog(t, testTool(t))
+	catalog := newTestCatalog(t, testTool(t))
 	cases := []struct {
 		name     string
 		call     json.RawMessage
 		wantText string
 	}{
-		{name: "invalid JSON arguments", call: callJSON(t, "bad-json", "echo", `{"command":`), wantText: `"summary":"Invalid JSON arguments for echo: 1 issue"}` + "\n\n--- INFORMATION ---\nerror_type: schema\nerror_code: validation_failed\nissue_1: tool arguments must be valid JSON\nexample_operation:"},
-		{name: "non-string arguments", call: callJSON(t, "bad-type", "echo", json.RawMessage(`{"command":"hello"}`)), wantText: `"summary":"Invalid arguments for echo: 1 issue"}` + "\n\n--- INFORMATION ---\nerror_type: schema\nerror_code: validation_failed\nissue_1: function call arguments must be a JSON string\nexample_operation:"},
-		{name: "unknown tool", call: callJSON(t, "unknown", "missing", `{"command":"x"}`), wantText: "unknown_tool"},
-		{name: "executor error", call: callJSON(t, "execution-error", "echo", `{"command":"x"}`), wantText: "tool_execution_failed"},
+		{name: "invalid JSON arguments", call: callJSON(t, "bad-json", "echo", `{"command":`), wantText: `{"error":"validation_failed","msg":"invalid JSON at byte `},
+		{name: "non-string arguments", call: callJSON(t, "bad-type", "echo", json.RawMessage(`{"command":"hello"}`)), wantText: `{"error":"validation_failed","msg":"function call arguments must be a JSON string"}`},
+		{name: "unknown tool", call: callJSON(t, "unknown", "missing", `{"command":"x"}`), wantText: `{"error":"unknown_tool"}`},
+		{name: "executor error", call: callJSON(t, "execution-error", "echo", `{"command":"x"}`), wantText: `{"error":"internal","retry":true}`},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -184,19 +180,19 @@ func TestCatalogConvertsBadCallsAndExecutionFailuresToToolOutputs(t *testing.T) 
 // whole process. It must come back as the same output a returned error gives.
 func TestCatalogConvertsToolPanicsToToolOutputs(t *testing.T) {
 	panicking := testTool(t)
-	panicking.Execute = func(context.Context, map[string]any, ExecutionContext) (string, error) {
+	panicking.ExecuteResult = func(context.Context, map[string]any, ExecutionContext) (Result, error) {
 		panic("private panic details")
 	}
 	panickingOutput := testTool(t)
 	panickingOutput.Definition.ID = "native.echo_output"
 	panickingOutput.Definition.Name = "echo_output"
-	panickingOutput.Execute = nil
+	panickingOutput.ExecuteResult = nil
 	panickingOutput.ExecuteOutput = func(context.Context, map[string]any, ExecutionContext) (json.RawMessage, error) {
 		var values map[string]int
 		values["boom"] = 1
 		return nil, nil
 	}
-	catalog := newV1TestCatalog(t, panicking, panickingOutput)
+	catalog := newTestCatalog(t, panicking, panickingOutput)
 	for _, name := range []string{"echo", "echo_output"} {
 		t.Run(name, func(t *testing.T) {
 			output, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "call-panic", name, `{"command":"x"}`), ExecutionContext{})
@@ -204,32 +200,13 @@ func TestCatalogConvertsToolPanicsToToolOutputs(t *testing.T) {
 				t.Fatalf("ExecuteFunctionCall() error = %v", err)
 			}
 			callID, text := decodeOutput(t, output)
-			if callID != "call-panic" || !strings.Contains(text, "tool_execution_failed") {
+			if callID != "call-panic" || text != `{"error":"internal","retry":true,"cause":"panic"}`+"\n" {
 				t.Fatalf("tool output = (%q, %s)", callID, text)
 			}
 			if strings.Contains(text, "private panic details") || strings.Contains(text, "nil map") {
 				t.Fatalf("panic value leaked: %s", text)
 			}
 		})
-	}
-}
-
-// The example the model sees after a rejected call must keep the key order the
-// tool declared, not the alphabetical order a Go map would produce.
-func TestSchemaErrorKeepsExampleKeyOrder(t *testing.T) {
-	tool := testTool(t)
-	tool.ExampleOperation = json.RawMessage(`{"path":"example.txt","content":"...","contentEncoding":"utf8"}`)
-	rendered := SchemaError("call", "Invalid arguments for echo", []ArgumentIssue{literalArgumentIssue("command", "got 5; want string")}, tool.ExampleOperation)
-	issueIdx := strings.Index(rendered, "issue_1: command: got 5; want string")
-	exampleIdx := strings.Index(rendered, `example_operation: {"path":"example.txt","content":"...","contentEncoding":"utf8"}`)
-	if issueIdx < 0 || exampleIdx < 0 || issueIdx > exampleIdx {
-		t.Fatalf("expected issue_1 before ordered example_operation:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "Invalid arguments for echo: 1 issue") {
-		t.Fatalf("expected singular issue count in summary:\n%s", rendered)
-	}
-	if without := SchemaError("call", "s", nil, nil); strings.Contains(without, "example_operation") {
-		t.Fatalf("a missing example must be omitted:\n%s", without)
 	}
 }
 
@@ -242,7 +219,7 @@ func TestCatalogRejectsDuplicateNamesAndIdentifiesUserDecisionTools(t *testing.T
 	}
 
 	first.RequiresUserDecision = true
-	catalog := newV1TestCatalog(t, first)
+	catalog := newTestCatalog(t, first)
 	if !catalog.IsUserDecisionCall(callJSON(t, "call-1", "echo", `{"command":"x"}`)) {
 		t.Fatal("IsUserDecisionCall() = false, want true")
 	}
@@ -258,8 +235,8 @@ func TestCatalogChangesStateTreatsOnlyReadOnlyToolsAsSafe(t *testing.T) {
 			Definition: Definition{ID: "test:" + name, Source: "native", Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)},
 			Validator:  validator,
 			ReadOnly:   readOnly,
-			Execute: func(context.Context, map[string]any, ExecutionContext) (string, error) {
-				return "", nil
+			ExecuteResult: func(context.Context, map[string]any, ExecutionContext) (Result, error) {
+				return Result{Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
 			},
 		}
 	}
@@ -302,7 +279,9 @@ func TestCatalogChangesStateFollowsAPerCallHookOfAReadOnlyTool(t *testing.T) {
 			mode, _ := arguments["mode"].(string)
 			return mode == "write"
 		},
-		Execute: func(context.Context, map[string]any, ExecutionContext) (string, error) { return "", nil },
+		ExecuteResult: func(context.Context, map[string]any, ExecutionContext) (Result, error) {
+			return Result{Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+		},
 	}
 	plain := hooked
 	plain.Definition.ID, plain.Definition.Name, plain.MayChangeFiles = "test:plain", "plain", nil
@@ -352,13 +331,13 @@ func TestCatalogLogsTheRecoveredFailure(t *testing.T) {
 	panickingOutput := testTool(t)
 	panickingOutput.Definition.ID = "native.echo_output"
 	panickingOutput.Definition.Name = "echo_output"
-	panickingOutput.Execute = nil
+	panickingOutput.ExecuteResult = nil
 	panickingOutput.ExecuteOutput = func(context.Context, map[string]any, ExecutionContext) (json.RawMessage, error) {
 		var values map[string]int
 		values["boom"] = 1
 		return nil, nil
 	}
-	catalog := newV1TestCatalog(t, testTool(t), panickingOutput)
+	catalog := newTestCatalog(t, testTool(t), panickingOutput)
 	for _, tc := range []struct{ name, callID, want string }{
 		{name: "echo", callID: "execution-error", want: "private error details"},
 		{name: "echo_output", callID: "call-panic", want: "nil map"},
@@ -384,13 +363,13 @@ func TestCatalogContainsAPanickingNormalizer(t *testing.T) {
 	logged := captureToolLog(t)
 	panicking := testTool(t)
 	panicking.NormalizeArguments = func(map[string]any) map[string]any { panic("normalizer panic details") }
-	catalog := newV1TestCatalog(t, panicking)
+	catalog := newTestCatalog(t, panicking)
 	output, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "call-normalize", "echo", `{"command":"x"}`), ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall() error = %v", err)
 	}
 	callID, text := decodeOutput(t, output)
-	if callID != "call-normalize" || !strings.Contains(text, "tool_execution_failed") {
+	if callID != "call-normalize" || text != `{"error":"internal","retry":true,"cause":"panic"}`+"\n" {
 		t.Fatalf("tool output = (%q, %s)", callID, text)
 	}
 	if strings.Contains(text, "normalizer panic details") {
@@ -456,7 +435,9 @@ func TestCatalogPermissiveSchemaNonObjectFallbackAndDedupedSummaryCount(t *testi
 		},
 		Validator:        permissiveValidator,
 		ExampleOperation: json.RawMessage(`{"ok":true}`),
-		Execute:          func(context.Context, map[string]any, ExecutionContext) (string, error) { return "ok", nil },
+		ExecuteResult: func(context.Context, map[string]any, ExecutionContext) (Result, error) {
+			return Result{Body: "ok", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+		},
 	}
 
 	dedupeSchema := json.RawMessage(`{
@@ -484,10 +465,12 @@ func TestCatalogPermissiveSchemaNonObjectFallbackAndDedupedSummaryCount(t *testi
 			InputSchema: dedupeSchema,
 		},
 		Validator: dedupeValidator,
-		Execute:   func(context.Context, map[string]any, ExecutionContext) (string, error) { return "ok", nil },
+		ExecuteResult: func(context.Context, map[string]any, ExecutionContext) (Result, error) {
+			return Result{Body: "ok", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+		},
 	}
 
-	catalog := newV1TestCatalog(t, permissive, dedupe)
+	catalog := newTestCatalog(t, permissive, dedupe)
 
 	// Non-object JSON with a schema that permits non-objects reaches the !isObject fallback.
 	nonObjOut, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "non-obj", "permissive", `[1,2]`), ExecutionContext{})
@@ -495,26 +478,25 @@ func TestCatalogPermissiveSchemaNonObjectFallbackAndDedupedSummaryCount(t *testi
 		t.Fatalf("ExecuteFunctionCall(non-obj) error = %v", err)
 	}
 	_, nonObjText := decodeOutput(t, nonObjOut)
-	if !strings.Contains(nonObjText, "Invalid arguments for permissive: 1 issue") ||
-		!strings.Contains(nonObjText, "issue_1: arguments must be a JSON object") ||
-		strings.Contains(nonObjText, "ajv_errors") {
-		t.Fatalf("non-object fallback output:\n%s", nonObjText)
-	}
-	if strings.Index(nonObjText, "issue_1:") > strings.Index(nonObjText, `example_operation: {"ok":true}`) {
-		t.Fatalf("example_operation must appear after issue_1:\n%s", nonObjText)
+	if nonObjText != `{"error":"validation_failed","msg":"arguments must be a JSON object"}`+"\n" {
+		t.Fatalf("non-object fallback output: %s", nonObjText)
 	}
 
-	// Overlapping allOf errors on the same path dedupe to 1 issue in the summary.
+	// Overlapping allOf errors on the same path dedupe to 1 issue in the report.
 	dedupeOut, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "dedupe-1", "dedupe", `{"code":"1"}`), ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall(dedupe) error = %v", err)
 	}
 	_, dedupeText := decodeOutput(t, dedupeOut)
-	if !strings.Contains(dedupeText, "Invalid arguments for dedupe: 1 issue") ||
-		!strings.Contains(dedupeText, "issue_1: code:") ||
-		strings.Contains(dedupeText, "issue_2:") ||
-		strings.Contains(dedupeText, "ajv_errors") {
-		t.Fatalf("dedupe summary output:\n%s", dedupeText)
+	var head struct {
+		Error string `json:"error"`
+		Msg   string `json:"msg"`
+	}
+	if err := json.Unmarshal([]byte(dedupeText), &head); err != nil {
+		t.Fatalf("Unmarshal(dedupe) error = %v", err)
+	}
+	if head.Error != "validation_failed" || !strings.HasPrefix(head.Msg, "code:") || strings.Count(head.Msg, "code:") != 1 || strings.Contains(dedupeText, "ajv_errors") {
+		t.Fatalf("dedupe summary output: %s", dedupeText)
 	}
 }
 
@@ -549,11 +531,10 @@ func ignoredKeysTool(t *testing.T, seen *ExecutionContext) Tool {
 	}
 }
 
-func TestCatalogReportsIgnoredArgumentsUnderV2Only(t *testing.T) {
+func TestCatalogReportsIgnoredArguments(t *testing.T) {
 	var seen ExecutionContext
-	v1 := newV1TestCatalog(t, ignoredKeysTool(t, &seen))
-	v2 := v1.WithResultFormat(ResultFormatV2)
-	run := func(catalog *Catalog, arguments string) string {
+	catalog := newTestCatalog(t, ignoredKeysTool(t, &seen))
+	run := func(arguments string) string {
 		t.Helper()
 		raw, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "c1", "ignore", arguments), ExecutionContext{})
 		if err != nil {
@@ -562,24 +543,19 @@ func TestCatalogReportsIgnoredArgumentsUnderV2Only(t *testing.T) {
 		_, output := decodeOutput(t, raw)
 		return output
 	}
-	if out := run(v2, `{"mode":"ok","extra":"x"}`); out != "{\"ignored\":[\"extra\"]}\ndone" {
-		t.Fatalf("v2 with an ignored key = %q", out)
+	if out := run(`{"mode":"ok","extra":"x"}`); out != "{\"ignored\":[\"extra\"]}\ndone" {
+		t.Fatalf("with an ignored key = %q", out)
 	}
 	if strings.Join(seen.IgnoredKeys, ",") != "extra" || seen.ForNested().IgnoredKeys != nil {
 		t.Fatalf("execution IgnoredKeys = %v, nested %v", seen.IgnoredKeys, seen.ForNested().IgnoredKeys)
 	}
-	if out := run(v2, `{"mode":"ok"}`); out != "{}\ndone" {
-		t.Fatalf("v2 without an ignored key = %q", out)
+	if out := run(`{"mode":"ok"}`); out != "{}\ndone" {
+		t.Fatalf("without an ignored key = %q", out)
 	}
-	if out := run(v2, `{"mode":"own","extra":"x"}`); out != "{\"ignored\":[\"extra\"]}\ndone" {
-		t.Fatalf("v2 with ignored already in the head = %q", out)
+	if out := run(`{"mode":"own","extra":"x"}`); out != "{\"ignored\":[\"extra\"]}\ndone" {
+		t.Fatalf("with ignored already in the head = %q", out)
 	}
-	if out := run(v2, `{"mode":"fail","extra":"x"}`); strings.Contains(out, "ignored") || !strings.Contains(out, "bad_mode") {
-		t.Fatalf("v2 error with an ignored key = %q", out)
-	}
-	token := regexp.MustCompile(`r_[A-Za-z0-9_-]+`)
-	plain, ignored := run(v1, `{"mode":"ok"}`), run(v1, `{"mode":"ok","extra":"x"}`)
-	if token.ReplaceAllString(plain, "r_") != token.ReplaceAllString(ignored, "r_") || strings.Contains(ignored, "ignored") {
-		t.Fatalf("v1 with an ignored key = %q, without %q", ignored, plain)
+	if out := run(`{"mode":"fail","extra":"x"}`); strings.Contains(out, "ignored") || !strings.Contains(out, "bad_mode") {
+		t.Fatalf("error with an ignored key = %q", out)
 	}
 }

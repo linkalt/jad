@@ -267,7 +267,6 @@ func shellStopBound(settings sessionfs.NativeBashSettings) time.Duration {
 // for it. run gets a context of its own: only a stop, the child's timeout or the end of the
 // server ends it, never the end of the call.
 func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, stopBound time.Duration, execution tools.ExecutionContext, label string, blockMs *int64, run func(context.Context) shellRunResult) (tools.Result, error) {
-	callID := execution.CallID
 	owner, _ := handleOwner(execution)
 	random := make([]byte, 4)
 	if _, err := rand.Read(random); err != nil {
@@ -317,14 +316,14 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 				tools.Information{Key: "system_error", Value: fmt.Sprint(recovered)})
 			res.Retry = true
 			handle.result = res
-			summaryText, _ := tools.Render(tools.ResultFormatV2, callID, res)
+			summaryText, _ := tools.Render(res)
 			_, _ = host.Manager().Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "internal error", Summary: oneLine(summaryText)})
 			host.dropShellRun(id)
 		}()
 		result := run(runCtx)
 		res := result.result
 		handle.result = res
-		stored, _ := tools.Render(tools.ResultFormatV2, callID, res)
+		stored, _ := tools.Render(res)
 		ref := host.shellResultPath(spec, id)
 		if err := os.MkdirAll(filepath.Dir(ref), 0o700); err != nil || os.WriteFile(ref, []byte(stored), 0o600) != nil {
 			ref = ""

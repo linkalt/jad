@@ -18,7 +18,9 @@ func lazyTool(t *testing.T, id, source, name string) Tool {
 	return Tool{
 		Definition: Definition{ID: id, Source: source, Name: name, Description: name + " does a thing.\nSecond line.", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		Validator:  validator,
-		Execute:    func(context.Context, map[string]any, ExecutionContext) (string, error) { return "", nil },
+		ExecuteResult: func(context.Context, map[string]any, ExecutionContext) (Result, error) {
+			return Result{Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+		},
 	}
 }
 
@@ -217,9 +219,9 @@ func TestRefusedCallPassesItsRealArgumentsToTheWrappers(t *testing.T) {
 		t.Fatal("the set did not gate the lazy tool")
 	}
 	wrapped := gated
-	wrapped.Execute = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (string, error) {
+	wrapped.ExecuteOutput = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (json.RawMessage, error) {
 		seen = arguments
-		return gated.Execute(ctx, arguments, execution)
+		return gated.ExecuteOutput(ctx, arguments, execution)
 	}
 	catalog, err := NewCatalog([]Tool{wrapped})
 	if err != nil {
@@ -247,9 +249,9 @@ func TestLazyGateRefusesADirectCallAndRunsAViaRunnerCall(t *testing.T) {
 	}
 	real.Validator = validator
 	ran := 0
-	real.Execute = func(context.Context, map[string]any, ExecutionContext) (string, error) {
+	real.ExecuteResult = func(context.Context, map[string]any, ExecutionContext) (Result, error) {
 		ran++
-		return "read it", nil
+		return Result{Body: "read it", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
 	}
 	set.Bind([]Tool{real})
 	gated, ok := set.Gate(real)
@@ -263,7 +265,6 @@ func TestLazyGateRefusesADirectCallAndRunsAViaRunnerCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(ResultFormatV2)
 	direct, err := catalog.ExecuteFunctionCall(context.Background(), runnerCall("read", `{"path":"a"}`), ExecutionContext{})
 	if err != nil {
 		t.Fatal(err)
@@ -360,14 +361,16 @@ func TestGateForGatesTheGivenCopyNotTheBoundOne(t *testing.T) {
 	set := openSet(t, []string{"mcp:docs:search"}, 256)
 	owner := lazyTool(t, "mcp:docs:search", "mcp", "search")
 	ownerRan := false
-	owner.Execute = func(context.Context, map[string]any, ExecutionContext) (string, error) {
+	owner.ExecuteResult = func(context.Context, map[string]any, ExecutionContext) (Result, error) {
 		ownerRan = true
-		return "owner", nil
+		return Result{Body: "owner", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
 	}
 	set.Bind([]Tool{owner})
 	other := lazyTool(t, "mcp:docs:search", "mcp", "search")
 	other.Definition.Description = "the other copy"
-	other.Execute = func(context.Context, map[string]any, ExecutionContext) (string, error) { return "other", nil }
+	other.ExecuteResult = func(context.Context, map[string]any, ExecutionContext) (Result, error) {
+		return Result{Body: "other", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+	}
 
 	gated, ok := set.GateFor(other)
 	if !ok {

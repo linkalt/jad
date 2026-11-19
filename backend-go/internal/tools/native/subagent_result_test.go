@@ -159,7 +159,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if !res.Meta.OK || res.Meta.State != subagentRunDone || res.Meta.Status != tools.StatusOK {
 			t.Fatalf("meta = %+v", res.Meta)
 		}
-		v2, err := tools.Render(tools.ResultFormatV2, "c_done", res)
+		v2, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +199,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 			result:  SubagentResult{Text: "ok", Rounds: 1, Tokens: 10},
 		}
 		zeroRes := s.renderRun("c_zero", zeroView, "")
-		v2Zero, err := tools.Render(tools.ResultFormatV2, "c_zero", zeroRes)
+		v2Zero, err := tools.Render(zeroRes)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if res.Meta.OK || res.Meta.Code != "subagent_empty_result" || res.Meta.State != subagentRunDone || res.Meta.Status != tools.StatusError {
 			t.Fatalf("meta = %+v", res.Meta)
 		}
-		v2, err := tools.Render(tools.ResultFormatV2, "c_empty", res)
+		v2, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -255,7 +255,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 				if !res.Meta.OK || res.Meta.State != state || res.Meta.Status != tools.StatusOK {
 					t.Fatalf("meta = %+v", res.Meta)
 				}
-				v2, err := tools.Render(tools.ResultFormatV2, "c_live", res)
+				v2, err := tools.Render(res)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -296,7 +296,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if !res.Meta.OK || res.Meta.State != subagentRunStopped || res.Meta.Status != tools.StatusOK {
 			t.Fatalf("meta = %+v", res.Meta)
 		}
-		v2, err := tools.Render(tools.ResultFormatV2, "c_stop", res)
+		v2, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -311,7 +311,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if resNo.Meta.V != 1 || !resNo.Meta.OK || resNo.Meta.State != subagentRunStopped {
 			t.Fatalf("noPartial meta = %+v", resNo.Meta)
 		}
-		v2No, err := tools.Render(tools.ResultFormatV2, "c_stop2", resNo)
+		v2No, err := tools.Render(resNo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -335,7 +335,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if resTo.Meta.OK || resTo.Meta.Code != "subagent_timeout" || resTo.Meta.State != subagentRunTimedOut {
 			t.Fatalf("to meta = %+v", resTo.Meta)
 		}
-		v2To, err := tools.Render(tools.ResultFormatV2, "c_to", resTo)
+		v2To, err := tools.Render(resTo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -355,7 +355,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if resLost.Meta.OK || resLost.Meta.Code != "subagent_lost" || resLost.Meta.State != subagentRunLost {
 			t.Fatalf("lost meta = %+v", resLost.Meta)
 		}
-		v2Lost, err := tools.Render(tools.ResultFormatV2, "c_lost", resLost)
+		v2Lost, err := tools.Render(resLost)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -378,7 +378,7 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if res.Meta.OK || res.Meta.Code != "subagent_failed" || res.Meta.State != subagentRunFailed || res.Meta.Status != tools.StatusError {
 			t.Fatalf("meta = %+v", res.Meta)
 		}
-		v2, err := tools.Render(tools.ResultFormatV2, "c_fail", res)
+		v2, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -871,7 +871,7 @@ func TestSubagentResultRemote(t *testing.T) {
 		if !resDone.Meta.OK || resDone.Meta.State != subagentRunDone || resDone.Meta.Status != tools.StatusOK {
 			t.Fatalf("done meta = %+v", resDone.Meta)
 		}
-		v2Done, err := tools.Render(tools.ResultFormatV2, "c_rem", resDone)
+		v2Done, err := tools.Render(resDone)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -896,7 +896,7 @@ func TestSubagentResultRemote(t *testing.T) {
 		if !resStop.Meta.OK || resStop.Meta.State != subagentRunStopped {
 			t.Fatalf("stop meta = %+v", resStop.Meta)
 		}
-		v2Stop, err := tools.Render(tools.ResultFormatV2, "c_rem_stop", resStop)
+		v2Stop, err := tools.Render(resStop)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -911,7 +911,7 @@ func TestSubagentResultRemote(t *testing.T) {
 		if resTo.Meta.OK || resTo.Meta.Code != "subagent_timeout" || resTo.Meta.State != subagentRunTimedOut {
 			t.Fatalf("to meta = %+v", resTo.Meta)
 		}
-		v2To, err := tools.Render(tools.ResultFormatV2, "c_rem_to", resTo)
+		v2To, err := tools.Render(resTo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -925,7 +925,7 @@ func TestSubagentResultRemote(t *testing.T) {
 		if resLost.Meta.OK || resLost.Meta.Code != "remote_lost" || resLost.Meta.State != subagentRunLost {
 			t.Fatalf("lost meta = %+v", resLost.Meta)
 		}
-		v2Lost, err := tools.Render(tools.ResultFormatV2, "c_rem_lost", resLost)
+		v2Lost, err := tools.Render(resLost)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -952,7 +952,7 @@ func TestSubagentResultRemote(t *testing.T) {
 				if res.Meta.OK || res.Meta.Code != tc.wantCode {
 					t.Fatalf("meta = %+v, want %s", res.Meta, tc.wantCode)
 				}
-				v2, err := tools.Render(tools.ResultFormatV2, "c_err", res)
+				v2, err := tools.Render(res)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1071,7 +1071,7 @@ func TestSubagentResultRemote(t *testing.T) {
 				if res.Meta.OK || res.Meta.Code != tc.wantCode {
 					t.Fatalf("meta = %+v, want %s", res.Meta, tc.wantCode)
 				}
-				v2, err := tools.Render(tools.ResultFormatV2, "c_cap", res)
+				v2, err := tools.Render(res)
 				if err != nil {
 					t.Fatal(err)
 				}

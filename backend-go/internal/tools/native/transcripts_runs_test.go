@@ -343,7 +343,7 @@ func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 	}
 	for _, path := range []string{runPath, profilePath} {
 		res, err := reader.ExecuteResult(context.Background(), map[string]any{"path": path}, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
-		result, _ := tools.Render(tools.ResultFormatV2, "c", res)
+		result, _ := tools.Render(res)
 		if err != nil || strings.Contains(result, "invalid_path") || strings.Contains(result, "no_such") {
 			t.Errorf("transcript refused %q: %s (%v)", path, result, err)
 		}

@@ -174,7 +174,7 @@ func failedRunOutput(execution tools.ExecutionContext, run *lazyRun) (json.RawMe
 // renderBatchRefusal is the output and metadata of a batch item that was refused or failed
 // before it produced output of its own, in the call's format.
 func renderBatchRefusal(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, *tools.ToolMeta) {
-	text, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	text, err := tools.Render(res)
 	if err != nil {
 		return json.RawMessage(`""`), &res.Meta
 	}
@@ -241,7 +241,7 @@ func combineLazyRuns(runs []lazyRun) (json.RawMessage, error) {
 		for index := range runs {
 			sections[index] = headings[index] + "\n" + texts[index]
 		}
-		rendered, err := tools.Render(tools.ResultFormatV2, "", tools.Result{Body: strings.Join(sections, "\n\n")})
+		rendered, err := tools.Render(tools.Result{Body: strings.Join(sections, "\n\n")})
 		if err != nil {
 			return nil, err
 		}

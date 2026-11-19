@@ -125,7 +125,7 @@ func TestRequestDraftResultV1AndV2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		outV2, err := tools.Render(tools.ResultFormatV2, "call_1", resV2)
+		outV2, err := tools.Render(resV2)
 		if err != nil || !resV2.Meta.OK || resV2.Meta.Status != tools.StatusOK {
 			t.Fatalf("v2 cancel meta = %+v (err %v)", resV2.Meta, err)
 		}
@@ -141,7 +141,7 @@ func TestRequestDraftResultV1AndV2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		outInv2, err := tools.Render(tools.ResultFormatV2, "call_1", resInv2)
+		outInv2, err := tools.Render(resInv2)
 		if err != nil || resInv2.Meta.OK || resInv2.Meta.Code != "invalid_draft" || resInv2.Meta.Status != tools.StatusInvalidInput {
 			t.Fatalf("v2 invalid_draft = %s (meta %+v, err %v)", outInv2, resInv2.Meta, err)
 		}

@@ -92,11 +92,11 @@ func newBoundClient(t *testing.T, entryURL, workspace, extra string) *remoteClie
 func (c *remoteClient) call(target string, block int64) string {
 	c.t.Helper()
 	res, err := c.message.ExecuteResult(context.Background(), map[string]any{"profile": target, "message": "what is the answer", "block_ms": json.Number(fmt.Sprint(block))},
-		tools.ExecutionContext{CallID: "call", ResultFormat: tools.ResultFormatV2, SessionKey: c.owner})
+		tools.ExecutionContext{CallID: "call", SessionKey: c.owner})
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, "call", res)
+	out, err := tools.Render(res)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -105,11 +105,11 @@ func (c *remoteClient) call(target string, block int64) string {
 
 func (c *remoteClient) asyncCall(arguments map[string]any) string {
 	c.t.Helper()
-	res, err := c.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", ResultFormat: tools.ResultFormatV2, SessionKey: c.owner})
+	res, err := c.async.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: c.owner})
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, "async", res)
+	out, err := tools.Render(res)
 	if err != nil {
 		c.t.Fatal(err)
 	}

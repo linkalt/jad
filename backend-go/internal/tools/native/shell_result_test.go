@@ -42,11 +42,11 @@ func TestBashExecutionResultUIMeta(t *testing.T) {
 			}
 			bare := res
 			bare.Meta = tools.ToolMeta{V: 1}
-			got, err := tools.Render(tools.ResultFormatV2, "call-1", res)
+			got, err := tools.Render(res)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := tools.Render(tools.ResultFormatV2, "call-1", bare)
+			want, err := tools.Render(bare)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -503,7 +503,7 @@ func TestBashExecutionResultUnit(t *testing.T) {
 
 			res := bashExecutionResult(tc.timeoutMs, tc.child, tc.spill, tc.answer, tc.program)
 
-			gotV2, err := tools.Render(tools.ResultFormatV2, "call-1", res)
+			gotV2, err := tools.Render(res)
 			if err != nil {
 				t.Fatalf("Render(V2) error = %v", err)
 			}
@@ -546,7 +546,7 @@ func TestSandboxTempErrorResult(t *testing.T) {
 	if !reflect.DeepEqual(res.Meta, wantMeta) {
 		t.Fatalf("Meta = %+v, want %+v", res.Meta, wantMeta)
 	}
-	gotV2, err := tools.Render(tools.ResultFormatV2, "call-tmp", res)
+	gotV2, err := tools.Render(res)
 	if err != nil {
 		t.Fatalf("Render(V2) error = %v", err)
 	}
@@ -577,7 +577,7 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 			tools.ExecutionContext{CallID: "call-real", WorkspaceRoot: root, SessionDir: root},
 		)
 
-		gotV2, err := tools.Render(tools.ResultFormatV2, "call-real", res.result)
+		gotV2, err := tools.Render(res.result)
 		if err != nil {
 			t.Fatalf("Render(V2) error = %v", err)
 		}
@@ -606,7 +606,7 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 			tools.ExecutionContext{CallID: "call-missing", WorkspaceRoot: root, SessionDir: root},
 		)
 
-		gotV2, err := tools.Render(tools.ResultFormatV2, "call-missing", res.result)
+		gotV2, err := tools.Render(res.result)
 		if err != nil {
 			t.Fatalf("Render(V2) error = %v", err)
 		}
@@ -639,7 +639,7 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 			tools.ExecutionContext{CallID: "call-file", WorkspaceRoot: root, SessionDir: root},
 		)
 
-		gotV2, err := tools.Render(tools.ResultFormatV2, "call-file", res.result)
+		gotV2, err := tools.Render(res.result)
 		if err != nil {
 			t.Fatalf("Render(V2) error = %v", err)
 		}
@@ -676,7 +676,7 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 			tools.ExecutionContext{CallID: "call-spill-refuse", WorkspaceRoot: root, SessionDir: root},
 		)
 
-		gotV2, err := tools.Render(tools.ResultFormatV2, "call-spill-refuse", res.result)
+		gotV2, err := tools.Render(res.result)
 		if err != nil {
 			t.Fatalf("Render(V2) error = %v", err)
 		}

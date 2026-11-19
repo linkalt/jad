@@ -153,7 +153,7 @@ func TestAToolSmithStandbyIsNotSharedAcrossRunsOnDifferentModels(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+		result, err := tools.Render(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +188,7 @@ func TestToolSmithScriptHidesTheCallsRunKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	result, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestHookCommandsHideTheCallsRunKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "c1", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestHookCommandsHideTheCallsRunKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err = tools.Render(tools.ResultFormatV2, "c2", res)
+	output, err = tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

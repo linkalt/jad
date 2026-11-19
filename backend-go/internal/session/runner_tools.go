@@ -196,7 +196,7 @@ func appendToolOutputs(store *transcript.TurnStore, calls, completed []json.RawM
 // missingToolOutput is the failure result of a call that has no output of its own, with the
 // tool metadata of that failure.
 func missingToolOutput(callID, errorCode, summary string) (json.RawMessage, *tools.ToolMeta, error) {
-	result, err := tools.Render(tools.ResultFormatV2, callID, tools.ExecutionErrorResult(callID, tools.StatusError, errorCode, summary))
+	result, err := tools.Render(tools.ExecutionErrorResult(callID, tools.StatusError, errorCode, summary))
 	if err != nil {
 		return nil, nil, fmt.Errorf("render missing native tool output: %w", err)
 	}

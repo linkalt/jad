@@ -225,7 +225,7 @@ func TestNativeTaskBatchRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatalf("direct ops %v error = %v", ops, err)
 		}
-		output, err := tools.Render(tools.ResultFormatV2, callID, res)
+		output, err := tools.Render(res)
 		if err != nil || v2HeadOf(t, output)["error"] != "invalid_batch" {
 			t.Errorf("direct ops %v = %q, error %v", ops, output, err)
 		}

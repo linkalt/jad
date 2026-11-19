@@ -80,7 +80,7 @@ func BenchmarkTranscriptReadWarmNative(b *testing.B) {
 			for b.Loop() {
 				if res, err := tool.ExecuteResult(context.Background(), map[string]any{}, execution); err != nil {
 					b.Fatalf("transcript: %v", err)
-				} else if out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res); err != nil || out == "" {
+				} else if out, err := tools.Render(res); err != nil || out == "" {
 					b.Fatalf("transcript: %v %q", err, out)
 				}
 			}
@@ -118,7 +118,7 @@ func TestTranscriptOutputSizesReport(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s %s: %v", name, page, err)
 				}
-				out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+				out, err := tools.Render(res)
 				if err != nil || out == "" {
 					t.Fatalf("%s %s: %v %q", name, page, err, out)
 				}

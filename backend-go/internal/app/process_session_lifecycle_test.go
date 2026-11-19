@@ -95,13 +95,13 @@ func (p processHandleFixture) start(t *testing.T, sessionKey, command string) ha
 	pidFile := filepath.Join(p.storage, fmt.Sprintf("pid-%d", time.Now().UnixNano()))
 	code := fmt.Sprintf("echo $$ > %q; exec bash -c %q", pidFile, command)
 	arguments := p.exec.NormalizeArguments(map[string]any{"code": code, "block_ms": json.Number("0")})
-	execution := tools.ExecutionContext{CallID: "c", ResultFormat: tools.ResultFormatV2, WorkspaceRoot: p.f.cwd, SessionDir: p.storage, SessionKey: sessionKey}
+	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: p.f.cwd, SessionDir: p.storage, SessionKey: sessionKey}
 	res, err := p.exec.ExecuteResult(context.Background(), arguments, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Meta.V = 1
-	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,11 +168,11 @@ func (p processHandleFixture) stop(h handle) {
 func (p processHandleFixture) wait(t *testing.T, owner string) string {
 	t.Helper()
 	res, err := p.async.ExecuteResult(context.Background(), map[string]any{"action": "wait", "wait_ms": json.Number("0")},
-		tools.ExecutionContext{CallID: "w", ResultFormat: tools.ResultFormatV2, WorkspaceRoot: p.f.cwd, SessionKey: owner})
+		tools.ExecutionContext{CallID: "w", WorkspaceRoot: p.f.cwd, SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, "w", res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

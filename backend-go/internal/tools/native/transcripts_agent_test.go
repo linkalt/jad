@@ -290,7 +290,7 @@ func TestAgentTranscriptsHeadNextAndWarnCodes(t *testing.T) {
 		skipped:   3,
 		notes:     []string{"this profile has no sub-agent storage"},
 	})
-	rendered, err := tools.Render(tools.ResultFormatV2, "c", renderedRes)
+	rendered, err := tools.Render(renderedRes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestAgentTranscriptsErrorAllowlistAndStripsPaths(t *testing.T) {
 		tools.Information{Key: "available", Value: filepath.Join(f.dir, "leaked")},
 		tools.Information{Key: "valid", Value: "sessions"},
 	)
-	out, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, failRes)
+	out, err := tools.Render(failRes)
 	if err != nil {
 		t.Fatal(err)
 	}

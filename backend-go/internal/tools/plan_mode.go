@@ -31,12 +31,7 @@ func (c *Catalog) PlanMode(allow []string) (*Catalog, error) {
 			kept = append(kept, planModeCalls(tool))
 		}
 	}
-	planned, err := NewCatalog(kept)
-	if err != nil {
-		return nil, err
-	}
-	planned.resultFormat = c.resultFormat
-	return planned, nil
+	return NewCatalog(kept)
 }
 
 // Only returns the catalog narrowed to the tools the entries cover (tools.allow entries:
@@ -53,22 +48,11 @@ func (c *Catalog) Only(entries []string) (*Catalog, error) {
 			kept = append(kept, tool)
 		}
 	}
-	narrowed, err := NewCatalog(kept)
-	if err != nil {
-		return nil, err
-	}
-	narrowed.resultFormat = c.resultFormat
-	return narrowed, nil
+	return NewCatalog(kept)
 }
 
 // planModeCalls marks every call of tool as a plan-mode call.
 func planModeCalls(tool Tool) Tool {
-	if execute := tool.Execute; execute != nil {
-		tool.Execute = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (string, error) {
-			execution.PlanMode = true
-			return execute(ctx, arguments, execution)
-		}
-	}
 	if execute := tool.ExecuteResult; execute != nil {
 		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (Result, error) {
 			execution.PlanMode = true
@@ -110,18 +94,6 @@ func planModeGuard(tool Tool) Tool {
 		res.Msg = summary
 		return res, true
 	}
-	if execute := tool.Execute; execute != nil {
-		tool.Execute = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (string, error) {
-			if res, refused := refusalResult(arguments, execution); refused {
-				if execution.MetaSink != nil {
-					*execution.MetaSink = res.Meta
-				}
-				return Render(execution.ResultFormat, execution.CallID, res)
-			}
-			execution.PlanGuarded = true
-			return execute(ctx, arguments, execution)
-		}
-	}
 	if execute := tool.ExecuteResult; execute != nil {
 		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution ExecutionContext) (Result, error) {
 			if res, refused := refusalResult(arguments, execution); refused {
@@ -137,7 +109,7 @@ func planModeGuard(tool Tool) Tool {
 				if execution.MetaSink != nil {
 					*execution.MetaSink = res.Meta
 				}
-				text, err := Render(execution.ResultFormat, execution.CallID, res)
+				text, err := Render(res)
 				if err != nil {
 					return nil, err
 				}

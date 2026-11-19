@@ -62,7 +62,7 @@ func (r *assetsRig) direct(t *testing.T, arguments string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, execution.CallID, result)
+	output, err := tools.Render(result)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -95,7 +95,7 @@ func callTool(t *testing.T, tool tools.Tool, root string, arguments map[string]a
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "c", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestHooksRespectTheAgentPathScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "c", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestHooksStopARunningCheckWhenTheRunIsCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "c", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

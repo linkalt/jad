@@ -386,7 +386,7 @@ func TestAsyncResultErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rendered, err := tools.Render(tools.ResultFormatV2, "c", res)
+	rendered, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

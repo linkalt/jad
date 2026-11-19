@@ -49,7 +49,7 @@ func TestRequestDraftToolRendersUpdatedAnswerAndReportsChangedPaths(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestRequestDraftToolHeadlessTimeoutAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := tools.Render(tools.ResultFormatV2, "", res)
+	result, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func requestDraftOutput(t *testing.T, raw string, arguments map[string]any, poli
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

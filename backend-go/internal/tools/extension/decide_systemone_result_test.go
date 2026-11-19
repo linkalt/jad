@@ -138,7 +138,7 @@ func TestDecideSystemoneTimeoutAndCancelV2(t *testing.T) {
 	if err != nil || result.Error != "cancelled" || result.Retry || result.Msg != "" {
 		t.Fatalf("cancel %+v err %v", result, err)
 	}
-	if text, _ := tools.Render(tools.ResultFormatV2, "c", result); text != "{\"error\":\"cancelled\"}\n" {
+	if text, _ := tools.Render(result); text != "{\"error\":\"cancelled\"}\n" {
 		t.Fatalf("v2 %q", text)
 	}
 
@@ -148,7 +148,7 @@ func TestDecideSystemoneTimeoutAndCancelV2(t *testing.T) {
 	if err != nil || result.Error != "timeout" || !result.Retry || result.Msg != "" {
 		t.Fatalf("timeout %+v err %v", result, err)
 	}
-	if text, _ := tools.Render(tools.ResultFormatV2, "c", result); text != "{\"error\":\"timeout\",\"retry\":true}\n" {
+	if text, _ := tools.Render(result); text != "{\"error\":\"timeout\",\"retry\":true}\n" {
 		t.Fatalf("v2 %q", text)
 	}
 }

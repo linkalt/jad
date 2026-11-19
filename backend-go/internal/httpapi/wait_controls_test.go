@@ -231,14 +231,13 @@ func TestWaitControlsPublishMessagesLatestReplyAndReplay(t *testing.T) {
 			args = asyncTool.NormalizeArguments(args)
 		}
 		execCtx := options.ToolExecution
-		execCtx.ResultFormat = tools.ResultFormatV2
 		execCtx.CallID = "call-wait-1"
 		execCtx.SessionKey = owner
 		res1, err := asyncTool.ExecuteResult(ctx, args, execCtx)
 		if err != nil {
 			return session.RunResult{}, err
 		}
-		out1, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, res1)
+		out1, err := tools.Render(res1)
 		if err != nil {
 			return session.RunResult{}, err
 		}
@@ -479,14 +478,13 @@ func TestWaitReleaseEmptyMessageAndSettledConflict(t *testing.T) {
 			args = asyncTool.NormalizeArguments(args)
 		}
 		execCtx := options.ToolExecution
-		execCtx.ResultFormat = tools.ResultFormatV2
 		execCtx.CallID = "call-empty-1"
 		execCtx.SessionKey = owner
 		res, err := asyncTool.ExecuteResult(ctx, args, execCtx)
 		if err != nil {
 			return session.RunResult{}, err
 		}
-		out, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, res)
+		out, err := tools.Render(res)
 		if err != nil {
 			return session.RunResult{}, err
 		}
@@ -867,7 +865,6 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 	allowFinish := make(chan struct{})
 	runner := runnerFunc(func(ctx context.Context, _ json.RawMessage, options session.RunOptions) (session.RunResult, error) {
 		execCtx := options.ToolExecution
-		execCtx.ResultFormat = tools.ResultFormatV2
 		execCtx.SessionKey = owner
 		wc := execCtx.WaitControl
 		if wc == nil {
@@ -880,7 +877,7 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		res1, err := asyncTool.ExecuteResult(ctx, args1, execCtx)
 		var out1 string
 		if err == nil {
-			out1, err = tools.Render(tools.ResultFormatV2, execCtx.CallID, res1)
+			out1, err = tools.Render(res1)
 		}
 		if err != nil || !strings.Contains(out1, `"user":"Question 1"`) {
 			return session.RunResult{}, fmt.Errorf("turn 1 wait failed: err=%v out=%s", err, out1)
@@ -895,7 +892,7 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		res2, err := asyncTool.ExecuteResult(ctx, args2, execCtx)
 		var out2 string
 		if err == nil {
-			out2, err = tools.Render(tools.ResultFormatV2, execCtx.CallID, res2)
+			out2, err = tools.Render(res2)
 		}
 		if err != nil || !strings.Contains(out2, `"user":"Follow-up 2"`) {
 			return session.RunResult{}, fmt.Errorf("turn 2 wait failed: err=%v out=%s", err, out2)
@@ -907,7 +904,7 @@ func TestWaitControlsMultiTurnAndSteerContinuity(t *testing.T) {
 		res3, err := asyncTool.ExecuteResult(ctx, args3, execCtx)
 		var out3 string
 		if err == nil {
-			out3, err = tools.Render(tools.ResultFormatV2, execCtx.CallID, res3)
+			out3, err = tools.Render(res3)
 		}
 		if err != nil || !strings.Contains(out3, `"user":"Follow-up 3"`) {
 			return session.RunResult{}, fmt.Errorf("turn 3 wait failed: err=%v out=%s", err, out3)

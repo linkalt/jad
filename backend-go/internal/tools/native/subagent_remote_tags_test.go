@@ -137,7 +137,7 @@ func (f *remoteSubagentFixture) callMeta(t *testing.T, arguments map[string]any)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

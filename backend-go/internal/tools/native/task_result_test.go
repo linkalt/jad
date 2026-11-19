@@ -403,7 +403,7 @@ func TestTaskResultBatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		outTooMany, err := tools.Render(tools.ResultFormatV2, "c1", resTooMany)
+		outTooMany, err := tools.Render(resTooMany)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -50,7 +50,7 @@ func takeStandbyFor(t *testing.T, settings sessionfs.NativeExecSettings, root st
 	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, PlanMode: planMode}
 	plan, problemRes, ok := planExec(map[string]any{"lang": "python", "code": "1"}, settings, execution)
 	if !ok {
-		problem, _ := tools.Render(tools.ResultFormatV2, execution.CallID, problemRes)
+		problem, _ := tools.Render(problemRes)
 		t.Fatal(problem)
 	}
 	if process := takeExecStandby(plan, settings, "", execution, planMode, ".", nil, nil, nil); process != nil {

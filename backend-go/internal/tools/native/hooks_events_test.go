@@ -49,7 +49,7 @@ func runEventTool(t *testing.T, tool tools.Tool, root string, arguments map[stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV2, "c1", res)
+	output, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,11 +20,11 @@ func renderIgnoresUIMeta(t *testing.T, callID string, res tools.Result) {
 	bare.Meta.Summary, bare.Meta.MS, bare.Meta.Agent, bare.Meta.Transcript = "", 0, "", ""
 	bare.Meta.CallerTranscript, bare.Meta.Model, bare.Meta.Truncated, bare.Meta.Tags = "", "", false, nil
 	bare.Meta.Ref, bare.Meta.RefTranscript, bare.Meta.Conversation = "", "", nil
-	got, err := tools.Render(tools.ResultFormatV2, callID, res)
+	got, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := tools.Render(tools.ResultFormatV2, callID, bare)
+	want, err := tools.Render(bare)
 	if err != nil {
 		t.Fatal(err)
 	}

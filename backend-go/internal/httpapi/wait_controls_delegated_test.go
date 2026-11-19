@@ -50,14 +50,13 @@ func asyncWaitCall(ctx context.Context, asyncTool tools.Tool, options session.Ru
 		args = asyncTool.NormalizeArguments(args)
 	}
 	execution := options.ToolExecution
-	execution.ResultFormat = tools.ResultFormatV2
 	execution.CallID = callID
 	execution.SessionKey = owner
 	res, err := asyncTool.ExecuteResult(ctx, args, execution)
 	if err != nil {
 		return "", err
 	}
-	return tools.Render(tools.ResultFormatV2, callID, res)
+	return tools.Render(res)
 }
 
 // streamWaitControls attaches to a profile's run stream and sends every wait_controls state on it.

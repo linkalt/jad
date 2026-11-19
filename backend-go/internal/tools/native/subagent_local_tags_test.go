@@ -172,7 +172,7 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 				t.Fatalf("terminal = %+v", view)
 			}
 			res := (&subagentTool{}).renderRun("call", view, "")
-			output, err := tools.Render(tools.ResultFormatV2, "call", res)
+			output, err := tools.Render(res)
 			if err != nil || !reflect.DeepEqual(res.Meta.Tags, []string{"task"}) || strings.Contains(output, "tags") {
 				t.Fatalf("render = %q (%+v) %v", output, res.Meta, err)
 			}
@@ -209,13 +209,13 @@ func TestSubagentLocalTagsRendering(t *testing.T) {
 		for _, text := range []string{"answer", ""} {
 			plain := subagentRunView{state: state, agent: "explore", result: SubagentResult{Text: text}, dir: "/transcript", resumedFrom: "source", sandbox: "box", cut: true, resultMax: 1}
 			beforeRes := (&subagentTool{}).renderRun("call", plain, "")
-			before, err := tools.Render(tools.ResultFormatV2, "call", beforeRes)
+			before, err := tools.Render(beforeRes)
 			if err != nil {
 				t.Fatal(err)
 			}
 			plain.tags = tags
 			afterRes := (&subagentTool{}).renderRun("call", plain, "")
-			after, err := tools.Render(tools.ResultFormatV2, "call", afterRes)
+			after, err := tools.Render(afterRes)
 			if err != nil {
 				t.Fatal(err)
 			}
