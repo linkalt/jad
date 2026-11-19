@@ -1208,6 +1208,7 @@ func expandMCPWildcard(agent, entry, serverPrefix string, byID map[string]tools.
 // that sends an empty string for "the default" is not rejected, and a blank task as a
 // request for the agent list. A negative block is no block.
 func normalizeSubagentArguments(arguments map[string]any) map[string]any {
+	arguments = tools.CloneArguments(arguments)
 	normalizeSubagentTags(arguments)
 	for _, key := range []string{"task", "agent", "resume", "model", "sandbox"} {
 		value, ok := arguments[key].(string)
@@ -1220,9 +1221,7 @@ func normalizeSubagentArguments(arguments map[string]any) map[string]any {
 			arguments[key] = trimmed
 		}
 	}
-	if block, ok := safeInteger(arguments["block_ms"]); ok && block < 0 {
-		arguments["block_ms"] = json.Number("0")
-	}
+	tools.NormalizeIntMin(arguments, "block_ms", 0)
 	return arguments
 }
 

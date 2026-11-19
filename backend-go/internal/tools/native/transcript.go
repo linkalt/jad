@@ -114,6 +114,17 @@ func newAgentTranscriptTool(settings sessionfs.NativeTranscriptSettings, own Tra
 	return newTranscriptTool(settings, own, profiles, runs, remoteReader{}, agentTranscriptOutput{responseMaxBytes: settings.ResponseMaxBytes})
 }
 
+// normalizeTranscriptArguments spells source, role and part as their enum values and reads
+// context as an integer, raised to the schema minimum of 0.
+func normalizeTranscriptArguments(arguments map[string]any) map[string]any {
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeEnum(normalized, "source", "")
+	tools.NormalizeEnum(normalized, "role", "")
+	tools.NormalizeEnum(normalized, "part", "")
+	tools.NormalizeIntMin(normalized, "context", 0)
+	return normalized
+}
+
 func newTranscriptTool(settings sessionfs.NativeTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, runs *SubagentManager, remotes remoteReader, output transcriptOutput) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(transcriptInputSchema)
 	if err != nil {
@@ -138,6 +149,7 @@ func newTranscriptTool(settings sessionfs.NativeTranscriptSettings, own Transcri
 		Validator:          validator,
 		ReadOnly:           true,
 		RejectedProperties: transcriptRejectedProperties,
+		NormalizeArguments: normalizeTranscriptArguments,
 		ExampleOperation:   json.RawMessage(`{"turns":"-2"}`),
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil

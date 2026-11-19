@@ -43,11 +43,24 @@ func NewLSPTool(settings sessionfs.NativeLSPSettings) (tools.Tool, error) {
 	return tools.Tool{
 		Definition: tools.Definition{ID: lspToolID, Source: "extension", Name: "lsp", Description: lspDescription, InputSchema: append(json.RawMessage(nil), lspInputSchema...)},
 		Validator:  validator, ReadOnly: true, LeafBudget: true,
-		ExampleOperation: json.RawMessage(`{"action":"definition","path":"main.go","line":12,"symbol":"Run"}`),
+		NormalizeArguments: normalizeLSPArguments,
+		ExampleOperation:   json.RawMessage(`{"action":"definition","path":"main.go","line":12,"symbol":"Run"}`),
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeLSP(ctx, arguments, settings, execution)
 		},
 	}, nil
+}
+
+// normalizeLSPArguments folds operation/op into action, spells the action as its enum value
+// and reads line and column given as decimal strings. line and column are not clamped: a value
+// below 1 still fails the schema.
+func normalizeLSPArguments(arguments map[string]any) map[string]any {
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
+	tools.NormalizeEnum(normalized, "action", "_")
+	tools.NormalizeInt(normalized, "line")
+	tools.NormalizeInt(normalized, "column")
+	return normalized
 }
 
 type lspArgs struct {

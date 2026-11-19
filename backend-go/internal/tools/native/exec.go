@@ -226,18 +226,13 @@ var execRejectedProperties = map[string]string{
 // normalizeExecArguments repairs what a model gets wrong without changing the intent: a
 // null or blank lang means "not given", and block_ms is clamped.
 func normalizeExecArguments(arguments map[string]any, defaultLang string) map[string]any {
-	normalized := make(map[string]any, len(arguments))
-	for key, value := range arguments {
-		normalized[key] = value
-	}
+	normalized := tools.CloneArguments(arguments)
 	if value, has := normalized["lang"]; has && value == nil {
 		// A model that fills an optional field with null means "not given".
 		delete(normalized, "lang")
 	}
 	foldExecCommandAlias(normalized)
-	if block, ok := safeInteger(normalized["block_ms"]); ok {
-		normalized["block_ms"] = json.Number(fmt.Sprint(max(block, 0)))
-	}
+	tools.NormalizeIntMin(normalized, "block_ms", 0)
 	if lang, ok := normalized["lang"].(string); ok {
 		// A blank language is "not given" too.
 		if lang = trimJSSpace(lang); lang == "" {

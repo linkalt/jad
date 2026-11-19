@@ -3,6 +3,7 @@ package extension
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -172,5 +173,50 @@ func TestWebSearchCallCannotWidenTheAllowedDomains(t *testing.T) {
 	output := callWebSearch(t, settings, map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": "q", "allowed_domains": []any{"evil.example"}})
 	if !strings.Contains(output, "invalid_input") || !strings.Contains(output, "go.dev") {
 		t.Fatalf("output:\n%s", output)
+	}
+}
+
+// The catalog reads max_results given as a decimal string and raises one below 1 to 1; a value
+// that is no integer reaches the schema as it was.
+func TestWebSearchNormalizesMaxResults(t *testing.T) {
+	tool, err := newWebSearchTool(webSearchSettings(sessionfs.WebSearchProviderBrave, "http://127.0.0.1:1"), func(string) string { return "" }, &http.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen map[string]any
+	tool.ExecuteResult = func(_ context.Context, arguments map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+		seen = arguments
+		return tools.Result{Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
+	}
+	catalog, err := tools.NewCatalog([]tools.Tool{tool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		arguments string
+		want      any // nil: refused by the schema
+	}{
+		{`{"query":"x","max_results":"3"}`, json.Number("3")},
+		{`{"query":"x","max_results":3}`, json.Number("3")},
+		{`{"query":"x","max_results":"0"}`, json.Number("1")},
+		{`{"query":"x","max_results":"-2"}`, json.Number("1")},
+		{`{"query":"x","max_results":-2}`, json.Number("1")},
+		{`{"query":"x","max_results":"abc"}`, nil},
+		{`{"query":"x","max_results":"1.5"}`, nil},
+	} {
+		seen = nil
+		call, _ := json.Marshal(map[string]any{"type": "function_call", "call_id": "c1", "name": "web_search", "arguments": tc.arguments})
+		if _, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{}); err != nil {
+			t.Fatal(err)
+		}
+		if tc.want == nil {
+			if seen != nil {
+				t.Fatalf("%s: accepted as %#v, want refused by the schema", tc.arguments, seen)
+			}
+			continue
+		}
+		if seen == nil || fmt.Sprint(seen["max_results"]) != fmt.Sprint(tc.want) {
+			t.Fatalf("%s: executor saw %#v, want max_results %v", tc.arguments, seen, tc.want)
+		}
 	}
 }

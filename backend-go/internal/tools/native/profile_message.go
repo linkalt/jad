@@ -492,14 +492,8 @@ func profileMessageListText(settings sessionfs.NativeProfileMessageSettings, tar
 // normalizeProfileMessageArguments treats a blank profile or message as absent, so the
 // schema reports it as missing, and trims the profile id.
 func normalizeProfileMessageArguments(arguments map[string]any) map[string]any {
-	if block, ok := safeInteger(arguments["block_ms"]); ok {
-		copied := make(map[string]any, len(arguments))
-		for key, value := range arguments {
-			copied[key] = value
-		}
-		copied["block_ms"] = json.Number(fmt.Sprint(max(block, 0)))
-		arguments = copied
-	}
+	arguments = tools.CloneArguments(arguments)
+	tools.NormalizeIntMin(arguments, "block_ms", 0)
 	for _, key := range []string{"profile", "message", "model", "sandbox"} {
 		value, ok := arguments[key].(string)
 		if !ok {

@@ -51,13 +51,23 @@ func NewProfileActionTool(settings sessionfs.ExtensionProfileActionSettings, pro
 			Description: profileActionDescription,
 			InputSchema: append(json.RawMessage(nil), profileActionInputSchema...),
 		},
-		Validator:        validator,
-		ReadOnly:         false,
-		ExampleOperation: json.RawMessage(`{"action":"compact","path":"profile:dev/reviewer"}`),
+		Validator:          validator,
+		ReadOnly:           false,
+		NormalizeArguments: normalizeProfileActionArguments,
+		ExampleOperation:   json.RawMessage(`{"action":"compact","path":"profile:dev/reviewer"}`),
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},
 	}, nil
+}
+
+// normalizeProfileActionArguments folds operation/op into action and spells the action as its
+// enum value.
+func normalizeProfileActionArguments(arguments map[string]any) map[string]any {
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
+	tools.NormalizeEnum(normalized, "action", "")
+	return normalized
 }
 
 // fail is an error result: the summary is the v1 summary and, in v2, the one-line message.

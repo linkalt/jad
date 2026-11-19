@@ -85,17 +85,10 @@ func NewToolSmithTool(settings sessionfs.NativeToolSmithSettings, apiKeyEnv stri
 	}, nil
 }
 
-// normalizeToolSmithArguments turns a negative or fractional block_ms into a valid one.
+// normalizeToolSmithArguments reads block_ms given as a decimal string and raises a negative one to 0.
 func normalizeToolSmithArguments(arguments map[string]any) map[string]any {
-	block, ok := safeInteger(arguments["block_ms"])
-	if !ok {
-		return arguments
-	}
-	normalized := make(map[string]any, len(arguments))
-	for key, value := range arguments {
-		normalized[key] = value
-	}
-	normalized["block_ms"] = json.Number(fmt.Sprint(max(block, 0)))
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeIntMin(normalized, "block_ms", 0)
 	return normalized
 }
 

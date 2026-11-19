@@ -49,6 +49,13 @@ func NewWebSearchTool(settings sessionfs.ExtensionWebSearchSettings) (tools.Tool
 	return newWebSearchTool(settings, os.Getenv, &http.Client{})
 }
 
+// normalizeWebSearchArguments reads max_results as an integer, raised to the schema minimum of 1.
+func normalizeWebSearchArguments(arguments map[string]any) map[string]any {
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeIntMin(normalized, "max_results", 1)
+	return normalized
+}
+
 func newWebSearchTool(settings sessionfs.ExtensionWebSearchSettings, environment func(string) string, client *http.Client) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(WebSearchInputSchema)
 	if err != nil {
@@ -62,10 +69,11 @@ func newWebSearchTool(settings sessionfs.ExtensionWebSearchSettings, environment
 			Description: "Search the web and get result titles, URLs and snippets. Use fetch to read a result.",
 			InputSchema: append(json.RawMessage(nil), WebSearchInputSchema...),
 		},
-		Validator:        validator,
-		ReadOnly:         true,
-		ExampleOperation: json.RawMessage(`{"query":"golang context cancellation"}`),
-		LeafBudget:       true,
+		Validator:          validator,
+		ReadOnly:           true,
+		NormalizeArguments: normalizeWebSearchArguments,
+		ExampleOperation:   json.RawMessage(`{"query":"golang context cancellation"}`),
+		LeafBudget:         true,
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
 			return executeWebSearch(ctx, arguments, settings, environment, client), nil
 		},

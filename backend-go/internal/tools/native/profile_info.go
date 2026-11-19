@@ -50,6 +50,15 @@ type profileInfoTool struct {
 // NewProfileInfoTool constructs extension.profile_info. profiles and actions may be nil: a listing
 // then shows nothing and the other sections answer that profiles are unavailable. subagent may be
 // nil: no agent is then found.
+// normalizeProfileInfoArguments spells section as its enum value and reads limit as an integer,
+// raised to the schema minimum of 1.
+func normalizeProfileInfoArguments(arguments map[string]any) map[string]any {
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeEnum(normalized, "section", "")
+	tools.NormalizeIntMin(normalized, "limit", 1)
+	return normalized
+}
+
 func NewProfileInfoTool(settings sessionfs.ExtensionProfileInfoSettings, profiles TranscriptProfiles, actions ProfileActions, names []string, directory *remote.Directory, subagent *sessionfs.NativeSubagentSettings, sessionDeny []string) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(profileInfoInputSchema)
 	if err != nil {
@@ -64,9 +73,10 @@ func NewProfileInfoTool(settings sessionfs.ExtensionProfileInfoSettings, profile
 			Description: profileInfoDescription,
 			InputSchema: append(json.RawMessage(nil), profileInfoInputSchema...),
 		},
-		Validator:        validator,
-		ReadOnly:         true,
-		ExampleOperation: json.RawMessage(`{}`),
+		Validator:          validator,
+		ReadOnly:           true,
+		NormalizeArguments: normalizeProfileInfoArguments,
+		ExampleOperation:   json.RawMessage(`{}`),
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},

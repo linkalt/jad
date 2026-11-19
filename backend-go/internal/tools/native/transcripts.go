@@ -140,6 +140,15 @@ func newAgentTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own T
 	return newTranscriptsTool(settings, own, profiles, sessions, runs, remoteReader{}, agentTranscriptsOutput{})
 }
 
+// normalizeTranscriptsArguments spells status as its enum value and reads limit as an integer,
+// raised to the schema minimum of 1.
+func normalizeTranscriptsArguments(arguments map[string]any) map[string]any {
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeEnum(normalized, "status", "_")
+	tools.NormalizeIntMin(normalized, "limit", 1)
+	return normalized
+}
+
 func newTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager, remotes remoteReader, output transcriptsOutput) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(transcriptsInputSchema)
 	if err != nil {
@@ -162,9 +171,10 @@ func newTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own Transc
 			Description: transcriptsDescription,
 			InputSchema: append(json.RawMessage(nil), transcriptsInputSchema...),
 		},
-		Validator:        validator,
-		ReadOnly:         true,
-		ExampleOperation: json.RawMessage(`{}`),
+		Validator:          validator,
+		ReadOnly:           true,
+		NormalizeArguments: normalizeTranscriptsArguments,
+		ExampleOperation:   json.RawMessage(`{}`),
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},
