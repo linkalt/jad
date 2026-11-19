@@ -69,6 +69,12 @@ func execContent(result string) string {
 	return result[start:end]
 }
 
+// execBodyV2 is the text of a v2 result after its JSON head line: stdout, then a [stderr] section.
+func execBodyV2(result string) string {
+	_, body, _ := strings.Cut(result, "\n")
+	return body
+}
+
 // execField reads one `key: value` line of the information block, which ends at the first
 // blank line after its header.
 func execField(result, key string) string {
@@ -383,7 +389,21 @@ func itoa(value int) string {
 	return strings.TrimSpace(strings.Join([]string{string(rune('0' + value/10)), string(rune('0' + value%10))}, ""))
 }
 
-func callExecThroughTheCatalog(t *testing.T, root string, settings sessionfs.NativeExecSettings, arguments string) string {
+// callExecThroughTheCatalogV1 is callExecThroughTheCatalogFormat under the v1 result format.
+func callExecThroughTheCatalogV1(t *testing.T, root string, settings sessionfs.NativeExecSettings, arguments string) string {
+	t.Helper()
+	return callExecThroughTheCatalogFormat(t, tools.ResultFormatV1, root, settings, arguments)
+}
+
+// callExecThroughTheCatalogV2 is callExecThroughTheCatalogFormat under the v2 result format.
+func callExecThroughTheCatalogV2(t *testing.T, root string, settings sessionfs.NativeExecSettings, arguments string) string {
+	t.Helper()
+	return callExecThroughTheCatalogFormat(t, tools.ResultFormatV2, root, settings, arguments)
+}
+
+// callExecThroughTheCatalogFormat runs one exec call through a catalog bound to format and
+// returns the rendered output of its function_call_output item.
+func callExecThroughTheCatalogFormat(t *testing.T, format tools.ResultFormat, root string, settings sessionfs.NativeExecSettings, arguments string) string {
 	t.Helper()
 	if settings.Child.Shell == "" {
 		settings.Child = bashTestSettings(t, root)
@@ -396,6 +416,7 @@ func callExecThroughTheCatalog(t *testing.T, root string, settings sessionfs.Nat
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(format)
 	call, err := json.Marshal(map[string]any{"type": "function_call", "call_id": "exec-call", "name": "exec", "arguments": arguments})
 	if err != nil {
 		t.Fatal(err)
@@ -431,16 +452,16 @@ func TestExecThroughTheCatalogAcceptsCodeAlone(t *testing.T) {
 	if err := json.Unmarshal(tool.Definition.InputSchema, &schema); err != nil || len(schema.Required) != 0 {
 		t.Fatalf("required = %v (%v), want none", schema.Required, err)
 	}
-	if got := execContent(callExecThroughTheCatalog(t, root, settings, `{"code":"echo $((6*7))"}`)); !strings.Contains(got, "42") {
+	if got := execContent(callExecThroughTheCatalogV1(t, root, settings, `{"code":"echo $((6*7))"}`)); !strings.Contains(got, "42") {
 		t.Fatalf("code alone through the catalog: %q", got)
 	}
 	// null is "not given" and is repaired before validation, so it costs no retry.
-	if got := execContent(callExecThroughTheCatalog(t, root, settings, `{"lang":null,"code":"echo $((6*7))"}`)); !strings.Contains(got, "42") {
+	if got := execContent(callExecThroughTheCatalogV1(t, root, settings, `{"lang":null,"code":"echo $((6*7))"}`)); !strings.Contains(got, "42") {
 		t.Fatalf("lang null through the catalog: %q", got)
 	}
 	// The configured default, not a hard-coded bash, is what a call without lang runs.
 	settings.DefaultLang = "python"
-	if got := execContent(callExecThroughTheCatalog(t, root, settings, `{"code":"print(6*7)"}`)); !strings.Contains(got, "42") {
+	if got := execContent(callExecThroughTheCatalogV1(t, root, settings, `{"code":"print(6*7)"}`)); !strings.Contains(got, "42") {
 		t.Fatalf("a configured default python through the catalog: %q", got)
 	}
 }
@@ -519,7 +540,7 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 	t.Run("production bash defaults", func(t *testing.T) {
 		settings := builtinExecSettings(t, root)
 		// Exit 1 (grep finding nothing) must be nonzero_exit without language suggestion.
-		grepFail := callExecThroughTheCatalog(t, root, settings, `{"code":"grep -q nope /dev/null"}`)
+		grepFail := callExecThroughTheCatalogV1(t, root, settings, `{"code":"grep -q nope /dev/null"}`)
 		if !strings.Contains(grepFail, `"status":"error"`) || execField(grepFail, "error_code") != "nonzero_exit" || execField(grepFail, "exit_code") != "1" {
 			t.Fatalf("grep = %s", grepFail)
 		}
@@ -527,45 +548,45 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 			t.Fatalf("grep exit 1 carried suggestion %q", got)
 		}
 		// Exit 2 (syntax error) gets suggestion.
-		syntaxFail := callExecThroughTheCatalog(t, root, settings, `{"code":"print(1)"}`)
+		syntaxFail := callExecThroughTheCatalogV1(t, root, settings, `{"code":"print(1)"}`)
 		if execField(syntaxFail, "exit_code") != "2" || !strings.HasPrefix(execField(syntaxFail, "suggestion"), "ran as lang=bash,") {
 			t.Fatalf("syntax error = %s", syntaxFail)
 		}
 		// Exit 127 (command not found) gets both 127 hint and suggestion.
-		notFound := callExecThroughTheCatalog(t, root, settings, `{"code":"const x = 1"}`)
+		notFound := callExecThroughTheCatalogV1(t, root, settings, `{"code":"const x = 1"}`)
 		if execField(notFound, "exit_code") != "127" || execField(notFound, "hint") == "" || !strings.HasPrefix(execField(notFound, "suggestion"), "ran as lang=bash,") {
 			t.Fatalf("127 = %s", notFound)
 		}
 		// Exit 126 gets 126/127 hint without suggestion.
-		permDenied := callExecThroughTheCatalog(t, root, settings, `{"code":"./not-executable"}`)
+		permDenied := callExecThroughTheCatalogV1(t, root, settings, `{"code":"./not-executable"}`)
 		if execField(permDenied, "exit_code") != "126" || execField(permDenied, "hint") == "" || execField(permDenied, "suggestion") != "" {
 			t.Fatalf("126 = %s", permDenied)
 		}
 		// Success carries no suggestion.
-		if ok := callExecThroughTheCatalog(t, root, settings, `{"code":"echo ok"}`); !strings.Contains(ok, `"status":"ok"`) || execField(ok, "suggestion") != "" {
+		if ok := callExecThroughTheCatalogV1(t, root, settings, `{"code":"echo ok"}`); !strings.Contains(ok, `"status":"ok"`) || execField(ok, "suggestion") != "" {
 			t.Fatalf("ok = %s", ok)
 		}
 		// Default alias ("shell") and explicit canonical name ("bash") keep the same gating.
-		aliasMatch := callExecThroughTheCatalog(t, root, settings, `{"lang":"shell","code":"print(1)"}`)
+		aliasMatch := callExecThroughTheCatalogV1(t, root, settings, `{"lang":"shell","code":"print(1)"}`)
 		if !strings.HasPrefix(execField(aliasMatch, "suggestion"), "ran as lang=bash,") {
 			t.Fatalf("alias match = %s", aliasMatch)
 		}
-		aliasNoMatch := callExecThroughTheCatalog(t, root, settings, `{"lang":"shell","code":"grep -q nope /dev/null"}`)
+		aliasNoMatch := callExecThroughTheCatalogV1(t, root, settings, `{"lang":"shell","code":"grep -q nope /dev/null"}`)
 		if execField(aliasNoMatch, "exit_code") != "1" || execField(aliasNoMatch, "suggestion") != "" {
 			t.Fatalf("alias nonmatch = %s", aliasNoMatch)
 		}
-		explicitMatch := callExecThroughTheCatalog(t, root, settings, `{"lang":"bash","code":"print(1)"}`)
+		explicitMatch := callExecThroughTheCatalogV1(t, root, settings, `{"lang":"bash","code":"print(1)"}`)
 		if !strings.HasPrefix(execField(explicitMatch, "suggestion"), "ran as lang=bash,") {
 			t.Fatalf("explicit default match = %s", explicitMatch)
 		}
 		// Non-default language gets no suggestion even on its own mismatch exit code.
-		nonDefault := callExecThroughTheCatalog(t, root, settings, `{"lang":"python","code":"echo hello"}`)
+		nonDefault := callExecThroughTheCatalogV1(t, root, settings, `{"lang":"python","code":"echo hello"}`)
 		if execField(nonDefault, "exit_code") != "1" || execField(nonDefault, "suggestion") != "" {
 			t.Fatalf("non-default = %s", nonDefault)
 		}
 		// Non-default bash with exit 127 still keeps the 126/127 hint without suggestion.
 		pyDefault := builtinExecSettingsWithDefault(t, root, "python")
-		bash127 := callExecThroughTheCatalog(t, root, pyDefault, `{"lang":"bash","code":"const x = 1"}`)
+		bash127 := callExecThroughTheCatalogV1(t, root, pyDefault, `{"lang":"bash","code":"const x = 1"}`)
 		if execField(bash127, "exit_code") != "127" || execField(bash127, "hint") == "" || execField(bash127, "suggestion") != "" {
 			t.Fatalf("non-default bash 127 = %s", bash127)
 		}
@@ -577,7 +598,7 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 				"bash": map[string]any{"argv": []any{"bash", "-c", "{code}", "exec"}},
 			},
 		})
-		res := callExecThroughTheCatalog(t, root, settings, `{"code":"grep -q nope /dev/null"}`)
+		res := callExecThroughTheCatalogV1(t, root, settings, `{"code":"grep -q nope /dev/null"}`)
 		if execField(res, "exit_code") != "1" || !strings.HasPrefix(execField(res, "suggestion"), "ran as lang=bash,") {
 			t.Fatalf("replacement without key = %s", res)
 		}
@@ -589,7 +610,7 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 				"bash": map[string]any{"argv": []any{"bash", "-c", "{code}", "exec"}, "lang_mismatch_exit_codes": nil},
 			},
 		})
-		res := callExecThroughTheCatalog(t, root, settings, `{"code":"grep -q nope /dev/null"}`)
+		res := callExecThroughTheCatalogV1(t, root, settings, `{"code":"grep -q nope /dev/null"}`)
 		if execField(res, "exit_code") != "1" || !strings.HasPrefix(execField(res, "suggestion"), "ran as lang=bash,") {
 			t.Fatalf("explicit null = %s", res)
 		}
@@ -601,11 +622,11 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 				"bash": map[string]any{"argv": []any{"bash", "-c", "{code}", "exec"}, "lang_mismatch_exit_codes": []any{}},
 			},
 		})
-		syntaxFail := callExecThroughTheCatalog(t, root, settings, `{"code":"print(1)"}`)
+		syntaxFail := callExecThroughTheCatalogV1(t, root, settings, `{"code":"print(1)"}`)
 		if execField(syntaxFail, "exit_code") != "2" || execField(syntaxFail, "suggestion") != "" {
 			t.Fatalf("empty list exit 2 = %s", syntaxFail)
 		}
-		notFound := callExecThroughTheCatalog(t, root, settings, `{"code":"const x = 1"}`)
+		notFound := callExecThroughTheCatalogV1(t, root, settings, `{"code":"const x = 1"}`)
 		if execField(notFound, "exit_code") != "127" || execField(notFound, "hint") == "" || execField(notFound, "suggestion") != "" {
 			t.Fatalf("empty list exit 127 = %s", notFound)
 		}
@@ -618,13 +639,13 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 			},
 		})
 		for _, code := range []string{"exit 3", "exit 7"} {
-			res := callExecThroughTheCatalog(t, root, settings, `{"code":"`+code+`"}`)
+			res := callExecThroughTheCatalogV1(t, root, settings, `{"code":"`+code+`"}`)
 			if !strings.HasPrefix(execField(res, "suggestion"), "ran as lang=bash,") {
 				t.Fatalf("%s = %s", code, res)
 			}
 		}
 		for _, code := range []string{"exit 1", "exit 2"} {
-			res := callExecThroughTheCatalog(t, root, settings, `{"code":"`+code+`"}`)
+			res := callExecThroughTheCatalogV1(t, root, settings, `{"code":"`+code+`"}`)
 			if execField(res, "suggestion") != "" {
 				t.Fatalf("%s unexpectedly advised: %s", code, res)
 			}
@@ -649,14 +670,14 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 		isolateStandbyPool(t)
 		settings := builtinExecSettingsWithDefault(t, root, "python")
 		// Warm python standby first, then test matching exit 1 and non-matching exit 2.
-		if warm := callExecThroughTheCatalog(t, root, settings, `{"code":"print('ok')"}`); !strings.Contains(warm, `"status":"ok"`) {
+		if warm := callExecThroughTheCatalogV1(t, root, settings, `{"code":"print('ok')"}`); !strings.Contains(warm, `"status":"ok"`) {
 			t.Fatalf("warm = %s", warm)
 		}
-		match := callExecThroughTheCatalog(t, root, settings, `{"code":"echo hello"}`)
+		match := callExecThroughTheCatalogV1(t, root, settings, `{"code":"echo hello"}`)
 		if execField(match, "exit_code") != "1" || !strings.HasPrefix(execField(match, "suggestion"), "ran as lang=python,") {
 			t.Fatalf("standby match = %s", match)
 		}
-		nonMatch := callExecThroughTheCatalog(t, root, settings, `{"code":"raise SystemExit(2)"}`)
+		nonMatch := callExecThroughTheCatalogV1(t, root, settings, `{"code":"raise SystemExit(2)"}`)
 		if execField(nonMatch, "exit_code") != "2" || execField(nonMatch, "suggestion") != "" {
 			t.Fatalf("standby nonmatch = %s", nonMatch)
 		}
@@ -681,12 +702,12 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 		runAsync := func(code string) string {
 			out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(map[string]any{
 				"code": code, "block_ms": json.Number("0"),
-			}), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
+			}), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1", ResultFormat: tools.ResultFormatV1})
 			if err != nil {
 				t.Fatal(err)
 			}
 			id := execRunIDOf(t, out)
-			_ = callAsync(t, asyncTool, "s1", map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
+			_ = callAsyncV1(t, asyncTool, "s1", map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
 			entry, err := host.Manager().Status("s1", id)
 			if err != nil {
 				t.Fatal(err)
@@ -719,6 +740,7 @@ func TestExecCatalogRejectedPropertyPrecedenceAndControls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog: %v", err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV1)
 	call := func(id, arguments string) string {
 		t.Helper()
 		raw, err := json.Marshal(map[string]string{

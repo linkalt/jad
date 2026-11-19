@@ -322,23 +322,23 @@ func TestExternalRunOutcomeIsTheWholeAnswerBeyondResultMaxBytes(t *testing.T) {
 	}}
 	settings := subagentSettings(agentNamed("explore"))
 	settings.ResultMaxBytes = 1024
-	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
+	f := newSubagentAsyncFixtureV2(t, asyncmgr.DefaultConfig(), settings, launcher)
 	var run *ExternalRun
 	ctx := WithExternalRun(context.Background(), func(r *ExternalRun) { run = r })
 	arguments := map[string]any{"task": "look", "agent": "explore"}
 	if f.tool.NormalizeArguments != nil {
 		arguments = f.tool.NormalizeArguments(arguments)
 	}
-	out, err := execToolText(f.tool, ctx, arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: "s1"})
-	if err != nil || run == nil {
-		t.Fatalf("execute: %v run=%v", err, run)
+	out, meta := execToolTextMeta(t, f.tool, ctx, arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+	if run == nil {
+		t.Fatal("execute: no external run")
 	}
 	<-run.Done()
 	if state, text, _ := run.Outcome(); state != "done" || text != answer {
 		t.Fatalf("outcome: %s, %d bytes; want the whole %d-byte answer", state, len(text), len(answer))
 	}
-	if !strings.Contains(out, "truncated: true") {
-		t.Errorf("the local result of the call is still cut:\n%.300s", out)
+	if cut := v2HeadOf(t, out)["cut"]; cut != true || !meta.Truncated {
+		t.Errorf("the local result of the call is still cut (head cut = %v, meta.Truncated = %v):\n%.300s", cut, meta.Truncated, out)
 	}
 	// The run holds the whole answer for the remote API.
 	if f.manager.byID(run.ID()).full == "" {

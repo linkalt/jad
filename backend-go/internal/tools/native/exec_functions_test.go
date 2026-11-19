@@ -242,7 +242,7 @@ func TestExecListingOfATooLargeHelperIsMalformed(t *testing.T) {
 }
 
 func TestExecHelperCallsRunThroughAHandleAndStopKillsTheHelper(t *testing.T) {
-	f := newExecAsyncFixture(t)
+	f := newExecAsyncFixture(t).v2()
 	helperDir := filepath.Join(f.root, ".jad", "exec", "bash")
 	if err := os.MkdirAll(helperDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestExecHelperCallsRunThroughAHandleAndStopKillsTheHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.exec = tool
-	id := execRunIDOf(t, f.run(t, "s1", `{"code":"slow.sh","block_ms":0}`))
+	id := execRunIDV2(t, f.run(t, "s1", `{"code":"slow.sh","block_ms":0}`))
 	var pid int
 	for deadline := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if data, err := os.ReadFile(marker); err == nil {
@@ -271,7 +271,7 @@ func TestExecHelperCallsRunThroughAHandleAndStopKillsTheHelper(t *testing.T) {
 	if pid == 0 {
 		t.Fatal("the helper never started")
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
 	f.waitState(t, "s1", id, "stopped")
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if syscall.Kill(pid, 0) != nil {

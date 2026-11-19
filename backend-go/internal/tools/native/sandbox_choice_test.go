@@ -76,13 +76,16 @@ func TestSandboxChoiceConfinesTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "c", "name": "subagent", "arguments": `{"agent":"fixer","task":"x","sandbox":"reader"}`})
 	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey, Environment: &tools.Environment{Sandbox: session}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "sandbox: reader") {
-		t.Fatalf("the result does not name the choice: %s", raw)
+	// A v2 result does not name the choice (v1 had a sandbox line): the run held it, which the
+	// child's environment and its exec description below show.
+	if out := functionCallOutput(t, string(raw)); !strings.HasPrefix(out, `{"run":"sub_`) || strings.Contains(out, "sandbox") {
+		t.Fatalf("the result of the run in the chosen sandbox: %s", out)
 	}
 	request := lastRequest(t, launcher)
 	environment := request.Execution.Environment
@@ -109,17 +112,17 @@ func TestSandboxChoiceConfinesTheRun(t *testing.T) {
 func TestSandboxChoiceRefusals(t *testing.T) {
 	launcher := &fakeLauncher{}
 	isolated := isolatedAgent("isolated")
-	catalog, _ := buildSubagentCatalog(t, choiceSettings(writerAgent("fixer", "read", "exec"), isolated), launcher, readOnlyTool("read"), writeTool("exec"))
+	catalog, _ := buildSubagentCatalogV2(t, choiceSettings(writerAgent("fixer", "read", "exec"), isolated), launcher, readOnlyTool("read"), writeTool("exec"))
 	noNetwork := bwrapSandbox()
 	for name, check := range map[string]struct {
 		arguments string
 		env       *tools.Environment
 		want      []string
 	}{
-		"unknown":   {`{"agent":"fixer","task":"x","sandbox":"nope"}`, nil, []string{"error_code: sandbox_unavailable", "Sandbox nope is not one this session offers", "available: reader, online, isolate, in-place"}},
-		"widens":    {`{"agent":"fixer","task":"x","sandbox":"online"}`, &tools.Environment{Sandbox: noNetwork}, []string{"error_code: sandbox_unavailable", "widens: network is on"}},
-		"remote":    {`{"agent":"remote:box/s/c/p/a","task":"x","sandbox":"reader"}`, nil, []string{"error_code: sandbox_unavailable", "remote's own environment"}},
-		"isolation": {`{"agent":"isolated","task":"x","sandbox":"in-place"}`, nil, []string{"error_code: sandbox_unavailable", "widens: isolation.mode none"}},
+		"unknown":   {`{"agent":"fixer","task":"x","sandbox":"nope"}`, nil, []string{`{"error":"sandbox_unavailable"`, `"fix":{"one_of":["reader","online","isolate","in-place"]}`}},
+		"widens":    {`{"agent":"fixer","task":"x","sandbox":"online"}`, &tools.Environment{Sandbox: noNetwork}, []string{`{"error":"sandbox_unavailable"`, "Sandbox online reaches more", `"widens":"network is on`}},
+		"remote":    {`{"agent":"remote:box/s/c/p/a","task":"x","sandbox":"reader"}`, nil, []string{`{"error":"sandbox_unavailable"`, "remote's own environment"}},
+		"isolation": {`{"agent":"isolated","task":"x","sandbox":"in-place"}`, nil, []string{`{"error":"sandbox_unavailable"`, `"widens":"isolation.mode none"`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "c", "name": "subagent", "arguments": check.arguments})
@@ -127,9 +130,10 @@ func TestSandboxChoiceRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			out := functionCallOutput(t, string(raw))
 			for _, want := range check.want {
-				if !strings.Contains(string(raw), want) {
-					t.Fatalf("output lacks %q:\n%s", want, raw)
+				if !strings.Contains(out, want) {
+					t.Fatalf("output lacks %q:\n%s", want, out)
 				}
 			}
 		})
@@ -226,12 +230,13 @@ func TestSandboxChoiceIsKeptOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	id := startedRunID(t, catalog, manager, testSessionKey, `{"agent":"fixer","task":"first","sandbox":"reader"}`)
 	if manifest := manager.byID(id).manifest(); manifest.Sandbox != "reader" {
 		t.Fatalf("manifest sandbox = %q", manifest.Sandbox)
 	}
 	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more"}`)
-	if !strings.Contains(out, "sandbox: reader") {
+	if !strings.HasPrefix(out, `{"run":"sub_`) || !strings.Contains(out, `"resumed_from":"`+id+`"`) {
 		t.Fatalf("resume output:\n%s", out)
 	}
 	if request := lastRequest(t, launcher); request.Execution.Environment == nil || strings.Join(request.Execution.Environment.Sandbox.WritablePaths, ",") != "{tmp}" {
@@ -242,7 +247,7 @@ func TestSandboxChoiceIsKeptOnResume(t *testing.T) {
 		t.Fatal("a resume of a reader run is scheduled as a writer")
 	}
 	refused := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more","sandbox":"isolate"}`)
-	if !strings.Contains(refused, "error_code: sandbox_unavailable") || !strings.Contains(refused, "widens: isolation.mode") {
+	if !strings.HasPrefix(refused, `{"error":"sandbox_unavailable"`) || !strings.Contains(refused, `"widens":"isolation.mode`) {
 		t.Fatalf("isolation change on resume:\n%s", refused)
 	}
 	// A restarted manager reads the choice back from the manifest.
@@ -271,17 +276,32 @@ func TestSandboxChoiceResumeOfAChoiceNoLongerOffered(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return catalog
+		return catalog.WithResultFormat(tools.ResultFormatV2)
 	}
 	id := startedRunID(t, build(choiceSettings(writerAgent("fixer", "read", "exec"))), manager, testSessionKey, `{"agent":"fixer","task":"first","sandbox":"reader"}`)
 	runs := len(launcher.requests)
 	out := resumeCall(t, build(writeSettings(writerAgent("fixer", "read", "exec"))), testSessionKey, `{"resume":"`+id+`","task":"more"}`)
-	if !strings.Contains(out, "error_code: sandbox_unavailable") || !strings.Contains(out, "ran in sandbox reader") {
+	if !strings.HasPrefix(out, `{"error":"sandbox_unavailable"`) || !strings.Contains(out, "ran in sandbox reader") {
 		t.Fatalf("output:\n%s", out)
 	}
 	if len(launcher.requests) != runs {
 		t.Fatal("the refused resume started a run")
 	}
+}
+
+// callProfileMessageV2 is callProfileMessage under the v2 result format.
+func callProfileMessageV2(t *testing.T, settings sessionfs.NativeProfileMessageSettings, messenger ProfileMessenger, arguments string) string {
+	t.Helper()
+	tool, err := NewProfileMessageTool(settings, profileMessageTargets, messenger, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, decoded, tools.ExecutionContext{SessionKey: "s1:main"})
+	return out
 }
 
 func profileMessageChoiceSettings() sessionfs.NativeProfileMessageSettings {
@@ -304,25 +324,25 @@ func TestProfileMessageSandboxChoice(t *testing.T) {
 	}
 
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	callProfileMessage(t, profileMessageChoiceSettings(), messenger, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
+	callProfileMessageV2(t, profileMessageChoiceSettings(), messenger, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
 	if messenger.request.Sandbox == nil || messenger.request.Sandbox.Name != "reader" || messenger.request.Sandbox.Sandbox == nil {
 		t.Fatalf("request sandbox = %+v", messenger.request.Sandbox)
 	}
 
 	for name, check := range map[string]struct{ arguments, want string }{
-		"unknown":  {`{"profile":"reviewer","message":"check","sandbox":"nope"}`, "available: reader"},
-		"remote":   {`{"profile":"remote:box/s/c/p","message":"check","sandbox":"reader"}`, "remote's own environment"},
-		"disabled": {`{"profile":"reviewer","message":"check","sandbox":"reader"}`, "error_code: sandbox_unavailable"},
+		"unknown":  {`{"profile":"reviewer","message":"check","sandbox":"nope"}`, `"fix":{"one_of":["reader"]}`},
+		"remote":   {`{"profile":"remote:box/s/c/p","message":"check","sandbox":"reader"}`, "remote profile uses its own environment"},
+		"disabled": {`{"profile":"reviewer","message":"check","sandbox":"reader"}`, `{"error":"sandbox_unavailable"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			settings := profileMessageChoiceSettings()
 			if name == "disabled" {
 				settings = profileMessageSettings()
 				// The schema has no sandbox then; the call is refused before the tool runs.
-				check.want = "Invalid arguments for profile_message"
+				check.want = `{"error":"validation_failed"`
 			}
 			messenger := &fakeMessenger{}
-			out := callProfileMessage(t, settings, messenger, check.arguments)
+			out := callProfileMessageV2(t, settings, messenger, check.arguments)
 			if !strings.Contains(out, check.want) || messenger.message != "" {
 				t.Fatalf("output (sent %q):\n%s", messenger.message, out)
 			}
@@ -330,12 +350,12 @@ func TestProfileMessageSandboxChoice(t *testing.T) {
 	}
 
 	refusing := &fakeMessenger{prepareErr: &ProfileSandboxError{Message: sessionfs.SandboxWidensPrefix + "network is on", Choice: "reader"}}
-	out := callProfileMessage(t, profileMessageChoiceSettings(), refusing, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
-	if !strings.Contains(out, "error_code: sandbox_unavailable") || !strings.Contains(out, "widens: network is on") || !strings.Contains(out, "Sandbox reader reaches more") {
+	out := callProfileMessageV2(t, profileMessageChoiceSettings(), refusing, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
+	if !strings.HasPrefix(out, `{"error":"sandbox_unavailable"`) || !strings.Contains(out, `"widens":"network is on"`) || !strings.Contains(out, "Sandbox reader reaches more") {
 		t.Fatalf("refused choice:\n%s", out)
 	}
 	widens := &fakeMessenger{prepareErr: &ProfileSandboxError{Message: "widens: network"}}
-	if out := callProfileMessage(t, profileMessageChoiceSettings(), widens, `{"profile":"reviewer","message":"check"}`); !strings.Contains(out, "error_code: sandbox_widens") {
+	if out := callProfileMessageV2(t, profileMessageChoiceSettings(), widens, `{"profile":"reviewer","message":"check"}`); !strings.HasPrefix(out, `{"error":"sandbox_widens"`) {
 		t.Fatalf("the caller's own narrowing:\n%s", out)
 	}
 }

@@ -70,7 +70,7 @@ func newLatestFixtureOn(t *testing.T, f execAsyncFixture) latestFixture {
 		t.Fatal(err)
 	}
 	f.exec = execTool
-	return latestFixture{f}
+	return latestFixture{f.v1()}
 }
 
 // start runs command and returns the id of its handle.
@@ -82,7 +82,7 @@ func (f latestFixture) start(t *testing.T, owner, command string) string {
 
 func (f latestFixture) status(t *testing.T, id string) string {
 	t.Helper()
-	return callAsync(t, f.async, "s1", map[string]any{"action": "status", "id": id})
+	return f.callAsync(t, "s1", map[string]any{"action": "status", "id": id})
 }
 
 // waitForOutput waits until the run's live output holds want, without reading a latest
@@ -126,7 +126,7 @@ func TestLatestShowsOnlyNewOutputOnTheSecondReturn(t *testing.T) {
 	if !strings.Contains(third, "no new output since") || strings.Contains(third, "second-line") {
 		t.Fatalf("third block must say nothing is new:\n%s", third)
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
 }
 
 func TestLatestKeepsStdoutAndStderrApart(t *testing.T) {
@@ -139,7 +139,7 @@ func TestLatestKeepsStdoutAndStderrApart(t *testing.T) {
 	if !found || !strings.Contains(out, "[stdout]\nto-out") || strings.Contains(out, "to-err") || !strings.HasPrefix(err, "to-err") {
 		t.Fatalf("streams mixed:\n%s", text)
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
 }
 
 func TestLatestCutsTheFrontWithAMarkerAndStripsControlCodes(t *testing.T) {
@@ -153,7 +153,7 @@ func TestLatestCutsTheFrontWithAMarkerAndStripsControlCodes(t *testing.T) {
 	if _, body, _ := strings.Cut(text, "[stdout]\n"); strings.Contains(text, "\x1b") || len(body) > 500+len("…+99999 bytes earlier\n") {
 		t.Fatalf("escape codes or too many bytes (cap 500 per stream):\n%q", text)
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
 }
 
 func TestLatestStartToolReturnsTheBlockAndWaitContinuesFromIt(t *testing.T) {
@@ -166,7 +166,7 @@ func TestLatestStartToolReturnsTheBlockAndWaitContinuesFromIt(t *testing.T) {
 	if later := latestTextOf(t, f.status(t, id), id); strings.Contains(later, "early") || !strings.Contains(later, "no new output") {
 		t.Fatalf("what the start call showed was shown again:\n%s", later)
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
 }
 
 func TestLatestOfSeveralHandlesInOneWaitAndFinishedOnesAreUnchanged(t *testing.T) {
@@ -176,7 +176,7 @@ func TestLatestOfSeveralHandlesInOneWaitAndFinishedOnesAreUnchanged(t *testing.T
 	done := f.start(t, "s1", "sleep 1; echo finished-text")
 	f.waitForOutput(t, a, "from-a")
 	f.waitForOutput(t, b, "from-b")
-	out := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("5000")})
+	out := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("5000")})
 	if !strings.Contains(out, done) || !strings.Contains(out, "finished-text") || !strings.Contains(out, `"state":"done"`) {
 		t.Fatalf("the finished handle must come back in full:\n%s", out)
 	}
@@ -192,8 +192,8 @@ func TestLatestOfSeveralHandlesInOneWaitAndFinishedOnesAreUnchanged(t *testing.T
 	if !strings.Contains(latestTextOf(t, out, a), "from-a") || !strings.Contains(latestTextOf(t, out, b), "from-b") {
 		t.Fatalf("blocks:\n%+v", blocks)
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": a})
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": b})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": a})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": b})
 }
 
 func TestLatestTotalIsCappedAcrossHandles(t *testing.T) {
@@ -246,17 +246,17 @@ func (d *fakeLatestDriver) latest(id string, _ latestInfo, prev any, _ asyncmgr.
 }
 
 func TestLatestForExecAndToolSmithHandles(t *testing.T) {
-	f := newShortBlockExecFixture(t)
+	f := newShortBlockExecFixture(t).v1()
 	started := f.run(t, "s1", `{"code":"echo exec-early; sleep 30","block_ms":400}`)
 	id := execRunIDOf(t, started)
 	if !strings.Contains(execField(started, "latest"), "exec-early") {
 		t.Fatalf("exec still-running result lacks the block:\n%s", started)
 	}
-	status := callAsync(t, f.async, "s1", map[string]any{"action": "status", "id": id})
+	status := f.callAsync(t, "s1", map[string]any{"action": "status", "id": id})
 	if text := latestTextOf(t, status, id); strings.Contains(text, "exec-early") || !strings.Contains(text, "no new output") {
 		t.Fatalf("exec delta:\n%s", text)
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
 }
 
 func appendActivity(t *testing.T, path string, lines ...string) {
@@ -341,6 +341,7 @@ func TestSubagentHandleReportsItsActivityThroughAsyncStatus(t *testing.T) {
 		}
 	}}
 	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
+	f.format = tools.ResultFormatV1
 	out := f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(400)})
 	<-started
 	id := runIDOf(t, out)
@@ -354,11 +355,11 @@ func TestSubagentHandleReportsItsActivityThroughAsyncStatus(t *testing.T) {
 		t.Fatalf("the transcript path appears %d times in the running result, want once (as transcript):\n%s", strings.Count(out, transcript), out)
 	}
 	appendActivity(t, transcript, answerLine(1, 2, textItem("now halfway through")))
-	status := callAsync(t, f.async, "s1", map[string]any{"action": "status", "id": id})
+	status := f.callAsync(t, "s1", map[string]any{"action": "status", "id": id})
 	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(text, "call read") || strings.Count(text, transcript) != 1 || !strings.Contains(text, "(last step 1.2)") {
 		t.Fatalf("a poll shows only the delta and still names the transcript once:\n%s", text)
 	}
-	if again := latestTextOf(t, callAsync(t, f.async, "s1", map[string]any{"action": "status", "id": id}), id); !strings.Contains(again, "no new activity") || strings.Count(again, transcript) != 1 {
+	if again := latestTextOf(t, f.callAsync(t, "s1", map[string]any{"action": "status", "id": id}), id); !strings.Contains(again, "no new activity") || strings.Count(again, transcript) != 1 {
 		t.Fatalf("a quiet poll holds only the delta and the transcript:\n%s", again)
 	}
 	close(release)
@@ -390,6 +391,7 @@ func TestSubagentStartResultWithoutFolderThenPollNamesTranscript(t *testing.T) {
 		}
 	}}
 	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
+	f.format = tools.ResultFormatV1
 	out := f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(100)})
 	id := runIDOf(t, out)
 	if execField(out, "transcript") != "" || strings.Contains(out, "messages.jsonl") || !strings.Contains(execField(out, "latest"), "no transcript yet") {
@@ -398,7 +400,7 @@ func TestSubagentStartResultWithoutFolderThenPollNamesTranscript(t *testing.T) {
 	close(folder)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		text := latestTextOf(t, callAsync(t, f.async, "s1", map[string]any{"action": "status", "id": id}), id)
+		text := latestTextOf(t, f.callAsync(t, "s1", map[string]any{"action": "status", "id": id}), id)
 		if strings.Count(text, transcript) == 1 && strings.Contains(text, "call read") {
 			break
 		}
@@ -420,7 +422,7 @@ func TestProfileMessageHandleReportsTheTargetsActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.message = message
-	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main"}, 50)
+	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV1}, 50)
 	id := handleIDPattern.FindString(out)
 	if id == "" || !strings.Contains(execField(out, "latest"), "last transcript step 1.") {
 		t.Fatalf("still-running result lacks the activity block:\n%s", out)
@@ -433,7 +435,7 @@ func TestProfileMessageHandleReportsTheTargetsActivity(t *testing.T) {
 		t.Fatalf("the transcript path appears %d times in the running result, want once (as transcript):\n%s", got, out)
 	}
 	appendActivity(t, transcript, answerLine(1, 2, textItem("now halfway through")))
-	status := callAsync(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
+	status := callAsyncV1(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
 	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(text, "working on the review") || strings.Count(text, transcript) != 1 {
 		t.Fatalf("what ran before the handle started or was shown must not come back, and the poll names the transcript once:\n%s", text)
 	}
@@ -460,6 +462,7 @@ func (p pathPlan) Transcripts() (string, string)                        { return
 
 func TestRemoteRunLatestNamesNoPaths(t *testing.T) {
 	f := newRemoteSubagentFixture(t, peerGrant, nil)
+	f.format = tools.ResultFormatV1
 	out := f.start(t, remoteAgent, 100, remoteCaller)
 	id := remoteRunHandle.FindString(out)
 	latest := execField(out, "latest")
@@ -484,17 +487,17 @@ func TestLatestIsNotShownForAFinishedHandle(t *testing.T) {
 }
 
 func TestLatestForARunningToolSmithShowsNewOutputOnlyThenNothingNew(t *testing.T) {
-	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`)
+	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`).v1()
 	started := f.run(t, "s1", `{"code":"return 1;","block_ms":600}`)
 	id := smithRunIDOf(t, started)
 	if !strings.Contains(execField(started, "latest"), "smith-early") {
 		t.Fatalf("the still-running start result lacks the latest block:\n%s", started)
 	}
-	status := callAsync(t, f.async, "s1", map[string]any{"action": "status", "id": id})
+	status := f.callAsync(t, "s1", map[string]any{"action": "status", "id": id})
 	if text := latestTextOf(t, status, id); strings.Contains(text, "smith-early") || !strings.Contains(text, "no new output since") {
 		t.Fatalf("what the start call showed was shown again:\n%s", text)
 	}
-	callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
 }
 
 func TestIndexTranscriptTurnsFromResumesAtATurnStart(t *testing.T) {
@@ -734,19 +737,19 @@ func TestProfileMessageHandleOfAnotherWorkspaceNamesNoPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.message = message
-	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main"}, 50)
+	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV1}, 50)
 	id := handleIDPattern.FindString(out)
 	if id == "" || strings.Contains(out, transcript) || strings.Count(out, label) != 1 || !strings.Contains(execField(out, "latest"), "last transcript step 1.") {
 		t.Fatalf("the running result names the label once, no path, and has the activity:\n%s", out)
 	}
 	appendActivity(t, transcript, answerLine(1, 2, textItem("now halfway through")))
-	status := callAsync(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
+	status := callAsyncV1(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
 	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(status, transcript) || strings.Count(text, label) != 1 {
 		t.Fatalf("a poll shows the news and names the label, never the file:\n%s", status)
 	}
 	f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "ok"})
 	waitForState(t, f.host, "s1:main", id, asyncmgr.StateDone)
-	final := callAsync(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
+	final := callAsyncV1(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
 	if strings.Contains(final, transcript) || !strings.Contains(final, label) {
 		t.Fatalf("the finished handle's ref_transcript is the label:\n%s", final)
 	}

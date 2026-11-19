@@ -20,6 +20,26 @@ type execAsyncFixture struct {
 	exec  tools.Tool
 	async tools.Tool
 	root  string
+	// format is the result format the fixture's calls ask for; "" is the package default.
+	format tools.ResultFormat
+}
+
+// v2 is the fixture with its exec and async calls bound to the v2 result format.
+func (f execAsyncFixture) v2() execAsyncFixture {
+	f.format = tools.ResultFormatV2
+	return f
+}
+
+// v1 is the fixture with its exec and async calls bound to the v1 result format.
+func (f execAsyncFixture) v1() execAsyncFixture {
+	f.format = tools.ResultFormatV1
+	return f
+}
+
+// callAsync calls the fixture's async tool as owner, in the fixture's result format.
+func (f execAsyncFixture) callAsync(t *testing.T, owner string, arguments map[string]any) string {
+	t.Helper()
+	return callAsyncFormat(t, f.async, f.format, owner, arguments)
 }
 
 func newExecAsyncFixture(t *testing.T) execAsyncFixture {
@@ -85,7 +105,7 @@ func (f execAsyncFixture) runCtx(ctx context.Context, t *testing.T, owner string
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, err := execToolText(f.exec, ctx, f.exec.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner})
+	out, err := execToolText(f.exec, ctx, f.exec.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner, ResultFormat: f.format})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,26 +147,26 @@ func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.
 	// the floor or dropping the request turns this into a running handle.
 	f := newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) {
 		c.DefaultBlockMs = 1
-	})
+	}).v2()
 	out := f.run(t, "s1", `{"code":"sleep 0.3; echo quick","block_ms":1}`)
-	if !strings.Contains(out, `"status":"ok"`) || !strings.Contains(execContent(out), "quick") || execField(out, "run") != "" {
+	if out != "{}\nquick\n" {
 		t.Fatalf("result:\n%s", out)
 	}
-	if later := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0")}); strings.Contains(later, "exec_") {
+	if later := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0")}); strings.Contains(later, "exec_") {
 		t.Fatalf("the signal was delivered twice:\n%s", later)
 	}
-	if list := callAsync(t, f.async, "s1", map[string]any{"action": "list", "state": "all"}); !strings.Contains(list, "exec_") || !strings.Contains(list, "exec") {
+	if list := f.callAsync(t, "s1", map[string]any{"action": "list", "state": "all"}); !strings.Contains(list, "exec_") || !strings.Contains(list, "exec") {
 		t.Fatalf("the finished run is not listed as an exec handle:\n%s", list)
 	}
 }
 
 func TestExecOutlastingBlockMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t *testing.T) {
 	tmp := useOwnTempDir(t)
-	f := newShortBlockExecFixture(t)
+	f := newShortBlockExecFixture(t).v2()
 	baseline := runtime.NumGoroutine()
 	started := f.run(t, "s1", `{"code":"sleep 1; echo slow-answer","block_ms":50}`)
-	id := execRunIDOf(t, started)
-	if execField(started, "state") != "running" || !strings.Contains(started, "async tool") {
+	id := execRunIDV2(t, started)
+	if !strings.HasPrefix(started, `{"run":"`+id+`"}`+"\n") || !strings.Contains(started, "running") {
 		t.Fatalf("expected a running handle:\n%s", started)
 	}
 	if entry, err := f.host.Manager().Status("s1", id); err != nil || entry.State != asyncmgr.StateRunning || entry.Kind != asyncKindExec {
@@ -155,18 +175,18 @@ func TestExecOutlastingBlockMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t 
 	if _, err := f.host.Manager().Status("other", id); err == nil {
 		t.Fatal("another owner can see the handle")
 	}
-	waited := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})
-	if strings.Count(waited, `"id":"`+id+`"`) != 1 || !strings.Contains(waited, "slow-answer") || !strings.Contains(waited, `"ok":true`) {
+	waited := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})
+	if strings.Count(waited, "== "+id+" done\n") != 1 || !strings.Contains(waited, "slow-answer") {
 		t.Fatalf("wait lacks the result, once:\n%s", waited)
 	}
-	if again := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0")}); strings.Contains(again, `"id":"`+id+`"`) {
+	if again := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0")}); strings.Contains(again, id) {
 		t.Fatalf("the result was returned twice:\n%s", again)
 	}
 	entry, err := f.host.Manager().Status("s1", id)
-	if err != nil || entry.Ref == "" {
+	if err != nil || entry.Ref == "" || !entry.OK || entry.State != asyncmgr.StateDone {
 		t.Fatalf("status: %+v %v", entry, err)
 	}
-	if data, err := os.ReadFile(entry.Ref); err != nil || !strings.Contains(string(data), "slow-answer") || filepath.Base(filepath.Dir(entry.Ref)) != "exec" {
+	if data, err := os.ReadFile(entry.Ref); err != nil || string(data) != "{}\nslow-answer\n" || filepath.Base(filepath.Dir(entry.Ref)) != "exec" {
 		t.Fatalf("the ref file %s: %q %v", entry.Ref, data, err)
 	}
 	requireGoroutinesSettle(t, baseline+2)
@@ -175,16 +195,16 @@ func TestExecOutlastingBlockMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t 
 
 func TestExecHandleSurvivesTheCallIsStoppedByAsyncStopAndByTheOwnerFanOut(t *testing.T) {
 	tmp := useOwnTempDir(t)
-	f := newExecAsyncFixture(t)
+	f := newExecAsyncFixture(t).v2()
 	baseline := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(context.Background())
-	first := execRunIDOf(t, f.runCtx(ctx, t, "s1", `{"code":"sleep 30","block_ms":0}`))
+	first := execRunIDV2(t, f.runCtx(ctx, t, "s1", `{"code":"sleep 30","block_ms":0}`))
 	cancel()
 	if entry, err := f.host.Manager().Status("s1", first); err != nil || entry.State != asyncmgr.StateRunning {
 		t.Fatalf("the program did not survive the call: %+v %v", entry, err)
 	}
-	second := execRunIDOf(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
-	if stop := callAsync(t, f.async, "s1", map[string]any{"action": "stop", "id": second}); !strings.Contains(stop, "stopped") {
+	second := execRunIDV2(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
+	if stop := f.callAsync(t, "s1", map[string]any{"action": "stop", "id": second}); !strings.HasPrefix(stop, `{"state":"stopped"}`) {
 		t.Fatalf("stop = %s", stop)
 	}
 	f.waitState(t, "s1", second, asyncmgr.StateStopped)
@@ -200,8 +220,8 @@ func TestExecHandleSurvivesTheCallIsStoppedByAsyncStopAndByTheOwnerFanOut(t *tes
 }
 
 func TestExecHandleFoundRunningAfterARestartIsLost(t *testing.T) {
-	f := newExecAsyncFixture(t)
-	id := execRunIDOf(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
+	f := newExecAsyncFixture(t).v2()
+	id := execRunIDV2(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
 	second, err := NewAsyncHost(f.host.dir, asyncmgr.DefaultConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -216,15 +236,15 @@ func TestExecHandleFoundRunningAfterARestartIsLost(t *testing.T) {
 }
 
 func TestExecTimeoutIsTimedOutAndAFailedStartIsFailed(t *testing.T) {
-	f := newExecAsyncFixture(t)
-	short := newExecAsyncFixtureTimeout(t, 1)
-	slow := execRunIDOf(t, short.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
+	f := newExecAsyncFixture(t).v2()
+	short := newExecAsyncFixtureTimeout(t, 1).v2()
+	slow := execRunIDV2(t, short.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
 	if entry := short.waitState(t, "s1", slow, asyncmgr.StateTimedOut); entry.Kind != asyncKindExec {
 		t.Fatalf("entry = %+v", entry)
 	}
-	failing := execRunIDOf(t, f.run(t, "s1", `{"code":"echo oops >&2; exit 3","block_ms":0}`))
-	waited := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "ids": []any{failing}, "wait_ms": json.Number("10000")})
-	if !strings.Contains(waited, failing) || !strings.Contains(waited, `"code":"3"`) || strings.Contains(waited, `"ok":true`) {
+	failing := execRunIDV2(t, f.run(t, "s1", `{"code":"echo oops >&2; exit 3","block_ms":0}`))
+	waited := f.callAsync(t, "s1", map[string]any{"action": "wait", "ids": []any{failing}, "wait_ms": json.Number("10000")})
+	if !strings.Contains(waited, "== "+failing+" done (3)") || strings.Contains(waited, "== "+failing+" done\n") {
 		t.Fatalf("a non-zero exit must not be ok:\n%s", waited)
 	}
 }
@@ -244,17 +264,17 @@ func TestExecWithoutAHostOrAnOwnerRunsToItsEnd(t *testing.T) {
 			owner = ""
 		}
 		out, err := execToolText(tool, context.Background(), tool.NormalizeArguments(map[string]any{"code": "sleep 0.3; echo inline-result", "block_ms": json.Number("0")}),
-			tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: owner})
-		if err != nil || !strings.Contains(execContent(out), "inline-result") || execField(out, "run") != "" {
+			tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: owner, ResultFormat: tools.ResultFormatV2})
+		if err != nil || out != "{}\ninline-result\n" {
 			t.Fatalf("%s: must run to its end: %s %v", name, out, err)
 		}
 	}
 }
 
 func TestExecRefusedCallsRegisterNoHandle(t *testing.T) {
-	f := newExecAsyncFixture(t)
+	f := newExecAsyncFixture(t).v2()
 	out := f.run(t, "s1", `{"lang":"nosuchlang","code":"echo x","block_ms":0}`)
-	if !strings.Contains(out, "unknown_lang") {
+	if !strings.HasPrefix(out, `{"error":"unknown_lang"`) {
 		t.Fatalf("result:\n%s", out)
 	}
 	list, err := f.host.Manager().List(asyncmgr.ListQuery{Owner: "s1", State: "all", Limit: 10})
@@ -317,12 +337,12 @@ func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
+	out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := execRunIDOf(t, out)
-	if execField(out, "state") != "running" {
+	id := execRunIDV2(t, out)
+	if !strings.HasPrefix(out, `{"run":"`+id+`"}`+"\n") || !strings.Contains(out, "running") {
 		t.Fatalf("expected a running handle:\n%s", out)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -355,11 +375,11 @@ func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	reopened.Close()
 	// A run that would start after Close is refused: it would be registered without anyone
 	// to complete it.
-	late, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
+	late, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(late, "spawn_failed") || !strings.Contains(late, "shutting down") {
+	if !strings.HasPrefix(late, `{"error":"spawn_failed"`) || !strings.Contains(late, "shutting down") {
 		t.Fatalf("a run started after Close was not refused:\n%s", late)
 	}
 }

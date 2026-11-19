@@ -398,6 +398,7 @@ func TestExecStandbyPrewarmReadOnlyUnderBwrap(t *testing.T) {
 		CallID:        "bwrap-prewarm",
 		WorkspaceRoot: root,
 		SessionDir:    root,
+		ResultFormat:  tools.ResultFormatV2,
 		Run: &tools.RunInfo{
 			SessionName: "s",
 			PromptFiles: []string{outsideWritable, outsideUnreadable},
@@ -423,7 +424,7 @@ json.dump({"env": env, "manifest": manifest, "work_dir": os.path.dirname(os.envi
 		if execErr != nil {
 			t.Fatalf("read_only=%v Execute error: %v", readOnly, execErr)
 		}
-		out := strings.TrimSpace(strings.TrimPrefix(execContent(text), "[result]\n"))
+		out := strings.TrimSpace(strings.TrimPrefix(execBodyV2(text), "[result]\n"))
 		var payload struct {
 			Env      map[string]string `json:"env"`
 			Manifest map[string]any    `json:"manifest"`

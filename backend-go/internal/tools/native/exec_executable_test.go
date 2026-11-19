@@ -263,11 +263,11 @@ open(os.environ["JAD_RESULT"], "w").write(exe + "|" + str(code))
 `
 	call := func() string {
 		arguments := tool.NormalizeArguments(map[string]any{"lang": "python", "code": code})
-		text, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root})
+		text, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, ResultFormat: tools.ResultFormatV2})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.TrimSpace(strings.TrimPrefix(execContent(text), "[result]\n"))
+		return strings.TrimSpace(strings.TrimPrefix(execBodyV2(text), "[result]\n"))
 	}
 	if got := call(); got != exe+"|0" {
 		t.Fatalf("fresh start: %q, want %q", got, exe+"|0")

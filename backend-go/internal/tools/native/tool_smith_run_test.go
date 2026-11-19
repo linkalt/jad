@@ -93,6 +93,7 @@ func TestToolSmithRejectsTheOldKeysAndNamesCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	for _, arguments := range []string{
 		`{"run":{"code":"return 1;"}}`,
 		`{"run":"return 1;"}`,
@@ -101,13 +102,14 @@ func TestToolSmithRejectsTheOldKeysAndNamesCode(t *testing.T) {
 		`{"script":"return 1;"}`,
 	} {
 		output := executeCatalogCall(t, catalog, "tool_smith", arguments)
-		if !strings.Contains(output, `"status":"invalid_input"`) {
+		if !strings.HasPrefix(output, `{"error":"validation_failed"`) {
 			t.Errorf("arguments %s were accepted:\n%s", arguments, output)
 		}
 	}
 	for _, arguments := range []string{`{"run":{"code":"return 1;"}}`, `{"function":"return 1;"}`} {
 		output := executeCatalogCall(t, catalog, "tool_smith", arguments)
-		if !strings.Contains(output, "top-level code string") || !strings.Contains(output, `{"code":"console.log(1);"}`) {
+		// The example sits inside the JSON string of the head's msg, so its quotes are escaped.
+		if !strings.Contains(output, "top-level code string") || !strings.Contains(output, `{\"code\":\"console.log(1);\"}`) {
 			t.Errorf("the error for %s does not name code:\n%s", arguments, output)
 		}
 	}
@@ -179,11 +181,12 @@ func TestToolSmithCatalogRejectsATimeoutArgument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	for _, arguments := range []string{
 		`{"code":"return 1;","timeout_ms":60000}`,
 	} {
 		output := executeCatalogCall(t, catalog, "tool_smith", arguments)
-		if !strings.Contains(output, `"status":"invalid_input"`) {
+		if !strings.HasPrefix(output, `{"error":"validation_failed"`) || !strings.Contains(output, "timeout_ms: unknown property") {
 			t.Errorf("arguments %s were accepted:\n%s", arguments, output)
 		}
 	}

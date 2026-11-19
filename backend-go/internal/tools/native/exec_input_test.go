@@ -102,7 +102,7 @@ func TestExecOldNamesAreRefusedWithTheRightKey(t *testing.T) {
 		{"stdin", "x", "use input"},
 		{"workdir", ".", "use cwd"},
 	} {
-		got := callExecThroughTheCatalog(t, root, settings, `{"code":"echo hi","`+tc.old+`":`+jsonText(tc.value)+`}`)
+		got := callExecThroughTheCatalogV2(t, root, settings, `{"code":"echo hi","`+tc.old+`":`+jsonText(tc.value)+`}`)
 		if !strings.Contains(got, tc.want) || strings.Contains(got, "hi\n") {
 			t.Errorf("%s: %s", tc.old, got)
 		}
@@ -174,11 +174,11 @@ func TestExecDoesNotLeakTheStdinWriterWhenTheProgramNeverReads(t *testing.T) {
 }
 
 func TestExecInputWorksThroughAHandle(t *testing.T) {
-	f := newShortBlockExecFixture(t)
+	f := newShortBlockExecFixture(t).v2()
 	started := f.run(t, "s1", `{"code":"sleep 0.3; cat","input":{"k":1},"block_ms":10}`)
-	execRunIDOf(t, started)
-	waited := callAsync(t, f.async, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})
-	if !strings.Contains(waited, `{\"k\":1}`) && !strings.Contains(waited, `{"k":1}`) {
+	execRunIDV2(t, started)
+	waited := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})
+	if !strings.Contains(waited, "{\"k\":1}\n") {
 		t.Fatalf("the handle lost its input:\n%s", waited)
 	}
 }
@@ -206,7 +206,7 @@ func TestExecCommandIsAnAliasOfCode(t *testing.T) {
 		{"non-string command", `{"command":["echo","x"]}`, false, "only an alias of code"},
 		{"neither", `{"lang":"bash"}`, false, ""},
 	} {
-		got := callExecThroughTheCatalog(t, root, settings, tc.args)
+		got := callExecThroughTheCatalogV2(t, root, settings, tc.args)
 		if tc.ran != strings.Contains(got, "aliased\n") || (tc.want != "" && !strings.Contains(got, tc.want)) {
 			t.Errorf("%s: %s", tc.name, got)
 		}

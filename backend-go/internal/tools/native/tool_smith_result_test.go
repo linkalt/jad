@@ -44,11 +44,13 @@ func newToolSmithResultCatalogs(t *testing.T, settings sessionfs.NativeToolSmith
 	if err != nil {
 		t.Fatal(err)
 	}
-	v1, err = tools.NewCatalog([]tools.Tool{tool})
+	base, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v2 = v1.WithResultFormat(tools.ResultFormatV2)
+	// Both are bound explicitly, so neither follows the package default.
+	v1 = base.WithResultFormat(tools.ResultFormatV1)
+	v2 = base.WithResultFormat(tools.ResultFormatV2)
 	return v1, v2
 }
 

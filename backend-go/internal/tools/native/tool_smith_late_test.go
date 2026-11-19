@@ -174,7 +174,7 @@ func runScriptCode(t *testing.T, catalog *tools.Catalog, root, code string) stri
 	t.Helper()
 	arguments, _ := json.Marshal(map[string]string{"code": code})
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "smith-lazy", "name": "tool_smith", "arguments": string(arguments)})
-	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey})
+	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey, ResultFormat: tools.ResultFormatV2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,8 +187,8 @@ func runScriptCode(t *testing.T, catalog *tools.Catalog, root, code string) stri
 func TestToolSmithScriptRunsAnAllowlistedLazyExtensionToolOnly(t *testing.T) {
 	root := shortTempDir(t)
 	catalog, searches := lazyExtensionSmithCatalog(t, root, []string{"web_search"})
-	got := runScriptCode(t, catalog, root, "const a = await tools.web_search({query: 'go'});\nconst b = await tools.decide_systemone({});\nreturn a.status + ':' + a.summary + '|' + b.status + ':' + b.summary;")
-	if !strings.Contains(got, "ok:1 results for") {
+	got := runScriptCode(t, catalog, root, "const a = await tools.web_search({query: 'go'});\nconst b = await tools.decide_systemone({});\nreturn a.status + ':' + a.content + '|' + b.status + ':' + b.summary;")
+	if !strings.Contains(got, "ok:1. Lazy search hit") {
 		t.Fatalf("the allowlisted lazy web_search did not run from the script: %s", got)
 	}
 	if !strings.Contains(got, "tool decide_systemone not allowed") {
@@ -208,20 +208,20 @@ func TestToolSmithScriptRunsAnAllowlistedLazyExtensionToolOnly(t *testing.T) {
 func TestToolSmithScriptReachesALazyExtensionToolOnlyWhenTheRunsOwnToolsHoldIt(t *testing.T) {
 	root := shortTempDir(t)
 	catalog, searches := lazyExtensionSmithCatalog(t, root, []string{"web_search"})
-	code := "const a = await tools.web_search({query: 'go'});\nreturn a.status + ':' + a.summary;"
+	code := "const a = await tools.web_search({query: 'go'});\nreturn a.status + ':' + (a.content || a.summary);"
 	for name, tc := range map[string]struct {
 		runTools func(tools.Definition) bool
 		want     string
 		searches int32
 	}{
-		"request names it":  {func(d tools.Definition) bool { return tools.AnyEntryMatches([]string{"tool_smith", "web_search"}, d) }, "ok:1 results for", 1},
-		"child's catalog":   {func(d tools.Definition) bool { return catalog.Has(d.Name) }, "ok:1 results for", 1},
+		"request names it":  {func(d tools.Definition) bool { return tools.AnyEntryMatches([]string{"tool_smith", "web_search"}, d) }, "ok:1. Lazy search hit", 1},
+		"child's catalog":   {func(d tools.Definition) bool { return catalog.Has(d.Name) }, "ok:1. Lazy search hit", 1},
 		"request leaves it": {func(d tools.Definition) bool { return tools.AnyEntryMatches([]string{"tool_smith"}, d) }, "tool web_search not allowed", 0},
 	} {
 		before := searches.Load()
 		arguments, _ := json.Marshal(map[string]string{"code": code})
 		call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "smith-lazy", "name": "tool_smith", "arguments": string(arguments)})
-		raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey, RunTools: tc.runTools})
+		raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey, RunTools: tc.runTools, ResultFormat: tools.ResultFormatV2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -284,8 +284,8 @@ func TestDerivedAgentToolsetToolSmithVisibilityFollowsOwnersLoadToolList(t *test
 	if len(launcher.requests) != 1 {
 		t.Fatalf("launcher ran %d times, want 1", len(launcher.requests))
 	}
-	got := runScriptCode(t, launcher.requests[0].Tools, root, "const a = await tools.web_search({query: 'go'});\nconst b = await tools.decide_systemone({});\nreturn a.status + ':' + a.summary + '|' + b.status + ':' + b.summary;")
-	if !strings.Contains(got, "ok:1 results for") {
+	got := runScriptCode(t, launcher.requests[0].Tools, root, "const a = await tools.web_search({query: 'go'});\nconst b = await tools.decide_systemone({});\nreturn a.status + ':' + a.content + '|' + b.status + ':' + b.summary;")
+	if !strings.Contains(got, "ok:1. Lazy search hit") {
 		t.Fatalf("the derived toolset's tool_smith did not reach owner's lazy web_search: %s", got)
 	}
 	if !strings.Contains(got, "tool decide_systemone not allowed") {

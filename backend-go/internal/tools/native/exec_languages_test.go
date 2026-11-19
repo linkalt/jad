@@ -2,6 +2,7 @@ package native
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -100,9 +101,9 @@ func TestExecNewLanguagesCallTheirHelpers(t *testing.T) {
 			writeExecHelpers(t, root, execLanguageHelpers)
 			settings := builtinExecSettings(t, root)
 			settings.StandbyPool = 0
-			got := callExecThroughTheCatalog(t, root, settings, execCall(t, tc.lang, tc.code))
-			if execContent(got) != tc.want {
-				t.Fatalf("got %q, want %q\n%s", execContent(got), tc.want, got)
+			got := callExecThroughTheCatalogV2(t, root, settings, execCall(t, tc.lang, tc.code))
+			if execBodyV2(got) != tc.want {
+				t.Fatalf("got %q, want %q\n%s", execBodyV2(got), tc.want, got)
 			}
 		})
 	}
@@ -114,7 +115,7 @@ func TestExecListingShowsEachLanguagesCall(t *testing.T) {
 	root := t.TempDir()
 	writeExecHelpers(t, root, execLanguageHelpers)
 	settings := builtinExecSettings(t, root)
-	text := execContent(callExecThroughTheCatalog(t, root, settings, `{}`))
+	text := execBodyV2(callExecThroughTheCatalogV2(t, root, settings, `{}`))
 	for _, want := range []string{
 		"perl:\n  fn->double(...)   double.pl — Doubles a number.\n  fn::call(\"my-math\", ...)   my-math.pl — Adds and names.",
 		"php:\n  $fn->double(...)   double.php — Doubles a number.\n  $fn->{'my-math'}(...)   my-math.php — Adds and names.",
@@ -186,11 +187,11 @@ func TestExecPipeStandbyRunsLikeAFreshInterpreter(t *testing.T) {
 			cold.StandbyPool = 0
 			for _, code := range corpus[lang] {
 				arguments := execCallArguments(t, lang, code)
-				want := callExecThroughTheCatalog(t, root, cold, arguments)
-				callExecThroughTheCatalog(t, root, warm, execCallArguments(t, lang, map[string]string{"php": "<?php", "deno": "1", "r": "1"}[lang]))
+				want := callExecThroughTheCatalogV2(t, root, cold, arguments)
+				callExecThroughTheCatalogV2(t, root, warm, execCallArguments(t, lang, map[string]string{"php": "<?php", "deno": "1", "r": "1"}[lang]))
 				waitForReadyStandby(t, pool, 1)
 				_, _, takenBefore := pool.stats()
-				got := callExecThroughTheCatalog(t, root, warm, arguments)
+				got := callExecThroughTheCatalogV2(t, root, warm, arguments)
 				if _, _, taken := pool.stats(); taken != takenBefore+1 {
 					t.Fatalf("%q did not run in a standby", code)
 				}
@@ -245,16 +246,19 @@ func TestExecBuiltinRunnersMismatchExitCodes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := callExecThroughTheCatalog(t, root, settings, string(args))
-			if !strings.Contains(got, `"status":"error"`) || execField(got, "error_code") != "nonzero_exit" {
+			got := callExecThroughTheCatalogV2(t, root, settings, string(args))
+			// A v2 failed run is told by its head: the exit code, and the hint that the code may be
+			// for another interpreter (v1 called it a suggestion).
+			head := v2HeadOf(t, got)
+			if _, failed := head["error"]; failed {
 				t.Fatalf("result = %s", got)
 			}
-			if exitCode := execField(got, "exit_code"); exitCode != tc.wantExit {
-				t.Fatalf("exit_code = %q, want %q\n%s", exitCode, tc.wantExit, got)
+			if exitCode := fmt.Sprint(head["exit"]); exitCode != tc.wantExit {
+				t.Fatalf("exit = %q, want %q\n%s", exitCode, tc.wantExit, got)
 			}
 			wantPrefix := "ran as lang=" + tc.lang + ", the default when lang is omitted;"
-			if suggestion := execField(got, "suggestion"); !strings.HasPrefix(suggestion, wantPrefix) {
-				t.Fatalf("suggestion = %q, want prefix %q\n%s", suggestion, wantPrefix, got)
+			if hint, _ := head["hint"].(string); !strings.HasPrefix(hint, wantPrefix) {
+				t.Fatalf("hint = %q, want prefix %q\n%s", hint, wantPrefix, got)
 			}
 			t.Logf("confirmed runner=%s executable=%s exit_code=%s suggestion=present", tc.lang, tc.interpreters[len(tc.interpreters)-1], tc.wantExit)
 		})

@@ -204,13 +204,13 @@ func (f *e2eFixture) execute(t *testing.T, sandbox *sessionfs.SandboxSettings, l
 	ctx, cancel := context.WithTimeout(context.Background(), e2eTimeout)
 	defer cancel()
 	arguments := tool.NormalizeArguments(map[string]any{"lang": lang, "code": code})
-	text, err := execToolText(tool, ctx, arguments, tools.ExecutionContext{CallID: "e2e", WorkspaceRoot: f.root, SessionDir: t.TempDir(), Run: f.run})
+	text, err := execToolText(tool, ctx, arguments, tools.ExecutionContext{CallID: "e2e", WorkspaceRoot: f.root, SessionDir: t.TempDir(), Run: f.run, ResultFormat: tools.ResultFormatV2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := execContent(text)
-	if !strings.Contains(text, `"status":"ok"`) {
-		t.Fatalf("the exec call did not succeed:\n%s", text)
+	content := execBodyV2(text)
+	if head := v2HeadOf(t, text); len(head) != 0 {
+		t.Fatalf("the exec call did not succeed (a clean v2 run has an empty head):\n%s", text)
 	}
 	return content
 }

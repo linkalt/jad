@@ -129,12 +129,12 @@ func TestExecStandbyRunsLikeAFreshInterpreter(t *testing.T) {
 			cold.StandbyPool = 0
 			for _, code := range corpus[lang] {
 				arguments := execCallArguments(t, lang, code)
-				want := callExecThroughTheCatalog(t, root, cold, arguments)
+				want := callExecThroughTheCatalogV2(t, root, cold, arguments)
 				// The first warm call of a key starts the standby the next one takes.
-				callExecThroughTheCatalog(t, root, warm, execCallArguments(t, lang, "1"))
+				callExecThroughTheCatalogV2(t, root, warm, execCallArguments(t, lang, "1"))
 				waitForReadyStandby(t, pool, 1)
 				_, _, takenBefore := pool.stats()
-				got := callExecThroughTheCatalog(t, root, warm, arguments)
+				got := callExecThroughTheCatalogV2(t, root, warm, arguments)
 				if _, _, taken := pool.stats(); taken != takenBefore+1 {
 					t.Fatalf("%q did not run in a standby", code)
 				}
@@ -158,9 +158,9 @@ func TestExecStandbyNodeErrorKeepsTheProgramsFrames(t *testing.T) {
 	pool := isolateStandbyPool(t)
 	root := t.TempDir()
 	settings := standbyExecSettings()
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "node", "1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "node", "1"))
 	waitForReadyStandby(t, pool, 1)
-	got := callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "node", "function f(){throw new TypeError('t')}\nf()"))
+	got := callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "node", "function f(){throw new TypeError('t')}\nf()"))
 	for _, want := range []string{"[eval]:1\nfunction f(){throw new TypeError('t')}", "TypeError: t\n    at f ([eval]:1:20)\n    at [eval]:2:1\n"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("the program's error is not reported as node -e does (%q):\n%s", want, got)
@@ -175,9 +175,9 @@ func TestExecStandbyCallsShareNoState(t *testing.T) {
 	pool := isolateStandbyPool(t)
 	root := t.TempDir()
 	settings := standbyExecSettings()
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "import builtins\nbuiltins.leftover = 1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "import builtins\nbuiltins.leftover = 1"))
 	waitForReadyStandby(t, pool, 1)
-	got := execContent(callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "import builtins\nprint(hasattr(builtins, 'leftover'))")))
+	got := execBodyV2(callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "import builtins\nprint(hasattr(builtins, 'leftover'))")))
 	if !strings.Contains(got, "False") {
 		t.Fatalf("a call saw the state of an earlier one:\n%s", got)
 	}
@@ -197,12 +197,12 @@ func TestExecStandbyHelpersWorkInAStandby(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := standbyExecSettings()
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "1"))
 	waitForReadyStandby(t, pool, 1)
 	if err := os.WriteFile(filepath.Join(helpers, "double.py"), []byte("# Doubles.\ndef double(x):\n    return 2 * x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := execContent(callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "print(fn.double(21))")))
+	got := execBodyV2(callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "print(fn.double(21))")))
 	if !strings.Contains(got, "42") {
 		t.Fatalf("fn.double in a standby:\n%s", got)
 	}
@@ -221,10 +221,10 @@ func TestExecStandbyOnlyServesTheSameLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := standbyExecSettings()
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "1"))
 	waitForReadyStandby(t, pool, 1)
 	arguments, _ := json.Marshal(map[string]any{"lang": "python", "code": "import os\nprint(os.getcwd())", "cwd": "sub"})
-	got := execContent(callExecThroughTheCatalog(t, root, settings, string(arguments)))
+	got := execBodyV2(callExecThroughTheCatalogV2(t, root, settings, string(arguments)))
 	if !strings.Contains(got, filepath.Join(root, "sub")) {
 		t.Fatalf("cwd sub:\n%s", got)
 	}
@@ -240,7 +240,7 @@ func TestExecStandbyIdleOnesStop(t *testing.T) {
 	root := t.TempDir()
 	settings := standbyExecSettings()
 	settings.StandbyIdleMs = 100
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "1"))
 	waitForReadyStandby(t, pool, 1)
 	pool.mu.Lock()
 	var process *standbyProcess
@@ -275,7 +275,7 @@ func TestExecStandbyRespectsTheBackendLimit(t *testing.T) {
 	settings.StandbyMax = 1
 	settings.StandbyPool = 4
 	for range 3 {
-		callExecThroughTheCatalog(t, t.TempDir(), settings, execCallArguments(t, "python", "1"))
+		callExecThroughTheCatalogV2(t, t.TempDir(), settings, execCallArguments(t, "python", "1"))
 	}
 	waitForReadyStandby(t, pool, 1)
 	if count, _, _ := pool.stats(); count != 1 {
@@ -293,7 +293,7 @@ func TestExecStandbyABrokenShimIsHeldBack(t *testing.T) {
 	lang := settings.Langs["python"]
 	lang.Standby, lang.StandbyCode = "", "import sys\nsys.exit(0)"
 	settings.Langs["python"] = lang
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "1"))
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		pool.mu.Lock()
 		held := len(pool.brokenUntil)
@@ -305,7 +305,7 @@ func TestExecStandbyABrokenShimIsHeldBack(t *testing.T) {
 			t.Fatal("the dead standby did not hold its runner back")
 		}
 	}
-	got := execContent(callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "print(6 * 7)")))
+	got := execBodyV2(callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "print(6 * 7)")))
 	if !strings.Contains(got, "42") {
 		t.Fatalf("the call after a broken standby:\n%s", got)
 	}
@@ -327,9 +327,9 @@ func TestExecStandbyRunsAnyLanguageThroughStandbyCode(t *testing.T) {
 		StandbyCode: `open(my $in, "<&=", 3) or die; my $code = do { local $/; <$in> }; close $in; exit 0 if $code eq ""; ` +
 			`open(my $answer, ">&=", 4) or die; syswrite $answer, "R"; close $answer; eval $code; die $@ if $@;`,
 	}
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "perl", "1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "perl", "1"))
 	waitForReadyStandby(t, pool, 1)
-	got := execContent(callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "perl", "my $line = <STDIN>; print 6 * 7, ' ', $line;")))
+	got := execBodyV2(callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "perl", "my $line = <STDIN>; print 6 * 7, ' ', $line;")))
 	if !strings.Contains(got, `42 {"a":7}`) {
 		t.Fatalf("perl in a configured standby:\n%s", got)
 	}
@@ -350,14 +350,14 @@ func TestExecStandbyTimeoutStillApplies(t *testing.T) {
 	cold := settings
 	cold.StandbyPool = 0
 	arguments := execCallArguments(t, "python", "import time\nprint('start', flush=True)\ntime.sleep(30)")
-	callExecThroughTheCatalog(t, root, settings, execCallArguments(t, "python", "1"))
+	callExecThroughTheCatalogV2(t, root, settings, execCallArguments(t, "python", "1"))
 	waitForReadyStandby(t, pool, 1)
 	started := time.Now()
-	got := callExecThroughTheCatalog(t, root, settings, arguments)
+	got := callExecThroughTheCatalogV2(t, root, settings, arguments)
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Fatalf("the timed-out standby call took %v", elapsed)
 	}
-	want := callExecThroughTheCatalog(t, root, cold, arguments)
+	want := callExecThroughTheCatalogV2(t, root, cold, arguments)
 	if execComparable(got) != execComparable(want) {
 		t.Fatalf("timeout differs from a fresh run\nfresh:   %s\nstandby: %s", want, got)
 	}

@@ -70,10 +70,27 @@ func newAsyncToolFixture(t *testing.T) (tools.Tool, *AsyncHost, *asyncFakeDriver
 
 func callAsync(t *testing.T, tool tools.Tool, owner string, arguments map[string]any) string {
 	t.Helper()
+	return callAsyncFormat(t, tool, "", owner, arguments)
+}
+
+// callAsyncV2 is callAsync under the v2 result format, whatever the package default is.
+func callAsyncV2(t *testing.T, tool tools.Tool, owner string, arguments map[string]any) string {
+	t.Helper()
+	return callAsyncFormat(t, tool, tools.ResultFormatV2, owner, arguments)
+}
+
+// callAsyncV1 is callAsync under the v1 result format, whatever the package default is.
+func callAsyncV1(t *testing.T, tool tools.Tool, owner string, arguments map[string]any) string {
+	t.Helper()
+	return callAsyncFormat(t, tool, tools.ResultFormatV1, owner, arguments)
+}
+
+func callAsyncFormat(t *testing.T, tool tools.Tool, format tools.ResultFormat, owner string, arguments map[string]any) string {
+	t.Helper()
 	if tool.NormalizeArguments != nil {
 		arguments = tool.NormalizeArguments(arguments)
 	}
-	output, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: owner})
+	output, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: owner, ResultFormat: format})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,17 +167,20 @@ func TestAsyncToolWaitReturnsEveryReadyHandleAndConsumesThem(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out := callAsync(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("2000")})
-	for _, want := range []string{"out-h1", "out-h2", "pending: 1", "/r/h1"} {
+	out := callAsyncV2(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("2000")})
+	for _, want := range []string{"{\"pending\":1}\n", "== h1 done\nout-h1", "== h2 done\nout-h2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("wait output lacks %q:\n%s", want, out)
 		}
 	}
+	if strings.Contains(out, "/r/h1") {
+		t.Errorf("a v2 wait shows no result path:\n%s", out)
+	}
 	if strings.Contains(out, "out-h3") {
 		t.Errorf("wait returned an unfinished handle:\n%s", out)
 	}
-	again := callAsync(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0")})
-	if strings.Contains(again, "out-h1") || !strings.Contains(again, "pending: 1") {
+	again := callAsyncV2(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0")})
+	if strings.Contains(again, "out-h1") || !strings.HasPrefix(again, "{\"pending\":1}") {
 		t.Errorf("a delivered signal came back:\n%s", again)
 	}
 }
@@ -176,7 +196,7 @@ func TestAsyncToolWaitWakesOnCompletion(t *testing.T) {
 		_, _ = m.Complete("slow", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "woke"})
 	}()
 	begun := time.Now()
-	out := callAsync(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})
+	out := callAsyncV2(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})
 	if !strings.Contains(out, "woke") || time.Since(begun) > 5*time.Second {
 		t.Fatalf("wait did not wake on completion (%v):\n%s", time.Since(begun), out)
 	}
@@ -188,12 +208,12 @@ func TestAsyncToolOwnerIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, action := range []string{"status", "stop"} {
-		out := callAsync(t, tool, "s2", map[string]any{"action": action, "id": "mine"})
+		out := callAsyncV2(t, tool, "s2", map[string]any{"action": action, "id": "mine"})
 		if !strings.Contains(out, "unknown_handle") {
 			t.Errorf("%s by another session = %s", action, out)
 		}
 	}
-	if list := callAsync(t, tool, "s2", map[string]any{"action": "list"}); strings.Contains(list, "mine") {
+	if list := callAsyncV2(t, tool, "s2", map[string]any{"action": "list"}); strings.Contains(list, "mine") {
 		t.Errorf("another session lists the handle:\n%s", list)
 	}
 }
@@ -203,22 +223,22 @@ func TestAsyncToolStopStatusAndList(t *testing.T) {
 	if err := host.Manager().Register(asyncmgr.Registration{ID: "job", Owner: "s1", Kind: "fake", Label: "a job"}); err != nil {
 		t.Fatal(err)
 	}
-	if out := callAsync(t, tool, "s1", map[string]any{"id": "job"}); !strings.Contains(out, "state\":\"running") && !strings.Contains(out, "running") {
+	if out := callAsyncV2(t, tool, "s1", map[string]any{"id": "job"}); !strings.Contains(out, "== job running") {
 		t.Errorf("status = %s", out)
 	}
-	list := callAsync(t, tool, "s1", map[string]any{})
-	if !strings.Contains(list, "a job") || !strings.Contains(list, "active") {
+	list := callAsyncV2(t, tool, "s1", map[string]any{})
+	if !strings.Contains(list, "job running fake: a job") {
 		t.Errorf("list = %s", list)
 	}
-	stopped := callAsync(t, tool, "s1", map[string]any{"action": "stop", "id": "job"})
-	if !strings.Contains(stopped, "stopped") || len(driver.stop) != 1 {
+	stopped := callAsyncV2(t, tool, "s1", map[string]any{"action": "stop", "id": "job"})
+	if !strings.HasPrefix(stopped, "{\"state\":\"stopped\"}") || len(driver.stop) != 1 {
 		t.Errorf("stop = %s (driver stops %v)", stopped, driver.stop)
 	}
-	again := callAsync(t, tool, "s1", map[string]any{"action": "stop", "id": "job"})
-	if !strings.Contains(again, "stopped") || len(driver.stop) != 1 {
+	again := callAsyncV2(t, tool, "s1", map[string]any{"action": "stop", "id": "job"})
+	if !strings.HasPrefix(again, "{\"state\":\"stopped\"}") || len(driver.stop) != 1 {
 		t.Errorf("a second stop must be idempotent: %s (driver stops %v)", again, driver.stop)
 	}
-	if done := callAsync(t, tool, "s1", map[string]any{"action": "list", "state": "stopped"}); !strings.Contains(done, "job") {
+	if done := callAsyncV2(t, tool, "s1", map[string]any{"action": "list", "state": "stopped"}); !strings.Contains(done, "job") {
 		t.Errorf("state filter list = %s", done)
 	}
 }
@@ -260,7 +280,7 @@ func TestAsyncToolStopRefusesAnotherServersHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	out := callAsync(t, tool, "s1", map[string]any{"action": "stop", "id": "theirs"})
+	out := callAsyncV2(t, tool, "s1", map[string]any{"action": "stop", "id": "theirs"})
 	if !strings.Contains(out, "handle_foreign") {
 		t.Fatalf("stop of another server's handle = %s, want handle_foreign", out)
 	}
@@ -277,14 +297,14 @@ func TestAsyncToolRejectsFieldsOfOtherActions(t *testing.T) {
 		"list with ids":     {"action": "list", "ids": []any{"x"}},
 		"status with kind":  {"action": "status", "id": "x", "kind": "process"},
 	} {
-		if out := callAsync(t, tool, "s1", arguments); !strings.Contains(out, "invalid_field") {
+		if out := callAsyncV2(t, tool, "s1", arguments); !strings.Contains(out, "invalid_field") {
 			t.Errorf("%s = %s", name, out)
 		}
 	}
-	if out := callAsync(t, tool, "s1", map[string]any{"action": "stop"}); !strings.Contains(out, "invalid_target") {
+	if out := callAsyncV2(t, tool, "s1", map[string]any{"action": "stop"}); !strings.Contains(out, "invalid_target") {
 		t.Errorf("stop without id = %s", out)
 	}
-	if out := callAsync(t, tool, "s1", map[string]any{"action": "dance"}); !strings.Contains(out, "invalid_action") {
+	if out := callAsyncV2(t, tool, "s1", map[string]any{"action": "dance"}); !strings.Contains(out, "invalid_action") {
 		t.Errorf("unknown action = %s", out)
 	}
 }
@@ -296,7 +316,7 @@ func TestAsyncToolWaitEndsWhenTheCallIsCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
-	_, err := tool.ExecuteResult(ctx, map[string]any{"action": "wait", "wait_ms": json.Number("60000")}, tools.ExecutionContext{SessionKey: "s1"})
+	_, err := tool.ExecuteResult(ctx, map[string]any{"action": "wait", "wait_ms": json.Number("60000")}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, SessionKey: "s1"})
 	if err != context.Canceled {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -321,7 +341,7 @@ func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
 	call := func(arguments string) string {
 		t.Helper()
 		item, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "c1", "name": "async", "arguments": arguments})
-		raw, err := catalog.ExecuteFunctionCall(context.Background(), item, tools.ExecutionContext{SessionKey: "s1"})
+		raw, err := catalog.ExecuteFunctionCall(context.Background(), item, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, SessionKey: "s1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -337,17 +357,17 @@ func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
 		start := time.Now()
 		out := call(arguments)
 		// The default wait is 10 s; the handle never ends, so only block_ms ends this one.
-		if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.Contains(out, "0 signal(s), 1 pending") {
+		if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.HasPrefix(out, "{\"pending\":1}") {
 			t.Errorf("%s took %v:\n%s", arguments, elapsed, out)
 		}
 	}
 	start := time.Now()
 	out := call(`{"action":"wait","wait_ms":50,"block_ms":"50"}`)
-	if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.Contains(out, "0 signal(s), 1 pending") {
+	if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.HasPrefix(out, "{\"pending\":1}") {
 		t.Errorf("block_ms equal to wait_ms took %v:\n%s", elapsed, out)
 	}
 	out = call(`{"action":"wait","wait_ms":50,"block_ms":100}`)
-	if !strings.Contains(out, "invalid_input") || !strings.Contains(out, "block_ms") {
+	if !strings.HasPrefix(out, "{\"error\":\"validation_failed\"") || !strings.Contains(out, "block_ms") {
 		t.Errorf("block_ms beside a different wait_ms:\n%s", out)
 	}
 }
@@ -468,7 +488,7 @@ func TestAsyncToolMessagesValidationAndMayChangeFiles(t *testing.T) {
 		{"action": "status", "id": "x", "messages": "hi"},
 		{"action": "stop", "id": "x", "messages": "hi"},
 	} {
-		out := callAsync(t, tool, "s1", args)
+		out := callAsyncV2(t, tool, "s1", args)
 		if !strings.Contains(out, "invalid_field") {
 			t.Errorf("%v = %s, want invalid_field", args, out)
 		}
@@ -476,7 +496,7 @@ func TestAsyncToolMessagesValidationAndMayChangeFiles(t *testing.T) {
 
 	// > 8192 bytes is rejected with invalid_messages.
 	oversized := strings.Repeat("a", asyncMaxMessagesBytes+1)
-	out := callAsync(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": oversized})
+	out := callAsyncV2(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": oversized})
 	if !strings.Contains(out, "invalid_messages") {
 		t.Fatalf("oversized messages = %s, want invalid_messages", out)
 	}
@@ -486,12 +506,12 @@ func TestAsyncToolMessagesValidationAndMayChangeFiles(t *testing.T) {
 	wc := &recordingWaitControl{}
 	normalized := tool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": exact})
 	out, err = execToolText(tool, context.Background(), normalized, tools.ExecutionContext{
-		CallID: "c-exact", SessionKey: "s1", WaitControl: wc,
+		ResultFormat: tools.ResultFormatV2, CallID: "c-exact", SessionKey: "s1", WaitControl: wc,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, `"status":"ok"`) {
+	if out != "{}\n" {
 		t.Fatalf("exact 8192 byte message failed: %s", out)
 	}
 	published, _ := wc.snapshot()
@@ -506,12 +526,12 @@ func TestAsyncToolMessagesValidationAndMayChangeFiles(t *testing.T) {
 	}
 	normalizedBlank := tool.NormalizeArguments(map[string]any{"action": "wait", "wait_ms": json.Number("0"), "messages": "   \t\n  "})
 	out, err = execToolText(tool, context.Background(), normalizedBlank, tools.ExecutionContext{
-		CallID: "c-blank", SessionKey: "s1", WaitControl: wcBlank,
+		ResultFormat: tools.ResultFormatV2, CallID: "c-blank", SessionKey: "s1", WaitControl: wcBlank,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, `"status":"ok"`) {
+	if !strings.HasPrefix(out, "{\"pending\":1}") {
 		t.Fatalf("blank message wait failed: %s", out)
 	}
 	pubBlank, _ := wcBlank.snapshot()
@@ -526,11 +546,11 @@ func TestAsyncToolPublishMessagesBeforeBlockingWithReadyOrZeroPending(t *testing
 	// Case 1: Pending == 0 -> PublishMessages called, StartWait NOT called.
 	out, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("60000"), "messages": "checking now",
-	}, tools.ExecutionContext{CallID: "c-zero", SessionKey: "s1", WaitControl: wc})
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-zero", SessionKey: "s1", WaitControl: wc})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "0 signal(s), 0 pending") {
+	if out != "{}\n" {
 		t.Fatalf("out = %s", out)
 	}
 	pub, regs := wc.snapshot()
@@ -551,11 +571,11 @@ func TestAsyncToolPublishMessagesBeforeBlockingWithReadyOrZeroPending(t *testing
 	wc2 := &recordingWaitControl{}
 	out, err = execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("60000"), "messages": "almost ready",
-	}, tools.ExecutionContext{CallID: "c-ready", SessionKey: "s1", WaitControl: wc2})
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-ready", SessionKey: "s1", WaitControl: wc2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "1 signal(s), 0 pending") {
+	if out != "{}\n== h-ready done\ndone" {
 		t.Fatalf("out = %s", out)
 	}
 	pub2, regs2 := wc2.snapshot()
@@ -578,7 +598,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	wcPoll := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
 	if _, err := execToolText(toolZero, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("0"),
-	}, tools.ExecutionContext{CallID: "c-poll", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-poll", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
 		t.Fatal(err)
 	}
 	if _, regs := wcPoll.snapshot(); len(regs) != 0 {
@@ -595,7 +615,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	wcShort := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
 	if _, err := execToolText(toolMin, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"),
-	}, tools.ExecutionContext{CallID: "c-short", SessionKey: "s1", WaitControl: wcShort}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-short", SessionKey: "s1", WaitControl: wcShort}); err != nil {
 		t.Fatal(err)
 	}
 	if _, regs := wcShort.snapshot(); len(regs) != 0 {
@@ -613,7 +633,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	wcDis := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
 	if _, err := execToolText(toolDis, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("30"),
-	}, tools.ExecutionContext{CallID: "c-dis", SessionKey: "s1", WaitControl: wcDis}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-dis", SessionKey: "s1", WaitControl: wcDis}); err != nil {
 		t.Fatal(err)
 	}
 	if _, regs := wcDis.snapshot(); len(regs) != 0 {
@@ -622,7 +642,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 
 	// Subcase D: execution.ForNested() clears WaitControl so nested/subagent calls never qualify.
 	wcNested := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
-	parentCtx := tools.ExecutionContext{CallID: "c-parent", SessionKey: "s1", WaitControl: wcNested}
+	parentCtx := tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-parent", SessionKey: "s1", WaitControl: wcNested}
 	nestedCtx := parentCtx.ForNested()
 	nestedCtx.CallID = "c-nested"
 	if _, err := execToolText(toolZero, context.Background(), map[string]any{
@@ -645,7 +665,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	wcElig := &recordingWaitControl{nextSession: sess}
 	if _, err := execToolText(toolElig, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("30"), "messages": "still running",
-	}, tools.ExecutionContext{CallID: "c-elig", SessionKey: "s1", WaitControl: wcElig}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-elig", SessionKey: "s1", WaitControl: wcElig}); err != nil {
 		t.Fatal(err)
 	}
 	pubElig, regsElig := wcElig.snapshot()
@@ -675,7 +695,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 	wcMsg := &recordingWaitControl{nextSession: newRecordingWaitSession(tools.WaitControlSettlement{})}
 	if _, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"), "messages": "Replying while waiting",
-	}, tools.ExecutionContext{CallID: "c-short-msg", SessionKey: "s1", WaitControl: wcMsg}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-short-msg", SessionKey: "s1", WaitControl: wcMsg}); err != nil {
 		t.Fatal(err)
 	}
 	if _, regs := wcMsg.snapshot(); len(regs) != 1 || regs[0].EffectiveWaitMs != 20 || regs[0].Messages != "Replying while waiting" {
@@ -689,7 +709,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 	}
 	if _, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"),
-	}, tools.ExecutionContext{CallID: "c-short-active", SessionKey: "s1", WaitControl: wcActive}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-short-active", SessionKey: "s1", WaitControl: wcActive}); err != nil {
 		t.Fatal(err)
 	}
 	if _, regs := wcActive.snapshot(); len(regs) != 1 || regs[0].EffectiveWaitMs != 20 {
@@ -703,7 +723,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 	}
 	if _, err := execToolText(tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("0"), "messages": "Quick poll note",
-	}, tools.ExecutionContext{CallID: "c-poll-active", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-poll-active", SessionKey: "s1", WaitControl: wcPoll}); err != nil {
 		t.Fatal(err)
 	}
 	if _, regs := wcPoll.snapshot(); len(regs) != 0 {
@@ -723,7 +743,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 	}
 	if _, err := execToolText(toolDis, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("20"), "messages": "Should not register",
-	}, tools.ExecutionContext{CallID: "c-dis-active", SessionKey: "s1", WaitControl: wcDis}); err != nil {
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-dis-active", SessionKey: "s1", WaitControl: wcDis}); err != nil {
 		t.Fatal(err)
 	}
 	if _, regs := wcDis.snapshot(); len(regs) != 0 {
@@ -758,24 +778,15 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		close(sess.releaseCh)
 	}()
 
-	out, err := execToolText(tool, context.Background(), map[string]any{
+	out, meta := execToolTextMeta(t, tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
-	}, tools.ExecutionContext{CallID: "c-rel", SessionKey: "s1", WaitControl: wc})
-	if err != nil {
-		t.Fatal(err)
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-rel", SessionKey: "s1", WaitControl: wc})
+	// v2 text: the head carries the pending count and the user's message; the guidance prose
+	// and the conversation record live in the meta only.
+	if want := "{\"pending\":1,\"user\":\"How long left?\"}\n== live latest\nprogress line 1"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
-	for _, want := range []string{
-		`"status":"ok"`,
-		`User stopped this async wait and has a message for you: \"How long left?\"`,
-		`Background handles are still running (1 pending).`,
-		`conversation: {"elapsed_ms":150,"message":"How long left?","reason":"user_released_wait","remaining_ms":9850}`,
-		`pending: 1`,
-		`latest: [{"id":"live","kind":"fake","text":"progress line 1"}]`,
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q:\n%s", want, out)
-		}
-	}
+	assertUserReleasedMeta(t, meta, "How long left?", 150, 9850, "Background handles are still running (1 pending).")
 	sess.mu.Lock()
 	if len(sess.finished) != 1 || sess.finished[0] != true {
 		t.Errorf("Finish calls = %v, want [true]", sess.finished)
@@ -802,21 +813,13 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		}
 		close(sessEmpty.releaseCh)
 	}()
-	outEmpty, err := execToolText(tool, context.Background(), map[string]any{
+	outEmpty, metaEmpty := execToolTextMeta(t, tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
-	}, tools.ExecutionContext{CallID: "c-empty", SessionKey: "s1", WaitControl: wcEmpty})
-	if err != nil {
-		t.Fatal(err)
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-empty", SessionKey: "s1", WaitControl: wcEmpty})
+	if !strings.HasPrefix(outEmpty, "{\"pending\":1,\"user\":\"\"}\n== live latest\n") {
+		t.Errorf("empty release output = %q (a release without a message still shows an empty user)", outEmpty)
 	}
-	for _, want := range []string{
-		"User stopped this async wait without a message (1 pending).",
-		`"reason":"user_released_wait"`,
-		`pending: 1`,
-	} {
-		if !strings.Contains(outEmpty, want) {
-			t.Errorf("empty release output missing %q:\n%s", want, outEmpty)
-		}
-	}
+	assertUserReleasedMeta(t, metaEmpty, "", 50, 9950, "User stopped this async wait without a message (1 pending).")
 
 	// 3. Natural completion/timeout with Finish(false) returning UserReleased=true (HTTP release
 	// won concurrently) preserves both completion signals and conversation message.
@@ -839,22 +842,18 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		}
 		_, _ = m.Complete("finishing", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "quick-done"})
 	}()
-	outRace, err := execToolText(tool, context.Background(), map[string]any{
+	outRace, metaRace := execToolTextMeta(t, tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
-	}, tools.ExecutionContext{CallID: "c-race", SessionKey: "s1", WaitControl: wcRace})
-	if err != nil {
-		t.Fatal(err)
-	}
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-race", SessionKey: "s1", WaitControl: wcRace})
 	for _, want := range []string{
-		"Just in time",
-		"quick-done",
-		`"reason":"user_released_wait"`,
-		`pending: 1`,
+		"{\"pending\":1,\"user\":\"Just in time\"}\n",
+		"== finishing done\nquick-done",
 	} {
 		if !strings.Contains(outRace, want) {
 			t.Errorf("concurrent Finish UserReleased=true missing %q:\n%s", want, outRace)
 		}
 	}
+	assertUserReleasedMeta(t, metaRace, "Just in time", 30, 9970, "Background handles are still running (1 pending).")
 	sessRace.mu.Lock()
 	if len(sessRace.finished) != 1 || sessRace.finished[0] != false {
 		t.Errorf("race Finish calls = %v, want [false]", sessRace.finished)
@@ -878,20 +877,27 @@ func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
 		}
 		_, _ = m.Complete("live", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "live-done"})
 	}()
-	outZero, err := execToolText(tool, context.Background(), map[string]any{
+	outZero, metaZero := execToolTextMeta(t, tool, context.Background(), map[string]any{
 		"action": "wait", "wait_ms": json.Number("10000"),
-	}, tools.ExecutionContext{CallID: "c-zero-pend", SessionKey: "s1", WaitControl: wcZero})
-	if err != nil {
-		t.Fatal(err)
+	}, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, CallID: "c-zero-pend", SessionKey: "s1", WaitControl: wcZero})
+	if want := "{\"user\":\"Status?\"}\n== live done\nlive-done"; outZero != want {
+		t.Errorf("0-pending release output = %q, want %q", outZero, want)
 	}
-	for _, want := range []string{
-		"All waited handles have now finished (0 pending).",
-		"live-done",
-		`"reason":"user_released_wait"`,
-	} {
-		if !strings.Contains(outZero, want) {
-			t.Errorf("0-pending release output missing %q:\n%s", want, outZero)
-		}
+	assertUserReleasedMeta(t, metaZero, "Status?", 20, 9980, "All waited handles have now finished (0 pending).")
+}
+
+// assertUserReleasedMeta checks the UI-only conversation record of a wait the user released:
+// the v2 text never carries it, so the meta is the only place it is observable.
+func assertUserReleasedMeta(t *testing.T, meta tools.ToolMeta, message string, elapsedMs, remainingMs int64, summaryHas string) {
+	t.Helper()
+	conversation := meta.Conversation
+	if conversation == nil || conversation.Reason != "user_released_wait" || conversation.Message != message ||
+		conversation.ElapsedMS == nil || *conversation.ElapsedMS != elapsedMs ||
+		conversation.RemainingMS == nil || *conversation.RemainingMS != remainingMs {
+		t.Errorf("meta.Conversation = %+v, want user_released_wait %q %d/%d", conversation, message, elapsedMs, remainingMs)
+	}
+	if !meta.OK || meta.Status != tools.StatusOK || !strings.Contains(meta.Summary, summaryHas) {
+		t.Errorf("meta = %+v, want an ok result whose summary has %q", meta, summaryHas)
 	}
 }
 
@@ -911,7 +917,7 @@ func TestAsyncCatalogValidationReportsAgentIssueText(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := catalog.ExecuteFunctionCall(context.Background(), raw, tools.ExecutionContext{SessionKey: "s1"})
+		out, err := catalog.ExecuteFunctionCall(context.Background(), raw, tools.ExecutionContext{ResultFormat: tools.ResultFormatV2, SessionKey: "s1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -927,17 +933,13 @@ func TestAsyncCatalogValidationReportsAgentIssueText(t *testing.T) {
 	// A decimal string such as "10" is normalized to an integer (I9); text that is no number
 	// still reaches the schema.
 	invalid := call("async-bad", `{"action":"wait","wait_ms":"ten"}`)
-	if !strings.Contains(invalid, `"summary":"Invalid arguments for async: 1 issue"`) ||
-		!strings.Contains(invalid, "error_type: schema\nerror_code: validation_failed\nissue_1: wait_ms: got \"ten\"; want integer\n") ||
+	if !strings.HasPrefix(invalid, `{"error":"validation_failed","msg":"wait_ms: got \"ten\"; want integer"`) ||
 		strings.Contains(invalid, "ajv_errors") {
 		t.Fatalf("async type issue output:\n%s", invalid)
 	}
-	if strings.Index(invalid, "issue_1:") > strings.Index(invalid, "example_operation:") {
-		t.Fatalf("example_operation must follow issue_1:\n%s", invalid)
-	}
 
 	valid := call("async-ok", `{"action":"list"}`)
-	if strings.Contains(valid, `"status":"invalid_input"`) || strings.Contains(valid, "validation_failed") {
+	if strings.Contains(valid, `"error"`) || strings.Contains(valid, "validation_failed") {
 		t.Fatalf("valid async list failed:\n%s", valid)
 	}
 }

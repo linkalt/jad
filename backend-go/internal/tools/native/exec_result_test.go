@@ -182,6 +182,7 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	v1Catalog = v1Catalog.WithResultFormat(tools.ResultFormatV1)
 
 	// (6) Async still running under v2 and v1
 	runningExecCtx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-run"}
@@ -302,7 +303,7 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 
 func TestToolSmithAsyncV1KeepsInformationLines(t *testing.T) {
 	// (9) An async tool_smith run under v1 still carries its information lines (E-D59).
-	f := newToolSmithAsyncFixture(t, `echo ok > "$EXEC_RESULT"`)
+	f := newToolSmithAsyncFixture(t, `echo ok > "$EXEC_RESULT"`).v1()
 	out := f.run(t, "s1", `{"code":"return 1;","filters":["x"],"block_ms":5000}`)
 	if !strings.Contains(out, `"status":"ok"`) || !strings.Contains(out, "ignored: filters") || execContent(out) != "[result]\nok" {
 		t.Fatalf("case (9) output lacks information lines or content:\n%s", out)
@@ -327,11 +328,13 @@ func newExecResultCatalogs(t *testing.T, settings sessionfs.NativeExecSettings, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	v1, err = tools.NewCatalog([]tools.Tool{tool})
+	base, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v2 = v1.WithResultFormat(tools.ResultFormatV2)
+	// Both are bound explicitly, so neither follows the package default.
+	v1 = base.WithResultFormat(tools.ResultFormatV1)
+	v2 = base.WithResultFormat(tools.ResultFormatV2)
 	return v1, v2
 }
 
