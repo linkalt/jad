@@ -700,7 +700,7 @@ func TestIsolatedSubagentCallsItsMCPToolOnAServerInItsWorktree(t *testing.T) {
 				t.Fatalf("from-mcp.txt on %s = %q", branch, got)
 			}
 			parent := f.provider.forModel("parent-model")
-			if last := parent[len(parent)-1].Text; !strings.Contains(last, "worktree_branch: "+branch) {
+			if last := parent[len(parent)-1].Text; !strings.Contains(last, `\"branch\":\"`+branch+`\"`) {
 				t.Fatalf("the parent was not told of the branch:\n%s", last)
 			}
 		})

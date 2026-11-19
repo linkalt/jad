@@ -124,7 +124,7 @@ const (
 const (
 	ToolsResultFormatV1      = "v1"
 	ToolsResultFormatV2      = "v2"
-	DefaultToolsResultFormat = ToolsResultFormatV1
+	DefaultToolsResultFormat = ToolsResultFormatV2
 )
 
 // Provider protocols a model file can name in api.

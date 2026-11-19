@@ -26,10 +26,10 @@ func TestLazyRunsRunSeveralToolsInOneCall(t *testing.T) {
 	history := lastRequestText(t, parentRequests(f))
 	at := 0
 	for _, want := range []string{
-		"--- run 1 of 4: web_search ---", "Lazy search hit",
-		"--- run 2 of 4: mcp:fixture:lookup ---", "MCP says answer is 99",
-		"--- run 3 of 4: bogus ---", "unknown_lazy_tool",
-		"--- run 4 of 4: " + name + " ---", "MCP says answer is 99",
+		"== 1 web_search", "Lazy search hit",
+		"== 2 mcp:fixture:lookup", "MCP says answer is 99",
+		"== 3 bogus", "unknown_lazy_tool",
+		"== 4 " + name, "MCP says answer is 99",
 	} {
 		found := strings.Index(history[at:], want)
 		if found < 0 {
@@ -54,7 +54,7 @@ func TestLazyRunsRefusedBatchesRunNothing(t *testing.T) {
 		step subagentStep
 		want string
 	}{
-		"over the limit": {runsStep(`{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}`, `{"run":"mcp:fixture:lookup","arguments":{"word":"b"}}`), "runs lists 2 tools, the limit is 1 (tools.lazy_load_max)"},
+		"over the limit": {runsStep(`{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}`, `{"run":"mcp:fixture:lookup","arguments":{"word":"b"}}`), `{\"error\":\"batch_too_large\",\"msg\":\"requested 2, limit 1\"}`},
 		"with names":     {subagentStep{"load_tool", `{"runs":[{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}],"names":["web_search"]}`}, "runs cannot be combined"},
 		"with run":       {subagentStep{"load_tool", `{"runs":[{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}],"run":"web_search"}`}, "runs cannot be combined"},
 	} {

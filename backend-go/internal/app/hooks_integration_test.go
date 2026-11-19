@@ -130,7 +130,7 @@ func TestBlockingPreToolHookStopsAChildWriteAndTheModelSeesWhy(t *testing.T) {
 		t.Fatal("the write ran although a blocking pre_tool hook failed")
 	}
 	output := childWriteResult(t, f)
-	for _, want := range []string{`blocked`, `blocked_by_hook`, `hook: freeze`, `writes-are-frozen`} {
+	for _, want := range []string{`blocked`, `blocked_by_hook`, `\"hook\":\"freeze\"`, `writes-are-frozen`} {
 		if !strings.Contains(output, want) {
 			t.Errorf("the model's tool result lacks %q:\n%s", want, output)
 		}
@@ -193,7 +193,7 @@ func TestBlockingPreToolHookStopsAChildsSessionMCPCall(t *testing.T) {
 		t.Fatalf("child made %d requests", len(child))
 	}
 	history := child[len(child)-1].Text
-	for _, want := range []string{"blocked_by_hook", "hook: freeze", "mcp-is-frozen"} {
+	for _, want := range []string{"blocked_by_hook", `\"hook\":\"freeze\"`, "mcp-is-frozen"} {
 		if !strings.Contains(history, want) {
 			t.Errorf("the child's history lacks %q:\n%s", want, history)
 		}

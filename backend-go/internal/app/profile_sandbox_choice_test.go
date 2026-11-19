@@ -137,8 +137,8 @@ func TestProfileMessageSandboxChoiceRefusals(t *testing.T) {
 }
 
 // §15.6: a writer agent called with sandbox reader runs in that template: its write fails
-// under bwrap with a read-only file system, the session's folder is unchanged, and the parent
-// is told the run's sandbox.
+// under bwrap with a read-only file system, the session's folder is unchanged, and the run's
+// manifest records the sandbox (the v2 result does not echo the argument back).
 func TestSubagentSandboxChoiceConfinesTheChildUnderBwrap(t *testing.T) {
 	requireBwrap(t)
 	reader := map[string]any{"schema_version": 1, "description": "Reader: writes nothing but scratch", "enabled": true, "backend": "bwrap", "tools": []string{"exec"},
@@ -161,8 +161,9 @@ func TestSubagentSandboxChoiceConfinesTheChildUnderBwrap(t *testing.T) {
 		t.Fatalf("the child's write did not fail as read-only:\n%s", last)
 	}
 	parent := f.provider.forModel("parent-model")
-	if last := parent[len(parent)-1].Text; !strings.Contains(last, "sandbox: reader") {
-		t.Fatalf("the parent was not told the run's sandbox:\n%s", last)
+	manifest, err := os.ReadFile(filepath.Join(f.toolDir, ".subagents", ".runs", runIDOf(t, parent[len(parent)-1].Text)+".json"))
+	if err != nil || !strings.Contains(string(manifest), `"sandbox":"reader"`) {
+		t.Fatalf("the run's manifest does not record the sandbox (%v):\n%s", err, manifest)
 	}
 }
 

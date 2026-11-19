@@ -84,7 +84,7 @@ func TestSubagentWriterChangesAFileAndTheCheckpointCoversIt(t *testing.T) {
 	}
 	// The parent saw the child's answer, and the child ran exactly once.
 	parent := f.provider.forModel("parent-model")
-	if last := parent[len(parent)-1].Text; !strings.Contains(last, "Agent explore finished") {
+	if last := parent[len(parent)-1].Text; !strings.Contains(last, `}\nthe answer is 42`) {
 		t.Errorf("parent did not get the child's answer:\n%s", last)
 	}
 	if child := f.provider.forModel("child-model"); len(child) != 2 {
@@ -116,7 +116,7 @@ func TestSubagentWriterNeverHandsOffEvenWhenAskedTo(t *testing.T) {
 	}
 	parent := f.provider.forModel("parent-model")
 	last := parent[len(parent)-1].Text
-	if strings.Contains(last, "still running") || !strings.Contains(last, "Agent explore finished") {
+	if handoffOutput.MatchString(last) || !strings.Contains(last, `}\nthe answer is 42`) {
 		t.Fatalf("a writer was handed off or did not finish inline:\n%s", last)
 	}
 	if _, err := os.Stat(filepath.Join(f.workspace, "made.txt")); err != nil {
@@ -233,8 +233,11 @@ func TestSubagentWriterResultListsTheFilesItChanged(t *testing.T) {
 	}
 	parent := f.provider.forModel("parent-model")
 	last := parent[len(parent)-1].Text
-	if !strings.Contains(last, "written_files: made.txt (created)") {
+	if !strings.Contains(last, `\"changed\":[\"made.txt\"]`) {
 		t.Fatalf("the parent's tool result does not list the file the child wrote:\n%s", last)
+	}
+	if manifest := runManifestOf(t, f, runIDOf(t, last)); !strings.Contains(manifest, `{"path":"made.txt","action":"created"}`) {
+		t.Fatalf("the run's manifest does not record the file as created:\n%s", manifest)
 	}
 }
 
@@ -246,8 +249,11 @@ func TestSubagentWriterThatFailedToWriteListsNone(t *testing.T) {
 	}
 	parent := f.provider.forModel("parent-model")
 	last := parent[len(parent)-1].Text
-	if !strings.Contains(last, "written_files: none (exec's changes are listed only with hooks.shell_changes scan)") {
+	if !strings.Contains(last, `}\nthe answer is 42`) || strings.Contains(last, `\"changed\"`) {
 		t.Fatalf("a refused write must not be listed as a change:\n%s", last)
+	}
+	if manifest := runManifestOf(t, f, runIDOf(t, last)); strings.Contains(manifest, `"files"`) {
+		t.Fatalf("the run's manifest lists a refused write as a change:\n%s", manifest)
 	}
 }
 

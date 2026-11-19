@@ -24,6 +24,7 @@ import (
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/sessionfs/layouttest"
 	"jad/backend-go/internal/tools"
+	"jad/backend-go/internal/transcript"
 )
 
 // subagentProvider is a fake Responses endpoint. It tells the parent run and the child
@@ -866,12 +867,17 @@ func TestHTTPRunHandsATaskToASubagentWithItsOwnModelAndContext(t *testing.T) {
 	if !strings.Contains(child[1].Text, "the secret is 42") {
 		t.Fatalf("the child's tool result did not reach its second round:\n%s", child[1].Text)
 	}
-	// The parent gets the answer, a usage line, and none of the child's intermediate work.
+	// The parent gets the answer and none of the child's intermediate work; the agent and
+	// the usage are kept in the result's meta and the run's manifest, not echoed to the model.
 	last := parent[1].Text
-	for _, want := range []string{"the answer is 42", "agent: explore", "rounds: 2", "tokens: 32"} {
-		if !strings.Contains(last, want) {
-			t.Errorf("the parent's tool result lacks %q:\n%s", want, last)
-		}
+	if !strings.Contains(last, "the answer is 42") {
+		t.Errorf("the parent's tool result lacks the answer:\n%s", last)
+	}
+	if meta := persistedToolMetaOf(t, f, "call-sub"); meta.Agent != "explore" || meta.State != "done" {
+		t.Errorf("the result's meta = %+v, want agent explore, state done", meta)
+	}
+	if manifest := runManifestOf(t, f, runIDOf(t, last)); !strings.Contains(manifest, `"agent":"explore"`) || !strings.Contains(manifest, `"rounds":2`) || !strings.Contains(manifest, `"tokens":32`) {
+		t.Errorf("the run's manifest lacks the agent or the usage:\n%s", manifest)
 	}
 	if strings.Contains(last, "the secret is 42") {
 		t.Fatalf("the child's tool output leaked into the parent's context:\n%s", last)
@@ -1165,7 +1171,7 @@ func TestSubagentProviderFailureReachesTheParentAsAToolResultNotARunFailure(t *t
 	if len(parent) != 2 {
 		t.Fatalf("the parent made %d requests, want 2 (it must get the failure and go on)", len(parent))
 	}
-	for _, want := range []string{"error_code: subagent_failed", "Agent explore failed"} {
+	for _, want := range []string{`\"error\":\"subagent_failed\"`, "child provider down"} {
 		if !strings.Contains(parent[1].Text, want) {
 			t.Errorf("the parent's tool result lacks %q:\n%s", want, parent[1].Text)
 		}
@@ -1301,13 +1307,13 @@ func TestHTTPRunSlowSubagentHandsBackAnIdAndTheLaterCallCollectsTheAnswer(t *tes
 	if len(parent) != 3 {
 		t.Fatalf("parent requests = %d, want 3 (task, collect, final answer)", len(parent))
 	}
-	if !strings.Contains(parent[1].Text, "still running") || !strings.Contains(parent[1].Text, "Do not start the task again") {
-		t.Errorf("the parent's second request lacks the handoff text:\n%s", parent[1].Text)
+	if !handoffOutput.MatchString(parent[1].Text) {
+		t.Errorf("the parent's second request lacks the handoff:\n%s", parent[1].Text)
 	}
-	if strings.Contains(parent[1].Text, "error_code") {
+	if strings.Contains(parent[1].Text, `\"error\"`) {
 		t.Errorf("the handoff was reported as an error:\n%s", parent[1].Text)
 	}
-	if collected := unescapedText(parent[2].Text); !strings.Contains(collected, `"state":"done"`) || !strings.Contains(collected, "the answer is 42") {
+	if collected := parent[2].Text; !strings.Contains(collected, "== "+runIDOf(t, parent[1].Text)+" done") || !strings.Contains(collected, "the answer is 42") {
 		t.Errorf("the collected answer did not reach the parent:\n%s", parent[2].Text)
 	}
 	// The collect call used the first child; it did not start another one.
@@ -1340,10 +1346,55 @@ func handoffAndLeaveRunning(t *testing.T, f subagentFixture) string {
 		t.Fatal("the child never reached the provider")
 	}
 	parent := f.provider.forModel("parent-model")
-	if len(parent) != 2 || !strings.Contains(parent[1].Text, "still running") {
+	if len(parent) != 2 || !handoffOutput.MatchString(parent[1].Text) {
 		t.Fatalf("the parent did not get a handoff:\n%v", parent)
 	}
 	return runIDOf(t, parent[1].Text)
+}
+
+// handoffOutput matches a handed-off subagent call's v2 result in a recorded request: a head
+// with only the run id, then a body that says the run is still going.
+var handoffOutput = regexp.MustCompile(`"output":"\{\\"run\\":\\"sub_[0-9a-f]{8}\\"\}\\nrunning `)
+
+// persistedToolMetaOf is the __agent_meta.tool of the session's result for callID.
+func persistedToolMetaOf(t *testing.T, f subagentFixture, callID string) *transcript.ToolMeta {
+	t.Helper()
+	for _, line := range readLines(t, filepath.Join(f.stateDir, "messages.jsonl")) {
+		var record struct {
+			Type   string `json:"type"`
+			CallID string `json:"call_id"`
+		}
+		if json.Unmarshal([]byte(line), &record) != nil || record.Type != "function_call_output" || record.CallID != callID {
+			continue
+		}
+		meta := transcript.ReadMeta([]byte(line)).Tool
+		if meta == nil {
+			t.Fatalf("the result of %s has no __agent_meta.tool:\n%s", callID, line)
+		}
+		return meta
+	}
+	t.Fatalf("the session has no result for %s", callID)
+	return nil
+}
+
+// requireRecordedTranscript checks that the async record of the run id names the child's
+// messages.jsonl.
+func requireRecordedTranscript(t *testing.T, f subagentFixture, id string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.toolDir, ".async", id+".json"))
+	if err != nil || !regexp.MustCompile(`"ref_transcript":\s*"[^"]*messages\.jsonl"`).Match(data) {
+		t.Errorf("the async record of %s does not keep the child's transcript (%v):\n%s", id, err, data)
+	}
+}
+
+// runManifestOf is the run manifest the subagent manager wrote for id.
+func runManifestOf(t *testing.T, f subagentFixture, id string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.toolDir, ".subagents", ".runs", id+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func runIDOf(t *testing.T, text string) string {
@@ -1471,17 +1522,25 @@ func TestSubagentTimeoutReachesTheParentWithPartialWorkAndTheTranscript(t *testi
 		t.Fatalf("parent requests = %d, want 2 (task, then the result)", len(parent))
 	}
 	result := parent[1].Text
-	for _, want := range []string{"subagent_timeout", "partial: true", "checking notes.txt first", "rounds: 1"} {
+	// The partial work is the body after the error head.
+	for _, want := range []string{`\"error\":\"subagent_timeout\"`, `}\nchecking notes.txt first`} {
 		if !strings.Contains(result, want) {
 			t.Errorf("the timeout result lacks %q:\n%s", want, result)
 		}
+	}
+	if manifest := runManifestOf(t, f, runIDOf(t, result)); !strings.Contains(manifest, `"state":"timed_out"`) || !strings.Contains(manifest, `"rounds":1`) {
+		t.Errorf("the run's manifest lacks the timeout or the round:\n%s", manifest)
 	}
 	transcripts, err := filepath.Glob(filepath.Join(f.toolDir, ".subagents", "*", "messages.jsonl"))
 	if err != nil || len(transcripts) != 1 {
 		t.Fatalf("child transcripts = %v, %v; want exactly 1", transcripts, err)
 	}
-	if !strings.Contains(result, transcripts[0]) {
-		t.Errorf("the result does not name the child's transcript %s:\n%s", transcripts[0], result)
+	// The host path stays out of the model's view (Q5); the result's meta keeps it.
+	if strings.Contains(result, transcripts[0]) {
+		t.Errorf("the result shows the host transcript path %s:\n%s", transcripts[0], result)
+	}
+	if meta := persistedToolMetaOf(t, f, "call-sub"); meta.Transcript != transcripts[0] || meta.Agent != "explore" || meta.State != "timed_out" {
+		t.Errorf("the result's meta = %+v, want transcript %s, agent explore, state timed_out", meta, transcripts[0])
 	}
 }
 
@@ -1524,10 +1583,12 @@ func TestSubagentRunFinishedBeforeARestartCanBeCollectedAfterIt(t *testing.T) {
 		t.Fatalf("the run after the restart did not complete:\n%s", body)
 	}
 	parent := f.provider.forModel("parent-model")
-	last := unescapedText(parent[len(parent)-1].Text)
-	if !strings.Contains(last, `"state":"done"`) || !strings.Contains(last, `"ok":true`) || !strings.Contains(last, "messages.jsonl") {
-		t.Errorf("the finished run did not survive the restart as done with its transcript:\n%s", last)
+	last := parent[len(parent)-1].Text
+	if !strings.Contains(last, "== "+id+" done\\nthe answer is 42") || strings.Contains(last, "messages.jsonl") {
+		t.Errorf("the finished run did not survive the restart as done:\n%s", last)
 	}
+	// The transcript stays out of the model's view (Q5); the handle's record keeps it.
+	requireRecordedTranscript(t, f, id)
 	if child := f.provider.forModel("child-model"); len(child) != 2 {
 		t.Errorf("child requests = %d, want 2: collecting must not start another child", len(child))
 	}
@@ -1561,12 +1622,12 @@ func TestSubagentRunStillGoingAtACrashIsReportedLostWithItsTranscript(t *testing
 	f.provider.collectMarker, f.provider.collectID = "collect it now", id
 	f.runInput(t, "collect it now")
 	parent := f.provider.forModel("parent-model")
-	last := unescapedText(parent[len(parent)-1].Text)
-	for _, want := range []string{`"state":"lost"`, id, "messages.jsonl"} {
-		if !strings.Contains(last, want) {
-			t.Errorf("the lost run result lacks %q:\n%s", want, last)
-		}
+	last := parent[len(parent)-1].Text
+	if !strings.Contains(last, "== "+id+" lost") || strings.Contains(last, "messages.jsonl") {
+		t.Errorf("the lost run result does not read as lost, or shows the transcript path:\n%s", last)
 	}
+	// The transcript stays out of the model's view (Q5); the handle's record keeps it.
+	requireRecordedTranscript(t, f, id)
 	if data, _ := os.ReadFile(manifestPath); !strings.Contains(string(data), `"state":"lost"`) {
 		t.Errorf("the manifest was not rewritten as lost:\n%s", data)
 	}
@@ -1580,14 +1641,11 @@ func TestSubagentRunStillGoingAtAGracefulRestartIsReportedStopped(t *testing.T) 
 	f.provider.collectMarker, f.provider.collectID = "collect it now", id
 	f.runInput(t, "collect it now")
 	parent := f.provider.forModel("parent-model")
-	last := unescapedText(parent[len(parent)-1].Text)
-	if !strings.Contains(last, `"state":"stopped"`) || strings.Contains(last, `"state":"lost"`) {
+	last := parent[len(parent)-1].Text
+	if !strings.Contains(last, "== "+id+" stopped") || strings.Contains(last, "== "+id+" lost") {
 		t.Errorf("a child cancelled by a graceful shutdown must read as stopped:\n%s", last)
 	}
 }
-
-// unescapedText undoes the JSON string escaping of a tool output inside a recorded request.
-func unescapedText(text string) string { return strings.ReplaceAll(text, `\"`, `"`) }
 
 func countChildFolders(t *testing.T, f subagentFixture) int {
 	t.Helper()

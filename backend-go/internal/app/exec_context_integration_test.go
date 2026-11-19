@@ -152,6 +152,10 @@ func extractExecContent(rawOutput string) string {
 			return body
 		}
 	}
+	// v2: a one-line JSON head, then the body.
+	if head, body, found := strings.Cut(rawOutput, "\n"); found && json.Valid([]byte(head)) && strings.HasPrefix(head, "{") {
+		return body
+	}
 	return rawOutput
 }
 

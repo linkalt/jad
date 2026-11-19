@@ -83,7 +83,7 @@ func targetReadsThenAnswers(f *layoutFixture, message map[string]any) {
 func TestDeadlockProfileMessageNotHandledFinishesWithBudgetOne(t *testing.T) {
 	f := profileMessageDeadlockFixture(t, `{"native":{"profile_message":{},"skill":{}},"mcp":{}}`)
 	targetReadsThenAnswers(f, map[string]any{"profile": "review/reviewer", "message": "first", "block_ms": 0})
-	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), "Profile local:local/demo/review/reviewer answered")
+	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), "{}\nok")
 	requireTargetReadTheNotes(t, f)
 }
 
@@ -117,6 +117,6 @@ func requireTargetReadTheNotes(t *testing.T, f *layoutFixture) {
 func TestDeadlockProfileMessageHandledFinishesWithBudgetOne(t *testing.T) {
 	f := profileMessageDeadlockFixture(t, `{"native":{"profile_message":{},"skill":{},"async":{}},"mcp":{}}`)
 	targetReadsThenAnswers(f, map[string]any{"profile": "review/reviewer", "message": "first", "block_ms": 0})
-	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), "use the async tool with id pm_")
+	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), `{"run":"pm_`)
 	requireTargetReadTheNotes(t, f)
 }

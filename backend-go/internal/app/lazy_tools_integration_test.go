@@ -134,7 +134,7 @@ func TestLazyExtensionToolIsRefusedWhenCalledAndRunsThroughLoadToolRun(t *testin
 	if refused < 0 || ran < 0 {
 		t.Fatalf("the history lacks one of the two calls:\n%s", history)
 	}
-	if !strings.Contains(history[refused:ran], "lazy_tool_not_loaded") || !strings.Contains(history[refused:ran], "load_tool with run") {
+	if !strings.Contains(history[refused:ran], "lazy_tool_not_loaded") || !strings.Contains(history[refused:ran], `\"fix\":{\"use\":\"load_tool\"}`) {
 		t.Errorf("the direct call was not refused with the pointer to load_tool run:\n%s", history)
 	}
 	if strings.Contains(history[ran:], "lazy_tool_not_loaded") || !strings.Contains(history[ran:], "Lazy search hit") {
@@ -274,8 +274,8 @@ func TestLoadToolIsListedWhenNoLazyToolIsBound(t *testing.T) {
 	if !slices.Contains(parent[0].Tools, "load_tool") {
 		t.Errorf("load_tool was not listed with no lazy tool bound: tools = %v", parent[0].Tools)
 	}
-	if history := lastRequestText(t, parent); !strings.Contains(history, "No lazy tools.") {
-		t.Errorf("load_tool did not report No lazy tools.:\n%s", history)
+	if history := lastRequestText(t, parent); !strings.Contains(history, `"call_id":"call-step-1","output":"{}\n"`) {
+		t.Errorf("load_tool did not report an empty result:\n%s", history)
 	}
 }
 
@@ -686,7 +686,7 @@ func TestLazyBatchOverTheLimitDescribesNothing(t *testing.T) {
 	f, _ := lazyFixtureWithMax(t, []string{"web_search", "mcp:fixture:lookup"}, 1, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
-	if !strings.Contains(history, "matched 2 lazy tools, the limit is 1 (tools.lazy_load_max)") {
+	if !strings.Contains(history, `{\"error\":\"batch_too_large\",\"msg\":\"matched 2, limit 1\"}`) {
 		t.Errorf("the batch was not refused by the limit:\n%s", history)
 	}
 	if strings.Contains(history, "name: web_search") {
@@ -808,7 +808,7 @@ func TestLazyPatternOverTheLimitOnALargeServerDescribesNothing(t *testing.T) {
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	refused := history[strings.Index(history, `"call_id":"call-step-1"`):strings.Index(history, `"call_id":"call-step-2"`)]
-	if !strings.Contains(refused, "matched 18 lazy tools, the limit is 16 (tools.lazy_load_max)") {
+	if !strings.Contains(refused, `{\"error\":\"batch_too_large\",\"msg\":\"matched 18, limit 16\"}`) {
 		t.Errorf("the wildcard was not refused by the limit:\n%s", refused)
 	}
 	described := history[strings.Index(history, `"call_id":"call-step-2"`):strings.Index(history, `"call_id":"call-step-3"`)]

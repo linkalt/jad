@@ -28,5 +28,5 @@ func remoteDeadlockFixture(t *testing.T) *layoutFixture {
 // deadlock this path: it is a completion check only, and the structural guard is the opt-in check.
 func TestDeadlockRemoteProfileMessageFinishesWithBudgetOne(t *testing.T) {
 	f := remoteDeadlockFixture(t)
-	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), "answered")
+	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), "{}\nparent saw:")
 }

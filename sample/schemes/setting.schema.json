@@ -409,7 +409,7 @@
         "result_format": {
           "type": ["string", "null"],
           "enum": ["v1", "v2", null],
-          "default": "v1",
+          "default": "v2",
           "description": "Wire format for tool results returned to the model (\"v1\" legacy, \"v2\" Appendix A). null or omitted uses the default."
         }
       }

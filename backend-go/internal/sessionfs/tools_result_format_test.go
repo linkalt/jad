@@ -17,8 +17,8 @@ func TestToolsResultFormatCatalogLayoutValuesAndValidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.ToolsResultFormat != ToolsResultFormatV1 {
-			t.Fatalf("ToolsResultFormat = %q, want %q", cfg.ToolsResultFormat, ToolsResultFormatV1)
+		if cfg.ToolsResultFormat != ToolsResultFormatV2 {
+			t.Fatalf("ToolsResultFormat = %q, want %q", cfg.ToolsResultFormat, ToolsResultFormatV2)
 		}
 		view, err := ReadProfileConfig(cfg, ProfileRun{})
 		if err != nil {
@@ -37,8 +37,8 @@ func TestToolsResultFormatCatalogLayoutValuesAndValidation(t *testing.T) {
 	}{
 		{name: "v1", toolsJSON: `{"result_format":"v1"}`, wantFormat: ToolsResultFormatV1, wantEffective: `{"result_format":"v1"}`},
 		{name: "v2", toolsJSON: `{"result_format":"v2"}`, wantFormat: ToolsResultFormatV2, wantEffective: `{"result_format":"v2"}`},
-		{name: "null result_format", toolsJSON: `{"result_format":null}`, wantFormat: ToolsResultFormatV1},
-		{name: "empty tools object", toolsJSON: `{}`, wantFormat: ToolsResultFormatV1},
+		{name: "null result_format", toolsJSON: `{"result_format":null}`, wantFormat: ToolsResultFormatV2},
+		{name: "empty tools object", toolsJSON: `{}`, wantFormat: ToolsResultFormatV2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			layout, location, _ := sampleLayout(t)
@@ -164,7 +164,7 @@ func TestToolsResultFormatLayerInheritanceAndSubagentDerivation(t *testing.T) {
 		t.Fatalf("s1 SetBy[tools.result_format] = %v, want %v", view1.SetBy["tools.result_format"], wantSetBy)
 	}
 
-	// s2: session sets tools.result_format: null => resets to default (v1), Effective[tools] absent.
+	// s2: session sets tools.result_format: null => resets to default (v2), Effective[tools] absent.
 	s2, err := wsSession(t, config, "s2", "")
 	if err != nil {
 		t.Fatal(err)

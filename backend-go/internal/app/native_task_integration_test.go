@@ -75,7 +75,7 @@ func TestHTTPRunExecutesNativeTaskAndPersistsOutputAcrossProviderRounds(t *testi
 			}
 		case 2:
 			output, found := findFunctionOutput(request.Input, "call-task-add")
-			if !found || !strings.Contains(output, "task_id: T-001") || !strings.Contains(output, `tags: ["go"]`) {
+			if !found || !strings.Contains(output, `{"id":"T-001"}`) {
 				http.Error(w, "task output missing or incorrect in second request", http.StatusBadRequest)
 				return
 			}
@@ -136,7 +136,7 @@ func TestHTTPRunExecutesNativeTaskAndPersistsOutputAcrossProviderRounds(t *testi
 		t.Fatalf("provider calls=%d, second request had task output=%v", providerCalls.Load(), secondRequestHadTaskOutput.Load())
 	}
 	stored, err := os.ReadFile(filepath.Join(taskStorage, "tasks.json"))
-	if err != nil || !strings.Contains(string(stored), `"id":"T-001"`) || !strings.Contains(string(stored), `"status":"in-progress"`) {
+	if err != nil || !strings.Contains(string(stored), `"id":"T-001"`) || !strings.Contains(string(stored), `"status":"in-progress"`) || !strings.Contains(string(stored), `"tags":["go"]`) {
 		t.Fatalf("persisted task storage=%s, error=%v", stored, err)
 	}
 	transcriptFile, err := os.Open(filepath.Join(profileState(fixture), "messages.jsonl"))
@@ -152,7 +152,7 @@ func TestHTTPRunExecutesNativeTaskAndPersistsOutputAcrossProviderRounds(t *testi
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if len(lines) < 4 || !strings.Contains(strings.Join(lines, "\n"), `"call_id":"call-task-add"`) || !strings.Contains(strings.Join(lines, "\n"), "task_id: T-001") {
+	if len(lines) < 4 || !strings.Contains(strings.Join(lines, "\n"), `"call_id":"call-task-add"`) || !strings.Contains(strings.Join(lines, "\n"), `{\"id\":\"T-001\"}`) {
 		t.Fatalf("messages.jsonl does not include task call and output: %q", lines)
 	}
 }

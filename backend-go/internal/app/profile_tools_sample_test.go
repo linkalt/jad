@@ -67,7 +67,8 @@ func TestOptInProfilesSampleKeepsSchemasLazyAndReachable(t *testing.T) {
 					case "c1":
 						listing = item.Output
 					case "c2":
-						described = item.Output
+						// The v2 head is {} (nothing to report); the body holds the blocks.
+						described = strings.TrimPrefix(item.Output, "{}\n")
 					}
 				}
 			}

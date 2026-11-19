@@ -3,6 +3,7 @@ package app
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -67,7 +68,8 @@ func TestBackgroundWriterCapIsTheOwnersAcrossManagers(t *testing.T) {
 	mu.Lock()
 	got := second
 	mu.Unlock()
-	if !strings.Contains(got, "Not handed off") || strings.Contains(got, "state: running") {
+	// Run in its call, the v2 result is the run's head and the child's answer, not a handoff.
+	if !regexp.MustCompile(`"call_id":"call-b","output":"\{\\"run\\":\\"sub_[0-9a-f]{8}\\"\}\\nok"`).MatchString(got) {
 		t.Fatalf("the second writer must run in its call, the owner's one place being taken in the other manager:\n%s", got)
 	}
 	if got := r.BackgroundWriters(reference, "dev/coder"); got != 1 {

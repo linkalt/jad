@@ -229,8 +229,8 @@ func TestProfileMessageReachesAWorkspaceNamedRemote(t *testing.T) {
 	if !strings.Contains(callerTranscript, "answer-from-b") || !strings.Contains(w.transcript(w.b, "s1", "review/reviewer"), "question-for-b") {
 		t.Fatalf("a's transcript:\n%s\nb's: %q", callerTranscript, w.transcript(w.b, "s1", "review/reviewer"))
 	}
-	// The tool result shows the target by its qualified name and never by a file of b.
-	if !strings.Contains(callerTranscript, "transcript: local:remote/s1/review/reviewer") || strings.Contains(callerTranscript, w.b) {
+	// The tool result's meta shows the target by its qualified name and never by a file of b.
+	if !strings.Contains(callerTranscript, `"transcript":"local:remote/s1/review/reviewer"`) || strings.Contains(callerTranscript, w.b) {
 		t.Fatalf("the caller's transcript shows b's file or lacks the label:\n%s", callerTranscript)
 	}
 }

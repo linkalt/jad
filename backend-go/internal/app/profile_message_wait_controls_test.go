@@ -349,7 +349,7 @@ func TestProfileMessageDelegatedWaitControlsEndToEnd(t *testing.T) {
 				waitOutput = item.Output
 			}
 		}
-		for _, want := range []string{`"reason":"user_released_wait"`, "keep bg running and report back", "pending: 1", bgHandleID} {
+		for _, want := range []string{`"user":"keep bg running and report back"`, `"pending":1`, bgHandleID} {
 			if !strings.Contains(waitOutput, want) {
 				t.Fatalf("Executor async wait output misses %q:\n%s", want, waitOutput)
 			}
@@ -604,11 +604,11 @@ func TestProfileMessageDelegatedWaitControlsEndToEnd(t *testing.T) {
 						waitOutput = item.Output
 					}
 				}
-				if !strings.Contains(waitOutput, "pending: 1") {
+				if !strings.Contains(waitOutput, `"pending":1`) {
 					t.Fatalf("Executor async wait did not run against live bg handle:\n%s", waitOutput)
 				}
-				if strings.Contains(waitOutput, "user_released_wait") {
-					t.Fatalf("disabled case must not report user_released_wait: %s", waitOutput)
+				if strings.Contains(waitOutput, `"user":`) {
+					t.Fatalf("disabled case must not report a user release: %s", waitOutput)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("timed out waiting for Executor round 3")

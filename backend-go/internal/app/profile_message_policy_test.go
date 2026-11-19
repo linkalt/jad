@@ -169,7 +169,7 @@ func TestProfileMessageToolAnswersProfileDenied(t *testing.T) {
 				t.Fatalf("a's transcript lacks the refusal:\n%s", reply)
 			}
 			by := map[string]string{"toolset deny": "caller", "workspace deny": "workspace:a", "global deny": "global"}[name]
-			if !strings.Contains(reply, "by: "+by) {
+			if !strings.Contains(reply, `\"by\":\"`+by+`\"`) {
 				t.Errorf("the refusal does not say %q:\n%s", by, reply)
 			}
 			if got := w.transcript(w.b, "s1", "review/reviewer"); got != "" {

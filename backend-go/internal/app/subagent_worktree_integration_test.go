@@ -55,7 +55,7 @@ func TestIsolatedWriterChangesABranchNotTheSession(t *testing.T) {
 	}
 	parent := f.provider.forModel("parent-model")
 	last := parent[len(parent)-1].Text
-	if !strings.Contains(last, "Agent explore finished") || !strings.Contains(last, "worktree_branch: "+branch) || !strings.Contains(last, "git merge "+branch) {
+	if !strings.Contains(last, `\"worktree\":{\"branch\":\"`+branch+`\"`) || !strings.Contains(last, `\"conflicts\":\"none`) || !strings.Contains(last, `}}\nthe answer is 42`) {
 		t.Fatalf("the parent was not told of the branch:\n%s", last)
 	}
 	if records := f.checkpointRecords(t); len(records) != 0 {

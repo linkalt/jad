@@ -42,7 +42,7 @@ func TestListedBindingWithoutAKeyIsNotOfferedAndNotReached(t *testing.T) {
 		t.Fatalf("p2 was reached %d times without a key", n)
 	}
 	first := loopTranscript(w, w.a, "p1")
-	if !strings.Contains(first, "unknown_remote") && !strings.Contains(first, "does not enable remote profiles") {
+	if !strings.Contains(first, "unknown_remote") && !strings.Contains(first, `\"error\":\"remote_unavailable\"`) {
 		t.Fatalf("p1 was not told the binding is unusable:\n%s", first)
 	}
 	loop.mu.Lock()
