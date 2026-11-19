@@ -263,11 +263,12 @@ func TestLazyGateRefusesADirectCallAndRunsAViaRunnerCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(ResultFormatV2)
 	direct, err := catalog.ExecuteFunctionCall(context.Background(), runnerCall("read", `{"path":"a"}`), ExecutionContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(direct), "lazy_tool_not_loaded") || !strings.Contains(string(direct), "load_tool with run") || ran != 0 {
+	if !strings.Contains(string(direct), "lazy_tool_not_loaded") || !strings.Contains(string(direct), `\"use\":\"load_tool\"`) || ran != 0 {
 		t.Fatalf("a direct call = %s (ran %d), want the refusal that points at load_tool run", direct, ran)
 	}
 	// Even a call that breaks the real schema is answered by the refusal, not by validation.

@@ -231,7 +231,7 @@ func TestCatalogSchemaFixV2AndV1ByteIdentity(t *testing.T) {
 			return "ok", nil
 		},
 	}
-	catV1 := newTestCatalog(t, tool)
+	catV1 := newV1TestCatalog(t, tool)
 	catV2 := catV1.WithResultFormat(ResultFormatV2)
 
 	assertParityAndV2Head := func(t *testing.T, callID, argsJSON, wantV2 string) {

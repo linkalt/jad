@@ -110,6 +110,7 @@ func TestManagerConnectsStdioAndMapsMultimodalToolResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	call := marshalFunctionCall(t, "call-mcp", echo.Definition.Name, `{"text":"hello from MCP","pair":["word",42]}`)
 	output, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{})
 	if err != nil {
@@ -145,11 +146,11 @@ func TestManagerConnectsStdioAndMapsMultimodalToolResults(t *testing.T) {
 		t.Fatalf("Draft 2020-12 validation lines = %#v, want [\"pair[2]: not allowed here\"]", lines)
 	}
 	invalid := marshalFunctionCall(t, "call-invalid", echo.Definition.Name, `{"text":"bad tuple","pair":["word",42,true]}`)
-	invalidOutput, err := catalog.ExecuteFunctionCall(context.Background(), invalid, tools.ExecutionContext{})
+	invalidOutput, invalidMeta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(), invalid, tools.ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall(invalid schema) error = %v", err)
 	}
-	if !strings.Contains(string(invalidOutput), "invalid_input") || !strings.Contains(string(invalidOutput), "validation_failed") || !strings.Contains(string(invalidOutput), "issue_1: pair[2]: not allowed here") {
+	if invalidMeta == nil || invalidMeta.Status != tools.StatusInvalidInput || invalidMeta.Code != "validation_failed" || !strings.Contains(string(invalidOutput), `\"error\":\"validation_failed\"`) || !strings.Contains(string(invalidOutput), "pair[2]: not allowed here") {
 		t.Fatalf("Draft 2020-12 prefixItems did not reject extra tuple entries in new issue shape: %s", invalidOutput)
 	}
 

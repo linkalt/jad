@@ -63,6 +63,7 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildCatalogWith: %v", err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	run := func(name string, arguments map[string]any) string {
 		t.Helper()
 		encoded, _ := json.Marshal(map[string]any{"run": name, "arguments": arguments})
@@ -84,11 +85,12 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 		}
 		return item.Output
 	}
-	if listed := run("transcripts", map[string]any{"path": "remote:peer/profile:demo/dev/coder"}); !strings.Contains(listed, `"status":"ok"`) {
+	listed := run("transcripts", map[string]any{"path": "remote:peer/profile:demo/dev/coder"})
+	if !strings.HasPrefix(listed, "{}\n") || strings.Contains(listed, `"error"`) {
 		t.Fatalf("remote listing:\n%s", listed)
 	}
 	read := run("transcript", map[string]any{"path": "remote:peer/profile:demo/dev/coder"})
-	if !strings.Contains(read, "forty-two") || !strings.Contains(read, "remote:peer/profile:demo/dev/coder") {
+	if !strings.Contains(read, "forty-two") {
 		t.Fatalf("remote read:\n%s", read)
 	}
 	if detail := run("transcript", map[string]any{"path": "remote:peer/profile:demo/dev/coder", "step": "1.1"}); !strings.Contains(detail, "the answer is forty-two") {

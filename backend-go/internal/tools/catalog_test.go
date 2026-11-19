@@ -52,6 +52,13 @@ func newTestCatalog(t *testing.T, tools ...Tool) *Catalog {
 	return catalog
 }
 
+// newV1TestCatalog binds the catalog to the v1 result format explicitly: the tests that use it
+// assert the v1 envelope text and must not depend on the default format.
+func newV1TestCatalog(t *testing.T, tools ...Tool) *Catalog {
+	t.Helper()
+	return newTestCatalog(t, tools...).WithResultFormat(ResultFormatV1)
+}
+
 func callJSON(t *testing.T, callID, name string, arguments any) json.RawMessage {
 	t.Helper()
 	encoded, err := json.Marshal(struct {
@@ -83,7 +90,7 @@ func decodeOutput(t *testing.T, raw json.RawMessage) (string, string) {
 }
 
 func TestCatalogBuildsNonStrictResponsesFunctionDefinitions(t *testing.T) {
-	catalog := newTestCatalog(t, testTool(t))
+	catalog := newV1TestCatalog(t, testTool(t))
 	definitions, err := catalog.ResponseTools()
 	if err != nil {
 		t.Fatalf("ResponseTools() error = %v", err)
@@ -110,7 +117,7 @@ func TestCatalogBuildsNonStrictResponsesFunctionDefinitions(t *testing.T) {
 }
 
 func TestCatalogValidatesNormalizesAndExecutesWithoutCoercion(t *testing.T) {
-	catalog := newTestCatalog(t, testTool(t))
+	catalog := newV1TestCatalog(t, testTool(t))
 	output, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "call-1", "echo", `{"command":"  hello  "}`), ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall() error = %v", err)
@@ -145,7 +152,7 @@ func TestCatalogValidatesNormalizesAndExecutesWithoutCoercion(t *testing.T) {
 }
 
 func TestCatalogConvertsBadCallsAndExecutionFailuresToToolOutputs(t *testing.T) {
-	catalog := newTestCatalog(t, testTool(t))
+	catalog := newV1TestCatalog(t, testTool(t))
 	cases := []struct {
 		name     string
 		call     json.RawMessage
@@ -189,7 +196,7 @@ func TestCatalogConvertsToolPanicsToToolOutputs(t *testing.T) {
 		values["boom"] = 1
 		return nil, nil
 	}
-	catalog := newTestCatalog(t, panicking, panickingOutput)
+	catalog := newV1TestCatalog(t, panicking, panickingOutput)
 	for _, name := range []string{"echo", "echo_output"} {
 		t.Run(name, func(t *testing.T) {
 			output, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "call-panic", name, `{"command":"x"}`), ExecutionContext{})
@@ -235,7 +242,7 @@ func TestCatalogRejectsDuplicateNamesAndIdentifiesUserDecisionTools(t *testing.T
 	}
 
 	first.RequiresUserDecision = true
-	catalog := newTestCatalog(t, first)
+	catalog := newV1TestCatalog(t, first)
 	if !catalog.IsUserDecisionCall(callJSON(t, "call-1", "echo", `{"command":"x"}`)) {
 		t.Fatal("IsUserDecisionCall() = false, want true")
 	}
@@ -351,7 +358,7 @@ func TestCatalogLogsTheRecoveredFailure(t *testing.T) {
 		values["boom"] = 1
 		return nil, nil
 	}
-	catalog := newTestCatalog(t, testTool(t), panickingOutput)
+	catalog := newV1TestCatalog(t, testTool(t), panickingOutput)
 	for _, tc := range []struct{ name, callID, want string }{
 		{name: "echo", callID: "execution-error", want: "private error details"},
 		{name: "echo_output", callID: "call-panic", want: "nil map"},
@@ -377,7 +384,7 @@ func TestCatalogContainsAPanickingNormalizer(t *testing.T) {
 	logged := captureToolLog(t)
 	panicking := testTool(t)
 	panicking.NormalizeArguments = func(map[string]any) map[string]any { panic("normalizer panic details") }
-	catalog := newTestCatalog(t, panicking)
+	catalog := newV1TestCatalog(t, panicking)
 	output, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "call-normalize", "echo", `{"command":"x"}`), ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall() error = %v", err)
@@ -480,7 +487,7 @@ func TestCatalogPermissiveSchemaNonObjectFallbackAndDedupedSummaryCount(t *testi
 		Execute:   func(context.Context, map[string]any, ExecutionContext) (string, error) { return "ok", nil },
 	}
 
-	catalog := newTestCatalog(t, permissive, dedupe)
+	catalog := newV1TestCatalog(t, permissive, dedupe)
 
 	// Non-object JSON with a schema that permits non-objects reaches the !isObject fallback.
 	nonObjOut, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "non-obj", "permissive", `[1,2]`), ExecutionContext{})
@@ -544,7 +551,7 @@ func ignoredKeysTool(t *testing.T, seen *ExecutionContext) Tool {
 
 func TestCatalogReportsIgnoredArgumentsUnderV2Only(t *testing.T) {
 	var seen ExecutionContext
-	v1 := newTestCatalog(t, ignoredKeysTool(t, &seen))
+	v1 := newV1TestCatalog(t, ignoredKeysTool(t, &seen))
 	v2 := v1.WithResultFormat(ResultFormatV2)
 	run := func(catalog *Catalog, arguments string) string {
 		t.Helper()

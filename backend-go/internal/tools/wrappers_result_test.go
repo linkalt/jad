@@ -124,6 +124,7 @@ func TestPlanModeGuardRefusalAndPassThroughAcrossAllExecutors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlanMode() error = %v", err)
 	}
+	plannedV1 = plannedV1.WithResultFormat(ResultFormatV1)
 	plannedV2 := plannedV1.WithResultFormat(ResultFormatV2)
 
 	wantMeta := ToolMeta{V: 1, OK: false, Code: PlanModeErrorCode, Status: StatusForbidden}
@@ -228,7 +229,7 @@ func TestWithLazyGateDirectRefusalAcrossAllExecutors(t *testing.T) {
 		t.Fatal("expected all three lazy tools to be gated")
 	}
 
-	catV1 := newTestCatalog(t, gatedExec, gatedResult, gatedOutput)
+	catV1 := newV1TestCatalog(t, gatedExec, gatedResult, gatedOutput)
 	catV2 := catV1.WithResultFormat(ResultFormatV2)
 
 	wantMeta := ToolMeta{V: 1, OK: false, Code: "lazy_tool_not_loaded", Status: StatusError}

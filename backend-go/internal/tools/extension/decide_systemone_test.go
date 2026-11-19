@@ -67,7 +67,8 @@ func newDecideSystemoneRig(t *testing.T, status int, reply string, adjust func(*
 	if err != nil {
 		t.Fatal(err)
 	}
-	rig.catalog = catalog
+	// This file asserts the v1 envelope text; v2 is covered by decide_systemone_result_test.go.
+	rig.catalog = catalog.WithResultFormat(tools.ResultFormatV1)
 	return rig
 }
 
@@ -341,6 +342,7 @@ func TestDecideSystemoneTimeoutStopsASlowProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV1)
 	started := time.Now()
 	output := executeCatalogCall(t, catalog, "decide_systemone", `{"input":"x","questions":[{"instructions":"?"}]}`)
 	if !strings.Contains(output, "error_code: timeout") || time.Since(started) > 2*time.Second {

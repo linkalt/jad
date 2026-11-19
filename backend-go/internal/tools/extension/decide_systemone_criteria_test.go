@@ -17,8 +17,13 @@ var decideSystemonePaths = []string{"/v1/systemone", "/decisions"}
 func decideSystemoneRefused(t *testing.T, output string, requests int, want string) {
 	t.Helper()
 	text := strings.ReplaceAll(output, `\"`, `"`)
-	if requests != 0 || !strings.Contains(text, `"status":"invalid_input"`) || !strings.Contains(text, want) {
-		t.Fatalf("want a local invalid_input containing %q, got (%d requests):\n%s", want, requests, output)
+	// A local refusal is a v2 error head: schema refusals are validation_failed, the tool's own
+	// question refusals carry their own code and the text in msg.
+	if want == "schema" {
+		want = `"error":"validation_failed"`
+	}
+	if requests != 0 || !strings.HasPrefix(text, `{"error":"`) || !strings.Contains(text, want) {
+		t.Fatalf("want a local refusal containing %q, got (%d requests):\n%s", want, requests, output)
 	}
 }
 
@@ -125,6 +130,7 @@ func TestDecideSystemoneCriteriaRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			catalog, err := tools.NewCatalog([]tools.Tool{tool})
+			catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 			if err != nil {
 				t.Fatal(err)
 			}

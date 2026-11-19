@@ -18,7 +18,7 @@ func TestPlanModeKeepsReadOnlyToolsAndAllowEntries(t *testing.T) {
 	agent.MayChangeFiles = func(arguments map[string]any) bool { return arguments["command"] == "write" }
 	mcpTool := namedTool(t, base, "mcp:docs:search", "mcp_docs_search")
 	mcpTool.Definition.Source = "mcp"
-	catalog := newTestCatalog(t, reader, writer, task, agent, mcpTool)
+	catalog := newTestCatalog(t, reader, writer, task, agent, mcpTool).WithResultFormat(ResultFormatV2)
 
 	planned, err := catalog.PlanMode([]string{"task", "mcp:docs:*"})
 	if err != nil {
@@ -53,7 +53,7 @@ func TestPlanModeKeepsReadOnlyToolsAndAllowEntries(t *testing.T) {
 		t.Errorf("a read-only sub-agent call in plan mode = %s", text)
 	}
 	text := run(planned, "c4", "subagent", "write")
-	if strings.Contains(text, "echo:") || !strings.Contains(text, PlanModeErrorCode) || !strings.Contains(text, "forbidden") || !strings.Contains(text, "c4") {
+	if strings.Contains(text, "echo:") || !strings.HasPrefix(text, `{"error":"`+PlanModeErrorCode+`"`) {
 		t.Errorf("a writing sub-agent call in plan mode = %s", text)
 	}
 	if text := run(catalog, "c5", "subagent", "write"); !strings.Contains(text, "echo:write") {

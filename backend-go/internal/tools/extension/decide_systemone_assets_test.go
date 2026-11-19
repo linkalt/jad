@@ -42,6 +42,7 @@ func newAssetsRig(t *testing.T, status int, reply string, adjust func(*sessionfs
 		t.Fatal(err)
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,12 @@ func (r *assetsRig) direct(t *testing.T, arguments string) string {
 	if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	output, err := executeResultV1(r.tool, context.Background(), r.tool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "call_1"})
+	execution := tools.ExecutionContext{CallID: "call_1", ResultFormat: tools.ResultFormatV2}
+	result, err := r.tool.ExecuteResult(context.Background(), r.tool.NormalizeArguments(decoded), execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, execution.CallID, result)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +74,7 @@ func (r *assetsRig) direct(t *testing.T, arguments string) string {
 func (r *assetsRig) refused(t *testing.T, output, code, want string) {
 	t.Helper()
 	decideSystemoneRefused(t, output, len(r.requests), want)
-	if !strings.Contains(output, "error_code: "+code) {
+	if !strings.HasPrefix(output, `{"error":"`+code+`"`) {
 		t.Fatalf("want error_code %s, got:\n%s", code, output)
 	}
 	if r.keyReads != 0 {
@@ -233,12 +239,12 @@ func TestDecideSystemoneAssetsRefusalPrecedence(t *testing.T) {
 
 func TestDecideSystemoneAssetsSchemaRefusals(t *testing.T) {
 	wantLines := map[string]string{
-		"assets is a string": "issue_1: assets: got <omitted>; want object",
-		"assets is an array": "issue_1: assets: got <omitted>; want object",
-		"value is a string":  `issue_1: assets["u-1"]: got <omitted>; want object`,
-		"data is an object":  `issue_1: assets["u-1"].data_base64: got <omitted>; want string`,
-		"format is missing":  `issue_1: assets["u-1"].format: missing; want one of: png, jpg, jpeg`,
-		"data is missing":    `issue_1: assets["u-1"].data_base64: missing; want string`,
+		"assets is a string": "assets: got <omitted>; want object",
+		"assets is an array": "assets: got <omitted>; want object",
+		"value is a string":  `assets["u-1"]: got <omitted>; want object`,
+		"data is an object":  `assets["u-1"].data_base64: got <omitted>; want string`,
+		"format is missing":  `assets["u-1"].format: missing; want one of: png, jpg, jpeg`,
+		"data is missing":    `assets["u-1"].data_base64: missing; want string`,
 	}
 	for name, assets := range map[string]string{
 		"assets is a string":  `"` + assetCanary + `"`,
@@ -258,11 +264,11 @@ func TestDecideSystemoneAssetsSchemaRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
 			output := rig.call(t, assetsCall(assets, assetsQ))
-			rig.refused(t, output, "validation_failed", "error_type: schema")
+			rig.refused(t, output, "validation_failed", `"msg":"`)
 			if strings.Contains(output, assetCanary) {
 				t.Fatalf("image data in the refusal:\n%s", output)
 			}
-			if wantLine, ok := wantLines[name]; ok && !strings.Contains(output, wantLine) {
+			if wantLine, ok := wantLines[name]; ok && !strings.Contains(strings.ReplaceAll(output, `\"`, `"`), wantLine) {
 				t.Fatalf("missing %q in:\n%s", wantLine, output)
 			}
 		})
@@ -273,7 +279,7 @@ func TestDecideSystemoneAssetsRootAndUnrelatedFieldOmission(t *testing.T) {
 	t.Run("root malformed argument containing canary", func(t *testing.T) {
 		rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
 		output := rig.call(t, `["`+assetCanary+`"]`)
-		rig.refused(t, output, "validation_failed", "issue_1: got <omitted>; want object")
+		rig.refused(t, output, "validation_failed", "got <omitted>; want object")
 		if strings.Contains(output, assetCanary) {
 			t.Fatalf("image data in root refusal:\n%s", output)
 		}
@@ -282,7 +288,7 @@ func TestDecideSystemoneAssetsRootAndUnrelatedFieldOmission(t *testing.T) {
 	t.Run("unrelated bad field keeps normal Got while valid assets present", func(t *testing.T) {
 		rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
 		output := rig.call(t, `{"input":123,"assets":{"u-1":`+assetOK+`},"questions":`+assetsQ+`}`)
-		rig.refused(t, output, "validation_failed", "issue_1: input: got 123; want array")
+		rig.refused(t, output, "validation_failed", "input: got 123; want array")
 		if strings.Contains(output, assetCanary) {
 			t.Fatalf("image data leaked on unrelated field error:\n%s", output)
 		}
@@ -291,9 +297,8 @@ func TestDecideSystemoneAssetsRootAndUnrelatedFieldOmission(t *testing.T) {
 	t.Run("unrelated bad field keeps normal Got alongside omitted asset error", func(t *testing.T) {
 		rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
 		output := rig.call(t, `{"input":123,"assets":{"u-1":{"format":"gif","data_base64":"`+assetCanary+`"}},"questions":`+assetsQ+`}`)
-		rig.refused(t, output, "validation_failed", "Invalid arguments for decide_systemone: 2 issues")
-		if !strings.Contains(output, "issue_1: input: got 123; want array") ||
-			!strings.Contains(output, `issue_2: assets["u-1"].format: got <omitted>; want one of: png, jpg, jpeg`) {
+		rig.refused(t, output, "validation_failed", "input: got 123; want array")
+		if !strings.Contains(strings.ReplaceAll(output, `\"`, `"`), `assets["u-1"].format: got <omitted>; want one of: png, jpg, jpeg`) {
 			t.Fatalf("unexpected mixed issues:\n%s", output)
 		}
 		if strings.Contains(output, assetCanary) {
@@ -374,7 +379,7 @@ func TestDecideSystemoneAssetsReferenceLimitsCountBytes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
 			output := rig.direct(t, assetsCall(assets, assetsQ))
-			if len(rig.requests) != 1 || !strings.Contains(output, `"status":"ok"`) {
+			if len(rig.requests) != 1 || !strings.Contains(output, `{"answers":`) {
 				t.Fatalf("a reference at the limit was refused (%d requests):\n%s", len(rig.requests), output)
 			}
 		})
@@ -453,7 +458,7 @@ func TestDecideSystemoneAssetsAreCountedInTheByteBudget(t *testing.T) {
 	args := assetsCall(`{"u-1":`+assetOK+`}`, assetsQ)
 	for _, limit := range []int64{exact, exact + 1} {
 		rig := newAssetsRig(t, 200, `{"answers":{}}`, func(s *sessionfs.ExtensionDecideSystemoneSettings) { s.MaxInputBytes = limit })
-		if output := rig.call(t, args); len(rig.requests) != 1 || !strings.Contains(output, `"status":"ok"`) {
+		if output := rig.call(t, args); len(rig.requests) != 1 || !strings.Contains(output, `{"answers":`) {
 			t.Fatalf("limit %d: a request exactly at the limit was refused:\n%s", limit, output)
 		}
 	}
@@ -537,7 +542,7 @@ func TestDecideSystemoneAssetsProviderErrorsNeverCarryTheImage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rig := newAssetsRig(t, tc.status, tc.reply, nil)
 			output := rig.call(t, args)
-			if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, "error_code: "+tc.code) || !strings.Contains(output, fmt.Sprintf("HTTP %d", tc.status)) {
+			if !strings.HasPrefix(output, `{"error":"`+tc.code+`"`) || !strings.Contains(output, fmt.Sprintf("HTTP %d", tc.status)) {
 				t.Fatalf("want %s for HTTP %d, got:\n%s", tc.code, tc.status, output)
 			}
 			if strings.Contains(output, data) || strings.Contains(output, "QUJD") {
@@ -547,7 +552,7 @@ func TestDecideSystemoneAssetsProviderErrorsNeverCarryTheImage(t *testing.T) {
 	}
 	// A call that works returns answers only.
 	rig := newAssetsRig(t, 200, decideSystemoneOKReply(), nil)
-	if output := rig.call(t, args); !strings.Contains(output, `"status":"ok"`) || strings.Contains(output, data) {
+	if output := rig.call(t, args); !strings.Contains(output, `{"answers":`) || strings.Contains(output, data) {
 		t.Fatalf("output:\n%s", output)
 	}
 }

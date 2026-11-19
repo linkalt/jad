@@ -47,7 +47,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 		},
 	}
 
-	catV1 := newTestCatalog(t, base, unlisted, panickingNorm, permissiveTool)
+	catV1 := newV1TestCatalog(t, base, unlisted, panickingNorm, permissiveTool)
 	catV2 := catV1.WithResultFormat(ResultFormatV2)
 
 	t.Run("unknown tool with closest listed match", func(t *testing.T) {
@@ -405,7 +405,7 @@ func TestCatalogExecuteResultSuccessAndFailures(t *testing.T) {
 		},
 	}
 
-	catV1 := newTestCatalog(t, tool)
+	catV1 := newV1TestCatalog(t, tool)
 	catV2 := catV1.WithResultFormat(ResultFormatV2)
 
 	// Success under v1 and v2
@@ -525,7 +525,7 @@ func TestCatalogLegacyExecuteFailureAndMetaSynthesis(t *testing.T) {
 		},
 	}
 
-	catV1 := newTestCatalog(t, tool)
+	catV1 := newV1TestCatalog(t, tool)
 	catV2 := catV1.WithResultFormat(ResultFormatV2)
 
 	// Legacy success passes text through unchanged and synthesizes meta (or keeps pre-filled MetaSink)
@@ -649,7 +649,7 @@ func TestCatalogExecuteOutputValidInvalidAndError(t *testing.T) {
 	ltTool := tool
 	ltTool.Definition.ID = "mcp:test:lt"
 	ltTool.Definition.Name = "out<tool"
-	catV1 := newTestCatalog(t, tool, ltTool)
+	catV1 := newV1TestCatalog(t, tool, ltTool)
 	catV2 := catV1.WithResultFormat(ResultFormatV2)
 
 	// Valid default meta

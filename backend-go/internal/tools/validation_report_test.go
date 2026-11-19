@@ -52,7 +52,7 @@ func tallyArguments(count int, item any) map[string]any {
 // its report must not grow with the argument list. Without the bound, 1,000 bad
 // items turn 4 KB of arguments into a ~162 KB result (40x).
 func TestCatalogBoundsASchemaValidationReport(t *testing.T) {
-	catalog := newTestCatalog(t, tallyTool(t))
+	catalog := newTestCatalog(t, tallyTool(t)).WithResultFormat(ResultFormatV2)
 	arguments := tallyArguments(1000, "x")
 	encodedArguments, err := json.Marshal(arguments)
 	if err != nil {
@@ -64,26 +64,29 @@ func TestCatalogBoundsASchemaValidationReport(t *testing.T) {
 	}
 	_, text := decodeOutput(t, output)
 	t.Logf("arguments=%d bytes report=%d bytes", len(encodedArguments), len(text))
-	if !strings.Contains(text, "Invalid arguments for tally: 1000 issues") {
-		t.Fatalf("report summary missing full deduped issue count:\n%s", text)
+	if !strings.HasPrefix(text, `{"error":"validation_failed","msg":"`) {
+		t.Fatalf("report is not a v2 validation_failed head:\n%s", text)
 	}
-	if !strings.Contains(text, "issue_21: 980 more issues omitted") {
-		t.Fatalf("report does not count the dropped issues as the trailing numbered line:\n%s", text)
-	}
-	if strings.Contains(text, "issue_22:") {
-		t.Fatalf("report emitted more than 20 issue lines plus omission marker:\n%s", text)
+	if !strings.HasSuffix(strings.TrimSpace(text), `; 980 more issues omitted"}`) {
+		t.Fatalf("report does not count the dropped issues as the trailing omission marker:\n%s", text)
 	}
 	if len(text) > 2*len(encodedArguments) {
 		t.Fatalf("report of %d bytes amplifies %d bytes of arguments", len(text), len(encodedArguments))
 	}
-	if count := strings.Count(text, `: got "x"; want integer`); count != maxReportedValidationIssues {
+	var head struct {
+		Msg string `json:"msg"`
+	}
+	if err := json.Unmarshal([]byte(text), &head); err != nil {
+		t.Fatalf("report is not JSON: %v\n%s", err, text)
+	}
+	if count := strings.Count(head.Msg, `: got "x"; want integer`); count != maxReportedValidationIssues {
 		t.Fatalf("report keeps %d issues, want %d", count, maxReportedValidationIssues)
 	}
 	if strings.Contains(text, "ajv_errors") {
 		t.Fatalf("report still contains ajv_errors:\n%s", text)
 	}
-	if strings.Index(text, "issue_21:") > strings.Index(text, `example_operation: {"a":[1,2]}`) {
-		t.Fatalf("example_operation must appear after issues:\n%s", text)
+	if strings.Contains(text, "example_operation") {
+		t.Fatalf("a v2 report carries no example_operation:\n%s", text)
 	}
 }
 
@@ -136,7 +139,7 @@ func TestSchemaValidationReportKeepsEveryIssueForSmallFailures(t *testing.T) {
 // The strings inside one issue can grow on their own: the instance path names
 // properties from the arguments, and an enum carries values from the schema.
 func TestSchemaValidationReportCutsTheTextOfOneIssue(t *testing.T) {
-	catalog := newTestCatalog(t, tallyTool(t))
+	catalog := newTestCatalog(t, tallyTool(t)).WithResultFormat(ResultFormatV2)
 	long := strings.Repeat("p", 1000)
 	output, err := catalog.ExecuteFunctionCall(context.Background(), tallyCall(t, "call-wide", map[string]any{"a": []any{"x"}, long: 1}), ExecutionContext{})
 	if err != nil {
@@ -150,18 +153,18 @@ func TestSchemaValidationReportCutsTheTextOfOneIssue(t *testing.T) {
 	if strings.Contains(text, long) {
 		t.Fatal("the report holds the whole property name")
 	}
-	if !strings.Contains(text, "Invalid arguments for tally: 2 issues") {
-		t.Fatalf("expected 2 issues in summary:\n%s", text)
+	var head struct {
+		Error string `json:"error"`
+		Msg   string `json:"msg"`
 	}
-	if !strings.Contains(text, "issue_2: "+strings.Repeat("p", maxReportedValidationTextSize-3)+"...") {
-		t.Fatalf("expected a 200-byte cut property name:\n%s", text)
+	if err := json.Unmarshal([]byte(text), &head); err != nil || head.Error != "validation_failed" {
+		t.Fatalf("report is not a v2 validation_failed head (%v):\n%s", err, text)
 	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "issue_2: ") {
-			val := strings.TrimPrefix(line, "issue_2: ")
-			if len(val) > maxReportedValidationTextSize {
-				t.Fatalf("issue_2 value length = %d, want <= %d: %q", len(val), maxReportedValidationTextSize, val)
-			}
-		}
+	cut := strings.Repeat("p", maxReportedValidationTextSize-3) + "..."
+	if !strings.HasSuffix(head.Msg, "; "+cut) || !strings.HasPrefix(head.Msg, `a[0]: got "x"; want integer; `) {
+		t.Fatalf("expected the first issue and a 200-byte cut property name:\n%s", text)
+	}
+	if last := head.Msg[strings.LastIndex(head.Msg, "; ")+2:]; len(last) > maxReportedValidationTextSize {
+		t.Fatalf("the cut issue length = %d, want <= %d: %q", len(last), maxReportedValidationTextSize, last)
 	}
 }
