@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,6 +214,7 @@ func TestNativeRecordsToolDeleteAndSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	call := func(id, arguments string) string {
 		t.Helper()
 		raw, _ := json.Marshal(map[string]any{"type": "function_call", "call_id": id, "name": "records", "arguments": arguments})
@@ -237,24 +239,29 @@ func TestNativeRecordsToolDeleteAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// v2 search: an empty head and one line per record, "<ref> e:<short etag> <data>".
 	output := call("search", `{"operation":"search","type":"note","query":"release"}`)
-	if !strings.Contains(output, "2 records found") || !strings.Contains(output, "operation: search") {
+	if head, body, _ := strings.Cut(output, "\n"); head != "{}" || len(strings.Split(body, "\n")) != 2 ||
+		!strings.Contains(body, kept.Ref+" e:"+shortETag(kept.ETag)+` {"title":"Release checklist"}`) || !strings.Contains(body, gone.Ref+" e:"+shortETag(gone.ETag)+` {"title":"Old release plan"}`) {
 		t.Fatalf("search output = %s", output)
 	}
+	// A stale if_match is records_conflict and names the current etag.
 	output = call("stale", `{"operation":"delete","type":"note","ref":"`+gone.Ref+`","if_match":"`+kept.ETag+`"}`)
-	if !strings.Contains(output, "records_conflict") || !strings.Contains(output, gone.ETag) || !strings.Contains(output, "delete") {
+	if head := v2HeadOf(t, output); head["error"] != "records_conflict" || head["etag"] != shortETag(gone.ETag) {
 		t.Fatalf("stale delete output = %s", output)
 	}
 	output = call("delete", `{"operation":"delete","type":"note","ref":"`+gone.Ref+`","if_match":"`+gone.ETag+`"}`)
-	if !strings.Contains(output, "Record deleted") || !strings.Contains(output, gone.Ref) {
-		t.Fatalf("delete output = %s", output)
+	if _, err := store.Get("note", gone.Ref, settings); err == nil || strings.Contains(output, `"error"`) {
+		t.Fatalf("delete output = %s, get after delete error = %v", output, err)
 	}
 	output = call("again", `{"operation":"delete","type":"note","ref":"`+gone.Ref+`"}`)
-	if !strings.Contains(output, "not found") || !strings.Contains(output, kept.Ref) {
+	head := v2HeadOf(t, output)
+	fix, _ := head["fix"].(map[string]any)
+	if head["error"] != "records_storage_error" || !strings.Contains(fmt.Sprint(head["msg"]), "not found") || !strings.Contains(fmt.Sprint(fix["one_of"]), kept.Ref) {
 		t.Fatalf("delete of a deleted record should list the refs left: %s", output)
 	}
 	output = call("one", `{"operation":"search","type":"note","query":"RELEASE plan"}`)
-	if !strings.Contains(output, "0 records found") {
+	if output != "{}\n" {
 		t.Fatalf("search after delete = %s", output)
 	}
 	for name, arguments := range map[string]string{
@@ -263,7 +270,7 @@ func TestNativeRecordsToolDeleteAndSearch(t *testing.T) {
 		"data on delete": `{"operation":"delete","type":"note","ref":"` + kept.Ref + `","data":{}}`,
 		"query on list":  `{"operation":"list","type":"note","query":"x"}`,
 	} {
-		if output := call(name, arguments); strings.Contains(output, `"status":"ok"`) {
+		if output := call(name, arguments); v2HeadOf(t, output)["error"] == nil {
 			t.Errorf("%s was accepted: %s", name, output)
 		}
 	}

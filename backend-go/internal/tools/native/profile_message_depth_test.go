@@ -30,9 +30,9 @@ func TestProfileMessagePastMaxDepthIsRefusedBeforeAnythingStarts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The fixture's tool has the default max_depth 2 (no subagent section).
-			f := newProfileMessageHandleFixture(t, nil, nil)
+			f := newProfileMessageHandleFixtureV2(t, nil, nil)
 			out := f.send(t, tc.execution, 0)
-			if refused := strings.Contains(out, "profile_depth_exceeded"); refused != tc.refused {
+			if refused := v2HeadOf(t, out)["error"] == "profile_depth_exceeded"; refused != tc.refused {
 				t.Fatalf("refused = %v, want %v:\n%s", refused, tc.refused, out)
 			}
 			if f.messenger.prepared != 1 {
@@ -42,7 +42,7 @@ func TestProfileMessagePastMaxDepthIsRefusedBeforeAnythingStarts(t *testing.T) {
 				f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "ok"})
 				return
 			}
-			if !strings.Contains(out, "tools.native.subagent.max_depth") || strings.Contains(out, "pm_") {
+			if v2HeadOf(t, out)["msg"] != "max depth 2 reached" || strings.Contains(out, "pm_") {
 				t.Fatalf("refusal text:\n%s", out)
 			}
 			if n := f.messenger.started(); n != 0 {

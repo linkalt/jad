@@ -240,6 +240,18 @@ type remoteMessageFixture struct {
 	host    *AsyncHost
 	message tools.Tool
 	async   tools.Tool
+	// format is the result format send and asyncCall give a call that names none: unset keeps the
+	// package default.
+	format tools.ResultFormat
+}
+
+// newRemoteMessageFixtureV2 is newRemoteMessageFixture whose calls render under the v2 result
+// format, whatever the package default is.
+func newRemoteMessageFixtureV2(t *testing.T, grant string, mutate func(*sessionfs.NativeProfileMessageSettings)) *remoteMessageFixture {
+	t.Helper()
+	f := newRemoteMessageFixture(t, grant, mutate)
+	f.format = tools.ResultFormatV2
+	return f
 }
 
 func newRemoteMessageFixture(t *testing.T, grant string, mutate func(*sessionfs.NativeProfileMessageSettings)) *remoteMessageFixture {
@@ -281,6 +293,9 @@ func (f *remoteMessageFixture) send(t *testing.T, target string, block int64, ex
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
+	if execution.ResultFormat == "" {
+		execution.ResultFormat = f.format
+	}
 	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": target, "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +305,7 @@ func (f *remoteMessageFixture) send(t *testing.T, target string, block int64, ex
 
 func (f *remoteMessageFixture) asyncCall(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
-	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner})
+	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner, ResultFormat: f.format})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,17 +317,17 @@ const remoteTarget = "remote:peer/main/review/reviewer"
 var remoteCaller = tools.ExecutionContext{SessionKey: "s1:main"}
 
 func TestRemoteProfileMessageAnswersWithinBlockMs(t *testing.T) {
-	f := newRemoteMessageFixture(t, peerGrant, nil)
+	f := newRemoteMessageFixtureV2(t, peerGrant, nil)
 	go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "looks fine"}) }()
 	out := f.send(t, remoteTarget, 5000, remoteCaller)
-	if !strings.Contains(out, "looks fine") || !strings.Contains(out, "answered") {
+	if out != "{}\nlooks fine" {
 		t.Fatalf("result:\n%s", out)
 	}
 	request := f.peer.backend.messages[0]
 	if request.Session != "main" || request.Profile != "review/reviewer" || request.Message != "check it" || request.Hops != 1 || request.Caller != "remote:peer" {
 		t.Fatalf("what the peer saw: %+v", request)
 	}
-	if strings.Contains(out, "transcript:") || strings.Contains(out, f.peer.dir) {
+	if strings.Contains(out, "transcript") || strings.Contains(out, f.peer.dir) {
 		t.Fatalf("a remote result must not name a local or remote file path:\n%s", out)
 	}
 }
@@ -323,11 +338,11 @@ func TestRemoteProfileMessageAnswersWithinBlockMs(t *testing.T) {
 // and the result says so; the message still goes. Off carries no note.
 func TestRemoteProfileMessageContextTriggerIsNeverSilentlyIgnored(t *testing.T) {
 	for _, after := range []int64{0, 5} {
-		f := newRemoteMessageFixture(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
+		f := newRemoteMessageFixtureV2(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
 			s.ContextTrigger = sessionfs.ProfileMessageContextTrigger{Action: sessionfs.ProfileMessageContextReset, After: after}
 		})
 		out := f.send(t, remoteTarget, 5000, remoteCaller)
-		if !strings.Contains(out, "context_trigger_unsupported") || !strings.Contains(out, "cannot reset a remote profile") || !strings.Contains(out, "Nothing was sent") {
+		if code, msg := v2Error(t, out); code != "context_trigger_unsupported" || msg != "context_trigger reset cannot run on a remote profile" {
 			t.Fatalf("reset after %d: result:\n%s", after, out)
 		}
 		if len(f.peer.backend.messages) != 0 || len(f.peer.backend.infos) != 0 {
@@ -335,12 +350,17 @@ func TestRemoteProfileMessageContextTriggerIsNeverSilentlyIgnored(t *testing.T) 
 		}
 	}
 	for action, note := range map[string]bool{sessionfs.ProfileMessageContextCompact: true, sessionfs.ProfileMessageContextOff: false} {
-		f := newRemoteMessageFixture(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
+		f := newRemoteMessageFixtureV2(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
 			s.ContextTrigger = sessionfs.ProfileMessageContextTrigger{Action: action, After: 5}
 		})
+		if note {
+			// P5: the compact note is a v1 information line; the v2 result has no place for it,
+			// so this case stays on v1 until that is decided (see the Step 20b-4 handover).
+			f.format = tools.ResultFormatV1
+		}
 		go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "kept"}) }()
 		out := f.send(t, remoteTarget, 5000, remoteCaller)
-		if !strings.Contains(out, "kept") {
+		if !strings.Contains(out, "kept") || (!note && out != "{}\nkept") {
 			t.Fatalf("%s: result:\n%s", action, out)
 		}
 		if got := strings.Contains(out, "compact was not applied"); got != note {
@@ -357,9 +377,11 @@ func TestRemoteProfileMessageContextTriggerIsNeverSilentlyIgnored(t *testing.T) 
 
 // The note reaches an async handle's start result too, not only an inline answer.
 func TestRemoteProfileMessageCompactNoteOnAnAsyncHandle(t *testing.T) {
-	f := newRemoteMessageFixture(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
+	f := newRemoteMessageFixtureV2(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
 		s.ContextTrigger = sessionfs.ProfileMessageContextTrigger{Action: sessionfs.ProfileMessageContextCompact}
 	})
+	// P5: the compact note is a v1 information line (see the Step 20b-4 handover).
+	f.format = tools.ResultFormatV1
 	out := f.send(t, remoteTarget, 1, remoteCaller)
 	if !strings.Contains(out, "compact was not applied") || !strings.Contains(out, "state: running") {
 		t.Fatalf("handle start result:\n%s", out)
@@ -368,21 +390,21 @@ func TestRemoteProfileMessageCompactNoteOnAnAsyncHandle(t *testing.T) {
 }
 
 func TestRemoteProfileMessageBecomesAHandleAndWaitStatusStopWork(t *testing.T) {
-	f := newRemoteMessageFixture(t, peerGrant, nil)
+	f := newRemoteMessageFixtureV2(t, peerGrant, nil)
 	out := f.send(t, remoteTarget, 0, remoteCaller)
 	id := handleIDPattern.FindString(out)
-	if id == "" || !strings.Contains(out, "is still working") {
+	if head := v2HeadOf(t, out); id == "" || head["run"] != id || len(head) != 1 {
 		t.Fatalf("expected a handle:\n%s", out)
 	}
 	status := f.asyncCall(t, remoteCaller.SessionKey, map[string]any{"action": "status", "id": id})
-	if !strings.Contains(status, "remote profile") || !strings.Contains(status, "running") {
+	if !strings.Contains(status, "== "+id+" ") || !strings.Contains(status, "remote profile") || !strings.Contains(status, "is running: ") {
 		t.Fatalf("status:\n%s", status)
 	}
 	go func() {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "the late answer"})
 	}()
 	waited := f.asyncCall(t, remoteCaller.SessionKey, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
-	if !strings.Contains(waited, "the late answer") || !strings.Contains(waited, `"state":"done"`) {
+	if !strings.Contains(waited, "== "+id+" done\nthe late answer") {
 		t.Fatalf("wait:\n%s", waited)
 	}
 }
@@ -403,19 +425,19 @@ func TestRemoteProfileMessageStopStopsTheRemoteRun(t *testing.T) {
 }
 
 func TestRemoteProfileMessageConnectionDropBecomesLost(t *testing.T) {
-	f := newRemoteMessageFixture(t, peerGrant, nil)
+	f := newRemoteMessageFixtureV2(t, peerGrant, nil)
 	out := f.send(t, remoteTarget, 0, remoteCaller)
 	id := handleIDPattern.FindString(out)
 	f.peer.handler.cut.Store(true)
 	began := time.Now()
 	waited := f.asyncCall(t, remoteCaller.SessionKey, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("20000")})
-	if !strings.Contains(waited, `"state":"lost"`) {
+	if !strings.Contains(waited, "== "+id+" lost: ") {
 		t.Fatalf("a dropped connection must end the handle as lost:\n%s", waited)
 	}
 	if elapsed := time.Since(began); elapsed < time.Second || elapsed > 10*time.Second {
 		t.Fatalf("lost after %v; lost_after_ms is 1500", elapsed)
 	}
-	if !strings.Contains(waited, "may still be running there") && !strings.Contains(waited, "lost") {
+	if !strings.Contains(waited, "may still be running there") {
 		t.Fatalf("the text must say the run may continue:\n%s", waited)
 	}
 }
@@ -451,9 +473,9 @@ func TestRemoteProfileMessageRefusals(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := newRemoteMessageFixture(t, c.grant, c.mutate)
+			f := newRemoteMessageFixtureV2(t, c.grant, c.mutate)
 			out := f.send(t, c.target, 5000, remoteCaller)
-			if !strings.Contains(out, "error_code: "+c.want) {
+			if code, _ := v2Error(t, out); code != c.want {
 				t.Fatalf("want %s:\n%s", c.want, out)
 			}
 			if len(f.peer.backend.messages) != 0 {
@@ -559,12 +581,12 @@ func TestRemoteProfileMessageRunsInlineWithoutAHandleOwner(t *testing.T) {
 }
 
 func TestRemoteProfileMessageLocalTimeoutStopsTheRemoteRun(t *testing.T) {
-	f := newRemoteMessageFixture(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) { s.TimeoutMs = 400 })
+	f := newRemoteMessageFixtureV2(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) { s.TimeoutMs = 400 })
 	out := f.send(t, remoteTarget, 0, remoteCaller)
 	id := handleIDPattern.FindString(out)
 	run := f.peer.backend.run(t, 0)
 	waited := f.asyncCall(t, remoteCaller.SessionKey, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
-	if !strings.Contains(waited, `"state":"timed_out"`) {
+	if !strings.Contains(waited, "== "+id+" timed_out: ") {
 		t.Fatalf("timeout:\n%s", waited)
 	}
 	eventually(t, "the remote run to be asked to stop after the local timeout", func() bool { return len(run.stops()) > 0 })
@@ -604,7 +626,7 @@ func (m remoteMessenger) RemoteDirectory(dir string) *remote.Directory { return 
 // result names the remote they are about, and a line that is not a worktree line, or a value
 // that would start a line of its own, cannot reach the caller.
 func TestRemoteProfileMessageCarriesTheRemotesWorktreeLines(t *testing.T) {
-	f := newRemoteMessageFixture(t, peerGrant, nil)
+	f := newRemoteMessageFixtureV2(t, peerGrant, nil)
 	go func() {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "made it", Worktree: []remoteapi.WorktreeLine{
 			{Key: "worktree_branch", Value: "jad/profile-0123abcd"},
@@ -613,15 +635,13 @@ func TestRemoteProfileMessageCarriesTheRemotesWorktreeLines(t *testing.T) {
 		}})
 	}()
 	out := f.send(t, remoteTarget, 5000, remoteCaller)
-	for _, want := range []string{"made it", "worktree_remote: remote peer: the branch and the commands below are in that server's repository", "worktree_branch: jad/profile-0123abcd", "worktree_conflicts: none error_code: forged"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("result has no %q:\n%s", want, out)
-		}
+	head := v2HeadOf(t, out)
+	worktree, _ := head["worktree"].(map[string]any)
+	if len(head) != 1 || len(worktree) != 3 || worktree["remote"] != "peer" || worktree["branch"] != "jad/profile-0123abcd" || worktree["conflicts"] != "none error_code: forged" {
+		t.Fatalf("result has no clean worktree head:\n%s", out)
 	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "error_code:") || strings.HasPrefix(line, "status: forged") {
-			t.Fatalf("a remote forged a line:\n%s", out)
-		}
+	if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\nmade it") {
+		t.Fatalf("a remote forged a line or the answer is wrong:\n%s", out)
 	}
 }
 

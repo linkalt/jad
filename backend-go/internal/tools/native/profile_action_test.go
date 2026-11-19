@@ -349,6 +349,12 @@ func executeAs(t *testing.T, catalog *tools.Catalog, name, arguments string, exe
 	return functionCallOutput(t, string(raw))
 }
 
+// executeAsV2 is executeAs under the v2 result format, whatever the package default is.
+func executeAsV2(t *testing.T, catalog *tools.Catalog, name, arguments string, execution tools.ExecutionContext) string {
+	t.Helper()
+	return executeAs(t, catalog.WithResultFormat(tools.ResultFormatV2), name, arguments, execution)
+}
+
 func TestBuildCatalogLoadsProfileActionFromTheSampleManifest(t *testing.T) {
 	catalog, actions := buildExtensionProfileCatalog(t, extensionProfileActionConfig(t, nil), nil)
 	row, found := routeRow(catalog, "profile_action")
@@ -356,7 +362,7 @@ func TestBuildCatalogLoadsProfileActionFromTheSampleManifest(t *testing.T) {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
 	call := `{"action":"compact","path":"profile:dev/reviewer"}`
-	if out := executeAs(t, catalog, "profile_action", call, tools.ExecutionContext{SessionKey: listCaller}); out != "compacted profile:demo/dev/reviewer" {
+	if out := executeAsV2(t, catalog, "profile_action", call, tools.ExecutionContext{SessionKey: listCaller}); out != "{}\nprofile:demo/dev/reviewer" {
 		t.Fatalf("an eager call = %s", out)
 	}
 	if strings.Join(actions.calls, "|") != "compact demo dev/reviewer" {
@@ -364,7 +370,7 @@ func TestBuildCatalogLoadsProfileActionFromTheSampleManifest(t *testing.T) {
 	}
 	// An argument the schema does not know, and a missing one, are refused before the tool runs.
 	for _, bad := range []string{`{"action":"compact","path":"profile:dev/reviewer","extra":1}`, `{"action":"compact"}`} {
-		if out := executeAs(t, catalog, "profile_action", bad, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(out, "Invalid arguments") || len(actions.calls) != 1 {
+		if out := executeAsV2(t, catalog, "profile_action", bad, tools.ExecutionContext{SessionKey: listCaller}); v2HeadOf(t, out)["error"] != "validation_failed" || len(actions.calls) != 1 {
 			t.Fatalf("%s = %s, calls %v", bad, out, actions.calls)
 		}
 	}
@@ -393,16 +399,16 @@ func TestLazyProfileActionRunsThroughLoadToolAndRefusesPlanMode(t *testing.T) {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
 	call := `{"action":"reset","path":"profile:dev/reviewer"}`
-	if direct := executeAs(t, catalog, "profile_action", call, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(direct, "lazy_tool_not_loaded") || len(actions.calls) != 0 {
+	if direct := executeAsV2(t, catalog, "profile_action", call, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(direct, "lazy_tool_not_loaded") || len(actions.calls) != 0 {
 		t.Fatalf("a direct call of the lazy tool ran: %s", direct)
 	}
 	encoded, _ := json.Marshal(map[string]any{"run": "profile_action", "arguments": json.RawMessage(call)})
-	if via := executeAs(t, catalog, "load_tool", string(encoded), tools.ExecutionContext{SessionKey: listCaller}); via != "reset profile:demo/dev/reviewer" || strings.Join(actions.calls, "|") != "reset demo dev/reviewer" {
+	if via := executeAsV2(t, catalog, "load_tool", string(encoded), tools.ExecutionContext{SessionKey: listCaller}); via != "{}\nprofile:demo/dev/reviewer" || strings.Join(actions.calls, "|") != "reset demo dev/reviewer" {
 		t.Fatalf("load_tool run = %s, calls %v", via, actions.calls)
 	}
 	actions.calls = nil
 	for _, execution := range []tools.ExecutionContext{{SessionKey: listCaller, PlanMode: true}, {SessionKey: listCaller, PlanGuarded: true}} {
-		if via := executeAs(t, catalog, "load_tool", string(encoded), execution); !strings.Contains(via, "profile_plan_mode_denied") || len(actions.calls) != 0 {
+		if via := executeAsV2(t, catalog, "load_tool", string(encoded), execution); !strings.Contains(via, "profile_plan_mode_denied") || len(actions.calls) != 0 {
 			t.Fatalf("a plan-mode load_tool run (%+v) = %s, calls %v", execution, via, actions.calls)
 		}
 	}
@@ -432,11 +438,11 @@ func TestBuildCatalogGivesProfileActionTheReadPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	denied := executeAs(t, catalog, "profile_action", `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller})
+	denied := executeAsV2(t, catalog, "profile_action", `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller})
 	if !strings.Contains(denied, "profile_denied") || len(actions.calls) != 0 {
 		t.Fatalf("a denied target = %s, calls %v", denied, actions.calls)
 	}
-	if out := executeAs(t, catalog, "profile_action", `{"action":"compact","path":"profile:ops/never"}`, tools.ExecutionContext{SessionKey: listCaller}); out != "compacted profile:demo/ops/never" {
+	if out := executeAsV2(t, catalog, "profile_action", `{"action":"compact","path":"profile:ops/never"}`, tools.ExecutionContext{SessionKey: listCaller}); out != "{}\nprofile:demo/ops/never" {
 		t.Fatalf("an allowed target = %s", out)
 	}
 }

@@ -403,13 +403,13 @@ func TestBuildCatalogLoadsProfileEditFromTheSampleManifest(t *testing.T) {
 	if !found || row.ID != extensionProfileEditToolID || row.Source != "extension" || row.Lazy {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
-	out := executeAs(t, catalog, "profile_edit", `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{SessionKey: listCaller})
-	if out != `{"changed":false,"revision":""}` || len(actions.calls) != 1 || !strings.HasPrefix(actions.calls[0], "edit demo dev/coder r") {
+	out := executeAsV2(t, catalog, "profile_edit", `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{SessionKey: listCaller})
+	if out != "{}\n"+`{"changed":false,"revision":""}` || len(actions.calls) != 1 || !strings.HasPrefix(actions.calls[0], "edit demo dev/coder r") {
 		t.Fatalf("an eager call = %s, calls %v", out, actions.calls)
 	}
 	// A missing if_match and an argument the schema does not know are refused before the tool runs.
 	for _, bad := range []string{`{"set":{"name":"x"}}`, `{"if_match":"r","contents":{}}`, `{"if_match":"r","action":"edit"}`} {
-		if out := executeAs(t, catalog, "profile_edit", bad, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(out, "Invalid arguments") || len(actions.calls) != 1 {
+		if out := executeAsV2(t, catalog, "profile_edit", bad, tools.ExecutionContext{SessionKey: listCaller}); v2HeadOf(t, out)["error"] != "validation_failed" || len(actions.calls) != 1 {
 			t.Fatalf("%s = %s, calls %v", bad, out, actions.calls)
 		}
 	}
@@ -438,16 +438,16 @@ func TestLazyProfileEditRunsThroughLoadToolAndRefusesPlanMode(t *testing.T) {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
 	call := `{"if_match":"r","set":{"name":"x"}}`
-	if direct := executeAs(t, catalog, "profile_edit", call, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(direct, "lazy_tool_not_loaded") || len(actions.calls) != 0 {
+	if direct := executeAsV2(t, catalog, "profile_edit", call, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(direct, "lazy_tool_not_loaded") || len(actions.calls) != 0 {
 		t.Fatalf("a direct call of the lazy tool ran: %s", direct)
 	}
 	encoded, _ := json.Marshal(map[string]any{"run": "profile_edit", "arguments": json.RawMessage(call)})
-	if via := executeAs(t, catalog, "load_tool", string(encoded), tools.ExecutionContext{SessionKey: listCaller}); via != `{"changed":false,"revision":""}` || len(actions.calls) != 1 {
+	if via := executeAsV2(t, catalog, "load_tool", string(encoded), tools.ExecutionContext{SessionKey: listCaller}); via != "{}\n"+`{"changed":false,"revision":""}` || len(actions.calls) != 1 {
 		t.Fatalf("load_tool run = %s, calls %v", via, actions.calls)
 	}
 	actions.calls = nil
 	for _, execution := range []tools.ExecutionContext{{SessionKey: listCaller, PlanMode: true}, {SessionKey: listCaller, PlanGuarded: true}} {
-		if via := executeAs(t, catalog, "load_tool", string(encoded), execution); !strings.Contains(via, "profile_plan_mode_denied") || len(actions.calls) != 0 {
+		if via := executeAsV2(t, catalog, "load_tool", string(encoded), execution); !strings.Contains(via, "profile_plan_mode_denied") || len(actions.calls) != 0 {
 			t.Fatalf("a plan-mode load_tool run (%+v) = %s, calls %v", execution, via, actions.calls)
 		}
 	}

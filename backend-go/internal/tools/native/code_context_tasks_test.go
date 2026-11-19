@@ -13,7 +13,7 @@ import (
 func TestCodeContextCallWithoutArgumentsListsTasks(t *testing.T) {
 	var storage string
 	f := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) { storage = settings.StorageDir })
-	if got := f.call(`{}`); got != "code_context: no tasks yet; read a range with a task to start one\n" {
+	if got := f.call(`{}`); got != "{}\n" {
 		t.Fatalf("an empty storage is not an empty task list:\n%s", got)
 	}
 	f.write("t.go", numbered("t", 4))
@@ -26,13 +26,13 @@ func TestCodeContextCallWithoutArgumentsListsTasks(t *testing.T) {
 	}
 	for _, arguments := range []string{`{}`, `{"action":"list"}`, `{"action":" LIST "}`} {
 		got := f.call(arguments)
-		if !strings.HasPrefix(got, "code_context: 2 tasks, most recently written first; list one with task\nT-1: 1 entries, generation 1, by executor, ") ||
+		if !strings.HasPrefix(got, "{}\nT-1: 1 entries, generation 1, by executor, ") ||
 			!strings.Contains(got, "Z\n  Make the glob cap configurable.\nT-2: 1 entries, generation 1, by executor, ") {
 			t.Fatalf("%s does not list both tasks, newest first:\n%s", arguments, got)
 		}
 	}
 	// A task without an action is that task's list.
-	if got := f.call(`{"task":"T-1"}`); got != "code_context task T-1, generation 1: 1 entries\ntask description: Make the glob cap configurable.\n#1 p1 t.go:1-2  cap\n" {
+	if got := f.call(`{"task":"T-1"}`); got != ccV2(1, "task description: Make the glob cap configurable.\n#1 p1 t.go:1-2  cap\n") {
 		t.Fatalf("a call with only task is not the task's list:\n%s", got)
 	}
 
@@ -46,7 +46,7 @@ func TestCodeContextCallWithoutArgumentsListsTasks(t *testing.T) {
 	small := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) {
 		settings.StorageDir, settings.MaxScanTasks = storage, 1
 	})
-	if got := small.call(`{}`); !strings.HasPrefix(got, "code_context: the 1 most recently written of 3 tasks (max_scan_tasks)") || strings.Count(got, "\nT-") != 1 {
+	if got := small.call(`{}`); !strings.HasPrefix(got, "{}\n(1 of 3 tasks shown)\n") || strings.Count(got, "\nT-") != 1 {
 		t.Fatalf("max_scan_tasks did not bound the task list:\n%s", got)
 	}
 }
@@ -75,29 +75,32 @@ func TestCodeContextTaskDescription(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("d.go", numbered("d", 6))
 	// update with only task_description sets it; it may start a task.
-	if got := f.call(`{"action":"update","task":"T-5","task_description":"  Fix the loader.\nKeep the schema.  "}`); got != "code_context task T-5, generation 1: task description set\n" {
+	if got := f.call(`{"action":"update","task":"T-5","task_description":"  Fix the loader.\nKeep the schema.  "}`); got != ccV2(1, "") {
 		t.Fatalf("setting the task description answered:\n%s", got)
+	}
+	if got := f.call(`{"action":"list","task":"T-5"}`); got != ccV2(1, "task description: Fix the loader.\n  Keep the schema.\n") {
+		t.Fatalf("the task description was not set trimmed:\n%s", got)
 	}
 	// With items it is set in the same write, and every item still runs.
 	got := f.call(`{"action":"read","task":"T-5","task_description":"Fix the loader.\nKeep the schema, too.","path":"d.go","priority":2,"items":[{"start":1,"end":2,"description":"a"},{"start":3,"end":4,"description":"b"}]}`)
-	if !strings.HasPrefix(got, "code_context task T-5, generation 2: task description set; 2 of 2 items done\n") {
+	if !strings.HasPrefix(got, "{\"gen\":2}\nitem 1: saved #1\n") {
 		t.Fatalf("task_description with items answered:\n%s", got)
 	}
-	if got := f.call(`{"action":"get","task":"T-5"}`); !strings.HasPrefix(got, "code_context task T-5, generation 2: 2 entries shown\ntask description: Fix the loader.\n  Keep the schema, too.\n\n=== d.go lines 1-4 ===") {
+	if got := f.call(`{"action":"get","task":"T-5"}`); !strings.HasPrefix(got, "{\"gen\":2}\ntask description: Fix the loader.\n  Keep the schema, too.\n\n=== d.go lines 1-4 ===") {
 		t.Fatalf("get does not show the task description:\n%s", got)
 	}
-	for _, arguments := range []string{
-		`{"action":"get","task_description":"x","task":"T-5"}`,
-		`{"action":"get"}`,
-		`{"action":"update","task":"T-5"}`,
-		`{"action":"update","task":"T-5","task_description":""}`,
+	for arguments, want := range map[string]string{
+		`{"action":"get","task_description":"x","task":"T-5"}`: "invalid_field",
+		`{"action":"get"}`:                                       "validation_failed",
+		`{"action":"update","task":"T-5"}`:                       "missing_fields",
+		`{"action":"update","task":"T-5","task_description":""}`: "validation_failed",
 	} {
-		if got := f.call(arguments); !strings.Contains(got, `"status":"invalid_input"`) {
+		if got := f.call(arguments); ccCode(t, got) != want {
 			t.Fatalf("%s was not refused:\n%s", arguments, got)
 		}
 	}
 	long := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) { settings.MaxDescriptionChars = 5 })
-	if got := long.call(`{"action":"update","task":"T-5","task_description":"too long"}`); !strings.Contains(got, "task_description is empty or longer than 5 characters") {
+	if got := long.call(`{"action":"update","task":"T-5","task_description":"too long"}`); !strings.Contains(got, "task_description is empty or longer than 5 characters") || ccCode(t, got) == "" {
 		t.Fatalf("max_description_chars was not applied to task_description:\n%s", got)
 	}
 }

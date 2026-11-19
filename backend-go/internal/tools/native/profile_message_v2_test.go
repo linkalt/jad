@@ -21,7 +21,15 @@ func v2Settings() sessionfs.NativeProfileMessageSettings {
 
 var v2Targets = []string{"dev/reviewer", "review/security"}
 
+// callV2 sends "hi" to profile under the v2 result format and returns the model text.
 func callV2(t *testing.T, settings sessionfs.NativeProfileMessageSettings, messenger ProfileMessenger, profile string) string {
+	t.Helper()
+	output, _ := callV2Meta(t, settings, messenger, profile)
+	return output
+}
+
+// callV2Meta is callV2 that also returns the call's meta.
+func callV2Meta(t *testing.T, settings sessionfs.NativeProfileMessageSettings, messenger ProfileMessenger, profile string) (string, tools.ToolMeta) {
 	t.Helper()
 	tool, err := NewProfileMessageTool(settings, v2Targets, messenger, nil)
 	if err != nil {
@@ -31,9 +39,10 @@ func callV2(t *testing.T, settings sessionfs.NativeProfileMessageSettings, messe
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	arguments, _ := json.Marshal(map[string]string{"profile": profile, "message": "hi"})
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_1", "name": "profile_message", "arguments": string(arguments)})
-	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{SessionKey: "release\x00dev/coder"})
+	raw, meta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(), call, tools.ExecutionContext{SessionKey: "release\x00dev/coder"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +52,11 @@ func callV2(t *testing.T, settings sessionfs.NativeProfileMessageSettings, messe
 	if err := json.Unmarshal(raw, &item); err != nil {
 		t.Fatal(err)
 	}
-	return item.Output
+	var got tools.ToolMeta
+	if meta != nil {
+		got = *meta
+	}
+	return item.Output, got
 }
 
 // The five address forms of the workspace layout reach the messenger as a session reference
@@ -65,11 +78,11 @@ func TestProfileMessageV2AddressForms(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "answer", nil }}
-			output := callV2(t, v2Settings(), messenger, test.profile)
+			output, meta := callV2Meta(t, v2Settings(), messenger, test.profile)
 			if messenger.request.Session != test.session || messenger.target != test.target {
 				t.Fatalf("session %q target %q, want %q %q: %s", messenger.request.Session, messenger.target, test.session, test.target, output)
 			}
-			if !strings.Contains(output, "Profile "+test.label+" answered") || !strings.Contains(output, "profile: "+test.label) {
+			if output != "{}\nanswer" || meta.Summary != "Profile "+test.label+" answered" {
 				t.Fatalf("result does not carry the canonical label %s: %s", test.label, output)
 			}
 		})
@@ -93,9 +106,13 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 	} {
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { t.Fatal("messenger called"); return "", nil }}
 		output := callV2(t, v2Settings(), messenger, profile)
-		for _, want := range []string{"error_code: invalid_profile_ref", "local:<workspace>/<session>/<category>/<name>", "remote:<binding>/<session>/<category>/<name>"} {
-			if !strings.Contains(output, want) {
-				t.Errorf("%q: output lacks %q: %s", profile, want, output)
+		code, msg := v2Error(t, output)
+		if code != "invalid_profile_ref" {
+			t.Errorf("%q: output = %s", profile, output)
+		}
+		for _, want := range []string{"local:<workspace>/<session>/<category>/<name>", "remote:<binding>/<session>/<category>/<name>"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%q: message lacks %q: %s", profile, want, output)
 			}
 		}
 	}
@@ -106,14 +123,14 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 func TestProfileMessageV2OwnSessionTargetsAreTheSessionsProfiles(t *testing.T) {
 	for _, profile := range []string{"ghost", "dev/ghost", "release/dev/ghost", "local:app/release/dev/ghost", "coder", "dev/coder", "local:app/release/dev/coder"} {
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { t.Fatal("messenger called"); return "", nil }}
-		if output := callV2(t, v2Settings(), messenger, profile); !strings.Contains(output, "error_code: unknown_profile") {
+		if output := callV2(t, v2Settings(), messenger, profile); v2HeadOf(t, output)["error"] != "unknown_profile" {
 			t.Errorf("%s: %s", profile, output)
 		}
 	}
 	// Another session or workspace goes to the messenger, which says whether it exists.
 	for _, profile := range []string{"nightly/dev/ghost", "local:reports/daily/dev/ghost"} {
 		messenger := &fakeMessenger{prepareErr: ErrProfileUnknown}
-		if output := callV2(t, v2Settings(), messenger, profile); !strings.Contains(output, "error_code: unknown_profile") || messenger.target != "dev/ghost" {
+		if output := callV2(t, v2Settings(), messenger, profile); v2HeadOf(t, output)["error"] != "unknown_profile" || messenger.target != "dev/ghost" {
 			t.Errorf("%s: target %q: %s", profile, messenger.target, output)
 		}
 	}

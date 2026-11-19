@@ -136,6 +136,9 @@ type profileMessageHandleFixture struct {
 	message   tools.Tool
 	async     tools.Tool
 	dir       string
+	// format is the result format send and asyncCall give a call that names none: unset keeps the
+	// package default.
+	format tools.ResultFormat
 }
 
 func newProfileMessageHandleFixture(t *testing.T, mutate func(*sessionfs.NativeProfileMessageSettings), config func(*asyncmgr.Config)) *profileMessageHandleFixture {
@@ -166,12 +169,24 @@ func newProfileMessageHandleFixture(t *testing.T, mutate func(*sessionfs.NativeP
 	return &profileMessageHandleFixture{host: host, messenger: messenger, message: message, async: async, dir: dir}
 }
 
+// newProfileMessageHandleFixtureV2 is newProfileMessageHandleFixture whose calls render under the
+// v2 result format, whatever the package default is.
+func newProfileMessageHandleFixtureV2(t *testing.T, mutate func(*sessionfs.NativeProfileMessageSettings), config func(*asyncmgr.Config)) *profileMessageHandleFixture {
+	t.Helper()
+	f := newProfileMessageHandleFixture(t, mutate, config)
+	f.format = tools.ResultFormatV2
+	return f
+}
+
 var handleIDPattern = regexp.MustCompile(`pm_[0-9a-f]{8}`)
 
 func (f *profileMessageHandleFixture) send(t *testing.T, execution tools.ExecutionContext, block int64) string {
 	t.Helper()
 	if execution.CallID == "" {
 		execution.CallID = "call"
+	}
+	if execution.ResultFormat == "" {
+		execution.ResultFormat = f.format
 	}
 	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
@@ -183,6 +198,9 @@ func (f *profileMessageHandleFixture) send(t *testing.T, execution tools.Executi
 func (f *profileMessageHandleFixture) asyncCall(t *testing.T, execution tools.ExecutionContext, arguments map[string]any) string {
 	t.Helper()
 	execution.CallID = "async"
+	if execution.ResultFormat == "" {
+		execution.ResultFormat = f.format
+	}
 	out, err := execToolText(f.async, context.Background(), arguments, execution)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +211,7 @@ func (f *profileMessageHandleFixture) asyncCall(t *testing.T, execution tools.Ex
 var sessionCaller = tools.ExecutionContext{SessionKey: "s1:main"}
 
 func TestProfileMessageAnsweringWithinBlockMsReturnsTheAnswerAndConsumesTheSignal(t *testing.T) {
-	f := newProfileMessageHandleFixture(t, nil, nil)
+	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	go func() {
 		for f.messenger.started() == 0 {
 			time.Sleep(time.Millisecond)
@@ -201,20 +219,20 @@ func TestProfileMessageAnsweringWithinBlockMsReturnsTheAnswerAndConsumesTheSigna
 		f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "looks fine"})
 	}()
 	out := f.send(t, sessionCaller, 5000)
-	if !strings.Contains(out, "looks fine") || !strings.Contains(out, "answered") || strings.Contains(out, "Do not send") {
-		t.Fatalf("output = %s", out)
+	if out != "{}\nlooks fine" || handleIDPattern.MatchString(out) {
+		t.Fatalf("output = %q, want the bare answer under an empty head and no handle", out)
 	}
-	if wait := f.asyncCall(t, sessionCaller, map[string]any{"action": "wait", "wait_ms": json.Number("0")}); !strings.Contains(wait, "0 signal(s), 0 pending") {
+	if wait := f.asyncCall(t, sessionCaller, map[string]any{"action": "wait", "wait_ms": json.Number("0")}); wait != "{}\n" {
 		t.Fatalf("the answer was returned inline, so no signal may remain:\n%s", wait)
 	}
 }
 
 func TestProfileMessageOutlastingBlockMsBecomesAHandleTheAsyncToolCollects(t *testing.T) {
-	f := newProfileMessageHandleFixture(t, nil, nil)
+	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	out := f.send(t, sessionCaller, 0)
 	id := handleIDPattern.FindString(out)
-	if id == "" || !strings.Contains(out, "Do not send the message again") || !strings.Contains(out, "state: running") {
-		t.Fatalf("no handle in %s", out)
+	if head := v2HeadOf(t, out); id == "" || head["run"] != id || len(head) != 1 {
+		t.Fatalf("a running message is a bare run handle, got %s", out)
 	}
 	if list := f.asyncCall(t, sessionCaller, map[string]any{"action": "list"}); !strings.Contains(list, id) || !strings.Contains(list, "profile_message") {
 		t.Fatalf("list lacks the handle:\n%s", list)
@@ -224,7 +242,7 @@ func TestProfileMessageOutlastingBlockMsBecomesAHandleTheAsyncToolCollects(t *te
 	}
 	f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "the answer", Trace: "demo/review/reviewer#turn_1"})
 	wait := f.asyncCall(t, sessionCaller, map[string]any{"action": "wait", "wait_ms": json.Number("5000")})
-	if !strings.Contains(wait, id) || !strings.Contains(wait, "the answer") || !strings.Contains(wait, "done") {
+	if !strings.Contains(wait, "== "+id+" done\nthe answer") {
 		t.Fatalf("wait did not deliver the answer:\n%s", wait)
 	}
 	if strings.Contains(wait, "turn_1") {
@@ -244,24 +262,24 @@ func TestProfileMessageOutlastingBlockMsBecomesAHandleTheAsyncToolCollects(t *te
 }
 
 func TestProfileMessageQueuedHandleIsQueuedUntilTheTargetIsFree(t *testing.T) {
-	f := newProfileMessageHandleFixture(t, nil, nil)
+	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	f.messenger.queued = true
 	out := f.send(t, sessionCaller, 0)
 	id := handleIDPattern.FindString(out)
-	if id == "" || !strings.Contains(out, "state: queued") || !strings.Contains(out, "waits its turn") {
-		t.Fatalf("output = %s", out)
+	if head := v2HeadOf(t, out); id == "" || head["run"] != id || head["state"] != "queued" || len(head) != 2 {
+		t.Fatalf("a queued message is a run handle that says queued, got %s", out)
 	}
-	if list := f.asyncCall(t, sessionCaller, map[string]any{"action": "list", "state": "active"}); !strings.Contains(list, `"state":"queued"`) {
+	if list := f.asyncCall(t, sessionCaller, map[string]any{"action": "list", "state": "active"}); !strings.Contains(list, id+" queued profile_message") {
 		t.Fatalf("list does not show the queued state:\n%s", list)
 	}
 	f.messenger.run(t, 0).begin()
 	eventually(t, "the handle to become running", func() bool {
-		return strings.Contains(f.asyncCall(t, sessionCaller, map[string]any{"action": "list", "state": "active"}), `"state":"running"`)
+		return strings.Contains(f.asyncCall(t, sessionCaller, map[string]any{"action": "list", "state": "active"}), id+" running profile_message")
 	})
 }
 
 func TestProfileMessageStopOfAQueuedAndOfARunningHandle(t *testing.T) {
-	f := newProfileMessageHandleFixture(t, nil, nil)
+	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	f.messenger.queued = true
 	queued := handleIDPattern.FindString(f.send(t, sessionCaller, 0))
 	f.messenger.queued = false
@@ -278,7 +296,7 @@ func TestProfileMessageStopOfAQueuedAndOfARunningHandle(t *testing.T) {
 	if reasons := f.messenger.run(t, 1).stopped(); len(reasons) != 1 {
 		t.Fatalf("the running message was asked to stop %v", reasons)
 	}
-	if status := f.asyncCall(t, sessionCaller, map[string]any{"action": "status", "id": running}); !strings.Contains(status, "partial answer") || !strings.Contains(status, "profile_stopped") {
+	if status := f.asyncCall(t, sessionCaller, map[string]any{"action": "status", "id": running}); !strings.Contains(status, "== "+running+" stopped: stopped_by_agent\npartial answer") {
 		t.Fatalf("a stopped message must keep the partial text:\n%s", status)
 	}
 }
@@ -298,39 +316,42 @@ func TestProfileMessageHandlesBelongToTheirOwner(t *testing.T) {
 }
 
 func TestProfileMessageFailureKeepsThePartialTextAndNamesTheCode(t *testing.T) {
-	f := newProfileMessageHandleFixture(t, nil, nil)
+	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	id := handleIDPattern.FindString(f.send(t, sessionCaller, 0))
 	f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "half an answer", Err: &ProfileFailedError{Message: "The provider request failed (HTTP 500)."}})
 	wait := f.asyncCall(t, sessionCaller, map[string]any{"action": "wait", "wait_ms": json.Number("5000")})
-	for _, want := range []string{id, "failed", "half an answer", "profile_failed", "HTTP 500"} {
+	for _, want := range []string{"== " + id + " failed: ", "HTTP 500", "\nhalf an answer"} {
 		if !strings.Contains(wait, want) {
 			t.Errorf("wait lacks %q:\n%s", want, wait)
 		}
 	}
+	if entry, err := f.host.Manager().Status("s1:main", id); err != nil || entry.Code != "profile_failed" || entry.State != asyncmgr.StateFailed {
+		t.Errorf("the record = %+v, %v; want a failed run with code profile_failed", entry, err)
+	}
 	timed := handleIDPattern.FindString(f.send(t, sessionCaller, 0))
 	f.messenger.run(t, 1).finish(ProfileMessageOutcome{Err: ErrProfileTimeout})
-	if wait := f.asyncCall(t, sessionCaller, map[string]any{"action": "wait", "wait_ms": json.Number("5000")}); !strings.Contains(wait, timed) || !strings.Contains(wait, "timed_out") || !strings.Contains(wait, "did not answer within") {
+	if wait := f.asyncCall(t, sessionCaller, map[string]any{"action": "wait", "wait_ms": json.Number("5000")}); !strings.Contains(wait, "== "+timed+" timed_out: ") || !strings.Contains(wait, "did not answer within") {
 		t.Fatalf("a timeout is not reported:\n%s", wait)
 	}
 }
 
 func TestProfileMessageRefusedBeforeAnyHandleExists(t *testing.T) {
-	f := newProfileMessageHandleFixture(t, nil, nil)
+	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	f.messenger.prepareErr = ErrProfileCycle
-	if out := f.send(t, sessionCaller, 0); !strings.Contains(out, "profile_cycle") {
+	if out := f.send(t, sessionCaller, 0); v2HeadOf(t, out)["error"] != "profile_cycle" {
 		t.Fatalf("output = %s", out)
 	}
 	f.messenger.prepareErr = &ProfileBusyError{QueueFull: 4}
-	if out := f.send(t, sessionCaller, 0); !strings.Contains(out, "profile_busy") || !strings.Contains(out, "already waiting") {
+	if out := f.send(t, sessionCaller, 0); v2HeadOf(t, out)["error"] != "profile_busy" || !strings.Contains(out, "queue full (4)") {
 		t.Fatalf("output = %s", out)
 	}
 	f.messenger.prepareErr = nil
 	f.messenger.startErr = &ProfileBusyError{QueueFull: 4}
-	if out := f.send(t, sessionCaller, 0); !strings.Contains(out, "profile_busy") {
+	if out := f.send(t, sessionCaller, 0); v2HeadOf(t, out)["error"] != "profile_busy" {
 		t.Fatalf("output = %s", out)
 	}
 	list := f.asyncCall(t, sessionCaller, map[string]any{"action": "list", "state": "all"})
-	if strings.Contains(list, "pm_") && strings.Contains(list, `"state":"running"`) {
+	if strings.Contains(list, "pm_") && strings.Contains(list, " running profile_message") {
 		t.Fatalf("a refused message left a live handle:\n%s", list)
 	}
 }

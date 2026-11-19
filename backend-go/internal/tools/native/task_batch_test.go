@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,7 +68,7 @@ func TestNativeTaskBatchAppliesOpsInOrderAgainstOneDocument(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	output := runTaskTool(t, store, settings, 1, map[string]any{"ops": []any{
+	output := runTaskToolV2(t, store, settings, 1, map[string]any{"ops": []any{
 		map[string]any{"title": "four", "tags": []any{"y"}},
 		map[string]any{"id": "T-001", "status": "IN PROGRESS", "priority": "high"},
 		map[string]any{"action": "COMPLETE", "taskId": "2"},
@@ -76,22 +77,28 @@ func TestNativeTaskBatchAppliesOpsInOrderAgainstOneDocument(t *testing.T) {
 		map[string]any{"action": "list"},
 		map[string]any{"id": "T-004", "title": "four, renamed"},
 	}})
-	if !strings.Contains(output, `"summary":"7 ops applied"`) || taskInfoLine(output, "action") != "batch" || taskInfoLine(output, "count") != "7" {
-		t.Fatalf("batch envelope:\n%s", output)
+	// v2 names how many ops were applied and the ids the batch added; only the reads (get, list)
+	// have lines, numbered by their op.
+	head, body := parseTaskV2Output(t, output)
+	if len(head) != 2 || head["applied"] != float64(7) || fmt.Sprint(head["ids"]) != "[T-004]" {
+		t.Fatalf("batch head = %#v:\n%s", head, output)
+	}
+	lines := strings.Split(body, "\n")
+	if len(lines) != 4 {
+		t.Fatalf("batch body:\n%s", body)
+	}
+	var got taskGetV2
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[0], "5 get ")), &got); err != nil || !strings.HasPrefix(lines[0], "5 get ") ||
+		got.ID != "T-001" || got.Status != TaskInProgress || got.Priority != TaskPriorityHigh || got.Title != "one" || !slices.Equal(got.Tags, []string{"x"}) {
+		t.Fatalf("batch get line %q decodes to %+v, error %v", lines[0], got, err)
 	}
 	want := strings.Join([]string{
-		"1 add T-004 | todo | normal",
-		"2 update T-001 | in-progress | high",
-		"3 done T-002",
-		"4 delete T-003",
-		"5 get T-001 | in-progress | high | one | tags: x",
 		"6 list 2 of 2",
-		"  T-001 | in-progress | high | one | tags: x",
-		"  T-004 | todo | normal | four | tags: y",
-		"7 update T-004 | todo | normal",
+		"  T-001 in-progress high one #x",
+		"  T-004 todo normal four #y",
 	}, "\n")
-	if got := taskContent(output); got != want {
-		t.Fatalf("batch content:\n%s\nwant:\n%s", got, want)
+	if strings.Join(lines[1:], "\n") != want {
+		t.Fatalf("batch lines:\n%s\nwant:\n%s", strings.Join(lines[1:], "\n"), want)
 	}
 	var document taskDocument
 	if err := json.Unmarshal(taskFileBytes(t, settings.StorageDir), &document); err != nil {
@@ -119,12 +126,13 @@ func TestNativeTaskBatchOfReadsIsRunNotApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := taskFileBytes(t, settings.StorageDir)
-	output := runTaskTool(t, store, settings, 1, map[string]any{"ops": []any{
+	output := runTaskToolV2(t, store, settings, 1, map[string]any{"ops": []any{
 		map[string]any{"action": "get", "id": "T-001"},
 		map[string]any{"action": "done", "id": "T-001"},
 		map[string]any{"status": "all"},
 	}})
-	if !strings.Contains(output, `"summary":"3 ops run"`) {
+	// A batch that changes nothing is run, not applied: its head says nothing was applied.
+	if head, body := parseTaskV2Output(t, output); len(head) != 0 || !strings.HasPrefix(body, "1 get {") || !strings.Contains(body, "\n3 list 1 of 1\n  T-001 done normal done already") {
 		t.Fatalf("a batch that changes nothing:\n%s", output)
 	}
 	if !bytes.Equal(before, taskFileBytes(t, settings.StorageDir)) {
@@ -139,44 +147,41 @@ func TestNativeTaskBatchFailureWritesNothing(t *testing.T) {
 	seedTaskFile(t, settings.StorageDir, 3)
 	before := taskFileBytes(t, settings.StorageDir)
 	cases := []struct {
-		name         string
-		ops          []any
-		status       string
-		failedOp     string
-		opErrorCode  string
-		extraContain []string
+		name     string
+		ops      []any
+		failedOp int
+		opCode   string
+		openIDs  string
 	}{
 		{"missing id", []any{
 			map[string]any{"title": "four"},
 			map[string]any{"id": "T-001", "status": "done"},
 			map[string]any{"action": "done", "id": "T-009"},
-		}, "not_found", "3", "task_not_found", []string{"task_id: T-009", "open_ids: T-001, T-002, T-003\n"}},
+		}, 3, "task_not_found", "[T-001 T-002 T-003]"},
 		{"invalid op", []any{
 			map[string]any{"id": "T-001", "status": "done"},
 			map[string]any{"title": "four", "status": "blocked"},
-		}, "invalid_input", "2", "invalid_creation_status", nil},
+		}, 2, "invalid_creation_status", ""},
 		{"invalid id", []any{
 			map[string]any{"action": "get", "id": "T-xyz"},
-		}, "invalid_input", "1", "invalid_task_id", nil},
+		}, 1, "invalid_task_id", ""},
 		{"capacity", []any{
 			map[string]any{"title": "four"},
 			map[string]any{"title": "five"},
-		}, "error", "2", "task_storage_error", nil},
+		}, 2, "task_storage_error", ""},
 	}
 	for index, test := range cases {
-		output := runTaskTool(t, store, settings, 10+index, map[string]any{"ops": test.ops})
-		for _, want := range append([]string{
-			`"status":"` + test.status + `"`,
-			fmt.Sprintf(`"summary":"Op %s failed: nothing was applied"`, test.failedOp),
-			"error_type: execution", "error_code: batch_failed", "failed_op: " + test.failedOp,
-			"op_error_code: " + test.opErrorCode, "op_error: ", "applied: 0",
-		}, test.extraContain...) {
-			if !strings.Contains(output, want) {
-				t.Errorf("%s: output lacks %q:\n%s", test.name, want, output)
-			}
+		output := runTaskToolV2(t, store, settings, 10+index, map[string]any{"ops": test.ops})
+		head := v2HeadOf(t, output)
+		fix, _ := head["fix"].(map[string]any)
+		if head["error"] != "batch_failed" || head["op"] != float64(test.failedOp) || head["op_code"] != test.opCode || head["msg"] == "" || head["msg"] == nil {
+			t.Errorf("%s: output = %s", test.name, output)
 		}
-		if strings.Contains(output, "--- CONTENT") {
-			t.Errorf("%s: a failed batch has content:\n%s", test.name, output)
+		if got := fmt.Sprint(fix["one_of"]); (test.openIDs != "" && got != test.openIDs) || (test.openIDs == "" && fix != nil) {
+			t.Errorf("%s: open ids = %q:\n%s", test.name, got, output)
+		}
+		if strings.Count(output, "\n") != 1 {
+			t.Errorf("%s: a failed batch has a body:\n%s", test.name, output)
 		}
 		if !bytes.Equal(before, taskFileBytes(t, settings.StorageDir)) {
 			t.Fatalf("%s: a failed batch changed the stored file", test.name)
@@ -199,8 +204,8 @@ func TestNativeTaskBatchRefusals(t *testing.T) {
 	store := NewTaskStore(settings.StorageDir)
 	op := map[string]any{"title": "x"}
 
-	output := runTaskTool(t, store, settings, 1, map[string]any{"ops": []any{op, op, op}})
-	if !strings.Contains(output, "error_code: batch_too_large") || !strings.Contains(output, "A batch holds at most 2 ops") || !strings.Contains(output, "applied: 0") || strings.Contains(output, "failed_op") {
+	output := runTaskToolV2(t, store, settings, 1, map[string]any{"ops": []any{op, op, op}})
+	if head := v2HeadOf(t, output); head["error"] != "batch_too_large" || head["msg"] != "A batch holds at most 2 ops" || head["op"] != nil {
 		t.Errorf("oversized batch:\n%s", output)
 	}
 	for index, extra := range []map[string]any{{"title": "y"}, {"action": "add"}, {"limit": 3}} {
@@ -208,8 +213,8 @@ func TestNativeTaskBatchRefusals(t *testing.T) {
 		for key, value := range extra {
 			arguments[key] = value
 		}
-		output = runTaskTool(t, store, settings, 2+index, arguments)
-		if !strings.Contains(output, "error_code: invalid_batch") || !strings.Contains(output, "ops must be a list of 1 to 2 task objects and cannot be combined with other fields") || strings.Contains(output, "failed_op") {
+		output = runTaskToolV2(t, store, settings, 2+index, arguments)
+		if head := v2HeadOf(t, output); head["error"] != "invalid_batch" || head["msg"] != "ops must be a list of 1 to 2 task objects and cannot be combined with other fields" || head["op"] != nil {
 			t.Errorf("ops with %v:\n%s", extra, output)
 		}
 	}
@@ -220,12 +225,12 @@ func TestNativeTaskBatchRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatalf("direct ops %v error = %v", ops, err)
 		}
-		output, err := tools.Render(tools.ResultFormatV1, callID, res)
-		if err != nil || !strings.Contains(output, "error_code: invalid_batch") {
+		output, err := tools.Render(tools.ResultFormatV2, callID, res)
+		if err != nil || v2HeadOf(t, output)["error"] != "invalid_batch" {
 			t.Errorf("direct ops %v = %q, error %v", ops, output, err)
 		}
 	}
-	if output := runTaskTool(t, store, settings, 9, map[string]any{"ops": []any{}}); !strings.Contains(output, "error_type: schema") {
+	if output := runTaskToolV2(t, store, settings, 9, map[string]any{"ops": []any{}}); v2HeadOf(t, output)["error"] != "validation_failed" {
 		t.Errorf("empty ops through the schema:\n%s", output)
 	}
 	if _, err := os.Stat(filepath.Join(settings.StorageDir, taskStorageFileName)); !os.IsNotExist(err) {
@@ -237,24 +242,23 @@ func TestNativeTaskBatchListSectionsShareTheByteBudget(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	seedTaskFile(t, settings.StorageDir, 6)
-	// "  T-001 | todo | normal | task-0" is 32 bytes and a newline: three lines fit 100.
+	// "  T-001 todo normal task-0" is 26 bytes and a newline: three lines fit 100.
 	settings.MaxListBytes = 100
-	output := runTaskTool(t, store, settings, 1, map[string]any{"ops": []any{
+	output := runTaskToolV2(t, store, settings, 1, map[string]any{"ops": []any{
 		map[string]any{"title": "added before the lists is not cut", "priority": "low"},
 		map[string]any{"action": "list", "limit": 2},
 		map[string]any{"action": "list", "offset": 2, "limit": 4},
 		map[string]any{"action": "list", "offset": 20},
 	}})
 	want := strings.Join([]string{
-		"1 add T-007 | todo | low",
-		"2 list 2 of 7, next_offset 2",
-		"  T-001 | todo | normal | task-0",
-		"  T-002 | todo | normal | task-1",
-		"3 list 1 of 7, next_offset 3",
-		"  T-003 | todo | normal | task-2",
+		"2 list 2 of 7, cursor 2",
+		"  T-001 todo normal task-0",
+		"  T-002 todo normal task-1",
+		"3 list 1 of 7, cursor 3",
+		"  T-003 todo normal task-2",
 		"4 list 0 of 7",
 	}, "\n")
-	if got := taskContent(output); got != want {
-		t.Fatalf("batch lists:\n%s\nwant:\n%s", got, want)
+	if head, body := parseTaskV2Output(t, output); body != want || head["applied"] != float64(4) || fmt.Sprint(head["ids"]) != "[T-007]" {
+		t.Fatalf("batch lists:\n%s\nwant:\n%s", output, want)
 	}
 }

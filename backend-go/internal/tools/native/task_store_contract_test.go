@@ -263,22 +263,23 @@ func TestNativeTaskListNeverStalls(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	seedTaskFile(t, settings.StorageDir, 5)
-	// A line is 30 bytes: no line fits 10, so each page shows its first line anyway.
+	// A line is 24 bytes: no line fits 10, so each page shows its first line anyway.
 	settings.MaxListBytes = 10
 	seen := []string{}
 	offset := 0
 	for page := 0; page < 10; page++ {
-		output := runTaskTool(t, store, settings, page, map[string]any{"offset": offset})
-		if taskInfoLine(output, "count") != "1" {
+		output := runTaskToolV2(t, store, settings, page, map[string]any{"offset": offset})
+		head, body := parseTaskV2Output(t, output)
+		if body == "" || strings.Contains(body, "\n") {
 			t.Fatalf("page at offset %d:\n%s", offset, output)
 		}
-		seen = append(seen, strings.Fields(taskContent(output))[0])
-		next := taskInfoLine(output, "next_offset")
-		if next == "" {
+		seen = append(seen, strings.Fields(body)[0])
+		nextArgs, hasNext := head["next"].(map[string]any)
+		if !hasNext {
 			break
 		}
-		if next != fmt.Sprint(offset+1) {
-			t.Fatalf("next_offset = %s at offset %d:\n%s", next, offset, output)
+		if nextArgs["cursor"] != fmt.Sprint(offset+1) {
+			t.Fatalf("next.cursor = %v at offset %d:\n%s", nextArgs["cursor"], offset, output)
 		}
 		offset++
 	}
@@ -289,24 +290,24 @@ func TestNativeTaskListNeverStalls(t *testing.T) {
 	// In a batch the first list line of the call is shown, a later section gets what is
 	// left of the shared budget; one that gets nothing says so and prints no next_offset,
 	// which would equal its own offset and loop a client that reissues the batch.
-	output := runTaskTool(t, store, settings, 20, map[string]any{"ops": []any{
+	output := runTaskToolV2(t, store, settings, 20, map[string]any{"ops": []any{
 		map[string]any{"action": "list", "offset": 3},
 		map[string]any{"action": "list", "offset": 3},
 	}})
 	want := strings.Join([]string{
-		"1 list 1 of 5, next_offset 4",
-		"  T-004 | todo | normal | task-3",
+		"1 list 1 of 5, cursor 4",
+		"  T-004 todo normal task-3",
 		"2 list 0 of 5" + taskBatchOverBudget,
 	}, "\n")
-	if got := taskContent(output); got != want {
+	if got := output; got != "{}\n"+want {
 		t.Fatalf("batch lists:\n%s\nwant:\n%s", got, want)
 	}
-	if !strings.Contains(want, "2 list 0 of 5, over budget, ask again alone") || strings.Contains(strings.Split(want, "\n")[2], "next_offset") {
+	if !strings.Contains(want, "2 list 0 of 5, over budget, ask again alone") || strings.Contains(strings.Split(want, "\n")[2], "cursor") {
 		t.Fatalf("the marker text changed: %q", want)
 	}
 	// Asked alone, that section is the first list of its call and moves on.
-	alone := runTaskTool(t, store, settings, 21, map[string]any{"ops": []any{map[string]any{"action": "list", "offset": 3}}})
-	if got := taskContent(alone); !strings.HasPrefix(got, "1 list 1 of 5, next_offset 4\n") {
+	alone := runTaskToolV2(t, store, settings, 21, map[string]any{"ops": []any{map[string]any{"action": "list", "offset": 3}}})
+	if _, got := parseTaskV2Output(t, alone); !strings.HasPrefix(got, "1 list 1 of 5, cursor 4\n") {
 		t.Fatalf("section asked alone:\n%s", got)
 	}
 }
@@ -322,14 +323,14 @@ func TestNativeTaskNullOpsIsASchemaError(t *testing.T) {
 		{"ops": []any{}},
 		{"ops": "x"},
 	} {
-		output := runTaskTool(t, store, settings, index, arguments)
-		if !strings.Contains(output, "error_code: validation_failed") || !strings.Contains(output, "issue_1: items:") {
+		output := runTaskToolV2(t, store, settings, index, arguments)
+		if code, msg := v2Error(t, output); code != "validation_failed" || !strings.HasPrefix(msg, "items:") {
 			t.Errorf("arguments %v:\n%s", arguments, output)
 		}
 	}
 	// A valid ops next to another field passes the schema and is the batch refusal.
-	output := runTaskTool(t, store, settings, 9, map[string]any{"ops": []any{map[string]any{"title": "a"}}, "title": "b"})
-	if !strings.Contains(output, "error_code: invalid_batch") || taskInfoLine(output, "applied") != "0" {
+	output := runTaskToolV2(t, store, settings, 9, map[string]any{"ops": []any{map[string]any{"title": "a"}}, "title": "b"})
+	if head := v2HeadOf(t, output); head["error"] != "invalid_batch" || head["applied"] != nil {
 		t.Errorf("ops with another field:\n%s", output)
 	}
 	if _, err := os.Stat(settings.StorageDir); !os.IsNotExist(err) {

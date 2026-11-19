@@ -33,7 +33,8 @@ func codeContextTestSettings(storage string) sessionfs.NativeCodeContextSettings
 }
 
 // codeContextFixture is a workspace with the tool loaded from the sample definition, so
-// the sample file, the catalog wiring and the schema are exercised with every call.
+// the sample file, the catalog wiring and the schema are exercised with every call. Its catalog
+// renders under the v2 result format, whatever the package default is.
 type codeContextFixture struct {
 	t         *testing.T
 	root      string
@@ -60,6 +61,7 @@ func newCodeContextFixtureAt(t *testing.T, root, storage string, mutate func(*se
 	if err != nil {
 		t.Fatalf("BuildCatalog: %v", err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	return &codeContextFixture{t: t, root: root, catalog: catalog, execution: tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00executor"}}
 }
 
@@ -88,6 +90,25 @@ func (f *codeContextFixture) call(arguments string) string {
 		f.t.Fatal(err)
 	}
 	return item.Output
+}
+
+// ccV2 is the v2 text of a code_context result: the head naming the task's generation, then the
+// body.
+func ccV2(generation int, body string) string {
+	return "{\"gen\":" + strconv.Itoa(generation) + "}\n" + body
+}
+
+// ccBody is the text of a v2 result after its head line.
+func ccBody(output string) string {
+	_, body, _ := strings.Cut(output, "\n")
+	return body
+}
+
+// ccCode is the error code of a v2 failure, or "" when the result is not a failure.
+func ccCode(t *testing.T, output string) string {
+	t.Helper()
+	code, _ := v2Error(t, output)
+	return code
 }
 
 // numbered is lines "<prefix>1" to "<prefix>n", each ending in a newline.
@@ -120,22 +141,22 @@ func TestCodeContextSaveListAndGetPrintExactCode(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("pkg/a.go", numbered("a", 10))
 	added := f.call(`{"action":"read","task":"T-001","path":"pkg/a.go","start":3,"end":5,"priority":1,"description":"  Builds the matcher.\nThe cap lives here.  "}`)
-	if added != "code_context task T-001, generation 1: #1 saved\n#1 p1 pkg/a.go:3-5\n" {
+	if added != ccV2(1, "saved #1\n#1 p1 pkg/a.go:3-5\n") {
 		t.Fatalf("read with a description = %s", added)
 	}
 	// The same range again is not a second entry.
 	again := f.call(`{"action":"read","task":"T-001","path":"./pkg/a.go","start":3,"end":5}`)
-	if !strings.HasPrefix(again, "code_context task T-001, generation 1: already saved as #1; get it with ids next time\n=== pkg/a.go lines 3-5 ===\n#1 p1 lines 3-5  Builds the matcher.\n  The cap lives here.\n") || codeBlock(t, again, "pkg/a.go") != "a3\na4\na5\n" {
+	if !strings.HasPrefix(again, "{\"gen\":1}\nalready #1\n=== pkg/a.go lines 3-5 ===\n#1 p1 lines 3-5  Builds the matcher.\n  The cap lives here.\n") || codeBlock(t, again, "pkg/a.go") != "a3\na4\na5\n" {
 		t.Fatalf("read of a saved range = %s", again)
 	}
-	if listed := f.call(`{"action":"list","task":"T-001"}`); listed != "code_context task T-001, generation 1: 1 entries\n#1 p1 pkg/a.go:3-5  Builds the matcher.\n  The cap lives here.\n" {
+	if listed := f.call(`{"action":"list","task":"T-001"}`); listed != ccV2(1, "#1 p1 pkg/a.go:3-5  Builds the matcher.\n  The cap lives here.\n") {
 		t.Fatalf("list = %s", listed)
 	}
 	got := f.call(`{"action":"get","task":"T-001"}`)
 	if code := codeBlock(t, got, "pkg/a.go"); code != "a3\na4\na5\n" {
 		t.Fatalf("code = %q, want lines 3-5 exactly; output:\n%s", code, got)
 	}
-	if !strings.HasPrefix(got, "code_context task T-001, generation 1: 1 entries shown\n\n=== pkg/a.go lines 3-5 ===\n#1 p1 lines 3-5  Builds the matcher.\n  The cap lives here.\n--- code ") {
+	if !strings.HasPrefix(got, "{\"gen\":1}\n=== pkg/a.go lines 3-5 ===\n#1 p1 lines 3-5  Builds the matcher.\n  The cap lives here.\n--- code ") {
 		t.Fatalf("get lacks the description:\n%s", got)
 	}
 	// What the model never needs is not printed.
@@ -163,28 +184,27 @@ func TestCodeContextEntryIsStaleOnlyWhenItsLinesChange(t *testing.T) {
 	moved := "new1\nnew2\n" + original
 	f.write("b.go", moved)
 	got := f.call(`{"action":"get","task":"T-002"}`)
-	if codeBlock(t, got, "b.go") != "b4\nb5\nb6\n" || strings.Contains(got, "stale") || !strings.Contains(got, "1 relocated") ||
-		!strings.Contains(got, "#1 p1 lines 6-8 [moved from 4-6]  the target\n") {
+	if codeBlock(t, got, "b.go") != "b4\nb5\nb6\n" || strings.Contains(got, "stale") || !strings.HasPrefix(got, "{\"gen\":2}\n=== b.go lines 6-8 ===\n#1 p1 lines 6-8 [moved from 4-6]  the target\n") {
 		t.Fatalf("moved code was not relocated:\n%s", got)
 	}
-	if listed := f.call(`{"action":"list","task":"T-002"}`); listed != "code_context task T-002, generation 2: 1 entries\n#1 p1 b.go:6-8  the target\n" {
+	if listed := f.call(`{"action":"list","task":"T-002"}`); listed != ccV2(2, "#1 p1 b.go:6-8  the target\n") {
 		t.Fatalf("the relocation was not saved:\n%s", listed)
 	}
 
 	// The code itself changes: stale, its code not printed.
 	f.write("b.go", strings.Replace(moved, "b5\n", "b5 changed\n", 1))
 	got = f.call(`{"action":"get","task":"T-002"}`)
-	if strings.Contains(got, "--- code ") || !strings.Contains(got, "1 stale entries") ||
+	if strings.Contains(got, "--- code ") || staleIDs(got) != "#1" ||
 		!strings.Contains(got, "#1 p1 b.go:6-8 [stale: the file changed and these lines differ from what was saved]  the target\n") {
 		t.Fatalf("a changed range was not reported stale, or its code was printed:\n%s", got)
 	}
-	if listed := f.call(`{"action":"list","task":"T-002"}`); !strings.Contains(listed, "1 entries, 1 stale (#1)\n#1 p1 b.go:6-8 [stale: ") {
+	if listed := f.call(`{"action":"list","task":"T-002"}`); !strings.HasPrefix(listed, "{\"gen\":2}\n#1 p1 b.go:6-8 [stale: ") {
 		t.Fatalf("list of a stale entry = %s", listed)
 	}
 
 	// The caller re-reads and updates the range; the id is kept.
 	updated := f.call(`{"action":"update","task":"T-002","id":1,"start":6,"end":8}`)
-	if updated != "code_context task T-002, generation 3: #1 updated\n#1 p1 b.go:6-8  the target\n" {
+	if updated != ccV2(3, "updated #1\n#1 p1 b.go:6-8  the target\n") {
 		t.Fatalf("update = %s", updated)
 	}
 	if got := f.call(`{"action":"get","task":"T-002"}`); codeBlock(t, got, "b.go") != "b4\nb5 changed\nb6\n" || strings.Contains(got, "stale") {
@@ -206,7 +226,7 @@ func TestCodeContextRevertedFileIsCurrentAgain(t *testing.T) {
 	f.write("r.go", original)
 	f.call(`{"action":"read","task":"T-003","path":"r.go","start":2,"end":3,"priority":1,"description":"d"}`)
 	f.write("r.go", strings.Replace(original, "r2\n", "r2 edited\n", 1))
-	if got := f.call(`{"action":"get","task":"T-003"}`); !strings.Contains(got, "1 stale") {
+	if got := f.call(`{"action":"get","task":"T-003"}`); staleIDs(got) != "#1" {
 		t.Fatalf("edited range not stale:\n%s", got)
 	}
 	f.write("r.go", original)
@@ -257,8 +277,7 @@ func TestCodeContextGetLeavesOutTheHighestPriorityNumbersFirst(t *testing.T) {
 		t.Fatalf("budget did not keep priority 1 and leave out priority 5:\n%s", got)
 	}
 	// helper.go would fit, but it ranks below a block already left out.
-	if strings.Contains(got, "=== helper.go") || !strings.Contains(got, "2 left out by max_output_bytes") ||
-		!strings.Contains(got, "\n#1 p5 big_test.go:1-60\n#3 p6 helper.go:1-3\n") {
+	if strings.Contains(got, "=== helper.go") || !strings.HasSuffix(got, "\n=== left out (max_output_bytes) ===\n#1 p5 big_test.go:1-60\n#3 p6 helper.go:1-3\n") {
 		t.Fatalf("left-out list:\n%s", got)
 	}
 }
@@ -271,49 +290,52 @@ func TestCodeContextDropClearAndRefusals(t *testing.T) {
 	f.write("d.go", numbered("d", 10))
 	f.write("bin.dat", "a\x00b\n")
 	for arguments, want := range map[string]string{
-		`{"action":"read","task":"../x","path":"d.go","start":1,"end":2,"priority":1,"description":"d"}`:     `"status":"invalid_input"`,
-		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":7,"description":"d"}`:      `"status":"invalid_input"`,
-		`{"action":"read","task":"T-6","path":"d.go","start":9,"end":11,"priority":1,"description":"d"}`:     "error_code: range_outside_file",
-		`{"action":"read","task":"T-6","path":"d.go","start":5,"end":4,"priority":1,"description":"d"}`:      "error_code: invalid_range",
-		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":6,"priority":1,"description":"d"}`:      "error_code: range_too_long",
-		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":1,"description":"   "}`:    "error_code: invalid_description",
-		`{"action":"read","task":"T-6","path":"none.go","start":1,"end":2,"priority":1,"description":"d"}`:   "error_code: not_found",
-		`{"action":"read","task":"T-6","path":"../out.go","start":1,"end":2,"priority":1,"description":"d"}`: "error_code: path_outside_workspace",
-		`{"action":"read","task":"T-6","path":"bin.dat","start":1,"end":1,"priority":1,"description":"d"}`:   "error_code: not_text",
-		`{"action":"drop","task":"T-6"}`:                         "error_code: missing_fields",
-		`{"action":"find","task":"T-6"}`:                         "error_code: missing_fields",
-		`{"action":"read","task":"T-6","path":"d.go","start":1}`: "error_code: missing_fields",
-		`{"action":"update","task":"T-6","description":"d"}`:     "error_code: missing_fields",
-		`{"action":"list","task":"T-6","task_description":"x"}`:  "error_code: invalid_field",
-		`{"action":"clear"}`:                                     "error_code: validation_failed",
-		`{"action":"update","task":"T-6","id":3}`:                "error_code: entry_not_found",
+		`{"action":"read","task":"../x","path":"d.go","start":1,"end":2,"priority":1,"description":"d"}`:     "validation_failed",
+		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":7,"description":"d"}`:      "validation_failed",
+		`{"action":"read","task":"T-6","path":"d.go","start":9,"end":11,"priority":1,"description":"d"}`:     "range_outside_file",
+		`{"action":"read","task":"T-6","path":"d.go","start":5,"end":4,"priority":1,"description":"d"}`:      "invalid_range",
+		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":6,"priority":1,"description":"d"}`:      "range_too_long",
+		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":1,"description":"   "}`:    "invalid_description",
+		`{"action":"read","task":"T-6","path":"none.go","start":1,"end":2,"priority":1,"description":"d"}`:   "not_found",
+		`{"action":"read","task":"T-6","path":"../out.go","start":1,"end":2,"priority":1,"description":"d"}`: "path_outside_workspace",
+		`{"action":"read","task":"T-6","path":"bin.dat","start":1,"end":1,"priority":1,"description":"d"}`:   "not_text",
+		`{"action":"drop","task":"T-6"}`:                         "missing_fields",
+		`{"action":"find","task":"T-6"}`:                         "missing_fields",
+		`{"action":"read","task":"T-6","path":"d.go","start":1}`: "missing_fields",
+		`{"action":"update","task":"T-6","description":"d"}`:     "missing_fields",
+		`{"action":"list","task":"T-6","task_description":"x"}`:  "invalid_field",
+		`{"action":"clear"}`:                                     "validation_failed",
+		`{"action":"update","task":"T-6","id":3}`:                "entry_not_found",
 	} {
-		if got := f.call(arguments); !strings.Contains(got, want) {
+		if got := f.call(arguments); ccCode(t, got) != want {
 			t.Errorf("%s = %s, want %s", arguments, got, want)
 		}
 	}
 	f.call(`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":1,"description":"one"}`)
 	f.call(`{"action":"read","task":"T-6","path":"d.go","start":4,"end":5,"priority":1,"description":"two"}`)
-	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); !strings.Contains(got, "error_code: too_many_entries") {
+	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); ccCode(t, got) != "too_many_entries" {
 		t.Fatalf("max_entries not enforced: %s", got)
 	}
-	if got := f.call(`{"action":"update","task":"T-6","id":2,"start":1,"end":2}`); !strings.Contains(got, "error_code: duplicate_entry") {
+	if got := f.call(`{"action":"update","task":"T-6","id":2,"start":1,"end":2}`); ccCode(t, got) != "duplicate_entry" {
 		t.Fatalf("update onto another entry's range: %s", got)
 	}
-	if got := f.call(`{"action":"drop","task":"T-6","ids":[1,5]}`); got != "code_context task T-6 generation 3: dropped 1; no entry 5\n" {
+	if got := f.call(`{"action":"drop","task":"T-6","ids":[1,5]}`); got != ccV2(3, "no entry 5\n") {
 		t.Fatalf("drop = %q", got)
 	}
 	// Ids are never reused.
-	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); !strings.Contains(got, ": #3 saved\n") {
+	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); !strings.HasPrefix(got, "{\"gen\":4}\nsaved #3\n") {
 		t.Fatalf("id after a drop: %s", got)
 	}
-	if got := f.call(`{"action":"clear","task":"T-6"}`); got != "code_context task T-6 cleared\n" {
+	if got := f.call(`{"action":"clear","task":"T-6"}`); got != "{}\n" {
 		t.Fatalf("clear = %q", got)
 	}
-	if got := f.call(`{"action":"get","task":"T-6"}`); !strings.Contains(got, "the task has no entries") {
+	if got := f.call(`{"action":"get","task":"T-6"}`); got != "{}\n" {
 		t.Fatalf("get after clear = %s", got)
 	}
-	if got := f.call(`{"action":"clear","task":"T-6"}`); !strings.Contains(got, "nothing to clear") {
+	if got := f.call(`{}`); got != "{}\n" {
+		t.Fatalf("the cleared task is still listed: %s", got)
+	}
+	if got := f.call(`{"action":"clear","task":"T-6"}`); got != "{\"empty\":true}\n" {
 		t.Fatalf("second clear = %q", got)
 	}
 }
@@ -438,7 +460,8 @@ func TestCodeContextListByteBudgetExactFitAndStickyOverflow(t *testing.T) {
 		return f
 	}
 
-	full := setup(16_384).call(`{"action":"list","task":"T-LIST"}`)
+	// v2 measures max_list_bytes over the body, after the head line.
+	full := ccBody(setup(16_384).call(`{"action":"list","task":"T-LIST"}`))
 	marker3 := "\n#3 p3 c.go:3-4 [moved from 1-2]  "
 	idx3 := strings.Index(full, marker3)
 	if idx3 < 0 {
@@ -449,14 +472,14 @@ func TestCodeContextListByteBudgetExactFitAndStickyOverflow(t *testing.T) {
 	if idx4 < 0 {
 		t.Fatalf("missing #4 in full list:\n%s", full)
 	}
-	baseLen := int64(idx3 + 1) // summary + #1 (UTF-8 multiline) + #2
+	baseLen := int64(idx3 + 1) // #1 (UTF-8 multiline) + #2
 	full3Len := int64(idx4 - idx3)
 	hdr3Len := int64(len("#3 p3 c.go:3-4 [moved from 1-2]\n"))
 	full4Len := int64(len(full) - (idx4 + 1))
 
 	t.Run("exact fit at equality", func(t *testing.T) {
 		got := setup(baseLen).call(`{"action":"list","task":"T-LIST"}`)
-		wantNote := "(descriptions of 2 entries left out: max_list_bytes is " + strconv.FormatInt(baseLen, 10) + "; find searches them, get with ids prints them)\n"
+		wantNote := "(2 descriptions omitted; max_list_bytes=" + strconv.FormatInt(baseLen, 10) + ")\n"
 		if !strings.Contains(got, "#1 p1 a.go:1-2  αβγ line1\n  line2\n") {
 			t.Fatalf("entry #1 description should fit:\n%s", got)
 		}
@@ -478,7 +501,7 @@ func TestCodeContextListByteBudgetExactFitAndStickyOverflow(t *testing.T) {
 		if !strings.Contains(gotLess, "#2 p2 b.go:1-2\n") {
 			t.Fatalf("entry #2 header should remain at baseLen-1:\n%s", gotLess)
 		}
-		wantLessNote := "(descriptions of 3 entries left out: max_list_bytes is " + strconv.FormatInt(baseLen-1, 10) + "; find searches them, get with ids prints them)\n"
+		wantLessNote := "(3 descriptions omitted; max_list_bytes=" + strconv.FormatInt(baseLen-1, 10) + ")\n"
 		if !strings.HasSuffix(gotLess, wantLessNote) {
 			t.Fatalf("missing or wrong omission footer at baseLen-1:\n%s", gotLess)
 		}
@@ -493,7 +516,7 @@ func TestCodeContextListByteBudgetExactFitAndStickyOverflow(t *testing.T) {
 			t.Fatalf("invalid test budget: baseLen(%d)+hdr3Len(%d)+full4Len(%d) > stickyBudget(%d)", baseLen, hdr3Len, full4Len, stickyBudget)
 		}
 		got := setup(stickyBudget).call(`{"action":"list","task":"T-LIST"}`)
-		wantNote := "(descriptions of 2 entries left out: max_list_bytes is " + strconv.FormatInt(stickyBudget, 10) + "; find searches them, get with ids prints them)\n"
+		wantNote := "(2 descriptions omitted; max_list_bytes=" + strconv.FormatInt(stickyBudget, 10) + ")\n"
 		if !strings.Contains(got, "#1 p1 a.go:1-2  αβγ line1\n  line2\n") {
 			t.Fatalf("entry #1 description should fit:\n%s", got)
 		}
@@ -537,10 +560,7 @@ func TestCodeContextListByteBudgetUnconditionalHeaderAndNoEmptyWithheldNote(t *t
 		settings.MaxStorageBytes = 100
 	})
 	got := fList.call(`{"action":"list","task":"T-HDR"}`)
-	if !strings.Contains(got, "1 relocated") {
-		t.Fatalf("summary count missing relocated:\n%s", got)
-	}
-	if !strings.Contains(got, "\ntask description: long task description exceeding ten bytes\n") {
+	if !strings.HasPrefix(got, "{\"gen\":2}\ntask description: long task description exceeding ten bytes\n") {
 		t.Fatalf("task description must be unconditional:\n%s", got)
 	}
 	if !strings.Contains(got, "\nthe relocated ranges could not be saved (code_context storage of task T-HDR would be ") ||
@@ -553,7 +573,7 @@ func TestCodeContextListByteBudgetUnconditionalHeaderAndNoEmptyWithheldNote(t *t
 	if strings.Contains(got, "(no description)") {
 		t.Fatalf("header-only entries must not print (no description):\n%s", got)
 	}
-	if strings.Contains(got, "left out:") {
+	if strings.Contains(got, "omitted") {
 		t.Fatalf("no omission footer when no nonempty description was withheld:\n%s", got)
 	}
 }
@@ -563,31 +583,26 @@ func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
 
 	// Union issue on ids[]
 	unionOut := f.call(`{"action":"get","task":"T-1","ids":[true]}`)
-	if !strings.Contains(unionOut, `"summary":"Invalid arguments for code_context: 1 issue"`) ||
-		!strings.Contains(unionOut, `issue_1: ids[0]: got true; want integer >= 1, or a string matching ^[1-9][0-9]*(-[1-9][0-9]*)?$`) ||
-		strings.Contains(unionOut, "ajv_errors") {
+	if code, msg := v2Error(t, unionOut); code != "validation_failed" || msg != `ids[0]: got true; want integer >= 1, or a string matching ^[1-9][0-9]*(-[1-9][0-9]*)?$` {
 		t.Fatalf("union output:\n%s", unionOut)
 	}
 
 	// Pattern issue on task
 	patternOut := f.call(`{"action":"list","task":"../x"}`)
-	if !strings.Contains(patternOut, `"summary":"Invalid arguments for code_context: 1 issue"`) ||
-		!strings.Contains(patternOut, `issue_1: task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`) ||
-		strings.Contains(patternOut, "ajv_errors") {
+	if code, msg := v2Error(t, patternOut); code != "validation_failed" || msg != `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.` {
 		t.Fatalf("pattern output:\n%s", patternOut)
 	}
 
 	// Nested + document order preserved even after NormalizeArguments lowercases action and copies the map.
 	nestedOut := f.call(`{"action":" UPDATE ","items":[{"end":"x","start":0,"id":"bad"}],"task":"../x"}`)
-	if !strings.Contains(nestedOut, `"summary":"Invalid arguments for code_context: 4 issues"`) ||
-		strings.Contains(nestedOut, "ajv_errors") {
-		t.Fatalf("nested summary:\n%s", nestedOut)
+	if code, _ := v2Error(t, nestedOut); code != "validation_failed" || strings.Contains(nestedOut, "ajv_errors") {
+		t.Fatalf("nested output:\n%s", nestedOut)
 	}
 	wantOrder := []string{
-		`issue_1: items[0].end: got "x"; want integer`,
-		`issue_2: items[0].start: got 0; want >= 1`,
-		`issue_3: items[0].id: got "bad"; want integer`,
-		`issue_4: task: got "../x"; want a string matching`,
+		`items[0].end: got \"x\"; want integer`,
+		`items[0].start: got 0; want >= 1`,
+		`items[0].id: got \"bad\"; want integer`,
+		`task: got \"../x\"; want a string matching`,
 	}
 	prevIdx := -1
 	for _, want := range wantOrder {
@@ -597,14 +612,11 @@ func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
 		}
 		prevIdx = idx
 	}
-	if strings.Index(nestedOut, "issue_4:") > strings.Index(nestedOut, "example_operation:") {
-		t.Fatalf("example_operation must appear after issues:\n%s", nestedOut)
-	}
 }
 
 func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
-	const wantIssue = "issue_1: task: missing; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ (Task key, e.g. T-023; required except when listing tasks)"
+	const wantIssue = "task: missing; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ (Task key, e.g. T-023; required except when listing tasks)"
 
 	for _, arguments := range []string{
 		`{"action":"get"}`,
@@ -616,16 +628,8 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 		`{"action":"clear"}`,
 	} {
 		got := f.call(arguments)
-		for _, want := range []string{
-			`"status":"invalid_input"`,
-			`"summary":"Invalid arguments for code_context: 1 issue"`,
-			"error_type: schema",
-			"error_code: validation_failed",
-			wantIssue,
-		} {
-			if !strings.Contains(got, want) {
-				t.Errorf("%s missing %q in:\n%s", arguments, want, got)
-			}
+		if code, msg := v2Error(t, got); code != "validation_failed" || msg != wantIssue {
+			t.Errorf("%s answered %s, want validation_failed with %q", arguments, got, wantIssue)
 		}
 		for _, forbid := range []string{"invalid_task", "ajv_errors", "issue_2:"} {
 			if strings.Contains(got, forbid) {
@@ -639,11 +643,11 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 		arguments string
 		wantGot   string
 	}{
-		{`{"action":"get","task":"../x"}`, `issue_1: task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
-		{`{"action":"get","task":""}`, `issue_1: task: got ""; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
+		{`{"action":"get","task":"../x"}`, `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
+		{`{"action":"get","task":""}`, `task: got ""; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
 	} {
 		got := f.call(tc.arguments)
-		if !strings.Contains(got, "error_code: validation_failed") || !strings.Contains(got, tc.wantGot) {
+		if code, msg := v2Error(t, got); code != "validation_failed" || msg != tc.wantGot {
 			t.Errorf("%s = %s, want %q", tc.arguments, got, tc.wantGot)
 		}
 		if strings.Contains(got, "task: missing") || strings.Contains(got, "invalid_task") {
@@ -653,11 +657,11 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 
 	// Omitted/default/explicit list still succeed without task, and valid get still runs.
 	for _, arguments := range []string{`{}`, `{"action":"list"}`, `{"action":" LIST "}`} {
-		if got := f.call(arguments); got != "code_context: no tasks yet; read a range with a task to start one\n" {
+		if got := f.call(arguments); got != "{}\n" {
 			t.Errorf("%s = %q", arguments, got)
 		}
 	}
-	if got := f.call(`{"action":"get","task":"T-999"}`); !strings.Contains(got, "the task has no entries") {
+	if got := f.call(`{"action":"get","task":"T-999"}`); got != "{}\n" {
 		t.Errorf("valid get without entries = %q", got)
 	}
 
@@ -670,8 +674,8 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, err := tools.Render(tools.ResultFormatV1, f.execution.CallID, directRes)
-	if err != nil || !strings.Contains(direct, "error_code: invalid_task") {
-		t.Fatalf("direct Execute backstop = %q, %v; want error_code: invalid_task", direct, err)
+	direct, err := tools.Render(tools.ResultFormatV2, f.execution.CallID, directRes)
+	if err != nil || ccCode(t, direct) != "invalid_task" {
+		t.Fatalf("direct Execute backstop = %q, %v; want invalid_task", direct, err)
 	}
 }
