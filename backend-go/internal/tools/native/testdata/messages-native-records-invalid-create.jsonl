@@ -1,1 +1,1 @@
-{"type":"function_call_output","call_id":"call-records-invalid","output":"{\"id\":\"call-records-invalid\",\"status\":\"invalid_input\",\"summary\":\"Invalid arguments for records: 1 issue\"}\n\n--- INFORMATION ---\nerror_type: schema\nerror_code: validation_failed\nissue_1: data: missing; want object\nexample_operation: {\"operation\":\"list\",\"type\":\"workspace\"}\n"}
+{"type":"function_call_output","call_id":"call-records-invalid","output":"{\"error\":\"validation_failed\",\"msg\":\"data: missing; want object\"}\n"}

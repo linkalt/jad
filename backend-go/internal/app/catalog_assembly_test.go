@@ -261,7 +261,7 @@ func TestCatalogAssemblyBindsResultFormat(t *testing.T) {
 		configured string
 		want       tools.ResultFormat
 	}{
-		{configured: "", want: tools.ResultFormatV1},
+		{configured: "", want: tools.ResultFormatV2},
 		{configured: "v1", want: tools.ResultFormatV1},
 		{configured: "v2", want: tools.ResultFormatV2},
 	}

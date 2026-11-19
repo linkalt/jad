@@ -234,7 +234,7 @@ const (
 	ResultFormatV2 ResultFormat = "v2"
 
 	// DefaultResultFormat is the format used when neither execution nor catalog specifies one.
-	DefaultResultFormat = ResultFormatV1
+	DefaultResultFormat = ResultFormatV2
 )
 
 // Result is the structured result returned by converted tools (ExecuteResult).

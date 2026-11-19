@@ -165,7 +165,7 @@ func TestNativeRecordsToolCreateGetAndSchemaValidation(t *testing.T) {
 	if err := json.Unmarshal(createdOutput, &created); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(created.Output, "Record created") || strings.Contains(created.Output, `"title": "ordered"`) {
+	if !strings.Contains(created.Output, `"ref":"note/`) || strings.Contains(created.Output, `"title"`) {
 		t.Fatalf("create output = %s", created.Output)
 	}
 	listed, err := store.List("note", nil, 1, "newest", nil, settings)
@@ -203,18 +203,10 @@ func TestNativeRecordsToolCreateGetAndSchemaValidation(t *testing.T) {
 	if err := json.Unmarshal(listOutput, &listedResponse); err != nil {
 		t.Fatal(err)
 	}
-	listTokenIndex := strings.Index(listedResponse.Output, "token=")
-	if listTokenIndex < 0 {
-		t.Fatalf("list output has no content token: %s", listedResponse.Output)
+	if strings.Contains(listedResponse.Output, "token=") {
+		t.Fatalf("v2 list output carries a v1 content envelope: %s", listedResponse.Output)
 	}
-	listTokenStart := listTokenIndex + len("token=")
-	listTokenEnd := strings.Index(listedResponse.Output[listTokenStart:], " ")
-	if listTokenEnd < 0 {
-		t.Fatalf("list output has malformed content token: %s", listedResponse.Output)
-	}
-	listToken := listedResponse.Output[listTokenStart : listTokenStart+listTokenEnd]
 	normalizedList := strings.ReplaceAll(listedResponse.Output, listed.Items[0].Ref, "note/RECORDS_REF")
-	normalizedList = strings.ReplaceAll(normalizedList, listToken, "CONTENT_TOKEN")
 	listLine, err := json.Marshal(struct {
 		Type   string `json:"type"`
 		CallID string `json:"call_id"`
@@ -243,21 +235,13 @@ func TestNativeRecordsToolCreateGetAndSchemaValidation(t *testing.T) {
 	if err := json.Unmarshal(getOutput, &fetched); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(fetched.Output, `"title": "ordered"`) || strings.Index(fetched.Output, `"title"`) > strings.Index(fetched.Output, `"count"`) {
+	if !strings.Contains(fetched.Output, `"title":"ordered"`) || strings.Index(fetched.Output, `"title"`) > strings.Index(fetched.Output, `"count"`) {
 		t.Fatalf("get output did not preserve JSON order: %s", fetched.Output)
 	}
-	tokenIndex := strings.Index(fetched.Output, "token=")
-	if tokenIndex < 0 {
-		t.Fatalf("get output has no content token: %s", fetched.Output)
+	if strings.Contains(fetched.Output, "token=") {
+		t.Fatalf("v2 get output carries a v1 content envelope: %s", fetched.Output)
 	}
-	tokenStart := tokenIndex + len("token=")
-	tokenEnd := strings.Index(fetched.Output[tokenStart:], " ")
-	if tokenEnd < 0 {
-		t.Fatalf("get output has malformed content token: %s", fetched.Output)
-	}
-	contentToken := fetched.Output[tokenStart : tokenStart+tokenEnd]
 	normalizedGet := strings.ReplaceAll(fetched.Output, listed.Items[0].Ref, "note/RECORDS_REF")
-	normalizedGet = strings.ReplaceAll(normalizedGet, contentToken, "CONTENT_TOKEN")
 	getLine, err := json.Marshal(struct {
 		Type   string `json:"type"`
 		CallID string `json:"call_id"`

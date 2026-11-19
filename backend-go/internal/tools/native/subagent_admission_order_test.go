@@ -63,9 +63,18 @@ func admissionSettings() sessionfs.NativeSubagentSettings {
 	return settings
 }
 
+// admissionRefused reports whether a start's result is a refusal: a v2 head that
+// opens with its error code, or a v1 header with a failure status.
+func admissionRefused(out string) bool {
+	if strings.HasPrefix(out, `{"error":`) {
+		return true
+	}
+	return strings.Contains(out, `"status":"error"`) || strings.Contains(out, `"status":"forbidden"`) || strings.Contains(out, `"status":"invalid_input"`)
+}
+
 // admissionOutcome is the result text of a refusal, or how a start that was admitted went.
 func admissionOutcome(m *SubagentManager, before admissionSeed, out string) string {
-	if strings.Contains(out, `"status":"error"`) || strings.Contains(out, `"status":"forbidden"`) || strings.Contains(out, `"status":"invalid_input"`) {
+	if admissionRefused(out) {
 		return out
 	}
 	m.mu.Lock()
@@ -163,7 +172,7 @@ func TestAdmissionOrderOfCompetingLimitsIsUnchanged(t *testing.T) {
 		}
 		out := f.start(t, remoteAgent, 5000, execution)
 		outcome := out
-		if strings.Contains(out, "finished") {
+		if out != "" && !admissionRefused(out) {
 			outcome = fmt.Sprintf("admitted: reached the peer, the session counted %d runs while it ran (seeded %d)", counted.Load(), tc.seed.session)
 		}
 		fmt.Fprintf(&report, "remote %s:\n  %s\n", tc.name, outcome)

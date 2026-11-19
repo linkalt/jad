@@ -42,12 +42,17 @@ func TestRenderV1ByteIdentity(t *testing.T) {
 			t.Fatalf("Render mutated caller V1.ID to %q", opts.ID)
 		}
 
+		// The empty format follows DefaultResultFormat, which is v2.
+		wantDefault, err := Render(ResultFormatV2, "call-1", Result{V1: &opts})
+		if err != nil {
+			t.Fatalf("Render(v2) error = %v", err)
+		}
 		gotDefault, err := Render("", "call-1", Result{V1: &opts})
 		if err != nil {
 			t.Fatalf("Render(\"\") error = %v", err)
 		}
-		if gotDefault != want {
-			t.Fatalf("Render(\"\") =\n%q\nwant:\n%q", gotDefault, want)
+		if gotDefault != wantDefault {
+			t.Fatalf("Render(\"\") =\n%q\nwant:\n%q", gotDefault, wantDefault)
 		}
 	})
 
@@ -478,12 +483,23 @@ func TestRenderFormatHandling(t *testing.T) {
 	if _, err := Render(ResultFormat("v3"), "call-1", Result{}); err == nil {
 		t.Fatalf("expected error for unknown ResultFormat")
 	}
-	got, err := Render("", "call-1", Result{Error: "not_found", Msg: "missing"})
+	if DefaultResultFormat != ResultFormatV2 {
+		t.Fatalf("DefaultResultFormat = %q, want %q", DefaultResultFormat, ResultFormatV2)
+	}
+	res := Result{Error: "not_found", Msg: "missing"}
+	got, err := Render("", "call-1", res)
 	if err != nil {
 		t.Fatalf("Render(\"\") error = %v", err)
 	}
-	if !strings.Contains(got, "--- INFORMATION ---") {
-		t.Fatalf("Render(\"\") did not render v1 envelope: %q", got)
+	if want := "{\"error\":\"not_found\",\"msg\":\"missing\"}\n"; got != want {
+		t.Fatalf("Render(\"\") = %q, want the v2 head %q", got, want)
+	}
+	gotV1, err := Render(ResultFormatV1, "call-1", res)
+	if err != nil {
+		t.Fatalf("Render(v1) error = %v", err)
+	}
+	if !strings.Contains(gotV1, "--- INFORMATION ---") {
+		t.Fatalf("Render(v1) did not render v1 envelope: %q", gotV1)
 	}
 }
 

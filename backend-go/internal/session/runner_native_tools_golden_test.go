@@ -44,9 +44,10 @@ func TestRunnerNativeRequestDraftMessagesJSONLMatchesNodeGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The golden is a frozen Node-era fixture, so the run stays on the v1 wire format.
 	result, err := runner.Run(context.Background(), json.RawMessage(`"clarify ambiguous task"`), RunOptions{
 		TurnID:        "golden-request-draft",
-		ToolCatalog:   catalog,
+		ToolCatalog:   catalog.WithResultFormat(tools.ResultFormatV1),
 		MaxToolRounds: 1,
 		ToolExecution: tools.ExecutionContext{
 			RequestInteraction: func(_ context.Context, identity tools.InteractionIdentity, question tools.InteractionQuestion) (tools.InteractionAnswer, error) {

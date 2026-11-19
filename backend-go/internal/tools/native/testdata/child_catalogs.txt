@@ -171,32 +171,14 @@ routes=86c7a2fbda0d
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
 == agent=boxed choice="online" depth=0
 fingerprint= repeat_same_fingerprint=true
-no run: {"id":"call_9","status":"invalid_input","summary":"Sandbox online reaches more than the run would otherwise get, so it cannot be used here: write.paths entry \"{workspace}\" is not inside the parent's ({tmp})"}
-
---- INFORMATION ---
-error_type: execution
-error_code: sandbox_unavailable
-widens: write.paths entry "{workspace}" is not inside the parent's ({tmp})
-
---- CONTENT token=<token> encoding=utf8 ---
+no run: {"error":"sandbox_unavailable","msg":"Sandbox online reaches more than the run would otherwise get, so it cannot be used here: write.paths entry \"{workspace}\" is not inside the parent's ({tmp})","widens":"write.paths entry \"{workspace}\" is not inside the parent's ({tmp})"}
 pre-tool hooks for subagent
 [owner] passed (<n> ms, in .)
---- END CONTENT token=<token> ---
-
 == agent=boxed choice="online" depth=2
 fingerprint= repeat_same_fingerprint=true
-no run: {"id":"call_9","status":"invalid_input","summary":"Sandbox online reaches more than the run would otherwise get, so it cannot be used here: write.paths entry \"{workspace}\" is not inside the parent's ({tmp})"}
-
---- INFORMATION ---
-error_type: execution
-error_code: sandbox_unavailable
-widens: write.paths entry "{workspace}" is not inside the parent's ({tmp})
-
---- CONTENT token=<token> encoding=utf8 ---
+no run: {"error":"sandbox_unavailable","msg":"Sandbox online reaches more than the run would otherwise get, so it cannot be used here: write.paths entry \"{workspace}\" is not inside the parent's ({tmp})","widens":"write.paths entry \"{workspace}\" is not inside the parent's ({tmp})"}
 pre-tool hooks for subagent
 [owner] passed (<n> ms, in .)
---- END CONTENT token=<token> ---
-
 == agent=boxed choice="isolate" depth=0
 fingerprint=cb17083991e64a08ddc91e22d152ec861882d7138c6199275e4272f7bcc9cd75 repeat_same_fingerprint=true
 repeat_same_catalog=true
@@ -273,32 +255,14 @@ routes=ec5b2e3c92af
   exec 0fae91b7f394 "exec. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
 == agent=isolated choice="in-place" depth=0
 fingerprint= repeat_same_fingerprint=true
-no run: {"id":"call_9","status":"invalid_input","summary":"Sandbox in-place sets isolation.mode none, and agent isolated works in a git worktree of its own"}
-
---- INFORMATION ---
-error_type: execution
-error_code: sandbox_unavailable
-widens: isolation.mode none
-
---- CONTENT token=<token> encoding=utf8 ---
+no run: {"error":"sandbox_unavailable","msg":"Sandbox in-place sets isolation.mode none, and agent isolated works in a git worktree of its own","widens":"isolation.mode none"}
 pre-tool hooks for subagent
 [owner] passed (<n> ms, in .)
---- END CONTENT token=<token> ---
-
 == agent=isolated choice="in-place" depth=2
 fingerprint= repeat_same_fingerprint=true
-no run: {"id":"call_9","status":"invalid_input","summary":"Sandbox in-place sets isolation.mode none, and agent isolated works in a git worktree of its own"}
-
---- INFORMATION ---
-error_type: execution
-error_code: sandbox_unavailable
-widens: isolation.mode none
-
---- CONTENT token=<token> encoding=utf8 ---
+no run: {"error":"sandbox_unavailable","msg":"Sandbox in-place sets isolation.mode none, and agent isolated works in a git worktree of its own","widens":"isolation.mode none"}
 pre-tool hooks for subagent
 [owner] passed (<n> ms, in .)
---- END CONTENT token=<token> ---
-
 == agent=finder choice="" depth=0
 fingerprint=c717650b7d3e71fc5f8a0bd5972b40934b07bd7bf30f5d828fa0ea2b32d23200 repeat_same_fingerprint=true
 repeat_same_catalog=true

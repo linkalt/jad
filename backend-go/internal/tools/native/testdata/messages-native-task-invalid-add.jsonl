@@ -1,1 +1,1 @@
-{"type":"function_call_output","call_id":"call-task-invalid","output":"{\"id\":\"call-task-invalid\",\"status\":\"invalid_input\",\"summary\":\"Add requires a title\"}\n\n--- INFORMATION ---\nerror_type: execution\nerror_code: missing_title\n"}
+{"type":"function_call_output","call_id":"call-task-invalid","output":"{\"error\":\"missing_title\",\"msg\":\"Add requires a title\"}\n"}
