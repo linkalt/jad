@@ -32,7 +32,7 @@ var asyncInputSchema = json.RawMessage(`{
   "properties":{
     "action":{"type":"string","enum":["wait","list","status","stop"]},
     "wait_ms":{"type":"integer","minimum":0,"description":"wait: most time to block; 0 polls."},
-    "ids":{"type":["string","array"],"items":{"type":"string"},"maxItems":32,"description":"wait: only these handles (default all). status: one handle id. stop: one or more handle ids."},
+    "ids":{"type":["string","array"],"items":{"type":"string"},"maxItems":32,"description":"wait: only these handles (default all). status, stop: one or more handle ids."},
     "messages":{"type":"string","description":"wait: optional reply shown to the user while you keep waiting; answers a user message from an interrupted wait."},
     "state":{"type":"string","enum":["active","done","failed","stopped","timed_out","lost","all"],"description":"list: default active."},
     "kind":{"type":"string","description":"list: process, subagent, ..."},
@@ -86,7 +86,7 @@ func NewAsyncTool(host *AsyncHost) (tools.Tool, error) {
 	}, nil
 }
 
-const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one or more handles. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end."
+const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one or more handles. stop: end one or more handles. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end."
 
 func normalizeAsyncArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
@@ -379,28 +379,20 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 		}, nil
 	}
-	var id string
-	if action == asyncActionStop {
-		ids, ok := asyncTargetIDs(arguments)
-		if !ok {
-			msg := "stop requires one or more non-empty handle ids in ids"
-			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
-			res.Msg = msg
-			return res, nil
-		}
-		if len(ids) > 1 {
+	ids, ok := asyncTargetIDs(arguments)
+	if !ok {
+		msg := action + " requires one or more non-empty handle ids in ids"
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
+		res.Msg = msg
+		return res, nil
+	}
+	if len(ids) > 1 {
+		if action == asyncActionStop {
 			return asyncStopMany(ctx, manager, callID, owner, ids), nil
 		}
-		id = ids[0]
-	} else {
-		var ok bool
-		if id, ok = asyncTargetID(arguments); !ok {
-			msg := action + " requires exactly one handle id in ids"
-			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
-			res.Msg = msg
-			return res, nil
-		}
+		return asyncStatusMany(host, manager, callID, owner, ids, omitPath), nil
 	}
+	id := ids[0]
 	var entry asyncmgr.Entry
 	var err error
 	if action == asyncActionStatus {
@@ -501,32 +493,7 @@ func userReleasedWaitSummary(message string, pending int) string {
 	return fmt.Sprintf("User stopped this async wait without a message (%d pending). Check the latest status and either reply/continue via async(action=\"wait\", ...) or finish if appropriate.", pending)
 }
 
-// asyncTargetID is the one handle a status or stop names: ids holding exactly one non-empty
-// id, or, for a direct call without ids, id.
-func asyncTargetID(arguments map[string]any) (string, bool) {
-	raw, has := arguments["ids"]
-	if !has {
-		raw = arguments["id"]
-	}
-	var ids []string
-	switch typed := raw.(type) {
-	case string:
-		ids = []string{typed}
-	case []string:
-		ids = typed
-	case []any:
-		for _, item := range typed {
-			ids = append(ids, asyncText(item))
-		}
-	}
-	if len(ids) != 1 {
-		return "", false
-	}
-	id := strings.TrimSpace(ids[0])
-	return id, id != ""
-}
-
-// asyncTargetIDs are the handles a stop names: ids (or, for a direct call without ids, id)
+// asyncTargetIDs are the handles a status or stop names: ids (or, for a direct call without ids, id)
 // holding one or more non-empty ids, trimmed and deduplicated in first-seen order. An empty
 // list, a non-text element or a blank id makes the whole call invalid.
 func asyncTargetIDs(arguments map[string]any) ([]string, bool) {
@@ -640,6 +607,58 @@ func asyncStopMany(ctx context.Context, manager *asyncmgr.Manager, callID, owner
 	if failedCount > 0 {
 		head = append(head, tools.Information{Key: "failed", Value: failedCount})
 		summary = fmt.Sprintf("stop: %d ok, %d failed", okCount, failedCount)
+	}
+	return tools.Result{
+		Head: head,
+		Body: body,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, Summary: summary},
+	}
+}
+
+// asyncStatusMany reports several handles (ids unique, in call order) without waiting or
+// consuming any unread signal. Each handle is one "== <id> ..." section of the body: its entry
+// block, or "== <id> error (<code>): <msg>" when it cannot be inspected; the latest blocks of
+// the live handles follow, sharing one latest_total_bytes budget. A batch where some handles
+// failed is still ok; one where all did is all_items_failed.
+func asyncStatusMany(host *AsyncHost, manager *asyncmgr.Manager, callID, owner string, ids []string, omitPath bool) tools.Result {
+	sections := make([]string, 0, len(ids))
+	okIDs := make([]string, 0, len(ids))
+	failedCount := 0
+	var firstFailure tools.Status
+	for _, id := range ids {
+		entry, err := manager.Status(owner, id)
+		if err == nil {
+			sections = append(sections, formatAsyncEntryBlock(entry))
+			okIDs = append(okIDs, id)
+			continue
+		}
+		code, status, msg := "unknown_handle", tools.StatusNotFound, "No handle of yours has that id"
+		if !errors.Is(err, asyncmgr.ErrUnknownHandle) {
+			code, status, msg = "async_status_failed", tools.StatusError, oneLine(err.Error())
+		}
+		if failedCount == 0 {
+			firstFailure = status
+		}
+		failedCount++
+		sections = append(sections, fmt.Sprintf("== %s error (%s): %s", id, code, msg))
+	}
+	okCount := len(okIDs)
+	if okCount > 0 {
+		sections = append(sections, formatAsyncLatestBlocks(host.latestBlocksIn(owner, okIDs, omitPath))...)
+	}
+	body := strings.Join(sections, "\n\n")
+	if okCount == 0 {
+		res := tools.ExecutionErrorResult(callID, firstFailure, "all_items_failed", "")
+		res.Msg = fmt.Sprintf("none of the %d handles could be inspected", len(ids))
+		res.Head = []tools.Information{{Key: "failed", Value: failedCount}}
+		res.Body = body
+		return res
+	}
+	head := []tools.Information{{Key: "ok", Value: okCount}}
+	summary := fmt.Sprintf("status: %d handles", okCount)
+	if failedCount > 0 {
+		head = append(head, tools.Information{Key: "failed", Value: failedCount})
+		summary = fmt.Sprintf("status: %d ok, %d failed", okCount, failedCount)
 	}
 	return tools.Result{
 		Head: head,

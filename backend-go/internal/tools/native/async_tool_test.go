@@ -237,6 +237,24 @@ func TestAsyncToolStopStatusAndList(t *testing.T) {
 	}
 }
 
+// Only a stop changes files, however many handles a call names.
+func TestAsyncToolMayChangeFilesOnlyForStop(t *testing.T) {
+	tool, _, _ := newAsyncToolFixture(t)
+	for _, tc := range []struct {
+		arguments map[string]any
+		want      bool
+	}{
+		{map[string]any{"action": "status", "ids": []any{"a"}}, false},
+		{map[string]any{"action": "status", "ids": []any{"a", "b"}}, false},
+		{map[string]any{"action": "stop", "ids": []any{"a"}}, true},
+		{map[string]any{"action": "stop", "ids": []any{"a", "b"}}, true},
+	} {
+		if got := tool.MayChangeFiles(tc.arguments); got != tc.want {
+			t.Errorf("MayChangeFiles(%v) = %v, want %v", tc.arguments, got, tc.want)
+		}
+	}
+}
+
 // noopDriver knows no run, like a production driver asked about another server's handle.
 type noopDriver struct{}
 

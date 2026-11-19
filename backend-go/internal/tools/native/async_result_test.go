@@ -645,10 +645,6 @@ func TestAsyncResultStopMany(t *testing.T) {
 			t.Fatalf("%s: head = %v", name, head)
 		}
 	}
-	// status still takes exactly one handle.
-	if _, meta = callAsyncCatalog(t, tool, map[string]any{"action": "status", "ids": []any{"j_a", "j_b"}}, exec); meta == nil || meta.OK || meta.Code != "invalid_target" {
-		t.Fatalf("status of two ids meta = %+v", meta)
-	}
 }
 
 func TestAsyncResultStopManyForeignHandle(t *testing.T) {
@@ -693,5 +689,89 @@ func TestAsyncResultStopManyForeignHandle(t *testing.T) {
 	_, body := parseV2HeadAndBody(t, out)
 	if meta == nil || !meta.OK || meta.Summary != "stop: 1 ok, 1 failed" || !strings.HasPrefix(body, "j_foreign error (handle_foreign): ") || !strings.HasSuffix(body, "\nj_done done") {
 		t.Fatalf("stop with a foreign handle = %q %+v", out, meta)
+	}
+}
+
+func TestAsyncResultStatusMany(t *testing.T) {
+	tool, host, driver := newAsyncToolFixture(t)
+	driver.latestText = "still working"
+	exec := tools.ExecutionContext{SessionKey: "s1"}
+	for _, id := range []string{"j_live", "j_live2", "j_done", "j_lost", "j_one"} {
+		if err := host.Manager().Register(asyncmgr.Registration{ID: id, Owner: "s1", Kind: "fake"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = host.Manager().Complete("j_done", asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Summary: "finished"})
+	_, _ = host.Manager().Complete("j_lost", asyncmgr.Result{State: asyncmgr.StateLost})
+
+	// all ok: one entry section per handle in call order, then the latest blocks of the live ones;
+	// count in the head, UI summary only in meta; duplicates are one handle.
+	out, meta := callAsyncCatalog(t, tool, map[string]any{"action": "status", "ids": []any{"j_live", "j_done", " j_lost ", "j_live", "j_live2"}}, exec)
+	if meta == nil || !meta.OK || meta.Status != tools.StatusOK || meta.Summary != "status: 4 handles" || meta.State != "" || meta.Ref != "" {
+		t.Fatalf("status many meta = %+v", meta)
+	}
+	head, body := parseV2HeadAndBody(t, out)
+	if head["ok"] != float64(4) || head["failed"] != nil || head["error"] != nil {
+		t.Fatalf("status many head = %v", head)
+	}
+	wantBody := "== j_live running\n\n== j_done done\nfinished\n\n== j_lost lost\n\n== j_live2 running\n\n" +
+		"== j_live latest\nstill working\n\n== j_live2 latest\nstill working"
+	if body != wantBody {
+		t.Fatalf("status many body = %q, want %q", body, wantBody)
+	}
+	// status consumed no signal: the terminal and lost handles are still delivered by wait.
+	waited := callAsyncV2(t, tool, "s1", map[string]any{"action": "wait", "wait_ms": 0, "ids": []any{"j_done", "j_lost"}})
+	if !strings.Contains(waited, "j_done") || !strings.Contains(waited, "j_lost") {
+		t.Fatalf("wait after status = %s, want both still delivered", waited)
+	}
+
+	// duplicates of one id are a single status, in the single-handle output.
+	out, meta = callAsyncCatalog(t, tool, map[string]any{"action": "status", "ids": []any{"j_one", "j_one"}}, exec)
+	if meta == nil || !meta.OK || meta.State != "running" || meta.Ref != "j_one" || meta.Summary != "fake j_one is running" {
+		t.Fatalf("one id twice meta = %+v", meta)
+	}
+	if head, body = parseV2HeadAndBody(t, out); len(head) != 0 || !strings.HasPrefix(body, "== j_one running\n\n== j_one latest\n") {
+		t.Fatalf("one id twice = (%v, %q)", head, body)
+	}
+
+	// partial failure stays ok; the failure is its own section, in call order.
+	out, meta = callAsyncCatalog(t, tool, map[string]any{"action": "status", "ids": []any{"nope", "j_done", "j_live"}}, exec)
+	if meta == nil || !meta.OK || meta.Code != "" || meta.Summary != "status: 2 ok, 1 failed" {
+		t.Fatalf("partial meta = %+v", meta)
+	}
+	head, body = parseV2HeadAndBody(t, out)
+	wantBody = "== nope error (unknown_handle): No handle of yours has that id\n\n== j_done done\nfinished\n\n== j_live running\n\n== j_live latest\nstill working"
+	if head["ok"] != float64(2) || head["failed"] != float64(1) || head["error"] != nil || body != wantBody {
+		t.Fatalf("partial output = %q", out)
+	}
+
+	// all failed: tool error, status of the first failure, every failure in the body.
+	out, meta = callAsyncCatalog(t, tool, map[string]any{"action": "status", "ids": []any{"nope", "nada"}}, exec)
+	if meta == nil || meta.OK || meta.Code != "all_items_failed" || meta.Status != tools.StatusNotFound {
+		t.Fatalf("all failed meta = %+v", meta)
+	}
+	head, body = parseV2HeadAndBody(t, out)
+	if head["error"] != "all_items_failed" || head["failed"] != float64(2) || head["ok"] != nil || head["msg"] != "none of the 2 handles could be inspected" {
+		t.Fatalf("all failed head = %v", head)
+	}
+	if body != "== nope error (unknown_handle): No handle of yours has that id\n\n== nada error (unknown_handle): No handle of yours has that id" {
+		t.Fatalf("all failed body = %q", body)
+	}
+
+	// another owner's handles are unknown.
+	out, meta = callAsyncCatalog(t, tool, map[string]any{"action": "status", "ids": []any{"j_live", "j_done"}}, tools.ExecutionContext{SessionKey: "s2"})
+	if meta == nil || meta.OK || meta.Code != "all_items_failed" || !strings.Contains(out, "== j_live error (unknown_handle)") {
+		t.Fatalf("other owner = %q %+v", out, meta)
+	}
+
+	// invalid targets.
+	for name, ids := range map[string]any{"empty": []any{}, "blank": []any{"j_live", " "}, "empty text": []any{"", "j_live"}} {
+		out, meta = callAsyncCatalog(t, tool, map[string]any{"action": "status", "ids": ids}, exec)
+		if meta == nil || meta.OK || meta.Code != "invalid_target" || meta.Status != tools.StatusInvalidInput {
+			t.Fatalf("%s: meta = %+v (%s)", name, meta, out)
+		}
+		if head, _ = parseV2HeadAndBody(t, out); head["msg"] != "status requires one or more non-empty handle ids in ids" {
+			t.Fatalf("%s: head = %v", name, head)
+		}
 	}
 }

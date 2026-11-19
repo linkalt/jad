@@ -525,6 +525,8 @@ func TestNormalizeAsyncArguments(t *testing.T) {
 		`{"action":"status","ids":["h1"]}`,
 		`{"action":"status","id":"h1"}`,
 		`{"id":"h1"}`,
+		`{"action":"status","ids":["h1","h2"]}`,
+		`{"action":"info","ids":["h2","h3","h2"]}`,
 		`{"action":"stop","ids":"h1"}`,
 		`{"action":"stop","ids":["h2"]}`,
 		`{"action":"stop","id":"h3"}`,
@@ -536,12 +538,7 @@ func TestNormalizeAsyncArguments(t *testing.T) {
 		}
 	}
 	for _, action := range []string{"status", "stop"} {
-		invalid := []string{`[]`, `[""]`, `" "`}
-		if action == "status" {
-			invalid = append(invalid, `["a","b"]`)
-		} else {
-			invalid = append(invalid, `["h1",""]`, `["h1"," "]`)
-		}
+		invalid := []string{`[]`, `[""]`, `" "`, `["h1",""]`, `["h1"," "]`}
 		for _, ids := range invalid {
 			arguments := `{"action":"` + action + `","ids":` + ids + `}`
 			meta := toolMeta(t, tool, execution, arguments)
