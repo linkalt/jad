@@ -285,14 +285,6 @@ type ProfileMessageOutcome struct {
 	Worktree    *DelegatedWorktreeResult
 }
 
-// worktreeInformation are the worktree_* lines of the outcome; none without a worktree.
-func (o ProfileMessageOutcome) worktreeInformation() []tools.Information {
-	if o.Worktree == nil {
-		return nil
-	}
-	return o.Worktree.Information
-}
-
 func (o ProfileMessageOutcome) worktreeV2() *worktreeV2 {
 	if o.Worktree == nil {
 		return nil
@@ -674,7 +666,7 @@ func (p *profileMessageTool) runInline(ctx context.Context, callID, profile stri
 // renderOutcome renders how a message ended: the answer, or the named failure.
 func (p *profileMessageTool) renderOutcome(callID, profile string, outcome ProfileMessageOutcome, transcripts []tools.Information) (tools.Result, error) {
 	if outcome.Err != nil {
-		res := p.renderFailure(callID, profile, outcome.Err, append(append([]tools.Information(nil), transcripts...), outcome.worktreeInformation()...)...)
+		res := p.renderFailure(callID, profile, outcome.Err)
 		if wt := outcome.worktreeV2(); wt != nil {
 			res.Head = append(res.Head, tools.Information{Key: "worktree", Value: wt})
 		}
@@ -682,11 +674,6 @@ func (p *profileMessageTool) renderOutcome(callID, profile string, outcome Profi
 		return res, nil
 	}
 	text, cut := cutUTF8(strings.TrimSpace(outcome.Text), int64(p.settings.ResultMaxBytes))
-	information := append([]tools.Information{{Key: "profile", Value: profile}}, transcripts...)
-	if cut || outcome.Cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
-	}
-	information = append(information, outcome.worktreeInformation()...)
 	var head []tools.Information
 	if cut || outcome.Cut {
 		head = append(head, tools.Information{Key: "cut", Value: true})
@@ -705,12 +692,6 @@ func (p *profileMessageTool) renderOutcome(callID, profile string, outcome Profi
 			Summary:   fmt.Sprintf("Profile %s answered", profile),
 			Truncated: cut || outcome.Cut,
 		}, transcripts),
-		V1: &tools.ResultOptions{
-			Status:      tools.StatusOK,
-			Summary:     fmt.Sprintf("Profile %s answered", profile),
-			Information: information,
-			Content:     &tools.Content{Encoding: "utf8", Text: text},
-		},
 	}, nil
 }
 
@@ -720,7 +701,7 @@ func (p *profileMessageTool) renderFailure(callID, profile string, err error, in
 	res.Msg = v2Msg
 	res.Retry = retry
 	res.Meta.State = state
-	res.Meta.Summary = res.V1.Summary
+	res.Meta.Summary = message
 	return res
 }
 

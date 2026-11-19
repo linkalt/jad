@@ -101,7 +101,7 @@ func TestTranscriptListNumbersStepsInFileOrderAndPairsACallWithItsResult(t *test
 	if strings.Contains(out, "secret") || strings.Contains(out, "reasoning:") {
 		t.Errorf("reasoning must appear nowhere: %s", out)
 	}
-	if !strings.Contains(out, "gaps are reasoning") {
+	if !strings.Contains(out, `"holds":"1-2"`) {
 		t.Errorf("the header explains the numbering: %s", out)
 	}
 }
@@ -127,7 +127,7 @@ func TestTranscriptStepsFollowFileOrderAcrossACompaction(t *testing.T) {
 	if len(got) != 4 || !strings.HasPrefix(got[0], "41.0 user") || !strings.HasPrefix(got[1], "41.1 assistant") || !strings.HasPrefix(got[2], "41.2 call read ok") || !strings.HasPrefix(got[3], "41.3 assistant") {
 		t.Fatalf("lines = %q", got)
 	}
-	if !strings.Contains(out, "compacted") {
+	if !strings.Contains(out, `"older":{"source":"backup"}`) {
 		t.Fatalf("compaction note missing: %s", out)
 	}
 }
@@ -234,7 +234,7 @@ func TestTranscriptListPagesByStepWithStableNumbersAndMaxListEntries(t *testing.
 
 func TestTranscriptListAlwaysHoldsOneStepWhateverTheBudget(t *testing.T) {
 	settings := transcriptTestSettings()
-	settings.ResponseMaxBytes = 60
+	settings.ResponseMaxBytes = 180
 	out := runTranscript(t, settings, stepsTranscript(t), map[string]any{"turns": "1"})
 	if len(stepLines(out)) != 1 || !strings.Contains(out, "1.5 call grep") || cursorOf(out) == "" {
 		t.Fatalf("out = %s", out)

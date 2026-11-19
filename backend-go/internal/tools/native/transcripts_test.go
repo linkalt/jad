@@ -30,7 +30,7 @@ func callTranscripts(t *testing.T, tool tools.Tool, arguments string, execution 
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
+		out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -25,7 +25,7 @@ func TestTranscriptOtherSessionReasoningIsHiddenByDefault(t *testing.T) {
 		t.Fatal("allow_other_reasoning must default to false")
 	}
 	out := f.run(t, settings, map[string]any{"path": "profile:elsewhere/dev/coder", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
-	if !strings.Contains(out, `"status":"forbidden"`) || !strings.Contains(out, "reasoning_denied") || !strings.Contains(out, "allow_other_reasoning is false") {
+	if !strings.Contains(out, `"error":"reasoning_denied"`) || !strings.Contains(out, "allow_other_reasoning is false") {
 		t.Fatalf("other session reasoning must be refused by default: %s", out)
 	}
 	if strings.Contains(out, "private plan") {

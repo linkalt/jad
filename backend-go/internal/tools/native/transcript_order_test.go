@@ -30,7 +30,7 @@ func TestTranscriptByteBudgetDropsTheHeadAndKeepsTheNewestTail(t *testing.T) {
 		t.Fatalf("a 400 byte budget must split 31 steps into several pages, got %d", len(pages))
 	}
 	first := runTranscript(t, settings, path, map[string]any{})
-	if !strings.Contains(first, "truncated: true") || cursorOf(first) == "" {
+	if cursorOf(first) == "" {
 		t.Fatalf("a cut page says so and carries a cursor:\n%s", first)
 	}
 	if last := pages[0][len(pages[0])-1]; !strings.HasPrefix(last, "1.30 ") {
@@ -69,7 +69,7 @@ func TestTranscriptEntryLimitKeepsTheNewestStepsOldestFirst(t *testing.T) {
 func TestTranscriptOversizedStepIsShortenedAndTheCursorStillAdvances(t *testing.T) {
 	path := longTranscript(t, 6, 150)
 	settings := transcriptTestSettings()
-	settings.ResponseMaxBytes = 70
+	settings.ResponseMaxBytes = 230
 	pages := pagedStepLines(t, settings, path, map[string]any{})
 	if len(pages) != 7 {
 		t.Fatalf("each oversized step is a page of its own: %d pages", len(pages))
@@ -77,7 +77,7 @@ func TestTranscriptOversizedStepIsShortenedAndTheCursorStillAdvances(t *testing.
 	seen := map[string]bool{}
 	for index, page := range pages {
 		short := index == len(pages)-1 // "1.0 user: start" is the one step that fits
-		if len(page) != 1 || len(page[0]) > 70 || short == strings.Contains(page[0], "…+") {
+		if len(page) != 1 || len(page[0]) > 230 || short == strings.Contains(page[0], "…+") {
 			t.Fatalf("page %d = %q", index, page)
 		}
 		id, _, _ := strings.Cut(page[0], " ")
@@ -89,15 +89,16 @@ func TestTranscriptOversizedStepIsShortenedAndTheCursorStillAdvances(t *testing.
 	if !strings.HasPrefix(pages[0][0], "1.6 ") || !strings.HasPrefix(pages[6][0], "1.0 ") {
 		t.Fatalf("first %q, last %q", pages[0][0], pages[6][0])
 	}
-	if out := runTranscript(t, settings, path, map[string]any{}); !strings.Contains(out, "truncated: true") {
+	if out := runTranscript(t, settings, path, map[string]any{}); !strings.Contains(out, `"cut":true`) {
 		t.Fatalf("a shortened page is marked truncated:\n%s", out)
 	}
 }
 
 func TestTranscriptHeaderAndDescriptionsNameTheNewOrder(t *testing.T) {
 	out := runTranscript(t, transcriptTestSettings(), longTranscript(t, 2, 1), map[string]any{})
-	if !strings.Contains(out, "oldest step first in the page") || strings.Contains(out, "newest step first") {
-		t.Fatalf("header: %s", out)
+	got := stepLines(out)
+	if len(got) != 3 || !strings.HasPrefix(got[0], "1.0 ") || !strings.HasPrefix(got[2], "1.2 ") {
+		t.Fatalf("order: %q", got)
 	}
 	for name, text := range map[string]string{"description": transcriptDescription, "tail hint": transcriptRejectedProperties["tail"], "schema": string(transcriptInputSchema)} {
 		if strings.Contains(text, "newest step first") || strings.Contains(text, "newest first") || strings.Contains(text, "starts at the newest") {

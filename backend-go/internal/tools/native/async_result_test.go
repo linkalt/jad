@@ -72,7 +72,7 @@ func writeAsyncResultTestTranscript(t *testing.T) string {
 }
 
 func TestAsyncResultWaitSignalsPendingMoreDroppedAndLatest(t *testing.T) {
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+	for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 		t.Run(string(format), func(t *testing.T) {
 			cfg := asyncmgr.DefaultConfig()
 			cfg.WaitMaxSignals = 3
@@ -131,23 +131,6 @@ func TestAsyncResultWaitSignalsPendingMoreDroppedAndLatest(t *testing.T) {
 			}, tools.ExecutionContext{SessionKey: "s1"})
 			if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
 				t.Fatalf("meta = %+v", meta)
-			}
-
-			if format == tools.ResultFormatV1 {
-				for _, want := range []string{
-					"action: wait",
-					"signals:",
-					`"ref":"/host/secret/ok.txt"`,
-					`"ref_transcript":"/host/secret/ok_messages.jsonl"`,
-					"more: true",
-					"pending: 1",
-					"transcript: " + transcriptPath,
-				} {
-					if !strings.Contains(out, want) {
-						t.Fatalf("v1 output missing %q:\n%s", want, out)
-					}
-				}
-				return
 			}
 
 			head, body := parseV2HeadAndBody(t, out)
@@ -233,7 +216,7 @@ func TestAsyncResultWaitUserReleaseAndTimeout(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+		for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 			t.Run(tc.name+"/"+string(format), func(t *testing.T) {
 				cfg := asyncmgr.DefaultConfig()
 				cfg.WaitingConversation.Enabled = true
@@ -279,17 +262,6 @@ func TestAsyncResultWaitUserReleaseAndTimeout(t *testing.T) {
 					t.Fatalf("timeout meta conversation = %+v, want nil", meta.Conversation)
 				}
 
-				if format == tools.ResultFormatV1 {
-					if tc.wantUser != nil {
-						if !strings.Contains(out, `"reason":"user_released_wait"`) {
-							t.Fatalf("v1 missing conversation: %s", out)
-						}
-					} else if strings.Contains(out, "user_released_wait") {
-						t.Fatalf("v1 timeout unexpectedly had user_released_wait: %s", out)
-					}
-					return
-				}
-
 				headLine, body, _ := strings.Cut(out, "\n")
 				var head map[string]any
 				if err := json.Unmarshal([]byte(headLine), &head); err != nil {
@@ -322,7 +294,7 @@ func TestAsyncResultWaitUserReleaseAndTimeout(t *testing.T) {
 func strPtr(s string) *string { return &s }
 
 func TestAsyncResultListPaginationAndLatest(t *testing.T) {
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+	for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 		t.Run(string(format), func(t *testing.T) {
 			host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
 			if err != nil {
@@ -353,14 +325,6 @@ func TestAsyncResultListPaginationAndLatest(t *testing.T) {
 			if meta == nil || !meta.OK {
 				t.Fatalf("meta = %+v", meta)
 			}
-			if format == tools.ResultFormatV1 {
-				for _, want := range []string{"action: list", "counts:", "items:", "next:", "transcript: " + transcriptPath} {
-					if !strings.Contains(out, want) {
-						t.Fatalf("v1 list missing %q:\n%s", want, out)
-					}
-				}
-				return
-			}
 			head, body := parseV2HeadAndBody(t, out)
 			next, ok := head["next"].(map[string]any)
 			if !ok || next["action"] != "list" || next["state"] != "active" || next["kind"] != "subagent" || next["limit"] != float64(1) || next["cursor"] == "" {
@@ -377,7 +341,7 @@ func TestAsyncResultListPaginationAndLatest(t *testing.T) {
 }
 
 func TestAsyncResultStatusAndStop(t *testing.T) {
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+	for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 		t.Run(string(format), func(t *testing.T) {
 			tool, host, drv := newAsyncToolFixture(t)
 			drv.latestText = "still working"
@@ -433,7 +397,7 @@ func TestAsyncResultStatusAndStop(t *testing.T) {
 }
 
 func TestAsyncResultErrors(t *testing.T) {
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+	for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 		t.Run(string(format), func(t *testing.T) {
 			tool, host, _ := newAsyncToolFixture(t)
 			if err := host.Manager().Register(asyncmgr.Registration{ID: "j_lost", Owner: "s1", Kind: "fake"}); err != nil {
@@ -569,7 +533,7 @@ func TestAsyncResultErrors(t *testing.T) {
 }
 
 func TestAsyncResultN2FailedShellStartCompactV2Summary(t *testing.T) {
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+	for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 		t.Run(string(format), func(t *testing.T) {
 			cfg := asyncmgr.DefaultConfig()
 			host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), cfg, nil)
@@ -629,12 +593,6 @@ func TestAsyncResultN2FailedShellStartCompactV2Summary(t *testing.T) {
 			}, tools.ExecutionContext{SessionKey: "s1", ResultFormat: format})
 			if meta == nil || !meta.OK {
 				t.Fatalf("meta = %+v", meta)
-			}
-			if format == tools.ResultFormatV1 {
-				if !strings.Contains(out, "--- INFORMATION ---") {
-					t.Fatalf("v1 N2 output unexpected:\n%s", out)
-				}
-				return
 			}
 			_, body := parseV2HeadAndBody(t, out)
 			if strings.Contains(body, "--- INFORMATION ---") {

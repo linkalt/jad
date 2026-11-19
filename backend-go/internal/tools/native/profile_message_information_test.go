@@ -38,29 +38,19 @@ func (profileInformationPlan) Notes() []tools.Information {
 	return []tools.Information{{Key: "note", Value: "unchanged"}}
 }
 
-// Inspect INFORMATION only: target answer text can legitimately name either key.
-func wantProfileMessageModelKey(t *testing.T, output, model string) {
+func wantProfileMessageMeta(t *testing.T, output string, meta tools.ToolMeta, model, transcript string) {
 	t.Helper()
-	_, info, ok := strings.Cut(output, "--- INFORMATION ---\n")
-	if !ok {
-		t.Fatalf("missing INFORMATION: %s", output)
+	if meta.CallerTranscript != "" {
+		t.Errorf("caller transcript exposed in meta: %+v", meta)
 	}
-	info, _, _ = strings.Cut(info, "\n--- CONTENT")
-	var models []string
-	for _, line := range strings.Split(info, "\n") {
-		if strings.HasPrefix(line, "caller_transcript:") {
-			t.Errorf("caller key in INFORMATION: %s", output)
-		}
-		if value, ok := strings.CutPrefix(line, "model: "); ok {
-			models = append(models, value)
-		}
+	if meta.Model != model {
+		t.Errorf("meta.Model = %q, want %q", meta.Model, model)
 	}
-	if model == "" {
-		if len(models) != 0 {
-			t.Errorf("unexpected model keys %q: %s", models, output)
-		}
-	} else if len(models) != 1 || models[0] != model {
-		t.Errorf("model keys = %q, want exactly %q: %s", models, model, output)
+	if meta.Transcript != transcript {
+		t.Errorf("meta.Transcript = %q, want %q", meta.Transcript, transcript)
+	}
+	if head, _, _ := strings.Cut(output, "\n"); strings.Contains(head, "/state/") || strings.Contains(head, "model") || strings.Contains(head, "transcript") {
+		t.Errorf("v2 head leaked model or transcript: %s", output)
 	}
 }
 
@@ -107,15 +97,11 @@ func TestProfileMessageModelInformation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					out, err := tools.Render(tools.ResultFormatV1, "call", res)
+					out, err := tools.Render(tools.ResultFormatV2, "call", res)
 					if err != nil {
 						t.Fatal(err)
 					}
-					wantProfileMessageModelKey(t, out, value.model)
-					wantTranscriptKey(t, "completed", out, "/state/demo/review/reviewer/messages.jsonl")
-					if !strings.Contains(out, "note: unchanged\ntranscript:") {
-						t.Errorf("note/transcript order changed: %s", out)
-					}
+					wantProfileMessageMeta(t, out, res.Meta, value.model, "/state/demo/review/reviewer/messages.jsonl")
 					if !failed && !strings.Contains(out, outcome.Text) {
 						t.Errorf("answer text changed: %s", out)
 					}
@@ -146,18 +132,25 @@ func TestProfileMessageModelInformationRunningAndQueued(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := tools.Render(tools.ResultFormatV1, "call", res)
+			out, err := tools.Render(tools.ResultFormatV2, "call", res)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantProfileMessageModelKey(t, out, model)
-			wantTranscriptKey(t, "running", out, "/state/demo/review/reviewer/messages.jsonl")
+			if strings.Contains(out, "/state/") || strings.Contains(out, "model") {
+				t.Errorf("v2 running handle leaked host path or model: %s", out)
+			}
 			state := "running"
 			if queued {
 				state = "queued"
 			}
-			if !strings.Contains(out, "state: "+state+"\n") {
-				t.Errorf("state changed: %s", out)
+			if res.Meta.State != state || res.Meta.Summary == "" {
+				t.Errorf("meta = %+v, want state %s", res.Meta, state)
+			}
+			head := v2HeadOf(t, out)
+			if queued && head["state"] != "queued" {
+				t.Errorf("queued head = %v", head)
+			} else if !queued && head["state"] != nil {
+				t.Errorf("running head must omit state: %v", head)
 			}
 		})
 	}
@@ -175,13 +168,12 @@ func TestProfileMessageModelInformationCancellationAndStartFailure(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "call", res)
+	out, err := tools.Render(tools.ResultFormatV2, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantProfileMessageModelKey(t, out, run.model)
-	if !strings.Contains(out, "error_code: cancelled") || len(r.stopped()) != 1 {
-		t.Fatalf("cancellation changed: %s", out)
+	if !strings.Contains(out, `"error":"cancelled"`) || res.Meta.State != "stopped" || len(r.stopped()) != 1 {
+		t.Fatalf("cancellation changed: %s (%+v)", out, res.Meta)
 	}
 
 	// The handled branch still propagates the context error rather than synthesizing text.
@@ -200,12 +192,13 @@ func TestProfileMessageModelInformationCancellationAndStartFailure(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err = tools.Render(tools.ResultFormatV1, "call", res)
+	out, err = tools.Render(tools.ResultFormatV2, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantProfileMessageModelKey(t, out, "")
-	wantTranscriptKey(t, "start failure", out, "/state/demo/review/reviewer/messages.jsonl")
+	if !strings.Contains(out, `"error":"profile_no_answer"`) || strings.Contains(out, "/state/") {
+		t.Fatalf("start failure = %s", out)
+	}
 	// A nil run is safe at the shared information boundary.
 	info := profileMessageInformation(plan, nil)
 	if len(info) != 2 {

@@ -171,9 +171,10 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 			if view.state != state || !reflect.DeepEqual(view.tags, []string{"task"}) {
 				t.Fatalf("terminal = %+v", view)
 			}
-			output, err := tools.Render(tools.ResultFormatV1, "call", (&subagentTool{}).renderRun("call", view, ""))
-			if err != nil || strings.Count(output, "tags: [\"task\"]") != 1 {
-				t.Fatalf("render = %q %v", output, err)
+			res := (&subagentTool{}).renderRun("call", view, "")
+			output, err := tools.Render(tools.ResultFormatV2, "call", res)
+			if err != nil || !reflect.DeepEqual(res.Meta.Tags, []string{"task"}) || strings.Contains(output, "tags") {
+				t.Fatalf("render = %q (%+v) %v", output, res.Meta, err)
 			}
 			wait, err := f.host.Manager().Wait(context.Background(), "s1", []string{id}, 0)
 			if state == subagentRunStopped {
@@ -204,22 +205,22 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 
 func TestSubagentLocalTagsRendering(t *testing.T) {
 	tags := []string{"a,b", "quote\"\n😀"}
-	encoded, _ := tools.MarshalJSON(tags)
 	for _, state := range []string{subagentRunQueued, subagentRunRunning, subagentRunDone, subagentRunFailed, subagentRunStopped, subagentRunTimedOut, subagentRunLost} {
 		for _, text := range []string{"answer", ""} {
 			plain := subagentRunView{state: state, agent: "explore", result: SubagentResult{Text: text}, dir: "/transcript", resumedFrom: "source", sandbox: "box", cut: true, resultMax: 1}
-			before, err := tools.Render(tools.ResultFormatV1, "call", (&subagentTool{}).renderRun("call", plain, ""))
+			beforeRes := (&subagentTool{}).renderRun("call", plain, "")
+			before, err := tools.Render(tools.ResultFormatV2, "call", beforeRes)
 			if err != nil {
 				t.Fatal(err)
 			}
 			plain.tags = tags
-			after, err := tools.Render(tools.ResultFormatV1, "call", (&subagentTool{}).renderRun("call", plain, ""))
+			afterRes := (&subagentTool{}).renderRun("call", plain, "")
+			after, err := tools.Render(tools.ResultFormatV2, "call", afterRes)
 			if err != nil {
 				t.Fatal(err)
 			}
-			line := "tags: " + string(encoded) + "\n"
-			if strings.Count(after, line) != 1 || stripContentTokens(strings.Replace(after, line, "", 1)) != stripContentTokens(before) {
-				t.Fatalf("%s text=%q:\nbefore=%s\nafter=%s", state, text, before, after)
+			if after != before || !reflect.DeepEqual(afterRes.Meta.Tags, tags) {
+				t.Fatalf("%s text=%q:\nbefore=%s\nafter=%s\ntags=%v", state, text, before, after, afterRes.Meta.Tags)
 			}
 		}
 	}
@@ -269,8 +270,8 @@ func TestSubagentLocalTagsRestoreAndResume(t *testing.T) {
 					t.Fatalf("source mutated: %v", got)
 				}
 			}
-			if output := restoredOutput(t, manager, "s1", source); strings.Count(output, "tags: [\"x\",\"y\"]") != 1 {
-				t.Fatalf("source result = %s", output)
+			if output, meta := restoredOutputMeta(t, manager, "s1", source); !reflect.DeepEqual(meta.Tags, []string{"x", "y"}) || strings.Contains(output, "tags") {
+				t.Fatalf("source result = %s (%+v)", output, meta)
 			}
 			// The read-only manifest manager uses the same restore boundary, without recovery.
 			reader := NewManifestSubagentManager(root)
@@ -383,14 +384,10 @@ func TestSubagentLocalTagsCopies(t *testing.T) {
 		t.Fatalf("restore alias: %v", got)
 	}
 	view = run.view()
-	information := withTranscript(nil, view)
-	for _, item := range information {
-		if item.Key == "tags" {
-			item.Value.([]string)[0] = "information mutated"
-		}
-	}
+	tags = subagentRunTags(view)
+	tags[0] = "tags mutated"
 	if view.tags[0] != "owned" || run.view().tags[0] != "owned" {
-		t.Fatal("information alias")
+		t.Fatal("tags alias")
 	}
 	s := &subagentTool{settings: sessionfs.NativeSubagentSettings{MaxTags: 2, MaxTagChars: 10}}
 	inherited, ok := s.effectiveTags(map[string]any{}, view.tags)

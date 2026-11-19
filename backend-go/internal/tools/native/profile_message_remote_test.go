@@ -349,22 +349,14 @@ func TestRemoteProfileMessageContextTriggerIsNeverSilentlyIgnored(t *testing.T) 
 			t.Fatalf("reset after %d: the peer was contacted: messages %+v infos %+v", after, f.peer.backend.messages, f.peer.backend.infos)
 		}
 	}
-	for action, note := range map[string]bool{sessionfs.ProfileMessageContextCompact: true, sessionfs.ProfileMessageContextOff: false} {
+	for _, action := range []string{sessionfs.ProfileMessageContextCompact, sessionfs.ProfileMessageContextOff} {
 		f := newRemoteMessageFixtureV2(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
 			s.ContextTrigger = sessionfs.ProfileMessageContextTrigger{Action: action, After: 5}
 		})
-		if note {
-			// P5: the compact note is a v1 information line; the v2 result has no place for it,
-			// so this case stays on v1 until that is decided (see the Step 20b-4 handover).
-			f.format = tools.ResultFormatV1
-		}
 		go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "kept"}) }()
 		out := f.send(t, remoteTarget, 5000, remoteCaller)
-		if !strings.Contains(out, "kept") || (!note && out != "{}\nkept") {
+		if out != "{}\nkept" {
 			t.Fatalf("%s: result:\n%s", action, out)
-		}
-		if got := strings.Contains(out, "compact was not applied"); got != note {
-			t.Fatalf("%s: note present = %v, want %v:\n%s", action, got, note, out)
 		}
 		if got := f.peer.backend.messages; len(got) != 1 || got[0] != (remoteapi.MessageRequest{Session: "main", Profile: "review/reviewer", Message: "check it", Hops: 1, Caller: "remote:peer"}) {
 			t.Fatalf("%s: what the peer saw: %+v", action, got)
@@ -380,11 +372,13 @@ func TestRemoteProfileMessageCompactNoteOnAnAsyncHandle(t *testing.T) {
 	f := newRemoteMessageFixtureV2(t, peerGrant, func(s *sessionfs.NativeProfileMessageSettings) {
 		s.ContextTrigger = sessionfs.ProfileMessageContextTrigger{Action: sessionfs.ProfileMessageContextCompact}
 	})
-	// P5: the compact note is a v1 information line (see the Step 20b-4 handover).
-	f.format = tools.ResultFormatV1
 	out := f.send(t, remoteTarget, 1, remoteCaller)
-	if !strings.Contains(out, "compact was not applied") || !strings.Contains(out, "state: running") {
+	id := handleIDPattern.FindString(out)
+	if head := v2HeadOf(t, out); id == "" || head["run"] != id {
 		t.Fatalf("handle start result:\n%s", out)
+	}
+	if len(f.peer.backend.infos) != 0 {
+		t.Fatalf("remote compact must not inspect peer profile: %+v", f.peer.backend.infos)
 	}
 	f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "late"})
 }
@@ -651,15 +645,20 @@ func TestRemoteSubagentResultCarriesTheRemotesWorktreeLines(t *testing.T) {
 	tool := &subagentTool{settings: sessionfs.NativeSubagentSettings{ResultMaxBytes: 1000}}
 	target := remote.Target{Remote: "peer", Session: "main", Profile: "dev/coder", Agent: "finder"}
 	outcome := ProfileMessageOutcome{Text: "done it", Worktree: remoteWorktree("peer", []remote.WorktreeLine{{Key: "worktree_branch", Value: "jad/sub_1"}})}
-	out, err := tools.Render(tools.ResultFormatV1, "call_1", tool.renderRemoteOutcome("call_1", target, "remote:peer/rr_0123456789abcdef", nil, outcome))
-	if err != nil || !strings.Contains(out, "worktree_remote: remote peer:") || !strings.Contains(out, "worktree_branch: jad/sub_1") {
-		t.Fatalf("result:\n%s\n%v", out, err)
+	out, err := tools.Render(tools.ResultFormatV2, "call_1", tool.renderRemoteOutcome("call_1", target, "remote:peer/rr_0123456789abcdef", nil, outcome))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, body := parseV2HeadAndBody(t, out)
+	wt, _ := head["worktree"].(map[string]any)
+	if wt == nil || wt["remote"] != "peer" || wt["branch"] != "jad/sub_1" || body != "done it" {
+		t.Fatalf("result:\n%s", out)
 	}
 	if result := tool.remoteAsyncResult(target, outcome); !strings.HasPrefix(result.Summary, "worktree on remote peer:") || !strings.Contains(result.Summary, "worktree_branch: jad/sub_1\ndone it") {
 		t.Fatalf("summary = %q", result.Summary)
 	}
 	outcome.Err, outcome.Text = ErrProfileNoAnswer, ""
-	if out, _ := tools.Render(tools.ResultFormatV1, "call_1", tool.renderRemoteOutcome("call_1", target, "", nil, outcome)); !strings.Contains(out, "worktree_branch: jad/sub_1") {
+	if out, _ := tools.Render(tools.ResultFormatV2, "call_1", tool.renderRemoteOutcome("call_1", target, "", nil, outcome)); !strings.Contains(out, `"branch":"jad/sub_1"`) {
 		t.Fatalf("failure:\n%s", out)
 	}
 	if remoteWorktree("peer", nil) != nil {

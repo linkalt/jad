@@ -66,9 +66,6 @@ func (s *subagentTool) childCatalogLocked(agent subagentAgent, choice string, le
 	if err != nil {
 		return nil, fmt.Errorf("tools.native.subagent.agents.%s: %w", agent.config.Name, err)
 	}
-	if s.resultFormat != "" {
-		catalog = catalog.WithResultFormat(s.resultFormat)
-	}
 	set.byKey[key] = catalog
 	return catalog, nil
 }

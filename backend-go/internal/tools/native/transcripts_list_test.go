@@ -118,12 +118,12 @@ func lineOf(out, needle string) string {
 func TestTranscriptsSessionsLevel(t *testing.T) {
 	f := newListFixture(t)
 	out := f.call(t, fakeSessions{"demo", "elsewhere", "demo2"}, `{"path":"sessions","filters":["demo*"]}`)
-	if !strings.Contains(out, "2 sessions") || !strings.Contains(out, "path session:demo2") || strings.Contains(out, "elsewhere") {
+	if _, _, body := assertAgentEnvelopeValid(t, out); body != "demo\ndemo2" || strings.Contains(out, "elsewhere") {
 		t.Fatalf("sessions:\n%s", out)
 	}
 	f.settings.AllowOtherSessions = false
 	out = f.call(t, fakeSessions{"demo", "elsewhere"}, `{"path":"sessions"}`)
-	if !strings.Contains(out, "1 sessions") || strings.Contains(out, "elsewhere") || !strings.Contains(out, "allow_other_sessions is false") {
+	if _, _, body := assertAgentEnvelopeValid(t, out); body != "demo" || strings.Contains(out, "elsewhere") {
 		t.Fatalf("sessions switch off:\n%s", out)
 	}
 }

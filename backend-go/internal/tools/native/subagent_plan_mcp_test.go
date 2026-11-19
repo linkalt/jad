@@ -58,8 +58,6 @@ func newPlanMCPFixture(t *testing.T) *planMCPFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The children's catalogs render v2 like the owner's, so a nested refusal is read the same way.
-	f.hook.tool.resultFormat = tools.ResultFormatV2
 	if err := f.hook.Bind([]tools.Tool{mcpStub(t, "zvec", "reindex"), withReadOnly(mcpStub(t, "zvec", "resources"))}); err != nil {
 		t.Fatal(err)
 	}

@@ -352,23 +352,10 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 	default:
 	}
 	latest := host.latestText(owner, id)
-	// Temporary Step 21b V1 literal for Batch 2 async_latest_test.go (still calling v1()); remove in Step 21c.
-	info := []tools.Information{
-		{Key: "run", Value: id},
-		{Key: "state", Value: "running"},
-	}
-	if latest != "" {
-		info = append(info, tools.Information{Key: "latest", Value: latest})
-	}
 	return tools.Result{
 		Head: []tools.Information{{Key: "run", Value: id}},
 		Body: latest,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: "running"},
-		V1: &tools.ResultOptions{
-			Status:      tools.StatusOK,
-			Summary:     fmt.Sprintf("%s %s is still running. Do not start it again: use the async tool with id %s to wait for the result (action wait), look at it (status) or stop it", spec.noun, id, id),
-			Information: info,
-		},
 	}, nil
 }
 

@@ -133,7 +133,7 @@ func NewTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own Transc
 // only when settings.AllowRemote is on and the name is in settings.Remotes.
 func NewTranscriptsToolWithRemotes(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager, remotes *remote.Directory) (tools.Tool, error) {
 	return newTranscriptsTool(settings, own, profiles, sessions, runs, remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes},
-		nativeTranscriptsOutput{hidePaths: settings.HidePaths})
+		nativeTranscriptsOutput{})
 }
 
 func newAgentTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager) (tools.Tool, error) {
@@ -185,7 +185,7 @@ func (t *transcriptsTool) outputStrategy() transcriptsOutput {
 	if t.output != nil {
 		return t.output
 	}
-	return nativeTranscriptsOutput{hidePaths: t.settings.HidePaths}
+	return nativeTranscriptsOutput{}
 }
 
 func (t *transcriptsTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {

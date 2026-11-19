@@ -124,8 +124,10 @@ func TestProfileInfoAgentEffective(t *testing.T) {
 	if toolset, _ := view["toolset"].([]any); len(toolset) != 1 || toolset[0] != "coding/base" {
 		t.Fatalf("toolset = %v", view["toolset"])
 	}
-	if view["dir"] != filepath.Join(f.dir, "reader") || view["model_path"] != filepath.Join(f.dir, "fast.json") || view["prompt_documents"] == nil {
-		t.Fatalf("paths missing: %v", view)
+	for _, forbidden := range []string{"dir", "model_path", "prompt_documents"} {
+		if _, has := view[forbidden]; has {
+			t.Fatalf("v2 effective leaked %s: %v", forbidden, view)
+		}
 	}
 }
 
@@ -133,7 +135,7 @@ func TestProfileInfoAgentEffectiveOfASparseAgent(t *testing.T) {
 	f := newAgentFixture(t, profileInfoTestSettings(), nil)
 	out := f.call(t, `{"path":"agent:inline","section":"effective"}`, tools.ExecutionContext{})
 	// No allow list, an empty deny list that is still an array, and no zero-valued optional keys.
-	if want := `{"path":"agent:inline","description":"Inline agent","model":"inherit","tools":{"deny":[]},"prompt_bytes":3}`; out != want {
+	if want := "{}\n" + `{"path":"agent:inline","description":"Inline agent","model":"inherit","tools":{"deny":[]},"prompt_bytes":3}`; out != want {
 		t.Fatalf("effective = %s\nwant %s", out, want)
 	}
 }
@@ -148,17 +150,12 @@ func TestProfileInfoAgentHidePathsLeavesOutEveryPath(t *testing.T) {
 			t.Fatalf("%s shows a path with hide_paths:\n%s", section, out)
 		}
 	}
-	// A result too large to show names the file to read, unless paths are hidden.
+	// In v2, too_large never exposes host paths even when HidePaths is false.
 	settings = profileInfoTestSettings()
 	settings.ResponseMaxBytes = 16
 	visible := newAgentFixture(t, settings, nil)
-	if out := visible.call(t, `{"path":"agent:reader","section":"config"}`, tools.ExecutionContext{}); !strings.Contains(out, "too_large") || !strings.Contains(out, filepath.Join(visible.dir, "reader", "agent.json")) {
-		t.Fatalf("too_large config should name the file:\n%s", out)
-	}
-	settings.HidePaths = true
-	hidden := newAgentFixture(t, settings, nil)
-	if out := hidden.call(t, `{"path":"agent:reader","section":"config"}`, tools.ExecutionContext{}); !strings.Contains(out, "too_large") || strings.Contains(out, hidden.dir) {
-		t.Fatalf("too_large config shows a path with hide_paths:\n%s", out)
+	if out := visible.call(t, `{"path":"agent:reader","section":"config"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"too_large"`) || strings.Contains(out, visible.dir) {
+		t.Fatalf("too_large config should omit host paths:\n%s", out)
 	}
 }
 
@@ -168,7 +165,7 @@ func TestProfileInfoAgentDefinitionIsNeverCut(t *testing.T) {
 	f := newAgentFixture(t, settings, nil)
 	out := f.call(t, `{"path":"agent:reader","section":"config"}`, tools.ExecutionContext{})
 	// The size reported is the file's, so a file over the limit is not read at all.
-	if !strings.Contains(out, "error_code: too_large\n") || strings.Contains(out, "Reads code") || !strings.Contains(out, "bytes: "+strconv.Itoa(len(agentDefinitionText))+"\n") {
+	if !strings.Contains(out, `"error":"too_large"`) || strings.Contains(out, "Reads code") || !strings.Contains(out, `"bytes":`+strconv.Itoa(len(agentDefinitionText))) {
 		t.Fatalf("a definition above the limit must fail, not be cut:\n%s", out)
 	}
 }
@@ -178,17 +175,17 @@ func TestProfileInfoAgentNotFound(t *testing.T) {
 	for _, section := range []string{"summary", "config", "effective"} {
 		for _, name := range []string{"missing", "secret"} {
 			out := f.call(t, `{"path":"agent:`+name+`","section":"`+section+`"}`, tools.ExecutionContext{})
-			if !strings.Contains(out, "error_code: not_found\n") || !strings.Contains(out, "subagent") {
+			if !strings.Contains(out, `"error":"not_found"`) || !strings.Contains(out, "subagent") {
 				t.Errorf("%s %s = %s", name, section, out)
 			}
 		}
 	}
 	// No subagent settings at all: nothing is found.
 	bare := newProfileInfoFixture(t, profileInfoTestSettings())
-	if out := bare.call(t, `{"path":"agent:reader"}`, tools.ExecutionContext{}); !strings.Contains(out, "error_code: not_found\n") {
+	if out := bare.call(t, `{"path":"agent:reader"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"not_found"`) {
 		t.Fatalf("no subagent settings = %s", out)
 	}
-	if out := f.call(t, `{"path":"agent:"}`, tools.ExecutionContext{}); !strings.Contains(out, "error_code: invalid_path\n") {
+	if out := f.call(t, `{"path":"agent:"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"invalid_path"`) {
 		t.Fatalf("empty name = %s", out)
 	}
 }
@@ -196,7 +193,7 @@ func TestProfileInfoAgentNotFound(t *testing.T) {
 func TestProfileInfoAgentHistoryIsUnsupported(t *testing.T) {
 	f := newAgentFixture(t, profileInfoTestSettings(), nil)
 	for _, arguments := range []string{`{"path":"agent:reader","section":"history"}`, `{"path":"agent:reader","section":"history","limit":2}`, `{"path":"agent:missing","section":"history"}`} {
-		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, "error_code: unsupported_section\n") {
+		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, `"error":"unsupported_section"`) {
 			t.Errorf("%s = %s", arguments, out)
 		}
 	}
@@ -205,18 +202,18 @@ func TestProfileInfoAgentHistoryIsUnsupported(t *testing.T) {
 func TestProfileInfoAgentChildrenReadTheSummaryOnly(t *testing.T) {
 	f := newAgentFixture(t, profileInfoTestSettings(), nil)
 	child := tools.ExecutionContext{AgentDepth: 1}
-	if out := f.call(t, `{"path":"agent:reader"}`, child); strings.Contains(out, "error_code") {
+	if out := f.call(t, `{"path":"agent:reader"}`, child); strings.Contains(out, `"error":`) {
 		t.Fatalf("a child's agent summary = %s", out)
 	}
 	for _, section := range []string{"config", "effective"} {
-		if out := f.call(t, `{"path":"agent:reader","section":"`+section+`"}`, child); !strings.Contains(out, "error_code: profile_children_denied\n") {
+		if out := f.call(t, `{"path":"agent:reader","section":"`+section+`"}`, child); !strings.Contains(out, `"error":"profile_children_denied"`) {
 			t.Errorf("a child's %s = %s", section, out)
 		}
 	}
 	off := profileInfoTestSettings()
 	off.AllowChildren = false
 	g := newAgentFixture(t, off, nil)
-	if out := g.call(t, `{"path":"agent:reader"}`, child); !strings.Contains(out, "error_code: profile_children_denied\n") {
+	if out := g.call(t, `{"path":"agent:reader"}`, child); !strings.Contains(out, `"error":"profile_children_denied"`) {
 		t.Fatalf("allow_children off: %s", out)
 	}
 }
@@ -224,7 +221,7 @@ func TestProfileInfoAgentChildrenReadTheSummaryOnly(t *testing.T) {
 func TestProfileInfoAgentRefusesFiltersAndLimitOutsideHistory(t *testing.T) {
 	f := newAgentFixture(t, profileInfoTestSettings(), nil)
 	for _, arguments := range []string{`{"path":"agent:reader","filters":["a"]}`, `{"path":"agent:reader","limit":2}`} {
-		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, "error_code: invalid_input\n") {
+		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, `"error":"invalid_input"`) {
 			t.Errorf("%s = %s", arguments, out)
 		}
 	}
@@ -280,7 +277,7 @@ func TestProfileInfoRemoteOtherSectionsAreRefusedBeforeAnyRequest(t *testing.T) 
 	tool := remoteInfoTool(t, p, nil, []string{"peer"})
 	for _, section := range []string{"config", "effective", "history"} {
 		out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer","section":"`+section+`"}`, tools.ExecutionContext{SessionKey: listCaller})
-		if !strings.Contains(out, "error_code: unsupported_section\n") {
+		if !strings.Contains(out, `"error":"unsupported_section"`) {
 			t.Errorf("%s = %s", section, out)
 		}
 	}
@@ -307,7 +304,7 @@ func TestProfileInfoRemoteGates(t *testing.T) {
 	for _, c := range cases {
 		tool := remoteInfoTool(t, p, c.mutate, c.names)
 		out := callTranscripts(t, tool, `{"path":"`+c.path+`"}`, tools.ExecutionContext{SessionKey: listCaller})
-		if !strings.Contains(out, "error_code: "+c.code+"\n") {
+		if !strings.Contains(out, `"error":"`+c.code+`"`) {
 			t.Errorf("%s = %s", c.name, out)
 		}
 	}
@@ -330,7 +327,7 @@ func TestProfileInfoRemoteEntryNarrowsWhatIsReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := callTranscripts(t, remoteInfoTool(t, p, nil, []string{"peer"}), `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller})
-	if !strings.Contains(out, "error_code: remote_not_allowed\n") || len(p.backend.infos) != 0 {
+	if !strings.Contains(out, `"error":"remote_not_allowed"`) || len(p.backend.infos) != 0 {
 		t.Fatalf("remote_not_allowed expected:\n%s", out)
 	}
 }
@@ -339,7 +336,7 @@ func TestProfileInfoRemoteChildWithAllowChildrenOffIsRefusedFirst(t *testing.T) 
 	p := startPeer(t, peerGrant)
 	tool := remoteInfoTool(t, p, func(s *sessionfs.ExtensionProfileInfoSettings) { s.AllowChildren = false }, []string{"peer"})
 	out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, AgentDepth: 1})
-	if !strings.Contains(out, "error_code: profile_children_denied\n") || len(p.backend.infos) != 0 {
+	if !strings.Contains(out, `"error":"profile_children_denied"`) || len(p.backend.infos) != 0 {
 		t.Fatalf("%s", out)
 	}
 }
@@ -348,11 +345,11 @@ func TestProfileInfoRemoteChildWithAllowChildrenOffIsRefusedFirst(t *testing.T) 
 func TestProfileInfoRemoteCountsTheHop(t *testing.T) {
 	p := startPeerWith(t, peerGrant, func(o *remoteapi.Options) { o.MaxHops = 1 }, 0)
 	tool := remoteInfoTool(t, p, nil, []string{"peer"})
-	if out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller}); strings.Contains(out, "error_code") {
+	if out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller}); strings.Contains(out, `"error":`) {
 		t.Fatalf("a first hop = %s", out)
 	}
 	out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, RemoteHops: 1})
-	if !strings.Contains(out, "error_code: remote_failed\n") || len(p.backend.infos) != 1 {
+	if !strings.Contains(out, `"error":"remote_failed"`) || len(p.backend.infos) != 1 {
 		t.Fatalf("a second hop must be refused by the peer:\n%s", out)
 	}
 }

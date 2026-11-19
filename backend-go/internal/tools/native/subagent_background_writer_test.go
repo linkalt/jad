@@ -293,11 +293,14 @@ func TestLostBackgroundWriterKeepsItsRecordedFiles(t *testing.T) {
 	if view.state != subagentRunLost || !view.changes || !view.tracked || len(view.files) != 1 || view.files[0].Path != "a.go" {
 		t.Fatalf("restored writer = state %s changes %v tracked %v files %v", view.state, view.changes, view.tracked, view.files)
 	}
-	out := restoredOutput(t, restarted, testSessionKey, id)
-	for _, want := range []string{"subagent_lost", "written_files: a.go (created)", "some changes may already be made"} {
+	out, meta := restoredOutputMeta(t, restarted, testSessionKey, id)
+	for _, want := range []string{`"error":"subagent_lost"`, `"changed":["a.go"]`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lost writer result lacks %q:\n%s", want, out)
 		}
+	}
+	if !strings.Contains(meta.Summary, "some changes may already be made") {
+		t.Errorf("lost writer summary = %q", meta.Summary)
 	}
 	driverText := (&subagentDriver{host: hostWith(t, restarted)}).Detail(id, 4096)
 	if !strings.Contains(driverText, "changed files: a.go (created)") {

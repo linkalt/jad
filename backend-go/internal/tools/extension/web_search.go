@@ -155,19 +155,9 @@ func executeWebSearch(ctx context.Context, arguments map[string]any, settings se
 		results = results[:query.Count]
 	}
 	text := renderWebSearchResults(results, int(settings.MaxSnippetChars))
-	v1 := tools.ResultOptions{
-		Status:  tools.StatusOK,
-		Summary: fmt.Sprintf("%d results for %q", len(results), query.Text),
-		Information: []tools.Information{
-			{Key: "provider", Value: settings.Provider},
-			{Key: "results", Value: len(results)},
-		},
-		Content: &tools.Content{Text: text},
-	}
 	return tools.Result{
 		Body: text,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1,
 	}
 }
 

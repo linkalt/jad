@@ -135,21 +135,17 @@ func (t *profileActionTool) execute(ctx context.Context, arguments map[string]an
 		if err := t.actions.CompactProfile(ctx, execution.SessionKey, session, profile); err != nil {
 			return t.fail(tools.StatusError, "profile_compact_failed", err.Error())
 		}
-		return t.done(execution, "compacted ", canonical)
+		return t.done(canonical)
 	case "reset":
 		if err := t.actions.ResetProfile(ctx, execution.SessionKey, session, profile); err != nil {
 			return t.fail(tools.StatusError, "profile_reset_failed", err.Error())
 		}
-		return t.done(execution, "reset ", canonical)
+		return t.done(canonical)
 	}
 	return t.fail(tools.StatusInvalidInput, "invalid_input", "action must be compact or reset")
 }
 
-// done is the success: v1 is the sentence naming the profile, v2 the canonical path alone.
-func (t *profileActionTool) done(execution tools.ExecutionContext, verb, canonical string) tools.Result {
-	meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
-	if execution.ResultFormat == tools.ResultFormatV2 {
-		return tools.Result{Body: canonical, Meta: meta}
-	}
-	return tools.Result{Body: verb + canonical, PreRendered: true, Meta: meta}
+// done returns the canonical path of the profile acted on.
+func (t *profileActionTool) done(canonical string) tools.Result {
+	return tools.Result{Body: canonical, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
 }

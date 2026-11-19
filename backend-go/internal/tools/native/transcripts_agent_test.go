@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +23,8 @@ func assertAgentTranscriptsParityForArgs(t *testing.T, arguments string, executi
 	}
 	path, _ := parsed["path"].(string)
 	cursor, _ := parsed["cursor"].(string)
-	native := parseNativeResult(t, nativeOut)
-	if native.status != "ok" && native.info["error_code"] == "profiles_moved" && path == "" && cursor == "" {
+	_, nativeHead, _ := assertAgentEnvelopeValid(t, nativeOut)
+	if nativeHead["error"] == "profiles_moved" && path == "" && cursor == "" {
 		// DD21: path:"" lists caller's own runs in agent mode rather than profiles_moved.
 		headLine, head, _ := assertAgentEnvelopeValid(t, agentOut)
 		if _, hasErr := head["error"]; hasErr {
@@ -34,134 +33,35 @@ func assertAgentTranscriptsParityForArgs(t *testing.T, arguments string, executi
 		return
 	}
 	assertAgentTranscriptsParity(t, execution, nativeOut, agentOut)
-	if _, hasLimit := parsed["limit"]; native.status == "ok" && native.info["cursor"] != "" {
+	if _, hasLimit := parsed["limit"]; nativeHead["error"] == nil {
 		_, head, _ := assertAgentEnvelopeValid(t, agentOut)
-		nextMap := head["next"].(map[string]any)
-		_, gotLimit := nextMap["limit"]
-		if gotLimit != hasLimit {
-			t.Fatalf("next.limit presence = %v, want %v (args: %s, head: %v)", gotLimit, hasLimit, arguments, head)
+		if nextMap, ok := head["next"].(map[string]any); ok {
+			_, gotLimit := nextMap["limit"]
+			if gotLimit != hasLimit {
+				t.Fatalf("next.limit presence = %v, want %v (args: %s, head: %v)", gotLimit, hasLimit, arguments, head)
+			}
 		}
 	}
 }
 
 func assertAgentTranscriptsParity(t *testing.T, execution tools.ExecutionContext, nativeOut, agentOut string) {
 	t.Helper()
-	native := parseNativeResult(t, nativeOut)
+	assertAgentEnvelopeValid(t, nativeOut)
 	headLine, head, agentBody := assertAgentEnvelopeValid(t, agentOut)
-
-	if native.status != "ok" {
+	if nativeOut != agentOut {
+		t.Fatalf("native and agent v2 outputs differ:\nnative:\n%s\nagent:\n%s", nativeOut, agentOut)
+	}
+	if _, hasErr := head["error"]; hasErr {
 		if agentBody != "" {
 			t.Fatalf("agent transcripts error must have empty body, got %q (head: %s)", agentBody, headLine)
-		}
-		if got, _ := head["error"].(string); got != native.info["error_code"] {
-			t.Fatalf("agent error = %q, want %q (head: %s)", got, native.info["error_code"], headLine)
-		}
-		if got, _ := head["msg"].(string); got != native.summary {
-			t.Fatalf("agent msg = %q, want %q (head: %s)", got, native.summary, headLine)
 		}
 		for _, forbidden := range []string{"error_type", "error_code", "system_error"} {
 			if _, exists := head[forbidden]; exists {
 				t.Fatalf("agent error head must not contain %q: %s", forbidden, headLine)
 			}
 		}
-		for key, want := range native.info {
-			if !agentTranscriptsFailInfoAllowlist[key] || filepath.IsAbs(want) {
-				continue
-			}
-			if got, _ := head[key].(string); got != want {
-				t.Fatalf("agent error head[%q] = %q, want %q (head: %s)", key, got, want, headLine)
-			}
-		}
 		if execution.WorkspaceRoot != "" && strings.Contains(headLine, execution.WorkspaceRoot) {
 			t.Fatalf("agent error head leaked WorkspaceRoot %q: %s", execution.WorkspaceRoot, headLine)
-		}
-		return
-	}
-
-	if _, hasErr := head["error"]; hasErr {
-		t.Fatalf("agent output failed when native succeeded: %s", headLine)
-	}
-
-	// Extract native item selectors/IDs in order from native content lines.
-	var wantKeys []string
-	var isSessions bool
-	if native.body != "" {
-		nativeLines := strings.Split(native.body, "\n")
-		if nativeLines[0] != transcriptsLegend && nativeLines[0] != transcriptsLegendNoFile {
-			t.Fatalf("unexpected native legend line: %q", nativeLines[0])
-		}
-		for _, line := range nativeLines[1:] {
-			_, rest, ok := strings.Cut(line, "| path ")
-			if !ok {
-				t.Fatalf("native line missing '| path ': %q", line)
-			}
-			sel, _, _ := strings.Cut(rest, " ")
-			if strings.HasPrefix(line, "session ") {
-				isSessions = true
-				wantKeys = append(wantKeys, strings.TrimPrefix(sel, "session:"))
-			} else {
-				wantKeys = append(wantKeys, sel)
-			}
-		}
-	}
-
-	var agentLines []string
-	if agentBody != "" {
-		agentLines = strings.Split(agentBody, "\n")
-	}
-	if len(agentLines) != len(wantKeys) {
-		t.Fatalf("agent line count = %d, native item count = %d\nagent:\n%s\nnative:\n%s", len(agentLines), len(wantKeys), agentBody, native.body)
-	}
-	for i, want := range wantKeys {
-		got := agentLines[i]
-		if !isSessions {
-			got, _, _ = strings.Cut(agentLines[i], " ")
-		}
-		if got != want {
-			t.Fatalf("item[%d] key = %q, want %q (agent line: %q)", i, got, want, agentLines[i])
-		}
-	}
-
-	// Check next / warn against native info.
-	var warn []string
-	if rawWarn, hasWarn := head["warn"].([]any); hasWarn {
-		for _, item := range rawWarn {
-			if code, ok := item.(string); ok {
-				warn = append(warn, code)
-			}
-		}
-	}
-	if wantCursor := native.info["cursor"]; wantCursor != "" {
-		nextMap, ok := head["next"].(map[string]any)
-		if !ok || nextMap["cursor"] != wantCursor {
-			t.Fatalf("agent head next = %#v, want cursor %q (head: %s)", head["next"], wantCursor, headLine)
-		}
-		if !slices.Contains(warn, "truncated") {
-			t.Fatalf("agent head warn %v missing truncated (head: %s)", warn, headLine)
-		}
-	} else {
-		if _, hasNext := head["next"]; hasNext {
-			t.Fatalf("agent head unexpected next: %s", headLine)
-		}
-		if slices.Contains(warn, "truncated") {
-			t.Fatalf("agent head unexpected truncated in warn: %s", headLine)
-		}
-	}
-	if hiddenInfo := native.info["hidden"]; hiddenInfo != "" {
-		countStr, _, _ := strings.Cut(hiddenInfo, " ")
-		if !slices.Contains(warn, "hidden:"+countStr) {
-			t.Fatalf("agent head warn %v missing hidden:%s", warn, countStr)
-		}
-	}
-	if skippedInfo := native.info["skipped"]; skippedInfo != "" {
-		countStr, _, _ := strings.Cut(skippedInfo, " ")
-		if !slices.Contains(warn, "skipped:"+countStr) {
-			t.Fatalf("agent head warn %v missing skipped:%s", warn, countStr)
-		}
-	}
-	if strings.Contains(nativeOut, "note: persist_runs is off") {
-		if !slices.Contains(warn, "nonpersistent_runs") {
-			t.Fatalf("agent head warn %v missing nonpersistent_runs", warn)
 		}
 	}
 }

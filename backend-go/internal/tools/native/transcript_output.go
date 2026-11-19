@@ -53,23 +53,16 @@ type transcriptOutput interface {
 
 type nativeTranscriptOutput struct {
 	responseMaxBytes int64
-	hidePaths        bool
 }
 
 func (nativeTranscriptOutput) rejectRemote() bool { return false }
 
 func (o nativeTranscriptOutput) indexHeadReserve(execution tools.ExecutionContext, page transcriptIndexPage, identity string, startOff, endOff int64) int64 {
-	if execution.ResultFormat == tools.ResultFormatV2 {
-		return agentTranscriptOutput{responseMaxBytes: o.responseMaxBytes}.indexHeadReserve(execution, page, identity, startOff, endOff)
-	}
-	return 0
+	return agentTranscriptOutput{responseMaxBytes: o.responseMaxBytes}.indexHeadReserve(execution, page, identity, startOff, endOff)
 }
 
 func (o nativeTranscriptOutput) detailHeadReserve(execution tools.ExecutionContext, selector, source, identity string, from, to transcriptStepID, part string, offset int64, total int, maxDetailBytes int64) int64 {
-	if execution.ResultFormat == tools.ResultFormatV2 {
-		return agentTranscriptOutput{responseMaxBytes: o.responseMaxBytes}.detailHeadReserve(execution, selector, source, identity, from, to, part, offset, total, maxDetailBytes)
-	}
-	return 0
+	return agentTranscriptOutput{responseMaxBytes: o.responseMaxBytes}.detailHeadReserve(execution, selector, source, identity, from, to, part, offset, total, maxDetailBytes)
 }
 
 func (o nativeTranscriptOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
@@ -77,72 +70,19 @@ func (o nativeTranscriptOutput) fail(execution tools.ExecutionContext, status to
 }
 
 func (o nativeTranscriptOutput) renderIndex(execution tools.ExecutionContext, page transcriptIndexPage) tools.Result {
-	var v1Opts tools.ResultOptions
-	if page.empty {
-		v1Opts = o.v1ResultOptions(execution, "transcript is empty", page.path, "", "", false)
-	} else {
-		var header strings.Builder
-		if page.selector != "" {
-			header.WriteString(page.selector)
-			header.WriteString(": ")
-		}
-		fmt.Fprintf(&header, "turns %d-%d; the transcript holds turns %d-%d", page.firstTurn, page.lastTurn, page.holdsFirst, page.holdsLast)
-		if page.compacted {
-			header.WriteString(": it was compacted, its earlier turns may be in the backup")
-		}
-		header.WriteString("; oldest step first in the page, the first page holds the newest steps and a cursor continues with older ones; steps are turn.step in file order, N.0 is the user message, gaps are reasoning")
-		if len(page.lines) == 0 {
-			header.WriteString("; no step matches")
-		}
-		v1Opts = o.v1ResultOptions(execution, header.String(), page.path, strings.Join(page.lines, "\n"), page.cursor, page.hasMore)
-	}
 	res, err := buildTranscriptIndexResult(o.responseMaxBytes, page)
 	if err != nil {
 		return o.fail(execution, tools.StatusError, "tool_output_failed", "The transcript could not be rendered")
 	}
-	res.V1 = &v1Opts
 	return res
 }
 
 func (o nativeTranscriptOutput) renderDetail(execution tools.ExecutionContext, page transcriptDetailPage) tools.Result {
-	label := ""
-	if page.selector != "" {
-		label = page.selector + ": "
-	}
-	spec := page.fromStep.String()
-	if page.fromStep != page.toStep {
-		spec += "-" + page.toStep.String()
-	}
-	summary := fmt.Sprintf("%sstep %s, part %s; bytes %d-%d of %d", label, spec, page.part, page.from, page.to, page.total)
-	v1Opts := o.v1ResultOptions(execution, summary, page.path, page.text, page.cursor, page.cursor != "")
 	res, err := buildTranscriptDetailResult(o.responseMaxBytes, page)
 	if err != nil {
 		return o.fail(execution, tools.StatusError, "tool_output_failed", "The transcript could not be rendered")
 	}
-	res.V1 = &v1Opts
 	return res
-}
-
-func (o nativeTranscriptOutput) v1ResultOptions(execution tools.ExecutionContext, summary, path, text, cursor string, cut bool) tools.ResultOptions {
-	if int64(len(text)) > o.responseMaxBytes {
-		text = midCut(text, int(o.responseMaxBytes))
-		cut = true
-	}
-	var information []tools.Information
-	if !o.hidePaths {
-		information = append(information, tools.Information{Key: "transcript", Value: path})
-	}
-	if cursor != "" {
-		information = append(information, tools.Information{Key: "cursor", Value: cursor})
-	}
-	if cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
-	}
-	var content *tools.Content
-	if text != "" {
-		content = &tools.Content{Encoding: "utf8", Text: text}
-	}
-	return tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: summary, Information: information, Content: content}
 }
 
 type agentTranscriptOutput struct {
@@ -327,11 +267,7 @@ func (o agentTranscriptOutput) renderIndex(execution tools.ExecutionContext, pag
 	if err != nil {
 		return o.fail(execution, tools.StatusError, "tool_output_failed", "The transcript could not be rendered")
 	}
-	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
-	if err != nil {
-		return o.fail(execution, tools.StatusError, "tool_output_failed", "The transcript could not be rendered")
-	}
-	return tools.Result{Body: rendered, PreRendered: true, Meta: res.Meta}
+	return res
 }
 
 func (o agentTranscriptOutput) renderDetail(execution tools.ExecutionContext, page transcriptDetailPage) tools.Result {
@@ -339,24 +275,11 @@ func (o agentTranscriptOutput) renderDetail(execution tools.ExecutionContext, pa
 	if err != nil {
 		return o.fail(execution, tools.StatusError, "tool_output_failed", "The transcript could not be rendered")
 	}
-	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
-	if err != nil {
-		return o.fail(execution, tools.StatusError, "tool_output_failed", "The transcript could not be rendered")
-	}
-	return tools.Result{Body: rendered, PreRendered: true, Meta: res.Meta}
+	return res
 }
 
 func (o agentTranscriptOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
-	res := buildTranscriptFailResult(execution.CallID, status, code, summary, agentTranscriptFailInfoAllowlist, information...)
-	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
-	if err != nil {
-		return tools.Result{
-			Body:        `{"error":"tool_output_failed","msg":"The transcript error could not be rendered"}` + "\n",
-			PreRendered: true,
-			Meta:        tools.ToolMeta{V: 1, OK: false, Code: "tool_output_failed", Status: tools.StatusError},
-		}
-	}
-	return tools.Result{Body: rendered, PreRendered: true, Meta: res.Meta}
+	return buildTranscriptFailResult(execution.CallID, status, code, summary, agentTranscriptFailInfoAllowlist, information...)
 }
 
 func filterAgentFailInfo(allowlist map[string]bool, information ...tools.Information) []tools.Information {

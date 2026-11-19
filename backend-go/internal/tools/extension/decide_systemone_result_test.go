@@ -37,15 +37,6 @@ func TestDecideSystemoneIsOnExecuteResultOnly(t *testing.T) {
 func TestDecideSystemoneSuccessV1AndV2(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, usageReply, nil)
 	tool := rig.resultTool(t, "k")
-	v1, meta := callExtensionTool(t, tool, tools.ResultFormatV1, oneQuestion)
-	for _, want := range []string{"Answered 1 question", "model: served-model", "input_tokens: 7", "output_tokens: 2", "CONTENT"} {
-		if !strings.Contains(v1, want) {
-			t.Fatalf("v1 lacks %q:\n%s", want, v1)
-		}
-	}
-	if meta == nil || !meta.OK {
-		t.Fatalf("meta %+v", meta)
-	}
 	v2, meta := callExtensionTool(t, tool, tools.ResultFormatV2, oneQuestion)
 	if !strings.HasPrefix(v2, "{}\n{\"answers\":") || strings.Contains(v2, "served-model") || strings.Contains(v2, "tokens") || strings.Contains(v2, "Answered") {
 		t.Fatalf("v2:\n%s", v2)
@@ -70,16 +61,12 @@ func TestDecideSystemoneLocalErrorsV1AndV2(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, 200, usageReply, tc.adjust)
 			tool := rig.resultTool(t, tc.key)
-			v1, meta := callExtensionTool(t, tool, tools.ResultFormatV1, tc.arguments)
-			if !strings.Contains(v1, "error_code: "+tc.code) {
-				t.Fatalf("v1:\n%s", v1)
-			}
 			v2, v2meta := callExtensionTool(t, tool, tools.ResultFormatV2, tc.arguments)
 			if !strings.HasPrefix(v2, `{"error":"`+tc.code+`","msg":"`) || strings.Contains(v2, `"retry"`) || strings.Contains(v2, "\n\n") {
 				t.Fatalf("v2:\n%s", v2)
 			}
-			if meta == nil || meta.OK || meta.Code != tc.code || v2meta == nil || v2meta.OK || v2meta.Code != tc.code {
-				t.Fatalf("meta %+v / %+v", meta, v2meta)
+			if v2meta == nil || v2meta.OK || v2meta.Code != tc.code {
+				t.Fatalf("meta %+v", v2meta)
 			}
 			if len(rig.requests) != 0 {
 				t.Fatalf("a refused call reached the provider: %d", len(rig.requests))
@@ -111,16 +98,12 @@ func TestDecideSystemoneRequestErrorsV2(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, tc.status, tc.reply, nil)
 			tool := rig.resultTool(t, "k")
-			v1, meta := callExtensionTool(t, tool, tools.ResultFormatV1, oneQuestion)
-			if !strings.Contains(v1, "error_code: "+tc.code) {
-				t.Fatalf("v1:\n%s", v1)
-			}
 			v2, v2meta := callExtensionTool(t, tool, tools.ResultFormatV2, oneQuestion)
 			if !strings.HasPrefix(v2, `{"error":"`+tc.code+`"`) || strings.Contains(v2, `"retry":true`) != tc.retry || !strings.Contains(v2, tc.msg) || strings.Contains(v2, "reason") {
 				t.Fatalf("v2:\n%s", v2)
 			}
-			if meta == nil || meta.OK || meta.Code != tc.code || meta.Status != tc.stat || v2meta == nil || v2meta.Code != tc.code {
-				t.Fatalf("meta %+v / %+v", meta, v2meta)
+			if v2meta == nil || v2meta.OK || v2meta.Code != tc.code || v2meta.Status != tc.stat {
+				t.Fatalf("meta %+v", v2meta)
 			}
 		})
 	}
@@ -138,10 +121,6 @@ func TestDecideSystemoneTransportFailureRetriesAndHidesTheKeyV2(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, usageReply, nil)
 	tool := rig.resultTool(t, "secret-key")
 	rig.server.Close()
-	v1, _ := callExtensionTool(t, tool, tools.ResultFormatV1, oneQuestion)
-	if !strings.Contains(v1, "error_code: request_failed") {
-		t.Fatalf("v1:\n%s", v1)
-	}
 	v2, meta := callExtensionTool(t, tool, tools.ResultFormatV2, oneQuestion)
 	if !strings.HasPrefix(v2, `{"error":"request_failed","msg":"`) || !strings.Contains(v2, `"retry":true`) || strings.Contains(v2, "secret-key") || meta == nil || meta.Code != "request_failed" {
 		t.Fatalf("v2 %q meta %+v", v2, meta)

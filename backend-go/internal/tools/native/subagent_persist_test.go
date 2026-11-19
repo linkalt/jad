@@ -37,17 +37,24 @@ func persistedCatalog(t *testing.T, dir string, launcher SubagentLauncher, keep 
 
 // restoredOutput renders the run a restarted manager holds under id, the way a start call
 // would, or reports it unknown to the owner.
-func restoredOutput(t *testing.T, manager *SubagentManager, owner, id string) string {
+func restoredOutputMeta(t *testing.T, manager *SubagentManager, owner, id string) (string, tools.ToolMeta) {
 	t.Helper()
 	run := manager.get(id, owner)
 	if run == nil {
-		return "error_code: unknown_run"
+		return `{"error":"unknown_run"}` + "\n", tools.ToolMeta{}
 	}
 	run.loadText()
-	out, err := tools.Render(tools.ResultFormatV1, "c", (&subagentTool{}).renderRun("c", run.view(), ""))
+	res := (&subagentTool{}).renderRun("c", run.view(), "")
+	out, err := tools.Render(tools.ResultFormatV2, "c", res)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return out, res.Meta
+}
+
+func restoredOutput(t *testing.T, manager *SubagentManager, owner, id string) string {
+	t.Helper()
+	out, _ := restoredOutputMeta(t, manager, owner, id)
 	return out
 }
 
@@ -136,11 +143,9 @@ func TestSubagentFinishedRunSurvivesARestartAndItsAnswerIsReadFromTheTranscript(
 		t.Error("a restored run must not start a child")
 		return SubagentResult{}, nil
 	}}, 10)
-	output := restoredOutput(t, secondManager, "", id)
-	for _, want := range []string{"Agent explore finished", "the answer is 42", "rounds: 2", "tokens: 321"} {
-		if !strings.Contains(output, want) {
-			t.Errorf("restored run lacks %q:\n%s", want, output)
-		}
+	output, meta := restoredOutputMeta(t, secondManager, "", id)
+	if !meta.OK || meta.Agent != "explore" || meta.Summary != "Agent explore finished" || !strings.Contains(output, "the answer is 42") {
+		t.Errorf("restored run mismatch meta=%+v:\n%s", meta, output)
 	}
 	if strings.Contains(output, "first thoughts") {
 		t.Errorf("a finished run must return its final answer, not an earlier round:\n%s", output)
@@ -179,11 +184,14 @@ func TestSubagentRunThatWasGoingAtARestartIsLostWithItsPartialWork(t *testing.T)
 	defer close(release)
 
 	_, restarted := persistedCatalog(t, root, &fakeLauncher{}, 10)
-	output := restoredOutput(t, restarted, testSessionKey, id)
-	for _, want := range []string{"error_code: subagent_lost", "run: " + id, "partial: true", "found the writer in journal.go", "transcript: " + filepath.Join(transcript, "messages.jsonl")} {
+	output, meta := restoredOutputMeta(t, restarted, testSessionKey, id)
+	for _, want := range []string{`"error":"subagent_lost"`, `"run":"` + id + `"`, "found the writer in journal.go"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("lost run lacks %q:\n%s", want, output)
 		}
+	}
+	if meta.Transcript != filepath.Join(transcript, "messages.jsonl") || strings.Contains(output, transcript) {
+		t.Errorf("lost run transcript mismatch meta=%+v:\n%s", meta, output)
 	}
 	if got := manifestOf(t, root, id).State; got != subagentRunLost {
 		t.Errorf("manifest state after recovery = %q, want lost", got)
@@ -318,8 +326,8 @@ func TestSubagentRestoredRunWithAMissingTranscriptStillAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, second := persistedCatalog(t, root, &fakeLauncher{}, 10)
-	output := restoredOutput(t, second, "", id)
-	if !strings.Contains(output, "finished without an answer") {
+	output, meta := restoredOutputMeta(t, second, "", id)
+	if !strings.Contains(output, `"error":"subagent_empty_result"`) || !strings.Contains(meta.Summary, "finished without an answer") {
 		t.Errorf("a run whose transcript is gone must say it has no answer:\n%s", output)
 	}
 }

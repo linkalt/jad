@@ -147,7 +147,7 @@ func (t *profileEditTool) execute(ctx context.Context, arguments map[string]any,
 	if err != nil {
 		return t.fail(editFailureStatus(err), editFailureCode(err), err.Error())
 	}
-	return t.encode(execution, editedResult(result))
+	return t.encode(editedResult(result))
 }
 
 // readChange fills request with what the arguments ask for: a revert alone, or a patch and own
@@ -290,14 +290,12 @@ func (t *profileEditTool) problem(status tools.Status, code, summary string) *to
 }
 
 // encode is the success: the compact JSON of the change, raw in v1 and the body of the v2 result.
-func (t *profileEditTool) encode(execution tools.ExecutionContext, value any) tools.Result {
+func (t *profileEditTool) encode(value any) tools.Result {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return t.fail(tools.StatusError, "profile_encode_failed", err.Error())
 	}
-	res := tools.Result{Body: string(encoded), Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
-	res.PreRendered = execution.ResultFormat != tools.ResultFormatV2
-	return res
+	return tools.Result{Body: string(encoded), Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
 }
 
 // documentArguments are the document changes of an edit's documents argument (absent: none),

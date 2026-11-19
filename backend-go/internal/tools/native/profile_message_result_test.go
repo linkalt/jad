@@ -128,14 +128,6 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, m1 := callProfileMessageCatalog(t, tool, tools.ResultFormatV1, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
-		if !strings.Contains(v1, "profile: local:app/release/dev/reviewer") || !strings.Contains(v1, "transcript: /host/state/review/messages.jsonl") || !strings.Contains(v1, "model: /host/models/sonnet.json@high") {
-			t.Fatalf("v1 = %s", v1)
-		}
-		if m1 == nil || !m1.OK || m1.State != "done" {
-			t.Fatalf("v1 meta = %+v", m1)
-		}
-
 		v2, m2 := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, body := parseV2HeadAndBody(t, v2)
 		if len(head) != 0 || body != "looks good" {
@@ -158,10 +150,6 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		tool, err := NewProfileMessageTool(settings, profileMessageTargets, messenger, nil)
 		if err != nil {
 			t.Fatal(err)
-		}
-		v1, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV1, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
-		if !strings.Contains(v1, "truncated: true") {
-			t.Fatalf("v1 = %s", v1)
 		}
 		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
@@ -190,10 +178,6 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV1, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
-		if !strings.Contains(v1, "worktree_next:") {
-			t.Fatalf("v1 = %s", v1)
-		}
 		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		wtObj, ok := head["worktree"].(map[string]any)
@@ -221,10 +205,6 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		tool, err := NewProfileMessageTool(settings, profileMessageTargets, messenger, nil)
 		if err != nil {
 			t.Fatal(err)
-		}
-		v1, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV1, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
-		if !strings.Contains(v1, "/host/secret/worktree/dir") {
-			t.Fatalf("v1 = %s", v1)
 		}
 		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
@@ -314,14 +294,6 @@ func TestProfileMessageResultStillWorkingRunningAndQueued(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v1, m1 := callProfileMessageCatalog(t, tool, tools.ResultFormatV1, map[string]any{"profile": "reviewer", "message": "hi", "block_ms": 0}, tools.ExecutionContext{SessionKey: "s1:main"})
-			if !strings.Contains(v1, "state: "+name) || !strings.Contains(v1, "transcript: /host/state/review/messages.jsonl") {
-				t.Fatalf("v1 = %s", v1)
-			}
-			if m1 == nil || !m1.OK || m1.State != name {
-				t.Fatalf("v1 meta = %+v", m1)
-			}
-
 			v2, m2 := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi", "block_ms": 0}, tools.ExecutionContext{SessionKey: "s1:main"})
 			head, body := parseV2HeadAndBody(t, v2)
 			runID, _ := head["run"].(string)
@@ -359,10 +331,6 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV1, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
-		if !strings.Contains(v1, "tools.native.profile_message.max_queued_per_profile") {
-			t.Fatalf("v1 = %s", v1)
-		}
 		v2, m2 := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		if head["error"] != "profile_busy" || head["retry"] != true || head["msg"] != "held by dev/coder; queue full (3)" {
@@ -384,10 +352,6 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		tool, err := NewProfileMessageTool(settings, targets, &fakeMessenger{}, nil)
 		if err != nil {
 			t.Fatal(err)
-		}
-		v1, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV1, map[string]any{"profile": "missing", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
-		if !strings.Contains(v1, "available: ") {
-			t.Fatalf("v1 = %s", v1)
 		}
 		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "missing", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)

@@ -375,34 +375,31 @@ func TestAssembleChildrenBindsResultFormat(t *testing.T) {
 		t.Fatalf("legacy NewSubagentMCP child ResultFormat = %v, want v2", childDefaultLegacy)
 	}
 
-	// Re-assembling with an explicit format binds the child catalogs (and lazily built sandbox-choice variants) to it.
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
-		look, slow := childCatalogMCP(t, "srv", "look"), childCatalogMCP(t, "srv", "slow")
-		set := tools.NewLazySet([]string{"mcp:srv:slow"}, 256, nil)
-		set.Bind([]tools.Tool{look, slow})
-		loadTool, err := NewLoadToolTool(set, 16)
-		if err != nil {
-			t.Fatal(err)
-		}
-		toolsetHooks := eventSettings([]sessionfs.ToolEventHook{eventHook("toolset", "*", "true")}, nil)
-		toolsetMCP := map[string]ToolsetMCP{searchToolset: {Tools: []tools.Tool{childCatalogMCP(t, "zvec", "search")}, Hooks: toolsetHooks}}
-		ownerHooks := eventSettings([]sessionfs.ToolEventHook{eventHook("owner", "*", "true")}, nil)
-		if err := fAssembled.mcp.AssembleChildren(ChildParts{
-			Lazy:         set,
-			LoadTool:     &loadTool,
-			MCP:          NewMCPCopies([]tools.Tool{look, slow}, toolsetMCP, set, ownerHooks, ""),
-			ResultFormat: format,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		_, child, _ := fAssembled.call(t, fAssembled.catalog, `{"task":"x","agent":"nester"}`, 0)
-		if child == nil || child.ResultFormat() != format {
-			t.Fatalf("assembled %s child ResultFormat = %v, want %s", format, child, format)
-		}
-		// Sandbox-choice variant built lazily under s.mu.RLock also inherits the format.
-		_, childChoice, _ := fAssembled.call(t, fAssembled.catalog, `{"task":"x","agent":"nester","sandbox":"reader"}`, 0)
-		if childChoice == nil || childChoice.ResultFormat() != format {
-			t.Fatalf("assembled %s choice child ResultFormat = %v, want %s", format, childChoice, format)
-		}
+	// Re-assembling keeps child catalogs (and lazily built sandbox-choice variants) on the default v2 format.
+	look, slow := childCatalogMCP(t, "srv", "look"), childCatalogMCP(t, "srv", "slow")
+	set := tools.NewLazySet([]string{"mcp:srv:slow"}, 256, nil)
+	set.Bind([]tools.Tool{look, slow})
+	loadTool, err := NewLoadToolTool(set, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsetHooks := eventSettings([]sessionfs.ToolEventHook{eventHook("toolset", "*", "true")}, nil)
+	toolsetMCP := map[string]ToolsetMCP{searchToolset: {Tools: []tools.Tool{childCatalogMCP(t, "zvec", "search")}, Hooks: toolsetHooks}}
+	ownerHooks := eventSettings([]sessionfs.ToolEventHook{eventHook("owner", "*", "true")}, nil)
+	if err := fAssembled.mcp.AssembleChildren(ChildParts{
+		Lazy:     set,
+		LoadTool: &loadTool,
+		MCP:      NewMCPCopies([]tools.Tool{look, slow}, toolsetMCP, set, ownerHooks, ""),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, child, _ := fAssembled.call(t, fAssembled.catalog, `{"task":"x","agent":"nester"}`, 0)
+	if child == nil || child.ResultFormat() != tools.ResultFormatV2 {
+		t.Fatalf("assembled child ResultFormat = %v, want v2", child)
+	}
+	// Sandbox-choice variant built lazily under s.mu.RLock also uses v2.
+	_, childChoice, _ := fAssembled.call(t, fAssembled.catalog, `{"task":"x","agent":"nester","sandbox":"reader"}`, 0)
+	if childChoice == nil || childChoice.ResultFormat() != tools.ResultFormatV2 {
+		t.Fatalf("assembled choice child ResultFormat = %v, want v2", childChoice)
 	}
 }

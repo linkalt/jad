@@ -79,12 +79,6 @@ func callAsyncV2(t *testing.T, tool tools.Tool, owner string, arguments map[stri
 	return callAsyncFormat(t, tool, tools.ResultFormatV2, owner, arguments)
 }
 
-// callAsyncV1 is callAsync under the v1 result format, whatever the package default is.
-func callAsyncV1(t *testing.T, tool tools.Tool, owner string, arguments map[string]any) string {
-	t.Helper()
-	return callAsyncFormat(t, tool, tools.ResultFormatV1, owner, arguments)
-}
-
 func callAsyncFormat(t *testing.T, tool tools.Tool, format tools.ResultFormat, owner string, arguments map[string]any) string {
 	t.Helper()
 	if tool.NormalizeArguments != nil {

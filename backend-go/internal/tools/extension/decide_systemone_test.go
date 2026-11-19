@@ -67,8 +67,7 @@ func newDecideSystemoneRig(t *testing.T, status int, reply string, adjust func(*
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This file asserts the v1 envelope text; v2 is covered by decide_systemone_result_test.go.
-	rig.catalog = catalog.WithResultFormat(tools.ResultFormatV1)
+	rig.catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	return rig
 }
 
@@ -109,7 +108,7 @@ const mixedQuestions = `{"input":"I was charged twice.","questions":[
 func TestDecideSystemoneRequestAndAnswers(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, openRouterReply, nil)
 	output := rig.call(t, mixedQuestions)
-	if !strings.Contains(output, `"status":"ok"`) || !strings.Contains(output, "Answered 3 questions") {
+	if !strings.HasPrefix(output, "{}\n{\"answers\":") {
 		t.Fatalf("not ok:\n%s", output)
 	}
 	if len(rig.requests) != 1 {
@@ -179,7 +178,7 @@ func TestDecideSystemoneSmallestCallAndNormalizedArguments(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, `{"answers":{"q1":{"type":"noul","noul":1},"q2":{"type":"noul","noul":0}}}`, nil)
 	// No name, no type; "NOUL" and padding are repaired instead of rejected.
 	output := rig.call(t, `{"input":"x","questions":[{"instructions":"  Is it x?  "},{"type":" NOUL ","instructions":"Is it y?"}]}`)
-	if !strings.Contains(output, `"status":"ok"`) {
+	if !strings.HasPrefix(output, "{}\n") {
 		t.Fatalf("not ok:\n%s", output)
 	}
 	questions := rig.requests[0].Body["questions"].(map[string]any)
@@ -211,7 +210,11 @@ func TestDecideSystemoneRefusesBadQuestionsBeforeAnyRequest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// The summary is JSON, so a quote in it is escaped.
 			output := strings.ReplaceAll(rig.call(t, tc.arguments), `\"`, `"`)
-			if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, tc.want) {
+			want := tc.want
+			if want == "schema" {
+				want = `"error":"validation_failed"`
+			}
+			if !strings.Contains(output, want) {
 				t.Fatalf("want invalid_input containing %q, got:\n%s", tc.want, output)
 			}
 		})
@@ -231,7 +234,7 @@ func TestDecideSystemoneSchemaRejectsMissingParts(t *testing.T) {
 		"unknown type":    `{"input":"x","questions":[{"type":"rank","instructions":"?"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if output := rig.call(t, arguments); !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, "schema") {
+			if output := rig.call(t, arguments); !strings.Contains(output, `"error":"validation_failed"`) {
 				t.Fatalf("want a schema error, got:\n%s", output)
 			}
 		})
@@ -255,7 +258,7 @@ func TestDecideSystemoneReportsProviderFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, tc.status, tc.reply, nil)
 			output := rig.call(t, call)
-			if !strings.Contains(output, `"status":"`+tc.state+`"`) || !strings.Contains(output, `error_code: `+tc.code) {
+			if !strings.Contains(output, `"error":"`+tc.code+`"`) {
 				t.Fatalf("want %s/%s, got:\n%s", tc.state, tc.code, output)
 			}
 		})
@@ -266,14 +269,13 @@ func TestDecideSystemoneErrorTextIsOneBoundedLineAndNeverHoldsTheKey(t *testing.
 	long := `{"error":{"message":"` + strings.Repeat("line one\\n", 200) + `"}}`
 	rig := newDecideSystemoneRig(t, 400, long, nil)
 	output := rig.call(t, `{"input":"x","questions":[{"instructions":"?"}]}`)
-	reason := ""
-	for _, line := range strings.Split(output, "\n") {
-		if strings.HasPrefix(line, "reason: ") {
-			reason = line
-		}
+	var head map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(output)), &head); err != nil {
+		t.Fatalf("invalid v2 error head %q: %v", output, err)
 	}
-	if reason == "" || len(reason) > 420 || !strings.HasSuffix(reason, "...") {
-		t.Fatalf("reason = %q (%d bytes)", reason, len(reason))
+	msg, _ := head["msg"].(string)
+	if msg == "" || len(msg) > 430 || !strings.HasSuffix(msg, "...") {
+		t.Fatalf("msg = %q (%d bytes)", msg, len(msg))
 	}
 	if strings.Contains(output, "secret-key") {
 		t.Fatal("the API key leaked into the result")
@@ -297,7 +299,7 @@ func TestDecideSystemoneErrorTextRedactsAKeyAcrossTheCut(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, 400, reply, nil)
 			output := rig.call(t, `{"input":"x","questions":[{"instructions":"?"}]}`)
-			if !strings.Contains(output, "error_code: request_rejected") {
+			if !strings.Contains(output, `"error":"request_rejected"`) {
 				t.Fatalf("want a rejected request, got:\n%s", output)
 			}
 			for prefix := 4; prefix <= len(key); prefix++ {
@@ -315,7 +317,7 @@ func TestDecideSystemoneErrorTextRedactsAKeyAcrossTheCut(t *testing.T) {
 func TestDecideSystemoneRefusesAnOversizedResponse(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, `{"answers":{},"pad":"`+strings.Repeat("x", 5000)+`"}`, nil)
 	output := rig.call(t, `{"input":"x","questions":[{"instructions":"?"}]}`)
-	if !strings.Contains(output, "error_code: bad_response") || !strings.Contains(output, "larger than 4096 bytes") {
+	if !strings.Contains(output, `"error":"bad_response"`) || !strings.Contains(output, "larger than 4096 bytes") {
 		t.Fatalf("got:\n%s", output)
 	}
 }
@@ -323,7 +325,7 @@ func TestDecideSystemoneRefusesAnOversizedResponse(t *testing.T) {
 func TestDecideSystemoneMissingKeyDoesNotCallTheProvider(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, openRouterReply, func(s *sessionfs.ExtensionDecideSystemoneSettings) { s.APIKeyEnv = "UNSET_KEY" })
 	output := rig.call(t, `{"input":"x","questions":[{"instructions":"?"}]}`)
-	if !strings.Contains(output, "error_code: api_key_missing") || !strings.Contains(output, "UNSET_KEY") || len(rig.requests) != 0 {
+	if !strings.Contains(output, `"error":"api_key_missing"`) || !strings.Contains(output, "UNSET_KEY") || len(rig.requests) != 0 {
 		t.Fatalf("requests %d:\n%s", len(rig.requests), output)
 	}
 }
@@ -342,10 +344,10 @@ func TestDecideSystemoneTimeoutStopsASlowProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV1)
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	started := time.Now()
 	output := executeCatalogCall(t, catalog, "decide_systemone", `{"input":"x","questions":[{"instructions":"?"}]}`)
-	if !strings.Contains(output, "error_code: timeout") || time.Since(started) > 2*time.Second {
+	if !strings.Contains(output, `"error":"timeout"`) || time.Since(started) > 2*time.Second {
 		t.Fatalf("after %v:\n%s", time.Since(started), output)
 	}
 }
@@ -367,7 +369,7 @@ func TestDecideSystemoneDoesNotFollowARedirectWithTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := executeResultV1(tool, context.Background(), map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
+	output, err := executeResultV2(tool, context.Background(), map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
 	if err != nil || reached || leaked != "" || !strings.Contains(output, "HTTP 307") {
 		t.Fatalf("reached %v, leaked %q, err %v:\n%s", reached, leaked, err, output)
 	}
@@ -381,8 +383,8 @@ func TestDecideSystemoneCancelledCall(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	output, err := executeResultV1(tool, ctx, map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
-	if err != nil || !strings.Contains(output, "error_code: cancelled") {
+	output, err := executeResultV2(tool, ctx, map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
+	if err != nil || !strings.Contains(output, `"error":"cancelled"`) {
 		t.Fatalf("err %v:\n%s", err, output)
 	}
 }
@@ -557,7 +559,7 @@ func TestDecideSystemoneOneMalformedAnswerDoesNotDiscardTheOthers(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, 200, tc.reply, nil)
 			output := rig.call(t, arguments)
-			if !strings.Contains(output, `"status":"ok"`) {
+			if !strings.HasPrefix(output, "{}\n") {
 				t.Fatalf("one odd field failed the whole call:\n%s", output)
 			}
 			answers := decideSystemoneContent(t, output)["answers"].([]any)
@@ -578,7 +580,7 @@ func TestDecideSystemoneInputIsAnArrayOfTextAndJSONParts(t *testing.T) {
 	const mixed = `{"input":["Customer complains.",{"type":"text","text":"Second note."},{"type":"json","value":{"charged":20,"expected":10,"tag":"<b>&"}}],` + predicateQuestion + `}`
 	t.Run("openrouter sends the parts as a list, JSON as itself", func(t *testing.T) {
 		rig := newDecideSystemoneRig(t, 200, decideSystemoneOKReply(), nil)
-		if output := rig.call(t, mixed); !strings.Contains(output, `"status":"ok"`) {
+		if output := rig.call(t, mixed); !strings.HasPrefix(output, "{}\n") {
 			t.Fatalf("not ok:\n%s", output)
 		}
 		state, ok := rig.requests[0].Body["state"].([]any)
@@ -611,7 +613,7 @@ func TestDecideSystemoneInputAcceptsABareStringOrOnePartButTheSchemaStaysAnArray
 		t.Run(name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, 200, decideSystemoneOKReply(), nil)
 			output := rig.call(t, `{"input":`+input+`,`+predicateQuestion+`}`)
-			if !strings.Contains(output, `"status":"ok"`) || rig.requests[0].Body["state"] != "Just text." {
+			if !strings.HasPrefix(output, "{}\n") || rig.requests[0].Body["state"] != "Just text." {
 				t.Fatalf("state = %#v\n%s", rig.requests[0].Body["state"], output)
 			}
 		})
@@ -647,7 +649,11 @@ func TestDecideSystemoneRefusesInputsItCannotSend(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			output := rig.call(t, `{"input":`+tc.input+`,`+predicateQuestion+`}`)
-			if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, tc.want) {
+			want := tc.want
+			if want == "schema" {
+				want = `"error":"validation_failed"`
+			}
+			if !strings.Contains(output, want) {
 				t.Fatalf("want invalid_input containing %q, got:\n%s", tc.want, output)
 			}
 		})
@@ -661,7 +667,7 @@ func TestDecideSystemoneAcceptsEveryKindOfJSONValue(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, decideSystemoneOKReply(), nil)
 	for name, value := range map[string]string{"object": `{"a":1}`, "array": `[1,"two",null]`, "string": `"text"`, "number": `3.5`, "false": `false`, "zero": `0`, "empty object": `{}`} {
 		output := rig.call(t, `{"input":[{"type":"json","value":`+value+`}],`+predicateQuestion+`}`)
-		if !strings.Contains(output, `"status":"ok"`) {
+		if !strings.HasPrefix(output, "{}\n") {
 			t.Errorf("%s value refused:\n%s", name, output)
 		}
 	}
@@ -677,11 +683,11 @@ func TestDecideSystemoneInputLimitCountsAllPartsAndTheJSONAsSent(t *testing.T) {
 	// max_input_bytes covers the input parts and the questions together.
 	rig := newDecideSystemoneRig(t, 200, decideSystemoneOKReply(), func(s *sessionfs.ExtensionDecideSystemoneSettings) { s.MaxInputBytes = 20 + questionBytes })
 	// 10 text bytes + 10 bytes of compact JSON ({"a":"xxxx"} is 12) stay near the limit.
-	if output := rig.call(t, `{"input":["0123456789",{"type":"json","value":{"a":"xx"}}],`+predicateQuestion+`}`); !strings.Contains(output, `"status":"ok"`) {
+	if output := rig.call(t, `{"input":["0123456789",{"type":"json","value":{"a":"xx"}}],`+predicateQuestion+`}`); !strings.HasPrefix(output, "{}\n") {
 		t.Fatalf("input at the limit refused:\n%s", output)
 	}
 	output := rig.call(t, `{"input":["0123456789",{"type":"json","value":{"a":"xxxx"}}],`+predicateQuestion+`}`)
-	if !strings.Contains(output, "error_code: input_too_large") || !strings.Contains(output, "The request is 63 bytes (22 input, 41 questions); max_input_bytes is 61") {
+	if !strings.Contains(output, `"error":"input_too_large"`) || !strings.Contains(output, "The request is 63 bytes (22 input, 41 questions); max_input_bytes is 61") {
 		t.Fatalf("got:\n%s", output)
 	}
 	if len(rig.requests) != 1 {
@@ -689,7 +695,7 @@ func TestDecideSystemoneInputLimitCountsAllPartsAndTheJSONAsSent(t *testing.T) {
 	}
 	// Whitespace inside a JSON value is not counted: it is sent compact.
 	output = rig.call(t, "{\"input\":[{\"type\":\"json\",\"value\":{\"a\" :   \"xx\"   }}],"+predicateQuestion+"}")
-	if !strings.Contains(output, `"status":"ok"`) {
+	if !strings.HasPrefix(output, "{}\n") {
 		t.Fatalf("got:\n%s", output)
 	}
 }
@@ -727,7 +733,7 @@ func TestDecideSystemoneUsesTheConfiguredPathForTheTypeSafeAPI(t *testing.T) {
 	})
 	output := rig.call(t, `{"input":"x",`+predicateQuestion+`}`)
 	request := rig.requests[0]
-	if !strings.Contains(output, `"status":"ok"`) || request.Path != "/v1/systemone" || request.Authorization != "Bearer secret-key" || request.Body["model"] != "jev-latest" {
+	if !strings.HasPrefix(output, "{}\n") || request.Path != "/v1/systemone" || request.Authorization != "Bearer secret-key" || request.Body["model"] != "jev-latest" {
 		t.Fatalf("request = %+v\n%s", request, output)
 	}
 }
@@ -736,7 +742,7 @@ func TestDecideSystemoneReportsA422DetailWithItsLocation(t *testing.T) {
 	reply := `{"detail":[{"loc":["body","questions","q1","criteria"],"msg":"Field required","type":"missing"},{"loc":["body","state"],"msg":"Input should be a valid string","type":"string_type"}]}`
 	rig := newDecideSystemoneRig(t, 422, reply, nil)
 	output := rig.call(t, `{"input":"x",`+predicateQuestion+`}`)
-	if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, "error_code: request_rejected") ||
+	if !strings.Contains(output, `"error":"request_rejected"`) ||
 		!strings.Contains(output, "body.questions.q1.criteria: Field required; body.state: Input should be a valid string") {
 		t.Fatalf("got:\n%s", output)
 	}
@@ -746,12 +752,10 @@ func TestDecideSystemoneReportsA422DetailWithItsLocation(t *testing.T) {
 	}
 	rig = newDecideSystemoneRig(t, 422, `{"detail":[`+strings.Join(items, ",")+`]}`, nil)
 	output = rig.call(t, `{"input":"x",`+predicateQuestion+`}`)
-	bounded := false
-	for _, line := range strings.Split(output, "\n") {
-		if strings.HasPrefix(line, "reason: ") {
-			bounded = len(line) <= 420 && strings.HasSuffix(line, "...")
-		}
-	}
+	var head map[string]any
+	_ = json.Unmarshal([]byte(strings.TrimSpace(output)), &head)
+	msg, _ := head["msg"].(string)
+	bounded := msg != "" && len(msg) <= 430 && strings.HasSuffix(msg, "...")
 	if !bounded {
 		t.Fatalf("reason not bounded to one line:\n%s", output)
 	}
@@ -856,7 +860,7 @@ func TestDecideSystemoneRefusesQuestionsPastTheByteBudget(t *testing.T) {
 	// The rig's limit is 1000 bytes.
 	longInstruction := `{"input":"x","questions":[{"name":"q1","instructions":"` + strings.Repeat("i", 2000) + `"}]}`
 	output := rig.call(t, longInstruction)
-	if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, "error_code: input_too_large") {
+	if !strings.Contains(output, `"error":"input_too_large"`) {
 		t.Fatalf("a long instruction was not refused:\n%s", output)
 	}
 	if !strings.Contains(output, "max_input_bytes is 1000") {
@@ -869,7 +873,7 @@ func TestDecideSystemoneRefusesQuestionsPastTheByteBudget(t *testing.T) {
 		options = append(options, `"option `+strconv.Itoa(index)+` `+strings.Repeat("o", 40)+`"`)
 	}
 	longOptions := `{"input":"x","questions":[{"name":"q1","instructions":"?","choices":[` + strings.Join(options, ",") + `]}]}`
-	if output := rig.call(t, longOptions); !strings.Contains(output, "error_code: input_too_large") {
+	if output := rig.call(t, longOptions); !strings.Contains(output, `"error":"input_too_large"`) {
 		t.Fatalf("40 long options were not refused:\n%s", output)
 	}
 	if len(rig.requests) != 0 {
@@ -877,7 +881,7 @@ func TestDecideSystemoneRefusesQuestionsPastTheByteBudget(t *testing.T) {
 	}
 	// A question that fits still goes out, and the budget counts what is sent.
 	output = rig.call(t, `{"input":"x","questions":[{"name":"q1","instructions":"`+strings.Repeat("i", 400)+`"}]}`)
-	if !strings.Contains(output, `"status":"ok"`) {
+	if !strings.HasPrefix(output, "{}\n") {
 		t.Fatalf("a question that fits was refused:\n%s", output)
 	}
 	if len(rig.requests) != 1 || !strings.Contains(string(rig.requests[0].Raw), strings.Repeat("i", 400)) {
@@ -933,10 +937,8 @@ func TestDecideSystemoneMetadata(t *testing.T) {
 			t.Run(path+"/"+tc.name, func(t *testing.T) {
 				rig := newDecideSystemoneRig(t, 200, `{"answers":{"q1":{"type":"noul","noul":0.5}}`+tc.metadata+`}`, func(s *sessionfs.ExtensionDecideSystemoneSettings) { s.Path = path })
 				output := rig.call(t, `{"input":"x","questions":[{"instructions":"?"}]}`)
-				start := strings.Index(output, "--- INFORMATION ---\n")
-				end := strings.Index(output, "\n\n--- CONTENT")
-				if start < 0 || end < 0 || output[start+len("--- INFORMATION ---\n"):end] != tc.information {
-					t.Fatalf("metadata mismatch: %s", output)
+				if !strings.HasPrefix(output, "{}\n{\"answers\":") || strings.Contains(output, "tokens") {
+					t.Fatalf("unexpected v2 metadata output: %s", output)
 				}
 				if !strings.Contains(output, `"probability":0.5`) {
 					t.Fatalf("lost answer: %s", output)
@@ -1078,7 +1080,7 @@ func TestDecideSystemoneLegend(t *testing.T) {
 				if tc.want != "" {
 					legendCount = 1
 				}
-				if !strings.Contains(output, want) || strings.Count(output, `"legend"`) != legendCount || !strings.Contains(output, `{"name":"billing","type":"predicate","probability":0.5}`) || !strings.Contains(output, `{"name":"team","type":"choice","choice":"billing"}`) || !strings.Contains(output, `"status":"ok"`) {
+				if !strings.Contains(output, want) || strings.Count(output, `"legend"`) != legendCount || !strings.Contains(output, `{"name":"billing","type":"predicate","probability":0.5}`) || !strings.Contains(output, `{"name":"team","type":"choice","choice":"billing"}`) || !strings.HasPrefix(output, "{}\n") {
 					t.Fatalf("unexpected rendered envelope/content:\n%s\nwant %s", output, want)
 				}
 			})
@@ -1130,12 +1132,12 @@ func TestDecideSystemoneOptionCounts(t *testing.T) {
 						output := rig.call(t, string(arguments))
 						if count > maximum {
 							want := `question "bounded" has ` + strconv.Itoa(count) + " " + noun + "; the maximum is " + strconv.Itoa(maximum)
-							if len(rig.requests) != 0 || !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, "error_code: invalid_question") || !strings.Contains(strings.ReplaceAll(output, `\"`, `"`), want) {
+							if len(rig.requests) != 0 || !strings.Contains(output, `"error":"invalid_question"`) || !strings.Contains(strings.ReplaceAll(output, `\"`, `"`), want) {
 								t.Fatalf("not locally refused: %s; requests %d", output, len(rig.requests))
 							}
 							return
 						}
-						if len(rig.requests) != 1 || !strings.Contains(output, `"status":"ok"`) {
+						if len(rig.requests) != 1 || !strings.HasPrefix(output, "{}\n") {
 							t.Fatalf("boundary refused: %s", output)
 						}
 						wire := rig.requests[0].Body["questions"].(map[string]any)["bounded"].(map[string]any)
@@ -1173,7 +1175,7 @@ func TestDecideSystemoneForwardsInputsTheProviderLimitsAndReportsItsRefusal(t *t
 			if len(rig.requests) != 1 || !strings.Contains(string(rig.requests[0].Raw), tc.state) {
 				t.Fatalf("the input was not forwarded as given: %d requests", len(rig.requests))
 			}
-			if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, "error_code: request_rejected") || !strings.Contains(output, "The request was rejected") {
+			if !strings.Contains(output, `"error":"request_rejected"`) || !strings.Contains(output, "The request was rejected") {
 				t.Fatalf("the provider's refusal was not reported:\n%s", output)
 			}
 		})
@@ -1201,7 +1203,7 @@ func TestDecideSystemoneMapsEveryDocumentedStatus(t *testing.T) {
 			t.Run(strconv.Itoa(tc.status)+path, func(t *testing.T) {
 				rig := newDecideSystemoneRig(t, tc.status, `{"error":{"message":"refused"}}`, func(s *sessionfs.ExtensionDecideSystemoneSettings) { s.Path = path })
 				output := rig.call(t, `{"input":"x","questions":[{"instructions":"?"}]}`)
-				if !strings.Contains(output, `"status":"`+tc.state+`"`) || !strings.Contains(output, "error_code: "+tc.code) || !strings.Contains(output, "The provider answered HTTP "+strconv.Itoa(tc.status)) || !strings.Contains(output, "refused") {
+				if !strings.Contains(output, `"error":"`+tc.code+`"`) || !strings.Contains(output, "HTTP "+strconv.Itoa(tc.status)) || !strings.Contains(output, "refused") {
 					t.Fatalf("HTTP %d: want %s/%s, got:\n%s", tc.status, tc.state, tc.code, output)
 				}
 			})

@@ -241,11 +241,10 @@ func NewAssembledSubagentMCP(hooks sessionfs.HooksSettings, apiKeyEnv string) *S
 // none), the loader of an isolated run's MCP servers, and the build's MCP copies, the same ones the
 // owner's catalog holds.
 type ChildParts struct {
-	Lazy         *tools.LazySet
-	LoadTool     *tools.Tool
-	RunMCP       RunMCPLoader
-	MCP          MCPCopies
-	ResultFormat tools.ResultFormat
+	Lazy     *tools.LazySet
+	LoadTool *tools.Tool
+	RunMCP   RunMCPLoader
+	MCP      MCPCopies
 }
 
 // AssembleChildren gives the subagent tool every part its children's catalogs depend on and then
@@ -261,7 +260,7 @@ func (m *SubagentMCP) AssembleChildren(parts ChildParts) error {
 	s := m.tool
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lazy, s.loadTool, s.runMCP, s.resultFormat = parts.Lazy, parts.LoadTool, parts.RunMCP, parts.ResultFormat
+	s.lazy, s.loadTool, s.runMCP = parts.Lazy, parts.LoadTool, parts.RunMCP
 	return s.bindMCPLocked(parts.MCP)
 }
 
@@ -410,8 +409,6 @@ type subagentTool struct {
 	// runMCP starts the stdio MCP servers of an isolated run's own (SubagentMCP.SetRunMCP); nil
 	// leaves every run on the session's servers. Guarded by mu.
 	runMCP RunMCPLoader
-	// resultFormat is the session's configured tool result format, bound by AssembleChildren. Guarded by mu.
-	resultFormat tools.ResultFormat
 }
 
 // NewSubagentTool builds the subagent tool over the already built tools of the same
@@ -960,27 +957,14 @@ func renderSubagentList(agents []subagentAgent, maxBytes int64, settings session
 		lines = append(lines, line)
 	}
 	text, cut := cutUTF8(strings.Join(lines, "\n"), maxBytes)
-	information := []tools.Information{{Key: "agents", Value: len(agents)}}
 	var head []tools.Information
 	if cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
 		head = []tools.Information{{Key: "cut", Value: true}}
-	}
-	plural := "s"
-	if len(agents) == 1 {
-		plural = ""
-	}
-	v1 := tools.ResultOptions{
-		Status:      tools.StatusOK,
-		Summary:     fmt.Sprintf("%d agent%s available", len(agents), plural),
-		Information: information,
-		Content:     &tools.Content{Encoding: "utf8", Text: text},
 	}
 	return tools.Result{
 		Head: head,
 		Body: text,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1,
 	}
 }
 

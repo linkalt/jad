@@ -56,7 +56,7 @@ func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.Exe
 	if err != nil {
 		return t.fail(tools.StatusError, "remote_failed", err.Error())
 	}
-	return t.respond(execution, profileInfoRemote{Path: path, Summary: output})
+	return t.respond(profileInfoRemote{Path: path, Summary: output})
 }
 
 // remoteUnavailable is the error of a remote that could not be reached or used; trying again may work.

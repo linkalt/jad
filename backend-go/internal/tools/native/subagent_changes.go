@@ -35,23 +35,6 @@ func (r *subagentRun) recordChange(path, action string, max int, maxBytes int64)
 	r.store.save(r)
 }
 
-// changedInformation lists the files the child changed. It says
-// nothing for a run that is not allowed to change files, and for one that changed
-// none it says so, because "none" is also an answer.
-func changedInformation(run subagentRunView) []tools.Information {
-	information := append(changedFilesInformation(run), worktreeInformation(run)...)
-	if run.note != "" {
-		information = append(information, tools.Information{Key: "background_note", Value: run.note})
-	}
-	if run.configNote != "" {
-		information = append(information, tools.Information{Key: "config_note", Value: run.configNote})
-	}
-	if run.processesStopped > 0 {
-		information = append(information, tools.Information{Key: "stopped_processes", Value: run.processesStopped})
-	}
-	return information
-}
-
 func subagentRunOutcomeHead(run subagentRunView) []tools.Information {
 	var head []tools.Information
 	if len(run.files) > 0 {
@@ -77,20 +60,6 @@ func subagentRunOutcomeHead(run subagentRunView) []tools.Information {
 		head = append(head, tools.Information{Key: "stopped_processes", Value: run.processesStopped})
 	}
 	return head
-}
-
-func changedFilesInformation(run subagentRunView) []tools.Information {
-	if !run.tracked {
-		return nil
-	}
-	if len(run.files) == 0 && run.filesOmitted == 0 {
-		return []tools.Information{{Key: "written_files", Value: "none (exec's changes are listed only with hooks.shell_changes scan)"}}
-	}
-	information := []tools.Information{{Key: "written_files", Value: filesValue(run.files)}}
-	if run.filesOmitted > 0 {
-		information = append(information, tools.Information{Key: "written_files_omitted", Value: run.filesOmitted})
-	}
-	return information
 }
 
 // changedFilesText is the changed-file list of a run as one line, and the worktree branch

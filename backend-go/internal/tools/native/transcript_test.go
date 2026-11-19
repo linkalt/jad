@@ -88,7 +88,7 @@ func runTranscript(t *testing.T, settings sessionfs.NativeTranscriptSettings, pa
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
+	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func threeTurns(t *testing.T) string {
 
 func TestTranscriptListsTheWholeTranscriptOldestStepFirstByDefault(t *testing.T) {
 	out := runTranscript(t, transcriptTestSettings(), threeTurns(t), map[string]any{})
-	if !strings.Contains(out, "turns 1-3; the transcript holds turns 1-3; oldest step first in the page") {
+	if !strings.Contains(out, `"holds":"1-3"`) {
 		t.Errorf("header: %s", out)
 	}
 	want := []string{"1.0 user", "1.2 call read", "1.3 assistant", "2.0 user", "2.1 assistant", "3.0 user", "3.1 assistant"}
@@ -195,7 +195,7 @@ func TestTranscriptNumbersACompactedTranscriptByItsSessionTurnAndSaysSo(t *testi
 	path := filepath.Join(t.TempDir(), "messages.jsonl")
 	writeTestTranscript(t, path, userLine("kept"), answerLine(41, 1, textItem("kept answer")))
 	out := runTranscript(t, transcriptTestSettings(), path, map[string]any{})
-	if !strings.Contains(out, "41.0 user: kept") || !strings.Contains(out, "compacted") || !strings.Contains(out, "turns 41-41; the transcript holds turns 41-41") {
+	if !strings.Contains(out, "41.0 user: kept") || !strings.Contains(out, `"older":{"source":"backup"}`) || !strings.Contains(out, `"holds":"41-41"`) {
 		t.Fatalf("out = %s", out)
 	}
 	if out := runTranscript(t, transcriptTestSettings(), path, map[string]any{"turns": "41"}); !strings.Contains(out, "kept answer") {
@@ -223,12 +223,16 @@ func TestTranscriptCutsLongPreviewsAndValuesInTheMiddleAndHidesDataURLs(t *testi
 }
 
 func cursorOf(out string) string {
-	_, rest, ok := strings.Cut(out, "cursor: ")
-	if !ok {
+	headLine, _, _ := strings.Cut(out, "\n")
+	var head struct {
+		Next *struct {
+			Cursor string `json:"cursor"`
+		} `json:"next"`
+	}
+	if json.Unmarshal([]byte(headLine), &head) != nil || head.Next == nil {
 		return ""
 	}
-	cursor, _, _ := strings.Cut(rest, "\n")
-	return strings.TrimSpace(cursor)
+	return head.Next.Cursor
 }
 
 func TestTranscriptPagesWithACursorWithoutLosingOrRepeatingAnEntry(t *testing.T) {
@@ -294,7 +298,7 @@ func TestTranscriptCursorIsStaleAfterACompactionOrReset(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out := runTranscript(t, settings, path, map[string]any{"cursor": cursor}); !strings.Contains(out, "transcript is empty") && !strings.Contains(out, "cursor_stale") {
+	if out := runTranscript(t, settings, path, map[string]any{"cursor": cursor}); out != "{}\n" && !strings.Contains(out, "cursor_stale") {
 		t.Fatalf("reset: %s", out)
 	}
 }
@@ -441,7 +445,7 @@ func TestTranscriptRefusesAChildWhenAllowChildrenIsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := tool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "c1", AgentDepth: 1})
-	out, _ := tools.Render(tools.ResultFormatV1, "c1", res)
+	out, _ := tools.Render(tools.ResultFormatV2, "c1", res)
 	if err != nil || !strings.Contains(out, "transcript_children_denied") {
 		t.Fatalf("out = %q, err = %v", out, err)
 	}
@@ -528,7 +532,7 @@ func TestTranscriptReadsTheBackupAndAKeepsItsCursorOnIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := tools.Render(tools.ResultFormatV1, "c", res)
+		out, err := tools.Render(tools.ResultFormatV2, "c", res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -555,7 +559,7 @@ func TestTranscriptBackupMissingSaysSo(t *testing.T) {
 	path := threeTurns(t)
 	tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: path, Backup: path + ".none"}, nil, nil)
 	res, _ := tool.ExecuteResult(t.Context(), map[string]any{"source": "backup"}, tools.ExecutionContext{CallID: "c"})
-	out, _ := tools.Render(tools.ResultFormatV1, "c", res)
+	out, _ := tools.Render(tools.ResultFormatV2, "c", res)
 	if !strings.Contains(out, "no_transcript") || !strings.Contains(out, "backup") {
 		t.Fatalf("out = %s", out)
 	}

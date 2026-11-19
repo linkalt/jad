@@ -16,20 +16,33 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// latestBlocksOf decodes the latest line of an async response.
+// latestBlocksOf decodes the == <id> latest blocks of a v2 async response body.
 func latestBlocksOf(t *testing.T, out string) []latestBlock {
 	t.Helper()
-	_, block, _ := strings.Cut(out, "--- INFORMATION ---\n")
-	for _, line := range strings.Split(block, "\n") {
-		if strings.HasPrefix(line, "latest: [") {
-			var blocks []latestBlock
-			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "latest: ")), &blocks); err != nil {
-				t.Fatalf("latest line: %v\n%s", err, line)
+	_, body, hasBody := strings.Cut(out, "\n")
+	if !hasBody || body == "" {
+		return nil
+	}
+	var blocks []latestBlock
+	lines := strings.Split(body, "\n")
+	for i := 0; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "== ") && strings.HasSuffix(lines[i], " latest") {
+			id := strings.TrimSuffix(strings.TrimPrefix(lines[i], "== "), " latest")
+			var textLines []string
+			for i++; i < len(lines); i++ {
+				if strings.HasPrefix(lines[i], "== ") {
+					i--
+					break
+				}
+				textLines = append(textLines, lines[i])
 			}
-			return blocks
+			if i < len(lines)-1 && len(textLines) > 0 && textLines[len(textLines)-1] == "" {
+				textLines = textLines[:len(textLines)-1]
+			}
+			blocks = append(blocks, latestBlock{ID: id, Text: strings.Join(textLines, "\n")})
 		}
 	}
-	return nil
+	return blocks
 }
 
 func latestTextOf(t *testing.T, out, id string) string {
@@ -70,7 +83,7 @@ func newLatestFixtureOn(t *testing.T, f execAsyncFixture) latestFixture {
 		t.Fatal(err)
 	}
 	f.exec = execTool
-	return latestFixture{f.v1()}
+	return latestFixture{f.v2()}
 }
 
 // start runs command and returns the id of its handle.
@@ -160,7 +173,8 @@ func TestLatestStartToolReturnsTheBlockAndWaitContinuesFromIt(t *testing.T) {
 	f := newShortBlockLatestFixture(t)
 	out := f.run(t, "s1", `{"lang":"bash","code":"echo early; sleep 30","block_ms":300}`)
 	id := execRunIDOf(t, out)
-	if !strings.Contains(execField(out, "latest"), "early") {
+	_, latest, _ := strings.Cut(out, "\n")
+	if !strings.Contains(latest, "early") {
 		t.Fatalf("the still-running start result lacks the latest block:\n%s", out)
 	}
 	if later := latestTextOf(t, f.status(t, id), id); strings.Contains(later, "early") || !strings.Contains(later, "no new output") {
@@ -177,7 +191,7 @@ func TestLatestOfSeveralHandlesInOneWaitAndFinishedOnesAreUnchanged(t *testing.T
 	f.waitForOutput(t, a, "from-a")
 	f.waitForOutput(t, b, "from-b")
 	out := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("5000")})
-	if !strings.Contains(out, done) || !strings.Contains(out, "finished-text") || !strings.Contains(out, `"state":"done"`) {
+	if !strings.Contains(out, "== "+done+" done") || !strings.Contains(out, "finished-text") {
 		t.Fatalf("the finished handle must come back in full:\n%s", out)
 	}
 	blocks := latestBlocksOf(t, out)
@@ -246,10 +260,11 @@ func (d *fakeLatestDriver) latest(id string, _ latestInfo, prev any, _ asyncmgr.
 }
 
 func TestLatestForExecAndToolSmithHandles(t *testing.T) {
-	f := newShortBlockExecFixture(t).v1()
+	f := newShortBlockExecFixture(t).v2()
 	started := f.run(t, "s1", `{"code":"echo exec-early; sleep 30","block_ms":400}`)
 	id := execRunIDOf(t, started)
-	if !strings.Contains(execField(started, "latest"), "exec-early") {
+	_, latest, _ := strings.Cut(started, "\n")
+	if !strings.Contains(latest, "exec-early") {
 		t.Fatalf("exec still-running result lacks the block:\n%s", started)
 	}
 	status := f.callAsync(t, "s1", map[string]any{"action": "status", "id": id})
@@ -340,27 +355,25 @@ func TestSubagentHandleReportsItsActivityThroughAsyncStatus(t *testing.T) {
 			return SubagentResult{}, ctx.Err()
 		}
 	}}
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
-	f.format = tools.ResultFormatV1
-	out := f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(400)})
+	f := newSubagentAsyncFixtureV2(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
+	out, meta := f.startMeta(t, "s1", map[string]any{"task": "look", "block_ms": int64(400)})
 	<-started
 	id := runIDOf(t, out)
-	// The result names the transcript once, as its transcript item; the latest block keeps the
-	// news and the last step but not the path.
-	latest := execField(out, "latest")
-	if !strings.Contains(latest, "call read") || !strings.Contains(latest, "last transcript step 1.1") || strings.Contains(latest, transcript) || strings.Contains(latest, "(last step") {
-		t.Fatalf("a sub-agent's start result must keep the last step without repeating the path:\n%s", out)
+	// In v2, the transcript path is in meta.Transcript only (never in the model-visible text).
+	_, latest, _ := strings.Cut(out, "\n")
+	if !strings.Contains(latest, "call read") || !strings.Contains(latest, "last transcript step 1.1") || strings.Contains(out, transcript) || strings.Contains(latest, "(last step") {
+		t.Fatalf("a sub-agent's start result must keep the last step without naming the path:\n%s", out)
 	}
-	if execField(out, "transcript") != transcript || strings.Count(out, transcript) != 1 {
-		t.Fatalf("the transcript path appears %d times in the running result, want once (as transcript):\n%s", strings.Count(out, transcript), out)
+	if meta.Transcript != transcript {
+		t.Fatalf("meta.Transcript = %q, want %q", meta.Transcript, transcript)
 	}
 	appendActivity(t, transcript, answerLine(1, 2, textItem("now halfway through")))
 	status := f.callAsync(t, "s1", map[string]any{"action": "status", "id": id})
-	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(text, "call read") || strings.Count(text, transcript) != 1 || !strings.Contains(text, "(last step 1.2)") {
-		t.Fatalf("a poll shows only the delta and still names the transcript once:\n%s", text)
+	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(text, "call read") || strings.Contains(status, transcript) || !strings.Contains(text, "last transcript step 1.2") {
+		t.Fatalf("a poll shows only the delta and keeps the path out of v2 text:\n%s", text)
 	}
-	if again := latestTextOf(t, f.callAsync(t, "s1", map[string]any{"action": "status", "id": id}), id); !strings.Contains(again, "no new activity") || strings.Count(again, transcript) != 1 {
-		t.Fatalf("a quiet poll holds only the delta and the transcript:\n%s", again)
+	if again := latestTextOf(t, f.callAsync(t, "s1", map[string]any{"action": "status", "id": id}), id); !strings.Contains(again, "no new activity") || strings.Contains(again, transcript) {
+		t.Fatalf("a quiet poll holds only the delta without the path:\n%s", again)
 	}
 	close(release)
 }
@@ -390,18 +403,18 @@ func TestSubagentStartResultWithoutFolderThenPollNamesTranscript(t *testing.T) {
 			return SubagentResult{}, ctx.Err()
 		}
 	}}
-	f := newSubagentAsyncFixture(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
-	f.format = tools.ResultFormatV1
-	out := f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(100)})
+	f := newSubagentAsyncFixtureV2(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
+	out, meta := f.startMeta(t, "s1", map[string]any{"task": "look", "block_ms": int64(100)})
 	id := runIDOf(t, out)
-	if execField(out, "transcript") != "" || strings.Contains(out, "messages.jsonl") || !strings.Contains(execField(out, "latest"), "no transcript yet") {
+	_, latest, _ := strings.Cut(out, "\n")
+	if meta.Transcript != "" || strings.Contains(out, "messages.jsonl") || !strings.Contains(latest, "no transcript yet") {
 		t.Fatalf("a run without a folder names no transcript:\n%s", out)
 	}
 	close(folder)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		text := latestTextOf(t, f.callAsync(t, "s1", map[string]any{"action": "status", "id": id}), id)
-		if strings.Count(text, transcript) == 1 && strings.Contains(text, "call read") {
+		if strings.Contains(text, "call read") && !strings.Contains(text, transcript) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -422,22 +435,20 @@ func TestProfileMessageHandleReportsTheTargetsActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.message = message
-	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV1}, 50)
+	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV2}, 50)
 	id := handleIDPattern.FindString(out)
-	if id == "" || !strings.Contains(execField(out, "latest"), "last transcript step 1.") {
+	_, latest, _ := strings.Cut(out, "\n")
+	if id == "" || !strings.Contains(latest, "last transcript step 1.") {
 		t.Fatalf("still-running result lacks the activity block:\n%s", out)
 	}
-	// The result already names the transcript, so the latest block must not repeat it.
-	if latest := execField(out, "latest"); strings.Contains(latest, transcript) || strings.Contains(latest, "(last step") {
+	// In v2, neither the running result nor the poll exposes host transcript paths.
+	if strings.Contains(out, transcript) || strings.Contains(latest, "(last step") {
 		t.Fatalf("latest repeats the transcript path:\n%s", out)
 	}
-	if got := strings.Count(out, transcript); got != 1 {
-		t.Fatalf("the transcript path appears %d times in the running result, want once (as transcript):\n%s", got, out)
-	}
 	appendActivity(t, transcript, answerLine(1, 2, textItem("now halfway through")))
-	status := callAsyncV1(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
-	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(text, "working on the review") || strings.Count(text, transcript) != 1 {
-		t.Fatalf("what ran before the handle started or was shown must not come back, and the poll names the transcript once:\n%s", text)
+	status := callAsyncV2(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
+	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(text, "working on the review") || strings.Contains(status, transcript) {
+		t.Fatalf("what ran before the handle started or was shown must not come back, and v2 omits host paths:\n%s", text)
 	}
 	f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "ok"})
 }
@@ -461,11 +472,10 @@ func (p pathPlan) Start(ctx context.Context) (ProfileMessageRun, error) { return
 func (p pathPlan) Transcripts() (string, string)                        { return p.path, "" }
 
 func TestRemoteRunLatestNamesNoPaths(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil)
-	f.format = tools.ResultFormatV1
+	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
 	out := f.start(t, remoteAgent, 100, remoteCaller)
 	id := remoteRunHandle.FindString(out)
-	latest := execField(out, "latest")
+	_, latest, _ := strings.Cut(out, "\n")
 	if id == "" || !strings.Contains(latest, "remote agent run rr_") || strings.Contains(latest, "/") {
 		t.Fatalf("remote latest:\n%s", out)
 	}
@@ -487,10 +497,11 @@ func TestLatestIsNotShownForAFinishedHandle(t *testing.T) {
 }
 
 func TestLatestForARunningToolSmithShowsNewOutputOnlyThenNothingNew(t *testing.T) {
-	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`).v1()
+	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`).v2()
 	started := f.run(t, "s1", `{"code":"return 1;","block_ms":600}`)
-	id := smithRunIDOf(t, started)
-	if !strings.Contains(execField(started, "latest"), "smith-early") {
+	id := smithRunIDV2(t, started)
+	_, latest, _ := strings.Cut(started, "\n")
+	if !strings.Contains(latest, "smith-early") {
 		t.Fatalf("the still-running start result lacks the latest block:\n%s", started)
 	}
 	status := f.callAsync(t, "s1", map[string]any{"action": "status", "id": id})
@@ -737,20 +748,24 @@ func TestProfileMessageHandleOfAnotherWorkspaceNamesNoPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.message = message
-	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV1}, 50)
+	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV2}, 50)
 	id := handleIDPattern.FindString(out)
-	if id == "" || strings.Contains(out, transcript) || strings.Count(out, label) != 1 || !strings.Contains(execField(out, "latest"), "last transcript step 1.") {
-		t.Fatalf("the running result names the label once, no path, and has the activity:\n%s", out)
+	_, latest, _ := strings.Cut(out, "\n")
+	if id == "" || strings.Contains(out, transcript) || !strings.Contains(latest, "last transcript step 1.") {
+		t.Fatalf("the running result keeps no path and has the activity:\n%s", out)
 	}
 	appendActivity(t, transcript, answerLine(1, 2, textItem("now halfway through")))
-	status := callAsyncV1(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
-	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(status, transcript) || strings.Count(text, label) != 1 {
-		t.Fatalf("a poll shows the news and names the label, never the file:\n%s", status)
+	status := callAsyncV2(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
+	if text := latestTextOf(t, status, id); !strings.Contains(text, "now halfway through") || strings.Contains(status, transcript) {
+		t.Fatalf("a poll shows the news and never the file:\n%s", status)
 	}
 	f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "ok"})
-	waitForState(t, f.host, "s1:main", id, asyncmgr.StateDone)
-	final := callAsyncV1(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
-	if strings.Contains(final, transcript) || !strings.Contains(final, label) {
-		t.Fatalf("the finished handle's ref_transcript is the label:\n%s", final)
+	waited, err := f.host.Manager().Wait(context.Background(), "s1:main", []string{id}, 5*time.Second)
+	if err != nil || len(waited.Signals) != 1 || waited.Signals[0].RefTranscript != label {
+		t.Fatalf("the finished handle's RefTranscript = %+v, err = %v", waited, err)
+	}
+	final := callAsyncV2(t, f.async, "s1:main", map[string]any{"action": "status", "id": id})
+	if strings.Contains(final, transcript) {
+		t.Fatalf("the finished handle's status leaked transcript path:\n%s", final)
 	}
 }

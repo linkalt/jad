@@ -20,18 +20,16 @@ func renderIgnoresUIMeta(t *testing.T, callID string, res tools.Result) {
 	bare.Meta.Summary, bare.Meta.MS, bare.Meta.Agent, bare.Meta.Transcript = "", 0, "", ""
 	bare.Meta.CallerTranscript, bare.Meta.Model, bare.Meta.Truncated, bare.Meta.Tags = "", "", false, nil
 	bare.Meta.Ref, bare.Meta.RefTranscript, bare.Meta.Conversation = "", "", nil
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
-		got, err := tools.Render(format, callID, res)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := tools.Render(format, callID, bare)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stripContentTokens(got) != stripContentTokens(want) {
-			t.Fatalf("Render(%s) reads UI-only meta:\ngot:  %q\nwant: %q", format, got, want)
-		}
+	got, err := tools.Render(tools.ResultFormatV2, callID, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := tools.Render(tools.ResultFormatV2, callID, bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("Render(v2) reads UI-only meta:\ngot:  %q\nwant: %q", got, want)
 	}
 }
 
@@ -75,8 +73,8 @@ func TestSubagentRenderRunUIMeta(t *testing.T) {
 			if meta.MS != tc.wantMS || meta.Truncated != tc.wantTruncated {
 				t.Fatalf("meta ms/truncated = %d/%v, want %d/%v", meta.MS, meta.Truncated, tc.wantMS, tc.wantTruncated)
 			}
-			if meta.Summary != res.V1.Summary || !strings.HasPrefix(meta.Summary, tc.wantSummary) {
-				t.Fatalf("meta summary = %q, v1 %q, want prefix %q", meta.Summary, res.V1.Summary, tc.wantSummary)
+			if !strings.HasPrefix(meta.Summary, tc.wantSummary) {
+				t.Fatalf("meta summary = %q, want prefix %q", meta.Summary, tc.wantSummary)
 			}
 			// The tags are the result's own copy.
 			view.tags[0] = "changed"
@@ -126,15 +124,15 @@ func TestSubagentRenderRemoteOutcomeUIMeta(t *testing.T) {
 			if meta.Truncated != tc.wantTruncated {
 				t.Fatalf("meta truncated = %v, want %v", meta.Truncated, tc.wantTruncated)
 			}
-			if meta.Summary != res.V1.Summary || !strings.HasPrefix(meta.Summary, tc.wantSummary) {
-				t.Fatalf("meta summary = %q, v1 %q, want prefix %q", meta.Summary, res.V1.Summary, tc.wantSummary)
+			if !strings.HasPrefix(meta.Summary, tc.wantSummary) {
+				t.Fatalf("meta summary = %q, want prefix %q", meta.Summary, tc.wantSummary)
 			}
 			renderIgnoresUIMeta(t, "c1", res)
 		})
 	}
 	// A run that failed to start has no outcome: its failure names the agent all the same.
 	res := s.renderRemoteFailure("c1", target, &RemoteFailedError{Code: "remote_unavailable", Message: "down"})
-	if res.Meta.Agent != target.String() || res.Meta.Summary != res.V1.Summary || res.Meta.Summary != "down" {
+	if res.Meta.Agent != target.String() || res.Meta.Summary != "down" {
 		t.Fatalf("start failure meta = %+v", res.Meta)
 	}
 }
@@ -170,8 +168,8 @@ func TestProfileMessageRenderOutcomeUIMeta(t *testing.T) {
 			if meta.Truncated != tc.wantTruncated {
 				t.Fatalf("meta truncated = %v, want %v", meta.Truncated, tc.wantTruncated)
 			}
-			if meta.Summary != res.V1.Summary || !strings.HasPrefix(meta.Summary, tc.wantSummary) {
-				t.Fatalf("meta summary = %q, v1 %q, want prefix %q", meta.Summary, res.V1.Summary, tc.wantSummary)
+			if !strings.HasPrefix(meta.Summary, tc.wantSummary) {
+				t.Fatalf("meta summary = %q, want prefix %q", meta.Summary, tc.wantSummary)
 			}
 			renderIgnoresUIMeta(t, "c1", res)
 		})

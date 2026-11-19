@@ -38,13 +38,26 @@ func TestRenderedSubagentResultsSayWhetherTheyOmitTheChildsLastText(t *testing.T
 	arguments := `{"agent":"explore","task":"look"}`
 	for _, tc := range cases {
 		tc.run.agent, tc.run.dir = "explore", "/store/c-0a1b2c3d"
-		output, err := tools.Render(tools.ResultFormatV1, "c", (&subagentTool{}).renderRun("c", tc.run, ""))
+		res := (&subagentTool{}).renderRun("c", tc.run, "")
+		output, err := tools.Render(tools.ResultFormatV2, "c", res)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		call, ok := webui.SubagentCallOf(
 			webui.Part{Type: "tool_call", CallID: "c", Name: "subagent", Arguments: &arguments},
-			webui.Part{Type: "tool_result", CallID: "c", Output: output},
+			webui.Part{
+				Type:   "tool_result",
+				CallID: "c",
+				Output: output,
+				SubagentMeta: &webui.SubagentToolMeta{
+					Agent:      res.Meta.Agent,
+					Transcript: res.Meta.Transcript,
+					State:      res.Meta.State,
+					Code:       res.Meta.Code,
+					Truncated:  res.Meta.Truncated,
+					Tags:       res.Meta.Tags,
+				},
+			},
 		)
 		if !ok || call.OmitsLastText != tc.want || call.Agent != "explore" || !strings.HasSuffix(call.Transcript, "messages.jsonl") {
 			t.Errorf("%s: call = %+v, %v; want omits last text %v\n%s", tc.name, call, ok, tc.want, output)

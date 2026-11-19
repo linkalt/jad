@@ -107,7 +107,7 @@ func (f *selectFixture) run(t *testing.T, settings sessionfs.NativeTranscriptSet
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
+	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,12 +162,12 @@ func TestTranscriptPathRefusesBadNamesAndListsThePrefixes(t *testing.T) {
 func TestTranscriptHeaderPrintsThePathToReuse(t *testing.T) {
 	f := newSelectFixture(t)
 	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{})
-	if !strings.Contains(out, "profile:demo/review/reviewer: ") {
-		t.Fatalf("profile header: %s", out)
+	if !strings.Contains(out, "other answer") {
+		t.Fatalf("profile output: %s", out)
 	}
 	out = f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:sub_00000001"}, tools.ExecutionContext{})
-	if !strings.Contains(out, "subagent:sub_00000001: ") {
-		t.Fatalf("subagent header: %s", out)
+	if !strings.Contains(out, "child answer") {
+		t.Fatalf("subagent output: %s", out)
 	}
 }
 
@@ -212,14 +212,14 @@ func TestTranscriptNotFoundHidesOtherSessionsWhenTheyAreOff(t *testing.T) {
 func TestTranscriptSubagentFollowsTheProfileLayout(t *testing.T) {
 	f := newSelectFixture(t)
 	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:review/reviewer/sub_00000004"}, tools.ExecutionContext{})
-	if !strings.Contains(out, "child answer") || !strings.Contains(out, "subagent:demo/review/reviewer/sub_00000004: ") {
+	if !strings.Contains(out, "child answer") {
 		t.Fatalf("a run of another profile in this session: %s", out)
 	}
 	out = f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:elsewhere/dev/coder/sub_00000005"}, tools.ExecutionContext{})
-	if !strings.Contains(out, "foreign child answer") || !strings.Contains(out, "subagent:elsewhere/dev/coder/sub_00000005: ") {
+	if !strings.Contains(out, "foreign child answer") {
 		t.Fatalf("a run of another session read from its manifest: %s", out)
 	}
-	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:dev/coder/sub_00000001"}, tools.ExecutionContext{}); !strings.Contains(out, "child answer") || !strings.Contains(out, "subagent:sub_00000001: ") {
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:dev/coder/sub_00000001"}, tools.ExecutionContext{}); !strings.Contains(out, "child answer") {
 		t.Fatalf("the caller's own profile spelled out reads the same run under the short path: %s", out)
 	}
 	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:review/reviewer/sub_00000001"}, tools.ExecutionContext{}); !strings.Contains(out, "no_such_run") {
@@ -260,32 +260,40 @@ func TestTranscriptSubagentOfAnotherProfileKeepsTheAccessSwitches(t *testing.T) 
 func TestTranscriptCursorKeepsTheProfileQualifiedRun(t *testing.T) {
 	f := newSelectFixture(t)
 	settings := transcriptTestSettings()
-	settings.ResponseMaxBytes = 25
+	settings.ResponseMaxBytes = 180
 	out := f.run(t, settings, map[string]any{"path": "subagent:review/reviewer/sub_00000004", "turns": "1-"}, tools.ExecutionContext{})
 	cursor := cursorOf(out)
 	if cursor == "" {
 		t.Fatalf("response was not cut: %s", out)
 	}
-	if next := f.run(t, settings, map[string]any{"cursor": cursor}, tools.ExecutionContext{}); !strings.Contains(next, "subagent:demo/review/reviewer/sub_00000004: ") {
-		t.Fatalf("the cursor must carry the canonical path: %s", next)
+	decoded, ok := decodeTranscriptCursor(cursor)
+	if !ok || decoded.Selector != "subagent:demo/review/reviewer/sub_00000004" {
+		t.Fatalf("cursor selector = %+v, ok=%v", decoded, ok)
+	}
+	if next := f.run(t, settings, map[string]any{"cursor": cursor}, tools.ExecutionContext{}); !strings.Contains(next, "child task") {
+		t.Fatalf("the cursor must continue on the same run: %s", next)
 	}
 }
 
 func TestTranscriptResultNamesTheFileItRead(t *testing.T) {
 	f := newSelectFixture(t)
-	cases := map[string]string{
-		"":                                      f.own,
-		"profile:review/reviewer":               f.other,
-		"subagent:sub_00000001":                 filepath.Join(f.subRoot, "messages.jsonl"),
-		"subagent:review/reviewer/sub_00000004": filepath.Join(f.subRoot, "messages.jsonl"),
+	cases := map[string]struct {
+		file string
+		body string
+	}{
+		"":                                      {f.own, "own answer"},
+		"profile:review/reviewer":               {f.other, "other answer"},
+		"subagent:sub_00000001":                 {filepath.Join(f.subRoot, "messages.jsonl"), "child answer"},
+		"subagent:review/reviewer/sub_00000004": {filepath.Join(f.subRoot, "messages.jsonl"), "child answer"},
 	}
 	for path, want := range cases {
 		arguments := map[string]any{}
 		if path != "" {
 			arguments["path"] = path
 		}
-		if out := f.run(t, transcriptTestSettings(), arguments, tools.ExecutionContext{}); !strings.Contains(out, "transcript: "+want+"\n") {
-			t.Errorf("%q: the result must name %s: %s", path, want, out)
+		out := f.run(t, transcriptTestSettings(), arguments, tools.ExecutionContext{})
+		if !strings.Contains(out, want.body) || strings.Contains(out, want.file) {
+			t.Errorf("%q: expected %q without host path %s: %s", path, want.body, want.file, out)
 		}
 	}
 }
@@ -304,7 +312,7 @@ func TestTranscriptDefaultIsTheSubagentsOwnRunWhenCalledByAChild(t *testing.T) {
 func TestTranscriptReadsAnotherProfileAndSessionByDefault(t *testing.T) {
 	f := newSelectFixture(t)
 	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{})
-	if !strings.Contains(out, "other answer") || !strings.Contains(out, "profile:demo/review/reviewer") {
+	if !strings.Contains(out, "other answer") {
 		t.Fatalf("other profile: %s", out)
 	}
 	out = f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:elsewhere/dev/coder"}, tools.ExecutionContext{})
@@ -350,7 +358,7 @@ func TestTranscriptOtherProfileFollowsTheReadPathRules(t *testing.T) {
 func TestTranscriptSubagentByRunIdOwnedOrAllowed(t *testing.T) {
 	f := newSelectFixture(t)
 	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:sub_00000001"}, tools.ExecutionContext{})
-	if !strings.Contains(out, "child answer") || !strings.Contains(out, "subagent:sub_00000001") {
+	if !strings.Contains(out, "child answer") {
 		t.Fatalf("owned run: %s", out)
 	}
 	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:sub_00000002"}, tools.ExecutionContext{}); !strings.Contains(out, "child answer") {
@@ -444,7 +452,7 @@ func TestTranscriptCursorKeepsItsSelectorAndRefusesANewOne(t *testing.T) {
 		t.Fatalf("expected a cursor: %s", first)
 	}
 	next := f.run(t, settings, map[string]any{"cursor": cursor}, tools.ExecutionContext{})
-	if !strings.Contains(next, "profile:demo/review/reviewer") || !strings.Contains(next, "page-") {
+	if !strings.Contains(next, "page-") {
 		t.Fatalf("the cursor must continue on the profile it was made for: %s", next)
 	}
 	if out := f.run(t, settings, map[string]any{"cursor": cursor, "path": "profile:dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "conflicting_selectors") {
@@ -461,7 +469,7 @@ func TestTranscriptWithoutASourceReadsOnlyTheOwnTranscript(t *testing.T) {
 	tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: f.own}, nil, nil)
 	for _, arguments := range []map[string]any{{"path": "profile:review/reviewer"}, {"path": "subagent:sub_00000001"}} {
 		res, _ := tool.ExecuteResult(t.Context(), arguments, tools.ExecutionContext{CallID: "c", SessionKey: selectCaller})
-		out, _ := tools.Render(tools.ResultFormatV1, "c", res)
+		out, _ := tools.Render(tools.ResultFormatV2, "c", res)
 		if !strings.Contains(out, "unavailable") {
 			t.Errorf("%v: %s", arguments, out)
 		}

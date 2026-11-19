@@ -474,46 +474,6 @@ func (s *subagentTool) await(ctx context.Context, callID string, run *subagentRu
 	return s.renderRun(callID, view, latestText), nil
 }
 
-// partialInformation adds what a cut-off run left behind to a result: a flag that the
-// text is incomplete, and the child's transcript, where its tool results are.
-func partialInformation(information []tools.Information, run subagentRunView) []tools.Information {
-	information = append(information, changedInformation(run)...)
-	if strings.TrimSpace(run.result.Text) != "" {
-		information = append(information, tools.Information{Key: "partial", Value: true})
-		if run.cut {
-			information = append(information, tools.Information{Key: "truncated", Value: true})
-		}
-	}
-	return withTranscript(information, run)
-}
-
-// withTranscript adds the full path of the child's messages.jsonl once the child has one.
-func withTranscript(information []tools.Information, run subagentRunView, after ...tools.Information) []tools.Information {
-	if transcript := subagentRunTranscript(run); transcript != "" {
-		information = append(information, tools.Information{Key: "transcript", Value: transcript})
-	}
-	if run.resumedFrom != "" {
-		information = append(information, tools.Information{Key: "resumed_from", Value: run.resumedFrom})
-	}
-	if run.sandbox != "" {
-		information = append(information, tools.Information{Key: "sandbox", Value: run.sandbox})
-	}
-	if tags := subagentRunTags(run); tags != nil {
-		information = append(information, tools.Information{Key: "tags", Value: tags})
-	}
-	return append(information, after...)
-}
-
-// partialContent is the last text the child wrote before it was cut off, or nil when
-// it wrote none. It is not an answer: the child did not finish.
-func partialContent(run subagentRunView) *tools.Content {
-	text := strings.TrimSpace(run.result.Text)
-	if text == "" {
-		return nil
-	}
-	return &tools.Content{Encoding: "utf8", Text: text}
-}
-
 // changesNote is added to the result of a child that can change files and did not
 // finish: what it did to the files is not rolled back, and its answer is not there to
 // say how far it got.
@@ -546,22 +506,8 @@ func stopReasonNote(run subagentRunView) string {
 func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText string) tools.Result {
 	switch run.state {
 	case subagentRunQueued, subagentRunRunning:
-		var latest []tools.Information
-		if latestText != "" {
-			latest = []tools.Information{{Key: "latest", Value: latestText}}
-		}
-		v1 := tools.ResultOptions{
-			ID:     callID,
-			Status: tools.StatusOK,
-			Summary: fmt.Sprintf("Agent %s is still %s (run %s). Do not start the task again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or cancel it (stop)%s",
-				run.agent, run.state, run.id, run.id, backgroundWriterNote(run)),
-			Information: withTranscript([]tools.Information{
-				{Key: "run", Value: run.id},
-				{Key: "state", Value: run.state},
-				{Key: "elapsed_ms", Value: run.elapsed.Milliseconds()},
-				{Key: "limit_ms", Value: run.timeoutMS},
-			}, run, latest...),
-		}
+		summary := fmt.Sprintf("Agent %s is still %s (run %s). Do not start the task again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or cancel it (stop)%s",
+			run.agent, run.state, run.id, run.id, backgroundWriterNote(run))
 		head := []tools.Information{{Key: "run", Value: run.id}}
 		if run.state == subagentRunQueued {
 			head = append(head, tools.Information{Key: "state", Value: subagentRunQueued})
@@ -575,18 +521,10 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 		return tools.Result{
 			Head: head,
 			Body: latestText,
-			Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: run.state, MS: run.elapsed.Milliseconds()}, run, v1.Summary, false),
-			V1:   &v1,
+			Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: run.state, MS: run.elapsed.Milliseconds()}, run, summary, false),
 		}
 	case subagentRunStopped:
-		information := []tools.Information{{Key: "rounds", Value: run.result.Rounds}, {Key: "tokens", Value: run.result.Tokens}}
-		v1 := tools.ResultOptions{
-			ID:          callID,
-			Status:      tools.StatusOK,
-			Summary:     fmt.Sprintf("Agent %s was stopped (run %s)%s%s", run.agent, run.id, stopReasonNote(run), changesNote(run)),
-			Information: partialInformation(information, run),
-			Content:     partialContent(run),
-		}
+		summary := fmt.Sprintf("Agent %s was stopped (run %s)%s%s", run.agent, run.id, stopReasonNote(run), changesNote(run))
 		text := strings.TrimSpace(run.result.Text)
 		head := append([]tools.Information{{Key: "run", Value: run.id}, {Key: "state", Value: subagentRunStopped}}, subagentRunOutcomeHead(run)...)
 		if text != "" && run.cut {
@@ -595,25 +533,10 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 		return tools.Result{
 			Head: head,
 			Body: text,
-			Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped}, run, v1.Summary, text != "" && run.cut),
-			V1:   &v1,
+			Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped}, run, summary, text != "" && run.cut),
 		}
 	case subagentRunTimedOut:
-		information := []tools.Information{
-			{Key: "error_type", Value: "execution"},
-			{Key: "error_code", Value: "subagent_timeout"},
-			{Key: "run", Value: run.id},
-			{Key: "agent", Value: run.agent},
-			{Key: "rounds", Value: run.result.Rounds},
-			{Key: "tokens", Value: run.result.Tokens},
-		}
-		v1 := tools.ResultOptions{
-			ID:          callID,
-			Status:      tools.StatusError,
-			Summary:     fmt.Sprintf("Agent %s did not finish within %d ms%s", run.agent, run.timeoutMS, changesNote(run)),
-			Information: partialInformation(information, run),
-			Content:     partialContent(run),
-		}
+		summary := fmt.Sprintf("Agent %s did not finish within %d ms%s", run.agent, run.timeoutMS, changesNote(run))
 		text := strings.TrimSpace(run.result.Text)
 		head := append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 		if text != "" && run.cut {
@@ -624,26 +547,11 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 			Retry: true,
 			Head:  head,
 			Body:  text,
-			Meta:  withSubagentRunMeta(tools.ToolMeta{V: 1, OK: false, Code: "subagent_timeout", Status: tools.StatusError, State: subagentRunTimedOut}, run, v1.Summary, text != "" && run.cut),
-			V1:    &v1,
+			Meta:  withSubagentRunMeta(tools.ToolMeta{V: 1, OK: false, Code: "subagent_timeout", Status: tools.StatusError, State: subagentRunTimedOut}, run, summary, text != "" && run.cut),
 		}
 	case subagentRunLost:
-		information := []tools.Information{
-			{Key: "error_type", Value: "execution"},
-			{Key: "error_code", Value: "subagent_lost"},
-			{Key: "run", Value: run.id},
-			{Key: "agent", Value: run.agent},
-			{Key: "rounds", Value: run.result.Rounds},
-			{Key: "tokens", Value: run.result.Tokens},
-		}
-		v1 := tools.ResultOptions{
-			ID:     callID,
-			Status: tools.StatusError,
-			Summary: fmt.Sprintf("Agent %s was lost: the server stopped while it was going (run %s). The child did not survive. Start the task again only if the partial work below is not enough%s",
-				run.agent, run.id, changesNote(run)),
-			Information: partialInformation(information, run),
-			Content:     partialContent(run),
-		}
+		summary := fmt.Sprintf("Agent %s was lost: the server stopped while it was going (run %s). The child did not survive. Start the task again only if the partial work below is not enough%s",
+			run.agent, run.id, changesNote(run))
 		text := strings.TrimSpace(run.result.Text)
 		head := append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 		if text != "" && run.cut {
@@ -653,51 +561,29 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 			Error: "subagent_lost",
 			Head:  head,
 			Body:  text,
-			Meta:  withSubagentRunMeta(tools.ToolMeta{V: 1, OK: false, Code: "subagent_lost", Status: tools.StatusError, State: subagentRunLost}, run, v1.Summary, text != "" && run.cut),
-			V1:    &v1,
+			Meta:  withSubagentRunMeta(tools.ToolMeta{V: 1, OK: false, Code: "subagent_lost", Status: tools.StatusError, State: subagentRunLost}, run, summary, text != "" && run.cut),
 		}
 	case subagentRunFailed:
 		reason := boundedReason(run.reason)
-		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_failed",
-			fmt.Sprintf("Agent %s failed: %s%s", run.agent, reason, changesNote(run)),
-			withTranscript(append([]tools.Information{{Key: "agent", Value: run.agent}}, changedInformation(run)...), run)...)
+		summary := fmt.Sprintf("Agent %s failed: %s%s", run.agent, reason, changesNote(run))
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_failed", summary)
 		res.Msg = reason
 		res.Head = append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 		res.Meta.State = subagentRunFailed
-		res.Meta = withSubagentRunMeta(res.Meta, run, res.V1.Summary, false)
+		res.Meta = withSubagentRunMeta(res.Meta, run, summary, false)
 		return res
 	}
 	text := strings.TrimSpace(run.result.Text)
 	if text == "" {
-		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_empty_result",
-			fmt.Sprintf("Agent %s finished without an answer", run.agent),
-			withTranscript(append([]tools.Information{
-				{Key: "agent", Value: run.agent},
-				{Key: "rounds", Value: run.result.Rounds},
-				{Key: "tokens", Value: run.result.Tokens},
-			}, changedInformation(run)...), run)...)
+		summary := fmt.Sprintf("Agent %s finished without an answer", run.agent)
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_empty_result", summary)
 		res.Head = append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 		res.Meta.State = subagentRunDone
-		res.Meta = withSubagentRunMeta(res.Meta, run, res.V1.Summary, false)
+		res.Meta = withSubagentRunMeta(res.Meta, run, summary, false)
 		return res
 	}
 	// The manager cut the answer to the limit when the run ended; this only reports it.
-	information := []tools.Information{
-		{Key: "agent", Value: run.agent},
-		{Key: "rounds", Value: run.result.Rounds},
-		{Key: "tokens", Value: run.result.Tokens},
-	}
-	if run.cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
-	}
-	information = withTranscript(append(information, changedInformation(run)...), run)
-	v1 := tools.ResultOptions{
-		ID:          callID,
-		Status:      tools.StatusOK,
-		Summary:     fmt.Sprintf("Agent %s finished", run.agent),
-		Information: information,
-		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	}
+	summary := fmt.Sprintf("Agent %s finished", run.agent)
 	head := append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 	if run.cut {
 		head = append(head, tools.Information{Key: "cut", Value: true})
@@ -705,8 +591,7 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 	return tools.Result{
 		Head: head,
 		Body: text,
-		Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone}, run, v1.Summary, run.cut),
-		V1:   &v1,
+		Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone}, run, summary, run.cut),
 	}
 }
 

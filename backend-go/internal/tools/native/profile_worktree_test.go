@@ -21,18 +21,18 @@ func TestProfileMessageResultCarriesTheTargetsWorktree(t *testing.T) {
 		Text:        "worktree branch jad/profile-1",
 	}
 	answeredRes, err := tool.renderOutcome("c", "review/reviewer", ProfileMessageOutcome{Text: "done", Worktree: worktree}, nil)
-	answered, renderErr := tools.Render(tools.ResultFormatV1, "c", answeredRes)
-	if err != nil || renderErr != nil || !strings.Contains(answered, "worktree_branch: jad/profile-1") {
+	answered, renderErr := tools.Render(tools.ResultFormatV2, "c", answeredRes)
+	if err != nil || renderErr != nil || !strings.Contains(answered, `"branch":"jad/profile-1"`) {
 		t.Fatalf("answer = %s, %v, %v", answered, err, renderErr)
 	}
 	failedRes, _ := tool.renderOutcome("c", "review/reviewer", ProfileMessageOutcome{Err: errors.New("x"), Worktree: worktree}, nil)
-	failed, _ := tools.Render(tools.ResultFormatV1, "c", failedRes)
-	if !strings.Contains(failed, "worktree_branch: jad/profile-1") {
+	failed, _ := tools.Render(tools.ResultFormatV2, "c", failedRes)
+	if !strings.Contains(failed, `"branch":"jad/profile-1"`) {
 		t.Fatalf("failure = %s", failed)
 	}
 	plainRes, _ := tool.renderOutcome("c", "review/reviewer", ProfileMessageOutcome{Text: "done"}, nil)
-	plain, _ := tools.Render(tools.ResultFormatV1, "c", plainRes)
-	if strings.Contains(plain, "worktree") {
+	plain, _ := tools.Render(tools.ResultFormatV2, "c", plainRes)
+	if plain != "{}\ndone" {
 		t.Fatalf("a target without a worktree: %s", plain)
 	}
 	for _, outcome := range []ProfileMessageOutcome{{Text: "done", Worktree: worktree}, {Err: ErrProfileNoAnswer, Worktree: worktree}} {

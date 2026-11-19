@@ -155,13 +155,13 @@ func TestProfileActionOtherSessionAndProfileSwitches(t *testing.T) {
 	f := newProfileActionFixture(t, settings)
 	for _, action := range []string{"compact", "reset"} {
 		out := f.call(t, `{"action":"`+action+`","path":"profile:other/dev/reviewer"}`, tools.ExecutionContext{})
-		if !strings.Contains(out, "profile_session_denied") || !strings.Contains(out, "tools.extension.profile_action.allow_other_sessions") {
+		if !strings.Contains(out, `"error":"profile_session_denied"`) {
 			t.Fatalf("%s in another session = %s", action, out)
 		}
 		// The caller's own session is not "another": the long form of it, and the short form, pass.
 		for _, path := range []string{"profile:dev/reviewer", "profile:demo/dev/reviewer"} {
 			f.actions.calls = nil
-			if out := f.call(t, `{"action":"`+action+`","path":"`+path+`"}`, tools.ExecutionContext{}); strings.Contains(out, "error_code") || len(f.actions.calls) != 1 {
+			if out := f.call(t, `{"action":"`+action+`","path":"`+path+`"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) || len(f.actions.calls) != 1 {
 				t.Fatalf("%s %s with allow_other_sessions off = %s, calls %v", action, path, out, f.actions.calls)
 			}
 		}
@@ -173,7 +173,7 @@ func TestProfileActionOtherSessionAndProfileSwitches(t *testing.T) {
 	f = newProfileActionFixture(t, settings)
 	for _, action := range []string{"compact", "reset"} {
 		out := f.call(t, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
-		if !strings.Contains(out, "profile_profile_denied") || !strings.Contains(out, "tools.extension.profile_action.allow_other_profiles") {
+		if !strings.Contains(out, `"error":"profile_profile_denied"`) {
 			t.Fatalf("%s of another profile = %s", action, out)
 		}
 	}
@@ -218,7 +218,7 @@ func TestProfileActionSelfIsRefused(t *testing.T) {
 // another profile.
 func TestProfileActionSameProfileNameInAnotherSessionIsNotSelf(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
-	if out := f.call(t, `{"action":"reset","path":"profile:elsewhere/dev/coder"}`, tools.ExecutionContext{}); out != "reset profile:elsewhere/dev/coder" {
+	if out := f.call(t, `{"action":"reset","path":"profile:elsewhere/dev/coder"}`, tools.ExecutionContext{}); out != "{}\nprofile:elsewhere/dev/coder" {
 		t.Fatalf("reset of the same profile in another session = %s", out)
 	}
 	if strings.Join(f.actions.calls, "|") != "reset elsewhere dev/coder" {
@@ -235,7 +235,7 @@ func TestProfileActionReadPolicyDeniesTheTarget(t *testing.T) {
 	f.tool = f.build(t, settings, f.actions)
 	for _, action := range []string{"compact", "reset"} {
 		out := f.call(t, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
-		if !strings.Contains(out, "profile_denied") || !strings.Contains(out, "session_files.paths") {
+		if !strings.Contains(out, `"error":"profile_denied"`) {
 			t.Fatalf("%s of a denied transcript = %s", action, out)
 		}
 	}
@@ -243,7 +243,7 @@ func TestProfileActionReadPolicyDeniesTheTarget(t *testing.T) {
 		t.Fatalf("a denied action reached the port: %v", f.actions.calls)
 	}
 	// Another profile the policy does not deny is acted on.
-	if out := f.call(t, `{"action":"compact","path":"profile:ops/never"}`, tools.ExecutionContext{}); out != "compacted profile:demo/ops/never" {
+	if out := f.call(t, `{"action":"compact","path":"profile:ops/never"}`, tools.ExecutionContext{}); out != "{}\nprofile:demo/ops/never" {
 		t.Fatalf("compact of an allowed profile = %s", out)
 	}
 }
@@ -271,10 +271,10 @@ func TestProfileActionWithoutAPortIsUnavailable(t *testing.T) {
 func TestProfileActionResultsUseTheCanonicalPath(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	for _, test := range []struct{ arguments, want string }{
-		{`{"action":"compact","path":"profile:dev/reviewer"}`, "compacted profile:demo/dev/reviewer"},
-		{`{"action":"compact","path":"profile:demo/dev/reviewer"}`, "compacted profile:demo/dev/reviewer"},
-		{`{"action":"reset","path":"profile:dev/reviewer"}`, "reset profile:demo/dev/reviewer"},
-		{`{"action":"reset","path":"profile:elsewhere/dev/reviewer"}`, "reset profile:elsewhere/dev/reviewer"},
+		{`{"action":"compact","path":"profile:dev/reviewer"}`, "{}\nprofile:demo/dev/reviewer"},
+		{`{"action":"compact","path":"profile:demo/dev/reviewer"}`, "{}\nprofile:demo/dev/reviewer"},
+		{`{"action":"reset","path":"profile:dev/reviewer"}`, "{}\nprofile:demo/dev/reviewer"},
+		{`{"action":"reset","path":"profile:elsewhere/dev/reviewer"}`, "{}\nprofile:elsewhere/dev/reviewer"},
 	} {
 		if out := f.call(t, test.arguments, tools.ExecutionContext{}); out != test.want {
 			t.Fatalf("%s = %q, want %q", test.arguments, out, test.want)

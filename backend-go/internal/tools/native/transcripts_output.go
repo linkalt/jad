@@ -1,7 +1,6 @@
 package native
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -31,9 +30,7 @@ type transcriptsOutput interface {
 	fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result
 }
 
-type nativeTranscriptsOutput struct {
-	hidePaths bool
-}
+type nativeTranscriptsOutput struct{}
 
 func (nativeTranscriptsOutput) rejectRemote() bool   { return false }
 func (nativeTranscriptsOutput) defaultOwnRuns() bool { return false }
@@ -42,43 +39,8 @@ func (nativeTranscriptsOutput) fail(execution tools.ExecutionContext, status too
 	return buildTranscriptFailResult(execution.CallID, status, code, summary, agentTranscriptsFailInfoAllowlist, information...)
 }
 
-func (o nativeTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) tools.Result {
-	summary := fmt.Sprintf("%d %s", page.total, page.what)
-	if page.afterCursor || page.more {
-		summary = fmt.Sprintf("%d of %d %s", len(page.items), page.total, page.what)
-	}
-	var lines []string
-	if len(page.items) > 0 {
-		if o.hidePaths {
-			lines = append(lines, transcriptsLegendNoFile)
-		} else {
-			lines = append(lines, transcriptsLegend)
-		}
-		for _, item := range page.items {
-			lines = append(lines, item.line)
-		}
-	}
-	options := tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: summary}
-	for _, note := range page.notes {
-		options.Information = append(options.Information, tools.Information{Key: "note", Value: note})
-	}
-	if page.hidden > 0 {
-		options.Information = append(options.Information, tools.Information{Key: "hidden", Value: fmt.Sprintf("%d not readable by this caller (read path rules, or allow_* switches)", page.hidden)})
-	}
-	if page.skipped > 0 {
-		options.Information = append(options.Information, tools.Information{Key: "skipped", Value: fmt.Sprintf("%d could not be read", page.skipped)})
-	}
-	if page.more {
-		options.Information = append(options.Information,
-			tools.Information{Key: "truncated", Value: true},
-			tools.Information{Key: "cursor", Value: page.cursor})
-	}
-	if len(lines) > 0 {
-		options.Content = &tools.Content{Text: strings.Join(lines, "\n")}
-	}
-	res := buildTranscriptsResult(page)
-	res.V1 = &options
-	return res
+func (o nativeTranscriptsOutput) render(_ tools.ExecutionContext, page transcriptsPage) tools.Result {
+	return buildTranscriptsResult(page)
 }
 
 type agentTranscriptsOutput struct{}
@@ -102,16 +64,7 @@ func (agentTranscriptsOutput) rejectRemote() bool   { return true }
 func (agentTranscriptsOutput) defaultOwnRuns() bool { return true }
 
 func (agentTranscriptsOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
-	res := buildTranscriptFailResult(execution.CallID, status, code, summary, agentTranscriptsFailInfoAllowlist, information...)
-	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
-	if err != nil {
-		return tools.Result{
-			Body:        `{"error":"list_failed","msg":"The result could not be rendered"}` + "\n",
-			PreRendered: true,
-			Meta:        tools.ToolMeta{V: 1, OK: false, Code: "list_failed", Status: tools.StatusError},
-		}
-	}
-	return tools.Result{Body: rendered, PreRendered: true, Meta: res.Meta}
+	return buildTranscriptFailResult(execution.CallID, status, code, summary, agentTranscriptsFailInfoAllowlist, information...)
 }
 
 func buildTranscriptsResult(page transcriptsPage) tools.Result {
@@ -153,13 +106,8 @@ func buildTranscriptsResult(page transcriptsPage) tools.Result {
 	}
 }
 
-func (o agentTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) tools.Result {
-	res := buildTranscriptsResult(page)
-	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
-	if err != nil {
-		return o.fail(execution, tools.StatusError, "list_failed", "The result could not be rendered")
-	}
-	return tools.Result{Body: rendered, PreRendered: true, Meta: res.Meta}
+func (o agentTranscriptsOutput) render(_ tools.ExecutionContext, page transcriptsPage) tools.Result {
+	return buildTranscriptsResult(page)
 }
 
 func formatAgentRunLine(item transcriptsItem) string {

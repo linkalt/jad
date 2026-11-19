@@ -86,38 +86,31 @@ func (t *profileInfoTool) agent(execution tools.ExecutionContext, name, section 
 	switch section {
 	case "config":
 		view := profileInfoAgentConfig{Path: path, Source: "inline"}
-		var file []tools.Information
 		if configured.Dir != "" {
 			view.Source = "folder"
 			if filepath.Base(configured.SourcePath) == agentDefinitionFile {
-				definition, failure := t.readAgentDefinition(execution, configured.SourcePath)
+				definition, failure := t.readAgentDefinition(configured.SourcePath)
 				if failure != nil {
 					return *failure
 				}
 				view.Definition = definition
-				if !t.hidePaths(execution) {
-					file = append(file, tools.Information{Key: "file", Value: configured.SourcePath})
-				}
 			}
 		}
-		return t.respond(execution, view, file...)
+		return t.respond(view)
 	case "effective":
 		allowed := configured.ToolSettings(t.sessionDeny)
 		view := profileInfoAgentEffective{Path: path, Description: configured.Description, Model: model, ReasoningEffort: configured.ReasoningEffort,
 			Tools:   profileInfoAgentTools{Allow: allowed.Allow, Deny: append([]string{}, allowed.Deny...)},
 			Toolset: configured.Toolset, MaxToolRounds: configured.MaxToolRounds, MaxRunTokens: configured.MaxRunTokens, TimeoutMS: configured.TimeoutMS,
 			Isolation: configured.Isolation, PromptBytes: len(configured.PromptText)}
-		if !t.hidePaths(execution) {
-			view.Dir, view.ModelPath, view.PromptDocuments = configured.Dir, configured.ModelPath, configured.PromptDocuments
-		}
-		return t.respond(execution, view)
+		return t.respond(view)
 	}
-	return t.respond(execution, profileInfoAgentSummary{Path: path, Description: configured.Description, Model: model})
+	return t.respond(profileInfoAgentSummary{Path: path, Description: configured.Description, Model: model})
 }
 
 // readAgentDefinition reads the agent.json of a folder agent as stored. A file larger than
 // response_max_bytes is refused with too_large before it is read, so a result is never cut.
-func (t *profileInfoTool) readAgentDefinition(execution tools.ExecutionContext, path string) (json.RawMessage, *tools.Result) {
+func (t *profileInfoTool) readAgentDefinition(path string) (json.RawMessage, *tools.Result) {
 	file, err := os.Open(path)
 	if err != nil {
 		res := t.fail(tools.StatusError, "profile_config_failed", fmt.Sprintf("could not read the agent definition: %v", err))
@@ -132,9 +125,6 @@ func (t *profileInfoTool) readAgentDefinition(execution tools.ExecutionContext, 
 	}
 	if info.Size() > t.settings.ResponseMaxBytes {
 		information := []tools.Information{{Key: "bytes", Value: info.Size()}, {Key: "response_max_bytes", Value: t.settings.ResponseMaxBytes}}
-		if !t.hidePaths(execution) {
-			information = append(information, tools.Information{Key: "file", Value: path})
-		}
 		res := t.failQuiet(tools.StatusInvalidInput, "too_large", "The agent definition is larger than tools.extension.profile_info.response_max_bytes allows; it is not cut", information...)
 		res.Head = []tools.Information{{Key: "bytes", Value: info.Size()}, {Key: "max_bytes", Value: t.settings.ResponseMaxBytes}}
 		return nil, &res

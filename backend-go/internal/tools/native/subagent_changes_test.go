@@ -138,7 +138,7 @@ func TestSubagentChangedFilesSurviveARestart(t *testing.T) {
 	// says running. A new manager over the same directory is the restart.
 	_, second := persistedWriterCatalog(t, dir, &fakeLauncher{})
 	out := restoredOutput(t, second, "owner", id)
-	if !strings.Contains(out, "subagent_lost") || !strings.Contains(out, "written_files: src/kept.go (edited), src/more.go (created)") {
+	if !strings.Contains(out, `"error":"subagent_lost"`) || !strings.Contains(out, `"changed":["src/kept.go","src/more.go"]`) {
 		t.Fatalf("a lost writer must still say which files it had changed:\n%s", out)
 	}
 }

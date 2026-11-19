@@ -238,31 +238,21 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 		}
 	}
 	latest := host.latestText(owner, id)
-	info := append([]tools.Information{
-		{Key: "run", Value: id},
-		{Key: "state", Value: state},
-	}, profileMessageInformation(plan, run)...)
-	if latest != "" {
-		info = append(info, tools.Information{Key: "latest", Value: latest})
-	}
 	head := []tools.Information{{Key: "run", Value: id}}
 	if state == "queued" {
 		head = append(head, tools.Information{Key: "state", Value: "queued"})
 	}
+	summary := fmt.Sprintf("Profile %s %s (message %s). Do not send the message again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or stop it",
+		profile, note, id, id)
 	return tools.Result{
 		Head: head,
 		Body: latest,
 		Meta: tools.ToolMeta{
-			V:      1,
-			OK:     true,
-			Status: tools.StatusOK,
-			State:  state,
-		},
-		V1: &tools.ResultOptions{
-			Status: tools.StatusOK,
-			Summary: fmt.Sprintf("Profile %s %s (message %s). Do not send the message again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or stop it",
-				profile, note, id, id),
-			Information: info,
+			V:       1,
+			OK:      true,
+			Status:  tools.StatusOK,
+			State:   state,
+			Summary: summary,
 		},
 	}, nil
 }

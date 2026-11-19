@@ -278,31 +278,9 @@ func executeDecideSystemone(ctx context.Context, arguments map[string]any, setti
 	if err != nil {
 		return decideSystemoneError(tools.StatusError, "bad_response", err.Error())
 	}
-	noun := "questions"
-	if len(questions) == 1 {
-		noun = "question"
-	}
-	model := response.Model
-	if strings.TrimSpace(model) == "" {
-		model = settings.Model
-	}
-	information := []tools.Information{{Key: "model", Value: model}}
-	if response.InputTokens != nil {
-		information = append(information, tools.Information{Key: "input_tokens", Value: *response.InputTokens})
-	}
-	if response.OutputTokens != nil {
-		information = append(information, tools.Information{Key: "output_tokens", Value: *response.OutputTokens})
-	}
-	v1 := tools.ResultOptions{
-		Status:      tools.StatusOK,
-		Summary:     fmt.Sprintf("Answered %d %s", len(questions), noun),
-		Information: information,
-		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	}
 	return tools.Result{
 		Body: text,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1,
 	}
 }
 

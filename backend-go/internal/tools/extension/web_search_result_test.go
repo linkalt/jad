@@ -12,17 +12,17 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// executeResultV1 runs a tool's structured executor and renders it as v1 text.
-func executeResultV1(tool tools.Tool, ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+// callExtensionTool runs one call through a catalog in the given result format and returns
+// the model-visible output and the per-call metadata.
+// executeResultV2 runs a tool's structured executor and renders it as v2 text.
+func executeResultV2(tool tools.Tool, ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
 	result, err := tool.ExecuteResult(ctx, arguments, execution)
 	if err != nil {
 		return "", err
 	}
-	return tools.Render(tools.ResultFormatV1, execution.CallID, result)
+	return tools.Render(tools.ResultFormatV2, execution.CallID, result)
 }
 
-// callExtensionTool runs one call through a catalog in the given result format and returns
-// the model-visible output and the per-call metadata.
 func callExtensionTool(t *testing.T, tool tools.Tool, format tools.ResultFormat, arguments string) (string, *tools.ToolMeta) {
 	t.Helper()
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
@@ -66,20 +66,11 @@ func TestWebSearchIsOnExecuteResultOnly(t *testing.T) {
 func TestWebSearchSuccessV1AndV2(t *testing.T) {
 	server, _ := searchServer(t, http.StatusOK, braveAnswer)
 	tool := webSearchToolFor(t, webSearchSettings("brave", server.URL), "k", server.Client())
-	v1, meta := callExtensionTool(t, tool, tools.ResultFormatV1, `{"query":"go context"}`)
-	for _, want := range []string{"provider: brave", "results: 2", `2 results for \"go context\"`, "CONTENT"} {
-		if !strings.Contains(v1, want) {
-			t.Fatalf("v1 lacks %q:\n%s", want, v1)
-		}
-	}
-	if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
-		t.Fatalf("meta %+v", meta)
-	}
 	v2, meta := callExtensionTool(t, tool, tools.ResultFormatV2, `{"query":"go context"}`)
 	if !strings.HasPrefix(v2, "{}\n1. ") || strings.Contains(v2, "provider") || strings.Contains(v2, "results for") {
 		t.Fatalf("v2:\n%s", v2)
 	}
-	if meta == nil || !meta.OK {
+	if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
 		t.Fatalf("meta %+v", meta)
 	}
 }
@@ -87,10 +78,6 @@ func TestWebSearchSuccessV1AndV2(t *testing.T) {
 func TestWebSearchEmptyResultsV1AndV2(t *testing.T) {
 	server, _ := searchServer(t, http.StatusOK, `{"web":{"results":[]}}`)
 	tool := webSearchToolFor(t, webSearchSettings("brave", server.URL), "k", server.Client())
-	v1, _ := callExtensionTool(t, tool, tools.ResultFormatV1, `{"query":"nothing"}`)
-	if !strings.Contains(v1, "results: 0") || !strings.Contains(v1, "No results.") {
-		t.Fatalf("v1:\n%s", v1)
-	}
 	v2, meta := callExtensionTool(t, tool, tools.ResultFormatV2, `{"query":"nothing"}`)
 	if v2 != "{}\nNo results." || meta == nil || !meta.OK {
 		t.Fatalf("v2 %q meta %+v", v2, meta)
@@ -137,13 +124,6 @@ func TestWebSearchErrorsV2(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			v1, meta := callExtensionTool(t, tc.tool, tools.ResultFormatV1, tc.arguments)
-			if !strings.Contains(v1, "error_code: "+tc.code) {
-				t.Fatalf("v1:\n%s", v1)
-			}
-			if tc.code == "api_key_missing" && !strings.Contains(v1, "(tools.extension.web_search.api_key_env)") {
-				t.Fatalf("v1 lost the config key:\n%s", v1)
-			}
 			v2, v2meta := callExtensionTool(t, tc.tool, tools.ResultFormatV2, tc.arguments)
 			if strings.Contains(v2, "tools.extension.web_search.") {
 				t.Fatalf("v2 leaks a config key:\n%s", v2)
@@ -157,8 +137,8 @@ func TestWebSearchErrorsV2(t *testing.T) {
 			if tc.name == "network failure retries" && !strings.Contains(v2, `"retry":true`) {
 				t.Fatalf("v2:\n%s", v2)
 			}
-			if meta == nil || meta.OK || meta.Code != tc.code || v2meta == nil || v2meta.OK || v2meta.Code != tc.code {
-				t.Fatalf("meta %+v / %+v", meta, v2meta)
+			if v2meta == nil || v2meta.OK || v2meta.Code != tc.code {
+				t.Fatalf("meta %+v", v2meta)
 			}
 		})
 	}
@@ -176,10 +156,6 @@ func TestWebSearchTimeoutAndCancelV2(t *testing.T) {
 	settings := webSearchSettings("brave", server.URL)
 	settings.TimeoutMS = 50
 	tool := webSearchToolFor(t, settings, "k", server.Client())
-	v1, _ := callExtensionTool(t, tool, tools.ResultFormatV1, `{"query":"q"}`)
-	if !strings.Contains(v1, "error_code: search_timeout") || !strings.Contains(v1, "(tools.extension.web_search.timeout_ms)") {
-		t.Fatalf("v1:\n%s", v1)
-	}
 	v2, meta := callExtensionTool(t, tool, tools.ResultFormatV2, `{"query":"q"}`)
 	if v2 != "{\"error\":\"search_timeout\",\"msg\":\"The search did not answer within 50 ms\",\"retry\":true}\n" || meta == nil || meta.Code != "search_timeout" {
 		t.Fatalf("v2 %q meta %+v", v2, meta)

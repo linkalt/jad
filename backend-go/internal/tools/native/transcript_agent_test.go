@@ -15,54 +15,6 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-type parsedNativeResult struct {
-	status  string
-	summary string
-	info    map[string]string
-	body    string
-}
-
-func parseNativeResult(t *testing.T, raw string) parsedNativeResult {
-	t.Helper()
-	headLine, rest, ok := strings.Cut(raw, "\n")
-	if !ok {
-		t.Fatalf("native output missing newline: %q", raw)
-	}
-	var header struct {
-		Status  string `json:"status"`
-		Summary string `json:"summary"`
-	}
-	if err := json.Unmarshal([]byte(headLine), &header); err != nil {
-		t.Fatalf("invalid native header %q: %v", headLine, err)
-	}
-	infoPart := rest
-	body := ""
-	if before, after, hasContent := strings.Cut(rest, "\n--- CONTENT "); hasContent {
-		infoPart = before
-		_, afterHeader, hasHeaderEnd := strings.Cut(after, " ---\n")
-		if !hasHeaderEnd {
-			t.Fatalf("malformed native content header: %q", after)
-		}
-		content, _, hasEnd := strings.Cut(afterHeader, "\n--- END CONTENT ")
-		if !hasEnd {
-			t.Fatalf("malformed native content end: %q", afterHeader)
-		}
-		body = content
-	}
-	info := map[string]string{}
-	if _, afterInfo, hasInfo := strings.Cut(infoPart, "--- INFORMATION ---\n"); hasInfo {
-		for _, line := range strings.Split(strings.TrimSuffix(afterInfo, "\n"), "\n") {
-			if line == "" {
-				continue
-			}
-			if key, val, ok := strings.Cut(line, ": "); ok {
-				info[key] = val
-			}
-		}
-	}
-	return parsedNativeResult{status: header.Status, summary: header.Summary, info: info, body: body}
-}
-
 func assertAgentEnvelopeValid(t *testing.T, agentOut string) (string, map[string]any, string) {
 	t.Helper()
 	if !utf8.ValidString(agentOut) {
@@ -88,87 +40,26 @@ func assertAgentEnvelopeValid(t *testing.T, agentOut string) (string, map[string
 	return headLine, head, body
 }
 
-func isLineSuffix(full, suffix string) bool {
-	if suffix == "" {
-		return false
-	}
-	fullLines := strings.Split(full, "\n")
-	suffixLines := strings.Split(suffix, "\n")
-	if len(suffixLines) > len(fullLines) {
-		return false
-	}
-	offset := len(fullLines) - len(suffixLines)
-	for i := range suffixLines {
-		if fullLines[offset+i] != suffixLines[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func assertAgentTranscriptParity(t *testing.T, arguments map[string]any, execution tools.ExecutionContext, nativeOut, agentOut string) {
+func assertAgentTranscriptParity(t *testing.T, _ map[string]any, execution tools.ExecutionContext, nativeOut, agentOut string) {
 	t.Helper()
-	native := parseNativeResult(t, nativeOut)
+	assertAgentEnvelopeValid(t, nativeOut)
 	headLine, head, agentBody := assertAgentEnvelopeValid(t, agentOut)
-
-	if native.status != "ok" {
+	if nativeOut != agentOut {
+		t.Fatalf("native and agent v2 outputs differ:\nnative:\n%s\nagent:\n%s", nativeOut, agentOut)
+	}
+	if _, hasErr := head["error"]; hasErr {
 		if agentBody != "" {
 			t.Fatalf("agent error must have empty body, got %q (head: %s)", agentBody, headLine)
-		}
-		if got, _ := head["error"].(string); got != native.info["error_code"] {
-			t.Fatalf("agent error = %q, want %q (head: %s)", got, native.info["error_code"], headLine)
-		}
-		if got, _ := head["msg"].(string); got != native.summary {
-			t.Fatalf("agent msg = %q, want %q (head: %s)", got, native.summary, headLine)
 		}
 		for _, forbidden := range []string{"path", "error_type", "error_code"} {
 			if _, exists := head[forbidden]; exists {
 				t.Fatalf("agent error head must not contain %q: %s", forbidden, headLine)
 			}
 		}
-		for key, want := range native.info {
-			if !agentTranscriptFailInfoAllowlist[key] || filepath.IsAbs(want) {
-				continue
-			}
-			if got, _ := head[key].(string); got != want {
-				t.Fatalf("agent error head[%q] = %q, want %q (head: %s)", key, got, want, headLine)
-			}
-		}
 		if execution.WorkspaceRoot != "" && strings.Contains(headLine, execution.WorkspaceRoot) {
 			t.Fatalf("agent error head leaked WorkspaceRoot %q: %s", execution.WorkspaceRoot, headLine)
 		}
-		return
 	}
-
-	if _, hasErr := head["error"]; hasErr {
-		t.Fatalf("agent output failed when native succeeded: %s", headLine)
-	}
-	_, hasStep := arguments["step"]
-	_, hasSpan := head["span"]
-	isDetail := hasStep || hasSpan || strings.HasPrefix(native.summary, "step ") || strings.Contains(native.summary, ": step ")
-
-	if cut, _ := head["cut"].(bool); cut {
-		if !strings.Contains(agentBody, "…+") {
-			t.Fatalf("agent head has cut=true without midCut marker in body: %s\n%s", headLine, agentBody)
-		}
-		return
-	}
-	if agentBody == native.body {
-		return
-	}
-	if head["next"] != nil {
-		if isDetail {
-			if strings.HasPrefix(native.body, agentBody) && len(agentBody) > 0 {
-				return
-			}
-			t.Fatalf("agent detail body is not a byte-prefix of native:\nagent (%dB): %q\nnative (%dB): %q", len(agentBody), agentBody, len(native.body), native.body)
-		}
-		if isLineSuffix(native.body, agentBody) {
-			return
-		}
-		t.Fatalf("agent index body is not a line-suffix of native:\nagent: %q\nnative: %q", agentBody, native.body)
-	}
-	t.Fatalf("agent body differs from native without next/cut:\nhead: %s\nagent: %q\nnative: %q", headLine, agentBody, native.body)
 }
 
 func runAgentTranscript(t *testing.T, tool tools.Tool, arguments map[string]any, execution tools.ExecutionContext) (string, map[string]any, string) {

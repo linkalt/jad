@@ -97,12 +97,6 @@ func (t *profileInfoTool) failQuiet(status tools.Status, code, summary string, i
 	return res
 }
 
-// hidePaths is true when host filesystem paths stay out of the result: the tool hides paths, or
-// the call is rendered in v2 (Q5).
-func (t *profileInfoTool) hidePaths(execution tools.ExecutionContext) bool {
-	return t.settings.HidePaths || execution.ResultFormat == tools.ResultFormatV2
-}
-
 // profileInfoInput is what the call asked for, with which optional fields it gave.
 type profileInfoInput struct {
 	path, section, cursor string
@@ -256,7 +250,7 @@ func (t *profileInfoTool) summary(ctx context.Context, execution tools.Execution
 	if err != nil {
 		return t.fail(tools.StatusError, "profile_info_failed", err.Error())
 	}
-	return t.respond(execution, profileInfoSummary{Path: profileInfoPath(session, profile), ContextTokens: tokens})
+	return t.respond(profileInfoSummary{Path: profileInfoPath(session, profile), ContextTokens: tokens})
 }
 
 type profileInfoSummary struct {
@@ -313,14 +307,10 @@ func (t *profileInfoTool) profileFile(ctx context.Context, execution tools.Execu
 	if err != nil {
 		return t.fail(tools.StatusError, "profile_config_failed", err.Error())
 	}
-	var file []tools.Information
-	if config.File != "" && !t.hidePaths(execution) {
-		file = append(file, tools.Information{Key: "file", Value: config.File})
-	}
 	if section == "config" {
-		return t.respond(execution, configView(config), file...)
+		return t.respond(configView(config))
 	}
-	return t.respond(execution, t.effectiveView(execution, config), file...)
+	return t.respond(effectiveView(config))
 }
 
 func configView(config sessionfs.ProfileConfig) profileInfoConfig {
@@ -344,9 +334,9 @@ func inventoryOf(files []sessionfs.ProfileDocument) *profileInventory {
 }
 
 // effectiveView is the settings the profile runs with and, for each key a layer above the built-in
-// defaults set, the layer (a string) or layers (an array) in merge order. Own paths are left out
-// when paths are hidden.
-func (t *profileInfoTool) effectiveView(execution tools.ExecutionContext, config sessionfs.ProfileConfig) profileInfoEffective {
+// defaults set, the layer (a string) or layers (an array) in merge order. Own paths stay out of
+// model-visible results.
+func effectiveView(config sessionfs.ProfileConfig) profileInfoEffective {
 	view := profileInfoEffective{Settings: config.Effective, From: map[string]any{}, DataWritable: config.DataWritable, DataAccess: config.DataAccess}
 	if view.Settings == nil {
 		view.Settings = map[string]json.RawMessage{}
@@ -359,9 +349,6 @@ func (t *profileInfoTool) effectiveView(execution tools.ExecutionContext, config
 		default:
 			view.From[key] = layers
 		}
-	}
-	if !t.hidePaths(execution) {
-		view.OwnDir, view.DataDir = config.OwnDir, config.DataDir
 	}
 	return view
 }
@@ -409,7 +396,7 @@ func (t *profileInfoTool) history(ctx context.Context, execution tools.Execution
 	if history.More && len(page.Items) > 0 {
 		page.Cursor = encodeProfileInfoCursor(profileInfoHistoryCursor{Kind: "h", Before: page.Items[len(page.Items)-1].ID})
 	}
-	return t.respond(execution, page, tools.Information{Key: "hint", Value: "lower limit to shorten the page"})
+	return t.respond(page, tools.Information{Key: "hint", Value: "lower limit to shorten the page"})
 }
 
 type profileInfoItem struct {
@@ -514,7 +501,7 @@ func (t *profileInfoTool) listing(ctx context.Context, execution tools.Execution
 		last := entries[len(entries)-1]
 		page.Cursor = encodeProfileInfoCursor(profileInfoListCursor{Kind: "l", Session: session, Filters: filterTexts, Activity: last.activity, Name: last.name})
 	}
-	return t.respond(execution, page, tools.Information{Key: "hint", Value: "lower limit to shorten the page"})
+	return t.respond(page, tools.Information{Key: "hint", Value: "lower limit to shorten the page"})
 }
 
 // profileInfoEntryOf describes one listed profile: when its transcript last changed, its size and
@@ -544,7 +531,7 @@ func profileInfoEntryOf(target TranscriptTarget, own bool) profileInfoEntry {
 // respond renders a success result as compact JSON: raw in v1, the body of the v2 result. A result
 // larger than response_max_bytes is refused with too_large and never cut; extra says where else to
 // read it or how to shrink it (its hint is the v2 message; a file path is never given in v2).
-func (t *profileInfoTool) respond(execution tools.ExecutionContext, value any, extra ...tools.Information) tools.Result {
+func (t *profileInfoTool) respond(value any, extra ...tools.Information) tools.Result {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
@@ -563,10 +550,7 @@ func (t *profileInfoTool) respond(execution tools.ExecutionContext, value any, e
 		}
 		return res
 	}
-	res := tools.Result{Body: string(encoded), Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
-	// v1 is the raw compact JSON, without the v2 header.
-	res.PreRendered = execution.ResultFormat != tools.ResultFormatV2
-	return res
+	return tools.Result{Body: string(encoded), Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
 }
 
 // profileFilterTexts reads the filters argument as the texts the filters are made from: trimmed,

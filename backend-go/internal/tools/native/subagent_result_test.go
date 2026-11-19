@@ -70,25 +70,6 @@ func TestSubagentResultList(t *testing.T) {
 				settings.ResultMaxBytes = tc.maxByte
 				catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{}, readOnlyTool("read"), writeTool("exec"))
 
-				v1, m1, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{}, tools.ExecutionContext{SessionKey: testSessionKey})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if m1 == nil || m1.V != 1 || !m1.OK || m1.Status != tools.StatusOK {
-					t.Fatalf("v1 meta = %+v", m1)
-				}
-				for _, want := range []string{"2 agents available", "agents: 2", "--- CONTENT ", "explore: Search code cleanly", "coder [can change files; runs to its end]: Edit repository files"} {
-					if !tc.wantCut && !strings.Contains(v1, want) {
-						t.Fatalf("v1 missing %q:\n%s", want, v1)
-					}
-				}
-				if tc.wantCut && !strings.Contains(v1, "truncated: true") {
-					t.Fatalf("v1 cut missing truncated: true:\n%s", v1)
-				}
-				if !tc.wantCut && strings.Contains(v1, "truncated:") {
-					t.Fatalf("v1 full unexpectedly truncated:\n%s", v1)
-				}
-
 				v2, m2, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{}, tools.ExecutionContext{SessionKey: testSessionKey})
 				if err != nil {
 					t.Fatal(err)
@@ -122,14 +103,6 @@ func TestSubagentResultList(t *testing.T) {
 		settings := subagentSettings()
 		settings.DenyAgents = []string{"*"}
 		catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{}, readOnlyTool("read"))
-
-		v1, m1, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": ""}, tools.ExecutionContext{SessionKey: testSessionKey})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1 == nil || !m1.OK || !strings.Contains(v1, "0 agents available") || !strings.Contains(v1, "agents: 0") {
-			t.Fatalf("v1 = %s, meta=%+v", v1, m1)
-		}
 
 		v2, m2, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": ""}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
@@ -188,34 +161,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if !res.Meta.OK || res.Meta.State != subagentRunDone || res.Meta.Status != tools.StatusOK {
 			t.Fatalf("meta = %+v", res.Meta)
 		}
-		v1, err := tools.Render(tools.ResultFormatV1, "c_done", res)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []string{
-			"Agent coder finished",
-			"agent: coder",
-			"rounds: 4",
-			"tokens: 2500",
-			"truncated: true",
-			"written_files: a.go (edit), b.go (write)",
-			"written_files_omitted: 2",
-			"worktree_branch: jad/sub-rich",
-			"worktree_next:",
-			"background_note:",
-			"config_note: instructions changed",
-			"stopped_processes: 2",
-			"transcript: /host/secret/runs/sub_11223344/messages.jsonl",
-			"resumed_from: sub_prev0001",
-			"sandbox: ro",
-			"tags: [\"alpha\",\"beta\"]",
-			"finished answer",
-		} {
-			if !strings.Contains(v1, want) {
-				t.Fatalf("v1 missing %q:\n%s", want, v1)
-			}
-		}
-
 		v2, err := tools.Render(tools.ResultFormatV2, "c_done", res)
 		if err != nil {
 			t.Fatal(err)
@@ -256,13 +201,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 			result:  SubagentResult{Text: "ok", Rounds: 1, Tokens: 10},
 		}
 		zeroRes := s.renderRun("c_zero", zeroView, "")
-		v1Zero, err := tools.Render(tools.ResultFormatV1, "c_zero", zeroRes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1Zero, "written_files: none (exec's changes are listed only with hooks.shell_changes scan)") {
-			t.Fatalf("v1 zero-changed missing prose:\n%s", v1Zero)
-		}
 		v2Zero, err := tools.Render(tools.ResultFormatV2, "c_zero", zeroRes)
 		if err != nil {
 			t.Fatal(err)
@@ -288,13 +226,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		res := s.renderRun("c_empty", view, "")
 		if res.Meta.OK || res.Meta.Code != "subagent_empty_result" || res.Meta.State != subagentRunDone || res.Meta.Status != tools.StatusError {
 			t.Fatalf("meta = %+v", res.Meta)
-		}
-		v1, err := tools.Render(tools.ResultFormatV1, "c_empty", res)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1, "error_code: subagent_empty_result") || !strings.Contains(v1, "transcript: /host/secret/empty/messages.jsonl") {
-			t.Fatalf("v1 = %s", v1)
 		}
 		v2, err := tools.Render(tools.ResultFormatV2, "c_empty", res)
 		if err != nil {
@@ -325,15 +256,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 				res := s.renderRun("c_live", view, "step 2: inspecting router.go")
 				if !res.Meta.OK || res.Meta.State != state || res.Meta.Status != tools.StatusOK {
 					t.Fatalf("meta = %+v", res.Meta)
-				}
-				v1, err := tools.Render(tools.ResultFormatV1, "c_live", res)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, want := range []string{"state: " + state, "elapsed_ms: 250", "limit_ms: 5000", "latest: step 2: inspecting router.go", "transcript: /host/secret/live/messages.jsonl"} {
-					if !strings.Contains(v1, want) {
-						t.Fatalf("v1 missing %q:\n%s", want, v1)
-					}
 				}
 				v2, err := tools.Render(tools.ResultFormatV2, "c_live", res)
 				if err != nil {
@@ -376,13 +298,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if !res.Meta.OK || res.Meta.State != subagentRunStopped || res.Meta.Status != tools.StatusOK {
 			t.Fatalf("meta = %+v", res.Meta)
 		}
-		v1, err := tools.Render(tools.ResultFormatV1, "c_stop", res)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1, "partial: true") || !strings.Contains(v1, "truncated: true") || !strings.Contains(v1, "partial notes") {
-			t.Fatalf("v1 = %s", v1)
-		}
 		v2, err := tools.Render(tools.ResultFormatV2, "c_stop", res)
 		if err != nil {
 			t.Fatal(err)
@@ -397,13 +312,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		resNo := s.renderRun("c_stop2", noPartial, "")
 		if resNo.Meta.V != 1 || !resNo.Meta.OK || resNo.Meta.State != subagentRunStopped {
 			t.Fatalf("noPartial meta = %+v", resNo.Meta)
-		}
-		v1No, err := tools.Render(tools.ResultFormatV1, "c_stop2", resNo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(v1No, "partial: true") || strings.Contains(v1No, "truncated: true") {
-			t.Fatalf("v1 stopped empty unexpectedly had partial/truncated:\n%s", v1No)
 		}
 		v2No, err := tools.Render(tools.ResultFormatV2, "c_stop2", resNo)
 		if err != nil {
@@ -429,13 +337,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		if resTo.Meta.OK || resTo.Meta.Code != "subagent_timeout" || resTo.Meta.State != subagentRunTimedOut {
 			t.Fatalf("to meta = %+v", resTo.Meta)
 		}
-		v1To, err := tools.Render(tools.ResultFormatV1, "c_to", resTo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1To, "error_code: subagent_timeout") || !strings.Contains(v1To, "partial: true") || !strings.Contains(v1To, "half done") {
-			t.Fatalf("v1 timeout = %s", v1To)
-		}
 		v2To, err := tools.Render(tools.ResultFormatV2, "c_to", resTo)
 		if err != nil {
 			t.Fatal(err)
@@ -455,13 +356,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		resLost := s.renderRun("c_lost", lostView, "")
 		if resLost.Meta.OK || resLost.Meta.Code != "subagent_lost" || resLost.Meta.State != subagentRunLost {
 			t.Fatalf("lost meta = %+v", resLost.Meta)
-		}
-		v1Lost, err := tools.Render(tools.ResultFormatV1, "c_lost", resLost)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1Lost, "error_code: subagent_lost") || !strings.Contains(v1Lost, "Start the task again only if the partial work below is not enough") {
-			t.Fatalf("v1 lost = %s", v1Lost)
 		}
 		v2Lost, err := tools.Render(tools.ResultFormatV2, "c_lost", resLost)
 		if err != nil {
@@ -485,13 +379,6 @@ func TestSubagentResultRenderRunAllStates(t *testing.T) {
 		res := s.renderRun("c_fail", failView, "")
 		if res.Meta.OK || res.Meta.Code != "subagent_failed" || res.Meta.State != subagentRunFailed || res.Meta.Status != tools.StatusError {
 			t.Fatalf("meta = %+v", res.Meta)
-		}
-		v1, err := tools.Render(tools.ResultFormatV1, "c_fail", res)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1, "error_code: subagent_failed") || !strings.Contains(v1, "agent: explore") || !strings.Contains(v1, "transcript: /host/secret/fail/messages.jsonl") {
-			t.Fatalf("v1 failed = %s", v1)
 		}
 		v2, err := tools.Render(tools.ResultFormatV2, "c_fail", res)
 		if err != nil {
@@ -540,13 +427,6 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		catalog, _ := buildShortBlockSubagentCatalog(t, settings, launcher, readOnlyTool("read"))
 
 		// Sync finish within block_ms
-		v1, m1, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "quick", "block_ms": 5000}, tools.ExecutionContext{SessionKey: testSessionKey})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1 == nil || !m1.OK || m1.State != "done" || !strings.Contains(v1, "Agent explore finished") || !strings.Contains(v1, "sync answer") {
-			t.Fatalf("v1 sync = %s, meta=%+v", v1, m1)
-		}
 		v2, m2, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "quick", "block_ms": 5000}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
@@ -559,18 +439,8 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 			t.Fatalf("v2 sync head=%v body=%q", head, body)
 		}
 
-		// Still-running handoff in v1 and v2: OnTranscript runs before block_ms expires,
-		// ensuring s.async.latestText populates latest: in v1 and body in v2.
-		v1Run, m1Run, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "slow1", "block_ms": 500}, tools.ExecutionContext{SessionKey: testSessionKey})
-		if err != nil {
-			t.Fatal(err)
-		}
-		<-transcriptWritten
-		if m1Run == nil || !m1Run.OK || m1Run.State != "running" || !strings.Contains(v1Run, "state: running") || !strings.Contains(v1Run, "latest: ") {
-			t.Fatalf("v1 running = %s, meta=%+v", v1Run, m1Run)
-		}
-		// Still-running handoff in v2:
-		// ensuring s.async.latestText populates latestText in v1 and body in v2.
+		// Still-running handoff in v2: OnTranscript runs before block_ms expires,
+		// ensuring s.async.latestText populates body in v2.
 		v2Run, m2Run, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "slow", "block_ms": 500}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
@@ -605,13 +475,6 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{}, readOnlyTool("read"))
 
 		// unknown_agent bounded to 20 choices
-		v1, m1, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "ghost"}, tools.ExecutionContext{SessionKey: testSessionKey})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1 == nil || m1.OK || m1.Code != "unknown_agent" || !strings.Contains(v1, "available:") {
-			t.Fatalf("v1 unknown_agent = %s, meta=%+v", v1, m1)
-		}
 		v2, m2, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "ghost"}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
@@ -627,13 +490,6 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		}
 
 		// model_unavailable with Fix.one_of
-		v1Model, _, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "ag00", "model": "nope"}, tools.ExecutionContext{SessionKey: testSessionKey})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1Model, "error_code: model_unavailable") || !strings.Contains(v1Model, "available: fast, smart") {
-			t.Fatalf("v1 model_unavailable = %s", v1Model)
-		}
 		v2Model, m2Model, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "ag00", "model": "nope"}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
@@ -652,13 +508,6 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		noModelSettings := subagentSettings(agentNamed("explore"))
 		noModelSettings.ModelChoice = true
 		noModelCat, _ := buildSubagentCatalog(t, noModelSettings, &fakeLauncher{}, readOnlyTool("read"))
-		v1NoMod, _, err := callSubagentCatalog(t, noModelCat, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "explore", "model": "nope"}, tools.ExecutionContext{SessionKey: testSessionKey})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1NoMod, "error_code: model_unavailable") {
-			t.Fatalf("v1 empty model_unavailable = %s", v1NoMod)
-		}
 		v2NoMod, m2NoMod, err := callSubagentCatalog(t, noModelCat, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "explore", "model": "nope"}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
@@ -682,14 +531,7 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{}, readOnlyTool("read"), writeTool("exec"))
 		callerEnv := &tools.Environment{Sandbox: bwrapSandbox()}
 
-		// Unknown sandbox choice -> Fix.one_of, no Msg (v1 + v2)
-		v1Unk, m1Unk, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "explore", "sandbox": "missing"}, tools.ExecutionContext{SessionKey: testSessionKey, Environment: callerEnv})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1Unk == nil || m1Unk.V != 1 || m1Unk.OK || m1Unk.Code != "sandbox_unavailable" || !strings.Contains(v1Unk, "available:") {
-			t.Fatalf("v1 unknown sandbox = %s, meta=%+v", v1Unk, m1Unk)
-		}
+		// Unknown sandbox choice -> Fix.one_of, no Msg
 		v2Unk, m2Unk, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "explore", "sandbox": "missing"}, tools.ExecutionContext{SessionKey: testSessionKey, Environment: callerEnv})
 		if err != nil {
 			t.Fatal(err)
@@ -702,14 +544,7 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 			t.Fatalf("v2 unknown sandbox head = %v", headUnk)
 		}
 
-		// Widening sandbox choice -> Msg + widens (v1 + v2)
-		v1WidenChoice, m1WidenChoice, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "explore", "sandbox": "online"}, tools.ExecutionContext{SessionKey: testSessionKey, Environment: callerEnv})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1WidenChoice == nil || m1WidenChoice.V != 1 || m1WidenChoice.OK || m1WidenChoice.Code != "sandbox_unavailable" || !strings.Contains(v1WidenChoice, "widens:") {
-			t.Fatalf("v1 widening choice = %s, meta=%+v", v1WidenChoice, m1WidenChoice)
-		}
+		// Widening sandbox choice -> Msg + widens
 		v2WidenChoice, _, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "explore", "sandbox": "online"}, tools.ExecutionContext{SessionKey: testSessionKey, Environment: callerEnv})
 		if err != nil {
 			t.Fatal(err)
@@ -719,14 +554,7 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 			t.Fatalf("v2 widening choice head = %v", headWidenChoice)
 		}
 
-		// Agent sandbox_widens caller sandbox -> Msg, StatusForbidden, v1 keeps agent, v2 omits agent
-		v1Widens, m1Widens, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "wide"}, tools.ExecutionContext{SessionKey: testSessionKey, Environment: callerEnv})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1Widens == nil || m1Widens.OK || m1Widens.Code != "sandbox_widens" || m1Widens.Status != tools.StatusForbidden || !strings.Contains(v1Widens, "agent: wide") {
-			t.Fatalf("v1 sandbox_widens = %s, meta=%+v", v1Widens, m1Widens)
-		}
+		// Agent sandbox_widens caller sandbox -> Msg, StatusForbidden, v2 omits agent
 		v2Widens, m2Widens, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "wide"}, tools.ExecutionContext{SessionKey: testSessionKey, Environment: callerEnv})
 		if err != nil {
 			t.Fatal(err)
@@ -747,7 +575,7 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		catalog, _ := buildSubagentCatalog(t, settings, &fakeLauncher{}, readOnlyTool("read"), writeTool("exec"))
 
 		// invalid_tags
-		for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+		for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 			out, meta, err := callSubagentCatalog(t, catalog, format, map[string]any{"task": "x", "agent": "explore", "tags": []string{"a", "b"}}, tools.ExecutionContext{SessionKey: testSessionKey})
 			if err != nil {
 				t.Fatal(err)
@@ -766,7 +594,7 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		}
 
 		// plan_mode (PlanGuarded: true on writer)
-		for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+		for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 			out, meta, err := callSubagentCatalog(t, catalog, format, map[string]any{"task": "x", "agent": "coder"}, tools.ExecutionContext{SessionKey: testSessionKey, PlanGuarded: true})
 			if err != nil {
 				t.Fatal(err)
@@ -785,13 +613,6 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		}
 
 		// subagent_depth_exceeded (MaxDepth: 1, AgentDepth: 1)
-		v1Depth, m1Depth, err := callSubagentCatalog(t, catalog, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "explore"}, tools.ExecutionContext{SessionKey: testSessionKey, AgentDepth: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1Depth == nil || m1Depth.OK || m1Depth.Code != "subagent_depth_exceeded" || !strings.Contains(v1Depth, "(tools.native.subagent.max_depth)") {
-			t.Fatalf("v1 depth = %s, meta=%+v", v1Depth, m1Depth)
-		}
 		v2Depth, m2Depth, err := callSubagentCatalog(t, catalog, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "explore"}, tools.ExecutionContext{SessionKey: testSessionKey, AgentDepth: 1})
 		if err != nil {
 			t.Fatal(err)
@@ -833,7 +654,7 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 			_, _, _ = callSubagentCatalog(t, busyCatalog, tools.ResultFormatV2, map[string]any{"task": "hold", "block_ms": 5000}, tools.ExecutionContext{SessionKey: testSessionKey})
 		}()
 		<-entered
-		for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+		for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 			out, meta, err := callSubagentCatalog(t, busyCatalog, format, map[string]any{"task": "second", "block_ms": 0}, tools.ExecutionContext{SessionKey: testSessionKey})
 			if err != nil {
 				t.Fatal(err)
@@ -856,28 +677,24 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		// subagent_limit_reached (nested child hits MaxRunsPerRoot: 1)
 		limitSettings := nestingSettings(nestingAgent("boss", "read", "subagent", "async"), nestingAgent("leaf", "read"))
 		limitSettings.MaxRunsPerRoot = 1
-		var limitResults [2]struct {
+		var limitResult struct {
 			out  string
 			meta *tools.ToolMeta
 		}
 		limitCatalog, _, _ := nestingFixture(t, limitSettings, map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-				// First nested call consumes root cap (1); second nested call triggers subagent_limit_reached in v1 & v2.
+				// First nested call consumes root cap (1); second nested call triggers subagent_limit_reached.
 				_, _, _ = callSubagentCatalog(t, request.Tools, tools.ResultFormatV2, map[string]any{"task": "t1", "agent": "leaf", "block_ms": 0}, request.Execution)
-				limitResults[0].out, limitResults[0].meta, _ = callSubagentCatalog(t, request.Tools, tools.ResultFormatV1, map[string]any{"task": "t2", "agent": "leaf", "block_ms": 0}, request.Execution)
-				limitResults[1].out, limitResults[1].meta, _ = callSubagentCatalog(t, request.Tools, tools.ResultFormatV2, map[string]any{"task": "t3", "agent": "leaf", "block_ms": 0}, request.Execution)
+				limitResult.out, limitResult.meta, _ = callSubagentCatalog(t, request.Tools, tools.ResultFormatV2, map[string]any{"task": "t2", "agent": "leaf", "block_ms": 0}, request.Execution)
 				return SubagentResult{Text: "boss done"}, nil
 			},
 			"leaf": holdUntilCancelled(nil),
 		})
 		_ = subagentCall(t, limitCatalog, `{"task":"run","agent":"boss"}`)
-		if limitResults[0].meta == nil || limitResults[0].meta.Code != "subagent_limit_reached" || !strings.Contains(limitResults[0].out, "error_code: subagent_limit_reached") {
-			t.Fatalf("v1 limit = %s, meta=%+v", limitResults[0].out, limitResults[0].meta)
+		if limitResult.meta == nil || limitResult.meta.Code != "subagent_limit_reached" {
+			t.Fatalf("v2 limit meta = %+v", limitResult.meta)
 		}
-		if limitResults[1].meta == nil || limitResults[1].meta.Code != "subagent_limit_reached" {
-			t.Fatalf("v2 limit meta = %+v", limitResults[1].meta)
-		}
-		headLim, _ := parseV2HeadAndBody(t, limitResults[1].out)
+		headLim, _ := parseV2HeadAndBody(t, limitResult.out)
 		if headLim["error"] != "subagent_limit_reached" || headLim["retry"] != true || headLim["msg"] == nil {
 			t.Fatalf("v2 limit head = %v", headLim)
 		}
@@ -930,17 +747,6 @@ func TestSubagentResultResumeRefusals(t *testing.T) {
 
 	assertRefusal := func(t *testing.T, cat *tools.Catalog, args map[string]any, execCtx tools.ExecutionContext, wantCode string, wantMsg bool) {
 		t.Helper()
-		v1, m1, err := callSubagentCatalog(t, cat, tools.ResultFormatV1, args, execCtx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1 == nil || m1.OK || m1.Code != wantCode || m1.Status != tools.StatusInvalidInput {
-			t.Fatalf("v1 %s meta = %+v", wantCode, m1)
-		}
-		if !strings.Contains(v1, "error_code: "+wantCode) {
-			t.Fatalf("v1 %s missing error_code:\n%s", wantCode, v1)
-		}
-
 		v2, m2, err := callSubagentCatalog(t, cat, tools.ResultFormatV2, args, execCtx)
 		if err != nil {
 			t.Fatal(err)
@@ -1079,26 +885,6 @@ func TestSubagentResultRemote(t *testing.T) {
 		if !resDone.Meta.OK || resDone.Meta.State != subagentRunDone || resDone.Meta.Status != tools.StatusOK {
 			t.Fatalf("done meta = %+v", resDone.Meta)
 		}
-		v1Done, err := tools.Render(tools.ResultFormatV1, "c_rem", resDone)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []string{
-			"agent: remote:peer/main/review/reviewer/explore",
-			"remote_run: peer/rr_0123456789abcdef",
-			"resumed_from: peer/rr_0000000000000001",
-			"config_note: prompt changed",
-			`tags: ["prod"]`,
-			"truncated: true",
-			"worktree_remote: remote peer:",
-			"worktree_branch: jad/rem-1",
-			"worktree_next: git merge jad/rem-1",
-			"worktree_path: /remote/host/secret/wt",
-		} {
-			if !strings.Contains(v1Done, want) {
-				t.Fatalf("v1 done missing %q:\n%s", want, v1Done)
-			}
-		}
 		v2Done, err := tools.Render(tools.ResultFormatV2, "c_rem", resDone)
 		if err != nil {
 			t.Fatal(err)
@@ -1124,13 +910,6 @@ func TestSubagentResultRemote(t *testing.T) {
 		if !resStop.Meta.OK || resStop.Meta.State != subagentRunStopped {
 			t.Fatalf("stop meta = %+v", resStop.Meta)
 		}
-		v1Stop, err := tools.Render(tools.ResultFormatV1, "c_rem_stop", resStop)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1Stop, "partial: true") || !strings.Contains(v1Stop, "was stopped: cancelled") {
-			t.Fatalf("v1 remote stop = %s", v1Stop)
-		}
 		v2Stop, err := tools.Render(tools.ResultFormatV2, "c_rem_stop", resStop)
 		if err != nil {
 			t.Fatal(err)
@@ -1146,13 +925,6 @@ func TestSubagentResultRemote(t *testing.T) {
 		if resTo.Meta.OK || resTo.Meta.Code != "subagent_timeout" || resTo.Meta.State != subagentRunTimedOut {
 			t.Fatalf("to meta = %+v", resTo.Meta)
 		}
-		v1To, err := tools.Render(tools.ResultFormatV1, "c_rem_to", resTo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1To, "error_code: subagent_timeout") || !strings.Contains(v1To, "did not finish within 5000 ms") {
-			t.Fatalf("v1 remote timeout = %s", v1To)
-		}
 		v2To, err := tools.Render(tools.ResultFormatV2, "c_rem_to", resTo)
 		if err != nil {
 			t.Fatal(err)
@@ -1166,13 +938,6 @@ func TestSubagentResultRemote(t *testing.T) {
 		resLost := s.renderRemoteOutcome("c_rem_lost", target, "peer/rr_0123456789abcdef", nil, lostOutcome)
 		if resLost.Meta.OK || resLost.Meta.Code != "remote_lost" || resLost.Meta.State != subagentRunLost {
 			t.Fatalf("lost meta = %+v", resLost.Meta)
-		}
-		v1Lost, err := tools.Render(tools.ResultFormatV1, "c_rem_lost", resLost)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1Lost, "error_code: remote_lost") || !strings.Contains(v1Lost, "may still be running there") {
-			t.Fatalf("v1 remote lost = %s", v1Lost)
 		}
 		v2Lost, err := tools.Render(tools.ResultFormatV2, "c_rem_lost", resLost)
 		if err != nil {
@@ -1201,13 +966,6 @@ func TestSubagentResultRemote(t *testing.T) {
 				if res.Meta.OK || res.Meta.Code != tc.wantCode {
 					t.Fatalf("meta = %+v, want %s", res.Meta, tc.wantCode)
 				}
-				v1, err := tools.Render(tools.ResultFormatV1, "c_err", res)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(v1, "error_code: "+tc.wantCode) {
-					t.Fatalf("v1 %s = %s", tc.name, v1)
-				}
 				v2, err := tools.Render(tools.ResultFormatV2, "c_err", res)
 				if err != nil {
 					t.Fatal(err)
@@ -1232,13 +990,6 @@ func TestSubagentResultRemote(t *testing.T) {
 		catOff, err := tools.NewCatalog([]tools.Tool{fOff.tool})
 		if err != nil {
 			t.Fatal(err)
-		}
-		v1Off, _, err := callSubagentCatalog(t, catOff, tools.ResultFormatV1, map[string]any{"task": "x", "agent": remoteAgent}, remoteCaller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1Off, "tools.native.subagent.remotes") || !strings.Contains(v1Off, "remote_keys") {
-			t.Fatalf("v1 remote_unavailable = %s", v1Off)
 		}
 		v2Off, m2Off, err := callSubagentCatalog(t, catOff, tools.ResultFormatV2, map[string]any{"task": "x", "agent": remoteAgent}, remoteCaller)
 		if err != nil {
@@ -1267,14 +1018,7 @@ func TestSubagentResultRemote(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// unknown_remote -> Fix.one_of (v1 + v2)
-		v1UnkRem, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "remote:ghost/main/review/reviewer/explore"}, remoteCaller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1UnkRem, "error_code: unknown_remote") || !strings.Contains(v1UnkRem, "available: peer") {
-			t.Fatalf("v1 unknown_remote = %s", v1UnkRem)
-		}
+		// unknown_remote -> Fix.one_of
 		v2UnkRem, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "remote:ghost/main/review/reviewer/explore"}, remoteCaller)
 		if err != nil {
 			t.Fatal(err)
@@ -1284,14 +1028,7 @@ func TestSubagentResultRemote(t *testing.T) {
 			t.Fatalf("v2 unknown_remote = %v", headUnkRem)
 		}
 
-		// remote + model -> model_unavailable + Msg (v1 + v2)
-		v1RemModel, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV1, map[string]any{"task": "x", "agent": remoteAgent, "model": "fast"}, remoteCaller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1RemModel, "error_code: model_unavailable") {
-			t.Fatalf("v1 remote model = %s", v1RemModel)
-		}
+		// remote + model -> model_unavailable + Msg
 		v2RemModel, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV2, map[string]any{"task": "x", "agent": remoteAgent, "model": "fast"}, remoteCaller)
 		if err != nil {
 			t.Fatal(err)
@@ -1301,14 +1038,7 @@ func TestSubagentResultRemote(t *testing.T) {
 			t.Fatalf("v2 remote model = %v", headRemModel)
 		}
 
-		// remote + sandbox -> sandbox_unavailable + Msg (v1 + v2)
-		v1RemSandbox, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV1, map[string]any{"task": "x", "agent": remoteAgent, "sandbox": "reader"}, remoteCaller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1RemSandbox, "error_code: sandbox_unavailable") {
-			t.Fatalf("v1 remote sandbox = %s", v1RemSandbox)
-		}
+		// remote + sandbox -> sandbox_unavailable + Msg
 		v2RemSandbox, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV2, map[string]any{"task": "x", "agent": remoteAgent, "sandbox": "reader"}, remoteCaller)
 		if err != nil {
 			t.Fatal(err)
@@ -1318,14 +1048,7 @@ func TestSubagentResultRemote(t *testing.T) {
 			t.Fatalf("v2 remote sandbox = %v", headRemSandbox)
 		}
 
-		// bad_remote_reference -> Msg (v1 + v2)
-		v1BadRef, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV1, map[string]any{"task": "x", "agent": "remote:peer/main/review"}, remoteCaller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1BadRef, "error_code: bad_remote_reference") {
-			t.Fatalf("v1 bad_remote_reference = %s", v1BadRef)
-		}
+		// bad_remote_reference -> Msg
 		v2BadRef, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV2, map[string]any{"task": "x", "agent": "remote:peer/main/review"}, remoteCaller)
 		if err != nil {
 			t.Fatal(err)
@@ -1335,14 +1058,7 @@ func TestSubagentResultRemote(t *testing.T) {
 			t.Fatalf("v2 bad_remote_reference = %v", headBadRef)
 		}
 
-		// bad_resume -> Msg (v1 + v2)
-		v1BadRes, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV1, map[string]any{"task": "x", "agent": remoteAgent, "resume": "wrong/rr_0123456789abcdef"}, remoteCaller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(v1BadRes, "error_code: bad_resume") {
-			t.Fatalf("v1 bad_resume = %s", v1BadRes)
-		}
+		// bad_resume -> Msg
 		v2BadRes, _, err := callSubagentCatalog(t, cat, tools.ResultFormatV2, map[string]any{"task": "x", "agent": remoteAgent, "resume": "wrong/rr_0123456789abcdef"}, remoteCaller)
 		if err != nil {
 			t.Fatal(err)
@@ -1369,13 +1085,6 @@ func TestSubagentResultRemote(t *testing.T) {
 				if res.Meta.OK || res.Meta.Code != tc.wantCode {
 					t.Fatalf("meta = %+v, want %s", res.Meta, tc.wantCode)
 				}
-				v1, err := tools.Render(tools.ResultFormatV1, "c_cap", res)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(v1, "error_code: "+tc.wantCode) {
-					t.Fatalf("v1 %s = %s", tc.name, v1)
-				}
 				v2, err := tools.Render(tools.ResultFormatV2, "c_cap", res)
 				if err != nil {
 					t.Fatal(err)
@@ -1396,19 +1105,9 @@ func TestSubagentResultRemote(t *testing.T) {
 			})
 		}
 
-		// Live remote start with successful answer in both v1 and v2
+		// Live remote start with successful answer in v2
 		go func() {
 			f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "remote ok"})
-		}()
-		v1Live, m1Live, err := callSubagentCatalog(t, cat, tools.ResultFormatV1, map[string]any{"task": "find", "agent": remoteAgent, "block_ms": 5000}, remoteCaller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m1Live == nil || m1Live.V != 1 || !m1Live.OK || m1Live.State != "done" || !strings.Contains(v1Live, "remote ok") {
-			t.Fatalf("v1 live remote = %s, meta=%+v", v1Live, m1Live)
-		}
-		go func() {
-			f.peer.backend.run(t, 1).finish(remoteapi.RunResult{State: "done", Text: "remote ok"})
 		}()
 		v2Live, m2Live, err := callSubagentCatalog(t, cat, tools.ResultFormatV2, map[string]any{"task": "find", "agent": remoteAgent, "block_ms": 5000}, remoteCaller)
 		if err != nil {
@@ -1456,7 +1155,7 @@ func TestSubagentResultWrapperComposition(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+	for _, format := range []tools.ResultFormat{tools.ResultFormatV2} {
 		t.Run("read_only_with_hooks/"+string(format), func(t *testing.T) {
 			out, meta, err := callSubagentCatalog(t, planCat, format, map[string]any{"task": "search", "agent": "explore", "block_ms": 5000}, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: testSessionKey})
 			if err != nil {

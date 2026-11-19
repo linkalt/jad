@@ -43,12 +43,6 @@ type toolSmithAsyncFixture struct {
 	format tools.ResultFormat
 }
 
-// v1 is the fixture with its tool_smith and async calls bound to the v1 result format.
-func (f toolSmithAsyncFixture) v1() toolSmithAsyncFixture {
-	f.format = tools.ResultFormatV1
-	return f
-}
-
 // v2 is the fixture with its tool_smith and async calls bound to the v2 result format.
 func (f toolSmithAsyncFixture) v2() toolSmithAsyncFixture {
 	f.format = tools.ResultFormatV2
@@ -122,15 +116,6 @@ func (f toolSmithAsyncFixture) runMeta(t *testing.T, owner string, arguments str
 func smithRunIDV2(t *testing.T, result string) string {
 	t.Helper()
 	id, _ := v2HeadOf(t, result)["run"].(string)
-	if !toolSmithRunID.MatchString(id) {
-		t.Fatalf("no script run id in:\n%s", result)
-	}
-	return id
-}
-
-func smithRunIDOf(t *testing.T, result string) string {
-	t.Helper()
-	id := execField(result, "run")
 	if !toolSmithRunID.MatchString(id) {
 		t.Fatalf("no script run id in:\n%s", result)
 	}

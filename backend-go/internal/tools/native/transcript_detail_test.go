@@ -34,7 +34,7 @@ func detailTranscript(t *testing.T, result string) string {
 func TestTranscriptDetailShowsACallWithItsResultWhole(t *testing.T) {
 	result := envelope("ok", "the whole result") + "\n" + strings.Repeat("line of output\n", 50)
 	out := runTranscript(t, transcriptTestSettings(), detailTranscript(t, result), map[string]any{"step": "1.2"})
-	for _, want := range []string{"step 1.2, part both; bytes 0-", "== 1.2 call read [c1] ok ", `arguments: {"path":"a.go"}`, "result:\n" + result} {
+	for _, want := range []string{"{}\n", "== 1.2 call read [c1] ok ", `arguments: {"path":"a.go"}`, "result:\n" + result} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
 		}
@@ -96,26 +96,21 @@ func TestTranscriptDetailPagesABigResultWithoutLosingAByte(t *testing.T) {
 	pages := 0
 	for ; pages < 200; pages++ {
 		out := runTranscript(t, settings, path, arguments)
-		_, body, _ := strings.Cut(out, "encoding=utf8 ---\n")
-		body, _, _ = strings.Cut(body, "\n--- END CONTENT")
+		headLine, body, _ := strings.Cut(out, "\n")
 		if !utf8.ValidString(body) || len(body) > 500 {
 			t.Fatalf("page %d: %d bytes, valid=%v", pages, len(body), utf8.ValidString(body))
 		}
 		joined.WriteString(body)
-		if !strings.Contains(out, "bytes ") {
-			t.Fatalf("no byte range in the header: %s", out)
+		if !strings.Contains(headLine, `"span":"`) {
+			t.Fatalf("no byte span in the header: %s", out)
 		}
 		cursor := cursorOf(out)
 		if cursor == "" {
 			break
 		}
-		if !strings.Contains(out, "truncated: true") {
-			t.Fatalf("a cut page says so: %s", out)
-		}
 		arguments = map[string]any{"cursor": cursor}
 	}
-	_, wholeBody, _ := strings.Cut(whole, "encoding=utf8 ---\n")
-	wholeBody, _, _ = strings.Cut(wholeBody, "\n--- END CONTENT")
+	_, wholeBody, _ := strings.Cut(whole, "\n")
 	if pages < 10 || joined.String() != wholeBody {
 		t.Fatalf("%d pages; joined %d bytes, whole %d bytes", pages+1, joined.Len(), len(wholeBody))
 	}
@@ -173,7 +168,7 @@ func TestTranscriptDetailCursorIsStaleAfterACompactionAndRefusesNewSelectors(t *
 	if out := runTranscript(t, settings, path, map[string]any{"cursor": cursor, "step": "1.2"}); !strings.Contains(out, "conflicting_selectors") {
 		t.Errorf("step with a cursor: %s", out)
 	}
-	if out := runTranscript(t, settings, path, map[string]any{"cursor": cursor}); strings.Contains(out, "cursor_stale") || !strings.Contains(out, "bytes 400-") {
+	if out := runTranscript(t, settings, path, map[string]any{"cursor": cursor}); strings.Contains(out, "cursor_stale") || !strings.Contains(out, `"span":"400-`) {
 		t.Errorf("the cursor continues: %s", out)
 	}
 	other := filepath.Join(filepath.Dir(path), "other")

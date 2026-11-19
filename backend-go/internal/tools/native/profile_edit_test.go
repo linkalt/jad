@@ -304,23 +304,23 @@ func TestProfileEditResults(t *testing.T) {
 		Toolsets:  []sessionfs.ProfileDocumentRecord{{Path: "dev/t", Change: sessionfs.ProfileDocumentCreated, NewRevision: `"t1"`}},
 		Note:      "saved; the running run keeps the settings it started with", ChangedKeys: []string{"description"}, File: "/abs/profile.json", SelfEdit: "on"}
 	out := callEdit(t, tool, `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{})
-	want := `{"revision":"\"r2\"","history_id":"000002-aaaaaaaaaaaa","files":{"documents/n.md":"\"d1\"","documents/old.md":null,"models/dev/m":"\"m1\"","toolsets/dev/t":"\"t1\""}}`
+	want := "{}\n" + `{"revision":"\"r2\"","history_id":"000002-aaaaaaaaaaaa","files":{"documents/n.md":"\"d1\"","documents/old.md":null,"models/dev/m":"\"m1\"","toolsets/dev/t":"\"t1\""}}`
 	if out != want {
 		t.Fatalf("result = %s\nwant     %s", out, want)
 	}
 	// Only a change of the profile file lists no files.
 	port.result = sessionfs.ProfileEditResult{Changed: true, Revision: `"r3"`, HistoryID: "000003-bbbbbbbbbbbb"}
-	if out := callEdit(t, tool, `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{}); out != `{"revision":"\"r3\"","history_id":"000003-bbbbbbbbbbbb"}` {
+	if out := callEdit(t, tool, `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{}); out != "{}\n"+`{"revision":"\"r3\"","history_id":"000003-bbbbbbbbbbbb"}` {
 		t.Fatalf("profile-only result = %s", out)
 	}
 	// A revert names the entry it restored.
 	port.result = sessionfs.ProfileEditResult{Changed: true, Revision: `"r4"`, HistoryID: "000004-cccccccccccc", RevertedTo: "000003-bbbbbbbbbbbb"}
-	if out := callEdit(t, tool, `{"if_match":"r","revert":"000003-bbbbbbbbbbbb"}`, tools.ExecutionContext{}); out != `{"revision":"\"r4\"","history_id":"000004-cccccccccccc","reverted_to":"000003-bbbbbbbbbbbb"}` {
+	if out := callEdit(t, tool, `{"if_match":"r","revert":"000003-bbbbbbbbbbbb"}`, tools.ExecutionContext{}); out != "{}\n"+`{"revision":"\"r4\"","history_id":"000004-cccccccccccc","reverted_to":"000003-bbbbbbbbbbbb"}` {
 		t.Fatalf("revert result = %s", out)
 	}
 	// Nothing changed: the no-op shape, with the revision that still holds.
 	port.result = sessionfs.ProfileEditResult{Changed: false, Revision: `"r4"`, OldRevision: `"r4"`, Note: "nothing changed"}
-	if out := callEdit(t, tool, `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{}); out != `{"changed":false,"revision":"\"r4\""}` {
+	if out := callEdit(t, tool, `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{}); out != "{}\n"+`{"changed":false,"revision":"\"r4\""}` {
 		t.Fatalf("no-op result = %s", out)
 	}
 }
@@ -342,9 +342,17 @@ func TestProfileEditFailureCodes(t *testing.T) {
 		port := newEditPort()
 		port.err = test.err
 		tool := newProfileEditFixture(t, port)
-		out := callEdit(t, tool, `{"if_match":"r","set":{"name":"x"}}`, tools.ExecutionContext{})
-		if !strings.Contains(out, test.code) || !strings.Contains(out, test.err.Error()) || !strings.Contains(out, test.status) {
-			t.Errorf("%T: %s (want %s, %s)", test.err, out, test.code, test.status)
+		res, err := tool.ExecuteResult(context.Background(), map[string]any{"if_match": "r", "set": map[string]any{"name": "x"}}, tools.ExecutionContext{SessionKey: listCaller})
+		if err != nil || string(res.Meta.Status) != test.status {
+			t.Errorf("%T: meta status = %q, want %q (err %v)", test.err, res.Meta.Status, test.status, err)
+		}
+		out, err := tools.Render(tools.ResultFormatV2, "call_1", res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, msg := v2Error(t, out)
+		if code != test.code || !strings.Contains(msg, test.err.Error()) {
+			t.Errorf("%T: %s (want %s)", test.err, out, test.code)
 		}
 		if len(port.requests) != 1 {
 			t.Errorf("%T: the port was asked %d times", test.err, len(port.requests))

@@ -30,12 +30,6 @@ func (f execAsyncFixture) v2() execAsyncFixture {
 	return f
 }
 
-// v1 is the fixture with its exec and async calls bound to the v1 result format.
-func (f execAsyncFixture) v1() execAsyncFixture {
-	f.format = tools.ResultFormatV1
-	return f
-}
-
 // callAsync calls the fixture's async tool as owner, in the fixture's result format.
 func (f execAsyncFixture) callAsync(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
@@ -119,7 +113,7 @@ func (f execAsyncFixture) run(t *testing.T, owner string, arguments string) stri
 
 func execRunIDOf(t *testing.T, result string) string {
 	t.Helper()
-	id := execField(result, "run")
+	id, _ := v2HeadOf(t, result)["run"].(string)
 	if !execRunID.MatchString(id) {
 		t.Fatalf("no exec run id in:\n%s", result)
 	}

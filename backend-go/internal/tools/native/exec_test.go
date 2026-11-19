@@ -66,24 +66,6 @@ func execBodyV2(result string) string {
 	return body
 }
 
-// execField reads one `key: value` line of the information block, which ends at the first
-// blank line after its header.
-func execField(result, key string) string {
-	_, block, found := strings.Cut(result, "--- INFORMATION ---\n")
-	if !found {
-		return ""
-	}
-	for _, line := range strings.Split(block, "\n") {
-		if line == "" {
-			break
-		}
-		if strings.HasPrefix(line, key+": ") {
-			return strings.TrimPrefix(line, key+": ")
-		}
-	}
-	return ""
-}
-
 // executeNativeExec runs the program to its end: the shape the tests use for the sync path,
 // which is the registered tool with no async host (P6BM-19: it lives here because only tests
 // call it).

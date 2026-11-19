@@ -199,15 +199,6 @@ func (r remoteReader) read(ctx context.Context, execution tools.ExecutionContext
 	case wireV1:
 		rewrittenV1 := rewriteRemoteV1(output, call.name, workspace, contentMax)
 		parsed := parseV1RemoteOutput(rewrittenV1)
-		if execution.ResultFormat != tools.ResultFormatV2 {
-			meta := tools.ToolMeta{
-				V:      1,
-				OK:     parsed.status == tools.StatusOK,
-				Code:   parsed.errorCode,
-				Status: parsed.status,
-			}
-			return tools.Result{Body: rewrittenV1, PreRendered: true, Meta: meta}
-		}
 		if parsed.status != tools.StatusOK {
 			errCode := parsed.errorCode
 			if errCode == "" {
@@ -265,75 +256,48 @@ func (r remoteReader) read(ctx context.Context, execution tools.ExecutionContext
 		if rawErr, hasErr := rewrittenHead["error"]; hasErr {
 			_ = json.Unmarshal(rawErr, &errCode)
 		}
-		if execution.ResultFormat == tools.ResultFormatV2 {
-			meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
-			if errCode != "" {
-				meta = tools.ToolMeta{V: 1, OK: false, Code: errCode, Status: remoteV2ErrorStatus(errCode)}
-			}
-			headBytes, err := tools.MarshalJSON(rewrittenHead)
-			if err != nil {
-				return execErr(tools.StatusError, "remote_failed", err.Error())
-			}
-			return tools.Result{
-				Body:        string(headBytes) + "\n" + rewrittenBody,
-				PreRendered: true,
-				Meta:        meta,
-			}
+		res := tools.Result{
+			Error: errCode,
+			Body:  rewrittenBody,
+			Meta:  tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 		}
 		if errCode != "" {
-			var msg string
-			if rawMsg, hasMsg := rewrittenHead["msg"]; hasMsg {
-				_ = json.Unmarshal(rawMsg, &msg)
-			}
-			if msg == "" {
-				msg = errCode
-			}
-			return execErr(remoteV2ErrorStatus(errCode), errCode, msg)
+			res.Meta = tools.ToolMeta{V: 1, OK: false, Code: errCode, Status: remoteV2ErrorStatus(errCode)}
 		}
-		var cursor string
-		if rawNext, hasNext := rewrittenHead["next"]; hasNext {
-			var nextObj struct {
-				Cursor string `json:"cursor"`
-			}
-			if json.Unmarshal(rawNext, &nextObj) == nil {
-				cursor = nextObj.Cursor
+		if rawMsg, hasMsg := rewrittenHead["msg"]; hasMsg {
+			_ = json.Unmarshal(rawMsg, &res.Msg)
+		}
+		if rawRetry, hasRetry := rewrittenHead["retry"]; hasRetry {
+			_ = json.Unmarshal(rawRetry, &res.Retry)
+		}
+		if rawFix, hasFix := rewrittenHead["fix"]; hasFix {
+			if trimmed := strings.TrimSpace(string(rawFix)); trimmed != "" && trimmed != "null" {
+				res.Fix = rawFix
 			}
 		}
-		var cut bool
-		if rawCut, hasCut := rewrittenHead["cut"]; hasCut {
-			_ = json.Unmarshal(rawCut, &cut)
+		if rawEnc, hasEnc := rewrittenHead["enc"]; hasEnc {
+			_ = json.Unmarshal(rawEnc, &res.Enc)
 		}
-		var warn []string
-		if rawWarn, hasWarn := rewrittenHead["warn"]; hasWarn {
-			_ = json.Unmarshal(rawWarn, &warn)
+		keys := make([]string, 0, len(rewrittenHead))
+		for key := range rewrittenHead {
+			switch key {
+			case "error", "msg", "retry", "fix", "enc":
+				continue
+			}
+			keys = append(keys, key)
 		}
-		var info []tools.Information
-		if cursor != "" {
-			info = append(info, tools.Information{Key: "cursor", Value: cursor})
+		slices.Sort(keys)
+		for _, key := range keys {
+			if raw := rewrittenHead[key]; len(raw) > 0 {
+				res.Head = append(res.Head, tools.Information{Key: key, Value: raw})
+			}
 		}
-		if cut || cursor != "" || slices.Contains(warn, "truncated") {
-			info = append(info, tools.Information{Key: "truncated", Value: true})
-		}
-		var content *tools.Content
-		if rewrittenBody != "" {
-			content = &tools.Content{Encoding: "utf8", Text: rewrittenBody}
-		}
-		return tools.Result{
-			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			V1: &tools.ResultOptions{
-				ID:          execution.CallID,
-				Status:      tools.StatusOK,
-				Summary:     "remote " + call.tool,
-				Information: info,
-				Content:     content,
-			},
-		}
+		return res
 
 	default:
 		return tools.Result{
-			Body:        output,
-			PreRendered: true,
-			Meta:        tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			Body: output,
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 		}
 	}
 }

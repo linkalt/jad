@@ -179,7 +179,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 	}
 	manager := host.Manager()
 	cfg := host.Config()
-	omitPath := execution.ResultFormat == tools.ResultFormatV2
+	const omitPath = true
 	// A sub-agent's async tool sees only the handles its own run owns.
 	owner := execution.SessionKey
 	if execution.ProcessOwner != "" {
@@ -277,29 +277,6 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			return res, nil
 		}
 		blocks := host.latestBlocksIn(owner, host.liveHandleIDs(owner, ids), omitPath)
-		information := []tools.Information{
-			{Key: "action", Value: action},
-			{Key: "signals", Value: nonNilEntries(result.Signals)},
-			{Key: "pending", Value: result.Pending},
-		}
-		if result.More {
-			information = append(information, tools.Information{Key: "more", Value: true})
-		}
-		if result.Dropped > 0 {
-			information = append(information, tools.Information{Key: "dropped_unread", Value: result.Dropped})
-		}
-		if settlement.UserReleased {
-			information = append(information, tools.Information{
-				Key: "conversation",
-				Value: map[string]any{
-					"reason":       "user_released_wait",
-					"message":      settlement.Message,
-					"elapsed_ms":   settlement.ElapsedMs,
-					"remaining_ms": settlement.RemainingMs,
-				},
-			})
-		}
-		information = appendLatest(information, blocks)
 		summary := fmt.Sprintf("%d signal(s), %d pending", len(result.Signals), result.Pending)
 		if settlement.UserReleased {
 			summary = userReleasedWaitSummary(settlement.Message, result.Pending)
@@ -333,7 +310,6 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			Head: head,
 			Body: strings.Join(sections, "\n\n"),
 			Meta: meta,
-			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 		}, nil
 	case asyncActionList:
 		limit := int64(0)
@@ -361,19 +337,6 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			}
 		}
 		blocks := host.latestBlocksIn(owner, live, omitPath)
-		information := []tools.Information{
-			{Key: "action", Value: action},
-			{Key: "counts", Value: result.Counts},
-			{Key: "items", Value: items},
-		}
-		if result.Next != "" {
-			information = append(information, tools.Information{Key: "next", Value: result.Next})
-		}
-		if result.Dropped > 0 {
-			information = append(information, tools.Information{Key: "dropped_unread", Value: result.Dropped})
-		}
-		information = appendLatest(information, blocks)
-		summary := fmt.Sprintf("%d handle(s) listed, %d active", len(items), result.Counts.Active)
 
 		var head []tools.Information
 		if result.Next != "" {
@@ -412,7 +375,6 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			Head: head,
 			Body: strings.Join(sections, "\n\n"),
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 		}, nil
 	}
 	id, ok := asyncTargetID(arguments)
@@ -443,24 +405,20 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		res.Msg = err.Error()
 		return res, nil
 	}
-	information := []tools.Information{{Key: "action", Value: action}, {Key: "entry", Value: entry}}
 	summary := fmt.Sprintf("%s %s is %s", entry.Kind, entry.ID, entry.State)
 	if action == asyncActionStatus {
 		blocks := host.latestBlocksIn(owner, []string{id}, omitPath)
-		information = appendLatest(information, blocks)
 		sections := make([]string, 0, 1+len(blocks))
 		sections = append(sections, formatAsyncEntryBlock(entry))
 		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
 		return tools.Result{
 			Body: strings.Join(sections, "\n\n"),
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State), Summary: summary, Ref: entry.ID},
-			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 		}, nil
 	}
 	return tools.Result{
 		Head: []tools.Information{{Key: "state", Value: string(entry.State)}},
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State), Summary: summary, Ref: entry.ID},
-		V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 	}, nil
 }
 
@@ -516,14 +474,6 @@ func formatAsyncLatestBlocks(blocks []latestBlock) []string {
 	return out
 }
 
-// appendLatest adds one "latest" line per block: id, kind, then the block text.
-func appendLatest(information []tools.Information, blocks []latestBlock) []tools.Information {
-	if len(blocks) > 0 {
-		information = append(information, tools.Information{Key: "latest", Value: blocks})
-	}
-	return information
-}
-
 func userReleasedWaitSummary(message string, pending int) string {
 	if message != "" {
 		if pending == 0 {
@@ -562,13 +512,6 @@ func asyncTargetID(arguments map[string]any) (string, bool) {
 func asyncText(value any) string {
 	text, _ := value.(string)
 	return strings.TrimSpace(text)
-}
-
-func nonNilEntries(entries []asyncmgr.Entry) []asyncmgr.Entry {
-	if entries == nil {
-		return []asyncmgr.Entry{}
-	}
-	return entries
 }
 
 func asyncUnknownHandle(callID string, err error) tools.Result {

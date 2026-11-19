@@ -60,7 +60,7 @@ func callWebSearch(t *testing.T, settings sessionfs.ExtensionWebSearchSettings, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := executeResultV1(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call-1"})
+	output, err := executeResultV2(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestWebSearchBraveSendsTheKeyAndShowsFilteredResults(t *testing.T) {
 	if !strings.Contains(sent[0].query, "q=go+context") || !strings.Contains(sent[0].query, "count=3") {
 		t.Fatalf("query string = %s, want the collapsed query and max_results capped to 3", sent[0].query)
 	}
-	for _, want := range []string{`"summary":"3 results for \"go context\""`, "provider: brave", "1. Go context\n   https://go.dev/blog/context\n   Package context defines the Context type…", "2. Docs\n   https://pkg.go.dev/context", "3. Third"} {
+	for _, want := range []string{"1. Go context\n   https://go.dev/blog/context\n   Package context defines the Context type…", "2. Docs\n   https://pkg.go.dev/context", "3. Third"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output misses %q:\n%s", want, output)
 		}
@@ -145,7 +145,7 @@ func TestWebSearchReportsErrorsAsToolResults(t *testing.T) {
 	}{
 		{"missing key", webSearchSettings(sessionfs.WebSearchProviderBrave, failing.URL), nil, map[string]any{"query": "q"}, []string{"api_key_missing", "SEARCH_KEY"}},
 		{"blank query", webSearchSettings(sessionfs.WebSearchProviderBrave, failing.URL), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": "   "}, []string{"invalid_input", "blank"}},
-		{"long query", webSearchSettings(sessionfs.WebSearchProviderBrave, failing.URL), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": strings.Repeat("a", 101)}, []string{"invalid_input", "max_query_chars"}},
+		{"long query", webSearchSettings(sessionfs.WebSearchProviderBrave, failing.URL), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": strings.Repeat("a", 101)}, []string{"invalid_input", "longer than 100 characters"}},
 		{"bad domain", webSearchSettings(sessionfs.WebSearchProviderBrave, failing.URL), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": "q", "blocked_domains": []any{"not a domain"}}, []string{"invalid_input", "blocked_domains"}},
 		{"http error", webSearchSettings(sessionfs.WebSearchProviderBrave, failing.URL), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": "q"}, []string{"search_failed", "HTTP 429", "rate limited"}},
 		{"not json", webSearchSettings(sessionfs.WebSearchProviderTavily, garbled.URL), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": "q"}, []string{"search_failed", "could not be read"}},
@@ -153,7 +153,7 @@ func TestWebSearchReportsErrorsAsToolResults(t *testing.T) {
 			s := webSearchSettings(sessionfs.WebSearchProviderTavily, big.URL)
 			s.MaxResponseBytes = 1024
 			return s
-		}(), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": "q"}, []string{"response_too_large", "max_response_bytes"}},
+		}(), map[string]string{"SEARCH_KEY": "k"}, map[string]any{"query": "q"}, []string{"response_too_large", `"max_bytes":1024`}},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {

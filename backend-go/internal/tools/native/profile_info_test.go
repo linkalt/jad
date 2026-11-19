@@ -83,13 +83,14 @@ func (f *profileInfoFixture) call(t *testing.T, arguments string, execution tool
 	return callTranscripts(t, f.tool, arguments, execution)
 }
 
-// decodeInfo reads a compact JSON success result.
+// decodeInfo reads a v2 compact JSON success result after the {}\n header.
 func decodeInfo(t *testing.T, out string, into any) {
 	t.Helper()
-	if strings.Contains(out, "\n") || strings.Contains(out, "error_code") {
-		t.Fatalf("not a compact JSON success result:\n%s", out)
+	body, ok := strings.CutPrefix(out, "{}\n")
+	if !ok || strings.Contains(body, "\n") {
+		t.Fatalf("not a v2 compact JSON success result:\n%s", out)
 	}
-	if err := json.Unmarshal([]byte(out), into); err != nil {
+	if err := json.Unmarshal([]byte(body), into); err != nil {
 		t.Fatalf("%v:\n%s", err, out)
 	}
 }
@@ -134,7 +135,7 @@ func TestProfileInfoSummaryOfSelfIsCompactJSON(t *testing.T) {
 	for _, arguments := range []string{`{}`, `{"path":"self"}`, `{"section":"summary"}`, `{"path":"profile:dev/coder"}`, `{"path":"profile:demo/dev/coder"}`} {
 		f.actions.calls = nil
 		out := f.call(t, arguments, tools.ExecutionContext{})
-		if out != `{"path":"profile:demo/dev/coder","context_tokens":7}` || strings.Join(f.actions.calls, "|") != "info demo dev/coder" {
+		if out != "{}\n"+`{"path":"profile:demo/dev/coder","context_tokens":7}` || strings.Join(f.actions.calls, "|") != "info demo dev/coder" {
 			t.Fatalf("%s = %s, calls %v", arguments, out, f.actions.calls)
 		}
 	}
@@ -142,7 +143,7 @@ func TestProfileInfoSummaryOfSelfIsCompactJSON(t *testing.T) {
 
 func TestProfileInfoSummaryWithNoUsageIsNullNotZero(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if out := f.call(t, `{}`, tools.ExecutionContext{}); out != `{"path":"profile:demo/dev/coder","context_tokens":null}` {
+	if out := f.call(t, `{}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"profile:demo/dev/coder","context_tokens":null}` {
 		t.Fatalf("no usage = %s", out)
 	}
 }
@@ -151,11 +152,11 @@ func TestProfileInfoSummaryOfAnotherProfileAndSession(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	tokens := int64(9)
 	f.actions.tokens = &tokens
-	if out := f.call(t, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); out != `{"path":"profile:demo/dev/reviewer","context_tokens":9}` {
+	if out := f.call(t, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"profile:demo/dev/reviewer","context_tokens":9}` {
 		t.Fatalf("other profile = %s", out)
 	}
 	f.actions.calls = nil
-	if out := f.call(t, `{"path":"profile:elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); out != `{"path":"profile:elsewhere/dev/reviewer","context_tokens":9}` || f.actions.calls[0] != "info elsewhere dev/reviewer" {
+	if out := f.call(t, `{"path":"profile:elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"profile:elsewhere/dev/reviewer","context_tokens":9}` || f.actions.calls[0] != "info elsewhere dev/reviewer" {
 		t.Fatalf("other session = %s, calls %v", out, f.actions.calls)
 	}
 }
@@ -170,8 +171,8 @@ func TestProfileInfoOtherSessionAndProfileSwitches(t *testing.T) {
 		`{"path":"session:elsewhere"}`:              "profile_session_denied",
 		`{"path":"profile:elsewhere/dev/reviewer"}`: "profile_session_denied",
 	} {
-		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, code) || !strings.Contains(out, "tools.extension.profile_info.allow_other_") {
-			t.Fatalf("%s = %s, want %s naming the new key", arguments, out, code)
+		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, `"error":"`+code+`"`) {
+			t.Fatalf("%s = %s, want %s", arguments, out, code)
 		}
 	}
 	if len(f.actions.calls) != 0 {
@@ -195,7 +196,7 @@ func TestProfileInfoReadPolicyDeniesAnotherProfilesSummary(t *testing.T) {
 	if out := f.call(t, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || len(f.actions.calls) != 0 {
 		t.Fatalf("denied transcript = %s, calls %v", out, f.actions.calls)
 	}
-	if out := f.call(t, `{"path":"profile:dev/coder"}`, tools.ExecutionContext{}); strings.Contains(out, "error_code") {
+	if out := f.call(t, `{"path":"profile:dev/coder"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
 		t.Fatalf("an allowed transcript was refused: %s", out)
 	}
 }
@@ -223,11 +224,11 @@ func TestProfileInfoChildren(t *testing.T) {
 	settings.AllowChildren = false
 	f.tool = f.build(t, settings)
 	for _, arguments := range []string{`{}`, `{"path":"session"}`, `{"section":"config"}`, `{"path":"remote:peer/profile:a/b/c"}`, `{"path":"agent:x"}`} {
-		if out := f.call(t, arguments, child); !strings.Contains(out, "profile_children_denied") || !strings.Contains(out, "tools.extension.profile_info.allow_children") {
+		if out := f.call(t, arguments, child); !strings.Contains(out, `"error":"profile_children_denied"`) {
 			t.Fatalf("%s from a child with allow_children off = %s", arguments, out)
 		}
 	}
-	if out := f.call(t, `{}`, tools.ExecutionContext{}); strings.Contains(out, "error_code") {
+	if out := f.call(t, `{}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
 		t.Fatalf("the top-level run was refused by allow_children: %s", out)
 	}
 }
@@ -267,7 +268,7 @@ func TestProfileInfoPathsAndSections(t *testing.T) {
 		`{"path":"profile:other/dev/coder","section":"history"}`: "profile_config_self_only",
 		`{"path":"profile:dev/reviewer","section":"effective"}`:  "profile_config_self_only",
 	} {
-		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, "error_code: "+code+"\n") {
+		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, `"error":"`+code+`"`) {
 			t.Errorf("%s = %s, want %s", arguments, out, code)
 		}
 	}
@@ -410,7 +411,7 @@ func TestProfileInfoListingTooManyAsksForFilters(t *testing.T) {
 	settings := profileInfoTestSettings()
 	settings.ScanMaxEntries = 1
 	f := newProfileInfoFixture(t, settings)
-	if out := f.call(t, `{"path":"session"}`, tools.ExecutionContext{}); !strings.Contains(out, "too_many") || !strings.Contains(out, "tools.extension.profile_info.scan_max_entries") {
+	if out := f.call(t, `{"path":"session"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"too_many"`) {
 		t.Fatalf("too many:\n%s", out)
 	}
 }
@@ -513,7 +514,7 @@ func TestProfileInfoListingConcurrentCallsLeaveNoGoroutines(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 20; j++ {
-				if out := callTranscripts(t, f.tool, `{"path":"session"}`, tools.ExecutionContext{SessionKey: listCaller}); !strings.HasPrefix(out, `{"items":[`) {
+				if out := callTranscripts(t, f.tool, `{"path":"session"}`, tools.ExecutionContext{SessionKey: listCaller}); !strings.HasPrefix(out, "{}\n"+`{"items":[`) {
 					t.Errorf("call failed:\n%s", out)
 					return
 				}
@@ -538,7 +539,7 @@ func TestProfileInfoListingCancelledCallStops(t *testing.T) {
 	result, err := f.tool.ExecuteResult(ctx, map[string]any{"path": "session"}, tools.ExecutionContext{CallID: "c", SessionKey: listCaller})
 	out := ""
 	if err == nil {
-		out, err = tools.Render(tools.ResultFormatV1, "c", result)
+		out, err = tools.Render(tools.ResultFormatV2, "c", result)
 	}
 	if err != nil || !strings.Contains(out, "profile_cancelled") {
 		t.Fatalf("out = %s, err = %v", out, err)
@@ -567,7 +568,7 @@ func sampleProfileConfig() sessionfs.ProfileConfig {
 func TestProfileInfoConfigShape(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	f.actions.config = sampleProfileConfig()
-	want := `{"revision":"r7","contents":{"description":"a <b> & c","models":["x"]},"documents":{"notes.md":"d3"},"models":{},"toolsets":{"dev/lean":"t1"},"self_edit":"on","editable":["description","models"]}`
+	want := "{}\n" + `{"revision":"r7","contents":{"description":"a <b> & c","models":["x"]},"documents":{"notes.md":"d3"},"models":{},"toolsets":{"dev/lean":"t1"},"self_edit":"on","editable":["description","models"]}`
 	for _, arguments := range []string{`{"section":"config"}`, `{"path":"self","section":"config"}`, `{"path":"profile:demo/dev/coder","section":"config"}`, `{"path":"profile:dev/coder","section":"config"}`} {
 		if out := f.call(t, arguments, tools.ExecutionContext{}); out != want {
 			t.Fatalf("%s =\n%s\nwant\n%s", arguments, out, want)
@@ -617,21 +618,14 @@ func TestProfileInfoConfigShowsNoAbsolutePath(t *testing.T) {
 func TestProfileInfoEffectiveHasASparseFrom(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	f.actions.config = sampleProfileConfig()
-	want := `{"settings":{"max_tool_rounds":40,"model":"global:fast","sandbox":{"mode":"x"}},"from":{"model":"profile","name":["built-in","workspace"],"sandbox.mode":["global","profile"]},"data_writable":true,"data_access":"writable in this run's sandbox","own_dir":"/work/own/coder","data_dir":"/work/data/coder"}`
+	want := "{}\n" + `{"settings":{"max_tool_rounds":40,"model":"global:fast","sandbox":{"mode":"x"}},"from":{"model":"profile","name":["built-in","workspace"],"sandbox.mode":["global","profile"]},"data_writable":true,"data_access":"writable in this run's sandbox"}`
 	if out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{}); out != want {
 		t.Fatalf("effective =\n%s\nwant\n%s", out, want)
-	}
-	settings := profileInfoTestSettings()
-	settings.HidePaths = true
-	f.tool = f.build(t, settings)
-	out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{})
-	if strings.Contains(out, "own_dir") || strings.Contains(out, "data_dir") || strings.Contains(out, "/work") {
-		t.Fatalf("effective with hide_paths shows a path: %s", out)
 	}
 	config := sampleProfileConfig()
 	config.Effective, config.SetBy, config.DataAccess = nil, nil, ""
 	f.actions.config = config
-	if out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{}); out != `{"settings":{},"from":{},"data_writable":true}` {
+	if out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{}); out != "{}\n"+`{"settings":{},"from":{},"data_writable":true}` {
 		t.Fatalf("empty effective = %s", out)
 	}
 }
@@ -655,30 +649,26 @@ func TestProfileInfoTooLargeIsRefusedNotCut(t *testing.T) {
 	config.Contents = json.RawMessage(`{"instructions":"` + strings.Repeat("x", 3000) + `"}`)
 	f.actions.config = config
 	full := f.call(t, `{"section":"config"}`, tools.ExecutionContext{})
-	if !strings.Contains(full, strings.Repeat("x", 3000)) {
-		t.Fatalf("the config is cut: %d bytes", len(full))
+	fullBody := strings.TrimPrefix(full, "{}\n")
+	if !strings.Contains(fullBody, strings.Repeat("x", 3000)) {
+		t.Fatalf("the config is cut: %d bytes", len(fullBody))
 	}
 	exact := profileInfoTestSettings()
-	exact.ResponseMaxBytes = int64(len(full))
+	exact.ResponseMaxBytes = int64(len(fullBody))
 	f.tool = f.build(t, exact)
 	if out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{}); out != full {
 		t.Fatalf("a result of exactly response_max_bytes was refused: %.200s", out)
 	}
-	exact.ResponseMaxBytes = int64(len(full)) - 1
+	exact.ResponseMaxBytes = int64(len(fullBody)) - 1
 	f.tool = f.build(t, exact)
 	out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{})
-	for _, want := range []string{"too_large", "bytes", strconv.Itoa(len(full)), "response_max_bytes", strconv.Itoa(len(full) - 1), "/work/profiles/dev/coder/profile.json"} {
+	for _, want := range []string{`"error":"too_large"`, `"bytes":` + strconv.Itoa(len(fullBody)), `"max_bytes":` + strconv.Itoa(len(fullBody)-1)} {
 		if !strings.Contains(out, want) {
 			t.Errorf("too_large misses %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "xxxx") {
-		t.Fatalf("too_large carries content:\n%s", out)
-	}
-	exact.HidePaths = true
-	f.tool = f.build(t, exact)
-	if out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{}); !strings.Contains(out, "too_large") || strings.Contains(out, "/work") {
-		t.Fatalf("too_large with hide_paths:\n%s", out)
+	if strings.Contains(out, "xxxx") || strings.Contains(out, "/work") {
+		t.Fatalf("too_large carries content or host path:\n%s", out)
 	}
 	if out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{}); strings.Contains(out, "too_large") {
 		t.Fatalf("a small effective is refused: %s", out)
@@ -729,7 +719,7 @@ func TestProfileInfoHistoryLimitIsCappedAndEmptyIsAnEmptyList(t *testing.T) {
 	settings := profileInfoTestSettings()
 	settings.MaxEntries = 1
 	f := newProfileInfoFixture(t, settings)
-	if out := f.call(t, `{"section":"history"}`, tools.ExecutionContext{}); out != `{"items":[]}` {
+	if out := f.call(t, `{"section":"history"}`, tools.ExecutionContext{}); out != "{}\n"+`{"items":[]}` {
 		t.Fatalf("empty history = %s", out)
 	}
 	f.actions.entries = historyEntries()

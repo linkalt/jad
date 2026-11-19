@@ -338,17 +338,8 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	default:
 	}
 	latestText := s.async.latestText(owner, id)
-	var latest []tools.Information
-	if latestText != "" {
-		latest = []tools.Information{{Key: "latest", Value: latestText}}
-	}
-	v1 := tools.ResultOptions{
-		ID:     callID,
-		Status: tools.StatusOK,
-		Summary: fmt.Sprintf("Agent %s is still running (run %s). Do not start the task again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or cancel it (stop)",
-			target.String(), id, id),
-		Information: append(append(append([]tools.Information{{Key: "run", Value: id}, {Key: "state", Value: "running"}}, remoteRunInformation(run.Reference())...), remoteTagsInformation(run.Tags())...), latest...),
-	}
+	summary := fmt.Sprintf("Agent %s is still running (run %s). Do not start the task again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or cancel it (stop)",
+		target.String(), id, id)
 	head := []tools.Information{{Key: "run", Value: id}}
 	if ref := run.Reference(); ref != "" {
 		head = append(head, tools.Information{Key: "remote_run", Value: ref})
@@ -356,8 +347,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	return tools.Result{
 		Head: head,
 		Body: latestText,
-		Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunRunning}, target, run.Tags(), v1.Summary, false),
-		V1:   &v1,
+		Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunRunning}, target, run.Tags(), summary, false),
 	}, nil
 }
 
@@ -414,38 +404,6 @@ func refuseRemoteCap(callID string, err error) tools.Result {
 	return res
 }
 
-// remoteRunInformation names the remote run a result is about, as "<name>/rr_…" under remote_run
-// (design_remote.md 3.1). It is empty when no run was created: a refused or failed start has no
-// trace, and a run's trace is set on every outcome of a run that existed.
-func remoteRunInformation(reference string) []tools.Information {
-	if reference == "" {
-		return nil
-	}
-	return []tools.Information{{Key: "remote_run", Value: reference}}
-}
-
-// remoteResumeInformation names the run a remote resume continued and carries its config note, as
-// a local resumed run does. It is empty for a run that did not resume another.
-func remoteResumeInformation(resumedFrom, configNote string) []tools.Information {
-	var information []tools.Information
-	if resumedFrom != "" {
-		information = append(information, tools.Information{Key: "resumed_from", Value: resumedFrom})
-	}
-	if configNote != "" {
-		information = append(information, tools.Information{Key: "config_note", Value: configNote})
-	}
-	return information
-}
-
-// remoteTagsInformation is the tags of a remote run, as the remote resolved them, under tags; it
-// is empty for an untagged run, so an untagged result is as it was before tags.
-func remoteTagsInformation(tags []string) []tools.Information {
-	if len(tags) == 0 {
-		return nil
-	}
-	return []tools.Information{{Key: "tags", Value: append([]string(nil), tags...)}}
-}
-
 func (s *subagentTool) renderRemoteFailure(callID string, target remote.Target, err error, information ...tools.Information) tools.Result {
 	code, message := remoteSubagentFailure(target, err, s.remotes.timeout)
 	res := tools.ExecutionErrorResult(callID, tools.StatusError, code, message, information...)
@@ -474,7 +432,7 @@ func (s *subagentTool) renderRemoteFailure(callID string, target remote.Target, 
 		res.Meta.State = subagentRunFailed
 	}
 	res.Meta.Agent = target.String()
-	res.Meta.Summary = res.V1.Summary
+	res.Meta.Summary = message
 	return res
 }
 
@@ -549,25 +507,18 @@ func remoteOutcomeHead(reference, resumedFrom, configNote string, wt *DelegatedW
 
 func (s *subagentTool) renderRemoteOutcome(callID string, target remote.Target, reference string, tags []string, outcome ProfileMessageOutcome) tools.Result {
 	text, cut := cutUTF8(strings.TrimSpace(outcome.Text), s.settings.ResultMaxBytes)
-	resumed := append(remoteResumeInformation(outcome.ResumedFrom, outcome.ConfigNote), remoteTagsInformation(tags)...)
 	if outcome.Err != nil {
 		if errors.Is(outcome.Err, ErrProfileStopped) && text != "" {
-			v1 := tools.ResultOptions{
-				ID: callID, Status: tools.StatusOK,
-				Summary:     fmt.Sprintf("Agent %s was stopped%s", target.String(), stopReasonNote(subagentRunView{reason: outcome.Reason})),
-				Information: append(append([]tools.Information{{Key: "partial", Value: true}}, resumed...), outcome.worktreeInformation()...),
-				Content:     &tools.Content{Encoding: "utf8", Text: text},
-			}
+			summary := fmt.Sprintf("Agent %s was stopped%s", target.String(), stopReasonNote(subagentRunView{reason: outcome.Reason}))
 			head := append([]tools.Information{{Key: "state", Value: subagentRunStopped}}, remoteOutcomeHead(reference, outcome.ResumedFrom, outcome.ConfigNote, outcome.Worktree, cut || outcome.Cut)...)
 			return tools.Result{
 				Head: head,
 				Body: text,
-				Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped}, target, tags, v1.Summary, cut || outcome.Cut),
-				V1:   &v1,
+				Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped}, target, tags, summary, cut || outcome.Cut),
 			}
 		}
 		partialBody := (errors.Is(outcome.Err, ErrProfileTimeout) || errors.Is(outcome.Err, ErrRemoteLost)) && text != ""
-		res := s.renderRemoteFailure(callID, target, outcome.Err, append(resumed, outcome.worktreeInformation()...)...)
+		res := s.renderRemoteFailure(callID, target, outcome.Err)
 		res.Head = remoteOutcomeHead(reference, outcome.ResumedFrom, outcome.ConfigNote, outcome.Worktree, partialBody && (cut || outcome.Cut))
 		if partialBody {
 			res.Body = text
@@ -575,23 +526,11 @@ func (s *subagentTool) renderRemoteOutcome(callID string, target remote.Target, 
 		res.Meta = withRemoteRunMeta(res.Meta, target, tags, res.Meta.Summary, partialBody && (cut || outcome.Cut))
 		return res
 	}
-	information := append([]tools.Information{{Key: "agent", Value: target.String()}}, remoteRunInformation(reference)...)
-	information = append(information, resumed...)
-	if cut || outcome.Cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
-	}
-	information = append(information, outcome.worktreeInformation()...)
-	v1 := tools.ResultOptions{
-		ID: callID, Status: tools.StatusOK,
-		Summary:     fmt.Sprintf("Agent %s finished", target.String()),
-		Information: information,
-		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	}
+	summary := fmt.Sprintf("Agent %s finished", target.String())
 	return tools.Result{
 		Head: remoteOutcomeHead(reference, outcome.ResumedFrom, outcome.ConfigNote, outcome.Worktree, cut || outcome.Cut),
 		Body: text,
-		Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone}, target, tags, v1.Summary, cut || outcome.Cut),
-		V1:   &v1,
+		Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone}, target, tags, summary, cut || outcome.Cut),
 	}
 }
 

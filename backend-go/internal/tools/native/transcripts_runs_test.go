@@ -94,16 +94,19 @@ func TestTranscriptsListsRunsWithPathFileStatusAndParentCall(t *testing.T) {
 	f.addRun(t, "sub_bbbbbbbb", runOwn, subagentRunRunning, "planner", "", "", time.Minute)
 	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
 	line := lineOf(out, "sub_aaaaaaaa")
-	for _, want := range []string{"done", "agent researcher", "call call_00_abc", "19 bytes", "path subagent:sub_aaaaaaaa", "file " + filepath.Join(dir, "messages.jsonl"), "ended"} {
+	for _, want := range []string{"subagent:sub_aaaaaaaa ", " done ", " 19B ", " call_00_abc ", " researcher"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("run line misses %q: %s", want, line)
 		}
 	}
-	if !strings.Contains(lineOf(out, "sub_bbbbbbbb"), "no transcript yet") || strings.Index(out, "sub_bbbbbbbb") > strings.Index(out, "sub_aaaaaaaa") {
-		t.Errorf("newest first, queued run has no transcript yet:\n%s", out)
+	if strings.Contains(out, dir) || strings.Contains(out, "file ") {
+		t.Errorf("v2 output must not expose host file paths:\n%s", out)
 	}
-	if !strings.Contains(out, "2 sub-agent runs of profile:demo/dev/coder") || strings.Contains(out, "persist_runs is off") {
-		t.Errorf("header:\n%s", out)
+	if !strings.Contains(lineOf(out, "sub_bbbbbbbb"), " running - ") || strings.Index(out, "sub_bbbbbbbb") > strings.Index(out, "sub_aaaaaaaa") {
+		t.Errorf("newest first, running run has - size:\n%s", out)
+	}
+	if strings.Contains(out, "nonpersistent_runs") {
+		t.Errorf("unexpected nonpersistent_runs:\n%s", out)
 	}
 }
 
@@ -112,13 +115,13 @@ func TestTranscriptsStatusAndFiltersNarrowRuns(t *testing.T) {
 	f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "researcher", "call_1", "x\n", time.Hour)
 	f.addRun(t, "sub_bbbbbbbb", runOwn, subagentRunFailed, "planner", "call_2", "x\n", 2*time.Hour)
 	f.addRun(t, "sub_cccccccc", runOwn, subagentRunDone, "planner", "call_3", "x\n", 3*time.Hour)
-	if out := f.calls(t, nil, `{"path":"profile:dev/coder","status":"done"}`); !strings.Contains(out, "2 sub-agent runs") || strings.Contains(out, "sub_bbbbbbbb") {
+	if out := f.calls(t, nil, `{"path":"profile:dev/coder","status":"done"}`); !strings.Contains(out, "sub_aaaaaaaa") || !strings.Contains(out, "sub_cccccccc") || strings.Contains(out, "sub_bbbbbbbb") {
 		t.Errorf("status:\n%s", out)
 	}
 	if out := f.calls(t, nil, `{"path":"profile:dev/coder","filters":["plan*"]}`); !strings.Contains(out, "sub_bbbbbbbb") || strings.Contains(out, "sub_aaaaaaaa") {
 		t.Errorf("filter on the agent name:\n%s", out)
 	}
-	if out := f.calls(t, nil, `{"path":"profile:dev/coder","filters":["call_3"]}`); !strings.Contains(out, "1 sub-agent runs") || !strings.Contains(out, "sub_cccccccc") {
+	if out := f.calls(t, nil, `{"path":"profile:dev/coder","filters":["call_3"]}`); !strings.Contains(out, "sub_cccccccc") || strings.Contains(out, "sub_aaaaaaaa") || strings.Contains(out, "sub_bbbbbbbb") {
 		t.Errorf("filter on the parent call:\n%s", out)
 	}
 }
@@ -132,15 +135,14 @@ func TestTranscriptsRunsPageWithCursor(t *testing.T) {
 	arguments := `{"path":"profile:dev/coder","limit":2}`
 	for page := 0; page < 6; page++ {
 		out := f.calls(t, nil, arguments)
-		cursor := ""
-		for _, line := range strings.Split(out, "\n") {
-			if strings.HasPrefix(line, "run ") {
-				seen[strings.Fields(line)[1]]++
-			}
-			if strings.HasPrefix(line, "cursor: ") {
-				cursor = strings.TrimPrefix(line, "cursor: ")
+		_, head, body := assertAgentEnvelopeValid(t, out)
+		for _, line := range strings.Split(body, "\n") {
+			if strings.HasPrefix(line, "subagent:sub_") {
+				seen[strings.Fields(line)[0]]++
 			}
 		}
+		nextMap, _ := head["next"].(map[string]any)
+		cursor, _ := nextMap["cursor"].(string)
 		if cursor == "" {
 			break
 		}
@@ -160,12 +162,14 @@ func TestTranscriptsNotesPersistRunsOffAndNoStorage(t *testing.T) {
 	f := newRunsFixture(t)
 	f.target.PersistRuns = false
 	f.set()
-	if out := f.calls(t, nil, `{"path":"profile:dev/coder"}`); !strings.Contains(out, "persist_runs is off") || !strings.Contains(out, "0 sub-agent runs") {
+	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	if _, h, b := assertAgentEnvelopeValid(t, out); b != "" || !strings.Contains(out, `"nonpersistent_runs"`) || h["error"] != nil {
 		t.Errorf("persist off:\n%s", out)
 	}
 	f.target.SubagentDir = ""
 	f.set()
-	if out := f.calls(t, nil, `{"path":"profile:dev/coder"}`); !strings.Contains(out, "no sub-agent storage") || !strings.Contains(out, `"status":"ok"`) {
+	out = f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	if _, h, b := assertAgentEnvelopeValid(t, out); b != "" || h["error"] != nil {
 		t.Errorf("no storage:\n%s", out)
 	}
 }
@@ -173,7 +177,7 @@ func TestTranscriptsNotesPersistRunsOffAndNoStorage(t *testing.T) {
 func TestTranscriptsMissingStorageDirectoryListsAsEmpty(t *testing.T) {
 	f := newRunsFixture(t)
 	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
-	if !strings.Contains(out, `"status":"ok"`) || !strings.Contains(out, "0 sub-agent runs") || strings.Contains(out, "each line") {
+	if hl, _, b := assertAgentEnvelopeValid(t, out); hl != "{}" || b != "" {
 		t.Fatalf("missing storage dir:\n%s", out)
 	}
 }
@@ -187,7 +191,8 @@ func TestTranscriptsMergesLiveRunsWithManifestsAndLiveWins(t *testing.T) {
 	f.target.Runs = manager
 	f.set()
 	out := f.calls(t, manager, `{"path":"profile:dev/coder"}`)
-	if !strings.Contains(out, "2 sub-agent runs") || !strings.Contains(lineOf(out, "sub_aaaaaaaa"), "done") || !strings.Contains(out, "sub_dddddddd") {
+	_, _, body := assertAgentEnvelopeValid(t, out)
+	if len(strings.Split(body, "\n")) != 2 || !strings.Contains(lineOf(out, "sub_aaaaaaaa"), "done") || !strings.Contains(out, "sub_dddddddd") {
 		t.Fatalf("live and manifest runs:\n%s", out)
 	}
 }
@@ -198,12 +203,13 @@ func TestTranscriptsRunOwnerRules(t *testing.T) {
 	f.addRun(t, "sub_bbbbbbbb", runOther, subagentRunDone, "b", "call_2", "x\n", 2*time.Hour)
 	f.addRun(t, "sub_cccccccc", "demo\x00ops/never", subagentRunDone, "c", "call_3", "x\n", 3*time.Hour)
 	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
-	if !strings.Contains(out, "3 sub-agent runs") {
+	_, _, body := assertAgentEnvelopeValid(t, out)
+	if len(strings.Split(body, "\n")) != 3 {
 		t.Fatalf("defaults list every run of the storage:\n%s", out)
 	}
 	f.settings.AllowChildren = false
 	out = f.calls(t, nil, `{"path":"profile:dev/coder"}`)
-	if !strings.Contains(out, "sub_aaaaaaaa") || strings.Contains(out, "sub_bbbbbbbb") || strings.Contains(out, "sub_cccccccc") || !strings.Contains(out, "not readable by this caller") {
+	if !strings.Contains(out, "sub_aaaaaaaa") || strings.Contains(out, "sub_bbbbbbbb") || strings.Contains(out, "sub_cccccccc") || !strings.Contains(out, `"hidden:2"`) {
 		t.Fatalf("allow_children off: only the caller's own runs:\n%s", out)
 	}
 	f.settings.AllowChildren, f.settings.AllowOtherSessions = true, false
@@ -224,7 +230,7 @@ func TestTranscriptsOtherProfileRunsUseTheOtherProfilesStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := f.calls(t, nil, `{"path":"profile:dev/reviewer"}`)
-	if !strings.Contains(out, "path subagent:demo/dev/reviewer/sub_eeeeeeee") {
+	if !strings.Contains(out, "subagent:demo/dev/reviewer/sub_eeeeeeee ") {
 		t.Fatalf("another profile's run path:\n%s", out)
 	}
 	if out = f.calls(t, nil, `{"path":"profile:dev/nobody"}`); !strings.Contains(out, "no_such_profile") {
@@ -267,7 +273,7 @@ func TestTranscriptsRunDeniedByPathRulesIsHiddenAndCounted(t *testing.T) {
 	dir := f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "a", "call_1", "x\n", time.Hour)
 	f.settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: dir}}}
 	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
-	if strings.Contains(out, "sub_aaaaaaaa") || !strings.Contains(out, "1 not readable by this caller") {
+	if strings.Contains(out, "sub_aaaaaaaa") || !strings.Contains(out, `"hidden:1"`) {
 		t.Fatalf("denied run:\n%s", out)
 	}
 }
@@ -306,8 +312,7 @@ func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
 	pathOf := func(out, kind string) string {
 		line := lineOf(out, kind)
-		_, rest, _ := strings.Cut(line, "| path ")
-		path, _, _ := strings.Cut(rest, " ")
+		path, _, _ := strings.Cut(line, " ")
 		return path
 	}
 	infoTool, err := NewProfileInfoTool(profileInfoTestSettings(), uniqueProfiles{f.profiles}, nil, nil, nil, nil, nil)
@@ -338,7 +343,7 @@ func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 	}
 	for _, path := range []string{runPath, profilePath} {
 		res, err := reader.ExecuteResult(context.Background(), map[string]any{"path": path}, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
-		result, _ := tools.Render(tools.ResultFormatV1, "c", res)
+		result, _ := tools.Render(tools.ResultFormatV2, "c", res)
 		if err != nil || strings.Contains(result, "invalid_path") || strings.Contains(result, "no_such") {
 			t.Errorf("transcript refused %q: %s (%v)", path, result, err)
 		}
