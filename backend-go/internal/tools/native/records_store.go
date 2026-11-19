@@ -55,6 +55,14 @@ func (e *RecordsConflictError) Error() string {
 	return "record changed; retrieve it before updating"
 }
 
+// RecordsValidationError reports an invalid tool-layer input value (such as a malformed v2 if_match prefix).
+type RecordsValidationError struct {
+	Code    string
+	Message string
+}
+
+func (e *RecordsValidationError) Error() string { return e.Message }
+
 // RecordsItem is one persistent record. The private value preserves JSON object
 // insertion order from the source record for TypeScript-compatible rendering.
 type RecordsItem struct {
@@ -287,6 +295,10 @@ func (s *RecordsStore) RepairLegacyRecord(recordType, ref string, policy session
 
 // UpdateValue is the insertion-order-preserving form of Update.
 func (s *RecordsStore) UpdateValue(recordType, ref, ifMatch string, value *recordsJSONValue, data map[string]any, policy sessionfs.NativeRecordsSettings) (RecordsItem, error) {
+	return s.updateValue(recordType, ref, ifMatch, value, data, policy, false)
+}
+
+func (s *RecordsStore) updateValue(recordType, ref, ifMatch string, value *recordsJSONValue, data map[string]any, policy sessionfs.NativeRecordsSettings, prefixMatch bool) (RecordsItem, error) {
 	var item RecordsItem
 	err := s.withLock(func() error {
 		if err := s.checkType(recordType, policy); err != nil {
@@ -299,8 +311,8 @@ func (s *RecordsStore) UpdateValue(recordType, ref, ifMatch string, value *recor
 		if err != nil {
 			return err
 		}
-		if ifMatch != "" && current.ETag != ifMatch {
-			return &RecordsConflictError{CurrentETag: current.ETag}
+		if err := matchRecordsETag(current.ETag, ifMatch, prefixMatch); err != nil {
+			return err
 		}
 		next, err := recordsJSONPretty(value)
 		if err != nil {
@@ -351,6 +363,10 @@ func (s *RecordsStore) Search(recordType, query string, requestedFilter map[stri
 // The type's directory is removed with its last record, so it no longer counts toward
 // max_types.
 func (s *RecordsStore) Delete(recordType, ref, ifMatch string, policy sessionfs.NativeRecordsSettings) (RecordsItem, error) {
+	return s.delete(recordType, ref, ifMatch, policy, false)
+}
+
+func (s *RecordsStore) delete(recordType, ref, ifMatch string, policy sessionfs.NativeRecordsSettings, prefixMatch bool) (RecordsItem, error) {
 	var item RecordsItem
 	err := s.withLock(func() error {
 		if err := s.checkType(recordType, policy); err != nil {
@@ -370,8 +386,8 @@ func (s *RecordsStore) Delete(recordType, ref, ifMatch string, policy sessionfs.
 		etag := recordsETag(text)
 		// readRecordText also refuses a symlink or directory under a record name; those
 		// are left in place for a person to look at.
-		if ifMatch != "" && etag != ifMatch {
-			return &RecordsConflictError{CurrentETag: etag}
+		if err := matchRecordsETag(etag, ifMatch, prefixMatch); err != nil {
+			return err
 		}
 		if err := os.Remove(path); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -1082,6 +1098,47 @@ func recordsUUID() (string, error) {
 func recordsETag(text []byte) string {
 	digest := sha256.Sum256(text)
 	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+func shortETag(etag string) string {
+	stripped := strings.TrimPrefix(etag, "sha256:")
+	if len(stripped) >= 8 {
+		return stripped[:8]
+	}
+	return stripped
+}
+
+func matchRecordsETag(currentETag, ifMatch string, prefixMatch bool) error {
+	if ifMatch == "" {
+		return nil
+	}
+	if !prefixMatch {
+		if currentETag != ifMatch {
+			return &RecordsConflictError{CurrentETag: currentETag}
+		}
+		return nil
+	}
+	norm := strings.TrimPrefix(strings.ToLower(ifMatch), "sha256:")
+	if len(norm) < 8 || len(norm) > 64 {
+		return &RecordsValidationError{
+			Code:    "invalid_if_match",
+			Message: "if_match must be 8 to 64 hex characters (optionally prefixed with sha256:)",
+		}
+	}
+	for i := 0; i < len(norm); i++ {
+		c := norm[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return &RecordsValidationError{
+				Code:    "invalid_if_match",
+				Message: "if_match must be 8 to 64 hex characters (optionally prefixed with sha256:)",
+			}
+		}
+	}
+	currentHex := strings.TrimPrefix(strings.ToLower(currentETag), "sha256:")
+	if !strings.HasPrefix(currentHex, norm) {
+		return &RecordsConflictError{CurrentETag: currentETag}
+	}
+	return nil
 }
 
 func currentText(item RecordsItem) []byte {

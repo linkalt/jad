@@ -78,7 +78,7 @@ func NewRecordsTool(settings sessionfs.NativeRecordsSettings, store *RecordsStor
 		Validator:          validator,
 		ExampleOperation:   json.RawMessage(`{"operation":"list","type":"workspace"}`),
 		NormalizeArguments: normalizeRecordsArguments,
-		Execute: func(_ context.Context, args map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, args map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeNativeRecords(args, execution, recordsToolContext{settings: settings, store: store})
 		},
 	}, nil
@@ -122,24 +122,33 @@ func recordsSafeInteger(value any) (int64, bool) {
 	}
 }
 
-func executeNativeRecords(args map[string]any, execution tools.ExecutionContext, toolContext recordsToolContext) (string, error) {
+func recordsInvalidInput(callID, code, msg string) tools.Result {
+	res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, code, msg)
+	res.Msg = msg
+	return res
+}
+
+func executeNativeRecords(args map[string]any, execution tools.ExecutionContext, toolContext recordsToolContext) (tools.Result, error) {
 	callID := execution.CallID
 	operation, okOperation := args["operation"].(string)
 	recordType, okType := args["type"].(string)
 	if !okOperation || !okType || !validRecordsOperation(recordsOperation(operation)) {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_operation", "Records require a valid operation and type"), nil
+		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid operation and type"), nil
 	}
 	settings := toolContext.settings
 	store := toolContext.store
 	if store == nil {
-		return tools.ExecutionError(callID, tools.StatusError, "records_storage_error", "records storage is not available"), nil
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_storage_error", "records storage is not available")
+		res.Msg = "records storage is not available"
+		return res, nil
 	}
+	prefixMatch := execution.ResultFormat == tools.ResultFormatV2
 
 	switch recordsOperation(operation) {
 	case recordsCreate:
 		data, ok := args["data"].(map[string]any)
 		if !ok || !recordsOnlyKeys(args, "operation", "type", "data") {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_create", "Create requires only type and an object data payload"), nil
+			return recordsInvalidInput(callID, "invalid_create", "Create requires only type and an object data payload"), nil
 		}
 		value := recordsArgumentData(execution.RawArguments, data)
 		item, err := store.CreateValue(recordType, value, data, settings)
@@ -150,7 +159,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 	case recordsGet:
 		ref, ok := args["ref"].(string)
 		if !ok || !recordsOnlyKeys(args, "operation", "type", "ref") {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_get", "Get requires only type and ref"), nil
+			return recordsInvalidInput(callID, "invalid_get", "Get requires only type and ref"), nil
 		}
 		item, err := store.Get(recordType, ref, settings)
 		if err != nil {
@@ -162,11 +171,11 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		data, okData := args["data"].(map[string]any)
 		if_match, ifMatchExists := args["if_match"]
 		if !okRef || !okData || (ifMatchExists && func() bool { _, ok := if_match.(string); return !ok }()) || !recordsOnlyKeys(args, "operation", "type", "ref", "if_match", "data") {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_update", "Update requires type, ref, and an object data payload; if_match is optional"), nil
+			return recordsInvalidInput(callID, "invalid_update", "Update requires type, ref, and an object data payload; if_match is optional"), nil
 		}
 		ifMatch, _ := if_match.(string)
 		value := recordsArgumentData(execution.RawArguments, data)
-		item, err := store.UpdateValue(recordType, ref, ifMatch, value, data, settings)
+		item, err := store.updateValue(recordType, ref, ifMatch, value, data, settings, prefixMatch)
 		if err != nil {
 			return recordsExecutionError(callID, recordsUpdate, recordType, ref, err, store, settings), nil
 		}
@@ -176,9 +185,9 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		ifMatchValue, ifMatchExists := args["if_match"]
 		ifMatch, okIfMatch := ifMatchValue.(string)
 		if !okRef || (ifMatchExists && !okIfMatch) || !recordsOnlyKeys(args, "operation", "type", "ref", "if_match") {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_delete", "Delete requires type and ref; if_match is optional"), nil
+			return recordsInvalidInput(callID, "invalid_delete", "Delete requires type and ref; if_match is optional"), nil
 		}
-		item, err := store.Delete(recordType, ref, ifMatch, settings)
+		item, err := store.delete(recordType, ref, ifMatch, settings, prefixMatch)
 		if err != nil {
 			return recordsExecutionError(callID, recordsDelete, recordType, ref, err, store, settings), nil
 		}
@@ -191,10 +200,10 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		query, okQuery := args["query"].(string)
 		if recordsOperation(operation) == recordsList {
 			if !okFilter || !recordsOnlyKeys(args, "operation", "type", "filter", "limit", "order", "cursor") {
-				return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_list", "List accepts type, filter, limit, order, and cursor"), nil
+				return recordsInvalidInput(callID, "invalid_list", "List accepts type, filter, limit, order, and cursor"), nil
 			}
 		} else if !okFilter || !okQuery || !recordsOnlyKeys(args, "operation", "type", "query", "filter", "limit", "order", "cursor") {
-			return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_search", "Search requires type and query; it accepts filter, limit, order, and cursor"), nil
+			return recordsInvalidInput(callID, "invalid_search", "Search requires type and query; it accepts filter, limit, order, and cursor"), nil
 		}
 		var requestedLimit int64
 		if args["limit"] != nil {
@@ -229,7 +238,9 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		}
 		text, err := recordsListContentText(result)
 		if err != nil {
-			return tools.ExecutionError(callID, tools.StatusError, "records_operation_failed", err.Error()), nil
+			res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_operation_failed", err.Error())
+			res.Msg = err.Error()
+			return res, nil
 		}
 		information := []tools.Information{
 			{Key: "operation", Value: operation},
@@ -239,15 +250,57 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		if result.NextCursor != "" {
 			information = append(information, tools.Information{Key: "has_more", Value: true})
 		}
-		output, err := tools.RenderToolResult(tools.ResultOptions{
-			ID: callID, Status: tools.StatusOK,
+		v1 := tools.ResultOptions{
+			ID:          callID,
+			Status:      tools.StatusOK,
 			Summary:     fmt.Sprintf("%d record%s %s", len(result.Items), pluralRecordsSuffix(len(result.Items)), summary),
 			Information: information,
 			Content:     &tools.Content{Encoding: "utf8", Text: text},
-		})
-		return output, err
+		}
+		var head []tools.Information
+		if result.NextCursor != "" {
+			next := map[string]any{
+				"operation": operation,
+				"type":      recordType,
+				"cursor":    result.NextCursor,
+			}
+			if recordsOperation(operation) == recordsSearch {
+				next["query"] = query
+			}
+			if args["limit"] != nil {
+				next["limit"] = requestedLimit
+			}
+			head = append(head, tools.Information{Key: "next", Value: next})
+		}
+		if len(result.Warnings) > 0 {
+			head = append(head, tools.Information{Key: "warn", Value: result.Warnings})
+		}
+		var body string
+		if len(result.Items) > 0 {
+			lines := make([]string, 0, len(result.Items))
+			for _, item := range result.Items {
+				val := item.value
+				if val == nil {
+					val = recordsValueFromGo(item.Data)
+				}
+				compact, err := recordsJSONCompact(val)
+				if err != nil {
+					res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_operation_failed", err.Error())
+					res.Msg = err.Error()
+					return res, nil
+				}
+				lines = append(lines, fmt.Sprintf("%s e:%s %s", item.Ref, shortETag(item.ETag), string(compact)))
+			}
+			body = strings.Join(lines, "\n")
+		}
+		return tools.Result{
+			Head: head,
+			Body: body,
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			V1:   &v1,
+		}, nil
 	default:
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_operation", "Records require a valid operation and type"), nil
+		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid operation and type"), nil
 	}
 }
 
@@ -286,15 +339,27 @@ func recordsOnlyKeys(args map[string]any, allowed ...string) bool {
 	return true
 }
 
-func recordsExecutionError(callID string, operation recordsOperation, recordType, ref string, err error, store *RecordsStore, settings sessionfs.NativeRecordsSettings) string {
+func recordsExecutionError(callID string, operation recordsOperation, recordType, ref string, err error, store *RecordsStore, settings sessionfs.NativeRecordsSettings) tools.Result {
+	var validationErr *RecordsValidationError
+	if errors.As(err, &validationErr) {
+		code := validationErr.Code
+		if code == "" {
+			code = "invalid_if_match"
+		}
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, code, validationErr.Message)
+		res.Msg = validationErr.Message
+		return res
+	}
 	var conflict *RecordsConflictError
 	if errors.As(err, &conflict) {
-		return tools.ExecutionError(callID, tools.StatusError, "records_conflict", err.Error(),
+		res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_conflict", err.Error(),
 			tools.Information{Key: "operation", Value: string(operation)},
 			tools.Information{Key: "type", Value: recordType},
 			tools.Information{Key: "ref", Value: ref},
 			tools.Information{Key: "current_etag", Value: conflict.CurrentETag},
 		)
+		res.Head = []tools.Information{{Key: "etag", Value: shortETag(conflict.CurrentETag)}}
+		return res
 	}
 	var storeError *RecordsStoreError
 	if errors.As(err, &storeError) {
@@ -302,28 +367,36 @@ func recordsExecutionError(callID string, operation recordsOperation, recordType
 		if strings.Contains(storeError.Error(), "not found") {
 			status = tools.StatusNotFound
 		}
-		return tools.ExecutionError(callID, status, "records_storage_error", storeError.Error(), recordsValidValues(storeError, recordType, store, settings)...)
+		info, fix := recordsValidValues(storeError, recordType, store, settings)
+		res := tools.ExecutionErrorResult(callID, status, "records_storage_error", storeError.Error(), info...)
+		res.Msg = storeError.Error()
+		res.Fix = fix
+		return res
 	}
-	return tools.ExecutionError(callID, tools.StatusError, "records_operation_failed", err.Error())
+	res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_operation_failed", err.Error())
+	res.Msg = err.Error()
+	return res
 }
 
 // recordsValidValues lists what the agent can use instead: the allowed types after a
 // type error, the newest refs of the type after a ref error.
-func recordsValidValues(storeError *RecordsStoreError, recordType string, store *RecordsStore, settings sessionfs.NativeRecordsSettings) []tools.Information {
+func recordsValidValues(storeError *RecordsStoreError, recordType string, store *RecordsStore, settings sessionfs.NativeRecordsSettings) ([]tools.Information, any) {
 	switch storeError.Kind {
 	case recordsErrorType:
 		if len(settings.AllowedTypes) > 0 {
-			return []tools.Information{{Key: "available_types", Value: strings.Join(settings.AllowedTypes, ", ")}}
+			return []tools.Information{{Key: "available_types", Value: strings.Join(settings.AllowedTypes, ", ")}},
+				map[string]any{"one_of": settings.AllowedTypes}
 		}
 	case recordsErrorRef:
 		if refs := store.RecentRefs(recordType, settings.ListLimit); len(refs) > 0 {
-			return []tools.Information{{Key: "available_refs", Value: strings.Join(refs, ", ")}}
+			return []tools.Information{{Key: "available_refs", Value: strings.Join(refs, ", ")}},
+				map[string]any{"one_of": refs}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func renderRecordsItem(callID string, operation recordsOperation, item RecordsItem, summary string) (string, error) {
+func renderRecordsItem(callID string, operation recordsOperation, item RecordsItem, summary string) (tools.Result, error) {
 	information := []tools.Information{
 		{Key: "operation", Value: string(operation)},
 		{Key: "type", Value: strings.SplitN(item.Ref, "/", 2)[0]},
@@ -331,15 +404,50 @@ func renderRecordsItem(callID string, operation recordsOperation, item RecordsIt
 		{Key: "etag", Value: item.ETag},
 	}
 	var content *tools.Content
+	var body string
 	if operation == recordsGet {
 		text, err := recordsJSONPretty(item.value)
 		if err != nil {
-			return "", err
+			return tools.Result{}, err
 		}
 		text = strings.TrimSuffix(text, "\n")
 		content = &tools.Content{Encoding: "utf8", Text: text}
+
+		val := item.value
+		if val == nil {
+			val = recordsValueFromGo(item.Data)
+		}
+		compact, err := recordsJSONCompact(val)
+		if err != nil {
+			return tools.Result{}, err
+		}
+		body = string(compact)
 	}
-	return tools.RenderToolResult(tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information, Content: content})
+	var head []tools.Information
+	switch operation {
+	case recordsCreate, recordsUpdate:
+		head = []tools.Information{
+			{Key: "ref", Value: item.Ref},
+			{Key: "etag", Value: shortETag(item.ETag)},
+		}
+	case recordsDelete, recordsGet:
+		head = []tools.Information{
+			{Key: "etag", Value: shortETag(item.ETag)},
+		}
+	}
+	v1 := tools.ResultOptions{
+		ID:          callID,
+		Status:      tools.StatusOK,
+		Summary:     summary,
+		Information: information,
+		Content:     content,
+	}
+	return tools.Result{
+		Head: head,
+		Body: body,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1,
+	}, nil
 }
 
 func pluralRecordsSuffix(count int) string {
