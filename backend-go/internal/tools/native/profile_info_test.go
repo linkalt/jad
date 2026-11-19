@@ -535,7 +535,11 @@ func TestProfileInfoListingCancelledCallStops(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	out, err := f.tool.Execute(ctx, map[string]any{"path": "session"}, tools.ExecutionContext{CallID: "c", SessionKey: listCaller})
+	result, err := f.tool.ExecuteResult(ctx, map[string]any{"path": "session"}, tools.ExecutionContext{CallID: "c", SessionKey: listCaller})
+	out := ""
+	if err == nil {
+		out, err = tools.Render(tools.ResultFormatV1, "c", result)
+	}
 	if err != nil || !strings.Contains(out, "profile_cancelled") {
 		t.Fatalf("out = %s, err = %v", out, err)
 	}

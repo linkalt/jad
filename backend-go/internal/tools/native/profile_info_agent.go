@@ -58,15 +58,15 @@ type profileInfoAgentEffective struct {
 // An agent denied by deny_agents is not configured, so it is not found. A sub-agent reads the
 // summary only, the same as a profile's own sections (design v2 decision 3). It never claims the
 // definition can be edited.
-func (t *profileInfoTool) agent(execution tools.ExecutionContext, name, section string) string {
+func (t *profileInfoTool) agent(execution tools.ExecutionContext, name, section string) tools.Result {
 	if name == "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_path", "agent: needs an agent name")
+		return t.fail(tools.StatusInvalidInput, "invalid_path", "agent: needs an agent name")
 	}
 	if section == "history" {
-		return t.fail(execution, tools.StatusInvalidInput, "unsupported_section", "An agent definition has no history: use summary, config or effective")
+		return t.fail(tools.StatusInvalidInput, "unsupported_section", "An agent definition has no history: use summary, config or effective")
 	}
 	if section != "summary" {
-		if denied := t.childDenied(execution, section); denied != "" {
+		if denied, ok := t.childDenied(execution, section); ok {
 			return denied
 		}
 	}
@@ -77,7 +77,7 @@ func (t *profileInfoTool) agent(execution tools.ExecutionContext, name, section 
 		configured, found = t.subagent.Agent(name)
 	}
 	if !found {
-		return t.fail(execution, tools.StatusNotFound, "not_found", "No agent "+name+": call subagent without a task to list the agents")
+		return t.fail(tools.StatusNotFound, "not_found", "No agent "+name+": call subagent without a task to list the agents")
 	}
 	model := configured.Model
 	if model == "" {
@@ -91,11 +91,11 @@ func (t *profileInfoTool) agent(execution tools.ExecutionContext, name, section 
 			view.Source = "folder"
 			if filepath.Base(configured.SourcePath) == agentDefinitionFile {
 				definition, failure := t.readAgentDefinition(execution, configured.SourcePath)
-				if failure != "" {
-					return failure
+				if failure != nil {
+					return *failure
 				}
 				view.Definition = definition
-				if !t.settings.HidePaths {
+				if !t.hidePaths(execution) {
 					file = append(file, tools.Information{Key: "file", Value: configured.SourcePath})
 				}
 			}
@@ -107,7 +107,7 @@ func (t *profileInfoTool) agent(execution tools.ExecutionContext, name, section 
 			Tools:   profileInfoAgentTools{Allow: allowed.Allow, Deny: append([]string{}, allowed.Deny...)},
 			Toolset: configured.Toolset, MaxToolRounds: configured.MaxToolRounds, MaxRunTokens: configured.MaxRunTokens, TimeoutMS: configured.TimeoutMS,
 			Isolation: configured.Isolation, PromptBytes: len(configured.PromptText)}
-		if !t.settings.HidePaths {
+		if !t.hidePaths(execution) {
 			view.Dir, view.ModelPath, view.PromptDocuments = configured.Dir, configured.ModelPath, configured.PromptDocuments
 		}
 		return t.respond(execution, view)
@@ -117,26 +117,32 @@ func (t *profileInfoTool) agent(execution tools.ExecutionContext, name, section 
 
 // readAgentDefinition reads the agent.json of a folder agent as stored. A file larger than
 // response_max_bytes is refused with too_large before it is read, so a result is never cut.
-func (t *profileInfoTool) readAgentDefinition(execution tools.ExecutionContext, path string) (json.RawMessage, string) {
+func (t *profileInfoTool) readAgentDefinition(execution tools.ExecutionContext, path string) (json.RawMessage, *tools.Result) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, t.fail(execution, tools.StatusError, "profile_config_failed", fmt.Sprintf("could not read the agent definition: %v", err))
+		res := t.fail(tools.StatusError, "profile_config_failed", fmt.Sprintf("could not read the agent definition: %v", err))
+		res.Msg = "could not read the agent definition" // the error carries the host path
+		return nil, &res
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, t.fail(execution, tools.StatusError, "profile_config_failed", "the agent definition is not a regular file")
+		res := t.fail(tools.StatusError, "profile_config_failed", "the agent definition is not a regular file")
+		return nil, &res
 	}
 	if info.Size() > t.settings.ResponseMaxBytes {
 		information := []tools.Information{{Key: "bytes", Value: info.Size()}, {Key: "response_max_bytes", Value: t.settings.ResponseMaxBytes}}
-		if !t.settings.HidePaths {
+		if !t.hidePaths(execution) {
 			information = append(information, tools.Information{Key: "file", Value: path})
 		}
-		return nil, t.fail(execution, tools.StatusInvalidInput, "too_large", "The agent definition is larger than tools.extension.profile_info.response_max_bytes allows; it is not cut", information...)
+		res := t.failQuiet(tools.StatusInvalidInput, "too_large", "The agent definition is larger than tools.extension.profile_info.response_max_bytes allows; it is not cut", information...)
+		res.Head = []tools.Information{{Key: "bytes", Value: info.Size()}, {Key: "max_bytes", Value: t.settings.ResponseMaxBytes}}
+		return nil, &res
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, t.settings.ResponseMaxBytes+1))
 	if err != nil || !json.Valid(raw) {
-		return nil, t.fail(execution, tools.StatusError, "profile_config_failed", "the agent definition is not valid JSON")
+		res := t.fail(tools.StatusError, "profile_config_failed", "the agent definition is not valid JSON")
+		return nil, &res
 	}
-	return raw, ""
+	return raw, nil
 }

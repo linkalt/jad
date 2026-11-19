@@ -61,14 +61,24 @@ func NewProfileEditTool(actions ProfileActions) (tools.Tool, error) {
 		Validator:        validator,
 		ReadOnly:         false,
 		ExampleOperation: json.RawMessage(`{"if_match":"<revision>","set":{"description":"New description"}}`),
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},
 	}, nil
 }
 
-func (t *profileEditTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
-	return tools.ExecutionError(execution.CallID, status, code, summary, information...)
+// fail is an error result: the summary is the v1 summary and, in v2, the one-line message.
+func (t *profileEditTool) fail(status tools.Status, code, summary string, information ...tools.Information) tools.Result {
+	res := tools.ExecutionErrorResult("", status, code, summary, information...)
+	res.Msg = oneLine(summary)
+	return res
+}
+
+// failQuiet is an error whose code says it all in v2: the summary (config-key prose) is v1 only.
+func (t *profileEditTool) failQuiet(status tools.Status, code, summary string, information ...tools.Information) tools.Result {
+	res := t.fail(status, code, summary, information...)
+	res.Msg = ""
+	return res
 }
 
 // profileEditResult is a change that was made: the revision of the profile file now, the history
@@ -90,55 +100,59 @@ type profileEditNoop struct {
 // execute runs the gates in order: a sub-agent (always refused), plan mode, a run another run
 // started, the caller's identity, the path (own profile only), the port, and then the input: the
 // revision, and either a revert or a change. The first three need no input and are checked first.
-func (t *profileEditTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
+func (t *profileEditTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
 	if execution.AgentDepth > 0 {
-		return t.fail(execution, tools.StatusForbidden, "profile_children_denied", "A sub-agent may not edit a profile: profile_edit is for a profile's own runs")
+		return t.fail(tools.StatusForbidden, "profile_children_denied", "A sub-agent may not edit a profile: profile_edit is for a profile's own runs")
 	}
 	// The tool is lazy-capable, and a call through load_tool may not pass the catalog's plan-mode
 	// filter: it refuses here as well.
 	if execution.PlanMode || execution.PlanGuarded {
-		return t.fail(execution, tools.StatusForbidden, "profile_plan_mode_denied", "Plan mode changes nothing: profile_edit is refused in plan mode")
+		return t.fail(tools.StatusForbidden, "profile_plan_mode_denied", "Plan mode changes nothing: profile_edit is refused in plan mode")
 	}
 	if execution.ChainDepth > 0 || execution.RunNode != "" || execution.RemoteHops > 0 {
-		return t.fail(execution, tools.StatusForbidden, "profile_started_run_denied", "This run was started by another run, a profile_message or a remote server: only the profile's own top-level runs may edit it")
+		return t.fail(tools.StatusForbidden, "profile_started_run_denied", "This run was started by another run, a profile_message or a remote server: only the profile's own top-level runs may edit it")
 	}
 	callerSession, callerProfile, hasCaller := strings.Cut(execution.SessionKey, "\x00")
 	if !hasCaller || callerSession == "" || callerProfile == "" {
-		return t.fail(execution, tools.StatusForbidden, "profile_caller_unknown", "The caller's own profile is not known here: profile_edit needs a session and a profile")
+		return t.fail(tools.StatusForbidden, "profile_caller_unknown", "The caller's own profile is not known here: profile_edit needs a session and a profile")
 	}
 	if path := stringArgument(arguments, "path"); path != "" && path != "self" {
 		if strings.HasPrefix(path, "agent:") {
-			return t.fail(execution, tools.StatusInvalidInput, "unsupported_target", "Editing agent definitions is not supported yet: profile_edit changes your own profile only", tools.Information{Key: "valid", Value: "self"})
+			res := t.fail(tools.StatusInvalidInput, "unsupported_target", "Editing agent definitions is not supported yet: profile_edit changes your own profile only", tools.Information{Key: "valid", Value: "self"})
+			res.Fix = map[string]any{"one_of": []string{"self"}}
+			return res
 		}
 		session, profile, ok := parseProfilePath(path)
 		if !ok {
-			return t.fail(execution, tools.StatusInvalidInput, "invalid_path", "path is not a form this tool accepts", tools.Information{Key: "valid", Value: "self"})
+			res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path is not a form this tool accepts", tools.Information{Key: "valid", Value: "self"})
+			res.Fix = map[string]any{"one_of": []string{"self"}}
+			return res
 		}
 		if profile != callerProfile || (session != "" && session != callerSession) {
-			return t.fail(execution, tools.StatusForbidden, "profile_self_only", "profile_edit acts only on your own profile: omit path, or give self")
+			return t.fail(tools.StatusForbidden, "profile_self_only", "profile_edit acts only on your own profile: omit path, or give self")
 		}
 	}
 	if t.actions == nil {
-		return t.fail(execution, tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
+		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
 	}
 	request := sessionfs.ProfileEditRequest{IfMatch: stringArgument(arguments, "if_match"),
 		Audit: sessionfs.ProfileEditAudit{CallID: execution.CallID, Origin: "the profile's own top-level run"}}
 	if strings.TrimSpace(request.IfMatch) == "" {
-		return t.fail(execution, tools.StatusInvalidInput, "if_match_required", "profile_edit needs if_match: the revision profile_info config (or your last edit) showed")
+		return t.fail(tools.StatusInvalidInput, "if_match_required", "profile_edit needs if_match: the revision profile_info config (or your last edit) showed")
 	}
-	if problem := t.readChange(&request, arguments, execution); problem != "" {
-		return problem
+	if problem := t.readChange(&request, arguments, execution); problem != nil {
+		return *problem
 	}
 	result, err := t.actions.EditProfile(ctx, execution.SessionKey, request)
 	if err != nil {
-		return t.fail(execution, editFailureStatus(err), editFailureCode(err), err.Error())
+		return t.fail(editFailureStatus(err), editFailureCode(err), err.Error())
 	}
 	return t.encode(execution, editedResult(result))
 }
 
 // readChange fills request with what the arguments ask for: a revert alone, or a patch and own
-// files. It returns the error result when they are not valid, or "".
-func (t *profileEditTool) readChange(request *sessionfs.ProfileEditRequest, arguments map[string]any, execution tools.ExecutionContext) string {
+// files. It returns the error result when they are not valid, or nil.
+func (t *profileEditTool) readChange(request *sessionfs.ProfileEditRequest, arguments map[string]any, execution tools.ExecutionContext) *tools.Result {
 	_, hasSet := arguments["set"]
 	_, hasUnset := arguments["unset"]
 	_, hasDocuments := arguments["documents"]
@@ -146,14 +160,14 @@ func (t *profileEditTool) readChange(request *sessionfs.ProfileEditRequest, argu
 	_, hasToolsets := arguments["toolsets"]
 	if _, reverting := arguments["revert"]; reverting {
 		if hasSet || hasUnset || hasDocuments || hasModels || hasToolsets {
-			return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "revert restores what a history entry changed: give it without set, unset, documents, models or toolsets")
+			return t.problem(tools.StatusInvalidInput, "invalid_input", "revert restores what a history entry changed: give it without set, unset, documents, models or toolsets")
 		}
 		request.Action = sessionfs.ProfileEditActionRevert
 		request.HistoryID = stringArgument(arguments, "revert")
 		if strings.TrimSpace(request.HistoryID) == "" {
-			return t.fail(execution, tools.StatusInvalidInput, "history_id_required", "revert needs a history id: an entry profile_info history lists")
+			return t.problem(tools.StatusInvalidInput, "history_id_required", "revert needs a history id: an entry profile_info history lists")
 		}
-		return ""
+		return nil
 	}
 	request.Action = sessionfs.ProfileEditActionEdit
 	var setKeys int
@@ -161,7 +175,7 @@ func (t *profileEditTool) readChange(request *sessionfs.ProfileEditRequest, argu
 		fields, isObject := arguments["set"].(map[string]any)
 		raw, ok := rawArgument(execution.RawArguments, arguments, "set")
 		if !isObject || !ok {
-			return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "set must be a JSON object of top-level profile keys")
+			return t.problem(tools.StatusInvalidInput, "invalid_input", "set must be a JSON object of top-level profile keys")
 		}
 		if setKeys = len(fields); setKeys > 0 {
 			request.Set = raw
@@ -170,38 +184,38 @@ func (t *profileEditTool) readChange(request *sessionfs.ProfileEditRequest, argu
 	if hasUnset {
 		unset, problem := unsetArgument(arguments["unset"], arguments["set"])
 		if problem != "" {
-			return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+			return t.problem(tools.StatusInvalidInput, "invalid_input", problem)
 		}
 		request.Unset = unset
 	}
 	documents, problem := documentArguments(arguments["documents"])
 	if problem != "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_documents", problem)
+		return t.problem(tools.StatusInvalidInput, "invalid_documents", problem)
 	}
 	if problem = duplicateChange("documents", documents); problem != "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+		return t.problem(tools.StatusInvalidInput, "invalid_input", problem)
 	}
 	request.Documents = documents
 	models, problem := ownFileArguments(execution.RawArguments, arguments["models"], "models", "own model")
 	if problem != "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_models", problem)
+		return t.problem(tools.StatusInvalidInput, "invalid_models", problem)
 	}
 	if problem = duplicateChange("models", models); problem != "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+		return t.problem(tools.StatusInvalidInput, "invalid_input", problem)
 	}
 	request.Models = models
 	toolsets, problem := ownFileArguments(execution.RawArguments, arguments["toolsets"], "toolsets", "own toolset")
 	if problem != "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_toolsets", problem)
+		return t.problem(tools.StatusInvalidInput, "invalid_toolsets", problem)
 	}
 	if problem = duplicateChange("toolsets", toolsets); problem != "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", problem)
+		return t.problem(tools.StatusInvalidInput, "invalid_input", problem)
 	}
 	request.Toolsets = toolsets
 	if setKeys == 0 && len(request.Unset) == 0 && len(documents) == 0 && len(models) == 0 && len(toolsets) == 0 {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "profile_edit needs a change: set or unset, documents, models, toolsets, or revert")
+		return t.problem(tools.StatusInvalidInput, "invalid_input", "profile_edit needs a change: set or unset, documents, models, toolsets, or revert")
 	}
-	return ""
+	return nil
 }
 
 // unsetArgument is the keys of an edit's unset argument, or why they are not valid: each a
@@ -269,12 +283,21 @@ func editedResult(result sessionfs.ProfileEditResult) any {
 	return out
 }
 
-func (t *profileEditTool) encode(execution tools.ExecutionContext, value any) string {
+// problem is the error result of an invalid change, as readChange returns it.
+func (t *profileEditTool) problem(status tools.Status, code, summary string) *tools.Result {
+	res := t.fail(status, code, summary)
+	return &res
+}
+
+// encode is the success: the compact JSON of the change, raw in v1 and the body of the v2 result.
+func (t *profileEditTool) encode(execution tools.ExecutionContext, value any) tools.Result {
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return t.fail(execution, tools.StatusError, "profile_encode_failed", err.Error())
+		return t.fail(tools.StatusError, "profile_encode_failed", err.Error())
 	}
-	return string(encoded)
+	res := tools.Result{Body: string(encoded), Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
+	res.PreRendered = execution.ResultFormat != tools.ResultFormatV2
+	return res
 }
 
 // documentArguments are the document changes of an edit's documents argument (absent: none),

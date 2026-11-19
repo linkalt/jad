@@ -54,71 +54,92 @@ func NewProfileActionTool(settings sessionfs.ExtensionProfileActionSettings, pro
 		Validator:        validator,
 		ReadOnly:         false,
 		ExampleOperation: json.RawMessage(`{"action":"compact","path":"profile:dev/reviewer"}`),
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},
 	}, nil
 }
 
-func (t *profileActionTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
-	return tools.ExecutionError(execution.CallID, status, code, summary, information...)
+// fail is an error result: the summary is the v1 summary and, in v2, the one-line message.
+func (t *profileActionTool) fail(status tools.Status, code, summary string, information ...tools.Information) tools.Result {
+	res := tools.ExecutionErrorResult("", status, code, summary, information...)
+	res.Msg = oneLine(summary)
+	return res
+}
+
+// failQuiet is an error whose code says it all in v2: the summary (config-key prose) is v1 only.
+func (t *profileActionTool) failQuiet(status tools.Status, code, summary string, information ...tools.Information) tools.Result {
+	res := t.fail(status, code, summary, information...)
+	res.Msg = ""
+	return res
 }
 
 // execute runs the gates in order: a sub-agent (always refused), plan mode, the path form, the other
 // session and other profile switches, the caller's own profile, the read policy on the target's
 // transcript, and the port. The result names the profile by its canonical path, whatever form the
 // input used.
-func (t *profileActionTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
+func (t *profileActionTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
 	action, path := stringArgument(arguments, "action"), stringArgument(arguments, "path")
 	if execution.AgentDepth > 0 {
-		return t.fail(execution, tools.StatusForbidden, "profile_children_denied", "A sub-agent may not "+action+" a profile")
+		return t.fail(tools.StatusForbidden, "profile_children_denied", "A sub-agent may not "+action+" a profile")
 	}
 	// The tool is lazy-capable, and a call through load_tool may not pass the catalog's plan-mode
 	// filter: it refuses here as well.
 	if execution.PlanMode || execution.PlanGuarded {
-		return t.fail(execution, tools.StatusForbidden, "profile_plan_mode_denied", "Plan mode changes nothing: "+action+" is refused in plan mode")
+		return t.fail(tools.StatusForbidden, "profile_plan_mode_denied", "Plan mode changes nothing: "+action+" is refused in plan mode")
 	}
 	session, profile, ok := parseProfilePath(path)
 	if !ok || path == "" {
-		return t.fail(execution, tools.StatusInvalidInput, "invalid_path", "path names the profile to act on, and no other form", tools.Information{Key: "valid", Value: "profile:<category>/<name>, profile:<session>/<category>/<name>"})
+		res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path names the profile to act on, and no other form", tools.Information{Key: "valid", Value: "profile:<category>/<name>, profile:<session>/<category>/<name>"})
+		res.Fix = map[string]any{"one_of": []string{"profile:<category>/<name>", "profile:<session>/<category>/<name>"}}
+		return res
 	}
 	callerSession, callerProfile, hasCaller := strings.Cut(execution.SessionKey, "\x00")
 	if !hasCaller || callerSession == "" || callerProfile == "" {
-		return t.fail(execution, tools.StatusForbidden, "profile_caller_unknown", "The caller's own profile is not known here: "+action+" needs a session and a profile")
+		return t.fail(tools.StatusForbidden, "profile_caller_unknown", "The caller's own profile is not known here: "+action+" needs a session and a profile")
 	}
 	if session == "" {
 		session = callerSession
 	}
 	if session != callerSession && !t.settings.AllowOtherSessions {
-		return t.fail(execution, tools.StatusForbidden, "profile_session_denied", "Another session: tools.extension.profile_action.allow_other_sessions is false")
+		return t.failQuiet(tools.StatusForbidden, "profile_session_denied", "Another session: tools.extension.profile_action.allow_other_sessions is false")
 	}
 	if profile != callerProfile && !t.settings.AllowOtherProfiles {
-		return t.fail(execution, tools.StatusForbidden, "profile_profile_denied", "Another profile: tools.extension.profile_action.allow_other_profiles is false")
+		return t.failQuiet(tools.StatusForbidden, "profile_profile_denied", "Another profile: tools.extension.profile_action.allow_other_profiles is false")
 	}
 	if session == callerSession && profile == callerProfile {
-		return t.fail(execution, tools.StatusInvalidInput, "profile_self", "A profile may not "+action+" itself from inside its own run: name another profile, or call "+action+" outside a run")
+		return t.fail(tools.StatusInvalidInput, "profile_self", "A profile may not "+action+" itself from inside its own run: name another profile, or call "+action+" outside a run")
 	}
 	if t.profiles != nil {
 		target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
 		if err == nil && transcriptDenied(scopedPolicy(t.settings.Policy, execution), target.Files.Messages) {
-			return t.fail(execution, tools.StatusForbidden, "profile_denied", "This profile's transcript is not readable by this tool: session_files.paths denies it")
+			return t.failQuiet(tools.StatusForbidden, "profile_denied", "This profile's transcript is not readable by this tool: session_files.paths denies it")
 		}
 	}
 	if t.actions == nil {
-		return t.fail(execution, tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
+		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
 	}
 	canonical := profileInfoPath(session, profile)
 	switch action {
 	case "compact":
 		if err := t.actions.CompactProfile(ctx, execution.SessionKey, session, profile); err != nil {
-			return t.fail(execution, tools.StatusError, "profile_compact_failed", err.Error())
+			return t.fail(tools.StatusError, "profile_compact_failed", err.Error())
 		}
-		return "compacted " + canonical
+		return t.done(execution, "compacted ", canonical)
 	case "reset":
 		if err := t.actions.ResetProfile(ctx, execution.SessionKey, session, profile); err != nil {
-			return t.fail(execution, tools.StatusError, "profile_reset_failed", err.Error())
+			return t.fail(tools.StatusError, "profile_reset_failed", err.Error())
 		}
-		return "reset " + canonical
+		return t.done(execution, "reset ", canonical)
 	}
-	return t.fail(execution, tools.StatusInvalidInput, "invalid_input", "action must be compact or reset")
+	return t.fail(tools.StatusInvalidInput, "invalid_input", "action must be compact or reset")
+}
+
+// done is the success: v1 is the sentence naming the profile, v2 the canonical path alone.
+func (t *profileActionTool) done(execution tools.ExecutionContext, verb, canonical string) tools.Result {
+	meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
+	if execution.ResultFormat == tools.ResultFormatV2 {
+		return tools.Result{Body: canonical, Meta: meta}
+	}
+	return tools.Result{Body: verb + canonical, PreRendered: true, Meta: meta}
 }

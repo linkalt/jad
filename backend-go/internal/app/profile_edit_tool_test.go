@@ -67,7 +67,11 @@ func (f *profileToolFixture) call(tool tools.Tool, arguments string) string {
 		f.t.Fatalf("%s: schema: %v %v", arguments, issues, err)
 	}
 	f.calls++
-	out, err := tool.Execute(context.Background(), parsed, tools.ExecutionContext{SessionKey: profileToolOwner, CallID: "call", RawArguments: []byte(arguments)})
+	result, err := tool.ExecuteResult(context.Background(), parsed, tools.ExecutionContext{SessionKey: profileToolOwner, CallID: "call", RawArguments: []byte(arguments)})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "call", result)
 	if err != nil {
 		f.t.Fatal(err)
 	}
