@@ -78,7 +78,6 @@ func NewAsyncTool(host *AsyncHost) (tools.Tool, error) {
 		ReadOnly:           true,
 		MayChangeFiles:     func(arguments map[string]any) bool { return asyncActionFor(arguments) == asyncActionStop },
 		NormalizeArguments: normalizeAsyncArguments,
-		RejectedProperties: map[string]string{asyncBlockAlias: "async takes wait_ms; block_ms is the start tools' name for it. Send wait_ms only."},
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeAsync(ctx, host, arguments, execution)
 		},
@@ -87,18 +86,10 @@ func NewAsyncTool(host *AsyncHost) (tools.Tool, error) {
 
 const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one handle. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end."
 
-// asyncBlockAlias is the start tools' block_ms. A wait that sends it means wait_ms, so it is
-// taken as wait_ms; sent beside wait_ms it is refused with a hint rather than one value chosen.
-const asyncBlockAlias = "block_ms"
-
 func normalizeAsyncArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
-	if value, ok := normalized[asyncBlockAlias]; ok {
-		if _, both := normalized["wait_ms"]; !both {
-			delete(normalized, asyncBlockAlias)
-			normalized["wait_ms"] = value
-		}
-	}
+	// I3: block_ms, the old name of the start tools' wait, is wait_ms.
+	tools.NormalizeAliasKey(normalized, "wait_ms", "block_ms")
 	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
 	for _, key := range []string{"action", "id", "state", "kind", "cursor", "messages"} {
 		if value, ok := normalized[key].(string); ok {

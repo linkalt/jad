@@ -18,7 +18,7 @@ import (
 
 const taskToolID = "native.task"
 
-const taskDescription = "Create and maintain session tasks. Pass ops to run several actions in one call."
+const taskDescription = "Create and maintain session tasks. Pass items to run several actions in one call."
 
 var taskInputSchema = json.RawMessage(`{
   "type":"object",
@@ -35,7 +35,7 @@ var taskInputSchema = json.RawMessage(`{
     "limit":{"type":"integer","minimum":1},
     "cursor":{"type":"string","minLength":1,"description":"List: page cursor from next."},
     "detail":{"type":"boolean","description":"List: add document paths and update time."},
-    "ops":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
+    "items":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
   },
   "additionalProperties":false
 }`)
@@ -120,20 +120,26 @@ func NewTaskTool(settings sessionfs.NativeTaskSettings, store *TaskStore) (tools
 	}, nil
 }
 
+// normalizeTaskArguments takes ops as items (I5) and normalizes the call, or each item of a
+// batch. A call that sends items or ops (both, when they differ, for the schema to refuse)
+// infers no action.
 func normalizeTaskArguments(arguments map[string]any) map[string]any {
-	_, batch := arguments["ops"]
-	normalized := normalizeTaskFields(arguments, !batch)
-	if items, ok := normalized["ops"].([]any); ok {
-		// Each op is a call of its own: it is normalized the way a flat call is, so an
+	normalized := tools.CloneArguments(arguments)
+	tools.NormalizeAliasKey(normalized, "items", "ops")
+	_, hasItems := normalized["items"]
+	_, hasOps := normalized["ops"]
+	normalized = normalizeTaskFields(normalized, !hasItems && !hasOps)
+	if items, ok := normalized["items"].([]any); ok {
+		// Each item is a call of its own: it is normalized the way a flat call is, so an
 		// alias or an omitted action means the same in a batch.
-		ops := make([]any, len(items))
+		batch := make([]any, len(items))
 		for index, item := range items {
-			ops[index] = item
+			batch[index] = item
 			if fields, ok := item.(map[string]any); ok {
-				ops[index] = normalizeTaskFields(fields, true)
+				batch[index] = normalizeTaskFields(fields, true)
 			}
 		}
-		normalized["ops"] = ops
+		normalized["items"] = batch
 	}
 	return normalized
 }
@@ -158,8 +164,8 @@ func normalizeTaskID(id string) string {
 	return fmt.Sprintf("T-%03d", number)
 }
 
-// normalizeTaskFields normalizes the fields of one call or of one op. A call that has
-// ops infers no action, so ops stays the only field of a valid batch.
+// normalizeTaskFields normalizes the fields of one call or of one batch item. A call that has
+// items infers no action, so items stays the only field of a valid batch.
 func normalizeTaskFields(arguments map[string]any, inferAction bool) map[string]any {
 	normalized := tools.CloneArguments(arguments)
 	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
@@ -347,7 +353,9 @@ func executeNativeTask(
 		res.Msg = "The task store is not available"
 		return res, nil
 	}
-	if _, batch := arguments["ops"]; batch {
+	_, hasItems := arguments["items"]
+	_, hasOps := arguments["ops"]
+	if hasItems || hasOps {
 		return executeTaskBatch(arguments, execution, settings, store)
 	}
 	call, failure := parseTaskCall(arguments, settings)

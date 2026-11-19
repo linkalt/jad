@@ -35,7 +35,7 @@ var subagentInputSchema = json.RawMessage(`{
     "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},` + subagentModelProperty + subagentSandboxProperty + `
     "tags":{"type":"array","items":{"type":"string"},"description":"Task labels: trimmed, lowercased, blanks removed and deduplicated. On resume, omit to inherit; an array replaces tags, and [] clears them."},
     "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue from its transcript. The new run is a copy: the old run is not changed, and the result names it as resumed_from."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer (at most {{max_wait_ms}} ms); 0 returns a run id at once. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
+    "wait_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer (at most {{max_wait_ms}} ms); 0 returns a run id at once. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
   },
   "additionalProperties":false
 }`)
@@ -1221,7 +1221,8 @@ func normalizeSubagentArguments(arguments map[string]any) map[string]any {
 			arguments[key] = trimmed
 		}
 	}
-	tools.NormalizeIntMin(arguments, "block_ms", 0)
+	tools.NormalizeAliasKey(arguments, "wait_ms", "block_ms")
+	tools.NormalizeIntMin(arguments, "wait_ms", 0)
 	return arguments
 }
 

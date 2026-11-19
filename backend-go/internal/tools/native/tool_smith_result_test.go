@@ -127,7 +127,7 @@ func TestToolSmithResultV1AndV2BridgeNotesAndIgnoredFilters(t *testing.T) {
 	if strings.Contains(outV2, "--- INFORMATION ---") {
 		t.Fatalf("case (3) v2 leaked --- INFORMATION ---:\n%s", outV2)
 	}
-	pattern := regexp.MustCompile(`^\{\}
+	pattern := regexp.MustCompile(`^\{"ignored":\["filters"\]\}
 \[result\]
 alpha
 
@@ -135,8 +135,7 @@ nested_calls: 1
 nested_tools: read=1
 nested_writes: 0
 nested_bytes_returned: \d+
-nested_duration_ms: \d+
-ignored: filters$`)
+nested_duration_ms: \d+$`)
 	if !pattern.MatchString(outV2) {
 		t.Fatalf("case (3) v2 output = %q, want match %s", outV2, pattern)
 	}
@@ -320,7 +319,7 @@ func TestToolSmithResultV1AndV2AsyncRunningAndDone(t *testing.T) {
 
 	doneV2Ctx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-ts-done-v2"}
 	outV2, metaV2 = callToolSmithCatalogWithMeta(t, v2Done, `{"code":"return 1;","filters":["x"],"block_ms":5000}`, doneV2Ctx)
-	wantDoneV2 := "{}\n[result]\nok\n\nignored: filters"
+	wantDoneV2 := "{\"ignored\":[\"filters\"]}\n[result]\nok"
 	if outV2 != wantDoneV2 {
 		t.Fatalf("case (6b) v2 output = %q, want %q", outV2, wantDoneV2)
 	}

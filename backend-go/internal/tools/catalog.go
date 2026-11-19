@@ -69,7 +69,7 @@ type ExecutionContext struct {
 	// finds them. The sub-agent tool uses it to list what a child changed.
 	OnFileChange func(path, action string)
 	// ProcessOwner, when set, is the owner of the async handles this call starts (an exec
-	// run that outlasts block_ms, a nested child): the sub-agent tool sets it to the run's
+	// run that outlasts wait_ms, a nested child): the sub-agent tool sets it to the run's
 	// id, so a child sees and stops only its own handles. Empty means the session's.
 	ProcessOwner string
 	// ProcessAsync, with ProcessOwner, makes the child's long calls handles of the async
@@ -176,6 +176,10 @@ type ExecutionContext struct {
 	// multimodal executors. It is per-call and cleared by ForNested so a nested
 	// call never overwrites its parent's meta.
 	MetaSink *ToolMeta
+	// IgnoredKeys names the arguments of this call that are valid but have no effect
+	// (Tool.IgnoredArguments). The catalog reports them as the v2 head key ignored. It is
+	// per-call and cleared by ForNested.
+	IgnoredKeys []string
 }
 
 // MCPRouter says whether a call to the MCP tool definition, of the server set key names
@@ -214,7 +218,7 @@ type MetaDispatcher interface {
 // so ForNested clears them; every other field carries over to the nested call.
 // TestForNestedKeepsEveryRunScopedField walks all the fields and fails when one is
 // neither copied nor listed here.
-var executionContextPerCall = []string{"CallID", "ToolName", "RawArguments", "BatchWaiting", "Dispatcher", "ViaRunner", "LeafBudget", "NestedParallel", "NestedOrdered", "WaitControl", "MetaSink"}
+var executionContextPerCall = []string{"CallID", "ToolName", "RawArguments", "BatchWaiting", "Dispatcher", "ViaRunner", "LeafBudget", "NestedParallel", "NestedOrdered", "WaitControl", "MetaSink", "IgnoredKeys"}
 
 // ForNested returns the context of a call made inside this one: a nested call of a
 // tool_smith script, or the tools of a sub-agent. The whole run scope carries over — above
@@ -235,6 +239,7 @@ func (e ExecutionContext) ForNested() ExecutionContext {
 	nested.NestedOrdered = false
 	nested.WaitControl = nil
 	nested.MetaSink = nil
+	nested.IgnoredKeys = nil
 	return nested
 }
 
@@ -316,6 +321,10 @@ type Tool struct {
 	// calls of one response. The event hooks of a batch are its targets', as for a single run.
 	DelegateRuns       func(arguments map[string]any) (targets []DelegateTarget, ok bool)
 	NormalizeArguments func(map[string]any) map[string]any
+	// IgnoredArguments, when set, names the keys of a call's normalized arguments that are valid
+	// but have no effect on it (filters sent with code, say). The catalog reports them as the
+	// v2 head key ignored on a successful result. Nil reports none.
+	IgnoredArguments func(map[string]any) []string
 	// RejectedProperties maps an argument name the schema no longer has to the message
 	// shown instead of "must NOT have additional properties".
 	RejectedProperties map[string]string
@@ -1047,6 +1056,9 @@ func (c *Catalog) ExecuteFunctionCallWithMeta(ctx context.Context, call json.Raw
 		}
 		return encodeCatalogResult(format, callID, res)
 	}
+	if tool.IgnoredArguments != nil {
+		execution.IgnoredKeys = tool.IgnoredArguments(object)
+	}
 	return c.runTool(ctx, callID, tool, object, execution)
 }
 
@@ -1062,6 +1074,16 @@ func (c *Catalog) listedToolNames() []string {
 		names = append(names, tool.Definition.Name)
 	}
 	return names
+}
+
+// HasHeadKey reports whether head already holds key.
+func HasHeadKey(head []Information, key string) bool {
+	for _, item := range head {
+		if item.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 func encodeCatalogResult(format ResultFormat, callID string, res Result) (json.RawMessage, *ToolMeta, error) {
@@ -1120,6 +1142,9 @@ func (c *Catalog) runTool(ctx context.Context, callID string, tool Tool, object 
 		}
 		res.Meta.V = 1
 		meta = res.Meta
+		if execution.ResultFormat == ResultFormatV2 && len(execution.IgnoredKeys) > 0 && res.Error == "" && !res.PreRendered && !HasHeadKey(res.Head, "ignored") {
+			res.Head = append(append([]Information(nil), res.Head...), Information{Key: "ignored", Value: execution.IgnoredKeys})
+		}
 		text, renderErr := Render(execution.ResultFormat, callID, res)
 		if renderErr != nil {
 			return nil, nil, fmt.Errorf("render function call output for tool %s: %w", name, renderErr)

@@ -31,7 +31,7 @@ var profileMessageInputSchema = json.RawMessage(`{
   "properties":{
     "profile":{"type":"string","minLength":1,"description":"Profile to message: an available profile, or any address form listed in this tool's description."},
     "message":{"type":"string","minLength":1,"description":"The message to send. The profile sees nothing of this conversation."},` + profileMessageModelProperty + profileMessageSandboxProperty + `
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the answer (at most {{max_wait_ms}} ms) before a run handle is returned; collect with async wait."}
+    "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block for the answer (at most {{max_wait_ms}} ms) before a run handle is returned; collect with async wait."}
   },
   "required":["profile","message"],
   "additionalProperties":false
@@ -218,7 +218,7 @@ type ProfileMessageRequest struct {
 	// max_runs_per_session (the messenger reads it from the target's settings).
 	MaxRunsPerRoot int
 	// Blocking says the calling run cannot go on until the message ends (or the call's
-	// block_ms passes), so a message that would wait for a profile that is itself blocked
+	// wait_ms passes), so a message that would wait for a profile that is itself blocked
 	// on the caller is refused as a cycle.
 	Blocking bool
 	// Environment is the calling run's (nil without a sandbox) and CallerPlace what its
@@ -417,7 +417,7 @@ type profileMessageTool struct {
 }
 
 // NewProfileMessageTool builds the profile_message tool over a messenger. targets are the
-// profiles the model may message. A non-nil host lets a message that outlasts block_ms
+// profiles the model may message. A non-nil host lets a message that outlasts wait_ms
 // continue as a handle of the async tool.
 func NewProfileMessageTool(settings sessionfs.NativeProfileMessageSettings, targets []string, messenger ProfileMessenger, host *AsyncHost) (tools.Tool, error) {
 	return NewProfileMessageToolWithRemotes(settings, targets, messenger, host, nil)
@@ -472,7 +472,7 @@ func newProfileMessageTool(settings sessionfs.NativeProfileMessageSettings, suba
 	}, nil
 }
 
-const profileMessageDescription = "Send a message to another profile and wait up to block_ms for its final answer. A result with run is still working; collect with async wait; never re-send. That profile keeps its own conversation between calls, so a later call can build on an earlier one."
+const profileMessageDescription = "Send a message to another profile and wait up to wait_ms for its final answer. A result with run is still working; collect with async wait; never re-send. That profile keeps its own conversation between calls, so a later call can build on an earlier one."
 
 func profileMessageListText(settings sessionfs.NativeProfileMessageSettings, targets, remotes []string) string {
 	text := ""
@@ -493,7 +493,8 @@ func profileMessageListText(settings sessionfs.NativeProfileMessageSettings, tar
 // schema reports it as missing, and trims the profile id.
 func normalizeProfileMessageArguments(arguments map[string]any) map[string]any {
 	arguments = tools.CloneArguments(arguments)
-	tools.NormalizeIntMin(arguments, "block_ms", 0)
+	tools.NormalizeAliasKey(arguments, "wait_ms", "block_ms")
+	tools.NormalizeIntMin(arguments, "wait_ms", 0)
 	for _, key := range []string{"profile", "message", "model", "sandbox"} {
 		value, ok := arguments[key].(string)
 		if !ok {

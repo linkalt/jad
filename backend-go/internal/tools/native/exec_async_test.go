@@ -272,15 +272,18 @@ func TestExecSchemaAndDescriptionOfferBlockMs(t *testing.T) {
 	if err := json.Unmarshal(execInputSchema, &schema); err != nil {
 		t.Fatal(err)
 	}
-	if block, has := schema.Properties["block_ms"]; !has || block.Minimum == nil || *block.Minimum != 0 {
-		t.Fatalf("block_ms in the schema: %+v", schema.Properties["block_ms"])
+	if wait, has := schema.Properties["wait_ms"]; !has || wait.Minimum == nil || *wait.Minimum != 0 {
+		t.Fatalf("wait_ms in the schema: %+v", schema.Properties["wait_ms"])
 	}
-	if !strings.Contains(execDescription, "block_ms") || !strings.Contains(execDescription, "async") {
-		t.Fatal("the description must tell the model about block_ms and async")
+	if _, has := schema.Properties["block_ms"]; has {
+		t.Fatal("block_ms is still in the schema")
+	}
+	if !strings.Contains(execDescription, "wait_ms") || !strings.Contains(execDescription, "async") {
+		t.Fatal("the description must tell the model about wait_ms and async")
 	}
 	normalized := normalizeExecArguments(map[string]any{"code": "x", "block_ms": json.Number("-5")}, "bash")
-	if normalized["block_ms"] != json.Number("0") {
-		t.Fatalf("block_ms = %v, want 0", normalized["block_ms"])
+	if _, has := normalized["block_ms"]; has || normalized["wait_ms"] != json.Number("0") {
+		t.Fatalf("normalized = %v, want wait_ms 0 and no block_ms", normalized)
 	}
 }
 

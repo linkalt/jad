@@ -5,7 +5,7 @@
       "id": "native.task",
       "source": "native",
       "name": "task",
-      "description": "Create and maintain session tasks. Pass ops to run several actions in one call.",
+      "description": "Create and maintain session tasks. Pass items to run several actions in one call.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -21,7 +21,7 @@
           "limit": {"type": "integer", "minimum": 1},
           "cursor": {"type": "string", "minLength": 1, "description": "List: page cursor from next."},
           "detail": {"type": "boolean", "description": "List: add document paths and update time."},
-          "ops": {"type": "array", "minItems": 1, "items": {"type": "object"}, "description": "Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
+          "items": {"type": "array", "minItems": 1, "items": {"type": "object"}, "description": "Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
         },
         "additionalProperties": false
       }

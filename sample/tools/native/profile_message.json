@@ -5,7 +5,7 @@
       "id": "native.profile_message",
       "source": "native",
       "name": "profile_message",
-      "description": "Send a message to another profile and wait up to block_ms for its final answer. A result with run is still working; collect with async wait; never re-send. That profile keeps its own conversation between calls, so a later call can build on an earlier one.",
+      "description": "Send a message to another profile and wait up to wait_ms for its final answer. A result with run is still working; collect with async wait; never re-send. That profile keeps its own conversation between calls, so a later call can build on an earlier one.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -27,7 +27,7 @@
             "type": "string",
             "description": "Sandbox template the profile answers this message in: one of the sandboxes listed below. Omit to use the profile's own sandbox. It can only narrow that sandbox; one that would widen it is refused."
           },
-          "block_ms": {
+          "wait_ms": {
             "type": "integer",
             "minimum": 0,
             "description": "Most time to block for the answer (at most {{max_wait_ms}} ms) before a run handle is returned; collect with async wait."

@@ -99,7 +99,7 @@ func remoteListText(names, onThisHost []string) string {
 	}
 	text := "\nRemote agents on other JAD servers are written agent: remote:<name>/<session>/<category>/<profile>/<agent> (remotes: " + strings.Join(names, ", ") + "); the session names the profile whose agent list applies, and the remote decides what you may reach."
 	if len(onThisHost) > 0 {
-		text += " A remote whose server runs on this machine (" + strings.Join(onThisHost, ", ") + ") is [can change files; runs to its end]: it is never handed off, whatever block_ms says."
+		text += " A remote whose server runs on this machine (" + strings.Join(onThisHost, ", ") + ") is [can change files; runs to its end]: it is never handed off, whatever wait_ms says."
 	}
 	return text
 }

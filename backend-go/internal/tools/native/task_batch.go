@@ -28,8 +28,14 @@ func taskBatchLimit(settings sessionfs.NativeTaskSettings) int {
 // that does not exist stops the batch before anything is written.
 func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext, settings sessionfs.NativeTaskSettings, store *TaskStore) (tools.Result, error) {
 	limit := taskBatchLimit(settings)
-	items, isList := arguments["ops"].([]any)
-	if !taskNoExtra(arguments, "ops") || !isList || len(items) == 0 {
+	// items is the batch; ops is its old name, read only from a call that was not normalized
+	// (I5 folds ops into items).
+	key := "items"
+	if _, has := arguments[key]; !has {
+		key = "ops"
+	}
+	items, isList := arguments[key].([]any)
+	if !taskNoExtra(arguments, key) || !isList || len(items) == 0 {
 		return taskBatchRefusal(execution.CallID, "invalid_batch", fmt.Sprintf("ops must be a list of 1 to %d task objects and cannot be combined with other fields", limit)), nil
 	}
 	if len(items) > limit {

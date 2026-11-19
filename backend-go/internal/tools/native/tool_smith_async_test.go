@@ -143,7 +143,7 @@ func TestToolSmithSchemaHasNoListObject(t *testing.T) {
 	if _, has := schema.Properties["list"]; has {
 		t.Fatal("the schema still has a list object")
 	}
-	for _, name := range []string{"filters", "code", "input", "block_ms"} {
+	for _, name := range []string{"filters", "code", "input", "wait_ms"} {
 		if _, has := schema.Properties[name]; !has {
 			t.Fatalf("the schema lacks %s", name)
 		}

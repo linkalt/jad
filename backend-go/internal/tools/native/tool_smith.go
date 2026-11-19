@@ -40,16 +40,16 @@ var toolSmithInputSchema = json.RawMessage(`{
     },
     "code":{"type":"string","description":"TypeScript async function body to run. Write output with console.log; return is optional."},
     "input":{"type":"object","additionalProperties":true,"description":"JSON data bound to the input variable of the function body."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result (at most {{max_wait_ms}} ms). If still running, returns a run handle for async wait."}
+    "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result (at most {{max_wait_ms}} ms). If still running, returns a run handle for async wait."}
   },
   "additionalProperties":false
 }`)
 
-const toolSmithDescription = "Call with no parameters (or only filters, e.g. read*) to list the saved functions of the library; each entry starts with the call expression to type, fn.<name>(input), then the file and description. Give code to execute a TypeScript function body in a child process, waiting up to block_ms (at most {{max_wait_ms}} ms). Write output with console.log: stdout is the result of the script. return is optional and only for structured values; a returned value is shown in a [result] block, and a body without return gives no [result] block; input is bound to the input variable. If the script is still running you get an id and it keeps going: use the async tool to wait for, list, inspect or stop it. Saved functions are reusable files called as fn.<name>(input) inside a function body. The script runs with full interpreter privileges: the nested tools list, the profile's allow and deny limit only the tools.* bridge, not what the script itself can do."
+const toolSmithDescription = "Call with no parameters (or only filters, e.g. read*) to list the saved functions of the library; each entry starts with the call expression to type, fn.<name>(input), then the file and description. Give code to execute a TypeScript function body in a child process, waiting up to wait_ms (at most {{max_wait_ms}} ms). Write output with console.log: stdout is the result of the script. return is optional and only for structured values; a returned value is shown in a [result] block, and a body without return gives no [result] block; input is bound to the input variable. If the script is still running you get an id and it keeps going: use the async tool to wait for, list, inspect or stop it. Saved functions are reusable files called as fn.<name>(input) inside a function body. The script runs with full interpreter privileges: the nested tools list, the profile's allow and deny limit only the tools.* bridge, not what the script itself can do."
 
 // NewToolSmithTool creates the tool_smith tool. It is ReadOnly so several calls may
 // share a response, and a call with code says so through MayChangeFiles.
-// A non-nil host lets a run that outlasts block_ms continue as a handle of the async tool.
+// A non-nil host lets a run that outlasts wait_ms continue as a handle of the async tool.
 func NewToolSmithTool(settings sessionfs.NativeToolSmithSettings, apiKeyEnv string, nested *ToolSmithNested, host *AsyncHost) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(toolSmithInputSchema)
 	if err != nil {
@@ -71,9 +71,10 @@ func NewToolSmithTool(settings sessionfs.NativeToolSmithSettings, apiKeyEnv stri
 		ReadOnly:           true,
 		ExampleOperation:   json.RawMessage(toolSmithRunExample),
 		NormalizeArguments: normalizeToolSmithArguments,
+		IgnoredArguments:   toolSmithIgnoredArguments,
 		RejectedProperties: map[string]string{
-			"run":      "run is not a parameter: pass the script body as the top-level code string, with input and block_ms beside it, for example " + toolSmithRunExample,
-			"function": "function is not a parameter any more: pass the script body as the top-level code string, with input and block_ms beside it, for example " + toolSmithRunExample,
+			"run":      "run is not a parameter: pass the script body as the top-level code string, with input and wait_ms beside it, for example " + toolSmithRunExample,
+			"function": "function is not a parameter any more: pass the script body as the top-level code string, with input and wait_ms beside it, for example " + toolSmithRunExample,
 		},
 		MayChangeFiles: func(arguments map[string]any) bool {
 			_, hasCode := arguments["code"]
@@ -85,11 +86,24 @@ func NewToolSmithTool(settings sessionfs.NativeToolSmithSettings, apiKeyEnv stri
 	}, nil
 }
 
-// normalizeToolSmithArguments reads block_ms given as a decimal string and raises a negative one to 0.
+// normalizeToolSmithArguments takes block_ms as wait_ms (I3), reads wait_ms given as a decimal
+// string and raises a negative one to 0.
 func normalizeToolSmithArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
-	tools.NormalizeIntMin(normalized, "block_ms", 0)
+	tools.NormalizeAliasKey(normalized, "wait_ms", "block_ms")
+	tools.NormalizeIntMin(normalized, "wait_ms", 0)
 	return normalized
+}
+
+// toolSmithIgnoredArguments is Tool.IgnoredArguments of tool_smith: filters only narrow a
+// listing, so a call with code ignores them.
+func toolSmithIgnoredArguments(arguments map[string]any) []string {
+	_, hasCode := arguments["code"]
+	_, hasFilters := arguments["filters"]
+	if hasCode && hasFilters {
+		return []string{"filters"}
+	}
+	return nil
 }
 
 // requirePrivateDirectory fails unless dir is a directory only its owner can enter (mode 0700).
@@ -150,16 +164,12 @@ func executeToolSmith(
 	}
 	script := toolSmithScript{body: body, inputJSON: inputJSON, settings: settings, apiKeyEnv: apiKeyEnv, nested: nested, execution: execution}
 	if _, hasFilters := arguments["filters"]; hasFilters {
-		script.notes = []string{"ignored: filters"}
+		script.v1Notes = []string{"ignored: filters"}
 	}
 	if _, canHandle := handleOwner(execution); host == nil || !canHandle {
 		return runToolSmithScript(ctx, script).result, nil
 	}
-	var blockMs *int64
-	if value, ok := safeInteger(arguments["block_ms"]); ok {
-		blockMs = &value
-	}
-	return startToolSmithAsync(ctx, host, script, blockMs)
+	return startToolSmithAsync(ctx, host, script, waitArgument(arguments))
 }
 
 // toolSmithScript is one validated run: what to execute and under which settings.
@@ -170,8 +180,9 @@ type toolSmithScript struct {
 	apiKeyEnv string
 	nested    *ToolSmithNested
 	execution tools.ExecutionContext
-	// notes are information lines added to the result.
-	notes []string
+	// v1Notes are information lines added to the v1 result only; v2 reports the same facts in
+	// its head (ignored).
+	v1Notes []string
 }
 
 // runToolSmithScript runs the script to its end in a private work directory and renders the result.
@@ -268,13 +279,19 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 		standby:    standby,
 		extraFiles: extraFiles,
 	}, settings.Child, script.apiKeyEnv, execution)
-	var lines []string
+	var bridgeLines []string
 	if bridge != nil {
-		lines = bridge.Close().informationLines()
+		bridgeLines = bridge.Close().informationLines()
 	}
-	lines = append(lines, script.notes...)
+	if len(bridgeLines) > 0 {
+		result.result.Notes = append(result.result.Notes, strings.Join(bridgeLines, "\n"))
+	}
+	if ignored := execution.IgnoredKeys; execution.ResultFormat == tools.ResultFormatV2 && len(ignored) > 0 && result.result.Error == "" && !tools.HasHeadKey(result.result.Head, "ignored") {
+		// Set here rather than by the catalog so the stored result of an async run carries it too.
+		result.result.Head = append(append([]tools.Information(nil), result.result.Head...), tools.Information{Key: "ignored", Value: ignored})
+	}
+	lines := append(bridgeLines, script.v1Notes...)
 	if len(lines) > 0 {
-		result.result.Notes = append(result.result.Notes, strings.Join(lines, "\n"))
 		if result.result.V1 != nil {
 			v1 := *result.result.V1
 			v1.Information = append([]tools.Information(nil), v1.Information...)

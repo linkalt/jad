@@ -314,8 +314,8 @@ func TestNativeTaskListNeverStalls(t *testing.T) {
 func TestNativeTaskNullOpsIsASchemaError(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
-	// The schema types ops as an array, like every other field: null is refused there,
-	// not routed to the batch path and not read as an absent ops.
+	// The schema types items (and ops, its old name) as an array, like every other field: null
+	// is refused there, not routed to the batch path and not read as an absent batch.
 	for index, arguments := range []map[string]any{
 		{"ops": nil},
 		{"ops": nil, "title": "x"},
@@ -323,7 +323,7 @@ func TestNativeTaskNullOpsIsASchemaError(t *testing.T) {
 		{"ops": "x"},
 	} {
 		output := runTaskTool(t, store, settings, index, arguments)
-		if !strings.Contains(output, "error_code: validation_failed") || !strings.Contains(output, "issue_1: ops:") {
+		if !strings.Contains(output, "error_code: validation_failed") || !strings.Contains(output, "issue_1: items:") {
 			t.Errorf("arguments %v:\n%s", arguments, output)
 		}
 	}

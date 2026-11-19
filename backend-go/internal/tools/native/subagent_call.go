@@ -18,7 +18,7 @@ import (
 )
 
 // execute runs one call of the subagent tool: a call with a task starts a run and blocks up
-// to block_ms for it; a call without a task lists the agents. Waiting for, inspecting and
+// to wait_ms for it; a call without a task lists the agents. Waiting for, inspecting and
 // stopping a run that outlived its call belong to the async tool.
 func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 	if !s.normalizeAndValidateTags(arguments) {
@@ -322,7 +322,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	}
 	// A run without a handle (a writer, or a session without the async tool) has nobody to
 	// collect it later: the checkpoint belongs to this call, which waits
-	// for its end whatever block_ms says, and cancelling the call cancels the run. The
+	// for its end whatever wait_ms says, and cancelling the call cancels the run. The
 	// agent's timeout_ms bounds the run only from the moment it holds a slot
 	// (SubagentManager.execute): a top-level run that queued waits for its slot with no time
 	// limit, ended only by a stop or the call's cancel. A handle outlives the call: the call's
@@ -409,14 +409,27 @@ func (s *subagentTool) blockFor(arguments map[string]any, execution tools.Execut
 	return agentBlock(s.async.Config(), arguments, s.settings.DefaultBlockMs, execution.BatchWaiting)
 }
 
-// agentBlock is the block of a subagent or profile_message call: the call's block_ms (an
+// waitArgument is the wait a start call asked for: wait_ms, or for a call that was not
+// normalized (I3 folds block_ms into wait_ms) block_ms. Nil when neither is a safe integer.
+func waitArgument(arguments map[string]any) *int64 {
+	key := "wait_ms"
+	if _, has := arguments[key]; !has {
+		key = "block_ms"
+	}
+	if value, ok := safeInteger(arguments[key]); ok {
+		return &value
+	}
+	return nil
+}
+
+// agentBlock is the block of a subagent or profile_message call: the call's wait_ms (an
 // explicit positive one is raised to min_block_ms), else the tool's own default (zero: the
 // async default_block_ms, never floored), clamped to max_block_ms. A call that other calls of
-// its response wait behind (batchWaiting) and that names no block_ms takes the async
+// its response wait behind (batchWaiting) and that names no wait_ms takes the async
 // default_block_ms instead of the tool's own, so the long default does not delay them.
 func agentBlock(config asyncmgr.Config, arguments map[string]any, toolDefault int64, batchWaiting bool) time.Duration {
-	if value, ok := safeInteger(arguments["block_ms"]); ok {
-		return config.BlockDuration(&value)
+	if value := waitArgument(arguments); value != nil {
+		return config.BlockDuration(value)
 	}
 	if toolDefault > 0 && !batchWaiting {
 		config.DefaultBlockMs = toolDefault

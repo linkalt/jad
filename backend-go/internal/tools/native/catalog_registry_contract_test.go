@@ -124,8 +124,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "01761f313329c46013f605785a1897db6465eaf5f6dbeb0793b09a914dc2a16c"
-		wantRouteHash    = "88368895cb2ae524f75f7a20ad6c83fde01e1c61ae0756bca120b4688b5ea7cd"
+		wantResponseHash = "6ccdfa6291de061a3eb6705af4f88e8dae761ce7f197e7f862b07f0f8d736a58"
+		wantRouteHash    = "1bf520f8ad0fd7e2be0dbcd9ef1950db4739f085ed1dedeeb1c3228b6d64a1ca"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -151,8 +151,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "6b43c2f649972e0dbf106b60b99eb718de2649320312de10a6179b924ce8723c"
-		wantRouteHash    = "8f5b7c757bd9a71aa7b53629402dea4ce7bc2648b462ec438a097262f2df3063"
+		wantResponseHash = "e761730c537caf7907f8fb58c80e619aeed001471c4373b845ad262dc3535df1"
+		wantRouteHash    = "d6418061a1017e4ec177ee4586e5650f9faf41436e3aff5d53be7eac90f055bc"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -199,7 +199,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 		"exec":            {"(default lang python, timeout 5000 ms).", "Defaults to python.", "(timeout 5000 ms). If still running"},
 		"subagent":        {"(at most 61000 ms); 0 returns"},
 		"profile_message": {"(at most 61000 ms) before a run handle"},
-		"tool_smith":      {"waiting up to block_ms (at most 61000 ms).", "(at most 61000 ms). If still running"},
+		"tool_smith":      {"waiting up to wait_ms (at most 61000 ms).", "(at most 61000 ms). If still running"},
 	} {
 		text := shownDefinitionText(builtDefinition(t, catalog, name))
 		for _, want := range wants {

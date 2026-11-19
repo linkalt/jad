@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/sessionfs"
@@ -178,49 +179,62 @@ func TestNormalizeProfileInfoArguments(t *testing.T) {
 	probe.refused(t, `{"section":"nope"}`)
 }
 
-// blockMsProbes runs the shared block_ms rules against one tool: a decimal string is read as an
-// integer, a negative one becomes 0, and a non-integer is left for the schema.
-func blockMsProbes(t *testing.T, tool tools.Tool, base string) {
+// waitMsProbes runs the shared wait_ms rules against one tool: a decimal string is read as an
+// integer, a negative one becomes 0, and a non-integer is left for the schema. I3: block_ms is
+// wait_ms; beside an equal wait_ms it is dropped, beside a different one the schema refuses it.
+func waitMsProbes(t *testing.T, tool tools.Tool, base string) {
 	t.Helper()
 	probe := newNormalizeProbe(t, tool)
-	with := func(blockMs string) string { return strings.Replace(base, "}", `,"block_ms":`+blockMs+"}", 1) }
-	probe.accepted(t, with(`"250"`), map[string]any{"block_ms": 250})
-	probe.accepted(t, with(`250`), map[string]any{"block_ms": 250})
-	probe.accepted(t, with(`"-5"`), map[string]any{"block_ms": 0})
-	probe.accepted(t, with(`-5`), map[string]any{"block_ms": 0})
-	probe.refused(t, with(`"abc"`))
-	probe.refused(t, with(`"1.5"`))
-	probe.refused(t, with(`1.5`))
+	with := func(fields string) string { return strings.Replace(base, "}", ","+fields+"}", 1) }
+	for _, key := range []string{"wait_ms", "block_ms"} {
+		probe.accepted(t, with(`"`+key+`":"250"`), map[string]any{"wait_ms": 250, "block_ms": nil})
+		probe.accepted(t, with(`"`+key+`":250`), map[string]any{"wait_ms": 250, "block_ms": nil})
+		probe.accepted(t, with(`"`+key+`":"-5"`), map[string]any{"wait_ms": 0, "block_ms": nil})
+		probe.accepted(t, with(`"`+key+`":-5`), map[string]any{"wait_ms": 0, "block_ms": nil})
+		probe.refused(t, with(`"`+key+`":"abc"`))
+		probe.refused(t, with(`"`+key+`":"1.5"`))
+		probe.refused(t, with(`"`+key+`":1.5`))
+	}
+	probe.accepted(t, with(`"wait_ms":50,"block_ms":50`), map[string]any{"wait_ms": 50, "block_ms": nil})
+	probe.accepted(t, with(`"wait_ms":"50","block_ms":50`), map[string]any{"wait_ms": 50, "block_ms": nil})
+	probe.refused(t, with(`"wait_ms":50,"block_ms":100`))
+	if schema := string(tool.Definition.InputSchema); !strings.Contains(schema, `"wait_ms"`) || strings.Contains(schema, `"block_ms"`) {
+		t.Fatalf("%s schema must take wait_ms only: %s", tool.Definition.Name, schema)
+	}
 }
 
-func TestNormalizeBlockMsOnShellAndMessageTools(t *testing.T) {
+func TestNormalizeWaitMsOnStartAndAsyncTools(t *testing.T) {
 	t.Run("exec", func(t *testing.T) {
 		tool, err := NewExecTool(sessionfs.NativeExecSettings{}, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		blockMsProbes(t, tool, `{"code":"echo hi","lang":"bash"}`)
+		waitMsProbes(t, tool, `{"code":"echo hi","lang":"bash"}`)
 	})
 	t.Run("tool_smith", func(t *testing.T) {
 		tool, err := NewToolSmithTool(sessionfs.NativeToolSmithSettings{}, "", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		blockMsProbes(t, tool, `{"code":"return 1;"}`)
+		waitMsProbes(t, tool, `{"code":"return 1;"}`)
 	})
 	t.Run("subagent", func(t *testing.T) {
 		tool, err := NewSubagentTool(subagentSettings(agentNamed("explore")), nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		blockMsProbes(t, tool, `{"task":"look"}`)
+		waitMsProbes(t, tool, `{"task":"look"}`)
 	})
 	t.Run("profile_message", func(t *testing.T) {
 		tool, err := NewProfileMessageTool(profileMessageSettings(), profileMessageTargets, &fakeMessenger{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		blockMsProbes(t, tool, `{"profile":"dev/reviewer","message":"hi"}`)
+		waitMsProbes(t, tool, `{"profile":"dev/reviewer","message":"hi"}`)
+	})
+	t.Run("async", func(t *testing.T) {
+		tool, _, _ := newAsyncToolFixture(t)
+		waitMsProbes(t, tool, `{"action":"wait"}`)
 	})
 }
 
@@ -267,11 +281,23 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 		"task ops": {normalizeTaskArguments, func() map[string]any {
 			return map[string]any{"ops": []any{map[string]any{"operation": "list", "offset": 2}}}
 		}},
+		"task items": {normalizeTaskArguments, func() map[string]any {
+			return map[string]any{"items": []any{map[string]any{"operation": "list"}}, "ops": []any{map[string]any{"operation": "list"}}}
+		}},
+		"load_tool": {normalizeLoadToolArguments, func() map[string]any {
+			return map[string]any{"runs": []any{map[string]any{"run": "peek"}}}
+		}},
+		"exec wait": {func(a map[string]any) map[string]any { return normalizeExecArguments(a, "bash") }, func() map[string]any {
+			return map[string]any{"code": "ls", "wait_ms": 5, "block_ms": "5"}
+		}},
 		"code_context": {normalizeCodeContextArguments, func() map[string]any {
 			return map[string]any{"op": "update", "task": "T-1", "id": 1, "start": "2"}
 		}},
 		"async": {normalizeAsyncArguments, func() map[string]any {
 			return map[string]any{"id": " job ", "state": "TIMED OUT"}
+		}},
+		"async block_ms": {normalizeAsyncArguments, func() map[string]any {
+			return map[string]any{"action": "wait", "block_ms": "5"}
 		}},
 	}
 	for name, tc := range cases {
@@ -298,12 +324,23 @@ func toolMeta(t *testing.T, tool tools.Tool, execution tools.ExecutionContext, a
 
 func toolCall(t *testing.T, tool tools.Tool, execution tools.ExecutionContext, arguments string) (string, *tools.ToolMeta) {
 	t.Helper()
+	return toolCallIn(t, tool, tools.ResultFormatV2, execution, arguments)
+}
+
+// toolCallIn is toolCall under the given result format.
+func toolCallIn(t *testing.T, tool tools.Tool, format tools.ResultFormat, execution tools.ExecutionContext, arguments string) (string, *tools.ToolMeta) {
+	t.Helper()
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
-	encoded, err := json.Marshal(map[string]any{"type": "function_call", "call_id": "c1", "name": tool.Definition.Name, "arguments": arguments})
+	return catalogCall(t, catalog.WithResultFormat(format), tool.Definition.Name, execution, arguments)
+}
+
+// catalogCall runs one call of the named tool through catalog and answers the output text and meta.
+func catalogCall(t *testing.T, catalog *tools.Catalog, name string, execution tools.ExecutionContext, arguments string) (string, *tools.ToolMeta) {
+	t.Helper()
+	encoded, err := json.Marshal(map[string]any{"type": "function_call", "call_id": "c1", "name": name, "arguments": arguments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,10 +403,16 @@ func TestNormalizeTaskArguments(t *testing.T) {
 	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"get","id":"1"}`, map[string]any{"action": "get", "operation": nil, "id": "T-001"})
 	probe.refused(t, `{"action":"list","op":"get"}`)
-	probe.accepted(t, `{"ops":[{"op":"list","offset":2},{"operation":"get","id":"1"}]}`, map[string]any{"ops": []any{
-		map[string]any{"action": "list", "cursor": "2"},
-		map[string]any{"action": "get", "id": "T-001"},
-	}})
+	// I5: ops is items, and each item is normalized like a flat call.
+	for _, key := range []string{"items", "ops"} {
+		probe.accepted(t, `{"`+key+`":[{"op":"list","offset":2},{"operation":"get","id":"1"}]}`, map[string]any{"ops": nil, "action": nil, "items": []any{
+			map[string]any{"action": "list", "cursor": "2"},
+			map[string]any{"action": "get", "id": "T-001"},
+		}})
+	}
+	probe.accepted(t, `{"items":[{"action":"list"}],"ops":[{"action":"list"}]}`, map[string]any{"ops": nil, "items": []any{map[string]any{"action": "list"}}})
+	probe.refused(t, `{"items":[{"action":"list"}],"ops":[{"action":"get","id":"1"}]}`)
+	probe.refused(t, `{"items":"x"}`)
 	// I2: offset becomes the page cursor.
 	probe.accepted(t, `{"action":"list","offset":5}`, map[string]any{"cursor": "5", "offset": nil})
 	probe.accepted(t, `{"action":"list","offset":"5"}`, map[string]any{"cursor": "5", "offset": nil})
@@ -390,6 +433,13 @@ func TestNormalizeTaskArguments(t *testing.T) {
 	}
 	if meta := toolMeta(t, tool, tools.ExecutionContext{}, `{"action":"list","offset":"2"}`); meta == nil || !meta.OK {
 		t.Fatalf("list by offset meta = %+v", meta)
+	}
+	// A batch runs the same under items and ops.
+	for _, key := range []string{"items", "ops"} {
+		out, meta := toolCall(t, tool, tools.ExecutionContext{}, `{"`+key+`":[{"title":"by `+key+`"},{"action":"list"}]}`)
+		if meta == nil || !meta.OK || !strings.Contains(out, "by "+key) {
+			t.Fatalf("batch by %s: meta = %+v, output:\n%s", key, meta, out)
+		}
 	}
 }
 
@@ -501,4 +551,207 @@ func TestNormalizeAsyncArguments(t *testing.T) {
 	if !strings.Contains(string(tool.Definition.InputSchema), `"ids"`) || strings.Contains(string(tool.Definition.InputSchema), `"id":`) {
 		t.Fatalf("async schema must take ids only: %s", tool.Definition.InputSchema)
 	}
+}
+
+// I5: runs, the old name of a load_tool batch, is items. Both resolve and run the same batch.
+func TestNormalizeLoadToolArguments(t *testing.T) {
+	loadTool, err := NewLoadToolTool(newTestLazySet(t), 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := newNormalizeProbe(t, loadTool)
+	for _, key := range []string{"items", "runs"} {
+		probe.accepted(t, `{"`+key+`":[{"run":"peek"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
+	}
+	probe.accepted(t, `{"items":[{"run":"peek"}],"runs":[{"run":"peek"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
+	probe.refused(t, `{"items":[{"run":"peek"}],"runs":[{"run":"writer"}]}`)
+	if schema := string(loadTool.Definition.InputSchema); !strings.Contains(schema, `"items"`) || strings.Contains(schema, `"runs"`) {
+		t.Fatalf("load_tool schema must take items only: %s", schema)
+	}
+
+	f := newBatchFixture(t, 0, 16, sessionfs.HooksSettings{})
+	call := func(arguments string) json.RawMessage {
+		encoded, err := json.Marshal(map[string]string{"type": "function_call", "call_id": "outer-1", "name": "load_tool", "arguments": arguments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	byItems, itemsBatch := f.catalog.ResolveCalls(call(`{"items":[{"run":"writer"},{"run":"peek"}]}`))
+	byRuns, runsBatch := f.catalog.ResolveCalls(call(`{"runs":[{"run":"writer"},{"run":"peek"}]}`))
+	if !itemsBatch || !runsBatch || len(byItems) != 2 || canonicalJSON(t, byItems) != canonicalJSON(t, byRuns) {
+		t.Fatalf("ResolveCalls items = %s (%v), runs = %s (%v)", byItems, itemsBatch, byRuns, runsBatch)
+	}
+	if calls, batch := f.catalog.ResolveCalls(call(`{"items":[{"run":"writer"}],"runs":[{"run":"peek"}]}`)); batch || len(calls) != 1 {
+		t.Fatalf("a differing items and runs resolved as a batch: %s", calls)
+	}
+	for _, key := range []string{"items", "runs"} {
+		_, output := callEnvelope(t, f.catalog, "load_tool", `{"`+key+`":[{"run":"writer"},{"run":"peek"}]}`, tools.ExecutionContext{})
+		requireInOrder(t, outputText(t, output), "--- run 1 of 2: writer ---\nout-writer", "--- run 2 of 2: peek ---\nout-peek")
+	}
+	// A direct call that was not normalized still runs runs, and refuses both together.
+	if targets, ok := loadToolDelegateRuns(map[string]any{"runs": []any{map[string]any{"run": "peek"}}}); !ok || len(targets) != 1 {
+		t.Fatalf("DelegateRuns of runs = %v, %v", targets, ok)
+	}
+	if _, ok := loadToolDelegateRuns(map[string]any{"items": []any{map[string]any{"run": "peek"}}, "runs": []any{map[string]any{"run": "peek"}}}); ok {
+		t.Fatal("DelegateRuns took items and runs together")
+	}
+	if _, _, ok := loadToolDelegate(map[string]any{"run": "peek", "items": []any{}}); ok {
+		t.Fatal("Delegate took a run beside items")
+	}
+}
+
+// code_context reports, under v2 only, the keys a successful call accepted but did not read.
+func TestCodeContextReportsIgnoredArguments(t *testing.T) {
+	for arguments, want := range map[string][]string{
+		`{}`: nil,
+		`{"action":"list","path":"a","start":1,"query":"q"}`:                                                                {"path", "start", "query"},
+		`{"task":"T-1","ids":[1],"description":"d"}`:                                                                        {"ids", "description"},
+		`{"action":"get","task":"T-1","ids":[1],"priority":2}`:                                                              {"priority"},
+		`{"action":"drop","task":"T-1","ids":[1],"path":"a"}`:                                                               {"path"},
+		`{"action":"clear","task":"T-1","ids":[1]}`:                                                                         {"ids"},
+		`{"action":"find","task":"T-1","query":"q","ids":[1],"end":3}`:                                                      {"ids", "end"},
+		`{"action":"read","task":"T-1","path":"a","start":1,"end":2,"ids":[1],"query":"q"}`:                                 {"ids", "query"},
+		`{"action":"read","task":"T-1","path":"a","start":1,"items":[{"path":"b","start":1,"end":1},{"path":"c","end":2}]}`: {"path"},
+		`{"action":"read","task":"T-1","path":"a","items":["x"]}`:                                                           nil,
+		`{"action":"update","task":"T-1","ids":[1],"items":[{"id":2,"description":"x"}],"description":"y"}`:                 {"ids", "description"},
+		`{"action":"update","task":"T-1","ids":[1],"items":[{"description":"x"},{"id":3}]}`:                                 nil,
+		`{"action":"update","task":"T-1","ids":[1],"query":"q","description":"d"}`:                                          {"query"},
+	} {
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if got := codeContextIgnoredArguments(normalizeCodeContextArguments(decoded)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: ignored = %q, want %q", arguments, got, want)
+		}
+	}
+
+	root, tool, _ := newCodeContextResultTestEnv(t, nil)
+	writeTestWorkspaceFile(t, root, "a.go", "one\ntwo\nthree\n")
+	execution := tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00executor"}
+	head := func(output string) string {
+		line, _, _ := strings.Cut(output, "\n")
+		return line
+	}
+	out, meta := toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"read","task":"T-1","path":"zz.go","items":[{"path":"a.go","start":1,"end":1,"description":"one"}]}`)
+	if meta == nil || !meta.OK || !strings.Contains(head(out), `"ignored":["path"]`) {
+		t.Fatalf("v2 read with items over path: meta = %+v, output:\n%s", meta, out)
+	}
+	out, meta = toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"list","task":"T-1","path":"a.go","start":"2"}`)
+	if meta == nil || !meta.OK || !strings.Contains(head(out), `"ignored":["path","start"]`) || strings.Count(out, `"ignored"`) != 1 {
+		t.Fatalf("v2 list with path and start: meta = %+v, output:\n%s", meta, out)
+	}
+	v2List, _ := toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"list","task":"T-1"}`)
+	if strings.Contains(v2List, "ignored") {
+		t.Fatalf("v2 list without ignored keys reports some:\n%s", v2List)
+	}
+	v1Plain, _ := toolCallIn(t, tool, tools.ResultFormatV1, execution, `{"action":"list","task":"T-1"}`)
+	v1Ignored, meta := toolCallIn(t, tool, tools.ResultFormatV1, execution, `{"action":"list","task":"T-1","path":"a.go","start":"2"}`)
+	if meta == nil || !meta.OK || strings.Contains(v1Ignored, "ignored") || codeContextTokenPattern.ReplaceAllString(v1Ignored, "T") != codeContextTokenPattern.ReplaceAllString(v1Plain, "T") {
+		t.Fatalf("v1 list with ignored keys differs from the plain list:\n%s\n---\n%s", v1Ignored, v1Plain)
+	}
+	out, meta = toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"list","task":"T-1","task_description":"x","path":"a.go"}`)
+	if meta == nil || meta.OK || meta.Code != "invalid_field" || strings.Contains(out, "ignored") {
+		t.Fatalf("list with task_description: meta = %+v, output:\n%s", meta, out)
+	}
+}
+
+// codeContextTokenPattern matches the random content token of a v1 envelope.
+var codeContextTokenPattern = regexp.MustCompile(`token=r_[A-Za-z0-9_-]+|r_[A-Za-z0-9_-]{22}`)
+
+// §10.1: the smallest valid call of each tool runs through a real catalog and succeeds.
+func TestSmallestValidCallsSucceed(t *testing.T) {
+	ok := func(t *testing.T, label, output string, meta *tools.ToolMeta) {
+		t.Helper()
+		if meta == nil || !meta.OK {
+			t.Fatalf("%s: meta = %+v, output:\n%s", label, meta, output)
+		}
+	}
+	t.Run("exec", func(t *testing.T) {
+		requireInterpreters(t, "bash")
+		root := t.TempDir()
+		settings := execTestSettings()
+		settings.Child = bashTestSettings(t, root)
+		settings.FunctionsDir = ".jad/exec"
+		tool, err := NewExecTool(settings, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execution := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root}
+		out, meta := toolCall(t, tool, execution, `{}`)
+		ok(t, "exec{}", out, meta)
+		out, meta = toolCall(t, tool, execution, `{"code":"echo ok"}`)
+		ok(t, `exec{"code"}`, out, meta)
+		if !strings.Contains(out, "ok") {
+			t.Fatalf("exec echo output:\n%s", out)
+		}
+	})
+	t.Run("async", func(t *testing.T) {
+		tool, _, _ := newAsyncToolFixture(t)
+		start := time.Now()
+		out, meta := toolCall(t, tool, tools.ExecutionContext{SessionKey: "s1"}, `{}`)
+		ok(t, "async{}", out, meta)
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("async{} blocked for %v", elapsed)
+		}
+	})
+	t.Run("task", func(t *testing.T) {
+		tool, err := NewTaskTool(taskTestSettings(filepath.Join(t.TempDir(), "tasks")), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, meta := toolCall(t, tool, tools.ExecutionContext{}, `{}`)
+		ok(t, "task{}", out, meta)
+	})
+	t.Run("records", func(t *testing.T) {
+		tool, err := NewRecordsTool(recordsTestSettings(t.TempDir()), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, meta := toolCall(t, tool, tools.ExecutionContext{}, `{"action":"create","type":"note","data":{"a":1}}`)
+		ok(t, "records create", out, meta)
+		ref := regexp.MustCompile(`note/[^\s"]+`).FindString(out)
+		out, meta = toolCall(t, tool, tools.ExecutionContext{}, `{"action":"get","ref":"`+ref+`"}`)
+		ok(t, "records get by ref", out, meta)
+	})
+	t.Run("code_context", func(t *testing.T) {
+		root, tool, _ := newCodeContextResultTestEnv(t, nil)
+		execution := tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00executor"}
+		for _, arguments := range []string{`{}`, `{"action":"list"}`} {
+			out, meta := toolCall(t, tool, execution, arguments)
+			ok(t, "code_context "+arguments, out, meta)
+		}
+	})
+	t.Run("profile_message", func(t *testing.T) {
+		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "done", nil }}
+		tool, err := NewProfileMessageTool(profileMessageSettings(), profileMessageTargets, messenger, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, meta := toolCall(t, tool, tools.ExecutionContext{SessionKey: "s1:main"}, `{"profile":"dev/reviewer","message":"hi"}`)
+		ok(t, "profile_message", out, meta)
+	})
+	t.Run("subagent", func(t *testing.T) {
+		catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), &fakeLauncher{}, readOnlyTool("read"))
+		execution := tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey}
+		for _, arguments := range []string{`{}`, `{"task":"look"}`} {
+			out, meta := catalogCall(t, catalog.WithResultFormat(tools.ResultFormatV2), "subagent", execution, arguments)
+			ok(t, "subagent "+arguments, out, meta)
+		}
+	})
+	t.Run("skill", func(t *testing.T) {
+		f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
+		addSkill(t, f.first, "demo", "A demo skill.", "Body.")
+		out, meta := toolCall(t, f.tool, tools.ExecutionContext{}, `{}`)
+		ok(t, "skill{}", out, meta)
+	})
+	t.Run("load_tool", func(t *testing.T) {
+		f := newBatchFixture(t, 0, 16, sessionfs.HooksSettings{})
+		out, meta := catalogCall(t, f.catalog.WithResultFormat(tools.ResultFormatV2), "load_tool", tools.ExecutionContext{}, `{}`)
+		ok(t, "load_tool{}", out, meta)
+		if !strings.Contains(out, "peek") {
+			t.Fatalf("load_tool{} lists no lazy tool:\n%s", out)
+		}
+	})
 }

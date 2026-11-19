@@ -85,8 +85,8 @@ func TestFrozenPreP3SchemasDifferFromTheCurrentOnes(t *testing.T) {
 			t.Errorf("%s: frozen pre-P3 schema still equals the current one (%v, %v)", name, same, err)
 		}
 	}
-	if taskDescriptionPreP3 != taskDescription {
-		t.Errorf("taskDescriptionPreP3 = %q, want the baseline %q", taskDescriptionPreP3, taskDescription)
+	if taskDescriptionPreP3 == taskDescription {
+		t.Errorf("taskDescriptionPreP3 still equals the current description %q", taskDescription)
 	}
 	// The three older exec schemas derive from the frozen copy, not from the current schema.
 	for name, schema := range map[string]json.RawMessage{

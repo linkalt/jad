@@ -72,10 +72,72 @@ func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Too
 		Validator:          validator,
 		ExampleOperation:   json.RawMessage(`{"action":"get","task":"T-001"}`),
 		NormalizeArguments: normalizeCodeContextArguments,
+		IgnoredArguments:   codeContextIgnoredArguments,
 		ExecuteResult: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeCodeContext(arguments, execution, settings, store), nil
 		},
 	}, nil
+}
+
+// codeContextIgnoredOrder is the order codeContextIgnoredArguments reports keys in.
+var codeContextIgnoredOrder = []string{"ids", "path", "start", "end", "priority", "description", "query"}
+
+// codeContextIgnoredArguments is Tool.IgnoredArguments of code_context: the keys a call's action
+// accepts without reading them, in codeContextIgnoredOrder. A top-level field that every item
+// of a read or update sets is overridden, so it is ignored too. task_description and items
+// outside read and update are not listed: validateCodeContextCall refuses them.
+func codeContextIgnoredArguments(arguments map[string]any) []string {
+	ignored := map[string]bool{}
+	mark := func(keys ...string) {
+		for _, key := range keys {
+			ignored[key] = true
+		}
+	}
+	action, _ := arguments["action"].(string)
+	switch action {
+	case "", "list", "clear":
+		mark("ids", "path", "start", "end", "priority", "description", "query")
+	case "drop", "get":
+		mark("path", "start", "end", "priority", "description", "query")
+	case "find":
+		mark("ids", "path", "start", "end", "priority", "description")
+	case "read", "update":
+		mark("query")
+		if action == "read" {
+			mark("ids")
+		}
+		items, _ := arguments["items"].([]any)
+		if len(items) == 0 {
+			break
+		}
+		// An item names its own entry by id; one without id takes the entry ids names.
+		overridden := map[string]bool{"id": true, "path": true, "start": true, "end": true, "priority": true, "description": true}
+		for _, item := range items {
+			fields, isObject := item.(map[string]any)
+			if !isObject {
+				overridden = nil
+				break
+			}
+			for key := range overridden {
+				if _, has := fields[key]; !has {
+					delete(overridden, key)
+				}
+			}
+		}
+		for key := range overridden {
+			if key == "id" {
+				key = "ids"
+			}
+			mark(key)
+		}
+	}
+	var keys []string
+	for _, key := range codeContextIgnoredOrder {
+		if _, has := arguments[key]; has && ignored[key] {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 func normalizeCodeContextArguments(arguments map[string]any) map[string]any {

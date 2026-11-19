@@ -44,7 +44,7 @@ var execInputSchema = json.RawMessage(`{
     "filters":{"type":"array","items":{"type":"string"},"description":"Only with no code: list the saved helpers whose name or description matches every filter, case-insensitive. A filter with * or ? is a wildcard pattern (read*, *file*); any other is a substring."},
     "input":{"description":"Any JSON value, written to the program's standard input as one line of JSON. Without input, stdin is empty."},
     "cwd":{"type":"string","minLength":1,"description":"Directory to run in, relative to the workspace root or absolute. Defaults to the workspace root."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result (timeout {{timeout_ms}} ms). If still running, returns a run handle for async wait."},
+    "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result (timeout {{timeout_ms}} ms). If still running, returns a run handle for async wait."},
     "read_only":{"type":"boolean","description":"Set true for a call that changes no file: searching, listing, printing files, git log, diff or status. Read-only calls of one response may run at the same time. The call runs in a sandbox where only the plan-mode writable paths (by default the temp folder) can be written; on a host where no such sandbox works, read_only does not count and the call runs in order. In plan mode every call runs in that sandbox, and where there is none plan mode refuses calls with code."}
   },
   "additionalProperties":false
@@ -91,11 +91,11 @@ const execReadOnlyIgnorableText = "Set true for a call that changes no file: sea
 // written then still holds (see requireExecDefinition).
 var execInputSchemaIgnorable = schemaWithPropertyDescription(execInputSchemaPreP3, execReadOnlyProperty, execReadOnlyIgnorableText)
 
-const execDescription = "Call with no parameters (or only filters, e.g. read*) to list the saved helpers per language. Run inline code in an interpreter (python, node, bash, ...). Use it to compute, filter or combine data in one call; a plain command is lang bash with the command as code. Code calls the saved helpers of its own language through fn (fn.<name>(...) in python, node, ts, deno, ruby and lua; fn->name(...) in perl; $fn->name(...) in php; fn$name(...) in r; found when the call is made, so a helper the program just wrote works) or by a bare command name (bash); the listing shows exactly what to type and which member runs. php code is a file, so it starts with <?php. Helpers may also import each other. Another language's helper is run as a subprocess from the directory in $JAD_FUNCTIONS_DIR. Pass data as input: the program reads it from stdin as JSON. Print the answer to stdout; for a short structured answer write to the file named by $JAD_RESULT to see it ahead of the raw output. The file named by $JAD_CONTEXT_FILE is a JSON manifest of the profile or subagent that owns this call (its config files, model, tools and prompt) and of every JAD_* variable. It waits up to block_ms (default lang {{default_lang}}, timeout {{timeout_ms}} ms). A result with run is still running; collect with async wait; never re-run. Read cut.full with exec (sed/tail/rg) instead of re-running."
+const execDescription = "Call with no parameters (or only filters, e.g. read*) to list the saved helpers per language. Run inline code in an interpreter (python, node, bash, ...). Use it to compute, filter or combine data in one call; a plain command is lang bash with the command as code. Code calls the saved helpers of its own language through fn (fn.<name>(...) in python, node, ts, deno, ruby and lua; fn->name(...) in perl; $fn->name(...) in php; fn$name(...) in r; found when the call is made, so a helper the program just wrote works) or by a bare command name (bash); the listing shows exactly what to type and which member runs. php code is a file, so it starts with <?php. Helpers may also import each other. Another language's helper is run as a subprocess from the directory in $JAD_FUNCTIONS_DIR. Pass data as input: the program reads it from stdin as JSON. Print the answer to stdout; for a short structured answer write to the file named by $JAD_RESULT to see it ahead of the raw output. The file named by $JAD_CONTEXT_FILE is a JSON manifest of the profile or subagent that owns this call (its config files, model, tools and prompt) and of every JAD_* variable. It waits up to wait_ms (default lang {{default_lang}}, timeout {{timeout_ms}} ms). A result with run is still running; collect with async wait; never re-run. Read cut.full with exec (sed/tail/rg) instead of re-running."
 
 // NewExecTool constructs native.exec. How a child runs comes from its own settings (Child);
 // exec adds the interpreter table, argv without a shell, line-aware cutting and a result file.
-// A non-nil host lets a program that outlasts block_ms continue as a handle of the async tool.
+// A non-nil host lets a program that outlasts wait_ms continue as a handle of the async tool.
 func NewExecTool(settings sessionfs.NativeExecSettings, apiKeyEnv string, host *AsyncHost) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(execInputSchema)
 	if err != nil {
@@ -224,7 +224,7 @@ var execRejectedProperties = map[string]string{
 }
 
 // normalizeExecArguments repairs what a model gets wrong without changing the intent: a
-// null or blank lang means "not given", and block_ms is clamped.
+// null or blank lang means "not given", block_ms is taken as wait_ms (I3), and wait_ms is clamped.
 func normalizeExecArguments(arguments map[string]any, defaultLang string) map[string]any {
 	normalized := tools.CloneArguments(arguments)
 	if value, has := normalized["lang"]; has && value == nil {
@@ -232,7 +232,8 @@ func normalizeExecArguments(arguments map[string]any, defaultLang string) map[st
 		delete(normalized, "lang")
 	}
 	foldExecCommandAlias(normalized)
-	tools.NormalizeIntMin(normalized, "block_ms", 0)
+	tools.NormalizeAliasKey(normalized, "wait_ms", "block_ms")
+	tools.NormalizeIntMin(normalized, "wait_ms", 0)
 	if lang, ok := normalized["lang"].(string); ok {
 		// A blank language is "not given" too.
 		if lang = trimJSSpace(lang); lang == "" {
@@ -299,7 +300,7 @@ func findExecLang(settings sessionfs.NativeExecSettings, requested string) (stri
 
 // executeNativeExecAsync validates the call, then runs the program: to its end when host is
 // nil or the call has no owner for a handle, else as a handle that the call waits for up
-// to block_ms. ownerPlanMode is the owning run's plan mode, before a read_only call set
+// to wait_ms. ownerPlanMode is the owning run's plan mode, before a read_only call set
 // execution.PlanMode.
 func executeNativeExecAsync(
 	ctx context.Context,
@@ -396,11 +397,7 @@ func executeNativeExecAsync(
 	if _, canHandle := handleOwner(execution); host == nil || !canHandle {
 		return run(ctx).result, nil
 	}
-	var blockMs *int64
-	if value, ok := safeInteger(arguments["block_ms"]); ok {
-		blockMs = &value
-	}
-	return startShellAsync(ctx, host, execAsync, shellStopBound(settings.Child), execution, plan.label, blockMs, run)
+	return startShellAsync(ctx, host, execAsync, shellStopBound(settings.Child), execution, plan.label, waitArgument(arguments), run)
 }
 
 // execPlan is one validated call: what to label, how to name the program in errors, and how

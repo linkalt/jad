@@ -22,7 +22,7 @@ const (
     "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},
     "tags":{"type":"array","items":{"type":"string"},"description":"Task labels: trimmed, lowercased, blanks removed and deduplicated. On resume, omit to inherit; an array replaces tags, and [] clears them."},
     "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue from its transcript. The new run is a copy: the old run is not changed, and the result names it as resumed_from."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer (at most {{max_wait_ms}} ms); 0 returns a run id at once. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
+    "wait_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer (at most {{max_wait_ms}} ms); 0 returns a run id at once. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
   },
   "additionalProperties":false
 }`
@@ -31,7 +31,7 @@ const (
   "properties":{
     "profile":{"type":"string","minLength":1,"description":"Profile to message: an available profile, or any address form listed in this tool's description."},
     "message":{"type":"string","minLength":1,"description":"The message to send. The profile sees nothing of this conversation."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the answer (at most {{max_wait_ms}} ms) before a run handle is returned; collect with async wait."}
+    "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block for the answer (at most {{max_wait_ms}} ms) before a run handle is returned; collect with async wait."}
   },
   "required":["profile","message"],
   "additionalProperties":false

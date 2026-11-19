@@ -249,9 +249,9 @@ func TestSubagentRunWithoutAHandleStillDiesWithItsCall(t *testing.T) {
 func TestSubagentRemovedArgumentsAreRejected(t *testing.T) {
 	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), &fakeLauncher{}, readOnlyTool("read"))
 	for name, arguments := range map[string]string{
-		"id":      `{"id":"sub_00000000"}`,
-		"stop":    `{"id":"sub_00000000","stop":true}`,
-		"wait_ms": `{"task":"x","wait_ms":5}`,
+		"id":       `{"id":"sub_00000000"}`,
+		"stop":     `{"id":"sub_00000000","stop":true}`,
+		"block_ms": `{"task":"x","wait_ms":5,"block_ms":6}`,
 	} {
 		out := subagentCall(t, catalog, arguments)
 		if !strings.Contains(out, "error_code: validation_failed") || !strings.Contains(out, name+": unknown property") {

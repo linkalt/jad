@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -507,5 +508,71 @@ func TestCatalogPermissiveSchemaNonObjectFallbackAndDedupedSummaryCount(t *testi
 		strings.Contains(dedupeText, "issue_2:") ||
 		strings.Contains(dedupeText, "ajv_errors") {
 		t.Fatalf("dedupe summary output:\n%s", dedupeText)
+	}
+}
+
+// ignoredKeysTool reports extra as ignored whenever it is sent. mode picks the result: ok, fail,
+// or own (a head that already names ignored, as a tool that stores its result reports it itself).
+func ignoredKeysTool(t *testing.T, seen *ExecutionContext) Tool {
+	t.Helper()
+	schema := json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string"},"extra":{"type":"string"}},"additionalProperties":false}`)
+	validator, err := CompileSchema(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Tool{
+		Definition: Definition{ID: "native.ignore", Source: "native", Name: "ignore", Description: "Ignore.", InputSchema: schema},
+		Validator:  validator,
+		IgnoredArguments: func(arguments map[string]any) []string {
+			if _, has := arguments["extra"]; has {
+				return []string{"extra"}
+			}
+			return nil
+		},
+		ExecuteResult: func(_ context.Context, arguments map[string]any, execution ExecutionContext) (Result, error) {
+			*seen = execution
+			switch arguments["mode"] {
+			case "fail":
+				return Fail("bad_mode", "mode is bad"), nil
+			case "own":
+				return Result{Head: []Information{{Key: "ignored", Value: []string{"extra"}}}, Body: "done", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+			}
+			return Result{Body: "done", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+		},
+	}
+}
+
+func TestCatalogReportsIgnoredArgumentsUnderV2Only(t *testing.T) {
+	var seen ExecutionContext
+	v1 := newTestCatalog(t, ignoredKeysTool(t, &seen))
+	v2 := v1.WithResultFormat(ResultFormatV2)
+	run := func(catalog *Catalog, arguments string) string {
+		t.Helper()
+		raw, err := catalog.ExecuteFunctionCall(context.Background(), callJSON(t, "c1", "ignore", arguments), ExecutionContext{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, output := decodeOutput(t, raw)
+		return output
+	}
+	if out := run(v2, `{"mode":"ok","extra":"x"}`); out != "{\"ignored\":[\"extra\"]}\ndone" {
+		t.Fatalf("v2 with an ignored key = %q", out)
+	}
+	if strings.Join(seen.IgnoredKeys, ",") != "extra" || seen.ForNested().IgnoredKeys != nil {
+		t.Fatalf("execution IgnoredKeys = %v, nested %v", seen.IgnoredKeys, seen.ForNested().IgnoredKeys)
+	}
+	if out := run(v2, `{"mode":"ok"}`); out != "{}\ndone" {
+		t.Fatalf("v2 without an ignored key = %q", out)
+	}
+	if out := run(v2, `{"mode":"own","extra":"x"}`); out != "{\"ignored\":[\"extra\"]}\ndone" {
+		t.Fatalf("v2 with ignored already in the head = %q", out)
+	}
+	if out := run(v2, `{"mode":"fail","extra":"x"}`); strings.Contains(out, "ignored") || !strings.Contains(out, "bad_mode") {
+		t.Fatalf("v2 error with an ignored key = %q", out)
+	}
+	token := regexp.MustCompile(`r_[A-Za-z0-9_-]+`)
+	plain, ignored := run(v1, `{"mode":"ok"}`), run(v1, `{"mode":"ok","extra":"x"}`)
+	if token.ReplaceAllString(plain, "r_") != token.ReplaceAllString(ignored, "r_") || strings.Contains(ignored, "ignored") {
+		t.Fatalf("v1 with an ignored key = %q, without %q", ignored, plain)
 	}
 }

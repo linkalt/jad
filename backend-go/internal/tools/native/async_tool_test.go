@@ -305,9 +305,10 @@ func TestAsyncToolWaitEndsWhenTheCallIsCancelled(t *testing.T) {
 	}
 }
 
-// TestAsyncToolTakesBlockMsAsWaitMs: block_ms is what every start tool calls its wait, so a
-// wait that sends it gets that wait instead of a bare schema refusal (and, through Execute,
-// instead of the default wait). Sent beside wait_ms it is refused with a hint naming wait_ms.
+// TestAsyncToolTakesBlockMsAsWaitMs: block_ms is the old name of the wait (I3), so a wait that
+// sends it gets that wait instead of a bare schema refusal (and, through Execute, instead of the
+// default wait). Sent beside an equal wait_ms it is dropped; beside a different one the schema
+// refuses the call.
 func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
 	tool, host, _ := newAsyncToolFixture(t)
 	if err := host.Manager().Register(asyncmgr.Registration{ID: "j", Owner: "s1", Kind: "fake"}); err != nil {
@@ -340,9 +341,14 @@ func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
 			t.Errorf("%s took %v:\n%s", arguments, elapsed, out)
 		}
 	}
-	out := call(`{"action":"wait","wait_ms":50,"block_ms":50}`)
-	if !strings.Contains(out, "invalid_input") || !strings.Contains(out, "async takes wait_ms") {
-		t.Errorf("block_ms beside wait_ms:\n%s", out)
+	start := time.Now()
+	out := call(`{"action":"wait","wait_ms":50,"block_ms":"50"}`)
+	if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.Contains(out, "0 signal(s), 1 pending") {
+		t.Errorf("block_ms equal to wait_ms took %v:\n%s", elapsed, out)
+	}
+	out = call(`{"action":"wait","wait_ms":50,"block_ms":100}`)
+	if !strings.Contains(out, "invalid_input") || !strings.Contains(out, "block_ms") {
+		t.Errorf("block_ms beside a different wait_ms:\n%s", out)
 	}
 }
 
