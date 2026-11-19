@@ -124,7 +124,7 @@ func newDecideSystemoneTool(settings sessionfs.ExtensionDecideSystemoneSettings,
 		ReadOnly:           true,
 		ExampleOperation:   json.RawMessage(`{"input":["I was charged twice."],"questions":[{"name":"billing","instructions":"Is this a billing problem?"}]}`),
 		NormalizeArguments: normalizeDecideSystemoneArguments,
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeDecideSystemone(ctx, arguments, settings, environment, client, execution), nil
 		},
 	}, nil
@@ -220,11 +220,10 @@ func normalizeDecideSystemoneInput(input any) any {
 	return fixed
 }
 
-func executeDecideSystemone(ctx context.Context, arguments map[string]any, settings sessionfs.ExtensionDecideSystemoneSettings, environment decideSystemoneEnvironment, client *http.Client, execution tools.ExecutionContext) string {
-	callID := execution.CallID
+func executeDecideSystemone(ctx context.Context, arguments map[string]any, settings sessionfs.ExtensionDecideSystemoneSettings, environment decideSystemoneEnvironment, client *http.Client, execution tools.ExecutionContext) tools.Result {
 	input, err := parseDecideSystemoneInput(arguments["input"])
 	if err != nil {
-		return decideSystemoneError(callID, tools.StatusInvalidInput, "invalid_input", err.Error())
+		return decideSystemoneError(tools.StatusInvalidInput, "invalid_input", err.Error())
 	}
 	size := 0
 	for _, part := range input {
@@ -232,24 +231,24 @@ func executeDecideSystemone(ctx context.Context, arguments map[string]any, setti
 	}
 	assets, err := parseDecideSystemoneAssets(arguments["assets"])
 	if err != nil {
-		return decideSystemoneError(callID, tools.StatusInvalidInput, "invalid_input", err.Error())
+		return decideSystemoneError(tools.StatusInvalidInput, "invalid_input", err.Error())
 	}
 	questions, err := parseDecideSystemoneQuestions(arguments["questions"], execution.RawArguments)
 	if err != nil {
-		return decideSystemoneError(callID, tools.StatusInvalidInput, "invalid_question", err.Error())
+		return decideSystemoneError(tools.StatusInvalidInput, "invalid_question", err.Error())
 	}
 	if len(assets) == 0 && decideSystemoneHasBox(questions) {
-		return decideSystemoneError(callID, tools.StatusInvalidInput, "invalid_question", "A box question needs an image: send it in assets, with its reference in the input or the instructions")
+		return decideSystemoneError(tools.StatusInvalidInput, "invalid_question", "A box question needs an image: send it in assets, with its reference in the input or the instructions")
 	}
 	if int64(len(questions)) > settings.MaxQuestions {
-		return decideSystemoneError(callID, tools.StatusInvalidInput, "too_many_questions", fmt.Sprintf("%d questions; the limit is %d", len(questions), settings.MaxQuestions))
+		return decideSystemoneError(tools.StatusInvalidInput, "too_many_questions", fmt.Sprintf("%d questions; the limit is %d", len(questions), settings.MaxQuestions))
 	}
 	// One request goes out whole, so one counter covers it: every instruction, option
 	// label and description is in the questions, and max_input_bytes bounds the input
 	// parts, the questions and the assets together.
 	questionBytes, err := tools.MarshalJSON(systemoneQuestionItems(questions))
 	if err != nil {
-		return decideSystemoneError(callID, tools.StatusError, "bad_request", fmt.Sprintf("The questions cannot be encoded: %v", err))
+		return decideSystemoneError(tools.StatusError, "bad_request", fmt.Sprintf("The questions cannot be encoded: %v", err))
 	}
 	assetBytes := decideSystemoneAssetsSize(assets)
 	if requestBytes := int64(size) + int64(len(questionBytes)) + int64(assetBytes); requestBytes > settings.MaxInputBytes {
@@ -257,27 +256,27 @@ func executeDecideSystemone(ctx context.Context, arguments map[string]any, setti
 		if len(assets) > 0 {
 			breakdown += fmt.Sprintf(", %d assets", assetBytes)
 		}
-		return decideSystemoneError(callID, tools.StatusInvalidInput, "input_too_large", fmt.Sprintf("The request is %d bytes (%s); max_input_bytes is %d", requestBytes, breakdown, settings.MaxInputBytes))
+		return decideSystemoneError(tools.StatusInvalidInput, "input_too_large", fmt.Sprintf("The request is %d bytes (%s); max_input_bytes is %d", requestBytes, breakdown, settings.MaxInputBytes))
 	}
 	// The scan comes after the size check, so an oversized request is refused without
 	// reading its images.
 	if err := checkDecideSystemoneAssetData(assets); err != nil {
-		return decideSystemoneError(callID, tools.StatusInvalidInput, "invalid_input", err.Error())
+		return decideSystemoneError(tools.StatusInvalidInput, "invalid_input", err.Error())
 	}
 	key := strings.TrimSpace(environment(settings.APIKeyEnv))
 	if key == "" {
-		return decideSystemoneError(callID, tools.StatusError, "api_key_missing", "Environment variable "+settings.APIKeyEnv+" is not set")
+		return decideSystemoneError(tools.StatusError, "api_key_missing", "Environment variable "+settings.APIKeyEnv+" is not set")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(settings.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	response, err := requestDecisions(ctx, client, settings, key, input, questions, assets)
 	if err != nil {
-		return decideSystemoneRequestError(callID, err)
+		return decideSystemoneRequestError(err)
 	}
 	text, err := renderDecideSystemoneAnswers(questions, response.Answers)
 	if err != nil {
-		return decideSystemoneError(callID, tools.StatusError, "bad_response", err.Error())
+		return decideSystemoneError(tools.StatusError, "bad_response", err.Error())
 	}
 	noun := "questions"
 	if len(questions) == 1 {
@@ -294,17 +293,17 @@ func executeDecideSystemone(ctx context.Context, arguments map[string]any, setti
 	if response.OutputTokens != nil {
 		information = append(information, tools.Information{Key: "output_tokens", Value: *response.OutputTokens})
 	}
-	result, err := tools.RenderToolResult(tools.ResultOptions{
-		ID:          callID,
+	v1 := tools.ResultOptions{
 		Status:      tools.StatusOK,
 		Summary:     fmt.Sprintf("Answered %d %s", len(questions), noun),
 		Information: information,
 		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	})
-	if err != nil {
-		return decideSystemoneError(callID, tools.StatusError, "render_failed", err.Error())
 	}
-	return result
+	return tools.Result{
+		Body: text,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1,
+	}
 }
 
 // parseDecideSystemoneInput turns the validated input into parts. A blank text or a null JSON
@@ -479,6 +478,9 @@ func checkDecideSystemoneBox(name string, instructions, criteria any, options bo
 	return nil
 }
 
-func decideSystemoneError(callID string, status tools.Status, code, summary string, information ...tools.Information) string {
-	return tools.ExecutionError(callID, status, code, summary, information...)
+// decideSystemoneError keeps the summary as the v1 summary and, in v2, as the one-line message.
+func decideSystemoneError(status tools.Status, code, summary string, information ...tools.Information) tools.Result {
+	res := tools.ExecutionErrorResult("", status, code, summary, information...)
+	res.Msg = oneLine(summary)
+	return res
 }

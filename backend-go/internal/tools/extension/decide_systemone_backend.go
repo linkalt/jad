@@ -216,16 +216,22 @@ func decideSystemoneDetailText(raw json.RawMessage) string {
 	return strings.Join(entries, "; ")
 }
 
-func decideSystemoneRequestError(callID string, err error) string {
+func decideSystemoneRequestError(err error) tools.Result {
 	var httpError *decideSystemoneHTTPError
 	var responseError *decideSystemoneResponseError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return decideSystemoneError(callID, tools.StatusError, "timeout", "The decisions request timed out")
+		res := decideSystemoneError(tools.StatusError, "timeout", "The decisions request timed out")
+		res.Msg, res.Retry = "", true
+		return res
 	case errors.Is(err, context.Canceled):
-		return decideSystemoneError(callID, tools.StatusError, "cancelled", "The decisions request was cancelled")
+		res := decideSystemoneError(tools.StatusError, "cancelled", "The decisions request was cancelled")
+		res.Msg = ""
+		return res
 	case errors.As(err, &responseError):
-		return decideSystemoneError(callID, tools.StatusError, "bad_response", "The provider's answer could not be used", tools.Information{Key: "reason", Value: oneLine(responseError.Message)})
+		res := decideSystemoneError(tools.StatusError, "bad_response", "The provider's answer could not be used", tools.Information{Key: "reason", Value: oneLine(responseError.Message)})
+		res.Msg = oneLine(responseError.Message)
+		return res
 	case errors.As(err, &httpError):
 		code, status := "provider_error", tools.StatusError
 		switch {
@@ -236,9 +242,17 @@ func decideSystemoneRequestError(callID string, err error) string {
 		case httpError.Status >= 400 && httpError.Status < 500:
 			code, status = "request_rejected", tools.StatusInvalidInput
 		}
-		return decideSystemoneError(callID, status, code, "The provider answered HTTP "+strconv.Itoa(httpError.Status), tools.Information{Key: "reason", Value: httpError.Message})
+		res := decideSystemoneError(status, code, "The provider answered HTTP "+strconv.Itoa(httpError.Status), tools.Information{Key: "reason", Value: httpError.Message})
+		res.Retry = httpError.Status == http.StatusTooManyRequests || httpError.Status >= 500
+		res.Msg = fmt.Sprintf("HTTP %d", httpError.Status)
+		if httpError.Message != "" {
+			res.Msg += ": " + httpError.Message
+		}
+		return res
 	default:
-		return decideSystemoneError(callID, tools.StatusError, "request_failed", "The decisions request failed", tools.Information{Key: "reason", Value: oneLine(err.Error())})
+		res := decideSystemoneError(tools.StatusError, "request_failed", "The decisions request failed", tools.Information{Key: "reason", Value: oneLine(err.Error())})
+		res.Retry, res.Msg = true, oneLine(err.Error())
+		return res
 	}
 }
 

@@ -66,76 +66,101 @@ func newWebSearchTool(settings sessionfs.ExtensionWebSearchSettings, environment
 		ReadOnly:         true,
 		ExampleOperation: json.RawMessage(`{"query":"golang context cancellation"}`),
 		LeafBudget:       true,
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-			return executeWebSearch(ctx, arguments, settings, environment, client, execution.CallID), nil
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+			return executeWebSearch(ctx, arguments, settings, environment, client), nil
 		},
 	}, nil
 }
 
-func executeWebSearch(ctx context.Context, arguments map[string]any, settings sessionfs.ExtensionWebSearchSettings, environment func(string) string, client *http.Client, callID string) string {
+// webSearchError is an error result: v1 keeps summary and information as they were; v2 carries
+// msg (the actionable detail, without config-key prose), retry and head.
+func webSearchError(status tools.Status, code, summary, msg string, retry bool, v2Head []tools.Information, information ...tools.Information) tools.Result {
+	res := tools.ExecutionErrorResult("", status, code, summary, information...)
+	res.Msg = msg
+	res.Retry = retry
+	res.Head = v2Head
+	return res
+}
+
+func executeWebSearch(ctx context.Context, arguments map[string]any, settings sessionfs.ExtensionWebSearchSettings, environment func(string) string, client *http.Client) tools.Result {
 	query, problem := parseWebSearchArguments(arguments, settings)
 	if problem != "" {
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "invalid_input", problem)
+		v2Problem := problem
+		if strings.HasPrefix(problem, "query is longer than ") {
+			v2Problem = fmt.Sprintf("query is longer than %d characters", settings.MaxQueryChars)
+		}
+		return webSearchError(tools.StatusInvalidInput, "invalid_input", problem, v2Problem, false, nil)
 	}
 	key := ""
 	if settings.APIKeyEnv != "" {
 		key = strings.TrimSpace(environment(settings.APIKeyEnv))
 		if key == "" && settings.Provider != sessionfs.WebSearchProviderSearXNG {
-			return tools.ExecutionError(callID, tools.StatusError, "api_key_missing", "Environment variable "+settings.APIKeyEnv+" is not set (tools.extension.web_search.api_key_env)")
+			return webSearchError(tools.StatusError, "api_key_missing", "Environment variable "+settings.APIKeyEnv+" is not set (tools.extension.web_search.api_key_env)",
+				"Environment variable "+settings.APIKeyEnv+" is not set", false, nil)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(settings.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	request, err := webSearchRequest(ctx, settings, query, key)
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "search_failed", "Could not build the search request: "+err.Error())
+		return webSearchError(tools.StatusError, "search_failed", "Could not build the search request: "+err.Error(),
+			"Could not build the search request: "+oneLine(err.Error()), false, nil)
 	}
 	request.Header.Set("User-Agent", settings.UserAgent)
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return tools.ExecutionError(callID, tools.StatusError, "search_timeout", fmt.Sprintf("The search did not answer within %d ms (tools.extension.web_search.timeout_ms)", settings.TimeoutMS))
+			return webSearchError(tools.StatusError, "search_timeout", fmt.Sprintf("The search did not answer within %d ms (tools.extension.web_search.timeout_ms)", settings.TimeoutMS),
+				fmt.Sprintf("The search did not answer within %d ms", settings.TimeoutMS), true, nil)
 		}
 		if ctx.Err() != nil {
-			return tools.ExecutionError(callID, tools.StatusError, "search_cancelled", "The search was cancelled")
+			return webSearchError(tools.StatusError, "search_cancelled", "The search was cancelled", "", false, nil)
 		}
-		return tools.ExecutionError(callID, tools.StatusError, "search_failed", "The search request failed: "+err.Error())
+		return webSearchError(tools.StatusError, "search_failed", "The search request failed: "+err.Error(), oneLine(err.Error()), true, nil)
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, settings.MaxResponseBytes+1))
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "search_failed", "Could not read the search response: "+err.Error())
+		return webSearchError(tools.StatusError, "search_failed", "Could not read the search response: "+err.Error(), oneLine(err.Error()), true, nil)
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return tools.ExecutionError(callID, tools.StatusError, "search_failed", fmt.Sprintf("The search API answered HTTP %d", response.StatusCode),
+		msg := fmt.Sprintf("HTTP %d", response.StatusCode)
+		if snippet := webSearchCut(oneLine(strings.TrimSpace(string(body))), 500); snippet != "" {
+			msg += ": " + snippet
+		}
+		return webSearchError(tools.StatusError, "search_failed", fmt.Sprintf("The search API answered HTTP %d", response.StatusCode), msg,
+			response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500, nil,
 			tools.Information{Key: "response", Value: webSearchCut(strings.TrimSpace(string(body)), 500)})
 	}
 	if int64(len(body)) > settings.MaxResponseBytes {
-		return tools.ExecutionError(callID, tools.StatusError, "response_too_large", fmt.Sprintf("The search response is larger than %d bytes (tools.extension.web_search.max_response_bytes)", settings.MaxResponseBytes))
+		return webSearchError(tools.StatusError, "response_too_large", fmt.Sprintf("The search response is larger than %d bytes (tools.extension.web_search.max_response_bytes)", settings.MaxResponseBytes),
+			"", false, []tools.Information{{Key: "max_bytes", Value: settings.MaxResponseBytes}})
 	}
 	results, err := decodeWebSearchResults(settings.Provider, body)
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "search_failed", "The search response could not be read: "+err.Error())
+		return webSearchError(tools.StatusError, "search_failed", "The search response could not be read: "+err.Error(),
+			"The search response could not be read: "+oneLine(err.Error()), false, nil)
 	}
 	results = filterWebSearchResults(results, query.Allowed, query.Blocked)
 	if len(results) > query.Count {
 		results = results[:query.Count]
 	}
-	rendered, err := tools.RenderToolResult(tools.ResultOptions{
-		ID:      callID,
+	text := renderWebSearchResults(results, int(settings.MaxSnippetChars))
+	v1 := tools.ResultOptions{
 		Status:  tools.StatusOK,
 		Summary: fmt.Sprintf("%d results for %q", len(results), query.Text),
 		Information: []tools.Information{
 			{Key: "provider", Value: settings.Provider},
 			{Key: "results", Value: len(results)},
 		},
-		Content: &tools.Content{Text: renderWebSearchResults(results, int(settings.MaxSnippetChars))},
-	})
-	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "render_failed", err.Error())
+		Content: &tools.Content{Text: text},
 	}
-	return rendered
+	return tools.Result{
+		Body: text,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1,
+	}
 }
 
 func parseWebSearchArguments(arguments map[string]any, settings sessionfs.ExtensionWebSearchSettings) (webSearchQuery, string) {

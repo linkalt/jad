@@ -243,7 +243,7 @@ func TestDecideSystemoneStructuredValuesWithoutTheRawArguments(t *testing.T) {
 	if err := decoder.Decode(&arguments); err != nil {
 		t.Fatal(err)
 	}
-	output, err := built.Execute(t.Context(), arguments, tools.ExecutionContext{CallID: "c"})
+	output, err := executeResultV1(built, t.Context(), arguments, tools.ExecutionContext{CallID: "c"})
 	if err != nil || !strings.Contains(output, `"choice":"b"`) {
 		t.Fatalf("%v: %s", err, output)
 	}
@@ -266,7 +266,7 @@ func TestDecideSystemoneIgnoresRawArgumentsThatDisagreeWithTheCall(t *testing.T)
 		t.Fatal(err)
 	}
 	stale := json.RawMessage(`{"input":"x","questions":[{"name":"a","type":"choice","instructions":"?","criteria":{"z":"old","b":"new"}}]}`)
-	if _, err := built.Execute(t.Context(), arguments, tools.ExecutionContext{CallID: "c", RawArguments: stale}); err != nil {
+	if _, err := executeResultV1(built, t.Context(), arguments, tools.ExecutionContext{CallID: "c", RawArguments: stale}); err != nil {
 		t.Fatal(err)
 	}
 	if raw := string(rig.requests[0].Raw); !strings.Contains(raw, `"criteria":{"b":"new"}`) || strings.Contains(raw, "old") {

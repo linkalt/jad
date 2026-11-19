@@ -57,7 +57,7 @@ func (r *assetsRig) direct(t *testing.T, arguments string) string {
 	if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	output, err := r.tool.Execute(context.Background(), r.tool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "call_1"})
+	output, err := executeResultV1(r.tool, context.Background(), r.tool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "call_1"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -365,7 +365,7 @@ func TestDecideSystemoneDoesNotFollowARedirectWithTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tool.Execute(context.Background(), map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
+	output, err := executeResultV1(tool, context.Background(), map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
 	if err != nil || reached || leaked != "" || !strings.Contains(output, "HTTP 307") {
 		t.Fatalf("reached %v, leaked %q, err %v:\n%s", reached, leaked, err, output)
 	}
@@ -379,7 +379,7 @@ func TestDecideSystemoneCancelledCall(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	output, err := tool.Execute(ctx, map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
+	output, err := executeResultV1(tool, ctx, map[string]any{"input": "x", "questions": []any{map[string]any{"instructions": "?"}}}, tools.ExecutionContext{CallID: "c"})
 	if err != nil || !strings.Contains(output, "error_code: cancelled") {
 		t.Fatalf("err %v:\n%s", err, output)
 	}

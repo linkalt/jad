@@ -59,7 +59,7 @@ func callWebSearch(t *testing.T, settings sessionfs.ExtensionWebSearchSettings, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "call-1"})
+	output, err := executeResultV1(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
