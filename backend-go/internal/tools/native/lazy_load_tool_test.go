@@ -132,15 +132,19 @@ func TestLoadToolRefusesABatchOverTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	set.Bind([]tools.Tool{
-		{Definition: tools.Definition{ID: "mcp:docs:read", Source: "mcp", Name: "read", Description: "read a file.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: validator, Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "", nil }},
-		{Definition: tools.Definition{ID: "mcp:docs:grep", Source: "mcp", Name: "grep", Description: "grep a file.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: validator, Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "", nil }},
+		{Definition: tools.Definition{ID: "mcp:docs:read", Source: "mcp", Name: "read", Description: "read a file.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: validator, ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return tools.Result{}, nil
+		}},
+		{Definition: tools.Definition{ID: "mcp:docs:grep", Source: "mcp", Name: "grep", Description: "grep a file.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: validator, ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return tools.Result{}, nil
+		}},
 	})
 	tool, err := NewLoadToolTool(set, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// "*" selects read and grep; the limit of 1 counts both, so the batch is refused.
-	output := runLoadTool(t, tool, map[string]any{"names": []any{"*"}}, tools.ExecutionContext{CallID: "call-1", ResultFormat: tools.ResultFormatV2})
+	output := runLoadTool(t, tool, map[string]any{"names": []any{"*"}}, tools.ExecutionContext{CallID: "call-1"})
 	if code, msg := v2Error(t, output); code != "batch_too_large" || msg != "matched 2, limit 1" {
 		t.Fatalf("output = %s, want the limit refusal", output)
 	}
@@ -204,7 +208,9 @@ func newTestLazySetWithTool(t *testing.T) *tools.LazySet {
 	set.Bind([]tools.Tool{{
 		Definition: tools.Definition{ID: "mcp:docs:read", Source: "mcp", Name: "read", Description: "read a file.", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		Validator:  validator,
-		Execute:    func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "", nil },
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return tools.Result{}, nil
+		},
 	}})
 	return set
 }
@@ -218,11 +224,11 @@ func TestLoadToolListsAndDescribes(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := runLoadTool(t, tool, map[string]any{}, tools.ExecutionContext{CallID: "call-1"})
-	if want := "read — read a file.\n\n" + loadToolUsage; list != want {
+	if want := "{}\nread — read a file."; list != want {
 		t.Fatalf("list = %q, want %q", list, want)
 	}
 	described := runLoadTool(t, tool, map[string]any{"names": []any{"read", "nothing", "*"}}, tools.ExecutionContext{CallID: "call-2"})
-	for _, want := range []string{"name: read\nid: mcp:docs:read\ndescription: read a file.\ninputSchema: {\"type\":\"object\"}", "nothing: not a lazy tool of this profile", "read: already described above", loadToolUsage} {
+	for _, want := range []string{"name: read\nid: mcp:docs:read\ndescription: read a file.\ninputSchema: {\"type\":\"object\"}", "nothing: not a lazy tool of this profile", "read: already described above"} {
 		if !strings.Contains(described, want) {
 			t.Errorf("describe = %q, missing %q", described, want)
 		}
@@ -230,7 +236,7 @@ func TestLoadToolListsAndDescribes(t *testing.T) {
 	if strings.Contains(described, "Loaded") {
 		t.Error("a describe said it loaded a tool")
 	}
-	if none := runLoadTool(t, tool, map[string]any{"names": []any{"bash", "grep"}}, tools.ExecutionContext{CallID: "call-3"}); strings.Contains(none, "name: ") || strings.Contains(none, loadToolUsage) {
+	if none := runLoadTool(t, tool, map[string]any{"names": []any{"bash", "grep"}}, tools.ExecutionContext{CallID: "call-3"}); strings.Contains(none, "name: ") {
 		t.Errorf("a describe that matched nothing = %q, want only the no-match lines", none)
 	}
 }

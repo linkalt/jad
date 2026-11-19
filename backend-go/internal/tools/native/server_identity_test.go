@@ -265,7 +265,6 @@ func TestSubagentCancelUnmanagedOwnerKeepsTheStopReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 
 	// A run without a handle keeps its call waiting, so the call runs beside the test.
 	done := make(chan string, 1)

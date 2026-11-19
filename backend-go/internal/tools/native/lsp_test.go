@@ -38,7 +38,7 @@ func callLSP(t *testing.T, settings sessionfs.NativeLSPSettings, root string, ar
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV1, "call-1", result)
+	output, err := tools.Render(tools.ResultFormatV2, "call-1", result)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestLSPWithAFakeServer(t *testing.T) {
 	}
 
 	output := callLSP(t, settings, root, map[string]any{"action": "diagnostics", "path": "main.fk"})
-	wantAll(t, output, "1 diagnostics in main.fk", "server: fake", "main.fk:2:4: error: bad thing v1 [fake F1]")
+	wantAll(t, output, "main.fk:2:4: error: bad thing v1 [fake F1]")
 
 	// Unchanged file: the stored diagnostics come back at once.
 	started := time.Now()
@@ -83,12 +83,12 @@ func TestLSPWithAFakeServer(t *testing.T) {
 
 	// The symbol's rune column (8, after "var é𝒳 = ") goes out as UTF-16 offset 9 and comes back as 8+1.
 	output = callLSP(t, settings, root, map[string]any{"action": "definition", "path": "main.fk", "line": 1, "symbol": "target"})
-	wantAll(t, output, "2 locations", "main.fk:1:10  var é𝒳 = target", "/nonexistent/lib/x.go:10:5\n")
+	wantAll(t, output, "main.fk:1:10  var é𝒳 = target", "/nonexistent/lib/x.go:10:5\n")
 	output = callLSP(t, settings, root, map[string]any{"action": "type_definition", "path": "main.fk", "line": 1, "column": 10})
 	wantAll(t, output, "main.fk:1:10  var é𝒳 = target")
 
 	output = callLSP(t, settings, root, map[string]any{"action": "references", "path": "main.fk", "line": 1, "column": 1})
-	wantAll(t, output, "results: 5", "truncated: only the first results are shown (setting: tools.extension.lsp.max_results)", "main.fk:3:1  BAD BAD")
+	wantAll(t, output, `{"cut":true}`, "main.fk:3:1  BAD BAD")
 	if strings.Contains(output, "main.fk:4:1") {
 		t.Errorf("max_results 3 showed a fourth result:\n%s", output)
 	}
@@ -98,7 +98,7 @@ func TestLSPWithAFakeServer(t *testing.T) {
 	output = callLSP(t, settings, root, map[string]any{"action": "symbols", "path": "main.fk"})
 	wantAll(t, output, "struct Server struct  1:6\n  method Start  2:2\n")
 	output = callLSP(t, settings, root, map[string]any{"action": "workspace_symbols", "path": "main.fk", "query": "Do"})
-	wantAll(t, output, `1 symbols match \"Do\"`, "function DoThing (in pkg)  /nonexistent/lib/y.go:3:6")
+	wantAll(t, output, "function DoThing (in pkg)  /nonexistent/lib/y.go:3:6")
 }
 
 func TestLSPRefusalsAndServerFailures(t *testing.T) {
@@ -111,28 +111,28 @@ func TestLSPRefusalsAndServerFailures(t *testing.T) {
 		arguments map[string]any
 		want      string
 	}{
-		"no server":        {map[string]any{"action": "symbols", "path": "a.txt"}, "error_code: no_language_server"},
-		"no position":      {map[string]any{"action": "definition", "path": "a.fk"}, "error_code: position_required"},
-		"no column":        {map[string]any{"action": "definition", "path": "a.fk", "line": 1}, "error_code: position_required"},
-		"line too far":     {map[string]any{"action": "hover", "path": "a.fk", "line": 9, "column": 1}, "error_code: line_out_of_range"},
-		"symbol not there": {map[string]any{"action": "hover", "path": "a.fk", "line": 1, "symbol": "two"}, "error_code: symbol_not_on_line"},
-		"column too far":   {map[string]any{"action": "hover", "path": "a.fk", "line": 1, "column": 9}, "error_code: column_out_of_range"},
-		"outside":          {map[string]any{"action": "symbols", "path": filepath.Join(t.TempDir(), "b.fk")}, "error_code: path_outside_workspace"},
+		"no server":        {map[string]any{"action": "symbols", "path": "a.txt"}, `"error":"no_language_server"`},
+		"no position":      {map[string]any{"action": "definition", "path": "a.fk"}, `"error":"position_required"`},
+		"no column":        {map[string]any{"action": "definition", "path": "a.fk", "line": 1}, `"error":"position_required"`},
+		"line too far":     {map[string]any{"action": "hover", "path": "a.fk", "line": 9, "column": 1}, `"error":"line_out_of_range"`},
+		"symbol not there": {map[string]any{"action": "hover", "path": "a.fk", "line": 1, "symbol": "two"}, `"error":"symbol_not_on_line"`},
+		"column too far":   {map[string]any{"action": "hover", "path": "a.fk", "line": 1, "column": 9}, `"error":"column_out_of_range"`},
+		"outside":          {map[string]any{"action": "symbols", "path": filepath.Join(t.TempDir(), "b.fk")}, `"error":"path_outside_workspace"`},
 	} {
 		output := callLSP(t, settings, root, test.arguments)
 		if !strings.Contains(output, test.want) {
 			t.Errorf("%s: missing %q in:\n%s", name, test.want, output)
 		}
 		if name == "no server" {
-			wantAll(t, output, "tools.extension.lsp.servers")
+			wantAll(t, output, `"configured_extensions":[".fk"]`)
 		}
 	}
 	small := settings
 	small.MaxFileBytes = 1
-	wantAll(t, callLSP(t, small, root, map[string]any{"action": "symbols", "path": "a.fk"}), "error_code: size_limit", "tools.extension.lsp.max_file_bytes")
+	wantAll(t, callLSP(t, small, root, map[string]any{"action": "symbols", "path": "a.fk"}), `"error":"size_limit"`, `"max_bytes":1`)
 	// A server that dies reports its stderr; the next call starts a new one.
 	output := callLSP(t, settings, root, map[string]any{"action": "hover", "path": "a.fk", "line": 2, "column": 1})
-	wantAll(t, output, "error_code: server_error", "exited", "fake crashed on purpose")
+	wantAll(t, output, `"error":"server_error"`, "exited", "fake crashed on purpose")
 	_ = os.WriteFile(filepath.Join(root, "a.fk"), []byte("one\nfine\n"), 0o644)
 	output = callLSP(t, settings, root, map[string]any{"action": "hover", "path": "a.fk", "line": 2, "column": 1})
 	wantAll(t, output, "func target() int")
@@ -140,10 +140,10 @@ func TestLSPRefusalsAndServerFailures(t *testing.T) {
 	missing := settings
 	missing.Servers = []sessionfs.NativeLSPServer{{Name: "gone", Command: []string{"jad-no-such-language-server"}, Extensions: []string{".fk"}, LanguageID: "x"}}
 	output = callLSP(t, missing, root, map[string]any{"action": "symbols", "path": "a.fk"})
-	wantAll(t, output, "error_code: server_unavailable", "jad-no-such-language-server")
+	wantAll(t, output, `"error":"server_unavailable"`, "jad-no-such-language-server")
 }
 
-// A server that publishes nothing: the call waits diagnostics_wait_ms, then says so.
+// A server that publishes nothing: the call waits diagnostics_wait_ms before returning.
 func TestLSPDiagnosticsWaitIsBounded(t *testing.T) {
 	t.Cleanup(ShutdownLanguageServers)
 	root := t.TempDir()
@@ -152,7 +152,9 @@ func TestLSPDiagnosticsWaitIsBounded(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(root, "q.fk"), []byte("SILENT\n"), 0o644)
 	started := time.Now()
 	output := callLSP(t, settings, root, map[string]any{"action": "diagnostics", "path": "q.fk"})
-	wantAll(t, output, "0 diagnostics", "published nothing new within 200 ms (setting: tools.extension.lsp.diagnostics_wait_ms)")
+	if output != "{}\n" {
+		t.Fatalf("diagnostics = %q, want empty v2 body", output)
+	}
 	if elapsed := time.Since(started); elapsed < 200*time.Millisecond || elapsed > 5*time.Second {
 		t.Fatalf("waited %v", elapsed)
 	}

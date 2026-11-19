@@ -1,7 +1,6 @@
 package native
 
 import (
-	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -1223,23 +1222,4 @@ func recordsDeepEqual(left, right any) bool {
 	leftCanonical, leftErr := recordsJSONCanonical(recordsValueFromGo(left))
 	rightCanonical, rightErr := recordsJSONCanonical(recordsValueFromGo(right))
 	return leftErr == nil && rightErr == nil && leftCanonical == rightCanonical
-}
-
-func recordsListContentText(result RecordsListResult) (string, error) {
-	pairs := []recordsJSONPair{{key: "items", value: recordsArrayValueFromItems(result.Items)}}
-	if result.NextCursor != "" {
-		pairs = append(pairs, recordsJSONPair{key: "next_cursor", value: recordsValueFromGo(result.NextCursor)})
-	}
-	if len(result.Warnings) > 0 {
-		warnings := make([]*recordsJSONValue, 0, len(result.Warnings))
-		for _, warning := range result.Warnings {
-			warnings = append(warnings, recordsValueFromGo(warning))
-		}
-		pairs = append(pairs, recordsJSONPair{key: "warnings", value: recordsArrayValue(warnings)})
-	}
-	var output bytes.Buffer
-	if err := writeRecordsJSON(&output, recordsObjectValue(pairs), 2, 0); err != nil {
-		return "", err
-	}
-	return output.String(), nil
 }

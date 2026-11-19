@@ -32,9 +32,9 @@ func (s *stubSkillLibrary) Read(_ context.Context, name string) (contentlibrary.
 	return skill, ok, nil
 }
 
-func callToolWithMeta(t *testing.T, catalog *tools.Catalog, format tools.ResultFormat, name, argsJSON string) (string, tools.ToolMeta) {
+func callToolWithMeta(t *testing.T, catalog *tools.Catalog, name, argsJSON string) (string, tools.ToolMeta) {
 	t.Helper()
-	cat := catalog.WithResultFormat(format)
+	cat := catalog
 	raw, meta, err := cat.ExecuteFunctionCallWithMeta(
 		context.Background(),
 		json.RawMessage(`{"type":"function_call","call_id":"call_1","name":`+quoteJSON(name)+`,"arguments":`+quoteJSON(argsJSON)+`}`),
@@ -73,8 +73,8 @@ func TestSkillResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tool.Execute != nil || tool.ExecuteResult == nil {
-		t.Fatalf("skill must use ExecuteResult only: Execute=%v ExecuteResult=%v", tool.Execute != nil, tool.ExecuteResult != nil)
+	if tool.ExecuteResult == nil {
+		t.Fatal("skill must set ExecuteResult")
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
@@ -82,19 +82,7 @@ func TestSkillResultV1AndV2(t *testing.T) {
 	}
 
 	t.Run("read_skill", func(t *testing.T) {
-		v1, meta1 := callToolWithMeta(t, catalog, tools.ResultFormatV1, "skill", `{"name":"alpha"}`)
-		if !meta1.OK || meta1.Status != tools.StatusOK {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		if !strings.Contains(v1, `"summary":"Loaded skill alpha"`) ||
-			!strings.Contains(v1, "name: alpha\n") ||
-			!strings.Contains(v1, "directory: /host/secret/skills/alpha\n") ||
-			!strings.Contains(v1, "content_bytes: 31\n") ||
-			!strings.Contains(v1, "# Alpha\nFull instructions here.") {
-			t.Fatalf("v1 read = %s", v1)
-		}
-
-		v2, meta2 := callToolWithMeta(t, catalog, tools.ResultFormatV2, "skill", `{"name":"alpha"}`)
+		v2, meta2 := callToolWithMeta(t, catalog, "skill", `{"name":"alpha"}`)
 		if !meta2.OK || meta2.Status != tools.StatusOK {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
@@ -116,28 +104,14 @@ func TestSkillResultV1AndV2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, _ := callToolWithMeta(t, shortCat, tools.ResultFormatV1, "skill", `{"name":"alpha"}`)
-		if !strings.Contains(v1, "truncated: true\n") || !strings.Contains(v1, "\n# Alpha\n--- END CONTENT") {
-			t.Fatalf("v1 truncated read = %s", v1)
-		}
-		v2, _ := callToolWithMeta(t, shortCat, tools.ResultFormatV2, "skill", `{"name":"alpha"}`)
+		v2, _ := callToolWithMeta(t, shortCat, "skill", `{"name":"alpha"}`)
 		if v2 != "{\"cut\":true}\n# Alpha" {
 			t.Fatalf("v2 truncated read = %q", v2)
 		}
 	})
 
 	t.Run("list_skills", func(t *testing.T) {
-		v1, meta1 := callToolWithMeta(t, catalog, tools.ResultFormatV1, "skill", `{}`)
-		if !meta1.OK || meta1.Status != tools.StatusOK {
-			t.Fatalf("v1 list meta = %+v", meta1)
-		}
-		if !strings.Contains(v1, `"summary":"2 skills available"`) ||
-			!strings.Contains(v1, "skills: 2\n") ||
-			!strings.Contains(v1, "alpha: First line.\nbeta: Second skill.") {
-			t.Fatalf("v1 list = %s", v1)
-		}
-
-		v2, meta2 := callToolWithMeta(t, catalog, tools.ResultFormatV2, "skill", `{}`)
+		v2, meta2 := callToolWithMeta(t, catalog, "skill", `{}`)
 		if !meta2.OK || meta2.Status != tools.StatusOK {
 			t.Fatalf("v2 list meta = %+v", meta2)
 		}
@@ -155,11 +129,7 @@ func TestSkillResultV1AndV2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, _ := callToolWithMeta(t, shortCat, tools.ResultFormatV1, "skill", `{}`)
-		if !strings.Contains(v1, "truncated: true\n") {
-			t.Fatalf("v1 truncated list = %s", v1)
-		}
-		v2, _ := callToolWithMeta(t, shortCat, tools.ResultFormatV2, "skill", `{}`)
+		v2, _ := callToolWithMeta(t, shortCat, "skill", `{}`)
 		if v2 != "{\"cut\":true}\nalpha: First" {
 			t.Fatalf("v2 truncated list = %q", v2)
 		}
@@ -174,28 +144,14 @@ func TestSkillResultV1AndV2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, meta1 := callToolWithMeta(t, emptyCat, tools.ResultFormatV1, "skill", `{}`)
-		if !meta1.OK || !strings.Contains(v1, `"summary":"No skills are available"`) || !strings.Contains(v1, "skills: 0\n") {
-			t.Fatalf("v1 empty list = %s (meta %+v)", v1, meta1)
-		}
-		v2, meta2 := callToolWithMeta(t, emptyCat, tools.ResultFormatV2, "skill", `{}`)
+		v2, meta2 := callToolWithMeta(t, emptyCat, "skill", `{}`)
 		if !meta2.OK || v2 != "{}\n" {
 			t.Fatalf("v2 empty list = %q (meta %+v)", v2, meta2)
 		}
 	})
 
 	t.Run("skill_not_found_with_available", func(t *testing.T) {
-		v1, meta1 := callToolWithMeta(t, catalog, tools.ResultFormatV1, "skill", `{"name":"missing"}`)
-		if meta1.OK || meta1.Code != "skill_not_found" || meta1.Status != tools.StatusNotFound {
-			t.Fatalf("v1 not found meta = %+v", meta1)
-		}
-		if !strings.Contains(v1, `error_code: skill_not_found`) ||
-			!strings.Contains(v1, "skill: missing\n") ||
-			!strings.Contains(v1, "available: alpha, beta\n") {
-			t.Fatalf("v1 not found = %s", v1)
-		}
-
-		v2, meta2 := callToolWithMeta(t, catalog, tools.ResultFormatV2, "skill", `{"name":"missing"}`)
+		v2, meta2 := callToolWithMeta(t, catalog, "skill", `{"name":"missing"}`)
 		if meta2.OK || meta2.Code != "skill_not_found" || meta2.Status != tools.StatusNotFound {
 			t.Fatalf("v2 not found meta = %+v", meta2)
 		}
@@ -213,11 +169,7 @@ func TestSkillResultV1AndV2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, _ := callToolWithMeta(t, emptyCat, tools.ResultFormatV1, "skill", `{"name":"missing"}`)
-		if !strings.Contains(v1, "available: none\n") {
-			t.Fatalf("v1 empty not found = %s", v1)
-		}
-		v2, meta2 := callToolWithMeta(t, emptyCat, tools.ResultFormatV2, "skill", `{"name":"missing"}`)
+		v2, meta2 := callToolWithMeta(t, emptyCat, "skill", `{"name":"missing"}`)
 		if meta2.OK || meta2.Code != "skill_not_found" || v2 != `{"error":"skill_not_found"}`+"\n" {
 			t.Fatalf("v2 empty not found = %s (meta %+v)", v2, meta2)
 		}
@@ -235,14 +187,7 @@ func TestSkillResultV1AndV2(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v1, meta1 := callToolWithMeta(t, ambCat, tools.ResultFormatV1, "skill", `{"name":"dup"}`)
-		if meta1.OK || meta1.Code != "skill_ambiguous" || meta1.Status != tools.StatusInvalidInput {
-			t.Fatalf("v1 ambiguous meta = %+v", meta1)
-		}
-		if !strings.Contains(v1, `error_code: skill_ambiguous`) || !strings.Contains(v1, "skill dup exists in both global and workspace libraries") {
-			t.Fatalf("v1 ambiguous = %s", v1)
-		}
-		v2, meta2 := callToolWithMeta(t, ambCat, tools.ResultFormatV2, "skill", `{"name":"dup"}`)
+		v2, meta2 := callToolWithMeta(t, ambCat, "skill", `{"name":"dup"}`)
 		if meta2.OK || meta2.Code != "skill_ambiguous" || meta2.Status != tools.StatusInvalidInput {
 			t.Fatalf("v2 ambiguous meta = %+v", meta2)
 		}

@@ -27,7 +27,7 @@ type normalizeProbe struct {
 func newNormalizeProbe(t *testing.T, tool tools.Tool) *normalizeProbe {
 	t.Helper()
 	probe := &normalizeProbe{name: tool.Definition.Name}
-	tool.Execute, tool.ExecuteOutput = nil, nil
+	tool.ExecuteOutput = nil
 	tool.Delegate, tool.DelegateRuns = nil, nil
 	tool.Refused = nil
 	tool.ExecuteResult = func(_ context.Context, arguments map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
@@ -324,17 +324,11 @@ func toolMeta(t *testing.T, tool tools.Tool, execution tools.ExecutionContext, a
 
 func toolCall(t *testing.T, tool tools.Tool, execution tools.ExecutionContext, arguments string) (string, *tools.ToolMeta) {
 	t.Helper()
-	return toolCallIn(t, tool, tools.ResultFormatV2, execution, arguments)
-}
-
-// toolCallIn is toolCall under the given result format.
-func toolCallIn(t *testing.T, tool tools.Tool, format tools.ResultFormat, execution tools.ExecutionContext, arguments string) (string, *tools.ToolMeta) {
-	t.Helper()
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return catalogCall(t, catalog.WithResultFormat(format), tool.Definition.Name, execution, arguments)
+	return catalogCall(t, catalog, tool.Definition.Name, execution, arguments)
 }
 
 // catalogCall runs one call of the named tool through catalog and answers the output text and meta.
@@ -634,31 +628,23 @@ func TestCodeContextReportsIgnoredArguments(t *testing.T) {
 		line, _, _ := strings.Cut(output, "\n")
 		return line
 	}
-	out, meta := toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"read","task":"T-1","path":"zz.go","items":[{"path":"a.go","start":1,"end":1,"description":"one"}]}`)
+	out, meta := toolCall(t, tool, execution, `{"action":"read","task":"T-1","path":"zz.go","items":[{"path":"a.go","start":1,"end":1,"description":"one"}]}`)
 	if meta == nil || !meta.OK || !strings.Contains(head(out), `"ignored":["path"]`) {
 		t.Fatalf("v2 read with items over path: meta = %+v, output:\n%s", meta, out)
 	}
-	out, meta = toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"list","task":"T-1","path":"a.go","start":"2"}`)
+	out, meta = toolCall(t, tool, execution, `{"action":"list","task":"T-1","path":"a.go","start":"2"}`)
 	if meta == nil || !meta.OK || !strings.Contains(head(out), `"ignored":["path","start"]`) || strings.Count(out, `"ignored"`) != 1 {
 		t.Fatalf("v2 list with path and start: meta = %+v, output:\n%s", meta, out)
 	}
-	v2List, _ := toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"list","task":"T-1"}`)
+	v2List, _ := toolCall(t, tool, execution, `{"action":"list","task":"T-1"}`)
 	if strings.Contains(v2List, "ignored") {
 		t.Fatalf("v2 list without ignored keys reports some:\n%s", v2List)
 	}
-	v1Plain, _ := toolCallIn(t, tool, tools.ResultFormatV1, execution, `{"action":"list","task":"T-1"}`)
-	v1Ignored, meta := toolCallIn(t, tool, tools.ResultFormatV1, execution, `{"action":"list","task":"T-1","path":"a.go","start":"2"}`)
-	if meta == nil || !meta.OK || strings.Contains(v1Ignored, "ignored") || codeContextTokenPattern.ReplaceAllString(v1Ignored, "T") != codeContextTokenPattern.ReplaceAllString(v1Plain, "T") {
-		t.Fatalf("v1 list with ignored keys differs from the plain list:\n%s\n---\n%s", v1Ignored, v1Plain)
-	}
-	out, meta = toolCallIn(t, tool, tools.ResultFormatV2, execution, `{"action":"list","task":"T-1","task_description":"x","path":"a.go"}`)
+	out, meta = toolCall(t, tool, execution, `{"action":"list","task":"T-1","task_description":"x","path":"a.go"}`)
 	if meta == nil || meta.OK || meta.Code != "invalid_field" || strings.Contains(out, "ignored") {
 		t.Fatalf("list with task_description: meta = %+v, output:\n%s", meta, out)
 	}
 }
-
-// codeContextTokenPattern matches the random content token of a v1 envelope.
-var codeContextTokenPattern = regexp.MustCompile(`token=r_[A-Za-z0-9_-]+|r_[A-Za-z0-9_-]{22}`)
 
 // §10.1: the smallest valid call of each tool runs through a real catalog and succeeds.
 func TestSmallestValidCallsSucceed(t *testing.T) {
@@ -736,7 +722,7 @@ func TestSmallestValidCallsSucceed(t *testing.T) {
 		catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), &fakeLauncher{}, readOnlyTool("read"))
 		execution := tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey}
 		for _, arguments := range []string{`{}`, `{"task":"look"}`} {
-			out, meta := catalogCall(t, catalog.WithResultFormat(tools.ResultFormatV2), "subagent", execution, arguments)
+			out, meta := catalogCall(t, catalog, "subagent", execution, arguments)
 			ok(t, "subagent "+arguments, out, meta)
 		}
 	})
@@ -748,7 +734,7 @@ func TestSmallestValidCallsSucceed(t *testing.T) {
 	})
 	t.Run("load_tool", func(t *testing.T) {
 		f := newBatchFixture(t, 0, 16, sessionfs.HooksSettings{})
-		out, meta := catalogCall(t, f.catalog.WithResultFormat(tools.ResultFormatV2), "load_tool", tools.ExecutionContext{}, `{}`)
+		out, meta := catalogCall(t, f.catalog, "load_tool", tools.ExecutionContext{}, `{}`)
 		ok(t, "load_tool{}", out, meta)
 		if !strings.Contains(out, "peek") {
 			t.Fatalf("load_tool{} lists no lazy tool:\n%s", out)

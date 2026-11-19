@@ -42,7 +42,6 @@ func (f *fakeRunMCP) load(_ context.Context, request RunMCPRequest) (RunMCPServe
 		servers = []string{"zvec"}
 	}
 	tool := withExecutors(f.t, mcpStub(f.t, "zvec", "search"))[0]
-	tool.Execute = nil
 	tool.ExecuteOutput = func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
 		return json.RawMessage(`"run-start-` + string(rune('0'+number)) + `"`), nil
 	}
@@ -260,7 +259,7 @@ func TestResumedIsolatedRunStartsFreshMCPServers(t *testing.T) {
 	}}
 	settings := writeSettings(mcpAgent(isolatedAgent("fixer")))
 	settings.StorageDir = t.TempDir()
-	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load).WithResultFormat(tools.ResultFormatV2)
+	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load)
 	first := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"one","block_ms":3000}`)
 	run := runIDOf(t, first)
 	second := worktreeCall(t, catalog, repo, `{"resume":"`+run+`","task":"two","block_ms":3000}`)

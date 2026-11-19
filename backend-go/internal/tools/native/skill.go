@@ -199,41 +199,21 @@ func executeNativeSkill(ctx context.Context, arguments map[string]any, settings 
 	}
 
 	text, cut := cutUTF8(found.Asset.Content, settings.MaxBytes)
-	information := []tools.Information{
-		{Key: "name", Value: found.Asset.Name},
-		// Relative files the skill mentions resolve against this directory.
-		{Key: "directory", Value: found.Directory},
-		{Key: "content_bytes", Value: len(found.Asset.Content)},
-	}
 	var head []tools.Information
 	if cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
 		head = []tools.Information{{Key: "cut", Value: true}}
-	}
-	v1 := tools.ResultOptions{
-		Status:      tools.StatusOK,
-		Summary:     "Loaded skill " + found.Asset.Name,
-		Information: information,
-		Content:     &tools.Content{Encoding: "utf8", Text: text},
 	}
 	return tools.Result{
 		Head: head,
 		Body: text,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1,
 	}, nil
 }
 
 func renderSkillList(skills []contentlibrary.Asset, maxBytes int64) tools.Result {
 	if len(skills) == 0 {
-		v1 := tools.ResultOptions{
-			Status:      tools.StatusOK,
-			Summary:     "No skills are available",
-			Information: []tools.Information{{Key: "skills", Value: 0}},
-		}
 		return tools.Result{
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			V1:   &v1,
 		}
 	}
 	lines := make([]string, 0, len(skills))
@@ -241,26 +221,13 @@ func renderSkillList(skills []contentlibrary.Asset, maxBytes int64) tools.Result
 		lines = append(lines, skill.Name+": "+oneLine(skill.Description))
 	}
 	text, cut := cutUTF8(strings.Join(lines, "\n"), maxBytes)
-	plural := "s"
-	if len(skills) == 1 {
-		plural = ""
-	}
-	information := []tools.Information{{Key: "skills", Value: len(skills)}}
 	var head []tools.Information
 	if cut {
-		information = append(information, tools.Information{Key: "truncated", Value: true})
 		head = []tools.Information{{Key: "cut", Value: true}}
-	}
-	v1 := tools.ResultOptions{
-		Status:      tools.StatusOK,
-		Summary:     fmt.Sprintf("%d skill%s available", len(skills), plural),
-		Information: information,
-		Content:     &tools.Content{Encoding: "utf8", Text: text},
 	}
 	return tools.Result{
 		Head: head,
 		Body: text,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1,
 	}
 }

@@ -49,7 +49,7 @@ func TestBuildCatalogOmitsToolSmithWhenItIsNotConfigured(t *testing.T) {
 	if len(catalog.Definitions()) != 0 {
 		t.Fatalf("an unconfigured catalog exposes %v", catalog.Definitions())
 	}
-	output := executeCatalogCall(t, catalog.WithResultFormat(tools.ResultFormatV2), "tool_smith", `{}`)
+	output := executeCatalogCall(t, catalog, "tool_smith", `{}`)
 	if code, _ := v2Error(t, output); code != "unknown_tool" {
 		t.Fatalf("an unconfigured tool_smith call = %s", output)
 	}
@@ -114,7 +114,7 @@ func TestToolSmithCatalogListFailsWithoutFunctionsDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output := executeCatalogCall(t, catalog.WithResultFormat(tools.ResultFormatV2), "tool_smith", `{}`)
+	output := executeCatalogCall(t, catalog, "tool_smith", `{}`)
 	if code, _ := v2Error(t, output); code != "list_failed" {
 		t.Errorf("tool_smith list = %s", output)
 	}

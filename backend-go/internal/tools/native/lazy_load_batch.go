@@ -58,7 +58,7 @@ func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, argument
 		runs[index] = prepareLazyRun(set, target, execution)
 	}
 	executeLazyRuns(ctx, runs, execution)
-	output, err := combineLazyRuns(runs, execution.ResultFormat)
+	output, err := combineLazyRuns(runs)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func failedRunOutput(execution tools.ExecutionContext, run *lazyRun) (json.RawMe
 // renderBatchRefusal is the output and metadata of a batch item that was refused or failed
 // before it produced output of its own, in the call's format.
 func renderBatchRefusal(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, *tools.ToolMeta) {
-	text, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	text, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		return json.RawMessage(`""`), &res.Meta
 	}
@@ -220,10 +220,10 @@ func refusalOutput(text string) json.RawMessage {
 }
 
 // combineLazyRuns is the output of the call: every item's output in the order sent, each under
-// the heading "--- run N of M: <tool> ---" (v1) or "== N <tool>" under the head {} (v2). When every output is text the result is one text;
+// the heading "== N <tool>" under the head {}. When every output is text the result is one text;
 // when any is a content array (images, files) the result is one content array in which a heading
 // text part precedes each item's parts, the parts passed through byte for byte.
-func combineLazyRuns(runs []lazyRun, format tools.ResultFormat) (json.RawMessage, error) {
+func combineLazyRuns(runs []lazyRun) (json.RawMessage, error) {
 	texts := make([]string, len(runs))
 	allText := true
 	for index, run := range runs {
@@ -234,26 +234,18 @@ func combineLazyRuns(runs []lazyRun, format tools.ResultFormat) (json.RawMessage
 	}
 	headings := make([]string, len(runs))
 	for index, run := range runs {
-		if format == tools.ResultFormatV2 {
-			headings[index] = "== " + strconv.Itoa(index+1) + " " + run.target
-			continue
-		}
-		headings[index] = "--- run " + strconv.Itoa(index+1) + " of " + strconv.Itoa(len(runs)) + ": " + run.target + " ---"
+		headings[index] = "== " + strconv.Itoa(index+1) + " " + run.target
 	}
 	if allText {
 		sections := make([]string, len(runs))
 		for index := range runs {
 			sections[index] = headings[index] + "\n" + texts[index]
 		}
-		joined := strings.Join(sections, "\n\n")
-		if format == tools.ResultFormatV2 {
-			rendered, err := tools.Render(tools.ResultFormatV2, "", tools.Result{Body: joined})
-			if err != nil {
-				return nil, err
-			}
-			joined = rendered
+		rendered, err := tools.Render(tools.ResultFormatV2, "", tools.Result{Body: strings.Join(sections, "\n\n")})
+		if err != nil {
+			return nil, err
 		}
-		return tools.MarshalJSON(joined)
+		return tools.MarshalJSON(rendered)
 	}
 	parts := make([]json.RawMessage, 0, 2*len(runs))
 	for index, run := range runs {

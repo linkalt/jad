@@ -65,39 +65,21 @@ func (f skillFixture) run(t *testing.T, arguments string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV1, "call_1", res)
+	output, err := tools.Render(tools.ResultFormatV2, "call_1", res)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return output
 }
 
-func skillStatus(t *testing.T, output string) string {
+func skillHead(t *testing.T, output string) map[string]any {
 	t.Helper()
-	var header struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal([]byte(strings.SplitN(output, "\n", 2)[0]), &header); err != nil {
-		t.Fatalf("result header: %v\n%s", err, output)
-	}
-	return header.Status
+	return v2HeadOf(t, output)
 }
 
-func skillFields(output string) map[string]string {
-	fields := map[string]string{}
-	inInformation := false
-	for _, line := range strings.Split(output, "\n") {
-		switch {
-		case line == "--- INFORMATION ---":
-			inInformation = true
-		case line == "" && inInformation:
-			return fields
-		case inInformation:
-			key, value, _ := strings.Cut(line, ": ")
-			fields[key] = value
-		}
-	}
-	return fields
+func skillBody(output string) string {
+	_, body, _ := strings.Cut(output, "\n")
+	return body
 }
 
 func TestSkillToolListsSkillsWithDescriptions(t *testing.T) {
@@ -105,10 +87,10 @@ func TestSkillToolListsSkillsWithDescriptions(t *testing.T) {
 	addSkill(t, f.first, "summarize", "Summarize a document.", "Body one.")
 	addSkill(t, f.first, "agent-tool-design", "Design tools for agents.", "Body two.")
 	output := f.run(t, `{}`)
-	if skillStatus(t, output) != "ok" || skillFields(output)["skills"] != "2" {
+	if len(skillHead(t, output)) != 0 {
 		t.Fatalf("list output = %s", output)
 	}
-	if !strings.Contains(output, "agent-tool-design: Design tools for agents.\nsummarize: Summarize a document.") {
+	if skillBody(output) != "agent-tool-design: Design tools for agents.\nsummarize: Summarize a document." {
 		t.Fatalf("skills are not listed by name with their descriptions:\n%s", output)
 	}
 }
@@ -116,7 +98,7 @@ func TestSkillToolListsSkillsWithDescriptions(t *testing.T) {
 func TestSkillToolEmptyListIsNotAnError(t *testing.T) {
 	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
 	output := f.run(t, `{}`)
-	if skillStatus(t, output) != "ok" || skillFields(output)["skills"] != "0" || strings.Contains(output, "--- CONTENT") {
+	if output != "{}\n" {
 		t.Fatalf("empty list output = %s", output)
 	}
 }
@@ -125,8 +107,7 @@ func TestSkillToolReturnsInstructionsWithoutFrontmatter(t *testing.T) {
 	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
 	addSkill(t, f.first, "summarize", "Summarize a document.", "# Summarize\n\nKeep it short.")
 	output := f.run(t, `{"name":"summarize"}`)
-	fields := skillFields(output)
-	if skillStatus(t, output) != "ok" || fields["name"] != "summarize" || fields["directory"] != filepath.Join(f.first, "summarize") {
+	if len(skillHead(t, output)) != 0 {
 		t.Fatalf("load output = %s", output)
 	}
 	if !strings.Contains(output, "# Summarize\n\nKeep it short.") || strings.Contains(output, "description: Summarize a document.") {
@@ -140,7 +121,7 @@ func TestSkillToolAcceptsHarmlessNameVariants(t *testing.T) {
 	for _, variant := range []string{"Agent_Tool_Design", "  agent tool design  ", "AGENT-TOOL-DESIGN"} {
 		encoded, _ := json.Marshal(map[string]string{"name": variant})
 		output := f.run(t, string(encoded))
-		if skillStatus(t, output) != "ok" || skillFields(output)["name"] != "agent-tool-design" {
+		if len(skillHead(t, output)) != 0 || skillBody(output) != "Body." {
 			t.Fatalf("variant %q did not load the skill:\n%s", variant, output)
 		}
 	}
@@ -160,16 +141,18 @@ func TestSkillToolUnknownNameListsValidNames(t *testing.T) {
 	addSkill(t, f.first, "summarize", "Summarize.", "Body.")
 	addSkill(t, f.first, "review", "Review.", "Body.")
 	output := f.run(t, `{"name":"summarise"}`)
-	fields := skillFields(output)
-	if skillStatus(t, output) != "not_found" || fields["error_code"] != "skill_not_found" || fields["available"] != "review, summarize" || fields["skill"] != "summarise" {
+	head := skillHead(t, output)
+	if head["error"] != "skill_not_found" {
 		t.Fatalf("not-found output = %s", output)
 	}
-	if !strings.Contains(output, `"summary":"Skill summarise was not found"`) {
-		t.Fatalf("summary = %s", output)
+	fix, _ := head["fix"].(map[string]any)
+	oneOf, _ := fix["one_of"].([]any)
+	if len(oneOf) != 2 || oneOf[0] != "review" || oneOf[1] != "summarize" {
+		t.Fatalf("fix = %v", head["fix"])
 	}
 	empty := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
-	if got := skillFields(empty.run(t, `{"name":"x"}`))["available"]; got != "none" {
-		t.Fatalf("available with no skills = %q, want none", got)
+	if head := skillHead(t, empty.run(t, `{"name":"x"}`)); head["error"] != "skill_not_found" || head["fix"] != nil {
+		t.Fatalf("empty not-found head = %v", head)
 	}
 }
 
@@ -183,7 +166,7 @@ func TestSkillToolEarlierDirectoryWins(t *testing.T) {
 		t.Fatalf("the later directory won:\n%s", loaded)
 	}
 	listed := f.run(t, `{}`)
-	if skillFields(listed)["skills"] != "2" || !strings.Contains(listed, "summarize: From project.") || strings.Contains(listed, "From shared.") {
+	if !strings.Contains(listed, "only-shared: Only shared.") || !strings.Contains(listed, "summarize: From project.") || strings.Contains(listed, "From shared.") {
 		t.Fatalf("list output = %s", listed)
 	}
 }
@@ -191,12 +174,12 @@ func TestSkillToolEarlierDirectoryWins(t *testing.T) {
 func TestSkillToolHidesSkillWhoseFolderDoesNotMatchItsName(t *testing.T) {
 	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
 	addSkill(t, f.first, "real-name", "Mismatched.", "Hidden body.", "other-folder")
-	if got := skillFields(f.run(t, `{}`))["skills"]; got != "0" {
+	if got := f.run(t, `{}`); got != "{}\n" {
 		t.Fatalf("mismatched skill was listed: %s", got)
 	}
 	for _, name := range []string{"real-name", "other-folder"} {
-		if status := skillStatus(t, f.run(t, `{"name":"`+name+`"}`)); status != "not_found" {
-			t.Fatalf("name %q status = %s, want not_found", name, status)
+		if head := skillHead(t, f.run(t, `{"name":"`+name+`"}`)); head["error"] != "skill_not_found" {
+			t.Fatalf("name %q head = %v, want skill_not_found", name, head)
 		}
 	}
 }
@@ -208,15 +191,15 @@ func TestSkillToolNameCannotLeaveTheSkillDirectories(t *testing.T) {
 	for _, name := range []string{"../outside", "..", "inside/../../outside", "/etc/passwd"} {
 		encoded, _ := json.Marshal(map[string]string{"name": name})
 		output := f.run(t, string(encoded))
-		if skillStatus(t, output) != "not_found" || strings.Contains(output, "Secret body.") {
+		if head := skillHead(t, output); head["error"] != "skill_not_found" || strings.Contains(output, "Secret body.") {
 			t.Fatalf("name %q reached outside the skill directories:\n%s", name, output)
 		}
 	}
 	// A name over the 64-unit limit is refused without touching the disk.
 	long := strings.Repeat("a", 65)
 	addSkill(t, f.first, long, "Too long.", "Body.")
-	if status := skillStatus(t, f.run(t, `{"name":"`+long+`"}`)); status != "not_found" {
-		t.Fatalf("a 65-character name status = %s, want not_found", status)
+	if head := skillHead(t, f.run(t, `{"name":"`+long+`"}`)); head["error"] != "skill_not_found" {
+		t.Fatalf("a 65-character name head = %v, want skill_not_found", head)
 	}
 }
 
@@ -225,11 +208,10 @@ func TestSkillToolCutsAtMaxBytesOnACharacterBoundary(t *testing.T) {
 	// Each "é" is two bytes, so a cut at 11 bytes would land inside a character.
 	addSkill(t, f.first, "long", "Long.", strings.Repeat("é", 13))
 	output := f.run(t, `{"name":"long"}`)
-	fields := skillFields(output)
-	if skillStatus(t, output) != "ok" || fields["truncated"] != "true" || fields["content_bytes"] != "26" {
+	if head := skillHead(t, output); head["cut"] != true {
 		t.Fatalf("cut output = %s", output)
 	}
-	if !strings.Contains(output, strings.Repeat("é", 5)+"\n") || strings.Contains(output, strings.Repeat("é", 6)) || strings.Contains(output, "\ufffd") {
+	if skillBody(output) != strings.Repeat("é", 5) || strings.Contains(output, "\ufffd") {
 		t.Fatalf("the cut did not land on a character boundary:\n%s", output)
 	}
 }
@@ -237,8 +219,8 @@ func TestSkillToolCutsAtMaxBytesOnACharacterBoundary(t *testing.T) {
 func TestSkillToolWholeSkillWithinMaxBytesHasNoTruncationMarker(t *testing.T) {
 	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 1000})
 	addSkill(t, f.first, "short", "Short.", "Short body.")
-	if _, exists := skillFields(f.run(t, `{"name":"short"}`))["truncated"]; exists {
-		t.Fatal("a skill within max_bytes was marked truncated")
+	if _, exists := skillHead(t, f.run(t, `{"name":"short"}`))["cut"]; exists {
+		t.Fatal("a skill within max_bytes was marked cut")
 	}
 }
 
@@ -247,8 +229,7 @@ func TestSkillToolCutsTheListToo(t *testing.T) {
 	addSkill(t, f.first, "alpha", "A long enough description.", "Body.")
 	addSkill(t, f.first, "beta", "Another description.", "Body.")
 	output := f.run(t, `{}`)
-	fields := skillFields(output)
-	if fields["skills"] != "2" || fields["truncated"] != "true" {
+	if head := skillHead(t, output); head["cut"] != true {
 		t.Fatalf("list cut output = %s", output)
 	}
 }
@@ -262,7 +243,7 @@ func TestSkillToolListCollapsesDescriptionWhitespace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.first, "folded", "SKILL.md"), []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output := f.run(t, `{}`); !strings.Contains(output, "folded: line one line two\n") {
+	if output := f.run(t, `{}`); skillBody(output) != "folded: line one line two" {
 		t.Fatalf("description whitespace was not collapsed:\n%s", output)
 	}
 }
@@ -271,18 +252,18 @@ func TestSkillToolRereadsDirectoriesOnEveryCall(t *testing.T) {
 	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
 	addSkill(t, f.first, "one", "First.", "Body.")
 	addSkill(t, f.second, "two", "Second.", "Body.")
-	if got := skillFields(f.run(t, `{}`))["skills"]; got != "2" {
+	if got := f.run(t, `{}`); !strings.Contains(got, "one: First.") || !strings.Contains(got, "two: Second.") {
 		t.Fatalf("skills before the edit = %s", got)
 	}
 	if err := os.RemoveAll(filepath.Join(f.first, "one")); err != nil {
 		t.Fatal(err)
 	}
 	addSkill(t, f.second, "three", "Third.", "Body.")
-	if got := skillFields(f.run(t, `{}`))["skills"]; got != "2" {
+	if got := f.run(t, `{}`); strings.Contains(got, "one:") || !strings.Contains(got, "two: Second.") || !strings.Contains(got, "three: Third.") {
 		t.Fatalf("skills after the edit = %s", got)
 	}
-	if status := skillStatus(t, f.run(t, `{"name":"one"}`)); status != "not_found" {
-		t.Fatalf("a removed skill is still served: %s", status)
+	if head := skillHead(t, f.run(t, `{"name":"one"}`)); head["error"] != "skill_not_found" {
+		t.Fatalf("a removed skill is still served: %v", head)
 	}
 }
 
@@ -297,8 +278,8 @@ func TestSkillToolDefaultsToTheEmbeddedDirectoryOfTheGlobalFolder(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV1, "call_1", res)
-	if err != nil || skillFields(output)["skills"] != "1" {
+	output, err := tools.Render(tools.ResultFormatV2, "call_1", res)
+	if err != nil || !strings.Contains(output, "default-dir: In the default directory.") {
 		t.Fatalf("output = %s (err %v)", output, err)
 	}
 }
@@ -308,12 +289,12 @@ func TestSkillToolSkipsSkillsOverTheAssetSizeLimit(t *testing.T) {
 	addSkill(t, f.first, "small", "Fits.", "Body.")
 	addSkill(t, f.first, "big", "Too large.", strings.Repeat("x", 1<<20))
 	output := f.run(t, `{}`)
-	if skillFields(output)["skills"] != "1" || strings.Contains(output, "big") {
+	if !strings.Contains(output, "small: Fits.") || strings.Contains(output, "big") {
 		t.Fatalf("list does not hide the oversized skill: %s", output)
 	}
 	output = f.run(t, `{"name":"big"}`)
-	if skillStatus(t, output) != "not_found" {
-		t.Fatalf("Read of the oversized skill = %s, want not_found", output)
+	if head := skillHead(t, output); head["error"] != "skill_not_found" {
+		t.Fatalf("Read of the oversized skill = %s, want skill_not_found", output)
 	}
 }
 
@@ -329,12 +310,13 @@ func TestSkillToolSchemaTakesOneOptionalNameOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A §13.1 pure-v1 file: the v1 refusal text stays asserted until it is retired in P5.
-	catalog = catalog.WithResultFormat(tools.ResultFormatV1)
-	for _, arguments := range []string{`{"name":"x","extra":true}`, `{"name":7}`} {
-		output := executeCatalogCall(t, catalog, "skill", arguments)
-		if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, `example_operation: {"name":"agent-tool-design-guidelines"}`) {
-			t.Fatalf("arguments %s were accepted or lack the example:\n%s", arguments, output)
+	for _, tc := range []struct{ arguments, want string }{
+		{`{"name":"x","extra":true}`, `"allowed":["name"]`},
+		{`{"name":7}`, `name: got 7; want string`},
+	} {
+		output := executeCatalogCall(t, catalog, "skill", tc.arguments)
+		if !strings.Contains(output, `"error":"validation_failed"`) || !strings.Contains(output, tc.want) {
+			t.Fatalf("arguments %s were accepted or lack %q:\n%s", tc.arguments, tc.want, output)
 		}
 	}
 }

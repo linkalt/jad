@@ -17,7 +17,7 @@ func closureOf(tool tools.Tool) uintptr {
 		execute := tool.ExecuteOutput
 		return *(*uintptr)(unsafe.Pointer(&execute))
 	}
-	execute := tool.Execute
+	execute := tool.ExecuteResult
 	return *(*uintptr)(unsafe.Pointer(&execute))
 }
 

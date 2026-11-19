@@ -39,7 +39,6 @@ func callV2Meta(t *testing.T, settings sessionfs.NativeProfileMessageSettings, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	arguments, _ := json.Marshal(map[string]string{"profile": profile, "message": "hi"})
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_1", "name": "profile_message", "arguments": string(arguments)})
 	raw, meta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(), call, tools.ExecutionContext{SessionKey: "release\x00dev/coder"})

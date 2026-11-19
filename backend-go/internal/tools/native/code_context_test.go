@@ -61,7 +61,6 @@ func newCodeContextFixtureAt(t *testing.T, root, storage string, mutate func(*se
 	if err != nil {
 		t.Fatalf("BuildCatalog: %v", err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	return &codeContextFixture{t: t, root: root, catalog: catalog, execution: tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00executor"}}
 }
 
@@ -355,8 +354,8 @@ func TestCodeContextHonorsItsPathRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV1, f.execution.CallID, res)
-	if err != nil || !strings.Contains(output, "error_code: path_denied") {
+	output, err := tools.Render(tools.ResultFormatV2, f.execution.CallID, res)
+	if err != nil || ccCode(t, output) != "path_denied" {
 		t.Fatalf("denied path = %s, %v", output, err)
 	}
 }
@@ -374,20 +373,20 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 		t.Fatal(err)
 	}
 	gotRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "get", "task": "T-8"}, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00jad/reviewer0", AgentName: "checker"})
-	got, _ := tools.Render(tools.ResultFormatV1, "", gotRes)
+	got, _ := tools.Render(tools.ResultFormatV2, "", gotRes)
 	if !strings.Contains(got, "s1\ns2\n") {
 		t.Fatalf("shared get = %s", got)
 	}
 	listedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
-	listed, _ := tools.Render(tools.ResultFormatV1, "", listedRes)
+	listed, _ := tools.Render(tools.ResultFormatV2, "", listedRes)
 	if !strings.Contains(listed, "T-8: 1 entries, generation 1, by jad/reviewer, ") {
 		t.Fatalf("the task list does not name the profile that wrote it = %s", listed)
 	}
 	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "id": json.Number("1")}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
-	updated, _ := tools.Render(tools.ResultFormatV1, "", updatedRes)
+	updated, _ := tools.Render(tools.ResultFormatV2, "", updatedRes)
 	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
-	listed, _ = tools.Render(tools.ResultFormatV1, "", listedRes)
-	if !strings.Contains(updated, "#1 updated") || !strings.Contains(listed, "T-8: 1 entries, generation 2, by checker, ") {
+	listed, _ = tools.Render(tools.ResultFormatV2, "", listedRes)
+	if !strings.Contains(updated, "updated #1") || !strings.Contains(listed, "T-8: 1 entries, generation 2, by checker, ") {
 		t.Fatalf("update by a sub-agent = %s\n%s", updated, listed)
 	}
 }

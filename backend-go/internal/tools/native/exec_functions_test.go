@@ -244,7 +244,7 @@ func TestExecListingOfATooLargeHelperIsMalformed(t *testing.T) {
 }
 
 func TestExecHelperCallsRunThroughAHandleAndStopKillsTheHelper(t *testing.T) {
-	f := newExecAsyncFixture(t).v2()
+	f := newExecAsyncFixture(t)
 	helperDir := filepath.Join(f.root, ".jad", "exec", "bash")
 	if err := os.MkdirAll(helperDir, 0o755); err != nil {
 		t.Fatal(err)

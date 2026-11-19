@@ -49,7 +49,6 @@ func TestSubagentRequestCarriesTheCallersContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	execution := callerScope(&tools.Environment{Sandbox: session})
 	ctx := WithRemoteCaller(context.Background(), "remote:token-1")
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "c", "name": "subagent", "arguments": `{"agent":"fixer","task":"x","sandbox":"reader","model":"openai/a"}`})

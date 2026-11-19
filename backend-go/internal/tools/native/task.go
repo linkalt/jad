@@ -373,26 +373,14 @@ func executeNativeTask(
 	}
 	switch op.Action {
 	case taskActionList:
-		return renderTaskList(execution.CallID, result.List, op.Filter, call.detail, arguments["limit"] != nil, settings), nil
-	case taskActionAdd:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task added"), nil
-	case taskActionGet:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task retrieved"), nil
+		return renderTaskList(result.List, op.Filter, call.detail, arguments["limit"] != nil, settings), nil
 	case taskActionDelete:
 		return tools.Result{
 			Head: []tools.Information{{Key: "id", Value: op.ID}},
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			V1: &tools.ResultOptions{
-				ID:          execution.CallID,
-				Status:      tools.StatusOK,
-				Summary:     "Task deleted",
-				Information: []tools.Information{{Key: "action", Value: string(op.Action)}, {Key: "task_id", Value: op.ID}},
-			},
 		}, nil
-	case taskActionDone:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task completed"), nil
 	default:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task updated"), nil
+		return renderTask(execution.CallID, op.Action, result.Task), nil
 	}
 }
 
@@ -585,27 +573,6 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 	return fail("invalid_action", "Task action is invalid")
 }
 
-// taskListLine is the line a task has in a list: id, status, priority and title, then
-// its tags and its documents. detail names the documents instead of counting them and
-// adds the update time.
-func taskListLine(task TaskRecord, detail bool) string {
-	line := fmt.Sprintf("%s | %s | %s | %s", task.ID, task.Status, task.Priority, task.Title)
-	if len(task.Tags) > 0 {
-		line += " | tags: " + strings.Join(task.Tags, ",")
-	}
-	if len(task.Documents) > 0 {
-		if detail {
-			line += " | documents: " + strings.Join(task.Documents, ",")
-		} else {
-			line += fmt.Sprintf(" | documents: %d", len(task.Documents))
-		}
-	}
-	if detail {
-		line += " | updated: " + task.UpdatedAt
-	}
-	return line
-}
-
 // taskListLineV2 formats one task line for v2 list output.
 func taskListLineV2(task TaskRecord, detail bool) string {
 	var b strings.Builder
@@ -634,31 +601,8 @@ func taskListLineV2(task TaskRecord, detail bool) string {
 // offset of the next page (v2: as a page cursor). The first line is always shown, even when it
 // alone is over the budget, so next_offset / next.cursor always moves past it and paging cannot
 // stall.
-func renderTaskList(callID string, listed TaskListResult, filter TaskListFilter, detail, hasLimit bool, settings sessionfs.NativeTaskSettings) tools.Result {
+func renderTaskList(listed TaskListResult, filter TaskListFilter, detail, hasLimit bool, settings sessionfs.NativeTaskSettings) tools.Result {
 	offset := filter.Offset
-	v1Lines := make([]string, 0, len(listed.Tasks))
-	v1Bytes := 0
-	for _, task := range listed.Tasks {
-		line := taskListLine(task, detail)
-		nextBytes := v1Bytes + len(line)
-		if len(v1Lines) > 0 {
-			nextBytes++
-		}
-		if len(v1Lines) > 0 && int64(nextBytes) > settings.MaxListBytes {
-			break
-		}
-		v1Lines = append(v1Lines, line)
-		v1Bytes = nextBytes
-	}
-	information := []tools.Information{{Key: "action", Value: "list"}, {Key: "count", Value: len(v1Lines)}, {Key: "total", Value: listed.Total}}
-	if offset+len(v1Lines) < listed.Total {
-		information = append(information, tools.Information{Key: "has_more", Value: true}, tools.Information{Key: "next_offset", Value: offset + len(v1Lines)})
-	}
-	v1Opts := tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: fmt.Sprintf("%d task%s listed", len(v1Lines), pluralSuffix(len(v1Lines))), Information: information}
-	if len(v1Lines) > 0 {
-		v1Opts.Content = &tools.Content{Encoding: "utf8", Text: strings.Join(v1Lines, "\n")}
-	}
-
 	v2Lines := make([]string, 0, len(listed.Tasks))
 	v2Bytes := 0
 	for _, task := range listed.Tasks {
@@ -703,7 +647,6 @@ func renderTaskList(callID string, listed TaskListResult, filter TaskListFilter,
 		Head: head,
 		Body: strings.Join(v2Lines, "\n"),
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1Opts,
 	}
 }
 
@@ -872,25 +815,7 @@ func taskRenderFailed(callID string) tools.Result {
 	return res
 }
 
-func taskInformation(task TaskRecord, action taskAction) []tools.Information {
-	information := []tools.Information{
-		{Key: "action", Value: string(action)},
-		{Key: "task_id", Value: task.ID},
-		{Key: "title", Value: task.Title},
-		{Key: "status", Value: string(task.Status)},
-		{Key: "priority", Value: string(task.Priority)},
-	}
-	if len(task.Tags) > 0 {
-		information = append(information, tools.Information{Key: "tags", Value: task.Tags})
-	}
-	if len(task.Documents) > 0 {
-		information = append(information, tools.Information{Key: "documents", Value: task.Documents})
-	}
-	return information
-}
-
-func renderTask(callID string, action taskAction, task TaskRecord, summary string) tools.Result {
-	v1Opts := tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: taskInformation(task, action)}
+func renderTask(callID string, action taskAction, task TaskRecord) tools.Result {
 	if action == taskActionGet {
 		body, err := marshalTaskGetV2(task)
 		if err != nil {
@@ -899,13 +824,11 @@ func renderTask(callID string, action taskAction, task TaskRecord, summary strin
 		return tools.Result{
 			Body: body,
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			V1:   &v1Opts,
 		}
 	}
 	return tools.Result{
 		Head: []tools.Information{{Key: "id", Value: task.ID}},
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1Opts,
 	}
 }
 

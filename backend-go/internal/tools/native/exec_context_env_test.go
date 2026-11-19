@@ -256,7 +256,7 @@ func TestExecContextPlanModeIsTheOwnersBeforeReadOnly(t *testing.T) {
 		want     string
 	}{{false, "0"}, {true, "1"}} {
 		arguments := normalizeExecArguments(map[string]any{"lang": "bash", "read_only": true, "code": `printf %s "$JAD_PLAN_MODE"`}, settings.DefaultLang)
-		text, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, PlanMode: test.planMode, ResultFormat: tools.ResultFormatV2})
+		text, err := execToolText(tool, context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, PlanMode: test.planMode})
 		if err != nil {
 			t.Fatal(err)
 		}

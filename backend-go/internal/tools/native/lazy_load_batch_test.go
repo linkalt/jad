@@ -82,18 +82,18 @@ func newBatchFixture(t *testing.T, want, loadMax int, hooks sessionfs.HooksSetti
 	probe := newBatchProbe(want)
 	schema := json.RawMessage(`{"type":"object"}`)
 	validator := mustSchema(t, `{"type":"object"}`)
-	text := func(name string) func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-		return func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+	text := func(name string) func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
+		return func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
 			probe.enter(name)
 			defer probe.leave(name)
-			return "out-" + name, nil
+			return tools.MarshalJSON("out-" + name)
 		}
 	}
 	extension := func(name string, readOnly, leaf bool) tools.Tool {
-		return tools.Tool{Definition: tools.Definition{ID: "extension." + name, Source: "extension", Name: name, Description: name + ".", InputSchema: schema}, Validator: validator, ReadOnly: readOnly, LeafBudget: leaf, Execute: text(name)}
+		return tools.Tool{Definition: tools.Definition{ID: "extension." + name, Source: "extension", Name: name, Description: name + ".", InputSchema: schema}, Validator: validator, ReadOnly: readOnly, LeafBudget: leaf, ExecuteOutput: text(name)}
 	}
 	boom := extension("boom", true, false)
-	boom.Execute = func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+	boom.ExecuteOutput = func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
 		panic("private details")
 	}
 	lookupSchema := json.RawMessage(`{"type":"object","properties":{"word":{"type":"string"}},"required":["word"],"additionalProperties":false}`)
@@ -124,8 +124,7 @@ func newBatchFixture(t *testing.T, want, loadMax int, hooks sessionfs.HooksSetti
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fixture answers in the v2 result format, whatever the package default is.
-	return batchFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), probe: probe, loadMax: loadMax}
+	return batchFixture{catalog: catalog, probe: probe, loadMax: loadMax}
 }
 
 func runsArguments(items ...string) string {

@@ -329,7 +329,7 @@ func TestSubagentCountsRunningChildrenAcrossToolsSharingAManager(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		calls[index] = catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
+		calls[index] = catalogWithAsync(t, host, parent, tool)
 	}
 	if out, meta := subagentCallMeta(t, calls[0], `{"task":"a","block_ms":0}`); meta.State != subagentRunRunning {
 		t.Fatalf("first:\n%s", out)
@@ -462,7 +462,7 @@ func TestSubagentManagerCloseStopsDetachedChildrenAndWaitsForThem(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
+	catalog := catalogWithAsync(t, host, parent, tool)
 	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`))
 
 	if err := manager.Close(); err != nil {
@@ -511,7 +511,6 @@ func TestSubagentPanicAfterTheLauncherFailsTheRunInsteadOfEndingTheServer(t *tes
 	t.Cleanup(func() { _ = manager.Close() })
 	manager.afterLaunch = func() { panic("sweep exploded") }
 	catalog, _ := buildSubagentCatalogOver(t, manager, newTestAsyncHost(t), &fakeLauncher{})
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	out, returned := callReturnsWithin(t, catalog, `{"task":"x"}`, 5*time.Second)
 	if !returned {
 		t.Fatal("the call never returned: the run was left going")

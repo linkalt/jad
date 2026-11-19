@@ -49,7 +49,7 @@ func newExecV2Catalog(t *testing.T, settings sessionfs.NativeExecSettings, host 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return catalog.WithResultFormat(tools.ResultFormatV2)
+	return catalog
 }
 
 func TestExecResultV2BasicExitZeroAndNonZero(t *testing.T) {
@@ -236,7 +236,6 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	panicCat = panicCat.WithResultFormat(tools.ResultFormatV2)
 	panicCall, _ := json.Marshal(map[string]any{
 		"type":      "function_call",
 		"call_id":   "panic-call",

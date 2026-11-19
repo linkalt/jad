@@ -44,9 +44,9 @@ func newTargetFixture(t *testing.T, lazy, extra []tools.Tool, gated bool, entrie
 		f.ran[tool.Definition.ID] = counter
 		id := tool.Definition.ID
 		tool.Validator = mustSchema(t, `{"type":"object"}`)
-		tool.Execute = func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+		tool.ExecuteOutput = func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
 			counter.Add(1)
-			return "ran " + id, nil
+			return tools.MarshalJSON("ran " + id)
 		}
 		return tool
 	}
@@ -75,8 +75,6 @@ func newTargetFixture(t *testing.T, lazy, extra []tools.Tool, gated bool, entrie
 	if f.catalog, err = tools.NewCatalog(append(registered, extra...)); err != nil {
 		t.Fatal(err)
 	}
-	// The fixture answers in the v2 result format, whatever the package default is.
-	f.catalog = f.catalog.WithResultFormat(tools.ResultFormatV2)
 	return f
 }
 

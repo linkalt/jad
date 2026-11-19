@@ -114,7 +114,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 			case hasArguments:
 				return refuseLoadTool(execution, invalidLoadToolInputResult("arguments is only used with run"))
 			case !hasNames:
-				return renderLoadToolResult(execution, loadToolTextResult(execution, listLazyTools(visibleEntries(set.Entries(), execution.Dispatcher), execution.ResultFormat == tools.ResultFormatV2)))
+				return renderLoadToolResult(execution, loadToolTextResult(listLazyTools(visibleEntries(set.Entries(), execution.Dispatcher))))
 			}
 			patterns := make([]string, 0, len(names))
 			for _, value := range names {
@@ -131,7 +131,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 				res.Msg = fmt.Sprintf("matched %d, limit %d", count, loadMax)
 				return refuseLoadTool(execution, res)
 			}
-			return renderLoadToolResult(execution, loadToolTextResult(execution, describeLazyTools(patterns, matches, execution.ResultFormat == tools.ResultFormatV2)))
+			return renderLoadToolResult(execution, loadToolTextResult(describeLazyTools(patterns, matches)))
 		},
 	}, nil
 }
@@ -233,18 +233,15 @@ func loadToolDelegate(arguments map[string]any) (string, map[string]any, bool) {
 	return target, targetArguments, true
 }
 
-// loadToolTextResult is the result of a list or a describe: the text as is under v1, and under
-// v2 the head {} and the text as the body.
-func loadToolTextResult(execution tools.ExecutionContext, text string) tools.Result {
-	res := tools.Result{Body: text, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
-	res.PreRendered = execution.ResultFormat != tools.ResultFormatV2
-	return res
+// loadToolTextResult is the result of a list or a describe: the head {} and the text as the body.
+func loadToolTextResult(text string) tools.Result {
+	return tools.Result{Body: text, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
 }
 
-// renderLoadToolResult renders a result of load_tool itself in the call's format and gives its
+// renderLoadToolResult renders a result of load_tool itself in v2 and gives its
 // metadata to the call's sink.
 func renderLoadToolResult(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, error) {
-	rendered, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		return nil, err
 	}
@@ -358,25 +355,15 @@ type lazyTargetJudge interface {
 	LazyTarget(target string) (tools.Definition, bool)
 }
 
-// listLazyTools lists every lazy tool, sorted by name, as "name — summary", and says how to describe
-// and run them.
-func listLazyTools(entries []tools.LazyEntry, v2 bool) string {
+// listLazyTools lists every lazy tool, sorted by name, as "name — summary".
+func listLazyTools(entries []tools.LazyEntry) string {
 	lines := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		lines = append(lines, entry.Tool.Definition.Name+" — "+entry.Summary)
 	}
 	sort.Strings(lines)
-	if v2 {
-		return strings.Join(lines, "\n")
-	}
-	if len(lines) == 0 {
-		return "No lazy tools."
-	}
-	return strings.Join(lines, "\n") + "\n\n" + loadToolUsage
+	return strings.Join(lines, "\n")
 }
-
-// loadToolUsage ends a list and a description.
-const loadToolUsage = "Describe tools with names for their full definition; run one with run (its name) and arguments."
 
 // matchCount is the number of distinct lazy tools the patterns select, a tool counted once
 // however many patterns select it.
@@ -395,10 +382,9 @@ func matchCount(matches [][]tools.LazyEntry) int {
 // that selects it; a later section that selects it again says so. A pattern that selects nothing, or a
 // name that is not a lazy tool, gets its own line, and the others are still described. The caller has
 // checked the count against the limit.
-func describeLazyTools(patterns []string, matches [][]tools.LazyEntry, v2 bool) string {
+func describeLazyTools(patterns []string, matches [][]tools.LazyEntry) string {
 	shown := map[string]bool{}
 	sections := make([]string, 0, len(patterns))
-	described := false
 	for index, pattern := range patterns {
 		entries := matches[index]
 		if len(entries) == 0 {
@@ -413,7 +399,6 @@ func describeLazyTools(patterns []string, matches [][]tools.LazyEntry, v2 bool) 
 				continue
 			}
 			shown[definition.ID] = true
-			described = true
 			schema := string(definition.InputSchema)
 			var compact bytes.Buffer
 			if json.Compact(&compact, definition.InputSchema) == nil {
@@ -423,11 +408,7 @@ func describeLazyTools(patterns []string, matches [][]tools.LazyEntry, v2 bool) 
 		}
 		sections = append(sections, strings.Join(blocks, "\n\n"))
 	}
-	text := strings.Join(sections, "\n\n")
-	if described && !v2 {
-		text += "\n\n" + loadToolUsage
-	}
-	return text
+	return strings.Join(sections, "\n\n")
 }
 
 // noLazyToolLine is the line for a pattern or name that selects no lazy tool of the profile.

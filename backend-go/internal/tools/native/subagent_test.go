@@ -68,7 +68,9 @@ func withExecutors(t *testing.T, list ...tools.Tool) []tools.Tool {
 	out := make([]tools.Tool, 0, len(list))
 	for _, tool := range list {
 		tool.Validator = validator
-		tool.Execute = func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ok", nil }
+		tool.ExecuteOutput = func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
+			return json.RawMessage(`"ok"`), nil
+		}
 		out = append(out, tool)
 	}
 	return out
@@ -198,7 +200,7 @@ func execToolTextMeta(t *testing.T, tool tools.Tool, ctx context.Context, argume
 		t.Fatal(err)
 	}
 	res.Meta.V = 1
-	out, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,21 +222,21 @@ func v2HeadOf(t *testing.T, output string) map[string]any {
 func buildSubagentCatalogV2(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
 	t.Helper()
 	catalog, tool := buildSubagentCatalog(t, settings, launcher, parent...)
-	return catalog.WithResultFormat(tools.ResultFormatV2), tool
+	return catalog, tool
 }
 
 // buildShortBlockSubagentCatalogV2 is buildShortBlockSubagentCatalog with the catalog bound to v2.
 func buildShortBlockSubagentCatalogV2(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
 	t.Helper()
 	catalog, tool := buildShortBlockSubagentCatalog(t, settings, launcher, parent...)
-	return catalog.WithResultFormat(tools.ResultFormatV2), tool
+	return catalog, tool
 }
 
 // subagentCallMeta is subagentCall under the v2 result format that also returns the call's meta.
 func subagentCallMeta(t *testing.T, catalog *tools.Catalog, arguments string) (string, tools.ToolMeta) {
 	t.Helper()
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_9", "name": "subagent", "arguments": arguments})
-	raw, meta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(), call, tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey, ResultFormat: tools.ResultFormatV2})
+	raw, meta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(), call, tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey})
 	if err != nil {
 		t.Fatal(err)
 	}

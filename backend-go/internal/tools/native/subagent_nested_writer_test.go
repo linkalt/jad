@@ -225,7 +225,6 @@ func TestWorktreeChoiceIsRefusedForAnMCPOnlyAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	out := callOutput(t, catalog, subagentFunctionCall(`{"task":"x","agent":"mcponly","sandbox":"isolate"}`), planExecution)
 	if !strings.HasPrefix(out, `{"error":"`+sandboxUnavailableCode+`","fix":{"one_of":["reader","online","isolate","in-place"]}`) {
 		t.Fatalf("an MCP-only agent in a worktree choice must be refused clearly:\n%s", out)
@@ -249,7 +248,7 @@ func TestWorktreeChoiceIsRefusedForAnMCPOnlyAgent(t *testing.T) {
 // outlives the call. A remote of another machine is handed off as it was.
 func TestRemoteOnThisHostIsNeverHandedOff(t *testing.T) {
 	f := newRemoteSubagentFixtureWith(t, func(peerURL string) map[string]string { return map[string]string{"near": peerURL} },
-		func(s *sessionfs.NativeSubagentSettings) { s.Remotes = []string{"peer", "near"} }).v2()
+		func(s *sessionfs.NativeSubagentSettings) { s.Remotes = []string{"peer", "near"} })
 	near := "remote:near/main/review/reviewer/explore"
 
 	type reply struct {
@@ -258,7 +257,7 @@ func TestRemoteOnThisHostIsNeverHandedOff(t *testing.T) {
 	}
 	replies := make(chan reply, 1)
 	go func() {
-		out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "edit", "agent": near, "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey, ResultFormat: f.format})
+		out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "edit", "agent": near, "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
 		replies <- reply{out, err}
 	}()
 	run := f.peer.backend.run(t, 0)
@@ -313,7 +312,7 @@ func TestRemoteOnThisHostIsStoppedWithItsCall(t *testing.T) {
 // refused at start, and nothing reaches the server: it is never run as a reader that may write here.
 func TestRemoteEntryEditedBetweenSchedulingAndStartIsRefused(t *testing.T) {
 	f := newRemoteSubagentFixtureWith(t, func(string) map[string]string { return map[string]string{"far": "http://192.0.2.7:8080"} },
-		func(s *sessionfs.NativeSubagentSettings) { s.Remotes = []string{"far"} }).v2()
+		func(s *sessionfs.NativeSubagentSettings) { s.Remotes = []string{"far"} })
 	far := "remote:far/main/review/reviewer/explore"
 	call := map[string]any{"task": "edit", "agent": far, "block_ms": json.Number("0")}
 	if f.tool.MayChangeFiles(call) {
@@ -324,7 +323,7 @@ func TestRemoteEntryEditedBetweenSchedulingAndStartIsRefused(t *testing.T) {
 	if f.tool.MayChangeFiles(call) {
 		t.Fatal("the classification changed with the file: scheduling and start would read different entries")
 	}
-	out, err := execToolText(f.tool, context.Background(), call, tools.ExecutionContext{CallID: "moved", SessionKey: remoteCaller.SessionKey, ResultFormat: f.format})
+	out, err := execToolText(f.tool, context.Background(), call, tools.ExecutionContext{CallID: "moved", SessionKey: remoteCaller.SessionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +344,7 @@ func TestRemoteEntryEditsThatAreSafeDoNotChangeTheCall(t *testing.T) {
 	f := newRemoteSubagentFixtureWith(t, func(peerURL string) map[string]string {
 		return map[string]string{"near": peerURL, "far": "http://192.0.2.7:8080"}
 	},
-		func(s *sessionfs.NativeSubagentSettings) { s.Remotes = []string{"peer", "near", "far"} }).v2()
+		func(s *sessionfs.NativeSubagentSettings) { s.Remotes = []string{"peer", "near", "far"} })
 	near := map[string]any{"task": "x", "agent": "remote:near/main/review/reviewer/explore"}
 	if !f.tool.MayChangeFiles(near) {
 		t.Fatal("a remote on this machine is a writer")

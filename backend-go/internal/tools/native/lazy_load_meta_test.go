@@ -44,8 +44,8 @@ func newMetaTestCatalog(t *testing.T, loadMax int, hooks sessionfs.HooksSettings
 			Definition: tools.Definition{ID: "extension." + name, Source: "extension", Name: name, Description: name + ".", InputSchema: schema},
 			Validator:  validator,
 			ReadOnly:   readOnly,
-			Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-				return "ok-" + name, nil
+			ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+				return tools.Result{Body: "ok-" + name, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
 			},
 		}
 	}
@@ -62,10 +62,10 @@ func newMetaTestCatalog(t *testing.T, loadMax int, hooks sessionfs.HooksSettings
 		},
 	}
 	boomTool := tools.Tool{
-		Definition: tools.Definition{ID: "extension.boom", Source: "extension", Name: "boom", Description: "panics.", InputSchema: schema},
-		Validator:  validator,
-		ReadOnly:   true,
-		Execute:    func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { panic("boom") },
+		Definition:    tools.Definition{ID: "extension.boom", Source: "extension", Name: "boom", Description: "panics.", InputSchema: schema},
+		Validator:     validator,
+		ReadOnly:      true,
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) { panic("boom") },
 	}
 	lazy := append([]tools.Tool{okTool("peek", true), okTool("peek2", true), failResultTool, boomTool}, extra...)
 	patterns := make([]string, 0, len(lazy))
@@ -94,21 +94,16 @@ func newMetaTestCatalog(t *testing.T, loadMax int, hooks sessionfs.HooksSettings
 }
 
 func TestLoadToolMetaSingleRun(t *testing.T) {
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
-		t.Run(string(format), func(t *testing.T) {
-			cat, _ := newMetaTestCatalog(t, 16, sessionfs.HooksSettings{})
-			cat = cat.WithResultFormat(format)
+	cat, _ := newMetaTestCatalog(t, 16, sessionfs.HooksSettings{})
 
-			_, meta := callWithMeta(t, cat, "load_tool", `{"run":"peek","arguments":{}}`, tools.ExecutionContext{})
-			if meta == nil || meta.V != 1 || !meta.OK || meta.Status != tools.StatusOK {
-				t.Fatalf("succeeding target meta = %+v, want V:1 OK:true Status:ok", meta)
-			}
+	_, meta := callWithMeta(t, cat, "load_tool", `{"run":"peek","arguments":{}}`, tools.ExecutionContext{})
+	if meta == nil || meta.V != 1 || !meta.OK || meta.Status != tools.StatusOK {
+		t.Fatalf("succeeding target meta = %+v, want V:1 OK:true Status:ok", meta)
+	}
 
-			_, failMeta := callWithMeta(t, cat, "load_tool", `{"run":"failx","arguments":{}}`, tools.ExecutionContext{})
-			if failMeta == nil || failMeta.V != 1 || failMeta.OK || failMeta.Code != "x" || failMeta.Status != tools.StatusError {
-				t.Fatalf("failing ExecuteResult target meta = %+v, want V:1 OK:false Code:x Status:error", failMeta)
-			}
-		})
+	_, failMeta := callWithMeta(t, cat, "load_tool", `{"run":"failx","arguments":{}}`, tools.ExecutionContext{})
+	if failMeta == nil || failMeta.V != 1 || failMeta.OK || failMeta.Code != "x" || failMeta.Status != tools.StatusError {
+		t.Fatalf("failing ExecuteResult target meta = %+v, want V:1 OK:false Code:x Status:error", failMeta)
 	}
 }
 

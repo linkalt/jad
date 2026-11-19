@@ -63,7 +63,7 @@ func releaseFixture(t *testing.T, settings sessionfs.NativeSubagentSettings, lau
 		t.Fatal(err)
 	}
 	// The fixture answers in the v2 result format, whatever the package default is.
-	return catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2), manager
+	return catalogWithAsync(t, host, parent, tool), manager
 }
 
 func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {

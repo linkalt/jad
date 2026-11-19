@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"jad/backend-go/internal/tools"
 )
 
 // The same key, transcript, names the full path of the relevant messages.jsonl in the
@@ -71,7 +69,6 @@ func TestSubagentResultNamesTheChildTranscriptInEveryOutcome(t *testing.T) {
 	})
 	host := newShortBlockAsyncHost(t)
 	catalog, _ = buildSubagentCatalogOn(t, host, subagentSettings(agentNamed("explore")), running, readOnlyTool("read"))
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	out, meta = subagentCallMeta(t, catalog, `{"task":"x","block_ms":50}`)
 	close(release)
 	wantTranscriptMeta(t, "still running", out, meta.Transcript, want)
@@ -86,7 +83,7 @@ func TestProfileMessageResultNamesOnlyTheTargetTranscript(t *testing.T) {
 	const target = "/state/demo/review/reviewer/messages.jsonl"
 	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	execution := sessionCaller
-	execution.CallID, execution.ResultFormat = "call", tools.ResultFormatV2
+	execution.CallID = "call"
 	out, meta := execToolTextMeta(t, f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "block_ms": json.Number("0")}, execution)
 	if strings.Contains(out, "/state/") || meta.CallerTranscript != "" {
 		t.Errorf("a running handle names a host path or the caller's transcript: %q, %+v", out, meta)

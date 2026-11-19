@@ -16,13 +16,12 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-func callProfileMessageCatalog(t *testing.T, tool tools.Tool, format tools.ResultFormat, args map[string]any, execCtx tools.ExecutionContext) (string, *tools.ToolMeta) {
+func callProfileMessageCatalog(t *testing.T, tool tools.Tool, args map[string]any, execCtx tools.ExecutionContext) (string, *tools.ToolMeta) {
 	t.Helper()
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(format)
 	rawArgs, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +127,7 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, m2 := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, m2 := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, body := parseV2HeadAndBody(t, v2)
 		if len(head) != 0 || body != "looks good" {
 			t.Fatalf("v2 head=%v body=%q", head, body)
@@ -151,7 +150,7 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		if head["cut"] != true {
 			t.Fatalf("v2 head = %v", head)
@@ -178,7 +177,7 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		wtObj, ok := head["worktree"].(map[string]any)
 		if !ok || wtObj["branch"] != "jad/profile-1" || wtObj["base"] != "0123456789ab" || wtObj["stat"] != "1 file changed" {
@@ -206,7 +205,7 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		wtObj, ok := head["worktree"].(map[string]any)
 		if !ok || wtObj["error"] != "merge conflict" || wtObj["branch"] != "jad/profile-2" {
@@ -230,7 +229,7 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		if _, has := head["worktree"]; has {
 			t.Fatalf("v2 unexpected worktree key: %v", head)
@@ -252,7 +251,7 @@ func TestProfileMessageResultAnsweredAndWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		wtObj, ok := head["worktree"].(map[string]any)
 		if !ok || wtObj["remote"] != "peer" || wtObj["branch"] != "jad/remote-1" || wtObj["base"] != "0123456789ab" {
@@ -294,7 +293,7 @@ func TestProfileMessageResultStillWorkingRunningAndQueued(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v2, m2 := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi", "block_ms": 0}, tools.ExecutionContext{SessionKey: "s1:main"})
+			v2, m2 := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi", "block_ms": 0}, tools.ExecutionContext{SessionKey: "s1:main"})
 			head, body := parseV2HeadAndBody(t, v2)
 			runID, _ := head["run"].(string)
 			if !strings.HasPrefix(runID, "pm_") {
@@ -331,7 +330,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, m2 := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, m2 := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		if head["error"] != "profile_busy" || head["retry"] != true || head["msg"] != "held by dev/coder; queue full (3)" {
 			t.Fatalf("v2 head = %v", head)
@@ -353,7 +352,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "missing", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, tool, map[string]any{"profile": "missing", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		fix, _ := head["fix"].(map[string]any)
 		oneOf, _ := fix["one_of"].([]any)
@@ -369,7 +368,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Unknown choice -> fix.one_of
-		v2, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi", "sandbox": "nope"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi", "sandbox": "nope"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		if head["error"] != "sandbox_unavailable" || head["fix"] == nil || head["msg"] != nil {
 			t.Fatalf("v2 unknown choice = %v", head)
@@ -382,7 +381,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ = callProfileMessageCatalog(t, toolNoChoice, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi", "sandbox": "nope"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolNoChoice, map[string]any{"profile": "reviewer", "message": "hi", "sandbox": "nope"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "sandbox_unavailable" || head["fix"] != nil || head["msg"] == nil {
 			t.Fatalf("v2 empty choices = %v", head)
@@ -396,7 +395,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ = callProfileMessageCatalog(t, toolWiden, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi", "sandbox": "reader"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolWiden, map[string]any{"profile": "reviewer", "message": "hi", "sandbox": "reader"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "sandbox_unavailable" || head["widens"] != "write /tmp" || head["msg"] == nil {
 			t.Fatalf("v2 choice widens = %v", head)
@@ -410,7 +409,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, m2 := callProfileMessageCatalog(t, toolTargetWiden, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, m2 := callProfileMessageCatalog(t, toolTargetWiden, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "sandbox_widens" || head["msg"] != "write /etc" || m2.Status != tools.StatusForbidden {
 			t.Fatalf("v2 target widens = %v, meta=%+v", head, m2)
@@ -424,14 +423,14 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, m2 := callProfileMessageCatalog(t, toolDenied, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, m2 := callProfileMessageCatalog(t, toolDenied, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		if head["error"] != "profile_denied" || head["by"] == nil || head["action"] != "message" || m2.Status != tools.StatusForbidden {
 			t.Fatalf("v2 denied = %v, meta=%+v", head, m2)
 		}
 
 		// invalid_profile_ref
-		v2, _ = callProfileMessageCatalog(t, toolDenied, tools.ResultFormatV2, map[string]any{"profile": "a/b/c/d/e", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolDenied, map[string]any{"profile": "a/b/c/d/e", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "invalid_profile_ref" || head["msg"] == nil {
 			t.Fatalf("v2 invalid_profile_ref = %v", head)
@@ -445,7 +444,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ = callProfileMessageCatalog(t, toolModel, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolModel, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "model_unavailable" || head["msg"] != "unknown model" {
 			t.Fatalf("v2 model_unavailable = %v", head)
@@ -500,7 +499,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 				if tc.name == "depth" {
 					execCtx.AgentDepth = 1
 				}
-				v2, meta := callProfileMessageCatalog(t, toolCase, tools.ResultFormatV2, map[string]any{"profile": "reviewer", "message": "hi"}, execCtx)
+				v2, meta := callProfileMessageCatalog(t, toolCase, map[string]any{"profile": "reviewer", "message": "hi"}, execCtx)
 				head, _ := parseV2HeadAndBody(t, v2)
 				if head["error"] != tc.wantCode || meta.State != tc.wantState {
 					t.Fatalf("%s: head=%v meta=%+v", tc.name, head, meta)
@@ -521,7 +520,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v2, _ := callProfileMessageCatalog(t, toolDisabled, tools.ResultFormatV2, map[string]any{"profile": "remote:peer/s1/dev/reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ := callProfileMessageCatalog(t, toolDisabled, map[string]any{"profile": "remote:peer/s1/dev/reviewer", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ := parseV2HeadAndBody(t, v2)
 		if head["error"] != "remote_unavailable" || head["retry"] != nil {
 			t.Fatalf("v2 remote disabled = %v", head)
@@ -550,31 +549,31 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		// remote + model
-		v2, _ = callProfileMessageCatalog(t, toolRem, tools.ResultFormatV2, map[string]any{"profile": "remote:peer/s1/dev/allowed", "message": "hi", "model": "fast"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolRem, map[string]any{"profile": "remote:peer/s1/dev/allowed", "message": "hi", "model": "fast"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "model_unavailable" || head["msg"] == nil {
 			t.Fatalf("v2 remote+model = %v", head)
 		}
 		// remote + sandbox
-		v2, _ = callProfileMessageCatalog(t, toolRem, tools.ResultFormatV2, map[string]any{"profile": "remote:peer/s1/dev/allowed", "message": "hi", "sandbox": "ro"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolRem, map[string]any{"profile": "remote:peer/s1/dev/allowed", "message": "hi", "sandbox": "ro"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "sandbox_unavailable" || head["msg"] == nil {
 			t.Fatalf("v2 remote+sandbox = %v", head)
 		}
 		// unknown_remote
-		v2, _ = callProfileMessageCatalog(t, toolRem, tools.ResultFormatV2, map[string]any{"profile": "remote:other/s1/dev/allowed", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolRem, map[string]any{"profile": "remote:other/s1/dev/allowed", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "unknown_remote" || head["fix"] == nil {
 			t.Fatalf("v2 unknown_remote = %v", head)
 		}
 		// remote_not_allowed
-		v2, _ = callProfileMessageCatalog(t, toolRem, tools.ResultFormatV2, map[string]any{"profile": "remote:peer/s1/dev/forbidden", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolRem, map[string]any{"profile": "remote:peer/s1/dev/forbidden", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "remote_not_allowed" {
 			t.Fatalf("v2 remote_not_allowed = %v", head)
 		}
 		// context_trigger_unsupported
-		v2, _ = callProfileMessageCatalog(t, toolRem, tools.ResultFormatV2, map[string]any{"profile": "remote:peer/s1/dev/allowed", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
+		v2, _ = callProfileMessageCatalog(t, toolRem, map[string]any{"profile": "remote:peer/s1/dev/allowed", "message": "hi"}, tools.ExecutionContext{SessionKey: "s1:main"})
 		head, _ = parseV2HeadAndBody(t, v2)
 		if head["error"] != "context_trigger_unsupported" || head["msg"] == nil {
 			t.Fatalf("v2 context_trigger_unsupported = %v", head)

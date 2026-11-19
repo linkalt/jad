@@ -57,8 +57,8 @@ func TestLoadToolWithNoLazySetListsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := runLoadTool(t, tool, map[string]any{}, tools.ExecutionContext{CallID: "call-1"})
-	if text != "No lazy tools." {
-		t.Fatalf("list = %q, want %q", text, "No lazy tools.")
+	if text != "{}\n" {
+		t.Fatalf("list = %q, want %q", text, "{}\n")
 	}
 }
 

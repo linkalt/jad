@@ -352,7 +352,7 @@ func executeAs(t *testing.T, catalog *tools.Catalog, name, arguments string, exe
 // executeAsV2 is executeAs under the v2 result format, whatever the package default is.
 func executeAsV2(t *testing.T, catalog *tools.Catalog, name, arguments string, execution tools.ExecutionContext) string {
 	t.Helper()
-	return executeAs(t, catalog.WithResultFormat(tools.ResultFormatV2), name, arguments, execution)
+	return executeAs(t, catalog, name, arguments, execution)
 }
 
 func TestBuildCatalogLoadsProfileActionFromTheSampleManifest(t *testing.T) {

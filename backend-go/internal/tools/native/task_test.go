@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,39 +24,8 @@ func taskTestSettings(directory string) sessionfs.NativeTaskSettings {
 	}
 }
 
-func runTaskTool(t *testing.T, store *TaskStore, settings sessionfs.NativeTaskSettings, sequence int, arguments map[string]any) string {
-	t.Helper()
-	return runTaskToolFormat(t, "", store, settings, sequence, arguments)
-}
-
-// runTaskToolV2 is runTaskTool under the v2 result format, whatever the package default is.
+// runTaskToolV2 runs task through a catalog and returns the output text.
 func runTaskToolV2(t *testing.T, store *TaskStore, settings sessionfs.NativeTaskSettings, sequence int, arguments map[string]any) string {
-	t.Helper()
-	return runTaskToolFormat(t, tools.ResultFormatV2, store, settings, sequence, arguments)
-}
-
-// taskV2ID is the id a v2 add, update, done or delete result names in its head.
-func taskV2ID(t *testing.T, output string) string {
-	t.Helper()
-	id, _ := v2HeadOf(t, output)["id"].(string)
-	if id == "" {
-		t.Fatalf("task id missing from the v2 head:\n%s", output)
-	}
-	return id
-}
-
-// taskGetV2Of decodes the JSON body of a v2 get result.
-func taskGetV2Of(t *testing.T, output string) taskGetV2 {
-	t.Helper()
-	_, body, _ := strings.Cut(output, "\n")
-	var got taskGetV2
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("not a v2 get body %q: %v", body, err)
-	}
-	return got
-}
-
-func runTaskToolFormat(t *testing.T, format tools.ResultFormat, store *TaskStore, settings sessionfs.NativeTaskSettings, sequence int, arguments map[string]any) string {
 	t.Helper()
 	tool, err := NewTaskTool(settings, store)
 	if err != nil {
@@ -66,9 +34,6 @@ func runTaskToolFormat(t *testing.T, format tools.ResultFormat, store *TaskStore
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatalf("NewCatalog: %v", err)
-	}
-	if format != "" {
-		catalog = catalog.WithResultFormat(format)
 	}
 	encodedArguments, err := json.Marshal(arguments)
 	if err != nil {
@@ -95,13 +60,25 @@ func runTaskToolFormat(t *testing.T, format tools.ResultFormat, store *TaskStore
 	return response.Output
 }
 
-func taskIDFromOutput(t *testing.T, output string) string {
+// taskV2ID is the id a v2 add, update, done or delete result names in its head.
+func taskV2ID(t *testing.T, output string) string {
 	t.Helper()
-	match := regexp.MustCompile(`(?m)^task_id: (T-[0-9]+)$`).FindStringSubmatch(output)
-	if len(match) != 2 {
-		t.Fatalf("task id missing from output:\n%s", output)
+	id, _ := v2HeadOf(t, output)["id"].(string)
+	if id == "" {
+		t.Fatalf("task id missing from the v2 head:\n%s", output)
 	}
-	return match[1]
+	return id
+}
+
+// taskGetV2Of decodes the JSON body of a v2 get result.
+func taskGetV2Of(t *testing.T, output string) taskGetV2 {
+	t.Helper()
+	_, body, _ := strings.Cut(output, "\n")
+	var got taskGetV2
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("not a v2 get body %q: %v", body, err)
+	}
+	return got
 }
 
 func TestNativeTaskCRUDNormalizationAndPersistence(t *testing.T) {
@@ -219,7 +196,7 @@ func TestNativeTaskSchemaAndArgumentAliases(t *testing.T) {
 	// The schema has no allOf rules; Execute enforces them with their own error codes.
 	missing := runTaskToolV2(t, store, settings, 1, map[string]any{"action": "add"})
 	if v2HeadOf(t, missing)["error"] != "missing_title" {
-		t.Fatalf("missing add title should fail in Execute:\n%s", missing)
+		t.Fatalf("missing add title should fail in ExecuteResult:\n%s", missing)
 	}
 	invalid := runTaskToolV2(t, store, settings, 11, map[string]any{"action": "add", "title": ""})
 	if code, msg := v2Error(t, invalid); code != "validation_failed" || !strings.HasPrefix(msg, "title:") {

@@ -65,13 +65,12 @@ func nestingFixtureOn(t *testing.T, host *AsyncHost, settings sessionfs.NativeSu
 func nestingFixtureV2(t *testing.T, settings sessionfs.NativeSubagentSettings, behaviours map[string]nestedBehaviour) (*tools.Catalog, *SubagentManager, *AsyncHost) {
 	t.Helper()
 	catalog, manager, host := nestingFixture(t, settings, behaviours)
-	return catalog.WithResultFormat(tools.ResultFormatV2), manager, host
+	return catalog, manager, host
 }
 
 // childCallV2 is childCall rendered under the v2 result format.
 func childCallV2(t *testing.T, ctx context.Context, request SubagentRequest, name, arguments string) string {
 	t.Helper()
-	request.Execution.ResultFormat = tools.ResultFormatV2
 	return childCall(t, ctx, request, name, arguments)
 }
 

@@ -25,25 +25,8 @@ type fileStamp struct {
 // did. A call nobody listens to (no OnFileChange) is not scanned. A scan that reaches
 // hooks.shell_scan_max_files reports nothing and says so in the result.
 func WithShellChangeScan(tool tools.Tool, hooks sessionfs.HooksSettings) tools.Tool {
-	if !hooks.ShellScanActive() || (tool.Execute == nil && tool.ExecuteResult == nil) {
+	if !hooks.ShellScanActive() || tool.ExecuteResult == nil {
 		return tool
-	}
-	if inner := tool.Execute; inner != nil {
-		tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-			if execution.OnFileChange == nil || execution.WorkspaceRoot == "" {
-				return inner(ctx, arguments, execution)
-			}
-			// An overlay run's files are read through its holder (viewPath).
-			before, complete := scanWorkspaceFiles(viewPath(execution.WorkspaceRoot), hooks)
-			result, err := inner(ctx, arguments, execution)
-			if err != nil {
-				return result, err
-			}
-			if note := finishShellChangeScan(before, complete, execution, hooks); note != "" {
-				return appendShellScanNote(result, note)
-			}
-			return result, nil
-		}
 	}
 	if inner := tool.ExecuteResult; inner != nil {
 		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
@@ -153,12 +136,4 @@ func diffWorkspaceFiles(before, after map[string]fileStamp) []fileChange {
 	}
 	sort.Slice(changes, func(left, right int) bool { return changes[left].path < changes[right].path })
 	return changes
-}
-
-func appendShellScanNote(result, note string) (string, error) {
-	updated, err := tools.AppendContent(result, tools.Content{Text: note})
-	if err != nil {
-		return result, nil
-	}
-	return updated, nil
 }

@@ -44,7 +44,9 @@ func stubbedTools(tb testing.TB, list ...tools.Tool) []tools.Tool {
 	out := make([]tools.Tool, 0, len(list))
 	for _, tool := range list {
 		tool.Validator = validator
-		tool.Execute = func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ok", nil }
+		tool.ExecuteOutput = func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
+			return json.RawMessage(`"ok"`), nil
+		}
 		out = append(out, tool)
 	}
 	return out
@@ -361,21 +363,19 @@ func BenchmarkSubagentChoiceCall(b *testing.B) {
 	}
 }
 
-func TestAssembleChildrenBindsResultFormat(t *testing.T) {
-	// Default assembled fixture (ResultFormat: "") and non-assembled fixture (NewSubagentMCP) both yield the default, v2.
+func TestAssembleChildrenBuildsDefaultAndChoiceCatalogs(t *testing.T) {
 	fAssembled := newAssembledChildCatalogFixture(t, "/work")
 	_, childDefaultAssembled, _ := fAssembled.call(t, fAssembled.catalog, `{"task":"x","agent":"nester"}`, 0)
-	if childDefaultAssembled == nil || childDefaultAssembled.ResultFormat() != tools.ResultFormatV2 {
-		t.Fatalf("assembled default child ResultFormat = %v, want v2", childDefaultAssembled)
+	if childDefaultAssembled == nil {
+		t.Fatal("assembled default child catalog is nil")
 	}
 
 	fLegacy := newChildCatalogFixture(t, "/work")
 	_, childDefaultLegacy, _ := fLegacy.call(t, fLegacy.catalog, `{"task":"x","agent":"nester"}`, 0)
-	if childDefaultLegacy == nil || childDefaultLegacy.ResultFormat() != tools.ResultFormatV2 {
-		t.Fatalf("legacy NewSubagentMCP child ResultFormat = %v, want v2", childDefaultLegacy)
+	if childDefaultLegacy == nil {
+		t.Fatal("legacy NewSubagentMCP child catalog is nil")
 	}
 
-	// Re-assembling keeps child catalogs (and lazily built sandbox-choice variants) on the default v2 format.
 	look, slow := childCatalogMCP(t, "srv", "look"), childCatalogMCP(t, "srv", "slow")
 	set := tools.NewLazySet([]string{"mcp:srv:slow"}, 256, nil)
 	set.Bind([]tools.Tool{look, slow})
@@ -394,12 +394,12 @@ func TestAssembleChildrenBindsResultFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, child, _ := fAssembled.call(t, fAssembled.catalog, `{"task":"x","agent":"nester"}`, 0)
-	if child == nil || child.ResultFormat() != tools.ResultFormatV2 {
-		t.Fatalf("assembled child ResultFormat = %v, want v2", child)
+	if child == nil {
+		t.Fatal("assembled child catalog is nil")
 	}
-	// Sandbox-choice variant built lazily under s.mu.RLock also uses v2.
+	// Sandbox-choice variant built lazily under s.mu.RLock is also built.
 	_, childChoice, _ := fAssembled.call(t, fAssembled.catalog, `{"task":"x","agent":"nester","sandbox":"reader"}`, 0)
-	if childChoice == nil || childChoice.ResultFormat() != tools.ResultFormatV2 {
-		t.Fatalf("assembled choice child ResultFormat = %v, want v2", childChoice)
+	if childChoice == nil {
+		t.Fatal("assembled choice child catalog is nil")
 	}
 }

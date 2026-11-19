@@ -34,7 +34,7 @@ func newReadImageRig(t *testing.T, settings sessionfs.NativeReadImageSettings, s
 		t.Fatal(err)
 	}
 	// The rig answers in the v2 result format, whatever the package default is.
-	return &readImageRig{catalog: catalog.WithResultFormat(tools.ResultFormatV2), workspace: t.TempDir()}
+	return &readImageRig{catalog: catalog, workspace: t.TempDir()}
 }
 
 func (r *readImageRig) write(t *testing.T, name string, data []byte) {

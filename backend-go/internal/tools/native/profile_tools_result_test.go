@@ -17,7 +17,7 @@ import (
 
 // profileToolCall runs a tool through a catalog that renders format and returns the model-visible
 // output with the core metadata.
-func profileToolCall(t *testing.T, tool tools.Tool, format tools.ResultFormat, arguments string, execution tools.ExecutionContext) (string, tools.ToolMeta) {
+func profileToolCall(t *testing.T, tool tools.Tool, arguments string, execution tools.ExecutionContext) (string, tools.ToolMeta) {
 	t.Helper()
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
@@ -27,7 +27,7 @@ func profileToolCall(t *testing.T, tool tools.Tool, format tools.ResultFormat, a
 		execution.SessionKey = listCaller
 	}
 	execution.CallID = "call_1"
-	raw, meta, err := catalog.WithResultFormat(format).ExecuteFunctionCallWithMeta(context.Background(),
+	raw, meta, err := catalog.ExecuteFunctionCallWithMeta(context.Background(),
 		json.RawMessage(`{"type":"function_call","call_id":"call_1","name":`+quoteJSON(tool.Definition.Name)+`,"arguments":`+quoteJSON(arguments)+`}`), execution)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func profileToolCall(t *testing.T, tool tools.Tool, format tools.ResultFormat, a
 
 func profileV2(t *testing.T, tool tools.Tool, arguments string, execution tools.ExecutionContext) (string, tools.ToolMeta) {
 	t.Helper()
-	return profileToolCall(t, tool, tools.ResultFormatV2, arguments, execution)
+	return profileToolCall(t, tool, arguments, execution)
 }
 
 func requireProfileOK(t *testing.T, label, v2 string, meta tools.ToolMeta, wantBody string) {
@@ -87,7 +87,7 @@ func requireNoText(t *testing.T, label, text string, parts ...string) {
 
 func TestProfileInfoResultV1AndV2(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if f.tool.Execute != nil || f.tool.ExecuteResult == nil || f.tool.ExecuteOutput != nil {
+	if f.tool.ExecuteResult == nil || f.tool.ExecuteOutput != nil {
 		t.Fatal("profile_info must use ExecuteResult only")
 	}
 	f.actions.config = sampleProfileConfig()
@@ -298,7 +298,7 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		res, err := f.tool.ExecuteResult(ctx, map[string]any{"path": "session"}, tools.ExecutionContext{SessionKey: listCaller, ResultFormat: tools.ResultFormatV2})
+		res, err := f.tool.ExecuteResult(ctx, map[string]any{"path": "session"}, tools.ExecutionContext{SessionKey: listCaller})
 		if err != nil || res.Error != "profile_cancelled" || res.Msg != "" || res.Retry || res.Meta.OK {
 			t.Fatalf("res = %+v, err = %v", res, err)
 		}
@@ -316,7 +316,7 @@ func TestProfileInfoHidePathsAndV2BothOmitHostPaths(t *testing.T) {
 
 func TestProfileActionResultV1AndV2(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
-	if f.tool.Execute != nil || f.tool.ExecuteResult == nil || f.tool.ExecuteOutput != nil {
+	if f.tool.ExecuteResult == nil || f.tool.ExecuteOutput != nil {
 		t.Fatal("profile_action must use ExecuteResult only")
 	}
 	for _, test := range []struct{ arguments, canonical string }{
@@ -367,7 +367,7 @@ func TestProfileActionResultV1AndV2(t *testing.T) {
 	if head := requireProfileError(t, "profile_self", v2, m2, "profile_self"); head["msg"] == nil || head["retry"] != nil {
 		t.Fatalf("head = %v", head)
 	}
-	res, err := f.tool.ExecuteResult(context.Background(), map[string]any{"action": "reset", "path": "profile:dev/reviewer"}, tools.ExecutionContext{SessionKey: listCaller, PlanMode: true, ResultFormat: tools.ResultFormatV2})
+	res, err := f.tool.ExecuteResult(context.Background(), map[string]any{"action": "reset", "path": "profile:dev/reviewer"}, tools.ExecutionContext{SessionKey: listCaller, PlanMode: true})
 	if err != nil || res.Error != "profile_plan_mode_denied" || res.Msg == "" {
 		t.Fatalf("plan mode: %+v, %v", res, err)
 	}
@@ -384,7 +384,7 @@ func TestProfileActionResultV1AndV2(t *testing.T) {
 func TestProfileEditResultV1AndV2(t *testing.T) {
 	port := newEditPort()
 	tool := newProfileEditFixture(t, port)
-	if tool.Execute != nil || tool.ExecuteResult == nil || tool.ExecuteOutput != nil {
+	if tool.ExecuteResult == nil || tool.ExecuteOutput != nil {
 		t.Fatal("profile_edit must use ExecuteResult only")
 	}
 	edit := `{"if_match":"r","set":{"name":"x"}}`
@@ -434,7 +434,7 @@ func TestProfileEditResultV1AndV2(t *testing.T) {
 			t.Fatalf("%s head = %v", test.code, head)
 		}
 	}
-	res, err := tool.ExecuteResult(context.Background(), map[string]any{"if_match": "r", "set": map[string]any{"name": "x"}}, tools.ExecutionContext{SessionKey: listCaller, PlanMode: true, ResultFormat: tools.ResultFormatV2})
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{"if_match": "r", "set": map[string]any{"name": "x"}}, tools.ExecutionContext{SessionKey: listCaller, PlanMode: true})
 	if err != nil || res.Error != "profile_plan_mode_denied" || res.Msg == "" {
 		t.Fatalf("plan mode: %+v, %v", res, err)
 	}
@@ -459,9 +459,8 @@ func TestProfileEditResultV1AndV2(t *testing.T) {
 	}
 }
 
-// Every production tool is off the legacy string executor: the P4 removal of Tool.Execute needs no
-// registered tool to depend on it.
-func TestAllRegisteredToolsOffLegacyExecute(t *testing.T) {
+// Every production tool uses ExecuteResult or ExecuteOutput.
+func TestAllRegisteredToolsHaveStructuredOrOutputExecutor(t *testing.T) {
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
 	sections, err := BuildCatalogSections(fullContractConfig(t), CatalogDeps{Messenger: messenger})
 	if err != nil {
@@ -470,9 +469,6 @@ func TestAllRegisteredToolsOffLegacyExecute(t *testing.T) {
 	var names []string
 	for _, tool := range sections.Tools() {
 		names = append(names, tool.Definition.Name)
-		if tool.Execute != nil {
-			t.Errorf("%s still has Execute", tool.Definition.Name)
-		}
 		if tool.ExecuteResult == nil && tool.ExecuteOutput == nil {
 			t.Errorf("%s has no ExecuteResult or ExecuteOutput", tool.Definition.Name)
 		}

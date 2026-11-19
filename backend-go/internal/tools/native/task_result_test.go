@@ -12,13 +12,12 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-func callTaskCatalog(t *testing.T, tool tools.Tool, format tools.ResultFormat, args map[string]any) (string, *tools.ToolMeta) {
+func callTaskCatalog(t *testing.T, tool tools.Tool, args map[string]any) (string, *tools.ToolMeta) {
 	t.Helper()
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(format)
 	rawArgs, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -73,55 +72,14 @@ func newTaskResultTestTool(t *testing.T, maxListBytes int64) (tools.Tool, *TaskS
 
 func TestTaskResultCRUD(t *testing.T) {
 	tool, _, _ := newTaskResultTestTool(t, 0)
-	if tool.Execute != nil || tool.ExecuteResult == nil {
-		t.Fatalf("NewTaskTool must use ExecuteResult only: Execute=%v ExecuteResult=%v", tool.Execute != nil, tool.ExecuteResult != nil)
+	if tool.ExecuteResult == nil {
+		t.Fatal("NewTaskTool must set ExecuteResult")
 	}
-
-	t.Run("v1", func(t *testing.T) {
-		outAdd, metaAdd := callTaskCatalog(t, tool, tools.ResultFormatV1, map[string]any{
-			"action":    "add",
-			"title":     "Plan <A> & B",
-			"priority":  "high",
-			"tags":      []string{"backend", "go"},
-			"documents": []string{"docs/plan.md"},
-		})
-		if metaAdd == nil || !metaAdd.OK || metaAdd.Status != tools.StatusOK || metaAdd.V != 1 {
-			t.Fatalf("v1 add meta = %+v", metaAdd)
-		}
-		for _, want := range []string{`"summary":"Task added"`, "action: add", "task_id: T-001", "title: Plan <A> & B", "priority: high"} {
-			if !strings.Contains(outAdd, want) {
-				t.Fatalf("v1 add missing %q:\n%s", want, outAdd)
-			}
-		}
-
-		outGet, metaGet := callTaskCatalog(t, tool, tools.ResultFormatV1, map[string]any{"action": "get", "id": "T-001"})
-		if metaGet == nil || !metaGet.OK || metaGet.Status != tools.StatusOK {
-			t.Fatalf("v1 get meta = %+v", metaGet)
-		}
-		if !strings.Contains(outGet, `"summary":"Task retrieved"`) || !strings.Contains(outGet, "task_id: T-001") {
-			t.Fatalf("v1 get unexpected:\n%s", outGet)
-		}
-
-		outUpdate, _ := callTaskCatalog(t, tool, tools.ResultFormatV1, map[string]any{"action": "update", "id": "T-001", "status": "in-progress"})
-		if !strings.Contains(outUpdate, `"summary":"Task updated"`) || !strings.Contains(outUpdate, "status: in-progress") {
-			t.Fatalf("v1 update unexpected:\n%s", outUpdate)
-		}
-
-		outDone, _ := callTaskCatalog(t, tool, tools.ResultFormatV1, map[string]any{"action": "done", "id": "T-001"})
-		if !strings.Contains(outDone, `"summary":"Task completed"`) || !strings.Contains(outDone, "status: done") {
-			t.Fatalf("v1 done unexpected:\n%s", outDone)
-		}
-
-		outDel, _ := callTaskCatalog(t, tool, tools.ResultFormatV1, map[string]any{"action": "delete", "id": "T-001"})
-		if !strings.Contains(outDel, `"summary":"Task deleted"`) || !strings.Contains(outDel, "action: delete") || !strings.Contains(outDel, "task_id: T-001") {
-			t.Fatalf("v1 delete unexpected:\n%s", outDel)
-		}
-	})
 
 	t.Run("v2", func(t *testing.T) {
 		toolV2, _, _ := newTaskResultTestTool(t, 0)
 
-		outAdd, metaAdd := callTaskCatalog(t, toolV2, tools.ResultFormatV2, map[string]any{
+		outAdd, metaAdd := callTaskCatalog(t, toolV2, map[string]any{
 			"action":    "add",
 			"title":     "Ship <v2> & verify",
 			"priority":  "urgent",
@@ -144,7 +102,7 @@ func TestTaskResultCRUD(t *testing.T) {
 			}
 		}
 
-		outGet, metaGet := callTaskCatalog(t, toolV2, tools.ResultFormatV2, map[string]any{"action": "get", "id": "T-001"})
+		outGet, metaGet := callTaskCatalog(t, toolV2, map[string]any{"action": "get", "id": "T-001"})
 		if metaGet == nil || !metaGet.OK || metaGet.Status != tools.StatusOK {
 			t.Fatalf("v2 get meta = %+v", metaGet)
 		}
@@ -166,19 +124,19 @@ func TestTaskResultCRUD(t *testing.T) {
 			t.Fatalf("v2 get tags/docs = %+v", got)
 		}
 
-		outUpdate, _ := callTaskCatalog(t, toolV2, tools.ResultFormatV2, map[string]any{"action": "update", "id": "T-001", "status": "in-progress"})
+		outUpdate, _ := callTaskCatalog(t, toolV2, map[string]any{"action": "update", "id": "T-001", "status": "in-progress"})
 		headUpd, bodyUpd := parseTaskV2Output(t, outUpdate)
 		if bodyUpd != "" || len(headUpd) != 1 || headUpd["id"] != "T-001" {
 			t.Fatalf("v2 update head=%#v body=%q", headUpd, bodyUpd)
 		}
 
-		outDone, _ := callTaskCatalog(t, toolV2, tools.ResultFormatV2, map[string]any{"action": "done", "id": "T-001"})
+		outDone, _ := callTaskCatalog(t, toolV2, map[string]any{"action": "done", "id": "T-001"})
 		headDone, bodyDone := parseTaskV2Output(t, outDone)
 		if bodyDone != "" || len(headDone) != 1 || headDone["id"] != "T-001" {
 			t.Fatalf("v2 done head=%#v body=%q", headDone, bodyDone)
 		}
 
-		outDel, _ := callTaskCatalog(t, toolV2, tools.ResultFormatV2, map[string]any{"action": "delete", "id": "T-001"})
+		outDel, _ := callTaskCatalog(t, toolV2, map[string]any{"action": "delete", "id": "T-001"})
 		headDel, bodyDel := parseTaskV2Output(t, outDel)
 		if bodyDel != "" || len(headDel) != 1 || headDel["id"] != "T-001" {
 			t.Fatalf("v2 delete head=%#v body=%q", headDel, bodyDel)
@@ -189,7 +147,7 @@ func TestTaskResultCRUD(t *testing.T) {
 func TestTaskResultListPagination(t *testing.T) {
 	t.Run("empty_list_v2", func(t *testing.T) {
 		tool, _, _ := newTaskResultTestTool(t, 0)
-		out, meta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"action": "list"})
+		out, meta := callTaskCatalog(t, tool, map[string]any{"action": "list"})
 		if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
 			t.Fatalf("meta = %+v", meta)
 		}
@@ -208,27 +166,11 @@ func TestTaskResultListPagination(t *testing.T) {
 			{"title": "Other status", "status": "todo", "priority": "high", "tags": []string{"api"}},
 			{"title": "Other priority", "status": "in-progress", "priority": "low", "tags": []string{"api"}},
 		} {
-			callTaskCatalog(t, tool, tools.ResultFormatV2, spec)
-		}
-
-		// v1 check
-		v1Out, _ := callTaskCatalog(t, tool, tools.ResultFormatV1, map[string]any{
-			"action":   "list",
-			"status":   "in-progress",
-			"priority": "high",
-			"tag":      "api",
-			"q":        "Alpha",
-			"limit":    2,
-			"detail":   true,
-		})
-		for _, want := range []string{"action: list", "count: 2", "total: 3", "has_more: true", "next_offset: 2", "| tags: api | documents: a.md,b.md | updated:"} {
-			if !strings.Contains(v1Out, want) {
-				t.Fatalf("v1 filtered list missing %q:\n%s", want, v1Out)
-			}
+			callTaskCatalog(t, tool, spec)
 		}
 
 		// v2 page 1 with all filters + detail: true
-		v2Page1, _ := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{
+		v2Page1, _ := callTaskCatalog(t, tool, map[string]any{
 			"action":   "list",
 			"status":   "in-progress",
 			"priority": "high",
@@ -260,7 +202,7 @@ func TestTaskResultListPagination(t *testing.T) {
 		}
 
 		// Live round-trip: pass next directly back to task
-		v2Page2, meta2 := callTaskCatalog(t, tool, tools.ResultFormatV2, nextArgs)
+		v2Page2, meta2 := callTaskCatalog(t, tool, nextArgs)
 		if meta2 == nil || !meta2.OK {
 			t.Fatalf("v2 page 2 meta = %+v", meta2)
 		}
@@ -273,7 +215,7 @@ func TestTaskResultListPagination(t *testing.T) {
 		}
 
 		// Default (non-detail) formatting
-		v2Compact, _ := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"action": "list", "limit": 1})
+		v2Compact, _ := callTaskCatalog(t, tool, map[string]any{"action": "list", "limit": 1})
 		_, bodyCompact := parseTaskV2Output(t, v2Compact)
 		if !strings.Contains(bodyCompact, "docs:2") || strings.Contains(bodyCompact, "updated:") {
 			t.Fatalf("v2 non-detail line unexpected: %q", bodyCompact)
@@ -283,10 +225,10 @@ func TestTaskResultListPagination(t *testing.T) {
 	t.Run("max_list_bytes_paging_never_stalls", func(t *testing.T) {
 		// Each v2 line is ~34 bytes; budget 20 forces 1 line per page without stalling.
 		tool, _, _ := newTaskResultTestTool(t, 20)
-		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": "first task item"})
-		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": "second task item"})
+		callTaskCatalog(t, tool, map[string]any{"title": "first task item"})
+		callTaskCatalog(t, tool, map[string]any{"title": "second task item"})
 
-		page1, _ := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"action": "list"})
+		page1, _ := callTaskCatalog(t, tool, map[string]any{"action": "list"})
 		head1, body1 := parseTaskV2Output(t, page1)
 		if strings.Count(body1, "\n") != 0 || body1 == "" {
 			t.Fatalf("page1 body = %q", body1)
@@ -299,7 +241,7 @@ func TestTaskResultListPagination(t *testing.T) {
 			t.Fatalf("page1 next must carry cursor, not offset: %#v", next1)
 		}
 
-		page2, _ := callTaskCatalog(t, tool, tools.ResultFormatV2, next1)
+		page2, _ := callTaskCatalog(t, tool, next1)
 		head2, body2 := parseTaskV2Output(t, page2)
 		if len(head2) != 0 || strings.Count(body2, "\n") != 0 || body2 == "" || body2 == body1 {
 			t.Fatalf("page2 head=%#v body=%q (page1=%q)", head2, body2, body1)
@@ -310,7 +252,7 @@ func TestTaskResultListPagination(t *testing.T) {
 func TestTaskResultListCursor(t *testing.T) {
 	tool, _, _ := newTaskResultTestTool(t, 1024)
 	for _, title := range []string{"one", "two", "three"} {
-		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": title})
+		callTaskCatalog(t, tool, map[string]any{"title": title})
 	}
 
 	t.Run("invalid_cursor_is_invalid_list", func(t *testing.T) {
@@ -321,7 +263,7 @@ func TestTaskResultListCursor(t *testing.T) {
 			}
 		}
 		for _, cursor := range []string{"abc", "-1"} {
-			_, meta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"action": "list", "cursor": cursor})
+			_, meta := callTaskCatalog(t, tool, map[string]any{"action": "list", "cursor": cursor})
 			if meta == nil || meta.OK || meta.Code != "invalid_list" {
 				t.Fatalf("catalog cursor %q: meta = %+v", cursor, meta)
 			}
@@ -329,7 +271,7 @@ func TestTaskResultListCursor(t *testing.T) {
 	})
 
 	t.Run("v2_batch_list_header_names_the_cursor", func(t *testing.T) {
-		out, meta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"ops": []any{
+		out, meta := callTaskCatalog(t, tool, map[string]any{"ops": []any{
 			map[string]any{"action": "list", "limit": 1},
 			map[string]any{"action": "list", "cursor": "1", "limit": 1},
 		}})
@@ -346,8 +288,8 @@ func TestTaskResultBatch(t *testing.T) {
 	t.Run("write_batch_with_add_get_list_and_mutations", func(t *testing.T) {
 		tool, _, _ := newTaskResultTestTool(t, 1024)
 		// Seed T-001, T-002
-		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": "Seed one"})
-		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": "Seed two"})
+		callTaskCatalog(t, tool, map[string]any{"title": "Seed one"})
+		callTaskCatalog(t, tool, map[string]any{"title": "Seed two"})
 
 		args := map[string]any{
 			"ops": []any{
@@ -359,7 +301,7 @@ func TestTaskResultBatch(t *testing.T) {
 				map[string]any{"action": "delete", "id": "T-002"},
 			},
 		}
-		v2Out, meta := callTaskCatalog(t, tool, tools.ResultFormatV2, args)
+		v2Out, meta := callTaskCatalog(t, tool, args)
 		if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
 			t.Fatalf("v2 batch meta = %+v", meta)
 		}
@@ -381,23 +323,13 @@ func TestTaskResultBatch(t *testing.T) {
 			}
 		}
 
-		// v1 parity on a fresh store
-		toolV1, _, _ := newTaskResultTestTool(t, 1024)
-		callTaskCatalog(t, toolV1, tools.ResultFormatV1, map[string]any{"title": "Seed one"})
-		callTaskCatalog(t, toolV1, tools.ResultFormatV1, map[string]any{"title": "Seed two"})
-		v1Out, _ := callTaskCatalog(t, toolV1, tools.ResultFormatV1, args)
-		for _, want := range []string{`"summary":"6 ops applied"`, "action: batch", "count: 6", "1 add T-003 | todo | high", "4 get T-003 | todo | high | Created three", "6 delete T-002"} {
-			if !strings.Contains(v1Out, want) {
-				t.Fatalf("v1 batch missing %q:\n%s", want, v1Out)
-			}
-		}
 	})
 
 	t.Run("mutation_only_without_add_and_read_only", func(t *testing.T) {
 		tool, _, _ := newTaskResultTestTool(t, 1024)
-		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": "Only task"})
+		callTaskCatalog(t, tool, map[string]any{"title": "Only task"})
 
-		mutOut, _ := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{
+		mutOut, _ := callTaskCatalog(t, tool, map[string]any{
 			"ops": []any{map[string]any{"action": "done", "id": "T-001"}},
 		})
 		headMut, bodyMut := parseTaskV2Output(t, mutOut)
@@ -411,7 +343,7 @@ func TestTaskResultBatch(t *testing.T) {
 			t.Fatalf("mut-only batch body = %q, want empty", bodyMut)
 		}
 
-		readOut, _ := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{
+		readOut, _ := callTaskCatalog(t, tool, map[string]any{
 			"ops": []any{map[string]any{"action": "get", "id": "T-001"}},
 		})
 		headRead, bodyRead := parseTaskV2Output(t, readOut)
@@ -425,10 +357,10 @@ func TestTaskResultBatch(t *testing.T) {
 
 	t.Run("batch_failures_and_pre_op_refusals", func(t *testing.T) {
 		tool, _, settings := newTaskResultTestTool(t, 1024)
-		callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": "Open task"})
+		callTaskCatalog(t, tool, map[string]any{"title": "Open task"})
 
 		// Op-level validation failure
-		valOut, valMeta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{
+		valOut, valMeta := callTaskCatalog(t, tool, map[string]any{
 			"ops": []any{
 				map[string]any{"title": "Good first"},
 				map[string]any{"action": "delete"},
@@ -446,7 +378,7 @@ func TestTaskResultBatch(t *testing.T) {
 		}
 
 		// Op-level task_not_found with Fix.one_of
-		nfOut, nfMeta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{
+		nfOut, nfMeta := callTaskCatalog(t, tool, map[string]any{
 			"ops": []any{map[string]any{"action": "done", "id": "T-999"}},
 		})
 		if nfMeta == nil || nfMeta.OK || nfMeta.Code != "batch_failed" || nfMeta.Status != tools.StatusNotFound {
@@ -488,7 +420,7 @@ func TestTaskResultBatch(t *testing.T) {
 		if err := os.WriteFile(storagePath, []byte("corrupt-json"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		storOut, storMeta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{
+		storOut, storMeta := callTaskCatalog(t, tool, map[string]any{
 			"ops": []any{map[string]any{"title": "Will fail"}},
 		})
 		if storMeta == nil || storMeta.OK || storMeta.Code != "task_storage_error" || storMeta.Status != tools.StatusError {
@@ -503,10 +435,10 @@ func TestTaskResultBatch(t *testing.T) {
 
 func TestTaskResultErrorsAndHooks(t *testing.T) {
 	tool, _, settings := newTaskResultTestTool(t, 1024)
-	callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"title": "Open one"})
+	callTaskCatalog(t, tool, map[string]any{"title": "Open one"})
 
 	// task_not_found in v2: Fix.one_of, empty Msg, no task_id echo
-	nfOut, nfMeta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"action": "get", "id": "T-999"})
+	nfOut, nfMeta := callTaskCatalog(t, tool, map[string]any{"action": "get", "id": "T-999"})
 	if nfMeta == nil || nfMeta.OK || nfMeta.Code != "task_not_found" || nfMeta.Status != tools.StatusNotFound {
 		t.Fatalf("nfMeta = %+v", nfMeta)
 	}
@@ -529,7 +461,7 @@ func TestTaskResultErrorsAndHooks(t *testing.T) {
 	}
 
 	// Invalid input
-	invOut, invMeta := callTaskCatalog(t, tool, tools.ResultFormatV2, map[string]any{"action": "delete"})
+	invOut, invMeta := callTaskCatalog(t, tool, map[string]any{"action": "delete"})
 	if invMeta == nil || invMeta.OK || invMeta.Code != "missing_task_id" || invMeta.Status != tools.StatusInvalidInput {
 		t.Fatalf("invMeta = %+v", invMeta)
 	}
@@ -546,7 +478,7 @@ func TestTaskResultErrorsAndHooks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(corruptSettings.StorageDir, taskStorageFileName), []byte("not-json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	errOut, errMeta := callTaskCatalog(t, corruptTool, tools.ResultFormatV2, map[string]any{"title": "Cannot write"})
+	errOut, errMeta := callTaskCatalog(t, corruptTool, map[string]any{"title": "Cannot write"})
 	if errMeta == nil || errMeta.OK || errMeta.Code != "task_storage_error" || errMeta.Status != tools.StatusError {
 		t.Fatalf("errMeta = %+v", errMeta)
 	}
@@ -576,25 +508,23 @@ func TestTaskResultErrorsAndHooks(t *testing.T) {
 	}
 	wrapped := WithToolEventHooks(tool, hookSettings, hookedDir)
 
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
-		out, meta := callTaskCatalog(t, wrapped, format, map[string]any{"title": "Hooked " + string(format)})
-		if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
-			t.Fatalf("%s hooked meta = %+v", format, meta)
-		}
-		if !strings.Contains(out, "hook-note") {
-			t.Fatalf("%s hooked output missing note:\n%s", format, out)
-		}
-		rawPayload, err := os.ReadFile(hookLog)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var payload map[string]any
-		if err := json.Unmarshal(rawPayload, &payload); err != nil {
-			t.Fatalf("%s hook payload json: %v", format, err)
-		}
-		rm, ok := payload["result_meta"].(map[string]any)
-		if !ok || rm["ok"] != true || rm["status"] != "ok" {
-			t.Fatalf("%s hook result_meta = %#v", format, payload["result_meta"])
-		}
+	out, meta := callTaskCatalog(t, wrapped, map[string]any{"title": "Hooked"})
+	if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
+		t.Fatalf("hooked meta = %+v", meta)
+	}
+	if !strings.Contains(out, "hook-note") {
+		t.Fatalf("hooked output missing note:\n%s", out)
+	}
+	rawPayload, err := os.ReadFile(hookLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rawPayload, &payload); err != nil {
+		t.Fatalf("hook payload json: %v", err)
+	}
+	rm, ok := payload["result_meta"].(map[string]any)
+	if !ok || rm["ok"] != true || rm["status"] != "ok" {
+		t.Fatalf("hook result_meta = %#v", payload["result_meta"])
 	}
 }

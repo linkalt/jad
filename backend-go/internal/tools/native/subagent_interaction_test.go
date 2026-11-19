@@ -34,7 +34,6 @@ func newInteractionFixture(t *testing.T, afterCall <-chan struct{}) interactionF
 		call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "d1", "name": "request_draft", "arguments": `{"draft":{"goal":"ship"}}`})
 		// The child's own call renders v2, like its owner's.
 		execution := request.Execution
-		execution.ResultFormat = tools.ResultFormatV2
 		raw, err := request.Tools.ExecuteFunctionCall(ctx, call, execution)
 		if err != nil {
 			results <- "error: " + err.Error()
@@ -54,7 +53,7 @@ func newInteractionFixture(t *testing.T, afterCall <-chan struct{}) interactionF
 	if err != nil {
 		t.Fatal(err)
 	}
-	return interactionFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), results: results}
+	return interactionFixture{catalog: catalog, results: results}
 }
 
 func (f interactionFixture) call(t *testing.T, arguments string, request tools.InteractionHandler) string {

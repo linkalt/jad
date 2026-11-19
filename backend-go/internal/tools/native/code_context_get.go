@@ -3,7 +3,6 @@ package native
 import (
 	"bytes"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -41,12 +40,9 @@ func sortedCodeContextEntries(entries []codeContextEntry) []codeContextEntry {
 // codeContextChecked is the selected entries of a call checked against their files, with
 // the ranges of relocated entries already moved.
 type codeContextChecked struct {
-	document  codeContextDocument
-	entries   []codeContextEntry
-	statuses  map[int64]codeContextStatus
-	relocated int
-	// staleIDs are the stale entries' ids, smallest first.
-	staleIDs []int64
+	document codeContextDocument
+	entries  []codeContextEntry
+	statuses map[int64]codeContextStatus
 	note     string
 }
 
@@ -61,28 +57,10 @@ func checkCodeContextTask(task string, reader codeContextReader, store codeConte
 		status := statuses[entry.ID]
 		if status.relocated {
 			entry.Start, entry.End = status.start, status.end
-			checked.relocated++
-		}
-		if status.stale {
-			checked.staleIDs = append(checked.staleIDs, entry.ID)
 		}
 		checked.entries[index] = entry
 	}
-	slices.Sort(checked.staleIDs)
 	return checked
-}
-
-// counts is ", N relocated, M stale (#ids)" for what the check found, so the header
-// names the entries to re-read without a list.
-func (c codeContextChecked) counts() string {
-	text := ""
-	if c.relocated > 0 {
-		text += fmt.Sprintf(", %d relocated", c.relocated)
-	}
-	if len(c.staleIDs) > 0 {
-		text += fmt.Sprintf(", %d stale (%s)", len(c.staleIDs), codeContextIDSpans(c.staleIDs))
-	}
-	return text
 }
 
 // codeContextIDSpans names sorted ids as "#3, #7-9": a run of consecutive ids is one
@@ -113,41 +91,7 @@ func codeContextList(call codeContextCall, reader codeContextReader, store codeC
 	}
 	selected, _ := selectCodeContextEntries(document, codeContextCall{})
 	checked := checkCodeContextTask(call.task, reader, store, by, document, selected)
-	var output strings.Builder
-	fmt.Fprintf(&output, "code_context task %s, generation %d: ", call.task, checked.document.Generation)
-	if len(selected) == 0 {
-		output.WriteString("no entries; save ranges with read")
-	} else {
-		fmt.Fprintf(&output, "%d entries%s", len(selected), checked.counts())
-	}
-	output.WriteString(codeContextTaskDescriptionLine(checked.document) + "\n")
-	if checked.note != "" {
-		output.WriteString(checked.note + "\n")
-	}
-	var entryBuf strings.Builder
 	budget := reader.settings.MaxListBytes
-	withheld := 0
-	overflowed := false
-	for _, entry := range checked.entries {
-		where := codeContextWhere(entry)
-		note := codeContextNote(checked.statuses[entry.ID])
-		if !overflowed {
-			entryBuf.Reset()
-			writeCodeContextEntry(&entryBuf, entry, where, note)
-			if int64(output.Len()+entryBuf.Len()) <= budget {
-				output.WriteString(entryBuf.String())
-				continue
-			}
-			overflowed = true
-		}
-		writeCodeContextEntryHeader(&output, entry, where, note)
-		if entry.Description != "" {
-			withheld++
-		}
-	}
-	if withheld > 0 {
-		fmt.Fprintf(&output, "(descriptions of %d entries left out: max_list_bytes is %d; find searches them, get with ids prints them)\n", withheld, budget)
-	}
 
 	var v2Out strings.Builder
 	if checked.document.Description != "" {
@@ -180,12 +124,7 @@ func codeContextList(call codeContextCall, reader codeContextReader, store codeC
 		fmt.Fprintf(&v2Out, "(%d descriptions omitted; max_list_bytes=%d)\n", v2Withheld, budget)
 	}
 
-	return codeContextOKResult(
-		reader.execution.ResultFormat,
-		output.String(),
-		[]tools.Information{{Key: "gen", Value: checked.document.Generation}},
-		v2Out.String(),
-	)
+	return codeContextOKResult([]tools.Information{{Key: "gen", Value: checked.document.Generation}}, v2Out.String())
 }
 
 func writeCodeContextEntryHeader(output *strings.Builder, entry codeContextEntry, where, note string) {
@@ -259,29 +198,17 @@ func codeContextGet(call codeContextCall, reader codeContextReader, store codeCo
 		}
 		byPath[entry.Path] = append(byPath[entry.Path], entry)
 	}
-	var notes []string
-	if checked.note != "" {
-		notes = append(notes, checked.note)
-	}
-	if len(missing) > 0 {
-		notes = append(notes, "no entry "+strings.Join(missing, ", "))
-	}
-	if len(document.Entries) == 0 {
-		notes = append(notes, "the task has no entries; save ranges with read")
-	}
-
 	token := codeContextToken()
 	var shown []string
 	var left []codeContextBlock
 	var used int64
 	cutoff := int64(0)
-	shownEntries, leftEntries := 0, 0
+	leftEntries := 0
 	for _, block := range mergeCodeContextBlocks(byPath, statuses) {
 		rendered := renderCodeContextBlock(block, statuses, token)
 		if cutoff == 0 || block.priority <= cutoff {
 			if used+int64(len(rendered)) <= reader.settings.MaxOutputBytes {
 				shown = append(shown, rendered)
-				shownEntries += len(block.entries)
 				used += int64(len(rendered))
 				continue
 			}
@@ -291,33 +218,6 @@ func codeContextGet(call codeContextCall, reader codeContextReader, store codeCo
 		}
 		left = append(left, block)
 		leftEntries += len(block.entries)
-	}
-
-	var output strings.Builder
-	fmt.Fprintf(&output, "code_context task %s, generation %d: %d entries shown%s", call.task, document.Generation, shownEntries, checked.counts())
-	if leftEntries > 0 {
-		fmt.Fprintf(&output, ", %d left out by max_output_bytes", leftEntries)
-	}
-	output.WriteString(codeContextTaskDescriptionLine(document) + "\n")
-	for _, note := range notes {
-		output.WriteString(note + "\n")
-	}
-	for _, rendered := range shown {
-		output.WriteString("\n" + rendered)
-	}
-	if len(stale) > 0 {
-		fmt.Fprintf(&output, "\n=== %d stale entries: their code is not shown. Re-read each range (read of the same range refreshes its entry), then update or drop it ===\n", len(stale))
-		for _, entry := range stale {
-			writeCodeContextEntry(&output, entry, codeContextWhere(entry), codeContextNote(statuses[entry.ID]))
-		}
-	}
-	if leftEntries > 0 {
-		output.WriteString("\n=== left out by max_output_bytes: get them with ids ===\n")
-		for _, block := range left {
-			for _, entry := range block.entries {
-				fmt.Fprintf(&output, "#%d p%d %s\n", entry.ID, entry.Priority, codeContextWhere(entry))
-			}
-		}
 	}
 
 	var v2Out strings.Builder
@@ -356,12 +256,7 @@ func codeContextGet(call codeContextCall, reader codeContextReader, store codeCo
 			}
 		}
 	}
-	return codeContextOKResult(
-		reader.execution.ResultFormat,
-		output.String(),
-		[]tools.Information{{Key: "gen", Value: document.Generation}},
-		v2Out.String(),
-	)
+	return codeContextOKResult([]tools.Information{{Key: "gen", Value: document.Generation}}, v2Out.String())
 }
 
 // mergeCodeContextBlocks joins the current entries of each file whose ranges overlap or

@@ -29,7 +29,7 @@ func shortBlockV2Catalog(t *testing.T, settings sessionfs.NativeSubagentSettings
 	t.Helper()
 	host := newShortBlockAsyncHost(t)
 	catalog, _ := buildSubagentCatalogOn(t, host, settings, launcher, readOnlyTool("read"))
-	return catalog.WithResultFormat(tools.ResultFormatV2), host
+	return catalog, host
 }
 
 func TestSubagentTimeoutSignalCarriesThePartialTextAndTheTranscript(t *testing.T) {

@@ -44,7 +44,7 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 		t.Fatalf("BuildCatalogWith(%s): %v", name, err)
 	}
 	// The catalog answers in the v2 result format, whatever the package default is.
-	return catalog.WithResultFormat(tools.ResultFormatV2)
+	return catalog
 }
 
 // A native tool is never lazy, the late-built profile_message and subagent

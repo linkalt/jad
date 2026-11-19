@@ -50,7 +50,7 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 		}
 		call, failure := parseTaskCall(fields, settings)
 		if failure != nil {
-			return taskBatchFailure(execution.CallID, index, tools.StatusInvalidInput, failure.code, failure.summary, nil), nil
+			return taskBatchFailure(index, tools.StatusInvalidInput, failure.code, failure.summary, nil), nil
 		}
 		calls[index], ops[index] = call, call.op
 	}
@@ -65,26 +65,15 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 		if errors.As(err, &storageError) {
 			code = "task_storage_error"
 		}
-		return taskBatchFailure(execution.CallID, outcome.Failed, tools.StatusError, code, summary, nil), nil
+		return taskBatchFailure(outcome.Failed, tools.StatusError, code, summary, nil), nil
 	}
 	if outcome.Miss != nil {
-		id := ops[outcome.Failed].ID
-		extra := []tools.Information{{Key: "task_id", Value: id}}
-		if openIDs := taskOpenIDs(outcome.Miss); openIDs != "" {
-			extra = append(extra, tools.Information{Key: "open_ids", Value: openIDs})
-		}
-		return taskBatchFailure(execution.CallID, outcome.Failed, tools.StatusNotFound, "task_not_found", "No task has that id", outcome.Miss, extra...), nil
+		return taskBatchFailure(outcome.Failed, tools.StatusNotFound, "task_not_found", "No task has that id", outcome.Miss), nil
 	}
 
-	// List sections share max_list_bytes; the line of an op that changed a task is
-	// never cut, because the model needs every id and every outcome. The first list line
-	// of the call is shown even when it alone is over the budget, so a list that is the
-	// only one of its call always moves next_offset past at least one task. A later section that
-	// gets no line says "over budget" and prints no next_offset.
-	v1Remaining := settings.MaxListBytes
-	v1ListShown := false
-	v1Lines := make([]string, 0, len(ops))
-
+	// List sections share max_list_bytes. The first list line of the call is shown even when it
+	// alone is over the budget, so a list that is the only one of its call always moves cursor
+	// past at least one task. A later section that gets no line says "over budget" and prints no cursor.
 	v2Remaining := settings.MaxListBytes
 	v2ListShown := false
 	v2Lines := make([]string, 0, len(ops))
@@ -97,43 +86,13 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 		switch call.op.Action {
 		case taskActionAdd:
 			addedIDs = append(addedIDs, task.ID)
-			v1Lines = append(v1Lines, fmt.Sprintf("%d %s %s | %s | %s", number, call.op.Action, task.ID, task.Status, task.Priority))
-		case taskActionUpdate:
-			v1Lines = append(v1Lines, fmt.Sprintf("%d %s %s | %s | %s", number, call.op.Action, task.ID, task.Status, task.Priority))
-		case taskActionDone, taskActionDelete:
-			v1Lines = append(v1Lines, fmt.Sprintf("%d %s %s", number, call.op.Action, task.ID))
 		case taskActionGet:
-			v1Lines = append(v1Lines, fmt.Sprintf("%d get %s", number, taskListLine(task, false)))
 			compactJSON, err := marshalTaskGetV2(task)
 			if err != nil {
 				return taskRenderFailed(execution.CallID), nil
 			}
 			v2Lines = append(v2Lines, fmt.Sprintf("%d get %s", number, compactJSON))
 		case taskActionList:
-			v1Shown := make([]string, 0, len(result.List.Tasks))
-			for _, listed := range result.List.Tasks {
-				line := "  " + taskListLine(listed, call.detail)
-				size := int64(len(line) + 1)
-				if size > v1Remaining && v1ListShown {
-					break
-				}
-				v1Remaining = max(v1Remaining-size, 0)
-				v1ListShown = true
-				v1Shown = append(v1Shown, line)
-			}
-			v1Header := fmt.Sprintf("%d list %d of %d", number, len(v1Shown), result.List.Total)
-			if next := call.op.Filter.Offset + len(v1Shown); next < result.List.Total {
-				if len(v1Shown) == 0 {
-					// The shared budget was spent: next_offset would equal this
-					// section's offset, a pointer that does not move. Say so instead.
-					v1Header += taskBatchOverBudget
-				} else {
-					v1Header += fmt.Sprintf(", next_offset %d", next)
-				}
-			}
-			v1Lines = append(v1Lines, v1Header)
-			v1Lines = append(v1Lines, v1Shown...)
-
 			v2Shown := make([]string, 0, len(result.List.Tasks))
 			for _, listed := range result.List.Tasks {
 				line := "  " + taskListLineV2(listed, call.detail)
@@ -157,10 +116,6 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 			v2Lines = append(v2Lines, v2Shown...)
 		}
 	}
-	verb := "run"
-	if outcome.Wrote {
-		verb = "applied"
-	}
 	var head []tools.Information
 	if outcome.Wrote {
 		head = append(head, tools.Information{Key: "applied", Value: len(ops)})
@@ -172,13 +127,6 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 		Head: head,
 		Body: strings.Join(v2Lines, "\n"),
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1: &tools.ResultOptions{
-			ID:          execution.CallID,
-			Status:      tools.StatusOK,
-			Summary:     fmt.Sprintf("%d ops %s", len(ops), verb),
-			Information: []tools.Information{{Key: "action", Value: "batch"}, {Key: "count", Value: len(ops)}},
-			Content:     &tools.Content{Encoding: "utf8", Text: strings.Join(v1Lines, "\n")},
-		},
 	}, nil
 }
 
@@ -191,15 +139,7 @@ func taskBatchRefusal(callID, code, summary string) tools.Result {
 
 // taskBatchFailure is the result of a batch stopped by op index (0-based here, 1-based in
 // the result). Nothing was written.
-func taskBatchFailure(callID string, index int, status tools.Status, code, message string, miss *TaskMiss, extra ...tools.Information) tools.Result {
-	information := []tools.Information{
-		{Key: "failed_op", Value: index + 1},
-		{Key: "op_error_code", Value: code},
-		{Key: "op_error", Value: message},
-	}
-	information = append(information, extra...)
-	information = append(information, tools.Information{Key: "applied", Value: 0})
-	entries := append([]tools.Information{{Key: "error_type", Value: "execution"}, {Key: "error_code", Value: "batch_failed"}}, information...)
+func taskBatchFailure(index int, status tools.Status, code, message string, miss *TaskMiss) tools.Result {
 	var fix any
 	if miss != nil && len(miss.OpenIDs) > 0 {
 		fix = map[string]any{"one_of": miss.OpenIDs}
@@ -213,11 +153,5 @@ func taskBatchFailure(callID string, index int, status tools.Status, code, messa
 			{Key: "op_code", Value: code},
 		},
 		Meta: tools.ToolMeta{V: 1, OK: false, Code: "batch_failed", Status: status},
-		V1: &tools.ResultOptions{
-			ID:          callID,
-			Status:      status,
-			Summary:     fmt.Sprintf("Op %d failed: nothing was applied", index+1),
-			Information: entries,
-		},
 	}
 }

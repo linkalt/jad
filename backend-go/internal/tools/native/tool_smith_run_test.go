@@ -93,7 +93,6 @@ func TestToolSmithRejectsTheOldKeysAndNamesCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	for _, arguments := range []string{
 		`{"run":{"code":"return 1;"}}`,
 		`{"run":"return 1;"}`,
@@ -184,7 +183,6 @@ func TestToolSmithCatalogRejectsATimeoutArgument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	for _, arguments := range []string{
 		`{"code":"return 1;","timeout_ms":60000}`,
 	} {

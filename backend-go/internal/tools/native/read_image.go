@@ -86,7 +86,7 @@ func executeNativeReadImage(arguments map[string]any, settings sessionfs.NativeR
 }
 
 func renderReadImageError(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, error) {
-	rendered, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		return nil, err
 	}

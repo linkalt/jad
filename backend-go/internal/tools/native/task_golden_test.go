@@ -22,7 +22,7 @@ func TestNativeTaskOutputMatchesNodeMessagesJSONLGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV1, "call-task-add", res)
+	output, err := tools.Render(tools.ResultFormatV2, "call-task-add", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,12 +35,12 @@ func TestNativeTaskOutputMatchesNodeMessagesJSONLGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	line = append(line, '\n')
-	want, err := os.ReadFile(filepath.Join("testdata", "messages-native-task-add.jsonl"))
+	want, err := os.ReadFile(filepath.Join("testdata", "messages-native-task-add.v2.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(line, want) {
-		t.Fatalf("native.task messages.jsonl output differs from Node-generated golden\n got: %s\nwant: %s", line, want)
+		t.Fatalf("native.task messages.jsonl output differs from Go v2 golden\n got: %s\nwant: %s", line, want)
 	}
 }
 

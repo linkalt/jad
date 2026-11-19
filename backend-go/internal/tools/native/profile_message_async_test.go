@@ -136,9 +136,6 @@ type profileMessageHandleFixture struct {
 	message   tools.Tool
 	async     tools.Tool
 	dir       string
-	// format is the result format send and asyncCall give a call that names none: unset keeps the
-	// package default.
-	format tools.ResultFormat
 }
 
 func newProfileMessageHandleFixture(t *testing.T, mutate func(*sessionfs.NativeProfileMessageSettings), config func(*asyncmgr.Config)) *profileMessageHandleFixture {
@@ -174,7 +171,6 @@ func newProfileMessageHandleFixture(t *testing.T, mutate func(*sessionfs.NativeP
 func newProfileMessageHandleFixtureV2(t *testing.T, mutate func(*sessionfs.NativeProfileMessageSettings), config func(*asyncmgr.Config)) *profileMessageHandleFixture {
 	t.Helper()
 	f := newProfileMessageHandleFixture(t, mutate, config)
-	f.format = tools.ResultFormatV2
 	return f
 }
 
@@ -184,9 +180,6 @@ func (f *profileMessageHandleFixture) send(t *testing.T, execution tools.Executi
 	t.Helper()
 	if execution.CallID == "" {
 		execution.CallID = "call"
-	}
-	if execution.ResultFormat == "" {
-		execution.ResultFormat = f.format
 	}
 	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
@@ -198,9 +191,6 @@ func (f *profileMessageHandleFixture) send(t *testing.T, execution tools.Executi
 func (f *profileMessageHandleFixture) asyncCall(t *testing.T, execution tools.ExecutionContext, arguments map[string]any) string {
 	t.Helper()
 	execution.CallID = "async"
-	if execution.ResultFormat == "" {
-		execution.ResultFormat = f.format
-	}
 	out, err := execToolText(f.async, context.Background(), arguments, execution)
 	if err != nil {
 		t.Fatal(err)

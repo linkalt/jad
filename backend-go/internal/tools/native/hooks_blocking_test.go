@@ -18,14 +18,10 @@ func blockingHook(name, match, script string) sessionfs.ToolEventHook {
 	return hook
 }
 
-// runEventToolV2 is runEventTool under the v2 result format, whatever the package default is.
+// runEventToolV2 runs an ExecuteResult tool and renders it in v2.
 func runEventToolV2(t *testing.T, tool tools.Tool, root string, arguments map[string]any) string {
 	t.Helper()
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c1", WorkspaceRoot: root, AgentName: "scout", ResultFormat: tools.ResultFormatV2})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return output
+	return runEventTool(t, tool, root, arguments)
 }
 
 // wantBlockedByHook requires the v2 refusal of a blocking pre-tool hook: its head names the hook and the
@@ -72,7 +68,7 @@ func TestBlockingPreToolHookLetsAPassingCallThrough(t *testing.T) {
 	settings := eventSettings([]sessionfs.ToolEventHook{blockingHook("gate", "*", `exit 0`)}, nil)
 	tool, calls := recordingTool("read", "read", "native")
 	output := runEventTool(t, WithToolEventHooks(tool, settings, ""), root, map[string]any{})
-	if *calls != 1 || !strings.Contains(output, `"status":"ok"`) || strings.Contains(output, "blocked") {
+	if *calls != 1 || !strings.HasPrefix(output, "{}\n") || strings.Contains(output, "blocked") {
 		t.Fatalf("calls=%d output=%s; a passing blocking hook must not stop the call", *calls, output)
 	}
 }
@@ -114,7 +110,7 @@ func TestNonBlockingPreToolHookStillOnlyReports(t *testing.T) {
 	settings := eventSettings([]sessionfs.ToolEventHook{eventHook("note", "*", `exit 3`)}, nil)
 	tool, calls := recordingTool("read", "read", "native")
 	output := runEventTool(t, WithToolEventHooks(tool, settings, ""), t.TempDir(), map[string]any{})
-	if *calls != 1 || !strings.Contains(output, `"status":"ok"`) || !strings.Contains(output, "[note] failed, exit 3") {
+	if *calls != 1 || !strings.HasPrefix(output, "{}\n") || !strings.Contains(output, "[note] failed, exit 3") {
 		t.Fatalf("calls=%d output=%s", *calls, output)
 	}
 }
@@ -141,7 +137,7 @@ func TestBlockingPreToolHookBlocksAnExecuteOutputTool(t *testing.T) {
 	}
 	settings := eventSettings([]sessionfs.ToolEventHook{blockingHook("gate", "mcp:docs:*", `echo stop; exit 1`)}, nil)
 	wrapped := WithToolEventHooks(tool, settings, "")
-	output, err := wrapped.ExecuteOutput(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c9", WorkspaceRoot: t.TempDir(), ResultFormat: tools.ResultFormatV2})
+	output, err := wrapped.ExecuteOutput(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c9", WorkspaceRoot: t.TempDir()})
 	if err != nil || ran != 0 {
 		t.Fatalf("err=%v ran=%d", err, ran)
 	}

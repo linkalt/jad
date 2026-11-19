@@ -79,7 +79,6 @@ func TestDecideSystemoneBoxRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			catalog, err := tools.NewCatalog([]tools.Tool{tool})
-			catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -223,7 +222,7 @@ func TestDecideSystemoneBoxAnswerToAnotherQuestionIsUnusable(t *testing.T) {
 func TestDecideSystemoneBoxCountsInstructionsInTheInputBudget(t *testing.T) {
 	long := strings.Repeat("a", 200)
 	rig := newDecideSystemoneRig(t, 200, `{"answers":{}}`, func(s *sessionfs.ExtensionDecideSystemoneSettings) { s.MaxInputBytes = 150 })
-	output := executeCatalogCall(t, rig.catalog.WithResultFormat(tools.ResultFormatV2), "decide_systemone", `{"input":"x",`+boxAssets+`"questions":[{"name":"q1","type":"box","instructions":"`+long+`"}]}`)
+	output := executeCatalogCall(t, rig.catalog, "decide_systemone", `{"input":"x",`+boxAssets+`"questions":[{"name":"q1","type":"box","instructions":"`+long+`"}]}`)
 	decideSystemoneRefused(t, output, len(rig.requests), "max_input_bytes")
 }
 

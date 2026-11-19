@@ -1,24 +1,13 @@
 package native
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"jad/backend-go/internal/sessionfs"
-	"jad/backend-go/internal/tools"
 )
-
-func scopeRun(t *testing.T, tool tools.Tool, root string, scope *tools.PathScope, arguments map[string]any) string {
-	t.Helper()
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, PathScope: scope})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return output
-}
 
 func scopeWorkspace(t *testing.T) string {
 	t.Helper()
@@ -50,8 +39,8 @@ func TestResolveExistingTargetDeniesRuleThroughSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Join(link, "src", "secret")}}}
-	if _, denied := resolveExistingTarget(filepath.Join(real, "src", "secret", "a.txt"), real, policy, "c"); !strings.Contains(denied, "path_denied") {
-		t.Fatalf("a deny rule through a symlink did not refuse the real path: %q", denied)
+	if _, denied, ok := resolveExistingTargetResult(filepath.Join(real, "src", "secret", "a.txt"), real, policy); ok || denied.Error != "path_denied" {
+		t.Fatalf("a deny rule through a symlink did not refuse the real path: %+v (ok=%v)", denied, ok)
 	}
 }
 

@@ -42,7 +42,6 @@ func newAssetsRig(t *testing.T, status int, reply string, adjust func(*sessionfs
 		t.Fatal(err)
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +57,7 @@ func (r *assetsRig) direct(t *testing.T, arguments string) string {
 	if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	execution := tools.ExecutionContext{CallID: "call_1", ResultFormat: tools.ResultFormatV2}
+	execution := tools.ExecutionContext{CallID: "call_1"}
 	result, err := r.tool.ExecuteResult(context.Background(), r.tool.NormalizeArguments(decoded), execution)
 	if err != nil {
 		t.Fatal(err)

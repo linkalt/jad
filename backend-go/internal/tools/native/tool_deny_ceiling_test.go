@@ -56,7 +56,7 @@ func newDenyFixture(t *testing.T, settings sessionfs.NativeSubagentSettings, beh
 		t.Fatal(err)
 	}
 	// The fixture answers in the v2 result format, whatever the package default is.
-	return denyFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), root: root, grepRan: grepRan}
+	return denyFixture{catalog: catalog, root: root, grepRan: grepRan}
 }
 
 // call runs one call of the session's own run, whose tools.deny entries are deny.

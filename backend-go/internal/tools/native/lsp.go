@@ -172,19 +172,14 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 		return lspFailure(server.Name, err), nil
 	}
 	view := lspView{root: root, policy: scopedPolicy(settings.Policy, execution), maxResults: int(settings.MaxResults), maxFileBytes: settings.MaxFileBytes}
-	information := []tools.Information{{Key: "path", Value: resolved.displayPath}, {Key: "action", Value: args.action}, {Key: "server", Value: server.Name}}
 
 	if args.action == "diagnostics" {
 		items, fresh := client.storedDiagnostics(uri)
 		if changed || !fresh {
-			var arrived bool
-			items, arrived = client.waitDiagnostics(ctx, uri, before, time.Duration(settings.DiagnosticsWaitMs)*time.Millisecond)
-			if !arrived {
-				information = append(information, tools.Information{Key: "note", Value: fmt.Sprintf("the server published nothing new within %d ms (setting: tools.extension.lsp.diagnostics_wait_ms); shown is what it published before, if anything", settings.DiagnosticsWaitMs)})
-			}
+			items, _ = client.waitDiagnostics(ctx, uri, before, time.Duration(settings.DiagnosticsWaitMs)*time.Millisecond)
 		}
-		body, count, cut := view.diagnostics(resolved.displayPath, text, items)
-		return lspResult(fmt.Sprintf("%d diagnostics in %s", count, resolved.displayPath), information, count, cut, body), nil
+		body, _, cut := view.diagnostics(resolved.displayPath, text, items)
+		return lspResult(cut, body), nil
 	}
 
 	requestCtx, cancel := context.WithTimeout(ctx, time.Duration(settings.RequestTimeoutMs)*time.Millisecond)
@@ -196,15 +191,15 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 		if err != nil {
 			return lspFailure(server.Name, err), nil
 		}
-		body, count, cut := view.documentSymbols(result, text)
-		return lspResult(fmt.Sprintf("%d symbols in %s", count, resolved.displayPath), information, count, cut, body), nil
+		body, _, cut := view.documentSymbols(result, text)
+		return lspResult(cut, body), nil
 	case "workspace_symbols":
 		result, err := client.request(requestCtx, "workspace/symbol", map[string]any{"query": args.query})
 		if err != nil {
 			return lspFailure(server.Name, err), nil
 		}
-		body, count, cut := view.workspaceSymbols(result)
-		return lspResult(fmt.Sprintf("%d symbols match %q", count, args.query), information, count, cut, body), nil
+		body, _, cut := view.workspaceSymbols(result)
+		return lspResult(cut, body), nil
 	}
 	params := map[string]any{"textDocument": document, "position": position}
 	if args.action == "references" {
@@ -215,15 +210,10 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 		return lspFailure(server.Name, err), nil
 	}
 	if args.action == "hover" {
-		body := lspHoverText(result)
-		count := 0
-		if body != "" {
-			count = 1
-		}
-		return lspResult(fmt.Sprintf("Hover at %s:%d", resolved.displayPath, args.line), information, count, false, body), nil
+		return lspResult(false, lspHoverText(result)), nil
 	}
-	body, count, cut := view.locations(result)
-	return lspResult(fmt.Sprintf("%d locations", count), information, count, cut, body), nil
+	body, _, cut := view.locations(result)
+	return lspResult(cut, body), nil
 }
 
 // lspPosition turns line and column (or symbol) into an LSP position, whose character is
@@ -300,16 +290,8 @@ func lspFailure(server string, err error) tools.Result {
 	return res
 }
 
-func lspResult(summary string, information []tools.Information, count int, cut bool, body string) tools.Result {
-	information = append(information, tools.Information{Key: "results", Value: count})
-	if cut {
-		information = append(information, tools.Information{Key: "truncated", Value: "only the first results are shown (setting: tools.extension.lsp.max_results)"})
-	}
-	options := tools.ResultOptions{Status: tools.StatusOK, Summary: summary, Information: information}
-	if body != "" {
-		options.Content = &tools.Content{Text: body}
-	}
-	res := tools.Result{Body: body, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}, V1: &options}
+func lspResult(cut bool, body string) tools.Result {
+	res := tools.Result{Body: body, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
 	if cut {
 		res.Head = []tools.Information{{Key: "cut", Value: true}}
 	}
@@ -362,7 +344,7 @@ func (v *lspView) lines(path string) []string {
 	var lines []string
 	// Only a path the tool's read rules allow shows its text; outside them only the path and
 	// position are shown. The file is read as the run sees it (through an overlay run's holder).
-	if target, failure := resolveExistingTarget(path, v.root, v.policy, ""); failure == "" {
+	if target, _, ok := resolveExistingTargetResult(path, v.root, v.policy); ok {
 		if info, err := os.Stat(target.openPath); err == nil && !info.IsDir() && info.Size() <= v.maxFileBytes {
 			if data, err := readTarget(target); err == nil && utf8.Valid(data) {
 				lines = strings.Split(string(data), "\n")

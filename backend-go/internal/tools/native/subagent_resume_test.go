@@ -16,7 +16,7 @@ import (
 func persistedCatalogV2(t *testing.T, dir string, launcher SubagentLauncher, keep int) (*tools.Catalog, *SubagentManager) {
 	t.Helper()
 	catalog, manager := persistedCatalog(t, dir, launcher, keep)
-	return catalog.WithResultFormat(tools.ResultFormatV2), manager
+	return catalog, manager
 }
 
 // finishedSource runs one task to its end under owner and returns the id of the finished run.
@@ -133,7 +133,7 @@ func TestResumeRefusesARunThatIsNotFinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
+	catalog := catalogWithAsync(t, host, parent, tool)
 	out := subagentCallAs(t, catalog, testSessionKey, `{"task":"slow","block_ms":5}`)
 	id := runIDOf(t, out)
 	if state := manager.byID(id).view().state; state != subagentRunRunning {
@@ -255,7 +255,7 @@ func TestResumedRunIsAnAsyncHandleAndWaitStatusStopWorkOnIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
+	catalog := catalogWithAsync(t, host, parent, tool)
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	// The source has ended; only the resumed run is held until its handle is in hand.
 	open := holdUntilHandle(t, launcher)
@@ -360,7 +360,7 @@ func TestResumedLocalRunAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
+	catalog := catalogWithAsync(t, host, parent, tool)
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	// The source was written under another agent definition, so the resume carries a config note.
 	manager.byID(source).config = "an older definition"

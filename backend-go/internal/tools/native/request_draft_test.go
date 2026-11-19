@@ -49,7 +49,7 @@ func TestRequestDraftToolRendersUpdatedAnswerAndReportsChangedPaths(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV1, "", res)
+	output, err := tools.Render(tools.ResultFormatV2, "", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,21 +59,7 @@ func TestRequestDraftToolRendersUpdatedAnswerAndReportsChangedPaths(t *testing.T
 	if resolvedAnswer.Decision != tools.InteractionUpdate || string(resolvedDraft) != string(proposed) {
 		t.Fatalf("resolved answer=%+v proposed=%s", resolvedAnswer, resolvedDraft)
 	}
-	want := "{\n" +
-		"  \"decision\": \"update\",\n" +
-		"  \"status\": \"answered\",\n" +
-		"  \"draft\": {\n" +
-		"    \"goal\": \"implement\",\n" +
-		"    \"scope\": [\n" +
-		"      \"read\",\n" +
-		"      \"test\"\n" +
-		"    ]\n" +
-		"  },\n" +
-		"  \"changed\": [\n" +
-		"    \"goal\",\n" +
-		"    \"scope[1]\"\n" +
-		"  ]\n" +
-		"}"
+	want := "{}\n" + `{"decision":"update","status":"answered","draft":{"goal":"implement","scope":["read","test"]},"changed":["goal","scope[1]"]}`
 	if output != want {
 		t.Fatalf("request_draft output:\n%s\nwant:\n%s", output, want)
 	}
@@ -82,19 +68,19 @@ func TestRequestDraftToolRendersUpdatedAnswerAndReportsChangedPaths(t *testing.T
 func TestRequestDraftToolRefusesOversizedDeepAndLongTitle(t *testing.T) {
 	policy := requestDraftTestSettings()
 	policy.MaxDraftBytes = 8
-	if output := requestDraftOutput(t, `{"draft":{"a":"long"}}`, map[string]any{"draft": map[string]any{"a": "long"}}, policy); !strings.Contains(output, `"error": "draft_too_large"`) || !strings.Contains(output, `"max_draft_bytes": 8`) {
+	if output := requestDraftOutput(t, `{"draft":{"a":"long"}}`, map[string]any{"draft": map[string]any{"a": "long"}}, policy); !strings.Contains(output, `"error":"draft_too_large"`) || !strings.Contains(output, `"max_draft_bytes":8`) {
 		t.Fatalf("oversized draft refusal = %s", output)
 	}
 
 	policy = requestDraftTestSettings()
 	policy.MaxDraftDepth = 1
-	if output := requestDraftOutput(t, `{"draft":{"a":{"b":1}}}`, map[string]any{"draft": map[string]any{"a": map[string]any{"b": float64(1)}}}, policy); !strings.Contains(output, `"error": "draft_too_deep"`) || !strings.Contains(output, `"max_draft_depth": 1`) {
+	if output := requestDraftOutput(t, `{"draft":{"a":{"b":1}}}`, map[string]any{"draft": map[string]any{"a": map[string]any{"b": float64(1)}}}, policy); !strings.Contains(output, `"error":"draft_too_deep"`) || !strings.Contains(output, `"max_draft_depth":1`) {
 		t.Fatalf("deep draft refusal = %s", output)
 	}
 
 	policy = requestDraftTestSettings()
 	policy.MaxTitleChars = 1
-	if output := requestDraftOutput(t, `{"title":"😀","draft":{}}`, map[string]any{"title": "😀", "draft": map[string]any{}}, policy); !strings.Contains(output, `"error": "title_too_long"`) || !strings.Contains(output, `title is 2 characters`) {
+	if output := requestDraftOutput(t, `{"title":"😀","draft":{}}`, map[string]any{"title": "😀", "draft": map[string]any{}}, policy); !strings.Contains(output, `"error":"title_too_long"`) || !strings.Contains(output, `title is 2 characters`) {
 		t.Fatalf("long title refusal = %s", output)
 	}
 }
@@ -103,7 +89,7 @@ func TestRequestDraftToolHeadlessTimeoutAndCancellation(t *testing.T) {
 	policy := requestDraftTestSettings()
 	policy.HeadlessAutoAcceptTimeoutMS = 1
 	output := requestDraftOutput(t, `{"draft":{"goal":"ship"}}`, map[string]any{"draft": map[string]any{"goal": "ship"}}, policy)
-	if !strings.Contains(output, `"decision": "accept"`) || !strings.Contains(output, `"status": "answered"`) {
+	if !strings.Contains(output, `"decision":"accept"`) || !strings.Contains(output, `"status":"answered"`) {
 		t.Fatalf("headless timeout result = %s", output)
 	}
 
@@ -114,11 +100,11 @@ func TestRequestDraftToolHeadlessTimeoutAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := tools.Render(tools.ResultFormatV1, "", res)
+	result, err := tools.Render(tools.ResultFormatV2, "", res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result, `"status": "cancelled"`) || !strings.Contains(result, "The run was stopped before the draft was answered.") {
+	if !strings.Contains(result, `"status":"cancelled"`) || !strings.Contains(result, "The run was stopped before the draft was answered.") {
 		t.Fatalf("cancelled headless result = %s", result)
 	}
 }
@@ -151,26 +137,11 @@ func TestRenderRequestDraftAnswerUsesJSONStringifyEscapingAndKeyOrder(t *testing
 		Draft:    json.RawMessage(`{"b":"new","10":"ten","2":"two","x":"\u0061","literal":"\\u0062"}`),
 	}
 	proposed := json.RawMessage(`{"2":"two","10":"ten","b":"old","x":"","literal":""}`)
-	output, err := renderRequestDraftAnswer(answer, proposed)
+	output, err := renderRequestDraftAnswerCompact(answer, proposed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{` + "\n" +
-		`  "decision": "update",` + "\n" +
-		`  "status": "answered",` + "\n" +
-		`  "draft": {` + "\n" +
-		`    "2": "two",` + "\n" +
-		`    "10": "ten",` + "\n" +
-		`    "b": "new",` + "\n" +
-		`    "x": "a",` + "\n" +
-		`    "literal": "\\u0062"` + "\n" +
-		`  },` + "\n" +
-		`  "changed": [` + "\n" +
-		`    "b",` + "\n" +
-		`    "x",` + "\n" +
-		`    "literal"` + "\n" +
-		`  ]` + "\n" +
-		`}`
+	want := `{"decision":"update","status":"answered","draft":{"2":"two","10":"ten","b":"new","x":"a","literal":"\\u0062"},"changed":["b","x","literal"]}`
 	if output != want {
 		t.Fatalf("rendered JSON = %s\nwant = %s", output, want)
 	}
@@ -182,7 +153,7 @@ func requestDraftOutput(t *testing.T, raw string, arguments map[string]any, poli
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tools.Render(tools.ResultFormatV1, "", res)
+	output, err := tools.Render(tools.ResultFormatV2, "", res)
 	if err != nil {
 		t.Fatal(err)
 	}

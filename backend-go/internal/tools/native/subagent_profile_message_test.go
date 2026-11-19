@@ -97,7 +97,6 @@ func TestProfileMessageIsInAChildByDefault(t *testing.T) {
 		got = toolNames(request.Tools)
 		return SubagentResult{Text: "done"}, nil
 	})
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	if out := subagentCall(t, catalog, `{"task":"x"}`); !strings.HasPrefix(out, `{"run":"sub_`) || !strings.HasSuffix(out, "\ndone") {
 		t.Fatalf("agent with only profile_message: %s", out)
 	}

@@ -29,15 +29,15 @@ func TestDecideSystemoneIsOnExecuteResultOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tool.Execute != nil || tool.ExecuteResult == nil || tool.ExecuteOutput != nil {
-		t.Fatalf("executors: Execute %v ExecuteResult %v ExecuteOutput %v", tool.Execute != nil, tool.ExecuteResult != nil, tool.ExecuteOutput != nil)
+	if tool.ExecuteResult == nil || tool.ExecuteOutput != nil {
+		t.Fatalf("executors: ExecuteResult %v ExecuteOutput %v", tool.ExecuteResult != nil, tool.ExecuteOutput != nil)
 	}
 }
 
 func TestDecideSystemoneSuccessV1AndV2(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, usageReply, nil)
 	tool := rig.resultTool(t, "k")
-	v2, meta := callExtensionTool(t, tool, tools.ResultFormatV2, oneQuestion)
+	v2, meta := callExtensionTool(t, tool, oneQuestion)
 	if !strings.HasPrefix(v2, "{}\n{\"answers\":") || strings.Contains(v2, "served-model") || strings.Contains(v2, "tokens") || strings.Contains(v2, "Answered") {
 		t.Fatalf("v2:\n%s", v2)
 	}
@@ -61,7 +61,7 @@ func TestDecideSystemoneLocalErrorsV1AndV2(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, 200, usageReply, tc.adjust)
 			tool := rig.resultTool(t, tc.key)
-			v2, v2meta := callExtensionTool(t, tool, tools.ResultFormatV2, tc.arguments)
+			v2, v2meta := callExtensionTool(t, tool, tc.arguments)
 			if !strings.HasPrefix(v2, `{"error":"`+tc.code+`","msg":"`) || strings.Contains(v2, `"retry"`) || strings.Contains(v2, "\n\n") {
 				t.Fatalf("v2:\n%s", v2)
 			}
@@ -98,7 +98,7 @@ func TestDecideSystemoneRequestErrorsV2(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newDecideSystemoneRig(t, tc.status, tc.reply, nil)
 			tool := rig.resultTool(t, "k")
-			v2, v2meta := callExtensionTool(t, tool, tools.ResultFormatV2, oneQuestion)
+			v2, v2meta := callExtensionTool(t, tool, oneQuestion)
 			if !strings.HasPrefix(v2, `{"error":"`+tc.code+`"`) || strings.Contains(v2, `"retry":true`) != tc.retry || !strings.Contains(v2, tc.msg) || strings.Contains(v2, "reason") {
 				t.Fatalf("v2:\n%s", v2)
 			}
@@ -111,7 +111,7 @@ func TestDecideSystemoneRequestErrorsV2(t *testing.T) {
 
 func TestDecideSystemoneOversizedResponseIsBadResponseV2(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, strings.Repeat("x", 300), func(s *sessionfs.ExtensionDecideSystemoneSettings) { s.MaxResponseBytes = 100 })
-	v2, meta := callExtensionTool(t, rig.resultTool(t, "k"), tools.ResultFormatV2, oneQuestion)
+	v2, meta := callExtensionTool(t, rig.resultTool(t, "k"), oneQuestion)
 	if !strings.HasPrefix(v2, `{"error":"bad_response","msg":"response is larger than 100 bytes"}`) || meta == nil || meta.Code != "bad_response" {
 		t.Fatalf("v2 %q meta %+v", v2, meta)
 	}
@@ -121,7 +121,7 @@ func TestDecideSystemoneTransportFailureRetriesAndHidesTheKeyV2(t *testing.T) {
 	rig := newDecideSystemoneRig(t, 200, usageReply, nil)
 	tool := rig.resultTool(t, "secret-key")
 	rig.server.Close()
-	v2, meta := callExtensionTool(t, tool, tools.ResultFormatV2, oneQuestion)
+	v2, meta := callExtensionTool(t, tool, oneQuestion)
 	if !strings.HasPrefix(v2, `{"error":"request_failed","msg":"`) || !strings.Contains(v2, `"retry":true`) || strings.Contains(v2, "secret-key") || meta == nil || meta.Code != "request_failed" {
 		t.Fatalf("v2 %q meta %+v", v2, meta)
 	}

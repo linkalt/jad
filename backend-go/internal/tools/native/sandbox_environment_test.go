@@ -32,8 +32,8 @@ func TestInProcessReadersMirrorTheEnvironment(t *testing.T) {
 	sandbox := bwrapSandbox()
 	sandbox.HidePaths = []string{"{workspace}/.env"}
 	readable := func(execution tools.ExecutionContext, path string) bool {
-		_, failure := resolveExistingTarget(path, root, scopedPolicy(policy, execution), "c")
-		return failure == ""
+		_, _, ok := resolveExistingTargetResult(path, root, scopedPolicy(policy, execution))
+		return ok
 	}
 	none := tools.ExecutionContext{WorkspaceRoot: root}
 	for _, path := range []string{".env", filepath.Join(outside, "o.txt"), filepath.Join(other.Workspace, "a.txt")} {
@@ -56,8 +56,8 @@ func TestInProcessReadersMirrorTheEnvironment(t *testing.T) {
 	}
 	// The run in the other worktree sees its own checkout.
 	own := tools.ExecutionContext{WorkspaceRoot: other.Workspace, Environment: &tools.Environment{Sandbox: sandbox}}
-	if _, failure := resolveExistingTarget("a.txt", other.Workspace, scopedPolicy(policy, own), "c"); failure != "" {
-		t.Fatalf("a run's own worktree was refused: %s", failure)
+	if _, failure, ok := resolveExistingTargetResult("a.txt", other.Workspace, scopedPolicy(policy, own)); !ok {
+		t.Fatalf("a run's own worktree was refused: %+v", failure)
 	}
 }
 

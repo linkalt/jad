@@ -12,13 +12,12 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-func callCodeContextCatalog(t *testing.T, tool tools.Tool, format tools.ResultFormat, workspace string, args map[string]any) (string, *tools.ToolMeta) {
+func callCodeContextCatalog(t *testing.T, tool tools.Tool, workspace string, args map[string]any) (string, *tools.ToolMeta) {
 	t.Helper()
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(format)
 	rawArgs, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -86,60 +85,17 @@ func writeTestWorkspaceFile(t *testing.T, root, rel, data string) {
 
 func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 	root, tool, _ := newCodeContextResultTestEnv(t, nil)
-	if tool.Execute != nil || tool.ExecuteResult == nil {
-		t.Fatalf("NewCodeContextTool must use ExecuteResult only: Execute=%v ExecuteResult=%v", tool.Execute != nil, tool.ExecuteResult != nil)
+	if tool.ExecuteResult == nil {
+		t.Fatal("NewCodeContextTool must set ExecuteResult")
 	}
-	writeTestWorkspaceFile(t, root, "a.go", numbered("a", 6))
-
-	t.Run("v1", func(t *testing.T) {
-		outRead, meta := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{
-			"action": "read", "task": "T-1", "path": "a.go", "start": 1, "end": 2,
-		})
-		if meta == nil || !meta.OK || meta.Status != tools.StatusOK || meta.V != 1 {
-			t.Fatalf("v1 read meta = %+v", meta)
-		}
-		if !strings.HasPrefix(outRead, "code_context task T-1, generation 1: #1 saved, no description yet\n") {
-			t.Fatalf("v1 read unexpected:\n%s", outRead)
-		}
-		if !strings.Contains(outRead, "a1\na2\n") {
-			t.Fatalf("v1 read missing code:\n%s", outRead)
-		}
-
-		outDesc, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{
-			"action": "update", "task": "T-1", "task_description": "Map handlers",
-		})
-		if outDesc != "code_context task T-1, generation 2: task description set\n" {
-			t.Fatalf("v1 task_description update = %q", outDesc)
-		}
-
-		outDrop, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{
-			"action": "drop", "task": "T-1", "ids": []any{1, 99},
-		})
-		if outDrop != "code_context task T-1 generation 3: dropped 1; no entry 99\n" {
-			t.Fatalf("v1 drop = %q", outDrop)
-		}
-
-		outClear, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{
-			"action": "clear", "task": "T-1",
-		})
-		if outClear != "code_context task T-1 cleared\n" {
-			t.Fatalf("v1 clear = %q", outClear)
-		}
-
-		outClearEmpty, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{
-			"action": "clear", "task": "T-1",
-		})
-		if outClearEmpty != "code_context task T-1 has no entries; nothing to clear\n" {
-			t.Fatalf("v1 empty clear = %q", outClearEmpty)
-		}
-	})
+	_ = root
 
 	t.Run("v2", func(t *testing.T) {
 		rootV2, toolV2, _ := newCodeContextResultTestEnv(t, nil)
 		writeTestWorkspaceFile(t, rootV2, "a.go", numbered("a", 8))
 
 		// read without description prints code
-		outRead, metaRead := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outRead, metaRead := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "read", "task": "T-2", "path": "a.go", "start": 1, "end": 2,
 		})
 		if metaRead == nil || !metaRead.OK || metaRead.Status != tools.StatusOK || metaRead.V != 1 {
@@ -157,7 +113,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		}
 
 		// read with description saves without printing
-		outSave, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outSave, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "read", "task": "T-2", "path": "a.go", "start": 4, "end": 5, "description": "helper lines", "priority": 2,
 		})
 		headSave, bodySave := parseCodeContextV2Output(t, outSave)
@@ -170,7 +126,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 
 		// Mutate lines 1-2 to make #1 stale, then read lines 7-8 of the same file
 		writeTestWorkspaceFile(t, rootV2, "a.go", "changed1\nchanged2\n"+strings.Join(strings.Split(numbered("a", 8), "\n")[2:], "\n"))
-		outStale, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outStale, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "read", "task": "T-2", "path": "a.go", "start": 7, "end": 8, "description": "tail",
 		})
 		_, bodyStale := parseCodeContextV2Output(t, outStale)
@@ -179,7 +135,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		}
 
 		// Refresh stale #1
-		outRefresh, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outRefresh, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "read", "task": "T-2", "path": "a.go", "start": 1, "end": 2,
 		})
 		_, bodyRefresh := parseCodeContextV2Output(t, outRefresh)
@@ -188,7 +144,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		}
 
 		// update entry
-		outUpd, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outUpd, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "update", "task": "T-2", "id": 1, "description": "updated desc",
 		})
 		_, bodyUpd := parseCodeContextV2Output(t, outUpd)
@@ -197,7 +153,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		}
 
 		// task_description-only update emits empty body
-		outTaskDesc, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outTaskDesc, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "update", "task": "T-2", "task_description": "v2 task",
 		})
 		headTD, bodyTD := parseCodeContextV2Output(t, outTaskDesc)
@@ -206,7 +162,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		}
 
 		// drop with unmatched ID
-		outDropMiss, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outDropMiss, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "drop", "task": "T-2", "ids": []any{99},
 		})
 		headDM, bodyDM := parseCodeContextV2Output(t, outDropMiss)
@@ -215,7 +171,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		}
 
 		// drop matching IDs only -> empty body
-		outDropOK, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outDropOK, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "drop", "task": "T-2", "ids": []any{1, 2, 3},
 		})
 		headDOK, bodyDOK := parseCodeContextV2Output(t, outDropOK)
@@ -224,7 +180,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		}
 
 		// clear populated -> {}, empty body; clear empty -> {"empty":true}, empty body
-		outClear, metaClear := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outClear, metaClear := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "clear", "task": "T-2",
 		})
 		if metaClear == nil || !metaClear.OK {
@@ -235,7 +191,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 			t.Fatalf("v2 clear head=%#v body=%q", headClear, bodyClear)
 		}
 
-		outClearEmpty, _ := callCodeContextCatalog(t, toolV2, tools.ResultFormatV2, rootV2, map[string]any{
+		outClearEmpty, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
 			"action": "clear", "task": "T-2",
 		})
 		headCE, bodyCE := parseCodeContextV2Output(t, outClearEmpty)
@@ -251,7 +207,7 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 			s.MaxScanTasks = 2
 		})
 		// Empty list without task
-		outEmptyV2, meta := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{"action": "list"})
+		outEmptyV2, meta := callCodeContextCatalog(t, tool, root, map[string]any{"action": "list"})
 		if meta == nil || !meta.OK {
 			t.Fatalf("meta = %+v", meta)
 		}
@@ -261,7 +217,7 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 		}
 
 		// Empty list with task
-		outTaskEmptyV2, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{"action": "list", "task": "T-0"})
+		outTaskEmptyV2, _ := callCodeContextCatalog(t, tool, root, map[string]any{"action": "list", "task": "T-0"})
 		headTE, bodyTE := parseCodeContextV2Output(t, outTaskEmptyV2)
 		if len(headTE) != 0 || bodyTE != "" {
 			t.Fatalf("v2 empty task list head=%#v body=%q", headTE, bodyTE)
@@ -270,11 +226,11 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 		// Create 3 tasks to trigger max_scan_tasks truncation
 		writeTestWorkspaceFile(t, root, "a.go", numbered("a", 5))
 		for _, taskName := range []string{"T-1", "T-2", "T-3"} {
-			callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+			callCodeContextCatalog(t, tool, root, map[string]any{
 				"action": "read", "task": taskName, "path": "a.go", "start": 1, "end": 1, "description": "d",
 			})
 		}
-		outTasksV2, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{"action": "list"})
+		outTasksV2, _ := callCodeContextCatalog(t, tool, root, map[string]any{"action": "list"})
 		headTasks, bodyTasks := parseCodeContextV2Output(t, outTasksV2)
 		if len(headTasks) != 0 {
 			t.Fatalf("v2 tasks head = %#v, want {}", headTasks)
@@ -289,7 +245,7 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 			s.MaxListBytes = 90
 		})
 		writeTestWorkspaceFile(t, root, "a.go", numbered("a", 10))
-		callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "read", "task": "T-BUD",
 			"items": []any{
 				map[string]any{"path": "a.go", "start": 1, "end": 2, "priority": 1, "description": "first entry description fits"},
@@ -297,14 +253,8 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 			},
 		})
 
-		// v1 keeps legacy prose
-		outV1, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{"action": "list", "task": "T-BUD"})
-		if !strings.Contains(outV1, "find searches them, get with ids prints them") {
-			t.Fatalf("v1 list missing legacy truncation prose:\n%s", outV1)
-		}
-
 		// v2 has NO next key, degrades second entry to header-only, and omits H6 prose
-		outV2, metaV2 := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{"action": "list", "task": "T-BUD"})
+		outV2, metaV2 := callCodeContextCatalog(t, tool, root, map[string]any{"action": "list", "task": "T-BUD"})
 		if metaV2 == nil || !metaV2.OK {
 			t.Fatalf("v2 list meta = %+v", metaV2)
 		}
@@ -335,14 +285,14 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 			s.MaxOutputBytes = 120
 		})
 		// Empty task get in v2: {} + empty body
-		outEmpty, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{"action": "get", "task": "T-EMPTY"})
+		outEmpty, _ := callCodeContextCatalog(t, tool, root, map[string]any{"action": "get", "task": "T-EMPTY"})
 		headEmpty, bodyEmpty := parseCodeContextV2Output(t, outEmpty)
 		if len(headEmpty) != 0 || bodyEmpty != "" {
 			t.Fatalf("v2 empty get head=%#v body=%q", headEmpty, bodyEmpty)
 		}
 
 		writeTestWorkspaceFile(t, root, "a.go", numbered("line_", 20))
-		callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "read", "task": "T-GET",
 			"items": []any{
 				map[string]any{"path": "a.go", "start": 1, "end": 2, "priority": 1, "description": "first"},
@@ -355,16 +305,8 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 		lines[18] = "changed_19"
 		writeTestWorkspaceFile(t, root, "a.go", strings.Join(lines, "\n")+"\n")
 
-		// v1 retains legacy header and prose
-		outV1, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{
-			"action": "get", "task": "T-GET", "ids": []any{1, 2, 3, 99},
-		})
-		if !strings.Contains(outV1, "Re-read each range") || !strings.Contains(outV1, "left out by max_output_bytes: get them with ids") {
-			t.Fatalf("v1 get missing legacy headers:\n%s", outV1)
-		}
-
 		// v2 drops prose headers, omits leading blank line before code when no prefix, and includes clean stale/left-out sections
-		outV2, metaV2 := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		outV2, metaV2 := callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "get", "task": "T-GET", "ids": []any{1, 2, 3, 99},
 		})
 		if metaV2 == nil || !metaV2.OK {
@@ -390,7 +332,7 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 		}
 
 		// get with only a current entry has no leading blank line in body
-		outSingleV2, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		outSingleV2, _ := callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "get", "task": "T-GET", "ids": []any{1},
 		})
 		_, bodySingle := parseCodeContextV2Output(t, outSingleV2)
@@ -404,7 +346,7 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 			s.MaxFindResults = 1
 		})
 		writeTestWorkspaceFile(t, root, "auth.go", numbered("auth", 6))
-		callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "read", "task": "T-FIND",
 			"items": []any{
 				map[string]any{"path": "auth.go", "start": 1, "end": 2, "description": "alpha token validator"},
@@ -413,7 +355,7 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 		})
 
 		// Zero match -> {"gen":1} + empty body
-		outZero, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		outZero, _ := callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "find", "task": "T-FIND", "query": "nonexistent",
 		})
 		headZero, bodyZero := parseCodeContextV2Output(t, outZero)
@@ -422,7 +364,7 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 		}
 
 		// Exact match with max_find_results=1 truncation
-		outExact, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		outExact, _ := callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "find", "task": "T-FIND", "query": "alpha",
 		})
 		headExact, bodyExact := parseCodeContextV2Output(t, outExact)
@@ -434,7 +376,7 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 		}
 
 		// Partial match
-		outPartial, _ := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+		outPartial, _ := callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "find", "task": "T-FIND", "query": "validator missingword",
 		})
 		_, bodyPartial := parseCodeContextV2Output(t, outPartial)
@@ -449,34 +391,25 @@ func TestCodeContextResultBatchAndTypedFailures(t *testing.T) {
 	writeTestWorkspaceFile(t, root, "a.go", numbered("a", 5))
 
 	// Partial batch failure
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
-		taskName := "T-PART-" + string(format)
-		out, meta := callCodeContextCatalog(t, tool, format, root, map[string]any{
-			"action": "read", "task": taskName,
-			"items": []any{
-				map[string]any{"path": "a.go", "start": 1, "end": 2, "description": "ok"},
-				map[string]any{"path": "missing.go", "start": 1, "end": 2, "description": "bad"},
-			},
-		})
-		if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
-			t.Fatalf("%s partial batch meta = %+v", format, meta)
-		}
-		if format == tools.ResultFormatV1 {
-			if !strings.Contains(out, "1 of 2 items done") || !strings.Contains(out, "item 2 failed (not_found):") {
-				t.Fatalf("v1 partial batch unexpected:\n%s", out)
-			}
-			continue
-		}
-		head, body := parseCodeContextV2Output(t, out)
-		if head["gen"] != float64(1) {
-			t.Fatalf("v2 partial batch head = %#v", head)
-		}
-		if !strings.Contains(body, "item 1: saved #1\n") || !strings.Contains(body, "item 2 failed (not_found):") {
-			t.Fatalf("v2 partial batch body unexpected:\n%s", body)
-		}
+	out, meta := callCodeContextCatalog(t, tool, root, map[string]any{
+		"action": "read", "task": "T-PART-v2",
+		"items": []any{
+			map[string]any{"path": "a.go", "start": 1, "end": 2, "description": "ok"},
+			map[string]any{"path": "missing.go", "start": 1, "end": 2, "description": "bad"},
+		},
+	})
+	if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
+		t.Fatalf("partial batch meta = %+v", meta)
+	}
+	head, body := parseCodeContextV2Output(t, out)
+	if head["gen"] != float64(1) {
+		t.Fatalf("v2 partial batch head = %#v", head)
+	}
+	if !strings.Contains(body, "item 1: saved #1\n") || !strings.Contains(body, "item 2 failed (not_found):") {
+		t.Fatalf("v2 partial batch body unexpected:\n%s", body)
 	}
 
-	// Batch all_items_failed: v1 legacy item_1/item_2 vs v2 body lines + Status from item 1
+	// Batch all_items_failed: v2 body lines + Status from item 1
 	argsAllFail := map[string]any{
 		"action": "read", "task": "T-FAIL",
 		"items": []any{
@@ -484,15 +417,8 @@ func TestCodeContextResultBatchAndTypedFailures(t *testing.T) {
 			map[string]any{"path": "a.go", "start": 9, "end": 2, "description": "bad2"},
 		},
 	}
-	outFailV1, metaFailV1 := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, argsAllFail)
-	if metaFailV1 == nil || metaFailV1.OK || metaFailV1.Code != "all_items_failed" || metaFailV1.Status != tools.StatusNotFound {
-		t.Fatalf("v1 all_items_failed meta = %+v", metaFailV1)
-	}
-	if !strings.Contains(outFailV1, "error_code: all_items_failed") || !strings.Contains(outFailV1, "item_1: not_found:") || !strings.Contains(outFailV1, "item_2: invalid_range:") {
-		t.Fatalf("v1 all_items_failed unexpected:\n%s", outFailV1)
-	}
 
-	outFailV2, metaFailV2 := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, argsAllFail)
+	outFailV2, metaFailV2 := callCodeContextCatalog(t, tool, root, argsAllFail)
 	if metaFailV2 == nil || metaFailV2.OK || metaFailV2.Code != "all_items_failed" || metaFailV2.Status != tools.StatusNotFound {
 		t.Fatalf("v2 all_items_failed meta = %+v", metaFailV2)
 	}
@@ -510,17 +436,8 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 	writeTestWorkspaceFile(t, root, "a.go", numbered("a", 5))
 
 	// H11 path refusals: not_found & path_outside_workspace
-	outOutsideV1, metaOutV1 := callCodeContextCatalog(t, tool, tools.ResultFormatV1, root, map[string]any{
-		"action": "read", "task": "T-ERR", "path": "../out.go", "start": 1, "end": 1,
-	})
-	if metaOutV1 == nil || metaOutV1.OK || metaOutV1.Code != "path_outside_workspace" || metaOutV1.Status != tools.StatusForbidden {
-		t.Fatalf("v1 outside meta = %+v", metaOutV1)
-	}
-	if !strings.Contains(outOutsideV1, "error_code: path_outside_workspace") || !strings.Contains(outOutsideV1, "path: ../out.go") {
-		t.Fatalf("v1 outside unexpected:\n%s", outOutsideV1)
-	}
 
-	outOutsideV2, metaOutV2 := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+	outOutsideV2, metaOutV2 := callCodeContextCatalog(t, tool, root, map[string]any{
 		"action": "read", "task": "T-ERR", "path": "../out.go", "start": 1, "end": 1,
 	})
 	if metaOutV2 == nil || metaOutV2.OK || metaOutV2.Code != "path_outside_workspace" || metaOutV2.Status != tools.StatusForbidden {
@@ -534,7 +451,7 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 		t.Fatalf("v2 path refusal must omit msg: %#v", headOutside)
 	}
 
-	outNFV2, metaNFV2 := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+	outNFV2, metaNFV2 := callCodeContextCatalog(t, tool, root, map[string]any{
 		"action": "read", "task": "T-ERR", "path": "sub/nope.go", "start": 1, "end": 1,
 	})
 	if metaNFV2 == nil || metaNFV2.OK || metaNFV2.Code != "not_found" || metaNFV2.Status != tools.StatusNotFound {
@@ -549,7 +466,7 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 	}
 
 	// Setup entries for duplicate_entry & entry_not_found
-	callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+	callCodeContextCatalog(t, tool, root, map[string]any{
 		"action": "read", "task": "T-ERR",
 		"items": []any{
 			map[string]any{"path": "a.go", "start": 1, "end": 2, "description": "e1"},
@@ -588,7 +505,7 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 			wantStat: tools.StatusInvalidInput,
 		},
 	} {
-		out, meta := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, tc.args)
+		out, meta := callCodeContextCatalog(t, tool, root, tc.args)
 		if meta == nil || meta.OK || meta.Code != tc.wantCode || meta.Status != tc.wantStat {
 			t.Fatalf("%s meta = %+v", tc.name, meta)
 		}
@@ -605,7 +522,7 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(settings.StorageDir, "T-CORRUPT.json"), []byte("{bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	outStor, metaStor := callCodeContextCatalog(t, tool, tools.ResultFormatV2, root, map[string]any{
+	outStor, metaStor := callCodeContextCatalog(t, tool, root, map[string]any{
 		"action": "get", "task": "T-CORRUPT",
 	})
 	if metaStor == nil || metaStor.OK || metaStor.Code != "code_context_storage" || metaStor.Status != tools.StatusError {
@@ -635,27 +552,25 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 		}},
 	}
 	wrapped := WithToolEventHooks(tool, hookSettings, root)
-	for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
-		out, meta := callCodeContextCatalog(t, wrapped, format, root, map[string]any{
-			"action": "list", "task": "T-ERR",
-		})
-		if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
-			t.Fatalf("%s hooked meta = %+v", format, meta)
-		}
-		if !strings.Contains(out, "hook-note") {
-			t.Fatalf("%s hooked output missing note:\n%s", format, out)
-		}
-		rawPayload, err := os.ReadFile(hookLog)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var payload map[string]any
-		if err := json.Unmarshal(rawPayload, &payload); err != nil {
-			t.Fatalf("%s hook payload json: %v", format, err)
-		}
-		rm, ok := payload["result_meta"].(map[string]any)
-		if !ok || rm["ok"] != true || rm["status"] != "ok" {
-			t.Fatalf("%s hook result_meta = %#v", format, payload["result_meta"])
-		}
+	out, meta := callCodeContextCatalog(t, wrapped, root, map[string]any{
+		"action": "list", "task": "T-ERR",
+	})
+	if meta == nil || !meta.OK || meta.Status != tools.StatusOK {
+		t.Fatalf("hooked meta = %+v", meta)
+	}
+	if !strings.Contains(out, "hook-note") {
+		t.Fatalf("hooked output missing note:\n%s", out)
+	}
+	rawPayload, err := os.ReadFile(hookLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rawPayload, &payload); err != nil {
+		t.Fatalf("hook payload json: %v", err)
+	}
+	rm, ok := payload["result_meta"].(map[string]any)
+	if !ok || rm["ok"] != true || rm["status"] != "ok" {
+		t.Fatalf("hook result_meta = %#v", payload["result_meta"])
 	}
 }

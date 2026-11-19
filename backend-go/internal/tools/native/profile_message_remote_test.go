@@ -240,9 +240,6 @@ type remoteMessageFixture struct {
 	host    *AsyncHost
 	message tools.Tool
 	async   tools.Tool
-	// format is the result format send and asyncCall give a call that names none: unset keeps the
-	// package default.
-	format tools.ResultFormat
 }
 
 // newRemoteMessageFixtureV2 is newRemoteMessageFixture whose calls render under the v2 result
@@ -250,7 +247,6 @@ type remoteMessageFixture struct {
 func newRemoteMessageFixtureV2(t *testing.T, grant string, mutate func(*sessionfs.NativeProfileMessageSettings)) *remoteMessageFixture {
 	t.Helper()
 	f := newRemoteMessageFixture(t, grant, mutate)
-	f.format = tools.ResultFormatV2
 	return f
 }
 
@@ -293,9 +289,6 @@ func (f *remoteMessageFixture) send(t *testing.T, target string, block int64, ex
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
-	if execution.ResultFormat == "" {
-		execution.ResultFormat = f.format
-	}
 	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": target, "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
@@ -305,7 +298,7 @@ func (f *remoteMessageFixture) send(t *testing.T, target string, block int64, ex
 
 func (f *remoteMessageFixture) asyncCall(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
-	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner, ResultFormat: f.format})
+	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "async", SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}

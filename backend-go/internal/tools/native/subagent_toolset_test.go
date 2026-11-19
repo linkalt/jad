@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -253,9 +254,9 @@ func sameIDStub(t *testing.T, description, property string, calls *int) tools.To
 	tool := mcpStub(t, "docs", "search")
 	tool.Definition.Description, tool.Definition.InputSchema = description, schema
 	tool.Validator = validator
-	tool.Execute = func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+	tool.ExecuteOutput = func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
 		*calls++
-		return description + " ran", nil
+		return tools.MarshalJSON(description + " ran")
 	}
 	return tool
 }

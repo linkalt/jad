@@ -107,7 +107,7 @@ func TestSubagentTagsSchemaAllChoices(t *testing.T) {
 }
 
 func TestSubagentTagsRuntimeRefusesBeforeAnyWork(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags = 1; s.MaxTagChars = 2 }).v2()
+	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags = 1; s.MaxTagChars = 2 })
 	var requests atomic.Int32
 	f.peer.handler.mu.Lock()
 	next := f.peer.handler.next

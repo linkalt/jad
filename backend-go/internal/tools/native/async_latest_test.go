@@ -83,7 +83,7 @@ func newLatestFixtureOn(t *testing.T, f execAsyncFixture) latestFixture {
 		t.Fatal(err)
 	}
 	f.exec = execTool
-	return latestFixture{f.v2()}
+	return latestFixture{f}
 }
 
 // start runs command and returns the id of its handle.
@@ -260,7 +260,7 @@ func (d *fakeLatestDriver) latest(id string, _ latestInfo, prev any, _ asyncmgr.
 }
 
 func TestLatestForExecAndToolSmithHandles(t *testing.T) {
-	f := newShortBlockExecFixture(t).v2()
+	f := newShortBlockExecFixture(t)
 	started := f.run(t, "s1", `{"code":"echo exec-early; sleep 30","block_ms":400}`)
 	id := execRunIDOf(t, started)
 	_, latest, _ := strings.Cut(started, "\n")
@@ -435,7 +435,7 @@ func TestProfileMessageHandleReportsTheTargetsActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.message = message
-	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV2}, 50)
+	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main"}, 50)
 	id := handleIDPattern.FindString(out)
 	_, latest, _ := strings.Cut(out, "\n")
 	if id == "" || !strings.Contains(latest, "last transcript step 1.") {
@@ -472,7 +472,7 @@ func (p pathPlan) Start(ctx context.Context) (ProfileMessageRun, error) { return
 func (p pathPlan) Transcripts() (string, string)                        { return p.path, "" }
 
 func TestRemoteRunLatestNamesNoPaths(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
+	f := newRemoteSubagentFixture(t, peerGrant, nil)
 	out := f.start(t, remoteAgent, 100, remoteCaller)
 	id := remoteRunHandle.FindString(out)
 	_, latest, _ := strings.Cut(out, "\n")
@@ -497,7 +497,7 @@ func TestLatestIsNotShownForAFinishedHandle(t *testing.T) {
 }
 
 func TestLatestForARunningToolSmithShowsNewOutputOnlyThenNothingNew(t *testing.T) {
-	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`).v2()
+	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`)
 	started := f.run(t, "s1", `{"code":"return 1;","block_ms":600}`)
 	id := smithRunIDV2(t, started)
 	_, latest, _ := strings.Cut(started, "\n")
@@ -748,7 +748,7 @@ func TestProfileMessageHandleOfAnotherWorkspaceNamesNoPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.message = message
-	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main", ResultFormat: tools.ResultFormatV2}, 50)
+	out := f.send(t, tools.ExecutionContext{SessionKey: "s1:main"}, 50)
 	id := handleIDPattern.FindString(out)
 	_, latest, _ := strings.Cut(out, "\n")
 	if id == "" || strings.Contains(out, transcript) || !strings.Contains(latest, "last transcript step 1.") {

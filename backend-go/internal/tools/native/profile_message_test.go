@@ -178,7 +178,7 @@ func TestProfileMessageCallerCancelReturnsACancelledResult(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	output, err := execToolText(tool, ctx, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{CallID: "call_1", SessionKey: "s1:main", ResultFormat: tools.ResultFormatV2})
+	output, err := execToolText(tool, ctx, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{CallID: "call_1", SessionKey: "s1:main"})
 	if err != nil {
 		t.Fatalf("error = %v, want a rendered result", err)
 	}
@@ -315,7 +315,6 @@ func TestProfileMessageCatalogListsSessionProfilesExceptDeniedAndCaller(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	definitions := catalog.Definitions()
 	if len(definitions) != 1 || !strings.Contains(definitions[0].Description, " Profiles: dev/reviewer.") {
 		t.Fatalf("definitions = %#v", definitions)

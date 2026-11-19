@@ -37,7 +37,7 @@ func localTagsPersistedCatalog(t *testing.T, root string, launcher SubagentLaunc
 	if err != nil {
 		t.Fatal(err)
 	}
-	return catalog.WithResultFormat(tools.ResultFormatV2), manager
+	return catalog, manager
 }
 
 func TestSubagentLocalTagsQueued(t *testing.T) {
@@ -328,7 +328,7 @@ func TestSubagentLocalTagsLoweredLimits(t *testing.T) {
 					t.Fatal(err)
 				}
 				calls := launcher.count()
-				output, meta := execToolTextMeta(t, tool, context.Background(), map[string]any{"task": "more", "resume": source}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+				output, meta := execToolTextMeta(t, tool, context.Background(), map[string]any{"task": "more", "resume": source}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
 				if !strings.HasPrefix(output, `{"error":"invalid_tags"`) || meta.Code != "invalid_tags" || meta.Status != tools.StatusInvalidInput {
 					t.Fatalf("inherited refusal = %q (meta %+v)", output, meta)
 				}
@@ -345,7 +345,7 @@ func TestSubagentLocalTagsLoweredLimits(t *testing.T) {
 					t.Fatalf("reservation leak: %d %d %d", running, queued, writers)
 				}
 				for _, tags := range [][]any{{"ok"}, {}, {" "}} {
-					output, meta = execToolTextMeta(t, tool, context.Background(), map[string]any{"task": "more", "resume": source, "tags": tags, "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+					output, meta = execToolTextMeta(t, tool, context.Background(), map[string]any{"task": "more", "resume": source, "tags": tags, "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
 					if !strings.HasSuffix(output, "\nthe answer") || !meta.OK {
 						t.Fatalf("replacement/clear refused = %q (meta %+v)", output, meta)
 					}
@@ -432,7 +432,7 @@ func TestSubagentLocalTagsNoAsyncExternal(t *testing.T) {
 			if external {
 				ctx = WithExternalRun(ctx, func(run *ExternalRun) { observed = run })
 			}
-			out, meta := execToolTextMeta(t, tool, ctx, map[string]any{"task": "go", "tags": []any{" LOCAL "}}, tools.ExecutionContext{CallID: "call", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+			out, meta := execToolTextMeta(t, tool, ctx, map[string]any{"task": "go", "tags": []any{" LOCAL "}}, tools.ExecutionContext{CallID: "call", SessionKey: "s1"})
 			if !reflect.DeepEqual(meta.Tags, []string{"local"}) || !strings.HasSuffix(out, "\nfound it") || strings.Contains(out, "tags") {
 				t.Fatalf("result = %q (meta %+v)", out, meta)
 			}
@@ -456,7 +456,6 @@ func TestSubagentLocalTagsNoParentInheritance(t *testing.T) {
 	launcher := &fakeLauncher{run: func(ctx context.Context, r SubagentRequest) (SubagentResult, error) {
 		if r.Agent.Name == "nester" {
 			execution := r.Execution
-			execution.ResultFormat = tools.ResultFormatV2
 			out, err := r.Tools.ExecuteFunctionCall(ctx, subagentFunctionCall(`{"task":"fresh child","agent":"reader","block_ms":5000}`), execution)
 			if err != nil || strings.Contains(string(out), "tags") || !strings.Contains(string(out), `{\"run\":\"sub_`) || !strings.Contains(string(out), "answer") {
 				return SubagentResult{}, fmt.Errorf("nested: %s %v", out, err)

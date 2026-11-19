@@ -45,7 +45,7 @@ func TestSubagentBackgroundAnswerIsDeliveredWholeByWaitAndStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1", ResultFormat: tools.ResultFormatV2}
+	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1"}
 	out, err := execToolText(sub, context.Background(), map[string]any{"task": "look", "block_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestSubagentBackgroundAnswerIsDeliveredWholeByWaitAndStatus(t *testing.T) {
 		if async.NormalizeArguments != nil {
 			arguments = async.NormalizeArguments(arguments)
 		}
-		out, err := execToolText(async, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+		out, err := execToolText(async, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: "s1"})
 		if err != nil {
 			t.Fatal(err)
 		}

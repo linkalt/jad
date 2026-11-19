@@ -130,7 +130,6 @@ func TestDecideSystemoneCriteriaRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			catalog, err := tools.NewCatalog([]tools.Tool{tool})
-			catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 			if err != nil {
 				t.Fatal(err)
 			}

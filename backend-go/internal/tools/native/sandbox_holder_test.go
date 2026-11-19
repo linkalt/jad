@@ -242,8 +242,8 @@ func TestOverlayRunWorksInsideItsHolder(t *testing.T) {
 		t.Fatal("the run's file is on the host")
 	}
 	// An in-process reader (read_image and code_context read like this).
-	target, failure := resolveExistingTarget("made.txt", tree.Workspace, sessionfs.NativePathPolicy{}, "c")
-	if failure != "" {
+	target, failure, ok := resolveExistingTargetResult("made.txt", tree.Workspace, sessionfs.NativePathPolicy{})
+	if !ok {
 		t.Fatal(failure)
 	}
 	info, err := os.Lstat(target.openPath)
@@ -461,11 +461,11 @@ func TestOverlayRunIsReadAndWrittenByJadThroughItsHolder(t *testing.T) {
 	holderBash(t, tree, nil, false, "mkdir -p fns/sh deep/er && printf '# says hi\\necho hi\\n' > fns/sh/hi.sh && touch deep/go.mod")
 
 	hooks := sessionfs.HooksSettings{Enabled: true, ShellChanges: sessionfs.HookShellChangesScan, ShellScanMaxFiles: 100, ShellMaxChangedFiles: 100}
-	scanned := WithShellChangeScan(tools.Tool{Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
-		return holderBash(t, tree, nil, false, "echo made > made.txt"), nil
+	scanned := WithShellChangeScan(tools.Tool{ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+		return tools.Result{Body: holderBash(t, tree, nil, false, "echo made > made.txt")}, nil
 	}}, hooks)
 	var changed []string
-	if _, err := scanned.Execute(context.Background(), nil, tools.ExecutionContext{WorkspaceRoot: tree.Workspace, OnFileChange: func(path, action string) { changed = append(changed, action+" "+path) }}); err != nil {
+	if _, err := scanned.ExecuteResult(context.Background(), nil, tools.ExecutionContext{WorkspaceRoot: tree.Workspace, OnFileChange: func(path, action string) { changed = append(changed, action+" "+path) }}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(changed, []string{"created made.txt"}) {

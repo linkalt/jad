@@ -120,8 +120,6 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		res.Msg = "records storage is not available"
 		return res, nil
 	}
-	prefixMatch := execution.ResultFormat == tools.ResultFormatV2
-
 	switch recordsOperation(operation) {
 	case recordsCreate:
 		data, ok := args["data"].(map[string]any)
@@ -133,7 +131,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		if err != nil {
 			return recordsExecutionError(callID, recordsCreate, recordType, "", err, store, settings), nil
 		}
-		return renderRecordsItem(callID, recordsCreate, item, "Record created")
+		return renderRecordsItem(recordsCreate, item)
 	case recordsGet:
 		ref, ok := args["ref"].(string)
 		if !ok || !recordsOnlyKeys(args, "action", "type", "ref") {
@@ -143,7 +141,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		if err != nil {
 			return recordsExecutionError(callID, recordsGet, recordType, ref, err, store, settings), nil
 		}
-		return renderRecordsItem(callID, recordsGet, item, "Record retrieved")
+		return renderRecordsItem(recordsGet, item)
 	case recordsUpdate:
 		ref, okRef := args["ref"].(string)
 		data, okData := args["data"].(map[string]any)
@@ -153,11 +151,11 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		}
 		ifMatch, _ := if_match.(string)
 		value := recordsArgumentData(execution.RawArguments, data)
-		item, err := store.updateValue(recordType, ref, ifMatch, value, data, settings, prefixMatch)
+		item, err := store.updateValue(recordType, ref, ifMatch, value, data, settings, true)
 		if err != nil {
 			return recordsExecutionError(callID, recordsUpdate, recordType, ref, err, store, settings), nil
 		}
-		return renderRecordsItem(callID, recordsUpdate, item, "Record updated")
+		return renderRecordsItem(recordsUpdate, item)
 	case recordsDelete:
 		ref, okRef := args["ref"].(string)
 		ifMatchValue, ifMatchExists := args["if_match"]
@@ -165,11 +163,11 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		if !okRef || (ifMatchExists && !okIfMatch) || !recordsOnlyKeys(args, "action", "type", "ref", "if_match") {
 			return recordsInvalidInput(callID, "invalid_delete", "Delete requires type and ref; if_match is optional"), nil
 		}
-		item, err := store.delete(recordType, ref, ifMatch, settings, prefixMatch)
+		item, err := store.delete(recordType, ref, ifMatch, settings, true)
 		if err != nil {
 			return recordsExecutionError(callID, recordsDelete, recordType, ref, err, store, settings), nil
 		}
-		return renderRecordsItem(callID, recordsDelete, item, "Record deleted")
+		return renderRecordsItem(recordsDelete, item)
 	case recordsList, recordsSearch:
 		filter, okFilter := args["filter"].(map[string]any)
 		if filter == nil && args["filter"] == nil {
@@ -204,36 +202,13 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		}
 		var result RecordsListResult
 		var err error
-		summary := "listed"
 		if recordsOperation(operation) == recordsList {
 			result, err = store.List(recordType, requestedFilter, requestedLimit, args["order"], args["cursor"], settings)
 		} else {
-			summary = "found"
 			result, err = store.Search(recordType, query, requestedFilter, requestedLimit, args["order"], args["cursor"], settings)
 		}
 		if err != nil {
 			return recordsExecutionError(callID, recordsOperation(operation), recordType, "", err, store, settings), nil
-		}
-		text, err := recordsListContentText(result)
-		if err != nil {
-			res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_operation_failed", err.Error())
-			res.Msg = err.Error()
-			return res, nil
-		}
-		information := []tools.Information{
-			{Key: "operation", Value: operation},
-			{Key: "type", Value: recordType},
-			{Key: "count", Value: len(result.Items)},
-		}
-		if result.NextCursor != "" {
-			information = append(information, tools.Information{Key: "has_more", Value: true})
-		}
-		v1 := tools.ResultOptions{
-			ID:          callID,
-			Status:      tools.StatusOK,
-			Summary:     fmt.Sprintf("%d record%s %s", len(result.Items), pluralRecordsSuffix(len(result.Items)), summary),
-			Information: information,
-			Content:     &tools.Content{Encoding: "utf8", Text: text},
 		}
 		var head []tools.Information
 		if result.NextCursor != "" {
@@ -275,7 +250,6 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 			Head: head,
 			Body: body,
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-			V1:   &v1,
 		}, nil
 	default:
 		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid operation and type"), nil
@@ -374,23 +348,9 @@ func recordsValidValues(storeError *RecordsStoreError, recordType string, store 
 	return nil, nil
 }
 
-func renderRecordsItem(callID string, operation recordsOperation, item RecordsItem, summary string) (tools.Result, error) {
-	information := []tools.Information{
-		{Key: "operation", Value: string(operation)},
-		{Key: "type", Value: strings.SplitN(item.Ref, "/", 2)[0]},
-		{Key: "ref", Value: item.Ref},
-		{Key: "etag", Value: item.ETag},
-	}
-	var content *tools.Content
+func renderRecordsItem(operation recordsOperation, item RecordsItem) (tools.Result, error) {
 	var body string
 	if operation == recordsGet {
-		text, err := recordsJSONPretty(item.value)
-		if err != nil {
-			return tools.Result{}, err
-		}
-		text = strings.TrimSuffix(text, "\n")
-		content = &tools.Content{Encoding: "utf8", Text: text}
-
 		val := item.value
 		if val == nil {
 			val = recordsValueFromGo(item.Data)
@@ -413,26 +373,11 @@ func renderRecordsItem(callID string, operation recordsOperation, item RecordsIt
 			{Key: "etag", Value: shortETag(item.ETag)},
 		}
 	}
-	v1 := tools.ResultOptions{
-		ID:          callID,
-		Status:      tools.StatusOK,
-		Summary:     summary,
-		Information: information,
-		Content:     content,
-	}
 	return tools.Result{
 		Head: head,
 		Body: body,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &v1,
 	}, nil
-}
-
-func pluralRecordsSuffix(count int) string {
-	if count == 1 {
-		return ""
-	}
-	return "s"
 }
 
 // RecordsStateContext is the configured record snapshot included after compaction.

@@ -67,7 +67,7 @@ func TestASharedExecToolHidesEachConcurrentCallsOwnRunKey(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			execution := withKeys(tools.ExecutionContext{CallID: fmt.Sprintf("c%d", index), WorkspaceRoot: root, SessionDir: root, ResultFormat: tools.ResultFormatV2}, key)
+			execution := withKeys(tools.ExecutionContext{CallID: fmt.Sprintf("c%d", index), WorkspaceRoot: root, SessionDir: root}, key)
 			output, err := execToolText(tool, context.Background(), map[string]any{"lang": "bash", "code": keyProbe}, execution)
 			if err != nil {
 				errs <- err.Error()
@@ -110,7 +110,7 @@ func TestAnExecStandbyIsNotSharedAcrossRunsOnDifferentModels(t *testing.T) {
 			}
 			call := func(key string) string {
 				t.Helper()
-				execution := withKeys(tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, ResultFormat: tools.ResultFormatV2}, key)
+				execution := withKeys(tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root}, key)
 				output, err := execToolText(tool, context.Background(), map[string]any{"lang": lang, "code": probes[lang]}, execution)
 				if err != nil {
 					t.Fatal(err)
@@ -206,7 +206,11 @@ func TestHookCommandsHideTheCallsRunKey(t *testing.T) {
 	settings.Env = keyEnv
 	tool, _ := recordingTool("probe", "test.probe", "native")
 	hooked := WithToolEventHooks(tool, settings, "OWNER_KEY")
-	output, err := hooked.Execute(context.Background(), map[string]any{}, withKeys(tools.ExecutionContext{CallID: "c1", WorkspaceRoot: root}, "KEY_B"))
+	res, err := hooked.ExecuteResult(context.Background(), map[string]any{}, withKeys(tools.ExecutionContext{CallID: "c1", WorkspaceRoot: root}, "KEY_B"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, "c1", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +221,11 @@ func TestHookCommandsHideTheCallsRunKey(t *testing.T) {
 	edit := hookTestSettings(shHook("lint", keyProbe, ".txt"))
 	edit.Env = keyEnv
 	write := WithPostEditHooks(fileChangeTool(false), edit, "OWNER_KEY")
-	output, err = write.Execute(context.Background(), map[string]any{"path": "docs/k.txt", "content": "x\n"}, withKeys(tools.ExecutionContext{CallID: "c2", WorkspaceRoot: root, SessionDir: root}, "KEY_B"))
+	res, err = write.ExecuteResult(context.Background(), map[string]any{"path": "docs/k.txt", "content": "x\n"}, withKeys(tools.ExecutionContext{CallID: "c2", WorkspaceRoot: root, SessionDir: root}, "KEY_B"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err = tools.Render(tools.ResultFormatV2, "c2", res)
 	if err != nil {
 		t.Fatal(err)
 	}

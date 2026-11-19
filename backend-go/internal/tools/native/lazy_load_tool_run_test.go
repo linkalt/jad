@@ -48,8 +48,10 @@ func newRunnerFixture(t *testing.T, hooks sessionfs.HooksSettings) runnerFixture
 		t.Fatal(err)
 	}
 	lookup := &seenCall{}
-	text := func(string) func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-		return func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ran", nil }
+	text := func(string) func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
+		return func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
+			return json.RawMessage(`"ran"`), nil
+		}
 	}
 	lazy := []tools.Tool{
 		{
@@ -60,9 +62,9 @@ func newRunnerFixture(t *testing.T, hooks sessionfs.HooksSettings) runnerFixture
 				return json.RawMessage(`[{"type":"input_text","text":"found"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]`), nil
 			},
 		},
-		{Definition: tools.Definition{ID: "extension.peek", Source: "extension", Name: "peek", Description: "peeks.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: mustSchema(t, `{"type":"object"}`), ReadOnly: true, Execute: text("peek")},
-		{Definition: tools.Definition{ID: "extension.writer", Source: "extension", Name: "writer", Description: "writes.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: mustSchema(t, `{"type":"object"}`), Execute: text("writer")},
-		{Definition: tools.Definition{ID: "extension.leaf", Source: "extension", Name: "leaf", Description: "leafs.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: mustSchema(t, `{"type":"object"}`), ReadOnly: true, LeafBudget: true, Execute: text("leaf")},
+		{Definition: tools.Definition{ID: "extension.peek", Source: "extension", Name: "peek", Description: "peeks.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: mustSchema(t, `{"type":"object"}`), ReadOnly: true, ExecuteOutput: text("peek")},
+		{Definition: tools.Definition{ID: "extension.writer", Source: "extension", Name: "writer", Description: "writes.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: mustSchema(t, `{"type":"object"}`), ExecuteOutput: text("writer")},
+		{Definition: tools.Definition{ID: "extension.leaf", Source: "extension", Name: "leaf", Description: "leafs.", InputSchema: json.RawMessage(`{"type":"object"}`)}, Validator: mustSchema(t, `{"type":"object"}`), ReadOnly: true, LeafBudget: true, ExecuteOutput: text("leaf")},
 	}
 	dir := t.TempDir()
 	set := tools.NewLazySet([]string{"mcp:docs:lookup", "peek", "writer", "leaf"}, 256, nil)
@@ -83,8 +85,7 @@ func newRunnerFixture(t *testing.T, hooks sessionfs.HooksSettings) runnerFixture
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fixture answers in the v2 result format, whatever the package default is.
-	return runnerFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), set: set, dir: dir, lookup: lookup}
+	return runnerFixture{catalog: catalog, set: set, dir: dir, lookup: lookup}
 }
 
 func mustSchema(t *testing.T, schema string) *tools.SchemaValidator {

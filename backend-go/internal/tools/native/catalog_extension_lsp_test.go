@@ -45,7 +45,6 @@ func TestExtensionLSPEagerAndDefinitionBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	planned, err := catalog.PlanMode(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +79,6 @@ func TestExtensionLSPLazyExposureAndExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	before, err := catalog.ResponseTools()
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +128,6 @@ func TestExtensionLSPChildLazyGateAndDenyCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	if err := mcp.SetLazy(set, sections.LoadTool); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +165,6 @@ func TestExtensionLSPHookIdentityAndResultBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	_, out := callEnvelope(t, catalog, "lsp", extensionLSPHover, tools.ExecutionContext{WorkspaceRoot: config.WorkingDir, AgentName: "worker"})
 	text := outputText(t, out)
 	wantLSPHover(t, text)
@@ -239,7 +235,6 @@ func TestExtensionLSPGlobalPolicyAndFixedHiding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	for _, tc := range []struct{ path, want string }{
 		{"allowed.fk", ""}, {"private/blocked.fk", `"error":"path_denied"`}, {"auth/key.fk", `"error":"not_found"`},
 	} {

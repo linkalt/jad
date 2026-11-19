@@ -40,12 +40,12 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		catalog := catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2)
+		catalog := catalogWithAsync(t, host, parent, tool)
 
 		// The start call runs under a context that ends with the run, as a model turn does.
 		turn, endTurn := context.WithCancel(context.Background())
 		started := time.Now()
-		out, err := execToolText(tool, turn, map[string]any{"task": "long search", "block_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+		out, err := execToolText(tool, turn, map[string]any{"task": "long search", "block_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1"})
 		if err != nil {
 			t.Fatal(err)
 		}

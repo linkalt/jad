@@ -366,12 +366,12 @@ func codeContextCaller(execution tools.ExecutionContext) string {
 	return "session"
 }
 
-func codeContextOKResult(format tools.ResultFormat, v1Text string, head []tools.Information, v2Body string) tools.Result {
-	meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
-	if format != tools.ResultFormatV2 {
-		return tools.Result{Body: v1Text, PreRendered: true, Meta: meta}
+func codeContextOKResult(head []tools.Information, body string) tools.Result {
+	return tools.Result{
+		Head: head,
+		Body: body,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 	}
-	return tools.Result{Head: head, Body: v2Body, Meta: meta}
 }
 
 func codeContextErrorResult(callID string, status tools.Status, code, summary string) tools.Result {
@@ -389,13 +389,7 @@ type codeContextItemError struct {
 
 func (e *codeContextItemError) toResult(callID string) tools.Result {
 	if e.result != nil {
-		res := *e.result
-		if res.V1 != nil {
-			opts := *res.V1
-			opts.ID = callID
-			res.V1 = &opts
-		}
-		return res
+		return *e.result
 	}
 	return codeContextErrorResult(callID, e.status, e.code, e.summary)
 }
@@ -428,19 +422,9 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 			return codeContextStoreFailure(callID, err)
 		}
 		if !removed {
-			return codeContextOKResult(
-				execution.ResultFormat,
-				fmt.Sprintf("code_context task %s has no entries; nothing to clear\n", call.task),
-				[]tools.Information{{Key: "empty", Value: true}},
-				"",
-			)
+			return codeContextOKResult([]tools.Information{{Key: "empty", Value: true}}, "")
 		}
-		return codeContextOKResult(
-			execution.ResultFormat,
-			fmt.Sprintf("code_context task %s cleared\n", call.task),
-			nil,
-			"",
-		)
+		return codeContextOKResult(nil, "")
 	}
 	return codeContextErrorResult(callID, tools.StatusInvalidInput, "invalid_action", "action must be read, update, drop, get, list, find or clear")
 }
@@ -558,28 +542,11 @@ func codeContextDrop(call codeContextCall, execution tools.ExecutionContext, sto
 	if err != nil && !errors.Is(err, errCodeContextNoChange) {
 		return codeContextStoreFailure(execution.CallID, err)
 	}
-	var output strings.Builder
-	fmt.Fprintf(&output, "code_context task %s", call.task)
-	if len(dropped) > 0 {
-		fmt.Fprintf(&output, " generation %d: dropped %s", document.Generation, joinCodeContextIDs(dropped))
-	} else {
-		output.WriteString(": nothing dropped")
-	}
-	if len(missing) > 0 {
-		fmt.Fprintf(&output, "; no entry %s", strings.Join(missing, ", "))
-	}
-	output.WriteString("\n")
-
 	v2Body := ""
 	if len(missing) > 0 {
 		v2Body = "no entry " + strings.Join(missing, ", ") + "\n"
 	}
-	return codeContextOKResult(
-		execution.ResultFormat,
-		output.String(),
-		[]tools.Information{{Key: "gen", Value: document.Generation}},
-		v2Body,
-	)
+	return codeContextOKResult([]tools.Information{{Key: "gen", Value: document.Generation}}, v2Body)
 }
 
 // selects reports whether the call's ids or id ranges name id.
@@ -605,14 +572,6 @@ func (c codeContextCall) unmatched(found []int64) []string {
 		}
 	}
 	return missing
-}
-
-func joinCodeContextIDs(ids []int64) string {
-	parts := make([]string, len(ids))
-	for index, id := range ids {
-		parts[index] = strconv.FormatInt(id, 10)
-	}
-	return strings.Join(parts, ", ")
 }
 
 // codeContextReader reads ranges under the tool's path rules and size limits.
@@ -740,12 +699,6 @@ func codeContextLines(data []byte, start, end int64) ([]byte, int64, bool) {
 func codeContextSHA256(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
-}
-
-// yamlString quotes a scalar as a JSON string, which YAML reads as a double-quoted one.
-func yamlString(value string) string {
-	encoded, _ := json.Marshal(value)
-	return string(encoded)
 }
 
 func indentCodeContext(text, prefix string) string {

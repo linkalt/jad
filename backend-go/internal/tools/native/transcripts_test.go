@@ -25,18 +25,11 @@ func callTranscripts(t *testing.T, tool tools.Tool, arguments string, execution 
 	if execution.CallID == "" {
 		execution.CallID = "call_1"
 	}
-	if tool.ExecuteResult != nil {
-		res, err := tool.ExecuteResult(context.Background(), parsed, execution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
+	res, err := tool.ExecuteResult(context.Background(), parsed, execution)
+	if err != nil {
+		t.Fatal(err)
 	}
-	out, err := tool.Execute(context.Background(), parsed, execution)
+	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}

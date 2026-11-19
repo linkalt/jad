@@ -117,7 +117,7 @@ func (f *remoteSubagentFixture) call(t *testing.T, arguments map[string]any) str
 	if _, ok := arguments["task"]; !ok {
 		arguments["task"] = "find the answer"
 	}
-	out, err := execToolText(f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey, ResultFormat: f.format})
+	out, err := execToolText(f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,12 +132,12 @@ func (f *remoteSubagentFixture) callMeta(t *testing.T, arguments map[string]any)
 	if _, ok := arguments["task"]; !ok {
 		arguments["task"] = "find the answer"
 	}
-	execution := tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey, ResultFormat: f.format}
+	execution := tools.ExecutionContext{CallID: "call", SessionKey: remoteCaller.SessionKey}
 	res, err := f.tool.ExecuteResult(context.Background(), arguments, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(f.format, execution.CallID, res)
+	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,5 +469,5 @@ func TestRemoteStoppedAndFailedResultsShowTags(t *testing.T) {
 // newTagsFixture is a sub-agent fixture on the tags peer with tag limits set, as configuration does.
 func newTagsFixture(t *testing.T, p *tagsPeer) *remoteSubagentFixture {
 	t.Helper()
-	return newRemoteSubagentFixtureOn(t, p.peer, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags, s.MaxTagChars = 4, 20 }).v2()
+	return newRemoteSubagentFixtureOn(t, p.peer, func(s *sessionfs.NativeSubagentSettings) { s.MaxTags, s.MaxTagChars = 4, 20 })
 }

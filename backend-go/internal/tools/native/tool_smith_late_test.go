@@ -174,7 +174,7 @@ func runScriptCode(t *testing.T, catalog *tools.Catalog, root, code string) stri
 	t.Helper()
 	arguments, _ := json.Marshal(map[string]string{"code": code})
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "smith-lazy", "name": "tool_smith", "arguments": string(arguments)})
-	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey, ResultFormat: tools.ResultFormatV2})
+	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestToolSmithScriptReachesALazyExtensionToolOnlyWhenTheRunsOwnToolsHoldIt(t
 		before := searches.Load()
 		arguments, _ := json.Marshal(map[string]string{"code": code})
 		call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "smith-lazy", "name": "tool_smith", "arguments": string(arguments)})
-		raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey, RunTools: tc.runTools, ResultFormat: tools.ResultFormatV2})
+		raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{CallID: "smith-lazy", WorkspaceRoot: root, SessionDir: root, SessionKey: testSessionKey, RunTools: tc.runTools})
 		if err != nil {
 			t.Fatal(err)
 		}

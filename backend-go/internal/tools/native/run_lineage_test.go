@@ -224,7 +224,7 @@ func TestStopCascadeIsToldOfStoppedRunsOnly(t *testing.T) {
 func TestExecAndProfileMessageHandlesRecordTheCallsLineage(t *testing.T) {
 	under := WithRunLineage(context.Background(), []string{"demo\x00dev/coder", "profile_run_3"})
 
-	f := newExecAsyncFixture(t).v2()
+	f := newExecAsyncFixture(t)
 	execID := execRunIDV2(t, f.runCtx(under, t, "s1", `{"code":"sleep 30","block_ms":0}`))
 	plain := execRunIDV2(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
 	if n := f.host.Manager().CancelLineage(keyIs("profile_run_3"), "caller_stopped"); n != 1 {

@@ -20,20 +20,17 @@ type execAsyncFixture struct {
 	exec  tools.Tool
 	async tools.Tool
 	root  string
-	// format is the result format the fixture's calls ask for; "" is the package default.
-	format tools.ResultFormat
 }
 
 // v2 is the fixture with its exec and async calls bound to the v2 result format.
 func (f execAsyncFixture) v2() execAsyncFixture {
-	f.format = tools.ResultFormatV2
 	return f
 }
 
 // callAsync calls the fixture's async tool as owner, in the fixture's result format.
 func (f execAsyncFixture) callAsync(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
-	return callAsyncFormat(t, f.async, f.format, owner, arguments)
+	return callAsyncFormat(t, f.async, owner, arguments)
 }
 
 func newExecAsyncFixture(t *testing.T) execAsyncFixture {
@@ -99,7 +96,7 @@ func (f execAsyncFixture) runCtx(ctx context.Context, t *testing.T, owner string
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, err := execToolText(f.exec, ctx, f.exec.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner, ResultFormat: f.format})
+	out, err := execToolText(f.exec, ctx, f.exec.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +138,7 @@ func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.
 	// the floor or dropping the request turns this into a running handle.
 	f := newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) {
 		c.DefaultBlockMs = 1
-	}).v2()
+	})
 	out := f.run(t, "s1", `{"code":"sleep 0.3; echo quick","block_ms":1}`)
 	if out != "{}\nquick\n" {
 		t.Fatalf("result:\n%s", out)
@@ -156,7 +153,7 @@ func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.
 
 func TestExecOutlastingBlockMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t *testing.T) {
 	tmp := useOwnTempDir(t)
-	f := newShortBlockExecFixture(t).v2()
+	f := newShortBlockExecFixture(t)
 	baseline := runtime.NumGoroutine()
 	started := f.run(t, "s1", `{"code":"sleep 1; echo slow-answer","block_ms":50}`)
 	id := execRunIDV2(t, started)
@@ -189,7 +186,7 @@ func TestExecOutlastingBlockMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t 
 
 func TestExecHandleSurvivesTheCallIsStoppedByAsyncStopAndByTheOwnerFanOut(t *testing.T) {
 	tmp := useOwnTempDir(t)
-	f := newExecAsyncFixture(t).v2()
+	f := newExecAsyncFixture(t)
 	baseline := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(context.Background())
 	first := execRunIDV2(t, f.runCtx(ctx, t, "s1", `{"code":"sleep 30","block_ms":0}`))
@@ -214,7 +211,7 @@ func TestExecHandleSurvivesTheCallIsStoppedByAsyncStopAndByTheOwnerFanOut(t *tes
 }
 
 func TestExecHandleFoundRunningAfterARestartIsLost(t *testing.T) {
-	f := newExecAsyncFixture(t).v2()
+	f := newExecAsyncFixture(t)
 	id := execRunIDV2(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
 	second, err := NewAsyncHost(f.host.dir, asyncmgr.DefaultConfig(), nil)
 	if err != nil {
@@ -230,8 +227,8 @@ func TestExecHandleFoundRunningAfterARestartIsLost(t *testing.T) {
 }
 
 func TestExecTimeoutIsTimedOutAndAFailedStartIsFailed(t *testing.T) {
-	f := newExecAsyncFixture(t).v2()
-	short := newExecAsyncFixtureTimeout(t, 1).v2()
+	f := newExecAsyncFixture(t)
+	short := newExecAsyncFixtureTimeout(t, 1)
 	slow := execRunIDV2(t, short.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
 	if entry := short.waitState(t, "s1", slow, asyncmgr.StateTimedOut); entry.Kind != asyncKindExec {
 		t.Fatalf("entry = %+v", entry)
@@ -258,7 +255,7 @@ func TestExecWithoutAHostOrAnOwnerRunsToItsEnd(t *testing.T) {
 			owner = ""
 		}
 		out, err := execToolText(tool, context.Background(), tool.NormalizeArguments(map[string]any{"code": "sleep 0.3; echo inline-result", "block_ms": json.Number("0")}),
-			tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: owner, ResultFormat: tools.ResultFormatV2})
+			tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: owner})
 		if err != nil || out != "{}\ninline-result\n" {
 			t.Fatalf("%s: must run to its end: %s %v", name, out, err)
 		}
@@ -266,7 +263,7 @@ func TestExecWithoutAHostOrAnOwnerRunsToItsEnd(t *testing.T) {
 }
 
 func TestExecRefusedCallsRegisterNoHandle(t *testing.T) {
-	f := newExecAsyncFixture(t).v2()
+	f := newExecAsyncFixture(t)
 	out := f.run(t, "s1", `{"lang":"nosuchlang","code":"echo x","block_ms":0}`)
 	if !strings.HasPrefix(out, `{"error":"unknown_lang"`) {
 		t.Fatalf("result:\n%s", out)
@@ -331,7 +328,7 @@ func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+	out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +366,7 @@ func TestAsyncHostCloseWaitsForAStubbornRun(t *testing.T) {
 	reopened.Close()
 	// A run that would start after Close is refused: it would be registered without anyone
 	// to complete it.
-	late, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+	late, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}

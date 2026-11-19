@@ -194,9 +194,9 @@ func TestRefusedLazyCallRunsNoToolAndStillFiresPostTool(t *testing.T) {
 	real := tools.Tool{
 		Definition: tools.Definition{ID: "mcp:docs:read_image", Source: "mcp", Name: "read_image", Description: "read_image", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		Validator:  validator,
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
 			ran++
-			return "the secret", nil
+			return tools.Result{Body: "the secret"}, nil
 		},
 	}
 	set.Bind([]tools.Tool{real})
@@ -235,7 +235,9 @@ func TestNestedCopyIsHookedBeforeAnyBindOrLazySet(t *testing.T) {
 	}
 	readTool := readOnlyTool("read_image")
 	readTool.Validator = validator
-	readTool.Execute = func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ok", nil }
+	readTool.ExecuteResult = func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+		return tools.Result{Body: "ok"}, nil
+	}
 	mcp := NewSubagentMCP(eventSettings([]sessionfs.ToolEventHook{pre}, nil), "")
 	launcher := &fakeLauncher{}
 	parent, err := newSubagentTool(subagent, []tools.Tool{readTool}, nil, launcher, mcp, nil)

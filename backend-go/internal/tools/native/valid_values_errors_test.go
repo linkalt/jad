@@ -56,7 +56,6 @@ func TestRecordsErrorsListTheValidValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	var refs []string
 	for _, title := range []string{"a", "b", "c"} {
 		created, err := store.Create("note", map[string]any{"title": title}, settings)

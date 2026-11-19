@@ -329,7 +329,7 @@ func TestExternalRunOutcomeIsTheWholeAnswerBeyondResultMaxBytes(t *testing.T) {
 	if f.tool.NormalizeArguments != nil {
 		arguments = f.tool.NormalizeArguments(arguments)
 	}
-	out, meta := execToolTextMeta(t, f.tool, ctx, arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+	out, meta := execToolTextMeta(t, f.tool, ctx, arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: "s1"})
 	if run == nil {
 		t.Fatal("execute: no external run")
 	}

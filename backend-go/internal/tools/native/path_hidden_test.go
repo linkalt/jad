@@ -3,6 +3,7 @@ package native
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"jad/backend-go/internal/sessionfs"
@@ -31,16 +32,26 @@ func TestHiddenPathsReadAsMissing(t *testing.T) {
 	policy := sessionfs.NativePathPolicy{UnrestrictedPaths: true, Hidden: []string{hidden}}
 	same := func(what, root, hiddenPath, otherRoot, missingPath string) {
 		t.Helper()
-		_, got := resolveExistingTarget(hiddenPath, root, policy, "call")
-		_, want := resolveExistingTarget(missingPath, otherRoot, policy, "call")
-		if got == "" || got != want {
-			t.Fatalf("%s:\n%s\na missing file:\n%s", what, got, want)
+		_, got, okGot := resolveExistingTargetResult(hiddenPath, root, policy)
+		_, want, okWant := resolveExistingTargetResult(missingPath, otherRoot, policy)
+		if okGot || okWant {
+			t.Fatalf("%s:\n%+v (ok=%v)\na missing file:\n%+v (ok=%v)", what, got, okGot, want, okWant)
+		}
+		if len(got.Head) != 1 || got.Head[0].Key != "path" || got.Head[0].Value != hiddenPath {
+			t.Fatalf("%s head = %+v, want path=%q", what, got.Head, hiddenPath)
+		}
+		if len(want.Head) != 1 || want.Head[0].Key != "path" || want.Head[0].Value != missingPath {
+			t.Fatalf("missing file head = %+v, want path=%q", want.Head, missingPath)
+		}
+		got.Head, want.Head = nil, nil
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s:\n%+v\na missing file:\n%+v", what, got, want)
 		}
 	}
 	same("a hidden file by name", linked, filepath.Join(hidden, "secret"), linked, filepath.Join(absent, "secret"))
 	same("a link into a hidden folder", linked, "f", dangling, "f")
-	if _, failure := resolveExistingTarget("keep", linked, policy, "call"); failure != "" {
-		t.Fatalf("a visible file: %s", failure)
+	if _, failure, ok := resolveExistingTargetResult("keep", linked, policy); !ok {
+		t.Fatalf("a visible file: %+v", failure)
 	}
 	if !transcriptDenied(policy, filepath.Join(hidden, "secret")) || transcriptDenied(policy, filepath.Join(linked, "keep")) {
 		t.Fatal("transcriptDenied must refuse exactly the hidden paths")
@@ -71,11 +82,11 @@ func TestOtherProfilesFoldersReadAsMissing(t *testing.T) {
 	execution := tools.ExecutionContext{WorkspaceRoot: base, WorkspaceOrigin: filepath.Join(base, "x"), PathScope: &tools.PathScope{Deny: []string{"x"}},
 		Environment: &tools.Environment{Sandbox: &sessionfs.SandboxSettings{Backend: sessionfs.SandboxBackendBwrap, ReadPaths: []string{base}}}}
 	for name, scoped := range map[string]sessionfs.NativePathPolicy{"plain": policy, "scoped": scopedPolicy(policy, execution)} {
-		if _, failure := resolveExistingTarget(filepath.Join(own, "doc.md"), base, scoped, "call"); failure != "" {
-			t.Fatalf("%s: own document: %s", name, failure)
+		if _, failure, ok := resolveExistingTargetResult(filepath.Join(own, "doc.md"), base, scoped); !ok {
+			t.Fatalf("%s: own document: %+v", name, failure)
 		}
 		for _, path := range []string{filepath.Join(other, "doc.md"), filepath.Join(own, "link.md")} {
-			if _, failure := resolveExistingTarget(path, base, scoped, "call"); failure == "" {
+			if _, _, ok := resolveExistingTargetResult(path, base, scoped); ok {
 				t.Fatalf("%s: %s is readable", name, path)
 			}
 		}

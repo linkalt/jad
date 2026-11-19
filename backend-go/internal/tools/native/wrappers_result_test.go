@@ -87,9 +87,9 @@ func TestWithShellChangeScanExecuteResult(t *testing.T) {
 			},
 		}
 		wrappedResult := WithShellChangeScan(resultTool, hooks)
-		if wrappedResult.Execute != nil || wrappedResult.ExecuteOutput != nil || wrappedResult.ExecuteResult == nil {
-			t.Fatalf("WithShellChangeScan must preserve single ExecuteResult executor; got Execute=%v ExecuteResult=%v ExecuteOutput=%v",
-				wrappedResult.Execute != nil, wrappedResult.ExecuteResult != nil, wrappedResult.ExecuteOutput != nil)
+		if wrappedResult.ExecuteOutput != nil || wrappedResult.ExecuteResult == nil {
+			t.Fatalf("WithShellChangeScan must preserve single ExecuteResult executor; got ExecuteResult=%v ExecuteOutput=%v",
+				wrappedResult.ExecuteResult != nil, wrappedResult.ExecuteOutput != nil)
 		}
 		return wrappedResult
 	}
@@ -105,7 +105,6 @@ func TestWithShellChangeScanExecuteResult(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCatalog() error = %v", err)
 		}
-		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		rootResV2 := t.TempDir()
 		var reported []string
@@ -139,7 +138,6 @@ func TestWithShellChangeScanExecuteResult(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCatalog() error = %v", err)
 		}
-		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		rootResV2 := t.TempDir()
 		_ = os.WriteFile(filepath.Join(rootResV2, "pre1.txt"), []byte("1"), 0o644)
@@ -192,7 +190,7 @@ func TestWithPostEditHooksExecuteResult(t *testing.T) {
 		},
 	}
 	wrappedOut := WithPostEditHooks(outputOnly, settings, "")
-	if wrappedOut.Execute != nil || wrappedOut.ExecuteResult != nil || wrappedOut.ExecuteOutput == nil {
+	if wrappedOut.ExecuteResult != nil || wrappedOut.ExecuteOutput == nil {
 		t.Fatalf("WithPostEditHooks added executor to ExecuteOutput-only tool")
 	}
 
@@ -219,15 +217,14 @@ func TestWithPostEditHooksExecuteResult(t *testing.T) {
 	}
 
 	wrappedRes := WithPostEditHooks(makeChangeResult(false, true), settings, "")
-	if wrappedRes.Execute != nil || wrappedRes.ExecuteOutput != nil || wrappedRes.ExecuteResult == nil {
-		t.Fatalf("WithPostEditHooks must keep Execute == nil on ExecuteResult-only tool")
+	if wrappedRes.ExecuteOutput != nil || wrappedRes.ExecuteResult == nil {
+		t.Fatalf("WithPostEditHooks must preserve single ExecuteResult executor")
 	}
 
 	catV2, err := tools.NewCatalog([]tools.Tool{wrappedRes})
 	if err != nil {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
-	catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 	rawResV2, err := catV2.ExecuteFunctionCall(context.Background(), makeCallJSON(t, "c-pe-v2", "pe_result", `{}`), tools.ExecutionContext{WorkspaceRoot: t.TempDir()})
 	if err != nil {
@@ -246,7 +243,7 @@ func TestWithPostEditHooksExecuteResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
-	rawUnchanged, err := catUnchanged.WithResultFormat(tools.ResultFormatV2).ExecuteFunctionCall(context.Background(), makeCallJSON(t, "c-unchanged", "pe_result", `{}`), tools.ExecutionContext{WorkspaceRoot: t.TempDir()})
+	rawUnchanged, err := catUnchanged.ExecuteFunctionCall(context.Background(), makeCallJSON(t, "c-unchanged", "pe_result", `{}`), tools.ExecutionContext{WorkspaceRoot: t.TempDir()})
 	if err != nil {
 		t.Fatalf("unchanged v2 error = %v", err)
 	}
@@ -289,7 +286,7 @@ func TestWithToolEventHooksBlockingPreToolAllExecutors(t *testing.T) {
 	}
 
 	hooked := WithToolEventHooksAll([]tools.Tool{resultTool, outputTool}, settings, "")
-	if hooked[0].Execute != nil || hooked[0].ExecuteOutput != nil || hooked[0].ExecuteResult == nil {
+	if hooked[0].ExecuteOutput != nil || hooked[0].ExecuteResult == nil {
 		t.Fatalf("WithToolEventHooks added executor to ExecuteResult-only tool")
 	}
 
@@ -297,7 +294,6 @@ func TestWithToolEventHooksBlockingPreToolAllExecutors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
-	catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 	wantMeta := tools.ToolMeta{V: 1, OK: false, Code: "blocked_by_hook", Status: tools.StatusBlocked}
 
@@ -386,7 +382,6 @@ func TestWithToolEventHooksPostToolAndReports(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCatalog() error = %v", err)
 		}
-		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		rawV2, metaV2, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-er-v2", "res_post", `{}`), tools.ExecutionContext{WorkspaceRoot: root})
 		if err != nil {
@@ -433,7 +428,6 @@ func TestWithToolEventHooksPostToolAndReports(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCatalog() error = %v", err)
 		}
-		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		// v2 string -> AppendNotes + MarshalJSON (no \u003c).
 		rawV2Str, err := catV2.ExecuteFunctionCall(context.Background(), makeCallJSON(t, "c-ov2", "out_v2str", `{}`), tools.ExecutionContext{WorkspaceRoot: root})
@@ -514,7 +508,7 @@ func TestWithToolEventHooksPostToolAndReports(t *testing.T) {
 		}
 
 		// Rewrite updates arguments and post_tool runs.
-		resOk, err := wrapped.ExecuteResult(context.Background(), map[string]any{"val": "orig"}, tools.ExecutionContext{WorkspaceRoot: root, ResultFormat: tools.ResultFormatV2})
+		resOk, err := wrapped.ExecuteResult(context.Background(), map[string]any{"val": "orig"}, tools.ExecutionContext{WorkspaceRoot: root})
 		if err != nil {
 			t.Fatalf("rewrite ExecuteResult error = %v", err)
 		}

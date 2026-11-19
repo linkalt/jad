@@ -31,14 +31,14 @@ func TestLanguageServerStartsInTheSandbox(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		output, err := tools.Render(tools.ResultFormatV1, "lsp-call", result)
+		output, err := tools.Render(tools.ResultFormatV2, "lsp-call", result)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return output
 	}
 	for _, plan := range []bool{false, true} {
-		if output := call(plan); strings.Contains(output, `"status":"error"`) {
+		if output := call(plan); strings.Contains(output, `"error"`) {
 			t.Fatalf("plan %v: %s", plan, output)
 		}
 	}

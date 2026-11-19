@@ -398,7 +398,6 @@ func TestExecStandbyPrewarmReadOnlyUnderBwrap(t *testing.T) {
 		CallID:        "bwrap-prewarm",
 		WorkspaceRoot: root,
 		SessionDir:    root,
-		ResultFormat:  tools.ResultFormatV2,
 		Run: &tools.RunInfo{
 			SessionName: "s",
 			PromptFiles: []string{outsideWritable, outsideUnreadable},

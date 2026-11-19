@@ -75,7 +75,7 @@ func execToolText(tool tools.Tool, ctx context.Context, arguments map[string]any
 		return "", err
 	}
 	res.Meta.V = 1
-	return tools.Render(execution.ResultFormat, execution.CallID, res)
+	return tools.Render(tools.ResultFormatV2, execution.CallID, res)
 }
 
 func executeNativeExec(
@@ -363,12 +363,12 @@ func itoa(value int) string {
 // callExecThroughTheCatalogV2 is callExecThroughTheCatalogFormat under the v2 result format.
 func callExecThroughTheCatalogV2(t *testing.T, root string, settings sessionfs.NativeExecSettings, arguments string) string {
 	t.Helper()
-	return callExecThroughTheCatalogFormat(t, tools.ResultFormatV2, root, settings, arguments)
+	return callExecThroughTheCatalogFormat(t, root, settings, arguments)
 }
 
 // callExecThroughTheCatalogFormat runs one exec call through a catalog bound to format and
 // returns the rendered output of its function_call_output item.
-func callExecThroughTheCatalogFormat(t *testing.T, format tools.ResultFormat, root string, settings sessionfs.NativeExecSettings, arguments string) string {
+func callExecThroughTheCatalogFormat(t *testing.T, root string, settings sessionfs.NativeExecSettings, arguments string) string {
 	t.Helper()
 	if settings.Child.Shell == "" {
 		settings.Child = bashTestSettings(t, root)
@@ -381,7 +381,6 @@ func callExecThroughTheCatalogFormat(t *testing.T, format tools.ResultFormat, ro
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(format)
 	call, err := json.Marshal(map[string]any{"type": "function_call", "call_id": "exec-call", "name": "exec", "arguments": arguments})
 	if err != nil {
 		t.Fatal(err)
@@ -676,12 +675,12 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 		runAsync := func(code string) string {
 			out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(map[string]any{
 				"code": code, "block_ms": json.Number("0"),
-			}), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+			}), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			id := execRunIDV2(t, out)
-			_ = callAsyncFormat(t, asyncTool, tools.ResultFormatV2, "s1", map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
+			_ = callAsyncFormat(t, asyncTool, "s1", map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")})
 			entry, err := host.Manager().Status("s1", id)
 			if err != nil {
 				t.Fatal(err)
@@ -714,7 +713,6 @@ func TestExecCatalogRejectedPropertyPrecedenceAndControls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog: %v", err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	call := func(id, arguments string) string {
 		t.Helper()
 		raw, err := json.Marshal(map[string]string{

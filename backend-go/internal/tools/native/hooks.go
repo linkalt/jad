@@ -15,12 +15,12 @@ import (
 )
 
 // WithPostEditHooks returns tool unchanged unless hooks has checks to run. Otherwise it
-// returns a copy whose Execute runs the matching checks after the call changed a file
+// returns a copy whose ExecuteResult runs the matching checks after the call changed a file
 // and appends their report to the result. Only a call that changed a file runs a check:
 // a failed call, a rejected path and an unchanged file do not. The check never changes
 // the status of the call; its outcome is text for the model.
 func WithPostEditHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEnv string) tools.Tool {
-	if !hooks.PostEditActive() || (tool.Execute == nil && tool.ExecuteResult == nil) {
+	if !hooks.PostEditActive() || tool.ExecuteResult == nil {
 		return tool
 	}
 	captureChanged := func(execution tools.ExecutionContext, changed *[]string) tools.ExecutionContext {
@@ -43,23 +43,6 @@ func WithPostEditHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEnv
 			}
 		}
 		return strings.Join(reports, "\n")
-	}
-	if inner := tool.Execute; inner != nil {
-		tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-			// apply_patch changes several files in one call; each changed (not deleted) file is
-			// checked once, in the order it was changed.
-			var changed []string
-			execution = captureChanged(execution, &changed)
-			result, err := inner(ctx, arguments, execution)
-			if err != nil || len(changed) == 0 {
-				return result, err
-			}
-			report := collectReports(ctx, execution, changed)
-			if report == "" {
-				return result, nil
-			}
-			return tools.AppendContent(result, tools.Content{Text: report})
-		}
 	}
 	if inner := tool.ExecuteResult; inner != nil {
 		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {

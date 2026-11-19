@@ -214,7 +214,6 @@ func TestNativeRecordsToolDeleteAndSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	call := func(id, arguments string) string {
 		t.Helper()
 		raw, _ := json.Marshal(map[string]any{"type": "function_call", "call_id": id, "name": "records", "arguments": arguments})

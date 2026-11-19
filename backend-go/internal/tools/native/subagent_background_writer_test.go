@@ -37,7 +37,7 @@ func backgroundCatalog(t *testing.T, settings sessionfs.NativeSubagentSettings, 
 func backgroundCatalogV2(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, *SubagentManager, *AsyncHost) {
 	t.Helper()
 	catalog, manager, host := backgroundCatalog(t, settings, launcher, parent...)
-	return catalog.WithResultFormat(tools.ResultFormatV2), manager, host
+	return catalog, manager, host
 }
 
 // writingLauncher records one changed file, then holds the child until release closes or it

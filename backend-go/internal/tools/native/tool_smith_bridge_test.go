@@ -709,7 +709,6 @@ func TestToolSmithBridgeV2Responses(t *testing.T) {
 		bridge, err := startToolSmithBridge(context.Background(), dir, settings, list, tools.ExecutionContext{
 			CallID:        "c",
 			WorkspaceRoot: root,
-			ResultFormat:  tools.ResultFormatV2,
 		})
 		if err != nil {
 			t.Fatal(err)

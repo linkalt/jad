@@ -28,7 +28,6 @@ func admissionOutcomeV2(m *SubagentManager, before admissionSeed, out string) st
 // chainCall runs one subagent call with execution under the v2 result format and returns its output.
 func chainCall(t *testing.T, catalog *tools.Catalog, execution tools.ExecutionContext, arguments string) string {
 	t.Helper()
-	execution.ResultFormat = tools.ResultFormatV2
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_a", "name": "subagent", "arguments": arguments})
 	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, execution)
 	if err != nil {
@@ -127,7 +126,7 @@ func TestAStartWithNoRunNodeIsGatedAndFailsFastButNotCapped(t *testing.T) {
 func TestARemoteStartFromAProfileTargetIsGatedOnItsChainDepth(t *testing.T) {
 	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) {
 		s.MaxDepth, s.MaxRunsPerRoot, s.MaxRunsPerSession = 2, 2, 3
-	}).v2()
+	})
 	atMax := remoteCaller
 	atMax.ChainDepth = 2
 	if out := f.start(t, remoteAgent, 0, atMax); !strings.Contains(out, "subagent_depth_exceeded") || len(f.peer.backend.subs) != 0 {

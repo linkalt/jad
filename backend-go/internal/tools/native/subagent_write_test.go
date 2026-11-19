@@ -213,7 +213,6 @@ func TestSubagentWriterFailureAndStopWarnAboutChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopCatalog, _ := tools.NewCatalog(append(parent, tool))
-	stopCatalog = stopCatalog.WithResultFormat(tools.ResultFormatV2)
 	result := make(chan string, 1)
 	go func() { result <- subagentCall(t, stopCatalog, `{"task":"fix"}`) }()
 	<-entered

@@ -39,20 +39,17 @@ type toolSmithAsyncFixture struct {
 	smith tools.Tool
 	async tools.Tool
 	root  string
-	// format is the result format the fixture's calls ask for; "" is the package default.
-	format tools.ResultFormat
 }
 
 // v2 is the fixture with its tool_smith and async calls bound to the v2 result format.
 func (f toolSmithAsyncFixture) v2() toolSmithAsyncFixture {
-	f.format = tools.ResultFormatV2
 	return f
 }
 
 // callAsync calls the fixture's async tool as owner, in the fixture's result format.
 func (f toolSmithAsyncFixture) callAsync(t *testing.T, owner string, arguments map[string]any) string {
 	t.Helper()
-	return callAsyncFormat(t, f.async, f.format, owner, arguments)
+	return callAsyncFormat(t, f.async, owner, arguments)
 }
 
 func newToolSmithAsyncFixture(t *testing.T, shellScript string) toolSmithAsyncFixture {
@@ -84,13 +81,13 @@ func newToolSmithAsyncFixtureOn(t *testing.T, shellScript string, host *AsyncHos
 // newToolSmithAsyncFixtureV2 is newToolSmithAsyncFixture with its calls bound to the v2 result format.
 func newToolSmithAsyncFixtureV2(t *testing.T, shellScript string) toolSmithAsyncFixture {
 	t.Helper()
-	return newToolSmithAsyncFixture(t, shellScript).v2()
+	return newToolSmithAsyncFixture(t, shellScript)
 }
 
 // newShortBlockToolSmithFixtureV2 is newShortBlockToolSmithFixture with its calls bound to v2.
 func newShortBlockToolSmithFixtureV2(t *testing.T, shellScript string) toolSmithAsyncFixture {
 	t.Helper()
-	return newShortBlockToolSmithFixture(t, shellScript).v2()
+	return newShortBlockToolSmithFixture(t, shellScript)
 }
 
 func (f toolSmithAsyncFixture) run(t *testing.T, owner string, arguments string) string {
@@ -109,7 +106,7 @@ func (f toolSmithAsyncFixture) runMeta(t *testing.T, owner string, arguments str
 	if err := decoder.Decode(&decoded); err != nil {
 		t.Fatal(err)
 	}
-	return execToolTextMeta(t, f.smith, context.Background(), f.smith.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner, ResultFormat: f.format})
+	return execToolTextMeta(t, f.smith, context.Background(), f.smith.NormalizeArguments(decoded), tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: owner})
 }
 
 // smithRunIDV2 is the script run id in the head of a v2 result.
@@ -254,7 +251,7 @@ func TestToolSmithRunSurvivesTheEndOfTheCallAndIsStoppedByTheOwnerFanOut(t *test
 	done := make(chan string, 1)
 	go func() {
 		out, _ := execToolText(f.smith, ctx, f.smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
-			tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+			tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: "s1"})
 		done <- out
 	}()
 	id := smithRunIDV2(t, <-done)
@@ -285,7 +282,7 @@ func TestToolSmithRunWithoutAHostRunsToItsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := execToolText(smith, context.Background(), smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
-		tools.ExecutionContext{CallID: "smith", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+		tools.ExecutionContext{CallID: "smith", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 	if err != nil || out != "{}\n[result]\nblocked-result" {
 		t.Fatalf("a session without the async tool must run to its end: %s %v", out, err)
 	}

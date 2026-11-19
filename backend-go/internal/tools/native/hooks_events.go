@@ -40,7 +40,7 @@ type toolEventPayload struct {
 // returns an error runs no post_tool command. It wraps Execute and ExecuteOutput alike, so
 // native and MCP tools are covered. It runs just before the call itself.
 func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEnv string) tools.Tool {
-	if !hooks.ToolEventsActive() || (tool.Execute == nil && tool.ExecuteResult == nil && tool.ExecuteOutput == nil) {
+	if !hooks.ToolEventsActive() || (tool.ExecuteResult == nil && tool.ExecuteOutput == nil) {
 		return tool
 	}
 	pre := toolEventHooksFor(hooks.PreTool, tool.Definition)
@@ -83,48 +83,6 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 		}
 		return false
 	}
-	if inner := tool.Execute; inner != nil {
-		tool.Execute = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-			if delegating(arguments) {
-				return inner(ctx, arguments, execution)
-			}
-			preReport, blockedBy, arguments, execution := firePre(ctx, arguments, execution)
-			if blockedBy != "" {
-				res := blockedResult(execution.CallID, tool.Definition.Name, blockedBy, preReport)
-				if execution.MetaSink != nil {
-					*execution.MetaSink = res.Meta
-				}
-				return tools.Render(execution.ResultFormat, execution.CallID, res)
-			}
-			var local tools.ToolMeta
-			innerExecution := execution
-			innerExecution.MetaSink = &local
-			result, err := inner(ctx, arguments, innerExecution)
-			if err != nil {
-				return result, err
-			}
-			var meta *tools.ToolMeta
-			if local.V != 0 {
-				if execution.MetaSink != nil {
-					*execution.MetaSink = local
-				}
-				meta = &local
-			}
-			postReport, _ := fire(ctx, hookEventPostTool, post, arguments, execution, result, meta)
-			report := joinHookReports(preReport, postReport)
-			if report == "" {
-				return result, nil
-			}
-			if execution.ResultFormat == tools.ResultFormatV2 && resultStatus(result) == "" {
-				return tools.Render(tools.ResultFormatV2, execution.CallID, tools.Result{
-					Body:        result,
-					PreRendered: true,
-					Notes:       []string{report},
-				})
-			}
-			return tools.AppendContent(result, tools.Content{Text: report})
-		}
-	}
 	if inner := tool.ExecuteResult; inner != nil {
 		tool.ExecuteResult = func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			if delegating(arguments) {
@@ -153,11 +111,6 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 				return res, nil
 			}
 			res.Notes = append(res.Notes, report)
-			// Temporary Step 21b bridge for wrapped Batch 2/3 tools still carrying V1: &opts under
-			// ResultFormatV1; remove in Step 21d alongside the tool.Execute arm and meta == nil fallback.
-			if execution.ResultFormat == tools.ResultFormatV1 {
-				res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: report})
-			}
 			return res, nil
 		}
 	}
@@ -367,7 +320,7 @@ func buildToolEventPayload(hooks sessionfs.HooksSettings, event string, definiti
 			copied := *meta
 			payload.ResultMeta = &copied
 		}
-		payload.Status = postToolStatus(result, meta)
+		payload.Status = postToolStatus(meta)
 		payload.Result, payload.ResultCut = cutUTF8(result, int64(maximum/2))
 	}
 	for {
@@ -406,24 +359,11 @@ func metaStatus(m tools.ToolMeta) string {
 	return string(tools.StatusError)
 }
 
-func postToolStatus(result string, meta *tools.ToolMeta) string {
+func postToolStatus(meta *tools.ToolMeta) string {
 	if meta != nil && meta.V != 0 {
 		return metaStatus(*meta)
 	}
-	// Step 21d: drop result/resultStatus once tool.Execute is removed.
-	return resultStatus(result)
-}
-
-// resultStatus reads the status of a native tool result, whose first line is a JSON header.
-func resultStatus(result string) string {
-	line, _, _ := strings.Cut(result, "\n")
-	var header struct {
-		Status string `json:"status"`
-	}
-	if json.Unmarshal([]byte(line), &header) != nil {
-		return ""
-	}
-	return header.Status
+	return ""
 }
 
 // outputResultText is the result a post_tool hook is told of: the text of a text output, and the

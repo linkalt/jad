@@ -13,7 +13,6 @@ import (
 type codeContextResult struct {
 	// failure is a typed item error; the item changed nothing.
 	failure   *codeContextItemError
-	summary   string
 	v2Summary string
 	// entry is the entry as the item left it; kept is false when nothing was saved.
 	entry codeContextEntry
@@ -90,33 +89,6 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 
 	stale := codeContextStaleInFilesRead(document, results, reader)
 
-	var parts []string
-	if call.has["task_description"] {
-		parts = append(parts, "task description set")
-	}
-	switch {
-	case batch:
-		parts = append(parts, fmt.Sprintf("%d of %d items done", done, len(items)))
-	case len(items) == 1:
-		parts = append(parts, results[0].summary)
-	}
-	if len(stale) > 0 {
-		parts = append(parts, "stale in the files read: "+codeContextIDSpans(stale)+" (get them with ids for why)")
-	}
-	var output strings.Builder
-	fmt.Fprintf(&output, "code_context task %s, generation %d: %s\n", call.task, document.Generation, strings.Join(parts, "; "))
-	budget := reader.settings.MaxOutputBytes
-	for index, result := range results {
-		if batch {
-			if result.failure != nil {
-				fmt.Fprintf(&output, "item %d failed (%s): %s\n", index+1, result.failure.code, oneLine(result.failure.summary))
-				continue
-			}
-			fmt.Fprintf(&output, "item %d: %s\n", index+1, result.summary)
-		}
-		budget -= writeCodeContextResult(&output, result, budget)
-	}
-
 	var v2Out strings.Builder
 	switch {
 	case !batch && len(items) == 0:
@@ -143,12 +115,7 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 		}
 	}
 
-	return codeContextOKResult(
-		reader.execution.ResultFormat,
-		output.String(),
-		[]tools.Information{{Key: "gen", Value: document.Generation}},
-		v2Out.String(),
-	)
+	return codeContextOKResult([]tools.Information{{Key: "gen", Value: document.Generation}}, v2Out.String())
 }
 
 // codeContextStaleInFilesRead checks the task's entries of the files the call's items
@@ -258,14 +225,11 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 		entry := document.Entries[exact]
 		if holds(entry) && !call.has["description"] && !call.has["priority"] {
 			result.entry = entry
-			result.summary = fmt.Sprintf("already saved as #%d; get it with ids next time", entry.ID)
 			result.v2Summary = fmt.Sprintf("already #%d", entry.ID)
 			return result
 		}
-		result.summary = fmt.Sprintf("#%d updated", entry.ID)
 		result.v2Summary = fmt.Sprintf("updated #%d", entry.ID)
 		if !holds(entry) && result.print {
-			result.summary = fmt.Sprintf("#%d held other code; it now holds the code below, so check its description still holds", entry.ID)
 			result.v2Summary = fmt.Sprintf("updated #%d (code changed; check description)", entry.ID)
 		}
 		read.store(&entry)
@@ -281,7 +245,6 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 				result.entry = entry
 				result.entry.Start, result.entry.End = call.start, call.end
 				result.kept = false
-				result.summary = fmt.Sprintf("these lines are inside #%d (lines %d-%d); get it with ids next time", entry.ID, entry.Start, entry.End)
 				result.v2Summary = fmt.Sprintf("inside #%d (%d-%d)", entry.ID, entry.Start, entry.End)
 				return result
 			}
@@ -293,7 +256,7 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 			return codeContextResult{failure: &codeContextItemError{status: tools.StatusInvalidInput, code: "too_many_entries", summary: summary}}
 		}
 		result.entry = codeContextEntry{Start: call.start, End: call.end}
-		result.kept, result.summary, result.v2Summary = false, "not saved: "+summary, "not saved: "+summary
+		result.kept, result.v2Summary = false, "not saved: "+summary
 		return result
 	}
 	entry := codeContextEntry{
@@ -305,10 +268,8 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 	document.NextID++
 	document.Entries = append(document.Entries, entry)
 	result.entry, result.changed = entry, true
-	result.summary = fmt.Sprintf("#%d saved", entry.ID)
 	result.v2Summary = fmt.Sprintf("saved #%d", entry.ID)
 	if entry.Description == "" {
-		result.summary += ", no description yet"
 		result.v2Summary += " (no description)"
 	}
 	return result
@@ -346,7 +307,7 @@ func applyCodeContextUpdate(document *codeContextDocument, call codeContextCall,
 	setCodeContextFields(&entry, call)
 	entry.UpdatedBy, entry.UpdatedAt, entry.Generation = by, codeContextTimestamp(), document.Generation
 	document.Entries[index] = entry
-	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, describedByCall: call.has["description"], changed: true, summary: fmt.Sprintf("#%d updated", entry.ID), v2Summary: fmt.Sprintf("updated #%d", entry.ID)}
+	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, describedByCall: call.has["description"], changed: true, v2Summary: fmt.Sprintf("updated #%d", entry.ID)}
 }
 
 // setCodeContextFields sets the description and priority the call gives.

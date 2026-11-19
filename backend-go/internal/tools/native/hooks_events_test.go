@@ -35,9 +35,9 @@ func recordingTool(name, id, source string) (tools.Tool, *int) {
 	calls := 0
 	tool := tools.Tool{
 		Definition: tools.Definition{ID: id, Source: source, Name: name},
-		Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			calls++
-			return `{"id":"c","status":"ok","summary":"done"}` + "\n", nil
+			return tools.Result{Body: "done", Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
 		},
 	}
 	return tool, &calls
@@ -45,7 +45,11 @@ func recordingTool(name, id, source string) (tools.Tool, *int) {
 
 func runEventTool(t *testing.T, tool tools.Tool, root string, arguments map[string]any) string {
 	t.Helper()
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c1", WorkspaceRoot: root, AgentName: "scout"})
+	res, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "c1", WorkspaceRoot: root, AgentName: "scout"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, "c1", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +84,7 @@ func TestToolEventHooksFireOncePerCallAndSeeThePayload(t *testing.T) {
 	if before.Event != "pre_tool" || before.Tool != "grep" || before.CallID != "c1" || before.Agent != "scout" || string(before.Arguments) != `{"pattern":"needle"}` || before.Result != "" {
 		t.Errorf("pre payload = %+v", before)
 	}
-	if after.Event != "post_tool" || after.Status != "ok" || !strings.Contains(after.Result, `"summary":"done"`) {
+	if after.Event != "post_tool" || after.Status != "ok" || !strings.Contains(after.Result, "done") {
 		t.Errorf("post payload = %+v", after)
 	}
 	if strings.Contains(output, "hooks for") {
@@ -99,7 +103,7 @@ func TestToolEventHooksAppendTheReportAndKeepTheStatus(t *testing.T) {
 	if *calls != 1 {
 		t.Fatalf("a failing pre_tool command must not block the call, calls = %d", *calls)
 	}
-	for _, want := range []string{`"status":"ok"`, "pre-tool hooks for read", "[gate] failed, exit 3", "before-note", "post-tool hooks for read", "[audit] passed", "after-note"} {
+	for _, want := range []string{"{}\ndone", "pre-tool hooks for read", "[gate] failed, exit 3", "before-note", "post-tool hooks for read", "[audit] passed", "after-note"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output lacks %q:\n%s", want, output)
 		}
@@ -145,7 +149,7 @@ func TestToolEventHooksAddNothingWhenOffOrUncovered(t *testing.T) {
 		t.Error("a disabled hook changed the output")
 	}
 	other := eventSettings(nil, []sessionfs.ToolEventHook{eventHook("n", "grep", `echo never`)})
-	if wrapped := WithToolEventHooks(tool, other, ""); wrapped.Execute == nil || strings.Contains(runEventTool(t, wrapped, root, nil), "hooks for") {
+	if wrapped := WithToolEventHooks(tool, other, ""); wrapped.ExecuteResult == nil || strings.Contains(runEventTool(t, wrapped, root, nil), "hooks for") {
 		t.Error("an uncovered tool changed")
 	}
 }
@@ -155,12 +159,12 @@ func TestToolEventHooksSkipPostToolForAFailedCall(t *testing.T) {
 	mark := filepath.Join(root, "ran")
 	tool := tools.Tool{
 		Definition: tools.Definition{ID: "boom", Source: "native", Name: "boom"},
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) {
-			return "", errors.New("exploded")
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return tools.Result{}, errors.New("exploded")
 		},
 	}
 	settings := eventSettings(nil, []sessionfs.ToolEventHook{eventHook("a", "*", `echo > `+mark)})
-	if _, err := WithToolEventHooks(tool, settings, "").Execute(context.Background(), nil, tools.ExecutionContext{WorkspaceRoot: root}); err == nil {
+	if _, err := WithToolEventHooks(tool, settings, "").ExecuteResult(context.Background(), nil, tools.ExecutionContext{WorkspaceRoot: root}); err == nil {
 		t.Fatal("the error must pass through")
 	}
 	if _, err := os.Stat(mark); err == nil {
@@ -178,7 +182,7 @@ func TestToolEventHooksWrapExecuteOutputToolsAndKeepTheirShape(t *testing.T) {
 	}
 	settings := eventSettings(nil, []sessionfs.ToolEventHook{eventHook("audit", "mcp:docs:*", `echo seen`)})
 	wrapped := WithToolEventHooks(tool, settings, "")
-	if wrapped.Execute != nil || wrapped.ExecuteOutput == nil {
+	if wrapped.ExecuteOutput == nil {
 		t.Fatal("a tool must keep exactly one executor")
 	}
 	output, err := wrapped.ExecuteOutput(context.Background(), nil, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root})
@@ -226,7 +230,7 @@ func TestOnlyToolEventsLeaveWriteAndEditUnwrapped(t *testing.T) {
 	settings := eventSettings(nil, []sessionfs.ToolEventHook{eventHook("n", "grep", `echo never`)})
 	plain, _ := recordingTool("write", "write", "native")
 	wrapped := WithPostEditHooks(plain, settings, "")
-	if reflect.ValueOf(wrapped.Execute).Pointer() != reflect.ValueOf(plain.Execute).Pointer() {
+	if reflect.ValueOf(wrapped.ExecuteResult).Pointer() != reflect.ValueOf(plain.ExecuteResult).Pointer() {
 		t.Error("post_edit wrapped a tool though no post_edit check is configured")
 	}
 }
@@ -298,7 +302,6 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		// v2: status comes from meta ("error"), result_meta present.
 		if _, _, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c2", "res_ok", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
@@ -322,13 +325,7 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		execFake := tools.Tool{
 			Definition: tools.Definition{ID: "exec", Source: "native", Name: "exec"},
 			Validator:  validator,
-			ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
-				opts := tools.ResultOptions{
-					ID:      execution.CallID,
-					Status:  tools.StatusError,
-					Summary: "exit 1",
-					Content: &tools.Content{Text: "stderr line"},
-				}
+			ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
 				return tools.Result{
 					Head: []tools.Information{{Key: "exit", Value: 1}},
 					Body: "stderr line",
@@ -339,7 +336,6 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 						Status:   tools.StatusError,
 						ExitCode: &exit1,
 					},
-					V1: &opts,
 				}, nil
 			},
 		}
@@ -347,7 +343,6 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		if _, _, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-exec", "exec", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
 			t.Fatal(err)
@@ -396,7 +391,6 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		// 1) Writing tool: reaches result_meta and copies to outer sink.
 		outerMeta, err := func() (*tools.ToolMeta, error) {
@@ -432,38 +426,6 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy Execute with no meta", func(t *testing.T) {
-		root := t.TempDir()
-		postPath := filepath.Join(root, "post.json")
-		settings := eventSettings(nil, []sessionfs.ToolEventHook{quietEventHook("audit", "*", `cat > `+postPath)})
-
-		legacy := tools.Tool{
-			Definition: tools.Definition{ID: "legacy_exec", Source: "native", Name: "legacy_exec"},
-			Validator:  validator,
-			Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
-				return tools.RenderToolResult(tools.ResultOptions{
-					ID:      execution.CallID,
-					Status:  tools.StatusOK,
-					Summary: "done",
-				})
-			},
-		}
-		catV1, err := tools.NewCatalog([]tools.Tool{WithToolEventHooks(legacy, settings, "")})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := catV1.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-leg", "legacy_exec", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
-			t.Fatal(err)
-		}
-		p, rawMap := readStdinJSON(t, postPath)
-		if p.Status != "ok" {
-			t.Fatalf("legacy status = %q, want ok", p.Status)
-		}
-		if _, has := rawMap["result_meta"]; has {
-			t.Fatalf("legacy unexpected result_meta in %v", rawMap)
-		}
-	})
-
 	t.Run("MaxPayloadBytes 1024 keeps result_meta while cutting result", func(t *testing.T) {
 		settings := eventSettings(nil, nil)
 		settings.MaxPayloadBytes = 1024
@@ -476,7 +438,7 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 			ExitCode: &exit1,
 		}
 		huge := strings.Repeat("x<", 2000)
-		payload := buildToolEventPayload(settings, hookEventPostTool, tools.Definition{ID: "exec", Name: "exec"}, map[string]any{"cmd": "false"}, tools.ExecutionContext{CallID: "c-b", ResultFormat: tools.ResultFormatV2}, huge, meta)
+		payload := buildToolEventPayload(settings, hookEventPostTool, tools.Definition{ID: "exec", Name: "exec"}, map[string]any{"cmd": "false"}, tools.ExecutionContext{CallID: "c-b"}, huge, meta)
 		if len(payload) > 1024 {
 			t.Fatalf("payload len = %d > 1024", len(payload))
 		}

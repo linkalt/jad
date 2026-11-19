@@ -48,7 +48,7 @@ func newToolSmithV2Catalog(t *testing.T, settings sessionfs.NativeToolSmithSetti
 	if err != nil {
 		t.Fatal(err)
 	}
-	return base.WithResultFormat(tools.ResultFormatV2)
+	return base
 }
 
 func TestToolSmithResultV2SyncSuccessAndNonZeroExit(t *testing.T) {

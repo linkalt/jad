@@ -31,7 +31,7 @@ func shHook(name, script string, extensions ...string) sessionfs.PostEditHook {
 // outside the workspace or outside the call's PathScope allow list, and reports an
 // unchanged file without calling OnFileChange.
 func fileChangeTool(edit bool) tools.Tool {
-	return tools.Tool{Definition: tools.Definition{ID: "test.change", Source: "native", Name: "change"}, Execute: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+	return tools.Tool{Definition: tools.Definition{ID: "test.change", Source: "native", Name: "change"}, ExecuteResult: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 		rel, _ := arguments["path"].(string)
 		target := filepath.Join(execution.WorkspaceRoot, filepath.FromSlash(rel))
 		allowed := sessionfs.PathWithin(execution.WorkspaceRoot, target)
@@ -44,7 +44,7 @@ func fileChangeTool(edit bool) tools.Tool {
 			}
 		}
 		if !allowed {
-			return tools.ExecutionError(execution.CallID, tools.StatusForbidden, "path_outside_workspace", "The requested path is outside the workspace"), nil
+			return tools.ExecutionErrorResult(execution.CallID, tools.StatusForbidden, "path_outside_workspace", "The requested path is outside the workspace"), nil
 		}
 		old, readErr := os.ReadFile(target)
 		content, _ := arguments["content"].(string)
@@ -56,20 +56,20 @@ func fileChangeTool(edit bool) tools.Tool {
 			from, _ := arguments["oldText"].(string)
 			to, _ := arguments["newText"].(string)
 			if readErr != nil || !strings.Contains(string(old), from) {
-				return tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "no_match", "oldText was not found"), nil
+				return tools.ExecutionErrorResult(execution.CallID, tools.StatusInvalidInput, "no_match", "oldText was not found"), nil
 			}
 			content, verb, action = strings.Replace(string(old), from, to, 1), "Edited", "edited"
 		}
 		if readErr == nil && string(old) == content {
-			return tools.RenderToolResult(tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: "Unchanged " + rel})
+			return tools.Result{Body: "Unchanged " + rel, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
 		}
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
-			return tools.ExecutionError(execution.CallID, tools.StatusError, "write_failed", err.Error()), nil
+			return tools.ExecutionErrorResult(execution.CallID, tools.StatusError, "write_failed", err.Error()), nil
 		}
 		if execution.OnFileChange != nil {
 			execution.OnFileChange(rel, action)
 		}
-		return tools.RenderToolResult(tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: verb + " " + rel})
+		return tools.Result{Body: verb + " " + rel, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
 	}}
 }
 
@@ -81,23 +81,21 @@ func hookedTools(t *testing.T, hooks sessionfs.HooksSettings) (write, edit tools
 	return WithPostEditHooks(fileChangeTool(false), hooks, ""), WithPostEditHooks(fileChangeTool(true), hooks, ""), root
 }
 
-func assertMutationStatus(t *testing.T, output, want string) {
+func assertMutationOK(t *testing.T, output string) {
 	t.Helper()
-	line, _, _ := strings.Cut(output, "\n")
-	var header struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal([]byte(line), &header); err != nil {
-		t.Fatalf("invalid result header %q: %v", line, err)
-	}
-	if header.Status != want {
-		t.Fatalf("status = %q, want %q; output: %s", header.Status, want, output)
+	head := v2HeadOf(t, output)
+	if _, failed := head["error"]; failed {
+		t.Fatalf("unexpected error head %v; output:\n%s", head, output)
 	}
 }
 
 func callTool(t *testing.T, tool tools.Tool, root string, arguments map[string]any, onChange func(string, string)) string {
 	t.Helper()
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, OnFileChange: onChange})
+	res, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, OnFileChange: onChange})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, "c", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +105,8 @@ func callTool(t *testing.T, tool tools.Tool, root string, arguments map[string]a
 func TestHooksAppendTheFailingCheckAfterAWrite(t *testing.T) {
 	write, _, root := hookedTools(t, hookTestSettings(shHook("lint", `echo "bad: $0"; exit 3`, ".go")))
 	output := callTool(t, write, root, map[string]any{"path": "src/a.go", "content": "package a\n"}, nil)
-	assertMutationStatus(t, output, "ok")
-	for _, want := range []string{"Created src/a.go", "post-edit checks for src/a.go", "[lint] failed, exit 3", "bad: a.go", "--- CONTENT token="} {
+	assertMutationOK(t, output)
+	for _, want := range []string{"Created src/a.go", "post-edit checks for src/a.go", "[lint] failed, exit 3", "bad: a.go"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("result lacks %q:\n%s", want, output)
 		}
@@ -166,12 +164,12 @@ func TestHooksOffMeansTheToolIsReturnedAsIs(t *testing.T) {
 		"zero value": {},
 	} {
 		wrapped := WithPostEditHooks(plain, hooks, "")
-		if reflect.ValueOf(wrapped.Execute).Pointer() != reflect.ValueOf(plain.Execute).Pointer() {
+		if reflect.ValueOf(wrapped.ExecuteResult).Pointer() != reflect.ValueOf(plain.ExecuteResult).Pointer() {
 			t.Errorf("%s: the tool was wrapped although no check can run", name)
 		}
 	}
 	on := WithPostEditHooks(plain, hookTestSettings(shHook("x", "true", ".go")), "")
-	if reflect.ValueOf(on.Execute).Pointer() == reflect.ValueOf(plain.Execute).Pointer() {
+	if reflect.ValueOf(on.ExecuteResult).Pointer() == reflect.ValueOf(plain.ExecuteResult).Pointer() {
 		t.Error("an active hook set did not wrap the tool")
 	}
 }
@@ -214,7 +212,7 @@ func TestHooksReportATimeoutAndAMissingProgramWithoutFailingTheCall(t *testing.T
 	hooks.TimeoutMS = 1_000
 	write, _, root := hookedTools(t, hooks)
 	output := callTool(t, write, root, map[string]any{"path": "docs/t.txt", "content": "x\n"}, nil)
-	assertMutationStatus(t, output, "ok")
+	assertMutationOK(t, output)
 	for _, want := range []string{"[slow] timed out after 1000 ms (setting: hooks.timeout_ms)", "started", "[gone] could not start", "hooks.post_edit[gone].argv"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("result lacks %q:\n%s", want, output)
@@ -287,9 +285,13 @@ func TestHooksStillReportTheChangeToTheCaller(t *testing.T) {
 
 func TestHooksRespectTheAgentPathScope(t *testing.T) {
 	write, _, root := hookedTools(t, hookTestSettings(shHook("lint", `echo ran > ../ran.flag`, ".txt")))
-	output, err := write.Execute(context.Background(), map[string]any{"path": "docs/denied.txt", "content": "x\n"}, tools.ExecutionContext{
+	res, err := write.ExecuteResult(context.Background(), map[string]any{"path": "docs/denied.txt", "content": "x\n"}, tools.ExecutionContext{
 		CallID: "c", WorkspaceRoot: root, PathScope: &tools.PathScope{Allow: []string{"src"}},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, "c", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,15 +413,15 @@ func TestHooksNearestMarkerStopsAtTheWorkspaceRoot(t *testing.T) {
 }
 
 func TestHooksKeepTheCallsErrorEvenWhenTheFileChanged(t *testing.T) {
-	failing := tools.Tool{Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+	failing := tools.Tool{ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 		execution.OnFileChange("docs/e.txt", "created")
-		return "", os.ErrInvalid
+		return tools.Result{}, os.ErrInvalid
 	}}
 	wrapped := WithPostEditHooks(failing, hookTestSettings(shHook("lint", `echo ran > ran.flag`, ".txt")), "")
 	root := scopeWorkspace(t)
-	output, err := wrapped.Execute(context.Background(), nil, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root})
-	if err != os.ErrInvalid || output != "" || pathExists(filepath.Join(root, "docs", "ran.flag")) {
-		t.Fatalf("err=%v output=%q: an error from the call must pass through untouched, with no check run", err, output)
+	res, err := wrapped.ExecuteResult(context.Background(), nil, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root})
+	if err != os.ErrInvalid || res.Body != "" || len(res.Notes) != 0 || pathExists(filepath.Join(root, "docs", "ran.flag")) {
+		t.Fatalf("err=%v res=%+v: an error from the call must pass through untouched, with no check run", err, res)
 	}
 }
 
@@ -443,7 +445,11 @@ func TestHooksStopARunningCheckWhenTheRunIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(300*time.Millisecond, cancel)
 	started := time.Now()
-	output, err := write.Execute(ctx, map[string]any{"path": "docs/c.txt", "content": "x\n"}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root})
+	res, err := write.ExecuteResult(ctx, map[string]any{"path": "docs/c.txt", "content": "x\n"}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, "c", res)
 	if err != nil {
 		t.Fatal(err)
 	}

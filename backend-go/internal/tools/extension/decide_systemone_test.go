@@ -67,7 +67,7 @@ func newDecideSystemoneRig(t *testing.T, status int, reply string, adjust func(*
 	if err != nil {
 		t.Fatal(err)
 	}
-	rig.catalog = catalog.WithResultFormat(tools.ResultFormatV2)
+	rig.catalog = catalog
 	return rig
 }
 
@@ -344,7 +344,6 @@ func TestDecideSystemoneTimeoutStopsASlowProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	started := time.Now()
 	output := executeCatalogCall(t, catalog, "decide_systemone", `{"input":"x","questions":[{"instructions":"?"}]}`)
 	if !strings.Contains(output, `"error":"timeout"`) || time.Since(started) > 2*time.Second {

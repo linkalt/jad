@@ -76,7 +76,6 @@ func TestSandboxChoiceConfinesTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "c", "name": "subagent", "arguments": `{"agent":"fixer","task":"x","sandbox":"reader"}`})
 	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey, Environment: &tools.Environment{Sandbox: session}})
 	if err != nil {
@@ -230,7 +229,6 @@ func TestSandboxChoiceIsKeptOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	id := startedRunID(t, catalog, manager, testSessionKey, `{"agent":"fixer","task":"first","sandbox":"reader"}`)
 	if manifest := manager.byID(id).manifest(); manifest.Sandbox != "reader" {
 		t.Fatalf("manifest sandbox = %q", manifest.Sandbox)
@@ -276,7 +274,7 @@ func TestSandboxChoiceResumeOfAChoiceNoLongerOffered(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return catalog.WithResultFormat(tools.ResultFormatV2)
+		return catalog
 	}
 	id := startedRunID(t, build(choiceSettings(writerAgent("fixer", "read", "exec"))), manager, testSessionKey, `{"agent":"fixer","task":"first","sandbox":"reader"}`)
 	runs := len(launcher.requests)
@@ -300,7 +298,7 @@ func callProfileMessageV2(t *testing.T, settings sessionfs.NativeProfileMessageS
 	if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	out, _ := callProfileMessageCatalog(t, tool, tools.ResultFormatV2, decoded, tools.ExecutionContext{SessionKey: "s1:main"})
+	out, _ := callProfileMessageCatalog(t, tool, decoded, tools.ExecutionContext{SessionKey: "s1:main"})
 	return out
 }
 

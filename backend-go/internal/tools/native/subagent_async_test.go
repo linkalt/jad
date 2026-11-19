@@ -23,14 +23,12 @@ type subagentAsyncFixture struct {
 	tool    tools.Tool
 	async   tools.Tool
 	dir     string
-	format  tools.ResultFormat // the result format start and callAsync render under; "" is the default
 }
 
 // newSubagentAsyncFixtureV2 is newSubagentAsyncFixture rendering every call under v2.
 func newSubagentAsyncFixtureV2(t *testing.T, config asyncmgr.Config, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher) subagentAsyncFixture {
 	t.Helper()
 	f := newSubagentAsyncFixture(t, config, settings, launcher)
-	f.format = tools.ResultFormatV2
 	return f
 }
 
@@ -40,7 +38,7 @@ func (f subagentAsyncFixture) callAsync(t *testing.T, owner string, arguments ma
 	if f.async.NormalizeArguments != nil {
 		arguments = f.async.NormalizeArguments(arguments)
 	}
-	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: owner, ResultFormat: f.format})
+	out, err := execToolText(f.async, context.Background(), arguments, tools.ExecutionContext{CallID: "c1", SessionKey: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +80,7 @@ func (f subagentAsyncFixture) startMeta(t *testing.T, owner string, arguments ma
 	if f.tool.NormalizeArguments != nil {
 		arguments = f.tool.NormalizeArguments(arguments)
 	}
-	return execToolTextMeta(t, f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: owner, ResultFormat: f.format})
+	return execToolTextMeta(t, f.tool, context.Background(), arguments, tools.ExecutionContext{CallID: "s1", WorkspaceRoot: f.dir, SessionDir: f.dir, SessionKey: owner})
 }
 
 func TestSubagentRunIsAnAsyncHandleOwnedByTheSession(t *testing.T) {
@@ -236,7 +234,7 @@ func TestSubagentWriterIsNeverAHandle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := execToolText(tool, context.Background(), map[string]any{"task": "edit"}, tools.ExecutionContext{CallID: "w", SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
+	out, err := execToolText(tool, context.Background(), map[string]any{"task": "edit"}, tools.ExecutionContext{CallID: "w", SessionKey: "s1"})
 	if err != nil || !strings.HasPrefix(out, `{"run":"sub_`) || !strings.HasSuffix(out, "\nfound it") {
 		t.Fatalf("out = %s, err = %v", out, err)
 	}

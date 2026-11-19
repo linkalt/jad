@@ -17,9 +17,9 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-func callReadImageWithMeta(t *testing.T, catalog *tools.Catalog, format tools.ResultFormat, workspace, argsJSON string) (json.RawMessage, tools.ToolMeta) {
+func callReadImageWithMeta(t *testing.T, catalog *tools.Catalog, workspace, argsJSON string) (json.RawMessage, tools.ToolMeta) {
 	t.Helper()
-	cat := catalog.WithResultFormat(format)
+	cat := catalog
 	raw, meta, err := cat.ExecuteFunctionCallWithMeta(
 		context.Background(),
 		json.RawMessage(`{"type":"function_call","call_id":"call_1","name":"read_image","arguments":`+quoteJSON(argsJSON)+`}`),
@@ -59,9 +59,9 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tool.Execute != nil || tool.ExecuteResult != nil || tool.ExecuteOutput == nil {
-		t.Fatalf("read_image must use ExecuteOutput only: Execute=%v ExecuteResult=%v ExecuteOutput=%v",
-			tool.Execute != nil, tool.ExecuteResult != nil, tool.ExecuteOutput != nil)
+	if tool.ExecuteResult != nil || tool.ExecuteOutput == nil {
+		t.Fatalf("read_image must use ExecuteOutput only: ExecuteResult=%v ExecuteOutput=%v",
+			tool.ExecuteResult != nil, tool.ExecuteOutput != nil)
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
 	if err != nil {
@@ -112,35 +112,18 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 	}
 
 	t.Run("success_multimodal", func(t *testing.T) {
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":"ok.png"}`)
-		if !meta1.OK || meta1.Status != tools.StatusOK {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		mime1, got1 := requireImagePart(t, out1)
-		if mime1 != "image/png" || !bytes.Equal(got1, smallPNG.Bytes()) {
-			t.Fatalf("v1 image mismatch: mime=%s", mime1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":"ok.png"}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":"ok.png"}`)
 		if !meta2.OK || meta2.Status != tools.StatusOK {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
-		if !bytes.Equal(out1, out2) {
-			t.Fatalf("v2 multimodal part changed:\nv1=%s\nv2=%s", out1, out2)
+		mime2, got2 := requireImagePart(t, out2)
+		if mime2 != "image/png" || !bytes.Equal(got2, smallPNG.Bytes()) {
+			t.Fatalf("v2 image mismatch: mime=%s", mime2)
 		}
 	})
 
 	t.Run("unsupported_image", func(t *testing.T) {
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":"text.txt"}`)
-		if meta1.OK || meta1.Code != "unsupported_image" || meta1.Status != tools.StatusInvalidInput {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		s1 := decodeErrorString(t, out1)
-		if !strings.Contains(s1, `error_code: unsupported_image`) || !strings.Contains(s1, "path: text.txt\n") {
-			t.Fatalf("v1 unsupported_image = %s", s1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":"text.txt"}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":"text.txt"}`)
 		if meta2.OK || meta2.Code != "unsupported_image" || meta2.Status != tools.StatusInvalidInput {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
@@ -151,16 +134,7 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 	})
 
 	t.Run("image_too_large_file", func(t *testing.T) {
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":"huge.png"}`)
-		if meta1.OK || meta1.Code != "image_too_large" || meta1.Status != tools.StatusInvalidInput {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		s1 := decodeErrorString(t, out1)
-		if !strings.Contains(s1, `error_code: image_too_large`) || !strings.Contains(s1, "huge.png is larger than 1024 bytes") {
-			t.Fatalf("v1 image_too_large = %s", s1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":"huge.png"}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":"huge.png"}`)
 		if meta2.OK || meta2.Code != "image_too_large" || meta2.Status != tools.StatusInvalidInput {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
@@ -172,15 +146,7 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 
 	t.Run("image_too_large_stored_ref", func(t *testing.T) {
 		refPath := imagestore.RefPrefix + bigRefName
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":`+quoteJSON(refPath)+`}`)
-		if meta1.OK || meta1.Code != "image_too_large" {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		if s1 := decodeErrorString(t, out1); !strings.Contains(s1, `error_code: image_too_large`) || !strings.Contains(s1, "the limit is 1024") {
-			t.Fatalf("v1 stored too large = %s", s1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":`+quoteJSON(refPath)+`}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":`+quoteJSON(refPath)+`}`)
 		if meta2.OK || meta2.Code != "image_too_large" {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
@@ -191,15 +157,7 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 
 	t.Run("image_not_found_stored_ref", func(t *testing.T) {
 		refPath := imagestore.RefPrefix + "missing.png"
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":`+quoteJSON(refPath)+`}`)
-		if meta1.OK || meta1.Code != "image_not_found" || meta1.Status != tools.StatusNotFound {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		if s1 := decodeErrorString(t, out1); !strings.Contains(s1, `error_code: image_not_found`) {
-			t.Fatalf("v1 image_not_found = %s", s1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":`+quoteJSON(refPath)+`}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":`+quoteJSON(refPath)+`}`)
 		if meta2.OK || meta2.Code != "image_not_found" || meta2.Status != tools.StatusNotFound {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
@@ -210,15 +168,7 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 	})
 
 	t.Run("not_a_file", func(t *testing.T) {
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":"subdir"}`)
-		if meta1.OK || meta1.Code != "not_a_file" || meta1.Status != tools.StatusInvalidInput {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		if s1 := decodeErrorString(t, out1); !strings.Contains(s1, `error_code: not_a_file`) || !strings.Contains(s1, "subdir is not a regular file") {
-			t.Fatalf("v1 not_a_file = %s", s1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":"subdir"}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":"subdir"}`)
 		if meta2.OK || meta2.Code != "not_a_file" || meta2.Status != tools.StatusInvalidInput {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
@@ -228,15 +178,7 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 	})
 
 	t.Run("not_found", func(t *testing.T) {
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":"missing.png"}`)
-		if meta1.OK || meta1.Code != "not_found" || meta1.Status != tools.StatusNotFound {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		if s1 := decodeErrorString(t, out1); !strings.Contains(s1, `error_code: not_found`) || !strings.Contains(s1, "path: missing.png\n") {
-			t.Fatalf("v1 not_found = %s", s1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":"missing.png"}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":"missing.png"}`)
 		if meta2.OK || meta2.Code != "not_found" || meta2.Status != tools.StatusNotFound {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}
@@ -246,16 +188,7 @@ func TestReadImageResultV1AndV2(t *testing.T) {
 	})
 
 	t.Run("path_outside_workspace_H11", func(t *testing.T) {
-		out1, meta1 := callReadImageWithMeta(t, catalog, tools.ResultFormatV1, workspace, `{"path":`+quoteJSON(outsideFile)+`}`)
-		if meta1.OK || meta1.Code != "path_outside_workspace" {
-			t.Fatalf("v1 meta = %+v", meta1)
-		}
-		s1 := decodeErrorString(t, out1)
-		if !strings.Contains(s1, `error_code: path_outside_workspace`) || !strings.Contains(s1, "path: ../secret.png\n") {
-			t.Fatalf("v1 path_outside_workspace = %s", s1)
-		}
-
-		out2, meta2 := callReadImageWithMeta(t, catalog, tools.ResultFormatV2, workspace, `{"path":`+quoteJSON(outsideFile)+`}`)
+		out2, meta2 := callReadImageWithMeta(t, catalog, workspace, `{"path":`+quoteJSON(outsideFile)+`}`)
 		if meta2.OK || meta2.Code != "path_outside_workspace" {
 			t.Fatalf("v2 meta = %+v", meta2)
 		}

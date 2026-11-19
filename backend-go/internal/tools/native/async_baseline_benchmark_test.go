@@ -89,7 +89,9 @@ func BenchmarkSubagentDetachedWake(b *testing.B) {
 	parent := []tools.Tool{{
 		Definition: tools.Definition{ID: "native:read", Source: "native", Name: "read", Description: "read"},
 		ReadOnly:   true, Validator: mustBenchSchema(b),
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ok", nil },
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return tools.Result{Body: "ok"}, nil
+		},
 	}}
 	tool, err := newSubagentToolAsync(subagentSettings(agentNamed("explore")), parent, nil, launcher, nil, manager, host)
 	if err != nil {
@@ -133,7 +135,9 @@ func benchSubagentCatalog(b *testing.B, manager *SubagentManager, launcher Subag
 	parent := []tools.Tool{{
 		Definition: tools.Definition{ID: "native:read", Source: "native", Name: "read", Description: "read"},
 		ReadOnly:   true, Validator: validator,
-		Execute: func(context.Context, map[string]any, tools.ExecutionContext) (string, error) { return "ok", nil },
+		ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+			return tools.Result{Body: "ok"}, nil
+		},
 	}}
 	tool, err := NewSubagentToolWithManager(subagentSettings(agentNamed("explore")), parent, launcher, nil, manager)
 	if err != nil {

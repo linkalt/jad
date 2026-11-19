@@ -18,19 +18,18 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-func execResultAndRender(t *testing.T, tool tools.Tool, format tools.ResultFormat, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, string) {
+func execResultAndRender(t *testing.T, tool tools.Tool, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, string) {
 	t.Helper()
 	if execution.CallID == "" {
 		execution.CallID = "call_1"
 	}
-	execution.ResultFormat = format
 	res, err := tool.ExecuteResult(t.Context(), arguments, execution)
 	if err != nil {
-		t.Fatalf("ExecuteResult(%s): %v", format, err)
+		t.Fatalf("ExecuteResult: %v", err)
 	}
-	out, err := tools.Render(format, execution.CallID, res)
+	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
-		t.Fatalf("Render(%s): %v", format, err)
+		t.Fatalf("Render: %v", err)
 	}
 	return res, out
 }
@@ -76,9 +75,6 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, tool := range map[string]tools.Tool{"NewTranscriptTool": nativeTool, "NewAgentTranscriptTool": agentTool} {
-		if tool.Execute != nil {
-			t.Fatalf("%s: Execute must be nil", name)
-		}
 		if tool.ExecuteResult == nil {
 			t.Fatalf("%s: ExecuteResult must be non-nil", name)
 		}
@@ -95,8 +91,8 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resV2, outV2 := execResultAndRender(t, emptyNative, tools.ResultFormatV2, map[string]any{}, execCtx)
-	_, outAgent := execResultAndRender(t, emptyAgent, tools.ResultFormatV2, map[string]any{}, execCtx)
+	resV2, outV2 := execResultAndRender(t, emptyNative, map[string]any{}, execCtx)
+	_, outAgent := execResultAndRender(t, emptyAgent, map[string]any{}, execCtx)
 
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
 		t.Fatalf("empty meta v2=%+v", resV2.Meta)
@@ -110,8 +106,8 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	}
 
 	// 3. Index: populated transcript.
-	resV2, outV2 = execResultAndRender(t, nativeTool, tools.ResultFormatV2, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, agentTool, tools.ResultFormatV2, map[string]any{}, execCtx)
+	resV2, outV2 = execResultAndRender(t, nativeTool, map[string]any{}, execCtx)
+	_, outAgent = execResultAndRender(t, agentTool, map[string]any{}, execCtx)
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
 		t.Fatalf("populated v2 meta = %+v", resV2.Meta)
 	}
@@ -140,8 +136,8 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resV2, outV2 = execResultAndRender(t, pagedNative, tools.ResultFormatV2, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, pagedAgent, tools.ResultFormatV2, map[string]any{}, execCtx)
+	resV2, outV2 = execResultAndRender(t, pagedNative, map[string]any{}, execCtx)
+	_, outAgent = execResultAndRender(t, pagedAgent, map[string]any{}, execCtx)
 
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("paginated index v2 mismatch/meta: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
@@ -152,7 +148,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 		t.Fatalf("paginated index v2 missing next.cursor: %s", hlV2)
 	}
 	reserveV2 := (nativeTranscriptOutput{responseMaxBytes: smallPageSettings.ResponseMaxBytes}).indexHeadReserve(
-		tools.ExecutionContext{ResultFormat: tools.ResultFormatV2}, transcriptIndexPage{source: "messages"}, "id", 0, 100,
+		tools.ExecutionContext{}, transcriptIndexPage{source: "messages"}, "id", 0, 100,
 	)
 	if reserveV2 <= 0 {
 		t.Fatalf("indexHeadReserve v2=%d (want >0)", reserveV2)
@@ -167,8 +163,8 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resV2, outV2 = execResultAndRender(t, compactedNative, tools.ResultFormatV2, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, compactedAgent, tools.ResultFormatV2, map[string]any{}, execCtx)
+	resV2, outV2 = execResultAndRender(t, compactedNative, map[string]any{}, execCtx)
+	_, outAgent = execResultAndRender(t, compactedAgent, map[string]any{}, execCtx)
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("compacted v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
@@ -191,8 +187,8 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resV2, outV2 = execResultAndRender(t, cutIdxNative, tools.ResultFormatV2, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, cutIdxAgent, tools.ResultFormatV2, map[string]any{}, execCtx)
+	resV2, outV2 = execResultAndRender(t, cutIdxNative, map[string]any{}, execCtx)
+	_, outAgent = execResultAndRender(t, cutIdxAgent, map[string]any{}, execCtx)
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("cut index v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
@@ -202,8 +198,8 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	}
 
 	// 7. Detail: single step.
-	resV2, outV2 = execResultAndRender(t, nativeTool, tools.ResultFormatV2, map[string]any{"step": "1.1"}, execCtx)
-	_, outAgent = execResultAndRender(t, agentTool, tools.ResultFormatV2, map[string]any{"step": "1.1"}, execCtx)
+	resV2, outV2 = execResultAndRender(t, nativeTool, map[string]any{"step": "1.1"}, execCtx)
+	_, outAgent = execResultAndRender(t, agentTool, map[string]any{"step": "1.1"}, execCtx)
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("detail single v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
@@ -226,8 +222,8 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resV2, outV2 = execResultAndRender(t, detailNative, tools.ResultFormatV2, map[string]any{"step": "1.1"}, execCtx)
-	_, outAgent = execResultAndRender(t, detailAgent, tools.ResultFormatV2, map[string]any{"step": "1.1"}, execCtx)
+	resV2, outV2 = execResultAndRender(t, detailNative, map[string]any{"step": "1.1"}, execCtx)
+	_, outAgent = execResultAndRender(t, detailAgent, map[string]any{"step": "1.1"}, execCtx)
 
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("detail paginated v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
@@ -240,7 +236,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 		t.Fatalf("detail paginated v2 missing next.cursor: %s", hlV2)
 	}
 	dReserveV2 := (nativeTranscriptOutput{responseMaxBytes: detailPageSettings.ResponseMaxBytes}).detailHeadReserve(
-		tools.ExecutionContext{ResultFormat: tools.ResultFormatV2}, "", "messages", "id", transcriptStepID{turn: 1, step: 1}, transcriptStepID{turn: 1, step: 1}, "text", 0, 400, detailPageSettings.MaxDetailBytes,
+		tools.ExecutionContext{}, "", "messages", "id", transcriptStepID{turn: 1, step: 1}, transcriptStepID{turn: 1, step: 1}, "text", 0, 400, detailPageSettings.MaxDetailBytes,
 	)
 	if dReserveV2 <= 0 {
 		t.Fatalf("detailHeadReserve v2=%d (want >0)", dReserveV2)
@@ -343,7 +339,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	}
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
-			r2, o2 := execResultAndRender(t, tc.tool, tools.ResultFormatV2, tc.args, tc.exec)
+			r2, o2 := execResultAndRender(t, tc.tool, tc.args, tc.exec)
 			wantMeta := tools.ToolMeta{V: 1, OK: false, Code: tc.wantCode, Status: tc.wantStat}
 			if !reflect.DeepEqual(r2.Meta, wantMeta) {
 				t.Fatalf("meta v2=%+v, want %+v", r2.Meta, wantMeta)
@@ -378,11 +374,11 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	}
 
 	// 11. NewAgentTranscriptTool v2 contract + rejects remote:.
-	agentRes, err := agentTool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "ca", ResultFormat: tools.ResultFormatV2})
+	agentRes, err := agentTool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "ca"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if agentRes.PreRendered || !reflect.DeepEqual(agentRes.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
+	if !reflect.DeepEqual(agentRes.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
 		t.Fatalf("agent result = %+v", agentRes)
 	}
 	v2AgentOut, err := tools.Render(tools.ResultFormatV2, "ca", agentRes)
@@ -400,11 +396,11 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rRemote, err := remoteAgentTool.ExecuteResult(t.Context(), map[string]any{"path": "remote:peer/profile:main/dev/coder"}, tools.ExecutionContext{CallID: "cr", ResultFormat: tools.ResultFormatV2})
+	rRemote, err := remoteAgentTool.ExecuteResult(t.Context(), map[string]any{"path": "remote:peer/profile:main/dev/coder"}, tools.ExecutionContext{CallID: "cr"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rRemote.PreRendered || rRemote.Meta.OK || rRemote.Meta.Code != "remote_unavailable_in_exec" || rRemote.Meta.Status != tools.StatusInvalidInput {
+	if rRemote.Meta.OK || rRemote.Meta.Code != "remote_unavailable_in_exec" || rRemote.Meta.Status != tools.StatusInvalidInput {
 		t.Fatalf("agent remote refusal meta/prerendered = %+v", rRemote)
 	}
 }
@@ -440,9 +436,6 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, tool := range map[string]tools.Tool{"NewTranscriptsTool": nativeTool, "NewAgentTranscriptsTool": agentTool} {
-		if tool.Execute != nil {
-			t.Fatalf("%s: Execute must be nil", name)
-		}
 		if tool.ExecuteResult == nil {
 			t.Fatalf("%s: ExecuteResult must be non-nil", name)
 		}
@@ -461,8 +454,8 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resV2, outV2 := execResultAndRender(t, sessNative, tools.ResultFormatV2, map[string]any{"path": "sessions"}, execCtx)
-	_, outAgent := execResultAndRender(t, sessAgent, tools.ResultFormatV2, map[string]any{"path": "sessions"}, execCtx)
+	resV2, outV2 := execResultAndRender(t, sessNative, map[string]any{"path": "sessions"}, execCtx)
+	_, outAgent := execResultAndRender(t, sessAgent, map[string]any{"path": "sessions"}, execCtx)
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("sessions v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
@@ -473,8 +466,8 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 
 	// 2. Sub-agent runs with pagination next.limit and warn (nonpersistent_runs, hidden:1, skipped:1, truncated).
 	args := map[string]any{"path": "profile:dev/coder", "limit": float64(2)}
-	resV2, outV2 = execResultAndRender(t, nativeTool, tools.ResultFormatV2, args, execCtx)
-	_, outAgent = execResultAndRender(t, agentTool, tools.ResultFormatV2, args, execCtx)
+	resV2, outV2 = execResultAndRender(t, nativeTool, args, execCtx)
+	_, outAgent = execResultAndRender(t, agentTool, args, execCtx)
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("runs v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
@@ -531,7 +524,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	}
 	for _, tc := range errCases {
 		t.Run(tc.name, func(t *testing.T) {
-			r2, o2 := execResultAndRender(t, tc.tool, tools.ResultFormatV2, tc.args, execCtx)
+			r2, o2 := execResultAndRender(t, tc.tool, tc.args, execCtx)
 			wantMeta := tools.ToolMeta{V: 1, OK: false, Code: tc.wantCode, Status: tc.wantStat}
 			if !reflect.DeepEqual(r2.Meta, wantMeta) {
 				t.Fatalf("meta v2=%+v, want %+v", r2.Meta, wantMeta)
@@ -562,11 +555,11 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 		t.Fatal("agentTranscriptsOutput must defaultOwnRuns and rejectRemote")
 	}
 	// Empty path on NewAgentTranscriptsTool lists caller's own runs instead of profiles_moved.
-	resOwn, err := agentTool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "ca", SessionKey: runOwn, ResultFormat: tools.ResultFormatV2})
+	resOwn, err := agentTool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "ca", SessionKey: runOwn})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resOwn.PreRendered || !resOwn.Meta.OK || resOwn.Meta.Status != tools.StatusOK {
+	if !resOwn.Meta.OK || resOwn.Meta.Status != tools.StatusOK {
 		t.Fatalf("agent transcripts own runs = %+v", resOwn)
 	}
 	ownOut, err := tools.Render(tools.ResultFormatV2, "ca", resOwn)
@@ -719,14 +712,14 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	// §8.3 fallback: Remote wireV1 -> Local v2
 	v1TXCut := "{\"id\":\"r1c\",\"status\":\"ok\",\"summary\":\"step 1.1\"}\n\n--- INFORMATION ---\ntruncated: true\n\n--- CONTENT token=t1 encoding=utf8 ---\nhello…+10B…world\n--- END CONTENT token=t1 ---\n"
 	serveOutput(v1TXCut)
-	res, out := execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "c4"})
+	res, out := execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "c4"})
 	hl, h, b := assertAgentEnvelopeValid(t, out)
 	if !res.Meta.OK || h["cut"] != true || b != "hello…+10B…world" {
 		t.Fatalf("v1->v2 tx cut: meta=%+v head=%s body=%q", res.Meta, hl, b)
 	}
 
 	serveOutput(v1TSOK)
-	res, out = execResultAndRender(t, tsTool, tools.ResultFormatV2, tsArgs, tools.ExecutionContext{CallID: "c5"})
+	res, out = execResultAndRender(t, tsTool, tsArgs, tools.ExecutionContext{CallID: "c5"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
 	if !res.Meta.OK || strings.Contains(b, transcriptsLegend) || !strings.Contains(b, "remote:peer/subagent:main/dev/coder/sub_1") {
 		t.Fatalf("v1->v2 ts: meta=%+v head=%s body=%q", res.Meta, hl, b)
@@ -739,7 +732,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	}
 
 	serveOutput(v1Err)
-	res, out = execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "c6"})
+	res, out = execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "c6"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
 	if !reflect.DeepEqual(res.Meta, tools.ToolMeta{V: 1, OK: false, Code: "no_such_profile", Status: tools.StatusNotFound}) || b != "" {
 		t.Fatalf("v1->v2 err meta=%+v head=%s body=%q", res.Meta, hl, b)
@@ -754,7 +747,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	// Case 3: Remote wireV2 + Local v2
 	v2TXOK := "{\"holds\":\"1-3\",\"next\":{\"cursor\":\"c_v2\"}}\nprofile:proj:main/stay_verbatim"
 	serveOutput(v2TXOK)
-	res, out = execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "c7"})
+	res, out = execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "c7"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
 	if !res.Meta.OK || h["next"].(map[string]any)["cursor"] != "remote:peer/c_v2" || b != "profile:proj:main/stay_verbatim" {
 		t.Fatalf("v2+v2 tx OK: meta=%+v head=%s body=%q", res.Meta, hl, b)
@@ -769,7 +762,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	}
 	v2TXLong := "{\"holds\":\"1-3\"}\n" + strings.Repeat("Z", 60)
 	serveOutput(v2TXLong)
-	res, out = execResultAndRender(t, tinyTXTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "c7b"})
+	res, out = execResultAndRender(t, tinyTXTool, txArgs, tools.ExecutionContext{CallID: "c7b"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
 	if !res.Meta.OK || h["cut"] != true || !strings.Contains(b, "…+") || len(b) > 20 {
 		t.Fatalf("v2+v2 tx cut: meta=%+v head=%s body=%q", res.Meta, hl, b)
@@ -777,7 +770,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 
 	v2TSOK := "{\"next\":{\"cursor\":\"ts_v2\"}}\nprofile:proj:main/dev/coder done 5B - c1 coder"
 	serveOutput(v2TSOK)
-	res, out = execResultAndRender(t, tsTool, tools.ResultFormatV2, tsArgs, tools.ExecutionContext{CallID: "c8"})
+	res, out = execResultAndRender(t, tsTool, tsArgs, tools.ExecutionContext{CallID: "c8"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
 	if !res.Meta.OK || h["next"].(map[string]any)["cursor"] != "remote:peer/ts_v2" || !strings.HasPrefix(b, "remote:peer/profile:main/dev/coder ") {
 		t.Fatalf("v2+v2 ts OK: meta=%+v head=%s body=%q", res.Meta, hl, b)
@@ -785,16 +778,16 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 
 	v2Err := `{"error":"no_such_session","msg":"Remote session missing"}` + "\n"
 	serveOutput(v2Err)
-	res, out = execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "c9"})
+	res, out = execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "c9"})
 	hl, h, _ = assertAgentEnvelopeValid(t, out)
-	if res.PreRendered || !reflect.DeepEqual(res.Meta, tools.ToolMeta{V: 1, OK: false, Code: "no_such_session", Status: tools.StatusNotFound}) || h["error"] != "no_such_session" {
+	if !reflect.DeepEqual(res.Meta, tools.ToolMeta{V: 1, OK: false, Code: "no_such_session", Status: tools.StatusNotFound}) || h["error"] != "no_such_session" {
 		t.Fatalf("v2+v2 err: res=%+v head=%s", res, hl)
 	}
 
 	// Remote wirePlain under local v2
 	serveOutput("plain remote text")
-	res, out = execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "cp"})
-	if res.PreRendered || !res.Meta.OK || res.Meta.Status != tools.StatusOK || out != "{}\nplain remote text" {
+	res, out = execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "cp"})
+	if !res.Meta.OK || res.Meta.Status != tools.StatusOK || out != "{}\nplain remote text" {
 		t.Fatalf("wirePlain: meta=%+v out=%q", res.Meta, out)
 	}
 
@@ -811,24 +804,24 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rDis, _ := execResultAndRender(t, disabledTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "cd"})
+	rDis, _ := execResultAndRender(t, disabledTool, txArgs, tools.ExecutionContext{CallID: "cd"})
 	if rDis.Meta.OK || rDis.Meta.Code != "remote_disabled" || rDis.Meta.Status != tools.StatusForbidden {
 		t.Fatalf("remote_disabled meta = %+v", rDis.Meta)
 	}
-	rUnk, _ := execResultAndRender(t, unknownTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "cu"})
+	rUnk, _ := execResultAndRender(t, unknownTool, txArgs, tools.ExecutionContext{CallID: "cu"})
 	if rUnk.Meta.OK || rUnk.Meta.Code != "unknown_remote" || rUnk.Meta.Status != tools.StatusInvalidInput {
 		t.Fatalf("unknown_remote meta = %+v", rUnk.Meta)
 	}
 	handler = func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 	}
-	rForb, _ := execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "cf"})
+	rForb, _ := execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "cf"})
 	if rForb.Meta.OK || rForb.Meta.Code != "remote_forbidden" || rForb.Meta.Status != tools.StatusForbidden {
 		t.Fatalf("remote_forbidden meta = %+v", rForb.Meta)
 	}
 
 	server.Close()
-	rUnreach, _ := execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "cur"})
+	rUnreach, _ := execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "cur"})
 	if rUnreach.Meta.OK || rUnreach.Meta.Code != "remote_unreachable" || rUnreach.Meta.Status != tools.StatusError {
 		t.Fatalf("remote_unreachable meta = %+v", rUnreach.Meta)
 	}
@@ -874,12 +867,11 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cat = cat.WithResultFormat(tools.ResultFormatV2)
 		var argsMap map[string]any
 		if err := json.Unmarshal([]byte(tc.args), &argsMap); err != nil {
 			t.Fatal(err)
 		}
-		out, meta, err := tools.DispatchCallWithMeta(context.Background(), cat, tc.tool.Definition.Name, argsMap, tools.ExecutionContext{CallID: "hook_1", WorkspaceRoot: dir, ResultFormat: tools.ResultFormatV2})
+		out, meta, err := tools.DispatchCallWithMeta(context.Background(), cat, tc.tool.Definition.Name, argsMap, tools.ExecutionContext{CallID: "hook_1", WorkspaceRoot: dir})
 		if err != nil {
 			t.Fatalf("%s DispatchCallWithMeta: %v", tc.name, err)
 		}

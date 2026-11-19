@@ -24,10 +24,10 @@ func argumentTool(t *testing.T) (tools.Tool, *map[string]any, *string) {
 	tool := tools.Tool{
 		Definition: tools.Definition{ID: "grep", Source: "native", Name: "grep"},
 		Validator:  validator,
-		Execute: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			seen = arguments
 			raw = string(execution.RawArguments)
-			return `{"id":"c","status":"ok","summary":"done"}` + "\n", nil
+			return tools.Result{Body: "done", Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
 		},
 	}
 	return tool, &seen, &raw
@@ -164,12 +164,12 @@ func TestShellChangeScanReportsTheFilesACommandChanged(t *testing.T) {
 	}
 	shell := tools.Tool{
 		Definition: tools.Definition{ID: "bash", Source: "native", Name: "bash"},
-		Execute: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			_ = os.WriteFile(filepath.Join(execution.WorkspaceRoot, "edit.go"), []byte("new content"), 0o644)
 			_ = os.WriteFile(filepath.Join(execution.WorkspaceRoot, "made.go"), []byte("x"), 0o644)
 			_ = os.Remove(filepath.Join(execution.WorkspaceRoot, "gone.txt"))
 			_ = os.WriteFile(filepath.Join(execution.WorkspaceRoot, "node_modules", "dep.js"), []byte("bbbb"), 0o644)
-			return `{"id":"c","status":"ok","summary":"ran"}` + "\n", nil
+			return tools.Result{Body: "ran", Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
 		},
 	}
 	settings := hookTestSettings(shHook("vet", `echo "vetted $0"`, ".go"))
@@ -179,9 +179,13 @@ func TestShellChangeScanReportsTheFilesACommandChanged(t *testing.T) {
 	settings.ShellScanSkipDirs = []string{"node_modules"}
 	var changes []string
 	wrapped := WithPostEditHooks(WithShellChangeScan(shell, settings), settings, "")
-	output, err := wrapped.Execute(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, OnFileChange: func(path, action string) {
+	res, err := wrapped.ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, OnFileChange: func(path, action string) {
 		changes = append(changes, action+" "+path)
 	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, "c", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,9 +202,13 @@ func TestShellChangeScanReportsTheFilesACommandChanged(t *testing.T) {
 	// Past the file limit nothing is reported and the result says why.
 	settings.ShellScanMaxFiles = 1
 	changes = nil
-	output, err = WithShellChangeScan(shell, settings).Execute(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, OnFileChange: func(path, action string) {
+	res, err = WithShellChangeScan(shell, settings).ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, OnFileChange: func(path, action string) {
 		changes = append(changes, path)
 	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err = tools.Render(tools.ResultFormatV2, "c", res)
 	if err != nil || len(changes) != 0 || !strings.Contains(output, "hooks.shell_scan_max_files") {
 		t.Fatalf("changes %v, output:\n%s", changes, output)
 	}
@@ -212,7 +220,11 @@ func TestShellChangeScanIsOffByDefault(t *testing.T) {
 	settings.ShellChanges = sessionfs.HookShellChangesOff
 	// With shell_changes off the tool is returned as it is: calling it reports nothing.
 	called := false
-	output, err := WithShellChangeScan(tool, settings).Execute(context.Background(), nil, tools.ExecutionContext{CallID: "c", WorkspaceRoot: t.TempDir(), OnFileChange: func(string, string) { called = true }})
+	res, err := WithShellChangeScan(tool, settings).ExecuteResult(context.Background(), nil, tools.ExecutionContext{CallID: "c", WorkspaceRoot: t.TempDir(), OnFileChange: func(string, string) { called = true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV2, "c", res)
 	if err != nil || called || strings.Contains(output, "shell_scan") {
 		t.Fatalf("called %t output %s", called, output)
 	}

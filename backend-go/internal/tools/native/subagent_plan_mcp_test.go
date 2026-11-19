@@ -64,7 +64,6 @@ func newPlanMCPFixture(t *testing.T) *planMCPFixture {
 	if f.catalog, err = tools.NewCatalog(append(parent, tool)); err != nil {
 		t.Fatal(err)
 	}
-	f.catalog = f.catalog.WithResultFormat(tools.ResultFormatV2)
 	return f
 }
 
@@ -312,7 +311,7 @@ func TestPlanModeAllowEntryKeepsNestedCallsWhole(t *testing.T) {
 // A remote agent is not told the caller is in plan mode, so plan mode does not start one, at any
 // depth. Outside plan mode a remote call is still no local checkpoint or limit change.
 func TestPlanModeDoesNotStartARemoteAgent(t *testing.T) {
-	f := newRemoteSubagentFixture(t, peerGrant, nil).v2()
+	f := newRemoteSubagentFixture(t, peerGrant, nil)
 	arguments := map[string]any{"task": "x", "agent": remoteAgent}
 	if reason := f.tool.PlanModeRefusal(arguments, nil); reason == "" {
 		t.Fatal("plan mode must refuse a remote agent")
@@ -327,7 +326,6 @@ func TestPlanModeDoesNotStartARemoteAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	plan, err := catalog.PlanMode(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +366,6 @@ func TestUnrestrictedSubagentOfASessionWithoutExecIsJudgedByItsMCPTools(t *testi
 		if err != nil {
 			t.Fatal(err)
 		}
-		catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 		call := subagentFunctionCall(`{"task":"x","agent":"plain"}`)
 		if got := catalog.CallMayChangeFiles(call); got != tc.want {
 			t.Errorf("%s: CallMayChangeFiles = %v, want %v", name, got, tc.want)

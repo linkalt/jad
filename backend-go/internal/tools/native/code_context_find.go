@@ -79,26 +79,6 @@ func codeContextFind(call codeContextCall, reader codeContextReader, store codeC
 	}
 	checked := checkCodeContextTask(call.task, reader, store, by, document, selected)
 
-	var output strings.Builder
-	fmt.Fprintf(&output, "code_context find %s in task %s", yamlString(call.query), call.task)
-	switch {
-	case len(hits) == 0:
-		output.WriteString(": no entry matches; search the code, then save what you find with read\n")
-	case every:
-		fmt.Fprintf(&output, ": %d entries match every word\n", len(hits))
-	default:
-		fmt.Fprintf(&output, ": no entry matches every word; %d match some, most words first\n", len(hits))
-	}
-	if more > 0 {
-		fmt.Fprintf(&output, "%d more matches left out by max_find_results; narrow the query\n", more)
-	}
-	if checked.note != "" {
-		output.WriteString(checked.note + "\n")
-	}
-	for _, entry := range checked.entries {
-		writeCodeContextEntry(&output, entry, codeContextWhere(entry), codeContextNote(checked.statuses[entry.ID]))
-	}
-
 	var v2Out strings.Builder
 	if len(hits) > 0 {
 		if !every {
@@ -114,10 +94,5 @@ func codeContextFind(call codeContextCall, reader codeContextReader, store codeC
 			writeCodeContextEntry(&v2Out, entry, codeContextWhere(entry), codeContextNote(checked.statuses[entry.ID]))
 		}
 	}
-	return codeContextOKResult(
-		reader.execution.ResultFormat,
-		output.String(),
-		[]tools.Information{{Key: "gen", Value: checked.document.Generation}},
-		v2Out.String(),
-	)
+	return codeContextOKResult([]tools.Information{{Key: "gen", Value: checked.document.Generation}}, v2Out.String())
 }
