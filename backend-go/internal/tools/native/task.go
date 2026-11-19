@@ -89,7 +89,7 @@ func NewTaskTool(settings sessionfs.NativeTaskSettings, store *TaskStore) (tools
 		Validator:          validator,
 		ExampleOperation:   json.RawMessage(`{"title":"Plan the next change"}`),
 		NormalizeArguments: normalizeTaskArguments,
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeNativeTask(ctx, arguments, execution, settings, store)
 		},
 	}, nil
@@ -269,10 +269,12 @@ func executeNativeTask(
 	execution tools.ExecutionContext,
 	settings sessionfs.NativeTaskSettings,
 	store *TaskStore,
-) (string, error) {
+) (tools.Result, error) {
 	_ = ctx
 	if store == nil {
-		return tools.ExecutionError(execution.CallID, tools.StatusError, "task_store_unavailable", "The task store is not available"), nil
+		res := tools.ExecutionErrorResult(execution.CallID, tools.StatusError, "task_store_unavailable", "The task store is not available")
+		res.Msg = "The task store is not available"
+		return res, nil
 	}
 	if _, batch := arguments["ops"]; batch {
 		return executeTaskBatch(arguments, execution, settings, store)
@@ -292,17 +294,26 @@ func executeNativeTask(
 	}
 	switch op.Action {
 	case taskActionList:
-		return renderTaskList(execution.CallID, result.List, op.Filter.Offset, call.detail, settings)
+		return renderTaskList(execution.CallID, result.List, op.Filter, call.detail, arguments["limit"] != nil, settings), nil
 	case taskActionAdd:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task added")
+		return renderTask(execution.CallID, op.Action, result.Task, "Task added"), nil
 	case taskActionGet:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task retrieved")
+		return renderTask(execution.CallID, op.Action, result.Task, "Task retrieved"), nil
 	case taskActionDelete:
-		return taskRender(tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: "Task deleted", Information: []tools.Information{{Key: "action", Value: string(op.Action)}, {Key: "task_id", Value: op.ID}}})
+		return tools.Result{
+			Head: []tools.Information{{Key: "id", Value: op.ID}},
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			V1: &tools.ResultOptions{
+				ID:          execution.CallID,
+				Status:      tools.StatusOK,
+				Summary:     "Task deleted",
+				Information: []tools.Information{{Key: "action", Value: string(op.Action)}, {Key: "task_id", Value: op.ID}},
+			},
+		}, nil
 	case taskActionDone:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task completed")
+		return renderTask(execution.CallID, op.Action, result.Task, "Task completed"), nil
 	default:
-		return renderTask(execution.CallID, op.Action, result.Task, "Task updated")
+		return renderTask(execution.CallID, op.Action, result.Task, "Task updated"), nil
 	}
 }
 
@@ -516,34 +527,104 @@ func taskListLine(task TaskRecord, detail bool) string {
 	return line
 }
 
+// taskListLineV2 formats one task line for v2 list output.
+func taskListLineV2(task TaskRecord, detail bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s %s %s", task.ID, task.Status, task.Priority, task.Title)
+	for _, tag := range task.Tags {
+		b.WriteString(" #")
+		b.WriteString(tag)
+	}
+	if len(task.Documents) > 0 {
+		if detail {
+			b.WriteString(" docs:")
+			b.WriteString(strings.Join(task.Documents, ","))
+		} else {
+			fmt.Fprintf(&b, " docs:%d", len(task.Documents))
+		}
+	}
+	if detail && task.UpdatedAt != "" {
+		b.WriteString(" updated:")
+		b.WriteString(task.UpdatedAt)
+	}
+	return b.String()
+}
+
 // renderTaskList is the result of a flat list call: the lines that fit max_list_bytes,
-// and, when matches remain (cut by the limit or by the bytes), has_more and the offset
-// of the next page. The first line is always shown, even when it alone is over the
-// budget, so next_offset always moves past it and paging cannot stall.
-func renderTaskList(callID string, listed TaskListResult, offset int, detail bool, settings sessionfs.NativeTaskSettings) (string, error) {
-	lines := make([]string, 0, len(listed.Tasks))
-	lineBytes := 0
+// and, when matches remain (cut by the limit or by the bytes), has_more / next and the
+// offset of the next page. The first line is always shown, even when it alone is over the
+// budget, so next_offset / next.offset always moves past it and paging cannot stall.
+func renderTaskList(callID string, listed TaskListResult, filter TaskListFilter, detail, hasLimit bool, settings sessionfs.NativeTaskSettings) tools.Result {
+	offset := filter.Offset
+	v1Lines := make([]string, 0, len(listed.Tasks))
+	v1Bytes := 0
 	for _, task := range listed.Tasks {
 		line := taskListLine(task, detail)
-		nextBytes := lineBytes + len(line)
-		if len(lines) > 0 {
+		nextBytes := v1Bytes + len(line)
+		if len(v1Lines) > 0 {
 			nextBytes++
 		}
-		if len(lines) > 0 && int64(nextBytes) > settings.MaxListBytes {
+		if len(v1Lines) > 0 && int64(nextBytes) > settings.MaxListBytes {
 			break
 		}
-		lines = append(lines, line)
-		lineBytes = nextBytes
+		v1Lines = append(v1Lines, line)
+		v1Bytes = nextBytes
 	}
-	information := []tools.Information{{Key: "action", Value: "list"}, {Key: "count", Value: len(lines)}, {Key: "total", Value: listed.Total}}
-	if offset+len(lines) < listed.Total {
-		information = append(information, tools.Information{Key: "has_more", Value: true}, tools.Information{Key: "next_offset", Value: offset + len(lines)})
+	information := []tools.Information{{Key: "action", Value: "list"}, {Key: "count", Value: len(v1Lines)}, {Key: "total", Value: listed.Total}}
+	if offset+len(v1Lines) < listed.Total {
+		information = append(information, tools.Information{Key: "has_more", Value: true}, tools.Information{Key: "next_offset", Value: offset + len(v1Lines)})
 	}
-	options := tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: fmt.Sprintf("%d task%s listed", len(lines), pluralSuffix(len(lines))), Information: information}
-	if len(lines) > 0 {
-		options.Content = &tools.Content{Encoding: "utf8", Text: strings.Join(lines, "\n")}
+	v1Opts := tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: fmt.Sprintf("%d task%s listed", len(v1Lines), pluralSuffix(len(v1Lines))), Information: information}
+	if len(v1Lines) > 0 {
+		v1Opts.Content = &tools.Content{Encoding: "utf8", Text: strings.Join(v1Lines, "\n")}
 	}
-	return taskRender(options)
+
+	v2Lines := make([]string, 0, len(listed.Tasks))
+	v2Bytes := 0
+	for _, task := range listed.Tasks {
+		line := taskListLineV2(task, detail)
+		nextBytes := v2Bytes + len(line)
+		if len(v2Lines) > 0 {
+			nextBytes++
+		}
+		if len(v2Lines) > 0 && int64(nextBytes) > settings.MaxListBytes {
+			break
+		}
+		v2Lines = append(v2Lines, line)
+		v2Bytes = nextBytes
+	}
+	var head []tools.Information
+	if offset+len(v2Lines) < listed.Total {
+		next := map[string]any{
+			"action": "list",
+			"offset": offset + len(v2Lines),
+		}
+		if filter.Status != "" {
+			next["status"] = filter.Status
+		}
+		if filter.Priority != "" {
+			next["priority"] = string(filter.Priority)
+		}
+		if filter.Tag != "" {
+			next["tag"] = filter.Tag
+		}
+		if filter.Query != "" {
+			next["q"] = filter.Query
+		}
+		if hasLimit {
+			next["limit"] = filter.Limit
+		}
+		if detail {
+			next["detail"] = true
+		}
+		head = []tools.Information{{Key: "next", Value: next}}
+	}
+	return tools.Result{
+		Head: head,
+		Body: strings.Join(v2Lines, "\n"),
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1Opts,
+	}
 }
 
 func taskActionFor(arguments map[string]any) (taskAction, bool) {
@@ -636,18 +717,24 @@ func taskNoExtra(arguments map[string]any, allowed ...string) bool {
 	return true
 }
 
-func taskFailure(callID, code, summary string) string {
-	return tools.ExecutionError(callID, tools.StatusInvalidInput, code, summary)
+func taskFailure(callID, code, summary string) tools.Result {
+	res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, code, summary)
+	res.Msg = summary
+	return res
 }
 
 // taskNotFound lists the ids of the tasks that are not done, so the agent can pick one
 // instead of guessing. The store read them where the lookup failed.
-func taskNotFound(callID, id string, miss *TaskMiss) string {
+func taskNotFound(callID, id string, miss *TaskMiss) tools.Result {
 	information := []tools.Information{{Key: "task_id", Value: id}}
 	if openIDs := taskOpenIDs(miss); openIDs != "" {
 		information = append(information, tools.Information{Key: "open_ids", Value: openIDs})
 	}
-	return tools.ExecutionError(callID, tools.StatusNotFound, "task_not_found", "No task has that id", information...)
+	res := tools.ExecutionErrorResult(callID, tools.StatusNotFound, "task_not_found", "No task has that id", information...)
+	if miss != nil && len(miss.OpenIDs) > 0 {
+		res.Fix = map[string]any{"one_of": miss.OpenIDs}
+	}
+	return res
 }
 
 // taskOpenIDs is the open_ids value: the ids, then how many more are not listed.
@@ -662,12 +749,47 @@ func taskOpenIDs(miss *TaskMiss) string {
 	return text
 }
 
-func taskStorageError(callID string, err error) string {
+func taskStorageError(callID string, err error) tools.Result {
+	code, msg := "task_operation_failed", err.Error()
 	var storageError *TaskStoreError
 	if errors.As(err, &storageError) {
-		return tools.ExecutionError(callID, tools.StatusError, "task_storage_error", storageError.Error())
+		code, msg = "task_storage_error", storageError.Error()
 	}
-	return tools.ExecutionError(callID, tools.StatusError, "task_operation_failed", err.Error())
+	res := tools.ExecutionErrorResult(callID, tools.StatusError, code, msg)
+	res.Msg = msg
+	return res
+}
+
+type taskGetV2 struct {
+	ID        string       `json:"id"`
+	Status    TaskStatus   `json:"status"`
+	Priority  TaskPriority `json:"priority"`
+	Title     string       `json:"title"`
+	Tags      []string     `json:"tags,omitempty"`
+	Documents []string     `json:"documents,omitempty"`
+	Updated   string       `json:"updated,omitempty"`
+}
+
+func marshalTaskGetV2(task TaskRecord) (string, error) {
+	raw, err := tools.MarshalJSON(taskGetV2{
+		ID:        task.ID,
+		Status:    task.Status,
+		Priority:  task.Priority,
+		Title:     task.Title,
+		Tags:      task.Tags,
+		Documents: task.Documents,
+		Updated:   task.UpdatedAt,
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func taskRenderFailed(callID string) tools.Result {
+	res := tools.ExecutionErrorResult(callID, tools.StatusError, "tool_output_failed", "The task result could not be rendered")
+	res.Msg = "The task result could not be rendered"
+	return res
 }
 
 func taskInformation(task TaskRecord, action taskAction) []tools.Information {
@@ -687,16 +809,24 @@ func taskInformation(task TaskRecord, action taskAction) []tools.Information {
 	return information
 }
 
-func renderTask(callID string, action taskAction, task TaskRecord, summary string) (string, error) {
-	return taskRender(tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: taskInformation(task, action)})
-}
-
-func taskRender(options tools.ResultOptions) (string, error) {
-	result, err := tools.RenderToolResult(options)
-	if err != nil {
-		return tools.ExecutionError(options.ID, tools.StatusError, "tool_output_failed", "The task result could not be rendered"), nil
+func renderTask(callID string, action taskAction, task TaskRecord, summary string) tools.Result {
+	v1Opts := tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: taskInformation(task, action)}
+	if action == taskActionGet {
+		body, err := marshalTaskGetV2(task)
+		if err != nil {
+			return taskRenderFailed(callID)
+		}
+		return tools.Result{
+			Body: body,
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			V1:   &v1Opts,
+		}
 	}
-	return result, nil
+	return tools.Result{
+		Head: []tools.Information{{Key: "id", Value: task.ID}},
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1Opts,
+	}
 }
 
 func pluralSuffix(count int) string {

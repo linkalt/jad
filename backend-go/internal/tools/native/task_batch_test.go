@@ -215,7 +215,12 @@ func TestNativeTaskBatchRefusals(t *testing.T) {
 	}
 	// Execute refuses what the schema would also refuse, for a caller that skips the schema.
 	for index, ops := range [][]any{{}, {"not an object"}} {
-		output, err := executeNativeTask(context.Background(), map[string]any{"ops": ops}, tools.ExecutionContext{CallID: "direct-invalid-batch-" + fmt.Sprint(index)}, settings, store)
+		callID := "direct-invalid-batch-" + fmt.Sprint(index)
+		res, err := executeNativeTask(context.Background(), map[string]any{"ops": ops}, tools.ExecutionContext{CallID: callID}, settings, store)
+		if err != nil {
+			t.Fatalf("direct ops %v error = %v", ops, err)
+		}
+		output, err := tools.Render(tools.ResultFormatV1, callID, res)
 		if err != nil || !strings.Contains(output, "error_code: invalid_batch") {
 			t.Errorf("direct ops %v = %q, error %v", ops, output, err)
 		}

@@ -135,7 +135,11 @@ func TestNativeTaskActionErrorsLimitsAndCorruptStorage(t *testing.T) {
 	if output := runTaskTool(t, store, settings, 5, map[string]any{"id": id, "documents": []any{"a.md", "b.md", "c.md", "d.md", "e.md"}}); !strings.Contains(output, "error_code: invalid_documents") {
 		t.Fatalf("document limit output:\n%s", output)
 	}
-	missingID, err := executeNativeTask(context.Background(), map[string]any{"action": "delete"}, tools.ExecutionContext{CallID: "direct-missing-id"}, settings, store)
+	missingIDRes, err := executeNativeTask(context.Background(), map[string]any{"action": "delete"}, tools.ExecutionContext{CallID: "direct-missing-id"}, settings, store)
+	if err != nil {
+		t.Fatalf("direct missing id error = %v", err)
+	}
+	missingID, err := tools.Render(tools.ResultFormatV1, "direct-missing-id", missingIDRes)
 	if err != nil || !strings.Contains(missingID, "error_code: missing_task_id") {
 		t.Fatalf("direct missing id output:\n%s; error = %v", missingID, err)
 	}

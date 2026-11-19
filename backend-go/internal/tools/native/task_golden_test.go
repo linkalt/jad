@@ -18,7 +18,11 @@ func TestNativeTaskOutputMatchesNodeMessagesJSONLGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	arguments := tool.NormalizeArguments(map[string]any{"title": "Plan the next change"})
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "call-task-add"})
+	res, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "call-task-add"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV1, "call-task-add", res)
 	if err != nil {
 		t.Fatal(err)
 	}
