@@ -34,7 +34,11 @@ func callLSP(t *testing.T, settings sessionfs.NativeLSPSettings, root string, ar
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "call-1", WorkspaceRoot: root})
+	result, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "call-1", WorkspaceRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV1, "call-1", result)
 	if err != nil {
 		t.Fatal(err)
 	}

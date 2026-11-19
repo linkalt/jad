@@ -178,7 +178,7 @@ func TestExtensionLSPHookIdentityAndResultBoundary(t *testing.T) {
 		t.Fatalf("hook did not receive the original tool result: %v", got)
 	}
 	wantAll(t, result, `"status":"ok"`, "func target() int")
-	want := map[string]any{"event": "post_tool", "tool": "lsp", "tool_id": "extension.lsp", "call_id": "outer-1", "agent": "worker", "workspace_root": config.WorkingDir, "arguments": arguments, "status": "ok", "result": result}
+	want := map[string]any{"event": "post_tool", "tool": "lsp", "tool_id": "extension.lsp", "call_id": "outer-1", "agent": "worker", "workspace_root": config.WorkingDir, "arguments": arguments, "status": "ok", "result": result, "result_meta": map[string]any{"v": float64(1), "ok": true, "status": "ok"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("payload = %#v, want %#v", got, want)
 	}

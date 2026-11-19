@@ -43,20 +43,22 @@ type lazyRunJudge interface {
 func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, arguments map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
 	targets, ok := loadToolDelegateRuns(arguments)
 	if !ok {
-		return refuseLoadTool(execution, invalidLoadToolInput(execution, "runs must be a non-empty list of objects with run (a tool name) and optionally arguments (an object), and nothing else"))
+		return refuseLoadTool(execution, invalidLoadToolInputResult("runs must be a non-empty list of objects with run (a tool name) and optionally arguments (an object), and nothing else"))
 	}
 	if len(targets) > loadMax {
-		return refuseLoadTool(execution, tools.ExecutionError(execution.CallID, tools.StatusError, "batch_too_large",
+		res := tools.ExecutionErrorResult("", tools.StatusError, "batch_too_large",
 			fmt.Sprintf("runs lists %d tools, the limit is %d (tools.lazy_load_max); nothing was run", len(targets), loadMax),
 			tools.Information{Key: "limit", Value: loadMax},
-			tools.Information{Key: "requested", Value: len(targets)}))
+			tools.Information{Key: "requested", Value: len(targets)})
+		res.Msg = fmt.Sprintf("requested %d, limit %d", len(targets), loadMax)
+		return refuseLoadTool(execution, res)
 	}
 	runs := make([]lazyRun, len(targets))
 	for index, target := range targets {
 		runs[index] = prepareLazyRun(set, target, execution)
 	}
 	executeLazyRuns(ctx, runs, execution)
-	output, err := combineLazyRuns(runs)
+	output, err := combineLazyRuns(runs, execution.ResultFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -71,15 +73,14 @@ func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, argument
 // prepareLazyRun resolves one item. A refusal is kept as the item's output; nothing is dispatched.
 func prepareLazyRun(set *tools.LazySet, target tools.DelegateTarget, execution tools.ExecutionContext) lazyRun {
 	run := lazyRun{target: target.Target}
-	name, refusal := resolveLazyTarget(set, target.Target, execution)
-	if refusal != "" {
-		run.output, run.meta = refusalWithMeta(refusal)
+	name, refusal, resolved := resolveLazyTarget(set, target.Target, execution)
+	if !resolved {
+		run.output, run.meta = renderBatchRefusal(execution, refusal)
 		return run
 	}
 	call, err := tools.FunctionCall(execution.CallID, name, target.Arguments)
 	if err != nil {
-		run.output, run.meta = refusalWithMeta(tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "invalid_input",
-			fmt.Sprintf("the arguments of %s cannot be encoded", target.Target)))
+		run.output, run.meta = renderBatchRefusal(execution, invalidLoadToolInputResult(fmt.Sprintf("the arguments of %s cannot be encoded", target.Target)))
 		return run
 	}
 	run.name, run.arguments, run.call = name, target.Arguments, call
@@ -118,7 +119,7 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 		slots <- struct{}{}
 		if err := ctx.Err(); err != nil {
 			<-slots
-			run.output, run.meta = refusalWithMeta(tools.ExecutionError(execution.CallID, tools.StatusError, "not_run",
+			run.output, run.meta = renderBatchRefusal(execution, tools.ExecutionErrorResult("", tools.StatusError, "not_run",
 				"This tool was not run because the run was stopped first.", tools.Information{Key: "tool", Value: run.target}))
 			continue
 		}
@@ -167,12 +168,17 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 }
 
 func failedRunOutput(execution tools.ExecutionContext, run *lazyRun) (json.RawMessage, *tools.ToolMeta) {
-	return refusalWithMeta(tools.ExecutionError(execution.CallID, tools.StatusError, "tool_execution_failed", "Tool "+run.name+" failed during execution"))
+	return renderBatchRefusal(execution, tools.ExecutionErrorResult("", tools.StatusError, "tool_execution_failed", "Tool "+run.name+" failed during execution"))
 }
 
-func refusalWithMeta(text string) (json.RawMessage, *tools.ToolMeta) {
-	meta := tools.LegacyMeta(text)
-	return refusalOutput(text), &meta
+// renderBatchRefusal is the output and metadata of a batch item that was refused or failed
+// before it produced output of its own, in the call's format.
+func renderBatchRefusal(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, *tools.ToolMeta) {
+	text, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	if err != nil {
+		return json.RawMessage(`""`), &res.Meta
+	}
+	return refusalOutput(text), &res.Meta
 }
 
 func aggregateLazyMeta(runs []lazyRun) (tools.ToolMeta, bool) {
@@ -214,10 +220,10 @@ func refusalOutput(text string) json.RawMessage {
 }
 
 // combineLazyRuns is the output of the call: every item's output in the order sent, each under
-// the heading "--- run N of M: <tool> ---". When every output is text the result is one text;
+// the heading "--- run N of M: <tool> ---" (v1) or "== N <tool>" under the head {} (v2). When every output is text the result is one text;
 // when any is a content array (images, files) the result is one content array in which a heading
 // text part precedes each item's parts, the parts passed through byte for byte.
-func combineLazyRuns(runs []lazyRun) (json.RawMessage, error) {
+func combineLazyRuns(runs []lazyRun, format tools.ResultFormat) (json.RawMessage, error) {
 	texts := make([]string, len(runs))
 	allText := true
 	for index, run := range runs {
@@ -228,6 +234,10 @@ func combineLazyRuns(runs []lazyRun) (json.RawMessage, error) {
 	}
 	headings := make([]string, len(runs))
 	for index, run := range runs {
+		if format == tools.ResultFormatV2 {
+			headings[index] = "== " + strconv.Itoa(index+1) + " " + run.target
+			continue
+		}
 		headings[index] = "--- run " + strconv.Itoa(index+1) + " of " + strconv.Itoa(len(runs)) + ": " + run.target + " ---"
 	}
 	if allText {
@@ -235,7 +245,15 @@ func combineLazyRuns(runs []lazyRun) (json.RawMessage, error) {
 		for index := range runs {
 			sections[index] = headings[index] + "\n" + texts[index]
 		}
-		return tools.MarshalJSON(strings.Join(sections, "\n\n"))
+		joined := strings.Join(sections, "\n\n")
+		if format == tools.ResultFormatV2 {
+			rendered, err := tools.Render(tools.ResultFormatV2, "", tools.Result{Body: joined})
+			if err != nil {
+				return nil, err
+			}
+			joined = rendered
+		}
+		return tools.MarshalJSON(joined)
 	}
 	parts := make([]json.RawMessage, 0, 2*len(runs))
 	for index, run := range runs {

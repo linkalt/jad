@@ -44,7 +44,7 @@ func NewLSPTool(settings sessionfs.NativeLSPSettings) (tools.Tool, error) {
 		Definition: tools.Definition{ID: lspToolID, Source: "extension", Name: "lsp", Description: lspDescription, InputSchema: append(json.RawMessage(nil), lspInputSchema...)},
 		Validator:  validator, ReadOnly: true, LeafBudget: true,
 		ExampleOperation: json.RawMessage(`{"action":"definition","path":"main.go","line":12,"symbol":"Run"}`),
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeLSP(ctx, arguments, settings, execution)
 		},
 	}, nil
@@ -83,14 +83,13 @@ var lspPositionActions = map[string]string{
 	"type_definition": "textDocument/typeDefinition", "implementation": "textDocument/implementation",
 }
 
-func executeLSP(ctx context.Context, arguments map[string]any, settings sessionfs.NativeLSPSettings, execution tools.ExecutionContext) (string, error) {
+func executeLSP(ctx context.Context, arguments map[string]any, settings sessionfs.NativeLSPSettings, execution tools.ExecutionContext) (tools.Result, error) {
 	args, err := parseLSPArgs(arguments)
 	if err != nil {
-		return "", err
+		return tools.Result{}, err
 	}
-	callID := execution.CallID
-	resolved, failure := resolveExistingTarget(args.path, execution.WorkspaceRoot, scopedPolicy(settings.Policy, execution), callID)
-	if failure != "" {
+	resolved, failure, ok := resolveExistingTargetResult(args.path, execution.WorkspaceRoot, scopedPolicy(settings.Policy, execution))
+	if !ok {
 		return failure, nil
 	}
 	server := settings.ServerFor(resolved.realPath)
@@ -99,27 +98,40 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 		for _, configured := range settings.Servers {
 			extensions = append(extensions, configured.Extensions...)
 		}
-		return tools.ExecutionError(callID, tools.StatusError, "no_language_server", "No language server is configured for this file",
+		res := tools.ExecutionErrorResult("", tools.StatusError, "no_language_server", "No language server is configured for this file",
 			tools.Information{Key: "path", Value: resolved.displayPath}, tools.Information{Key: "configured_extensions", Value: strings.Join(extensions, " ")},
-			tools.Information{Key: "suggestion", Value: "add a server to tools.extension.lsp.servers, or search with exec (rg)"}), nil
+			tools.Information{Key: "suggestion", Value: "add a server to tools.extension.lsp.servers, or search with exec (rg)"})
+		res.Msg = "No language server is configured for this file"
+		if len(extensions) > 0 {
+			res.Fix = map[string]any{"configured_extensions": extensions}
+		}
+		return res, nil
 	}
 	info, err := os.Stat(resolved.openPath)
 	if err != nil || info.IsDir() {
-		return tools.ExecutionError(callID, tools.StatusError, "not_a_file", "The path is not a readable file", tools.Information{Key: "path", Value: resolved.displayPath}), nil
+		res := tools.ExecutionErrorResult("", tools.StatusError, "not_a_file", "The path is not a readable file", tools.Information{Key: "path", Value: resolved.displayPath})
+		res.Head = []tools.Information{{Key: "path", Value: args.path}}
+		return res, nil
 	}
 	if info.Size() > settings.MaxFileBytes {
-		return tools.ExecutionError(callID, tools.StatusBlocked, "size_limit", "The file exceeds tools.extension.lsp.max_file_bytes",
-			tools.Information{Key: "path", Value: resolved.displayPath}, tools.Information{Key: "bytes", Value: info.Size()}, tools.Information{Key: "max_bytes", Value: settings.MaxFileBytes}), nil
+		res := tools.ExecutionErrorResult("", tools.StatusBlocked, "size_limit", "The file exceeds tools.extension.lsp.max_file_bytes",
+			tools.Information{Key: "path", Value: resolved.displayPath}, tools.Information{Key: "bytes", Value: info.Size()}, tools.Information{Key: "max_bytes", Value: settings.MaxFileBytes})
+		res.Head = []tools.Information{{Key: "bytes", Value: info.Size()}, {Key: "max_bytes", Value: settings.MaxFileBytes}}
+		return res, nil
 	}
 	data, err := readTarget(resolved)
 	if err != nil || !utf8.Valid(data) {
-		return tools.ExecutionError(callID, tools.StatusError, "unreadable_file", "The file could not be read as UTF-8 text", tools.Information{Key: "path", Value: resolved.displayPath}), nil
+		res := tools.ExecutionErrorResult("", tools.StatusError, "unreadable_file", "The file could not be read as UTF-8 text", tools.Information{Key: "path", Value: resolved.displayPath})
+		res.Msg = "The file could not be read as UTF-8 text"
+		res.Head = []tools.Information{{Key: "path", Value: args.path}}
+		return res, nil
 	}
 	text := string(data)
 	var position map[string]any
 	if _, needs := lspPositionActions[args.action]; needs {
-		var failure string
-		if position, failure = lspPosition(args, text, resolved.displayPath, callID); failure != "" {
+		var failure tools.Result
+		var positioned bool
+		if position, failure, positioned = lspPosition(args, text, resolved.displayPath); !positioned {
 			return failure, nil
 		}
 	}
@@ -130,19 +142,21 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 	sandbox := callSandbox("lsp", settings.Sandbox, execution)
 	tmp, err := callTempDir(sandbox, execution)
 	if err != nil {
-		return sandboxTempError(callID, err), nil
+		return sandboxTempErrorResult(err), nil
 	}
 	place := sandboxPlace{workspace: execution.WorkspaceRoot, cwd: root, tmp: tmp, sessionDir: execution.SessionDir}
 	client, err := languageServers.acquire(ctx, *server, root, settings, sandbox, place)
 	if err != nil {
-		return tools.ExecutionError(callID, tools.StatusError, "server_unavailable", "The language server could not be started",
-			tools.Information{Key: "server", Value: server.Name}, tools.Information{Key: "system_error", Value: err.Error()}), nil
+		res := tools.ExecutionErrorResult("", tools.StatusError, "server_unavailable", "The language server could not be started",
+			tools.Information{Key: "server", Value: server.Name}, tools.Information{Key: "system_error", Value: err.Error()})
+		res.Msg = fmt.Sprintf("%s: %s", server.Name, oneLine(err.Error()))
+		return res, nil
 	}
 	defer client.end()
 	uri := lspFileURI(resolved.realPath)
 	changed, before, err := client.sync(uri, text)
 	if err != nil {
-		return lspFailure(callID, server.Name, err), nil
+		return lspFailure(server.Name, err), nil
 	}
 	view := lspView{root: root, policy: scopedPolicy(settings.Policy, execution), maxResults: int(settings.MaxResults), maxFileBytes: settings.MaxFileBytes}
 	information := []tools.Information{{Key: "path", Value: resolved.displayPath}, {Key: "action", Value: args.action}, {Key: "server", Value: server.Name}}
@@ -157,7 +171,7 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 			}
 		}
 		body, count, cut := view.diagnostics(resolved.displayPath, text, items)
-		return lspResult(callID, fmt.Sprintf("%d diagnostics in %s", count, resolved.displayPath), information, count, cut, body)
+		return lspResult(fmt.Sprintf("%d diagnostics in %s", count, resolved.displayPath), information, count, cut, body), nil
 	}
 
 	requestCtx, cancel := context.WithTimeout(ctx, time.Duration(settings.RequestTimeoutMs)*time.Millisecond)
@@ -167,17 +181,17 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 	case "symbols":
 		result, err := client.request(requestCtx, "textDocument/documentSymbol", map[string]any{"textDocument": document})
 		if err != nil {
-			return lspFailure(callID, server.Name, err), nil
+			return lspFailure(server.Name, err), nil
 		}
 		body, count, cut := view.documentSymbols(result, text)
-		return lspResult(callID, fmt.Sprintf("%d symbols in %s", count, resolved.displayPath), information, count, cut, body)
+		return lspResult(fmt.Sprintf("%d symbols in %s", count, resolved.displayPath), information, count, cut, body), nil
 	case "workspace_symbols":
 		result, err := client.request(requestCtx, "workspace/symbol", map[string]any{"query": args.query})
 		if err != nil {
-			return lspFailure(callID, server.Name, err), nil
+			return lspFailure(server.Name, err), nil
 		}
 		body, count, cut := view.workspaceSymbols(result)
-		return lspResult(callID, fmt.Sprintf("%d symbols match %q", count, args.query), information, count, cut, body)
+		return lspResult(fmt.Sprintf("%d symbols match %q", count, args.query), information, count, cut, body), nil
 	}
 	params := map[string]any{"textDocument": document, "position": position}
 	if args.action == "references" {
@@ -185,7 +199,7 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 	}
 	result, err := client.request(requestCtx, lspPositionActions[args.action], params)
 	if err != nil {
-		return lspFailure(callID, server.Name, err), nil
+		return lspFailure(server.Name, err), nil
 	}
 	if args.action == "hover" {
 		body := lspHoverText(result)
@@ -193,21 +207,26 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 		if body != "" {
 			count = 1
 		}
-		return lspResult(callID, fmt.Sprintf("Hover at %s:%d", resolved.displayPath, args.line), information, count, false, body)
+		return lspResult(fmt.Sprintf("Hover at %s:%d", resolved.displayPath, args.line), information, count, false, body), nil
 	}
 	body, count, cut := view.locations(result)
-	return lspResult(callID, fmt.Sprintf("%d locations", count), information, count, cut, body)
+	return lspResult(fmt.Sprintf("%d locations", count), information, count, cut, body), nil
 }
 
 // lspPosition turns line and column (or symbol) into an LSP position, whose character is
 // counted in UTF-16 code units.
-func lspPosition(args lspArgs, text, displayPath, callID string) (map[string]any, string) {
+func lspPosition(args lspArgs, text, displayPath string) (map[string]any, tools.Result, bool) {
 	if args.line < 1 {
-		return nil, tools.ExecutionError(callID, tools.StatusInvalidInput, "position_required", args.action+" needs line and column or symbol")
+		summary := args.action + " needs line and column or symbol"
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "position_required", summary)
+		res.Msg = summary
+		return nil, res, false
 	}
 	lines := strings.Split(text, "\n")
 	if args.line > int64(len(lines)) {
-		return nil, tools.ExecutionError(callID, tools.StatusInvalidInput, "line_out_of_range", fmt.Sprintf("The file has %d lines", len(lines)), tools.Information{Key: "path", Value: displayPath})
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "line_out_of_range", fmt.Sprintf("The file has %d lines", len(lines)), tools.Information{Key: "path", Value: displayPath})
+		res.Msg = fmt.Sprintf("The file has %d lines", len(lines))
+		return nil, res, false
 	}
 	line := strings.TrimSuffix(lines[args.line-1], "\r")
 	var runeColumn int
@@ -215,19 +234,27 @@ func lspPosition(args lspArgs, text, displayPath, callID string) (map[string]any
 	case args.symbol != "":
 		index := strings.Index(line, args.symbol)
 		if index < 0 {
-			return nil, tools.ExecutionError(callID, tools.StatusInvalidInput, "symbol_not_on_line", fmt.Sprintf("%q is not on line %d", args.symbol, args.line),
+			res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "symbol_not_on_line", fmt.Sprintf("%q is not on line %d", args.symbol, args.line),
 				tools.Information{Key: "path", Value: displayPath}, tools.Information{Key: "line_text", Value: strings.TrimSpace(line)})
+			res.Msg = fmt.Sprintf("%q is not on line %d: %s", args.symbol, args.line, strings.TrimSpace(line))
+			return nil, res, false
 		}
 		runeColumn = utf8.RuneCountInString(line[:index])
 	case args.column >= 1:
 		runeColumn = int(args.column - 1)
 		if runeColumn > utf8.RuneCountInString(line) {
-			return nil, tools.ExecutionError(callID, tools.StatusInvalidInput, "column_out_of_range", fmt.Sprintf("Line %d has %d characters", args.line, utf8.RuneCountInString(line)))
+			summary := fmt.Sprintf("Line %d has %d characters", args.line, utf8.RuneCountInString(line))
+			res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "column_out_of_range", summary)
+			res.Msg = summary
+			return nil, res, false
 		}
 	default:
-		return nil, tools.ExecutionError(callID, tools.StatusInvalidInput, "position_required", args.action+" needs column or symbol")
+		summary := args.action + " needs column or symbol"
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "position_required", summary)
+		res.Msg = summary
+		return nil, res, false
 	}
-	return map[string]any{"line": args.line - 1, "character": lspUTF16Offset(line, runeColumn)}, ""
+	return map[string]any{"line": args.line - 1, "character": lspUTF16Offset(line, runeColumn)}, tools.Result{}, true
 }
 
 func lspUTF16Offset(line string, runes int) int {
@@ -253,20 +280,27 @@ func lspRuneColumn(line string, character int) int {
 	return utf8.RuneCountInString(line)
 }
 
-func lspFailure(callID, server string, err error) string {
-	return tools.ExecutionError(callID, tools.StatusError, "server_error", "The language server did not answer", tools.Information{Key: "server", Value: server}, tools.Information{Key: "system_error", Value: err.Error()})
+func lspFailure(server string, err error) tools.Result {
+	res := tools.ExecutionErrorResult("", tools.StatusError, "server_error", "The language server did not answer", tools.Information{Key: "server", Value: server}, tools.Information{Key: "system_error", Value: err.Error()})
+	res.Retry = true
+	res.Msg = oneLine(err.Error())
+	return res
 }
 
-func lspResult(callID, summary string, information []tools.Information, count int, cut bool, body string) (string, error) {
+func lspResult(summary string, information []tools.Information, count int, cut bool, body string) tools.Result {
 	information = append(information, tools.Information{Key: "results", Value: count})
 	if cut {
 		information = append(information, tools.Information{Key: "truncated", Value: "only the first results are shown (setting: tools.extension.lsp.max_results)"})
 	}
-	options := tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information}
+	options := tools.ResultOptions{Status: tools.StatusOK, Summary: summary, Information: information}
 	if body != "" {
 		options.Content = &tools.Content{Text: body}
 	}
-	return tools.RenderToolResult(options)
+	res := tools.Result{Body: body, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}, V1: &options}
+	if cut {
+		res.Head = []tools.Information{{Key: "cut", Value: true}}
+	}
+	return res
 }
 
 type lspDiagnostic struct {

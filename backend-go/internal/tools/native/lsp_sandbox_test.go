@@ -27,7 +27,11 @@ func TestLanguageServerStartsInTheSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := func(plan bool) string {
-		output, err := tool.Execute(context.Background(), map[string]any{"action": "symbols", "path": "a.fk"}, tools.ExecutionContext{CallID: "lsp-call", WorkspaceRoot: root, SessionKey: "lsp", PlanMode: plan})
+		result, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "symbols", "path": "a.fk"}, tools.ExecutionContext{CallID: "lsp-call", WorkspaceRoot: root, SessionKey: "lsp", PlanMode: plan})
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := tools.Render(tools.ResultFormatV1, "lsp-call", result)
 		if err != nil {
 			t.Fatal(err)
 		}

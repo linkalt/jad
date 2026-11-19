@@ -147,6 +147,12 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 				meta := res.Meta
 				meta.V = 1
 				postReport, _ = fire(ctx, hookEventPostTool, post, arguments, execution, rendered, &meta)
+				if execution.ResultFormat != tools.ResultFormatV2 {
+					res.Body = rendered
+					res.PreRendered = true
+					res.V1 = nil
+					res.V1ExtraContent = nil
+				}
 			}
 			report := joinHookReports(preReport, postReport)
 			if report == "" {

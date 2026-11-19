@@ -216,16 +216,16 @@ func TestLazyTargetIsNotCheckedWithoutACatalogDispatcher(t *testing.T) {
 	peek := lazyToolOf("extension", "extension.peek", "peek")
 	set.Bind([]tools.Tool{peek})
 	execution := tools.ExecutionContext{CallID: "outer-1", Dispatcher: plainDispatcher{f.catalog}}
-	name, refusal := resolveLazyTarget(set, "peek", execution)
-	if refusal != "" || name != "peek" {
-		t.Fatalf("resolveLazyTarget on a plain dispatcher = %q, %q", name, refusal)
+	name, _, ok := resolveLazyTarget(set, "peek", execution)
+	if !ok || name != "peek" {
+		t.Fatalf("resolveLazyTarget on a plain dispatcher = %q, %v", name, ok)
 	}
 	if _, judged := execution.Dispatcher.(lazyTargetJudge); judged {
 		t.Fatal("the plain dispatcher judges runs; the test does not test the unchecked path")
 	}
 	// The same target on the catalog itself is checked and agrees.
 	execution.Dispatcher = f.catalog
-	if name, refusal = resolveLazyTarget(set, "peek", execution); refusal != "" || name != "peek" {
-		t.Fatalf("resolveLazyTarget on the catalog = %q, %q", name, refusal)
+	if name, _, ok = resolveLazyTarget(set, "peek", execution); !ok || name != "peek" {
+		t.Fatalf("resolveLazyTarget on the catalog = %q, %v", name, ok)
 	}
 }

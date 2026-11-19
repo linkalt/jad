@@ -584,6 +584,9 @@ func TestWithToolEventHooksPostToolAndReports(t *testing.T) {
 		if !strings.Contains(payloadV1.Result, `"status":"error"`) || !strings.Contains(payloadV1.Result, "tool-body") || strings.Contains(payloadV1.Result, "post-note") {
 			t.Fatalf("post_tool stdin result under v1 unexpected:\n%s", payloadV1.Result)
 		}
+		if !strings.HasPrefix(gotV1, payloadV1.Result) {
+			t.Fatalf("v1 output must start with the post_tool payload result:\npayload=%s\noutput=%s", payloadV1.Result, gotV1)
+		}
 		if strings.Count(gotV1, "--- CONTENT token=") != 2 || !strings.Contains(gotV1, "pre-note") || !strings.Contains(gotV1, "post-note") {
 			t.Fatalf("v1 output expected inner CONTENT + extra CONTENT report:\n%s", gotV1)
 		}

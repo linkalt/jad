@@ -92,17 +92,17 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 			_, hasNamesKey := arguments["names"]
 			switch {
 			case hasRuns && (hasRun || hasNamesKey || hasArguments):
-				return refuseLoadTool(execution, invalidLoadToolInput(execution, "runs cannot be combined with names, run or arguments: put each tool's arguments inside its item of runs"))
+				return refuseLoadTool(execution, invalidLoadToolInputResult("runs cannot be combined with names, run or arguments: put each tool's arguments inside its item of runs"))
 			case hasRuns:
 				return runLazyTools(ctx, set, loadMax, arguments, execution)
 			case hasRun && hasNames:
-				return refuseLoadTool(execution, invalidLoadToolInput(execution, "names and run cannot be combined: describe with names, then run with run"))
+				return refuseLoadTool(execution, invalidLoadToolInputResult("names and run cannot be combined: describe with names, then run with run"))
 			case hasRun:
 				return runLazyTool(ctx, set, arguments, execution)
 			case hasArguments:
-				return refuseLoadTool(execution, invalidLoadToolInput(execution, "arguments is only used with run"))
+				return refuseLoadTool(execution, invalidLoadToolInputResult("arguments is only used with run"))
 			case !hasNames:
-				return textOutput(listLazyTools(visibleEntries(set.Entries(), execution.Dispatcher)))
+				return renderLoadToolResult(execution, loadToolTextResult(execution, listLazyTools(visibleEntries(set.Entries(), execution.Dispatcher), execution.ResultFormat == tools.ResultFormatV2)))
 			}
 			patterns := make([]string, 0, len(names))
 			for _, value := range names {
@@ -112,12 +112,14 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 			matches := visibleMatches(set.Match(patterns), execution.Dispatcher)
 			count := matchCount(matches)
 			if count > loadMax {
-				return refuseLoadTool(execution, tools.ExecutionError(execution.CallID, tools.StatusError, "batch_too_large",
+				res := tools.ExecutionErrorResult("", tools.StatusError, "batch_too_large",
 					fmt.Sprintf("matched %d lazy tools, the limit is %d (tools.lazy_load_max)", count, loadMax),
 					tools.Information{Key: "limit", Value: loadMax},
-					tools.Information{Key: "matched", Value: count}))
+					tools.Information{Key: "matched", Value: count})
+				res.Msg = fmt.Sprintf("matched %d, limit %d", count, loadMax)
+				return refuseLoadTool(execution, res)
 			}
-			return textOutput(describeLazyTools(patterns, matches))
+			return renderLoadToolResult(execution, loadToolTextResult(execution, describeLazyTools(patterns, matches, execution.ResultFormat == tools.ResultFormatV2)))
 		},
 	}, nil
 }
@@ -193,20 +195,35 @@ func loadToolDelegate(arguments map[string]any) (string, map[string]any, bool) {
 	return target, targetArguments, true
 }
 
-// textOutput is a text result as the output value of a call.
-func textOutput(text string) (json.RawMessage, error) {
-	return json.Marshal(text)
+// loadToolTextResult is the result of a list or a describe: the text as is under v1, and under
+// v2 the head {} and the text as the body.
+func loadToolTextResult(execution tools.ExecutionContext, text string) tools.Result {
+	res := tools.Result{Body: text, Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}
+	res.PreRendered = execution.ResultFormat != tools.ResultFormatV2
+	return res
 }
 
-func refuseLoadTool(execution tools.ExecutionContext, text string) (json.RawMessage, error) {
-	if execution.MetaSink != nil {
-		*execution.MetaSink = tools.LegacyMeta(text)
+// renderLoadToolResult renders a result of load_tool itself in the call's format and gives its
+// metadata to the call's sink.
+func renderLoadToolResult(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, error) {
+	rendered, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	if err != nil {
+		return nil, err
 	}
-	return textOutput(text)
+	if execution.MetaSink != nil {
+		*execution.MetaSink = res.Meta
+	}
+	return tools.MarshalJSON(rendered)
 }
 
-func invalidLoadToolInput(execution tools.ExecutionContext, summary string) string {
-	return tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "invalid_input", summary)
+func refuseLoadTool(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, error) {
+	return renderLoadToolResult(execution, res)
+}
+
+func invalidLoadToolInputResult(summary string) tools.Result {
+	res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", summary)
+	res.Msg = summary
+	return res
 }
 
 // visibleEntries keeps the lazy tools the dispatching catalog holds. With no dispatcher (a call
@@ -240,10 +257,10 @@ func visibleMatches(matches [][]tools.LazyEntry, dispatcher tools.Dispatcher) []
 func runLazyTool(ctx context.Context, set *tools.LazySet, arguments map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
 	target, targetArguments, ok := loadToolDelegate(arguments)
 	if !ok {
-		return refuseLoadTool(execution, invalidLoadToolInput(execution, "arguments must be an object"))
+		return refuseLoadTool(execution, invalidLoadToolInputResult("arguments must be an object"))
 	}
-	name, refusal := resolveLazyTarget(set, target, execution)
-	if refusal != "" {
+	name, refusal, resolved := resolveLazyTarget(set, target, execution)
+	if !resolved {
 		return refuseLoadTool(execution, refusal)
 	}
 	nested := execution
@@ -265,33 +282,36 @@ func runLazyTool(ctx context.Context, set *tools.LazySet, arguments map[string]a
 
 // resolveLazyTarget is the lazy tool a run names, by its provider name, or the model-facing
 // refusal (an error result) when the run cannot start: a pattern, a name that is not a lazy tool
-// of the profile, or a tool the dispatching catalog does not hold. Exactly one of the two is set.
-func resolveLazyTarget(set *tools.LazySet, target string, execution tools.ExecutionContext) (name, refusal string) {
+// of the profile, or a tool the dispatching catalog does not hold. ok is true when the target resolved.
+func resolveLazyTarget(set *tools.LazySet, target string, execution tools.ExecutionContext) (name string, refusal tools.Result, ok bool) {
 	if tools.IsLazyPattern(target) {
-		return "", invalidLoadToolInput(execution, fmt.Sprintf("run takes one exact tool name or mcp:<server>:<tool>, not the pattern %s; list the lazy tools with %s and no arguments", target, sessionfs.LoadToolName))
+		return "", invalidLoadToolInputResult(fmt.Sprintf("run takes one exact tool name or mcp:<server>:<tool>, not the pattern %s; list the lazy tools with %s and no arguments", target, sessionfs.LoadToolName)), false
 	}
 	entries := set.Match([]string{target})[0]
 	if len(entries) != 1 {
-		return "", tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "unknown_lazy_tool",
+		return "", tools.ExecutionErrorResult("", tools.StatusInvalidInput, "unknown_lazy_tool",
 			fmt.Sprintf("%s is not a lazy tool of this profile; list the lazy tools with %s and no arguments", target, sessionfs.LoadToolName),
-			tools.Information{Key: "tool", Value: target})
+			tools.Information{Key: "tool", Value: target}), false
 	}
 	name = entries[0].Tool.Definition.Name
 	if execution.Dispatcher == nil || !execution.Dispatcher.Has(name) {
-		return "", tools.UnknownToolError(execution.CallID, name)
+		return "", tools.ExecutionErrorResult("", tools.StatusError, "unknown_tool", fmt.Sprintf("Tool %s is not available", name),
+			tools.Information{Key: "tool", Value: name}), false
 	}
 	if judge, judged := execution.Dispatcher.(lazyTargetJudge); judged {
 		// The set found the tool to execute; the catalog's judgments find the tool they judge. A run
 		// executes only when both are the same tool.
 		definition := entries[0].Tool.Definition
-		found, ok := judge.LazyTarget(target)
-		if !ok || found.ID != definition.ID || found.Name != definition.Name || found.Source != definition.Source {
-			return "", tools.ExecutionError(execution.CallID, tools.StatusError, "lazy_target_mismatch",
+		found, found2 := judge.LazyTarget(target)
+		if !found2 || found.ID != definition.ID || found.Name != definition.Name || found.Source != definition.Source {
+			res := tools.ExecutionErrorResult("", tools.StatusError, "lazy_target_mismatch",
 				fmt.Sprintf("%s was not run: the lazy set and the catalog do not identify the same tool for it, so its safety could not be judged", target),
 				tools.Information{Key: "tool", Value: target})
+			res.Msg = "lazy set and catalog disagree on target"
+			return "", res, false
 		}
 	}
-	return name, ""
+	return name, tools.Result{}, true
 }
 
 // lazyTargetJudge is a dispatcher that also judges runs: *tools.Catalog, whose LazyTarget is the
@@ -302,12 +322,15 @@ type lazyTargetJudge interface {
 
 // listLazyTools lists every lazy tool, sorted by name, as "name — summary", and says how to describe
 // and run them.
-func listLazyTools(entries []tools.LazyEntry) string {
+func listLazyTools(entries []tools.LazyEntry, v2 bool) string {
 	lines := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		lines = append(lines, entry.Tool.Definition.Name+" — "+entry.Summary)
 	}
 	sort.Strings(lines)
+	if v2 {
+		return strings.Join(lines, "\n")
+	}
 	if len(lines) == 0 {
 		return "No lazy tools."
 	}
@@ -334,7 +357,7 @@ func matchCount(matches [][]tools.LazyEntry) int {
 // that selects it; a later section that selects it again says so. A pattern that selects nothing, or a
 // name that is not a lazy tool, gets its own line, and the others are still described. The caller has
 // checked the count against the limit.
-func describeLazyTools(patterns []string, matches [][]tools.LazyEntry) string {
+func describeLazyTools(patterns []string, matches [][]tools.LazyEntry, v2 bool) string {
 	shown := map[string]bool{}
 	sections := make([]string, 0, len(patterns))
 	described := false
@@ -363,7 +386,7 @@ func describeLazyTools(patterns []string, matches [][]tools.LazyEntry) string {
 		sections = append(sections, strings.Join(blocks, "\n\n"))
 	}
 	text := strings.Join(sections, "\n\n")
-	if described {
+	if described && !v2 {
 		text += "\n\n" + loadToolUsage
 	}
 	return text
