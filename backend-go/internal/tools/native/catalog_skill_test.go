@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 )
 
 func writeSkillManifest(t *testing.T, directory string) string {
@@ -38,8 +39,8 @@ func TestBuildCatalogLoadsConfiguredSkillAndServesIt(t *testing.T) {
 	if len(definitions) != 1 || definitions[0].ID != skillToolID || definitions[0].Name != "skill" {
 		t.Fatalf("skill catalog definitions = %#v", definitions)
 	}
-	output := executeCatalogCall(t, catalog, "skill", `{"name":"Demo"}`)
-	if !strings.Contains(output, "Demo body.") || !strings.Contains(output, "Loaded skill demo") {
+	output := executeCatalogCall(t, catalog.WithResultFormat(tools.ResultFormatV2), "skill", `{"name":"Demo"}`)
+	if head := v2HeadOf(t, output); head["error"] != nil || !strings.Contains(output, "Demo body.") {
 		t.Fatalf("the catalog did not serve the skill:\n%s", output)
 	}
 }
@@ -70,7 +71,8 @@ func TestBuildCatalogOmitsTheSkillToolWhenItIsNotConfigured(t *testing.T) {
 	if len(catalog.Definitions()) != 0 {
 		t.Fatalf("an unconfigured catalog exposes %v", catalog.Definitions())
 	}
-	if output := executeCatalogCall(t, catalog, "skill", `{}`); !strings.Contains(output, "error_code: unknown_tool") {
+	output := executeCatalogCall(t, catalog.WithResultFormat(tools.ResultFormatV2), "skill", `{}`)
+	if code, _ := v2Error(t, output); code != "unknown_tool" {
 		t.Fatalf("an unconfigured skill call = %s", output)
 	}
 }

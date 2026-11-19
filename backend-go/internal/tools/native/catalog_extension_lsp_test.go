@@ -30,19 +30,29 @@ func extensionLSPConfig(t *testing.T, lazy []string) sessionfs.SessionConfig {
 		NativeLoadTool: &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16}}
 }
 
+// wantLSPHover requires the v2 result of a successful hover: a head without an error, then the hover text.
+func wantLSPHover(t *testing.T, text string) {
+	t.Helper()
+	if head := v2HeadOf(t, text); head["error"] != nil {
+		t.Errorf("the hover failed: %s", text)
+	}
+	wantAll(t, text, "func target() int")
+}
+
 func TestExtensionLSPEagerAndDefinitionBoundary(t *testing.T) {
 	config := extensionLSPConfig(t, nil)
 	catalog, err := BuildCatalog(config)
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	planned, err := catalog.PlanMode(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []*tools.Catalog{catalog, planned} {
 		_, out := callEnvelope(t, c, "lsp", extensionLSPHover, tools.ExecutionContext{WorkspaceRoot: config.WorkingDir})
-		wantAll(t, outputText(t, out), `"status":"ok"`, "func target() int")
+		wantLSPHover(t, outputText(t, out))
 	}
 	// An actual legacy native definition, not a path to a missing old sample, cannot act as an alias.
 	raw, err := os.ReadFile(sampleExtensionLSPManifest)
@@ -70,6 +80,7 @@ func TestExtensionLSPLazyExposureAndExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	before, err := catalog.ResponseTools()
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +106,7 @@ func TestExtensionLSPLazyExposureAndExecution(t *testing.T) {
 	_, direct := callEnvelope(t, catalog, "lsp", extensionLSPHover, execution)
 	wantAll(t, outputText(t, direct), "lazy_tool_not_loaded")
 	_, via := callEnvelope(t, catalog, "load_tool", `{"run":"lsp","arguments":`+extensionLSPHover+`}`, execution)
-	wantAll(t, outputText(t, via), `"status":"ok"`, "func target() int")
+	wantLSPHover(t, outputText(t, via))
 	after, err := catalog.ResponseTools()
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("list/describe/run changed provider tools: %v", err)
@@ -119,6 +130,7 @@ func TestExtensionLSPChildLazyGateAndDenyCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	if err := mcp.SetLazy(set, sections.LoadTool); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +148,7 @@ func TestExtensionLSPChildLazyGateAndDenyCeiling(t *testing.T) {
 		_, via := callEnvelope(t, c, "load_tool", `{"run":"lsp","arguments":`+extensionLSPHover+`}`, execution)
 		if len(deny) == 0 {
 			wantAll(t, outputText(t, direct), "lazy_tool_not_loaded")
-			wantAll(t, outputText(t, via), `"status":"ok"`, "func target() int")
+			wantLSPHover(t, outputText(t, via))
 		} else {
 			if c.Has("lsp") || strings.Contains(outputText(t, via), "func target() int") || strings.Contains(executeNamedCall(t, c, "load_tool", `{"names":["lsp"]}`), "id: extension.lsp") {
 				t.Fatalf("deny bypass: direct %s via %s", direct, via)
@@ -156,9 +168,11 @@ func TestExtensionLSPHookIdentityAndResultBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	_, out := callEnvelope(t, catalog, "lsp", extensionLSPHover, tools.ExecutionContext{WorkspaceRoot: config.WorkingDir, AgentName: "worker"})
 	text := outputText(t, out)
-	wantAll(t, text, `"status":"ok"`, "func target() int", "post-tool hooks for lsp", `"tool_id":"extension.lsp"`)
+	wantLSPHover(t, text)
+	wantAll(t, text, "post-tool hooks for lsp", `"tool_id":"extension.lsp"`)
 	raw, err := os.ReadFile(marker)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +191,7 @@ func TestExtensionLSPHookIdentityAndResultBoundary(t *testing.T) {
 	if !ok || !strings.HasPrefix(text, result) {
 		t.Fatalf("hook did not receive the original tool result: %v", got)
 	}
-	wantAll(t, result, `"status":"ok"`, "func target() int")
+	wantLSPHover(t, result)
 	want := map[string]any{"event": "post_tool", "tool": "lsp", "tool_id": "extension.lsp", "call_id": "outer-1", "agent": "worker", "workspace_root": config.WorkingDir, "arguments": arguments, "status": "ok", "result": result, "result_meta": map[string]any{"v": float64(1), "ok": true, "status": "ok"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("payload = %#v, want %#v", got, want)
@@ -225,17 +239,19 @@ func TestExtensionLSPGlobalPolicyAndFixedHiding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	for _, tc := range []struct{ path, want string }{
-		{"allowed.fk", `"status":"ok"`}, {"private/blocked.fk", "error_code: path_denied"}, {"auth/key.fk", "error_code: not_found"},
+		{"allowed.fk", ""}, {"private/blocked.fk", `"error":"path_denied"`}, {"auth/key.fk", `"error":"not_found"`},
 	} {
 		args, err := json.Marshal(map[string]any{"action": "hover", "path": filepath.Join(f.GlobalDir, tc.path), "line": 1, "column": 1})
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, out := callEnvelope(t, catalog, "lsp", string(args), tools.ExecutionContext{WorkspaceRoot: f.CWD})
-		wantAll(t, outputText(t, out), tc.want)
-		if tc.path == "allowed.fk" {
-			wantAll(t, outputText(t, out), "func target() int")
+		if tc.want == "" {
+			wantLSPHover(t, outputText(t, out))
+		} else {
+			wantAll(t, outputText(t, out), tc.want)
 		}
 	}
 }

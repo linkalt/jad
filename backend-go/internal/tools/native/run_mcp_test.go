@@ -260,11 +260,11 @@ func TestResumedIsolatedRunStartsFreshMCPServers(t *testing.T) {
 	}}
 	settings := writeSettings(mcpAgent(isolatedAgent("fixer")))
 	settings.StorageDir = t.TempDir()
-	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load)
+	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load).WithResultFormat(tools.ResultFormatV2)
 	first := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"one","block_ms":3000}`)
 	run := runIDOf(t, first)
 	second := worktreeCall(t, catalog, repo, `{"resume":"`+run+`","task":"two","block_ms":3000}`)
-	if !strings.Contains(second, "resumed_from: "+run) {
+	if v2HeadOf(t, second)["resumed_from"] != run {
 		t.Fatalf("second result:\n%s", second)
 	}
 	loads, closes := loader.counts()

@@ -222,8 +222,8 @@ func TestAsyncRunKeepsTheChildGroupsOfItsRun(t *testing.T) {
 	ctx, sweep := WithChildGroups(context.Background())
 	pidPath := filepath.Join(root, "leftover.pid")
 	arguments := `{"code":"sleep 300 >/dev/null 2>&1 & echo $! > ` + pidPath + `","block_ms":0}`
-	out := execAsyncFixture{host: host, exec: execTool, root: root}.runCtx(ctx, t, "s1", arguments)
-	id := execRunIDOf(t, out)
+	out := execAsyncFixture{host: host, exec: execTool, root: root}.v2().runCtx(ctx, t, "s1", arguments)
+	id := execRunIDV2(t, out)
 	execAsyncFixture{host: host, exec: execTool, root: root}.waitState(t, "s1", id, asyncmgr.StateDone)
 	data, err := os.ReadFile(pidPath)
 	if err != nil {

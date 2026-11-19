@@ -67,13 +67,13 @@ func TestASharedExecToolHidesEachConcurrentCallsOwnRunKey(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			execution := withKeys(tools.ExecutionContext{CallID: fmt.Sprintf("c%d", index), WorkspaceRoot: root, SessionDir: root}, key)
+			execution := withKeys(tools.ExecutionContext{CallID: fmt.Sprintf("c%d", index), WorkspaceRoot: root, SessionDir: root, ResultFormat: tools.ResultFormatV2}, key)
 			output, err := execToolText(tool, context.Background(), map[string]any{"lang": "bash", "code": keyProbe}, execution)
 			if err != nil {
 				errs <- err.Error()
 				return
 			}
-			if got := strings.TrimSpace(execContent(output)); got != want[key] {
+			if got := strings.TrimSpace(execBodyV2(output)); got != want[key] {
 				errs <- fmt.Sprintf("a call of the %s run sees %q, want %q", key, got, want[key])
 			}
 		}()
@@ -110,12 +110,12 @@ func TestAnExecStandbyIsNotSharedAcrossRunsOnDifferentModels(t *testing.T) {
 			}
 			call := func(key string) string {
 				t.Helper()
-				execution := withKeys(tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root}, key)
+				execution := withKeys(tools.ExecutionContext{CallID: "c", WorkspaceRoot: root, SessionDir: root, ResultFormat: tools.ResultFormatV2}, key)
 				output, err := execToolText(tool, context.Background(), map[string]any{"lang": lang, "code": probes[lang]}, execution)
 				if err != nil {
 					t.Fatal(err)
 				}
-				return strings.TrimSpace(execContent(output))
+				return strings.TrimSpace(execBodyV2(output))
 			}
 			if got := call("KEY_A"); got != "A=[] B=[b-secret]" {
 				t.Fatalf("the first call of run A sees %q", got)

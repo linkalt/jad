@@ -92,14 +92,14 @@ func TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	out, err := execToolText(sub, context.Background(), map[string]any{"task": "look"}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1"})
+	out, err := execToolText(sub, context.Background(), map[string]any{"task": "look"}, tools.ExecutionContext{CallID: "c", WorkspaceRoot: dir, SessionKey: "s1", ResultFormat: tools.ResultFormatV2})
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := runIDOf(t, out)
 	defer host.Manager().Stop(context.Background(), "s1", id, "test_cleanup")
-	if !strings.Contains(out, "still running") || elapsed < 250*time.Millisecond || elapsed > 5*time.Second {
+	if !strings.Contains(out, "running") || elapsed < 250*time.Millisecond || elapsed > 5*time.Second {
 		t.Fatalf("returned after %v (default_block_ms 300, async default 10 s):\n%s", elapsed, out)
 	}
 }

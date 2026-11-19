@@ -129,11 +129,11 @@ func TestManagersWithTheSameRunIDsShareOneTree(t *testing.T) {
 	var outputs sync.Map
 	var calls sync.WaitGroup
 	build := func(name string) *SubagentManager {
-		catalog, manager, _ := nestingFixture(t, settings, map[string]nestedBehaviour{
+		catalog, manager, _ := nestingFixtureV2(t, settings, map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				var replies []string
 				for range 2 {
-					replies = append(replies, childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
+					replies = append(replies, childCallV2(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
 				}
 				outputs.Store(name, replies)
 				held <- struct{}{}
@@ -163,7 +163,7 @@ func TestManagersWithTheSameRunIDsShareOneTree(t *testing.T) {
 	for _, name := range []string{"first", "second"} {
 		replies, _ := outputs.Load(name)
 		list := replies.([]string)
-		if !strings.Contains(list[0], "is still running") || !strings.Contains(list[1], "subagent_limit_reached") {
+		if !strings.HasPrefix(list[0], `{"run":"sub_`) || !strings.Contains(list[0], "running") || !strings.Contains(list[1], "subagent_limit_reached") {
 			t.Fatalf("%s manager: want one child below its own root, then the root cap:\n%s", name, strings.Join(list, "\n--\n"))
 		}
 	}

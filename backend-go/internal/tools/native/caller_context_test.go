@@ -49,6 +49,7 @@ func TestSubagentRequestCarriesTheCallersContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	execution := callerScope(&tools.Environment{Sandbox: session})
 	ctx := WithRemoteCaller(context.Background(), "remote:token-1")
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "c", "name": "subagent", "arguments": `{"agent":"fixer","task":"x","sandbox":"reader","model":"openai/a"}`})
@@ -56,7 +57,7 @@ func TestSubagentRequestCarriesTheCallersContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "Agent fixer finished") {
+	if !strings.Contains(string(raw), `{\"run\":\"sub_`) || !strings.Contains(string(raw), "found it") {
 		t.Fatalf("the run did not finish: %s", raw)
 	}
 	request := lastRequest(t, launcher)
@@ -92,11 +93,11 @@ func TestSubagentRequestCarriesTheCallersContext(t *testing.T) {
 // handle owner are the child's, one level above the run's own.
 func TestNestedSubagentRequestNamesTheChildAsCaller(t *testing.T) {
 	requests := make(chan SubagentRequest, 2)
-	catalog, _, _ := nestingFixture(t, nestingSettings(nestingAgent("boss", "read", "subagent"), nestingAgent("leaf", "read")),
+	catalog, _, _ := nestingFixtureV2(t, nestingSettings(nestingAgent("boss", "read", "subagent"), nestingAgent("leaf", "read")),
 		map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				requests <- request
-				childCall(t, ctx, request, "subagent", `{"task":"go on","agent":"leaf"}`)
+				childCallV2(t, ctx, request, "subagent", `{"task":"go on","agent":"leaf"}`)
 				return SubagentResult{Text: "boss done"}, nil
 			},
 			"leaf": func(_ context.Context, request SubagentRequest) (SubagentResult, error) {
@@ -104,7 +105,7 @@ func TestNestedSubagentRequestNamesTheChildAsCaller(t *testing.T) {
 				return SubagentResult{Text: "leaf"}, nil
 			},
 		})
-	if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.Contains(out, "Agent boss finished") {
+	if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.HasSuffix(out, "\nboss done") {
 		t.Fatalf("boss: %s", out)
 	}
 	boss, leaf := <-requests, <-requests

@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"jad/backend-go/internal/tools"
 )
 
 // A panic inside one cleanup step of a run's end (endRun), not before it (T-007 review): the later
@@ -52,6 +54,8 @@ func newEndStepsFixture(t *testing.T) *endStepsFixture {
 	settings.KeepFinished = 1
 	catalog, manager, host := backgroundCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
 	t.Cleanup(host.Close)
+	// The fixture answers in the v2 result format, whatever the package default is.
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	fixture.manager = manager
 	manager.removeManifest = func(id string) {
 		fixture.mu.Lock()
@@ -84,7 +88,7 @@ func (f *endStepsFixture) removedIDs() []string {
 // both ids once the second's handle is terminal.
 func (f *endStepsFixture) runBoth(t *testing.T) (first, second string) {
 	t.Helper()
-	if out := f.catalog(`{"task":"one"}`); !strings.Contains(out, "finished") {
+	if out := f.catalog(`{"task":"one"}`); !strings.HasSuffix(out, "\nfirst") {
 		t.Fatalf("the first run: %s", out)
 	}
 	f.manager.mu.Lock()

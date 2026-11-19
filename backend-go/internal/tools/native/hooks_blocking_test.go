@@ -18,6 +18,31 @@ func blockingHook(name, match, script string) sessionfs.ToolEventHook {
 	return hook
 }
 
+// runEventToolV2 is runEventTool under the v2 result format, whatever the package default is.
+func runEventToolV2(t *testing.T, tool tools.Tool, root string, arguments map[string]any) string {
+	t.Helper()
+	output, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c1", WorkspaceRoot: root, AgentName: "scout", ResultFormat: tools.ResultFormatV2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
+// wantBlockedByHook requires the v2 refusal of a blocking pre-tool hook: its head names the hook and the
+// body carries the hook report, whatever the hook said.
+func wantBlockedByHook(t *testing.T, output, hook string, wants ...string) {
+	t.Helper()
+	head := v2HeadOf(t, output)
+	if head["error"] != "blocked_by_hook" || head["hook"] != hook {
+		t.Errorf("blocked head = %v, want blocked_by_hook by %s:\n%s", head, hook, output)
+	}
+	for _, want := range wants {
+		if !strings.Contains(output, want) {
+			t.Errorf("blocked result lacks %q:\n%s", want, output)
+		}
+	}
+}
+
 func TestBlockingPreToolHookStopsTheCallAndReportsWhy(t *testing.T) {
 	root := t.TempDir()
 	postMark := filepath.Join(root, "post-ran")
@@ -30,15 +55,11 @@ func TestBlockingPreToolHookStopsTheCallAndReportsWhy(t *testing.T) {
 		[]sessionfs.ToolEventHook{eventHook("after", "*", `touch `+postMark)},
 	)
 	tool, calls := recordingTool("write", "write", "native")
-	output := runEventTool(t, WithToolEventHooks(tool, settings, ""), root, map[string]any{})
+	output := runEventToolV2(t, WithToolEventHooks(tool, settings, ""), root, map[string]any{})
 	if *calls != 0 {
 		t.Fatalf("the tool ran %d times although a blocking hook failed", *calls)
 	}
-	for _, want := range []string{`"id":"c1"`, `"status":"blocked"`, "error_code: blocked_by_hook", "tool: write", "hook: gate", "pre-tool hooks for write", "[gate] failed, exit 3", "no-writes-today"} {
-		if !strings.Contains(output, want) {
-			t.Errorf("blocked result lacks %q:\n%s", want, output)
-		}
-	}
+	wantBlockedByHook(t, output, "gate", "pre-tool hooks for write", "[gate] failed, exit 3", "no-writes-today")
 	for _, mark := range []string{postMark, laterMark} {
 		if _, err := os.Stat(mark); err == nil {
 			t.Errorf("%s exists: a hook ran after the block", filepath.Base(mark))
@@ -69,10 +90,11 @@ func TestBlockingPreToolHookTreatsEveryNonPassAsABlock(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			settings := eventSettings([]sessionfs.ToolEventHook{c.hook}, nil)
 			tool, calls := recordingTool("read", "read", "native")
-			output := runEventTool(t, WithToolEventHooks(tool, settings, ""), t.TempDir(), map[string]any{})
-			if *calls != 0 || !strings.Contains(output, `"status":"blocked"`) || !strings.Contains(output, c.want) {
-				t.Fatalf("calls=%d want %q in:\n%s", *calls, c.want, output)
+			output := runEventToolV2(t, WithToolEventHooks(tool, settings, ""), t.TempDir(), map[string]any{})
+			if *calls != 0 {
+				t.Fatalf("the tool ran %d times although a blocking hook failed:\n%s", *calls, output)
 			}
+			wantBlockedByHook(t, output, "g", c.want)
 		})
 	}
 }
@@ -81,10 +103,11 @@ func TestBlockingPreToolHookBlocksATimedOutCommand(t *testing.T) {
 	settings := eventSettings([]sessionfs.ToolEventHook{blockingHook("slow", "*", `sleep 5`)}, nil)
 	settings.TimeoutMS = 300
 	tool, calls := recordingTool("read", "read", "native")
-	output := runEventTool(t, WithToolEventHooks(tool, settings, ""), t.TempDir(), map[string]any{})
-	if *calls != 0 || !strings.Contains(output, `"status":"blocked"`) || !strings.Contains(output, "timed out") {
-		t.Fatalf("calls=%d output=%s", *calls, output)
+	output := runEventToolV2(t, WithToolEventHooks(tool, settings, ""), t.TempDir(), map[string]any{})
+	if *calls != 0 {
+		t.Fatalf("the tool ran %d times although a blocking hook timed out:\n%s", *calls, output)
 	}
+	wantBlockedByHook(t, output, "slow", "timed out")
 }
 
 func TestNonBlockingPreToolHookStillOnlyReports(t *testing.T) {
@@ -118,12 +141,13 @@ func TestBlockingPreToolHookBlocksAnExecuteOutputTool(t *testing.T) {
 	}
 	settings := eventSettings([]sessionfs.ToolEventHook{blockingHook("gate", "mcp:docs:*", `echo stop; exit 1`)}, nil)
 	wrapped := WithToolEventHooks(tool, settings, "")
-	output, err := wrapped.ExecuteOutput(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c9", WorkspaceRoot: t.TempDir()})
+	output, err := wrapped.ExecuteOutput(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c9", WorkspaceRoot: t.TempDir(), ResultFormat: tools.ResultFormatV2})
 	if err != nil || ran != 0 {
 		t.Fatalf("err=%v ran=%d", err, ran)
 	}
 	var text string
-	if json.Unmarshal(output, &text) != nil || !strings.Contains(text, `"status":"blocked"`) || !strings.Contains(text, "hook: gate") || !strings.Contains(text, "stop") {
+	if json.Unmarshal(output, &text) != nil {
 		t.Fatalf("output = %s", output)
 	}
+	wantBlockedByHook(t, text, "gate", "stop")
 }

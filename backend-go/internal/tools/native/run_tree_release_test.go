@@ -62,7 +62,8 @@ func releaseFixture(t *testing.T, settings sessionfs.NativeSubagentSettings, lau
 	if err != nil {
 		t.Fatal(err)
 	}
-	return catalogWithAsync(t, host, parent, tool), manager
+	// The fixture answers in the v2 result format, whatever the package default is.
+	return catalogWithAsync(t, host, parent, tool).WithResultFormat(tools.ResultFormatV2), manager
 }
 
 func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
@@ -77,7 +78,7 @@ func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
 
 	t.Run("done", func(t *testing.T) {
 		catalog, manager := releaseFixture(t, settings, answer)
-		if out := subagentCall(t, catalog, `{"task":"x"}`); !strings.Contains(out, "finished") {
+		if out := subagentCall(t, catalog, `{"task":"x"}`); !strings.HasSuffix(out, "\nok") {
 			t.Fatalf("output:\n%s", out)
 		}
 		awaitNoLiveTreeRuns(t, manager, "done")
@@ -183,10 +184,10 @@ func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
 		nested := nestingSettings(nestingAgent("boss", "read", "subagent", "async"), nestingAgent("leaf", "read"))
 		nested.MaxRunsPerRoot = 1
 		var outputs []string
-		catalog, manager, _ := nestingFixture(t, nested, map[string]nestedBehaviour{
+		catalog, manager, _ := nestingFixtureV2(t, nested, map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				for range 3 {
-					outputs = append(outputs, childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf"}`))
+					outputs = append(outputs, childCallV2(t, ctx, request, "subagent", `{"task":"t","agent":"leaf"}`))
 				}
 				return SubagentResult{Text: "started"}, nil
 			},
@@ -194,11 +195,11 @@ func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
 				return SubagentResult{Text: "leaf"}, nil
 			},
 		})
-		if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.Contains(out, "Agent boss finished") {
+		if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.HasSuffix(out, "\nstarted") {
 			t.Fatalf("boss: %s", out)
 		}
 		for _, out := range outputs {
-			if !strings.Contains(out, "Agent leaf finished") {
+			if !strings.HasSuffix(out, "\nleaf") {
 				t.Fatalf("a nested start after the earlier one ended was refused; outputs:\n%s", strings.Join(outputs, "\n--\n"))
 			}
 		}

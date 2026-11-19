@@ -75,6 +75,8 @@ func newTargetFixture(t *testing.T, lazy, extra []tools.Tool, gated bool, entrie
 	if f.catalog, err = tools.NewCatalog(append(registered, extra...)); err != nil {
 		t.Fatal(err)
 	}
+	// The fixture answers in the v2 result format, whatever the package default is.
+	f.catalog = f.catalog.WithResultFormat(tools.ResultFormatV2)
 	return f
 }
 
@@ -124,8 +126,8 @@ func TestLazyTargetMismatchIsRefusedForARunAndForABatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, target := build()
 			single := runLazyOne(t, f, target)
-			if !strings.Contains(single, "lazy_target_mismatch") || !strings.Contains(single, target) {
-				t.Fatalf("a run = %s, want lazy_target_mismatch naming %s", single, target)
+			if code, _ := v2Error(t, single); code != "lazy_target_mismatch" {
+				t.Fatalf("a run = %s, want lazy_target_mismatch", single)
 			}
 			batch := runLazyBatch(t, f, target, target)
 			if strings.Count(batch, "lazy_target_mismatch") != 2 || strings.Contains(batch, "ran ") {
@@ -147,9 +149,9 @@ func TestLazyTargetMismatchOfOneItemLeavesTheOthersRunning(t *testing.T) {
 	if f.executions("extension.peek") != 2 || f.executions("mcp:docs:lookup") != 0 || f.executions("native.shadow") != 0 {
 		t.Fatalf("executions peek=%d lookup=%d shadow=%d, want 2, 0, 0:\n%s", f.executions("extension.peek"), f.executions("mcp:docs:lookup"), f.executions("native.shadow"), got)
 	}
-	sections := strings.Split(got, "\n\n--- run ")
-	if len(sections) != 3 || !strings.Contains(sections[0], "run 1 of 3: peek") || !strings.Contains(sections[1], "2 of 3: mcp:docs:lookup") || !strings.Contains(sections[1], "lazy_target_mismatch") || !strings.Contains(sections[2], "ran extension.peek") {
-		t.Fatalf("batch output out of order or wrong:\n%s", got)
+	requireInOrder(t, got, "== 1 peek\nran extension.peek", "== 2 mcp:docs:lookup\n", "lazy_target_mismatch", "== 3 peek\nran extension.peek")
+	if strings.Count(got, "lazy_target_mismatch") != 1 {
+		t.Fatalf("batch output wrong, want exactly the middle item refused:\n%s", got)
 	}
 }
 

@@ -33,7 +33,8 @@ func newReadImageRig(t *testing.T, settings sessionfs.NativeReadImageSettings, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &readImageRig{catalog: catalog, workspace: t.TempDir()}
+	// The rig answers in the v2 result format, whatever the package default is.
+	return &readImageRig{catalog: catalog.WithResultFormat(tools.ResultFormatV2), workspace: t.TempDir()}
 }
 
 func (r *readImageRig) write(t *testing.T, name string, data []byte) {
@@ -90,15 +91,15 @@ func requireImagePart(t *testing.T, output json.RawMessage) (string, []byte) {
 	return strings.TrimPrefix(header, "data:"), data
 }
 
-// requireReadImageRefused checks the output is a text result with the status and code.
-func requireReadImageRefused(t *testing.T, output json.RawMessage, status, code string) {
+// requireReadImageRefused checks the output is a text result whose v2 head carries the error code.
+func requireReadImageRefused(t *testing.T, output json.RawMessage, code string) {
 	t.Helper()
 	var text string
 	if err := json.Unmarshal(output, &text); err != nil {
 		t.Fatalf("a refusal must be a text result, got %s", output)
 	}
-	if !strings.Contains(text, status) || !strings.Contains(text, code) {
-		t.Fatalf("refusal %q lacks status %q or code %q", text, status, code)
+	if got, _ := v2Error(t, text); got != code {
+		t.Fatalf("refusal %q lacks code %q", text, code)
 	}
 }
 
@@ -128,7 +129,7 @@ func TestReadImageTypeComesFromTheBytesNotTheName(t *testing.T) {
 	if mime != "image/png" {
 		t.Fatalf("mime = %q", mime)
 	}
-	requireReadImageRefused(t, rig.call(t, `{"path":"fake.png"}`), "invalid_input", "unsupported_image")
+	requireReadImageRefused(t, rig.call(t, `{"path":"fake.png"}`), "unsupported_image")
 }
 
 func TestReadImageRefusesWhatIsNotAnImageFile(t *testing.T) {
@@ -136,15 +137,15 @@ func TestReadImageRefusesWhatIsNotAnImageFile(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(rig.workspace, "dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	requireReadImageRefused(t, rig.call(t, `{"path":"missing.png"}`), "not_found", "not_found")
-	requireReadImageRefused(t, rig.call(t, `{"path":"dir"}`), "invalid_input", "not_a_file")
+	requireReadImageRefused(t, rig.call(t, `{"path":"missing.png"}`), "not_found")
+	requireReadImageRefused(t, rig.call(t, `{"path":"dir"}`), "not_a_file")
 }
 
 func TestReadImageHonoursTheSizeLimit(t *testing.T) {
 	picture := testPNG(t, 16, 16)
 	rig := newReadImageRig(t, sessionfs.NativeReadImageSettings{MaxImageBytes: int64(len(picture)) - 1}, nil)
 	rig.write(t, "big.png", picture)
-	requireReadImageRefused(t, rig.call(t, `{"path":"big.png"}`), "invalid_input", "image_too_large")
+	requireReadImageRefused(t, rig.call(t, `{"path":"big.png"}`), "image_too_large")
 
 	exact := newReadImageRig(t, sessionfs.NativeReadImageSettings{MaxImageBytes: int64(len(picture))}, nil)
 	exact.write(t, "big.png", picture)
@@ -159,10 +160,7 @@ func TestReadImageUsesTheReadPathPolicy(t *testing.T) {
 	path := quoteJSON(filepath.Join(outside, "secret.png"))
 
 	closed := newReadImageRig(t, defaultReadImageSettings, nil)
-	var refused string
-	if err := json.Unmarshal(closed.call(t, `{"path":`+path+`}`), &refused); err != nil || !strings.Contains(refused, "forbidden") {
-		t.Fatalf("a path outside the workspace was not refused: %q (err=%v)", refused, err)
-	}
+	requireReadImageRefused(t, closed.call(t, `{"path":`+path+`}`), "path_outside_workspace")
 
 	policy := sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "allow", Path: outside}}}
 	open := newReadImageRig(t, sessionfs.NativeReadImageSettings{Policy: policy, MaxImageBytes: 1 << 20}, nil)
@@ -184,18 +182,15 @@ func TestReadImageOpensAStoredReference(t *testing.T) {
 		t.Fatal("the stored image came back different")
 	}
 	missing := "stored-image://" + strings.Repeat("0", 64) + ".png"
-	requireReadImageRefused(t, rig.call(t, `{"path":"`+missing+`"}`), "not_found", "image_not_found")
+	requireReadImageRefused(t, rig.call(t, `{"path":"`+missing+`"}`), "image_not_found")
 
 	off := newReadImageRig(t, defaultReadImageSettings, nil)
-	requireReadImageRefused(t, off.call(t, `{"path":"stored-image://`+names[0]+`"}`), "not_found", "image_not_found")
+	requireReadImageRefused(t, off.call(t, `{"path":"stored-image://`+names[0]+`"}`), "image_not_found")
 }
 
 func TestReadImageRequiresAPath(t *testing.T) {
 	rig := newReadImageRig(t, defaultReadImageSettings, nil)
-	var text string
-	if err := json.Unmarshal(rig.call(t, `{}`), &text); err != nil || !strings.Contains(text, "invalid_input") {
-		t.Fatalf("a call without a path = %q (err=%v)", text, err)
-	}
+	requireReadImageRefused(t, rig.call(t, `{}`), "validation_failed")
 }
 
 func TestReadImageToolIsReadOnlyAndDescribed(t *testing.T) {

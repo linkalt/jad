@@ -80,11 +80,12 @@ func TestExtensionProfileInfoManifestMatchesTheGoDefinition(t *testing.T) {
 
 func TestBuildCatalogLoadsProfileInfoFromTheSampleManifest(t *testing.T) {
 	catalog, _ := buildExtensionProfileCatalog(t, extensionProfileConfig(t, nil), nil)
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 	row, found := routeRow(catalog, "profile_info")
 	if !found || row.ID != extensionProfileInfoToolID || row.Source != "extension" || row.Lazy {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
-	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", profileInfoSummaryCall)); out != `{"path":"profile:demo/dev/coder","context_tokens":7}` {
+	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", profileInfoSummaryCall)); out != "{}\n"+`{"path":"profile:demo/dev/coder","context_tokens":7}` {
 		t.Fatalf("an eager call = %s", out)
 	}
 	// An argument the schema does not know is refused before the tool runs.

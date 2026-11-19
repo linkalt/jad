@@ -305,6 +305,8 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// An explicit v1-envelope case: pinned to v1 until P5 retires the v1 header status.
+		catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
 		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
 
 		// v1: status equals v1 header ("forbidden"), result_meta present.
@@ -415,6 +417,8 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// An explicit v1-envelope case: pinned to v1 until P5 retires the v1 header status.
+		catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
 		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
 
 		// 1) Writing tool: reaches result_meta and copies to outer sink.

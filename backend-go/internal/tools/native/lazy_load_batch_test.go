@@ -124,7 +124,8 @@ func newBatchFixture(t *testing.T, want, loadMax int, hooks sessionfs.HooksSetti
 	if err != nil {
 		t.Fatal(err)
 	}
-	return batchFixture{catalog: catalog, probe: probe, loadMax: loadMax}
+	// The fixture answers in the v2 result format, whatever the package default is.
+	return batchFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), probe: probe, loadMax: loadMax}
 }
 
 func runsArguments(items ...string) string {
@@ -198,10 +199,10 @@ func TestLoadToolRunsReturnsEveryOutputInTheOrderSent(t *testing.T) {
 	}
 	text := outputText(t, output)
 	requireInOrder(t, text,
-		"--- run 1 of 4: writer ---\nout-writer",
-		"--- run 2 of 4: peek ---\nout-peek",
-		"--- run 3 of 4: peek2 ---\nout-peek2",
-		"--- run 4 of 4: peek ---\nout-peek")
+		"== 1 writer\nout-writer",
+		"== 2 peek\nout-peek",
+		"== 3 peek2\nout-peek2",
+		"== 4 peek\nout-peek")
 	if strings.Join(f.probe.started, ",") != "writer,peek,peek2,peek" {
 		t.Errorf("without a share of the bound the items ran in this order: %v, want the order sent", f.probe.started)
 	}
@@ -218,12 +219,12 @@ func TestLoadToolRunsKeepsContentArraysAndImagesByteForByte(t *testing.T) {
 		t.Fatalf("a batch with an image must answer a content array: %v\n%s", err, output)
 	}
 	want := []string{
-		`{"type":"input_text","text":"--- run 1 of 3: peek ---"}`,
+		`{"type":"input_text","text":"== 1 peek"}`,
 		`{"type":"input_text","text":"out-peek"}`,
-		`{"type":"input_text","text":"--- run 2 of 3: mcp:docs:lookup ---"}`,
+		`{"type":"input_text","text":"== 2 mcp:docs:lookup"}`,
 		`{"type":"input_text","text":"found x"}`,
 		`{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"auto"}`,
-		`{"type":"input_text","text":"--- run 3 of 3: ` + lookupName + ` ---"}`,
+		`{"type":"input_text","text":"== 3 ` + lookupName + `"}`,
 		`{"type":"input_text","text":"found y"}`,
 		`{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"auto"}`,
 	}
@@ -239,23 +240,23 @@ func TestLoadToolRunsKeepsContentArraysAndImagesByteForByte(t *testing.T) {
 
 func TestLoadToolRunsOneFailingItemDoesNotStopTheOthers(t *testing.T) {
 	f := newBatchFixture(t, 0, 16, sessionfs.HooksSettings{})
-	_, output := callEnvelope(t, f.catalog, "load_tool", runsArguments(
+	callID, output := callEnvelope(t, f.catalog, "load_tool", runsArguments(
 		runItem("nothing"), runItem("*"), runItem("read"), runItem("load_tool"),
 		`{"run":"mcp:docs:lookup"}`, runItem("boom"), runItem("peek")), tools.ExecutionContext{})
 	text := outputText(t, output)
 	requireInOrder(t, text,
-		"--- run 1 of 7: nothing ---", "unknown_lazy_tool",
-		"--- run 2 of 7: * ---", "not the pattern *",
-		"--- run 3 of 7: read ---", "unknown_lazy_tool",
-		"--- run 4 of 7: load_tool ---", "unknown_lazy_tool",
-		"--- run 5 of 7: mcp:docs:lookup ---", "Invalid arguments for "+lookupName, "validation_failed",
-		"--- run 6 of 7: boom ---", "tool_execution_failed",
-		"--- run 7 of 7: peek ---", "out-peek")
+		"== 1 nothing", `{"error":"unknown_lazy_tool"}`,
+		"== 2 *", `"error":"invalid_input"`, "not the pattern *",
+		"== 3 read", `{"error":"unknown_lazy_tool"}`,
+		"== 4 load_tool", `{"error":"unknown_lazy_tool"}`,
+		"== 5 mcp:docs:lookup", `"error":"validation_failed"`, "word: missing",
+		"== 6 boom", `"error":"internal"`,
+		"== 7 peek", "out-peek")
 	if strings.Contains(text, "private details") {
 		t.Errorf("a panic's details reached the model:\n%s", text)
 	}
-	if got := strings.Count(text, "outer-1"); got < 5 {
-		t.Errorf("error results carry the outer call_id %d times, want one per failed item", got)
+	if callID != "outer-1" {
+		t.Errorf("call_id = %q, want the outer call's", callID)
 	}
 }
 
@@ -263,8 +264,8 @@ func TestLoadToolRunsIsBoundedByLazyLoadMaxAndRunsNothingOverIt(t *testing.T) {
 	f := newBatchFixture(t, 0, 3, sessionfs.HooksSettings{})
 	_, output := callEnvelope(t, f.catalog, "load_tool", runsArguments(runItem("peek"), runItem("peek"), runItem("peek"), runItem("peek")), tools.ExecutionContext{})
 	text := outputText(t, output)
-	if !strings.Contains(text, "batch_too_large") || !strings.Contains(text, "lists 4 tools, the limit is 3 (tools.lazy_load_max)") || !strings.Contains(text, "nothing was run") {
-		t.Fatalf("over the limit = %s", text)
+	if code, msg := v2Error(t, text); code != "batch_too_large" || msg != "requested 4, limit 3" {
+		t.Fatalf("over the limit = %s, want batch_too_large: requested 4, limit 3", text)
 	}
 	if len(f.probe.started) != 0 {
 		t.Fatalf("a refused batch ran %v", f.probe.started)
@@ -277,18 +278,20 @@ func TestLoadToolRunsIsBoundedByLazyLoadMaxAndRunsNothingOverIt(t *testing.T) {
 
 func TestLoadToolRunsCannotBeCombinedAndRunsNothingWhenMalformed(t *testing.T) {
 	f := newBatchFixture(t, 0, 16, sessionfs.HooksSettings{})
-	for name, arguments := range map[string]string{
-		"with run":         `{"runs":[{"run":"peek"}],"run":"peek"}`,
-		"with names":       `{"runs":[{"run":"peek"}],"names":["peek"]}`,
-		"with arguments":   `{"runs":[{"run":"peek"}],"arguments":{}}`,
-		"empty list":       `{"runs":[]}`,
-		"item without run": `{"runs":[{"arguments":{}},{"run":"peek"}]}`,
-		"extra key":        `{"runs":[{"run":"peek","name":"x"}]}`,
-		"not a list":       `{"runs":"peek"}`,
+	// A combined call fails in the tool (invalid_input); a malformed list fails the schema first
+	// (validation_failed).
+	for name, tc := range map[string]struct{ arguments, code string }{
+		"with run":         {`{"runs":[{"run":"peek"}],"run":"peek"}`, "invalid_input"},
+		"with names":       {`{"runs":[{"run":"peek"}],"names":["peek"]}`, "invalid_input"},
+		"with arguments":   {`{"runs":[{"run":"peek"}],"arguments":{}}`, "invalid_input"},
+		"empty list":       {`{"runs":[]}`, "validation_failed"},
+		"item without run": {`{"runs":[{"arguments":{}},{"run":"peek"}]}`, "validation_failed"},
+		"extra key":        {`{"runs":[{"run":"peek","name":"x"}]}`, "validation_failed"},
+		"not a list":       {`{"runs":"peek"}`, "validation_failed"},
 	} {
-		_, output := callEnvelope(t, f.catalog, "load_tool", arguments, tools.ExecutionContext{})
-		if text := outputText(t, output); !strings.Contains(text, "invalid_input") {
-			t.Errorf("%s: %s, want invalid_input", name, text)
+		_, output := callEnvelope(t, f.catalog, "load_tool", tc.arguments, tools.ExecutionContext{})
+		if code, _ := v2Error(t, outputText(t, output)); code != tc.code {
+			t.Errorf("%s: %s, want %s", name, outputText(t, output), tc.code)
 		}
 	}
 	if len(f.probe.started) != 0 {
@@ -305,7 +308,7 @@ func TestLoadToolRunsRunsReadOnlyItemsInParallelAndKeepsTheOrder(t *testing.T) {
 	if f.probe.timedOut || f.probe.maxActive != 3 {
 		t.Fatalf("the three read-only items did not run together (max in flight %d, timed out %v)", f.probe.maxActive, f.probe.timedOut)
 	}
-	requireInOrder(t, outputText(t, output), "--- run 1 of 3: peek3 ---\nout-peek3", "--- run 2 of 3: peek ---\nout-peek", "--- run 3 of 3: peek2 ---\nout-peek2")
+	requireInOrder(t, outputText(t, output), "== 1 peek3\nout-peek3", "== 2 peek\nout-peek", "== 3 peek2\nout-peek2")
 }
 
 func TestLoadToolRunsGrantedOneSlotRunsOneAtATimeInOrder(t *testing.T) {
@@ -455,7 +458,7 @@ func TestLoadToolRunsFiftyItemsKeepTheirOrderUnderParallelism(t *testing.T) {
 	text := outputText(t, output)
 	at := 0
 	for index := 0; index < 50; index++ {
-		heading := "--- run " + strconv.Itoa(index+1) + " of 50: " + []string{"peek", "peek2", "peek3"}[index%3] + " ---"
+		heading := "== " + strconv.Itoa(index+1) + " " + []string{"peek", "peek2", "peek3"}[index%3] + "\nout-" + []string{"peek", "peek2", "peek3"}[index%3]
 		found := strings.Index(text[at:], heading)
 		if found < 0 {
 			t.Fatalf("heading %d is missing or out of order", index+1)

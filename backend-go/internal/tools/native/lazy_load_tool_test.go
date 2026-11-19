@@ -140,8 +140,8 @@ func TestLoadToolRefusesABatchOverTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// "*" selects read and grep; the limit of 1 counts both, so the batch is refused.
-	output := runLoadTool(t, tool, map[string]any{"names": []any{"*"}}, tools.ExecutionContext{CallID: "call-1"})
-	if !strings.Contains(output, "matched 2 lazy tools, the limit is 1 (tools.lazy_load_max)") || !strings.Contains(output, "batch_too_large") {
+	output := runLoadTool(t, tool, map[string]any{"names": []any{"*"}}, tools.ExecutionContext{CallID: "call-1", ResultFormat: tools.ResultFormatV2})
+	if code, msg := v2Error(t, output); code != "batch_too_large" || msg != "matched 2, limit 1" {
 		t.Fatalf("output = %s, want the limit refusal", output)
 	}
 }

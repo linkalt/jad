@@ -43,7 +43,8 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 	if err != nil {
 		t.Fatalf("BuildCatalogWith(%s): %v", name, err)
 	}
-	return catalog
+	// The catalog answers in the v2 result format, whatever the package default is.
+	return catalog.WithResultFormat(tools.ResultFormatV2)
 }
 
 // A native tool is never lazy, the late-built profile_message and subagent
@@ -68,8 +69,8 @@ func TestLateNativeToolIsNeverLazy(t *testing.T) {
 			if direct := executeNamedCall(t, catalog, name, args); strings.Contains(direct, "lazy_tool_not_loaded") || strings.Contains(direct, "is lazy") {
 				t.Fatalf("a direct call of the native tool %s was refused as lazy: %s", name, direct)
 			}
-			if via := executeThroughLoadTool(t, catalog, name, args); !strings.Contains(via, "is not a lazy tool of this profile") {
-				t.Fatalf("load_tool run of the native tool %s: want %q, got %s", name, "is not a lazy tool of this profile", via)
+			if via := executeThroughLoadTool(t, catalog, name, args); !strings.Contains(via, "unknown_lazy_tool") {
+				t.Fatalf("load_tool run of the native tool %s: want %q, got %s", name, "unknown_lazy_tool", via)
 			}
 		})
 	}

@@ -127,6 +127,8 @@ func TestWithShellChangeScanExecuteResult(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCatalog() error = %v", err)
 		}
+		// The v1 half is an explicit v1-envelope case: pinned to v1 until P5 retires it.
+		catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
 		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
 
 		rootExec := t.TempDir()
@@ -183,6 +185,8 @@ func TestWithShellChangeScanExecuteResult(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCatalog() error = %v", err)
 		}
+		// The v1 half is an explicit v1-envelope case: pinned to v1 until P5 retires it.
+		catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
 		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
 
 		seed := func(dir string) {
@@ -320,6 +324,8 @@ func TestWithPostEditHooksExecuteResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
+	// The v1 half is an explicit v1-envelope case: pinned to v1 until P5 retires it.
+	catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
 	catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
 
 	rawLegacyV1, err := catV1.ExecuteFunctionCall(context.Background(), makeCallJSON(t, "c-pe", "pe_exec", `{}`), tools.ExecutionContext{WorkspaceRoot: t.TempDir()})
@@ -412,6 +418,8 @@ func TestWithToolEventHooksBlockingPreToolAllExecutors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCatalog() error = %v", err)
 	}
+	// The v1 half is an explicit v1-envelope case: pinned to v1 until P5 retires it.
+	catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
 	catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
 
 	wantMeta := tools.ToolMeta{V: 1, OK: false, Code: "blocked_by_hook", Status: tools.StatusBlocked}
@@ -547,6 +555,8 @@ func TestWithToolEventHooksPostToolAndReports(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCatalog() error = %v", err)
 		}
+		// The v1 half is an explicit v1-envelope case: pinned to v1 until P5 retires it.
+		catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
 		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
 
 		// v2

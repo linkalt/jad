@@ -17,9 +17,18 @@ import (
 // AgentDepth 0: it is a session's own run, so resume, compact and reset, the transcript default
 // and the background writer place still see depth 0. The run caps go by its run tree node (T-007).
 
-// chainCall runs one subagent call with execution and returns its output.
+// admissionOutcomeV2 is admissionOutcome for a v2 result: the head's error key marks a refusal.
+func admissionOutcomeV2(m *SubagentManager, before admissionSeed, out string) string {
+	if strings.HasPrefix(out, `{"error":`) {
+		return out
+	}
+	return admissionOutcome(m, before, out)
+}
+
+// chainCall runs one subagent call with execution under the v2 result format and returns its output.
 func chainCall(t *testing.T, catalog *tools.Catalog, execution tools.ExecutionContext, arguments string) string {
 	t.Helper()
+	execution.ResultFormat = tools.ResultFormatV2
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_a", "name": "subagent", "arguments": arguments})
 	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, execution)
 	if err != nil {
@@ -53,20 +62,20 @@ func TestAChildIsOneBelowItsCallersChainDepth(t *testing.T) {
 		catalog, _, _ := nestingFixture(t, nestingSettings(nestingAgent("boss", "read", "subagent"), nestingAgent("leaf", "read")), map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				saw = request.Execution
-				nested = childCall(t, ctx, request, "subagent", `{"task":"go on","agent":"leaf"}`)
+				nested = childCallV2(t, ctx, request, "subagent", `{"task":"go on","agent":"leaf"}`)
 				return SubagentResult{Text: "boss done"}, nil
 			},
 			"leaf": func(context.Context, SubagentRequest) (SubagentResult, error) {
 				return SubagentResult{Text: "leaf"}, nil
 			},
 		})
-		if out := chainCall(t, catalog, chainExecution(tc.chainDepth), `{"task":"x","agent":"boss"}`); !strings.Contains(out, "Agent boss finished") {
+		if out := chainCall(t, catalog, chainExecution(tc.chainDepth), `{"task":"x","agent":"boss"}`); !strings.HasSuffix(out, "\nboss done") {
 			t.Fatalf("chain depth %d: %s", tc.chainDepth, out)
 		}
 		if saw.AgentDepth != 1 || saw.ChainDepth != tc.wantChain || saw.RootRun == "" || saw.RootRun != saw.ProcessOwner {
 			t.Errorf("chain depth %d: child AgentDepth %d ChainDepth %d RootRun %q owner %q; want 1, %d and its own id", tc.chainDepth, saw.AgentDepth, saw.ChainDepth, saw.RootRun, saw.ProcessOwner, tc.wantChain)
 		}
-		if nests := strings.Contains(nested, "Agent leaf finished"); nests != tc.wantNests || (!nests && !strings.Contains(nested, "unknown_tool")) {
+		if nests := strings.HasSuffix(nested, "\nleaf"); nests != tc.wantNests || (!nests && !strings.Contains(nested, "unknown_tool")) {
 			t.Errorf("chain depth %d: the child's own subagent call = %s, want nesting %v", tc.chainDepth, nested, tc.wantNests)
 		}
 	}
@@ -96,7 +105,7 @@ func TestAStartWithNoRunNodeIsGatedAndFailsFastButNotCapped(t *testing.T) {
 			},
 		})
 		tc.seed.apply(manager, testSessionKey)
-		out := admissionOutcome(manager, tc.seed, chainCall(t, catalog, chainExecution(tc.chainDepth), `{"task":"t","agent":"leaf","block_ms":0}`))
+		out := admissionOutcomeV2(manager, tc.seed, chainCall(t, catalog, chainExecution(tc.chainDepth), `{"task":"t","agent":"leaf","block_ms":0}`))
 		if !strings.Contains(out, tc.want) {
 			t.Errorf("%s: %s, want %s", tc.name, out, tc.want)
 		}
@@ -118,7 +127,7 @@ func TestAStartWithNoRunNodeIsGatedAndFailsFastButNotCapped(t *testing.T) {
 func TestARemoteStartFromAProfileTargetIsGatedOnItsChainDepth(t *testing.T) {
 	f := newRemoteSubagentFixture(t, peerGrant, func(s *sessionfs.NativeSubagentSettings) {
 		s.MaxDepth, s.MaxRunsPerRoot, s.MaxRunsPerSession = 2, 2, 3
-	})
+	}).v2()
 	atMax := remoteCaller
 	atMax.ChainDepth = 2
 	if out := f.start(t, remoteAgent, 0, atMax); !strings.Contains(out, "subagent_depth_exceeded") || len(f.peer.backend.subs) != 0 {
@@ -134,7 +143,7 @@ func TestARemoteStartFromAProfileTargetIsGatedOnItsChainDepth(t *testing.T) {
 	}
 	below := remoteCaller
 	below.ChainDepth = 1
-	if out := f.start(t, remoteAgent, 5000, below); !strings.Contains(out, "finished") || counted.Load() != 3 {
+	if out := f.start(t, remoteAgent, 5000, below); !strings.HasSuffix(out, "\nok") || counted.Load() != 3 {
 		t.Fatalf("a remote start below max_depth (session counted %d, seeded 3):\n%s", counted.Load(), out)
 	}
 }
@@ -166,7 +175,7 @@ func TestAProfileTargetDeepInAChainKeepsItsOwnRunActions(t *testing.T) {
 	catalog := catalogWithAsync(t, host, parent, subagent)
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	execution := chainExecution(1)
-	if out := chainCall(t, catalog, execution, `{"resume":"`+source+`","task":"more","block_ms":0}`); !strings.Contains(out, "resumed_from: "+source) {
+	if out := chainCall(t, catalog, execution, `{"resume":"`+source+`","task":"more","block_ms":0}`); v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("a profile target at chain depth 1 could not resume a run of its session:\n%s", out)
 	}
 }

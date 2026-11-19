@@ -587,7 +587,7 @@ func TestNormalizeLoadToolArguments(t *testing.T) {
 	}
 	for _, key := range []string{"items", "runs"} {
 		_, output := callEnvelope(t, f.catalog, "load_tool", `{"`+key+`":[{"run":"writer"},{"run":"peek"}]}`, tools.ExecutionContext{})
-		requireInOrder(t, outputText(t, output), "--- run 1 of 2: writer ---\nout-writer", "--- run 2 of 2: peek ---\nout-peek")
+		requireInOrder(t, outputText(t, output), "== 1 writer\nout-writer", "== 2 peek\nout-peek")
 	}
 	// A direct call that was not normalized still runs runs, and refuses both together.
 	if targets, ok := loadToolDelegateRuns(map[string]any{"runs": []any{map[string]any{"run": "peek"}}}); !ok || len(targets) != 1 {

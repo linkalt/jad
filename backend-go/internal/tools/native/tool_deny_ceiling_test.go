@@ -55,7 +55,8 @@ func newDenyFixture(t *testing.T, settings sessionfs.NativeSubagentSettings, beh
 	if err != nil {
 		t.Fatal(err)
 	}
-	return denyFixture{catalog: catalog, root: root, grepRan: grepRan}
+	// The fixture answers in the v2 result format, whatever the package default is.
+	return denyFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), root: root, grepRan: grepRan}
 }
 
 // call runs one call of the session's own run, whose tools.deny entries are deny.
@@ -88,11 +89,11 @@ func TestToolSmithScriptOfAChildCannotRunAToolItsAgentDenies(t *testing.T) {
 	f := newDenyFixture(t, nestingSettings(scripter), map[string]nestedBehaviour{
 		"scripter": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 			childTools = strings.Join(toolNames(request.Tools), ",")
-			script = childCall(t, ctx, request, "tool_smith", grepScript)
+			script = childCallV2(t, ctx, request, "tool_smith", grepScript)
 			return SubagentResult{Text: "done"}, nil
 		},
 	})
-	if out := f.call(t, "subagent", `{"task":"x","agent":"scripter"}`); !strings.Contains(out, "Agent scripter finished") {
+	if out := f.call(t, "subagent", `{"task":"x","agent":"scripter"}`); !strings.HasSuffix(out, "\ndone") {
 		t.Fatalf("subagent: %s", out)
 	}
 	if strings.Contains(","+childTools+",", ",grep,") {
@@ -191,8 +192,8 @@ func TestSubagentChildIsNarrowedByTheCallersDenyForThatCallOnly(t *testing.T) {
 // A deny that covers every tool of the child leaves it text-only: it still runs.
 func TestSubagentChildDeniedEveryToolRunsTextOnly(t *testing.T) {
 	launcher := &fakeLauncher{}
-	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentWithTools("reader", "read")), launcher, readOnlyTool("read"))
-	if out := subagentCallDenied(t, catalog, `{"task":"x"}`, "read"); !strings.Contains(out, "finished") {
+	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentWithTools("reader", "read")), launcher, readOnlyTool("read"))
+	if out := subagentCallDenied(t, catalog, `{"task":"x"}`, "read"); v2HeadOf(t, out)["error"] != nil || !strings.HasPrefix(out, `{"run":"sub_`) {
 		t.Fatalf("subagent: %s", out)
 	}
 	if got := toolNames(launcher.requests[0].Tools); len(got) != 0 {
@@ -207,9 +208,9 @@ func TestIntermediateAgentDenyNarrowsItsChildren(t *testing.T) {
 	boss.DenyTools = []string{"grep"}
 	var leafTools []string
 	var leafDeny []string
-	catalog, _, _ := nestingFixture(t, nestingSettings(boss, agentNamed("leaf")), map[string]nestedBehaviour{
+	catalog, _, _ := nestingFixtureV2(t, nestingSettings(boss, agentNamed("leaf")), map[string]nestedBehaviour{
 		"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-			if out := childCall(t, ctx, request, "subagent", `{"task":"y","agent":"leaf"}`); !strings.Contains(out, "Agent leaf finished") {
+			if out := childCallV2(t, ctx, request, "subagent", `{"task":"y","agent":"leaf"}`); !strings.HasSuffix(out, "\nleaf") {
 				t.Errorf("boss's child: %s", out)
 			}
 			return SubagentResult{Text: "boss done"}, nil
@@ -219,13 +220,13 @@ func TestIntermediateAgentDenyNarrowsItsChildren(t *testing.T) {
 			return SubagentResult{Text: "leaf"}, nil
 		},
 	})
-	if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.Contains(out, "Agent boss finished") {
+	if out := subagentCall(t, catalog, `{"task":"x","agent":"boss"}`); !strings.HasSuffix(out, "\nboss done") {
 		t.Fatalf("boss: %s", out)
 	}
 	if strings.Contains(strings.Join(leafTools, ","), "grep") || strings.Join(leafDeny, ",") != "grep" {
 		t.Fatalf("boss's leaf: tools %v, ceiling %v; want no grep and boss's deny", leafTools, leafDeny)
 	}
-	if out := subagentCall(t, catalog, `{"task":"x","agent":"leaf"}`); !strings.Contains(out, "Agent leaf finished") {
+	if out := subagentCall(t, catalog, `{"task":"x","agent":"leaf"}`); !strings.HasSuffix(out, "\nleaf") {
 		t.Fatalf("leaf: %s", out)
 	}
 	if !strings.Contains(strings.Join(leafTools, ","), "read") || len(leafDeny) != 0 {
@@ -324,18 +325,18 @@ func TestToolSmithScriptOfAChildIsBoundByItsAgentsAllowListOnly(t *testing.T) {
 	var script, freeScript string
 	f := newDenyFixture(t, nestingSettings(scripter, free), map[string]nestedBehaviour{
 		"scripter": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-			script = childCall(t, ctx, request, "tool_smith", `{"code":"const g = await tools.grep({}); const r = await tools.read({}); return g.status + ':' + g.summary + '|' + r.status;"}`)
-			if out := childCall(t, ctx, request, "subagent", `{"task":"y","agent":"free"}`); !strings.Contains(out, "Agent free finished") {
+			script = childCallV2(t, ctx, request, "tool_smith", `{"code":"const g = await tools.grep({}); const r = await tools.read({}); return g.status + ':' + g.summary + '|' + r.status;"}`)
+			if out := childCallV2(t, ctx, request, "subagent", `{"task":"y","agent":"free"}`); !strings.HasSuffix(out, "\nfree done") {
 				t.Errorf("scripter's child: %s", out)
 			}
 			return SubagentResult{Text: "done"}, nil
 		},
 		"free": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-			freeScript = childCall(t, ctx, request, "tool_smith", grepScript)
+			freeScript = childCallV2(t, ctx, request, "tool_smith", grepScript)
 			return SubagentResult{Text: "free done"}, nil
 		},
 	})
-	if out := f.call(t, "subagent", `{"task":"x","agent":"scripter"}`); !strings.Contains(out, "Agent scripter finished") {
+	if out := f.call(t, "subagent", `{"task":"x","agent":"scripter"}`); !strings.HasSuffix(out, "\ndone") {
 		t.Fatalf("subagent: %s", out)
 	}
 	if !strings.Contains(script, "invalid_input:tool grep not allowed; allowed: read|ok") {

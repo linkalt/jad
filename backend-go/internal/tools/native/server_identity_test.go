@@ -265,13 +265,19 @@ func TestSubagentCancelUnmanagedOwnerKeepsTheStopReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	catalog = catalog.WithResultFormat(tools.ResultFormatV2)
 
 	// A run without a handle keeps its call waiting, so the call runs beside the test.
 	done := make(chan string, 1)
 	go func() { done <- subagentCall(t, catalog, `{"task":"one"}`) }()
 	eventually(t, "the unmanaged run to be active", func() bool { return manager.CancelUnmanagedOwner(testSessionKey, "user_stop") > 0 })
-	if out := <-done; !strings.Contains(out, "stopped") || !strings.Contains(out, "user_stop") {
-		t.Fatalf("the stopped run does not say why it stopped:\n%s", out)
+	// The v2 text names the state; the reason is kept on the run, as a stopped handle keeps it.
+	out := <-done
+	head := v2HeadOf(t, out)
+	id, _ := head["run"].(string)
+	run := manager.byID(id)
+	if head["state"] != "stopped" || run == nil || run.view().reason != "user_stop" {
+		t.Fatalf("the stopped run does not say that it stopped, or why:\n%s", out)
 	}
 }
 

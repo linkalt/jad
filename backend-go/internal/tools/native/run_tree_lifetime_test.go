@@ -169,7 +169,7 @@ func TestAPanicInsideFinishGivesBackTheRunsNode(t *testing.T) {
 		t.Fatal("finish did not run the panic")
 	}
 	awaitNoLiveTreeRuns(t, manager, "panic inside finish")
-	if out := subagentCall(t, catalog, `{"task":"y"}`); !strings.Contains(out, "finished") {
+	if out := subagentCall(t, catalog, `{"task":"y"}`); !strings.HasSuffix(out, "\nok") {
 		t.Fatalf("a start after the panic: %s", out)
 	}
 	awaitNoLiveTreeRuns(t, manager, "the start after the panic")

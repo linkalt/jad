@@ -39,7 +39,7 @@ func TestReadImageStoredReferenceOverLimitIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	rig := newReadImageRig(t, sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20}, store)
-	requireReadImageRefused(t, rig.call(t, `{"path":"stored-image://`+names[0]+`"}`), "invalid_input", "image_too_large")
+	requireReadImageRefused(t, rig.call(t, `{"path":"stored-image://`+names[0]+`"}`), "image_too_large")
 }
 
 // A refused stored object is not read in full: a 64 MiB object over a 5 MiB limit costs a few

@@ -329,6 +329,8 @@ func TestSkillToolSchemaTakesOneOptionalNameOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A §13.1 pure-v1 file: the v1 refusal text stays asserted until it is retired in P5.
+	catalog = catalog.WithResultFormat(tools.ResultFormatV1)
 	for _, arguments := range []string{`{"name":"x","extra":true}`, `{"name":7}`} {
 		output := executeCatalogCall(t, catalog, "skill", arguments)
 		if !strings.Contains(output, `"status":"invalid_input"`) || !strings.Contains(output, `example_operation: {"name":"agent-tool-design-guidelines"}`) {

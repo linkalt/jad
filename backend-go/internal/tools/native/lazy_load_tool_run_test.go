@@ -83,7 +83,8 @@ func newRunnerFixture(t *testing.T, hooks sessionfs.HooksSettings) runnerFixture
 	if err != nil {
 		t.Fatal(err)
 	}
-	return runnerFixture{catalog: catalog, set: set, dir: dir, lookup: lookup}
+	// The fixture answers in the v2 result format, whatever the package default is.
+	return runnerFixture{catalog: catalog.WithResultFormat(tools.ResultFormatV2), set: set, dir: dir, lookup: lookup}
 }
 
 func mustSchema(t *testing.T, schema string) *tools.SchemaValidator {
@@ -156,8 +157,8 @@ func TestLoadToolRunReturnsTheTargetsOwnOutputThroughTheExecutingCatalog(t *test
 func TestLoadToolRunKeepsTheTargetsSchemaErrorAndTextResult(t *testing.T) {
 	f := newRunnerFixture(t, sessionfs.HooksSettings{})
 	_, invalid := callEnvelope(t, f.catalog, "load_tool", `{"run":"mcp:docs:lookup"}`, tools.ExecutionContext{})
-	if text := outputText(t, invalid); !strings.Contains(text, "invalid_input") || !strings.Contains(text, "validation_failed") || !strings.Contains(text, "Invalid arguments for "+lookupName) {
-		t.Fatalf("a run with arguments the target rejects = %s, want the target's own validation error", text)
+	if code, msg := v2Error(t, outputText(t, invalid)); code != "validation_failed" || !strings.Contains(msg, "word: missing") {
+		t.Fatalf("a run with arguments the target rejects = %s, want the target's own validation error", invalid)
 	}
 	if f.lookup.count != 0 {
 		t.Fatal("the target ran with arguments its schema rejects")
@@ -199,8 +200,10 @@ func TestLoadToolRunRefusesWhatIsNotOneExactLazyTool(t *testing.T) {
 func TestLazyToolDirectCallIsRefusedWithAPointerToLoadToolRun(t *testing.T) {
 	f := newRunnerFixture(t, sessionfs.HooksSettings{})
 	_, output := callEnvelope(t, f.catalog, "peek", `{}`, tools.ExecutionContext{})
-	if text := outputText(t, output); !strings.Contains(text, "lazy_tool_not_loaded") || !strings.Contains(text, "load_tool with run") {
-		t.Fatalf("a direct call = %s, want the refusal naming load_tool run", text)
+	text := outputText(t, output)
+	head := v2HeadOf(t, text)
+	if fix, _ := head["fix"].(map[string]any); head["error"] != "lazy_tool_not_loaded" || fix["use"] != "load_tool" {
+		t.Fatalf("a direct call = %s, want lazy_tool_not_loaded with fix.use load_tool", text)
 	}
 	_, output = callEnvelope(t, f.catalog, lookupName, `{"word":"x"}`, tools.ExecutionContext{})
 	if text := outputText(t, output); !strings.Contains(text, "lazy_tool_not_loaded") || f.lookup.count != 0 {
@@ -303,8 +306,8 @@ func TestLoadToolSeesOnlyWhatTheExecutingCatalogHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, output = callEnvelope(t, none, "load_tool", `{}`, tools.ExecutionContext{})
-	if outputText(t, output) != "No lazy tools." {
-		t.Errorf("list in a catalog with no lazy tool = %s", output)
+	if strings.TrimSpace(outputText(t, output)) != "{}" {
+		t.Errorf("list in a catalog with no lazy tool = %s, want the empty v2 head", output)
 	}
 }
 
