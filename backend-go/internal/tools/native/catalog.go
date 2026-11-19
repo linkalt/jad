@@ -85,7 +85,11 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 	// added to the catalog after the subagent tool, where it always was.
 	var profileMessageTool *tools.Tool
 	if config.NativeProfileMessage != nil && messenger != nil {
-		definition, err := requireOptionalPropertiesDefinition(config, definitions, "profile_message", profileMessageToolID, profileMessageInputSchema, profileMessageModelProperty, profileMessageSandboxProperty)
+		definition, err := requireOptionalPropertiesDefinition(config, definitions, "profile_message", profileMessageToolID, profileMessageInputSchema, profileMessageModelProperty, profileMessageSandboxProperty, profileMessageInputSchemaPreP3, profileMessageModelPropertyPreP3, profileMessageSandboxPropertyPreP3)
+		if err != nil {
+			return CatalogSections{}, err
+		}
+		definition, err = applyToolDescriptionParams(config, definition)
 		if err != nil {
 			return CatalogSections{}, err
 		}
@@ -101,12 +105,19 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s (profile %s): %v", config.SettingPath, config.Profile, err)}
 		}
 		tool.Definition.Description = definition.Description + profileMessageListText(*config.NativeProfileMessage, config.NativeProfileMessage.ShownTargets(targets), remoteNames) + sandboxChoiceText(config.NativeProfileMessage.SandboxChoices)
+		if tool.Definition.InputSchema, err = applyToolSchemaParams(config, definition.ID, tool.Definition.InputSchema); err != nil {
+			return CatalogSections{}, err
+		}
 		hooked := WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv)
 		profileMessageTool = &hooked
 	}
 	// Last, because a child gets the tools that are already enabled here.
 	if config.NativeSubagent != nil {
-		definition, err := requireOptionalPropertiesDefinition(config, definitions, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty)
+		definition, err := requireOptionalPropertiesDefinition(config, definitions, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty, subagentInputSchemaPreP3, subagentModelPropertyPreP3, subagentSandboxPropertyPreP3)
+		if err != nil {
+			return CatalogSections{}, err
+		}
+		definition, err = applyToolDescriptionParams(config, definition)
 		if err != nil {
 			return CatalogSections{}, err
 		}
@@ -137,6 +148,9 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		// of the manifest's text and not replaced by it. The tool's own description is the code's
 		// text plus the list, whose markers depend on which agents may run in the background.
 		tool.Definition.Description = definition.Description + strings.TrimPrefix(tool.Definition.Description, subagentDescription)
+		if tool.Definition.InputSchema, err = applyToolSchemaParams(config, definition.ID, tool.Definition.InputSchema); err != nil {
+			return CatalogSections{}, err
+		}
 		hooked := WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv)
 		sections.Subagent = &hooked
 	}
@@ -147,6 +161,10 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 	// lists nothing and runs nothing.
 	if config.NativeLoadTool != nil {
 		definition, err := requireNativeDefinition(config, definitions, "load_tool", loadToolID, loadToolInputSchema)
+		if err != nil {
+			return CatalogSections{}, err
+		}
+		definition, err = applyToolDescriptionParams(config, definition)
 		if err != nil {
 			return CatalogSections{}, err
 		}
@@ -271,11 +289,13 @@ func requireNativeDefinition(config sessionfs.SessionConfig, definitions map[str
 
 // requireExecDefinition is requireNativeDefinition for exec. A definition file may also hold
 // the schema exec had before read_only, or one with an earlier read_only text (before it said
-// a session may ignore it, or while tools.native.exec.read_only_calls existed); the model is then shown the current one, so a file copied from an older
-// version still loads and read_only is offered and described all the same.
+// a session may ignore it, or while tools.native.exec.read_only_calls existed), or the schema
+// exec had before its P3 rewrite (execInputSchemaPreP3); the model is then shown the current one,
+// so a file copied from an older version still loads and read_only is offered and described all
+// the same.
 func requireExecDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition) (tools.Definition, error) {
 	if definition, exists := definitions[execToolID]; exists && definition.Name == "exec" && definition.Source == "native" {
-		for _, older := range []json.RawMessage{execInputSchemaBeforeReadOnly, execInputSchemaPromiseOnly, execInputSchemaIgnorable} {
+		for _, older := range []json.RawMessage{execInputSchemaPreP3, execInputSchemaBeforeReadOnly, execInputSchemaPromiseOnly, execInputSchemaIgnorable} {
 			if matches, err := sameJSON(definition.InputSchema, older); err == nil && matches {
 				definition.InputSchema = append(json.RawMessage(nil), execInputSchema...)
 				return definition, nil
@@ -286,17 +306,20 @@ func requireExecDefinition(config sessionfs.SessionConfig, definitions map[strin
 }
 
 // requireTaskDefinition is requireNativeDefinition for task. A definition file may also hold
-// the schema task had before ops (taskInputSchemaV1); the model is then shown the current one,
-// and the current description when the file still has the old one, so a file copied from an
-// older version still loads and ops, offset, q and detail are offered all the same.
+// the schema task had before ops (taskInputSchemaV1) or before its P3 rewrite
+// (taskInputSchemaPreP3); the model is then shown the current one, and the current description
+// when the file still has the old one, so a file copied from an older version still loads and
+// ops, offset, q and detail are offered all the same.
 func requireTaskDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition) (tools.Definition, error) {
 	if definition, exists := definitions[taskToolID]; exists && definition.Name == "task" && definition.Source == "native" {
-		if matches, err := sameJSON(definition.InputSchema, taskInputSchemaV1); err == nil && matches {
-			definition.InputSchema = append(json.RawMessage(nil), taskInputSchema...)
-			if definition.Description == taskDescriptionV1 {
-				definition.Description = taskDescription
+		for _, older := range []json.RawMessage{taskInputSchemaV1, taskInputSchemaPreP3} {
+			if matches, err := sameJSON(definition.InputSchema, older); err == nil && matches {
+				definition.InputSchema = append(json.RawMessage(nil), taskInputSchema...)
+				if definition.Description == taskDescriptionV1 || definition.Description == taskDescriptionPreP3 {
+					definition.Description = taskDescription
+				}
+				return definition, nil
 			}
-			return definition, nil
 		}
 	}
 	return requireNativeDefinition(config, definitions, "task", taskToolID, taskInputSchema)
@@ -305,13 +328,22 @@ func requireTaskDefinition(config sessionfs.SessionConfig, definitions map[strin
 // requireOptionalPropertiesDefinition is requireNativeDefinition for a tool with optional
 // properties (model, then sandbox; optionalPropertiesSchema): the definition file may hold the
 // full schema, the schema without sandbox, or the schema without sandbox and model (the one
-// the tool had before either existed), so a file copied from an older version still loads.
+// the tool had before either existed), so a file copied from an older version still loads. The
+// same three forms of the frozen pre-P3 schema (preP3Schema, preP3Model, preP3Sandbox) are
+// accepted too, and the definition then carries the current schema.
 // The tool builds the schema the model sees itself, so the file's copy is only checked.
-func requireOptionalPropertiesDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition, name, id string, schema json.RawMessage, model, sandbox string) (tools.Definition, error) {
+func requireOptionalPropertiesDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition, name, id string, schema json.RawMessage, model, sandbox string, preP3Schema json.RawMessage, preP3Model, preP3Sandbox string) (tools.Definition, error) {
 	if definition, exists := definitions[id]; exists && definition.Name == name && definition.Source == "native" {
 		older := [][]optionalProperty{{{model, true}, {sandbox, false}}, {{model, false}, {sandbox, false}}}
 		for _, properties := range older {
 			if matches, err := sameJSON(definition.InputSchema, optionalPropertiesSchema(schema, properties)); err == nil && matches {
+				return definition, nil
+			}
+		}
+		frozen := [][]optionalProperty{{{preP3Model, true}, {preP3Sandbox, true}}, {{preP3Model, true}, {preP3Sandbox, false}}, {{preP3Model, false}, {preP3Sandbox, false}}}
+		for _, properties := range frozen {
+			if matches, err := sameJSON(definition.InputSchema, optionalPropertiesSchema(preP3Schema, properties)); err == nil && matches {
+				definition.InputSchema = append(json.RawMessage(nil), schema...)
 				return definition, nil
 			}
 		}

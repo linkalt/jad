@@ -37,6 +37,26 @@ var profileMessageInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
+// The PreP3 forms below are verbatim, frozen copies of the model and sandbox lines and of the
+// schema profile_message had before the P3 rewrite (block_ms as the wait argument). A tool
+// definition file copied from that version still loads (see requireOptionalPropertiesDefinition).
+const profileMessageModelPropertyPreP3 = `
+    "model":{"type":"string","description":"Model ID the profile answers this message with, optionally with @<effort>: one of the models that profile lists. Omit to use the profile's model default."},`
+
+const profileMessageSandboxPropertyPreP3 = `
+    "sandbox":{"type":"string","description":"Sandbox template the profile answers this message in: one of the sandboxes listed below. Omit to use the profile's own sandbox. It can only narrow that sandbox; one that would widen it is refused."},`
+
+var profileMessageInputSchemaPreP3 = json.RawMessage(`{
+  "type":"object",
+  "properties":{
+    "profile":{"type":"string","minLength":1,"description":"Profile to message: an available profile, or any address form listed in this tool's description."},
+    "message":{"type":"string","minLength":1,"description":"The message to send. The profile sees nothing of this conversation."},` + profileMessageModelPropertyPreP3 + profileMessageSandboxPropertyPreP3 + `
+    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the answer before an id is returned; collect it with the async tool."}
+  },
+  "required":["profile","message"],
+  "additionalProperties":false
+}`)
+
 var profileMessageExample = json.RawMessage(`{"profile":"reviewer","message":"Check the change in internal/app/resolver.go and list what is wrong."}`)
 
 // ErrProfileBusy is returned by a ProfileMessenger when the target profile is running.

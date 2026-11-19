@@ -28,6 +28,10 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 		if err != nil {
 			return nil, err
 		}
+		definition, err = applyToolDescriptionParams(config, definition)
+		if err != nil {
+			return nil, err
+		}
 		remotes, remoteNames, err := remoteDirectoryIn(config, "extension", "profile_info", config.ExtensionProfileInfo.Remotes, messenger)
 		if err != nil {
 			return nil, err
@@ -46,6 +50,10 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 		if err != nil {
 			return nil, err
 		}
+		definition, err = applyToolDescriptionParams(config, definition)
+		if err != nil {
+			return nil, err
+		}
 		tool, err := NewProfileActionTool(*config.ExtensionProfileAction, profiles, actions)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_action: %v", config.SettingPath, err)}
@@ -55,6 +63,10 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 	}
 	if config.ExtensionProfileEdit != nil {
 		definition, err := requireDefinition(config, definitions, "extension", "profile_edit", extensionProfileEditToolID, profileEditInputSchema)
+		if err != nil {
+			return nil, err
+		}
+		definition, err = applyToolDescriptionParams(config, definition)
 		if err != nil {
 			return nil, err
 		}

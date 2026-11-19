@@ -40,6 +40,31 @@ var taskInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
+// taskDescriptionPreP3 and taskInputSchemaPreP3 are the description and schema task had before the
+// P3 rewrite (ops and offset): verbatim, frozen copies. A tool definition file copied from that
+// version still loads (see requireTaskDefinition); the model is shown the current ones.
+const taskDescriptionPreP3 = "Create and maintain session tasks. Pass ops to run several actions in one call."
+
+var taskInputSchemaPreP3 = json.RawMessage(`{
+  "type":"object",
+  "properties":{
+    "action":{"type":"string","enum":["list","get","add","update","done","delete"],"description":"Inferred when omitted."},
+    "id":{"type":"string","description":"Task id, e.g. T-001."},
+    "title":{"type":"string","minLength":1},
+    "status":{"type":"string","enum":["todo","in-progress","blocked","done","all"],"description":"all is a list filter. List default: not done."},
+    "priority":{"type":"string","enum":["low","normal","high","urgent"],"description":"Default normal on add."},
+    "tags":{"type":"array","items":{"type":"string"},"description":"[] clears on update."},
+    "documents":{"type":"array","items":{"type":"string"},"description":"Planning-document paths; [] clears."},
+    "tag":{"type":"string","description":"List filter."},
+    "q":{"type":"string","description":"List: words found in title, tags or document paths."},
+    "limit":{"type":"integer","minimum":1},
+    "offset":{"type":"integer","minimum":0,"description":"List: skip this many."},
+    "detail":{"type":"boolean","description":"List: add document paths and update time."},
+    "ops":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
+  },
+  "additionalProperties":false
+}`)
+
 type taskAction string
 
 const (

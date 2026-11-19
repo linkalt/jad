@@ -275,6 +275,15 @@ func buildEarlyTools(ctx earlyBuildContext, entries []earlyTool, definitions map
 		if err != nil {
 			return nil, err
 		}
+		definition, err = applyToolDescriptionParams(ctx.config, definition)
+		if err != nil {
+			return nil, err
+		}
+		// The substituted text is the base a sandboxed child's description is built from
+		// (sandboxBaseDescriptions), before the sandbox sentence is appended.
+		if definitions != nil {
+			definitions[definition.ID] = definition
+		}
 		tool, err := entry.build(ctx)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", ctx.config.SettingPath, err)}

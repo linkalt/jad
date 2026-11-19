@@ -28,6 +28,10 @@ func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[s
 		if err != nil {
 			return nil, err
 		}
+		definition, err = applyToolDescriptionParams(config, definition)
+		if err != nil {
+			return nil, err
+		}
 		remotes, remoteNames, err := remoteDirectoryIn(config, "extension", "transcript", config.ExtensionTranscript.Remotes, messenger)
 		if err != nil {
 			return nil, err
@@ -43,6 +47,10 @@ func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[s
 	}
 	if config.ExtensionTranscripts != nil {
 		definition, err := requireDefinition(config, definitions, "extension", "transcripts", extensionTranscriptsToolID, transcriptsInputSchema)
+		if err != nil {
+			return nil, err
+		}
+		definition, err = applyToolDescriptionParams(config, definition)
 		if err != nil {
 			return nil, err
 		}

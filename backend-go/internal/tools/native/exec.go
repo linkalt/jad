@@ -50,12 +50,30 @@ var execInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
+// execInputSchemaPreP3 is the schema exec had before the P3 rewrite of its descriptions (block_ms
+// as the wait argument): a verbatim, frozen copy. A tool definition file copied from that version
+// still loads (see requireExecDefinition), and the three older schemas below derive from it, so
+// editing execInputSchema never changes what an old file is compared with.
+var execInputSchemaPreP3 = json.RawMessage(`{
+  "type":"object",
+  "properties":{
+    "lang":{"type":"string","minLength":1,"description":"Interpreter name, e.g. python, node, bash. Defaults to bash."},
+    "code":{"type":"string","minLength":1,"description":"Program source, run by the interpreter named by lang. A plain command is lang bash with the command as code."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"Only with no code: list the saved helpers whose name or description matches every filter, case-insensitive. A filter with * or ? is a wildcard pattern (read*, *file*); any other is a substring."},
+    "input":{"description":"Any JSON value, written to the program's standard input as one line of JSON. Without input, stdin is empty."},
+    "cwd":{"type":"string","minLength":1,"description":"Directory to run in, relative to the workspace root or absolute. Defaults to the workspace root."},
+    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result. If the program is still running an id is returned; collect it with the async tool."},
+    "read_only":{"type":"boolean","description":"Set true for a call that changes no file: searching, listing, printing files, git log, diff or status. Read-only calls of one response may run at the same time. The call runs in a sandbox where only the plan-mode writable paths (by default the temp folder) can be written; on a host where no such sandbox works, read_only does not count and the call runs in order. In plan mode every call runs in that sandbox, and where there is none plan mode refuses calls with code."}
+  },
+  "additionalProperties":false
+}`)
+
 // execReadOnlyProperty is the argument that marks an exec call as one that changes no file.
 const execReadOnlyProperty = "read_only"
 
 // execInputSchemaBeforeReadOnly is the schema exec had before read_only, which a tool
 // definition file written then still holds (see requireExecDefinition).
-var execInputSchemaBeforeReadOnly = schemaWithoutProperty(execInputSchema, execReadOnlyProperty)
+var execInputSchemaBeforeReadOnly = schemaWithoutProperty(execInputSchemaPreP3, execReadOnlyProperty)
 
 // execReadOnlyPromiseText is read_only's description before it said that a session may
 // ignore read_only (tools.native.exec.read_only_calls "sandboxed" with no sandbox).
@@ -63,7 +81,7 @@ const execReadOnlyPromiseText = "Set true for a call that changes no file: searc
 
 // execInputSchemaPromiseOnly is the schema with that description, which a tool definition
 // file written then still holds (see requireExecDefinition).
-var execInputSchemaPromiseOnly = schemaWithPropertyDescription(execInputSchema, execReadOnlyProperty, execReadOnlyPromiseText)
+var execInputSchemaPromiseOnly = schemaWithPropertyDescription(execInputSchemaPreP3, execReadOnlyProperty, execReadOnlyPromiseText)
 
 // execReadOnlyIgnorableText is read_only's description while tools.native.exec.read_only_calls
 // chose whether it counted without a sandbox (removed with D3).
@@ -71,7 +89,7 @@ const execReadOnlyIgnorableText = "Set true for a call that changes no file: sea
 
 // execInputSchemaIgnorable is the schema with that description, which a tool definition file
 // written then still holds (see requireExecDefinition).
-var execInputSchemaIgnorable = schemaWithPropertyDescription(execInputSchema, execReadOnlyProperty, execReadOnlyIgnorableText)
+var execInputSchemaIgnorable = schemaWithPropertyDescription(execInputSchemaPreP3, execReadOnlyProperty, execReadOnlyIgnorableText)
 
 const execDescription = "Call with no parameters (or only filters, e.g. read*) to list the saved helpers per language. Run inline code in an interpreter (python, node, bash, ...). Use it to compute, filter or combine data in one call; a plain command is lang bash with the command as code. Code calls the saved helpers of its own language through fn (fn.<name>(...) in python, node, ts, deno, ruby and lua; fn->name(...) in perl; $fn->name(...) in php; fn$name(...) in r; found when the call is made, so a helper the program just wrote works) or by a bare command name (bash); the listing shows exactly what to type and which member runs. php code is a file, so it starts with <?php. Helpers may also import each other. Another language's helper is run as a subprocess from the directory in $JAD_FUNCTIONS_DIR. Pass data as input: the program reads it from stdin as JSON. Print the answer to stdout; for a short structured answer write to the file named by $JAD_RESULT to see it ahead of the raw output. The file named by $JAD_CONTEXT_FILE is a JSON manifest of the profile or subagent that owns this call (its config files, model, tools and prompt) and of every JAD_* variable. It waits up to block_ms; if the program is still running you get an id and it keeps going: use the async tool to wait for, list, inspect or stop it."
 
