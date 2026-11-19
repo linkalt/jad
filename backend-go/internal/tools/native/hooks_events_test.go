@@ -273,7 +273,7 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		return payload, rawMap
 	}
 
-	t.Run("ExecuteResult under v1 and v2", func(t *testing.T) {
+	t.Run("ExecuteResult under v2", func(t *testing.T) {
 		root := t.TempDir()
 		postPath := filepath.Join(root, "post.json")
 		settings := eventSettings(nil, []sessionfs.ToolEventHook{quietEventHook("audit", "*", `cat > `+postPath)})
@@ -281,13 +281,7 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 		resTool := tools.Tool{
 			Definition: tools.Definition{ID: "res_ok", Source: "native", Name: "res_ok"},
 			Validator:  validator,
-			ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
-				opts := tools.ResultOptions{
-					ID:      execution.CallID,
-					Status:  tools.StatusForbidden,
-					Summary: "denied",
-					Content: &tools.Content{Text: "body-text"},
-				}
+			ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
 				return tools.Result{
 					Error: "forbidden",
 					Body:  "body-text",
@@ -297,29 +291,14 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 						Code:   "forbidden",
 						Status: tools.StatusError,
 					},
-					V1: &opts,
 				}, nil
 			},
 		}
-		catV1, err := tools.NewCatalog([]tools.Tool{WithToolEventHooks(resTool, settings, "")})
+		catV2, err := tools.NewCatalog([]tools.Tool{WithToolEventHooks(resTool, settings, "")})
 		if err != nil {
 			t.Fatal(err)
 		}
-		// An explicit v1-envelope case: pinned to v1 until P5 retires the v1 header status.
-		catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
-		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
-
-		// v1: status equals v1 header ("forbidden"), result_meta present.
-		if _, _, err := catV1.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c1", "res_ok", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
-			t.Fatal(err)
-		}
-		pV1, _ := readStdinJSON(t, postPath)
-		if pV1.Status != "forbidden" {
-			t.Fatalf("v1 post_tool status = %q, want forbidden (v1 header)", pV1.Status)
-		}
-		if pV1.ResultMeta == nil || pV1.ResultMeta.V != 1 || pV1.ResultMeta.OK || pV1.ResultMeta.Code != "forbidden" || pV1.ResultMeta.Status != tools.StatusError {
-			t.Fatalf("v1 result_meta = %+v", pV1.ResultMeta)
-		}
+		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		// v2: status comes from meta ("error"), result_meta present.
 		if _, _, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c2", "res_ok", `{}`), tools.ExecutionContext{WorkspaceRoot: root}); err != nil {
@@ -413,13 +392,11 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 			},
 		}
 
-		catV1, err := tools.NewCatalog(WithToolEventHooksAll([]tools.Tool{writingTool, silentTool}, settings, ""))
+		catV2, err := tools.NewCatalog(WithToolEventHooksAll([]tools.Tool{writingTool, silentTool}, settings, ""))
 		if err != nil {
 			t.Fatal(err)
 		}
-		// An explicit v1-envelope case: pinned to v1 until P5 retires the v1 header status.
-		catV1 = catV1.WithResultFormat(tools.ResultFormatV1)
-		catV2 := catV1.WithResultFormat(tools.ResultFormatV2)
+		catV2 = catV2.WithResultFormat(tools.ResultFormatV2)
 
 		// 1) Writing tool: reaches result_meta and copies to outer sink.
 		outerMeta, err := func() (*tools.ToolMeta, error) {
@@ -437,29 +414,21 @@ func TestToolEventHooksPostToolResultMetaAndFormatAwareStatus(t *testing.T) {
 			t.Fatalf("writing ExecuteOutput payload = %+v", pWrite)
 		}
 
-		// 2) Silent tool under v1 and v2: no result_meta, status absent, outer sink holds catalog default.
-		for _, tc := range []struct {
-			name string
-			cat  *tools.Catalog
-		}{
-			{"v1", catV1},
-			{"v2", catV2},
-		} {
-			_ = os.Remove(postPath)
-			_, meta, err := tc.cat.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-s-"+tc.name, "silent", `{}`), tools.ExecutionContext{WorkspaceRoot: root})
-			if err != nil {
-				t.Fatalf("%s error = %v", tc.name, err)
-			}
-			if meta == nil || meta.V != 1 || !meta.OK || meta.Status != tools.StatusOK {
-				t.Fatalf("%s outer meta = %+v, want catalog default OK", tc.name, meta)
-			}
-			_, rawMap := readStdinJSON(t, postPath)
-			if _, has := rawMap["result_meta"]; has {
-				t.Fatalf("%s unexpected result_meta in %v", tc.name, rawMap)
-			}
-			if _, has := rawMap["status"]; has {
-				t.Fatalf("%s unexpected status in %v", tc.name, rawMap)
-			}
+		// 2) Silent tool under v2: no result_meta, status absent, outer sink holds catalog default.
+		_ = os.Remove(postPath)
+		_, meta, err := catV2.ExecuteFunctionCallWithMeta(context.Background(), makeCallJSON(t, "c-s-v2", "silent", `{}`), tools.ExecutionContext{WorkspaceRoot: root})
+		if err != nil {
+			t.Fatalf("v2 error = %v", err)
+		}
+		if meta == nil || meta.V != 1 || !meta.OK || meta.Status != tools.StatusOK {
+			t.Fatalf("v2 outer meta = %+v, want catalog default OK", meta)
+		}
+		_, rawMap := readStdinJSON(t, postPath)
+		if _, has := rawMap["result_meta"]; has {
+			t.Fatalf("v2 unexpected result_meta in %v", rawMap)
+		}
+		if _, has := rawMap["status"]; has {
+			t.Fatalf("v2 unexpected status in %v", rawMap)
 		}
 	})
 

@@ -603,6 +603,11 @@ func isZeroHeadValue(value any) bool {
 	}
 }
 
+// AppendNotes appends non-empty notes to body with blank-line separation matching v2 rendering.
+func AppendNotes(body string, notes ...string) string {
+	return joinBodyAndNotes(body, notes)
+}
+
 func joinBodyAndNotes(body string, notes []string) string {
 	if len(notes) == 0 {
 		return body

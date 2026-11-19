@@ -74,7 +74,6 @@ func WithPostEditHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEnv
 				return res, nil
 			}
 			res.Notes = append(res.Notes, report)
-			res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: report})
 			return res, nil
 		}
 	}

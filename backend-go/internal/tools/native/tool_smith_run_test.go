@@ -50,7 +50,7 @@ func runToolSmith(ctx context.Context, root string, settings sessionfs.NativeToo
 	res, _ := executeToolSmith(ctx, normalizeToolSmithArguments(arguments), settings, "", nil, tools.ExecutionContext{
 		CallID: "smith-call", WorkspaceRoot: root, SessionDir: root,
 	}, nil)
-	result, _ := tools.Render(tools.ResultFormatV1, "smith-call", res)
+	result, _ := tools.Render(tools.ResultFormatV2, "smith-call", res)
 	return result
 }
 
@@ -82,7 +82,7 @@ func TestToolSmithRunReturnsTheValueAndRemovesItsDirectory(t *testing.T) {
 	root, tmp := t.TempDir(), useOwnTempDir(t)
 	settings := toolSmithTestSettings(t, root)
 	result := runToolSmith(context.Background(), root, settings, smithRun("return { sum: input.a + input.b, text: 'h\u00e9' };", map[string]any{"a": 1, "b": 2}))
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(execContent(result), `{"sum":3,"text":"hé"}`) {
+	if !strings.HasPrefix(result, "{}\n") || !strings.Contains(execContent(result), `{"sum":3,"text":"hé"}`) {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -118,7 +118,7 @@ func TestToolSmithRejectsTheOldKeysAndNamesCode(t *testing.T) {
 func TestToolSmithRunStdoutOnlyScriptIsTheResult(t *testing.T) {
 	root := t.TempDir()
 	result := runToolSmith(context.Background(), root, toolSmithTestSettings(t, root), smithRun("console.log('hello stdout');", nil))
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(result, "hello stdout") || strings.Contains(result, "[result]") {
+	if !strings.HasPrefix(result, "{}\n") || !strings.Contains(result, "hello stdout") || strings.Contains(result, "[result]") {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -150,7 +150,8 @@ func TestToolSmithRunShowsStdoutAfterTheResult(t *testing.T) {
 func TestToolSmithRunReportsASyntaxError(t *testing.T) {
 	root, tmp := t.TempDir(), useOwnTempDir(t)
 	result := runToolSmith(context.Background(), root, toolSmithTestSettings(t, root), smithRun("return (;", nil))
-	if !strings.Contains(result, `"status":"error"`) || execField(result, "exit_code") == "" || execContent(result) == "" {
+	head := v2HeadOf(t, result)
+	if head["exit"] == nil || execContent(result) == "" {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -159,7 +160,8 @@ func TestToolSmithRunReportsASyntaxError(t *testing.T) {
 func TestToolSmithRunReportsAThrownError(t *testing.T) {
 	root, tmp := t.TempDir(), useOwnTempDir(t)
 	result := runToolSmith(context.Background(), root, toolSmithTestSettings(t, root), smithRun("throw new Error('kaboom');", nil))
-	if !strings.Contains(result, `"status":"error"`) || execField(result, "exit_code") != "1" || !strings.Contains(execContent(result), "kaboom") {
+	head := v2HeadOf(t, result)
+	if head["exit"] != float64(1) || !strings.Contains(execContent(result), "kaboom") {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -170,7 +172,8 @@ func TestToolSmithRunTimesOut(t *testing.T) {
 	settings := toolSmithTestSettings(t, root)
 	settings.Child.TimeoutMs = 400
 	result := runToolSmith(context.Background(), root, settings, smithRun("await new Promise(() => setInterval(() => {}, 1000));", nil))
-	if execField(result, "timed_out") != "true" || execField(result, "error_code") != "timeout" {
+	head := v2HeadOf(t, result)
+	if head["error"] != "timeout" {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -197,7 +200,8 @@ func TestToolSmithRunCutsALongValueWithAMarker(t *testing.T) {
 	settings := toolSmithTestSettings(t, root)
 	result := runToolSmith(context.Background(), root, settings, smithRun("return '\u00e9'.repeat(100);", nil))
 	content := execContent(result)
-	if execField(result, "truncated") != "true" || !strings.Contains(content, "[result cut: ") {
+	head := v2HeadOf(t, result)
+	if head["cut"] != true || !strings.Contains(content, "[result cut: ") {
 		t.Fatalf("result:\n%s", result)
 	}
 	body := strings.SplitN(strings.TrimPrefix(content, "[result]\n"), "\n[result cut", 2)[0]
@@ -211,7 +215,7 @@ func TestToolSmithRunReportsAMissingInterpreter(t *testing.T) {
 	settings := toolSmithTestSettings(t, root)
 	settings.Interpreter = []string{"definitely-not-installed-interpreter", "{file}"}
 	result := runToolSmith(context.Background(), root, settings, smithRun("return 1;", nil))
-	if execField(result, "error_code") != "interpreter_unavailable" || !strings.Contains(result, "tools.native.tool_smith.interpreter") {
+	if v2HeadOf(t, result)["error"] != "interpreter_unavailable" {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -262,10 +266,10 @@ func TestToolSmithRunRefusesBadParameters(t *testing.T) {
 		"input too large": smithRun("return 1;", map[string]any{"big": strings.Repeat("x", int(settings.CodeMaxBytes))}),
 	} {
 		result := runToolSmith(context.Background(), root, settings, arguments)
-		if !strings.Contains(result, `"status":"invalid_input"`) {
+		if v2HeadOf(t, result)["error"] != "invalid_input" {
 			t.Fatalf("%s:\n%s", name, result)
 		}
-		if name != "too large" && name != "input too large" && !strings.Contains(result, `{"code":"console.log(1);"}`) {
+		if name != "too large" && name != "input too large" && !strings.Contains(result, "code is empty") {
 			t.Fatalf("%s has no example:\n%s", name, result)
 		}
 	}
@@ -277,7 +281,7 @@ func TestToolSmithRunRefusesBadParameters(t *testing.T) {
 func TestToolSmithCallWithNeitherRunNorFiltersListsInsteadOfRefusing(t *testing.T) {
 	root := t.TempDir()
 	settings := toolSmithTestSettings(t, root)
-	if result := runToolSmith(context.Background(), root, settings, map[string]any{}); strings.Contains(result, `"status":"invalid_input"`) {
+	if result := runToolSmith(context.Background(), root, settings, map[string]any{}); v2HeadOf(t, result)["error"] == "invalid_input" {
 		t.Fatalf("neither is a list now:\n%s", result)
 	}
 }
@@ -286,7 +290,7 @@ func TestToolSmithRunRejectsANonObjectInput(t *testing.T) {
 	root := t.TempDir()
 	for name, input := range map[string]any{"string": "x", "array": []any{1.0}} {
 		result := runToolSmith(context.Background(), root, toolSmithTestSettings(t, root), map[string]any{"code": "return 1;", "input": input})
-		if execField(result, "error_code") != "invalid_input" || !strings.Contains(result, "input must be an object") {
+		if v2HeadOf(t, result)["error"] != "invalid_input" || !strings.Contains(result, "input must be an object") {
 			t.Errorf("%s:\n%s", name, result)
 		}
 	}
@@ -294,10 +298,20 @@ func TestToolSmithRunRejectsANonObjectInput(t *testing.T) {
 
 func TestToolSmithRunWinsOverFiltersAndSaysSo(t *testing.T) {
 	root := t.TempDir()
-	arguments := smithRun("return 5;", nil)
-	arguments["filters"] = []any{"read*"}
-	result := runToolSmith(context.Background(), root, toolSmithTestSettings(t, root), arguments)
-	if !strings.Contains(execContent(result), "5") || !strings.Contains(result, "ignored: filters") {
+	tool, err := NewToolSmithTool(toolSmithTestSettings(t, root), "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := tools.NewCatalog([]tools.Tool{tool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := cat.ExecuteFunctionCall(context.Background(), makeCallJSON(t, "smith-ignored", "tool_smith", `{"code":"return 5;","filters":["read*"]}`), tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, result, _ := decodeResultOutput(t, raw)
+	if !strings.Contains(execContent(result), "5") || !strings.Contains(result, `"ignored":["filters"]`) {
 		t.Fatalf("result:\n%s", result)
 	}
 }

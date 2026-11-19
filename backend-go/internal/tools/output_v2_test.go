@@ -565,3 +565,34 @@ func TestRenderV2InvalidHeadValueReturnsError(t *testing.T) {
 		t.Fatalf("expected error for unmarshalable Head value, got nil")
 	}
 }
+
+func TestAppendNotes(t *testing.T) {
+	cases := []struct {
+		name  string
+		body  string
+		notes []string
+		want  string
+	}{
+		{name: "no_notes", body: "hello", notes: nil, want: "hello"},
+		{name: "empty_notes_ignored", body: "hello", notes: []string{"", ""}, want: "hello"},
+		{name: "empty_body_single_note", body: "", notes: []string{"note"}, want: "note"},
+		{name: "empty_body_multiple_notes", body: "", notes: []string{"a", "", "b"}, want: "a\n\nb"},
+		{name: "body_no_trailing_nl", body: "hello", notes: []string{"n1", "n2"}, want: "hello\n\nn1\n\nn2"},
+		{name: "body_with_trailing_nl", body: "hello\n", notes: []string{"n1"}, want: "hello\n\nn1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := AppendNotes(tc.body, tc.notes...)
+			if got != tc.want {
+				t.Fatalf("AppendNotes(%q, %v) = %q, want %q", tc.body, tc.notes, got, tc.want)
+			}
+			v2, err := Render(ResultFormatV2, "c1", Result{PreRendered: true, Body: tc.body, Notes: tc.notes})
+			if err != nil {
+				t.Fatalf("Render(V2) error = %v", err)
+			}
+			if got != v2 {
+				t.Fatalf("AppendNotes = %q != Render(V2) = %q", got, v2)
+			}
+		})
+	}
+}

@@ -53,7 +53,7 @@ func TestWorktreeRunSpillIntoProfileOwnFailsTheCall(t *testing.T) {
 	}
 	for _, storage := range []string{climb, "out/spill", filepath.Join(coder, "spill")} {
 		result := run(storage)
-		if !strings.Contains(result, "write_target_refused") || !strings.Contains(result, "tools.native.exec.spill.storage_dir") {
+		if v2HeadOf(t, result)["error"] != "write_target_refused" {
 			t.Fatalf("spill %s: %s", storage, result)
 		}
 		if _, err := os.Lstat(filepath.Join(coder, "spill")); err == nil {

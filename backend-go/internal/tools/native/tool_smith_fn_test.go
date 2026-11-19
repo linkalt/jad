@@ -170,7 +170,7 @@ func TestToolSmithFnCallsASavedFunction(t *testing.T) {
 	settings := fnRunSettings(t, root)
 	fnWrite(t, root, "double", fnSource("double", "  return { value: input.n * 2 };"))
 	result := fnRun(t, root, settings, "return await fn.double({ n: 21 });")
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(execContent(result), `{"value":42}`) {
+	if !strings.HasPrefix(result, "{}\n") || !strings.Contains(execContent(result), `{"value":42}`) {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -194,7 +194,7 @@ func TestToolSmithFnUnknownNameListsTheAvailableOnes(t *testing.T) {
 	fnWrite(t, root, "beta", fnSource("beta", "  return 1;"))
 	result := fnRun(t, root, settings, "return await fn.nope({});")
 	got := execContent(result)
-	if !strings.Contains(result, `"status":"error"`) || !strings.Contains(got, "no saved function nope") || !strings.Contains(got, "alpha") || !strings.Contains(got, "beta") {
+	if v2HeadOf(t, result)["exit"] == nil || !strings.Contains(got, "no saved function nope") || !strings.Contains(got, "alpha") || !strings.Contains(got, "beta") {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -210,7 +210,7 @@ func TestToolSmithFnUnknownNameWithoutALibraryExplainsIt(t *testing.T) {
 	root := t.TempDir()
 	settings := fnRunSettings(t, root)
 	result := fnRun(t, root, settings, "return await fn.nope({});")
-	if !strings.Contains(result, `"status":"error"`) || !strings.Contains(execContent(result), "the function library is unavailable") {
+	if v2HeadOf(t, result)["exit"] == nil || !strings.Contains(execContent(result), "the function library is unavailable") {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -264,7 +264,7 @@ func TestToolSmithFnSavedFunctionCallsToolsThroughTheBridge(t *testing.T) {
 	settings.FunctionMaxBytes = 4096
 	fnWrite(t, root, "peek", fnSource("peek", "  const r = await tools.read({ path: 'p' });\n  return r.content;"))
 	result := runWithBridge(context.Background(), root, settings, bridgeNested(echo), tools.ExecutionContext{}, "return await fn.peek({ n: 1 });")
-	if !strings.Contains(execContent(result), "got:p") || execField(result, "nested_calls") != "1" {
+	if !strings.Contains(execContent(result), "got:p") || !strings.Contains(result, "nested_calls: 1") {
 		t.Fatalf("result:\n%s", result)
 	}
 	requireNoLeftovers(t, tmp)
@@ -283,7 +283,7 @@ func TestToolSmithFnBridgeCallsCountTowardMaxNestedCalls(t *testing.T) {
 	settings.FunctionMaxBytes = 4096
 	fnWrite(t, root, "peek", fnSource("peek", "  const a = await tools.read({ path: 'a' });\n  const b = await tools.read({ path: 'b' });\n  return [a.ok, b.ok];"))
 	result := runWithBridge(context.Background(), root, settings, bridgeNested(echo), tools.ExecutionContext{}, "return await fn.peek({ n: 1 });")
-	if !strings.Contains(execContent(result), "max_nested_calls of 1 reached") || execField(result, "nested_calls") != "1" {
+	if !strings.Contains(execContent(result), "max_nested_calls of 1 reached") || !strings.Contains(result, "nested_calls: 1") {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -312,7 +312,7 @@ func TestToolSmithFnNameOnAnEmptyOrAllMalformedLibraryIsUnknown(t *testing.T) {
 	for _, label := range []string{"empty", "all malformed"} {
 		result := fnRun(t, root, settings, "return await fn.x({});")
 		got := execContent(result)
-		if !strings.Contains(result, `"status":"error"`) || !strings.Contains(got, "no saved function x") || !strings.Contains(got, "available: (none)") {
+		if v2HeadOf(t, result)["exit"] == nil || !strings.Contains(got, "no saved function x") || !strings.Contains(got, "available: (none)") {
 			t.Fatalf("%s:\n%s", label, result)
 		}
 		fnWrite(t, root, "noheader", "export async function noheader(input) {}\n")
@@ -326,7 +326,7 @@ func TestToolSmithFnCallsAFunctionCutFromTheAvailableList(t *testing.T) {
 	fnWrite(t, root, "alpha", fnSource("alpha", "  return 'a';"))
 	fnWrite(t, root, "beta", fnSource("beta", "  return 'b';"))
 	result := fnRun(t, root, settings, "return await fn.beta({});")
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(execContent(result), "b") {
+	if !strings.HasPrefix(result, "{}\n") || !strings.Contains(execContent(result), "b") {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -347,7 +347,7 @@ func TestToolSmithFnAwaitingFnDoesNotHang(t *testing.T) {
 	root := t.TempDir()
 	settings := fnRunSettings(t, root)
 	result := fnRun(t, root, settings, "await fn; return 'done';")
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(execContent(result), "done") {
+	if !strings.HasPrefix(result, "{}\n") || !strings.Contains(execContent(result), "done") {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -358,11 +358,11 @@ func TestToolSmithFnSavedFunctionFailuresAreErrorResults(t *testing.T) {
 	fnWrite(t, root, "boom", fnSource("boom", "  throw new Error('exploded');"))
 	fnWrite(t, root, "broken", fnSource("broken", "  return (;"))
 	result := fnRun(t, root, settings, "return await fn.boom({});")
-	if !strings.Contains(result, `"status":"error"`) || !strings.Contains(execContent(result), "exploded") {
+	if v2HeadOf(t, result)["exit"] == nil || !strings.Contains(execContent(result), "exploded") {
 		t.Fatalf("throwing function:\n%s", result)
 	}
 	result = fnRun(t, root, settings, "return await fn.broken({});")
-	if !strings.Contains(result, `"status":"error"`) {
+	if v2HeadOf(t, result)["exit"] == nil {
 		t.Fatalf("syntax error function:\n%s", result)
 	}
 }

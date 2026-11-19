@@ -312,7 +312,6 @@ func executeNativeExecAsync(
 	host *AsyncHost,
 ) (tools.Result, error) {
 	settings.Child.Policy = workspacePolicy(settings.Child.Policy, execution)
-	callID := execution.CallID
 	if !execGiven(arguments, "code") {
 		return executeExecList(arguments, settings, execution), nil
 	}
@@ -329,8 +328,7 @@ func executeNativeExecAsync(
 		if plan.lang.Template != "" {
 			text, err := execTemplateText(settings, plan.lang, plan.langName, execution.WorkspaceRoot)
 			if err != nil {
-				res := execTemplateErrorResult(plan, err)
-				return shellRunResult{text: renderShellV1(callID, res), result: res}
+				return shellRunResult{result: execTemplateErrorResult(plan, err)}
 			}
 			template = text
 		}
@@ -344,14 +342,13 @@ func executeNativeExecAsync(
 		} else {
 			tmp, err := callTempDir(childCallSandbox("exec", settings.Child, execution), execution)
 			if err != nil {
-				res := sandboxTempErrorResult(err)
-				return shellRunResult{text: renderShellV1(callID, res), result: res}
+				return shellRunResult{result: sandboxTempErrorResult(err)}
 			}
 			created, err := makeExecWorkDir(tmp)
 			if err != nil {
 				res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The working files could not be created",
 					tools.Information{Key: "system_error", Value: err.Error()})
-				return shellRunResult{text: renderShellV1(callID, res), result: res}
+				return shellRunResult{result: res}
 			}
 			workDir = created
 		}
@@ -361,14 +358,12 @@ func executeNativeExecAsync(
 			if standby != nil {
 				standby.stop()
 			}
-			res := execCodeFileErrorResult(err)
-			return shellRunResult{text: renderShellV1(callID, res), result: res}
+			return shellRunResult{result: execCodeFileErrorResult(err)}
 		}
 		if standby == nil {
 			// A standby's directory already holds the same template: it is part of its key.
 			if err := writeStandbyFiles(launch.templateFiles); err != nil {
-				res := execTemplateErrorResult(plan, err)
-				return shellRunResult{text: renderShellV1(callID, res), result: res}
+				return shellRunResult{result: execTemplateErrorResult(plan, err)}
 			}
 		}
 		child := shellChildRun{
@@ -493,25 +488,9 @@ func (plan execPlan) launch(workDir, body, name string, template []byte, helperP
 
 // prepare writes the call's code file into workDir and returns the program, its arguments and
 // the stdin text; problem is a rendered error when it cannot.
-func (plan execPlan) prepare(workDir string) (file string, argv []string, stdin, problem string) {
-	launch := plan.launch(workDir, plan.code, "code", nil, nil, nil)
-	if err := writeStandbyFiles(launch.codeFiles); err != nil {
-		return "", nil, "", execCodeFileError(plan.callID, err)
-	}
-	return launch.file, launch.argv, launch.stdin, ""
-}
-
 func execCodeFileErrorResult(err error) tools.Result {
 	return tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The code file could not be written",
 		tools.Information{Key: "system_error", Value: err.Error()})
-}
-
-func execCodeFileError(callID string, err error) string {
-	text, renderErr := tools.Render(tools.ResultFormatV1, callID, execCodeFileErrorResult(err))
-	if renderErr != nil {
-		return ""
-	}
-	return text
 }
 
 func execTemplateErrorResult(plan execPlan, err error) tools.Result {
@@ -540,15 +519,6 @@ func sandboxTempErrorResult(err error) tools.Result {
 		tools.Information{Key: "system_error", Value: err.Error()})
 }
 
-// sandboxTempError is the result of a call whose sandbox temp folder could not be made.
-func sandboxTempError(callID string, err error) string {
-	text, err := tools.Render(tools.ResultFormatV1, callID, sandboxTempErrorResult(err))
-	if err != nil {
-		return ""
-	}
-	return text
-}
-
 // takeExecStandby returns a waiting interpreter started exactly as this call would start one,
 // or nil, and starts a replacement in the background. A runner without a shim, a call whose
 // directory does not resolve, or standby_pool 0 gets nil and starts its own.
@@ -561,8 +531,8 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 	if !pipe && (shim == "" || (plan.lang.Mode == sessionfs.NativeExecModeArg && int64(len(shim)) > settings.ArgMaxBytes)) {
 		return nil
 	}
-	resolved, problem := resolveExistingTarget(cwd, execution.WorkspaceRoot, settings.Child.Policy, execution.CallID)
-	if problem != "" {
+	resolved, _, pathOK := resolveExistingTargetResult(cwd, execution.WorkspaceRoot, settings.Child.Policy)
+	if !pathOK {
 		return nil
 	}
 	if info, err := os.Stat(resolved.openPath); err != nil || !info.IsDir() {

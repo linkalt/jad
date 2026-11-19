@@ -58,7 +58,6 @@ func WithShellChangeScan(tool tools.Tool, hooks sessionfs.HooksSettings) tools.T
 			}
 			if note := finishShellChangeScan(before, complete, execution, hooks); note != "" {
 				res.Notes = append(res.Notes, note)
-				res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: note})
 			}
 			return res, nil
 		}

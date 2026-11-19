@@ -234,7 +234,6 @@ func execHelperCall(file string, lang sessionfs.NativeExecLang) string {
 }
 
 func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSettings, execution tools.ExecutionContext) tools.Result {
-	callID := execution.CallID
 	for _, key := range []string{"lang", "input"} {
 		if value, has := arguments[key]; has && value != nil {
 			summary := key + " is only for running; give code, or call exec with no parameters (or only filters) to list the saved helpers"
@@ -321,7 +320,6 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 		summary += fmt.Sprintf(", %d malformed", len(problems))
 	}
 	return libraryListingResult(libraryListing{
-		callID:         callID,
 		legend:         execListLegend,
 		entries:        entries,
 		problems:       problems,

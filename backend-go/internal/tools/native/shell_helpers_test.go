@@ -58,7 +58,9 @@ func executeNativeBash(ctx context.Context, arguments map[string]any, settings s
 		argv = []string{"-l", "-c", command}
 	}
 	settings.Policy = workspacePolicy(settings.Policy, execution)
-	return runShellChild(ctx, shellChildRun{file: settings.Shell, argv: argv, stdin: stdin, cwd: cwd, timeoutMs: timeout}, settings, apiKeyEnv, execution)
+	res := runShellChildDetailed(ctx, shellChildRun{file: settings.Shell, argv: argv, stdin: stdin, cwd: cwd, timeoutMs: timeout}, settings, apiKeyEnv, execution).result
+	text, _ := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	return text
 }
 
 func executeBashTest(t *testing.T, root, callID, command, cwd string, settings sessionfs.NativeBashSettings) string {

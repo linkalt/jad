@@ -142,10 +142,6 @@ func resolveExistingTargetFailure(requestedPath, workspaceRoot string, policy se
 	}, pathFailure{}
 }
 
-func pathPolicyError(target, workspaceRoot string, policy sessionfs.NativePathPolicy, callID string) string {
-	return pathPolicyFailure(target, workspaceRoot, policy).render(callID)
-}
-
 func pathPolicyFailure(target, workspaceRoot string, policy sessionfs.NativePathPolicy) pathFailure {
 	for _, rule := range policy.Paths {
 		if rule.Action == "deny" && (sessionfs.PathWithin(rule.Path, target) || sessionfs.PathWithin(sessionfs.CanonicalRulePath(rule.Path), target)) {

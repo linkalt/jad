@@ -148,7 +148,7 @@ func TestToolSmithWithoutParametersListsTheLibrary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := tools.Render(tools.ResultFormatV1, "c", res)
+		out, err := tools.Render(tools.ResultFormatV2, "c", res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,11 +318,11 @@ func TestToolSmithAsyncRunPanicFailsTheHandleNotTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tools.Render(tools.ResultFormatV1, "call_panic", res)
+	out, err := tools.Render(tools.ResultFormatV2, "call_panic", res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "internal_error") || !strings.Contains(out, "The run failed inside the server") {
+	if out != `{"error":"internal_error","retry":true}`+"\n" {
 		t.Fatalf("the call that blocked on the run did not see the failure:\n%s", out)
 	}
 	listed, err := host.Manager().List(asyncmgr.ListQuery{Owner: "s1", State: "all"})

@@ -65,10 +65,13 @@ func TestSandboxedBashWritesOnlyTheWorkspaceAndHasNoNetwork(t *testing.T) {
 	command := `touch in.txt && echo wrote-in; touch ` + outside + `/out.txt 2>&1; ` +
 		`touch "$TMPDIR/t.txt" && echo wrote-tmp; echo "nets=$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ' | tr '\n' ',')"; exit 7`
 	output := executeSandboxBashTest(t, root, "sandbox-call", command, "", settings)
-	for _, want := range []string{"wrote-in", "Read-only file system", "wrote-tmp", "nets=lo,", "exit_code: 7"} {
+	for _, want := range []string{"wrote-in", "Read-only file system", "wrote-tmp", "nets=lo,"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("missing %q in:\n%s", want, output)
 		}
+	}
+	if got := v2HeadOf(t, output)["exit"]; got != float64(7) {
+		t.Fatalf("exit = %v, want 7\n%s", got, output)
 	}
 	if _, err := os.Stat(filepath.Join(root, "in.txt")); err != nil {
 		t.Fatalf("the workspace write did not land: %v", err)
@@ -141,7 +144,7 @@ func TestSandboxedToolSmithRuns(t *testing.T) {
 		"try { fs.writeFileSync('" + outside + "/x', 'x'); } catch (e) { refused = e.code; }\n" +
 		"return { sum: input.a + input.b, refused };"
 	result := runToolSmith(context.Background(), root, settings, smithRun(script, map[string]any{"a": 1, "b": 2}))
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(execContent(result), `{"sum":3,"refused":"EROFS"}`) {
+	if !strings.HasPrefix(result, "{}\n") || !strings.Contains(execContent(result), `{"sum":3,"refused":"EROFS"}`) {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -244,7 +247,8 @@ func TestSandboxedBashTimeoutStopsTheSandbox(t *testing.T) {
 	marker := "jad-sandbox-timeout-" + filepath.Base(root)
 	started := time.Now()
 	output := executeSandboxBashTest(t, root, "timeout-call", "sleep 30 & exec -a "+marker+" sleep 30", "", settings)
-	if elapsed := time.Since(started); elapsed > 8*time.Second || !strings.Contains(output, "timed_out") {
+	head := v2HeadOf(t, output)
+	if elapsed := time.Since(started); elapsed > 8*time.Second || head["error"] != "timeout" || head["retry"] != true {
 		t.Fatalf("after %s:\n%s", elapsed, output)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {

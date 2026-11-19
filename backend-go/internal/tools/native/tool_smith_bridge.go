@@ -119,33 +119,6 @@ func (s toolSmithBridgeStats) informationLines() []string {
 	}
 }
 
-// appendToolSmithInformation adds lines to the end of the information block of a rendered result.
-func appendToolSmithInformation(result string, lines []string) string {
-	const header = "--- INFORMATION ---\n"
-	if len(lines) == 0 {
-		return result
-	}
-	start := strings.Index(result, header)
-	if start < 0 {
-		if !strings.HasSuffix(result, "\n") {
-			result += "\n"
-		}
-		return result + header + strings.Join(lines, "\n") + "\n"
-	}
-	position := start + len(header)
-	insertAt := len(result)
-	if strings.HasPrefix(result[position:], "\n") {
-		insertAt = position
-	} else if end := strings.Index(result[position:], "\n\n"); end >= 0 {
-		insertAt = position + end + 1
-	}
-	added := strings.Join(lines, "\n") + "\n"
-	if insertAt == len(result) && !strings.HasSuffix(result, "\n") {
-		added = "\n" + added
-	}
-	return result[:insertAt] + added + result[insertAt:]
-}
-
 type bridgeRequest struct {
 	ID        json.RawMessage `json:"id"`
 	Token     string          `json:"token"`
@@ -522,10 +495,14 @@ func (b *toolSmithBridge) nestedResponse(id json.RawMessage, output json.RawMess
 		}
 	}
 	var response bridgeResponse
-	if b.execution.ResultFormat == tools.ResultFormatV2 && meta != nil && meta.V != 0 && resultStatus(text) == "" {
+	if meta != nil && meta.V != 0 {
 		response = parseV2ToolResult(text, meta)
 	} else {
-		response = parseToolEnvelope(text)
+		response = bridgeResponse{
+			Status:  string(tools.StatusError),
+			Summary: "the tool result could not be read",
+			Info:    map[string]any{},
+		}
 	}
 	response.ID = id
 	cut, truncated := tools.CutText(response.Content, b.settings.NestedResultMaxBytes)
@@ -578,57 +555,5 @@ func parseV2ToolResult(text string, meta *tools.ToolMeta) bridgeResponse {
 	} else {
 		response.Summary = status
 	}
-	return response
-}
-
-// parseToolEnvelope reads the text envelope of tools/output.go: a JSON header line, the
-// information block and an optional fenced content section. Information values that
-// read true or false become booleans; the rest stay text.
-func parseToolEnvelope(text string) bridgeResponse {
-	headerLine, rest, _ := strings.Cut(text, "\n")
-	var header struct {
-		Status  string `json:"status"`
-		Summary string `json:"summary"`
-	}
-	response := bridgeResponse{Info: map[string]any{}}
-	if json.Unmarshal([]byte(headerLine), &header) != nil || header.Status == "" {
-		response.Status = string(tools.StatusError)
-		response.Summary = "the tool result could not be read"
-		return response
-	}
-	response.Status = header.Status
-	response.Summary = header.Summary
-	response.OK = header.Status == string(tools.StatusOK)
-	_, block, found := strings.Cut(rest, "--- INFORMATION ---\n")
-	if !found {
-		return response
-	}
-	infoText, contentPart, hasContent := strings.Cut(block, "\n--- CONTENT token=")
-	for _, line := range strings.Split(infoText, "\n") {
-		key, value, ok := strings.Cut(line, ": ")
-		if !ok || key == "" {
-			continue
-		}
-		switch value {
-		case "true":
-			response.Info[key] = true
-		case "false":
-			response.Info[key] = false
-		default:
-			response.Info[key] = value
-		}
-	}
-	if !hasContent {
-		return response
-	}
-	token, afterToken, _ := strings.Cut(contentPart, " encoding=")
-	encoding, body, _ := strings.Cut(afterToken, " ---\n")
-	if index := strings.LastIndex(body, "\n--- END CONTENT token="+token+" ---"); index >= 0 {
-		body = body[:index]
-	}
-	if encoding == "base64" {
-		response.Info["encoding"] = encoding
-	}
-	response.Content = body
 	return response
 }

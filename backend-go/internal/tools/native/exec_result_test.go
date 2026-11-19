@@ -174,17 +174,7 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 	settings.Child.MaxTimeoutMs = 20_000
 	v2Catalog := newExecV2Catalog(t, settings, host)
 
-	execTool, err := NewExecTool(settings, "", host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1Catalog, err := tools.NewCatalog([]tools.Tool{execTool})
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1Catalog = v1Catalog.WithResultFormat(tools.ResultFormatV1)
-
-	// (6) Async still running under v2 and v1
+	// (6) Async still running under v2
 	runningExecCtx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-run"}
 	out, meta := callExecCatalogWithMeta(t, v2Catalog, `{"code":"sleep 30","block_ms":0}`, runningExecCtx)
 	runningPattern := regexp.MustCompile(`^\{"run":"(exec_[0-9a-f]{8})"\}\n`)
@@ -199,18 +189,7 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 	_ = host.Manager().CancelOwner("s-run", "test_cleanup")
 	waitForState(t, host, "s-run", idV2, asyncmgr.StateStopped)
 
-	v1Out, v1Meta := callExecCatalogWithMeta(t, v1Catalog, `{"code":"sleep 30","block_ms":0}`, runningExecCtx)
-	if execField(v1Out, "state") != "running" || !strings.Contains(v1Out, "is still running") {
-		t.Fatalf("case (6) v1 output = %q", v1Out)
-	}
-	if v1Meta == nil || !v1Meta.OK || v1Meta.Status != tools.StatusOK || v1Meta.State != "running" {
-		t.Fatalf("case (6) v1 meta = %+v", v1Meta)
-	}
-	idV1 := execRunIDOf(t, v1Out)
-	_ = host.Manager().CancelOwner("s-run", "test_cleanup")
-	waitForState(t, host, "s-run", idV1, asyncmgr.StateStopped)
-
-	// (7) Async done within the block under v2 (stored file holds v2) and v1 (stored file holds v1)
+	// (7) Async done within the block under v2 (stored file holds v2)
 	doneV2Ctx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-done-v2"}
 	out, meta = callExecCatalogWithMeta(t, v2Catalog, `{"code":"echo done-async","block_ms":5000}`, doneV2Ctx)
 	if out != "{}\ndone-async\n" {
@@ -230,24 +209,6 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 	v2Stored, err := os.ReadFile(entryV2.Ref)
 	if err != nil || string(v2Stored) != "{}\ndone-async\n" {
 		t.Fatalf("case (7) v2 stored file = %q, %v", v2Stored, err)
-	}
-
-	doneV1Ctx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-done-v1"}
-	v1DoneOut, _ := callExecCatalogWithMeta(t, v1Catalog, `{"code":"echo done-async","block_ms":5000}`, doneV1Ctx)
-	if execContent(v1DoneOut) != "done-async\n" {
-		t.Fatalf("case (7) v1 output = %q", v1DoneOut)
-	}
-	listedV1, err := host.Manager().List(asyncmgr.ListQuery{Owner: "s-done-v1", State: "all", Limit: 10})
-	if err != nil || len(listedV1.Items) != 1 {
-		t.Fatalf("case (7) v1 list = %+v, %v", listedV1, err)
-	}
-	entryV1, err := host.Manager().Status("s-done-v1", listedV1.Items[0].ID)
-	if err != nil || entryV1.Ref == "" {
-		t.Fatalf("case (7) v1 status = %+v, %v", entryV1, err)
-	}
-	v1Stored, err := os.ReadFile(entryV1.Ref)
-	if err != nil || !strings.Contains(string(v1Stored), `"status":"ok"`) || execContent(string(v1Stored)) != "done-async\n" {
-		t.Fatalf("case (7) v1 stored file = %q, %v", v1Stored, err)
 	}
 
 	// (8) startShellAsync panic path under v2
@@ -301,44 +262,7 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 	}
 }
 
-func TestToolSmithAsyncV1KeepsInformationLines(t *testing.T) {
-	// (9) An async tool_smith run under v1 still carries its information lines (E-D59).
-	f := newToolSmithAsyncFixture(t, `echo ok > "$EXEC_RESULT"`).v1()
-	out := f.run(t, "s1", `{"code":"return 1;","filters":["x"],"block_ms":5000}`)
-	if !strings.Contains(out, `"status":"ok"`) || !strings.Contains(out, "ignored: filters") || execContent(out) != "[result]\nok" {
-		t.Fatalf("case (9) output lacks information lines or content:\n%s", out)
-	}
-	listed, err := f.host.Manager().List(asyncmgr.ListQuery{Owner: "s1", State: "all", Limit: 10})
-	if err != nil || len(listed.Items) != 1 {
-		t.Fatalf("case (9) list = %+v, %v", listed, err)
-	}
-	entry, err := f.host.Manager().Status("s1", listed.Items[0].ID)
-	if err != nil || entry.Ref == "" {
-		t.Fatalf("case (9) status = %+v, %v", entry, err)
-	}
-	stored, err := os.ReadFile(filepath.Clean(entry.Ref))
-	if err != nil || !strings.Contains(string(stored), "ignored: filters") || execContent(string(stored)) != "[result]\nok" {
-		t.Fatalf("case (9) stored file = %q, %v", stored, err)
-	}
-}
-
-func newExecResultCatalogs(t *testing.T, settings sessionfs.NativeExecSettings, host *AsyncHost) (v1 *tools.Catalog, v2 *tools.Catalog) {
-	t.Helper()
-	tool, err := NewExecTool(settings, "", host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, err := tools.NewCatalog([]tools.Tool{tool})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Both are bound explicitly, so neither follows the package default.
-	v1 = base.WithResultFormat(tools.ResultFormatV1)
-	v2 = base.WithResultFormat(tools.ResultFormatV2)
-	return v1, v2
-}
-
-func TestExecResultV1AndV2WrongLangHintSpillCutAndPathRefusal(t *testing.T) {
+func TestExecResultV2WrongLangHintSpillCutAndPathRefusal(t *testing.T) {
 	requireInterpreters(t, "bash")
 	root := t.TempDir()
 	execCtx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root}
@@ -352,14 +276,10 @@ func TestExecResultV1AndV2WrongLangHintSpillCutAndPathRefusal(t *testing.T) {
 	shLang.LangMismatchExitCodes = []int{2}
 	hintSettings.Langs = map[string]sessionfs.NativeExecLang{"bash": bashLang, "sh": shLang}
 	hintSettings.LangNames = []string{"bash", "sh"}
-	v1Hint, v2Hint := newExecResultCatalogs(t, hintSettings, nil)
+	v2Hint := newExecV2Catalog(t, hintSettings, nil)
 
-	// Default lang omitted + matching exit code 2 -> v2 "hint", v1 "suggestion"
-	outV1, _ := callExecCatalogWithMeta(t, v1Hint, `{"code":"exit 2"}`, execCtx)
+	// Default lang omitted + matching exit code 2 -> v2 "hint"
 	wantAdvice := "ran as lang=bash, the default when lang is omitted; if the code is for another interpreter, pass lang (available: bash, sh)"
-	if execField(outV1, "error_code") != "nonzero_exit" || execField(outV1, "suggestion") != wantAdvice {
-		t.Fatalf("case (10a) v1 output = %s", outV1)
-	}
 	outV2, metaV2 := callExecCatalogWithMeta(t, v2Hint, `{"code":"exit 2"}`, execCtx)
 	wantHintV2 := `{"exit":2,"hint":"` + wantAdvice + `"}` + "\n"
 	if outV2 != wantHintV2 || strings.Contains(outV2, "suggestion") {
@@ -369,27 +289,19 @@ func TestExecResultV1AndV2WrongLangHintSpillCutAndPathRefusal(t *testing.T) {
 		t.Fatalf("case (10a) v2 meta = %+v", metaV2)
 	}
 
-	// Explicit non-default lang -> no hint in v2, no suggestion in v1
-	outV1, _ = callExecCatalogWithMeta(t, v1Hint, `{"lang":"sh","code":"exit 2"}`, execCtx)
-	if execField(outV1, "suggestion") != "" {
-		t.Fatalf("case (10b) explicit lang v1 carried suggestion: %s", outV1)
-	}
+	// Explicit non-default lang -> no hint in v2
 	outV2, _ = callExecCatalogWithMeta(t, v2Hint, `{"lang":"sh","code":"exit 2"}`, execCtx)
 	if outV2 != `{"exit":2}`+"\n" {
 		t.Fatalf("case (10b) explicit lang v2 = %q, want {\"exit\":2}\n", outV2)
 	}
 
-	// Default lang omitted + non-matching exit code 3 -> no hint in v2, no suggestion in v1
-	outV1, _ = callExecCatalogWithMeta(t, v1Hint, `{"code":"exit 3"}`, execCtx)
-	if execField(outV1, "suggestion") != "" {
-		t.Fatalf("case (10c) non-matching exit v1 carried suggestion: %s", outV1)
-	}
+	// Default lang omitted + non-matching exit code 3 -> no hint in v2
 	outV2, _ = callExecCatalogWithMeta(t, v2Hint, `{"code":"exit 3"}`, execCtx)
 	if outV2 != `{"exit":3}`+"\n" {
 		t.Fatalf("case (10c) non-matching exit v2 = %q, want {\"exit\":3}\n", outV2)
 	}
 
-	// (11) Spill cut (v2 {"cut":{"omitted":N,"full":"..."}}, v1 keeps omitted_bytes/stdout_full)
+	// (11) Spill cut (v2 {"cut":{"omitted":N,"full":"..."}})
 	spillSettings := execTestSettings()
 	spillSettings.Child = bashTestSettings(t, root)
 	spillSettings.Child.Stdout = sessionfs.NativeBashStreamBudget{HeadBytes: 8, TailBytes: 8}
@@ -398,13 +310,9 @@ func TestExecResultV1AndV2WrongLangHintSpillCutAndPathRefusal(t *testing.T) {
 	}
 	spillSettings.Langs = map[string]sessionfs.NativeExecLang{"bash": bashLang}
 	spillSettings.LangNames = []string{"bash"}
-	v1Spill, v2Spill := newExecResultCatalogs(t, spillSettings, nil)
+	v2Spill := newExecV2Catalog(t, spillSettings, nil)
 
 	spillArgs := `{"lang":"bash","code":"printf 'abcdefghijklmnopqrstuvwxyz0123456789'"}`
-	outV1, _ = callExecCatalogWithMeta(t, v1Spill, spillArgs, execCtx)
-	if execField(outV1, "omitted_bytes") != "20" || !strings.HasPrefix(execField(outV1, "stdout_full"), ".bash-output/") {
-		t.Fatalf("case (11) v1 output = %s", outV1)
-	}
 	outV2, _ = callExecCatalogWithMeta(t, v2Spill, spillArgs, execCtx)
 	spillPattern := regexp.MustCompile(`^\{"cut":\{"omitted":20,"full":"\.bash-output/[^"]+"\}\}
 `)
@@ -412,16 +320,8 @@ func TestExecResultV1AndV2WrongLangHintSpillCutAndPathRefusal(t *testing.T) {
 		t.Fatalf("case (11) v2 output = %q", outV2)
 	}
 
-	// (12) H11 cwd: "../outside" -> v1 path_outside_workspace, v2 {"error":"path_outside_workspace","path":"../outside"}
-
+	// (12) H11 cwd: "../outside" -> v2 {"error":"path_outside_workspace","path":"../outside"}
 	outsideArgs := `{"lang":"bash","code":"echo x","cwd":"../outside"}`
-	outV1, metaV1 := callExecCatalogWithMeta(t, v1Hint, outsideArgs, execCtx)
-	if !strings.Contains(outV1, `"status":"forbidden"`) || execField(outV1, "error_code") != "path_outside_workspace" || execField(outV1, "path") != "../outside" {
-		t.Fatalf("case (12) v1 output = %s", outV1)
-	}
-	if metaV1 == nil || metaV1.OK || metaV1.Code != "path_outside_workspace" || metaV1.Status != tools.StatusForbidden {
-		t.Fatalf("case (12) v1 meta = %+v", metaV1)
-	}
 	outV2, metaV2 = callExecCatalogWithMeta(t, v2Hint, outsideArgs, execCtx)
 	wantOutsideV2 := `{"error":"path_outside_workspace","path":"../outside"}` + "\n"
 	if outV2 != wantOutsideV2 {

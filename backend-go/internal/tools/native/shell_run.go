@@ -101,34 +101,12 @@ func (run shellChildRun) settingsSection() string {
 	return run.section
 }
 
-// runShellChild runs one child in a resolved working directory under the settings it is
-// given (timeout, spill, stream budgets, environment) and renders the result. bash and exec
-// each pass their own and share it, so the two cannot drift in how output is bounded or reported.
-func runShellChild(
-	ctx context.Context,
-	run shellChildRun,
-	settings sessionfs.NativeBashSettings,
-	apiKeyEnv string,
-	execution tools.ExecutionContext,
-) string {
-	return runShellChildDetailed(ctx, run, settings, apiKeyEnv, execution).text
-}
-
 // shellRunResult is a rendered shell child result with what it was made from. child and
 // answer are nil when the run failed before the child started.
 type shellRunResult struct {
-	text   string
 	result tools.Result
 	child  *bashChildResult
 	answer *shellResult
-}
-
-func renderShellV1(callID string, res tools.Result) string {
-	text, err := tools.Render(tools.ResultFormatV1, callID, res)
-	if err != nil {
-		return ""
-	}
-	return text
 }
 
 func runShellChildDetailed(
@@ -147,25 +125,25 @@ func runShellChildDetailed(
 	}()
 	resolved, pathRes, pathOK := resolveExistingTargetResult(run.cwd, execution.WorkspaceRoot, settings.Policy)
 	if !pathOK {
-		return shellRunResult{text: renderShellV1(execution.CallID, pathRes), result: pathRes}
+		return shellRunResult{result: pathRes}
 	}
 	info, err := os.Stat(resolved.openPath)
 	if err != nil {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "cwd_unavailable", "The working directory is not readable", tools.Information{Key: "path", Value: resolved.displayPath})
 		res.Head = []tools.Information{{Key: "path", Value: run.cwd}}
-		return shellRunResult{text: renderShellV1(execution.CallID, res), result: res}
+		return shellRunResult{result: res}
 	}
 	if !info.IsDir() {
 		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "not_a_directory", "The working directory is not a directory", tools.Information{Key: "path", Value: resolved.displayPath})
 		res.Head = []tools.Information{{Key: "path", Value: run.cwd}}
-		return shellRunResult{text: renderShellV1(execution.CallID, res), result: res}
+		return shellRunResult{result: res}
 	}
 
 	timeoutMs := effectiveBashTimeoutMs(run.timeoutMs, settings)
 	spillPlan := planBashSpill(settings.Spill, settings.ProfileOwnRoots, execution.WorkspaceRoot, execution.SessionDir, execution.CallID)
 	if spillPlan != nil && spillPlan.refused != "" {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "write_target_refused", run.settingsSection()+"."+spillPlan.refused)
-		return shellRunResult{text: renderShellV1(execution.CallID, res), result: res}
+		return shellRunResult{result: res}
 	}
 	var spillWriters map[bashStream]bashSpillSink
 	if spillPlan != nil {
@@ -184,8 +162,7 @@ func runShellChildDetailed(
 	sandbox := childCallSandbox(run.sandboxTool(), settings, execution)
 	tmp, err := callTempDir(sandbox, execution)
 	if err != nil {
-		res := sandboxTempErrorResult(err)
-		return shellRunResult{text: renderShellV1(execution.CallID, res), result: res}
+		return shellRunResult{result: sandboxTempErrorResult(err)}
 	}
 	place := sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir}
 	if run.readsJad {
@@ -247,8 +224,8 @@ func runShellChildDetailed(
 			answer.marked = true
 		}
 	}
-	res := bashExecutionResult(resolved.displayPath, run.file, timeoutMs, child, spillDecision, answer, run.program, run.settingsSection())
-	return shellRunResult{text: renderShellV1(execution.CallID, res), result: res, child: &child, answer: answer}
+	res := bashExecutionResult(timeoutMs, child, spillDecision, answer, run.program)
+	return shellRunResult{result: res, child: &child, answer: answer}
 }
 
 // shellChildEnvironment is the environment a run's child gets: the process environment under
@@ -418,107 +395,19 @@ type bashCutInfo struct {
 
 // bashExecutionResult is the result of a finished shell child, with the UI-only facts of the
 // run in its metadata: how long it took, whether the shown output was cut, and the summary.
-func bashExecutionResult(cwd, shell string, timeoutMs int64, result bashChildResult, spill bashSpillDecision, answer *shellResult, program *shellProgram, section string) tools.Result {
-	res := bashChildExecutionResult(cwd, shell, timeoutMs, result, spill, answer, program, section)
+func bashExecutionResult(timeoutMs int64, result bashChildResult, spill bashSpillDecision, answer *shellResult, program *shellProgram) tools.Result {
+	res := bashChildExecutionResult(timeoutMs, result, spill, answer, program)
 	if result.durationMs > 0 {
 		res.Meta.MS = result.durationMs
 	}
 	res.Meta.Truncated = result.output.truncated || result.timedOut || (answer != nil && answer.marked)
-	if res.V1 != nil {
-		res.Meta.Summary = res.V1.Summary
-	}
 	return res
 }
 
-func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChildResult, spill bashSpillDecision, answer *shellResult, program *shellProgram, section string) tools.Result {
-	information := []tools.Information{{Key: "cwd", Value: cwd}}
-	if result.leftRunning {
-		information = append(information, tools.Information{Key: "left_running", Value: true})
-	}
-	contentText := result.output.text
-	if answer != nil {
-		if contentText != "" {
-			contentText = "[result]\n" + answer.text + "\n[output]\n" + contentText
-		} else {
-			contentText = "[result]\n" + answer.text
-		}
-	}
-	content := (*tools.Content)(nil)
-	if contentText != "" {
-		content = &tools.Content{Text: contentText, Encoding: "utf8"}
-	}
-	contentStream := ""
-	if result.output.stdout.text != "" && result.output.stderr.text != "" {
-		contentStream = "mixed"
-	} else if result.output.stderr.text != "" {
-		contentStream = "stderr"
-	} else if result.output.stdout.text != "" {
-		contentStream = "stdout"
-	}
-	truncated := result.output.truncated || result.timedOut
-	measured := make([]tools.Information, 0, 14)
-	if result.hasExitCode && result.exitCode != 0 {
-		measured = append(measured, tools.Information{Key: "exit_code", Value: result.exitCode})
-	}
-	if result.signal != "" {
-		measured = append(measured, tools.Information{Key: "signal", Value: result.signal})
-	}
-	if result.timedOut {
-		measured = append(measured, tools.Information{Key: "timed_out", Value: true})
-	}
-	if contentStream != "" && truncated {
-		measured = append(measured, tools.Information{Key: "content_stream", Value: contentStream})
-	}
-	if truncated {
-		measured = append(measured, tools.Information{Key: "truncated", Value: true})
-		reason := "max_bytes"
-		if result.timedOut {
-			reason = "timeout"
-		}
-		measured = append(measured, tools.Information{Key: "truncation_reason", Value: reason})
-	}
-	if result.output.omittedBytes > 0 {
-		measured = append(measured, tools.Information{Key: "omitted_bytes", Value: result.output.omittedBytes})
-	}
-	if spill.stdout != nil {
-		measured = append(measured, tools.Information{Key: "stdout_full", Value: spill.stdout.display})
-		if spill.stdout.capped {
-			measured = append(measured, tools.Information{Key: "stdout_full_capped", Value: true})
-		}
-	}
-	if spill.stderr != nil {
-		measured = append(measured, tools.Information{Key: "stderr_full", Value: spill.stderr.display})
-		if spill.stderr.capped {
-			measured = append(measured, tools.Information{Key: "stderr_full_capped", Value: true})
-		}
-	}
-	if spill.err != "" {
-		measured = append(measured, tools.Information{Key: "spill_error", Value: spill.err})
-	}
-	if spill.hint != "" {
-		measured = append(measured, tools.Information{Key: "hint", Value: spill.hint})
-	}
-	if result.output.binary {
-		measured = append(measured, tools.Information{Key: "binary_output", Value: true})
-	}
-	if answer != nil && answer.cutBytes > 0 {
-		measured = append(measured, tools.Information{Key: "result_truncated_bytes", Value: answer.cutBytes})
-	}
-	if answer != nil && answer.marked && !truncated {
-		measured = append(measured,
-			tools.Information{Key: "truncated", Value: true},
-			tools.Information{Key: "truncation_reason", Value: "max_bytes"})
-	}
-
+func bashChildExecutionResult(timeoutMs int64, result bashChildResult, spill bashSpillDecision, answer *shellResult, program *shellProgram) tools.Result {
 	subject := "Command"
 	if program != nil && program.subject != "" {
 		subject = program.subject
-	}
-	v1Options := func(status tools.Status, summary string, errorFields ...tools.Information) *tools.ResultOptions {
-		items := append([]tools.Information(nil), errorFields...)
-		items = append(items, information...)
-		items = append(items, measured...)
-		return &tools.ResultOptions{Status: status, Summary: summary, Information: items, Content: content}
 	}
 
 	v2Body := result.output.v2Text()
@@ -561,61 +450,34 @@ func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChi
 
 	if result.spawnError != nil {
 		unavailable := errors.Is(result.spawnError, exec.ErrNotFound) || errors.Is(result.spawnError, os.ErrNotExist)
-		// An interpreter is named "interpreter" and the shell "shell", so each message
-		// points at the setting that would fix it.
-		programKey := "shell"
-		if program != nil {
-			programKey = "interpreter"
-		}
 		var spawnHead []tools.Information
 		if result.leftRunning {
 			spawnHead = []tools.Information{{Key: "left_running", Value: true}}
 		}
 		if unavailable {
 			summary, code := "The shell is not available", "shell_unavailable"
-			suggestion := "install the shell or point tools.native.exec.shell at an executable"
 			if program != nil {
 				summary, code = program.name+" is not available", "interpreter_unavailable"
-				suggestion = "install " + program.name + " or point " + program.setting + " at it"
-				if program.setting == "" {
-					suggestion = "install " + program.name + " or check its path"
-				}
 			}
 			return tools.Result{
 				Error: code,
 				Head:  spawnHead,
 				Body:  v2Body,
-				Meta:  tools.ToolMeta{V: 1, OK: false, Code: code, Status: tools.StatusError},
-				V1: v1Options(tools.StatusError, summary,
-					tools.Information{Key: "error_type", Value: "execution"},
-					tools.Information{Key: "error_code", Value: code},
-					tools.Information{Key: programKey, Value: shell},
-					tools.Information{Key: "suggestion", Value: suggestion},
-				),
+				Meta:  tools.ToolMeta{V: 1, OK: false, Code: code, Status: tools.StatusError, Summary: summary},
 			}
 		}
 		return tools.Result{
 			Error: "spawn_failed",
 			Head:  spawnHead,
 			Body:  v2Body,
-			Meta:  tools.ToolMeta{V: 1, OK: false, Code: "spawn_failed", Status: tools.StatusError},
-			V1: v1Options(tools.StatusError, "The command could not be started",
-				tools.Information{Key: "error_type", Value: "execution"},
-				tools.Information{Key: "error_code", Value: "spawn_failed"},
-				tools.Information{Key: programKey, Value: shell},
-				tools.Information{Key: "system_error", Value: result.spawnError.Error()},
-			),
+			Meta:  tools.ToolMeta{V: 1, OK: false, Code: "spawn_failed", Status: tools.StatusError, Summary: "The command could not be started"},
 		}
 	}
 	if result.timedOut {
 		summary := fmt.Sprintf("%s timed out after %d ms", subject, timeoutMs)
-		if result.leftRunning {
-			summary += " and survived SIGKILL"
-		}
-		suggestion := "raise timeout_ms for this call or " + section + ".timeout_ms, or narrow the command"
 		msg := ""
 		if result.leftRunning {
-			suggestion = "the process is blocked in the kernel and was left to the operating system; nothing of it can be reached from here"
+			summary += " and survived SIGKILL"
 			msg = "the process survived SIGKILL and was left to the operating system"
 		}
 		appendCutAndLeftRunning()
@@ -633,13 +495,8 @@ func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChi
 				ExitCode: exitCodeCopy,
 				Signal:   result.signal,
 				State:    "done",
+				Summary:  summary,
 			},
-			V1: v1Options(tools.StatusError, summary,
-				tools.Information{Key: "error_type", Value: "execution"},
-				tools.Information{Key: "error_code", Value: "timeout"},
-				tools.Information{Key: "timeout_ms", Value: timeoutMs},
-				tools.Information{Key: "suggestion", Value: suggestion},
-			),
 		}
 	}
 	if result.signal != "" {
@@ -656,11 +513,8 @@ func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChi
 				ExitCode: exitCodeCopy,
 				Signal:   result.signal,
 				State:    "done",
+				Summary:  subject + " was killed by " + result.signal,
 			},
-			V1: v1Options(tools.StatusError, subject+" was killed by "+result.signal,
-				tools.Information{Key: "error_type", Value: "execution"},
-				tools.Information{Key: "error_code", Value: "signaled"},
-			),
 		}
 	}
 	if !result.hasExitCode || result.exitCode != 0 {
@@ -668,17 +522,7 @@ func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChi
 		if result.hasExitCode {
 			exitCode = strconv.Itoa(result.exitCode)
 		}
-		fields := []tools.Information{
-			{Key: "error_type", Value: "execution"},
-			{Key: "error_code", Value: "nonzero_exit"},
-		}
-		if result.hasExitCode && (result.exitCode == 126 || result.exitCode == 127) {
-			fields = append(fields, tools.Information{Key: "hint", Value: "exit code 127 means the command was not found; 126 means it is not executable"})
-		}
-		if shouldSuggestWrongLang(program, result) {
-			fields = append(fields, tools.Information{Key: "suggestion", Value: program.failureSuggestion})
-		}
-		v1Opts := v1Options(tools.StatusError, subject+" exited with "+exitCode, fields...)
+		summary := subject + " exited with " + exitCode
 		if !result.hasExitCode {
 			appendCutAndLeftRunning()
 			return tools.Result{
@@ -686,13 +530,13 @@ func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChi
 				Head:  head,
 				Body:  v2Body,
 				Meta: tools.ToolMeta{
-					V:      1,
-					OK:     false,
-					Code:   "nonzero_exit",
-					Status: tools.StatusError,
-					State:  "done",
+					V:       1,
+					OK:      false,
+					Code:    "nonzero_exit",
+					Status:  tools.StatusError,
+					State:   "done",
+					Summary: summary,
 				},
-				V1: v1Opts,
 			}
 		}
 		head = append(head, tools.Information{Key: "exit", Value: result.exitCode})
@@ -712,8 +556,8 @@ func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChi
 				Status:   tools.StatusError,
 				ExitCode: exitCodeCopy,
 				State:    "done",
+				Summary:  summary,
 			},
-			V1: v1Opts,
 		}
 	}
 	appendCutAndLeftRunning()
@@ -726,13 +570,9 @@ func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChi
 			Status:   tools.StatusOK,
 			ExitCode: exitCodeCopy,
 			State:    "done",
+			Summary:  fmt.Sprintf("%s completed in %d ms", subject, result.durationMs),
 		},
-		V1: v1Options(tools.StatusOK, fmt.Sprintf("%s completed in %d ms", subject, result.durationMs)),
 	}
-}
-
-func renderBashExecutionResult(callID, cwd, shell string, timeoutMs int64, result bashChildResult, spill bashSpillDecision, answer *shellResult, program *shellProgram, section string) string {
-	return renderShellV1(callID, bashExecutionResult(cwd, shell, timeoutMs, result, spill, answer, program, section))
 }
 
 func shouldSuggestWrongLang(program *shellProgram, result bashChildResult) bool {

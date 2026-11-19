@@ -120,7 +120,7 @@ func (setup standbyContextSetup) call(t *testing.T, settings sessionfs.NativeExe
 	_ = os.Remove(filepath.Join(setup.out, "view.json"))
 	arguments := normalizeExecArguments(map[string]any{"lang": "python", "code": standbyContextCode}, settings.DefaultLang)
 	res, _ := executeNativeExecAsync(context.Background(), arguments, settings, "", execution, ownerPlanMode, nil)
-	text, _ := tools.Render(tools.ResultFormatV1, execution.CallID, res)
+	text, _ := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if got := execContent(text); got != "done\n" {
 		t.Fatalf("the call did not run to its end: %q\n%s", got, text)
 	}

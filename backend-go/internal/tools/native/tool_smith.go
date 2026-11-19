@@ -163,9 +163,6 @@ func executeToolSmith(
 		return res, nil
 	}
 	script := toolSmithScript{body: body, inputJSON: inputJSON, settings: settings, apiKeyEnv: apiKeyEnv, nested: nested, execution: execution}
-	if _, hasFilters := arguments["filters"]; hasFilters {
-		script.v1Notes = []string{"ignored: filters"}
-	}
 	if _, canHandle := handleOwner(execution); host == nil || !canHandle {
 		return runToolSmithScript(ctx, script).result, nil
 	}
@@ -180,9 +177,6 @@ type toolSmithScript struct {
 	apiKeyEnv string
 	nested    *ToolSmithNested
 	execution tools.ExecutionContext
-	// v1Notes are information lines added to the v1 result only; v2 reports the same facts in
-	// its head (ignored).
-	v1Notes []string
 }
 
 // runToolSmithScript runs the script to its end in a private work directory and renders the result.
@@ -190,7 +184,7 @@ type toolSmithScript struct {
 // for a fresh start, which gets /dev/null, and when this call's files are written for a waiting
 // interpreter (standby), which loaded the prelude before the call.
 func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunResult {
-	settings, execution, callID := script.settings, script.execution, script.execution.CallID
+	settings, execution := script.settings, script.execution
 	allowed := script.nested.allowed(settings, execution.Deny, execution.RunTools)
 	bridged := len(allowed) > 0
 	standby := takeToolSmithStandby(settings, script.apiKeyEnv, execution, bridged)
@@ -206,14 +200,13 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 	} else {
 		tmp, err := callTempDir(callSandbox("tool_smith", settings.Child.Sandbox, execution), execution)
 		if err != nil {
-			res := sandboxTempErrorResult(err)
-			return shellRunResult{text: renderShellV1(callID, res), result: res}
+			return shellRunResult{result: sandboxTempErrorResult(err)}
 		}
 		created, err := makeToolSmithPrivateDir(tmp)
 		if err != nil {
 			res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The working files could not be created",
 				tools.Information{Key: "system_error", Value: err.Error()})
-			return shellRunResult{text: renderShellV1(callID, res), result: res}
+			return shellRunResult{result: res}
 		}
 		workDir = created
 		if bridged {
@@ -221,7 +214,7 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 				os.RemoveAll(workDir)
 				res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The tool bridge could not be started",
 					tools.Information{Key: "system_error", Value: err.Error()})
-				return shellRunResult{text: renderShellV1(callID, res), result: res}
+				return shellRunResult{result: res}
 			}
 		}
 	}
@@ -238,12 +231,12 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 	if err := writeStandbyFiles(files); err != nil {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The script files could not be written",
 			tools.Information{Key: "system_error", Value: err.Error()})
-		return shellRunResult{text: renderShellV1(callID, res), result: res}
+		return shellRunResult{result: res}
 	}
 	if err := stageToolSmithFunctions(workDir, settings, execution.WorkspaceRoot); err != nil {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The saved functions could not be staged",
 			tools.Information{Key: "system_error", Value: err.Error()})
-		return shellRunResult{text: renderShellV1(callID, res), result: res}
+		return shellRunResult{result: res}
 	}
 	var bridge *toolSmithBridge
 	if bridged {
@@ -252,7 +245,7 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 		if err != nil {
 			res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The tool bridge could not be started",
 				tools.Information{Key: "system_error", Value: err.Error()})
-			return shellRunResult{text: renderShellV1(callID, res), result: res}
+			return shellRunResult{result: res}
 		}
 		defer bridge.Close()
 	}
@@ -262,7 +255,7 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 		if err != nil {
 			res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The script's fd 3 could not be opened",
 				tools.Information{Key: "system_error", Value: err.Error()})
-			return shellRunResult{text: renderShellV1(callID, res), result: res}
+			return shellRunResult{result: res}
 		}
 		defer ended.Close()
 		extraFiles = []*os.File{ended}
@@ -279,30 +272,14 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 		standby:    standby,
 		extraFiles: extraFiles,
 	}, settings.Child, script.apiKeyEnv, execution)
-	var bridgeLines []string
 	if bridge != nil {
-		bridgeLines = bridge.Close().informationLines()
+		if bridgeLines := bridge.Close().informationLines(); len(bridgeLines) > 0 {
+			result.result.Notes = append(result.result.Notes, strings.Join(bridgeLines, "\n"))
+		}
 	}
-	if len(bridgeLines) > 0 {
-		result.result.Notes = append(result.result.Notes, strings.Join(bridgeLines, "\n"))
-	}
-	if ignored := execution.IgnoredKeys; execution.ResultFormat == tools.ResultFormatV2 && len(ignored) > 0 && result.result.Error == "" && !tools.HasHeadKey(result.result.Head, "ignored") {
+	if ignored := execution.IgnoredKeys; len(ignored) > 0 && result.result.Error == "" && !tools.HasHeadKey(result.result.Head, "ignored") {
 		// Set here rather than by the catalog so the stored result of an async run carries it too.
 		result.result.Head = append(append([]tools.Information(nil), result.result.Head...), tools.Information{Key: "ignored", Value: ignored})
-	}
-	lines := append(bridgeLines, script.v1Notes...)
-	if len(lines) > 0 {
-		if result.result.V1 != nil {
-			v1 := *result.result.V1
-			v1.Information = append([]tools.Information(nil), v1.Information...)
-			for _, line := range lines {
-				if key, value, ok := strings.Cut(line, ": "); ok {
-					v1.Information = append(v1.Information, tools.Information{Key: key, Value: value})
-				}
-			}
-			result.result.V1 = &v1
-		}
-		result.text = renderShellV1(callID, result.result)
 	}
 	return result
 }
@@ -347,8 +324,8 @@ func takeToolSmithStandby(settings sessionfs.NativeToolSmithSettings, apiKeyEnv 
 	if settings.StandbyPool <= 0 || len(settings.Interpreter) == 0 {
 		return nil
 	}
-	resolved, problem := resolveExistingTarget(".", execution.WorkspaceRoot, settings.Child.Policy, execution.CallID)
-	if problem != "" {
+	resolved, _, pathOK := resolveExistingTargetResult(".", execution.WorkspaceRoot, settings.Child.Policy)
+	if !pathOK {
 		return nil
 	}
 	if info, err := os.Stat(resolved.openPath); err != nil || !info.IsDir() {

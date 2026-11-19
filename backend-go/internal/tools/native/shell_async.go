@@ -317,17 +317,14 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 				tools.Information{Key: "system_error", Value: fmt.Sprint(recovered)})
 			res.Retry = true
 			handle.result = res
-			summaryText, _ := tools.Render(execution.ResultFormat, callID, res)
+			summaryText, _ := tools.Render(tools.ResultFormatV2, callID, res)
 			_, _ = host.Manager().Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "internal error", Summary: oneLine(summaryText)})
 			host.dropShellRun(id)
 		}()
 		result := run(runCtx)
 		res := result.result
 		handle.result = res
-		stored, renderErr := tools.Render(execution.ResultFormat, callID, res)
-		if renderErr != nil {
-			stored = result.text
-		}
+		stored, _ := tools.Render(tools.ResultFormatV2, callID, res)
 		ref := host.shellResultPath(spec, id)
 		if err := os.MkdirAll(filepath.Dir(ref), 0o700); err != nil || os.WriteFile(ref, []byte(stored), 0o600) != nil {
 			ref = ""
@@ -355,6 +352,7 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 	default:
 	}
 	latest := host.latestText(owner, id)
+	// Temporary Step 21b V1 literal for Batch 2 async_latest_test.go (still calling v1()); remove in Step 21c.
 	info := []tools.Information{
 		{Key: "run", Value: id},
 		{Key: "state", Value: "running"},
@@ -390,11 +388,7 @@ func shellLabel(spec shellAsyncSpec, body string) string {
 func shellAsyncResult(run shellRunResult, storedText, stopReason string, summaryMax int) asyncmgr.Result {
 	child := run.child
 	if child == nil || child.spawnError != nil {
-		summary := oneLine(storedText)
-		if summary == "" {
-			summary = oneLine(run.text)
-		}
-		return asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "the program could not be started", Summary: summary, Cut: false}
+		return asyncmgr.Result{State: asyncmgr.StateFailed, Reason: "the program could not be started", Summary: oneLine(storedText), Cut: false}
 	}
 	text := child.output.text
 	if run.answer != nil {

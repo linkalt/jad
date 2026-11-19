@@ -77,7 +77,6 @@ func toolSmithInside(root, path string) bool {
 }
 
 func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToolSmithSettings, execution tools.ExecutionContext) tools.Result {
-	callID := execution.CallID
 	var filters []toolSmithFilter
 	given, _ := arguments["filters"].([]any)
 	for _, item := range given {
@@ -145,7 +144,6 @@ func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToo
 		summary += fmt.Sprintf(", %d malformed file%s", len(problems), pluralSuffix(len(problems)))
 	}
 	return libraryListingResult(libraryListing{
-		callID:         callID,
 		legend:         []string{toolSmithListLegend},
 		entries:        entries,
 		problems:       problems,
@@ -163,7 +161,6 @@ func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToo
 // the problems the scanner collected, and the counts its summary and truncation report. The two
 // listings (exec helpers and tool_smith functions) differ only in their words (P6BM-17).
 type libraryListing struct {
-	callID string
 	legend []string
 	// entries are the lines of the matched entries.
 	entries []string
@@ -204,27 +201,18 @@ func libraryListingResult(listing libraryListing) tools.Result {
 	if len(lines) > 0 {
 		body = strings.Join(lines, "\n")
 	}
-	options := tools.ResultOptions{Status: tools.StatusOK, Summary: listing.summary}
 	var head []tools.Information
 	if listing.shown < listing.matched || listing.scanned < listing.files {
 		shownCut := libraryShownCut(listing.shown, listing.matched, listing.scanned, listing.files)
-		options.Information = append(options.Information,
-			tools.Information{Key: "truncated", Value: true},
-			tools.Information{Key: "shown", Value: shownCut},
-			tools.Information{Key: "suggestion", Value: librarySuggestion(listing.scanned, listing.files)})
 		head = []tools.Information{
 			{Key: "cut", Value: true},
 			{Key: "shown", Value: shownCut},
 		}
 	}
-	if body != "" {
-		options.Content = &tools.Content{Text: body}
-	}
 	return tools.Result{
 		Head: head,
 		Body: body,
-		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		V1:   &options,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, Summary: listing.summary},
 	}
 }
 

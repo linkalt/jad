@@ -191,12 +191,12 @@ func TestExecListWithoutALibraryOrRunnerFoldersIsEmpty(t *testing.T) {
 	settings.ListMaxResults, settings.ListMaxFiles, settings.ListHeaderBytes, settings.FunctionMaxBytes = 50, 200, 2048, 4096
 	bash := bashTestSettings(t, root)
 	got := runExec(t, root, settings, bash, map[string]any{})
-	if !strings.Contains(got, "0 helpers") || strings.Contains(got, "list_failed") {
+	if got != "{}\n" {
 		t.Fatalf("no library folder:\n%s", got)
 	}
 	root, settings = execHelpersFixture(t, map[string]string{"node/read.js": "// Read a file\n"})
 	got = runExec(t, root, settings, bashTestSettings(t, root), map[string]any{})
-	if !strings.Contains(got, "1 helper") || !strings.Contains(got, "read.js") || strings.Contains(got, "list_failed") {
+	if !strings.HasPrefix(got, "{}\n") || !strings.Contains(got, "read.js") || strings.Contains(got, "list_failed") {
 		t.Fatalf("only some runner folders:\n%s", got)
 	}
 }
@@ -209,12 +209,14 @@ func TestExecListingCutsAtTheConfiguredLimitsAndSaysSo(t *testing.T) {
 	root, settings := execHelpersFixture(t, files)
 	settings.ListMaxResults = 2
 	result := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{})
-	if execField(result, "truncated") != "true" || execField(result, "shown") != "2 of 3" {
+	head := v2HeadOf(t, result)
+	if head["cut"] != true || head["shown"] != "2 of 3" {
 		t.Fatalf("result = %s", result)
 	}
 	settings.ListMaxResults, settings.ListMaxFiles = 50, 2
 	result = runExec(t, root, settings, bashTestSettings(t, root), map[string]any{})
-	if execField(result, "truncated") != "true" || !strings.Contains(execField(result, "shown"), "scanned 2 of 3 files") {
+	head = v2HeadOf(t, result)
+	if shown, _ := head["shown"].(string); head["cut"] != true || !strings.Contains(shown, "scanned 2 of 3 files") {
 		t.Fatalf("file cut = %s", result)
 	}
 }

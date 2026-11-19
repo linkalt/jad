@@ -44,14 +44,12 @@ func bridgeTestTool(t *testing.T, name string, readOnly bool, run func(arguments
 		Definition: tools.Definition{ID: "native." + name, Source: "native", Name: name, Description: name, InputSchema: bridgeAnySchema},
 		Validator:  validator,
 		ReadOnly:   readOnly,
-		Execute: func(_ context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-			text := run(arguments)
-			result, err := tools.RenderToolResult(tools.ResultOptions{
-				ID: execution.CallID, Status: tools.StatusOK, Summary: "done " + name,
-				Information: []tools.Information{{Key: "kind", Value: "file"}},
-				Content:     &tools.Content{Text: text},
-			})
-			return result, err
+		ExecuteResult: func(_ context.Context, arguments map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+			return tools.Result{
+				Head: []tools.Information{{Key: "kind", Value: "file"}},
+				Body: run(arguments),
+				Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			}, nil
 		},
 	}
 }
@@ -77,7 +75,7 @@ func bridgeNested(list ...tools.Tool) *ToolSmithNested {
 func runWithBridge(ctx context.Context, root string, settings sessionfs.NativeToolSmithSettings, nested *ToolSmithNested, execution tools.ExecutionContext, function string) string {
 	execution.CallID, execution.WorkspaceRoot, execution.SessionDir = "smith-call", root, root
 	res, _ := executeToolSmith(ctx, normalizeToolSmithArguments(smithRun(function, nil)), settings, "", nested, execution, nil)
-	result, _ := tools.Render(tools.ResultFormatV1, execution.CallID, res)
+	result, _ := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	return result
 }
 
@@ -100,7 +98,7 @@ func TestToolSmithBridgePromiseAllOfReads(t *testing.T) {
 	result := runWithBridge(context.Background(), root, settings, bridgeNested(echo), tools.ExecutionContext{}, `
 const all = await Promise.all(['x', 'y', 'z'].map((p) => tools.read({ path: p })));
 return all.map((r) => r.content).join(',');`)
-	if !strings.Contains(execContent(result), "x,y,z") || execField(result, "nested_calls") != "3" {
+	if !strings.Contains(execContent(result), "x,y,z") || !strings.Contains(result, "nested_calls: 3") {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -130,7 +128,7 @@ return out.join('|');`)
 			t.Fatalf("%s was not refused:\n%s", name, result)
 		}
 	}
-	if execField(result, "nested_calls") != "" {
+	if strings.Contains(result, "nested_calls:") {
 		t.Fatalf("refused calls were counted:\n%s", result)
 	}
 }
@@ -280,7 +278,7 @@ func TestToolSmithBridgeWaitsForUnawaitedNestedWrites(t *testing.T) {
 	result := runWithBridge(context.Background(), root, bridgeSettings(t, root, "write"), bridgeNested(write), tools.ExecutionContext{}, `
 tools.write({});
 return 1;`)
-	if _, err := os.Stat(target); err != nil || execField(result, "nested_writes") != "1" {
+	if _, err := os.Stat(target); err != nil || !strings.Contains(result, "nested_writes: 1") {
 		t.Fatalf("stat err=%v result:\n%s", err, result)
 	}
 }
@@ -311,7 +309,7 @@ func TestToolSmithBridgeSerializesConcurrentNestedWrites(t *testing.T) {
 	result := runWithBridge(context.Background(), root, bridgeSettings(t, root, "write"), bridgeNested(write), tools.ExecutionContext{}, `
 const all = await Promise.all([1, 2, 3].map(() => tools.write({})));
 return all.every((r) => r.ok);`)
-	if !strings.Contains(execContent(result), "true") || probe.peak.Load() != 1 || execField(result, "nested_writes") != "3" {
+	if !strings.Contains(execContent(result), "true") || probe.peak.Load() != 1 || !strings.Contains(result, "nested_writes: 3") {
 		t.Fatalf("peak=%d result:\n%s", probe.peak.Load(), result)
 	}
 }
@@ -346,7 +344,7 @@ return 'no error';`)
 	if got := execContent(result); !strings.Contains(got, "2:") || !strings.Contains(got, "max_nested_calls") {
 		t.Fatalf("result:\n%s", result)
 	}
-	if execField(result, "nested_calls") != "2" {
+	if !strings.Contains(result, "nested_calls: 2") {
 		t.Fatalf("counter:\n%s", result)
 	}
 }
@@ -363,13 +361,15 @@ return { content: r.content, truncated: r.info.truncated };`)
 		Content   string `json:"content"`
 		Truncated bool   `json:"truncated"`
 	}
-	if err := json.Unmarshal([]byte(strings.SplitN(strings.TrimPrefix(execContent(result), "[result]\n"), "\n[output]", 2)[0]), &value); err != nil {
+	bodyJSON := strings.SplitN(strings.TrimPrefix(execContent(result), "[result]\n"), "\n\n", 2)[0]
+	bodyJSON = strings.SplitN(bodyJSON, "\n[output]", 2)[0]
+	if err := json.Unmarshal([]byte(bodyJSON), &value); err != nil {
 		t.Fatalf("result:\n%s\n%v", result, err)
 	}
 	if !value.Truncated || len(value.Content) > 11 || len(value.Content) == 0 || !utf8.ValidString(value.Content) || strings.ContainsRune(value.Content, '\uFFFD') {
 		t.Fatalf("value = %+v", value)
 	}
-	if execField(result, "nested_bytes_returned") != "10" {
+	if !strings.Contains(result, "nested_bytes_returned: 10") {
 		t.Fatalf("bytes counter:\n%s", result)
 	}
 }
@@ -490,14 +490,14 @@ func TestToolSmithBridgeRefusesAFrameOverTheLimitAndKeepsThatConnection(t *testi
 func TestToolSmithBridgeForwardsTheExecutionHooksOfTheOuterCall(t *testing.T) {
 	root := t.TempDir()
 	write := bridgeTestTool(t, "write", false, nil)
-	write.Execute = func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (string, error) {
+	write.ExecuteResult = func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 		if execution.OnFileChange != nil {
 			execution.OnFileChange("out.txt", "created")
 		}
 		if execution.ProcessOwner != "owner-1" || execution.RequestInteraction == nil || execution.OnInteractionResolved == nil {
-			return tools.ExecutionError(execution.CallID, tools.StatusError, "missing_hooks", "the nested context lost a field"), nil
+			return tools.ExecutionErrorResult("", tools.StatusError, "missing_hooks", "the nested context lost a field"), nil
 		}
-		return tools.RenderToolResult(tools.ResultOptions{ID: execution.CallID, Status: tools.StatusOK, Summary: "done"})
+		return tools.Result{Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, nil
 	}
 	var mu sync.Mutex
 	var changes []string
@@ -564,23 +564,6 @@ func TestToolSmithBridgeDoesNotCountACallThatNeverRan(t *testing.T) {
 	stats := <-statsDone
 	if stats.calls != 1 || stats.writes != 1 || stats.perTool["write"] != 1 {
 		t.Fatalf("the queued call was counted: %+v", stats)
-	}
-}
-
-func TestAppendToolSmithInformationAddsABlockWhenTheHeaderIsMissing(t *testing.T) {
-	lines := []string{"nested_calls: 1"}
-	for name, result := range map[string]string{
-		"with newline": `{"status":"error","summary":"x"}` + "\n",
-		"no newline":   `{"status":"error","summary":"x"}`,
-	} {
-		got := appendToolSmithInformation(result, lines)
-		want := `{"status":"error","summary":"x"}` + "\n--- INFORMATION ---\nnested_calls: 1\n"
-		if got != want {
-			t.Errorf("%s: got %q, want %q", name, got, want)
-		}
-	}
-	if got := appendToolSmithInformation("abc", nil); got != "abc" {
-		t.Errorf("no lines changed the result: %q", got)
 	}
 }
 
@@ -705,7 +688,7 @@ func TestToolSmithWorkDirNamesTheLimitWhenNoPathFits(t *testing.T) {
 	}
 }
 
-func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
+func TestToolSmithBridgeV2Responses(t *testing.T) {
 	validator, err := tools.CompileSchema(bridgeAnySchema)
 	if err != nil {
 		t.Fatal(err)
@@ -715,7 +698,7 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	openBridgeConn := func(t *testing.T, root string, format tools.ResultFormat, list []tools.Tool) (*toolSmithBridge, func(id int, tool string, args string) map[string]any) {
+	openBridgeConn := func(t *testing.T, root string, list []tools.Tool) (*toolSmithBridge, func(id int, tool string, args string) map[string]any) {
 		t.Helper()
 		dir := shortTempDir(t)
 		names := make([]string, len(list))
@@ -726,7 +709,7 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 		bridge, err := startToolSmithBridge(context.Background(), dir, settings, list, tools.ExecutionContext{
 			CallID:        "c",
 			WorkspaceRoot: root,
-			ResultFormat:  format,
+			ResultFormat:  tools.ResultFormatV2,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -761,17 +744,7 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 		return bridge, call
 	}
 
-	makeRes := func(callID string) tools.Result {
-		opts := tools.ResultOptions{
-			ID:      callID,
-			Status:  tools.StatusOK,
-			Summary: "v1 summary",
-			Information: []tools.Information{
-				{Key: "changed", Value: true},
-				{Key: "count", Value: "2"},
-			},
-			Content: &tools.Content{Text: "hello body"},
-		}
+	makeRes := func() tools.Result {
 		return tools.Result{
 			Head: []tools.Information{
 				{Key: "changed", Value: true},
@@ -784,8 +757,6 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 				OK:     true,
 				Status: tools.StatusOK,
 			},
-			V1:             &opts,
-			V1ExtraContent: []tools.Content{{Text: "wrapper note"}},
 		}
 	}
 
@@ -793,33 +764,14 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 		Definition: tools.Definition{ID: "native.res_tool", Source: "native", Name: "res_tool", InputSchema: bridgeAnySchema},
 		Validator:  validator,
 		ReadOnly:   true,
-		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
-			return makeRes(execution.CallID), nil
+		ExecuteResult: func(_ context.Context, _ map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+			return makeRes(), nil
 		},
 	}
 
-	t.Run("ExecuteResult under v1 matches parseToolEnvelope", func(t *testing.T) {
-		root := t.TempDir()
-		_, call := openBridgeConn(t, root, tools.ResultFormatV1, []tools.Tool{resTool})
-		reply := call(1, "res_tool", `{}`)
-
-		rendered, err := tools.Render(tools.ResultFormatV1, "c.n1", makeRes("c.n1"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := parseToolEnvelope(rendered)
-		want.ID = json.RawMessage(`1`)
-		wantRaw, _ := json.Marshal(want)
-		var wantMap map[string]any
-		_ = json.Unmarshal(wantRaw, &wantMap)
-		if !reflectDeepEqualJSON(reply, wantMap) {
-			t.Fatalf("v1 reply = %#v, want %#v", reply, wantMap)
-		}
-	})
-
 	t.Run("ExecuteResult under v2 populates ok, status, content(+notes), and info", func(t *testing.T) {
 		root := t.TempDir()
-		_, call := openBridgeConn(t, root, tools.ResultFormatV2, []tools.Tool{resTool})
+		_, call := openBridgeConn(t, root, []tools.Tool{resTool})
 		reply := call(1, "res_tool", `{}`)
 		if reply["ok"] != true || reply["status"] != "ok" {
 			t.Fatalf("ok/status = %v/%v", reply["ok"], reply["status"])
@@ -833,7 +785,7 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 		}
 	})
 
-	t.Run("v2 nonzero exit, error/msg/enc, internal fallback, and mixed state", func(t *testing.T) {
+	t.Run("v2 nonzero exit, error/msg/enc, internal fallback, and nil-meta guard", func(t *testing.T) {
 		root := t.TempDir()
 		exit1 := 1
 		execFake := tools.Tool{
@@ -870,9 +822,7 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 				return tools.Result{}, context.DeadlineExceeded
 			},
 		}
-		legacyExec := bridgeTestTool(t, "legacy", true, func(map[string]any) string { return "legacy body" })
-
-		_, call := openBridgeConn(t, root, tools.ResultFormatV2, []tools.Tool{execFake, encErrTool, internalTool, legacyExec})
+		_, call := openBridgeConn(t, root, []tools.Tool{execFake, encErrTool, internalTool})
 
 		// 3. nonzero exit
 		rExit := call(1, "exec", `{}`)
@@ -895,11 +845,13 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 			t.Fatalf("internal reply = %#v", rInt)
 		}
 
-		// 6. mixed state: unconverted Execute printing v1 envelope under v2
-		rLeg := call(4, "legacy", `{}`)
-		infoLeg, _ := rLeg["info"].(map[string]any)
-		if rLeg["ok"] != true || rLeg["status"] != "ok" || rLeg["summary"] != "done legacy" || rLeg["content"] != "legacy body" || infoLeg["kind"] != "file" {
-			t.Fatalf("mixed legacy reply = %#v", rLeg)
+		// 6. E-D217 defensive guard on nil or zero meta in nestedResponse
+		b := &toolSmithBridge{settings: bridgeSettings(t, root)}
+		for name, m := range map[string]*tools.ToolMeta{"nil": nil, "zero": {}} {
+			resp := b.nestedResponse(json.RawMessage(`9`), json.RawMessage(`"raw"`), m)
+			if resp.OK || resp.Status != "error" || resp.Summary != "the tool result could not be read" || len(resp.Info) != 0 {
+				t.Fatalf("%s meta guard = %+v", name, resp)
+			}
 		}
 	})
 
@@ -928,7 +880,7 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 			},
 		}
 
-		bridge, call := openBridgeConn(t, root, tools.ResultFormatV2, []tools.Tool{blockedWrite, validatedWrite})
+		bridge, call := openBridgeConn(t, root, []tools.Tool{blockedWrite, validatedWrite})
 		rBlocked := call(1, "blocked_write", `{}`)
 		if rBlocked["status"] != "blocked" || rBlocked["ok"] != false {
 			t.Fatalf("blocked reply = %#v", rBlocked)
@@ -946,10 +898,4 @@ func TestToolSmithBridgeV2AndMixedStateResponses(t *testing.T) {
 			t.Fatalf("stats = %+v, want calls=3 writes=1", stats)
 		}
 	})
-}
-
-func reflectDeepEqualJSON(a, b map[string]any) bool {
-	ab, errA := json.Marshal(a)
-	bb, errB := json.Marshal(b)
-	return errA == nil && errB == nil && string(ab) == string(bb)
 }

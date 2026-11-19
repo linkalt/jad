@@ -148,15 +148,6 @@ func TestPathFailureResultAndResolveExistingTargetResult(t *testing.T) {
 				t.Fatalf("res.Retry = true, want false")
 			}
 
-			gotV1, err := tools.Render(tools.ResultFormatV1, "c", res)
-			if err != nil {
-				t.Fatalf("Render(V1) error = %v", err)
-			}
-			wantV1 := failure.render("c")
-			if gotV1 != wantV1 {
-				t.Fatalf("Render(V1) mismatch:\ngot:\n%s\nwant:\n%s", gotV1, wantV1)
-			}
-
 			gotV2, err := tools.Render(tools.ResultFormatV2, "c", res)
 			if err != nil {
 				t.Fatalf("Render(V2) error = %v", err)
@@ -166,9 +157,6 @@ func TestPathFailureResultAndResolveExistingTargetResult(t *testing.T) {
 			}
 
 			if tc.name == "path_outside_workspace" {
-				if !strings.Contains(gotV1, "path: ../x.txt\n") {
-					t.Fatalf("H11 v1 should show safeErrorPath ../x.txt, got:\n%s", gotV1)
-				}
 				if !strings.Contains(gotV2, `"path":"../outside/x.txt"`) {
 					t.Fatalf("H11 v2 should show requested ../outside/x.txt, got:\n%s", gotV2)
 				}
@@ -190,7 +178,6 @@ func TestLibraryListingResult(t *testing.T) {
 		{
 			name: "untruncated_with_legend_and_entries",
 			listing: libraryListing{
-				callID:     "c1",
 				legend:     []string{"# legend 1", "# legend 2"},
 				entries:    []string{"alpha: first", "beta: second"},
 				summary:    "2 helpers",
@@ -205,7 +192,6 @@ func TestLibraryListingResult(t *testing.T) {
 		{
 			name: "truncated_shown_lt_matched",
 			listing: libraryListing{
-				callID:     "c2",
 				legend:     []string{"# legend"},
 				entries:    []string{"alpha: first", "beta: second"},
 				summary:    "2 helpers",
@@ -220,7 +206,6 @@ func TestLibraryListingResult(t *testing.T) {
 		{
 			name: "truncated_scanned_lt_files",
 			listing: libraryListing{
-				callID:     "c3",
 				legend:     []string{"# legend"},
 				entries:    []string{"alpha: first"},
 				summary:    "1 helper",
@@ -236,7 +221,6 @@ func TestLibraryListingResult(t *testing.T) {
 		{
 			name: "problems_over_max_results",
 			listing: libraryListing{
-				callID:         "c4",
 				legend:         []string{"# legend"},
 				entries:        []string{"alpha: first"},
 				problems:       []string{"p1", "p2", "p3", "p4"},
@@ -253,7 +237,6 @@ func TestLibraryListingResult(t *testing.T) {
 		{
 			name: "no_lines_at_all",
 			listing: libraryListing{
-				callID:     "c5",
 				summary:    "0 helpers",
 				shown:      0,
 				matched:    0,
@@ -271,12 +254,12 @@ func TestLibraryListingResult(t *testing.T) {
 
 			res := libraryListingResult(tc.listing)
 
-			wantMeta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
+			wantMeta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, Summary: tc.listing.summary}
 			if !reflect.DeepEqual(res.Meta, wantMeta) {
 				t.Fatalf("res.Meta = %+v, want %+v", res.Meta, wantMeta)
 			}
 
-			gotV2, err := tools.Render(tools.ResultFormatV2, tc.listing.callID, res)
+			gotV2, err := tools.Render(tools.ResultFormatV2, "c", res)
 			if err != nil {
 				t.Fatalf("Render(V2) error = %v", err)
 			}
@@ -297,12 +280,8 @@ func TestLibraryListingResult(t *testing.T) {
 				}
 			}
 
-			gotV1, err := tools.Render(tools.ResultFormatV1, tc.listing.callID, res)
-			if err != nil {
-				t.Fatalf("Render(V1) error = %v", err)
-			}
-			if !strings.Contains(gotV1, `"status":"ok"`) || !strings.Contains(gotV1, tc.listing.summary) {
-				t.Fatalf("v1 mismatch:\n%s", gotV1)
+			if res.Meta.Summary != tc.listing.summary {
+				t.Fatalf("res.Meta.Summary = %q, want %q", res.Meta.Summary, tc.listing.summary)
 			}
 		})
 	}

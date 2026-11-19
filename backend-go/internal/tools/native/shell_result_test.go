@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"jad/backend-go/internal/tools"
@@ -37,24 +36,22 @@ func TestBashExecutionResultUIMeta(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res := bashExecutionResult(".", "bash", 1000, tc.child, bashSpillDecision{}, tc.answer, nil, "tools.native.exec")
+			res := bashExecutionResult(1000, tc.child, bashSpillDecision{}, tc.answer, nil)
 			if res.Meta.Summary != tc.wantSummary || res.Meta.MS != tc.wantMS || res.Meta.Truncated != tc.wantTruncated {
 				t.Fatalf("Meta = %+v, want summary %q ms %d truncated %v", res.Meta, tc.wantSummary, tc.wantMS, tc.wantTruncated)
 			}
 			bare := res
 			bare.Meta = tools.ToolMeta{V: 1}
-			for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
-				got, err := tools.Render(format, "call-1", res)
-				if err != nil {
-					t.Fatal(err)
-				}
-				want, err := tools.Render(format, "call-1", bare)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if stripContentTokens(got) != stripContentTokens(want) {
-					t.Fatalf("Render(%s) reads Meta:\ngot:  %q\nwant: %q", format, got, want)
-				}
+			got, err := tools.Render(tools.ResultFormatV2, "call-1", res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := tools.Render(tools.ResultFormatV2, "call-1", bare)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Fatalf("Render(V2) reads Meta:\ngot:  %q\nwant: %q", got, want)
 			}
 		})
 	}
@@ -79,23 +76,25 @@ func TestBashExecutionResultUnit(t *testing.T) {
 	}
 
 	cases := []struct {
-		name      string
-		cwd       string
-		shell     string
-		timeoutMs int64
-		child     bashChildResult
-		spill     bashSpillDecision
-		answer    *shellResult
-		program   *shellProgram
-		section   string
-		wantV2    string
-		wantMeta  tools.ToolMeta
+		name        string
+		cwd         string
+		shell       string
+		timeoutMs   int64
+		child       bashChildResult
+		spill       bashSpillDecision
+		answer      *shellResult
+		program     *shellProgram
+		section     string
+		wantV2      string
+		wantMeta    tools.ToolMeta
+		wantSummary string
 	}{
 		{
-			name:      "1a_ok_stdout_only",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "1a_ok_stdout_only",
+			wantSummary: "Command completed in 12 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -109,10 +108,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "1b_ok_empty_output",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "1b_ok_empty_output",
+			wantSummary: "Command completed in 5 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -122,10 +122,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "2a_stdout_and_stderr_inserts_newline",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "2a_stdout_and_stderr_inserts_newline",
+			wantSummary: "Command exited with 3",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    3,
@@ -139,10 +140,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: intPtr(3), State: "done"},
 		},
 		{
-			name:      "2b_stdout_with_trailing_newline_and_stderr",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "2b_stdout_with_trailing_newline_and_stderr",
+			wantSummary: "Command exited with 3",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    3,
@@ -156,10 +158,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: intPtr(3), State: "done"},
 		},
 		{
-			name:      "3_stderr_only",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "3_stderr_only",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -172,10 +175,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "4a_answer_with_output",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "4a_answer_with_output",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -190,10 +194,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "4b_answer_without_output",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "4b_answer_without_output",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -203,10 +208,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "5_exit_127_hint",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "5_exit_127_hint",
+			wantSummary: "Command exited with 127",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    127,
@@ -215,10 +221,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: intPtr(127), State: "done"},
 		},
 		{
-			name:      "5b_exit_126_hint",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "5b_exit_126_hint",
+			wantSummary: "Command exited with 126",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    126,
@@ -227,10 +234,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: intPtr(126), State: "done"},
 		},
 		{
-			name:      "6a_wrong_lang_suggestion_overrides_127_hint",
-			cwd:       ".",
-			shell:     "python3",
-			timeoutMs: 1000,
+			name:        "6a_wrong_lang_suggestion_overrides_127_hint",
+			wantSummary: "Python exited with 127",
+			cwd:         ".",
+			shell:       "python3",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    127,
@@ -240,10 +248,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: intPtr(127), State: "done"},
 		},
 		{
-			name:      "6b_wrong_lang_suggestion_nonmatching_exit_code",
-			cwd:       ".",
-			shell:     "python3",
-			timeoutMs: 1000,
+			name:        "6b_wrong_lang_suggestion_nonmatching_exit_code",
+			wantSummary: "Python exited with 1",
+			cwd:         ".",
+			shell:       "python3",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    1,
@@ -253,10 +262,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: intPtr(1), State: "done"},
 		},
 		{
-			name:      "6c_wrong_lang_nonmatching_exit_127_falls_back_to_127_hint",
-			cwd:       ".",
-			shell:     "python3",
-			timeoutMs: 1000,
+			name:        "6c_wrong_lang_nonmatching_exit_127_falls_back_to_127_hint",
+			wantSummary: "Python exited with 127",
+			cwd:         ".",
+			shell:       "python3",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    127,
@@ -266,10 +276,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, ExitCode: intPtr(127), State: "done"},
 		},
 		{
-			name:      "7_signal",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "7_signal",
+			wantSummary: "Command was killed by SIGKILL",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				signal: "SIGKILL",
 				output: bashRenderedOutput{
@@ -281,10 +292,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "signaled", Status: tools.StatusError, Signal: "SIGKILL", State: "done"},
 		},
 		{
-			name:      "8a_timeout_without_left_running_no_cut",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 2000,
+			name:        "8a_timeout_without_left_running_no_cut",
+			wantSummary: "Command timed out after 2000 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   2000,
 			child: bashChildResult{
 				timedOut: true,
 				signal:   "SIGKILL",
@@ -298,10 +310,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "timeout", Status: tools.StatusError, Signal: "SIGKILL", State: "done"},
 		},
 		{
-			name:      "8b_timeout_with_left_running",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 2000,
+			name:        "8b_timeout_with_left_running",
+			wantSummary: "Command timed out after 2000 ms and survived SIGKILL",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   2000,
 			child: bashChildResult{
 				timedOut:    true,
 				leftRunning: true,
@@ -315,10 +328,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "timeout", Status: tools.StatusError, State: "done"},
 		},
 		{
-			name:      "8c_timeout_with_truncated_output_and_exit_code",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 2000,
+			name:        "8c_timeout_with_truncated_output_and_exit_code",
+			wantSummary: "Command timed out after 2000 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   2000,
 			child: bashChildResult{
 				timedOut:    true,
 				hasExitCode: true,
@@ -336,10 +350,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "timeout", Status: tools.StatusError, ExitCode: intPtr(137), Signal: "SIGKILL", State: "done"},
 		},
 		{
-			name:      "9_no_exit_code",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "9_no_exit_code",
+			wantSummary: "Command exited with null",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: false,
 			},
@@ -347,10 +362,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "nonzero_exit", Status: tools.StatusError, State: "done"},
 		},
 		{
-			name:      "10a_spawn_shell_unavailable",
-			cwd:       ".",
-			shell:     "/missing/bash",
-			timeoutMs: 1000,
+			name:        "10a_spawn_shell_unavailable",
+			wantSummary: "The shell is not available",
+			cwd:         ".",
+			shell:       "/missing/bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				spawnError: exec.ErrNotFound,
 			},
@@ -358,10 +374,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "shell_unavailable", Status: tools.StatusError},
 		},
 		{
-			name:      "10b_spawn_interpreter_unavailable",
-			cwd:       ".",
-			shell:     "/missing/python3",
-			timeoutMs: 1000,
+			name:        "10b_spawn_interpreter_unavailable",
+			wantSummary: "python is not available",
+			cwd:         ".",
+			shell:       "/missing/python3",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				spawnError: os.ErrNotExist,
 			},
@@ -370,10 +387,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "interpreter_unavailable", Status: tools.StatusError},
 		},
 		{
-			name:      "10c_spawn_generic_error",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "10c_spawn_generic_error",
+			wantSummary: "The command could not be started",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				spawnError: errors.New("permission denied"),
 			},
@@ -381,10 +399,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: false, Code: "spawn_failed", Status: tools.StatusError},
 		},
 		{
-			name:      "11a_12_cut_object_with_spills_and_key_order",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "11a_12_cut_object_with_spills_and_key_order",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -405,10 +424,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "11b_cut_omitted_without_spill",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "11b_cut_omitted_without_spill",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -423,10 +443,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "11c_cut_truncated_true_without_omitted_or_spill",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "11c_cut_truncated_true_without_omitted_or_spill",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -440,10 +461,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "11d_cut_answer_cutBytes_true",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "11d_cut_answer_cutBytes_true",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -453,10 +475,11 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			wantMeta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, ExitCode: intPtr(0), State: "done"},
 		},
 		{
-			name:      "11e_keep_always_without_truncation_emits_no_cut",
-			cwd:       ".",
-			shell:     "bash",
-			timeoutMs: 1000,
+			name:        "11e_keep_always_without_truncation_emits_no_cut",
+			wantSummary: "Command completed in 0 ms",
+			cwd:         ".",
+			shell:       "bash",
+			timeoutMs:   1000,
 			child: bashChildResult{
 				hasExitCode: true,
 				exitCode:    0,
@@ -478,7 +501,7 @@ func TestBashExecutionResultUnit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			res := bashExecutionResult(tc.cwd, tc.shell, tc.timeoutMs, tc.child, tc.spill, tc.answer, tc.program, tc.section)
+			res := bashExecutionResult(tc.timeoutMs, tc.child, tc.spill, tc.answer, tc.program)
 
 			gotV2, err := tools.Render(tools.ResultFormatV2, "call-1", res)
 			if err != nil {
@@ -494,20 +517,8 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			if !reflect.DeepEqual(core, tc.wantMeta) {
 				t.Fatalf("Meta = %+v, want %+v", core, tc.wantMeta)
 			}
-			if res.Meta.Summary != res.V1.Summary || res.Meta.MS != tc.child.durationMs {
-				t.Fatalf("Meta summary/ms = %q/%d, want %q/%d", res.Meta.Summary, res.Meta.MS, res.V1.Summary, tc.child.durationMs)
-			}
-
-			gotFromResult, err := tools.Render(tools.ResultFormatV1, "call-1", res)
-			if err != nil {
-				t.Fatalf("Render(V1) error = %v", err)
-			}
-			wantLegacy := renderBashExecutionResult("call-1", tc.cwd, tc.shell, tc.timeoutMs, tc.child, tc.spill, tc.answer, tc.program, tc.section)
-			if stripContentTokens(gotFromResult) != stripContentTokens(wantLegacy) {
-				t.Fatalf("v1 parity mismatch:\ngot:\n%s\nwant:\n%s", gotFromResult, wantLegacy)
-			}
-			if !strings.Contains(gotFromResult, "cwd: "+tc.cwd+"\n") {
-				t.Fatalf("v1 missing cwd line in:\n%s", gotFromResult)
+			if res.Meta.Summary != tc.wantSummary || res.Meta.MS != tc.child.durationMs {
+				t.Fatalf("Meta summary/ms = %q/%d, want %q/%d", res.Meta.Summary, res.Meta.MS, tc.wantSummary, tc.child.durationMs)
 			}
 		})
 	}
@@ -517,7 +528,7 @@ func TestBashExecutionResultExitCodeDoesNotAlias(t *testing.T) {
 	t.Parallel()
 
 	child := bashChildResult{hasExitCode: true, exitCode: 5}
-	res := bashExecutionResult(".", "bash", 1000, child, bashSpillDecision{}, nil, nil, "tools.native.exec")
+	res := bashExecutionResult(1000, child, bashSpillDecision{}, nil, nil)
 	child.exitCode = 99
 
 	if res.Meta.ExitCode == nil || *res.Meta.ExitCode != 5 {
@@ -541,14 +552,6 @@ func TestSandboxTempErrorResult(t *testing.T) {
 	}
 	if gotV2 != `{"error":"spawn_failed"}`+"\n" {
 		t.Fatalf("Render(V2) = %q, want %q", gotV2, `{"error":"spawn_failed"}`+"\n")
-	}
-	gotV1, err := tools.Render(tools.ResultFormatV1, "call-tmp", res)
-	if err != nil {
-		t.Fatalf("Render(V1) error = %v", err)
-	}
-	wantV1 := sandboxTempError("call-tmp", cause)
-	if stripContentTokens(gotV1) != stripContentTokens(wantV1) {
-		t.Fatalf("v1 mismatch:\ngot:\n%s\nwant:\n%s", gotV1, wantV1)
 	}
 }
 
@@ -582,14 +585,6 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 		if gotV2 != wantV2 {
 			t.Fatalf("Render(V2) = %q, want %q", gotV2, wantV2)
 		}
-
-		gotV1FromRes, err := tools.Render(tools.ResultFormatV1, "call-real", res.result)
-		if err != nil {
-			t.Fatalf("Render(V1) error = %v", err)
-		}
-		if stripContentTokens(res.text) != stripContentTokens(gotV1FromRes) {
-			t.Fatalf("res.text != V1 render of res.result:\nres.text:\n%s\nrendered:\n%s", res.text, gotV1FromRes)
-		}
 	})
 
 	t.Run("missing_cwd", func(t *testing.T) {
@@ -618,11 +613,6 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 		wantV2 := `{"error":"not_found","path":"missing-dir"}` + "\n"
 		if gotV2 != wantV2 {
 			t.Fatalf("Render(V2) = %q, want %q", gotV2, wantV2)
-		}
-
-		_, wantLegacy := resolveExistingTarget("missing-dir", root, settings.Policy, "call-missing")
-		if res.text != wantLegacy {
-			t.Fatalf("res.text != resolveExistingTarget:\ngot:\n%s\nwant:\n%s", res.text, wantLegacy)
 		}
 	})
 
@@ -661,10 +651,6 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 		if !reflect.DeepEqual(res.result.Meta, wantMeta) {
 			t.Fatalf("Meta = %+v, want %+v", res.result.Meta, wantMeta)
 		}
-		wantLegacy := tools.ExecutionError("call-file", tools.StatusInvalidInput, "not_a_directory", "The working directory is not a directory", tools.Information{Key: "path", Value: "plain.txt"})
-		if res.text != wantLegacy {
-			t.Fatalf("res.text != legacy:\ngot:\n%s\nwant:\n%s", res.text, wantLegacy)
-		}
 	})
 
 	t.Run("write_target_refused", func(t *testing.T) {
@@ -696,13 +682,6 @@ func TestRunShellChildDetailedResults(t *testing.T) {
 		}
 		if gotV2 != `{"error":"write_target_refused"}`+"\n" {
 			t.Fatalf("Render(V2) = %q, want %q", gotV2, `{"error":"write_target_refused"}`+"\n")
-		}
-		gotV1, err := tools.Render(tools.ResultFormatV1, "call-spill-refuse", res.result)
-		if err != nil {
-			t.Fatalf("Render(V1) error = %v", err)
-		}
-		if res.text != gotV1 {
-			t.Fatalf("res.text != V1 render:\nres.text:\n%s\ngotV1:\n%s", res.text, gotV1)
 		}
 	})
 }

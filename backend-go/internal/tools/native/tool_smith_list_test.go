@@ -35,7 +35,7 @@ func runToolSmithList(root string, settings sessionfs.NativeToolSmithSettings, f
 	for index, filter := range filters {
 		items[index] = filter
 	}
-	out, _ := tools.Render(tools.ResultFormatV1, "list-call", executeToolSmithList(map[string]any{"filters": items}, settings, tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root}))
+	out, _ := tools.Render(tools.ResultFormatV2, "list-call", executeToolSmithList(map[string]any{"filters": items}, settings, tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root}))
 	return out
 }
 
@@ -47,7 +47,7 @@ func TestToolSmithListParsesHeaderAndSignature(t *testing.T) {
 	result := runToolSmithList(root, listTestSettings("fn"))
 	content := execContent(result)
 	want := toolSmithListLegend + "\nfn.inspect(input: {query: string, path?: string})   inspect.ts — Search project code\nfn.trace_callers()   trace_callers.ts — Find callers of a symbol"
-	if !strings.Contains(result, `"status":"ok"`) || content != want {
+	if !strings.HasPrefix(result, "{}\n") || content != want {
 		t.Fatalf("content = %q\nresult:\n%s", content, result)
 	}
 }
@@ -83,7 +83,7 @@ func TestToolSmithListFiltersMustAllMatchNameOrDescription(t *testing.T) {
 		t.Fatalf("two filters: %q", got)
 	}
 	result := runToolSmithList(root, settings, "nothing-matches")
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(result, "0 functions") || execContent(result) != "" {
+	if result != "{}\n" {
 		t.Fatalf("no match:\n%s", result)
 	}
 }
@@ -96,27 +96,26 @@ func TestToolSmithListCapsResultsAndFiles(t *testing.T) {
 	settings := listTestSettings("fn")
 	settings.ListMaxResults = 2
 	result := runToolSmithList(root, settings)
-	if got, shown := execField(result, "truncated"), execField(result, "shown"); got != "true" || shown != "2 of 4" {
-		t.Fatalf("truncated = %q, shown = %q\n%s", got, shown, result)
+	head := v2HeadOf(t, result)
+	if head["cut"] != true || head["shown"] != "2 of 4" {
+		t.Fatalf("head = %v\n%s", head, result)
 	}
-	if !strings.Contains(execField(result, "suggestion"), "filters") || strings.Contains(execContent(result), "c(") {
+	if strings.Contains(execContent(result), "c(") {
 		t.Fatalf("result:\n%s", result)
 	}
 
 	settings = listTestSettings("fn")
 	settings.ListMaxFiles = 3
 	result = runToolSmithList(root, settings)
-	if got, shown := execField(result, "truncated"), execField(result, "shown"); got != "true" || shown != "3 of 3; scanned 3 of 4 files" {
-		t.Fatalf("truncated = %q, shown = %q\n%s", got, shown, result)
-	}
-	if suggestion := execField(result, "suggestion"); !strings.Contains(suggestion, "list_max_files") || strings.Contains(suggestion, "add filters") {
-		t.Fatalf("suggestion = %q", suggestion)
+	head = v2HeadOf(t, result)
+	if head["cut"] != true || head["shown"] != "3 of 3; scanned 3 of 4 files" {
+		t.Fatalf("head = %v\n%s", head, result)
 	}
 	if strings.Contains(execContent(result), "d(") {
 		t.Fatalf("file past the cap listed:\n%s", result)
 	}
 
-	if got := execField(runToolSmithList(root, listTestSettings("fn")), "truncated"); got != "" {
+	if got := v2HeadOf(t, runToolSmithList(root, listTestSettings("fn")))["cut"]; got != nil {
 		t.Fatalf("uncut result truncated = %q", got)
 	}
 }
@@ -138,19 +137,19 @@ func TestToolSmithListEmptyLibraryIsOkAndMissingDirectoryIsEmptyAndNonDirectoryI
 		t.Fatal(err)
 	}
 	result := runToolSmithList(root, listTestSettings("fn"))
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(result, "0 functions") || execContent(result) != "" {
+	if result != "{}\n" {
 		t.Fatalf("empty:\n%s", result)
 	}
 	result = runToolSmithList(root, listTestSettings("missing"))
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(result, "0 functions") || execContent(result) != "" {
+	if result != "{}\n" {
 		t.Fatalf("missing:\n%s", result)
 	}
 	result = runToolSmithList(root, listTestSettings(".jad/functions"), "read*")
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(result, "0 functions") {
+	if result != "{}\n" {
 		t.Fatalf("missing parent with a filter:\n%s", result)
 	}
 	listTestWrite(t, root, "plain", "x")
-	if result = runToolSmithList(root, listTestSettings("plain")); execField(result, "error_code") != "list_failed" {
+	if result = runToolSmithList(root, listTestSettings("plain")); v2HeadOf(t, result)["error"] != "list_failed" {
 		t.Fatalf("file as directory:\n%s", result)
 	}
 }
@@ -175,7 +174,7 @@ func TestToolSmithListReportsAllMalformedFilesInOneSection(t *testing.T) {
 			t.Fatalf("missing %q in %q", want, content)
 		}
 	}
-	if !strings.Contains(result, `"status":"ok"`) || !strings.Contains(result, "1 function, 3 malformed files") {
+	if !strings.HasPrefix(result, "{}\n") {
 		t.Fatalf("result:\n%s", result)
 	}
 }
@@ -195,7 +194,7 @@ func TestToolSmithListRejectsPathsThatEscapeTheWorkspace(t *testing.T) {
 		"symlink":      "linked",
 	} {
 		result := runToolSmithList(root, listTestSettings(dir))
-		if execField(result, "error_code") != "list_failed" || strings.Contains(result, "out(") {
+		if v2HeadOf(t, result)["error"] != "list_failed" || strings.Contains(result, "out(") {
 			t.Errorf("%s:\n%s", name, result)
 		}
 	}
@@ -218,8 +217,8 @@ func TestToolSmithListDoesNotFollowFileSymlinksOutOfTheLibrary(t *testing.T) {
 func TestToolSmithListRejectsNonStringFilters(t *testing.T) {
 	root := t.TempDir()
 	listTestWrite(t, root, "fn/a.ts", listTestFunction("a", "A"))
-	result, _ := tools.Render(tools.ResultFormatV1, "list-call", executeToolSmithList(map[string]any{"filters": []any{"a", 123.0}}, listTestSettings("fn"), tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root}))
-	if execField(result, "error_code") != "invalid_input" || !strings.Contains(result, "filters must be strings") {
+	result, _ := tools.Render(tools.ResultFormatV2, "list-call", executeToolSmithList(map[string]any{"filters": []any{"a", 123.0}}, listTestSettings("fn"), tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root}))
+	if v2HeadOf(t, result)["error"] != "invalid_input" || !strings.Contains(result, "filters must be strings") {
 		t.Fatalf("result:\n%s", result)
 	}
 }

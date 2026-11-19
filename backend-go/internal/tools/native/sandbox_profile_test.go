@@ -173,7 +173,7 @@ func TestProfileDataBehindALinkRefusesTheCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := f.run(t, `echo hi > .jad/data/profiles/dev/coder/new.md && echo wrote`, tools.ExecutionContext{}, f.config.Sandbox)
-	if strings.Contains(output, "wrote") || !strings.Contains(output, "is a link or not a folder") {
+	if strings.Contains(output, "wrote") || v2HeadOf(t, output)["error"] != "spawn_failed" {
 		t.Fatalf("output = %s", output)
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {

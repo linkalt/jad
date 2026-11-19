@@ -40,7 +40,7 @@ func requireRunnableInterpreter(t *testing.T, lang, interp string) {
 	if interp == "python3" {
 		settings.Langs["plain"] = sessionfs.NativeExecLang{Argv: []string{interp, "-c", "{code}"}, Mode: sessionfs.NativeExecModeArg, Aliases: []string{}}
 	}
-	if got := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": "plain", "code": "1"}); !strings.Contains(got, `"status":"ok"`) {
+	if got := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": "plain", "code": "1"}); !strings.HasPrefix(got, "{}\n") {
 		t.Skipf("%s (%s) cannot start in the exec environment", lang, interp)
 	}
 }
@@ -264,7 +264,7 @@ func TestExecFnMissingHelperNamesTheHelperAndTheFolder(t *testing.T) {
 			got := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": tc.lang, "code": tc.missing})
 			folder := filepath.Join(root, ".jad", "exec", tc.lang)
 			real, _ := filepath.EvalSymlinks(folder)
-			if !strings.Contains(got, "no helper fn.nope in "+real) || execField(got, "error_code") != "nonzero_exit" {
+			if !strings.Contains(got, "no helper fn.nope in "+real) || v2HeadOf(t, got)["exit"] == nil {
 				t.Fatalf("missing helper = %s", got)
 			}
 		})
@@ -397,7 +397,7 @@ func TestExecTemplateFileThatLeavesTheLibraryIsRefused(t *testing.T) {
 		t.Skip("symlinks are not available")
 	}
 	got := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": "node", "code": "console.log(1)"})
-	if strings.Contains(got, "evil") || execField(got, "error_code") != "template_failed" {
+	if strings.Contains(got, "evil") || v2HeadOf(t, got)["error"] != "template_failed" {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -462,7 +462,7 @@ func TestExecTemplateScratchIsRemovedWithTheCall(t *testing.T) {
 
 // TestExecCodeFileWriteErrorCarriesTheCall is P6BM-20: prepare has no call id of its own, so its
 // failure used to render "id":"" while every other error of the tool names the call.
-func TestExecCodeFileWriteErrorCarriesTheCall(t *testing.T) {
+func TestExecCodeFileWriteErrorResult(t *testing.T) {
 	settings := sessionfs.NativeExecSettings{
 		LangNames: []string{"filemode"},
 		Langs: map[string]sessionfs.NativeExecLang{
@@ -472,15 +472,21 @@ func TestExecCodeFileWriteErrorCarriesTheCall(t *testing.T) {
 	}
 	plan, problemRes, ok := planExec(map[string]any{"lang": "filemode", "code": "1"}, settings, tools.ExecutionContext{CallID: "call_file"})
 	if !ok {
-		problem, _ := tools.Render(tools.ResultFormatV1, "call_file", problemRes)
+		problem, _ := tools.Render(tools.ResultFormatV2, "call_file", problemRes)
 		t.Fatalf("planExec: %s", problem)
 	}
-	_, _, _, problem := plan.prepare(filepath.Join(t.TempDir(), "missing"))
-	if problem == "" {
-		t.Fatal("a prepare into a missing directory must fail")
+	launch := plan.launch(filepath.Join(t.TempDir(), "missing"), plan.code, "code", nil, nil, nil)
+	err := writeStandbyFiles(launch.codeFiles)
+	if err == nil {
+		t.Fatal("writing code files into a missing directory must fail")
 	}
-	if !strings.Contains(problem, `"id":"call_file"`) || !strings.Contains(problem, "The code file could not be written") {
-		t.Fatalf("the failure does not name the call:\n%s", problem)
+	res := execCodeFileErrorResult(err)
+	problem, renderErr := tools.Render(tools.ResultFormatV2, "call_file", res)
+	if renderErr != nil {
+		t.Fatal(renderErr)
+	}
+	if problem != `{"error":"spawn_failed"}`+"\n" || res.Meta.Code != "spawn_failed" {
+		t.Fatalf("execCodeFileErrorResult rendered %q, meta %+v", problem, res.Meta)
 	}
 }
 
@@ -495,7 +501,7 @@ func TestExecListCapsTheProblemsItShows(t *testing.T) {
 		}
 	}
 	settings.ListMaxResults = 2
-	listText, err := tools.Render(tools.ResultFormatV1, "list", executeExecList(map[string]any{}, settings, tools.ExecutionContext{CallID: "list", WorkspaceRoot: root}))
+	listText, err := tools.Render(tools.ResultFormatV2, "list", executeExecList(map[string]any{}, settings, tools.ExecutionContext{CallID: "list", WorkspaceRoot: root}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,21 +523,20 @@ func TestExecTemplateLeavesTheProgramAlone(t *testing.T) {
 	code := `console.log("{template}", "{file}", "{code}")`
 	plan, problemRes, ok := planExec(map[string]any{"lang": "node", "code": code}, settings, tools.ExecutionContext{WorkspaceRoot: root})
 	if !ok {
-		problem, _ := tools.Render(tools.ResultFormatV1, "", problemRes)
+		problem, _ := tools.Render(tools.ResultFormatV2, "", problemRes)
 		t.Fatalf("planExec: %s", problem)
 	}
 	workDir := t.TempDir()
-	_, argv, _, problem := plan.prepare(workDir)
-	if problem != "" {
-		t.Fatalf("prepare: %s", problem)
-	}
 	launch := plan.launch(workDir, plan.code, "code", []byte("// template"), nil, nil)
+	if err := writeStandbyFiles(launch.codeFiles); err != nil {
+		t.Fatalf("writeStandbyFiles: %v", err)
+	}
 	if len(launch.templateFiles) != 1 || launch.templateFiles[0].path != filepath.Join(workDir, "template.js") {
 		t.Fatalf("template files = %+v", launch.templateFiles)
 	}
 	want := []string{"-r", filepath.Join(workDir, "template.js"), "-e", code}
-	if strings.Join(argv, "\x00") != strings.Join(want, "\x00") {
-		t.Fatalf("argv = %q, want %q", argv, want)
+	if strings.Join(launch.argv, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("argv = %q, want %q", launch.argv, want)
 	}
 }
 

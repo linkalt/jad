@@ -45,7 +45,7 @@ func TestExecRefusesCodeOverTheArgLimitWithoutRunningIt(t *testing.T) {
 	settings := execTestSettings()
 	settings.ArgMaxBytes = 10
 	result := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": "bash", "code": "echo 0123456789"})
-	if execField(result, "error_code") != "code_too_large" {
+	if v2HeadOf(t, result)["error"] != "code_too_large" {
 		t.Fatalf("result = %s", result)
 	}
 }
@@ -55,14 +55,14 @@ func TestExecRefusesInputOverTheLimitAndInputForAStdinRunner(t *testing.T) {
 	settings := execTestSettings()
 	settings.InputMaxBytes = 8
 	big := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": "bash", "code": "cat", "input": "0123456789"})
-	if execField(big, "error_code") != "input_too_large" {
+	if v2HeadOf(t, big)["error"] != "input_too_large" {
 		t.Fatalf("big input = %s", big)
 	}
 	settings = execTestSettings()
 	settings.LangNames = append(settings.LangNames, "legacy")
 	settings.Langs["legacy"] = sessionfs.NativeExecLang{Argv: []string{"bash", "-s", "--"}, Mode: sessionfs.NativeExecModeStdin, Aliases: []string{}}
 	refused := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": "legacy", "code": "cat", "input": 1})
-	if execField(refused, "error_code") != "input_unsupported" || !strings.Contains(execField(refused, "suggestion"), "runners.legacy.mode") {
+	if v2HeadOf(t, refused)["error"] != "input_unsupported" || !strings.Contains(refused, "input is not supported") && !strings.Contains(refused, "reads its code from stdin") {
 		t.Fatalf("stdin runner with input = %s", refused)
 	}
 	requireInterpreters(t, "bash")

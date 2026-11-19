@@ -140,26 +140,24 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 			}
 			var postReport string
 			if len(post) > 0 {
-				rendered, renderErr := tools.Render(execution.ResultFormat, execution.CallID, res)
+				rendered, renderErr := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 				if renderErr != nil {
 					return tools.Result{}, renderErr
 				}
 				meta := res.Meta
 				meta.V = 1
 				postReport, _ = fire(ctx, hookEventPostTool, post, arguments, execution, rendered, &meta)
-				if execution.ResultFormat != tools.ResultFormatV2 {
-					res.Body = rendered
-					res.PreRendered = true
-					res.V1 = nil
-					res.V1ExtraContent = nil
-				}
 			}
 			report := joinHookReports(preReport, postReport)
 			if report == "" {
 				return res, nil
 			}
 			res.Notes = append(res.Notes, report)
-			res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: report})
+			// Temporary Step 21b bridge for wrapped Batch 2/3 tools still carrying V1: &opts under
+			// ResultFormatV1; remove in Step 21d alongside the tool.Execute arm and meta == nil fallback.
+			if execution.ResultFormat == tools.ResultFormatV1 {
+				res.V1ExtraContent = append(res.V1ExtraContent, tools.Content{Text: report})
+			}
 			return res, nil
 		}
 	}
@@ -174,14 +172,11 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 				if execution.MetaSink != nil {
 					*execution.MetaSink = res.Meta
 				}
-				text, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+				text, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 				if err != nil {
 					return nil, err
 				}
-				if execution.ResultFormat == tools.ResultFormatV2 {
-					return tools.MarshalJSON(text)
-				}
-				return json.Marshal(text)
+				return tools.MarshalJSON(text)
 			}
 			var local tools.ToolMeta
 			innerExecution := execution
@@ -202,7 +197,7 @@ func WithToolEventHooks(tool tools.Tool, hooks sessionfs.HooksSettings, apiKeyEn
 			if report == "" {
 				return output, nil
 			}
-			return appendOutputText(execution.ResultFormat, execution.CallID, output, report), nil
+			return appendOutputText(output, report), nil
 		}
 	}
 	return tool
@@ -242,19 +237,7 @@ func joinHookReports(reports ...string) string {
 
 // blockedResult is the result of a call a blocking pre_tool command stopped: the same
 // "blocked" envelope an unapproved call gets, with the hooks' report as its content.
-func blockedResult(callID, toolName, hookName, report string) tools.Result {
-	opts := tools.ResultOptions{
-		ID:      callID,
-		Status:  tools.StatusBlocked,
-		Summary: "Not run: pre_tool hook " + hookName + " blocked this call.",
-		Information: []tools.Information{
-			{Key: "error_type", Value: "execution"},
-			{Key: "error_code", Value: "blocked_by_hook"},
-			{Key: "tool", Value: toolName},
-			{Key: "hook", Value: hookName},
-		},
-		Content: &tools.Content{Text: report},
-	}
+func blockedResult(_, _, hookName, report string) tools.Result {
 	return tools.Result{
 		Error: "blocked_by_hook",
 		Head:  []tools.Information{{Key: "hook", Value: hookName}},
@@ -265,7 +248,6 @@ func blockedResult(callID, toolName, hookName, report string) tools.Result {
 			Code:   "blocked_by_hook",
 			Status: tools.StatusBlocked,
 		},
-		V1: &opts,
 	}
 }
 
@@ -385,7 +367,7 @@ func buildToolEventPayload(hooks sessionfs.HooksSettings, event string, definiti
 			copied := *meta
 			payload.ResultMeta = &copied
 		}
-		payload.Status = postToolStatus(execution.ResultFormat, result, meta)
+		payload.Status = postToolStatus(result, meta)
 		payload.Result, payload.ResultCut = cutUTF8(result, int64(maximum/2))
 	}
 	for {
@@ -424,21 +406,12 @@ func metaStatus(m tools.ToolMeta) string {
 	return string(tools.StatusError)
 }
 
-func postToolStatus(format tools.ResultFormat, result string, meta *tools.ToolMeta) string {
-	hasMeta := meta != nil && meta.V != 0
-	if format == tools.ResultFormatV2 {
-		if hasMeta {
-			return metaStatus(*meta)
-		}
-		return resultStatus(result)
-	}
-	if status := resultStatus(result); status != "" {
-		return status
-	}
-	if hasMeta {
+func postToolStatus(result string, meta *tools.ToolMeta) string {
+	if meta != nil && meta.V != 0 {
 		return metaStatus(*meta)
 	}
-	return ""
+	// Step 21d: drop result/resultStatus once tool.Execute is removed.
+	return resultStatus(result)
 }
 
 // resultStatus reads the status of a native tool result, whose first line is a JSON header.
@@ -466,30 +439,11 @@ func outputResultText(output json.RawMessage) string {
 // appendOutputText adds a hook report to a tool output: as a content section to an output that is
 // a text (load_tool's), and as a text part to one that is a list of parts. Any other shape is
 // returned as it was, so a report can never corrupt an output.
-func appendOutputText(format tools.ResultFormat, callID string, output json.RawMessage, text string) json.RawMessage {
+func appendOutputText(output json.RawMessage, text string) json.RawMessage {
 	// A tool whose output value is a text (load_tool) gets the report the way a text tool does.
 	var result string
 	if json.Unmarshal(output, &result) == nil {
-		if format == tools.ResultFormatV2 && resultStatus(result) == "" {
-			appended, err := tools.Render(tools.ResultFormatV2, callID, tools.Result{
-				Body:        result,
-				PreRendered: true,
-				Notes:       []string{text},
-			})
-			if err != nil {
-				return output
-			}
-			encoded, err := tools.MarshalJSON(appended)
-			if err != nil {
-				return output
-			}
-			return encoded
-		}
-		appended, err := tools.AppendContent(result, tools.Content{Text: text})
-		if err != nil {
-			return output
-		}
-		encoded, err := json.Marshal(appended)
+		encoded, err := tools.MarshalJSON(tools.AppendNotes(result, text))
 		if err != nil {
 			return output
 		}
