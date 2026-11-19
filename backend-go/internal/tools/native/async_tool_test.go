@@ -127,7 +127,7 @@ func TestAsyncToolChangesStateOnlyForStop(t *testing.T) {
 	}
 	for name, want := range map[string]bool{
 		`{"action":"wait","wait_ms":5}`: false, `{"action":"list"}`: false, `{"action":"status","id":"x"}`: false,
-		`{"action":"stop","id":"x"}`: true, `{"action":"kill","id":"x"}`: true, `{"id":"x"}`: false, `{}`: false, `{"wait_ms":1}`: false,
+		`{"action":"stop","id":"x"}`: true, `{"action":"kill","id":"x"}`: true, `{"action":"stop","ids":["x","y"]}`: true, `{"action":"kill","ids":["x","y"]}`: true, `{"id":"x"}`: false, `{}`: false, `{"wait_ms":1}`: false,
 	} {
 		raw, _ := json.Marshal(map[string]string{"name": "async", "arguments": name})
 		if got := catalog.ChangesState(raw); got != want {
@@ -935,5 +935,41 @@ func TestAsyncCatalogValidationReportsAgentIssueText(t *testing.T) {
 	valid := call("async-ok", `{"action":"list"}`)
 	if strings.Contains(valid, `"error"`) || strings.Contains(valid, "validation_failed") {
 		t.Fatalf("valid async list failed:\n%s", valid)
+	}
+}
+
+// A stop of several handles signals every one at once and waits one stop wait for all of them,
+// not one per handle.
+func TestAsyncToolStopManySharesTheStopWait(t *testing.T) {
+	const wait = 400 * time.Millisecond
+	cfg := asyncmgr.DefaultConfig()
+	cfg.StopWaitMs = int64(wait / time.Millisecond)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	if err := host.Manager().AddDriver(noopDriver{}); err != nil {
+		t.Fatal(err)
+	}
+	tool, err := NewAsyncTool(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []any{"slow1", "slow2", "slow3"}
+	for _, id := range ids {
+		if err := host.Manager().Register(asyncmgr.Registration{ID: id.(string), Owner: "s1", Kind: "fake"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	began := time.Now()
+	out := callAsyncV2(t, tool, "s1", map[string]any{"action": "stop", "ids": ids})
+	if took := time.Since(began); took < wait || took >= 2*wait {
+		t.Fatalf("stop of 3 slow handles took %v, want about one stop wait (%v)", took, wait)
+	}
+	for _, line := range []string{"slow1 running", "slow2 running", "slow3 running"} {
+		if !strings.Contains(out, line) {
+			t.Errorf("stop output %q lacks %q", out, line)
+		}
 	}
 }

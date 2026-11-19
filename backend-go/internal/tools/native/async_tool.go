@@ -22,6 +22,8 @@ const (
 	asyncActionStop   = "stop"
 
 	asyncStopReason       = "stopped_by_agent"
+	asyncLostStopMsg      = "The work belongs to a previous backend instance and cannot be safely signaled"
+	asyncForeignStopMsg   = "The work runs in another backend server that shares this tool storage; only that server can stop it"
 	asyncMaxMessagesBytes = 8192
 )
 
@@ -30,7 +32,7 @@ var asyncInputSchema = json.RawMessage(`{
   "properties":{
     "action":{"type":"string","enum":["wait","list","status","stop"]},
     "wait_ms":{"type":"integer","minimum":0,"description":"wait: most time to block; 0 polls."},
-    "ids":{"type":["string","array"],"items":{"type":"string"},"maxItems":32,"description":"wait: only these handles (default all). status, stop: one handle id."},
+    "ids":{"type":["string","array"],"items":{"type":"string"},"maxItems":32,"description":"wait: only these handles (default all). status: one handle id. stop: one or more handle ids."},
     "messages":{"type":"string","description":"wait: optional reply shown to the user while you keep waiting; answers a user message from an interrupted wait."},
     "state":{"type":"string","enum":["active","done","failed","stopped","timed_out","lost","all"],"description":"list: default active."},
     "kind":{"type":"string","description":"list: process, subagent, ..."},
@@ -84,7 +86,7 @@ func NewAsyncTool(host *AsyncHost) (tools.Tool, error) {
 	}, nil
 }
 
-const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one handle. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end."
+const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one or more handles. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end."
 
 func normalizeAsyncArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
@@ -377,12 +379,27 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 		}, nil
 	}
-	id, ok := asyncTargetID(arguments)
-	if !ok {
-		msg := action + " requires exactly one handle id in ids"
-		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
-		res.Msg = msg
-		return res, nil
+	var id string
+	if action == asyncActionStop {
+		ids, ok := asyncTargetIDs(arguments)
+		if !ok {
+			msg := "stop requires one or more non-empty handle ids in ids"
+			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
+			res.Msg = msg
+			return res, nil
+		}
+		if len(ids) > 1 {
+			return asyncStopMany(ctx, manager, callID, owner, ids), nil
+		}
+		id = ids[0]
+	} else {
+		var ok bool
+		if id, ok = asyncTargetID(arguments); !ok {
+			msg := action + " requires exactly one handle id in ids"
+			res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_target", msg)
+			res.Msg = msg
+			return res, nil
+		}
 	}
 	var entry asyncmgr.Entry
 	var err error
@@ -390,7 +407,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		entry, err = manager.Status(owner, id)
 	} else {
 		if current, statusErr := manager.Status(owner, id); statusErr == nil && current.State == asyncmgr.StateLost {
-			return tools.ExecutionErrorResult(callID, tools.StatusBlocked, "handle_lost", "The work belongs to a previous backend instance and cannot be safely signaled", tools.Information{Key: "id", Value: id}), nil
+			return tools.ExecutionErrorResult(callID, tools.StatusBlocked, "handle_lost", asyncLostStopMsg, tools.Information{Key: "id", Value: id}), nil
 		}
 		entry, err = manager.Stop(ctx, owner, id, asyncStopReason)
 	}
@@ -398,7 +415,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		return asyncUnknownHandle(callID, err), nil
 	}
 	if errors.Is(err, asyncmgr.ErrForeignHandle) {
-		return tools.ExecutionErrorResult(callID, tools.StatusBlocked, "handle_foreign", "The work runs in another backend server that shares this tool storage; only that server can stop it", tools.Information{Key: "id", Value: id}), nil
+		return tools.ExecutionErrorResult(callID, tools.StatusBlocked, "handle_foreign", asyncForeignStopMsg, tools.Information{Key: "id", Value: id}), nil
 	}
 	if err != nil {
 		res := tools.ExecutionErrorResult(callID, tools.StatusError, "async_"+action+"_failed", err.Error())
@@ -507,6 +524,128 @@ func asyncTargetID(arguments map[string]any) (string, bool) {
 	}
 	id := strings.TrimSpace(ids[0])
 	return id, id != ""
+}
+
+// asyncTargetIDs are the handles a stop names: ids (or, for a direct call without ids, id)
+// holding one or more non-empty ids, trimmed and deduplicated in first-seen order. An empty
+// list, a non-text element or a blank id makes the whole call invalid.
+func asyncTargetIDs(arguments map[string]any) ([]string, bool) {
+	raw, has := arguments["ids"]
+	if !has {
+		raw = arguments["id"]
+	}
+	var items []any
+	switch typed := raw.(type) {
+	case string:
+		items = []any{typed}
+	case []string:
+		for _, item := range typed {
+			items = append(items, item)
+		}
+	case []any:
+		items = typed
+	}
+	if len(items) == 0 {
+		return nil, false
+	}
+	ids := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		id := asyncText(item)
+		if id == "" {
+			return nil, false
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, true
+}
+
+// asyncStopOutcome is what a stop of one handle of a batch came to: its state, or the error
+// code, status and message a single stop of it would have returned.
+type asyncStopOutcome struct {
+	id     string
+	state  asyncmgr.State
+	code   string
+	status tools.Status
+	msg    string
+}
+
+func (o asyncStopOutcome) failed() bool { return o.code != "" }
+
+func (o *asyncStopOutcome) fail(err error) {
+	switch {
+	case errors.Is(err, asyncmgr.ErrUnknownHandle):
+		o.code, o.status, o.msg = "unknown_handle", tools.StatusNotFound, "No handle of yours has that id"
+	case errors.Is(err, asyncmgr.ErrForeignHandle):
+		o.code, o.status, o.msg = "handle_foreign", tools.StatusBlocked, asyncForeignStopMsg
+	default:
+		o.code, o.status, o.msg = "async_stop_failed", tools.StatusError, oneLine(err.Error())
+	}
+}
+
+// asyncStopMany stops several handles (ids unique, in call order) with one shared stop wait.
+// Handles lost to a previous backend are refused before the manager sees them, as a single
+// stop does, so their unread signals stay. Each line of the body is one handle: "<id> <state>"
+// or "<id> error (<code>): <msg>". A batch where some handles failed is still ok; one where
+// all did is all_items_failed.
+func asyncStopMany(ctx context.Context, manager *asyncmgr.Manager, callID, owner string, ids []string) tools.Result {
+	outcomes := make([]asyncStopOutcome, len(ids))
+	var rest []string
+	var restAt []int
+	for i, id := range ids {
+		outcomes[i].id = id
+		if current, err := manager.Status(owner, id); err == nil && current.State == asyncmgr.StateLost {
+			outcomes[i].code, outcomes[i].status, outcomes[i].msg = "handle_lost", tools.StatusBlocked, asyncLostStopMsg
+			continue
+		}
+		rest = append(rest, id)
+		restAt = append(restAt, i)
+	}
+	for j, stopped := range manager.StopMany(ctx, owner, rest, asyncStopReason) {
+		outcome := &outcomes[restAt[j]]
+		if stopped.Err != nil {
+			outcome.fail(stopped.Err)
+			continue
+		}
+		outcome.state = stopped.Entry.State
+	}
+	lines := make([]string, len(outcomes))
+	failedCount := 0
+	var firstFailure tools.Status
+	for i, outcome := range outcomes {
+		if !outcome.failed() {
+			lines[i] = fmt.Sprintf("%s %s", outcome.id, outcome.state)
+			continue
+		}
+		if failedCount == 0 {
+			firstFailure = outcome.status
+		}
+		failedCount++
+		lines[i] = fmt.Sprintf("%s error (%s): %s", outcome.id, outcome.code, outcome.msg)
+	}
+	body := strings.Join(lines, "\n")
+	okCount := len(outcomes) - failedCount
+	if okCount == 0 {
+		res := tools.ExecutionErrorResult(callID, firstFailure, "all_items_failed", "")
+		res.Msg = fmt.Sprintf("none of the %d handles could be stopped", len(outcomes))
+		res.Head = []tools.Information{{Key: "failed", Value: failedCount}}
+		res.Body = body
+		return res
+	}
+	head := []tools.Information{{Key: "ok", Value: okCount}}
+	summary := fmt.Sprintf("stop: %d handles", okCount)
+	if failedCount > 0 {
+		head = append(head, tools.Information{Key: "failed", Value: failedCount})
+		summary = fmt.Sprintf("stop: %d ok, %d failed", okCount, failedCount)
+	}
+	return tools.Result{
+		Head: head,
+		Body: body,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, Summary: summary},
+	}
 }
 
 func asyncText(value any) string {

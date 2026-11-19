@@ -5,7 +5,7 @@
       "id": "native.async",
       "source": "native",
       "name": "async",
-      "description": "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one handle. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end.",
+      "description": "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one or more handles. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -32,7 +32,7 @@
               "type": "string"
             },
             "maxItems": 32,
-            "description": "wait: only these handles (default all). status, stop: one handle id."
+            "description": "wait: only these handles (default all). status: one handle id. stop: one or more handle ids."
           },
           "messages": {
             "type": "string",

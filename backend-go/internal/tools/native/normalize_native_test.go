@@ -528,13 +528,21 @@ func TestNormalizeAsyncArguments(t *testing.T) {
 		`{"action":"stop","ids":"h1"}`,
 		`{"action":"stop","ids":["h2"]}`,
 		`{"action":"stop","id":"h3"}`,
+		`{"action":"stop","ids":["h1","h2"]}`,
+		`{"action":"kill","ids":["h2","h3","h2"]}`,
 	} {
 		if meta := toolMeta(t, tool, execution, arguments); meta == nil || !meta.OK {
 			t.Fatalf("%s: meta = %+v", arguments, meta)
 		}
 	}
 	for _, action := range []string{"status", "stop"} {
-		for _, ids := range []string{`[]`, `["a","b"]`, `[""]`, `" "`} {
+		invalid := []string{`[]`, `[""]`, `" "`}
+		if action == "status" {
+			invalid = append(invalid, `["a","b"]`)
+		} else {
+			invalid = append(invalid, `["h1",""]`, `["h1"," "]`)
+		}
+		for _, ids := range invalid {
 			arguments := `{"action":"` + action + `","ids":` + ids + `}`
 			meta := toolMeta(t, tool, execution, arguments)
 			if meta == nil || meta.OK || meta.Code != "invalid_target" || meta.Status != tools.StatusInvalidInput {
