@@ -226,7 +226,85 @@ func (m *Manager) Stop(ctx context.Context, owner, id, reason string) (Entry, er
 	return entry, nil
 }
 
+// StopResult is the outcome of one id of a StopMany call: its entry, or why it was refused.
+type StopResult struct {
+	ID    string
+	Entry Entry
+	Err   error
+}
+
+// StopMany stops several handles of owner like Stop does for one, with the same per-handle
+// outcome and error. Every live handle is signaled at once, then all of them share one
+// StopWait, so a batch of slow handles waits once, not once per handle. The result has one
+// element per id, in the order of ids; an id given twice is signaled once.
+func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reason string) []StopResult {
+	if len(ids) == 0 {
+		return nil
+	}
+	m.endDeadForeign()
+	results := make([]StopResult, len(ids))
+	type target struct {
+		id, key string
+		driver  Driver
+	}
+	var signal []target
+	seen := make(map[string]bool, len(ids))
+	m.mu.Lock()
+	for i, id := range ids {
+		results[i].ID = id
+		r := m.rows[id]
+		if r == nil || r.owner != owner {
+			results[i].Err = fmt.Errorf("%w: %q", ErrUnknownHandle, id)
+			continue
+		}
+		live := !r.state.Terminal()
+		if server, foreign := m.foreign[id]; foreign && live {
+			results[i].Err = fmt.Errorf("%w: %q (pid %d)", ErrForeignHandle, id, server.PID)
+			continue
+		}
+		driver := m.drivers[r.kind]
+		if live && driver != nil && !seen[id] {
+			seen[id] = true
+			signal = append(signal, target{id: id, key: r.key, driver: driver})
+		}
+	}
+	m.mu.Unlock()
+
+	if len(signal) > 0 {
+		waitFor := make([]string, len(signal))
+		for i, t := range signal {
+			stopHandle(t.driver, t.id, t.key, reason)
+			waitFor[i] = t.id
+		}
+		m.awaitAllTerminal(ctx, waitFor)
+	}
+	consumed := make(map[string]bool, len(ids))
+	for i := range results {
+		if results[i].Err != nil {
+			continue
+		}
+		id := results[i].ID
+		entry, err := m.Status(owner, id)
+		if err != nil {
+			results[i].Err = err
+			continue
+		}
+		results[i].Entry = entry
+		if entry.State.Terminal() && !consumed[id] {
+			consumed[id] = true
+			m.consume(id)
+		}
+	}
+	return results
+}
+
 func (m *Manager) awaitTerminal(ctx context.Context, id string) {
+	m.awaitAllTerminal(ctx, []string{id})
+}
+
+// awaitAllTerminal blocks until every row of ids is terminal or removed, StopWait has passed
+// (no wait when <=0) since the call, or ctx is done.
+func (m *Manager) awaitAllTerminal(ctx context.Context, ids []string) {
 	if m.opts.StopWait <= 0 {
 		return
 	}
@@ -234,8 +312,13 @@ func (m *Manager) awaitTerminal(ctx context.Context, id string) {
 	defer timer.Stop()
 	for {
 		m.mu.Lock()
-		r := m.rows[id]
-		done := r == nil || r.state.Terminal()
+		done := true
+		for _, id := range ids {
+			if r := m.rows[id]; r != nil && !r.state.Terminal() {
+				done = false
+				break
+			}
+		}
 		ch := m.changed
 		m.mu.Unlock()
 		if done {
