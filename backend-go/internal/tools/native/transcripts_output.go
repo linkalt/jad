@@ -27,8 +27,8 @@ type transcriptsPage struct {
 type transcriptsOutput interface {
 	rejectRemote() bool
 	defaultOwnRuns() bool
-	render(execution tools.ExecutionContext, page transcriptsPage) string
-	fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string
+	render(execution tools.ExecutionContext, page transcriptsPage) tools.Result
+	fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result
 }
 
 type nativeTranscriptsOutput struct {
@@ -38,11 +38,11 @@ type nativeTranscriptsOutput struct {
 func (nativeTranscriptsOutput) rejectRemote() bool   { return false }
 func (nativeTranscriptsOutput) defaultOwnRuns() bool { return false }
 
-func (nativeTranscriptsOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
-	return tools.ExecutionError(execution.CallID, status, code, summary, information...)
+func (nativeTranscriptsOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
+	return buildTranscriptFailResult(execution.CallID, status, code, summary, agentTranscriptsFailInfoAllowlist, information...)
 }
 
-func (o nativeTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) string {
+func (o nativeTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) tools.Result {
 	summary := fmt.Sprintf("%d %s", page.total, page.what)
 	if page.afterCursor || page.more {
 		summary = fmt.Sprintf("%d of %d %s", len(page.items), page.total, page.what)
@@ -76,11 +76,9 @@ func (o nativeTranscriptsOutput) render(execution tools.ExecutionContext, page t
 	if len(lines) > 0 {
 		options.Content = &tools.Content{Text: strings.Join(lines, "\n")}
 	}
-	result, err := tools.RenderToolResult(options)
-	if err != nil {
-		return o.fail(execution, tools.StatusError, "list_failed", "The result could not be rendered", tools.Information{Key: "system_error", Value: err.Error()})
-	}
-	return result
+	res := buildTranscriptsResult(page)
+	res.V1 = &options
+	return res
 }
 
 type agentTranscriptsOutput struct{}
@@ -88,11 +86,6 @@ type agentTranscriptsOutput struct{}
 type agentTranscriptsNextRequest struct {
 	Cursor string `json:"cursor"`
 	Limit  int    `json:"limit,omitempty"`
-}
-
-type agentTranscriptsHead struct {
-	Next *agentTranscriptsNextRequest `json:"next,omitempty"`
-	Warn []string                     `json:"warn,omitempty"`
 }
 
 // agentTranscriptsFailInfoAllowlist enumerates every non-path Information key passed to
@@ -108,34 +101,39 @@ var agentTranscriptsFailInfoAllowlist = map[string]bool{
 func (agentTranscriptsOutput) rejectRemote() bool   { return true }
 func (agentTranscriptsOutput) defaultOwnRuns() bool { return true }
 
-func (agentTranscriptsOutput) fail(_ tools.ExecutionContext, _ tools.Status, code, summary string, information ...tools.Information) string {
-	return renderAgentErrorHead(code, summary, agentTranscriptsFailInfoAllowlist, information...)
+func (agentTranscriptsOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
+	res := buildTranscriptFailResult(execution.CallID, status, code, summary, agentTranscriptsFailInfoAllowlist, information...)
+	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	if err != nil {
+		return tools.Result{
+			Body:        `{"error":"list_failed","msg":"The result could not be rendered"}` + "\n",
+			PreRendered: true,
+			Meta:        tools.ToolMeta{V: 1, OK: false, Code: "list_failed", Status: tools.StatusError},
+		}
+	}
+	return tools.Result{Body: rendered, PreRendered: true, Meta: res.Meta}
 }
 
-func (o agentTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) string {
-	var head agentTranscriptsHead
+func buildTranscriptsResult(page transcriptsPage) tools.Result {
+	var next *agentTranscriptsNextRequest
 	if page.more {
-		next := &agentTranscriptsNextRequest{Cursor: page.cursor}
+		next = &agentTranscriptsNextRequest{Cursor: page.cursor}
 		if page.hasLimit {
 			next.Limit = page.limit
 		}
-		head.Next = next
 	}
+	var warn []string
 	if page.nonpersistentRuns {
-		head.Warn = append(head.Warn, "nonpersistent_runs")
+		warn = append(warn, "nonpersistent_runs")
 	}
 	if page.hidden > 0 {
-		head.Warn = append(head.Warn, "hidden:"+strconv.Itoa(page.hidden))
+		warn = append(warn, "hidden:"+strconv.Itoa(page.hidden))
 	}
 	if page.skipped > 0 {
-		head.Warn = append(head.Warn, "skipped:"+strconv.Itoa(page.skipped))
+		warn = append(warn, "skipped:"+strconv.Itoa(page.skipped))
 	}
 	if page.more {
-		head.Warn = append(head.Warn, "truncated")
-	}
-	headBytes, err := tools.MarshalJSON(head)
-	if err != nil {
-		return o.fail(execution, tools.StatusError, "list_failed", "The result could not be rendered")
+		warn = append(warn, "truncated")
 	}
 	lines := make([]string, 0, len(page.items))
 	for _, item := range page.items {
@@ -145,10 +143,23 @@ func (o agentTranscriptsOutput) render(execution tools.ExecutionContext, page tr
 		}
 		lines = append(lines, formatAgentRunLine(item))
 	}
-	if len(lines) == 0 {
-		return string(headBytes) + "\n"
+	return tools.Result{
+		Head: []tools.Information{
+			{Key: "next", Value: next},
+			{Key: "warn", Value: warn},
+		},
+		Body: strings.Join(lines, "\n"),
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 	}
-	return string(headBytes) + "\n" + strings.Join(lines, "\n")
+}
+
+func (o agentTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) tools.Result {
+	res := buildTranscriptsResult(page)
+	rendered, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
+	if err != nil {
+		return o.fail(execution, tools.StatusError, "list_failed", "The result could not be rendered")
+	}
+	return tools.Result{Body: rendered, PreRendered: true, Meta: res.Meta}
 }
 
 func formatAgentRunLine(item transcriptsItem) string {

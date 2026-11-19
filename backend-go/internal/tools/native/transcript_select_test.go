@@ -103,7 +103,11 @@ func (f *selectFixture) run(t *testing.T, settings sessionfs.NativeTranscriptSet
 	if execution.WorkspaceRoot == "" {
 		execution.WorkspaceRoot = f.dir
 	}
-	out, err := tool.Execute(t.Context(), arguments, execution)
+	res, err := tool.ExecuteResult(t.Context(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +115,11 @@ func (f *selectFixture) run(t *testing.T, settings sessionfs.NativeTranscriptSet
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentOut, err := agentTool.Execute(t.Context(), arguments, execution)
+	agentRes, err := agentTool.ExecuteResult(t.Context(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentOut, err := tools.Render(tools.ResultFormatV2, execution.CallID, agentRes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +460,8 @@ func TestTranscriptWithoutASourceReadsOnlyTheOwnTranscript(t *testing.T) {
 	f := newSelectFixture(t)
 	tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: f.own}, nil, nil)
 	for _, arguments := range []map[string]any{{"path": "profile:review/reviewer"}, {"path": "subagent:sub_00000001"}} {
-		out, _ := tool.Execute(t.Context(), arguments, tools.ExecutionContext{CallID: "c", SessionKey: selectCaller})
+		res, _ := tool.ExecuteResult(t.Context(), arguments, tools.ExecutionContext{CallID: "c", SessionKey: selectCaller})
+		out, _ := tools.Render(tools.ResultFormatV1, "c", res)
 		if !strings.Contains(out, "unavailable") {
 			t.Errorf("%v: %s", arguments, out)
 		}

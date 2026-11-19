@@ -173,7 +173,11 @@ func assertAgentTranscriptParity(t *testing.T, arguments map[string]any, executi
 
 func runAgentTranscript(t *testing.T, tool tools.Tool, arguments map[string]any, execution tools.ExecutionContext) (string, map[string]any, string) {
 	t.Helper()
-	out, err := tool.Execute(t.Context(), arguments, execution)
+	res, err := tool.ExecuteResult(t.Context(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV2, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,11 +591,15 @@ func TestAgentTranscriptPathErrorsAndInfoAllowlistStripPaths(t *testing.T) {
 	}
 
 	// Defense in depth: absolute-path values on allowlisted keys and unknown keys are dropped.
-	out := (agentTranscriptOutput{}).fail(execCtx, tools.StatusInvalidInput, "invalid_turns", "bad turns",
+	failRes := (agentTranscriptOutput{}).fail(execCtx, tools.StatusInvalidInput, "invalid_turns", "bad turns",
 		tools.Information{Key: "turns", Value: "/abs/secret/path"},
 		tools.Information{Key: "path", Value: "rel/path.jsonl"},
 		tools.Information{Key: "available", Value: []string{"dev/coder", "/abs/hidden"}},
 	)
+	out, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, failRes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hl, h, _ = assertAgentEnvelopeValid(t, out)
 	if _, hasTurns := h["turns"]; hasTurns {
 		t.Fatalf("absolute-path value on allowlisted key must be dropped: %s", hl)

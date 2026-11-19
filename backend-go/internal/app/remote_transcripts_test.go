@@ -81,7 +81,11 @@ func startRemoteReaders(t *testing.T, server *remoteServer, allow bool, names ..
 
 func (r remoteReaders) run(t *testing.T, tool tools.Tool, arguments map[string]any) string {
 	t.Helper()
-	out, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: r.client.owner})
+	res, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "call", SessionKey: r.client.owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, "call", res)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -139,7 +139,7 @@ func newTranscriptTool(settings sessionfs.NativeTranscriptSettings, own Transcri
 		ReadOnly:           true,
 		RejectedProperties: transcriptRejectedProperties,
 		ExampleOperation:   json.RawMessage(`{"turns":"-2"}`),
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},
 	}, nil
@@ -209,11 +209,11 @@ func (t *transcriptTool) outputStrategy() transcriptOutput {
 	return nativeTranscriptOutput{responseMaxBytes: t.settings.ResponseMaxBytes, hidePaths: t.settings.HidePaths}
 }
 
-func (t *transcriptTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
+func (t *transcriptTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
 	return t.outputStrategy().fail(execution, status, code, summary, information...)
 }
 
-func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
+func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
 	if execution.AgentDepth > 0 && !t.settings.AllowChildren {
 		return t.fail(execution, tools.StatusForbidden, "transcript_children_denied", "A sub-agent may not read transcripts: tools.extension.transcript.allow_children is false")
 	}
@@ -302,8 +302,8 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(t.settings.TimeoutMs)*time.Millisecond)
 	defer cancel()
-	files, canonical, failure := t.resolve(ctx, selector, source, execution)
-	if failure != "" {
+	files, canonical, failure, ok := t.resolve(ctx, selector, source, execution)
+	if !ok {
 		return failure
 	}
 	selector = canonical
@@ -405,7 +405,7 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	}
 	headReserve := int64(0)
 	if len(selected) > 0 {
-		headReserve = t.outputStrategy().indexHeadReserve(transcriptIndexPage{
+		headReserve = t.outputStrategy().indexHeadReserve(execution, transcriptIndexPage{
 			selector:    selector,
 			source:      source,
 			holdsFirst:  turns[0].number,
@@ -456,7 +456,7 @@ func (t *transcriptTool) execute(ctx context.Context, arguments map[string]any, 
 	})
 }
 
-func (t *transcriptTool) scanFailure(execution tools.ExecutionContext, err error) string {
+func (t *transcriptTool) scanFailure(execution tools.ExecutionContext, err error) tools.Result {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return t.fail(execution, tools.StatusError, "transcript_timeout", "Reading the transcript took longer than tools.extension.transcript.timeout_ms")
 	}

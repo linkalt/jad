@@ -259,8 +259,8 @@ func TestTranscriptDetailScanStopsOnCancelAndLeaksNoGoroutine(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: path}, nil, nil)
-		if out, _ := tool.Execute(ctx, map[string]any{"step": "1.2"}, tools.ExecutionContext{CallID: "c"}); !strings.Contains(out, "transcript_cancelled") {
-			t.Fatalf("out = %s", out)
+		if res, _ := tool.ExecuteResult(ctx, map[string]any{"step": "1.2"}, tools.ExecutionContext{CallID: "c"}); res.Error != "transcript_cancelled" {
+			t.Fatalf("res = %+v", res)
 		}
 	}
 	deadline := time.Now().Add(2 * time.Second)

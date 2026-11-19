@@ -165,7 +165,7 @@ func newTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own Transc
 		Validator:        validator,
 		ReadOnly:         true,
 		ExampleOperation: json.RawMessage(`{}`),
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},
 	}, nil
@@ -178,7 +178,7 @@ func (t *transcriptsTool) outputStrategy() transcriptsOutput {
 	return nativeTranscriptsOutput{hidePaths: t.settings.HidePaths}
 }
 
-func (t *transcriptsTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
+func (t *transcriptsTool) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
 	return t.outputStrategy().fail(execution, status, code, summary, information...)
 }
 
@@ -193,7 +193,7 @@ type transcriptsRequest struct {
 	after    *transcriptsCursor
 }
 
-func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) string {
+func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
 	if execution.AgentDepth > 0 && !t.settings.AllowChildren {
 		return t.fail(execution, tools.StatusForbidden, "transcripts_children_denied", "A sub-agent may not list transcripts: tools.extension.transcripts.allow_children is false")
 	}
@@ -210,11 +210,11 @@ func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any,
 		name, _, _ := remote.Split(path)
 		return t.executeRemote(ctx, arguments, execution, name)
 	}
-	request, failure := t.parse(arguments, execution)
-	if failure != "" {
+	request, failure, ok := t.parse(arguments, execution)
+	if !ok {
 		return failure
 	}
-	if failure = t.gate(request.level, execution); failure != "" {
+	if failure, ok = t.gate(request.level, execution); !ok {
 		return failure
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(t.settings.TimeoutMs)*time.Millisecond)
@@ -222,7 +222,7 @@ func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any,
 	return t.list(ctx, request, execution)
 }
 
-func (t *transcriptsTool) parse(arguments map[string]any, execution tools.ExecutionContext) (transcriptsRequest, string) {
+func (t *transcriptsTool) parse(arguments map[string]any, execution tools.ExecutionContext) (transcriptsRequest, tools.Result, bool) {
 	var request transcriptsRequest
 	path, _ := arguments["path"].(string)
 	cursorText, hasCursor := arguments["cursor"].(string)
@@ -231,7 +231,7 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 	for _, item := range given {
 		text, ok := item.(string)
 		if !ok {
-			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "filters must be strings")
+			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "filters must be strings"), false
 		}
 		if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
 			request.texts = append(request.texts, text)
@@ -239,7 +239,7 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 		}
 	}
 	if hasCursor && (path != "" || hasFilters || status != "") {
-		return request, t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "A cursor already names its listing, filters and status; give only the cursor (and limit)")
+		return request, t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "A cursor already names its listing, filters and status; give only the cursor (and limit)"), false
 	}
 	request.limit = int(t.settings.MaxEntries)
 	if value, ok := safeInteger(arguments["limit"]); ok {
@@ -249,7 +249,7 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 	if hasCursor {
 		cursor, ok := decodeTranscriptsCursor(cursorText)
 		if !ok {
-			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave")
+			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave"), false
 		}
 		path, status, request.texts = cursor.Level, cursor.Status, cursor.Filters
 		for _, text := range request.texts {
@@ -265,26 +265,26 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 		var ok bool
 		level, ok = parseTranscriptsPath(path)
 		if !ok {
-			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_path", "path is not a form this tool lists", tools.Information{Key: "valid", Value: transcriptsKinds})
+			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_path", "path is not a form this tool lists", tools.Information{Key: "valid", Value: transcriptsKinds}), false
 		}
 	}
 	if status != "" && level.kind != "runs" {
-		return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "status only applies to the sub-agent runs of a profile: give path profile:<category>/<name>")
+		return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "status only applies to the sub-agent runs of a profile: give path profile:<category>/<name>"), false
 	}
 	request.level, request.status = level, status
-	return request, ""
+	return request, tools.Result{}, true
 }
 
 // gate refuses a level the switches do not allow. A session other than the caller's is
 // judged by the name given, so an alias of the caller's own session is refused as well.
-func (t *transcriptsTool) gate(level transcriptsLevel, execution tools.ExecutionContext) string {
+func (t *transcriptsTool) gate(level transcriptsLevel, execution tools.ExecutionContext) (tools.Result, bool) {
 	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
 	otherSession := level.session != "" && level.session != callerSession
 	if otherSession && !t.settings.AllowOtherSessions {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false")
+		return t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false"), false
 	}
 	if level.kind == "runs" && level.profile != callerProfile && !t.settings.AllowOtherProfiles {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false")
+		return t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false"), false
 	}
-	return ""
+	return tools.Result{}, true
 }

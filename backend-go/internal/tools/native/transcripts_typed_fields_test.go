@@ -22,12 +22,12 @@ type recordingTranscriptsOutput struct {
 func (r *recordingTranscriptsOutput) rejectRemote() bool   { return r.inner.rejectRemote() }
 func (r *recordingTranscriptsOutput) defaultOwnRuns() bool { return r.inner.defaultOwnRuns() }
 
-func (r *recordingTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) string {
+func (r *recordingTranscriptsOutput) render(execution tools.ExecutionContext, page transcriptsPage) tools.Result {
 	r.pages = append(r.pages, page)
 	return r.inner.render(execution, page)
 }
 
-func (r *recordingTranscriptsOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) string {
+func (r *recordingTranscriptsOutput) fail(execution tools.ExecutionContext, status tools.Status, code, summary string, information ...tools.Information) tools.Result {
 	r.fails = append(r.fails, code)
 	return r.inner.fail(execution, status, code, summary, information...)
 }
@@ -266,7 +266,11 @@ func TestTranscriptsTypedFieldsOtherProfileAndOutsideSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range []string{`{}`, `{"path":"profile:dev/reviewer"}`} {
-		got := nilOutputTool.execute(context.Background(), mustParseJSONMap(t, args), tools.ExecutionContext{CallID: "c1", SessionKey: runOwn})
+		gotRes := nilOutputTool.execute(context.Background(), mustParseJSONMap(t, args), tools.ExecutionContext{CallID: "c1", SessionKey: runOwn})
+		got, err := tools.Render(tools.ResultFormatV1, "c1", gotRes)
+		if err != nil {
+			t.Fatal(err)
+		}
 		want := callTranscripts(t, nativeTool, args, tools.ExecutionContext{CallID: "c1", SessionKey: runOwn})
 		if stripContentTokens(got) != stripContentTokens(want) {
 			t.Errorf("%s nil output fallback != NewTranscriptsTool:\ngot:\n%s\nwant:\n%s", args, got, want)

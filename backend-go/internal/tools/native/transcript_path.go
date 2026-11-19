@@ -56,7 +56,7 @@ func nearestTranscriptNames(query string, names []string, limit int) []string {
 }
 
 // notFound is a not-found error that lists the names nearest to query.
-func (t *transcriptTool) notFound(execution tools.ExecutionContext, code, summary, query string, names []string) string {
+func (t *transcriptTool) notFound(execution tools.ExecutionContext, code, summary, query string, names []string) tools.Result {
 	var information []tools.Information
 	if names = nearestTranscriptNames(query, names, int(t.settings.SuggestMax)); len(names) > 0 {
 		information = append(information, tools.Information{Key: "available", Value: strings.Join(names, ", ")})
@@ -68,18 +68,18 @@ func (t *transcriptTool) notFound(execution tools.ExecutionContext, code, summar
 // that the caller may read them. An empty selector is the caller's own transcript, or the
 // caller's own run when it is a sub-agent. canonical is the exact path to give again, empty for
 // the own transcript.
-func (t *transcriptTool) resolve(ctx context.Context, selector, source string, execution tools.ExecutionContext) (TranscriptFiles, string, string) {
-	forbid := func(code, summary string) (TranscriptFiles, string, string) {
-		return TranscriptFiles{}, "", t.fail(execution, tools.StatusForbidden, code, summary)
+func (t *transcriptTool) resolve(ctx context.Context, selector, source string, execution tools.ExecutionContext) (TranscriptFiles, string, tools.Result, bool) {
+	forbid := func(code, summary string) (TranscriptFiles, string, tools.Result, bool) {
+		return TranscriptFiles{}, "", t.fail(execution, tools.StatusForbidden, code, summary), false
 	}
-	invalid := func(summary string) (TranscriptFiles, string, string) {
-		return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "invalid_path", summary, tools.Information{Key: "valid", Value: transcriptPathKinds})
+	invalid := func(summary string) (TranscriptFiles, string, tools.Result, bool) {
+		return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "invalid_path", summary, tools.Information{Key: "valid", Value: transcriptPathKinds}), false
 	}
 	policy := scopedPolicy(t.settings.Policy, execution)
 	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
 	if selector == "" {
 		if execution.AgentDepth == 0 || execution.ProcessOwner == "" {
-			return t.own, "", ""
+			return t.own, "", tools.Result{}, true
 		}
 		selector = "subagent:" + execution.ProcessOwner
 	}
@@ -90,26 +90,26 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 	switch kind {
 	case "path":
 		if source == "backup" {
-			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "source backup does not apply to path: name the backup file itself")
+			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "source backup does not apply to path: name the backup file itself"), false
 		}
 		if !t.settings.AllowPath {
 			return forbid("transcript_path_disabled", "Reading a transcript by path is off: set tools.extension.transcript.allow_path to true")
 		}
 		target, failure := resolveExistingTargetFailure(rest, execution.WorkspaceRoot, policy)
 		if !failure.ok() {
-			return TranscriptFiles{}, "", t.fail(execution, failure.status, failure.code, failure.summary, failure.information...)
+			return TranscriptFiles{}, "", t.fail(execution, failure.status, failure.code, failure.summary, failure.information...), false
 		}
 		if !looksLikeTranscript(target.openPath, t.settings.LineMaxBytes) {
-			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "not_a_transcript", "The file is not a messages.jsonl transcript", tools.Information{Key: "path", Value: target.displayPath})
+			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "not_a_transcript", "The file is not a messages.jsonl transcript", tools.Information{Key: "path", Value: target.displayPath}), false
 		}
-		return TranscriptFiles{Messages: target.openPath}, "path:" + target.displayPath, ""
+		return TranscriptFiles{Messages: target.openPath}, "path:" + target.displayPath, tools.Result{}, true
 	case "subagent":
 		parts, ok := splitTranscriptName(rest)
 		if !ok || (len(parts) != 1 && len(parts) != 3 && len(parts) != 4) || !transcriptRunID.MatchString(parts[len(parts)-1]) {
 			return invalid("subagent needs a run id (sub_ and eight hex digits) after the profile that started it: subagent:<run id> for your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id>; a run lives inside a profile, so subagent:<session>/<run id> is gone")
 		}
 		if source == "backup" {
-			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "source backup does not apply to subagent: a sub-agent transcript has no backup")
+			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "source backup does not apply to subagent: a sub-agent transcript has no backup"), false
 		}
 		id := parts[len(parts)-1]
 		canonical := "subagent:" + id
@@ -120,15 +120,16 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		var target TranscriptTarget
 		if !own {
 			if t.profiles == nil {
-				return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "profile_unavailable", "Reading another profile's sub-agent run is not available here")
+				return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "profile_unavailable", "Reading another profile's sub-agent run is not available here"), false
 			}
 			session := ""
 			if len(parts) == 4 {
 				session = parts[0]
 			}
-			var failure string
-			if target, failure = t.lookupProfile(ctx, execution, session, strings.Join(parts[len(parts)-3:len(parts)-1], "/")); failure != "" {
-				return TranscriptFiles{}, "", failure
+			var failure tools.Result
+			var okProfile bool
+			if target, failure, okProfile = t.lookupProfile(ctx, execution, session, strings.Join(parts[len(parts)-3:len(parts)-1], "/")); !okProfile {
+				return TranscriptFiles{}, "", failure, false
 			}
 			otherSession, otherProfile := target.Session != callerSession, target.Profile != callerProfile
 			own = !otherSession && !otherProfile
@@ -140,7 +141,7 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		if own {
 			canonical = "subagent:" + id
 			if t.runs == nil {
-				return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "subagent_unavailable", "Sub-agent runs are not available in this session")
+				return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "subagent_unavailable", "Sub-agent runs are not available in this session"), false
 			}
 			dir, owner, found = t.runs.RunTranscript(id)
 			for _, run := range t.runs.ownedRuns(execution.SessionKey) {
@@ -155,7 +156,7 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			ids = subagentRunIDs(target.SubagentDir, target.MayAgent)
 		}
 		if !found {
-			return TranscriptFiles{}, "", t.notFound(execution, "no_such_run", "No sub-agent run "+rest, id, ids)
+			return TranscriptFiles{}, "", t.notFound(execution, "no_such_run", "No sub-agent run "+rest, id, ids), false
 		}
 		ownerSession, _, _ := strings.Cut(owner, "\x00")
 		if owner != execution.SessionKey {
@@ -167,28 +168,28 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			}
 		}
 		if dir == "" {
-			return TranscriptFiles{}, "", t.fail(execution, tools.StatusNotFound, "no_transcript_yet", "Sub-agent run "+id+" has no transcript yet")
+			return TranscriptFiles{}, "", t.fail(execution, tools.StatusNotFound, "no_transcript_yet", "Sub-agent run "+id+" has no transcript yet"), false
 		}
 		files := TranscriptFiles{Messages: filepath.Join(dir, "messages.jsonl"), OtherSession: ownerSession != callerSession}
 		if t.deniedFile(files.Messages, policy) {
 			return forbid("path_denied", "The sub-agent transcript is denied by the read path rules")
 		}
-		return files, canonical, ""
+		return files, canonical, tools.Result{}, true
 	case "profile":
 		parts, ok := splitTranscriptName(rest)
 		if !ok || len(parts) < 2 || len(parts) > 3 {
 			return invalid("profile needs <category>/<name>, optionally after the session: profile:<category>/<name> or profile:<session>/<category>/<name>")
 		}
 		if t.profiles == nil {
-			return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "profile_unavailable", "Reading another profile's transcript is not available here")
+			return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "profile_unavailable", "Reading another profile's transcript is not available here"), false
 		}
 		session := ""
 		if len(parts) == 3 {
 			session = parts[0]
 		}
-		target, failure := t.lookupProfile(ctx, execution, session, strings.Join(parts[len(parts)-2:], "/"))
-		if failure != "" {
-			return TranscriptFiles{}, "", failure
+		target, failure, okProfile := t.lookupProfile(ctx, execution, session, strings.Join(parts[len(parts)-2:], "/"))
+		if !okProfile {
+			return TranscriptFiles{}, "", failure, false
 		}
 		otherSession, otherProfile := target.Session != callerSession, target.Profile != callerProfile
 		if refusal := t.profileRefusal(otherSession, otherProfile); refusal != nil {
@@ -199,17 +200,17 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		}
 		files := target.Files
 		files.OtherSession = otherSession
-		return files, "profile:" + target.Session + "/" + target.Profile, ""
+		return files, "profile:" + target.Session + "/" + target.Profile, tools.Result{}, true
 	}
 	return invalid("unknown prefix " + kind + ":")
 }
 
 // lookupProfile finds a profile of a session, or fails with a not-found error that names the
 // nearest profiles or sessions. Without allow_other_sessions it names only the caller's profiles.
-func (t *transcriptTool) lookupProfile(ctx context.Context, execution tools.ExecutionContext, session, profile string) (TranscriptTarget, string) {
+func (t *transcriptTool) lookupProfile(ctx context.Context, execution tools.ExecutionContext, session, profile string) (TranscriptTarget, tools.Result, bool) {
 	target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
 	if err == nil {
-		return target, ""
+		return target, tools.Result{}, true
 	}
 	callerSession, _, _ := strings.Cut(execution.SessionKey, "\x00")
 	profiles, sessions := t.profiles.Candidates(ctx, execution.SessionKey, session)
@@ -220,7 +221,7 @@ func (t *transcriptTool) lookupProfile(ctx context.Context, execution tools.Exec
 	if !t.settings.AllowOtherSessions && (profiles == nil || session != "" && session != callerSession) {
 		names = nil
 	}
-	return TranscriptTarget{}, t.notFound(execution, "no_such_profile", err.Error(), query, names)
+	return TranscriptTarget{}, t.notFound(execution, "no_such_profile", err.Error(), query, names), false
 }
 
 // profileRefusal is the error code and text of the switch that forbids reading a profile of

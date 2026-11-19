@@ -183,12 +183,17 @@ func executeExecTool(tool tools.Tool, arguments map[string]any) (output string, 
 			return "", fmt.Errorf("find the working directory: %w", err)
 		}
 	}
-	return tool.Execute(context.Background(), arguments, tools.ExecutionContext{
+	res, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{
 		CallID:        execTranscriptCallID,
 		ToolName:      tool.Definition.Name,
 		WorkspaceRoot: workspace,
 		SessionKey:    execTranscriptSession + "\x00" + execTranscriptProfile,
+		ResultFormat:  tools.ResultFormatV2,
 	})
+	if err != nil {
+		return "", err
+	}
+	return tools.Render(tools.ResultFormatV2, execTranscriptCallID, res)
 }
 
 // newExecTranscriptTool builds the tool of kind from the variables the run was given. The files

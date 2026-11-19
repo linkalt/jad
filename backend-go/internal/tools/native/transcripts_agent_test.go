@@ -385,11 +385,15 @@ func TestAgentTranscriptsHeadNextAndWarnCodes(t *testing.T) {
 	}
 
 	// Verify skipped:<n> unit rendering and dropped "no sub-agent storage" note.
-	rendered := (agentTranscriptsOutput{}).render(tools.ExecutionContext{CallID: "c"}, transcriptsPage{
+	renderedRes := (agentTranscriptsOutput{}).render(tools.ExecutionContext{CallID: "c"}, transcriptsPage{
 		levelKind: "runs",
 		skipped:   3,
 		notes:     []string{"this profile has no sub-agent storage"},
 	})
+	rendered, err := tools.Render(tools.ResultFormatV2, "c", renderedRes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hl, h, b := assertAgentEnvelopeValid(t, rendered)
 	if b != "" || fmt.Sprint(h["warn"]) != "[skipped:3]" {
 		t.Fatalf("skipped render = head %s body %q", hl, b)
@@ -543,11 +547,15 @@ func TestAgentTranscriptsErrorAllowlistAndStripsPaths(t *testing.T) {
 	}
 
 	// N23: system_error (list_failed) is excluded (even when non-absolute), and absolute paths on allowlisted keys are dropped.
-	out := (agentTranscriptsOutput{}).fail(execCtx, tools.StatusError, "list_failed", "The result could not be rendered",
+	failRes := (agentTranscriptsOutput{}).fail(execCtx, tools.StatusError, "list_failed", "The result could not be rendered",
 		tools.Information{Key: "system_error", Value: "encode failed: unsupported value"},
 		tools.Information{Key: "available", Value: filepath.Join(f.dir, "leaked")},
 		tools.Information{Key: "valid", Value: "sessions"},
 	)
+	out, err := tools.Render(tools.ResultFormatV2, execCtx.CallID, failRes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hl, h, body = assertAgentEnvelopeValid(t, out)
 	if body != "" || h["error"] != "list_failed" || strings.Contains(hl, f.dir) {
 		t.Fatalf("list_failed leaked path: %s", hl)

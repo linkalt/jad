@@ -204,7 +204,7 @@ func TestTranscriptIndexCacheUnderConcurrentReadsAndAppends(t *testing.T) {
 						t.Error(err)
 						return
 					}
-					if _, err := tool.Execute(context.Background(), arguments, tools.ExecutionContext{CallID: "c"}); err != nil {
+					if _, err := tool.ExecuteResult(context.Background(), arguments, tools.ExecutionContext{CallID: "c"}); err != nil {
 						t.Error(err)
 					}
 				}

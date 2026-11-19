@@ -94,7 +94,7 @@ func pageOfText(text string, offset, size int) (string, int) {
 
 // detail answers a call with step: the full text of the steps from..to, one stream, paged by
 // byte offset.
-func (t *transcriptTool) detail(c transcriptRun, from, to transcriptStepID, part string, offset int64) string {
+func (t *transcriptTool) detail(c transcriptRun, from, to transcriptStepID, part string, offset int64) tools.Result {
 	first := sort.Search(len(c.turns), func(i int) bool { return c.turns[i].number >= from.turn })
 	last := sort.Search(len(c.turns), func(i int) bool { return c.turns[i].number > to.turn }) - 1
 	if first >= len(c.turns) || c.turns[first].number != from.turn || first > last {
@@ -131,7 +131,7 @@ func (t *transcriptTool) detail(c transcriptRun, from, to transcriptStepID, part
 		return t.fail(c.execution, tools.StatusNotFound, "no_such_step", fmt.Sprintf("%sNo step %s has a %s part in this transcript; the list shows the steps", label, spec, part))
 	}
 	text := strings.Join(blocks, "\n")
-	headReserve := t.outputStrategy().detailHeadReserve(c.selector, c.source, c.identity, from, to, part, offset, len(text), t.settings.MaxDetailBytes)
+	headReserve := t.outputStrategy().detailHeadReserve(c.execution, c.selector, c.source, c.identity, from, to, part, offset, len(text), t.settings.MaxDetailBytes)
 	pageBytes := int(min(t.settings.MaxDetailBytes, max(t.settings.ResponseMaxBytes-headReserve, 0)))
 	page, next := pageOfText(text, int(offset), pageBytes)
 	nextCursor := ""

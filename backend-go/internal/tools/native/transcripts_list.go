@@ -63,18 +63,19 @@ type transcriptsListing struct {
 	nonpersistentRuns bool
 }
 
-func (t *transcriptsTool) list(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) string {
+func (t *transcriptsTool) list(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) tools.Result {
 	var listing transcriptsListing
-	var failure string
+	var failure tools.Result
+	var ok bool
 	switch request.level.kind {
 	case "sessions":
-		listing, failure = t.listSessions(ctx, request, execution)
+		listing, failure, ok = t.listSessions(ctx, request, execution)
 	case "profiles":
 		return t.fail(execution, tools.StatusInvalidInput, "profiles_moved", "The profiles of a session are listed by profile_info: use path session there, or session:<id> for another session.")
 	default:
-		listing, failure = t.listRuns(ctx, request, execution)
+		listing, failure, ok = t.listRuns(ctx, request, execution)
 	}
-	if failure != "" {
+	if !ok {
 		return failure
 	}
 	if err := ctx.Err(); err != nil {
@@ -83,7 +84,7 @@ func (t *transcriptsTool) list(ctx context.Context, request transcriptsRequest, 
 	return t.render(execution, request, listing)
 }
 
-func (t *transcriptsTool) contextFailure(execution tools.ExecutionContext, err error) string {
+func (t *transcriptsTool) contextFailure(execution tools.ExecutionContext, err error) tools.Result {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return t.fail(execution, tools.StatusError, "transcripts_timeout", "Listing took longer than tools.extension.transcripts.timeout_ms")
 	}
@@ -91,7 +92,7 @@ func (t *transcriptsTool) contextFailure(execution tools.ExecutionContext, err e
 }
 
 // tooMany refuses a listing that would examine more items than scan_max_entries.
-func (t *transcriptsTool) tooMany(execution tools.ExecutionContext, count int) string {
+func (t *transcriptsTool) tooMany(execution tools.ExecutionContext, count int) tools.Result {
 	return t.fail(execution, tools.StatusInvalidInput, "too_many", "More items match than tools.extension.transcripts.scan_max_entries allows: add filters",
 		tools.Information{Key: "matched", Value: count}, tools.Information{Key: "scan_max_entries", Value: t.settings.ScanMaxEntries})
 }
@@ -151,7 +152,7 @@ func (t *transcriptsTool) fileDenied(path string, execution tools.ExecutionConte
 	return transcriptDenied(scopedPolicy(t.settings.Policy, execution), real)
 }
 
-func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, string) {
+func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, tools.Result, bool) {
 	callerSession, _, _ := strings.Cut(execution.SessionKey, "\x00")
 	var names []string
 	if t.sessions != nil && t.settings.AllowOtherSessions {
@@ -172,12 +173,12 @@ func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsR
 		})
 	}
 	if len(listing.items) > int(t.settings.ScanMaxEntries) {
-		return listing, t.tooMany(execution, len(listing.items))
+		return listing, t.tooMany(execution, len(listing.items)), false
 	}
 	if !t.settings.AllowOtherSessions {
 		listing.notes = append(listing.notes, "only your session: tools.extension.transcripts.allow_other_sessions is false")
 	}
-	return listing, ""
+	return listing, tools.Result{}, true
 }
 
 // page orders the items newest first and cuts the page after the cursor.
@@ -203,7 +204,7 @@ func (t *transcriptsTool) page(items []transcriptsItem, request transcriptsReque
 	return items, false
 }
 
-func (t *transcriptsTool) render(execution tools.ExecutionContext, request transcriptsRequest, listing transcriptsListing) string {
+func (t *transcriptsTool) render(execution tools.ExecutionContext, request transcriptsRequest, listing transcriptsListing) tools.Result {
 	total := len(listing.items)
 	shown, more := t.page(listing.items, request)
 	cursor := ""
@@ -245,7 +246,7 @@ func (r transcriptsRun) callOf() string {
 	return name[:len(name)-9]
 }
 
-func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, string) {
+func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, tools.Result, bool) {
 	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
 	profile := request.level.profile
 	listing := transcriptsListing{what: "sub-agent runs of profile:" + callerSession + "/" + profile}
@@ -263,19 +264,19 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 					names = nil
 				}
 			}
-			return listing, t.notFound(execution, "no_such_profile", err.Error(), query, names)
+			return listing, t.notFound(execution, "no_such_profile", err.Error(), query, names), false
 		}
 		own = target.Session == callerSession && target.Profile == callerProfile
 		if target.Session != callerSession && !t.settings.AllowOtherSessions {
-			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false")
+			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false"), false
 		}
 		if !own && target.Profile != callerProfile && !t.settings.AllowOtherProfiles {
-			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false")
+			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false"), false
 		}
 	case own:
 		target = TranscriptTarget{Session: callerSession, Profile: callerProfile, Runs: t.runs}
 	default:
-		return listing, t.fail(execution, tools.StatusError, "profile_unavailable", "Listing another profile's sub-agent runs is not available here")
+		return listing, t.fail(execution, tools.StatusError, "profile_unavailable", "Listing another profile's sub-agent runs is not available here"), false
 	}
 	listing.what = "sub-agent runs of profile:" + target.Session + "/" + target.Profile
 	prefix := "subagent:"
@@ -284,7 +285,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 	}
 	if target.SubagentDir == "" && target.Runs == nil {
 		listing.notes = append(listing.notes, "this profile has no sub-agent storage")
-		return listing, ""
+		return listing, tools.Result{}, true
 	}
 	if !target.PersistRuns {
 		listing.nonpersistentRuns = true
@@ -303,7 +304,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 		}
 	}
 	if len(runs) > int(t.settings.ScanMaxEntries) {
-		return listing, t.tooMany(execution, len(runs))
+		return listing, t.tooMany(execution, len(runs)), false
 	}
 	realStorage := ""
 	if target.SubagentDir != "" {
@@ -311,7 +312,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 	}
 	for _, run := range runs {
 		if err := ctx.Err(); err != nil {
-			return listing, t.contextFailure(execution, err)
+			return listing, t.contextFailure(execution, err), false
 		}
 		if target.MayAgent != nil && !target.MayAgent(run.agent) {
 			continue
@@ -330,7 +331,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 		}
 		listing.items = append(listing.items, item)
 	}
-	return listing, ""
+	return listing, tools.Result{}, true
 }
 
 // mayReadRun applies to a listed run the rules transcript applies to reading it.
@@ -411,7 +412,7 @@ func (t *transcriptsTool) runItem(run transcriptsRun, prefix, storage, realStora
 }
 
 // notFound is a not-found error that lists the names nearest to query, at most max_entries.
-func (t *transcriptsTool) notFound(execution tools.ExecutionContext, code, summary, query string, names []string) string {
+func (t *transcriptsTool) notFound(execution tools.ExecutionContext, code, summary, query string, names []string) tools.Result {
 	var information []tools.Information
 	if names = nearestTranscriptNames(query, names, int(t.settings.MaxEntries)); len(names) > 0 {
 		information = append(information, tools.Information{Key: "available", Value: strings.Join(names, ", ")})

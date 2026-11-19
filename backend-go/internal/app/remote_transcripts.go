@@ -152,5 +152,13 @@ func (b remoteBackend) Transcript(ctx context.Context, request remoteapi.Transcr
 	if len(issues) > 0 {
 		return "", &remoteapi.Refusal{Code: "bad_request", Message: "the arguments do not fit the " + request.Tool + " tool"}
 	}
-	return tool.Execute(ctx, request.Arguments, tools.ExecutionContext{CallID: "remote", SessionKey: remoteTranscriptCaller})
+	res, err := tool.ExecuteResult(ctx, request.Arguments, tools.ExecutionContext{
+		CallID:       "remote",
+		SessionKey:   remoteTranscriptCaller,
+		ResultFormat: tools.ResultFormatV1,
+	})
+	if err != nil {
+		return "", err
+	}
+	return tools.Render(tools.ResultFormatV1, "remote", res)
 }

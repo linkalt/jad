@@ -84,7 +84,11 @@ func runTranscript(t *testing.T, settings sessionfs.NativeTranscriptSettings, pa
 		t.Fatal(err)
 	}
 	execution := tools.ExecutionContext{CallID: "c1"}
-	out, err := tool.Execute(t.Context(), arguments, execution)
+	res, err := tool.ExecuteResult(t.Context(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tools.Render(tools.ResultFormatV1, execution.CallID, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +96,11 @@ func runTranscript(t *testing.T, settings sessionfs.NativeTranscriptSettings, pa
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentOut, err := agentTool.Execute(t.Context(), arguments, execution)
+	agentRes, err := agentTool.ExecuteResult(t.Context(), arguments, execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentOut, err := tools.Render(tools.ResultFormatV2, execution.CallID, agentRes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,8 +420,8 @@ func TestTranscriptScanStopsOnCancelAndLeaksNoGoroutine(t *testing.T) {
 			t.Fatal("a cancelled scan must report the context error")
 		}
 		tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: path}, nil, nil)
-		if out, _ := tool.Execute(ctx, map[string]any{}, tools.ExecutionContext{CallID: "c"}); !strings.Contains(out, "transcript_cancelled") {
-			t.Fatalf("out = %s", out)
+		if res, _ := tool.ExecuteResult(ctx, map[string]any{}, tools.ExecutionContext{CallID: "c"}); res.Error != "transcript_cancelled" {
+			t.Fatalf("res = %+v", res)
 		}
 	}
 	deadline := time.Now().Add(2 * time.Second)
@@ -432,7 +440,8 @@ func TestTranscriptRefusesAChildWhenAllowChildrenIsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tool.Execute(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "c1", AgentDepth: 1})
+	res, err := tool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "c1", AgentDepth: 1})
+	out, _ := tools.Render(tools.ResultFormatV1, "c1", res)
 	if err != nil || !strings.Contains(out, "transcript_children_denied") {
 		t.Fatalf("out = %q, err = %v", out, err)
 	}
@@ -515,7 +524,11 @@ func TestTranscriptReadsTheBackupAndAKeepsItsCursorOnIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(arguments map[string]any) string {
-		out, err := tool.Execute(t.Context(), arguments, tools.ExecutionContext{CallID: "c"})
+		res, err := tool.ExecuteResult(t.Context(), arguments, tools.ExecutionContext{CallID: "c"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := tools.Render(tools.ResultFormatV1, "c", res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -541,7 +554,8 @@ func TestTranscriptReadsTheBackupAndAKeepsItsCursorOnIt(t *testing.T) {
 func TestTranscriptBackupMissingSaysSo(t *testing.T) {
 	path := threeTurns(t)
 	tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: path, Backup: path + ".none"}, nil, nil)
-	out, _ := tool.Execute(t.Context(), map[string]any{"source": "backup"}, tools.ExecutionContext{CallID: "c"})
+	res, _ := tool.ExecuteResult(t.Context(), map[string]any{"source": "backup"}, tools.ExecutionContext{CallID: "c"})
+	out, _ := tools.Render(tools.ResultFormatV1, "c", res)
 	if !strings.Contains(out, "no_transcript") || !strings.Contains(out, "backup") {
 		t.Fatalf("out = %s", out)
 	}
