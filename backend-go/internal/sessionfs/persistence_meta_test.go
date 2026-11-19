@@ -17,7 +17,7 @@ import (
 // persistence.meta is optional data: a mistake in it falls back to a safe value with one
 // bounded warning and never refuses the session (T-027 supersedes T-042b's config error).
 func TestLoadSessionConfigPersistenceMeta(t *testing.T) {
-	all := PersistenceMeta{UserTimestamp: true, TurnSettings: true, UIHints: true, MaxBytes: 4096}
+	all := PersistenceMeta{UserTimestamp: true, TurnSettings: true, UIHints: true, ToolResults: true, MaxBytes: 4096}
 	with := func(change func(*PersistenceMeta)) PersistenceMeta {
 		meta := all
 		change(&meta)
@@ -34,12 +34,14 @@ func TestLoadSessionConfigPersistenceMeta(t *testing.T) {
 		{setting: `{"persistence":{}}`, want: all},
 		{setting: `{"persistence":{"meta":null}}`, want: all},
 		{setting: `{"persistence":{"meta":{}}}`, want: all},
-		{setting: `{"persistence":{"meta":{"user_timestamp":null,"turn_settings":null,"ui_hints":null,"max_bytes":null}}}`, want: all},
+		{setting: `{"persistence":{"meta":{"user_timestamp":null,"turn_settings":null,"ui_hints":null,"tool_results":null,"max_bytes":null}}}`, want: all},
 		{setting: `{"persistence":{"meta":{"user_timestamp":false}}}`, want: with(func(m *PersistenceMeta) { m.UserTimestamp = false })},
 		{setting: `{"persistence":{"meta":{"turn_settings":false}}}`, want: with(func(m *PersistenceMeta) { m.TurnSettings = false })},
 		{setting: `{"persistence":{"meta":{"ui_hints":false}}}`, want: with(func(m *PersistenceMeta) { m.UIHints = false })},
-		{setting: `{"persistence":{"meta":{"user_timestamp":false,"turn_settings":false,"ui_hints":false}}}`, want: PersistenceMeta{MaxBytes: 4096}},
-		{setting: `{"persistence":{"meta":{"user_timestamp":true,"turn_settings":true,"ui_hints":true}}}`, want: all},
+		{setting: `{"persistence":{"meta":{"tool_results":false}}}`, want: with(func(m *PersistenceMeta) { m.ToolResults = false })},
+		{setting: `{"persistence":{"meta":{"user_timestamp":false,"turn_settings":false,"ui_hints":false,"tool_results":false}}}`, want: PersistenceMeta{MaxBytes: 4096}},
+		{setting: `{"persistence":{"meta":{"user_timestamp":false,"turn_settings":false,"ui_hints":false}}}`, want: PersistenceMeta{ToolResults: true, MaxBytes: 4096}},
+		{setting: `{"persistence":{"meta":{"user_timestamp":true,"turn_settings":true,"ui_hints":true,"tool_results":true}}}`, want: all},
 		{setting: `{"persistence":{"meta":{"max_bytes":64}}}`, want: with(func(m *PersistenceMeta) { m.MaxBytes = 64 })},
 		{setting: `{"persistence":{"meta":{"max_bytes":65536}}}`, want: with(func(m *PersistenceMeta) { m.MaxBytes = 65536 })},
 		{setting: `{"persistence":{"meta":{"max_bytes":4096.0}}}`, want: all},
@@ -55,11 +57,13 @@ func TestLoadSessionConfigPersistenceMeta(t *testing.T) {
 		// A malformed flag turns off only its own producer; valid siblings stay as configured.
 		{setting: `{"persistence":{"meta":{"user_timestamp":"true"}}}`, want: with(func(m *PersistenceMeta) { m.UserTimestamp = false }), warn: []string{"user_timestamp is not a boolean, so it is off"}},
 		{setting: `{"persistence":{"meta":{"user_timestamp":1}}}`, want: with(func(m *PersistenceMeta) { m.UserTimestamp = false }), warn: []string{"user_timestamp is not a boolean"}},
-		{setting: `{"persistence":{"meta":{"turn_settings":"yes","ui_hints":true,"max_bytes":128}}}`, want: PersistenceMeta{UserTimestamp: true, UIHints: true, MaxBytes: 128}, warn: []string{"turn_settings is not a boolean, so it is off"}},
-		{setting: `{"persistence":{"meta":{"ui_hints":[],"turn_settings":false}}}`, want: PersistenceMeta{UserTimestamp: true, MaxBytes: 4096}, warn: []string{"ui_hints is not a boolean, so it is off"}},
-		{setting: `{"persistence":{"meta":{"user_timestamp":0,"turn_settings":true,"ui_hints":{},"max_bytes":"x","extra":1}}}`, want: PersistenceMeta{TurnSettings: true, MaxBytes: 4096}, warn: []string{"user_timestamp is not a boolean", "ui_hints is not a boolean", maxBytes, "1 unknown key(s) ignored"}},
+		{setting: `{"persistence":{"meta":{"turn_settings":"yes","ui_hints":true,"max_bytes":128}}}`, want: PersistenceMeta{UserTimestamp: true, UIHints: true, ToolResults: true, MaxBytes: 128}, warn: []string{"turn_settings is not a boolean, so it is off"}},
+		{setting: `{"persistence":{"meta":{"ui_hints":[],"turn_settings":false}}}`, want: PersistenceMeta{UserTimestamp: true, ToolResults: true, MaxBytes: 4096}, warn: []string{"ui_hints is not a boolean, so it is off"}},
+		{setting: `{"persistence":{"meta":{"tool_results":"false"}}}`, want: with(func(m *PersistenceMeta) { m.ToolResults = false }), warn: []string{"tool_results is not a boolean, so it is off"}},
+		{setting: `{"persistence":{"meta":{"tool_results":1,"ui_hints":false}}}`, want: with(func(m *PersistenceMeta) { m.ToolResults, m.UIHints = false, false }), warn: []string{"tool_results is not a boolean, so it is off"}},
+		{setting: `{"persistence":{"meta":{"user_timestamp":0,"turn_settings":true,"ui_hints":{},"max_bytes":"x","extra":1}}}`, want: PersistenceMeta{TurnSettings: true, ToolResults: true, MaxBytes: 4096}, warn: []string{"user_timestamp is not a boolean", "ui_hints is not a boolean", maxBytes, "1 unknown key(s) ignored"}},
 		// An unknown key is ignored, counted and never echoed.
-		{setting: `{"persistence":{"meta":{"user_timestamps":false}}}`, want: all, warn: []string{"1 unknown key(s) ignored (the keys are user_timestamp, turn_settings, ui_hints, max_bytes)"}},
+		{setting: `{"persistence":{"meta":{"user_timestamps":false}}}`, want: all, warn: []string{"1 unknown key(s) ignored (the keys are user_timestamp, turn_settings, ui_hints, tool_results, max_bytes)"}},
 		{setting: `{"persistence":{"meta":{"secret_token_abc":"sk-hidden-value","user_timestamp":false}}}`, want: with(func(m *PersistenceMeta) { m.UserTimestamp = false }), warn: []string{"1 unknown key(s) ignored"}},
 		// A value that is not an object turns every producer off; the cap stays safe.
 		{setting: `{"persistence":{"meta":true}}`, want: PersistenceMeta{MaxBytes: 4096}, warn: []string{notObject}},
@@ -114,7 +118,7 @@ func TestPersistenceMetaWarningIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := loadPersistenceMetaConfig(t, string(raw))
-	if want := (PersistenceMeta{UIHints: true, MaxBytes: 4096}); config.Persistence.Meta != want {
+	if want := (PersistenceMeta{UIHints: true, ToolResults: true, MaxBytes: 4096}); config.Persistence.Meta != want {
 		t.Fatalf("meta = %+v, want %+v", config.Persistence.Meta, want)
 	}
 	var warnings []string
@@ -234,7 +238,7 @@ func TestPersistenceMetaSchemaMatchesTheLoader(t *testing.T) {
 	}
 	// The schema stays strict for authoring (additionalProperties false, types and bounds);
 	// the loader is tolerant at run time (TestLoadSessionConfigPersistenceMeta).
-	for key, def := range map[string]bool{"user_timestamp": defaultMetaUserTimestamp, "turn_settings": defaultMetaTurnSettings, "ui_hints": defaultMetaUIHints} {
+	for key, def := range map[string]bool{"user_timestamp": defaultMetaUserTimestamp, "turn_settings": defaultMetaTurnSettings, "ui_hints": defaultMetaUIHints, "tool_results": defaultMetaToolResults} {
 		if flag := meta.Properties[key]; flag.Type != "boolean" || string(flag.Default) != "true" || !def {
 			t.Errorf("schema %s = %+v (loader default %v)", key, flag, def)
 		}

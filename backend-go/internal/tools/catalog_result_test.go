@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -60,7 +61,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 		if gotV1 != wantV1 {
 			t.Fatalf("v1 =\n%s\nwant:\n%s", gotV1, wantV1)
 		}
-		if metaV1 == nil || *metaV1 != (ToolMeta{V: 1, OK: false, Code: "unknown_tool", Status: StatusError}) {
+		if metaV1 == nil || !reflect.DeepEqual(*metaV1, ToolMeta{V: 1, OK: false, Code: "unknown_tool", Status: StatusError}) {
 			t.Fatalf("v1 meta = %+v", metaV1)
 		}
 
@@ -76,7 +77,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 		if strings.Contains(gotV2, `"tool"`) {
 			t.Fatalf("v2 unexpectedly echoed tool field: %q", gotV2)
 		}
-		if metaV2 == nil || *metaV2 != *metaV1 {
+		if metaV2 == nil || !reflect.DeepEqual(*metaV2, *metaV1) {
 			t.Fatalf("v2 meta = %+v, want %+v", metaV2, metaV1)
 		}
 	})
@@ -95,7 +96,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 			if gotV2 != `{"error":"unknown_tool"}`+"\n" {
 				t.Fatalf("v2 = %q, want {\"error\":\"unknown_tool\"}\\n", gotV2)
 			}
-			if metaV2 == nil || *metaV2 != (ToolMeta{V: 1, OK: false, Code: "unknown_tool", Status: StatusError}) {
+			if metaV2 == nil || !reflect.DeepEqual(*metaV2, ToolMeta{V: 1, OK: false, Code: "unknown_tool", Status: StatusError}) {
 				t.Fatalf("v2 meta = %+v", metaV2)
 			}
 		}
@@ -115,7 +116,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 			t.Fatalf("v1 =\n%s\nwant:\n%s", gotV1, wantV1)
 		}
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "validation_failed", Status: StatusInvalidInput}
-		if metaV1 == nil || *metaV1 != wantMeta {
+		if metaV1 == nil || !reflect.DeepEqual(*metaV1, wantMeta) {
 			t.Fatalf("v1 meta = %+v", metaV1)
 		}
 
@@ -128,7 +129,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 		if gotV2 != wantV2 {
 			t.Fatalf("v2 = %q, want %q", gotV2, wantV2)
 		}
-		if metaV2 == nil || *metaV2 != wantMeta {
+		if metaV2 == nil || !reflect.DeepEqual(*metaV2, wantMeta) {
 			t.Fatalf("v2 meta = %+v", metaV2)
 		}
 	})
@@ -146,7 +147,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 			t.Fatalf("v1 =\n%s\nwant:\n%s", gotV1, wantV1)
 		}
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "validation_failed", Status: StatusInvalidInput}
-		if metaV1 == nil || *metaV1 != wantMeta {
+		if metaV1 == nil || !reflect.DeepEqual(*metaV1, wantMeta) {
 			t.Fatalf("v1 meta = %+v", metaV1)
 		}
 
@@ -169,7 +170,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 		if strings.Contains(gotV2, "tool arguments must be valid JSON") || strings.Contains(gotV2, "example_operation") {
 			t.Fatalf("v2 leaked forbidden prose/example: %q", gotV2)
 		}
-		if metaV2 == nil || *metaV2 != wantMeta {
+		if metaV2 == nil || !reflect.DeepEqual(*metaV2, wantMeta) {
 			t.Fatalf("v2 meta = %+v", metaV2)
 		}
 	})
@@ -192,7 +193,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 			t.Fatalf("v1 =\n%s\nwant:\n%s", gotV1, wantV1)
 		}
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "validation_failed", Status: StatusInvalidInput}
-		if metaV1 == nil || *metaV1 != wantMeta {
+		if metaV1 == nil || !reflect.DeepEqual(*metaV1, wantMeta) {
 			t.Fatalf("v1 meta = %+v", metaV1)
 		}
 
@@ -216,7 +217,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 		if strings.Contains(gotV2, "example_operation") {
 			t.Fatalf("v2 unexpectedly included example_operation: %q", gotV2)
 		}
-		if metaV2 == nil || *metaV2 != wantMeta {
+		if metaV2 == nil || !reflect.DeepEqual(*metaV2, wantMeta) {
 			t.Fatalf("v2 meta = %+v", metaV2)
 		}
 	})
@@ -244,7 +245,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 		if gotV2 != wantV2 {
 			t.Fatalf("v2 = %q, want %q", gotV2, wantV2)
 		}
-		if metaV1 == nil || metaV2 == nil || *metaV1 != *metaV2 || metaV1.Status != StatusInvalidInput {
+		if metaV1 == nil || metaV2 == nil || !reflect.DeepEqual(*metaV1, *metaV2) || metaV1.Status != StatusInvalidInput {
 			t.Fatalf("meta mismatch: v1=%+v v2=%+v", metaV1, metaV2)
 		}
 	})
@@ -274,7 +275,7 @@ func TestCatalogPreDispatchV1ByteIdentityAndV2Heads(t *testing.T) {
 			t.Fatalf("v2 leaked name or panic text: %q", gotV2)
 		}
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "tool_execution_failed", Status: StatusError}
-		if metaV1 == nil || metaV2 == nil || *metaV1 != wantMeta || *metaV2 != wantMeta {
+		if metaV1 == nil || metaV2 == nil || !reflect.DeepEqual(*metaV1, wantMeta) || !reflect.DeepEqual(*metaV2, wantMeta) {
 			t.Fatalf("meta mismatch: v1=%+v v2=%+v", metaV1, metaV2)
 		}
 	})
@@ -459,7 +460,7 @@ func TestCatalogExecuteResultSuccessAndFailures(t *testing.T) {
 			if s1 != wantH8V1 {
 				t.Fatalf("v1 =\n%s\nwant:\n%s", s1, wantH8V1)
 			}
-			if m1 == nil || *m1 != wantH8Meta {
+			if m1 == nil || !reflect.DeepEqual(*m1, wantH8Meta) {
 				t.Fatalf("v1 meta = %+v, want %+v", m1, wantH8Meta)
 			}
 
@@ -474,7 +475,7 @@ func TestCatalogExecuteResultSuccessAndFailures(t *testing.T) {
 			if strings.Contains(s2, "res_tool") || strings.Contains(s2, "secret") {
 				t.Fatalf("v2 leaked name/secret: %q", s2)
 			}
-			if m2 == nil || *m2 != wantH8Meta {
+			if m2 == nil || !reflect.DeepEqual(*m2, wantH8Meta) {
 				t.Fatalf("v2 meta = %+v, want %+v", m2, wantH8Meta)
 			}
 		})
@@ -568,7 +569,7 @@ func TestCatalogLegacyExecuteFailureAndMetaSynthesis(t *testing.T) {
 			if tc.wantText != "" && text != tc.wantText {
 				t.Fatalf("text = %q, want %q", text, tc.wantText)
 			}
-			if meta == nil || *meta != tc.wantMeta {
+			if meta == nil || !reflect.DeepEqual(*meta, tc.wantMeta) {
 				t.Fatalf("meta = %+v, want %+v", meta, tc.wantMeta)
 			}
 		})
@@ -595,7 +596,7 @@ func TestCatalogLegacyExecuteFailureAndMetaSynthesis(t *testing.T) {
 			if s1 != wantV1H8 {
 				t.Fatalf("v1 =\n%s\nwant:\n%s", s1, wantV1H8)
 			}
-			if m1 == nil || *m1 != wantH8Meta {
+			if m1 == nil || !reflect.DeepEqual(*m1, wantH8Meta) {
 				t.Fatalf("v1 meta = %+v", m1)
 			}
 
@@ -607,7 +608,7 @@ func TestCatalogLegacyExecuteFailureAndMetaSynthesis(t *testing.T) {
 			if s2 != tc.v2 {
 				t.Fatalf("v2 = %q, want %q", s2, tc.v2)
 			}
-			if m2 == nil || *m2 != wantH8Meta {
+			if m2 == nil || !reflect.DeepEqual(*m2, wantH8Meta) {
 				t.Fatalf("v2 meta = %+v", m2)
 			}
 		})
@@ -665,7 +666,7 @@ func TestCatalogExecuteOutputValidInvalidAndError(t *testing.T) {
 	if string(env.Output) != `[{"type":"input_text","text":"hi"}]` {
 		t.Fatalf("valid output = %s", env.Output)
 	}
-	if metaValid == nil || *metaValid != (ToolMeta{V: 1, OK: true, Status: StatusOK}) {
+	if metaValid == nil || !reflect.DeepEqual(*metaValid, ToolMeta{V: 1, OK: true, Status: StatusOK}) {
 		t.Fatalf("valid meta = %+v", metaValid)
 	}
 
@@ -674,7 +675,7 @@ func TestCatalogExecuteOutputValidInvalidAndError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid_sink error = %v", err)
 	}
-	if metaSink == nil || *metaSink != (ToolMeta{V: 1, OK: false, Code: "custom_err", Status: StatusError}) {
+	if metaSink == nil || !reflect.DeepEqual(*metaSink, ToolMeta{V: 1, OK: false, Code: "custom_err", Status: StatusError}) {
 		t.Fatalf("valid_sink meta = %+v", metaSink)
 	}
 
@@ -699,7 +700,7 @@ func TestCatalogExecuteOutputValidInvalidAndError(t *testing.T) {
 			if s1 != want1 {
 				t.Fatalf("v1 =\n%s\nwant:\n%s", s1, want1)
 			}
-			if m1 == nil || *m1 != wantH8Meta {
+			if m1 == nil || !reflect.DeepEqual(*m1, wantH8Meta) {
 				t.Fatalf("v1 meta = %+v", m1)
 			}
 
@@ -711,7 +712,7 @@ func TestCatalogExecuteOutputValidInvalidAndError(t *testing.T) {
 			if s2 != tc.v2 {
 				t.Fatalf("v2 = %q, want %q", s2, tc.v2)
 			}
-			if m2 == nil || *m2 != wantH8Meta {
+			if m2 == nil || !reflect.DeepEqual(*m2, wantH8Meta) {
 				t.Fatalf("v2 meta = %+v", m2)
 			}
 		})

@@ -164,7 +164,7 @@ func TestPlanModeGuardRefusalAndPassThroughAcrossAllExecutors(t *testing.T) {
 					t.Fatalf("v1 ExecuteOutput raw output = %s, want MarshalJSON %s", rawOutV1, wantRawV1)
 				}
 			}
-			if metaV1 == nil || *metaV1 != wantMeta {
+			if metaV1 == nil || !reflect.DeepEqual(*metaV1, wantMeta) {
 				t.Fatalf("v1 meta = %+v, want %+v", metaV1, wantMeta)
 			}
 
@@ -186,7 +186,7 @@ func TestPlanModeGuardRefusalAndPassThroughAcrossAllExecutors(t *testing.T) {
 					t.Fatalf("v2 ExecuteOutput raw output = %s, want MarshalJSON %s", rawOutV2, wantRawV2)
 				}
 			}
-			if metaV2 == nil || *metaV2 != wantMeta {
+			if metaV2 == nil || !reflect.DeepEqual(*metaV2, wantMeta) {
 				t.Fatalf("v2 meta = %+v, want %+v", metaV2, wantMeta)
 			}
 		})
@@ -273,7 +273,7 @@ func TestWithLazyGateDirectRefusalAcrossAllExecutors(t *testing.T) {
 					t.Fatalf("v1 ExecuteOutput raw output = %s, want json.Marshal %s", rawOutV1, wantRawV1)
 				}
 			}
-			if metaV1 == nil || *metaV1 != wantMeta {
+			if metaV1 == nil || !reflect.DeepEqual(*metaV1, wantMeta) {
 				t.Fatalf("v1 meta = %+v, want %+v", metaV1, wantMeta)
 			}
 
@@ -298,7 +298,7 @@ func TestWithLazyGateDirectRefusalAcrossAllExecutors(t *testing.T) {
 					t.Fatalf("v2 ExecuteOutput raw output = %s, want MarshalJSON %s", rawOutV2, wantRawV2)
 				}
 			}
-			if metaV2 == nil || *metaV2 != wantMeta {
+			if metaV2 == nil || !reflect.DeepEqual(*metaV2, wantMeta) {
 				t.Fatalf("v2 meta = %+v, want %+v", metaV2, wantMeta)
 			}
 		})

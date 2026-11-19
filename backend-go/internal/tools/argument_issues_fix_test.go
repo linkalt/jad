@@ -263,7 +263,7 @@ func TestCatalogSchemaFixV2AndV1ByteIdentity(t *testing.T) {
 			t.Fatalf("v2 output =\n%q\nwant:\n%q", gotV2, wantV2)
 		}
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "validation_failed", Status: StatusInvalidInput}
-		if metaV1 == nil || metaV2 == nil || *metaV1 != wantMeta || *metaV2 != wantMeta {
+		if metaV1 == nil || metaV2 == nil || !reflect.DeepEqual(*metaV1, wantMeta) || !reflect.DeepEqual(*metaV2, wantMeta) {
 			t.Fatalf("meta mismatch: v1=%+v v2=%+v", metaV1, metaV2)
 		}
 	}
@@ -322,7 +322,7 @@ func TestExecutionErrorResult(t *testing.T) {
 	t.Run("without information", func(t *testing.T) {
 		res := ExecutionErrorResult("c-1", StatusForbidden, "forbidden_action", "Caller may not read this file")
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "forbidden_action", Status: StatusForbidden}
-		if res.Meta != wantMeta {
+		if !reflect.DeepEqual(res.Meta, wantMeta) {
 			t.Fatalf("Meta = %+v, want %+v", res.Meta, wantMeta)
 		}
 		gotV1, err := Render(ResultFormatV1, "c-1", res)
@@ -346,7 +346,7 @@ func TestExecutionErrorResult(t *testing.T) {
 		info := []Information{{Key: "path", Value: "/tmp/secret"}, {Key: "limit", Value: 10}}
 		res := ExecutionErrorResult("c-2", StatusNotFound, "missing_target", "Target summary prose", info...)
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "missing_target", Status: StatusNotFound}
-		if res.Meta != wantMeta {
+		if !reflect.DeepEqual(res.Meta, wantMeta) {
 			t.Fatalf("Meta = %+v, want %+v", res.Meta, wantMeta)
 		}
 		gotV1, err := Render(ResultFormatV1, "c-2", res)

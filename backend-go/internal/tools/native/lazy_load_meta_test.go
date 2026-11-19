@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -249,7 +250,7 @@ func TestLoadToolMetaDispatcherOnlyFakeLeavesSinkUntouched(t *testing.T) {
 	if _, err := loadTool.ExecuteOutput(context.Background(), singleArgs, tools.ExecutionContext{CallID: "c1", Dispatcher: bare, MetaSink: &singleSink}); err != nil {
 		t.Fatal(err)
 	}
-	if singleSink != defaultMeta {
+	if !reflect.DeepEqual(singleSink, defaultMeta) {
 		t.Fatalf("single run with Dispatcher-only fake: sink = %+v, want untouched %+v", singleSink, defaultMeta)
 	}
 
@@ -258,7 +259,7 @@ func TestLoadToolMetaDispatcherOnlyFakeLeavesSinkUntouched(t *testing.T) {
 	if _, err := loadTool.ExecuteOutput(context.Background(), batchArgs, tools.ExecutionContext{CallID: "c2", Dispatcher: bare, MetaSink: &batchSink}); err != nil {
 		t.Fatal(err)
 	}
-	if batchSink != defaultMeta {
+	if !reflect.DeepEqual(batchSink, defaultMeta) {
 		t.Fatalf("batch with Dispatcher-only fake: sink = %+v, want untouched %+v", batchSink, defaultMeta)
 	}
 }

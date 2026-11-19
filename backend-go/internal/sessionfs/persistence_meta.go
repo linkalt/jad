@@ -11,6 +11,7 @@ const (
 	defaultMetaUserTimestamp = true
 	defaultMetaTurnSettings  = true
 	defaultMetaUIHints       = true
+	defaultMetaToolResults   = true
 	defaultMetaMaxBytes      = 4096
 	minMetaMaxBytes          = 64
 	maxMetaMaxBytes          = 65536
@@ -27,17 +28,21 @@ type PersistenceMeta struct {
 	// UIHints writes "ui" (display hints such as the message kind and run) on user messages
 	// and responses.
 	UIHints bool
+	// ToolResults writes "tool" (the tool result's status and display facts) on
+	// function_call_output records.
+	ToolResults bool
 	// MaxBytes caps the encoded "__agent_meta" value of one record, for writing and reading.
 	MaxBytes int
 }
 
-var persistenceMetaKeys = []string{"user_timestamp", "turn_settings", "ui_hints", "max_bytes"}
+var persistenceMetaKeys = []string{"user_timestamp", "turn_settings", "ui_hints", "tool_results", "max_bytes"}
 
 func defaultPersistenceMeta() PersistenceMeta {
 	return PersistenceMeta{
 		UserTimestamp: defaultMetaUserTimestamp,
 		TurnSettings:  defaultMetaTurnSettings,
 		UIHints:       defaultMetaUIHints,
+		ToolResults:   defaultMetaToolResults,
 		MaxBytes:      defaultMetaMaxBytes,
 	}
 }
@@ -69,6 +74,7 @@ func normalizePersistenceMeta(raw json.RawMessage, path string) (PersistenceMeta
 		{"user_timestamp", &settings.UserTimestamp},
 		{"turn_settings", &settings.TurnSettings},
 		{"ui_hints", &settings.UIHints},
+		{"tool_results", &settings.ToolResults},
 	} {
 		value, ok := fields[flag.key]
 		if !ok || string(value) == "null" {

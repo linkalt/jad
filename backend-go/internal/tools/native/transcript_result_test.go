@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if strings.Contains(outV1, "--- CONTENT ") {
 		t.Fatalf("empty v1 must not have CONTENT:\n%s", outV1)
 	}
-	if resV1.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
+	if !reflect.DeepEqual(resV1.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
 		t.Fatalf("empty meta v1=%+v v2=%+v", resV1.Meta, resV2.Meta)
 	}
 	if outV2 != outAgent {
@@ -125,7 +126,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if parsedV1.info["transcript"] != popPath || !strings.Contains(parsedV1.summary, "turns 1-2; the transcript holds turns 1-2") || !strings.Contains(outV1, "--- CONTENT ") {
 		t.Fatalf("populated v1 = %+v\n%s", parsedV1, outV1)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
 		t.Fatalf("populated v2 meta = %+v", resV2.Meta)
 	}
 	if outV2 != outAgent {
@@ -161,7 +162,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if parsedV1.info["cursor"] == "" || parsedV1.info["truncated"] != "true" {
 		t.Fatalf("paginated index v1 missing cursor/truncated: %+v", parsedV1.info)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("paginated index v2 mismatch/meta: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
 	hlV2, headV2, _ = assertAgentEnvelopeValid(t, outV2)
@@ -196,7 +197,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if !strings.Contains(parsedV1.summary, "backup") || parsedV1.info["transcript"] != compactedPath {
 		t.Fatalf("compacted v1 = %+v", parsedV1)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("compacted v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
 	hlV2, headV2, _ = assertAgentEnvelopeValid(t, outV2)
@@ -226,7 +227,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if parsedV1.info["truncated"] != "true" || !strings.Contains(parsedV1.body, "…+") {
 		t.Fatalf("cut index v1 = %+v\nbody=%q", parsedV1.info, parsedV1.body)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("cut index v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
 	hlV2, headV2, bodyV2 = assertAgentEnvelopeValid(t, outV2)
@@ -243,7 +244,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if !strings.HasPrefix(parsedV1.summary, "step 1.1, part ") || parsedV1.info["transcript"] != popPath || parsedV1.body != "== 1.1 assistant\nfirst answer" {
 		t.Fatalf("detail single v1 = %+v", parsedV1)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("detail single v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
 	hlV2, headV2, bodyV2 = assertAgentEnvelopeValid(t, outV2)
@@ -273,7 +274,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if parsedV1.info["cursor"] == "" || parsedV1.info["truncated"] != "true" || parsedV1.info["transcript"] != bigDetailPath {
 		t.Fatalf("detail paginated v1 = %+v", parsedV1.info)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("detail paginated v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
 	hlV2, headV2, _ = assertAgentEnvelopeValid(t, outV2)
@@ -320,7 +321,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if parseNativeResult(t, cutDetV1).info["truncated"] != "true" {
 		t.Fatalf("detail cut v1 missing truncated: %s", cutDetV1)
 	}
-	if cutDetRes.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || cutDetV2 != cutDetAgent {
+	if !reflect.DeepEqual(cutDetRes.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || cutDetV2 != cutDetAgent {
 		t.Fatalf("detail cut v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", cutDetRes.Meta, cutDetV2, cutDetAgent)
 	}
 	hlV2, headV2, bodyV2 = assertAgentEnvelopeValid(t, cutDetV2)
@@ -407,7 +408,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 				t.Fatalf("v1 missing expected INFORMATION %q: %+v", tc.v1Key, p1.info)
 			}
 			wantMeta := tools.ToolMeta{V: 1, OK: false, Code: tc.wantCode, Status: tc.wantStat}
-			if r1.Meta != wantMeta || r2.Meta != wantMeta {
+			if !reflect.DeepEqual(r1.Meta, wantMeta) || !reflect.DeepEqual(r2.Meta, wantMeta) {
 				t.Fatalf("meta v1=%+v v2=%+v, want %+v", r1.Meta, r2.Meta, wantMeta)
 			}
 			hl, h, b := assertAgentEnvelopeValid(t, o2)
@@ -444,7 +445,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !agentRes.PreRendered || agentRes.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
+	if !agentRes.PreRendered || !reflect.DeepEqual(agentRes.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
 		t.Fatalf("agent always-v2 result = %+v", agentRes)
 	}
 	forcedV1Out, err := tools.Render(tools.ResultFormatV1, "ca", agentRes)
@@ -531,7 +532,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	if parsedV1.status != "ok" || !strings.Contains(parsedV1.summary, "sessions") || !strings.Contains(parsedV1.body, transcriptsLegendNoFile) {
 		t.Fatalf("sessions v1 = %+v", parsedV1)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("sessions v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
 	hlV2, _, bodyV2 := assertAgentEnvelopeValid(t, outV2)
@@ -552,7 +553,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	if !strings.Contains(parsedV1.body, transcriptsLegendNoFile) {
 		t.Fatalf("runs v1 missing legend: %q", parsedV1.body)
 	}
-	if resV2.Meta != (tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
+	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
 		t.Fatalf("runs v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
 	}
 	hlV2, headV2, bodyV2 := assertAgentEnvelopeValid(t, outV2)
@@ -622,7 +623,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 				t.Fatalf("v1 = %+v, want %s/%s", p1, tc.wantStat, tc.wantCode)
 			}
 			wantMeta := tools.ToolMeta{V: 1, OK: false, Code: tc.wantCode, Status: tc.wantStat}
-			if r1.Meta != wantMeta || r2.Meta != wantMeta {
+			if !reflect.DeepEqual(r1.Meta, wantMeta) || !reflect.DeepEqual(r2.Meta, wantMeta) {
 				t.Fatalf("meta v1=%+v v2=%+v, want %+v", r1.Meta, r2.Meta, wantMeta)
 			}
 			hl, h, b := assertAgentEnvelopeValid(t, o2)
@@ -852,7 +853,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	serveOutput(v1Err)
 	res, out = execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "c6"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
-	if res.Meta != (tools.ToolMeta{V: 1, OK: false, Code: "no_such_profile", Status: tools.StatusNotFound}) || b != "" {
+	if !reflect.DeepEqual(res.Meta, tools.ToolMeta{V: 1, OK: false, Code: "no_such_profile", Status: tools.StatusNotFound}) || b != "" {
 		t.Fatalf("v1->v2 err meta=%+v head=%s body=%q", res.Meta, hl, b)
 	}
 	if h["error"] != "no_such_profile" || h["available"] != "main" {
@@ -898,7 +899,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	serveOutput(v2Err)
 	res, out = execResultAndRender(t, txTool, tools.ResultFormatV2, txArgs, tools.ExecutionContext{CallID: "c9"})
 	hl, h, _ = assertAgentEnvelopeValid(t, out)
-	if !res.PreRendered || res.Meta != (tools.ToolMeta{V: 1, OK: false, Code: "no_such_session", Status: tools.StatusNotFound}) || h["error"] != "no_such_session" {
+	if !res.PreRendered || !reflect.DeepEqual(res.Meta, tools.ToolMeta{V: 1, OK: false, Code: "no_such_session", Status: tools.StatusNotFound}) || h["error"] != "no_such_session" {
 		t.Fatalf("v2+v2 err: res=%+v head=%s", res, hl)
 	}
 
@@ -913,7 +914,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	serveOutput(v2Err)
 	res, out = execResultAndRender(t, tsTool, tools.ResultFormatV1, tsArgs, tools.ExecutionContext{CallID: "c11"})
 	p = parseNativeResult(t, out)
-	if res.Meta != (tools.ToolMeta{V: 1, OK: false, Code: "no_such_session", Status: tools.StatusNotFound}) || p.status != "not_found" || p.info["error_code"] != "no_such_session" {
+	if !reflect.DeepEqual(res.Meta, tools.ToolMeta{V: 1, OK: false, Code: "no_such_session", Status: tools.StatusNotFound}) || p.status != "not_found" || p.info["error_code"] != "no_such_session" {
 		t.Fatalf("v2->v1 err: meta=%+v parsed=%+v", res.Meta, p)
 	}
 

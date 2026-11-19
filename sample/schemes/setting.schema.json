@@ -1071,6 +1071,11 @@
               "description": "Record `ui` (display hints such as the message kind and its run) on user messages and responses, to show history and match it to live messages. Never used to group or order turns. With false it is not written.",
               "default": true
             },
+            "tool_results": {
+              "type": "boolean",
+              "description": "Record `tool` (the result's ok flag and error code, plus display facts such as status, run state, duration and summary) on function_call_output records, so the web UI can show tool results the same way live and in history. Never sent to the model. With false it is not written.",
+              "default": true
+            },
             "max_bytes": {
               "type": "integer",
               "minimum": 64,

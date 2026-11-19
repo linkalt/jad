@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,9 @@ const (
 	MetaSettings = "settings"
 	// MetaUI is the MetaField sub-key holding a UIMeta: correlation hints for the web UI.
 	MetaUI = "ui"
+	// MetaTool is the MetaField sub-key of a function_call_output record holding a ToolMeta:
+	// the tool result's status and display facts for the web UI and hooks.
+	MetaTool = "tool"
 	// MetaEnvelopeMaxBytes is the protocol ceiling of an encoded MetaField value: ReadMeta and
 	// DecodeMeta read a longer value as absent whatever cap the current writer uses, and the
 	// writer never produces a longer one (persistence.meta.max_bytes is at most this).
@@ -105,6 +109,8 @@ type RecordMeta struct {
 	StoredAt string
 	Settings *SettingsMeta
 	UI       *UIMeta
+	// Tool is the MetaTool part of a function_call_output record.
+	Tool *ToolMeta
 }
 
 // ValidClientMessageID reports whether value may be stored as a client correlation token:
@@ -173,6 +179,9 @@ func decodeMeta(raw []byte, validate bool) RecordMeta {
 	}
 	if value, exists := fieldValue(fields, MetaUI); exists {
 		meta.UI = decodeUIMeta(value)
+	}
+	if value, exists := fieldValue(fields, MetaTool); exists {
+		meta.Tool = decodeToolMeta(value)
 	}
 	return meta
 }
@@ -462,6 +471,418 @@ func encodeUIMeta(ui *UIMeta, maxBytes int) []byte {
 func encodableMetaString(value string, maxBytes int) (string, bool) {
 	if value == "" || len(value) > maxBytes || !utf8.ValidString(value) {
 		return "", false
+	}
+	return value, true
+}
+
+// ToolMeta is version 1 of MetaTool: the metadata of one tool result, written on its
+// function_call_output record. It mirrors tools.ToolMeta (the session runner maps one to the
+// other) so this package does not depend on the tools package. An empty, zero or nil field is
+// not known and is neither written nor read; ExitCode and the AsyncConversation times are
+// pointers so that 0 stays distinct from unknown. V is MetaVersion (0 is taken as it).
+type ToolMeta struct {
+	V                int                `json:"v"`
+	OK               bool               `json:"ok"`
+	Code             string             `json:"code,omitempty"`
+	Status           string             `json:"status,omitempty"`
+	ExitCode         *int               `json:"exit_code,omitempty"`
+	Signal           string             `json:"signal,omitempty"`
+	State            string             `json:"state,omitempty"`
+	Summary          string             `json:"summary,omitempty"`
+	MS               int64              `json:"ms,omitempty"`
+	Agent            string             `json:"agent,omitempty"`
+	Transcript       string             `json:"transcript,omitempty"`
+	CallerTranscript string             `json:"caller_transcript,omitempty"`
+	Model            string             `json:"model,omitempty"`
+	Truncated        bool               `json:"truncated,omitempty"`
+	Tags             []string           `json:"tags,omitempty"`
+	Ref              string             `json:"ref,omitempty"`
+	RefTranscript    string             `json:"ref_transcript,omitempty"`
+	Conversation     *AsyncConversation `json:"conversation,omitempty"`
+}
+
+// AsyncConversation is why an async wait released the conversation (ToolMeta.Conversation).
+type AsyncConversation struct {
+	Reason      string `json:"reason"`
+	Message     string `json:"message,omitempty"`
+	ElapsedMS   *int64 `json:"elapsed_ms,omitempty"`
+	RemainingMS *int64 `json:"remaining_ms,omitempty"`
+}
+
+// Clone returns a copy that shares no memory with m: ExitCode, Tags and Conversation (with
+// its times) are copied; the strings are shared because they are immutable.
+func (m ToolMeta) Clone() ToolMeta {
+	if m.ExitCode != nil {
+		code := *m.ExitCode
+		m.ExitCode = &code
+	}
+	if m.Tags != nil {
+		m.Tags = append([]string(nil), m.Tags...)
+	}
+	if m.Conversation != nil {
+		conversation := *m.Conversation
+		if conversation.ElapsedMS != nil {
+			elapsed := *conversation.ElapsedMS
+			conversation.ElapsedMS = &elapsed
+		}
+		if conversation.RemainingMS != nil {
+			remaining := *conversation.RemainingMS
+			conversation.RemainingMS = &remaining
+		}
+		m.Conversation = &conversation
+	}
+	return m
+}
+
+const (
+	toolVersionKey          = "v"
+	toolOKKey               = "ok"
+	toolCodeKey             = "code"
+	toolStatusKey           = "status"
+	toolConversationKey     = "conversation"
+	toolStateKey            = "state"
+	toolExitCodeKey         = "exit_code"
+	toolSignalKey           = "signal"
+	toolTruncatedKey        = "truncated"
+	toolMSKey               = "ms"
+	toolAgentKey            = "agent"
+	toolTranscriptKey       = "transcript"
+	toolCallerTranscriptKey = "caller_transcript"
+	toolModelKey            = "model"
+	toolTagsKey             = "tags"
+	toolSummaryKey          = "summary"
+	toolRefKey              = "ref"
+	toolRefTranscriptKey    = "ref_transcript"
+	conversationReasonKey   = "reason"
+	conversationMessageKey  = "message"
+	conversationElapsedKey  = "elapsed_ms"
+	conversationRemainKey   = "remaining_ms"
+
+	// metaCutMarker ends a string value the codec shortened to fit the cap.
+	metaCutMarker = "..."
+	// toolSummaryMinCutBytes is the least room, quotes included, a shortened summary is
+	// written in; with less it is left out.
+	toolSummaryMinCutBytes = 16
+)
+
+// encodeToolRecordMeta returns the MetaField value {"tool":{...}} of a function_call_output
+// record, never longer than maxBytes (zero or less means DefaultMetaMaxBytes, at most
+// MetaEnvelopeMaxBytes), or nil when tool is nil, of another version, or when even its core
+// (v, ok and a valid code) does not fit. The core always survives a cap it fits in; the other
+// fields are admitted by priority, each only when it still fits: status; conversation (its
+// message shortened to fit, or left out); state, exit_code, signal, truncated, ms; agent,
+// transcript, caller_transcript, model; tags (the longest prefix that fits); summary
+// (shortened when at least toolSummaryMinCutBytes are left); ref, ref_transcript. A value
+// that cannot be stored truthfully (empty or not UTF-8) is left out on its own. It never
+// fails: metadata is optional.
+func encodeToolRecordMeta(tool *ToolMeta, maxBytes int) []byte {
+	if tool == nil || (tool.V != 0 && tool.V != MetaVersion) {
+		return nil
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultMetaMaxBytes
+	}
+	if maxBytes > MetaEnvelopeMaxBytes {
+		maxBytes = MetaEnvelopeMaxBytes
+	}
+	writer := toolMetaWriter{limit: maxBytes - len("}}"), maxBytes: maxBytes}
+	writer.buffer = append(make([]byte, 0, 256), `{"`+MetaTool+`":{"`+toolVersionKey+`":1,"`+toolOKKey+`":`...)
+	writer.buffer = strconv.AppendBool(writer.buffer, tool.OK)
+	// A code is part of the core: one that cannot fit makes the whole value absent rather than
+	// an ok:false without its code. One that is not UTF-8 cannot be stored truthfully and is
+	// left out.
+	if tool.Code != "" && utf8.ValidString(tool.Code) {
+		if len(tool.Code) > maxBytes {
+			return nil
+		}
+		writer.buffer = appendJSONString(append(writer.buffer, `,"`+toolCodeKey+`":`...), tool.Code)
+	}
+	if len(writer.buffer) > writer.limit {
+		return nil
+	}
+
+	writer.addString(toolStatusKey, tool.Status)
+	if tool.Conversation != nil {
+		writer.add(toolConversationKey, encodeToolConversation(tool.Conversation, writer.room(toolConversationKey)))
+	}
+	writer.addString(toolStateKey, tool.State)
+	if tool.ExitCode != nil {
+		writer.add(toolExitCodeKey, strconv.AppendInt(nil, int64(*tool.ExitCode), 10))
+	}
+	writer.addString(toolSignalKey, tool.Signal)
+	if tool.Truncated {
+		writer.add(toolTruncatedKey, []byte("true"))
+	}
+	if tool.MS > 0 {
+		writer.add(toolMSKey, strconv.AppendInt(nil, tool.MS, 10))
+	}
+	writer.addString(toolAgentKey, tool.Agent)
+	writer.addString(toolTranscriptKey, tool.Transcript)
+	writer.addString(toolCallerTranscriptKey, tool.CallerTranscript)
+	writer.addString(toolModelKey, tool.Model)
+	writer.add(toolTagsKey, encodeToolTags(tool.Tags, writer.room(toolTagsKey), maxBytes))
+	if tool.Summary != "" && utf8.ValidString(tool.Summary) {
+		room := writer.room(toolSummaryKey)
+		if value, cut := cutMetaString(tool.Summary, room); !cut || room >= toolSummaryMinCutBytes {
+			writer.add(toolSummaryKey, value)
+		}
+	}
+	writer.addString(toolRefKey, tool.Ref)
+	writer.addString(toolRefTranscriptKey, tool.RefTranscript)
+	return append(writer.buffer, "}}"...)
+}
+
+// toolMetaWriter appends the optional members of a tool object while the whole value, the
+// closing braces included, stays within the cap: limit is the cap less those two braces.
+type toolMetaWriter struct {
+	buffer   []byte
+	limit    int
+	maxBytes int
+}
+
+// room is how many bytes the value of one more member named key may take.
+func (w *toolMetaWriter) room(key string) int {
+	return w.limit - len(w.buffer) - len(`,"":`) - len(key)
+}
+
+// add appends the member when its value is not nil and fits, and reports whether it did.
+func (w *toolMetaWriter) add(key string, value []byte) bool {
+	if value == nil || len(value) > w.room(key) {
+		return false
+	}
+	w.buffer = append(w.buffer, `,"`...)
+	w.buffer = append(w.buffer, key...)
+	w.buffer = append(w.buffer, `":`...)
+	w.buffer = append(w.buffer, value...)
+	return true
+}
+
+func (w *toolMetaWriter) addString(key, value string) {
+	if value, ok := encodableMetaString(value, w.maxBytes); ok && len(value)+len(`""`) <= w.room(key) {
+		w.add(key, appendJSONString(nil, value))
+	}
+}
+
+// encodeToolConversation returns the conversation object in at most room bytes: whole, with
+// its message shortened (cutMetaString), without its message, or nil when not even its reason
+// and times fit or the reason cannot be stored.
+func encodeToolConversation(conversation *AsyncConversation, room int) []byte {
+	reason, ok := encodableMetaString(conversation.Reason, room)
+	if !ok {
+		return nil
+	}
+	fields := make([]jsonField, 0, 4)
+	fields = append(fields, jsonField{key: conversationReasonKey, value: appendJSONString(nil, reason)})
+	messageAt := len(fields)
+	if conversation.ElapsedMS != nil && *conversation.ElapsedMS >= 0 {
+		fields = append(fields, jsonField{key: conversationElapsedKey, value: strconv.AppendInt(nil, *conversation.ElapsedMS, 10)})
+	}
+	if conversation.RemainingMS != nil && *conversation.RemainingMS >= 0 {
+		fields = append(fields, jsonField{key: conversationRemainKey, value: strconv.AppendInt(nil, *conversation.RemainingMS, 10)})
+	}
+	without := encodeJSONObject(fields)
+	if len(without) > room {
+		return nil
+	}
+	message := conversation.Message
+	if message == "" || !utf8.ValidString(message) {
+		return without
+	}
+	value, _ := cutMetaString(message, room-len(without)-len(`,"":`)-len(conversationMessageKey))
+	if value == nil {
+		return without
+	}
+	fields = append(fields[:messageAt], append([]jsonField{{key: conversationMessageKey, value: value}}, fields[messageAt:]...)...)
+	return encodeJSONObject(fields)
+}
+
+// encodeToolTags returns the JSON array of the longest prefix of the storable tags (each
+// non-empty UTF-8; others are skipped) that fits in room bytes, or nil when none fits.
+func encodeToolTags(tags []string, room, maxBytes int) []byte {
+	if len(tags) == 0 || room < len(`[""]`) {
+		return nil
+	}
+	array := append(make([]byte, 0, min(room, 256)), '[')
+	admitted := 0
+	for _, tag := range tags {
+		tag, ok := encodableMetaString(tag, maxBytes)
+		if !ok {
+			continue
+		}
+		size := len(array) + len(tag) + len(`""`) + len("]")
+		if admitted > 0 {
+			size++ // the comma
+		}
+		if size > room {
+			break // a quick bound: the encoding is never shorter than the string and quotes
+		}
+		start := len(array)
+		if admitted > 0 {
+			array = append(array, ',')
+		}
+		array = appendJSONString(array, tag)
+		if len(array)+len("]") > room {
+			array = array[:start]
+			break
+		}
+		admitted++
+	}
+	if admitted == 0 {
+		return nil
+	}
+	return append(array, ']')
+}
+
+// cutMetaString returns the JSON string encoding of value (valid UTF-8) when it takes at most
+// limit bytes, quotes included; otherwise the encoding of its longest rune prefix followed by
+// metaCutMarker that does, with cut true, or nil when not even one rune and the marker fit.
+// Each rune is escaped exactly as appendJSONString escapes it.
+func cutMetaString(value string, limit int) (encoded []byte, cut bool) {
+	if limit < len(`""`) {
+		return nil, len(value) > 0
+	}
+	encoded = make([]byte, 0, min(limit, len(value)+len(`""`)))
+	encoded = append(encoded, '"')
+	cutAt := -1 // the length of the longest prefix encoding that still leaves room for the marker
+	var scratch [16]byte
+	for offset := 0; offset < len(value); {
+		_, size := utf8.DecodeRuneInString(value[offset:])
+		character := appendJSONString(scratch[:0], value[offset:offset+size])
+		character = character[1 : len(character)-1]
+		if len(encoded)+len(character)+len(`"`) > limit {
+			if cutAt < 0 {
+				return nil, true
+			}
+			encoded = append(encoded[:cutAt], metaCutMarker...)
+			return append(encoded, '"'), true
+		}
+		encoded = append(encoded, character...)
+		if len(encoded)+len(metaCutMarker)+len(`"`) <= limit {
+			cutAt = len(encoded)
+		}
+		offset += size
+	}
+	return append(encoded, '"'), false
+}
+
+// decodeToolMeta reads a tool sub-object: absent unless it is an object of version
+// MetaVersion with a boolean ok. Every other known field with a wrong type or value is left
+// out on its own; unknown fields are ignored.
+func decodeToolMeta(raw []byte) *ToolMeta {
+	fields, err := objectFieldsValid(raw)
+	if err != nil {
+		return nil
+	}
+	version, exists := fieldValue(fields, toolVersionKey)
+	if !exists {
+		return nil
+	}
+	if number, ok := safeInteger(version, true); !ok || number != MetaVersion {
+		return nil
+	}
+	okRaw, exists := fieldValue(fields, toolOKKey)
+	if !exists || (string(okRaw) != "true" && string(okRaw) != "false") {
+		return nil
+	}
+	tool := ToolMeta{V: MetaVersion, OK: string(okRaw) == "true"}
+	for _, field := range [...]struct {
+		key   string
+		value *string
+	}{
+		{toolCodeKey, &tool.Code},
+		{toolStatusKey, &tool.Status},
+		{toolStateKey, &tool.State},
+		{toolSignalKey, &tool.Signal},
+		{toolAgentKey, &tool.Agent},
+		{toolTranscriptKey, &tool.Transcript},
+		{toolCallerTranscriptKey, &tool.CallerTranscript},
+		{toolModelKey, &tool.Model},
+		{toolSummaryKey, &tool.Summary},
+		{toolRefKey, &tool.Ref},
+		{toolRefTranscriptKey, &tool.RefTranscript},
+	} {
+		if value, exists := fieldValue(fields, field.key); exists {
+			*field.value, _ = metaString(value)
+		}
+	}
+	if value, exists := fieldValue(fields, toolExitCodeKey); exists {
+		if code, ok := metaSignedInteger(value); ok {
+			exitCode := int(code)
+			tool.ExitCode = &exitCode
+		}
+	}
+	if value, exists := fieldValue(fields, toolTruncatedKey); exists {
+		tool.Truncated = string(value) == "true"
+	}
+	if value, exists := fieldValue(fields, toolMSKey); exists {
+		tool.MS, _ = safeInteger(value, true)
+	}
+	if value, exists := fieldValue(fields, toolTagsKey); exists {
+		tool.Tags = decodeToolTags(value)
+	}
+	if value, exists := fieldValue(fields, toolConversationKey); exists {
+		tool.Conversation = decodeToolConversation(value)
+	}
+	return &tool
+}
+
+// decodeToolTags reads a non-empty array of UTF-8 strings; anything else is nil.
+func decodeToolTags(raw []byte) []string {
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil
+	}
+	var tags []string
+	err := arrayValuesValid(raw, func(value []byte) error {
+		tag, ok := metaString(value)
+		if !ok {
+			return errNotJSONObject // any error stops the walk; the tags are dropped
+		}
+		tags = append(tags, tag)
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+	return tags
+}
+
+// decodeToolConversation reads a conversation object: absent without a non-empty reason; a
+// message or time with a wrong type or value is left out on its own.
+func decodeToolConversation(raw []byte) *AsyncConversation {
+	fields, err := objectFieldsValid(raw)
+	if err != nil {
+		return nil
+	}
+	reasonRaw, _ := fieldValue(fields, conversationReasonKey)
+	reason, ok := metaString(reasonRaw)
+	if !ok {
+		return nil
+	}
+	conversation := AsyncConversation{Reason: reason}
+	if value, exists := fieldValue(fields, conversationMessageKey); exists {
+		conversation.Message, _ = metaString(value)
+	}
+	for _, field := range [...]struct {
+		key   string
+		value **int64
+	}{
+		{conversationElapsedKey, &conversation.ElapsedMS},
+		{conversationRemainKey, &conversation.RemainingMS},
+	} {
+		if value, exists := fieldValue(fields, field.key); exists {
+			if number, ok := safeInteger(value, false); ok {
+				*field.value = &number
+			}
+		}
+	}
+	return &conversation
+}
+
+// metaSignedInteger reads a JSON integer within the JavaScript safe range that an int holds.
+func metaSignedInteger(raw []byte) (int64, bool) {
+	value, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || value > maxJavaScriptSafeInteger || value < -maxJavaScriptSafeInteger || int64(int(value)) != value {
+		return 0, false
 	}
 	return value, true
 }

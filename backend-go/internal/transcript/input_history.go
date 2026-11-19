@@ -129,13 +129,18 @@ func (s *TurnStore) appendInputItems(request inputAppend) (InputAppendResult, er
 		}
 		meta, representativeMeta, admitted = s.initiatingMeta(request.preferences, request.meta, request.initiating.prepared)
 	}
+	// A function_call_output record carries only its own tool metadata, never the user data.
+	var tool *toolRecordMeta
+	if request.preferences.ToolResults && len(request.meta.ToolByCallID) > 0 {
+		tool = &toolRecordMeta{byCallID: request.meta.ToolByCallID, maxBytes: request.preferences.MaxBytes}
+	}
 	persisted := make([][]byte, len(canonicalItems))
 	for index, item := range canonicalItems {
 		itemMeta := meta
 		if index == representative {
 			itemMeta = representativeMeta
 		}
-		persistedItem, err := persistInputItem(item, batchID, index, steer, itemMeta)
+		persistedItem, err := persistInputItem(item, batchID, index, steer, itemMeta, tool)
 		if err != nil {
 			return InputAppendResult{}, fmt.Errorf("persist input item %d: %w", index, err)
 		}
@@ -184,7 +189,31 @@ func isVisibleUserInput(item []byte) bool {
 	return false
 }
 
-func persistInputItem(canonicalItem []byte, batchID string, index int, steer bool, meta []byte) ([]byte, error) {
+// toolRecordMeta is the tool metadata of one batch: the MetaField of each function_call_output
+// record is encoded from the entry of its call_id under the batch's cap.
+type toolRecordMeta struct {
+	byCallID map[string]*ToolMeta
+	maxBytes int
+}
+
+// value returns the MetaField value of a function_call_output record, or nil when it has no
+// string call_id, no entry, or nothing that fits.
+func (t *toolRecordMeta) value(fields []jsonField) []byte {
+	raw, exists := fieldValue(fields, "call_id")
+	if !exists || len(raw) == 0 || raw[0] != '"' {
+		return nil
+	}
+	callID, ok := stringValue(raw)
+	if !ok {
+		return nil
+	}
+	return encodeToolRecordMeta(t.byCallID[callID], t.maxBytes)
+}
+
+// persistInputItem writes one input record: the canonical item, the batch fields, the steer
+// marker and, last, MetaField: meta on a user message, or the entry of tool (nil for none) on
+// a function_call_output.
+func persistInputItem(canonicalItem []byte, batchID string, index int, steer bool, meta []byte, tool *toolRecordMeta) ([]byte, error) {
 	fields, err := objectFields(canonicalItem)
 	if err != nil {
 		return nil, fmt.Errorf("read canonical input item: %w", err)
@@ -196,12 +225,27 @@ func persistInputItem(canonicalItem []byte, batchID string, index int, steer boo
 	if steer {
 		fields = append(fields, jsonField{key: SessionInputSteerField, value: []byte("true")})
 	}
-	// MetaField goes last, after the steer marker, and only on user messages: the trailing
-	// order locateLocalTail and strip-local rely on.
-	if meta != nil && isTranscriptUserMessage(fields) {
-		fields = append(fields, jsonField{key: MetaField, value: meta})
+	// MetaField goes last, after the steer marker, and only on user messages (their meta) and
+	// function_call_output records (their tool meta): the trailing order locateLocalTail and
+	// strip-local rely on.
+	switch {
+	case isTranscriptUserMessage(fields):
+		if meta != nil {
+			fields = append(fields, jsonField{key: MetaField, value: meta})
+		}
+	case tool != nil && isFunctionCallOutput(fields):
+		if value := tool.value(fields); value != nil {
+			fields = append(fields, jsonField{key: MetaField, value: value})
+		}
 	}
 	return encodeJSONObject(fields), nil
+}
+
+// isFunctionCallOutput reports whether a record is a function_call_output item.
+func isFunctionCallOutput(fields []jsonField) bool {
+	typeRaw, hasType := fieldValue(fields, "type")
+	recordType, typeOK := stringValue(typeRaw)
+	return hasType && typeOK && recordType == "function_call_output"
 }
 
 // ReadInputItems reconstructs Responses API request history from messages.jsonl

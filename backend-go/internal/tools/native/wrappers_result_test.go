@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -464,7 +465,7 @@ func TestWithToolEventHooksBlockingPreToolAllExecutors(t *testing.T) {
 					t.Fatalf("v1 ExecuteOutput must use json.Marshal: got %s, want %s", rawOutV1, wantRawV1)
 				}
 			}
-			if metaV1 == nil || *metaV1 != wantMeta {
+			if metaV1 == nil || !reflect.DeepEqual(*metaV1, wantMeta) {
 				t.Fatalf("v1 meta = %+v, want %+v", metaV1, wantMeta)
 			}
 
@@ -500,7 +501,7 @@ func TestWithToolEventHooksBlockingPreToolAllExecutors(t *testing.T) {
 					t.Fatalf("v2 ExecuteOutput HTML-escaped '<': %s", rawOutV2)
 				}
 			}
-			if metaV2 == nil || *metaV2 != wantMeta {
+			if metaV2 == nil || !reflect.DeepEqual(*metaV2, wantMeta) {
 				t.Fatalf("v2 meta = %+v, want %+v", metaV2, wantMeta)
 			}
 		})

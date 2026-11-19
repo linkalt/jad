@@ -276,6 +276,54 @@ type ToolMeta struct {
 	ExitCode *int   `json:"exit_code,omitempty"` // exec child exit code (pointer so 0 vs unset is distinct)
 	Signal   string `json:"signal,omitempty"`    // exec child signal
 	State    string `json:"state,omitempty"`     // run/handle state ("done","running","stopped",...)
+
+	// UI-only fields (§3.3, §5.2): persisted as __agent_meta.tool for the web UI and never
+	// rendered in model text under any format.
+	Summary          string             `json:"summary,omitempty"`           // one-line human summary
+	MS               int64              `json:"ms,omitempty"`                // duration in milliseconds
+	Agent            string             `json:"agent,omitempty"`             // subagent profile/agent name
+	Transcript       string             `json:"transcript,omitempty"`        // child transcript reference
+	CallerTranscript string             `json:"caller_transcript,omitempty"` // caller transcript reference
+	Model            string             `json:"model,omitempty"`             // model that ran the work
+	Truncated        bool               `json:"truncated,omitempty"`         // the shown text was cut
+	Tags             []string           `json:"tags,omitempty"`              // display tags
+	Ref              string             `json:"ref,omitempty"`               // referenced record or handle
+	RefTranscript    string             `json:"ref_transcript,omitempty"`    // transcript of Ref
+	Conversation     *AsyncConversation `json:"conversation,omitempty"`      // async wait release record
+}
+
+// AsyncConversation is why an async wait released the conversation (UI-only ToolMeta field).
+// Pointers keep 0 distinct from unset.
+type AsyncConversation struct {
+	Reason      string `json:"reason"`
+	Message     string `json:"message,omitempty"`
+	ElapsedMS   *int64 `json:"elapsed_ms,omitempty"`
+	RemainingMS *int64 `json:"remaining_ms,omitempty"`
+}
+
+// Clone returns a copy that shares no memory with m (ExitCode, Tags and Conversation are
+// copied), so it can be carried across goroutines and callbacks.
+func (m ToolMeta) Clone() ToolMeta {
+	if m.ExitCode != nil {
+		code := *m.ExitCode
+		m.ExitCode = &code
+	}
+	if m.Tags != nil {
+		m.Tags = append([]string(nil), m.Tags...)
+	}
+	if m.Conversation != nil {
+		conversation := *m.Conversation
+		if conversation.ElapsedMS != nil {
+			elapsed := *conversation.ElapsedMS
+			conversation.ElapsedMS = &elapsed
+		}
+		if conversation.RemainingMS != nil {
+			remaining := *conversation.RemainingMS
+			conversation.RemainingMS = &remaining
+		}
+		m.Conversation = &conversation
+	}
+	return m
 }
 
 // Fail constructs an error Result with core ToolMeta initialized.

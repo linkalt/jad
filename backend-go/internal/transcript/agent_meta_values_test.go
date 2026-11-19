@@ -242,7 +242,7 @@ func TestEncodeRecordMetaWithOnlyStoredAtIsTheLegacyEncoding(t *testing.T) {
 	// The composite value stays the last member of a user record, so the tail locator,
 	// DropTrailingMeta and strip-local treat it exactly as the stored_at-only value.
 	meta := encodeRecordMeta(testStoredAt, &UIMeta{TurnID: "t", Kind: MetaKindSteer}, &SettingsMeta{Scope: MetaScopeRequested}, 0)
-	record, err := persistInputItem([]byte(`{"type":"message","role":"user","content":"x"}`), "b", 0, true, meta)
+	record, err := persistInputItem([]byte(`{"type":"message","role":"user","content":"x"}`), "b", 0, true, meta, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

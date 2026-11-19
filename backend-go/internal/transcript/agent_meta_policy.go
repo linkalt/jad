@@ -14,6 +14,9 @@ type MetadataPreferences struct {
 	TurnSettings bool
 	// UIHints writes the MetaUI of InputMeta, when it has one.
 	UIHints bool
+	// ToolResults writes the MetaTool of a function_call_output record, when InputMeta has one
+	// for its call_id (ToolByCallID). User records never get it, nor tool records user data.
+	ToolResults bool
 	// MaxBytes caps the encoded MetaField value; zero or less means DefaultMetaMaxBytes, and it
 	// is never above MetaEnvelopeMaxBytes (the codec admits parts whole by priority).
 	MaxBytes int
@@ -27,6 +30,9 @@ type MetadataPreferences struct {
 type InputMeta struct {
 	Settings *SettingsMeta
 	UI       *UIMeta
+	// ToolByCallID holds the tool result metadata of the batch's function_call_output records
+	// by their call_id; a record without an entry (or with a nil one) gets no MetaField.
+	ToolByCallID map[string]*ToolMeta
 }
 
 // AppendInputItemsWithMeta is AppendInputItemsAt with the caller's own MetadataPreferences and
@@ -174,7 +180,8 @@ func completionSuffix(options ResponseCommitOptions) []byte {
 }
 
 // Clone returns a copy that shares no memory with the caller's structs: the Settings and UI
-// values are copied, nil stays nil, and the strings are shared because they are immutable.
+// values, the ToolByCallID map and every ToolMeta in it (ToolMeta.Clone) are copied, nil stays
+// nil, and the strings are shared because they are immutable.
 func (m InputMeta) Clone() InputMeta {
 	if m.Settings != nil {
 		copied := *m.Settings
@@ -183,6 +190,17 @@ func (m InputMeta) Clone() InputMeta {
 	if m.UI != nil {
 		copied := *m.UI
 		m.UI = &copied
+	}
+	if m.ToolByCallID != nil {
+		tools := make(map[string]*ToolMeta, len(m.ToolByCallID))
+		for callID, tool := range m.ToolByCallID {
+			if tool != nil {
+				copied := tool.Clone()
+				tool = &copied
+			}
+			tools[callID] = tool
+		}
+		m.ToolByCallID = tools
 	}
 	return m
 }
