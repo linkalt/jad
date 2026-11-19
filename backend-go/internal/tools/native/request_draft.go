@@ -48,39 +48,39 @@ func NewRequestDraftTool(settings sessionfs.NativeRequestDraftSettings) (tools.T
 		Validator:            validator,
 		ExampleOperation:     json.RawMessage(`{"title":"How I read your request","draft":{"goal":"..."}}`),
 		RequiresUserDecision: true,
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeNativeRequestDraft(ctx, arguments, execution, settings)
 		},
 	}, nil
 }
 
-func executeNativeRequestDraft(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, policy sessionfs.NativeRequestDraftSettings) (string, error) {
+func executeNativeRequestDraft(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, policy sessionfs.NativeRequestDraftSettings) (tools.Result, error) {
 	draft, ok := arguments["draft"].(map[string]any)
 	if !ok || draft == nil {
-		return renderRequestDraftRefusal("invalid_draft", "draft must be a JSON object.", nil), nil
+		return requestDraftRefusalResult(execution, "invalid_draft", "draft must be a JSON object.", nil), nil
 	}
 	draftRaw := rawRequestDraft(execution.RawArguments, draft)
 	byteCount, err := tools.DraftJSONBytes(draftRaw)
 	if err != nil {
-		return "", fmt.Errorf("measure native request_draft payload: %w", err)
+		return tools.Result{}, fmt.Errorf("measure native request_draft payload: %w", err)
 	}
 	if byteCount > policy.MaxDraftBytes {
 		maximum := policy.MaxDraftBytes
-		return renderRequestDraftRefusal("draft_too_large", fmt.Sprintf("draft is %d bytes; this session accepts at most %d. Send a smaller draft — the user reads it at a glance.", byteCount, maximum), &requestDraftRefusalDetails{MaxDraftBytes: &maximum}), nil
+		return requestDraftRefusalResult(execution, "draft_too_large", fmt.Sprintf("draft is %d bytes; this session accepts at most %d. Send a smaller draft — the user reads it at a glance.", byteCount, maximum), &requestDraftRefusalDetails{MaxDraftBytes: &maximum}), nil
 	}
 	depth, err := tools.DraftJSONDepth(draftRaw)
 	if err != nil {
-		return "", fmt.Errorf("measure native request_draft depth: %w", err)
+		return tools.Result{}, fmt.Errorf("measure native request_draft depth: %w", err)
 	}
 	if depth > policy.MaxDraftDepth {
 		maximum := policy.MaxDraftDepth
-		return renderRequestDraftRefusal("draft_too_deep", fmt.Sprintf("draft nests %d levels; this session accepts at most %d. Flatten it, or move the deep part into a JSON string the user can edit as text.", depth, maximum), &requestDraftRefusalDetails{MaxDraftDepth: &maximum}), nil
+		return requestDraftRefusalResult(execution, "draft_too_deep", fmt.Sprintf("draft nests %d levels; this session accepts at most %d. Flatten it, or move the deep part into a JSON string the user can edit as text.", depth, maximum), &requestDraftRefusalDetails{MaxDraftDepth: &maximum}), nil
 	}
 	title, _ := arguments["title"].(string)
 	title = strings.TrimSpace(title)
 	if titleLength := len(utf16.Encode([]rune(title))); int64(titleLength) > policy.MaxTitleChars {
 		maximum := policy.MaxTitleChars
-		return renderRequestDraftRefusal("title_too_long", fmt.Sprintf("title is %d characters; this session accepts at most %d.", titleLength, maximum), &requestDraftRefusalDetails{MaxTitleChars: &maximum}), nil
+		return requestDraftRefusalResult(execution, "title_too_long", fmt.Sprintf("title is %d characters; this session accepts at most %d.", titleLength, maximum), &requestDraftRefusalDetails{MaxTitleChars: &maximum}), nil
 	}
 
 	question := tools.InteractionQuestion{
@@ -104,18 +104,18 @@ func executeNativeRequestDraft(ctx context.Context, arguments map[string]any, ex
 			answer, err = autoAcceptRequestDraft(ctx, policy.HeadlessAutoAcceptTimeoutMS), nil
 		}
 		if err != nil {
-			return "", err
+			return tools.Result{}, err
 		}
 	}
 	if answer.Decision == "" || answer.Outcome == "" {
-		return "", errors.New("request_draft interaction returned an incomplete answer")
+		return tools.Result{}, errors.New("request_draft interaction returned an incomplete answer")
 	}
 	if execution.OnInteractionResolved != nil {
 		if err := execution.OnInteractionResolved(tools.InteractionIdentity{Tool: execution.ToolName, ToolCallID: execution.CallID}, answer, append(json.RawMessage(nil), draftRaw...)); err != nil {
-			return "", err
+			return tools.Result{}, err
 		}
 	}
-	return renderRequestDraftAnswer(answer, draftRaw)
+	return renderRequestDraftAnswerResult(execution, answer, draftRaw)
 }
 
 func autoAcceptRequestDraft(ctx context.Context, timeoutMS int64) tools.InteractionAnswer {
@@ -150,6 +150,35 @@ type requestDraftRefusalDetails struct {
 	MaxTitleChars *int64 `json:"max_title_chars,omitempty"`
 }
 
+func requestDraftRefusalResult(execution tools.ExecutionContext, code, message string, details *requestDraftRefusalDetails) tools.Result {
+	meta := tools.ToolMeta{V: 1, OK: false, Code: code, Status: tools.StatusInvalidInput}
+	if execution.ResultFormat != tools.ResultFormatV2 {
+		return tools.Result{
+			Body:        renderRequestDraftRefusal(code, message, details),
+			PreRendered: true,
+			Meta:        meta,
+		}
+	}
+	var head []tools.Information
+	if details != nil {
+		if details.MaxDraftBytes != nil {
+			head = append(head, tools.Information{Key: "max_draft_bytes", Value: *details.MaxDraftBytes})
+		}
+		if details.MaxDraftDepth != nil {
+			head = append(head, tools.Information{Key: "max_draft_depth", Value: *details.MaxDraftDepth})
+		}
+		if details.MaxTitleChars != nil {
+			head = append(head, tools.Information{Key: "max_title_chars", Value: *details.MaxTitleChars})
+		}
+	}
+	return tools.Result{
+		Error: code,
+		Msg:   message,
+		Head:  head,
+		Meta:  meta,
+	}
+}
+
 func renderRequestDraftRefusal(code, message string, details *requestDraftRefusalDetails) string {
 	response := struct {
 		Error   string `json:"error"`
@@ -162,7 +191,38 @@ func renderRequestDraftRefusal(code, message string, details *requestDraftRefusa
 	return marshalRequestDraftJSON(response)
 }
 
+func renderRequestDraftAnswerResult(execution tools.ExecutionContext, answer tools.InteractionAnswer, proposed json.RawMessage) (tools.Result, error) {
+	meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
+	if execution.ResultFormat != tools.ResultFormatV2 {
+		body, err := renderRequestDraftAnswer(answer, proposed)
+		if err != nil {
+			return tools.Result{}, err
+		}
+		return tools.Result{
+			Body:        body,
+			PreRendered: true,
+			Meta:        meta,
+		}, nil
+	}
+	body, err := renderRequestDraftAnswerCompact(answer, proposed)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	return tools.Result{
+		Body: body,
+		Meta: meta,
+	}, nil
+}
+
 func renderRequestDraftAnswer(answer tools.InteractionAnswer, proposed json.RawMessage) (string, error) {
+	return renderRequestDraftAnswerFormatted(answer, proposed, true)
+}
+
+func renderRequestDraftAnswerCompact(answer tools.InteractionAnswer, proposed json.RawMessage) (string, error) {
+	return renderRequestDraftAnswerFormatted(answer, proposed, false)
+}
+
+func renderRequestDraftAnswerFormatted(answer tools.InteractionAnswer, proposed json.RawMessage, pretty bool) (string, error) {
 	var draftNode *requestDraftJSONNode
 	var changed []string
 	if len(answer.Draft) > 0 && json.Valid(answer.Draft) {
@@ -180,15 +240,26 @@ func renderRequestDraftAnswer(answer tools.InteractionAnswer, proposed json.RawM
 		}
 	}
 
-	output := []byte("{\n")
+	output := []byte("{")
+	if pretty {
+		output = append(output, '\n')
+	}
 	fieldCount := 0
 	field := func(name string) {
 		if fieldCount > 0 {
-			output = append(output, ',', '\n')
+			output = append(output, ',')
+			if pretty {
+				output = append(output, '\n')
+			}
 		}
-		output = appendRequestDraftIndent(output, 1)
+		if pretty {
+			output = appendRequestDraftIndent(output, 1)
+		}
 		output = appendRequestDraftJSONString(output, name)
-		output = append(output, ':', ' ')
+		output = append(output, ':')
+		if pretty {
+			output = append(output, ' ')
+		}
 		fieldCount++
 	}
 	field("decision")
@@ -198,20 +269,23 @@ func renderRequestDraftAnswer(answer tools.InteractionAnswer, proposed json.RawM
 	if draftNode != nil {
 		field("draft")
 		var err error
-		output, err = appendRequestDraftJSON(output, draftNode, 1)
+		output, err = appendRequestDraftJSON(output, draftNode, 1, pretty)
 		if err != nil {
 			return "", err
 		}
 	}
 	if len(changed) > 0 {
 		field("changed")
-		output = appendRequestDraftStringArray(output, changed, 1)
+		output = appendRequestDraftStringArray(output, changed, 1, pretty)
 	}
 	if answer.Reason != nil {
 		field("reason")
 		output = appendRequestDraftJSONString(output, *answer.Reason)
 	}
-	output = append(output, '\n', '}')
+	if pretty {
+		output = append(output, '\n')
+	}
+	output = append(output, '}')
 	return string(output), nil
 }
 
@@ -275,47 +349,68 @@ func appendRequestDraftJSONString(output []byte, value string) []byte {
 	return append(output, '"')
 }
 
-func appendRequestDraftJSON(output []byte, node *requestDraftJSONNode, level int) ([]byte, error) {
+func appendRequestDraftJSON(output []byte, node *requestDraftJSONNode, level int, pretty bool) ([]byte, error) {
 	switch node.kind {
 	case 'o':
 		if len(node.members) == 0 {
 			return append(output, '{', '}'), nil
 		}
-		output = append(output, '{', '\n')
+		output = append(output, '{')
+		if pretty {
+			output = append(output, '\n')
+		}
 		for index, member := range node.members {
-			output = appendRequestDraftIndent(output, level+1)
+			if pretty {
+				output = appendRequestDraftIndent(output, level+1)
+			}
 			output = appendRequestDraftJSONString(output, member.key)
-			output = append(output, ':', ' ')
+			output = append(output, ':')
+			if pretty {
+				output = append(output, ' ')
+			}
 			var err error
-			output, err = appendRequestDraftJSON(output, member.value, level+1)
+			output, err = appendRequestDraftJSON(output, member.value, level+1, pretty)
 			if err != nil {
 				return nil, err
 			}
 			if index+1 < len(node.members) {
 				output = append(output, ',')
 			}
-			output = append(output, '\n')
+			if pretty {
+				output = append(output, '\n')
+			}
 		}
-		output = appendRequestDraftIndent(output, level)
+		if pretty {
+			output = appendRequestDraftIndent(output, level)
+		}
 		return append(output, '}'), nil
 	case 'a':
 		if len(node.items) == 0 {
 			return append(output, '[', ']'), nil
 		}
-		output = append(output, '[', '\n')
+		output = append(output, '[')
+		if pretty {
+			output = append(output, '\n')
+		}
 		for index, item := range node.items {
-			output = appendRequestDraftIndent(output, level+1)
+			if pretty {
+				output = appendRequestDraftIndent(output, level+1)
+			}
 			var err error
-			output, err = appendRequestDraftJSON(output, item, level+1)
+			output, err = appendRequestDraftJSON(output, item, level+1, pretty)
 			if err != nil {
 				return nil, err
 			}
 			if index+1 < len(node.items) {
 				output = append(output, ',')
 			}
-			output = append(output, '\n')
+			if pretty {
+				output = append(output, '\n')
+			}
 		}
-		output = appendRequestDraftIndent(output, level)
+		if pretty {
+			output = appendRequestDraftIndent(output, level)
+		}
 		return append(output, ']'), nil
 	case 'v':
 		switch value := node.scalar.(type) {
@@ -374,20 +469,29 @@ func appendRequestDraftNumber(output []byte, value json.Number) ([]byte, error) 
 	return append(output, digits...), nil
 }
 
-func appendRequestDraftStringArray(output []byte, values []string, level int) []byte {
+func appendRequestDraftStringArray(output []byte, values []string, level int, pretty bool) []byte {
 	if len(values) == 0 {
 		return append(output, '[', ']')
 	}
-	output = append(output, '[', '\n')
+	output = append(output, '[')
+	if pretty {
+		output = append(output, '\n')
+	}
 	for index, value := range values {
-		output = appendRequestDraftIndent(output, level+1)
+		if pretty {
+			output = appendRequestDraftIndent(output, level+1)
+		}
 		output = appendRequestDraftJSONString(output, value)
 		if index+1 < len(values) {
 			output = append(output, ',')
 		}
-		output = append(output, '\n')
+		if pretty {
+			output = append(output, '\n')
+		}
 	}
-	output = appendRequestDraftIndent(output, level)
+	if pretty {
+		output = appendRequestDraftIndent(output, level)
+	}
 	return append(output, ']')
 }
 

@@ -68,13 +68,30 @@ func NewReadImageTool(settings sessionfs.NativeReadImageSettings, store *imagest
 
 func executeNativeReadImage(arguments map[string]any, settings sessionfs.NativeReadImageSettings, store *imagestore.Store, execution tools.ExecutionContext) (json.RawMessage, error) {
 	path, _ := arguments["path"].(string)
-	data, failure := readImageFile(path, settings.Policy, store, settings.MaxImageBytes, execution, "")
-	if failure != "" {
-		return json.Marshal(failure)
+	data, failure, ok := readImageFile(path, settings.Policy, store, settings.MaxImageBytes, execution, "")
+	if !ok {
+		return renderReadImageError(execution, failure)
 	}
 	mime, err := imagedata.Sniff(data)
 	if err != nil {
-		return json.Marshal(tools.ExecutionError(execution.CallID, tools.StatusInvalidInput, "unsupported_image", "The file is "+mime+"; png, jpeg, webp and gif are supported", tools.Information{Key: "path", Value: path}))
+		msg := "The file is " + mime + "; png, jpeg, webp and gif are supported"
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "unsupported_image", msg, tools.Information{Key: "path", Value: path})
+		res.Msg = msg
+		return renderReadImageError(execution, res)
+	}
+	if execution.MetaSink != nil {
+		*execution.MetaSink = tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
 	}
 	return json.Marshal([]readImageResultPart{{Type: "input_image", ImageURL: imagedata.DataURL(mime, data), Detail: "auto"}})
+}
+
+func renderReadImageError(execution tools.ExecutionContext, res tools.Result) (json.RawMessage, error) {
+	rendered, err := tools.Render(execution.ResultFormat, execution.CallID, res)
+	if err != nil {
+		return nil, err
+	}
+	if execution.MetaSink != nil {
+		*execution.MetaSink = res.Meta
+	}
+	return tools.MarshalJSON(rendered)
 }

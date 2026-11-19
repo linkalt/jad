@@ -25,7 +25,7 @@ func TestRequestDraftToolRendersUpdatedAnswerAndReportsChangedPaths(t *testing.T
 	if !tool.RequiresUserDecision {
 		t.Fatal("request_draft must require a user decision")
 	}
-	output, err := executeNativeRequestDraft(context.Background(), map[string]any{
+	res, err := executeNativeRequestDraft(context.Background(), map[string]any{
 		"title": "  Confirm implementation scope  ",
 		"draft": map[string]any{"goal": "build", "scope": []any{"read"}},
 	}, tools.ExecutionContext{
@@ -46,6 +46,10 @@ func TestRequestDraftToolRendersUpdatedAnswerAndReportsChangedPaths(t *testing.T
 			return nil
 		},
 	}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV1, "", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +110,11 @@ func TestRequestDraftToolHeadlessTimeoutAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	arguments := map[string]any{"draft": map[string]any{"goal": "ship"}}
-	result, err := executeNativeRequestDraft(ctx, arguments, tools.ExecutionContext{RawArguments: json.RawMessage(`{"draft":{"goal":"ship"}}`)}, requestDraftTestSettings())
+	res, err := executeNativeRequestDraft(ctx, arguments, tools.ExecutionContext{RawArguments: json.RawMessage(`{"draft":{"goal":"ship"}}`)}, requestDraftTestSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tools.Render(tools.ResultFormatV1, "", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +178,11 @@ func TestRenderRequestDraftAnswerUsesJSONStringifyEscapingAndKeyOrder(t *testing
 
 func requestDraftOutput(t *testing.T, raw string, arguments map[string]any, policy sessionfs.NativeRequestDraftSettings) string {
 	t.Helper()
-	output, err := executeNativeRequestDraft(context.Background(), arguments, tools.ExecutionContext{RawArguments: json.RawMessage(raw)}, policy)
+	res, err := executeNativeRequestDraft(context.Background(), arguments, tools.ExecutionContext{RawArguments: json.RawMessage(raw)}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV1, "", res)
 	if err != nil {
 		t.Fatal(err)
 	}

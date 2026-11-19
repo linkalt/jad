@@ -70,8 +70,8 @@ func newSkillTool(settings sessionfs.NativeSkillSettings, library skillLibrary) 
 		ReadOnly:           true,
 		ExampleOperation:   json.RawMessage(`{"name":"agent-tool-design-guidelines"}`),
 		NormalizeArguments: normalizeSkillArguments,
-		Execute: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (string, error) {
-			return executeNativeSkill(ctx, arguments, settings, library, execution.CallID)
+		ExecuteResult: func(ctx context.Context, arguments map[string]any, _ tools.ExecutionContext) (tools.Result, error) {
+			return executeNativeSkill(ctx, arguments, settings, library)
 		},
 	}, nil
 }
@@ -153,14 +153,14 @@ func cutUTF8(text string, maxBytes int64) (string, bool) {
 	return text[:end], true
 }
 
-func executeNativeSkill(ctx context.Context, arguments map[string]any, settings sessionfs.NativeSkillSettings, library skillLibrary, callID string) (string, error) {
+func executeNativeSkill(ctx context.Context, arguments map[string]any, settings sessionfs.NativeSkillSettings, library skillLibrary) (tools.Result, error) {
 	name, hasName := arguments["name"].(string)
 	if !hasName {
 		skills, err := library.List(ctx)
 		if err != nil {
-			return "", fmt.Errorf("list skills: %w", err)
+			return tools.Result{}, fmt.Errorf("list skills: %w", err)
 		}
-		return renderSkillList(callID, skills, settings.MaxBytes)
+		return renderSkillList(skills, settings.MaxBytes), nil
 	}
 
 	found, exists, err := library.Read(ctx, name)
@@ -168,17 +168,19 @@ func executeNativeSkill(ctx context.Context, arguments map[string]any, settings 
 	if errors.As(err, &ambiguous) {
 		// A name in both the global and the workspace library (workspace layout): the model
 		// cannot fix it, the person can, so the call says which files.
-		return tools.ExecutionError(callID, tools.StatusInvalidInput, "skill_ambiguous", ambiguous.Error()), nil
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "skill_ambiguous", ambiguous.Error())
+		res.Msg = ambiguous.Error()
+		return res, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read skill: %w", err)
+		return tools.Result{}, fmt.Errorf("read skill: %w", err)
 	}
 	if !exists {
 		// Recoverable: hand back the valid names so the model can correct itself
 		// in one step instead of probing.
 		skills, err := library.List(ctx)
 		if err != nil {
-			return "", fmt.Errorf("list skills: %w", err)
+			return tools.Result{}, fmt.Errorf("list skills: %w", err)
 		}
 		names := make([]string, 0, len(skills))
 		for _, skill := range skills {
@@ -188,8 +190,12 @@ func executeNativeSkill(ctx context.Context, arguments map[string]any, settings 
 		if len(names) > 0 {
 			available = strings.Join(names, ", ")
 		}
-		return tools.ExecutionError(callID, tools.StatusNotFound, "skill_not_found", fmt.Sprintf("Skill %s was not found", name),
-			tools.Information{Key: "skill", Value: name}, tools.Information{Key: "available", Value: available}), nil
+		res := tools.ExecutionErrorResult("", tools.StatusNotFound, "skill_not_found", fmt.Sprintf("Skill %s was not found", name),
+			tools.Information{Key: "skill", Value: name}, tools.Information{Key: "available", Value: available})
+		if len(names) > 0 {
+			res.Fix = map[string]any{"one_of": names}
+		}
+		return res, nil
 	}
 
 	text, cut := cutUTF8(found.Asset.Content, settings.MaxBytes)
@@ -199,26 +205,36 @@ func executeNativeSkill(ctx context.Context, arguments map[string]any, settings 
 		{Key: "directory", Value: found.Directory},
 		{Key: "content_bytes", Value: len(found.Asset.Content)},
 	}
+	var head []tools.Information
 	if cut {
 		information = append(information, tools.Information{Key: "truncated", Value: true})
+		head = []tools.Information{{Key: "cut", Value: true}}
 	}
-	return tools.RenderToolResult(tools.ResultOptions{
-		ID:          callID,
+	v1 := tools.ResultOptions{
 		Status:      tools.StatusOK,
 		Summary:     "Loaded skill " + found.Asset.Name,
 		Information: information,
 		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	})
+	}
+	return tools.Result{
+		Head: head,
+		Body: text,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1,
+	}, nil
 }
 
-func renderSkillList(callID string, skills []contentlibrary.Asset, maxBytes int64) (string, error) {
+func renderSkillList(skills []contentlibrary.Asset, maxBytes int64) tools.Result {
 	if len(skills) == 0 {
-		return tools.RenderToolResult(tools.ResultOptions{
-			ID:          callID,
+		v1 := tools.ResultOptions{
 			Status:      tools.StatusOK,
 			Summary:     "No skills are available",
 			Information: []tools.Information{{Key: "skills", Value: 0}},
-		})
+		}
+		return tools.Result{
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			V1:   &v1,
+		}
 	}
 	lines := make([]string, 0, len(skills))
 	for _, skill := range skills {
@@ -230,14 +246,21 @@ func renderSkillList(callID string, skills []contentlibrary.Asset, maxBytes int6
 		plural = ""
 	}
 	information := []tools.Information{{Key: "skills", Value: len(skills)}}
+	var head []tools.Information
 	if cut {
 		information = append(information, tools.Information{Key: "truncated", Value: true})
+		head = []tools.Information{{Key: "cut", Value: true}}
 	}
-	return tools.RenderToolResult(tools.ResultOptions{
-		ID:          callID,
+	v1 := tools.ResultOptions{
 		Status:      tools.StatusOK,
 		Summary:     fmt.Sprintf("%d skill%s available", len(skills), plural),
 		Information: information,
 		Content:     &tools.Content{Encoding: "utf8", Text: text},
-	})
+	}
+	return tools.Result{
+		Head: head,
+		Body: text,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+		V1:   &v1,
+	}
 }

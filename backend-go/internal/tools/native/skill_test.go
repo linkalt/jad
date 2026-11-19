@@ -61,7 +61,11 @@ func (f skillFixture) run(t *testing.T, arguments string) string {
 		t.Fatal(err)
 	}
 	decoded = f.tool.NormalizeArguments(decoded)
-	output, err := f.tool.Execute(context.Background(), decoded, tools.ExecutionContext{CallID: "call_1"})
+	res, err := f.tool.ExecuteResult(context.Background(), decoded, tools.ExecutionContext{CallID: "call_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV1, "call_1", res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +293,11 @@ func TestSkillToolDefaultsToTheEmbeddedDirectoryOfTheGlobalFolder(t *testing.T) 
 		t.Fatal(err)
 	}
 	addSkill(t, filepath.Join(root, ".agent", "skills"), "default-dir", "In the default directory.", "Body.")
-	output, err := tool.Execute(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "call_1"})
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "call_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := tools.Render(tools.ResultFormatV1, "call_1", res)
 	if err != nil || skillFields(output)["skills"] != "1" {
 		t.Fatalf("output = %s (err %v)", output, err)
 	}
