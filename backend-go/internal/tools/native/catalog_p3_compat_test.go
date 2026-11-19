@@ -70,18 +70,21 @@ func builtDefinition(t *testing.T, catalog *tools.Catalog, name string) tools.De
 	return tools.Definition{}
 }
 
-// At S13-1 the frozen copies equal the current schemas: the pre-P3 text is the baseline S14 and S15
-// start from. They are separate values, so editing a current schema later does not move them.
-func TestFrozenPreP3SchemasEqualTheBaseline(t *testing.T) {
+// Since S13-2 the current exec, profile_message and subagent schemas carry the P3 descriptions, so
+// they differ from the frozen copies; task keeps its pre-P3 schema until S14. The copies are
+// separate values, so editing a current schema does not move them.
+func TestFrozenPreP3SchemasDifferFromTheCurrentOnes(t *testing.T) {
 	for name, pair := range map[string][2]json.RawMessage{
 		"exec":            {execInputSchemaPreP3, execInputSchema},
-		"task":            {taskInputSchemaPreP3, taskInputSchema},
 		"profile_message": {profileMessageInputSchemaPreP3, profileMessageInputSchema},
 		"subagent":        {subagentInputSchemaPreP3, subagentInputSchema},
 	} {
-		if same, err := sameJSON(pair[0], pair[1]); err != nil || !same {
-			t.Errorf("%s: frozen pre-P3 schema differs from the baseline (%v, %v)", name, same, err)
+		if same, err := sameJSON(pair[0], pair[1]); err != nil || same {
+			t.Errorf("%s: frozen pre-P3 schema still equals the current one (%v, %v)", name, same, err)
 		}
+	}
+	if same, err := sameJSON(taskInputSchemaPreP3, taskInputSchema); err != nil || !same {
+		t.Errorf("task: frozen pre-P3 schema differs from the current one before S14 (%v, %v)", same, err)
 	}
 	if taskDescriptionPreP3 != taskDescription {
 		t.Errorf("taskDescriptionPreP3 = %q, want the baseline %q", taskDescriptionPreP3, taskDescription)
@@ -137,9 +140,22 @@ func TestBuildCatalogAcceptsTheFrozenPreP3Manifests(t *testing.T) {
 			if !strings.HasPrefix(shown.Description, tc.wantDesc) {
 				t.Errorf("description = %q, want it to start with %q", shown.Description, tc.wantDesc)
 			}
+			if strings.Contains(shown.Description, "{{") || strings.Contains(string(shown.InputSchema), "{{") {
+				t.Errorf("a token reached the model:\n%s\n%s", shown.Description, shown.InputSchema)
+			}
 			if tc.wantShown != nil {
-				if same, err := sameJSON(shown.InputSchema, tc.wantShown); err != nil || !same {
-					t.Errorf("the model is not shown the current schema:\n%s", shown.InputSchema)
+				want, err := applyToolSchemaParams(config, tc.id, tc.wantShown)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if same, err := sameJSON(shown.InputSchema, want); err != nil || !same {
+					t.Errorf("the model is not shown the current, substituted schema:\n%s", shown.InputSchema)
+				}
+			}
+			// A frozen file is shown the current schema with the session's values in place.
+			for key, value := range descriptionParamsFor(config, tc.id) {
+				if (key == "max_wait_ms" || key == "timeout_ms") && !strings.Contains(string(shown.InputSchema), value+" ms") {
+					t.Errorf("%s = %s is not in the shown schema:\n%s", key, value, shown.InputSchema)
 				}
 			}
 		})
@@ -170,7 +186,7 @@ var templatedDescriptions = map[string]string{
 	extension.WebSearchToolID:    "returns up to {{max_results}} results",
 	extensionProfileInfoToolID:   "answers within {{response_max_bytes}} bytes",
 	requestDraftToolID:           "waits {{headless_timeout_ms}} ms headless",
-	extensionTranscriptToolID:    "Reads a transcript {{allow_path_note}}.",
+	extensionTranscriptToolID:    "Reads a transcript. {{allow_path_note}}",
 	subagentToolID:               "waits at most {{max_wait_ms}} ms",
 	profileMessageToolID:         "waits at most {{max_wait_ms}} ms",
 	toolSmithToolID:              "waits at most {{max_wait_ms}} ms",
@@ -215,7 +231,7 @@ func TestBuildCatalogSubstitutesTheEffectiveSettingsIntoDescriptions(t *testing.
 		"web_search":      "returns up to 9 results",
 		"profile_info":    "answers within 4096 bytes",
 		"request_draft":   "waits 1234 ms headless",
-		"transcript":      "Reads a transcript path:<file> allowed.",
+		"transcript":      "Reads a transcript. path:<file> allowed.",
 		"subagent":        "waits at most 60000 ms",
 		"profile_message": "waits at most 60000 ms",
 		"tool_smith":      "waits at most 60000 ms",
@@ -272,7 +288,7 @@ func TestDescriptionParamsForTheOptionalTranscriptNotes(t *testing.T) {
 	}
 	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowPath: true, AllowRemote: true, Remotes: []string{"box"}}
 	got := descriptionParamsFor(config, extensionTranscriptToolID)
-	if got["allow_path_note"] != "path:<file> allowed" || !strings.HasPrefix(got["allow_remote_note"], "remote:<name>/") {
+	if got["allow_path_note"] != "path:<file> allowed." || !strings.HasPrefix(got["allow_remote_note"], "remote:<name>/") || !strings.HasSuffix(got["allow_remote_note"], "another JAD server.") {
 		t.Fatalf("allow_path and allow_remote with a remote: %v", got)
 	}
 	if descriptionParamsFor(config, readImageToolID) != nil || descriptionParamsFor(config, recordsToolID) != nil {
@@ -361,8 +377,8 @@ func TestBuildCatalogRejectsAnUnknownDescriptionToken(t *testing.T) {
 	}
 }
 
-// The schema a constructor built for profile_message or subagent goes through the same substitution,
-// without scanning the description that carries the profile and agent lists.
+// The schema a constructor built for profile_message goes through the same substitution, without
+// scanning the description that carries the profile list (subagent substitutes in its constructor).
 func TestApplyToolSchemaParamsSubstitutesAConstructorSchema(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "setting.json"}
 	schema := json.RawMessage(`{"type":"object","properties":{"wait_ms":{"type":"integer","minimum":0,"description":"At most {{max_wait_ms}} ms."}},"additionalProperties":false}`)
@@ -377,6 +393,60 @@ func TestApplyToolSchemaParamsSubstitutesAConstructorSchema(t *testing.T) {
 	if _, err := applyToolSchemaParams(config, readImageToolID, schema); err == nil || !strings.Contains(err.Error(), "{{max_wait_ms}}") {
 		t.Fatalf("a token the tool has no value for: %v", err)
 	}
+}
+
+// requireSubstitutedSubagentSchema fails unless a subagent schema says wait and has no token left.
+func requireSubstitutedSubagentSchema(t *testing.T, label string, schema json.RawMessage, wait string) {
+	t.Helper()
+	if text := string(schema); strings.Contains(text, "{{") || !strings.Contains(text, "(at most "+wait+" ms)") {
+		t.Fatalf("%s subagent schema = %s, want it substituted with %s", label, text, wait)
+	}
+}
+
+// The subagent schema a nesting child is offered is the substituted one: BuildCatalog passes the
+// session's async max_block_ms into the constructor, which substitutes before the tool keeps the
+// copy that child catalogs carry.
+func TestBuildCatalogSubstitutesTheNestedSubagentSchema(t *testing.T) {
+	nester := nestingAgent("nester", "subagent")
+	subagent := subagentSettings(nester)
+	subagent.MaxDepth = 2
+	subagent.StorageDir = t.TempDir()
+	async := asyncmgr.DefaultConfig()
+	async.MaxBlockMs = 45000
+	config := sessionfs.SessionConfig{
+		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
+		ToolDefinitionPaths: []string{sampleManifestPath("native", "async"), sampleManifestPath("native", "subagent")},
+		NativeSubagent:      &subagent,
+		NativeAsync:         &sessionfs.NativeAsyncSettings{Config: async},
+		StoragePaths:        sessionfs.SessionStoragePaths{ToolStorage: t.TempDir()},
+	}
+	launcher := &fakeLauncher{}
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: launcher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireSubstitutedSubagentSchema(t, "owner", builtDefinition(t, catalog, "subagent").InputSchema, "45000")
+	subagentCall(t, catalog, `{"task":"x","agent":"nester"}`)
+	if len(launcher.requests) == 0 {
+		t.Fatal("the nester did not run")
+	}
+	requireSubstitutedSubagentSchema(t, "nested", builtDefinition(t, launcher.requests[0].Tools, "subagent").InputSchema, "45000")
+}
+
+// A subagent tool built outside BuildCatalog substitutes the async default, in the tool it returns
+// and in the copy a nesting child is offered.
+func TestDirectSubagentToolSubstitutesTheDefaultWait(t *testing.T) {
+	settings := subagentSettings(nestingAgent("nester", "subagent"))
+	settings.MaxDepth = 2
+	settings.StorageDir = t.TempDir()
+	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
+	owner, err := newSubagentToolDescribed(settings, nil, nil, nil, &fakeLauncher{}, mcp, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := formatInt(asyncmgr.DefaultConfig().MaxBlockMs)
+	requireSubstitutedSubagentSchema(t, "owner", owner.Definition.InputSchema, wait)
+	requireSubstitutedSubagentSchema(t, "nested", mcp.tool.nestedSelf().Definition.InputSchema, wait)
 }
 
 // The pre-P3 branch of requireOptionalPropertiesDefinition is told apart from the current one only

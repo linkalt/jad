@@ -25,7 +25,7 @@ const WebSearchToolID = "extension.web_search"
 // braveMaxCount is the most results the Brave web search API returns for one request.
 const braveMaxCount = 20
 
-var WebSearchInputSchema = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"description":"What to search the web for."},"max_results":{"type":"integer","minimum":1,"description":"How many results to return; the setting's max_results caps it."},"allowed_domains":{"type":"array","items":{"type":"string","minLength":1},"description":"Only return results from these domains (and their subdomains)."},"blocked_domains":{"type":"array","items":{"type":"string","minLength":1},"description":"Never return results from these domains."}},"required":["query"],"additionalProperties":false}`)
+var WebSearchInputSchema = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"description":"What to search the web for."},"max_results":{"type":"integer","minimum":1,"description":"How many results to return (at most {{max_results}})."},"allowed_domains":{"type":"array","items":{"type":"string","minLength":1},"description":"Only return results from these domains (and their subdomains)."},"blocked_domains":{"type":"array","items":{"type":"string","minLength":1},"description":"Never return results from these domains."}},"required":["query"],"additionalProperties":false}`)
 
 // webSearchResult is one search hit as the tool shows it.
 type webSearchResult struct {

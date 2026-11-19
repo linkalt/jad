@@ -84,7 +84,7 @@ func NewAsyncTool(host *AsyncHost) (tools.Tool, error) {
 	}, nil
 }
 
-const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one handle. A start that returned a handle id is still running; collect it with wait in a later call. If a wait returns because the user paused it with a message while handles remain active, reply via async(action=\"wait\", wait_ms=..., messages=\"...\") to continue waiting without ending the turn; send a normal assistant message only when all work is done or the run should end."
+const asyncDescription = "Manage background work started by other tools. wait: block until at least one handle finishes and return every finished one. list: your handles, active by default. status: one handle. stop: end one handle. A start that returned a handle id is still running; collect it with wait in a later call. If wait returns user, reply via async(action=\"wait\", messages=...) while handles remain active; send a normal assistant message only when all work is done or the run should end."
 
 // asyncBlockAlias is the start tools' block_ms. A wait that sends it means wait_ms, so it is
 // taken as wait_ms; sent beside wait_ms it is refused with a hint rather than one value chosen.

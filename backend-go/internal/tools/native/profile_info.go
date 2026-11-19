@@ -16,7 +16,7 @@ import (
 
 // profileInfoDescription is the description of extension.profile_info; the sample manifest carries
 // the same text. Its first line is the lazy summary.
-const profileInfoDescription = "Inspect profiles and agent definitions; no arguments returns your summary.\nResults are compact JSON; one larger than the configured limit fails with too_large, never cut."
+const profileInfoDescription = "Inspect profiles and agent definitions; no arguments returns your summary.\nResults are compact JSON; one larger than {{response_max_bytes}} bytes fails with too_large, never cut."
 
 // profileInfoInputSchema is the input of extension.profile_info. The path follows the transcripts
 // tools; section picks what is shown of a profile.

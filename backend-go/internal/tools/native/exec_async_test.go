@@ -275,8 +275,8 @@ func TestExecSchemaAndDescriptionOfferBlockMs(t *testing.T) {
 	if block, has := schema.Properties["block_ms"]; !has || block.Minimum == nil || *block.Minimum != 0 {
 		t.Fatalf("block_ms in the schema: %+v", schema.Properties["block_ms"])
 	}
-	if !strings.Contains(execDescription, "block_ms") || !strings.Contains(execDescription, "async tool") {
-		t.Fatal("the description must tell the model about block_ms and the async tool")
+	if !strings.Contains(execDescription, "block_ms") || !strings.Contains(execDescription, "async") {
+		t.Fatal("the description must tell the model about block_ms and async")
 	}
 	normalized := normalizeExecArguments(map[string]any{"code": "x", "block_ms": json.Number("-5")}, "bash")
 	if normalized["block_ms"] != json.Number("0") {

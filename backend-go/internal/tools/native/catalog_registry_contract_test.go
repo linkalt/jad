@@ -8,7 +8,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"jad/backend-go/internal/asyncmgr"
@@ -122,8 +124,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "b9210df26b8a5cb21398edf91d22cc8cd5e95d4d8b2ce076bb012346e75eafe3"
-		wantRouteHash    = "ace58ce5c2fe67597c349445c4fc2f059f63cea4100fe46dd8cc656a39655c31"
+		wantResponseHash = "5a5494a486ba3277d3716f82384cb5621ad8d8fe1fdaed973bf55f9d427f7f9d"
+		wantRouteHash    = "747ef958fa9ea6392c8f2cfa3743c1548597ca9d59759d0f1363be77883e177a"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -149,14 +151,133 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "c0f62aecd75304a839d2f1c46bf5460039c4aabaad9c0f2c397d0098dbfbe609"
-		wantRouteHash    = "8c0d83917111076962e0270fcd20d00d971d51f35491934bd001d99bc0f8e6ad"
+		wantResponseHash = "0e49e1e359be8e8cb5bcd29ad26cb8c1fd855064f4137380104e5c6d34f5c85d"
+		wantRouteHash    = "9a206d6c19bbd345827a881e253f1abbefb40faf71f22efdd53cbfa47898a352"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
 	}
 	if routeHash != wantRouteHash {
 		t.Errorf("RouteDefinitions sha256 = %s, want %s", routeHash, wantRouteHash)
+	}
+}
+
+// configPathPattern finds a setting path such as tools.lazy_load_max; it does not match the English
+// "other tools." or the tool_smith bridge "tools.*".
+var configPathPattern = regexp.MustCompile(`\btools\.[a-z][a-z0-9_]*\b`)
+
+// shownDefinitionText is what the model reads of a definition: its description and input schema.
+func shownDefinitionText(definition tools.Definition) string {
+	return definition.Description + "\n" + string(definition.InputSchema)
+}
+
+// §11.2: a catalog built from the 20 shipped definition files shows the session's effective
+// settings in the 9 tools with description parameters, and no definition keeps a {{token}} or names
+// a tools.<setting> path.
+func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfigPaths(t *testing.T) {
+	config := fullContractConfig(t)
+	config.NativeLoadTool.LoadMax = 7
+	config.ExtensionWebSearch.MaxResults = 9
+	config.ExtensionProfileInfo.ResponseMaxBytes = 4096
+	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
+	config.ExtensionTranscript.AllowPath = true
+	config.NativeExec.DefaultLang = "python"
+	config.NativeExec.Child.TimeoutMs = 5000
+	async := asyncmgr.DefaultConfig()
+	async.MaxBlockMs = 61000
+	config.NativeAsync = &sessionfs.NativeAsyncSettings{Config: async}
+	catalog, err := BuildCatalogWith(config, CatalogDeps{Messenger: &fakeMessenger{}})
+	if err != nil {
+		t.Fatalf("BuildCatalogWith() error = %v", err)
+	}
+	for name, wants := range map[string][]string{
+		"load_tool":       {"describe up to 7,", "run up to 7 in one call", "At most 7 matched tools.", "At most 7 items."},
+		"transcript":      {"another profile. path:<file> allowed. The header"},
+		"web_search":      {"(at most 9)."},
+		"profile_info":    {"one larger than 4096 bytes fails"},
+		"request_draft":   {"after 1234 ms."},
+		"exec":            {"(default lang python, timeout 5000 ms).", "Defaults to python.", "(timeout 5000 ms). If still running"},
+		"subagent":        {"(at most 61000 ms); 0 returns"},
+		"profile_message": {"(at most 61000 ms) before a run handle"},
+		"tool_smith":      {"waiting up to block_ms (at most 61000 ms).", "(at most 61000 ms). If still running"},
+	} {
+		text := shownDefinitionText(builtDefinition(t, catalog, name))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not show %q:\n%s", name, want, text)
+			}
+		}
+	}
+	if len(catalog.Definitions()) != 20 {
+		t.Fatalf("catalog has %d definitions, want 20", len(catalog.Definitions()))
+	}
+	for _, definition := range catalog.Definitions() {
+		text := shownDefinitionText(definition)
+		if strings.Contains(text, "{{") {
+			t.Errorf("%s keeps a {{token}}:\n%s", definition.Name, text)
+		}
+		if found := configPathPattern.FindAllString(text, -1); len(found) > 0 {
+			t.Errorf("%s names setting paths %v", definition.Name, found)
+		}
+	}
+
+	// Without allow_path the transcript path text drops the note and leaves clean prose.
+	config.ExtensionTranscript.AllowPath = false
+	catalog, err = BuildCatalogWith(config, CatalogDeps{Messenger: &fakeMessenger{}})
+	if err != nil {
+		t.Fatalf("BuildCatalogWith() without allow_path error = %v", err)
+	}
+	if text := shownDefinitionText(builtDefinition(t, catalog, "transcript")); !strings.Contains(text, "another profile. The header") || strings.Contains(text, "path:<file> allowed") {
+		t.Errorf("transcript without allow_path:\n%s", text)
+	}
+}
+
+// The four (allow_path, allow_remote with a remote) combinations of the shipped transcript
+// definition read as single-spaced prose with no doubled period. A remote needs a hub to build a
+// catalog, so this runs the second phase on the shipped definition directly.
+func TestTranscriptOptionalNotesRenderCleanlyInEveryCombination(t *testing.T) {
+	data, err := os.ReadFile(sampleManifestPath("extension", "transcript"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Tools []tools.Definition `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil || len(document.Tools) != 1 {
+		t.Fatalf("manifest: %v", err)
+	}
+	for _, tc := range []struct {
+		allowPath, allowRemote bool
+		want                   string
+	}{
+		{false, false, "another profile. The header"},
+		{true, false, "another profile. path:<file> allowed. The header"},
+		{false, true, "another profile. remote:<name>/ before a profile: or subagent: path with session reads another JAD server. The header"},
+		{true, true, "another profile. path:<file> allowed. remote:<name>/ before a profile: or subagent: path with session reads another JAD server. The header"},
+	} {
+		config := sessionfs.SessionConfig{SettingPath: "setting.json", ExtensionTranscript: &sessionfs.NativeTranscriptSettings{AllowPath: tc.allowPath, AllowRemote: tc.allowRemote}}
+		if tc.allowRemote {
+			config.ExtensionTranscript.Remotes = []string{"peer"}
+		}
+		applied, err := applyToolDescriptionParams(config, document.Tools[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(applied.InputSchema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		path := schema.Properties["path"].Description
+		if !strings.Contains(path, tc.want) || strings.Contains(path, "  ") || strings.Contains(path, "..") || strings.Contains(path, "{{") {
+			t.Errorf("allow_path %v, allow_remote %v: path description = %q, want it to hold %q", tc.allowPath, tc.allowRemote, path, tc.want)
+		}
+		if applied.Description != document.Tools[0].Description {
+			t.Errorf("the transcript description changed: %q", applied.Description)
+		}
 	}
 }
 

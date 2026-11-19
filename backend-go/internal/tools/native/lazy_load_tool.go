@@ -26,7 +26,7 @@ var loadToolInputSchema = json.RawMessage(`{
       "type":"array",
       "minItems":1,
       "uniqueItems":true,
-      "description":"Describe lazy tools: their tool names or patterns, in one call: a tool name, mcp:<server>:<tool>, mcp:<server>:* or * (every lazy tool). Returns each tool's name, id, description and inputSchema. Omit names, run and runs to list the lazy tools. The total of matched tools is limited by the profile's tools.lazy_load_max. Not together with run or runs.",
+      "description":"Describe lazy tools: their tool names or patterns, in one call: a tool name, mcp:<server>:<tool>, mcp:<server>:* or * (every lazy tool). Returns each tool's name, id, description and inputSchema. Omit names, run and runs to list the lazy tools. At most {{lazy_load_max}} matched tools. Not together with run or runs.",
       "items":{"type":"string","minLength":1}
     },
     "run":{
@@ -42,7 +42,7 @@ var loadToolInputSchema = json.RawMessage(`{
     "runs":{
       "type":"array",
       "minItems":1,
-      "description":"Run several lazy tools in one call: each item is run (the exact tool name or mcp:<server>:<tool>, no pattern) and arguments (as that tool's inputSchema says, default {}). At most tools.lazy_load_max items. Tools that change nothing run together; if any of them can change state they run one after another in this order. The results come back in this order, each under a heading naming its run; one failing run does not stop the others. Not together with names, run or arguments.",
+      "description":"Run several lazy tools in one call: each item is run (the exact tool name or mcp:<server>:<tool>, no pattern) and arguments (as that tool's inputSchema says, default {}). At most {{lazy_load_max}} items. Tools that change nothing run together; if any of them can change state they run one after another in this order. The results come back in this order, each under a heading naming its run; one failing run does not stop the others. Not together with names, run or arguments.",
       "items":{
         "type":"object",
         "properties":{
@@ -71,14 +71,24 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile native load_tool schema: %w", err)
 	}
+	// The {{lazy_load_max}} tokens are filled here too, so a load_tool built without BuildCatalog
+	// (a sub-agent's catalog) never shows a raw token; BuildCatalog then replaces the definition.
+	limit := int64(descriptionLazyLoadMaxDefault)
+	if loadMax > 0 {
+		limit = int64(loadMax)
+	}
+	definition, err := tools.ApplyDescriptionParams(tools.Definition{
+		ID:          loadToolID,
+		Source:      "native",
+		Name:        sessionfs.LoadToolName,
+		Description: loadToolDescription,
+		InputSchema: append(json.RawMessage(nil), loadToolInputSchema...),
+	}, map[string]string{"lazy_load_max": formatInt(limit)})
+	if err != nil {
+		return tools.Tool{}, fmt.Errorf("native load_tool description: %w", err)
+	}
 	return tools.Tool{
-		Definition: tools.Definition{
-			ID:          loadToolID,
-			Source:      "native",
-			Name:        sessionfs.LoadToolName,
-			Description: loadToolDescription,
-			InputSchema: append(json.RawMessage(nil), loadToolInputSchema...),
-		},
+		Definition:       definition,
 		Validator:        validator,
 		ReadOnly:         true,
 		ExampleOperation: json.RawMessage(`{"run":"example_tool","arguments":{}}`),
@@ -124,7 +134,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 	}, nil
 }
 
-const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. With no arguments, list them (name and one-line summary). With names, describe lazy tools: each one's name, id, description and inputSchema. With run and arguments, run one lazy tool by its exact name or mcp:<server>:<tool>; arguments are its arguments as its inputSchema says. With runs, run several lazy tools in one call: a list of {run, arguments}, at most tools.lazy_load_max, run together when none can change state and one after another otherwise; the results come back in the order sent, each under a heading naming its run. A lazy tool is never called by its own name: a direct call is refused. names, run (with arguments) and runs cannot be combined."
+const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to {{lazy_load_max}}, run with arguments to run one, or runs to run up to {{lazy_load_max}} in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and runs cannot be combined."
 
 // loadToolDelegateRuns is Tool.DelegateRuns of load_tool: a call with runs, a non-empty list of
 // {run, arguments} and none of names, run or arguments, runs those tools in the order listed.

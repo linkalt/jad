@@ -31,7 +31,7 @@ var profileMessageInputSchema = json.RawMessage(`{
   "properties":{
     "profile":{"type":"string","minLength":1,"description":"Profile to message: an available profile, or any address form listed in this tool's description."},
     "message":{"type":"string","minLength":1,"description":"The message to send. The profile sees nothing of this conversation."},` + profileMessageModelProperty + profileMessageSandboxProperty + `
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the answer before an id is returned; collect it with the async tool."}
+    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the answer (at most {{max_wait_ms}} ms) before a run handle is returned; collect with async wait."}
   },
   "required":["profile","message"],
   "additionalProperties":false
@@ -472,7 +472,7 @@ func newProfileMessageTool(settings sessionfs.NativeProfileMessageSettings, suba
 	}, nil
 }
 
-const profileMessageDescription = "Send a message to another profile and wait up to block_ms for its final answer. If the profile answers in time you get the answer; otherwise (it is still working, or busy and your message waits its turn) you get an id and the message goes on: use the async tool to wait for, list, inspect or stop it."
+const profileMessageDescription = "Send a message to another profile and wait up to block_ms for its final answer. A result with run is still working; collect with async wait; never re-send. That profile keeps its own conversation between calls, so a later call can build on an earlier one."
 
 func profileMessageListText(settings sessionfs.NativeProfileMessageSettings, targets, remotes []string) string {
 	text := ""

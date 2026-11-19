@@ -5,7 +5,7 @@
       "id": "extension.profile_info",
       "source": "extension",
       "name": "profile_info",
-      "description": "Inspect profiles and agent definitions; no arguments returns your summary.\nResults are compact JSON; one larger than the configured limit fails with too_large, never cut.",
+      "description": "Inspect profiles and agent definitions; no arguments returns your summary.\nResults are compact JSON; one larger than {{response_max_bytes}} bytes fails with too_large, never cut.",
       "inputSchema": {
         "type": "object",
         "properties": {

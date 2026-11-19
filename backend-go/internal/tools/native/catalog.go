@@ -140,7 +140,7 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		if mcp == nil {
 			mcp = NewSubagentMCP(config.Hooks, config.Model.APIKeyEnv)
 		}
-		tool, err := newSubagentToolDescribed(subagentSettings, childPool, sandboxBaseDescriptions(definitions), agentToolsets, launcher, mcp, subagentManager, asyncHost, subagentRemotes)
+		tool, err := newSubagentToolWithParams(subagentSettings, childPool, sandboxBaseDescriptions(definitions), agentToolsets, launcher, mcp, subagentManager, asyncHost, subagentRemotes, descriptionParamsFor(config, definition.ID))
 		if err != nil {
 			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
 		}
@@ -148,9 +148,6 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		// of the manifest's text and not replaced by it. The tool's own description is the code's
 		// text plus the list, whose markers depend on which agents may run in the background.
 		tool.Definition.Description = definition.Description + strings.TrimPrefix(tool.Definition.Description, subagentDescription)
-		if tool.Definition.InputSchema, err = applyToolSchemaParams(config, definition.ID, tool.Definition.InputSchema); err != nil {
-			return CatalogSections{}, err
-		}
 		hooked := WithToolEventHooks(tool, config.Hooks, config.Model.APIKeyEnv)
 		sections.Subagent = &hooked
 	}

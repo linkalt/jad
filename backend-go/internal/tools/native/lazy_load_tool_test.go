@@ -12,8 +12,9 @@ import (
 )
 
 // The shipped load_tool definition must match the in-code tool: the same ID, name, description
-// and input schema. A change to one without the other would give the model a different tool
-// than the one the gate checks.
+// and input schema, both with their {{lazy_load_max}} tokens. A change to one without the other
+// would give the model a different tool than the one the gate checks. The tool NewLoadToolTool
+// builds carries the substituted definition, as the catalog build makes it.
 func TestLoadToolShippedDefinitionMatchesTheInCodeTool(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "load_tool.json"))
 	if err != nil {
@@ -26,19 +27,29 @@ func TestLoadToolShippedDefinitionMatchesTheInCodeTool(t *testing.T) {
 		t.Fatalf("manifest: %v, %d tools", err, len(document.Tools))
 	}
 	shipped := document.Tools[0]
+	if shipped.Description != loadToolDescription {
+		t.Fatalf("shipped description %q, in code %q", shipped.Description, loadToolDescription)
+	}
+	same, err := sameJSON(shipped.InputSchema, loadToolInputSchema)
+	if err != nil || !same {
+		t.Fatalf("sample/tools/native/load_tool.json inputSchema differs from the in-code schema (err %v)", err)
+	}
 	tool, err := NewLoadToolTool(newTestLazySet(t), 16)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shipped.ID != tool.Definition.ID || shipped.Name != tool.Definition.Name || shipped.Source != tool.Definition.Source {
-		t.Fatalf("shipped %+v, in code %+v", shipped, tool.Definition)
+	want, err := tools.ApplyDescriptionParams(shipped, map[string]string{"lazy_load_max": "16"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if shipped.Description != tool.Definition.Description {
-		t.Fatalf("shipped description %q, in code %q", shipped.Description, tool.Definition.Description)
+	if want.ID != tool.Definition.ID || want.Name != tool.Definition.Name || want.Source != tool.Definition.Source {
+		t.Fatalf("shipped %+v, in code %+v", want, tool.Definition)
 	}
-	same, err := sameJSON(shipped.InputSchema, tool.Definition.InputSchema)
-	if err != nil || !same {
-		t.Fatalf("sample/tools/native/load_tool.json inputSchema differs from the in-code schema (err %v)", err)
+	if want.Description != tool.Definition.Description || !strings.Contains(tool.Definition.Description, "up to 16") {
+		t.Fatalf("substituted description %q, in code %q", want.Description, tool.Definition.Description)
+	}
+	if string(want.InputSchema) != string(tool.Definition.InputSchema) || strings.Contains(string(tool.Definition.InputSchema), "{{") {
+		t.Fatalf("substituted inputSchema %s, in code %s", want.InputSchema, tool.Definition.InputSchema)
 	}
 }
 
@@ -80,7 +91,7 @@ func TestLoadToolShippedSchemaTakesNamesRunAndArguments(t *testing.T) {
 		t.Errorf("names = %v, want an array with minItems 1 and uniqueItems", names)
 	}
 	description, _ := names["description"].(string)
-	for _, want := range []string{"mcp:<server>:*", "tools.lazy_load_max", "Describe"} {
+	for _, want := range []string{"mcp:<server>:*", "{{lazy_load_max}}", "Describe"} {
 		if !strings.Contains(description, want) {
 			t.Errorf("names description %q does not mention %q", description, want)
 		}

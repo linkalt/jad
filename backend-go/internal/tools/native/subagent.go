@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
@@ -34,7 +35,7 @@ var subagentInputSchema = json.RawMessage(`{
     "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},` + subagentModelProperty + subagentSandboxProperty + `
     "tags":{"type":"array","items":{"type":"string"},"description":"Task labels: trimmed, lowercased, blanks removed and deduplicated. On resume, omit to inherit; an array replaces tags, and [] clears them."},
     "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue from its transcript. The new run is a copy: the old run is not changed, and the result names it as resumed_from."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer; 0 returns a run id at once. Clamped to the async policy. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
+    "block_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer (at most {{max_wait_ms}} ms); 0 returns a run id at once. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
   },
   "additionalProperties":false
 }`)
@@ -60,7 +61,7 @@ var subagentInputSchemaPreP3 = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-const subagentDescription = "Hand a task to a separate agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A slow agent returns a run id while it keeps working; never start the task again: use the async tool with that id to wait for it, look at it or stop it. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn ends and cannot ask the user: leave its paths alone until it ends."
+const subagentDescription = "Hand a task to a separate agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review with git diff and merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn ends and cannot ask the user: leave its paths alone until it ends."
 
 // subagentExample is shown to the model when its arguments are rejected.
 var subagentExample = json.RawMessage(`{"task":"Find where the retry delay is computed and report the file paths and line numbers."}`)
@@ -482,7 +483,27 @@ func newSubagentToolRemotes(settings sessionfs.NativeSubagentSettings, parentToo
 // in its exec and tool_smith descriptions (describeAgentSandbox). Without them the agent sees
 // the session's descriptions.
 func newSubagentToolDescribed(settings sessionfs.NativeSubagentSettings, parentTools []tools.Tool, descriptions map[string]string, toolsets map[string]subagentToolset, launcher SubagentLauncher, mcp *SubagentMCP, manager *SubagentManager, host *AsyncHost, remotes *remote.Directory) (tools.Tool, error) {
-	schema := optionalPropertiesSchema(subagentInputSchema, []optionalProperty{{subagentModelProperty, settings.ModelChoice}, {subagentSandboxProperty, settings.SandboxChoice != nil}})
+	return newSubagentToolWithParams(settings, parentTools, descriptions, toolsets, launcher, mcp, manager, host, remotes, nil)
+}
+
+// newSubagentToolWithParams is newSubagentToolDescribed with the values of the {{key}} tokens of
+// the input schema. The schema is substituted before the tool keeps its own copy, which nesting
+// children are offered, so no child catalog sees a raw token. Nil schemaParams takes max_wait_ms
+// from the async host's configuration, or the async default without one.
+func newSubagentToolWithParams(settings sessionfs.NativeSubagentSettings, parentTools []tools.Tool, descriptions map[string]string, toolsets map[string]subagentToolset, launcher SubagentLauncher, mcp *SubagentMCP, manager *SubagentManager, host *AsyncHost, remotes *remote.Directory, schemaParams map[string]string) (tools.Tool, error) {
+	rawSchema := optionalPropertiesSchema(subagentInputSchema, []optionalProperty{{subagentModelProperty, settings.ModelChoice}, {subagentSandboxProperty, settings.SandboxChoice != nil}})
+	if schemaParams == nil {
+		wait := asyncmgr.DefaultConfig().MaxBlockMs
+		if host != nil && host.Manager() != nil && host.Config().MaxBlockMs > 0 {
+			wait = host.Config().MaxBlockMs
+		}
+		schemaParams = map[string]string{"max_wait_ms": formatInt(wait)}
+	}
+	substituted, err := tools.ApplyDescriptionParams(tools.Definition{ID: subagentToolID, InputSchema: rawSchema}, schemaParams)
+	if err != nil {
+		return tools.Tool{}, err
+	}
+	schema := substituted.InputSchema
 	validator, err := tools.CompileSchema(schema)
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile native subagent schema: %w", err)
