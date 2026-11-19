@@ -346,8 +346,8 @@ func runProfileMessageChain(t *testing.T, settings map[string]any) (string, stri
 	return string(coder), string(reviewer), m, append([]string(nil), f.bodies...)
 }
 
-// The stored time alone, against the frozen goldens: turn_settings and ui_hints are off in both
-// runs, so only user_timestamp differs (the requested settings have their own tests,
+// The stored time alone, against the frozen goldens: turn_settings, ui_hints and tool_results are
+// off in both runs, so only user_timestamp differs (the requested settings have their own tests,
 // agent_meta_owner_test.go). With user_timestamp false too a run writes the golden bytes as they
 // are, with no normalising of __agent_meta; with it on (the default) every user message record (the
 // run input and the profile_message input of the reviewer) ends with its stored time, and no other
@@ -355,7 +355,7 @@ func runProfileMessageChain(t *testing.T, settings map[string]any) (string, stri
 // bytes either way, compared with __agent_meta kept in (paths masked only).
 func TestRunBaselineProfileMessageChainUserTimestamp(t *testing.T) {
 	meta := func(userTimestamp bool) map[string]any {
-		settings := map[string]any{"turn_settings": false, "ui_hints": false}
+		settings := map[string]any{"turn_settings": false, "ui_hints": false, "tool_results": false}
 		if !userTimestamp {
 			settings["user_timestamp"] = false
 		}

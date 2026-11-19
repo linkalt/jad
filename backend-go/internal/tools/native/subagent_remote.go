@@ -356,7 +356,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	return tools.Result{
 		Head: head,
 		Body: latestText,
-		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunRunning},
+		Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunRunning}, target, run.Tags(), v1.Summary, false),
 		V1:   &v1,
 	}, nil
 }
@@ -473,7 +473,23 @@ func (s *subagentTool) renderRemoteFailure(callID string, target remote.Target, 
 	default:
 		res.Meta.State = subagentRunFailed
 	}
+	res.Meta.Agent = target.String()
+	res.Meta.Summary = res.V1.Summary
 	return res
+}
+
+// withRemoteRunMeta adds the UI-only facts of a remote run to meta, as withSubagentRunMeta does
+// for a local one: the agent reference, the run's tags, the one-line summary, and whether the
+// shown text was cut. A remote run's transcript lives on the remote, so none is named.
+func withRemoteRunMeta(meta tools.ToolMeta, target remote.Target, tags []string, summary string, truncated bool) tools.ToolMeta {
+	meta.Agent = target.String()
+	meta.Tags = nil
+	if len(tags) > 0 {
+		meta.Tags = append([]string(nil), tags...)
+	}
+	meta.Summary = summary
+	meta.Truncated = truncated
+	return meta
 }
 
 // remoteSubagentFailure names a remote sub-agent that did not end in an answer.
@@ -546,7 +562,7 @@ func (s *subagentTool) renderRemoteOutcome(callID string, target remote.Target, 
 			return tools.Result{
 				Head: head,
 				Body: text,
-				Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped},
+				Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped}, target, tags, v1.Summary, cut || outcome.Cut),
 				V1:   &v1,
 			}
 		}
@@ -556,6 +572,7 @@ func (s *subagentTool) renderRemoteOutcome(callID string, target remote.Target, 
 		if partialBody {
 			res.Body = text
 		}
+		res.Meta = withRemoteRunMeta(res.Meta, target, tags, res.Meta.Summary, partialBody && (cut || outcome.Cut))
 		return res
 	}
 	information := append([]tools.Information{{Key: "agent", Value: target.String()}}, remoteRunInformation(reference)...)
@@ -573,7 +590,7 @@ func (s *subagentTool) renderRemoteOutcome(callID string, target remote.Target, 
 	return tools.Result{
 		Head: remoteOutcomeHead(reference, outcome.ResumedFrom, outcome.ConfigNote, outcome.Worktree, cut || outcome.Cut),
 		Body: text,
-		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone},
+		Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone}, target, tags, v1.Summary, cut || outcome.Cut),
 		V1:   &v1,
 	}
 }

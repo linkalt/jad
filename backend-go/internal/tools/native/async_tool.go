@@ -324,10 +324,15 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			sections = append(sections, formatAsyncEntryBlock(sig))
 		}
 		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
+		meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, Summary: summary}
+		if settlement.UserReleased {
+			elapsed, remaining := settlement.ElapsedMs, settlement.RemainingMs
+			meta.Conversation = &tools.AsyncConversation{Reason: "user_released_wait", Message: settlement.Message, ElapsedMS: &elapsed, RemainingMS: &remaining}
+		}
 		return tools.Result{
 			Head: head,
 			Body: strings.Join(sections, "\n\n"),
-			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+			Meta: meta,
 			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 		}, nil
 	case asyncActionList:
@@ -448,13 +453,13 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
 		return tools.Result{
 			Body: strings.Join(sections, "\n\n"),
-			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State)},
+			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State), Summary: summary, Ref: entry.ID},
 			V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 		}, nil
 	}
 	return tools.Result{
 		Head: []tools.Information{{Key: "state", Value: string(entry.State)}},
-		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State)},
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State), Summary: summary, Ref: entry.ID},
 		V1:   &tools.ResultOptions{ID: callID, Status: tools.StatusOK, Summary: summary, Information: information},
 	}, nil
 }

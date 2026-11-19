@@ -25,7 +25,8 @@ func repairPendingToolCalls(store *transcript.TurnStore, reader *transcript.Inpu
 	if len(calls) == 0 {
 		return nil
 	}
-	_, err = appendToolOutputs(store, tools.DefaultResultFormat, calls, nil, "tool_result_missing", "A previous tool call has no persisted result and was not rerun automatically.")
+	// A repair writes no tool metadata: it has no run owner whose persistence.meta applies.
+	_, _, err = appendToolOutputs(store, tools.DefaultResultFormat, calls, nil, nil, nil, "tool_result_missing", "A previous tool call has no persisted result and was not rerun automatically.")
 	return err
 }
 
@@ -133,7 +134,12 @@ func callIDField(fields map[string]json.RawMessage) string {
 	return callID
 }
 
-func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, calls, completed []json.RawMessage, errorCode, summary string) ([]json.RawMessage, error) {
+// appendToolOutputs persists one result per distinct call id, in call order: the completed
+// output of the call, or a failure built from errorCode and summary. It returns the persisted
+// items (without metadata) and the tool metadata of each call id. With metaPrefs set, each
+// function_call_output record carries its tool metadata as __agent_meta.tool when
+// metaPrefs.ToolResults allows it; with metaPrefs nil no metadata is written.
+func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, calls, completed []json.RawMessage, metaByCallID map[string]*tools.ToolMeta, metaPrefs *transcript.MetadataPreferences, errorCode, summary string) ([]json.RawMessage, map[string]*transcript.ToolMeta, error) {
 	completedByCallID := make(map[string]json.RawMessage, len(completed))
 	for _, output := range completed {
 		if callID := functionCallID(output); callID != "" {
@@ -143,6 +149,7 @@ func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, c
 		}
 	}
 	ordered := make([]json.RawMessage, 0, len(calls))
+	toolMeta := make(map[string]*transcript.ToolMeta, len(calls))
 	seen := make(map[string]struct{}, len(calls))
 	for _, call := range calls {
 		callID := functionCallID(call)
@@ -155,41 +162,96 @@ func appendToolOutputs(store *transcript.TurnStore, format tools.ResultFormat, c
 		seen[callID] = struct{}{}
 		if output, ok := completedByCallID[callID]; ok {
 			ordered = append(ordered, output)
+			if meta := metaByCallID[callID]; meta != nil {
+				toolMeta[callID] = toTranscriptToolMeta(meta)
+			}
 			continue
 		}
-		output, err := missingToolOutput(format, callID, errorCode, summary)
+		output, meta, err := missingToolOutput(format, callID, errorCode, summary)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ordered = append(ordered, output)
+		toolMeta[callID] = toTranscriptToolMeta(meta)
 	}
 	if len(ordered) == 0 {
-		return ordered, nil
+		return ordered, toolMeta, nil
 	}
 	items := make([][]byte, len(ordered))
 	for index, output := range ordered {
 		items[index] = output
 	}
-	if err := store.AppendInputItems(items...); err != nil {
-		return nil, fmt.Errorf("persist native tool outputs: %w", err)
+	var err error
+	if metaPrefs != nil {
+		_, err = store.AppendInputItemsWithMeta(*metaPrefs, transcript.InputMeta{ToolByCallID: toolMeta}, items...)
+	} else {
+		err = store.AppendInputItems(items...)
 	}
-	return ordered, nil
+	if err != nil {
+		return nil, nil, fmt.Errorf("persist native tool outputs: %w", err)
+	}
+	return ordered, toolMeta, nil
 }
 
-func missingToolOutput(format tools.ResultFormat, callID, errorCode, summary string) (json.RawMessage, error) {
+// missingToolOutput is the failure result of a call that has no output of its own, with the
+// tool metadata of that failure.
+func missingToolOutput(format tools.ResultFormat, callID, errorCode, summary string) (json.RawMessage, *tools.ToolMeta, error) {
 	result, err := tools.Render(format, callID, tools.ExecutionErrorResult(callID, tools.StatusError, errorCode, summary))
 	if err != nil {
-		return nil, fmt.Errorf("render missing native tool output: %w", err)
+		return nil, nil, fmt.Errorf("render missing native tool output: %w", err)
 	}
-	encoded, err := json.Marshal(struct {
+	encoded, err := tools.MarshalJSON(struct {
 		Type   string `json:"type"`
 		CallID string `json:"call_id"`
 		Output string `json:"output"`
 	}{Type: "function_call_output", CallID: callID, Output: result})
 	if err != nil {
-		return nil, fmt.Errorf("encode missing native tool output: %w", err)
+		return nil, nil, fmt.Errorf("encode missing native tool output: %w", err)
 	}
-	return encoded, nil
+	return encoded, &tools.ToolMeta{V: 1, OK: false, Code: errorCode, Status: tools.StatusError, Summary: summary}, nil
+}
+
+// toTranscriptToolMeta is the persisted form of a tool's metadata (nil for none). The copy
+// shares nothing with m, and a zero version becomes transcript.MetaVersion.
+func toTranscriptToolMeta(m *tools.ToolMeta) *transcript.ToolMeta {
+	if m == nil {
+		return nil
+	}
+	c := m.Clone()
+	meta := &transcript.ToolMeta{
+		V: c.V, OK: c.OK, Code: c.Code, Status: string(c.Status), ExitCode: c.ExitCode,
+		Signal: c.Signal, State: c.State, Summary: c.Summary, MS: c.MS, Agent: c.Agent,
+		Transcript: c.Transcript, CallerTranscript: c.CallerTranscript, Model: c.Model,
+		Truncated: c.Truncated, Tags: c.Tags, Ref: c.Ref, RefTranscript: c.RefTranscript,
+	}
+	if meta.V == 0 {
+		meta.V = transcript.MetaVersion
+	}
+	if c.Conversation != nil {
+		meta.Conversation = &transcript.AsyncConversation{
+			Reason: c.Conversation.Reason, Message: c.Conversation.Message,
+			ElapsedMS: c.Conversation.ElapsedMS, RemainingMS: c.Conversation.RemainingMS,
+		}
+	}
+	return meta
+}
+
+// cloneToolsMeta is a deep copy of m (nil for nil).
+func cloneToolsMeta(m *tools.ToolMeta) *tools.ToolMeta {
+	if m == nil {
+		return nil
+	}
+	c := m.Clone()
+	return &c
+}
+
+// cloneTranscriptToolMeta is a deep copy of m (nil for nil).
+func cloneTranscriptToolMeta(m *transcript.ToolMeta) *transcript.ToolMeta {
+	if m == nil {
+		return nil
+	}
+	c := m.Clone()
+	return &c
 }
 
 // roundChangesWorkspace reports whether any call that will actually run in this
@@ -227,6 +289,12 @@ func roundChangesWorkspace(catalog *tools.Catalog, calls []json.RawMessage, run 
 	return false
 }
 
+// executedCall is what one executed call returned: its output item and its tool metadata.
+type executedCall struct {
+	output json.RawMessage
+	meta   *tools.ToolMeta
+}
+
 // toolRound is what one batch of tool calls produced.
 type toolRound struct {
 	// Completed holds the output of every call that settled, in call order. Calls
@@ -236,6 +304,9 @@ type toolRound struct {
 	// Published is the set of call ids whose output was already handed to the
 	// publish callback while the batch was running.
 	Published map[string]struct{}
+	// MetaByCallID holds the tool metadata of the calls in Completed that have any (executed
+	// calls and placeholders behind a user-decision tool), by call id.
+	MetaByCallID map[string]*tools.ToolMeta
 }
 
 // executeToolRound runs the calls of one provider response with at most limit
@@ -243,13 +314,13 @@ type toolRound struct {
 // "ordered" and any call that will run can change state. When the response contains a user-decision tool
 // only that call runs and every other call gets a placeholder output.
 //
-// publish, when set, receives each executed call's output the moment the call
+// publish, when set, receives each executed call's output and tool metadata the moment the call
 // settles, so completion order (not call order) is what a client sees. Calls
 // to publish are serialized. Placeholder outputs are not published here: the
 // caller publishes them after the round is persisted, together with anything
 // else that is still unpublished.
-func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.RawMessage, execution tools.ExecutionContext, limit int, scheduling string, budget *tools.LeafBudget, publish func(json.RawMessage)) (toolRound, error) {
-	round := toolRound{Published: make(map[string]struct{}, len(calls))}
+func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.RawMessage, execution tools.ExecutionContext, limit int, scheduling string, budget *tools.LeafBudget, publish func(json.RawMessage, *tools.ToolMeta)) (toolRound, error) {
+	round := toolRound{Published: make(map[string]struct{}, len(calls)), MetaByCallID: make(map[string]*tools.ToolMeta, len(calls))}
 	decisionIndex := -1
 	for index, call := range calls {
 		if catalog.IsUserDecisionCall(call) {
@@ -272,7 +343,7 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 			return round, errors.New("function call is missing call_id")
 		}
 		if _, repeated := seen[callID]; repeated {
-			output, err := missingToolOutput(format, callID, "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
+			output, _, err := missingToolOutput(format, callID, "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
 			if err != nil {
 				return round, err
 			}
@@ -281,11 +352,12 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 		}
 		seen[callID] = struct{}{}
 		if decisionIndex >= 0 && index != decisionIndex {
-			output, err := missingToolOutput(format, callID, "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
+			output, meta, err := missingToolOutput(format, callID, "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
 			if err != nil {
 				return round, err
 			}
 			byCallID[callID] = output
+			round.MetaByCallID[callID] = meta
 			continue
 		}
 		toExecute = append(toExecute, call)
@@ -306,9 +378,9 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 		}
 	}
 	batchErr := runToolBatchLeaves(budget, toExecute, concurrency, catalog.IsLeafCall,
-		func(call json.RawMessage) (json.RawMessage, error) {
+		func(call json.RawMessage) (executedCall, error) {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return executedCall{}, err
 			}
 			callExecution := execution
 			callExecution.BatchWaiting = held[functionCallID(call)]
@@ -318,9 +390,10 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 			callCtx, span := tracing.StartToolCall(ctx, call)
 			output, meta, err := catalog.ExecuteFunctionCallWithMeta(callCtx, call, callExecution)
 			tracing.EndToolCallWithMeta(span, output, format, meta, err)
-			return output, err
+			return executedCall{output: output, meta: meta}, err
 		},
-		func(_ json.RawMessage, output json.RawMessage) error {
+		func(_ json.RawMessage, executed executedCall) error {
+			output := executed.output
 			outputID := functionCallID(output)
 			if outputID == "" {
 				return nil
@@ -328,9 +401,12 @@ func executeToolRound(ctx context.Context, catalog *tools.Catalog, calls []json.
 			mu.Lock()
 			defer mu.Unlock()
 			byCallID[outputID] = output
+			if executed.meta != nil {
+				round.MetaByCallID[outputID] = executed.meta
+			}
 			round.Published[outputID] = struct{}{}
 			if publish != nil {
-				publish(cloneRaw(output))
+				publish(cloneRaw(output), cloneToolsMeta(executed.meta))
 			}
 			return nil
 		},

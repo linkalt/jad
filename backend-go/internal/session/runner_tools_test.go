@@ -591,7 +591,7 @@ func TestExecuteToolRoundRefusesRepeatedCallID(t *testing.T) {
 		json.RawMessage(`{"type":"function_call","call_id":"dup","name":"lookup","arguments":"{}"}`),
 	}
 	var published []string
-	round, err := executeToolRound(context.Background(), catalog, calls, tools.ExecutionContext{}, 1, "", nil, func(output json.RawMessage) {
+	round, err := executeToolRound(context.Background(), catalog, calls, tools.ExecutionContext{}, 1, "", nil, func(output json.RawMessage, _ *tools.ToolMeta) {
 		published = append(published, functionCallID(output))
 	})
 	if err != nil {
@@ -605,7 +605,7 @@ func TestExecuteToolRoundRefusesRepeatedCallID(t *testing.T) {
 	}
 
 	store, _, _ := newTestStore(t, transcript.ResponseMetadataMode(""))
-	persisted, err := appendToolOutputs(store, tools.DefaultResultFormat, calls, round.Completed, "x", "y")
+	persisted, _, err := appendToolOutputs(store, tools.DefaultResultFormat, calls, round.Completed, nil, nil, "x", "y")
 	if err != nil {
 		t.Fatal(err)
 	}

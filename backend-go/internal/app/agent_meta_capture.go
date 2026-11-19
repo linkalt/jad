@@ -20,6 +20,7 @@ func metadataPreferences(meta sessionfs.PersistenceMeta) transcript.MetadataPref
 		TurnSettings:  meta.TurnSettings,
 		UIHints:       meta.UIHints,
 		MaxBytes:      meta.MaxBytes,
+		ToolResults:   meta.ToolResults,
 	}
 }
 

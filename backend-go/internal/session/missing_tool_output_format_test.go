@@ -18,7 +18,7 @@ func TestMissingToolOutputFormat(t *testing.T) {
 		summary = "Summary prose that must not leak into v2."
 	)
 
-	wantLegacy, err := json.Marshal(struct {
+	wantLegacy, err := tools.MarshalJSON(struct {
 		Type   string `json:"type"`
 		CallID string `json:"call_id"`
 		Output string `json:"output"`
@@ -28,11 +28,11 @@ func TestMissingToolOutputFormat(t *testing.T) {
 		Output: tools.ExecutionError(callID, tools.StatusError, code, summary),
 	})
 	if err != nil {
-		t.Fatalf("json.Marshal(legacy) error = %v", err)
+		t.Fatalf("tools.MarshalJSON(legacy) error = %v", err)
 	}
 
 	for _, format := range []tools.ResultFormat{"", tools.ResultFormatV1} {
-		got, err := missingToolOutput(format, callID, code, summary)
+		got, _, err := missingToolOutput(format, callID, code, summary)
 		if err != nil {
 			t.Fatalf("missingToolOutput(%q) error = %v", format, err)
 		}
@@ -41,7 +41,7 @@ func TestMissingToolOutputFormat(t *testing.T) {
 		}
 	}
 
-	gotV2, err := missingToolOutput(tools.ResultFormatV2, callID, code, summary)
+	gotV2, _, err := missingToolOutput(tools.ResultFormatV2, callID, code, summary)
 	if err != nil {
 		t.Fatalf("missingToolOutput(v2) error = %v", err)
 	}
@@ -119,11 +119,11 @@ func TestExecuteToolRoundPlaceholderFormats(t *testing.T) {
 			t.Fatalf("completed len = %d, want 4", len(round.Completed))
 		}
 		// Index 0: deferred behind user decision; Index 1: duplicate_call_id; Index 3: deferred behind user decision.
-		wantDup, _ := missingToolOutput(tools.ResultFormatV1, "call-dup", "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
+		wantDup, _, _ := missingToolOutput(tools.ResultFormatV1, "call-dup", "duplicate_call_id", "This call was not executed because its call_id repeats an earlier call in the same response; only the first call with an id runs.")
 		if !bytes.Equal(round.Completed[1], wantDup) {
 			t.Fatalf("v1 duplicate placeholder =\n%s\nwant:\n%s", round.Completed[1], wantDup)
 		}
-		wantDef, _ := missingToolOutput(tools.ResultFormatV1, "call-after", "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
+		wantDef, _, _ := missingToolOutput(tools.ResultFormatV1, "call-after", "user_decision_required", "This call was not executed because a user-decision tool in the same response must be resolved first; re-plan after its result.")
 		if !bytes.Equal(round.Completed[3], wantDef) {
 			t.Fatalf("v1 decision placeholder =\n%s\nwant:\n%s", round.Completed[3], wantDef)
 		}
@@ -172,7 +172,7 @@ func TestAppendToolOutputsV2PlaceholderAndPassthrough(t *testing.T) {
 	completed := []json.RawMessage{
 		json.RawMessage(`{"type":"function_call_output","call_id":"call-ok","output":"{\"custom\":true}\npayload"}`),
 	}
-	persisted, err := appendToolOutputs(store, tools.ResultFormatV2, calls, completed, "tool_execution_failed", "Execution stopped early.")
+	persisted, _, err := appendToolOutputs(store, tools.ResultFormatV2, calls, completed, nil, nil, "tool_execution_failed", "Execution stopped early.")
 	if err != nil {
 		t.Fatalf("appendToolOutputs() error = %v", err)
 	}

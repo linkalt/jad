@@ -21,11 +21,13 @@ func TestSubagentChildTranscriptInheritsTheRecordingPolicy(t *testing.T) {
 		meta              map[string]any
 		stamped, settings bool
 		ui                bool
+		toolResults       bool
 	}{
-		"defaults":      {nil, true, true, true},
-		"timestamp off": {map[string]any{"user_timestamp": false}, false, true, true},
-		"ui off":        {map[string]any{"ui_hints": false}, true, true, false},
-		"all off":       {map[string]any{"user_timestamp": false, "turn_settings": false, "ui_hints": false}, false, false, false},
+		"defaults":         {nil, true, true, true, true},
+		"timestamp off":    {map[string]any{"user_timestamp": false}, false, true, true, true},
+		"ui off":           {map[string]any{"ui_hints": false}, true, true, false, true},
+		"tool results off": {map[string]any{"tool_results": false}, true, true, true, false},
+		"all off":          {map[string]any{"user_timestamp": false, "turn_settings": false, "ui_hints": false, "tool_results": false}, false, false, false, false},
 	} {
 		agent := map[string]any{"model": "child.json", "__subagent_settings": map[string]any{
 			"agents": map[string]any{
@@ -83,7 +85,7 @@ func TestSubagentChildTranscriptInheritsTheRecordingPolicy(t *testing.T) {
 		}
 		checkMeta(t, name+" child", children[0], test.stamped, want(requested("openai/child", "", transcript.MetaModeNormal)), childUI)
 		checkMeta(t, name+" parent", parent[0], test.stamped, want(locked("openai/parent", "", transcript.MetaModeNormal, "openai", "parent-model")), parentUI)
-		parentResponses := 0
+		parentResponses, parentToolResults := 0, 0
 		for _, record := range parent[1:] {
 			if strings.HasPrefix(record.line, `{"type":"response.completed"`) {
 				parentResponses++
@@ -95,9 +97,25 @@ func TestSubagentChildTranscriptInheritsTheRecordingPolicy(t *testing.T) {
 				}
 				continue
 			}
+			// A tool result carries its own tool metadata, and nothing else, by tool_results.
+			if strings.HasPrefix(record.line, `{"type":"function_call_output"`) {
+				parentToolResults++
+				if record.has != test.toolResults {
+					t.Errorf("%s: parent tool result MetaField=%v, want %v: %s", name, record.has, test.toolResults, record.line)
+				}
+				if test.toolResults && (record.meta.StoredAt != "" || record.meta.Settings != nil || record.meta.UI != nil || record.meta.Tool == nil ||
+					!record.meta.Tool.OK || record.meta.Tool.Agent != "explore" || record.meta.Tool.Summary != "Agent explore finished" ||
+					!strings.HasSuffix(record.meta.Tool.Transcript, "messages.jsonl")) {
+					t.Errorf("%s: parent tool result meta = %+v (tool=%+v)", name, record.meta, record.meta.Tool)
+				}
+				continue
+			}
 			if record.has {
 				t.Errorf("%s: non-response parent record after the input has %s: %s", name, transcript.MetaField, record.line)
 			}
+		}
+		if parentToolResults == 0 {
+			t.Fatalf("%s: the parent has no tool result", name)
 		}
 		if parentResponses != 2 {
 			t.Fatalf("%s: parent response records = %d, want 2", name, parentResponses)

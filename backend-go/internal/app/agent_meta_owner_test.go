@@ -580,6 +580,10 @@ func TestMetadataPreferencesAreTheOwnersSettings(t *testing.T) {
 	if got := metadataPreferences(meta); got != (transcript.MetadataPreferences{UserTimestamp: true, UIHints: true, MaxBytes: 128}) {
 		t.Fatalf("%+v", got)
 	}
+	meta = sessionfs.PersistenceMeta{ToolResults: true, MaxBytes: 64}
+	if got := metadataPreferences(meta); got != (transcript.MetadataPreferences{ToolResults: true, MaxBytes: 64}) {
+		t.Fatalf("tool results: %+v", got)
+	}
 }
 
 // The model is recorded without a selected effort suffix, except that an exact allowed model

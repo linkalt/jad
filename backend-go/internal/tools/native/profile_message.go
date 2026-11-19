@@ -678,6 +678,7 @@ func (p *profileMessageTool) renderOutcome(callID, profile string, outcome Profi
 		if wt := outcome.worktreeV2(); wt != nil {
 			res.Head = append(res.Head, tools.Information{Key: "worktree", Value: wt})
 		}
+		res.Meta = withProfileMessageMeta(res.Meta, transcripts)
 		return res, nil
 	}
 	text, cut := cutUTF8(strings.TrimSpace(outcome.Text), int64(p.settings.ResultMaxBytes))
@@ -696,12 +697,14 @@ func (p *profileMessageTool) renderOutcome(callID, profile string, outcome Profi
 	return tools.Result{
 		Head: head,
 		Body: text,
-		Meta: tools.ToolMeta{
-			V:      1,
-			OK:     true,
-			Status: tools.StatusOK,
-			State:  "done",
-		},
+		Meta: withProfileMessageMeta(tools.ToolMeta{
+			V:         1,
+			OK:        true,
+			Status:    tools.StatusOK,
+			State:     "done",
+			Summary:   fmt.Sprintf("Profile %s answered", profile),
+			Truncated: cut || outcome.Cut,
+		}, transcripts),
 		V1: &tools.ResultOptions{
 			Status:      tools.StatusOK,
 			Summary:     fmt.Sprintf("Profile %s answered", profile),
@@ -717,7 +720,28 @@ func (p *profileMessageTool) renderFailure(callID, profile string, err error, in
 	res.Msg = v2Msg
 	res.Retry = retry
 	res.Meta.State = state
+	res.Meta.Summary = res.V1.Summary
 	return res
+}
+
+// withProfileMessageMeta adds the UI-only facts named in a result's transcript information to
+// meta: the target's and the caller's transcripts and the model that answered.
+func withProfileMessageMeta(meta tools.ToolMeta, information []tools.Information) tools.ToolMeta {
+	for _, item := range information {
+		value, ok := item.Value.(string)
+		if !ok {
+			continue
+		}
+		switch item.Key {
+		case "transcript":
+			meta.Transcript = value
+		case "caller_transcript":
+			meta.CallerTranscript = value
+		case "model":
+			meta.Model = value
+		}
+	}
+	return meta
 }
 
 func (p *profileMessageTool) failureDetail(profile string, err error) (code, message, v2Msg string, retry bool, state string) {

@@ -264,6 +264,20 @@ func TestAsyncResultWaitUserReleaseAndTimeout(t *testing.T) {
 				if meta == nil || !meta.OK {
 					t.Fatalf("meta = %+v", meta)
 				}
+				// The UI-only metadata is the same under both formats: the summary, and the
+				// release record when the user released the wait.
+				if meta.Summary == "" {
+					t.Fatalf("meta summary is empty: %+v", meta)
+				}
+				if tc.wantUser != nil {
+					conv := meta.Conversation
+					if conv == nil || conv.Reason != "user_released_wait" || conv.Message != *tc.wantUser ||
+						conv.ElapsedMS == nil || *conv.ElapsedMS != 100 || conv.RemainingMS == nil || *conv.RemainingMS != 9900 {
+						t.Fatalf("meta conversation = %+v", conv)
+					}
+				} else if meta.Conversation != nil {
+					t.Fatalf("timeout meta conversation = %+v, want nil", meta.Conversation)
+				}
 
 				if format == tools.ResultFormatV1 {
 					if tc.wantUser != nil {
@@ -377,7 +391,7 @@ func TestAsyncResultStatusAndStop(t *testing.T) {
 
 			// status live
 			out, meta := callAsyncCatalog(t, tool, format, map[string]any{"action": "status", "id": "j_live"}, tools.ExecutionContext{SessionKey: "s1"})
-			if meta == nil || !meta.OK || meta.State != "running" {
+			if meta == nil || !meta.OK || meta.State != "running" || meta.Ref != "j_live" || meta.Summary != "fake j_live is running" {
 				t.Fatalf("status live meta = %+v", meta)
 			}
 			if format == tools.ResultFormatV2 {
@@ -404,7 +418,7 @@ func TestAsyncResultStatusAndStop(t *testing.T) {
 
 			// stop
 			out, meta = callAsyncCatalog(t, tool, format, map[string]any{"action": "stop", "id": "j_live"}, tools.ExecutionContext{SessionKey: "s1"})
-			if meta == nil || !meta.OK || meta.State != "stopped" {
+			if meta == nil || !meta.OK || meta.State != "stopped" || meta.Ref != "j_live" || meta.Summary != "fake j_live is stopped" {
 				t.Fatalf("stop meta = %+v", meta)
 			}
 			if format == tools.ResultFormatV2 {

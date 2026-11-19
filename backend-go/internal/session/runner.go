@@ -163,7 +163,11 @@ type RunOptions struct {
 	ClientMessageID     string
 	OnResponseCommitted func(event json.RawMessage, commit transcript.CommitResult)
 	OnToolResult        func(item json.RawMessage)
-	MemoryTrace         *memorytrace.Trace
+	// OnToolResultWithMeta, when set, receives every tool result OnToolResult receives, at the
+	// same moment, with the call's tool metadata (nil for none). It gets its own copies, and the
+	// metadata comes whether or not Metadata lets the transcript keep it.
+	OnToolResultWithMeta func(item json.RawMessage, meta *transcript.ToolMeta)
+	MemoryTrace          *memorytrace.Trace
 	// ImageResizer shrinks the images of the history copy that is sent to the provider.
 	// Nil sends the history as stored. The stored history is never changed.
 	ImageResizer *imageresize.Resizer
@@ -1232,7 +1236,7 @@ func (r *Runner) compactAutomatically(compactionOptions transcript.CompactionOpt
 func (r *Runner) enforceToolLimits(calls []json.RawMessage, round int, usedTokens int64, meter *CostMeter, options RunOptions, refreshAfterCompaction func() error) error {
 	if round >= options.MaxToolRounds {
 		summary := fmt.Sprintf("Tool execution was not started because the %d-round limit was reached.", options.MaxToolRounds)
-		if _, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, nil, "tool_round_limit", summary); err != nil {
+		if _, _, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, nil, nil, options.Metadata, "tool_round_limit", summary); err != nil {
 			return err
 		}
 		if err := refreshAfterCompaction(); err != nil {
@@ -1250,7 +1254,7 @@ func (r *Runner) enforceToolLimits(calls []json.RawMessage, round int, usedToken
 	if code == "" {
 		return limit
 	}
-	if _, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, nil, code, "Tool execution was not started. "+limit.Error()); err != nil {
+	if _, _, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, nil, nil, options.Metadata, code, "Tool execution was not started. "+limit.Error()); err != nil {
 		return err
 	}
 	if err := refreshAfterCompaction(); err != nil {
@@ -1314,7 +1318,10 @@ func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle,
 	}
 	// A result is published the moment its call settles; the ids published
 	// here are skipped by the pass after persistence below.
-	toolRun, executionErr := executeToolRound(ctx, options.ToolCatalog, calls, toolExecution, options.MaxParallelToolCalls, options.ToolCallScheduling, options.LeafBudget, func(output json.RawMessage) {
+	toolRun, executionErr := executeToolRound(ctx, options.ToolCatalog, calls, toolExecution, options.MaxParallelToolCalls, options.ToolCallScheduling, options.LeafBudget, func(output json.RawMessage, meta *tools.ToolMeta) {
+		if options.OnToolResultWithMeta != nil {
+			options.OnToolResultWithMeta(cloneRaw(output), toTranscriptToolMeta(meta))
+		}
 		if options.OnToolResult != nil {
 			options.OnToolResult(output)
 		}
@@ -1329,17 +1336,23 @@ func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle,
 	// Large images go to the store first; the transcript keeps a reference. The live
 	// stream above already carried the original result.
 	persisted, _ := options.ImageStore.ExternalizeAll(completed)
-	outputs, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, persisted, errorCode, errorSummary)
+	outputs, persistedMeta, err := appendToolOutputs(r.store, options.ToolCatalog.ResultFormat(), calls, persisted, toolRun.MetaByCallID, options.Metadata, errorCode, errorSummary)
 	if err != nil {
 		return false, err
 	}
 	trace.Mark("tool-results-persisted", map[string]any{"round": round, "tool_calls": len(calls), "tool_results": len(outputs)})
-	if options.OnToolResult != nil {
+	if options.OnToolResult != nil || options.OnToolResultWithMeta != nil {
 		for _, output := range outputs {
-			if _, published := toolRun.Published[functionCallID(output)]; published {
+			callID := functionCallID(output)
+			if _, published := toolRun.Published[callID]; published {
 				continue
 			}
-			options.OnToolResult(cloneRaw(output))
+			if options.OnToolResultWithMeta != nil {
+				options.OnToolResultWithMeta(cloneRaw(output), cloneTranscriptToolMeta(persistedMeta[callID]))
+			}
+			if options.OnToolResult != nil {
+				options.OnToolResult(cloneRaw(output))
+			}
 		}
 	}
 	if err := refreshAfterCompaction(); err != nil {

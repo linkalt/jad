@@ -416,7 +416,21 @@ type bashCutInfo struct {
 	FullStderr string `json:"full_stderr,omitempty"`
 }
 
+// bashExecutionResult is the result of a finished shell child, with the UI-only facts of the
+// run in its metadata: how long it took, whether the shown output was cut, and the summary.
 func bashExecutionResult(cwd, shell string, timeoutMs int64, result bashChildResult, spill bashSpillDecision, answer *shellResult, program *shellProgram, section string) tools.Result {
+	res := bashChildExecutionResult(cwd, shell, timeoutMs, result, spill, answer, program, section)
+	if result.durationMs > 0 {
+		res.Meta.MS = result.durationMs
+	}
+	res.Meta.Truncated = result.output.truncated || result.timedOut || (answer != nil && answer.marked)
+	if res.V1 != nil {
+		res.Meta.Summary = res.V1.Summary
+	}
+	return res
+}
+
+func bashChildExecutionResult(cwd, shell string, timeoutMs int64, result bashChildResult, spill bashSpillDecision, answer *shellResult, program *shellProgram, section string) tools.Result {
 	information := []tools.Information{{Key: "cwd", Value: cwd}}
 	if result.leftRunning {
 		information = append(information, tools.Information{Key: "left_running", Value: true})

@@ -489,8 +489,8 @@ func partialInformation(information []tools.Information, run subagentRunView) []
 
 // withTranscript adds the full path of the child's messages.jsonl once the child has one.
 func withTranscript(information []tools.Information, run subagentRunView, after ...tools.Information) []tools.Information {
-	if run.dir != "" {
-		information = append(information, tools.Information{Key: "transcript", Value: filepath.Join(run.dir, "messages.jsonl")})
+	if transcript := subagentRunTranscript(run); transcript != "" {
+		information = append(information, tools.Information{Key: "transcript", Value: transcript})
 	}
 	if run.resumedFrom != "" {
 		information = append(information, tools.Information{Key: "resumed_from", Value: run.resumedFrom})
@@ -498,8 +498,8 @@ func withTranscript(information []tools.Information, run subagentRunView, after 
 	if run.sandbox != "" {
 		information = append(information, tools.Information{Key: "sandbox", Value: run.sandbox})
 	}
-	if len(run.tags) > 0 {
-		information = append(information, tools.Information{Key: "tags", Value: append([]string(nil), run.tags...)})
+	if tags := subagentRunTags(run); tags != nil {
+		information = append(information, tools.Information{Key: "tags", Value: tags})
 	}
 	return append(information, after...)
 }
@@ -575,7 +575,7 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 		return tools.Result{
 			Head: head,
 			Body: latestText,
-			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: run.state},
+			Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: run.state, MS: run.elapsed.Milliseconds()}, run, v1.Summary, false),
 			V1:   &v1,
 		}
 	case subagentRunStopped:
@@ -595,7 +595,7 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 		return tools.Result{
 			Head: head,
 			Body: text,
-			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped},
+			Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunStopped}, run, v1.Summary, text != "" && run.cut),
 			V1:   &v1,
 		}
 	case subagentRunTimedOut:
@@ -624,7 +624,7 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 			Retry: true,
 			Head:  head,
 			Body:  text,
-			Meta:  tools.ToolMeta{V: 1, OK: false, Code: "subagent_timeout", Status: tools.StatusError, State: subagentRunTimedOut},
+			Meta:  withSubagentRunMeta(tools.ToolMeta{V: 1, OK: false, Code: "subagent_timeout", Status: tools.StatusError, State: subagentRunTimedOut}, run, v1.Summary, text != "" && run.cut),
 			V1:    &v1,
 		}
 	case subagentRunLost:
@@ -653,7 +653,7 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 			Error: "subagent_lost",
 			Head:  head,
 			Body:  text,
-			Meta:  tools.ToolMeta{V: 1, OK: false, Code: "subagent_lost", Status: tools.StatusError, State: subagentRunLost},
+			Meta:  withSubagentRunMeta(tools.ToolMeta{V: 1, OK: false, Code: "subagent_lost", Status: tools.StatusError, State: subagentRunLost}, run, v1.Summary, text != "" && run.cut),
 			V1:    &v1,
 		}
 	case subagentRunFailed:
@@ -664,6 +664,7 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 		res.Msg = reason
 		res.Head = append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 		res.Meta.State = subagentRunFailed
+		res.Meta = withSubagentRunMeta(res.Meta, run, res.V1.Summary, false)
 		return res
 	}
 	text := strings.TrimSpace(run.result.Text)
@@ -677,6 +678,7 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 			}, changedInformation(run)...), run)...)
 		res.Head = append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 		res.Meta.State = subagentRunDone
+		res.Meta = withSubagentRunMeta(res.Meta, run, res.V1.Summary, false)
 		return res
 	}
 	// The manager cut the answer to the limit when the run ended; this only reports it.
@@ -703,9 +705,36 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 	return tools.Result{
 		Head: head,
 		Body: text,
-		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone},
+		Meta: withSubagentRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunDone}, run, v1.Summary, run.cut),
 		V1:   &v1,
 	}
+}
+
+// withSubagentRunMeta adds the UI-only facts of a run to meta: its agent, the child's
+// transcript once it has one, its tags, the one-line summary, and whether the shown text was cut.
+func withSubagentRunMeta(meta tools.ToolMeta, run subagentRunView, summary string, truncated bool) tools.ToolMeta {
+	meta.Agent = run.agent
+	meta.Transcript = subagentRunTranscript(run)
+	meta.Tags = subagentRunTags(run)
+	meta.Summary = summary
+	meta.Truncated = truncated
+	return meta
+}
+
+// subagentRunTranscript is the full path of the child's messages.jsonl, or "" before it has one.
+func subagentRunTranscript(run subagentRunView) string {
+	if run.dir == "" {
+		return ""
+	}
+	return filepath.Join(run.dir, "messages.jsonl")
+}
+
+// subagentRunTags is a copy of the run's tags, or nil without any.
+func subagentRunTags(run subagentRunView) []string {
+	if len(run.tags) == 0 {
+		return nil
+	}
+	return append([]string(nil), run.tags...)
 }
 
 // childSubagentRunInfo builds the child run's initial RunInfo before SubagentManager.start

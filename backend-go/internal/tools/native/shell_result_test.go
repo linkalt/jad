@@ -17,6 +17,49 @@ func intPtr(v int) *int {
 	return &v
 }
 
+// The UI-only metadata of a shell result: the duration, the cut flag (output cut, a timeout, or a
+// marked answer) and the one-line summary, under both formats, with the v2 text unchanged.
+func TestBashExecutionResultUIMeta(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name          string
+		child         bashChildResult
+		answer        *shellResult
+		wantSummary   string
+		wantMS        int64
+		wantTruncated bool
+	}{
+		{name: "ok", child: bashChildResult{hasExitCode: true, durationMs: 12}, wantSummary: "Command completed in 12 ms", wantMS: 12},
+		{name: "timeout", child: bashChildResult{timedOut: true, signal: "SIGKILL", durationMs: 2000}, wantSummary: "Command timed out after 1000 ms", wantMS: 2000, wantTruncated: true},
+		{name: "cut output", child: bashChildResult{hasExitCode: true, exitCode: 3, output: bashRenderedOutput{truncated: true}}, wantSummary: "Command exited with 3", wantTruncated: true},
+		{name: "marked answer", child: bashChildResult{hasExitCode: true}, answer: &shellResult{text: "r", marked: true}, wantSummary: "Command completed in 0 ms", wantTruncated: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := bashExecutionResult(".", "bash", 1000, tc.child, bashSpillDecision{}, tc.answer, nil, "tools.native.exec")
+			if res.Meta.Summary != tc.wantSummary || res.Meta.MS != tc.wantMS || res.Meta.Truncated != tc.wantTruncated {
+				t.Fatalf("Meta = %+v, want summary %q ms %d truncated %v", res.Meta, tc.wantSummary, tc.wantMS, tc.wantTruncated)
+			}
+			bare := res
+			bare.Meta = tools.ToolMeta{V: 1}
+			for _, format := range []tools.ResultFormat{tools.ResultFormatV1, tools.ResultFormatV2} {
+				got, err := tools.Render(format, "call-1", res)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := tools.Render(format, "call-1", bare)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stripContentTokens(got) != stripContentTokens(want) {
+					t.Fatalf("Render(%s) reads Meta:\ngot:  %q\nwant: %q", format, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestBashExecutionResultUnit(t *testing.T) {
 	t.Parallel()
 
@@ -444,8 +487,15 @@ func TestBashExecutionResultUnit(t *testing.T) {
 			if gotV2 != tc.wantV2 {
 				t.Fatalf("Render(V2) mismatch:\ngot:  %q\nwant: %q", gotV2, tc.wantV2)
 			}
-			if !reflect.DeepEqual(res.Meta, tc.wantMeta) {
-				t.Fatalf("Meta = %+v, want %+v", res.Meta, tc.wantMeta)
+			// The core fields are the table's; the UI-only ones follow the run (checked by
+			// TestBashExecutionResultUIMeta) and never reach the v2 text above.
+			core := res.Meta
+			core.Summary, core.MS, core.Truncated = "", 0, false
+			if !reflect.DeepEqual(core, tc.wantMeta) {
+				t.Fatalf("Meta = %+v, want %+v", core, tc.wantMeta)
+			}
+			if res.Meta.Summary != res.V1.Summary || res.Meta.MS != tc.child.durationMs {
+				t.Fatalf("Meta summary/ms = %q/%d, want %q/%d", res.Meta.Summary, res.Meta.MS, res.V1.Summary, tc.child.durationMs)
 			}
 
 			gotFromResult, err := tools.Render(tools.ResultFormatV1, "call-1", res)
