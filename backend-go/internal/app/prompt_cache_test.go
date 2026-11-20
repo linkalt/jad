@@ -264,14 +264,20 @@ func markedOutputs(t *testing.T, body string) []string {
 }
 
 // A Responses model sends what its cache profile asks for, end to end: core → cache manager →
-// HTTP. No cache_profile is the built-in standard (implicit caching), an advanced profile places
-// explicit breakpoints (the open step's tool output among them), disabled sends neither.
+// HTTP. No cache_profile is the built-in disabled (no cache fields), standard sends implicit
+// caching, an advanced profile places explicit breakpoints (the open step's tool output among
+// them), disabled sends neither.
 func TestResponsesModelSendsItsCacheProfile(t *testing.T) {
 	for name, test := range map[string]struct {
 		profile string
 		check   func(t *testing.T, second string)
 	}{
-		"standard by default": {"", func(t *testing.T, second string) {
+		"omitted (disabled)": {"", func(t *testing.T, second string) {
+			if strings.Contains(second, "prompt_cache_options") || strings.Contains(second, "prompt_cache_breakpoint") {
+				t.Fatalf("omitted cache_profile sent cache fields: %s", second)
+			}
+		}},
+		"standard": {promptcache.BuiltinStandard, func(t *testing.T, second string) {
 			if !strings.Contains(second, `"prompt_cache_options":{"mode":"implicit"}`) || strings.Contains(second, `"prompt_cache_breakpoint"`) {
 				t.Fatalf("want implicit caching only: %s", second)
 			}
@@ -356,6 +362,18 @@ func TestAnthropicModelSendsItsCacheProfile(t *testing.T) {
 				t.Fatalf("want the last tool and tool_result markers, no top-level one (%d markers): %s", count, second)
 			}
 		}},
+		"omitted (disabled)": {"", nil, func(t *testing.T, second string) {
+			if strings.Contains(second, "cache_control") {
+				t.Fatalf("omitted cache_profile sent cache_control: %s", second)
+			}
+		}},
+		"standard": {promptcache.BuiltinStandard, nil, func(t *testing.T, second string) {
+			marks := readAnthropicMarks(t, second)
+			var top map[string]string
+			if json.Unmarshal(marks.CacheControl, &top) != nil || top["type"] != "ephemeral" || strings.Count(second, `"cache_control"`) != 1 {
+				t.Fatalf("want only top-level cache_control: %s", second)
+			}
+		}},
 		"disabled": {promptcache.BuiltinDisabled, nil, func(t *testing.T, second string) {
 			if strings.Contains(second, "cache_control") {
 				t.Fatalf("disabled sent cache_control: %s", second)
@@ -374,10 +392,14 @@ func TestAnthropicModelSendsItsCacheProfile(t *testing.T) {
 			for key, value := range test.adapter {
 				adapter[key] = value
 			}
-			f := translatorFixture(t, map[string]any{
+			model := map[string]any{
 				"api": "anthropic_messages", "model": "claude-test", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL,
-				"cache_profile": test.profile, "anthropic": adapter,
-			})
+				"anthropic": adapter,
+			}
+			if test.profile != "" {
+				model["cache_profile"] = test.profile
+			}
+			f := translatorFixture(t, model)
 			writeCacheProfile(t, f, "anthropic-5m", sampleCacheProfile(t, "anthropic-5m"))
 			if result := runCoder(t, f); result.Status != headless.StatusCompleted || result.Text != "It says 42." {
 				t.Fatalf("result = %+v", result)
@@ -432,7 +454,7 @@ func TestCompleteTextThroughTheRunStreamerAppliesTheCacheProfile(t *testing.T) {
 // A sub-agent runs its own runner and run streamer, so its model's cache profile applies to its
 // requests and the parent's to the parent's.
 func TestSubagentAppliesItsOwnModelsCacheProfile(t *testing.T) {
-	f := newSubagentFixture(t, map[string]any{"model": "child.json", "__child_model": map[string]any{"cache_profile": promptcache.BuiltinDisabled}})
+	f := newSubagentFixture(t, map[string]any{"model": "child.json", "__child_model": map[string]any{"cache_profile": promptcache.BuiltinStandard}})
 	if body := f.run(t); !strings.Contains(body, "event: completed") {
 		t.Fatalf("run did not complete:\n%s", body)
 	}
@@ -441,13 +463,13 @@ func TestSubagentAppliesItsOwnModelsCacheProfile(t *testing.T) {
 		t.Fatalf("requests: %d child, %d parent", len(children), len(parents))
 	}
 	for _, child := range children {
-		if child.PromptCacheOptions != "" {
-			t.Errorf("the child, whose model disables caching, sent prompt_cache_options %s", child.PromptCacheOptions)
+		if child.PromptCacheOptions != `{"mode":"implicit"}` {
+			t.Errorf("the child, on the standard profile, sent prompt_cache_options %q", child.PromptCacheOptions)
 		}
 	}
 	for _, parent := range parents {
-		if parent.PromptCacheOptions != `{"mode":"implicit"}` {
-			t.Errorf("the parent, on the standard profile, sent prompt_cache_options %q", parent.PromptCacheOptions)
+		if parent.PromptCacheOptions != "" {
+			t.Errorf("the parent, whose model omits cache_profile (disabled), sent prompt_cache_options %s", parent.PromptCacheOptions)
 		}
 	}
 }

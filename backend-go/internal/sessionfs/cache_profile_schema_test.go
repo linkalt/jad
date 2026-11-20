@@ -171,9 +171,9 @@ func TestSampleModelsFollowTheSchemaAndNameTheirCacheProfile(t *testing.T) {
 	if haiku.CacheProfileName != "anthropic-5m" || haiku.CacheProfile.Mode != promptcache.ModeAdvanced || haiku.CacheProfile.Provider != "anthropic" {
 		t.Errorf("haiku cache profile = %q %+v", haiku.CacheProfileName, haiku.CacheProfile)
 	}
-	// An OpenAI sample names no profile: it runs on the built-in standard.
+	// An OpenAI sample names no profile: it runs on the built-in disabled.
 	deep, err := loadModel(filepath.Join(sampleDir, "jad", "models", "openai", "gpt-deep.json"), "", "", cacheEnv{Dir: filepath.Join(sampleDir, "jad", "cache")})
-	if err != nil || deep.CacheProfileName != promptcache.BuiltinStandard {
-		t.Errorf("gpt-deep cache profile = %q, %v", deep.CacheProfileName, err)
+	if err != nil || deep.CacheProfileName != promptcache.BuiltinDisabled || deep.CacheProfile.Mode != promptcache.ModeDisabled {
+		t.Errorf("gpt-deep cache profile = %q %+v, %v", deep.CacheProfileName, deep.CacheProfile, err)
 	}
 }

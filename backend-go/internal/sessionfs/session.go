@@ -120,7 +120,7 @@ type Model struct {
 	// translated apis keep theirs in their own settings object.
 	ExtraHeaders map[string]string
 	// CacheProfileName is the model's cache_profile: a built-in name (an absent one is
-	// "standard") or a profile file of the cache folder (catalogs.cache).
+	// "disabled") or a profile file of the cache folder (catalogs.cache).
 	CacheProfileName string
 	// CacheProfilePath is the file of a custom cache profile, <catalogs.cache>/<name>.json;
 	// "" for a built-in.
@@ -1102,7 +1102,7 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 		}
 	}
 	if cacheName == "" {
-		cacheName = promptcache.BuiltinStandard
+		cacheName = promptcache.BuiltinDisabled
 	}
 	if err != nil {
 		return Model{CacheProfileName: cacheName, CacheProfilePath: cachePath}, err

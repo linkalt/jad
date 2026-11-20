@@ -317,7 +317,7 @@ func TestResolveCacheProfile(t *testing.T) {
 	write("broken.json", `{"mode":"nope"}`)
 	write("fast (1).json", standardCacheProfile)
 	// The built-ins read nothing, folder or not.
-	for name, want := range map[string]string{"": "standard", "standard": "standard", "disabled": "disabled"} {
+	for name, want := range map[string]string{"": "disabled", "standard": "standard", "disabled": "disabled"} {
 		profile, path, err := resolveCacheProfile(name, cacheEnv{}, "m.json")
 		if err != nil || path != "" || profile.Name != want {
 			t.Errorf("built-in %q: %+v %q %v", name, profile, path, err)

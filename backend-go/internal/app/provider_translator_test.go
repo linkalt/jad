@@ -158,7 +158,8 @@ func TestAnthropicModelRunsAToolRoundInProcess(t *testing.T) {
 	provider, requests := anthropicToolProvider(t)
 	f := translatorFixture(t, map[string]any{
 		"api": "anthropic_messages", "model": "claude-test", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL,
-		"anthropic": map[string]any{"default_max_tokens": 2048, "upstream": map[string]any{"auth_header": "x-api-key"}},
+		"cache_profile": "standard",
+		"anthropic":     map[string]any{"default_max_tokens": 2048, "upstream": map[string]any{"auth_header": "x-api-key"}},
 	})
 
 	result := runCoder(t, f)
@@ -183,7 +184,7 @@ func TestAnthropicModelRunsAToolRoundInProcess(t *testing.T) {
 	if second.Model != "claude-test" || second.MaxTokens != 2048 || last.Role != "user" || last.Content[0]["type"] != "tool_result" || last.Content[0]["tool_use_id"] != "toolu_r" || !strings.Contains(fmt.Sprint(last.Content[0]["content"]), "file body 42") {
 		t.Fatalf("second request = %s", requests.bodies[1])
 	}
-	// The model file names no cache_profile, so the built-in standard profile sends Anthropic's
+	// With cache_profile "standard", the built-in standard profile sends Anthropic's
 	// top-level automatic cache_control and no block marker (settled decision Q1).
 	var marks struct {
 		CacheControl map[string]any `json:"cache_control"`

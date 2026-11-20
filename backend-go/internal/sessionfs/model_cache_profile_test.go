@@ -29,7 +29,7 @@ func cacheModelSpec(name string, profiles map[string]map[string]any) layouttest.
 // nothing is read, so a caller without a layout loads them.
 func TestModelCacheProfileBuiltInsNeedNoFolder(t *testing.T) {
 	model, err := hostedToolsModel(t, "")
-	if err != nil || model.CacheProfileName != promptcache.BuiltinStandard || model.CacheProfilePath != "" || model.CacheProfile != (promptcache.Profile{Name: "standard", Mode: promptcache.ModeStandard}) {
+	if err != nil || model.CacheProfileName != promptcache.BuiltinDisabled || model.CacheProfilePath != "" || model.CacheProfile != (promptcache.Profile{Name: "disabled", Mode: promptcache.ModeDisabled}) {
 		t.Fatalf("default = %q %q %+v, %v", model.CacheProfileName, model.CacheProfilePath, model.CacheProfile, err)
 	}
 	for _, name := range []string{"standard", "disabled"} {
@@ -53,11 +53,15 @@ func TestModelCacheProfileBuiltInsNeedNoFolder(t *testing.T) {
 			t.Errorf("%s: error %v, want %q", extra, err, want)
 		}
 	}
-	// disabled keeps a hand-written request.prompt_cache_options; the default standard refuses it.
+	// Omitting cache_profile (default disabled) and explicit disabled both keep a hand-written
+	// request.prompt_cache_options; explicit standard refuses it.
+	if _, err := hostedToolsModel(t, `,"request":{"prompt_cache_options":{"mode":"implicit"}}`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := hostedToolsModel(t, `,"cache_profile":"disabled","request":{"prompt_cache_options":{"mode":"implicit"}}`); err != nil {
 		t.Fatal(err)
 	}
-	_, err = hostedToolsModel(t, `,"request":{"prompt_cache_options":{"mode":"implicit"}}`)
+	_, err = hostedToolsModel(t, `,"cache_profile":"standard","request":{"prompt_cache_options":{"mode":"implicit"}}`)
 	var configErr *ConfigError
 	if !errors.As(err, &configErr) || !strings.Contains(err.Error(), "model.json: request.prompt_cache_options is set") {
 		t.Fatalf("standard with request.prompt_cache_options = %v", err)

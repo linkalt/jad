@@ -17,7 +17,7 @@ var embeddedRefusedKeys = []string{"listen", "caller_token_env"}
 // refused by name with where it went, so an old model file says what to do instead of
 // reporting an unknown field.
 var movedKeys = []struct{ name, hint string }{
-	{"cache", "anthropic.cache moved to cache profiles: create a cache profile in catalogs.cache (e.g. G/cache/anthropic-5m.json) and reference it with cache_profile in model.json (or omit cache_profile for default standard caching), then delete anthropic.cache"},
+	{"cache", "anthropic.cache moved to cache profiles: create a cache profile in catalogs.cache (e.g. G/cache/anthropic-5m.json) and reference it with cache_profile in model.json (or set \"cache_profile\": \"standard\" for automatic caching), then delete anthropic.cache"},
 }
 
 // removedUpstreamKeys are the upstream keys of the Claude subscription sign-in, which was

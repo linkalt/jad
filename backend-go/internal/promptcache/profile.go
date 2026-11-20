@@ -64,14 +64,14 @@ type Profile struct {
 	Breakpoints Breakpoints `json:"breakpoints"`        // advanced only; zero otherwise
 }
 
-// Builtin returns the built-in profile for name: "" and "standard" are the standard profile,
-// "disabled" the disabled one.
+// Builtin returns the built-in profile for name: "" and "disabled" are the disabled profile,
+// "standard" the standard one.
 func Builtin(name string) (Profile, bool) {
 	switch name {
-	case "", BuiltinStandard:
-		return Profile{Name: BuiltinStandard, Mode: ModeStandard}, true
-	case BuiltinDisabled:
+	case "", BuiltinDisabled:
 		return Profile{Name: BuiltinDisabled, Mode: ModeDisabled}, true
+	case BuiltinStandard:
+		return Profile{Name: BuiltinStandard, Mode: ModeStandard}, true
 	}
 	return Profile{}, false
 }

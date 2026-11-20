@@ -73,7 +73,7 @@ Which thinking parameters a Claude model accepts differs per model, and changes 
 
 ### Prompt caching
 
-The adapter has no cache keys of its own. Since T-041 the markers come from the cache manager (`internal/promptcache`): the model file's `cache_profile` (a built-in `standard` or `disabled`, or a file in `catalogs.cache`; see `sample/schemes/cache-profile.schema.json`) is turned into a plan that the runner puts on the request context, and the adapter places the markers the plan names. `anthropic.cache` was removed: a model file that still has it fails to load with the migration text, and `ParseEmbeddedConfig` no longer turns caching on by default. A request without a plan (the adapter used directly, or `cache_profile: disabled`) carries no marker.
+The adapter has no cache keys of its own. Since T-041 the markers come from the cache manager (`internal/promptcache`): the model file's `cache_profile` (built-in `disabled` by default when omitted, opt-in `standard`, or a file in `catalogs.cache`; see `sample/schemes/cache-profile.schema.json`) is turned into a plan that the runner puts on the request context, and the adapter places the markers the plan names. `anthropic.cache` was removed: a model file that still has it fails to load with the migration text, and `ParseEmbeddedConfig` no longer turns caching on by default. A request without a plan (the adapter used directly, or `cache_profile: disabled`) carries no marker.
 
 A cache write costs 1.25x (5 minutes) or 2x (1 hour) the input price, so caching pays only when the same prefix is reused within the TTL. Anthropic allows four breakpoints per request.
 

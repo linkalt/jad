@@ -20,7 +20,7 @@ func TestBuiltin(t *testing.T) {
 		want Profile
 		ok   bool
 	}{
-		{"", Profile{Name: "standard", Mode: ModeStandard}, true},
+		{"", Profile{Name: "disabled", Mode: ModeDisabled}, true},
 		{"standard", Profile{Name: "standard", Mode: ModeStandard}, true},
 		{"disabled", Profile{Name: "disabled", Mode: ModeDisabled}, true},
 		{"openai-advanced", Profile{}, false},
