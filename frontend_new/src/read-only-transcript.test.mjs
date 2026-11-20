@@ -192,3 +192,20 @@ test('the panel shows the transcript behind a disclosure that starts closed on e
   const panel = code(component('ActivityPanel.tsx'));
   assert.match(panel, /<SubagentTranscript\s+key=\{detail\.key\}/);
 });
+
+test('hosted tool parts survive the subagent transcript into a hosted row', () => {
+  const hosted = {type: 'hosted_tool', callId: 'h', name: 'web_search', status: 'completed', raw: '{}'};
+  const only = subagentTranscriptMessages({steps: [{id: 's', status: 'completed', parts: [hosted]}]}, {});
+  assert.deepEqual(shape(readOnlySegments(only[0])), ['hosted']);
+  const mixed = subagentTranscriptMessages(
+    {steps: [{id: 's', status: 'completed', parts: [hosted, call('a'), result('a')]}]},
+    {},
+  );
+  assert.deepEqual(shape(readOnlySegments(mixed[0])), ['hosted tools[a+]']);
+});
+
+test('the hosted row renders the raw detail and stored images', () => {
+  const source = code(component('ReadOnlyTranscript.tsx'));
+  assert.match(source, /<HostedToolDetail part=\{part\} \/>/);
+  assert.match(source, /part\.images !== undefined && <StoredImages names=\{part\.images\} \/>/);
+});

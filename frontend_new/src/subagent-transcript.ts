@@ -38,7 +38,7 @@ export function completedSubagentSteps(
   return valid.steps.filter(step => step.status === 'completed' && step.parts.length > 0);
 }
 
-const isToolCall = (part: WebUiPart) => part.type === 'tool_call';
+const isToolCall = (part: WebUiPart) => part.type === 'tool_call' || part.type === 'hosted_tool';
 
 /** What the tool result says of the child's last text; see `WebUiSubagentSummary`. */
 export interface SubagentResultShape {
@@ -148,7 +148,7 @@ export function subagentTranscriptMessages(
       id: step.id,
       startPart,
       endPart: parts.length,
-      hasTools: step.parts.some(part => part.type === 'tool_call'),
+      hasTools: step.parts.some(isToolCall),
     });
   }
   return parts.length === 0 ? [] : [{key: 'subagent', role: 'assistant', parts, steps}];

@@ -25,6 +25,7 @@ import {useRowWidth} from '../use-row-width';
 import {hostedToolStatus} from '../web-search-view';
 import {CitationList} from './CitationList';
 import {MarkdownText} from './MarkdownText';
+import {StoredImages} from './StoredImages';
 import {
   HostedToolDetail,
   OrphanToolResultBlock,
@@ -95,19 +96,22 @@ function HostedRow({row}: {row: Extract<ReadOnlyRow, {type: 'hosted'}>}) {
   const {part} = row;
   const status = settled(hostedToolStatus(part.status));
   return (
-    <ChatToolCalls
-      calls={[
-        {
-          key: row.key,
-          name: part.name,
-          status,
-          target: part.target ?? '',
-          errorMessage: status === 'error' ? 'The provider tool failed.' : undefined,
-          resultDetail: part.raw === undefined ? undefined : <HostedToolDetail part={part} />,
-        },
-      ]}
-      xstyle={styles.flush}
-    />
+    <VStack gap={1} width="100%">
+      <ChatToolCalls
+        calls={[
+          {
+            key: row.key,
+            name: part.name,
+            status,
+            target: part.target ?? '',
+            errorMessage: status === 'error' ? 'The provider tool failed.' : undefined,
+            resultDetail: part.raw === undefined ? undefined : <HostedToolDetail part={part} />,
+          },
+        ]}
+        xstyle={styles.flush}
+      />
+      {part.images !== undefined && <StoredImages names={part.images} />}
+    </VStack>
   );
 }
 

@@ -350,3 +350,24 @@ test('the panel validates once, reads every summary field from the validated val
   assert.ok(heading > 0 && heading < line && line < loading, 'the tags line sits under the heading');
   assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
 });
+
+test('a finished child with only hosted tool parts keeps them and trims the trailing text', () => {
+  const hosted = {type: 'hosted_tool', callId: 'h', name: 'web_search', status: 'completed', raw: '{"q":1}'};
+  const parts = shown(
+    [{id: 'a', status: 'completed', parts: [hosted, {type: 'text', text: 'final'}]}],
+    {},
+  );
+  assert.deepEqual(parts, [hosted]);
+  const [message] = subagentTranscriptMessages(
+    {steps: [{id: 'a', status: 'completed', parts: [hosted, {type: 'text', text: 'final'}]}]},
+    {},
+  );
+  assert.equal(message.steps[0].hasTools, true);
+});
+
+test('a mixed child keeps hosted tool parts beside tool calls', () => {
+  const hosted = {type: 'hosted_tool', callId: 'h', name: 'web_search', status: 'completed'};
+  const call = {type: 'tool_call', callId: 'c', name: 'read', arguments: '{}'};
+  const parts = shown([{id: 'a', status: 'completed', parts: [hosted, call, {type: 'text', text: 'x'}]}], {});
+  assert.deepEqual(parts, [hosted, call]);
+});
