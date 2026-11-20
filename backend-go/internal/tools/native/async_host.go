@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/asyncmgr"
+	"jad/backend-go/internal/tools/extension"
 )
 
 // asyncDirName is the folder of the async records inside a profile's tool storage.
@@ -41,6 +42,12 @@ type AsyncHost struct {
 	// subagentStarting holds the sub-agent handles registered but whose run is not yet in its
 	// manager, with a stop that arrived meanwhile (subagentDriver.Stop finds no run to stop then).
 	subagentStarting map[string]subagentStartStop
+
+	// extDrivers holds the spec of every extension kind attached (AttachExtensionAsync), and
+	// extRuns every extension run whose goroutine has not completed yet; Close waits for those
+	// it stopped, as for shellRuns.
+	extDrivers map[asyncmgr.Kind]extension.AsyncSpec
+	extRuns    map[string]*extensionRun
 }
 
 // AsyncResources is implemented by the application resolver: it hands out the host shared
@@ -87,8 +94,8 @@ func (h *AsyncHost) Config() asyncmgr.Config { return h.manager.Config() }
 // Close stops every live handle of this server (reason server_shutdown) and closes the
 // manager, which ends a handle that has still not reported as lost; a handle another live
 // server owns in the same folder is neither stopped nor waited for. The manager waits for the longer of its stop
-// wait and the longest stop of a live shell run, so a child that is killed only when its
-// kill grace ends still records its stop; then Close waits for the shell-run goroutines.
+// wait and the longest stop of a live shell or extension run, so a child that is killed only
+// when its kill grace ends still records its stop; then Close waits for the run goroutines.
 func (h *AsyncHost) Close() {
 	h.mu.Lock()
 	if h.closed {
@@ -100,9 +107,13 @@ func (h *AsyncHost) Close() {
 	for _, run := range h.shellRuns {
 		longest = max(longest, run.stopBound)
 	}
+	for _, run := range h.extRuns {
+		longest = max(longest, run.stopBound)
+	}
 	h.mu.Unlock()
 	h.manager.CloseWithin(longest)
 	h.waitShellRuns()
+	h.waitExtensionRuns()
 }
 
 // waitShellRuns waits for the shell-run goroutines the stop above just released the
