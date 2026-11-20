@@ -49,7 +49,7 @@ test('an empty group is refused', () => {
   assert.throws(() => toolGroupLayout([], undefined), /at least one call/);
 });
 
-test('the list is held open while a listed call has active wait controls or messages', () => {
+test('the list is held open while a listed call has an active stoppable wait', () => {
   assert.equal(toolGroupLayout(calls, undefined, new Set(['b'])).holdsWaitControl, true);
   assert.equal(toolGroupLayout(calls, undefined, new Set(['c'])).holdsWaitControl, true);
   // Header call is already visible, so it does not force expansion.

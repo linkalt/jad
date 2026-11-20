@@ -924,18 +924,13 @@ function WebUiActivityGroup({
     result === undefined ? undefined : (result.conversation ?? parseAsyncWaitReleaseRecord(result.output));
   const waitControlCallIds = new Set<string>();
   if (waitControl !== null) {
-    for (const {call, result} of groupCalls) {
+    for (const {call} of groupCalls) {
       if (call.name !== 'async') {
         continue;
       }
-      const activeWait = findActiveWaitForCall(call.callId, waitControl.waitControls);
-      const callMessages = resolveAsyncCallMessages(call, waitControl.waitControls);
-      const release = releaseRecordOf(result);
-      if (
-        activeWait?.can_stop === true ||
-        callMessages !== undefined ||
-        release?.message !== undefined
-      ) {
+      // Only a wait that can still be stopped holds the group open; messages and
+      // release records persist after the call finishes and must not pin it open.
+      if (findActiveWaitForCall(call.callId, waitControl.waitControls)?.can_stop === true) {
         waitControlCallIds.add(call.callId);
       }
     }

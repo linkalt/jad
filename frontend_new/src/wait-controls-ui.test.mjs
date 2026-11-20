@@ -548,6 +548,52 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
       });
       assert.deepEqual(openedBoxes.at(-1), {callId: 'c_async', msg: undefined, release: undefined});
 
+      // Bug 3: a multi-tool group [read, async] stays open only while the wait can still be stopped.
+      const toggleButton = () => document.querySelector('[aria-controls]');
+      await renderGroup(waitControls);
+      assert.equal(toggleButton().getAttribute('aria-expanded'), 'true', 'a stoppable wait holds the group open');
+      const finishedMulti = (asyncArguments, result) => ({
+        type: 'tools',
+        items: [
+          ...groupWith(asyncArguments).items,
+          ...(result === undefined ? [] : [{index: 3, part: result}]),
+        ],
+      });
+      const finishedResult = {
+        type: 'tool_result',
+        callId: 'c_async',
+        status: 'success',
+        output: finishedGroup.items[1].part.output,
+      };
+      const persistedCases = {
+        'persisted arguments.messages': finishedMulti({action: 'wait', wait_ms: 60000, messages: 'Checking tests'}),
+        'release record': finishedMulti({action: 'wait', wait_ms: 60000}, finishedResult),
+      };
+      for (const [label, persisted] of Object.entries(persistedCases)) {
+        await renderGroup({turn_id: 't1', seq: 9, active: [], call_messages: {c_async: 'Checking tests'}}, persisted);
+        assert.equal(toggleButton().getAttribute('aria-expanded'), 'false', `${label}: a finished async call leaves the group collapsed`);
+        assert.equal(document.querySelectorAll('button').length, 0, `${label}: nothing listed while collapsed`);
+        await React.act(() => {
+          toggleButton().dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        });
+        assert.equal(toggleButton().getAttribute('aria-expanded'), 'true', `${label}: toggles open`);
+        assert.equal(stopIconButton().getAttribute('aria-label') !== null, true, `${label}: stop/messages icon shows when expanded`);
+        await React.act(() => {
+          toggleButton().dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true}));
+        });
+        assert.equal(toggleButton().getAttribute('aria-expanded'), 'false', `${label}: toggles closed`);
+      }
+      // A non-first async `stop` call collapses cleanly too.
+      await renderGroup(idle, {
+        type: 'tools',
+        items: [
+          {index: 0, part: {type: 'tool_call', callId: 'c_read', name: 'read', arguments: '{}'}},
+          {index: 1, part: {type: 'tool_call', callId: 'c_stop', name: 'async', partial: false, arguments: JSON.stringify({action: 'stop', ids: ['x']})}},
+          {index: 2, part: {type: 'tool_result', callId: 'c_stop', status: 'success', output: 'stopped'}},
+        ],
+      });
+      assert.equal(toggleButton().getAttribute('aria-expanded'), 'false');
+
       // Outside WaitControlsContext (e.g. SubagentTranscript), the control does not render.
       await React.act(() =>
         root.render(
