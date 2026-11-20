@@ -2,6 +2,7 @@ import {Badge, Button, Card, type ChatToolCallItem, ChatToolCalls, CodeBlock, HS
 import {borderVars, colorVars, radiusVars, sizeVars, spacingVars, typeScaleVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, type KeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
+import {formatAssistantMarkdown} from '../assistant-markdown';
 import {activityRefsChanged} from '../right-panel';
 import {type WebUiHostedToolPart, type WebUiMessageStep, type WebUiPart} from '../api';
 import {type MessageRecord, type ReasoningStep, type TraceState} from '../app-types';
@@ -1153,7 +1154,7 @@ export function WebUiParts({
                 }
                 headingLevelStart={3}
               >
-                {contentPart.text}
+                {formatAssistantMarkdown(contentPart.text)}
               </MarkdownText>
               {contentPart.citations !== undefined && contentPart.citations.length > 0 && (
                 <CitationList citations={contentPart.citations} />

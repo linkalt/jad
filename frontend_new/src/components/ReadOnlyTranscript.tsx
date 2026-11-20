@@ -19,6 +19,7 @@
 import {type ChatToolCallItem, ChatMessage, ChatMessageBubble, ChatToolCalls, VStack} from '@astryxdesign/core';
 import {spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
+import {formatAssistantMarkdown} from '../assistant-markdown';
 import {type ReadOnlyMessage, type ReadOnlyRow, type ReadOnlyToolCall, readOnlySegments} from '../read-only-transcript';
 import {useRowWidth} from '../use-row-width';
 import {hostedToolStatus} from '../web-search-view';
@@ -115,7 +116,7 @@ function TextRow({row}: {row: Extract<ReadOnlyRow, {type: 'text'}>}) {
   return (
     <VStack gap={1} width="100%">
       <MarkdownText density="compact" contentWidth="100%" headingLevelStart={4}>
-        {part.text}
+        {formatAssistantMarkdown(part.text)}
       </MarkdownText>
       {part.citations !== undefined && part.citations.length > 0 && <CitationList citations={part.citations} />}
       {part.truncated !== undefined && <TruncatedNotice bytes={part.truncated.bytes} source={undefined} />}

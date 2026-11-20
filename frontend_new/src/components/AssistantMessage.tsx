@@ -5,6 +5,7 @@ import {type MessageRecord} from '../app-types';
 import {formatDeliveredTime} from '../message-annotations';
 import appConfig from '../config.json';
 import {copyActionLabel, useCopyToClipboard} from '../copy-to-clipboard';
+import {formatAssistantMarkdown} from '../assistant-markdown';
 import {deferredRowStyle, useRowHeightRef} from '../row-defer';
 import {useRowWidth} from '../use-row-width';
 import {ForkIcon} from './AppIcons';
@@ -203,7 +204,7 @@ export function AssistantMessage({
                 />
               )}
               <MarkdownText density="compact" contentWidth="100%" headingLevelStart={3}>
-                {message.text}
+                {formatAssistantMarkdown(message.text)}
               </MarkdownText>
             </>
           )}
