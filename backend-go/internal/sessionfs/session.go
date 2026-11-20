@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"jad/backend-go/internal/openaiapi"
 	"jad/backend-go/internal/providerprotocol"
 )
 
@@ -112,6 +114,10 @@ type Model struct {
 	// PromptCacheKey is PromptCacheKeyOff (the default) or PromptCacheKeySession: every
 	// request of a session then carries the same prompt_cache_key, derived from the session.
 	PromptCacheKey string
+	// ExtraHeaders are fixed headers added to every request of an api responses model
+	// (for example HTTP-Referer for a gateway); nil when absent, null or empty. The
+	// translated apis keep theirs in their own settings object.
+	ExtraHeaders map[string]string
 }
 
 // Values of a model file's prompt_cache_key.
@@ -1067,7 +1073,12 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 	if err != nil {
 		return Model{}, err
 	}
+	extraHeaders, err := extraHeadersField(fields, path, api)
+	if err != nil {
+		return Model{}, err
+	}
 	return Model{
+		ExtraHeaders:     extraHeaders,
 		PromptCacheKey:   promptCacheKey,
 		Pricing:          pricing,
 		Efforts:          efforts,
@@ -1082,6 +1093,47 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 		API:              api,
 		ProtocolSettings: protocolSettings,
 	}, nil
+}
+
+// extraHeadersField reads the top-level extra_headers of a model file: an object of string
+// values, absent, null or empty meaning none. The key belongs to api responses; the
+// translated apis hold their headers in their own settings object.
+func extraHeadersField(fields map[string]json.RawMessage, path, api string) (map[string]string, error) {
+	raw, exists := fields["extra_headers"]
+	if !exists || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, nil
+	}
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+		return nil, configError("%s: extra_headers must be a JSON object", path)
+	}
+	headers := make(map[string]string, len(values))
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		var value string
+		// A null would decode into "" without an error, so it is refused by name.
+		if string(bytes.TrimSpace(values[name])) == "null" || json.Unmarshal(values[name], &value) != nil {
+			return nil, configError("%s: extra_headers.%s must be a string", path, name)
+		}
+		headers[name] = value
+	}
+	if len(headers) == 0 {
+		return nil, nil
+	}
+	if api != APIResponses {
+		return nil, configError("%s: extra_headers needs api responses: with api %s the headers go in %s", path, api, translatedHeadersKey(api))
+	}
+	if err := openaiapi.ValidateExtraHeaders(headers); err != nil {
+		return nil, configError("%s: %s", path, err.Error())
+	}
+	return headers, nil
+}
+
+// translatedHeadersKey names where a translated api takes its extra headers.
+func translatedHeadersKey(api string) string {
+	if api == APIAnthropicMessages {
+		return "anthropic.upstream.extra_headers"
+	}
+	return api + ".extra_headers"
 }
 
 // promptCacheKeyField reads prompt_cache_key: "off" (the default) or "session". It is an

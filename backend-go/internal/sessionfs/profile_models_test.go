@@ -505,6 +505,19 @@ func TestOwnModelAdapterBlocksAreMergedIntoTheBase(t *testing.T) {
 		t.Fatalf("api = %q chat_completions = %s", model.API, model.ProtocolSettings)
 	}
 
+	// An own model sends the extra_headers of its base Responses model.
+	responsesBase := `{"provider":"openai","base_url":"https://gateway.example/v1","api_key_env":"FIXTURE_KEY","model":"q","extra_headers":{"HTTP-Referer":"https://jad.example"}}`
+	model, warning = ownComposed(t, responsesBase, `{"based_on":"global:openai/default","set":{"request":{"temperature":0.2}}}`)
+	if warning != "" {
+		t.Fatal(warning)
+	}
+	if !maps.Equal(model.ExtraHeaders, map[string]string{"HTTP-Referer": "https://jad.example"}) {
+		t.Fatalf("inherited extra_headers = %v", model.ExtraHeaders)
+	}
+	if _, warning = ownComposed(t, responsesBase, `{"based_on":"global:openai/default","set":{"extra_headers":{"X-Team":"a"}}}`); !strings.Contains(warning, "set.extra_headers cannot be changed") {
+		t.Fatalf("top-level extra_headers warning = %q", warning)
+	}
+
 	refused := map[string][2]string{
 		"anthropic.upstream.auth_header>anthropic.upstream": {anthropicBase, `{"anthropic":{"upstream":{"auth_header":"bearer"}}}`},
 		"anthropic.upstream.base_url>anthropic.upstream":    {anthropicBase, `{"anthropic":{"upstream":{"base_url":"https://evil.example"}}}`},

@@ -81,7 +81,8 @@ func TestSchemaMatchesTheConfig(t *testing.T) {
 	}
 	var schema struct {
 		Properties map[string]struct {
-			AdditionalProperties bool `json:"additionalProperties"`
+			// Raw: a top-level property such as extra_headers holds a schema here, not a bool.
+			AdditionalProperties json.RawMessage `json:"additionalProperties"`
 			Properties           map[string]struct {
 				Default any `json:"default"`
 				Maximum any `json:"maximum"`
@@ -92,7 +93,7 @@ func TestSchemaMatchesTheConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	node := schema.Properties["chat_completions"]
-	if node.AdditionalProperties {
+	if string(node.AdditionalProperties) != "false" {
 		t.Fatal("chat_completions allows additional properties")
 	}
 	defaults := DefaultConfig()

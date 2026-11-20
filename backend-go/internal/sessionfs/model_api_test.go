@@ -1,6 +1,7 @@
 package sessionfs
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,6 +54,51 @@ func TestSampleTranslatedModelsLoad(t *testing.T) {
 		model, err := loadModel(path, "", "")
 		if err != nil || model.API != api {
 			t.Errorf("%s: api %q, err %v", path, model.API, err)
+		}
+	}
+}
+
+func TestLoadModelExtraHeaders(t *testing.T) {
+	model, err := hostedToolsModel(t, `,"extra_headers":{"HTTP-Referer":"https://jad.example","X-Title":"jad","X-Empty":""}`)
+	want := map[string]string{"HTTP-Referer": "https://jad.example", "X-Title": "jad", "X-Empty": ""}
+	if err != nil || !maps.Equal(model.ExtraHeaders, want) {
+		t.Fatalf("headers = %v, %v", model.ExtraHeaders, err)
+	}
+	for name, extra := range map[string]string{
+		"absent":                  ``,
+		"null":                    `,"extra_headers":null`,
+		"empty":                   `,"extra_headers":{}`,
+		"empty with anthropic":    `,"api":"anthropic_messages","extra_headers":{}`,
+		"null with chat":          `,"api":"chat_completions","extra_headers":null`,
+		"anthropic own headers":   `,"api":"anthropic_messages","anthropic":{"upstream":{"extra_headers":{"X-A":"b"}}}`,
+		"chat own headers":        `,"api":"chat_completions","chat_completions":{"extra_headers":{"X-A":"b"}}`,
+		"anthropic empty, spaced": `,"api":"anthropic_messages","extra_headers": { }`,
+	} {
+		model, err := hostedToolsModel(t, extra)
+		if err != nil || model.ExtraHeaders != nil {
+			t.Errorf("%s: headers = %v, err %v", name, model.ExtraHeaders, err)
+		}
+	}
+}
+
+func TestLoadModelExtraHeadersRefusals(t *testing.T) {
+	for name, test := range map[string]struct{ extra, want string }{
+		"not an object":    {`,"extra_headers":["a"]`, "extra_headers must be a JSON object"},
+		"string":           {`,"extra_headers":"a"`, "extra_headers must be a JSON object"},
+		"null value":       {`,"extra_headers":{"X-A":null}`, "extra_headers.X-A must be a string"},
+		"number value":     {`,"extra_headers":{"X-A":1}`, "extra_headers.X-A must be a string"},
+		"first bad value":  {`,"extra_headers":{"X-B":1,"X-A":2}`, "extra_headers.X-A must be a string"},
+		"reserved":         {`,"extra_headers":{"authorization":"Bearer x"}`, "extra_headers: authorization is set by the Responses client"},
+		"bad name":         {`,"extra_headers":{"X Bad":"a"}`, `is not an HTTP header name`},
+		"line break":       {`,"extra_headers":{"X-A":"a\nb"}`, "the value of X-A has a line break"},
+		"case duplicate":   {`,"extra_headers":{"X-A":"1","x-a":"2"}`, "x-a duplicates X-A"},
+		"anthropic api":    {`,"api":"anthropic_messages","extra_headers":{"X-A":"b"}`, "extra_headers needs api responses: with api anthropic_messages the headers go in anthropic.upstream.extra_headers"},
+		"chat api":         {`,"api":"chat_completions","extra_headers":{"X-A":"b"}`, "extra_headers needs api responses: with api chat_completions the headers go in chat_completions.extra_headers"},
+		"non object, chat": {`,"api":"chat_completions","extra_headers":3`, "extra_headers must be a JSON object"},
+	} {
+		_, err := hostedToolsModel(t, test.extra)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: error %v, want %q", name, err, test.want)
 		}
 	}
 }

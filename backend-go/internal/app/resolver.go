@@ -639,12 +639,16 @@ func (r *Resolver) providerAPIKey(config sessionfs.SessionConfig) (string, error
 func (r *Resolver) newProviderStreamer(config sessionfs.SessionConfig, apiKey string) *openaiapi.Client {
 	httpClient := providerHTTPClient(config, r.logger)
 	baseURL := config.Model.BaseURL
+	// The model's extra_headers are for the provider of an api responses model. A translated
+	// model keeps its headers in its settings object, which its translator sends upstream.
+	extraHeaders := config.Model.ExtraHeaders
 	if translator := providerTranslator(config, httpClient, r.logger); translator != nil {
 		httpClient = &http.Client{Transport: &inprocess.Transport{Handler: translator, Logger: r.logger}}
 		baseURL = inProcessBaseURL
+		extraHeaders = nil
 	}
 	retry := providerRetryConfig(config.ProviderRetry, r.logger)
-	return openaiapi.NewClient(openaiapi.Config{APIKey: apiKey, BaseURL: baseURL, HTTPClient: httpClient, Retry: &retry, IdleTimeout: time.Duration(config.ProviderStream.IdleTimeoutMS) * time.Millisecond})
+	return openaiapi.NewClient(openaiapi.Config{APIKey: apiKey, BaseURL: baseURL, HTTPClient: httpClient, Retry: &retry, IdleTimeout: time.Duration(config.ProviderStream.IdleTimeoutMS) * time.Millisecond, ExtraHeaders: extraHeaders})
 }
 
 // providerHTTPClient returns nil when nothing changes the default client: no HTTP debug,
@@ -1334,6 +1338,8 @@ func fingerprintRunner(config sessionfs.SessionConfig, apiKey string) string {
 		// The in-process translator is built from the protocol and its settings.
 		API              string
 		ProtocolSettings json.RawMessage
+		// The client holds the extra headers of an api responses model.
+		ExtraHeaders map[string]string `json:",omitempty"`
 		// The priced wrapper holds the pricing.
 		Pricing *sessionfs.ModelPricing
 		// The runner's model settings hold the prompt cache key.
@@ -1356,6 +1362,7 @@ func fingerprintRunner(config sessionfs.SessionConfig, apiKey string) string {
 		ProviderNetwork:  config.ProviderNetwork,
 		API:              config.Model.API,
 		ProtocolSettings: config.Model.ProtocolSettings,
+		ExtraHeaders:     config.Model.ExtraHeaders,
 		Pricing:          config.Model.Pricing,
 	}
 	keyHash := sha256.Sum256([]byte(apiKey))

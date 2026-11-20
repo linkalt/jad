@@ -113,6 +113,7 @@ var ownModelSet = ownKeyRule{kind: "object", keys: map[string]ownKeyRule{
 }, refused: map[string]string{
 	"base_url": refusedEndpoint, "api_key_env": refusedEndpoint, "provider": refusedEndpoint, "api": refusedEndpoint,
 	"model": refusedEndpoint, "auth_mode": refusedEndpoint, "oauth_auth_file": refusedEndpoint,
+	"extra_headers": refusedHeaders,
 }}
 
 // check applies the rule to the value at (a dotted name such as set.request.store).

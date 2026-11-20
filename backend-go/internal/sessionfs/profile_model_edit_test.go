@@ -122,6 +122,7 @@ func TestProfileEditRefusesOwnModelsThatBreakTheRules(t *testing.T) {
 		"provider":           {"openai/fast", `{"based_on":"global:openai/default","set":{"provider":"anthropic"}}`, "set.provider cannot be changed"},
 		"store":              {"openai/fast", `{"based_on":"global:openai/default","set":{"request":{"store":true}}}`, "set.request.store cannot be changed"},
 		"extra_headers":      {"openai/fast", `{"based_on":"global:openai/default","set":{"chat_completions":{"extra_headers":{"a":"b"}}}}`, "extra_headers cannot be changed"},
+		"top extra_headers":  {"openai/fast", `{"based_on":"global:openai/default","set":{"extra_headers":{"a":"b"}}}`, "set.extra_headers cannot be changed"},
 		"unknown set key":    {"openai/fast", `{"based_on":"global:openai/default","set":{"new_key":1}}`, "set.new_key is not one"},
 		"wrong type":         {"openai/fast", `{"based_on":"global:openai/default","set":{"request":{"temperature":"0.2"}}}`, "must be a JSON number"},
 		"top-level key":      {"openai/fast", `{"based_on":"global:openai/default","api_key_env":"K"}`, "api_key_env is not a key of a profile's own model"},
