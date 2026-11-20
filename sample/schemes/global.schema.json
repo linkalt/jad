@@ -46,7 +46,7 @@
     },
     "catalogs": {
       "type": "object",
-      "description": "Folders of the shared catalogs, relative to G. Defaults: models, tools, mcp, remotes, sandbox. Profiles, sessions and state belong to each workspace (W/.jad/profiles, W/.jad/sessions, W/.jad/state); a workspace's private models and tools are W/.jad/models and W/.jad/tools, and a name found in both the global and the workspace folder is an error naming both files.",
+      "description": "Folders of the shared catalogs, relative to G. Defaults: models, tools, mcp, remotes, sandbox, cache. Profiles, sessions and state belong to each workspace (W/.jad/profiles, W/.jad/sessions, W/.jad/state); a workspace's private models and tools are W/.jad/models and W/.jad/tools, and a name found in both the global and the workspace folder is an error naming both files.",
       "properties": {
         "models": {
           "type": "string",
@@ -68,6 +68,11 @@
           "type": "string",
           "pattern": "\\S",
           "description": "Folder of the sandbox templates, flat files <name>.json that a sandbox value names as \"<name>\" (no category level; sandbox.schema.json). An absolute path (or ~/...) or a path relative to G. The folder is read-only in every bwrap and seatbelt sandbox, so a sandboxed call cannot edit the template of its next run. A .json file here whose name is not an identifier (letters, digits, '-', '_', '.') is left out with a warning, never read, and jad check names it."
+        },
+        "cache": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Folder of the cache profiles, flat files <name>.json that the cache_profile key of a model file names (no category level; cache-profile.schema.json). An absolute path (or ~/...) or a path relative to G; default cache. standard.json and disabled.json are refused: standard and disabled are built-in profiles that need no file, so the folder may be absent. The folder is read-only in every bwrap and seatbelt sandbox, so a sandboxed call cannot change the caching of its next run. A .json file here whose name is not an identifier (letters, digits, '-', '_', '.') is left out with a warning, never read, and jad check names it."
         }
       },
       "additionalProperties": false

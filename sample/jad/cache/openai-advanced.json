@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "description": "OpenAI gpt-5.6+ 4-breakpoint explicit caching",
+  "mode": "advanced",
+  "provider": "openai",
+  "ttl": "30m",
+  "breakpoints": {
+    "system": { "enabled": true, "ttl": "12h" },
+    "compaction_cache": { "enabled": true, "ttl": "12h" },
+    "last_turn": { "enabled": true, "every": 1, "ttl": "30m" },
+    "last_step": { "enabled": true, "every": 1, "ttl": "30m" }
+  }
+}

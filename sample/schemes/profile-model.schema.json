@@ -17,14 +17,14 @@
     },
     "set": {
       "type": "object",
-      "description": "The model keys this model changes. name, efforts and prompt_cache_key replace the base's value; request, anthropic and chat_completions are merged into the base's object key by key, objects recursively, so a key not named keeps the base's value and none can be removed. base_url, api_key_env, provider, api, model, auth_mode, oauth_auth_file and extra_headers are refused, also under profile_self_edit full (the own model still sends its base model's extra_headers); so is every key not listed here, pricing and hosted_tools included.",
+      "description": "The model keys this model changes. name, efforts and prompt_cache_key replace the base's value; request, anthropic and chat_completions are merged into the base's object key by key, objects recursively, so a key not named keeps the base's value and none can be removed. base_url, api_key_env, provider, api, model, auth_mode, oauth_auth_file, extra_headers and cache_profile are refused, also under profile_self_edit full (the own model still sends its base model's extra_headers and uses its base's cache_profile); so is every key not listed here, pricing and hosted_tools included.",
       "properties": {
         "name": {
           "type": "string"
         },
         "request": {
           "type": "object",
-          "description": "Merged into the base's request key by key; a key not named keeps the base's value. Refused by name: model, input, instructions, stream and tools (the runner sets them), service_tier (changes the price the budget does not count), store and background (keep data at the provider), previous_response_id, conversation and prompt (pull in other account content), metadata, user and safety_identifier (change attribution) and prompt_cache_key (use the top-level key).",
+          "description": "Merged into the base's request key by key; a key not named keeps the base's value. Refused by name: model, input, instructions, stream and tools (the runner sets them), service_tier (changes the price the budget does not count), store and background (keep data at the provider), previous_response_id, conversation and prompt (pull in other account content), metadata, user and safety_identifier (change attribution) prompt_cache_key (use the top-level key) and prompt_cache_options (the cache profile of the base manages it).",
           "properties": {
             "reasoning": {
               "type": "object",

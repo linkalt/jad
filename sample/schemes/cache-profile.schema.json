@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cache-profile.schema.json",
+  "title": "Jad cache profile",
+  "description": "One prompt-cache profile, <catalogs.cache>/<name>.json (default G/cache), named \"<name>\" by the cache_profile key of a model file (model.schema.json). The names \"standard\" (the default when a model omits cache_profile) and \"disabled\" are built in and always available without a file; a file named standard.json or disabled.json is refused. The folder holds flat files (no category level) and is read-only in every bwrap and seatbelt sandbox, so a sandboxed call cannot change the caching of its next run. Editing or deleting a profile reloads the sessions whose model uses it; a profile still named by a model cannot be deleted. mode disabled sends no cache setting; mode standard lets the provider cache on its own (OpenAI Responses: implicit prompt_cache_options; Anthropic Messages: a top-level automatic cache_control; Chat Completions: nothing); mode advanced places up to four breakpoints (system, compaction_cache, last_turn, last_step) at layout-aware positions of the request and needs provider. A profile for a provider that does not serve the model's api, or a model that also sets request.prompt_cache_options or an Anthropic extra_body.cache_control (allowed only with cache_profile \"disabled\"), fails to load.",
+  "type": "object",
+  "required": ["mode"],
+  "properties": {
+    "schema_version": {"const": 1, "description": "1 when given."},
+    "description": {"type": "string", "description": "What the profile is for; never sent to the provider."},
+    "mode": {
+      "enum": ["disabled", "standard", "advanced"],
+      "description": "disabled: no cache setting is sent (provider, ttl and breakpoints are refused). standard: the provider's automatic caching, with the optional provider and ttl (breakpoints is refused). advanced: explicit breakpoints; provider is required. Caveat for api anthropic_messages: standard is a top-level automatic cache_control, which marks the last cacheable block, and the state context jad appends after the conversation (task list, records, processes, notes) changes every round, so the entry written at round n is not read at round n+1. A multi-turn agent run with state context should use an advanced profile (for example anthropic-5m or anthropic-1h) that places the breakpoints on the stable prefix and on the conversation."
+    },
+    "provider": {
+      "enum": ["openai", "anthropic"],
+      "description": "The Cache Manager plugin: openai serves api responses, anthropic serves api anthropic_messages. Required for advanced, optional for standard (omitted: the plugin of the model's api), refused for disabled. A model whose api the provider does not serve is refused when the model loads."
+    },
+    "ttl": {
+      "enum": ["30m", "12h", "5m", "1h"],
+      "description": "Cache lifetime. The provider's plugin narrows it: openai takes 30m (default) or 12h, anthropic takes 5m (default; sent as no ttl) or 1h. Refused for disabled; for advanced it is the lifetime of every breakpoint that sets none."
+    },
+    "breakpoints": {
+      "type": "object",
+      "description": "Advanced only. The four slots in prefix order: system (the system prefix), compaction_cache (the end of the compacted history, when the history has a compaction summary), last_turn (the end of the newest finished user turn) and last_step (the end of the newest finished step of the running turn). A slot not named is enabled with every 1 and the profile's ttl; all four disabled is refused (use mode disabled). A slot's ttl may not be longer than that of an enabled slot before it: a provider expects the longer lifetimes earlier in the prefix. When nothing follows the compacted history, last_turn and last_step place no breakpoint.",
+      "properties": {
+        "system": {"$ref": "#/$defs/slot"},
+        "compaction_cache": {"$ref": "#/$defs/slot"},
+        "last_turn": {"$ref": "#/$defs/strided_slot"},
+        "last_step": {"$ref": "#/$defs/strided_slot"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "disabled"}}, "required": ["mode"]},
+      "then": {"not": {"anyOf": [{"required": ["provider"]}, {"required": ["ttl"]}, {"required": ["breakpoints"]}]}}
+    },
+    {
+      "if": {"properties": {"mode": {"const": "standard"}}, "required": ["mode"]},
+      "then": {"not": {"required": ["breakpoints"]}}
+    },
+    {
+      "if": {"properties": {"mode": {"const": "advanced"}}, "required": ["mode"]},
+      "then": {"required": ["provider"]}
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "slot": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean", "default": true, "description": "false leaves this breakpoint out (a request then carries one marker fewer)."},
+        "ttl": {"enum": ["30m", "12h", "5m", "1h"], "description": "Lifetime of this breakpoint; the profile's ttl when absent. The provider's plugin narrows it like the profile's ttl."}
+      },
+      "additionalProperties": false
+    },
+    "strided_slot": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean", "default": true, "description": "false leaves this breakpoint out."},
+        "ttl": {"enum": ["30m", "12h", "5m", "1h"], "description": "Lifetime of this breakpoint; the profile's ttl when absent. The provider's plugin narrows it like the profile's ttl."},
+        "every": {"type": "integer", "minimum": 1, "maximum": 100, "default": 1, "description": "Stride: the breakpoint moves forward only when the count of finished turns (last_turn) or steps (last_step) reaches a multiple of N, so the marked prefix stays put in between. 1 moves it every time."}
+      },
+      "additionalProperties": false
+    }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "description": "OpenAI gpt-5.6+ 4-breakpoint explicit caching",
+      "mode": "advanced",
+      "provider": "openai",
+      "ttl": "30m",
+      "breakpoints": {
+        "system": {"enabled": true, "ttl": "12h"},
+        "compaction_cache": {"enabled": true, "ttl": "12h"},
+        "last_turn": {"enabled": true, "every": 1, "ttl": "30m"},
+        "last_step": {"enabled": true, "every": 1, "ttl": "30m"}
+      }
+    },
+    {
+      "schema_version": 1,
+      "description": "Anthropic 4-breakpoint caching with 1h stable prefix",
+      "mode": "advanced",
+      "provider": "anthropic",
+      "ttl": "5m",
+      "breakpoints": {
+        "system": {"enabled": true, "ttl": "1h"},
+        "compaction_cache": {"enabled": true, "ttl": "1h"},
+        "last_turn": {"enabled": true, "every": 2, "ttl": "5m"},
+        "last_step": {"enabled": true, "every": 1, "ttl": "5m"}
+      }
+    },
+    {
+      "schema_version": 1,
+      "description": "OpenAI 3-BP caching without compaction breakpoint",
+      "mode": "advanced",
+      "provider": "openai",
+      "ttl": "30m",
+      "breakpoints": {
+        "compaction_cache": {"enabled": false},
+        "last_turn": {"every": 2}
+      }
+    },
+    {
+      "schema_version": 1,
+      "description": "Responses API implicit caching with 12h TTL",
+      "mode": "standard",
+      "provider": "openai",
+      "ttl": "12h"
+    }
+  ]
+}

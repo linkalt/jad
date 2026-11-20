@@ -621,7 +621,7 @@ put to the decider follow.
   selected global file's first `workspaces` entry must load strictly (no skipping to another
   start). No selected start is an error, with legacy migration guidance where applicable.
   Global settings are optional for direct-workspace startup (keys: `schema_version` 2, `server`,
-  `cli`, `workspaces`, `catalogs` of models, tools, mcp, remotes, sandbox, `defaults`, `libraries.tool_definition_paths`); `workspace.json` takes
+  `cli`, `workspaces`, `catalogs` of models, tools, mcp, remotes, sandbox, cache (flat cache profiles, `G/cache`; prompt-cache design in `backend-go/DECISIONS.md`), `defaults`, `libraries.tool_definition_paths`); `workspace.json` takes
   `schema_version` 2, `id`, `label`, `defaults`, `libraries` (folders and, since 4c, `tool_definition_paths`). Unknown keys are refused. Both are read once.
 - One `Root` per served workspace, start first: ID the workspace id, `Directory`
   `W/.jad/sessions`, `GlobalJadRoot` G, its own `Layout` (profiles and state in `W/.jad`, global
@@ -969,11 +969,11 @@ toolsets (3c.3) followed (sections 19 and 21).
   key the own model does not name keeps the base's value (a base's `store: false` stays) and
   none can be removed (null is refused). Nested allow-lists: `request` takes `reasoning`
   (`effort`, `summary`), `max_output_tokens`, `temperature`, `top_p`, `parallel_tool_calls`,
-  `truncation` and `text` (`verbosity` only); `anthropic` takes `default_max_tokens`, `cache`
-  (`automatic`, `tools`, `system`, `history`, `ttl`) and `default_profile.effort_budget`;
+  `truncation` and `text` (`verbosity` only); `anthropic` takes `default_max_tokens`
+  and `default_profile.effort_budget` (`anthropic.cache` moved to cache profiles and is refused);
   `chat_completions` takes `request_timeout_ms` and `system_role`. Refused by name with the
   reason, also under `full`: `base_url`, `api_key_env`, `provider`, `api`, `model`,
-  `auth_mode`, `oauth_auth_file`; in `request` the runner's keys, `service_tier` (price the
+  `auth_mode`, `oauth_auth_file`, `cache_profile` (an own model inherits its base's); in `request` the runner's keys, `prompt_cache_options` (the cache profile manages it), `service_tier` (price the
   budget does not count), `store` and `background` (kept at the provider),
   `previous_response_id`, `conversation`, `prompt` (other account content), `metadata`, `user`,
   `safety_identifier` (attribution) and `prompt_cache_key`; in the adapter blocks `upstream`

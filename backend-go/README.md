@@ -62,13 +62,23 @@ Signing in with a ChatGPT or Claude subscription is not supported: the `openai-a
 
 jad speaks the Responses API. A model whose provider speaks another protocol names it in `api`, and jad translates in its own process: no adapter to start, no port, no second credential hop. The translation sits behind the ordinary Responses client (`internal/inprocess` answers its requests with the translator's handler), so `provider_retry`, the idle timeout, HTTP debug logging (of the real upstream call), tracing and `messages.jsonl` work as for any model. Neither protocol can run `hosted_tools`.
 
-**Claude: `"api": "anthropic_messages"`.** The Anthropic translator (`internal/anthropicadapter`), run in process. `base_url` is the Anthropic API root (default `https://api.anthropic.com`), `api_key_env` defaults to `ANTHROPIC_API_KEY`, and the optional `anthropic` object takes the adapter's own config keys (thinking and effort per model, prompt caching, `stream_retry`, `extra_body`, `log`, ...), except `listen`, `caller_token_env` and `upstream.base_url`. Example: `sample/jad/models/cheap/haiku.json`. The adapter's behaviour and limits are in `internal/anthropicadapter/README.md`. The standalone `anthropic-adapter` command was removed (see `DECISIONS.md`).
+**Claude: `"api": "anthropic_messages"`.** The Anthropic translator (`internal/anthropicadapter`), run in process. `base_url` is the Anthropic API root (default `https://api.anthropic.com`), `api_key_env` defaults to `ANTHROPIC_API_KEY`, and the optional `anthropic` object takes the adapter's own config keys (thinking and effort per model, `stream_retry`, `extra_body`, `log`, ...), except `listen`, `caller_token_env` and `upstream.base_url`. Prompt caching is set by the model's `cache_profile` (below), not here. Example: `sample/jad/models/cheap/haiku.json`. The adapter's behaviour and limits are in `internal/anthropicadapter/README.md`. The standalone `anthropic-adapter` command was removed (see `DECISIONS.md`).
 
 ```json
 {"schema_version": 1, "api": "anthropic_messages", "model": "claude-sonnet-5-5",
  "request": {"max_output_tokens": 16384, "reasoning": {"effort": "high"}},
- "anthropic": {"cache": {"system": true, "history": true},
-               "default_profile": {"thinking": "adaptive", "display": "summarized", "fixed_sampling": true}}}
+ "cache_profile": "anthropic-5m",
+ "anthropic": {"default_profile": {"thinking": "adaptive", "display": "summarized", "fixed_sampling": true}}}
 ```
 
 **OpenAI-compatible servers: `"api": "chat_completions"`.** `internal/chatadapter` calls `{base_url}/chat/completions` (vLLM, Ollama, llama.cpp, LM Studio, DeepSeek, Groq, gateways) and streams the answer back as Responses events. Function tools, tool rounds, images and files in user messages, reasoning text (`reasoning_content` or `reasoning` deltas become a reasoning item), structured output (`text.format`) and usage are translated. The optional `chat_completions` object sets `max_tokens_field`, `include_usage`, `system_role`, `reasoning_fields`, `echo_reasoning_field`, `missing_tool_result_text`, `request_timeout_ms`, `max_event_bytes`, `max_request_bytes`, `extra_headers` and `extra_body`; the schema has their defaults. Example: `sample/model-chat-completions.json` (Ollama).
+
+## Prompt caching: `cache_profile` in `model.json`
+
+Prompt caching is a model-level setting handled by the cache manager (`internal/promptcache`), between the session core and the HTTP client. `model.json` takes one optional string, `cache_profile`:
+
+- **Omitted or `"standard"`** (built in): `api: responses` sends `prompt_cache_options: {"mode": "implicit"}`, `api: anthropic_messages` sends a top-level automatic `cache_control` (an agent with state context should prefer an advanced profile, see `internal/anthropicadapter/README.md`), `api: chat_completions` sends nothing.
+- **`"disabled"`** (built in): jad sends no cache setting. A model that sets `request.prompt_cache_options` or an Anthropic `extra_body.cache_control` by hand needs this; with any other profile it fails to load, because the profile would manage the same setting.
+- **A name**: the file `<catalogs.cache>/<name>.json` (default `G/cache/`, flat files, read-only in every sandbox; schema `sample/schemes/cache-profile.schema.json`, samples `sample/jad/cache/`). `mode: advanced` places up to four breakpoints (`system`, `compaction_cache`, `last_turn`, `last_step`) with their own TTLs and strides. `standard.json` and `disabled.json` are refused. A profile's own model inherits its base's `cache_profile`.
+
+`anthropic.cache` and `anthropicadapter.EmbeddedCacheDefault` were removed. A model file that still has `anthropic.cache` fails to load with a message that says what to do; a model on an older or non-OpenAI Responses server that refuses `prompt_cache_options` sets `"cache_profile": "disabled"`. Cache profiles are managed through `/api/catalog/cache` and `jad check` covers the folder; editing a profile reloads the sessions that use it.

@@ -51,8 +51,6 @@ Schema: `sample/schemes/anthropic-adapter.schema.json`. A standalone-format test
 | `strip_schema_keywords` | `oneOf`, `allOf`, `anyOf` | Removed from the **top level** of every tool's `input_schema`, because Anthropic answers 400 `input_schema does not support oneOf, allOf, or anyOf at the top level`. The harness's `fetch`, `task`, `memory` and `process` tools use them. Nested schemas are not touched, and a schema with none of them is sent byte for byte. The caller still validates each call against its full schema; the model no longer sees the "one of these fields is required" rule. Each removal is listed in `X-Adapter-Ignored-Fields` as `tools.<name>.<keyword>`. `[]` sends schemas unchanged. |
 | `unsupported_fields` | `ignore` | `ignore` drops a field with no Anthropic equivalent and lists it in the `X-Adapter-Ignored-Fields` response header; `reject` answers 400. |
 | `synthesize_missing_tool_results` | `true` | Answers a `function_call` that has no output with an error `tool_result`. |
-| `cache.automatic` / `tools` / `system` / `history` | all `false` | Prompt-caching breakpoints, see below. |
-| `cache.ttl` | `""` | `""` (5 minutes) or `"1h"`. |
 | `default_profile`, `models[]` | thinking `none` | Per-model rules, see below. |
 
 ### Model profiles
@@ -69,17 +67,19 @@ Which thinking parameters a Claude model accepts differs per model, and changes 
 | `mid_conversation_system` | Send later system and developer messages as `role: system` instead of folding them into a user message. |
 | `fixed_sampling` | The model rejects non-default `temperature`, `top_p` and `top_k` on every request, thinking or not (and `temperature` together with `top_p`). When `true`, `temperature` and `top_p` are omitted and listed in `X-Adapter-Ignored-Fields`. Default `false`. The sample sets it for Sonnet 5, the 5.x families and Opus 4.8. Opus 4.7 is on the documentation's list too, but the sample has no separate profile for it (it shares the 4.6 one), so set it there yourself if you use it. |
 | `structured_output` | `native` (default) sends a `text.format` of type `json_schema` as `output_config.format` `{"type":"json_schema","schema":...}`; `name`, `description` and `strict` have no Anthropic equivalent and are dropped (the schema is always enforced). `unsupported` is for models without structured outputs: the `text` field then goes through `unsupported_fields`. The sample sets `unsupported` on `default_profile`, which serves model names no profile matches. |
-| `extra_body` | Top-level fields merged last into the `/v1/messages` body of requests this profile serves (`models[]` entry or `default_profile`; no global one, since models differ in what they accept). Values are sent as written: `metadata`, `top_k`, `stop_sequences`, `service_tier`, `cache_control` `{"type":"ephemeral","ttl":"1h"}`. Fields the adapter builds from the client request are refused at load, and so is `cache_control` when `cache.automatic` is on. Default `{}`. |
+| `extra_body` | Top-level fields merged last into the `/v1/messages` body of requests this profile serves (`models[]` entry or `default_profile`; no global one, since models differ in what they accept). Values are sent as written: `metadata`, `top_k`, `stop_sequences`, `service_tier`, `cache_control` `{"type":"ephemeral","ttl":"1h"}`. Fields the adapter builds from the client request are refused at load. In a jad model file a `cache_control` here is accepted only with `"cache_profile": "disabled"`, because any other cache profile sets the cache markers itself (see Prompt caching). Default `{}`. |
 
 `testdata/adapter.json` encodes the per-model table as read from the Anthropic documentation on the day it was written. A test checks that it loads, validates against the schema, and gives each family the profile it names, but **the table itself has not been checked against the live API**. Check it against the current documentation before relying on it.
 
 ### Prompt caching
 
-All off by default. A cache write costs 1.25x (5 minutes) or 2x (1 hour) the input price, so caching pays only when the same prefix is reused within the TTL. Anthropic allows four breakpoints per request; the four switches use at most four.
+The adapter has no cache keys of its own. Since T-041 the markers come from the cache manager (`internal/promptcache`): the model file's `cache_profile` (a built-in `standard` or `disabled`, or a file in `catalogs.cache`; see `sample/schemes/cache-profile.schema.json`) is turned into a plan that the runner puts on the request context, and the adapter places the markers the plan names. `anthropic.cache` was removed: a model file that still has it fails to load with the migration text, and `ParseEmbeddedConfig` no longer turns caching on by default. A request without a plan (the adapter used directly, or `cache_profile: disabled`) carries no marker.
 
-- `automatic` sends the top-level `cache_control`, which marks the last cacheable block of the request.
-- `tools` marks the last tool definition. `system` marks the last system block, and the cached prefix then covers the tools too.
-- `history` marks the last block that comes from a real conversation item, **skipping system or developer text that follows it**. The agent backends append changing state context at the end of every request. `automatic` would put its breakpoint on that text, which differs on every request, and never hit. Use `history` for these backends.
+A cache write costs 1.25x (5 minutes) or 2x (1 hour) the input price, so caching pays only when the same prefix is reused within the TTL. Anthropic allows four breakpoints per request.
+
+- **`standard`** sends the top-level `cache_control`, which marks the last cacheable block of the request. The agent backends append changing state context at the end of every request, so that breakpoint can land on text that differs on every request and never hit. Use an `advanced` profile for these backends.
+- **`advanced`** (`provider: anthropic`) places up to four breakpoints, each with its own TTL (`5m` or `1h`): `system` marks the last system block (the cached prefix then covers the tools too; the last tool when there is no system block), `compaction_cache` the end of the compacted history, `last_turn` the end of the newest finished turn and `last_step` the newest finished step of the running turn. Only blocks that come from a real conversation item carry a marker, so system or developer text that follows the conversation is skipped. Two breakpoints that land on one block share one marker with the longer TTL. `sample/jad/cache/anthropic-5m.json` is a profile for `sample/jad/models/cheap/haiku.json`.
+- **`disabled`** sends no marker.
 
 ## What is translated
 
