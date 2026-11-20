@@ -217,7 +217,7 @@ func hostedToolsModel(t *testing.T, extra string) (Model, error) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return loadModel(path, "", "")
+	return loadModel(path, "", "", cacheEnv{})
 }
 
 func TestLoadModelReadsHostedTools(t *testing.T) {

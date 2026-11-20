@@ -364,7 +364,7 @@ func validateCatalogFile(layout Layout, roots []Root, kind CatalogKind, path str
 	case CatalogProfiles:
 		return validateProfileFile(layout, path, data)
 	case CatalogModels:
-		return validateModelFile(path, data)
+		return validateModelFile(layout, path, data)
 	case CatalogToolsets:
 		return validateToolsetFile(layout, roots, path, data)
 	case CatalogMCP:
@@ -382,13 +382,14 @@ func validateCatalogFile(layout Layout, roots []Root, kind CatalogKind, path str
 }
 
 // validateModelFile applies the rules the loader applies to a model file read as a whole
-// model: based_on is refused (loadModel).
-func validateModelFile(path string, data []byte) error {
+// model: based_on is refused (loadModel), and a custom cache_profile is read from the layout's
+// cache folder and judged against the model.
+func validateModelFile(layout Layout, path string, data []byte) error {
 	fields, err := parseSessionObject(path, data)
 	if err != nil {
 		return err
 	}
-	_, err = modelFromFields(fields, path, "", "")
+	_, err = modelFromFields(fields, path, "", "", cacheEnv{Dir: layout.Cache})
 	return err
 }
 

@@ -78,7 +78,7 @@ func TestOwnModelIsComposedFromItsBaseForItsProfileOnly(t *testing.T) {
 	}
 
 	// Read as a whole model by any other way, the own file fails.
-	if _, err := loadModel(o.own, "", ""); err == nil || !strings.Contains(err.Error(), "based_on is a key of a profile's own model") {
+	if _, err := loadModel(o.own, "", "", cacheEnv{}); err == nil || !strings.Contains(err.Error(), "based_on is a key of a profile's own model") {
 		t.Fatalf("plain load of an own file = %v", err)
 	}
 	// A changed based_on is not followed by a session loaded before.
@@ -259,7 +259,7 @@ func TestSubAgentModelChoiceLeavesOutOwnModels(t *testing.T) {
 // A shared model file that sets based_on is refused: only own model files take it.
 func TestSharedModelFileCannotSetBasedOn(t *testing.T) {
 	stray := []byte(`{"provider":"openai","model":"m","based_on":"global:openai/default"}`)
-	if err := validateModelFile("/g/m.json", stray); err == nil || !strings.Contains(err.Error(), "based_on") {
+	if err := validateModelFile(Layout{}, "/g/m.json", stray); err == nil || !strings.Contains(err.Error(), "based_on") {
 		t.Fatalf("shared file with based_on = %v", err)
 	}
 
@@ -479,17 +479,16 @@ func TestOwnModelRequestIsMergedIntoTheBase(t *testing.T) {
 // model does not set stays as the base had it. What could replace the credential, pass any
 // field to the provider or write the key into a log is refused (decider 3c.1b).
 func TestOwnModelAdapterBlocksAreMergedIntoTheBase(t *testing.T) {
-	anthropicBase := `{"provider":"anthropic","api":"anthropic_messages","api_key_env":"FIXTURE_KEY","model":"claude-test","anthropic":{"upstream":{"auth_header":"x-api-key"},"default_max_tokens":1000,"cache":{"system":true,"history":true},"default_profile":{"thinking":"adaptive","effort_budget":{"low":2000,"high":8000}}}}`
-	model, warning := ownComposed(t, anthropicBase, `{"based_on":"global:openai/default","set":{"anthropic":{"default_max_tokens":2000,"cache":{"history":false,"ttl":"1h"},"default_profile":{"effort_budget":{"high":16000}}}}}`)
+	anthropicBase := `{"provider":"anthropic","api":"anthropic_messages","api_key_env":"FIXTURE_KEY","model":"claude-test","anthropic":{"upstream":{"auth_header":"x-api-key"},"default_max_tokens":1000,"default_profile":{"thinking":"adaptive","effort_budget":{"low":2000,"high":8000}}}}`
+	model, warning := ownComposed(t, anthropicBase, `{"based_on":"global:openai/default","set":{"anthropic":{"default_max_tokens":2000,"default_profile":{"effort_budget":{"high":16000}}}}}`)
 	if warning != "" {
 		t.Fatal(warning)
 	}
 	block := jsonObject(t, model.ProtocolSettings)
-	cache, _ := block["cache"].(map[string]any)
 	profile, _ := block["default_profile"].(map[string]any)
 	budget, _ := profile["effort_budget"].(map[string]any)
 	upstream, _ := block["upstream"].(map[string]any)
-	if model.API != APIAnthropicMessages || block["default_max_tokens"] != float64(2000) || cache["system"] != true || cache["history"] != false || cache["ttl"] != "1h" ||
+	if model.API != APIAnthropicMessages || block["default_max_tokens"] != float64(2000) ||
 		profile["thinking"] != "adaptive" || budget["low"] != float64(2000) || budget["high"] != float64(16000) || upstream["auth_header"] != "x-api-key" {
 		t.Fatalf("api = %q anthropic = %s", model.API, model.ProtocolSettings)
 	}
@@ -527,7 +526,7 @@ func TestOwnModelAdapterBlocksAreMergedIntoTheBase(t *testing.T) {
 		"anthropic.default_profile.extra_body":              {anthropicBase, `{"anthropic":{"default_profile":{"extra_body":{"a":1}}}}`},
 		"anthropic.default_profile.thinking":                {anthropicBase, `{"anthropic":{"default_profile":{"thinking":"off"}}}`},
 		"anthropic.max_request_bytes":                       {anthropicBase, `{"anthropic":{"max_request_bytes":1}}`},
-		"anthropic.cache.later":                             {anthropicBase, `{"anthropic":{"cache":{"later":true}}}`},
+		"anthropic.cache":                                   {anthropicBase, `{"anthropic":{"cache":{"system":true}}}`},
 		"chat_completions.extra_headers":                    {chatBase, `{"chat_completions":{"extra_headers":{"Authorization":"Bearer x"}}}`},
 		"chat_completions.extra_body":                       {chatBase, `{"chat_completions":{"extra_body":{"models":["a","b"]}}}`},
 		"chat_completions.max_tokens_field":                 {chatBase, `{"chat_completions":{"max_tokens_field":"x"}}`},
@@ -545,7 +544,7 @@ func TestOwnModelAdapterBlocksAreMergedIntoTheBase(t *testing.T) {
 			if warning == "" || !strings.Contains(warning, "set."+at+" ") {
 				t.Fatalf("%s is not refused: %q", name, warning)
 			}
-			byName := strings.Contains(at, "upstream") || strings.Contains(at, "log") || strings.HasSuffix(at, "models") || strings.HasSuffix(at, "extra_headers") || strings.HasSuffix(at, "extra_body")
+			byName := strings.Contains(at, "upstream") || strings.Contains(at, "log") || strings.HasSuffix(at, "models") || strings.HasSuffix(at, "extra_headers") || strings.HasSuffix(at, "extra_body") || strings.HasSuffix(at, ".cache")
 			if byName != strings.Contains(warning, "cannot be changed by a profile's own model") {
 				t.Fatalf("%s: refused by name %v, warning %q", name, byName, warning)
 			}

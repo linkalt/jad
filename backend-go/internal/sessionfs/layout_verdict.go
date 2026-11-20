@@ -369,10 +369,12 @@ func (v *profileVerdict) selectionFault(requested string) error {
 	return err
 }
 
-// modelFileProblem is nil when the file at path passes the model rules, read as a whole model.
-func modelFileProblem(path string) error {
-	_, err := loadModel(path, "", "")
-	return err
+// modelFileProblem is nil when the file at path passes the model rules, read as a whole model;
+// env resolves its cache_profile. cacheFile is the custom cache profile file the model names,
+// also when the model fails ("" for a built-in or a file that cannot be read).
+func modelFileProblem(path string, env cacheEnv) (cacheFile string, err error) {
+	model, err := loadModel(path, "", "", env)
+	return model.CacheProfilePath, err
 }
 
 // skippedNotes returns one warning per profile left out of the session. A profile that

@@ -836,12 +836,12 @@ func sessionVersion(config sessionfs.SessionConfig) string {
 		fileStamp(config.StoragePaths.RunErrorCache),
 		fmt.Sprint(config.BackupTurns),
 		fileStamp(config.SettingPath),
-		fileStamps(config.ModelSourceFiles(config.ModelPath)),
+		fileStamps(config.ModelETagFiles(config.ModelPath)),
 		// The profile's entity tag is in the body, so an edit of the profile changes the version.
 		fileStamp(config.ProfilePath),
 	}
 	for _, id := range config.Models {
-		parts = append(parts, fileStamps(config.ModelSourceFiles(config.ModelPaths[id])))
+		parts = append(parts, fileStamps(config.ModelETagFiles(config.ModelPaths[id])))
 	}
 	return makeETag(strings.Join(parts, "|"))
 }

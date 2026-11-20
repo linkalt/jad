@@ -193,7 +193,8 @@ func readCacheModel(entry catalog.Entry, profile string) (cacheModel, bool) {
 		return cacheModel{}, false
 	}
 	var named string
-	if json.Unmarshal(fields["cache_profile"], &named) != nil || named != profile {
+	// Trimmed as the model loader reads it (stringField).
+	if json.Unmarshal(fields["cache_profile"], &named) != nil || strings.TrimSpace(named) != profile {
 		return cacheModel{}, false
 	}
 	model := cacheModel{id: entry.ID(), request: json.RawMessage(`{}`)}

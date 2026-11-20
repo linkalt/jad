@@ -52,6 +52,10 @@ const (
 	refusedUpstream    = "it holds the endpoint, the auth header, the beta flags and extra headers"
 	refusedLog         = "its headers and body bytes could write the key into a log file"
 	refusedModels      = "per-model profiles carry extra_body and match other models"
+	// The cache profile of the base is the model's prompt-cache strategy (catalogs.cache).
+	refusedCacheProfile = "the base model's cache_profile chooses the cache strategy; an own model inherits it"
+	refusedCacheOptions = "the cache profile of the base model manages it"
+	refusedMovedCache   = "moved to cache profiles (catalogs.cache); an own model inherits its base's cache_profile"
 )
 
 // ownKeyRule is what one value of an own model's set may hold (decider 3c.1b): a JSON kind
@@ -95,17 +99,15 @@ var ownModelSet = ownKeyRule{kind: "object", keys: map[string]ownKeyRule{
 		"store":        refusedStorage, "background": refusedStorage,
 		"previous_response_id": refusedAccount, "conversation": refusedAccount, "prompt": refusedAccount,
 		"metadata": refusedAttribution, "user": refusedAttribution, "safety_identifier": refusedAttribution,
-		"prompt_cache_key": refusedCacheKey,
+		"prompt_cache_key":     refusedCacheKey,
+		"prompt_cache_options": refusedCacheOptions,
 	}},
 	"anthropic": {kind: "object", keys: map[string]ownKeyRule{
 		"default_max_tokens": ownInteger,
-		"cache": {kind: "object", keys: map[string]ownKeyRule{
-			"automatic": ownBoolean, "tools": ownBoolean, "system": ownBoolean, "history": ownBoolean, "ttl": ownString,
-		}},
 		"default_profile": {kind: "object", keys: map[string]ownKeyRule{
 			"effort_budget": {kind: "object", values: &ownInteger},
 		}, refused: map[string]string{"extra_body": refusedBody}},
-	}, refused: map[string]string{"upstream": refusedUpstream, "log": refusedLog, "models": refusedModels, "extra_headers": refusedHeaders, "extra_body": refusedBody}},
+	}, refused: map[string]string{"upstream": refusedUpstream, "log": refusedLog, "models": refusedModels, "extra_headers": refusedHeaders, "extra_body": refusedBody, "cache": refusedMovedCache}},
 	"chat_completions": {kind: "object", keys: map[string]ownKeyRule{
 		"request_timeout_ms": ownInteger,
 		"system_role":        ownString,
@@ -114,6 +116,7 @@ var ownModelSet = ownKeyRule{kind: "object", keys: map[string]ownKeyRule{
 	"base_url": refusedEndpoint, "api_key_env": refusedEndpoint, "provider": refusedEndpoint, "api": refusedEndpoint,
 	"model": refusedEndpoint, "auth_mode": refusedEndpoint, "oauth_auth_file": refusedEndpoint,
 	"extra_headers": refusedHeaders,
+	"cache_profile": refusedCacheProfile,
 }}
 
 // check applies the rule to the value at (a dotted name such as set.request.store).
@@ -270,7 +273,8 @@ func ownModelFields(path string, base ModelBase) (map[string]json.RawMessage, er
 	if _, own := fields["based_on"]; own {
 		return nil, configError("%s: its base %s (%s) sets based_on, so it is not a whole model file", path, base.BasedOn, base.Path)
 	}
-	if _, err := modelFromFields(fields, base.Path, "", ""); err != nil {
+	// The cache profile is judged with the composed fields (loadModelOf), here only its name.
+	if _, err := modelFromFields(fields, base.Path, "", "", cacheEnv{Skip: true}); err != nil {
 		// A base that fails the model rules is not repaired by an own model's set.
 		return nil, configError("%s: its base %s: %v", path, base.BasedOn, err)
 	}
@@ -282,17 +286,18 @@ func ownModelFields(path string, base ModelBase) (map[string]json.RawMessage, er
 
 // loadModelOf is loadModel for a model that may be one of a profile's own: a file in bases is
 // composed from its base. A file outside bases is read as a whole model, so an own model file
-// reached by any other way fails (modelFromFields refuses based_on).
-func loadModelOf(path string, bases map[string]ModelBase, promptRole, promptText string) (Model, error) {
+// reached by any other way fails (modelFromFields refuses based_on). env resolves the model's
+// cache_profile (modelFromFields).
+func loadModelOf(path string, bases map[string]ModelBase, promptRole, promptText string, env cacheEnv) (Model, error) {
 	base, own := bases[path]
 	if !own {
-		return loadModel(path, promptRole, promptText)
+		return loadModel(path, promptRole, promptText, env)
 	}
 	fields, err := ownModelFields(path, base)
 	if err != nil {
 		return Model{}, ownModelError(err)
 	}
-	model, err := modelFromFields(fields, path, promptRole, promptText)
+	model, err := modelFromFields(fields, path, promptRole, promptText, env)
 	return model, ownModelError(err)
 }
 
@@ -308,6 +313,8 @@ type ownModels struct {
 	ids map[string]string
 	// notes are warnings about own model files left out for their names or a link.
 	notes []string
+	// cache is where the models' custom cache profiles are read (the layout's cache folder).
+	cache cacheEnv
 }
 
 // profileModels is the model catalog the profile id loads with: in the workspace layout the
@@ -320,7 +327,7 @@ func (l Layout) profileModels(scans *CatalogScans, id string) (ownModels, error)
 		return ownModels{}, err
 	}
 	shared := catalog.MergeScopes("model", scopes...)
-	own := ownModels{catalog: shared}
+	own := ownModels{catalog: shared, cache: cacheEnv{Dir: l.Cache}}
 	if l.Workspace == "" || l.ProfileOwnDir(id) == "" {
 		return own, nil
 	}
@@ -429,20 +436,35 @@ func (o ownModels) own(path string) bool {
 
 // problem is nil when the model file at path, own or shared, passes the model rules.
 func (o ownModels) problem(path string) error {
-	if err, failed := o.faults[path]; failed {
-		return err
-	}
-	_, err := loadModelOf(path, o.bases, "", "")
+	_, err := o.cacheProblem(path)
 	return err
+}
+
+// cacheProblem is problem with the custom cache profile file the model names, which is
+// returned also when the model fails, for its profile or anything else ("" when the model
+// names a built-in or cannot be read).
+func (o ownModels) cacheProblem(path string) (string, error) {
+	if err, failed := o.faults[path]; failed {
+		return "", err
+	}
+	model, err := loadModelOf(path, o.bases, "", "", o.cache)
+	return model.CacheProfilePath, err
 }
 
 // check is badModelsOf's check of one listed model: own files are judged composed with
 // their base, once per memo like shared ones.
 func (o ownModels) check(scans *CatalogScans, path string) error {
+	_, err := o.checked(scans, path)
+	return err
+}
+
+// checked is check with the custom cache profile file the model names (cacheProblem), kept in
+// the memo with the verdict so the load can stamp it.
+func (o ownModels) checked(scans *CatalogScans, path string) (string, error) {
 	if o.own(path) {
-		return scans.check("own model", path, o.problem)
+		return scans.checkAux("own model", path, o.cacheProblem)
 	}
-	return scans.check("model", path, modelFileProblem)
+	return scans.checkAux("model", path, func(path string) (string, error) { return modelFileProblem(path, o.cache) })
 }
 
 // effort refuses an effort the model at path does not offer; an empty effort is not checked.
@@ -495,6 +517,16 @@ func (c SessionConfig) ModelSourceFiles(path string) []string {
 		return []string{path, base.Path}
 	}
 	return []string{path}
+}
+
+// ModelETagFiles are the files the version of a session depends on for the model at path:
+// its source files (ModelSourceFiles) and the custom cache profile file it names, if any.
+func (c SessionConfig) ModelETagFiles(path string) []string {
+	files := c.ModelSourceFiles(path)
+	if cache, found := c.ModelCachePaths[path]; found {
+		files = append(files, cache)
+	}
+	return files
 }
 
 // basedOn is the reference of the first own model (by file) based on the model file at path,

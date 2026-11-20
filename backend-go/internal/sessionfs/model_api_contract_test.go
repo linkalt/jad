@@ -14,7 +14,7 @@ func loadContractModel(t *testing.T, body string) (Model, string, error) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	model, err := loadModel(path, "", "")
+	model, err := loadModel(path, "", "", cacheEnv{})
 	return model, path, err
 }
 

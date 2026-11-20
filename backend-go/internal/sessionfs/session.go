@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"jad/backend-go/internal/openaiapi"
+	"jad/backend-go/internal/promptcache"
 	"jad/backend-go/internal/providerprotocol"
 )
 
@@ -118,6 +119,14 @@ type Model struct {
 	// (for example HTTP-Referer for a gateway); nil when absent, null or empty. The
 	// translated apis keep theirs in their own settings object.
 	ExtraHeaders map[string]string
+	// CacheProfileName is the model's cache_profile: a built-in name (an absent one is
+	// "standard") or a profile file of the cache folder (catalogs.cache).
+	CacheProfileName string
+	// CacheProfilePath is the file of a custom cache profile, <catalogs.cache>/<name>.json;
+	// "" for a built-in.
+	CacheProfilePath string
+	// CacheProfile is the resolved prompt-cache strategy of the model.
+	CacheProfile promptcache.Profile
 }
 
 // Values of a model file's prompt_cache_key.
@@ -242,6 +251,13 @@ type SessionConfig struct {
 	// RemotesDir is the remotes folder of the catalog layout (<name>.json entries of other
 	// JAD servers); empty outside the layout.
 	RemotesDir string
+	// CacheDir is the cache profile folder of the catalog layout (catalogs.cache), where a
+	// model's custom cache_profile is read; empty outside the layout.
+	CacheDir string
+	// ModelCachePaths are the custom cache profile files of the profile's models, by model
+	// file: the file each model names, stamped at load (missing or not) so an edit of it
+	// reloads the session and changes its version (ModelETagFiles).
+	ModelCachePaths map[string]string
 	// RemoteKeys are the session's effective remote keys by binding name (workspace layout):
 	// the key files remote_keys of the workspace, the session and the profile resolved to, the
 	// nearest level that sets any replacing the ones above. They give a binding its credential
@@ -726,7 +742,7 @@ func (c SessionConfig) WithModel() (SessionConfig, error) {
 	if c.ModelPath == "" && c.ModelFault != nil {
 		return SessionConfig{}, c.ModelFault
 	}
-	model, err := loadModelOf(c.ModelPath, c.ModelBases, c.Model.PromptRole, c.Model.PromptText)
+	model, err := loadModelOf(c.ModelPath, c.ModelBases, c.Model.PromptRole, c.Model.PromptText, cacheEnv{Dir: c.CacheDir})
 	if err != nil {
 		return SessionConfig{}, err
 	}
@@ -972,17 +988,19 @@ func normalizeFrontCompaction(raw json.RawMessage, exists bool, path string) (js
 	return encoded, settings, nil
 }
 
-func loadModel(path, promptRole, promptText string) (Model, error) {
+func loadModel(path, promptRole, promptText string, env cacheEnv) (Model, error) {
 	fields, err := readSessionObject(path)
 	if err != nil {
 		return Model{}, err
 	}
-	return modelFromFields(fields, path, promptRole, promptText)
+	return modelFromFields(fields, path, promptRole, promptText, env)
 }
 
 // modelFromFields applies the model file rules to an already decoded file; path only names
-// the file in errors and anchors relative paths.
-func modelFromFields(fields map[string]json.RawMessage, path, promptRole, promptText string) (Model, error) {
+// the file in errors and anchors relative paths. env says where a custom cache_profile is read
+// (cacheEnv); on an error of the cache profile the model returned still names the profile and
+// its file, so the caller can stamp the file.
+func modelFromFields(fields map[string]json.RawMessage, path, promptRole, promptText string, env cacheEnv) (Model, error) {
 	var err error
 	if err := validateSchemaVersion(fields, path); err != nil {
 		return Model{}, err
@@ -1073,6 +1091,22 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 	if err != nil {
 		return Model{}, err
 	}
+	cacheName, err := stringField(fields, "cache_profile", "", path)
+	if err != nil {
+		return Model{}, err
+	}
+	cacheProfile, cachePath, err := resolveCacheProfile(cacheName, env, path)
+	if err == nil && !env.Skip {
+		if err = checkCacheForModel(cacheProfile, api, request, protocolSettings, baseURL, modelName); err != nil {
+			err = configError("%s: %v", path, err)
+		}
+	}
+	if cacheName == "" {
+		cacheName = promptcache.BuiltinStandard
+	}
+	if err != nil {
+		return Model{CacheProfileName: cacheName, CacheProfilePath: cachePath}, err
+	}
 	extraHeaders, err := extraHeadersField(fields, path, api)
 	if err != nil {
 		return Model{}, err
@@ -1092,6 +1126,9 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 		PromptText:       promptText,
 		API:              api,
 		ProtocolSettings: protocolSettings,
+		CacheProfileName: cacheName,
+		CacheProfilePath: cachePath,
+		CacheProfile:     cacheProfile,
 	}, nil
 }
 

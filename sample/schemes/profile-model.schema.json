@@ -79,31 +79,10 @@
         },
         "anthropic": {
           "type": "object",
-          "description": "Merged into the base's anthropic block (api anthropic_messages). upstream, log, models, extra_headers and extra_body are refused.",
+          "description": "Merged into the base's anthropic block (api anthropic_messages). upstream, log, models, extra_headers and extra_body are refused; so is cache, moved to cache profiles (catalogs.cache): an own model inherits its base's cache_profile.",
           "properties": {
             "default_max_tokens": {
               "type": "integer"
-            },
-            "cache": {
-              "type": "object",
-              "properties": {
-                "automatic": {
-                  "type": "boolean"
-                },
-                "tools": {
-                  "type": "boolean"
-                },
-                "system": {
-                  "type": "boolean"
-                },
-                "history": {
-                  "type": "boolean"
-                },
-                "ttl": {
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false
             },
             "default_profile": {
               "type": "object",

@@ -19,10 +19,13 @@ func TestSessionVersionChangesWithEachStampedFile(t *testing.T) {
 	config.StoragePaths.RunErrorCache = directory + "/run-error.json"
 	config.SettingPath = directory + "/setting.json"
 	config.ModelPath = directory + "/model.json"
+	// The custom cache profile files the selected and a listed model name (ModelETagFiles).
+	config.ModelCachePaths = map[string]string{config.ModelPath: directory + "/cache-a.json", config.ModelPaths["one"]: directory + "/cache-b.json"}
 	paths := map[string]string{
 		"transcript": config.MessagesPath, "backup": config.MessagesBackupPath, "usage": config.UsageCachePath,
 		"run-error": config.StoragePaths.RunErrorCache, "setting": config.SettingPath, "model": config.ModelPath,
-		"listed model": config.ModelPaths["one"],
+		"listed model":  config.ModelPaths["one"],
+		"cache profile": config.ModelCachePaths[config.ModelPath], "listed cache profile": config.ModelCachePaths[config.ModelPaths["one"]],
 	}
 	for name, path := range paths {
 		if err := os.WriteFile(path, []byte("a"), 0o600); err != nil {

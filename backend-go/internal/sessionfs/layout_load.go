@@ -189,6 +189,7 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 		}
 	}
 	config.RemotesDir = layout.Remotes
+	config.CacheDir = layout.Cache
 	// A broken key does not stop the session from loading and listing: a run fails with the
 	// named error (WithModel), and the remote tools see no key.
 	config.RemoteKeys, config.RemoteKeyFault = layout.resolveRemoteKeys(session, sessionPath, judged.verdicts[entry.ID()].file, entry.Path)
@@ -213,6 +214,17 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 	}
 	for _, note := range own.notes {
 		built.warn("%s: %s", sessionPath, note)
+	}
+	for _, id := range slices.Sorted(maps.Keys(modelPaths)) {
+		// The custom cache profile a model names: the model's check stamped it (checkAux), and
+		// the session version follows it (ModelETagFiles).
+		path := modelPaths[id]
+		if cacheFile, _ := own.checked(scans, path); cacheFile != "" {
+			if config.ModelCachePaths == nil {
+				config.ModelCachePaths = map[string]string{}
+			}
+			config.ModelCachePaths[path] = cacheFile
+		}
 	}
 	if fault != nil {
 		config.ModelFault, config.ModelPath, config.ReasoningEffort = fault, "", ""

@@ -53,6 +53,10 @@ type templateFolder struct {
 type fileCheck struct {
 	stamp fileStamp
 	err   error
+	// aux is another file the check read for its verdict (checkAux), "" when none, and
+	// auxStamp its stamp, taken when the check had run.
+	aux      string
+	auxStamp fileStamp
 }
 
 type scanKey struct{ kind, dir string }
@@ -241,6 +245,15 @@ func (s *CatalogScans) skippedTemplates(dir string) []catalog.Skipped {
 // check runs a check of the file at path, once per kind and path for the life of the memo,
 // and stamps the file for a recording view like noteFile. A nil scans runs it every time.
 func (s *CatalogScans) check(kind, path string, run func(path string) error) error {
+	_, err := s.checkAux(kind, path, func(path string) (string, error) { return "", run(path) })
+	return err
+}
+
+// checkAux is check for a run that also reads another file the checked one names (aux, such
+// as a model's cache profile), which it returns, missing or not, also with an error. That file
+// is stamped too, once the run is done (it is known only then; a change while the run read
+// it leaves the stamp racy, so never current), and kept in the memo with the verdict.
+func (s *CatalogScans) checkAux(kind, path string, run func(path string) (string, error)) (string, error) {
 	if s == nil {
 		return run(path)
 	}
@@ -249,14 +262,21 @@ func (s *CatalogScans) check(kind, path string, run func(path string) error) err
 	result, seen := s.memo.checks[key]
 	if !seen {
 		result = fileCheck{stamp: statStamp(path)}
-		result.err = run(path)
+		result.aux, result.err = run(path)
+		if result.aux != "" {
+			result.auxStamp = statStamp(result.aux)
+		}
 		s.memo.checks[key] = result
 	}
 	s.memo.mu.Unlock()
 	if s.recording {
-		s.add([]fileStamp{result.stamp})
+		stamps := []fileStamp{result.stamp}
+		if result.aux != "" {
+			stamps = append(stamps, result.auxStamp)
+		}
+		s.add(stamps)
 	}
-	return result.err
+	return result.aux, result.err
 }
 
 // noteFile stamps path before the caller reads it. A nil or non-recording scans does

@@ -48,6 +48,9 @@ var agentConfigFields = map[string]agentConfigField{
 	// RemoteKeys and RemoteKeyFault belong to the session's own remote tools: an agent toolset has
 	// no remotes folder (RemotesDir is the caller's), so no remote tool of a toolset agent uses them.
 	"RemoteKeys": fieldCallerOnly, "RemoteKeyFault": fieldCallerOnly,
+	// The cache profile folder and files of the caller's models: the run reads CacheDir when it
+	// loads the agent's model (WithModel); the tools load no model.
+	"CacheDir": fieldCallerOnly, "ModelCachePaths": fieldCallerOnly,
 	"ModelPath": fieldCallerOnly, "ModelPaths": fieldCallerOnly, "ModelBases": fieldCallerOnly, "ModelFault": fieldCallerOnly, "ReasoningEffort": fieldCallerOnly,
 
 	// Tool surface.

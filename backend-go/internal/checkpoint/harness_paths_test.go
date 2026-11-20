@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"jad/backend-go/internal/sessionfs"
@@ -156,5 +157,26 @@ func TestHarnessPathsIncludeTheBaseOfAnOwnModel(t *testing.T) {
 	config.ModelBases = nil
 	if paths := HarnessPaths(config); containsPath(paths, base) {
 		t.Fatalf("a shared model's paths = %v", paths)
+	}
+}
+
+// A model's custom cache profile is no file of the session (V5): the harness paths stay those of
+// the model files, for a whole model and for an own model with its base.
+func TestHarnessPathsLeaveOutTheModelCacheProfile(t *testing.T) {
+	workspace := t.TempDir()
+	model := filepath.Join(workspace, "models", "m.json")
+	base := filepath.Join(workspace, "models", "base.json")
+	profile := filepath.Join(workspace, "cache", "fast.json")
+	for name, config := range map[string]sessionfs.SessionConfig{
+		"whole": {WorkingDir: workspace, ModelPath: model},
+		"own":   {WorkingDir: workspace, ModelPath: model, ModelBases: map[string]sessionfs.ModelBase{model: {BasedOn: "global:a/b", Path: base}}},
+	} {
+		before := HarnessPaths(config)
+		config.CacheDir = filepath.Dir(profile)
+		config.ModelCachePaths = map[string]string{model: profile}
+		after := HarnessPaths(config)
+		if !slices.Equal(before, after) || containsPath(after, profile) {
+			t.Errorf("%s: HarnessPaths %v, without the cache profile %v", name, after, before)
+		}
 	}
 }

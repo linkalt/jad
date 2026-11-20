@@ -51,7 +51,7 @@ func TestSampleTranslatedModelsLoad(t *testing.T) {
 		filepath.Join("..", "..", "..", "sample", "jad", "models", "cheap", "haiku.json"): APIAnthropicMessages,
 		filepath.Join("..", "..", "..", "sample", "model-chat-completions.json"):          APIChatCompletions,
 	} {
-		model, err := loadModel(path, "", "")
+		model, err := loadModel(path, "", "", cacheEnv{})
 		if err != nil || model.API != api {
 			t.Errorf("%s: api %q, err %v", path, model.API, err)
 		}

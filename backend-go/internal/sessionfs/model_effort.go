@@ -78,7 +78,8 @@ func checkModelEffortOf(modelPath string, bases map[string]ModelBase, effort str
 	if effort == "" {
 		return nil
 	}
-	model, err := loadModelOf(modelPath, bases, "", "")
+	// An effort needs only the model's efforts: its cache profile is not read (no layout here).
+	model, err := loadModelOf(modelPath, bases, "", "", cacheEnv{Skip: true})
 	if err != nil {
 		return err
 	}
@@ -136,7 +137,8 @@ func checkModelEffortOnlyOf(modelPath string, bases map[string]ModelBase, effort
 	if effort == "" {
 		return nil
 	}
-	model, err := loadModelOf(modelPath, bases, "", "")
+	// An effort needs only the model's efforts: its cache profile is not read (no layout here).
+	model, err := loadModelOf(modelPath, bases, "", "", cacheEnv{Skip: true})
 	if err != nil {
 		return nil
 	}
