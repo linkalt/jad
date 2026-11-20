@@ -125,3 +125,20 @@ test('a streamed tool result keeps inlineImages, and a bad count is dropped as a
     assert.deepEqual(await received(bad), [], JSON.stringify(bad));
   }
 });
+
+test('ViewPane provides the stored image scope around the stored transcript and the live scope only on the live bubble', async () => {
+  const {readFileSync} = await import('node:fs');
+  const source = readFileSync(new URL('./components/ViewPane.tsx', import.meta.url), 'utf8');
+  const stored = source.indexOf('<StoredImageScopeProvider value={storedImageScope}>');
+  const list = source.indexOf('<ChatMessageList', stored);
+  const rows = source.indexOf('visibleMessages.map', stored);
+  const live = source.indexOf('<StoredImageScopeProvider value={liveImageScope}>');
+  const end = source.indexOf('</ChatMessageList>', rows);
+  const storedClose = source.indexOf('</StoredImageScopeProvider>', end);
+  assert.ok(stored >= 0 && list > stored && rows > list, 'stored provider wraps the transcript list');
+  assert.ok(live > rows && live < end, 'live provider override stays inside the list, on the live bubble');
+  assert.ok(storedClose > end, 'stored provider closes after the list');
+  assert.equal(source.split('value={storedImageScope}').length, 2);
+  assert.match(source, /\{sessionRef, profile, live: true\}/);
+  assert.match(source, /useMemo<StoredImageScope \| undefined>/);
+});

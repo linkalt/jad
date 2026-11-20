@@ -52,7 +52,7 @@ import {ProviderRetryNotice} from './ProviderRetryNotice';
 import {RunFailureRow} from './RunFailureRow';
 import {RunInspector} from './RunInspector';
 import {RunReconnectNotice} from './RunReconnectNotice';
-import {StoredImageScopeProvider} from './StoredImages';
+import {StoredImageScopeProvider, type StoredImageScope} from './StoredImages';
 import {WebUiParts} from './TranscriptParts';
 import {TranscriptRow} from './TranscriptRow';
 import {EarlierMessagesControl} from './TranscriptWindow';
@@ -553,8 +553,14 @@ export function ViewPane({
       </HStack>
     );
   const sessionRef = session?.sessionRef;
-  const storedImageScope = sessionRef === undefined ? undefined : {sessionRef, profile};
-  const liveImageScope = storedImageScope === undefined ? undefined : {...storedImageScope, live: true};
+  const storedImageScope = useMemo<StoredImageScope | undefined>(
+    () => (sessionRef === undefined ? undefined : {sessionRef, profile}),
+    [sessionRef, profile],
+  );
+  const liveImageScope = useMemo<StoredImageScope | undefined>(
+    () => (sessionRef === undefined ? undefined : {sessionRef, profile, live: true}),
+    [sessionRef, profile],
+  );
   const hasOlderTurns = isLive && page?.has_more === true && page.next_before !== null;
   // The strip's own name, and the detail the tooltip holds: the profile the pane
   // is pinned to and the provider, model and effort its next run uses.
@@ -698,6 +704,7 @@ export function ViewPane({
             {isReadmeShown ? (
               <JadReadme />
             ) : (
+              <StoredImageScopeProvider value={storedImageScope}>
               <ChatMessageList
                 density="balanced"
                 align="top"
@@ -809,6 +816,7 @@ export function ViewPane({
                   <ProviderRetryNotice wait={retry.wait} tickMs={appConfig.provider_retry_tick_ms} />
                 )}
               </ChatMessageList>
+              </StoredImageScopeProvider>
             )}
           </VStack>
         </HStack>
