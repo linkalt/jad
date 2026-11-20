@@ -110,12 +110,23 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 	// process. This call holds no token while it waits (a batch is no leaf), and an item that
 	// holds one waits on nothing that needs another, so a token holder always settles.
 	slots := make(chan struct{}, limit)
+	// With fewer slots than runnable items, an item that is not the last may hold a later one back
+	// until it returns; it is told so (BatchWaiting), as a round tells its calls, so an async item
+	// does not block long by default. A batch that is itself held keeps every item held.
+	runnable, lastRunnable := 0, -1
+	for index := range runs {
+		if runs[index].call != nil {
+			runnable++
+			lastRunnable = index
+		}
+	}
 	var wg sync.WaitGroup
 	for index := range runs {
 		run := &runs[index]
 		if run.call == nil {
 			continue
 		}
+		held := limit < runnable && index < lastRunnable
 		slots <- struct{}{}
 		if err := ctx.Err(); err != nil {
 			<-slots
@@ -128,7 +139,7 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 			execution.LeafBudget.Acquire()
 		}
 		wg.Add(1)
-		go func(run *lazyRun, leaf bool) {
+		go func(run *lazyRun, leaf, held bool) {
 			defer wg.Done()
 			defer func() {
 				if leaf {
@@ -145,6 +156,7 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 			nested := execution
 			nested.ViaRunner = true
 			nested.MetaSink = nil
+			nested.BatchWaiting = execution.BatchWaiting || held
 			var (
 				output json.RawMessage
 				meta   *tools.ToolMeta
@@ -162,7 +174,7 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 			}
 			run.output = output
 			run.meta = meta
-		}(run, leaf)
+		}(run, leaf, held)
 	}
 	wg.Wait()
 }
@@ -187,9 +199,19 @@ func aggregateLazyMeta(runs []lazyRun) (tools.ToolMeta, bool) {
 	}
 	var firstFailCode string
 	failed := false
+	// live is the state of an item whose handle is still going: running wins over queued.
+	live := ""
 	for _, run := range runs {
 		if run.meta == nil || run.meta.V == 0 {
 			return tools.ToolMeta{}, false
+		}
+		switch run.meta.State {
+		case "running":
+			live = "running"
+		case "queued":
+			if live == "" {
+				live = "queued"
+			}
 		}
 		if !run.meta.OK && !failed {
 			failed = true
@@ -197,7 +219,7 @@ func aggregateLazyMeta(runs []lazyRun) (tools.ToolMeta, bool) {
 		}
 	}
 	if !failed {
-		return tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}, true
+		return tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: live}, true
 	}
 	if firstFailCode == "" {
 		firstFailCode = "tool_execution_failed"
@@ -207,6 +229,7 @@ func aggregateLazyMeta(runs []lazyRun) (tools.ToolMeta, bool) {
 		OK:     false,
 		Code:   firstFailCode,
 		Status: tools.StatusError,
+		State:  live,
 	}, true
 }
 

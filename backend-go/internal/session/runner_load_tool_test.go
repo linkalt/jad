@@ -9,12 +9,15 @@ import (
 	"image/png"
 	"math/rand"
 	"strings"
+	"sync"
 	"testing"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/checkpoint"
 	"jad/backend-go/internal/imageresize"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
+	"jad/backend-go/internal/tools/extension"
 	"jad/backend-go/internal/tools/native"
 )
 
@@ -171,5 +174,174 @@ func TestImageResizeSeesTheSourceOfALoadToolRunTarget(t *testing.T) {
 	sent, stats := resizer.Apply(history, catalog.SourceOf)
 	if stats.Resized != 1 || bytes.Equal(sent[1], history[1]) || !bytes.Equal(sent[3], history[3]) || !bytes.Equal(sent[5], history[5]) {
 		t.Fatalf("resized %d images; the run of the MCP tool must be the only one changed", stats.Resized)
+	}
+}
+
+// asyncLoadToolCatalog holds the real load_tool, a lazy extension tool that starts an async handle
+// through the extension API (ext_search; query "fast" ends within the call, any other query runs
+// until the host closes) and a lazy synchronous one (peek), gated by one set on a shared AsyncHost.
+// executions reports the context each ext_search query was run with.
+func asyncLoadToolCatalog(t *testing.T) (catalog *tools.Catalog, executions func(query string) tools.ExecutionContext) {
+	t.Helper()
+	cfg := asyncmgr.DefaultConfig()
+	cfg.DefaultBlockMs, cfg.MinBlockMs = 20, 0
+	host, err := native.NewAsyncHost(t.TempDir(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	spec := extension.AsyncSpec{Kind: "ext_search", IDPrefix: "xs_", Noun: "Search", DefaultBlockMs: 60_000}
+	runner, err := extension.BindAsync(host.ExtensionAsyncHost(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const schema = `{"type":"object","properties":{"query":{"type":"string"},"wait_ms":{"type":"integer"},"block_ms":{"type":"integer"}},"additionalProperties":false}`
+	validator, err := tools.CompileSchema(json.RawMessage(schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	seen := map[string]tools.ExecutionContext{}
+	okMeta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}
+	lazy := []tools.Tool{
+		{
+			Definition:         tools.Definition{ID: "extension.ext_search", Source: "extension", Name: "ext_search", Description: "Searches in the background.", InputSchema: json.RawMessage(schema)},
+			Validator:          validator,
+			ReadOnly:           true,
+			NormalizeArguments: extension.NormalizeAsyncWaitArguments,
+			ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+				query, _ := arguments["query"].(string)
+				mu.Lock()
+				seen[query] = execution
+				mu.Unlock()
+				return runner.Start(ctx, extension.AsyncRequest{
+					Execution: execution,
+					Label:     extension.FormatAsyncLabel(spec, query),
+					WaitMs:    extension.WaitArgument(arguments),
+					Run: func(runCtx context.Context, report *extension.AsyncReporter) extension.AsyncOutcome {
+						report.Progress("working on " + query)
+						if query != "fast" {
+							<-runCtx.Done()
+						}
+						return extension.AsyncOutcome{Result: tools.Result{Body: "result for " + query, Meta: okMeta}}
+					},
+				})
+			},
+		},
+		{
+			Definition: tools.Definition{ID: "extension.peek", Source: "extension", Name: "peek", Description: "Peek.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+			Validator:  validator,
+			ReadOnly:   true,
+			ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
+				return okResult("peeked"), nil
+			},
+		},
+	}
+	set := tools.NewLazySet([]string{"ext_search", "peek"}, 256, nil)
+	set.Bind(lazy)
+	loadTool, err := native.NewLoadToolTool(set, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := []tools.Tool{loadTool}
+	for _, tool := range lazy {
+		gated, ok := set.GateFor(tool)
+		if !ok {
+			t.Fatalf("the set did not gate %s", tool.Definition.Name)
+		}
+		registered = append(registered, gated)
+	}
+	catalog, err = tools.NewCatalog(registered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog, func(query string) tools.ExecutionContext {
+		mu.Lock()
+		defer mu.Unlock()
+		return seen[query]
+	}
+}
+
+// A load_tool run, single or in a batch, of a lazy extension tool that starts an async handle
+// reaches the round as a running call: the handle state and reference are in the call's meta, in the
+// meta the round publishes and in the transcript meta that is stored.
+func TestRoundCarriesTheRunningStateOfALazyExtensionAsyncRun(t *testing.T) {
+	catalog, executions := asyncLoadToolCatalog(t)
+	var mu sync.Mutex
+	published := map[string]*tools.ToolMeta{}
+	publish := func(output json.RawMessage, meta *tools.ToolMeta) {
+		mu.Lock()
+		defer mu.Unlock()
+		published[functionCallID(output)] = meta
+	}
+	calls := []json.RawMessage{
+		loadToolCall("c1", `{"run":"ext_search","arguments":{"query":"single","wait_ms":0}}`),
+		loadToolCall("c2", `{"items":[{"run":"ext_search","arguments":{"query":"batched","block_ms":0}},{"run":"peek"}]}`),
+		loadToolCall("c3", `{"items":[{"run":"peek"}]}`),
+	}
+	execution := tools.ExecutionContext{SessionKey: "s1"}
+	round, err := executeToolRound(context.Background(), catalog, calls, execution, 8, "", tools.NewLeafBudget(8), publish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(round.Completed) != 3 {
+		t.Fatalf("completed = %d, want 3", len(round.Completed))
+	}
+	single, batch, done := round.MetaByCallID["c1"], round.MetaByCallID["c2"], round.MetaByCallID["c3"]
+	if single == nil || single.State != "running" || !strings.HasPrefix(single.Ref, "xs_") || !single.OK {
+		t.Fatalf("single run meta = %+v", single)
+	}
+	if batch == nil || batch.State != "running" || !batch.OK || batch.Ref != "" {
+		t.Fatalf("batch meta = %+v", batch)
+	}
+	if done == nil || done.State != "" || !done.OK {
+		t.Fatalf("a batch with no handle must carry no state: %+v", done)
+	}
+	if !strings.Contains(string(round.Completed[0]), single.Ref) {
+		t.Errorf("the output of c1 does not name its handle %s: %s", single.Ref, round.Completed[0])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for id, want := range map[string]*tools.ToolMeta{"c1": single, "c2": batch, "c3": done} {
+		got := published[id]
+		if got == nil || got.State != want.State || got.Ref != want.Ref {
+			t.Errorf("published meta of %s = %+v, want state %q ref %q", id, got, want.State, want.Ref)
+		}
+		stored := toTranscriptToolMeta(round.MetaByCallID[id])
+		if stored == nil || stored.State != want.State || stored.Ref != want.Ref {
+			t.Errorf("transcript meta of %s = %+v, want state %q ref %q", id, stored, want.State, want.Ref)
+		}
+	}
+	if seen := executions("single"); !seen.ViaRunner || seen.SessionKey != "s1" || seen.CallID != "c1" {
+		t.Errorf("the tool saw %+v", seen)
+	}
+}
+
+// With fewer slots than calls, the calls that hold a later one back are held (BatchWaiting) and, as
+// the items of a held load_tool batch are, return their handle after the async default block; the
+// last call and a call with a slot for each are not.
+func TestRoundHoldsLazyExtensionAsyncRunsLikeAnyOtherCall(t *testing.T) {
+	catalog, executions := asyncLoadToolCatalog(t)
+	calls := []json.RawMessage{
+		loadToolCall("c1", `{"run":"ext_search","arguments":{"query":"held"}}`),
+		loadToolCall("c2", `{"items":[{"run":"ext_search","arguments":{"query":"in-held-batch"}}]}`),
+		loadToolCall("c3", `{"run":"ext_search","arguments":{"query":"fast"}}`),
+	}
+	round, err := executeToolRound(context.Background(), catalog, calls, tools.ExecutionContext{SessionKey: "s1"}, 1, "", tools.NewLeafBudget(1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"c1", "c2"} {
+		if meta := round.MetaByCallID[id]; meta == nil || meta.State != "running" {
+			t.Errorf("held call %s meta = %+v, want running", id, meta)
+		}
+	}
+	if meta := round.MetaByCallID["c3"]; meta == nil || meta.State != "" || !meta.OK {
+		t.Errorf("the last call ends within its block: %+v", meta)
+	}
+	for query, want := range map[string]bool{"held": true, "in-held-batch": true, "fast": false} {
+		if got := executions(query).BatchWaiting; got != want {
+			t.Errorf("%s saw BatchWaiting %v, want %v", query, got, want)
+		}
 	}
 }
