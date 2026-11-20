@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,6 +32,9 @@ type Config struct {
 	// IdleTimeout fails a call whose stream sends nothing for this long. Zero turns the
 	// guard off.
 	IdleTimeout time.Duration
+	// ExtraHeaders are sent on every request, retries included. Invalid headers (see
+	// ValidateExtraHeaders) make every Stream call fail before any request is sent.
+	ExtraHeaders map[string]string
 }
 
 // Event and EventHandler remain aliases for the provider-neutral stream
@@ -44,6 +49,8 @@ type Client struct {
 	retry *RetryConfig
 	// idleTimeout is the longest a provider call may stay silent; zero means no limit.
 	idleTimeout time.Duration
+	// configErr is an invalid Config detected by NewClient; Stream returns it unsent.
+	configErr error
 	// sleep and random are replaced by tests so a retry wait costs no time.
 	sleep  func(context.Context, time.Duration) error
 	random func() float64
@@ -64,8 +71,16 @@ func NewClient(config Config) *Client {
 	if config.HTTPClient != nil {
 		options = append(options, option.WithHTTPClient(config.HTTPClient))
 	}
+	// The headers are copied into options here, so later changes to the caller's map
+	// have no effect.
+	configErr := ValidateExtraHeaders(config.ExtraHeaders)
+	if configErr == nil {
+		for _, name := range slices.Sorted(maps.Keys(config.ExtraHeaders)) {
+			options = append(options, option.WithHeader(name, config.ExtraHeaders[name]))
+		}
+	}
 	sdk := openai.NewClient(options...)
-	return &Client{sdk: &sdk, retry: config.Retry, idleTimeout: config.IdleTimeout, sleep: sleepContext, random: defaultRandom}
+	return &Client{sdk: &sdk, retry: config.Retry, idleTimeout: config.IdleTimeout, configErr: configErr, sleep: sleepContext, random: defaultRandom}
 }
 
 // normalizeErrorBodyMiddleware rewrites HTTP >= 400 JSON bodies whose top-level "error"
@@ -130,6 +145,9 @@ func normalizeErrorJSON(contents []byte) []byte {
 func (c *Client) Stream(ctx context.Context, request json.RawMessage, handle EventHandler) error {
 	if c == nil || c.sdk == nil {
 		return errors.New("OpenAI client is not initialized")
+	}
+	if c.configErr != nil {
+		return c.configErr
 	}
 	if handle == nil {
 		return errors.New("OpenAI stream event handler is required")
