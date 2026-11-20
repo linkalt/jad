@@ -36,7 +36,22 @@ func (h *InputHistory) Read() ([][]byte, error) {
 	if h == nil || h.store == nil || h.store.journal == nil {
 		return nil, errors.New("turn store is not initialized")
 	}
-	return h.store.readInputItems(h)
+	return h.store.readInputItems(h, nil)
+}
+
+// ReadWithLayout returns the items Read returns and their layout, index for index: how
+// many leading items the compaction cache holds, which user messages continue the turn
+// before them, and the kind of each item.
+func (h *InputHistory) ReadWithLayout() ([][]byte, HistoryLayout, error) {
+	if h == nil || h.store == nil || h.store.journal == nil {
+		return nil, HistoryLayout{}, errors.New("turn store is not initialized")
+	}
+	var layout HistoryLayout
+	items, err := h.store.readInputItems(h, &layout)
+	if err != nil {
+		return nil, HistoryLayout{}, err
+	}
+	return items, layout, nil
 }
 
 // Release drops the retained items.
@@ -57,12 +72,16 @@ type transcriptMemo struct {
 	checkpointStart  int64
 	checkpointSHA256 string
 	items            [][]byte
+	// layout holds the layout facts of items, index for index. It is kept for every read,
+	// so a handle that mixes Read and ReadWithLayout never finds it behind items.
+	layout itemLayout
 }
 
 // readTranscriptItemsMemo expands the transcript, reusing memo for the prefix
 // that is provably unchanged. The returned outer slice is a fresh copy; the
-// item bytes are shared with the memo.
-func (s *TurnStore) readTranscriptItemsMemo(memo *transcriptMemo) ([][]byte, error) {
+// item bytes are shared with the memo. layout, when not nil, gets the items' layout
+// facts appended.
+func (s *TurnStore) readTranscriptItemsMemo(memo *transcriptMemo, layout *HistoryLayout) ([][]byte, error) {
 	var result [][]byte
 	ran := false
 	err := s.journal.withRepairedFile(func(file *os.File, info os.FileInfo) error {
@@ -72,13 +91,15 @@ func (s *TurnStore) readTranscriptItemsMemo(memo *transcriptMemo) ([][]byte, err
 		}
 		size := info.Size()
 		var added [][]byte
+		var addedLayout itemLayout
 		if size > memo.offset {
 			visitErr := visitRecords(file, memo.offset, size, func(_ int64, line []byte) error {
-				expanded, err := expandTranscriptRecord(line)
+				expanded, steered, err := expandTranscriptRecordSteered(line)
 				if err != nil {
 					return fmt.Errorf("expand transcript record: %w", err)
 				}
 				added = append(added, expanded...)
+				addedLayout.add(expanded, steered)
 				return nil
 			})
 			if visitErr != nil {
@@ -94,6 +115,8 @@ func (s *TurnStore) readTranscriptItemsMemo(memo *transcriptMemo) ([][]byte, err
 			return fmt.Errorf("hash transcript history checkpoint: %w", err)
 		}
 		memo.items = append(memo.items, added...)
+		memo.layout.continued = append(memo.layout.continued, addedLayout.continued...)
+		memo.layout.kinds = append(memo.layout.kinds, addedLayout.kinds...)
 		memo.valid = true
 		memo.generation = s.journal.generation
 		memo.file = info
@@ -103,6 +126,9 @@ func (s *TurnStore) readTranscriptItemsMemo(memo *transcriptMemo) ([][]byte, err
 		memo.checkpointSHA256 = checkpoint
 		result = make([][]byte, len(memo.items))
 		copy(result, memo.items)
+		if layout != nil {
+			memo.layout.appendTo(layout)
+		}
 		return nil
 	})
 	if err != nil {

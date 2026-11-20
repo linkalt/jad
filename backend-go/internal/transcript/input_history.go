@@ -254,44 +254,56 @@ func (s *TurnStore) ReadInputItems() ([][]byte, error) {
 	if s == nil || s.journal == nil {
 		return nil, errors.New("turn store is not initialized")
 	}
-	return s.readInputItems(nil)
+	return s.readInputItems(nil, nil)
 }
 
 // readInputItems implements ReadInputItems. A non-nil handle lets the reads
 // reuse the compaction cache and transcript expansion an earlier read of the
-// same handle produced; its items are then shared instead of copied.
-func (s *TurnStore) readInputItems(handle *InputHistory) ([][]byte, error) {
+// same handle produced; its items are then shared instead of copied. layout, when not
+// nil (only with a handle), gets the layout of the returned items.
+func (s *TurnStore) readInputItems(handle *InputHistory, layout *HistoryLayout) ([][]byte, error) {
 	var cache *compactionCache
 	var prefix [][]byte
+	var prefixLayout itemLayout
 	var err error
 	if handle != nil {
-		cache, prefix, err = s.readCompactionCacheMemo(&handle.compaction)
+		cache, prefix, prefixLayout, err = s.readCompactionCacheMemo(&handle.compaction)
 	} else {
 		cache, err = s.readCompactionCache()
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s.readInputItemsWithCache(handle, cache, prefix, nil)
+	return s.readInputItemsWithCache(handle, cache, prefix, prefixLayout, nil, layout)
 }
 
 // readInputItemsWithCache is readInputItems after the compaction cache was
 // read. A caller that already holds the cache (a compaction, which also needs
 // it for the assistant-final items) passes it in so the cache file is parsed
 // and validated once. prefix is the cache's items as a handle shares them and
-// is used only with a handle. continued, when not nil (only without a handle), gets one
-// flag per returned item: true for a user message that continues the turn before it (a
-// steering message, from the cache's continued_items or the record's SessionInputSteerField).
-func (s *TurnStore) readInputItemsWithCache(handle *InputHistory, cache *compactionCache, prefix [][]byte, continued *[]bool) ([][]byte, error) {
+// is used only with a handle, as is prefixLayout, the layout facts of prefix. continued,
+// when not nil (only without a handle), gets one flag per returned item: true for a user
+// message that continues the turn before it (a steering message, from the cache's
+// continued_items or the record's SessionInputSteerField). layout, when not nil (only with
+// a handle), gets the layout of the returned items; it is complete only when no error is
+// returned.
+func (s *TurnStore) readInputItemsWithCache(handle *InputHistory, cache *compactionCache, prefix [][]byte, prefixLayout itemLayout, continued *[]bool, layout *HistoryLayout) ([][]byte, error) {
 	var err error
 	items := make([][]byte, 0)
 	var flags []bool
 	if continued != nil {
 		defer func() { *continued = flags }()
 	}
+	if handle == nil {
+		layout = nil
+	}
 	if cache != nil {
 		if handle != nil {
 			items = append(items, prefix...)
+			if layout != nil {
+				layout.CompactionItemCount = len(prefix)
+				prefixLayout.appendTo(layout)
+			}
 		} else {
 			for _, item := range cache.Items {
 				items = append(items, append([]byte(nil), item...))
@@ -306,9 +318,12 @@ func (s *TurnStore) readInputItemsWithCache(handle *InputHistory, cache *compact
 		}
 		if sourceIsTranscript {
 			if handle != nil {
-				tail, err := handle.compaction.activeTailItems(cache)
+				tail, tailLayout, err := handle.compaction.activeTailItems(cache)
 				if err != nil {
 					return nil, err
+				}
+				if layout != nil {
+					tailLayout.appendTo(layout)
 				}
 				return append(items, tail...), nil
 			}
@@ -326,7 +341,7 @@ func (s *TurnStore) readInputItemsWithCache(handle *InputHistory, cache *compact
 		}
 	}
 	if handle != nil {
-		tail, err := s.readTranscriptItemsMemo(&handle.memo)
+		tail, err := s.readTranscriptItemsMemo(&handle.memo, layout)
 		if err != nil {
 			return nil, err
 		}
@@ -384,28 +399,38 @@ func validateInputFields(fields []jsonField) error {
 }
 
 func expandTranscriptRecord(raw []byte) ([][]byte, error) {
+	items, _, err := expandTranscriptRecordSteered(raw)
+	return items, err
+}
+
+// expandTranscriptRecordSteered is expandTranscriptRecord that also reports what
+// recordIsSteered(raw) reports, from the one split of the record.
+func expandTranscriptRecordSteered(raw []byte) ([][]byte, bool, error) {
 	fields, err := objectFields(raw)
 	if err != nil {
-		return nil, fmt.Errorf("messages.jsonl record must be an object: %w", err)
+		return nil, false, fmt.Errorf("messages.jsonl record must be an object: %w", err)
 	}
+	steerRaw, steerExists := fieldValue(fields, SessionInputSteerField)
+	steered := steerExists && string(steerRaw) == "true"
 	if rawType, exists := fieldValue(fields, "type"); exists {
 		if recordType, isString := stringValue(rawType); isString && recordType == "response.completed" {
-			return expandCompletedRecord(fields)
+			items, err := expandCompletedRecord(fields)
+			return items, steered, err
 		}
 		if recordType, isString := stringValue(rawType); isString && strings.HasPrefix(recordType, "response.") {
-			return nil, fmt.Errorf("unsupported response event in messages.jsonl: %s", recordType)
+			return nil, false, fmt.Errorf("unsupported response event in messages.jsonl: %s", recordType)
 		}
 	}
 
 	fields = removeReservedFields(fields)
 	if err := validateInputFields(fields); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	canonical, err := canonicalJSONFields(fields)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return [][]byte{canonical}, nil
+	return [][]byte{canonical}, steered, nil
 }
 
 func expandCompletedRecord(eventFields []jsonField) ([][]byte, error) {

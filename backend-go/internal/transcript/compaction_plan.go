@@ -35,7 +35,7 @@ func (s *TurnStore) planCompaction(options CompactionOptions) (compactionPlan, e
 		return plan, fmt.Errorf("read request history for compaction: %w", err)
 	}
 	var continued []bool
-	plan.history, err = s.readInputItemsWithCache(nil, previousCache, nil, &continued)
+	plan.history, err = s.readInputItemsWithCache(nil, previousCache, nil, itemLayout{}, &continued, nil)
 	if err != nil {
 		return plan, fmt.Errorf("read request history for compaction: %w", err)
 	}

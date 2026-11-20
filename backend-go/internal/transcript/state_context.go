@@ -52,7 +52,7 @@ func (store *TurnStore) AppendStateContext(snapshot StateContextSnapshot, role s
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	items, err := store.readInputItems(nil)
+	items, err := store.readInputItems(nil, nil)
 	if err != nil {
 		return StateContextEntry{}, fmt.Errorf("count history items for state context: %w", err)
 	}
@@ -153,7 +153,7 @@ func (store *TurnStore) clampStateContext() error {
 	if err != nil || len(entries) == 0 {
 		return err
 	}
-	items, err := store.readInputItems(nil)
+	items, err := store.readInputItems(nil, nil)
 	if err != nil {
 		return fmt.Errorf("count history items for state context: %w", err)
 	}

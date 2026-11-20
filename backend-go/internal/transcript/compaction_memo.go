@@ -13,64 +13,73 @@ type compactionMemo struct {
 	cache      *compactionCache
 	// prefix is cache.Items as plain byte slices, shared read-only by readers.
 	prefix [][]byte
-	// tail is the expansion of cache.ActiveTail, computed on first use.
-	tail     [][]byte
-	tailDone bool
+	// prefixLayout holds the layout facts of prefix, index for index.
+	prefixLayout itemLayout
+	// tail is the expansion of cache.ActiveTail, computed on first use, and tailLayout
+	// its layout facts.
+	tail       [][]byte
+	tailLayout itemLayout
+	tailDone   bool
 }
 
-// activeTailItems returns the expanded active tail of cache, computing it once
-// per memoized cache. The returned bytes are shared and read-only.
-func (m *compactionMemo) activeTailItems(cache *compactionCache) ([][]byte, error) {
+// activeTailItems returns the expanded active tail of cache and its layout facts (a
+// steering record's items are continued), computing them once per memoized cache. The
+// returned bytes and facts are shared and read-only.
+func (m *compactionMemo) activeTailItems(cache *compactionCache) ([][]byte, itemLayout, error) {
 	if m.valid && m.cache == cache && m.tailDone {
-		return m.tail, nil
+		return m.tail, m.tailLayout, nil
 	}
 	var tail [][]byte
+	var layout itemLayout
 	for _, record := range cache.ActiveTail {
-		expanded, err := expandTranscriptRecord(record)
+		expanded, steered, err := expandTranscriptRecordSteered(record)
 		if err != nil {
-			return nil, err
+			return nil, itemLayout{}, err
 		}
 		tail = append(tail, expanded...)
+		layout.add(expanded, steered)
 	}
 	if m.valid && m.cache == cache {
-		m.tail, m.tailDone = tail, true
+		m.tail, m.tailLayout, m.tailDone = tail, layout, true
 	}
-	return tail, nil
+	return tail, layout, nil
 }
 
-// readCompactionCacheMemo returns the compaction cache and its items. The memo
-// is reused only while the in-process compaction counter and the stamps of the
-// primary and backup cache files are unchanged; any other state is re-read.
-// The returned item bytes are shared and must be treated as read-only.
-func (s *TurnStore) readCompactionCacheMemo(memo *compactionMemo) (*compactionCache, [][]byte, error) {
+// readCompactionCacheMemo returns the compaction cache, its items and their layout facts.
+// The memo is reused only while the in-process compaction counter and the stamps of the
+// primary and backup cache files are unchanged; any other state is re-read. The returned
+// item bytes and facts are shared and must be treated as read-only.
+func (s *TurnStore) readCompactionCacheMemo(memo *compactionMemo) (*compactionCache, [][]byte, itemLayout, error) {
 	if s.options.CompactionCachePath == "" {
-		return nil, nil, nil
+		return nil, nil, itemLayout{}, nil
 	}
 	// The counter and stamps are taken before the read, so a cache replaced
 	// during the read leaves the memo looking stale and forces one more read.
 	generation := s.compactionGeneration.Load()
 	stamps, stampable := s.compactionCacheStamps()
 	if stampable && memo.valid && memo.generation == generation && sameStamps(memo.stamps, stamps) {
-		return memo.cache, memo.prefix, nil
+		return memo.cache, memo.prefix, memo.prefixLayout, nil
 	}
 	cache, err := s.readCompactionCache()
 	if err != nil {
 		*memo = compactionMemo{}
-		return nil, nil, err
+		return nil, nil, itemLayout{}, err
 	}
 	var prefix [][]byte
+	var layout itemLayout
 	if cache != nil {
 		prefix = make([][]byte, len(cache.Items))
 		for index, item := range cache.Items {
 			prefix[index] = item
 		}
+		layout = prefixItemLayout(cache, prefix)
 	}
 	if !stampable {
 		*memo = compactionMemo{}
-		return cache, prefix, nil
+		return cache, prefix, layout, nil
 	}
-	*memo = compactionMemo{valid: true, generation: generation, stamps: stamps, cache: cache, prefix: prefix}
-	return cache, prefix, nil
+	*memo = compactionMemo{valid: true, generation: generation, stamps: stamps, cache: cache, prefix: prefix, prefixLayout: layout}
+	return cache, prefix, layout, nil
 }
 
 // compactionCacheStamps stats the primary and backup cache files. A missing

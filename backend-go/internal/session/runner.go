@@ -22,6 +22,7 @@ import (
 	"jad/backend-go/internal/imageresize"
 	"jad/backend-go/internal/imagestore"
 	"jad/backend-go/internal/memorytrace"
+	"jad/backend-go/internal/promptcache"
 	"jad/backend-go/internal/responses"
 	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/tracing"
@@ -490,8 +491,24 @@ func BuildRequestWithTools(settings ModelSettings, history [][]byte, responseToo
 // it follows, without persisting it into messages.jsonl. Blocks are in write order. A
 // block that follows more items than the history holds is not sent.
 func BuildRequestWithStateContext(settings ModelSettings, history [][]byte, responseTools []json.RawMessage, stateContext []StateContextPrompt) (json.RawMessage, error) {
+	request, _, err := BuildRequestWithLayout(settings, history, transcript.HistoryLayout{}, responseTools, stateContext)
+	return request, err
+}
+
+// unknownRequestLayout is the layout of a request built without a history layout: it
+// places nothing.
+var unknownRequestLayout = promptcache.RequestLayout{SystemInputIndex: -1, CompactionEndInputIndex: -1, HistoryEndInputIndex: -1}
+
+// BuildRequestWithLayout is BuildRequestWithStateContext that also describes where the
+// configured prompt, the compaction prefix, the turns and the steps of the last turn sit
+// in the request's input[]. historyLayout describes history index for index; one that does
+// not (a zero HistoryLayout) gives an unknown layout that places nothing. State-context
+// blocks are never history items: they open no turn, and the trailing ones sit after
+// HistoryEndInputIndex. The request bytes do not depend on historyLayout.
+func BuildRequestWithLayout(settings ModelSettings, history [][]byte, historyLayout transcript.HistoryLayout, responseTools []json.RawMessage, stateContext []StateContextPrompt) (json.RawMessage, promptcache.RequestLayout, error) {
+	layout := unknownRequestLayout
 	if err := validateModelSettings(settings); err != nil {
-		return nil, err
+		return nil, layout, err
 	}
 
 	input := make([]json.RawMessage, 0, len(history)+len(stateContext)+1)
@@ -501,9 +518,17 @@ func BuildRequestWithStateContext(settings ModelSettings, history [][]byte, resp
 			Content: []inputTextContent{{Type: "input_text", Text: settings.PromptText}},
 		})
 		if err != nil {
-			return nil, fmt.Errorf("serialize configured prompt: %w", err)
+			return nil, layout, fmt.Errorf("serialize configured prompt: %w", err)
 		}
 		input = append(input, prompt)
+	}
+	var builder *promptcache.LayoutBuilder
+	if len(historyLayout.Kinds) == len(history) && len(historyLayout.Continued) == len(history) {
+		systemInputIndex := -1
+		if settings.PromptText != "" {
+			systemInputIndex = 0
+		}
+		builder = promptcache.NewLayoutBuilder(systemInputIndex)
 	}
 	nextBlock := 0
 	appendBlocks := func(after int) error {
@@ -525,61 +550,68 @@ func BuildRequestWithStateContext(settings ModelSettings, history [][]byte, resp
 	}
 	for index, item := range history {
 		if err := appendBlocks(index); err != nil {
-			return nil, err
+			return nil, layout, err
 		}
 		if !isJSONObject(item) {
-			return nil, fmt.Errorf("history item %d must be a JSON object", index)
+			return nil, layout, fmt.Errorf("history item %d must be a JSON object", index)
+		}
+		if builder != nil {
+			// Blocks inserted before the item have moved it: its index is where it lands.
+			builder.Add(len(input), historyLayout.Kinds[index], historyLayout.Continued[index], index >= historyLayout.CompactionItemCount)
 		}
 		// Not copied: json.Marshal below only reads the item.
 		input = append(input, item)
 	}
 	if err := appendBlocks(len(history)); err != nil {
-		return nil, err
+		return nil, layout, err
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
-		return nil, fmt.Errorf("serialize Responses input: %w", err)
+		return nil, layout, fmt.Errorf("serialize Responses input: %w", err)
 	}
 
 	requestFields := make(map[string]json.RawMessage)
 	if len(settings.Request) > 0 {
 		if err := json.Unmarshal(settings.Request, &requestFields); err != nil {
-			return nil, fmt.Errorf("model request settings must be a JSON object: %w", err)
+			return nil, layout, fmt.Errorf("model request settings must be a JSON object: %w", err)
 		}
 		if requestFields == nil {
-			return nil, errors.New("model request settings must be a JSON object")
+			return nil, layout, errors.New("model request settings must be a JSON object")
 		}
 	}
 	modelJSON, err := json.Marshal(settings.Model)
 	if err != nil {
-		return nil, fmt.Errorf("serialize model name: %w", err)
+		return nil, layout, fmt.Errorf("serialize model name: %w", err)
 	}
 	requestFields["model"] = modelJSON
 	requestFields["input"] = inputJSON
 	if settings.PromptCacheKey != "" {
 		if requestFields["prompt_cache_key"], err = json.Marshal(settings.PromptCacheKey); err != nil {
-			return nil, fmt.Errorf("serialize prompt cache key: %w", err)
+			return nil, layout, fmt.Errorf("serialize prompt cache key: %w", err)
 		}
 	}
 	if len(settings.TextFormat) > 0 {
 		if requestFields["text"], err = withTextFormat(requestFields["text"], settings.TextFormat); err != nil {
-			return nil, err
+			return nil, layout, err
 		}
 	}
 	requestFields["stream"] = json.RawMessage("true")
 	if allTools := appendHostedTools(responseTools, settings.HostedTools); len(allTools) > 0 {
 		encodedTools, err := json.Marshal(allTools)
 		if err != nil {
-			return nil, fmt.Errorf("serialize Responses tools: %w", err)
+			return nil, layout, fmt.Errorf("serialize Responses tools: %w", err)
 		}
 		requestFields["tools"] = encodedTools
 	}
 
 	request, err := encodeRequestFields(requestFields, "input")
 	if err != nil {
-		return nil, fmt.Errorf("serialize Responses request: %w", err)
+		return nil, layout, fmt.Errorf("serialize Responses request: %w", err)
 	}
-	return request, nil
+	if builder != nil {
+		layout = builder.Layout()
+	}
+	return request, layout, nil
 }
 
 // withTextFormat returns the request's text object with format set to format; the other
@@ -872,7 +904,7 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 		if !run.lowerToolOutputCap(overflow.ToolOutputMaxBytes) {
 			break
 		}
-		request, cut, buildErr := r.buildRoundRequest(roundCtx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
+		request, layout, cut, buildErr := r.buildRoundRequest(roundCtx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
 		if overflow.OnToolOutputsCut != nil {
 			overflow.OnToolOutputsCut(run.overflowAttempts, run.toolOutputCap, cut)
 		}
@@ -884,7 +916,7 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 			run.toolOutputCap = previousCap
 			break
 		}
-		responseResult, err = r.sendRequest(roundCtx, run, round, retryID, request)
+		responseResult, err = r.sendRequest(promptcache.WithRequestLayout(roundCtx, layout), run, round, retryID, request)
 	}
 	if err != nil {
 		return false, err
@@ -953,11 +985,12 @@ func (r *Runner) buildRoundInfo(answer *tools.ModelInfo, responseTools []json.Ra
 
 // sendRound builds the request of one provider round from the current history and sends it.
 func (r *Runner) sendRound(ctx context.Context, run *runRounds, round int, responseTurnID string, responseTools []json.RawMessage) (RunResult, error) {
-	request, _, err := r.buildRoundRequest(ctx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
+	request, layout, _, err := r.buildRoundRequest(ctx, run.trace, run.inputHistory, run.options, responseTools, run.toolOutputCap)
 	if err != nil {
 		return RunResult{}, err
 	}
-	return r.sendRequest(ctx, run, round, responseTurnID, request)
+	// The layout travels with the request it describes, for the provider streamer.
+	return r.sendRequest(promptcache.WithRequestLayout(ctx, layout), run, round, responseTurnID, request)
 }
 
 // sendRequest sends one built round request. When this run has entered tool-image
@@ -1128,11 +1161,12 @@ func (r *Runner) persistRunInput(input json.RawMessage, options RunOptions) (*Pe
 
 // buildRoundRequest reads the history for one provider round and builds the request
 // with the images sent as their resized copies and, when toolOutputCap is not 0, each tool
-// output cut to about that many bytes. It also returns how many tool outputs it cut.
-func (r *Runner) buildRoundRequest(ctx context.Context, trace memorytrace.Handle, inputHistory *transcript.InputHistory, options RunOptions, responseTools []json.RawMessage, toolOutputCap int) (json.RawMessage, int, error) {
-	history, err := inputHistory.Read()
+// output cut to about that many bytes. It also returns the request's layout (a round of a
+// running turn) and how many tool outputs it cut.
+func (r *Runner) buildRoundRequest(ctx context.Context, trace memorytrace.Handle, inputHistory *transcript.InputHistory, options RunOptions, responseTools []json.RawMessage, toolOutputCap int) (json.RawMessage, promptcache.RequestLayout, int, error) {
+	history, historyLayout, err := inputHistory.ReadWithLayout()
 	if err != nil {
-		return nil, 0, fmt.Errorf("read session history: %w", err)
+		return nil, unknownRequestLayout, 0, fmt.Errorf("read session history: %w", err)
 	}
 	historyDetails := map[string]any{"history_items": len(history)}
 	if trace.Enabled() {
@@ -1141,7 +1175,8 @@ func (r *Runner) buildRoundRequest(ctx context.Context, trace memorytrace.Handle
 		}
 	}
 	trace.Mark("history-loaded", historyDetails)
-	// References come back as data URLs first, so the resize step sees real bytes.
+	// References come back as data URLs first, so the resize step sees real bytes. Each step
+	// returns a history indexed like its input, so historyLayout describes sentHistory too.
 	sentHistory, restoreStats := options.ImageStore.Rehydrate(history)
 	sentHistory, resizeStats := options.ImageResizer.Apply(sentHistory, options.ToolCatalog.SourceOf)
 	sentHistory, outputsCut := cutToolOutputs(sentHistory, toolOutputCap)
@@ -1165,10 +1200,11 @@ func (r *Runner) buildRoundRequest(ctx context.Context, trace memorytrace.Handle
 		plan.After = len(sentHistory)
 		stateContext = append(stateContext[:len(stateContext):len(stateContext)], plan)
 	}
-	request, err := BuildRequestWithStateContext(settings, sentHistory, responseTools, stateContext)
+	request, layout, err := BuildRequestWithLayout(settings, sentHistory, historyLayout, responseTools, stateContext)
 	if err != nil {
-		return nil, 0, fmt.Errorf("build Responses request: %w", err)
+		return nil, unknownRequestLayout, 0, fmt.Errorf("build Responses request: %w", err)
 	}
+	layout.ActiveRun = true
 	trace.Mark("request-built", map[string]any{
 		"history_items":     len(history),
 		"has_state_context": len(options.StateContext) > 0,
@@ -1182,9 +1218,9 @@ func (r *Runner) buildRoundRequest(ctx context.Context, trace memorytrace.Handle
 		"tool_outputs_cut":  outputsCut,
 	})
 	if err := ctx.Err(); err != nil {
-		return nil, 0, err
+		return nil, unknownRequestLayout, 0, err
 	}
-	return request, outputsCut, nil
+	return request, layout, outputsCut, nil
 }
 
 // compactAfterResponse compacts the transcript when the automatic compaction trigger
