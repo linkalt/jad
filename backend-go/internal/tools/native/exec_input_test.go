@@ -226,3 +226,127 @@ func TestExecNormalizeFoldsTheCommandAlias(t *testing.T) {
 		t.Fatalf("a conflict must be kept for the schema to refuse: %v", got)
 	}
 }
+
+// The input property declares every JSON type, and the schema still takes each of them.
+func TestExecInputSchemaDeclaresEveryJSONType(t *testing.T) {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	var input struct {
+		Type []string `json:"type"`
+	}
+	if err := json.Unmarshal(execInputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(schema.Properties["input"], &input); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"object", "array", "string", "number", "boolean", "null"}
+	if got := input.Type; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("input type = %v, want %v", got, want)
+	}
+	validator, err := tools.CompileSchema(execInputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{`{"a":1}`, `[1,"a"]`, `"text"`, `4.5`, `true`, `null`} {
+		issues, err := validator.Validate([]byte(`{"code":"cat","input":` + input + `}`))
+		if err != nil || len(issues) > 0 {
+			t.Errorf("input %s: %v %v", input, issues, err)
+		}
+	}
+}
+
+// Every JSON value given directly reaches stdin encoded once; null means an empty stdin.
+func TestExecWritesEveryDirectJSONValueOnce(t *testing.T) {
+	requireInterpreters(t, "bash")
+	root := t.TempDir()
+	settings, bash := execTestSettings(), bashTestSettings(t, root)
+	for _, tc := range []struct {
+		input any
+		want  string
+	}{
+		{map[string]any{"a": "b"}, "{\"a\":\"b\"}\n"},
+		{[]any{1, "a"}, "[1,\"a\"]\n"},
+		{"hello", "\"hello\"\n"},
+		{42, "42\n"},
+		{true, "true\n"},
+		{nil, ""},
+	} {
+		result := runExec(t, root, settings, bash, map[string]any{"lang": "bash", "code": "cat", "input": tc.input})
+		if got := execContent(result); got != tc.want {
+			t.Errorf("input %#v: stdin = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+// An object or array sent as its JSON text reaches stdin as the value, not as a quoted string,
+// both when exec runs directly and through the catalog.
+func TestExecTakesAnInputSentAsJSONTextAsTheValue(t *testing.T) {
+	requireInterpreters(t, "python3", "bash")
+	root := t.TempDir()
+	settings, bash := execTestSettings(), bashTestSettings(t, root)
+	object := " \n{\"csv\": \"a,\\\"b\\\"\\nc\", \"big\": 9007199254740993}\t"
+	array := "[1, \"a\", {\"b\": null}]"
+	for _, tc := range []struct {
+		input, want string
+	}{
+		{object, "{\"big\":9007199254740993,\"csv\":\"a,\\\"b\\\"\\nc\"}\n"},
+		{array, "[1,\"a\",{\"b\":null}]\n"},
+	} {
+		result := runExec(t, root, settings, bash, map[string]any{"lang": "bash", "code": "cat", "input": tc.input})
+		if got := execContent(result); got != tc.want {
+			t.Errorf("direct %q: stdin = %q, want %q", tc.input, got, tc.want)
+		}
+		got := execContent(callExecThroughTheCatalogV2(t, root, settings, `{"lang":"bash","code":"cat","input":`+jsonString(tc.input)+`}`))
+		if got != tc.want {
+			t.Errorf("catalog %q: stdin = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+	code := "import json,sys\nd=json.load(sys.stdin)\nprint(type(d).__name__, d['big'], d['csv'].split(',')[0])"
+	got := execContent(callExecThroughTheCatalogV2(t, root, settings, `{"lang":"python","code":`+jsonString(code)+`,"input":`+jsonString(object)+`}`))
+	if got != "dict 9007199254740993 a\n" {
+		t.Errorf("python read %q", got)
+	}
+}
+
+// Any other string stays a string: plain text, scalar-looking text, broken or several JSON
+// values, and JSON text that is itself a quoted string (unwrapped at most once).
+func TestExecKeepsOtherStringInputsAsStrings(t *testing.T) {
+	requireInterpreters(t, "bash")
+	root := t.TempDir()
+	settings, bash := execTestSettings(), bashTestSettings(t, root)
+	for _, input := range []string{"hello", "", "42", "true", "null", "{not json", "{\"a\":1}{\"b\":2}", "[1] x", "\"{\\\"a\\\":1}\""} {
+		want := jsonString(input) + "\n"
+		result := runExec(t, root, settings, bash, map[string]any{"lang": "bash", "code": "cat", "input": input})
+		if got := execContent(result); got != want {
+			t.Errorf("input %q: stdin = %q, want %q", input, got, want)
+		}
+	}
+	// A nested string holding JSON text is the caller's data and stays as sent.
+	nested := map[string]any{"raw": "{\"a\":1}"}
+	result := runExec(t, root, settings, bash, map[string]any{"lang": "bash", "code": "cat", "input": nested})
+	if got := execContent(result); got != "{\"raw\":\"{\\\"a\\\":1}\"}\n" {
+		t.Errorf("nested stdin = %q", got)
+	}
+}
+
+// A definition file with the schema from before input declared its types still loads, and the
+// model is shown the current schema.
+func TestExecDefinitionFileWithTheUntypedInputStillLoads(t *testing.T) {
+	if matches, _ := sameJSON(execInputSchemaBeforeInputType, execInputSchema); matches {
+		t.Fatal("the previous schema equals the current one")
+	}
+	if strings.Contains(string(execInputSchemaBeforeInputType), `"input":{"type"`) || !strings.Contains(string(execInputSchemaBeforeInputType), `"wait_ms"`) {
+		t.Fatalf("previous schema = %s", execInputSchemaBeforeInputType)
+	}
+	config := sessionfs.SessionConfig{SettingPath: "/s/setting.json"}
+	old := tools.Definition{ID: execToolID, Source: "native", Name: "exec", Description: "mine", InputSchema: execInputSchemaBeforeInputType}
+	definition, err := requireExecDefinition(config, map[string]tools.Definition{execToolID: old})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matches, _ := sameJSON(definition.InputSchema, execInputSchema); !matches || definition.Description != "mine" {
+		t.Fatalf("definition = %s %s", definition.Description, definition.InputSchema)
+	}
+}

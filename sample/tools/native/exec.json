@@ -27,6 +27,14 @@
       "description": "Only with no code: list helpers whose name or description has every filter (any case; * ? wildcards, else substring)."
      },
      "input": {
+      "type": [
+       "object",
+       "array",
+       "string",
+       "number",
+       "boolean",
+       "null"
+      ],
       "description": "Any JSON value, written to the program's standard input as one line of JSON. Without input, stdin is empty."
      },
      "cwd": {
