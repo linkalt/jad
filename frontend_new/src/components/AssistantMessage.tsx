@@ -128,17 +128,15 @@ export function CopyMessageButton({text, noun}: {text: string; noun: string}) {
 }
 
 /**
- * Delivery status on a message row.
+ * Read status on a user row.
  *
  * Astryx's `ChatMessageMetadata` separates its slots — and prefixes its
  * `status` slot — with a `·`, so a row that fills more than one slot can't be
- * separator-free. Both rows here put their whole line in the `footer` slot,
- * which the component renders verbatim: `6:16 PM  📋 ✓✓ Delivered` on an
- * assistant row, `✓✓ Read` on a user row.
+ * separator-free. The user row puts its whole line in the `footer` slot,
+ * which the component renders verbatim: `✓✓ Read`.
  */
-export function DeliveryStatus({status, at}: {status: 'read' | 'delivered'; at?: string}) {
-  const label = status === 'read' ? 'Read' : 'Delivered';
-  const text = at === undefined ? label : `${label} ${at}`;
+export function DeliveryStatus({status}: {status: 'read'}) {
+  const text = status === 'read' ? 'Read' : '';
   return (
     <HStack
       align="center"
@@ -152,13 +150,17 @@ export function DeliveryStatus({status, at}: {status: 'read' | 'delivered'; at?:
 }
 
 /**
- * The delivery status of an assistant message, from the server's explicit whole-turn fact only. It is
+ * The time shown on an assistant bubble: the server's explicit whole-turn delivery fact only. It is
  * absent while the turn runs and for a turn that failed, stopped or is unknown: neither the message's
  * `status` nor its creation `timestamp` is evidence of delivery, and no time is ever invented.
  */
-export function MessageDeliveryStatus({message}: {message: {deliveredAt?: string; status?: string}}) {
-  const at = message.status === 'streaming' ? undefined : formatDeliveredTime(message.deliveredAt);
-  return at === undefined ? null : <DeliveryStatus status="delivered" at={at} />;
+export function assistantDeliveryTime(
+  message: {deliveredAt?: string; status?: string} | null | undefined,
+): string | undefined {
+  if (message == null || message.status === 'streaming') {
+    return undefined;
+  }
+  return formatDeliveredTime(message.deliveredAt);
 }
 
 export function AssistantMessage({
@@ -177,6 +179,7 @@ export function AssistantMessage({
   const [rowRef, rowWidthPx] = useRowWidth();
   const rowHeightRef = useRowHeightRef(message.id);
   const markdown = assistantOutputMarkdown(message);
+  const deliveredTime = assistantDeliveryTime(message);
 
   return (
     <ChatMessage
@@ -194,8 +197,8 @@ export function AssistantMessage({
           <ChatMessageMetadata
             footer={
               <HStack align="center" gap={2}>
-                {message.timestamp ? (
-                  <Text type="inherit" color="inherit">{message.timestamp}</Text>
+                {deliveredTime !== undefined ? (
+                  <Text type="inherit" color="inherit">{deliveredTime}</Text>
                 ) : null}
                 <CopyMessageButton text={markdown} noun="as Markdown" />
                 {onForkAfter !== undefined ? (
@@ -208,7 +211,6 @@ export function AssistantMessage({
                     onClick={onForkAfter}
                   />
                 ) : null}
-                <MessageDeliveryStatus message={message} />
               </HStack>
             }
           />

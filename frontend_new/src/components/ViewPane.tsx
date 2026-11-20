@@ -23,7 +23,6 @@ import {type MessageRecord, type RunRetryState, type Session} from '../app-types
 import {type AssistantPresentation} from '../assistant-presentation';
 import appConfig from '../config.json';
 import {type HistoryBlocks} from '../history-blocks';
-import {formatDeliveredTime} from '../message-annotations';
 import {type AttachedFile, type AttachedImage} from '../image-attachments';
 import {paneTitleParts} from '../pane-title';
 import {type PendingPresentationState} from '../pending-input-integration';
@@ -37,7 +36,7 @@ import {profileMessageBusyNote, profileMessageRunLabel} from '../session-views';
 import {useActiveTranscript} from '../use-active-transcript';
 import {useRowWidth} from '../use-row-width';
 import {type AsyncWaitReleaseRecord, type WaitPanelView} from '../wait-controls';
-import {AssistantIdentity, MessageDeliveryStatus} from './AssistantMessage';
+import {AssistantIdentity, assistantDeliveryTime} from './AssistantMessage';
 import {type ComposerInsertActions, type ComposerSubmitOptions, ComposerPane} from './ComposerPane';
 import {ComposerErrorBoundary} from './ComposerErrorBoundary';
 import {JadReadme} from './JadReadme';
@@ -366,6 +365,8 @@ export function ViewPane({
     isRunning,
     assistantPresentation,
   });
+  // The owned terminal message shows the server's delivery time exactly as its canonical row will.
+  const liveDeliveredTime = isLive ? assistantDeliveryTime(liveMessage) : undefined;
   // The rows keep one fork handler while messages come and go; it reads the list when used.
   const forkMessagesRef = useRef(visibleMessages);
   forkMessagesRef.current = visibleMessages;
@@ -768,17 +769,11 @@ export function ViewPane({
                         <AssistantIdentity isRunning={isStreaming} attribution={liveModel} />
                       }
                       metadata={
-                        // The owned terminal message shows the server's delivery fact exactly as its canonical row will.
-                        isLive &&
-                        liveMessage?.status !== 'streaming' &&
-                        formatDeliveredTime(liveMessage?.deliveredAt) !== undefined ? (
+                        liveDeliveredTime !== undefined ? (
                           <ChatMessageMetadata
                             footer={
                               <HStack align="center" gap={2}>
-                                {liveMessage?.timestamp ? (
-                                  <Text type="inherit" color="inherit">{liveMessage.timestamp}</Text>
-                                ) : null}
-                                <MessageDeliveryStatus message={liveMessage!} />
+                                <Text type="inherit" color="inherit">{liveDeliveredTime}</Text>
                               </HStack>
                             }
                           />
