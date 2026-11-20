@@ -68,13 +68,15 @@ type Persistence struct {
 
 // Compaction contains the normalized settings used by the session compact action.
 type Compaction struct {
-	AutoEnabled     bool
-	TriggerTokens   int64
-	TurnType        string
-	KeepTurns       int
-	KeepToolPairs   int
-	BackupMode      string
-	KeepBackupTurns int
+	AutoEnabled   bool
+	TriggerTokens int64
+	// KeepBatchEnabled is compaction.keepbatch.enabled (default true). False keeps no prior turns or tool pairs (KeepTurns and KeepToolPairs are zero), so the compaction writes no compaction cache.
+	KeepBatchEnabled bool
+	TurnType         string
+	KeepTurns        int
+	KeepToolPairs    int
+	BackupMode       string
+	KeepBackupTurns  int
 	// AppendLimit is compaction.keepbackup.append_limit: with backup_mode append, the backup keeps only the newest this many user turns after each compaction; 0 keeps every turn.
 	AppendLimit int
 	// Overflow is compaction.overflow (off by default; needs auto_enabled).
@@ -863,13 +865,14 @@ func normalizePersistence(raw json.RawMessage, path string) (Persistence, string
 
 func normalizeCompaction(raw json.RawMessage, path string) (Compaction, error) {
 	settings := Compaction{
-		AutoEnabled:     defaultAutoCompactionEnabled,
-		TriggerTokens:   defaultCompactionTriggerTokens,
-		TurnType:        "assistant_final",
-		KeepTurns:       1,
-		BackupMode:      "append",
-		KeepBackupTurns: defaultKeepBackupTurns,
-		Overflow:        DefaultCompactionOverflow(),
+		AutoEnabled:      defaultAutoCompactionEnabled,
+		TriggerTokens:    defaultCompactionTriggerTokens,
+		KeepBatchEnabled: true,
+		TurnType:         "assistant_final",
+		KeepTurns:        1,
+		BackupMode:       "append",
+		KeepBackupTurns:  defaultKeepBackupTurns,
+		Overflow:         DefaultCompactionOverflow(),
 	}
 	if len(raw) == 0 {
 		return settings, nil
@@ -898,6 +901,11 @@ func normalizeCompaction(raw json.RawMessage, path string) (Compaction, error) {
 		if err := json.Unmarshal(value, &batch); err != nil || batch == nil {
 			return Compaction{}, configError("%s: compaction.keepbatch must be an object", path)
 		}
+		if value, ok := batch["enabled"]; ok && strings.TrimSpace(string(value)) != "null" {
+			if err := json.Unmarshal(value, &settings.KeepBatchEnabled); err != nil {
+				return Compaction{}, configError("%s: compaction.keepbatch.enabled must be a boolean", path)
+			}
+		}
 		if tools, ok := batch["tools"]; ok && string(tools) != "null" {
 			configured, valid := configSafeInteger(tools)
 			if !valid || configured < 0 || configured > 1000 {
@@ -922,6 +930,10 @@ func normalizeCompaction(raw json.RawMessage, path string) (Compaction, error) {
 				}
 				settings.KeepTurns = int(configured)
 			}
+		}
+		if !settings.KeepBatchEnabled {
+			settings.KeepTurns = 0
+			settings.KeepToolPairs = 0
 		}
 	}
 	if value, ok := fields["keepbackup"]; ok && string(value) != "null" {

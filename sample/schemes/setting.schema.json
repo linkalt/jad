@@ -1098,7 +1098,9 @@
         "backup_mode": {"type": "string", "enum": ["replace", "append"], "default": "append", "description": "Append preserves provider-run history across compactions but grows the backup unless keepbackup.append_limit bounds it; replace keeps only the latest compaction backup."},
         "keepbatch": {
           "type": "object",
+          "description": "Prior turns and tool pairs kept in the request history after a compaction. enabled false keeps none of them (the other keepbatch fields are still validated but ignored) and the compaction writes no compaction-cache.json; overflow recovery still keeps the run's own turn when needed.",
           "properties": {
+            "enabled": {"type": "boolean", "default": true, "description": "false keeps no prior turns or tool pairs and skips creating the compaction cache."},
             "tools": {"type": "integer", "minimum": 0, "maximum": 1000, "default": 0},
             "turn": {
               "type": "object",

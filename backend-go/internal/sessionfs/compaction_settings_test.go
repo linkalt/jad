@@ -9,21 +9,21 @@ import (
 )
 
 func TestNormalizeCompactionUsesTypeScriptDefaultsForNullValues(t *testing.T) {
-	settings, err := normalizeCompaction(json.RawMessage(`{"auto_enabled":null,"trigger_tokens":null,"backup_mode":null,"keepbatch":{"tools":null,"turn":{"type":null,"keep":null}},"keepbackup":null}`), "setting.json")
+	settings, err := normalizeCompaction(json.RawMessage(`{"auto_enabled":null,"trigger_tokens":null,"backup_mode":null,"keepbatch":{"enabled":null,"tools":null,"turn":{"type":null,"keep":null}},"keepbackup":null}`), "setting.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !settings.AutoEnabled || settings.TriggerTokens != defaultCompactionTriggerTokens || settings.TurnType != "assistant_final" || settings.KeepTurns != 1 || settings.KeepToolPairs != 0 || settings.BackupMode != "append" || settings.KeepBackupTurns != defaultKeepBackupTurns {
+	if !settings.AutoEnabled || !settings.KeepBatchEnabled || settings.TriggerTokens != defaultCompactionTriggerTokens || settings.TurnType != "assistant_final" || settings.KeepTurns != 1 || settings.KeepToolPairs != 0 || settings.BackupMode != "append" || settings.KeepBackupTurns != defaultKeepBackupTurns {
 		t.Fatalf("normalized compaction defaults = %+v", settings)
 	}
 }
 
 func TestNormalizeCompactionReadsManualSettings(t *testing.T) {
-	settings, err := normalizeCompaction(json.RawMessage(`{"auto_enabled":false,"trigger_tokens":1234,"backup_mode":"replace","keepbatch":{"tools":2,"turn":{"type":"full","keep":3}},"keepbackup":{"turns":4}}`), "setting.json")
+	settings, err := normalizeCompaction(json.RawMessage(`{"auto_enabled":false,"trigger_tokens":1234,"backup_mode":"replace","keepbatch":{"enabled":true,"tools":2,"turn":{"type":"full","keep":3}},"keepbackup":{"turns":4}}`), "setting.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.AutoEnabled || settings.TriggerTokens != 1234 || settings.TurnType != "full" || settings.KeepTurns != 3 || settings.KeepToolPairs != 2 || settings.BackupMode != "replace" || settings.KeepBackupTurns != 4 {
+	if settings.AutoEnabled || !settings.KeepBatchEnabled || settings.TriggerTokens != 1234 || settings.TurnType != "full" || settings.KeepTurns != 3 || settings.KeepToolPairs != 2 || settings.BackupMode != "replace" || settings.KeepBackupTurns != 4 {
 		t.Fatalf("normalized compaction settings = %+v", settings)
 	}
 }
@@ -136,5 +136,91 @@ func TestAppendLimitSchemaMatchesTheLoader(t *testing.T) {
 	}
 	if field.Type != "integer" || field.Default != settings.AppendLimit || field.Minimum == nil || *field.Minimum != 0 || field.Maximum == nil || *field.Maximum != maxKeepBackupTurns {
 		t.Fatalf("schema append_limit = %+v, loader default %d max %d", field, settings.AppendLimit, maxKeepBackupTurns)
+	}
+}
+
+func TestNormalizeCompactionKeepBatchDisabled(t *testing.T) {
+	for _, tc := range []struct {
+		raw      string
+		turnType string
+	}{
+		{`{"keepbatch":{"enabled":false}}`, "assistant_final"},
+		{` {"keepbatch":{"enabled":false,"tools":2,"turn":{"type":"full","keep":3}}}`, "full"},
+	} {
+		settings, err := normalizeCompaction(json.RawMessage(tc.raw), "setting.json")
+		if err != nil {
+			t.Fatalf("normalizeCompaction(%s): %v", tc.raw, err)
+		}
+		if settings.KeepBatchEnabled || settings.KeepTurns != 0 || settings.KeepToolPairs != 0 || settings.TurnType != tc.turnType {
+			t.Errorf("normalizeCompaction(%s) = %+v", tc.raw, settings)
+		}
+	}
+	settings, err := normalizeCompaction(json.RawMessage(`{"keepbatch":{"enabled":  null }}`), "setting.json")
+	if err != nil || !settings.KeepBatchEnabled || settings.KeepTurns != 1 {
+		t.Fatalf("null enabled = %+v, %v", settings, err)
+	}
+}
+
+func TestNormalizeCompactionRejectsInvalidKeepBatch(t *testing.T) {
+	for _, raw := range []string{
+		`{"keepbatch":{"enabled":"false"}}`,
+		`{"keepbatch":{"enabled":0}}`,
+		`{"keepbatch":{"enabled":1}}`,
+		`{"keepbatch":{"enabled":{}}}`,
+		`{"keepbatch":{"enabled":false,"tools":1001}}`,
+		`{"keepbatch":{"enabled":false,"tools":-1}}`,
+		`{"keepbatch":{"enabled":false,"turn":{"keep":0}}}`,
+		`{"keepbatch":{"enabled":false,"turn":{"keep":1001}}}`,
+		`{"keepbatch":{"enabled":false,"turn":{"type":"bogus"}}}`,
+	} {
+		if _, err := normalizeCompaction(json.RawMessage(raw), "setting.json"); err == nil {
+			t.Errorf("normalizeCompaction(%s) succeeded, want validation error", raw)
+		}
+	}
+}
+
+func TestKeepBatchSchemaMatchesTheLoader(t *testing.T) {
+	data, err := os.ReadFile("../../../sample/schemes/setting.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Compaction struct {
+				Properties struct {
+					Keepbatch struct {
+						Properties struct {
+							Enabled struct {
+								Type    string `json:"type"`
+								Default bool   `json:"default"`
+							} `json:"enabled"`
+							Turn struct {
+								Properties struct {
+									Keep struct {
+										Default int  `json:"default"`
+										Minimum *int `json:"minimum"`
+									} `json:"keep"`
+								} `json:"properties"`
+							} `json:"turn"`
+						} `json:"properties"`
+					} `json:"keepbatch"`
+				} `json:"properties"`
+			} `json:"compaction"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := normalizeCompaction(nil, "setting.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := schema.Properties.Compaction.Properties.Keepbatch.Properties
+	if batch.Enabled.Type != "boolean" || batch.Enabled.Default != settings.KeepBatchEnabled {
+		t.Errorf("schema keepbatch.enabled = %+v, loader default %v", batch.Enabled, settings.KeepBatchEnabled)
+	}
+	keep := batch.Turn.Properties.Keep
+	if keep.Default != settings.KeepTurns || keep.Minimum == nil || *keep.Minimum != 1 {
+		t.Errorf("schema keepbatch.turn.keep = %+v, loader default %d", keep, settings.KeepTurns)
 	}
 }
