@@ -80,7 +80,7 @@ func (l Layout) scopedCatalogDir(kind CatalogKind) (string, bool, error) {
 			return l.WorkspaceModels, true, nil
 		case CatalogToolsets:
 			return l.WorkspaceTools, true, nil
-		case CatalogMCP, CatalogSandboxes:
+		case CatalogMCP, CatalogSandboxes, CatalogCache:
 			return "", true, &CatalogError{Kind: CatalogNotFound, Message: string(kind) + " files are global in the workspace layout; use scope global"}
 		}
 	}

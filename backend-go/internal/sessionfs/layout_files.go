@@ -26,6 +26,9 @@ type Layout struct {
 	// the path, taken from each session's cwd (SandboxTemplateDir).
 	Sandbox        string
 	SandboxFromCWD string
+	// Cache is the folder of the cache profiles (catalogs.cache, default G/cache): flat
+	// <name>.json files, global like the models. Every workspace layout inherits it.
+	Cache string
 	// RootSetting is the global setting file the layout was read from; empty when there is none.
 	RootSetting         string
 	Defaults            map[string]json.RawMessage

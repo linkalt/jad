@@ -166,3 +166,53 @@ func (r *fakeCatalogResolver) ReadSessionMessage(_ context.Context, reference, p
 	r.reference, r.profile, r.messageID, r.cursor = reference, profile, messageID, cursor
 	return r.message, nil
 }
+
+// The flat catalogs (sandbox, cache) are files <kind>/<name>: four segments, one id. The
+// categorized ones keep <kind>/<category>/<name>, and each kind refuses the other's shape.
+func TestCatalogFileRoutesFollowTheShapeOfTheKind(t *testing.T) {
+	resolver := &contractCatalogResolver{fakeResolver: &fakeResolver{}}
+	handler := testHandler(t, resolver, Config{APIToken: testAPIToken, MaxBodyBytes: 4096, SSEMaxBufferedBytes: 4096, RunStateRetention: time.Minute})
+	defer handler.Close()
+	do := func(method, path string) int {
+		request := httptest.NewRequest(method, path, strings.NewReader(`{}`))
+		request.Header.Set("Authorization", "Bearer "+testAPIToken)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response.Code
+	}
+	for _, kind := range []string{"cache", "sandbox"} {
+		path := "/api/catalog/" + kind + "/fast?scope=global"
+		if status := do(http.MethodGet, path); status != http.StatusOK {
+			t.Errorf("GET %s = %d", path, status)
+		}
+		if status := do(http.MethodPut, path); status != http.StatusOK {
+			t.Errorf("PUT %s = %d", path, status)
+		}
+		if status := do(http.MethodDelete, path); status != http.StatusNoContent {
+			t.Errorf("DELETE %s = %d", path, status)
+		}
+		if status := do(http.MethodGet, "/api/catalog/"+kind+"/a/b"); status != http.StatusNotFound {
+			t.Errorf("GET /api/catalog/%s/a/b = %d, want 404 (a flat kind has no category)", kind, status)
+		}
+		if status := do(http.MethodGet, "/api/catalog/"+kind); status != http.StatusOK {
+			t.Errorf("list %s = %d", kind, status)
+		}
+		for index, calls := range [][][3]string{resolver.readCatalogCalls, resolver.writeCatalogCalls, resolver.deleteCatalogCalls} {
+			last := calls[len(calls)-1]
+			if last != [3]string{kind, "fast", "global"} {
+				t.Errorf("%s call %d = %v, want the flat id fast", kind, index, last)
+			}
+		}
+	}
+	for _, kind := range []string{"models", "profiles", "toolsets", "mcp"} {
+		if status := do(http.MethodGet, "/api/catalog/"+kind+"/x"); status != http.StatusNotFound {
+			t.Errorf("GET /api/catalog/%s/x = %d, want 404 (a categorized kind needs a category)", kind, status)
+		}
+		if status := do(http.MethodGet, "/api/catalog/"+kind+"/cat/name"); status != http.StatusOK {
+			t.Errorf("GET /api/catalog/%s/cat/name = %d", kind, status)
+		}
+		if last := resolver.readCatalogCalls[len(resolver.readCatalogCalls)-1]; last[0] != kind || last[1] != "cat/name" {
+			t.Errorf("%s read = %v, want id cat/name", kind, last)
+		}
+	}
+}

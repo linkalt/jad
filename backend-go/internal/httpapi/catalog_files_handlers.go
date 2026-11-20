@@ -46,7 +46,12 @@ type CatalogFiles interface {
 	DeleteCatalogFile(ctx context.Context, kind, id, scope, ifMatch string) error
 }
 
-// handleCatalogFiles serves /api/catalog/{kind} and /api/catalog/{kind}/{category}/{name}.
+// flatCatalogKinds are the catalogs whose files are flat <name>.json, with no category level.
+var flatCatalogKinds = map[string]bool{"sandbox": true, "cache": true}
+
+// handleCatalogFiles serves /api/catalog/{kind}, /api/catalog/{kind}/{category}/{name} for the
+// categorized kinds and /api/catalog/{kind}/{name} for the flat ones (flatCatalogKinds). The
+// other shape of a kind is not found.
 func (h *Handler) handleCatalogFiles(w http.ResponseWriter, r *http.Request, segments []string) {
 	if len(segments) >= 3 && segments[2] == "sessions" {
 		h.handleCatalogSessions(w, r, segments)
@@ -56,11 +61,16 @@ func (h *Handler) handleCatalogFiles(w http.ResponseWriter, r *http.Request, seg
 		writeJSONError(w, &StatusError{Code: http.StatusNotImplemented, Message: "catalog files are unavailable"})
 		return
 	}
-	if len(segments) < 3 || len(segments) > 5 || len(segments) == 4 {
+	if len(segments) < 3 || len(segments) > 5 {
 		writeJSONError(w, &StatusError{Code: http.StatusNotFound, Message: "not found"})
 		return
 	}
 	kind := segments[2]
+	flat := flatCatalogKinds[kind]
+	if (flat && len(segments) == 5) || (!flat && len(segments) == 4) {
+		writeJSONError(w, &StatusError{Code: http.StatusNotFound, Message: "not found"})
+		return
+	}
 	scope := r.URL.Query().Get("scope")
 	if len(segments) == 3 {
 		if r.Method != http.MethodGet {
@@ -78,7 +88,10 @@ func (h *Handler) handleCatalogFiles(w http.ResponseWriter, r *http.Request, seg
 		writeJSON(w, http.StatusOK, map[string]any{"files": files})
 		return
 	}
-	id := segments[3] + "/" + segments[4]
+	id := segments[3]
+	if !flat {
+		id += "/" + segments[4]
+	}
 	switch r.Method {
 	case http.MethodGet:
 		file, err := h.catalogFiles.ReadCatalogFile(r.Context(), kind, id, scope)

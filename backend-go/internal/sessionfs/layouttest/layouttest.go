@@ -75,6 +75,11 @@ type Spec struct {
 	// SandboxTemplates maps a template name to the file G/sandbox/<name>.json (the default
 	// catalogs.sandbox).
 	SandboxTemplates map[string]map[string]any
+	// CacheCatalog is global.json catalogs.cache; empty leaves the default, G/cache.
+	CacheCatalog string
+	// CacheProfiles maps a profile name to the file G/cache/<name>.json (the default
+	// catalogs.cache).
+	CacheProfiles map[string]map[string]any
 }
 
 // Fixture is where Write put everything. Load it with LoadOptions{WorkingDir: Workspace,
@@ -100,6 +105,8 @@ type Fixture struct {
 	// ModelsDir holds the model files, <category>/<name>.json; SandboxDir the sandbox templates.
 	ModelsDir  string
 	SandboxDir string
+	// CacheDir holds the cache profiles, <name>.json.
+	CacheDir string
 	// RootDirs maps every workspace ID to its sessions folder.
 	RootDirs map[string]string
 }
@@ -161,6 +168,13 @@ func Write(t testing.TB, spec Spec) Fixture {
 	}
 	for name, template := range spec.SandboxTemplates {
 		write(filepath.Join(sandboxDir, name+".json"), template)
+	}
+	cacheDir := filepath.Join(global, "cache")
+	if spec.CacheCatalog != "" {
+		catalogs["cache"] = spec.CacheCatalog
+	}
+	for name, profile := range spec.CacheProfiles {
+		write(filepath.Join(cacheDir, name+".json"), profile)
 	}
 	globalSetting := map[string]any{"schema_version": 2, "catalogs": catalogs}
 	if len(listed) > 0 {
@@ -284,7 +298,7 @@ func Write(t testing.TB, spec Spec) Fixture {
 
 	return Fixture{
 		Root: root, Workspace: workspace, GlobalDir: global, WorkspaceSetting: filepath.Join(root, "workspace.json"), GlobalSetting: filepath.Join(global, "global.json"),
-		SessionsDir: sessionsDir, SessionFile: filepath.Join(sessionsDir, spec.SessionID+".json"), SessionStateDir: filepath.Join(stateDir, spec.SessionID), SessionID: spec.SessionID, CWD: spec.CWD, StateDir: stateDir, ModelsDir: filepath.Join(global, "models"), SandboxDir: filepath.Join(global, "sandbox"), RootDirs: rootDirs,
+		SessionsDir: sessionsDir, SessionFile: filepath.Join(sessionsDir, spec.SessionID+".json"), SessionStateDir: filepath.Join(stateDir, spec.SessionID), SessionID: spec.SessionID, CWD: spec.CWD, StateDir: stateDir, ModelsDir: filepath.Join(global, "models"), SandboxDir: filepath.Join(global, "sandbox"), CacheDir: cacheDir, RootDirs: rootDirs,
 	}
 }
 

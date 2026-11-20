@@ -1,6 +1,7 @@
 package app
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -176,5 +177,113 @@ func TestMisnamedSessionAndSandboxTemplateFilesAreReportedAndRepaired(t *testing
 	f.listSessions(t, "")
 	if strings.Contains(logs.String()[before:], copySession) {
 		t.Errorf("the repaired file is still reported:\n%s", logs.String()[before:])
+	}
+}
+
+// The cache profile catalog is served at /api/catalog/cache/<name> (a flat kind: one id, no
+// category), over the same stack as the other catalogs. A copy of a profile under a name that
+// cannot be used ("fast (1).json"), and a file named like a built-in profile (standard.json), is
+// not listed or applied; jad check names it, and renaming it brings it back.
+func TestCacheProfileCatalogRoutesAndMisnamedFiles(t *testing.T) {
+	f := newLayoutFixtureWithBudget(t, nil, nil, func(*Config) {})
+	for rel, text := range map[string]string{
+		"cache/fast (1).json": `{"mode":"standard"}`,
+		"cache/standard.json": `{"mode":"standard"}`,
+		"cache/disabled.json": `{"mode":"disabled"}`,
+		"cache/hour.json":     `{"mode":"standard","provider":"anthropic","ttl":"1h"}`,
+		"cache/.hidden.json":  `{"mode":"nonsense"}`,
+		"cache/notes.txt":     `not json`,
+		"cache/nested/x.json": `{"mode":"nonsense"}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(f.path(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.overwrite(t, filepath.FromSlash(rel), text)
+	}
+
+	status, body := f.do(t, http.MethodGet, "/api/catalog/cache", "")
+	if status != http.StatusOK || !strings.Contains(body, `"hour"`) || strings.Contains(body, "fast (1)") || strings.Contains(body, "standard") || strings.Contains(body, "disabled") || strings.Contains(body, "hidden") {
+		t.Fatalf("list: %d %s", status, body)
+	}
+	if status, _ := f.do(t, http.MethodGet, "/api/catalog/cache/hour", ""); status != http.StatusOK {
+		t.Fatalf("read: %d", status)
+	}
+	if status, _ := f.do(t, http.MethodGet, "/api/catalog/cache/standard", ""); status != http.StatusBadRequest {
+		t.Fatalf("read of a built-in name: %d", status)
+	}
+	if status, _ := f.do(t, http.MethodGet, "/api/catalog/cache/hour?scope=workspace:local", ""); status != http.StatusNotFound {
+		t.Fatalf("workspace scope: %d", status)
+	}
+
+	valid, report := f.checkFiles(t)
+	if valid {
+		t.Fatalf("check passed with misnamed files:\n%s", report)
+	}
+	for _, want := range []string{"fast (1).json", "standard.json", "disabled.json"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("check does not name %q:\n%s", want, report)
+		}
+	}
+	for _, quiet := range []string{"hour", ".hidden", "notes.txt", "nested"} {
+		if strings.Contains(report, quiet) {
+			t.Errorf("check names %q:\n%s", quiet, report)
+		}
+	}
+
+	// Renamed or removed, the files are no problem; the copy is a profile at the next list.
+	for _, name := range []string{"standard.json", "disabled.json"} {
+		if err := os.Remove(f.path("cache/" + name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(f.path("cache/fast (1).json"), f.path("cache/fast.json")); err != nil {
+		t.Fatal(err)
+	}
+	if valid, report := f.checkFiles(t); !valid {
+		t.Fatalf("check after the repair:\n%s", report)
+	}
+	if status, body := f.do(t, http.MethodGet, "/api/catalog/cache", ""); status != http.StatusOK || !strings.Contains(body, `"fast"`) {
+		t.Fatalf("list after the rename: %d %s", status, body)
+	}
+
+	// Write, read and delete through the flat route, with the conditions.
+	send := func(method, path, body string, headers map[string]string) (int, string) {
+		t.Helper()
+		request, err := http.NewRequest(method, f.api.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+integrationAPIToken)
+		for key, value := range headers {
+			request.Header.Set(key, value)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		data, _ := io.ReadAll(response.Body)
+		return response.StatusCode, string(data) + "|" + response.Header.Get("ETag")
+	}
+	const profile = `{"mode":"advanced","provider":"anthropic"}`
+	status, created := send(http.MethodPut, "/api/catalog/cache/deep", profile, map[string]string{"If-None-Match": "*"})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, created)
+	}
+	etag := created[strings.LastIndex(created, "|")+1:]
+	if status, body := send(http.MethodPut, "/api/catalog/cache/standard", profile, map[string]string{"If-None-Match": "*"}); status != http.StatusBadRequest || !strings.Contains(body, "built in") {
+		t.Fatalf("a profile named like a built-in: %d %s", status, body)
+	}
+	if status, body := send(http.MethodPut, "/api/catalog/cache/team/deep", profile, map[string]string{"If-None-Match": "*"}); status != http.StatusNotFound {
+		t.Fatalf("a category in a flat kind: %d %s", status, body)
+	}
+	if status, _ := send(http.MethodDelete, "/api/catalog/cache/deep", "", nil); status != http.StatusPreconditionRequired {
+		t.Fatalf("delete without If-Match: %d", status)
+	}
+	if status, body := send(http.MethodDelete, "/api/catalog/cache/deep", "", map[string]string{"If-Match": etag}); status != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", status, body)
+	}
+	if _, err := os.Stat(f.path("cache/deep.json")); !os.IsNotExist(err) {
+		t.Fatalf("the profile is still on disk: %v", err)
 	}
 }

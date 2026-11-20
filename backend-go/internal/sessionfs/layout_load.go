@@ -427,7 +427,7 @@ func (c *layoutCompose) addFixedHidePaths(sandbox *SandboxSettings) {
 // agent folders are not among them: an agent's sandbox is narrowed by the session's, so an
 // edited agent.json cannot widen the environment, and agents may keep their own files there.
 func (c *layoutCompose) sessionConfigPaths(config *SessionConfig) []string {
-	candidates := []string{c.layout.RootSetting, c.location.File, c.layout.Profiles, c.layout.Models, c.layout.Tools, c.layout.MCP, c.layout.Remotes, c.layout.State, c.templates.dir,
+	candidates := []string{c.layout.RootSetting, c.location.File, c.layout.Profiles, c.layout.Models, c.layout.Tools, c.layout.MCP, c.layout.Remotes, c.layout.Cache, c.layout.State, c.templates.dir,
 		// Workspace layout only (empty otherwise): workspace.json, the private catalogs and
 		// every session file of the workspace.
 		c.layout.WorkspaceSetting, c.layout.WorkspaceModels, c.layout.WorkspaceTools, c.layout.SessionsDir}

@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"jad/backend-go/internal/catalog"
+	"jad/backend-go/internal/promptcache"
 )
 
 // CatalogKind names a catalog whose files the server may read, write and delete.
@@ -26,6 +27,8 @@ const (
 	CatalogMCP      CatalogKind = "mcp"
 	// CatalogSandboxes are the sandbox templates, flat files <name>.json with flat IDs.
 	CatalogSandboxes CatalogKind = "sandbox"
+	// CatalogCache are the cache profiles, flat files <name>.json with flat IDs; global only.
+	CatalogCache CatalogKind = "cache"
 )
 
 // ServerFileValidator checks the contents of an MCP server file. The loader for those files
@@ -121,6 +124,11 @@ func (l Layout) catalogDir(kind CatalogKind) (string, error) {
 			return "", &CatalogError{Kind: CatalogNotFound, Message: "the sandbox template folder is taken from each session's cwd (catalogs.sandbox {cwd}/...); edit its files in the project"}
 		}
 		return l.Sandbox, nil
+	case CatalogCache:
+		if l.Cache == "" {
+			return "", &CatalogError{Kind: CatalogNotFound, Message: "the cache profile folder is not configured"}
+		}
+		return l.Cache, nil
 	}
 	return "", &CatalogError{Kind: CatalogBadID, Message: fmt.Sprintf("unknown catalog %q", kind)}
 }
@@ -130,11 +138,14 @@ func (l Layout) catalogPath(kind CatalogKind, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if kind == CatalogSandboxes {
-		if strings.Contains(id, "/") || catalog.ValidateIdentifier(id) != nil {
-			return "", &CatalogError{Kind: CatalogBadID, Message: fmt.Sprintf("sandbox template %q must be a flat <name>: letters, digits, '-', '_' and '.', starting with a letter or digit", id)}
+	switch kind {
+	case CatalogSandboxes:
+		return flatCatalogPath(directory, "sandbox template", id, SandboxTemplateFileSuffix)
+	case CatalogCache:
+		if promptcache.ReservedName(id) {
+			return "", &CatalogError{Kind: CatalogBadID, Message: fmt.Sprintf("cache profile %q is built in; pick another name", id)}
 		}
-		return filepath.Join(directory, id+SandboxTemplateFileSuffix), nil
+		return flatCatalogPath(directory, "cache profile", id, CacheProfileFileSuffix)
 	}
 	category, name, ok := strings.Cut(id, "/")
 	if !ok || catalog.ValidateIdentifier(category) != nil || catalog.ValidateIdentifier(name) != nil {
@@ -143,16 +154,29 @@ func (l Layout) catalogPath(kind CatalogKind, id string) (string, error) {
 	return filepath.Join(directory, category, name+".json"), nil
 }
 
+// flatCatalogPath is the file of the flat catalog entry id, <directory>/<id><suffix>: the id
+// has no category level and is an identifier.
+func flatCatalogPath(directory, label, id, suffix string) (string, error) {
+	if strings.Contains(id, "/") || catalog.ValidateIdentifier(id) != nil {
+		return "", &CatalogError{Kind: CatalogBadID, Message: fmt.Sprintf("%s %q must be a flat <name>: letters, digits, '-', '_' and '.', starting with a letter or digit", label, id)}
+	}
+	return filepath.Join(directory, id+suffix), nil
+}
+
 // ListCatalogFiles lists the files of one catalog with the version of each.
 func ListCatalogFiles(layout Layout, kind CatalogKind) ([]CatalogFileInfo, error) {
 	directory, err := layout.catalogDir(kind)
 	if err != nil {
 		return nil, err
 	}
-	if kind == CatalogSandboxes {
+	if kind == CatalogSandboxes || kind == CatalogCache {
+		names, suffix := ListSandboxTemplates(directory), SandboxTemplateFileSuffix
+		if kind == CatalogCache {
+			names, suffix = ListCacheProfiles(directory), CacheProfileFileSuffix
+		}
 		var infos []CatalogFileInfo
-		for _, name := range ListSandboxTemplates(directory) {
-			data, err := readRegularFile(filepath.Join(directory, name+SandboxTemplateFileSuffix), maxInternalJSONFileBytes)
+		for _, name := range names {
+			data, err := readRegularFile(filepath.Join(directory, name+suffix), maxInternalJSONFileBytes)
 			if err != nil {
 				continue
 			}
@@ -322,7 +346,7 @@ func DeleteCatalogFile(layout Layout, roots []Root, kind CatalogKind, id, ifMatc
 	if len(users) > 0 {
 		return &CatalogError{Kind: CatalogInUse, Message: inUseMessage(kind, id, users)}
 	}
-	if kind == CatalogSandboxes {
+	if kind == CatalogSandboxes || kind == CatalogCache {
 		return os.Remove(path)
 	}
 	if err := os.Remove(path); err != nil {
@@ -351,6 +375,8 @@ func validateCatalogFile(layout Layout, roots []Root, kind CatalogKind, path str
 	case CatalogSandboxes:
 		_, err := parseSandboxTemplate(path, data)
 		return err
+	case CatalogCache:
+		return validateCacheProfileFile(layout, roots, path, data)
 	}
 	return nil
 }
@@ -564,6 +590,8 @@ func catalogUsers(layout Layout, roots []Root, kind CatalogKind, id, path string
 		return sandboxUsers(layout, roots, id)
 	case CatalogMCP:
 		return serverUsers(layout, id)
+	case CatalogCache:
+		return cacheProfileUsers(layout, roots, id)
 	}
 	return nil, nil
 }
@@ -580,6 +608,8 @@ func inUseMessage(kind CatalogKind, id string, users []string) string {
 		return fmt.Sprintf("toolset %q is needed by %s", id, formatToolsetUsers(users))
 	case CatalogSandboxes:
 		return fmt.Sprintf("sandbox template %q is named by %s", id, strings.Join(users, ", "))
+	case CatalogCache:
+		return fmt.Sprintf("cache profile %q is named by %s", id, strings.Join(users, ", "))
 	default:
 		return fmt.Sprintf("MCP server %q is needed by toolset %s", id, strings.Join(users, ", "))
 	}

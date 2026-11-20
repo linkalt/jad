@@ -134,6 +134,7 @@ func CheckLayout(roots []Root, validateServer ServerFileValidator) (CheckReport,
 	report.checkOwnModels(*layout)
 	report.checkOwnToolsets(*layout, roots)
 	report.checkSandboxFolder(layout.Sandbox)
+	report.checkCacheFolder(*layout, roots)
 	report.checkRemoteFiles(*layout)
 	report.checkSessions(roots)
 	return report, nil

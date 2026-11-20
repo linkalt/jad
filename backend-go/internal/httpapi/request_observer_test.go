@@ -152,6 +152,9 @@ func TestRouteTemplate(t *testing.T) {
 		"/api/catalog/models/openai/large":             "/api/catalog/{kind}/{id}",
 		"/api/catalog/profiles/dev/solo":               "/api/catalog/{kind}/{id}",
 		"/api/catalog/models/openai":                   "unmatched",
+		"/api/catalog/cache/fast":                      "/api/catalog/{kind}/{id}",
+		"/api/catalog/sandbox/base":                    "/api/catalog/{kind}/{id}",
+		"/api/catalog/cache/a/b":                       "unmatched",
 	}
 	for path, want := range cases {
 		if got := routeTemplate(path); got != want {

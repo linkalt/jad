@@ -329,7 +329,7 @@ func TestCheckFilesStartsTheEnabledSandbox(t *testing.T) {
 // path is where a fixture file lives: the shared catalogs and global.json in the global folder, the
 // rest (profiles, sessions, state) in the workspace's .jad.
 func (f *layoutFixture) path(rel string) string {
-	for _, shared := range []string{"models/", "tools/", "mcp/", "remotes/", "sandbox/"} {
+	for _, shared := range []string{"models/", "tools/", "mcp/", "remotes/", "sandbox/", "cache/"} {
 		if strings.HasPrefix(rel, shared) {
 			return filepath.Join(f.global, rel)
 		}

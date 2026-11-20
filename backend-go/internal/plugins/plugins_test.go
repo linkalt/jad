@@ -510,3 +510,26 @@ func TestInstallRefusesProfilesWhereThereAreNoGlobalOnes(t *testing.T) {
 		t.Fatal("a refused install wrote a catalog file")
 	}
 }
+
+// Every catalog kind has its own install folder; a kind with no case would silently fall into
+// the profiles folder. Plugins install only the kinds of catalogFolders (a cache profile is the
+// operator's, so no plugin folder maps to one).
+func TestTargetCatalogDirPerKind(t *testing.T) {
+	target, fixture := testTarget(t)
+	for kind, want := range map[sessionfs.CatalogKind]string{
+		sessionfs.CatalogModels:   target.Layout.Models,
+		sessionfs.CatalogMCP:      target.Layout.MCP,
+		sessionfs.CatalogToolsets: target.Layout.Tools,
+		sessionfs.CatalogProfiles: target.Layout.Profiles,
+		sessionfs.CatalogCache:    fixture.CacheDir,
+	} {
+		if got := target.catalogDir(kind); got != want || got == "" {
+			t.Errorf("catalogDir(%s) = %q, want %q", kind, got, want)
+		}
+	}
+	for _, folder := range catalogFolders {
+		if folder.kind == sessionfs.CatalogCache {
+			t.Error("a plugin folder installs cache profiles")
+		}
+	}
+}

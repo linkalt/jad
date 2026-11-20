@@ -145,6 +145,8 @@ func (t Target) catalogDir(kind sessionfs.CatalogKind) string {
 		return t.Layout.MCP
 	case sessionfs.CatalogToolsets:
 		return t.Layout.Tools
+	case sessionfs.CatalogCache:
+		return t.Layout.Cache
 	default:
 		return t.Layout.Profiles
 	}

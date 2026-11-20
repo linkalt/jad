@@ -164,8 +164,14 @@ func routeTemplate(escapedPath string) string {
 		switch len(segments) {
 		case 3:
 			return "/api/catalog/{kind}"
+		case 4:
+			if flatCatalogKinds[segments[2]] {
+				return "/api/catalog/{kind}/{id}"
+			}
 		case 5:
-			return "/api/catalog/{kind}/{id}"
+			if !flatCatalogKinds[segments[2]] {
+				return "/api/catalog/{kind}/{id}"
+			}
 		}
 	case len(segments) >= 4 && segments[0] == "api" && segments[1] == "sessions":
 		suffix := strings.Join(segments[3:], "/")

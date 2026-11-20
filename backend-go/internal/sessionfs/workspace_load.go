@@ -32,7 +32,7 @@ var (
 	workspaceEntryKeys   = []string{"id", "label", "path"}
 	// globalCatalogKeys are the catalogs global.json may move; profiles and state belong to
 	// each workspace and have fixed folders there.
-	globalCatalogKeys = []string{"models", "tools", "mcp", "remotes", "sandbox"}
+	globalCatalogKeys = []string{"models", "tools", "mcp", "remotes", "sandbox", "cache"}
 	// workspaceIDCleaner turns a folder name into a root ID.
 	workspaceIDCleaner = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 )
@@ -309,6 +309,7 @@ func globalLayout(setting map[string]json.RawMessage, where, global string) (Lay
 		Tools:     resolveFrom(global, folders["tools"]),
 		MCP:       resolveFrom(global, folders["mcp"]),
 		Remotes:   resolveFrom(global, folders["remotes"]),
+		Cache:     resolveFrom(global, expandHome(folders["cache"])),
 		GlobalDir: global,
 	}
 	if err := layout.setSandboxCatalog(folders["sandbox"], global, where); err != nil {

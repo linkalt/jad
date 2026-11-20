@@ -16,6 +16,7 @@ var catalogFileKinds = map[string]sessionfs.CatalogKind{
 	"toolsets": sessionfs.CatalogToolsets,
 	"mcp":      sessionfs.CatalogMCP,
 	"sandbox":  sessionfs.CatalogSandboxes,
+	"cache":    sessionfs.CatalogCache,
 }
 
 func (r *Resolver) catalogLayout(ctx context.Context, kind, scope string) (sessionfs.Layout, []sessionfs.Root, sessionfs.CatalogKind, error) {
