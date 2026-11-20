@@ -36,7 +36,7 @@ import {profileMessageBusyNote, profileMessageRunLabel} from '../session-views';
 import {useActiveTranscript} from '../use-active-transcript';
 import {useRowWidth} from '../use-row-width';
 import {type AsyncWaitReleaseRecord, type WaitPanelView} from '../wait-controls';
-import {AssistantIdentity, assistantDeliveryTime} from './AssistantMessage';
+import {AssistantIdentity, DeliveryStatus, assistantDeliveryTime} from './AssistantMessage';
 import {type ComposerInsertActions, type ComposerSubmitOptions, ComposerPane} from './ComposerPane';
 import {ComposerErrorBoundary} from './ComposerErrorBoundary';
 import {JadReadme} from './JadReadme';
@@ -774,6 +774,7 @@ export function ViewPane({
                             footer={
                               <HStack align="center" gap={2}>
                                 <Text type="inherit" color="inherit">{liveDeliveredTime}</Text>
+                                <DeliveryStatus status="delivered" />
                               </HStack>
                             }
                           />

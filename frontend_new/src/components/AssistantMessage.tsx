@@ -128,15 +128,17 @@ export function CopyMessageButton({text, noun}: {text: string; noun: string}) {
 }
 
 /**
- * Read status on a user row.
+ * Delivery status line: `✓✓ Read` on a user row, `✓✓ Delivered` on an assistant row.
+ * The assistant row renders it only when `assistantDeliveryTime(message)` is defined, and the time itself
+ * is shown separately in the footer time slot (never appended here).
  *
  * Astryx's `ChatMessageMetadata` separates its slots — and prefixes its
  * `status` slot — with a `·`, so a row that fills more than one slot can't be
  * separator-free. The user row puts its whole line in the `footer` slot,
  * which the component renders verbatim: `✓✓ Read`.
  */
-export function DeliveryStatus({status}: {status: 'read'}) {
-  const text = status === 'read' ? 'Read' : '';
+export function DeliveryStatus({status}: {status: 'read' | 'delivered'}) {
+  const text = status === 'read' ? 'Read' : 'Delivered';
   return (
     <HStack
       align="center"
@@ -211,6 +213,7 @@ export function AssistantMessage({
                     onClick={onForkAfter}
                   />
                 ) : null}
+                {deliveredTime !== undefined ? <DeliveryStatus status="delivered" /> : null}
               </HStack>
             }
           />

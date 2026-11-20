@@ -172,13 +172,15 @@ test('every read seam carries the exact field: snapshot, page, history, whole me
   }
 });
 
-test('the footer shows the delivery time in place of the creation time and no Delivered label', () => {
+test('the footer shows the delivery time in place of the creation time, then the Delivered status without a time', () => {
   const html = renderRow(assistant({deliveredAt: DELIVERED}));
   const delivered = formatDeliveredTime(DELIVERED);
   assert.ok(html.includes(delivered), html);
   assert.notEqual(delivered, CREATED);
   assert.equal(html.includes(CREATED), false, 'the creation time is not shown');
-  assert.equal(/Delivered/.test(html), false);
+  assert.ok(html.includes('Delivered'), html);
+  assert.equal(/Delivered\s*\d/.test(html), false, 'no time beside Delivered');
+  assert.ok(html.indexOf(delivered) < html.indexOf('Delivered'), 'time slot precedes the status');
   assert.equal(assistantDeliveryTime(assistant({deliveredAt: DELIVERED})), delivered);
 });
 
@@ -210,7 +212,9 @@ test('a prior delivered turn keeps its own time while another run has none', () 
   const priorHtml = renderRow(selection.rows[0]);
   assert.ok(priorHtml.includes(formatDeliveredTime('2026-01-01T13:07:00Z')));
   assert.equal(priorHtml.includes('1:00 PM'), false);
-  assert.equal(/Delivered/.test(priorHtml), false);
+  assert.ok(priorHtml.includes('Delivered'));
+  assert.equal(/Delivered\s*\d/.test(priorHtml), false);
+  assert.ok(priorHtml.indexOf(formatDeliveredTime('2026-01-01T13:07:00Z')) < priorHtml.indexOf('Delivered'));
   assert.equal(/Delivered/.test(renderRow(selection.liveMessage)), false);
 });
 
@@ -223,7 +227,10 @@ test('the user Read status and the copy/fork controls are unchanged', () => {
   assert.equal(/Read \d/.test(user), false);
   const forked = render(React.createElement(AssistantMessage, {message: assistant({deliveredAt: DELIVERED}), onForkAfter: () => {}}));
   assert.ok(forked.includes(formatDeliveredTime(DELIVERED)));
-  assert.equal(/Delivered|3:04 PM/.test(forked), false);
+  assert.ok(forked.includes('Delivered'));
+  assert.equal(/Delivered\s*\d/.test(forked), false);
+  assert.equal(forked.includes('3:04 PM'), false);
+  assert.ok(forked.indexOf(formatDeliveredTime(DELIVERED)) < forked.indexOf('Delivered'));
 });
 
 // --- hydration ---
@@ -325,7 +332,10 @@ test('a fresh attributable row with the fact takes over and the record retires',
   const fresh = [user, canonicalRow({deliveredAt: DELIVERED})];
   const selection = selectAssistantRender(fresh, fresh, state[VIEW]);
   assert.deepEqual(shown(selection.rows, selection.liveMessage), ['row:u1', 'row:a-r1']);
-  assert.ok(renderRow(selection.rows[1]).includes(formatDeliveredTime(DELIVERED)));
+  const takenOver = renderRow(selection.rows[1]);
+  assert.ok(takenOver.includes(formatDeliveredTime(DELIVERED)));
+  assert.ok(takenOver.includes('Delivered'));
+  assert.equal(/Delivered\s*\d/.test(takenOver), false);
   assert.equal(VIEW in applyAssistantPresentationOp(state, canonicalOp(fresh, false)), false);
 });
 
@@ -373,12 +383,14 @@ test('content that arrived after the settled revision never shows the terminal p
   assert.equal(selection.liveMessage.deliveredAt, undefined);
 });
 
-test('the owned live bubble renders the same delivery time as the canonical row', () => {
+test('the owned live bubble renders the same delivery footer as the canonical row', () => {
   const pane = readFileSync(new URL('./components/ViewPane.tsx', import.meta.url), 'utf8');
   assert.match(pane, /assistantDeliveryTime\(liveMessage\)/);
+  assert.match(pane, /<DeliveryStatus status="delivered" \/>/);
   assert.doesNotMatch(pane, /MessageDeliveryStatus/);
   assert.doesNotMatch(pane, /liveMessage\??\.timestamp/);
   const row = readFileSync(new URL('./components/AssistantMessage.tsx', import.meta.url), 'utf8');
   assert.match(row, /assistantDeliveryTime\(message\)/);
-  assert.doesNotMatch(row, /MessageDeliveryStatus|<DeliveryStatus status="delivered"|message\.timestamp/);
+  assert.match(row, /deliveredTime !== undefined \? <DeliveryStatus status="delivered" \/> : null/);
+  assert.doesNotMatch(row, /MessageDeliveryStatus|message\.timestamp/);
 });
