@@ -106,10 +106,10 @@ type SubagentStep struct {
 type SubagentLimits struct {
 	// MaxSteps is the most steps a snapshot keeps; the newest ones win.
 	MaxSteps int
-	// MaxPartsPerStep is the most text, reasoning and tool_call parts one step keeps; the
+	// MaxPartsPerStep is the most text, reasoning, tool_call and hosted_tool parts one step keeps; the
 	// result of a kept call comes on top, so a step holds at most twice as many parts.
 	MaxPartsPerStep int
-	// MaxPartBytes cuts the text, reasoning or arguments of one part.
+	// MaxPartBytes cuts the text, reasoning, arguments, hosted target or hosted raw of one part.
 	MaxPartBytes int
 	// MaxResultBytes cuts the output of one tool result.
 	MaxResultBytes int
@@ -602,6 +602,25 @@ func (b *SubagentBuilder) keep(parts []Part) ([]Part, int) {
 				next.Truncated = &PartTruncation{Bytes: len(*part.Arguments)}
 			}
 			used += len(arguments) + len(part.Name)
+			kept = append(kept, next)
+		case "hosted_tool":
+			if part.CallID == "" || part.Name == "" {
+				continue
+			}
+			// Images are left out as addResult leaves them: they live in the child's session,
+			// which the subagent transcript cannot fetch from.
+			target := cutUTF8(part.Target, min(limit, max(remaining-len(part.Name), 0)))
+			next := Part{Type: "hosted_tool", CallID: part.CallID, Name: part.Name, Status: part.Status, Target: target}
+			rawLimit := min(limit, max(remaining-len(part.Name)-len(target), 0))
+			if part.Raw != "" {
+				if rawLimit > 0 {
+					next.Raw = part.Raw
+					capHostedRaw(&next, rawLimit)
+				} else {
+					next.Truncated = &PartTruncation{Bytes: len(part.Raw)}
+				}
+			}
+			used += len(next.Name) + len(next.Target) + len(next.Raw)
 			kept = append(kept, next)
 		}
 	}

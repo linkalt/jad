@@ -175,8 +175,12 @@ func TestSubagentBuilderKeepsCompletedStepsWithTheirPairedResults(t *testing.T) 
 	if first.ID != "1.1" || second.ID != "1.3" || first.Status != SubagentStepCompleted || second.Status != SubagentStepCompleted {
 		t.Fatalf("steps = %+v", snapshot.Steps)
 	}
+	if len(first.Parts) != 4 || first.Parts[2].Type != "hosted_tool" || first.Parts[2].CallID != "w1" || first.Parts[2].Name != "web_search" || first.Parts[2].Images != nil {
+		t.Fatalf("first step parts = %+v, want the hosted_tool kept after the call", first.Parts)
+	}
+	first.Parts = []Part{first.Parts[0], first.Parts[1], first.Parts[3]}
 	if len(first.Parts) != 3 || first.Parts[0].Type != "reasoning" || first.Parts[0].Text != "thinking" || first.Parts[1].Type != "tool_call" || first.Parts[1].Name != "read" || *first.Parts[1].Arguments != `{"path":"a"}` {
-		t.Fatalf("first step parts = %+v (reasoning, call, result; no hosted_tool)", first.Parts)
+		t.Fatalf("first step parts = %+v (reasoning, call, result)", first.Parts)
 	}
 	if result := first.Parts[2]; result.Type != "tool_result" || result.CallID != "k1" || result.Output != "big tool result" || result.Status != "unknown" {
 		t.Fatalf("the call's result must follow its step in the conversation's shape: %+v", result)
@@ -826,4 +830,46 @@ func TestSubagentBuilderWithoutAStepStillReportsAKnownGap(t *testing.T) {
 	waiting := NewSubagentBuilder("", SubagentLimits{})
 	addAll(waiting, responseLine(1, callItem("a")))
 	check("a first step still waiting for its result", waiting, false, true)
+}
+
+func TestSubagentBuilderBoundsHostedToolParts(t *testing.T) {
+	hosted := func(id string) string {
+		return `{"type":"web_search_call","id":"` + id + `","status":"completed","action":{"type":"search","query":"` + strings.Repeat("q", 300) + `"}}`
+	}
+	// Hosted-only step closes at once.
+	builder := NewSubagentBuilder("a", SubagentLimits{})
+	addAll(builder, responseLine(1, hosted("w1")))
+	snap := builder.Snapshot()
+	if snap == nil || len(snap.Steps) != 1 || snap.MayHaveNewer || len(snap.Steps[0].Parts) != 1 || snap.Steps[0].Parts[0].Type != "hosted_tool" {
+		t.Fatalf("snapshot = %+v, want one hosted-only step", snap)
+	}
+	// Budgets: tiny part and total limits cap target and raw.
+	for _, limits := range []SubagentLimits{
+		{MaxSteps: 5, MaxPartsPerStep: 4, MaxPartBytes: 40, MaxTotalBytes: 1000},
+		{MaxSteps: 5, MaxPartsPerStep: 4, MaxPartBytes: 2048, MaxTotalBytes: 20},
+		{MaxSteps: 5, MaxPartsPerStep: 4, MaxPartBytes: 2048, MaxTotalBytes: 12},
+	} {
+		builder = NewSubagentBuilder("a", limits)
+		addAll(builder, responseLine(1, hosted("w1")))
+		snap = builder.Snapshot()
+		if snap == nil || len(snap.Steps) != 1 || len(snap.Steps[0].Parts) != 1 {
+			t.Fatalf("limits %+v: snapshot = %+v", limits, snap)
+		}
+		part := snap.Steps[0].Parts[0]
+		total := len(part.Name) + len(part.Target) + len(part.Raw)
+		if len(part.Target) > limits.MaxPartBytes || len(part.Raw) > limits.MaxPartBytes || (total > limits.MaxTotalBytes && len(part.Name) <= limits.MaxTotalBytes) || part.Truncated == nil {
+			t.Fatalf("limits %+v: part = %+v (%d bytes), want it bounded and marked", limits, part, total)
+		}
+	}
+	// Part count cap and non-completed refusal.
+	builder = NewSubagentBuilder("a", SubagentLimits{MaxSteps: 5, MaxPartsPerStep: 1, MaxPartBytes: 2048, MaxTotalBytes: 4096})
+	addAll(builder, responseLine(1, hosted("w1")+","+hosted("w2")))
+	if snap = builder.Snapshot(); snap == nil || len(snap.Steps[0].Parts) != 1 {
+		t.Fatalf("snapshot = %+v, want MaxPartsPerStep to hold", snap)
+	}
+	builder = NewSubagentBuilder("a", SubagentLimits{})
+	addAll(builder, []byte(`{"type":"response.completed","session_turn":1,"session_step":1,"response":{"id":"r","status":"in_progress","output":[`+hosted("w1")+`]}}`))
+	if snap = builder.Snapshot(); snap != nil && len(snap.Steps) != 0 {
+		t.Fatalf("snapshot = %+v, an unfinished response must be refused", snap)
+	}
 }

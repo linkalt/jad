@@ -634,3 +634,28 @@ func TestSubagentRouteBodyOfAWindowWithoutALineStart(t *testing.T) {
 		t.Fatalf("an empty transcript: %+v", got)
 	}
 }
+
+func TestSubagentSnapshotKeepsHostedToolPartsOnTheWire(t *testing.T) {
+	root := t.TempDir()
+	line := `{"type":"response.completed","session_turn":1,"session_step":1,"response":{"id":"r1","status":"completed","output":[{"type":"web_search_call","id":"w1","status":"completed","action":{"type":"search","query":"cats"}}]}}` + "\n"
+	childFolder(t, root, "hosted-0a1b2c3d", line)
+	snapshot := readSubagentSnapshot(context.Background(), root, webui.SubagentCall{CallID: "hosted"}, defaultSubagentSnapshotLimits)
+	if snapshot == nil || len(snapshot.Steps) != 1 || snapshot.MayHaveNewer {
+		t.Fatalf("snapshot = %+v, want one hosted-only step", snapshot)
+	}
+	raw, err := json.Marshal(snapshot.Steps[0].Parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parts []map[string]any
+	if err := json.Unmarshal(raw, &parts); err != nil || len(parts) != 1 {
+		t.Fatalf("parts JSON = %s (%v)", raw, err)
+	}
+	part := parts[0]
+	if part["type"] != "hosted_tool" || part["callId"] != "w1" || part["name"] != "web_search" || part["status"] != "completed" || part["target"] != "cats" {
+		t.Fatalf("part = %v", part)
+	}
+	if _, ok := part["images"]; ok {
+		t.Fatalf("part carries images: %v", part)
+	}
+}
