@@ -81,6 +81,8 @@ func TestCacheProfileSchemaAgreesWithTheParser(t *testing.T) {
 		"advanced minimal":           {`{"mode":"advanced","provider":"openai"}`, true},
 		"advanced slots":             {`{"mode":"advanced","provider":"openai","ttl":"12h","breakpoints":{"system":{"enabled":false},"last_turn":{"every":100,"ttl":"30m"},"last_step":{"every":1,"ttl":"30m"}}}`, true},
 		"advanced empty breakpoints": {`{"mode":"advanced","provider":"anthropic","breakpoints":{}}`, true},
+		"advanced bp3 disabled":      {`{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"last_turn":{"enabled":false},"last_step":{"every":2}}}`, true},
+		"advanced bp4 disabled":      {`{"mode":"advanced","provider":"anthropic","ttl":"5m","breakpoints":{"system":{"ttl":"1h"},"last_step":{"enabled":false}}}`, true},
 
 		"no mode":                   {`{"provider":"openai"}`, false},
 		"unknown mode":              {`{"mode":"auto"}`, false},

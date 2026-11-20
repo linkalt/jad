@@ -15,7 +15,8 @@ type Plan struct {
 	Mode     Mode
 	Provider string
 	TTL      string   // the profile TTL: standard "" = provider default; advanced: the request-level TTL
-	Anchors  []Anchor // advanced: BP1..BP4 order, at most Plugin.MaxBreakpoints()
+	Implicit bool     // advanced with last_step disabled: enable global implicit cache alongside BP1/BP2
+	Anchors  []Anchor // advanced: BP1..BP4 order, at most Plugin.MaxBreakpoints() (minus 1 when Implicit)
 }
 
 // PlanFor plans profile for one request of the given api with the given layout. Disabled and
@@ -37,6 +38,11 @@ func PlanFor(api string, profile Profile, layout RequestLayout) Plan {
 	}
 	if bps.Compaction.Enabled && ce >= 0 {
 		plan.Anchors = append(plan.Anchors, Anchor{Slot: SlotCompaction, Index: ce, Forward: -1, TTL: bps.Compaction.TTL})
+	}
+	if !bps.LastStep.Enabled {
+		// Disabling BP4 also disables BP3 and enables global implicit caching.
+		plan.Implicit = true
+		return capAnchors(plan)
 	}
 	if he <= ce {
 		// Compaction ceiling: nothing follows the compaction prefix (or the history is
@@ -60,18 +66,28 @@ func PlanFor(api string, profile Profile, layout RequestLayout) Plan {
 			plan.Anchors = append(plan.Anchors, anchor)
 		}
 	}
-	if bps.LastStep.Enabled {
-		ends := layout.ActiveTurnStepEnds
-		// In a Runner round (ActiveRun) BP3 covers finished turns only, so BP4 is never
-		// before it; without ActiveRun BP3 may cover the last turn up to or past a
-		// quantized step end, and a BP4 at or before BP3 would add nothing.
-		if anchorStep := quantize(len(ends), bps.LastStep.Every); anchorStep > 0 && ends[anchorStep-1] > bp3End {
-			floor := ce + 1
-			if len(layout.Turns) > 0 {
-				floor = layout.Turns[len(layout.Turns)-1].StartInputIndex
-			}
-			plan.Anchors = append(plan.Anchors, Anchor{Slot: SlotLastStep, Index: ends[anchorStep-1], Floor: floor, Forward: -1, TTL: bps.LastStep.TTL})
+	ends := layout.ActiveTurnStepEnds
+	floor := ce + 1
+	if bps.LastTurn.Enabled {
+		if len(layout.Turns) > 0 {
+			floor = layout.Turns[len(layout.Turns)-1].StartInputIndex
 		}
+	} else {
+		// With BP3 disabled, BP4 never hands over to BP3 and marks every post-compaction
+		// step across turns (including turn openers).
+		ends = layout.AllStepEnds
+		if len(ends) == 0 {
+			ends = layout.ActiveTurnStepEnds
+		}
+		if len(layout.Turns) > 0 {
+			floor = layout.Turns[0].StartInputIndex
+		}
+	}
+	// In a Runner round (ActiveRun) BP3 covers finished turns only, so BP4 is never
+	// before it; without ActiveRun BP3 may cover the last turn up to or past a
+	// quantized step end, and a BP4 at or before BP3 would add nothing.
+	if anchorStep := quantize(len(ends), bps.LastStep.Every); anchorStep > 0 && ends[anchorStep-1] > bp3End {
+		plan.Anchors = append(plan.Anchors, Anchor{Slot: SlotLastStep, Index: ends[anchorStep-1], Floor: floor, Forward: -1, TTL: bps.LastStep.TTL})
 	}
 	return capAnchors(plan)
 }
@@ -84,10 +100,20 @@ func quantize(count, every int) int {
 	return count / every * every
 }
 
-// capAnchors keeps at most the plugin's breakpoint budget, in slot order.
+// capAnchors keeps at most the plugin's breakpoint budget, in slot order. When global
+// implicit caching is also enabled (plan.Implicit), one slot of the budget is reserved
+// for the trailing implicit breakpoint.
 func capAnchors(plan Plan) Plan {
-	if plugin, ok := LookupPlugin(plan.Provider); ok && len(plan.Anchors) > plugin.MaxBreakpoints() {
-		plan.Anchors = plan.Anchors[:plugin.MaxBreakpoints()]
+	plugin, ok := LookupPlugin(plan.Provider)
+	if !ok {
+		return plan
+	}
+	limit := plugin.MaxBreakpoints()
+	if plan.Implicit && limit > 0 {
+		limit--
+	}
+	if len(plan.Anchors) > limit {
+		plan.Anchors = plan.Anchors[:limit]
 	}
 	return plan
 }

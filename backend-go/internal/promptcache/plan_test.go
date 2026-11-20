@@ -309,3 +309,193 @@ func TestPlanForDropsStepBehindLastTurn(t *testing.T) {
 		t.Errorf("active run: got %+v", anchor)
 	}
 }
+
+func TestPlanForBP3Disabled(t *testing.T) {
+	profile := mustParse(t, "no-bp3", `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{
+		"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"enabled":false},"last_step":{"enabled":true,"every":1,"ttl":"30m"}}}`)
+	bp1 := Anchor{Slot: SlotSystem, Index: 0, Forward: -1, TTL: "12h"}
+	bp2 := Anchor{Slot: SlotCompaction, Index: 2, Forward: -1, TTL: "12h"}
+
+	// Turn 1 round 1 ([sys, u1]): BP4 marks u1 (floor 1).
+	l1 := buildLayout(1, item{u, false})
+	if got := PlanFor(APIResponses, profile, l1); got.Implicit || !reflect.DeepEqual(got.Anchors, []Anchor{bp1, {Slot: SlotLastStep, Index: 1, Floor: 1, Forward: -1, TTL: "30m"}}) {
+		t.Errorf("turn 1 round 1: %+v", got)
+	}
+
+	// Turn 2 step 2 ([sys, u1, o1, r1, a1, u2, o2, r2, o2b, r2b]): BP1 + BP4 on r2b (no BP3).
+	l2 := buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{r, false})
+	if got := PlanFor(APIResponses, profile, l2); got.Implicit || !reflect.DeepEqual(got.Anchors, []Anchor{bp1, {Slot: SlotLastStep, Index: 9, Floor: 1, Forward: -1, TTL: "30m"}}) {
+		t.Errorf("turn 2 step 2: %+v", got)
+	}
+
+	// Turn 3 round 1 after compaction ([sys, comp(1..2), T1(3..4), T2(5..8), u3(9)]): BP1 + BP2 + BP4 on u3 (no BP3, floor = Turns[0].StartInputIndex = 3).
+	builder := NewLayoutBuilder(0)
+	builder.Add(1, u, false, false)
+	builder.Add(2, o, false, false)
+	builder.Add(3, u, false, true)
+	builder.Add(4, o, false, true)
+	builder.Add(5, u, false, true)
+	builder.Add(6, o, false, true)
+	builder.Add(7, r, false, true)
+	builder.Add(8, o, false, true)
+	builder.Add(9, u, false, true)
+	l3 := builder.Layout()
+	l3.ActiveRun = true
+	if got := PlanFor(APIResponses, profile, l3); got.Implicit || !reflect.DeepEqual(got.Anchors, []Anchor{bp1, bp2, {Slot: SlotLastStep, Index: 9, Floor: 3, Forward: -1, TTL: "30m"}}) {
+		t.Errorf("turn 3 round 1 compacted: %+v", got)
+	}
+
+	// Pure chat ([sys, u1, a1, u2, a2, u3]): every:1 -> u3 (5); every:2 -> Turn 1 omitted, Turn 2 u2 (3), Turn 3 u2 (3), Turn 4 u4 (7).
+	chat3 := buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{u, false})
+	if got := PlanFor(APIResponses, profile, chat3); !reflect.DeepEqual(got.Anchors, []Anchor{bp1, {Slot: SlotLastStep, Index: 5, Floor: 1, Forward: -1, TTL: "30m"}}) {
+		t.Errorf("pure chat every:1: %+v", got)
+	}
+	every2 := withStrides(profile, 1, 2)
+	for _, test := range []struct {
+		name   string
+		layout RequestLayout
+		want   int // -1 = omitted
+	}{
+		{"chat turn 1", buildLayout(1, item{u, false}), -1},
+		{"chat turn 2", buildLayout(1, item{u, false}, item{o, false}, item{u, false}), 3},
+		{"chat turn 3", chat3, 3},
+		{"chat turn 4", buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{u, false}), 7},
+	} {
+		anchor, ok := anchorFor(PlanFor(APIResponses, every2, test.layout), SlotLastStep)
+		if test.want < 0 {
+			if ok {
+				t.Errorf("%s: unexpected BP4 %+v", test.name, anchor)
+			}
+		} else if !ok || anchor.Index != test.want || anchor.Floor != 1 {
+			t.Errorf("%s: got %+v (ok=%v), want index %d floor 1", test.name, anchor, ok, test.want)
+		}
+	}
+
+	// Compaction ceiling (he <= ce): BP1 + BP2 only (no BP4).
+	cb := NewLayoutBuilder(0)
+	cb.Add(1, u, false, false)
+	cb.Add(2, o, false, false)
+	ceiling := cb.Layout()
+	ceiling.ActiveRun = true
+	if got := PlanFor(APIResponses, profile, ceiling); !reflect.DeepEqual(got.Anchors, []Anchor{bp1, bp2}) {
+		t.Errorf("compaction ceiling: %+v", got)
+	}
+
+	// Non-runner layout (ActiveRun=false): still marks AllStepEnds without BP3.
+	nonRunner := buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false})
+	nonRunner.ActiveRun = false
+	if got := PlanFor(APIResponses, profile, nonRunner); !reflect.DeepEqual(got.Anchors, []Anchor{bp1, {Slot: SlotLastStep, Index: 4, Floor: 1, Forward: -1, TTL: "30m"}}) {
+		t.Errorf("non-runner: %+v", got)
+	}
+
+	// Synthetic fixture without AllStepEnds falls back to ActiveTurnStepEnds.
+	synth := RequestLayout{SystemInputIndex: 0, CompactionEndInputIndex: -1, HistoryEndInputIndex: 3, ActiveTurnStepEnds: []int{3}}
+	if got := PlanFor(APIResponses, profile, synth); !reflect.DeepEqual(got.Anchors, []Anchor{bp1, {Slot: SlotLastStep, Index: 3, Floor: 0, Forward: -1, TTL: "30m"}}) {
+		t.Errorf("synthetic fallback: %+v", got)
+	}
+}
+
+func TestPlanForBP4Disabled(t *testing.T) {
+	bp1 := Anchor{Slot: SlotSystem, Index: 0, Forward: -1, TTL: "12h"}
+	bp2 := Anchor{Slot: SlotCompaction, Index: 2, Forward: -1, TTL: "12h"}
+
+	// Compaction + two turns layout.
+	builder := NewLayoutBuilder(0)
+	builder.Add(1, u, false, false)
+	builder.Add(2, o, false, false)
+	builder.Add(3, u, false, true)
+	builder.Add(4, o, false, true)
+	builder.Add(5, u, false, true)
+	builder.Add(6, o, false, true)
+	builder.Add(7, r, false, true)
+	layout := builder.Layout()
+	layout.ActiveRun = true
+
+	for name, data := range map[string]string{
+		"last_turn omitted":  `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_step":{"enabled":false}}}`,
+		"last_turn enabled":  `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"enabled":true},"last_step":{"enabled":false}}}`,
+		"last_turn disabled": `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"enabled":false},"last_step":{"enabled":false}}}`,
+	} {
+		profile := mustParse(t, "no-bp4", data)
+		plan := PlanFor(APIResponses, profile, layout)
+		if !plan.Implicit || plan.TTL != "30m" || !reflect.DeepEqual(plan.Anchors, []Anchor{bp1, bp2}) {
+			t.Errorf("%s: got %+v", name, plan)
+		}
+	}
+
+	// Defensive check in PlanFor even if a synthetic Profile has LastTurn.Enabled=true and LastStep.Enabled=false.
+	synth := mustParse(t, "p", openaiAdvancedJSON)
+	synth.Breakpoints.LastStep = Breakpoint{}
+	if plan := PlanFor(APIResponses, synth, layout); !plan.Implicit || !reflect.DeepEqual(plan.Anchors, []Anchor{bp1, bp2}) {
+		t.Errorf("synthetic LastTurn.Enabled with !LastStep.Enabled: %+v", plan)
+	}
+
+	// Compaction ceiling and empty history still enable Implicit = true.
+	ceiling := NewLayoutBuilder(0)
+	ceiling.Add(1, u, false, false)
+	ceiling.Add(2, o, false, false)
+	pNoBP4 := mustParse(t, "no-bp4", `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_step":{"enabled":false}}}`)
+	if plan := PlanFor(APIResponses, pNoBP4, ceiling.Layout()); !plan.Implicit || !reflect.DeepEqual(plan.Anchors, []Anchor{bp1, bp2}) {
+		t.Errorf("compaction ceiling: %+v", plan)
+	}
+	if plan := PlanFor(APIResponses, pNoBP4, NewLayoutBuilder(0).Layout()); !plan.Implicit || !reflect.DeepEqual(plan.Anchors, []Anchor{bp1}) {
+		t.Errorf("empty history: %+v", plan)
+	}
+
+	// capAnchors reserves 1 breakpoint for Implicit (MaxBreakpoints()-1 = 3 for openai/anthropic).
+	capped := capAnchors(Plan{
+		Mode:     ModeAdvanced,
+		Provider: "openai",
+		Implicit: true,
+		Anchors:  []Anchor{{Slot: SlotSystem}, {Slot: SlotCompaction}, {Slot: SlotLastTurn}, {Slot: SlotLastStep}},
+	})
+	if len(capped.Anchors) != 3 {
+		t.Errorf("capAnchors with Implicit: got %d anchors, want 3", len(capped.Anchors))
+	}
+}
+
+func TestPlanForInvariantsBP3DisabledAndBP4Disabled(t *testing.T) {
+	rng := rand.New(rand.NewSource(9))
+	kinds := []ItemKind{u, o, r}
+	for round := range 1000 {
+		system := rng.Intn(2) - 1
+		builder := NewLayoutBuilder(system)
+		at := system + 1
+		compaction := rng.Intn(5)
+		for index := range rng.Intn(20) {
+			at += rng.Intn(2)
+			builder.Add(at, kinds[rng.Intn(3)], rng.Intn(4) == 0, index >= compaction)
+			at++
+		}
+		layout := builder.Layout()
+		layout.ActiveRun = rng.Intn(2) == 0
+
+		// BP3 disabled, BP4 enabled.
+		pNoBP3 := withStrides(mustParse(t, "p", openaiAdvancedJSON), 1, 1+rng.Intn(3))
+		pNoBP3.Breakpoints.LastTurn = Breakpoint{}
+		plan3 := PlanFor(APIResponses, pNoBP3, layout)
+		if plan3.Implicit || len(plan3.Anchors) > 3 {
+			t.Fatalf("round %d no-BP3: %+v", round, plan3)
+		}
+		for _, a := range plan3.Anchors {
+			if a.Slot == SlotLastTurn {
+				t.Fatalf("round %d no-BP3 emitted BP3: %+v", round, a)
+			}
+			if a.Slot == SlotLastStep && (a.Floor <= layout.CompactionEndInputIndex || a.Floor > a.Index || a.Index > layout.HistoryEndInputIndex) {
+				t.Fatalf("round %d no-BP3 bad BP4 bounds: %+v in %+v", round, a, layout)
+			}
+		}
+
+		// BP4 disabled.
+		pNoBP4 := mustParse(t, "p", `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"last_step":{"enabled":false}}}`)
+		plan4 := PlanFor(APIResponses, pNoBP4, layout)
+		if !plan4.Implicit || len(plan4.Anchors) > 2 {
+			t.Fatalf("round %d no-BP4: %+v", round, plan4)
+		}
+		for _, a := range plan4.Anchors {
+			if a.Slot != SlotSystem && a.Slot != SlotCompaction {
+				t.Fatalf("round %d no-BP4 emitted %s", round, a.Slot)
+			}
+		}
+	}
+}

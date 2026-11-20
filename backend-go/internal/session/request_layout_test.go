@@ -91,11 +91,13 @@ func TestBuildRequestWithLayoutPlacesTheTurnsAroundStateBlocks(t *testing.T) {
 			SystemInputIndex: 0, CompactionEndInputIndex: 3, HistoryEndInputIndex: 9,
 			Turns:              []promptcache.TurnSpan{{StartInputIndex: 4, EndInputIndex: 9}},
 			ActiveTurnStepEnds: []int{8, 9},
+			AllStepEnds:        []int{4, 8, 9},
 		}},
 		{"new turn", false, promptcache.RequestLayout{
 			SystemInputIndex: 0, CompactionEndInputIndex: 3, HistoryEndInputIndex: 9,
 			Turns:              []promptcache.TurnSpan{{StartInputIndex: 4, EndInputIndex: 6}, {StartInputIndex: 8, EndInputIndex: 9}},
 			ActiveTurnStepEnds: []int{9},
+			AllStepEnds:        []int{4, 6, 8, 9},
 		}},
 	} {
 		history, historyLayout := layoutHistory(test.continued)
@@ -124,6 +126,7 @@ func TestBuildRequestWithLayoutOfAHeadlessTurnAndOfACompactedHistory(t *testing.
 		SystemInputIndex: -1, CompactionEndInputIndex: 0, HistoryEndInputIndex: 2,
 		Turns:              []promptcache.TurnSpan{{StartInputIndex: 1, EndInputIndex: 2}},
 		ActiveTurnStepEnds: []int{1, 2},
+		AllStepEnds:        []int{1, 2},
 	}
 	if !reflect.DeepEqual(layout, want) {
 		t.Fatalf("headless layout = %+v, want %+v", layout, want)
@@ -252,15 +255,16 @@ func TestRunAttachesTheLayoutOfEachRoundRequest(t *testing.T) {
 	for index, request := range requests {
 		checkRoundLayout(t, request, recorder.layouts[index], "NOTE", "PLAN")
 	}
-	// Round 1 has only the opening user message of turn 2: no completed steps yet.
-	if len(recorder.layouts[0].ActiveTurnStepEnds) != 0 {
-		t.Fatalf("first round step ends = %v, want empty", recorder.layouts[0].ActiveTurnStepEnds)
+	// Round 1 has only the opening user message of turn 2: ActiveTurnStepEnds is empty, while AllStepEnds includes both turn openers.
+	if len(recorder.layouts[0].ActiveTurnStepEnds) != 0 || !reflect.DeepEqual(recorder.layouts[0].AllStepEnds, []int{1, 4}) {
+		t.Fatalf("first round step ends = %v / all = %v", recorder.layouts[0].ActiveTurnStepEnds, recorder.layouts[0].AllStepEnds)
 	}
 	// input[]: 0 sys | 1 older | 2 STATE | 3 older answer | 4 new request | 5 call | 6 output | 7 NOTE | 8 PLAN
 	want := promptcache.RequestLayout{
 		SystemInputIndex: 0, CompactionEndInputIndex: -1, HistoryEndInputIndex: 6,
 		Turns:              []promptcache.TurnSpan{{StartInputIndex: 1, EndInputIndex: 3}, {StartInputIndex: 4, EndInputIndex: 6}},
 		ActiveTurnStepEnds: []int{6},
+		AllStepEnds:        []int{1, 4, 6},
 		ActiveRun:          true,
 	}
 	if !reflect.DeepEqual(recorder.layouts[1], want) {

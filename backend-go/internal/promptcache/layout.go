@@ -32,7 +32,8 @@ type RequestLayout struct {
 	CompactionEndInputIndex int        // input[] index of the last compaction-cache item, else -1
 	HistoryEndInputIndex    int        // input[] index of the last history item (before trailing Notes/PlanPrompt/trailing StateContext), else -1
 	Turns                   []TurnSpan // post-compaction turns, each opened by a non-steered user message
-	ActiveTurnStepEnds      []int      // input[] index ending each step of the last turn (BP4's `every` counts these)
+	ActiveTurnStepEnds      []int      // input[] index ending each step of the last turn (BP4's `every` counts these when BP3 is enabled)
+	AllStepEnds             []int      // input[] index ending every post-compaction step across turns, including turn openers (used by BP4 when BP3 is disabled)
 	ActiveRun               bool       // a Runner round: the last turn is still running, F = max(0, len(Turns)-1)
 }
 
@@ -90,7 +91,8 @@ func (b *LayoutBuilder) Add(at int, kind ItemKind, continued, postCompaction boo
 		layout.CompactionEndInputIndex = at
 		return
 	}
-	if (kind == ItemUserMessage && !continued) || len(layout.Turns) == 0 {
+	newTurn := (kind == ItemUserMessage && !continued) || len(layout.Turns) == 0
+	if newTurn {
 		// A non-steered user message opens a turn; so does the first post-compaction item
 		// when it is not one (a headless turn: the history ended mid-turn).
 		layout.Turns = append(layout.Turns, TurnSpan{StartInputIndex: at})
@@ -99,6 +101,15 @@ func (b *LayoutBuilder) Add(at int, kind ItemKind, continued, postCompaction boo
 		b.inOpener = kind == ItemUserMessage && !continued
 	}
 	layout.Turns[len(layout.Turns)-1].EndInputIndex = at
+	if kind.inputKind() {
+		// AllStepEnds tracks every post-compaction step across turns, including turn openers
+		// (used when BP3 is disabled and BP4 never hands over to BP3).
+		if !newTurn && b.post && b.lastKind.inputKind() && len(layout.AllStepEnds) > 0 {
+			layout.AllStepEnds[len(layout.AllStepEnds)-1] = at
+		} else {
+			layout.AllStepEnds = append(layout.AllStepEnds, at)
+		}
+	}
 	if b.inOpener {
 		if kind == ItemUserMessage {
 			// The opening user prompt (and any immediately following user message before
@@ -126,9 +137,13 @@ func (b *LayoutBuilder) Layout() RequestLayout {
 	layout := b.layout
 	layout.Turns = append([]TurnSpan(nil), b.layout.Turns...)
 	layout.ActiveTurnStepEnds = append([]int(nil), b.layout.ActiveTurnStepEnds...)
-	if b.post && !b.inOpener && !b.lastKind.inputKind() {
+	layout.AllStepEnds = append([]int(nil), b.layout.AllStepEnds...)
+	if b.post && !b.lastKind.inputKind() {
 		// The history ends on a non-input item: it ends the last step too.
-		layout.ActiveTurnStepEnds = append(layout.ActiveTurnStepEnds, layout.HistoryEndInputIndex)
+		layout.AllStepEnds = append(layout.AllStepEnds, layout.HistoryEndInputIndex)
+		if !b.inOpener {
+			layout.ActiveTurnStepEnds = append(layout.ActiveTurnStepEnds, layout.HistoryEndInputIndex)
+		}
 	}
 	return layout
 }

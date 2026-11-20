@@ -141,6 +141,12 @@ func TestParseProfileErrors(t *testing.T) {
 		{"bp3 bp4 mismatch openai inherited", "p", `{"mode":"advanced","provider":"openai","ttl":"12h","breakpoints":{"last_step":{"ttl":"30m"}}}`, `breakpoints.last_turn.ttl "12h" and breakpoints.last_step.ttl "30m" must match`},
 		{"bp3 bp4 mismatch anthropic", "p", `{"mode":"advanced","provider":"anthropic","breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"ttl":"1h"},"last_turn":{"ttl":"1h"},"last_step":{"ttl":"5m"}}}`, `breakpoints.last_turn.ttl "1h" and breakpoints.last_step.ttl "5m" must match`},
 		{"bp3 bp4 mismatch anthropic inherited", "p", `{"mode":"advanced","provider":"anthropic","ttl":"1h","breakpoints":{"last_step":{"ttl":"5m"}}}`, `breakpoints.last_turn.ttl "1h" and breakpoints.last_step.ttl "5m" must match`},
+		{"bp4 disabled leaves only implicit", "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"enabled":false},"compaction_cache":{"enabled":false},"last_step":{"enabled":false}}}`, "all breakpoints are disabled"},
+		{"bp4 disabled ignores last_turn enabled", "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"enabled":false},"compaction_cache":{"enabled":false},"last_turn":{"enabled":true},"last_step":{"enabled":false}}}`, "all breakpoints are disabled"},
+		{"bp4 disabled still validates last_turn fields", "p", `{"mode":"advanced","provider":"openai","breakpoints":{"last_turn":{"every":0},"last_step":{"enabled":false}}}`, "breakpoints.last_turn: every must be an integer 1..100"},
+		{"bp4 disabled still validates last_turn ttl", "p", `{"mode":"advanced","provider":"openai","breakpoints":{"last_turn":{"ttl":"bogus"},"last_step":{"enabled":false}}}`, `breakpoints.last_turn: ttl "bogus" is not valid`},
+		{"bp4 disabled non-monotonic profile ttl openai", "p", `{"mode":"advanced","provider":"openai","ttl":"12h","breakpoints":{"system":{"ttl":"30m"},"compaction_cache":{"enabled":false},"last_step":{"enabled":false}}}`, `ttl "12h" (used by global implicit caching when last_step is disabled) is longer than breakpoints.system.ttl "30m"`},
+		{"bp4 disabled non-monotonic profile ttl anthropic", "p", `{"mode":"advanced","provider":"anthropic","ttl":"1h","breakpoints":{"system":{"ttl":"5m"},"compaction_cache":{"ttl":"5m"},"last_step":{"enabled":false}}}`, `ttl "1h" (used by global implicit caching when last_step is disabled) is longer than breakpoints.compaction_cache.ttl "5m"`},
 	} {
 		path := "/g/cache/" + test.file + ".json"
 		_, err := ParseProfile(path, []byte(test.data))
@@ -157,9 +163,19 @@ func TestParseProfileMonotonicSkipsDisabledSlots(t *testing.T) {
 	if got.Breakpoints.Compaction != (Breakpoint{}) || got.Breakpoints.LastTurn.TTL != "1h" || got.Breakpoints.LastStep.TTL != "1h" {
 		t.Errorf("disabled compaction: got %+v", got.Breakpoints)
 	}
-	got = mustParse(t, "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"ttl":"12h"},"last_step":{"enabled":false}}}`)
-	if got.Breakpoints.LastTurn.TTL != "12h" || got.Breakpoints.LastStep != (Breakpoint{}) {
-		t.Errorf("last_step disabled: got %+v", got.Breakpoints)
+	// Disabling last_step automatically disables last_turn as well (both omitted and explicit).
+	for _, data := range []string{
+		`{"mode":"advanced","provider":"openai","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"ttl":"12h"},"last_step":{"enabled":false}}}`,
+		`{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_step":{"enabled":false}}}`,
+	} {
+		got = mustParse(t, "p", data)
+		if got.Breakpoints.LastTurn != (Breakpoint{}) || got.Breakpoints.LastStep != (Breakpoint{}) || got.Breakpoints.System.TTL != "12h" || got.Breakpoints.Compaction.TTL != "12h" {
+			t.Errorf("last_step disabled (%s): got %+v", data, got.Breakpoints)
+		}
+	}
+	got = mustParse(t, "p", `{"mode":"advanced","provider":"anthropic","ttl":"5m","breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"ttl":"1h"},"last_step":{"enabled":false}}}`)
+	if got.Breakpoints.LastTurn != (Breakpoint{}) || got.Breakpoints.LastStep != (Breakpoint{}) || got.TTL != "5m" {
+		t.Errorf("anthropic last_step disabled: got %+v", got)
 	}
 	got = mustParse(t, "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"enabled":false},"last_step":{"ttl":"30m"}}}`)
 	if got.Breakpoints.LastTurn != (Breakpoint{}) || got.Breakpoints.LastStep.TTL != "30m" {

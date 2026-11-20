@@ -29,7 +29,8 @@ type partTarget struct {
 //     the newest item in [Floor, Index] that has one; unresolved anchors are dropped;
 //  3. anchors on the same part merge, keeping the longest TTL (order);
 //  4. each target part gets "prompt_cache_breakpoint":{"mode":"explicit","ttl":...};
-//  5. prompt_cache_options becomes {"mode":"explicit","ttl":plan.TTL}.
+//  5. prompt_cache_options becomes {"mode":"explicit","ttl":plan.TTL}, or
+//     {"mode":"implicit","ttl":plan.TTL} when plan.Implicit is true (last_step disabled).
 //
 // Items and top-level values that do not change keep their bytes; objects are written with
 // sorted keys, like the session request builder.
@@ -78,7 +79,11 @@ func rebuildResponses(body json.RawMessage, plan Plan, order func(string) int) (
 	}
 
 	fields["input"] = encodeArray(input)
-	if fields[cacheOptionsKey], err = modeTTL("explicit", plan.TTL); err != nil {
+	optionsMode := "explicit"
+	if plan.Implicit {
+		optionsMode = "implicit"
+	}
+	if fields[cacheOptionsKey], err = modeTTL(optionsMode, plan.TTL); err != nil {
 		return nil, err
 	}
 	return encodeObject(fields), nil

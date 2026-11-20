@@ -38,7 +38,9 @@ func ttlRank(ttl string) int {
 // resolves each anchor to a block: the system slot to the last system block (or the last
 // tool when there is no system), the others to the newest cacheable block that came from
 // input[] at or before the anchor's index. Two anchors landing on one block share one
-// marker with the longer TTL, so the request never carries more markers than anchors.
+// marker with the longer TTL, so the request never carries more markers than anchors. When
+// plan.Implicit is true (last_step disabled), it also sets the top-level cache_control using
+// plan.TTL alongside any explicit anchors.
 func applyCachePlan(out *anthropicRequest, plan *promptcache.Plan) {
 	if plan == nil {
 		return
@@ -47,6 +49,9 @@ func applyCachePlan(out *anthropicRequest, plan *promptcache.Plan) {
 	case promptcache.ModeStandard:
 		out.CacheControl = makeCacheControl(plan.TTL)
 	case promptcache.ModeAdvanced:
+		if plan.Implicit {
+			out.CacheControl = makeCacheControl(plan.TTL)
+		}
 		// Pointers into out.Messages are taken here, after translation, so no append can
 		// move them. System and tool markers go straight to their slices: those never
 		// collide with a message block.

@@ -153,19 +153,26 @@ func parseAdvanced(profile Profile, fields map[string]json.RawMessage) (Profile,
 			return Profile{}, err
 		}
 	}
-	anyEnabled := false
 	for _, name := range slotOrder {
 		bp, err := parseSlot(plugin, name, slots[string(name)], profile.TTL)
 		if err != nil {
 			return Profile{}, fmt.Errorf("breakpoints.%s: %w", name, err)
 		}
 		*profile.Breakpoints.slot(name) = bp
-		anyEnabled = anyEnabled || bp.Enabled
+	}
+	if !profile.Breakpoints.LastStep.Enabled {
+		// Disabling last_step (BP4) also disables last_turn (BP3) and enables global
+		// implicit caching alongside any remaining explicit breakpoints.
+		profile.Breakpoints.LastTurn = Breakpoint{}
+	}
+	anyEnabled := false
+	for _, name := range slotOrder {
+		anyEnabled = anyEnabled || profile.Breakpoints.slot(name).Enabled
 	}
 	if !anyEnabled {
-		return Profile{}, errors.New("all breakpoints are disabled (use mode disabled)")
+		return Profile{}, errors.New("all breakpoints are disabled (use mode disabled or standard)")
 	}
-	if err := checkMonotonicTTL(plugin, profile.Breakpoints); err != nil {
+	if err := checkMonotonicTTL(plugin, profile.Breakpoints, profile.TTL); err != nil {
 		return Profile{}, err
 	}
 	return profile, nil
@@ -222,7 +229,9 @@ func parseSlot(plugin Plugin, name SlotName, raw json.RawMessage, profileTTL str
 // checkMonotonicTTL refuses an enabled slot whose TTL is longer than an earlier enabled slot's:
 // a provider expects longer TTLs earlier in the prefix. When both last_turn and last_step are
 // enabled, their TTLs must match because last_step promotes to last_turn on turn completion.
-func checkMonotonicTTL(plugin Plugin, breakpoints Breakpoints) error {
+// When last_step is disabled, global implicit caching trails at the end of the request with
+// profileTTL, so profileTTL cannot be longer than an earlier enabled slot's TTL.
+func checkMonotonicTTL(plugin Plugin, breakpoints Breakpoints, profileTTL string) error {
 	var prevName SlotName
 	prevTTL := ""
 	for _, name := range slotOrder {
@@ -239,6 +248,10 @@ func checkMonotonicTTL(plugin Plugin, breakpoints Breakpoints) error {
 	if breakpoints.LastTurn.Enabled && breakpoints.LastStep.Enabled && breakpoints.LastTurn.TTL != breakpoints.LastStep.TTL {
 		return fmt.Errorf("breakpoints.last_turn.ttl %q and breakpoints.last_step.ttl %q must match when both are enabled: last_step promotes to last_turn on turn completion",
 			breakpoints.LastTurn.TTL, breakpoints.LastStep.TTL)
+	}
+	if !breakpoints.LastStep.Enabled && prevTTL != "" && plugin.TTLOrder(profileTTL) > plugin.TTLOrder(prevTTL) {
+		return fmt.Errorf("ttl %q (used by global implicit caching when last_step is disabled) is longer than breakpoints.%s.ttl %q: an earlier breakpoint needs a TTL at least as long as a later one",
+			profileTTL, prevName, prevTTL)
 	}
 	return nil
 }

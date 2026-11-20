@@ -599,3 +599,106 @@ func TestModelFallbackTargetSendsItsOwnCacheProfile(t *testing.T) {
 		t.Fatalf("round 1 want BP4 on call_r, got %v: %s", marked, requests.bodies[1])
 	}
 }
+
+// BP3-disabled and BP4-disabled advanced profiles end to end for both OpenAI Responses and
+// Anthropic Messages.
+func TestResponsesAndAnthropicBP3AndBP4DisabledE2E(t *testing.T) {
+	t.Run("responses bp3 disabled", func(t *testing.T) {
+		provider, requests := responsesToolProvider(t)
+		f := translatorFixture(t, map[string]any{
+			"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_KEY",
+			"base_url": provider.URL + "/v1", "cache_profile": "openai-no-bp3",
+		})
+		writeCacheProfile(t, f, "openai-no-bp3", `{"schema_version":1,"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"last_turn":{"enabled":false}}}`)
+		if result := runCoder(t, f); result.Status != headless.StatusCompleted || result.Text != "It says 42." {
+			t.Fatalf("result = %+v", result)
+		}
+		if len(requests.bodies) != 2 {
+			t.Fatalf("requests = %d", len(requests.bodies))
+		}
+		// Round 0 has only the opening user message: with BP3 disabled, BP4 marks it immediately.
+		if !strings.Contains(requests.bodies[0], `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) ||
+			strings.Count(requests.bodies[0], `"prompt_cache_breakpoint"`) != 1 {
+			t.Fatalf("round 0 want explicit options and 1 breakpoint (BP4 on opener): %s", requests.bodies[0])
+		}
+		// Round 1 marks call_r output with BP4.
+		if marked := markedOutputs(t, requests.bodies[1]); len(marked) != 1 || marked[0] != "call_r" {
+			t.Fatalf("round 1 want BP4 on call_r, got %v: %s", marked, requests.bodies[1])
+		}
+	})
+
+	t.Run("responses bp4 disabled", func(t *testing.T) {
+		provider, requests := responsesToolProvider(t)
+		f := translatorFixture(t, map[string]any{
+			"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_KEY",
+			"base_url": provider.URL + "/v1", "cache_profile": "openai-no-bp4",
+		})
+		writeCacheProfile(t, f, "openai-no-bp4", `{"schema_version":1,"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"system":{"ttl":"12h"},"last_step":{"enabled":false}}}`)
+		if result := runCoder(t, f); result.Status != headless.StatusCompleted || result.Text != "It says 42." {
+			t.Fatalf("result = %+v", result)
+		}
+		if len(requests.bodies) != 2 {
+			t.Fatalf("requests = %d", len(requests.bodies))
+		}
+		for i, body := range requests.bodies {
+			if !strings.Contains(body, `"prompt_cache_options":{"mode":"implicit","ttl":"30m"}`) {
+				t.Fatalf("round %d want implicit prompt_cache_options: %s", i, body)
+			}
+			if strings.Contains(body, `"prompt_cache_breakpoint"`) {
+				t.Fatalf("round %d (no system prompt, no compaction) must not mark user/tool_output: %s", i, body)
+			}
+		}
+	})
+
+	t.Run("anthropic bp3 disabled", func(t *testing.T) {
+		provider, requests := anthropicToolProvider(t)
+		f := translatorFixture(t, map[string]any{
+			"api": "anthropic_messages", "model": "claude-test", "api_key_env": "FIXTURE_KEY",
+			"base_url": provider.URL, "cache_profile": "anthropic-no-bp3",
+			"anthropic": map[string]any{"default_max_tokens": 2048, "upstream": map[string]any{"auth_header": "x-api-key"}},
+		})
+		writeCacheProfile(t, f, "anthropic-no-bp3", `{"schema_version":1,"mode":"advanced","provider":"anthropic","ttl":"5m","breakpoints":{"system":{"ttl":"1h"},"last_turn":{"enabled":false}}}`)
+		if result := runCoder(t, f); result.Status != headless.StatusCompleted || result.Text != "It says 42." {
+			t.Fatalf("result = %+v", result)
+		}
+		if len(requests.bodies) != 2 {
+			t.Fatalf("requests = %d", len(requests.bodies))
+		}
+		// Round 0 marks last tool (BP1) AND opening user message (BP4), no top-level cache_control.
+		m0 := readAnthropicMarks(t, requests.bodies[0])
+		if m0.CacheControl != nil || m0.Tools[len(m0.Tools)-1].CacheControl == nil || m0.Messages[0].Content[0].CacheControl == nil {
+			t.Fatalf("round 0 want BP1 tool + BP4 user, no top-level: %s", requests.bodies[0])
+		}
+		// Round 1 marks last tool (BP1) AND tool_result (BP4), no top-level cache_control.
+		m1 := readAnthropicMarks(t, requests.bodies[1])
+		last := m1.Messages[len(m1.Messages)-1]
+		if m1.CacheControl != nil || m1.Tools[len(m1.Tools)-1].CacheControl == nil || last.Content[0].Type != "tool_result" || last.Content[0].CacheControl == nil {
+			t.Fatalf("round 1 want BP1 tool + BP4 tool_result, no top-level: %s", requests.bodies[1])
+		}
+	})
+
+	t.Run("anthropic bp4 disabled", func(t *testing.T) {
+		provider, requests := anthropicToolProvider(t)
+		f := translatorFixture(t, map[string]any{
+			"api": "anthropic_messages", "model": "claude-test", "api_key_env": "FIXTURE_KEY",
+			"base_url": provider.URL, "cache_profile": "anthropic-no-bp4",
+			"anthropic": map[string]any{"default_max_tokens": 2048, "upstream": map[string]any{"auth_header": "x-api-key"}},
+		})
+		writeCacheProfile(t, f, "anthropic-no-bp4", `{"schema_version":1,"mode":"advanced","provider":"anthropic","ttl":"5m","breakpoints":{"system":{"ttl":"1h"},"last_step":{"enabled":false}}}`)
+		if result := runCoder(t, f); result.Status != headless.StatusCompleted || result.Text != "It says 42." {
+			t.Fatalf("result = %+v", result)
+		}
+		if len(requests.bodies) != 2 {
+			t.Fatalf("requests = %d", len(requests.bodies))
+		}
+		// Both rounds emit top-level cache_control (5m) AND explicit BP1 on the last tool, with no message markers.
+		for i, body := range requests.bodies {
+			marks := readAnthropicMarks(t, body)
+			if string(marks.CacheControl) != `{"type":"ephemeral"}` ||
+				string(marks.Tools[len(marks.Tools)-1].CacheControl) != `{"type":"ephemeral","ttl":"1h"}` ||
+				strings.Count(body, `"cache_control"`) != 2 {
+				t.Fatalf("round %d want top-level 5m + BP1 1h tool only: %s", i, body)
+			}
+		}
+	})
+}

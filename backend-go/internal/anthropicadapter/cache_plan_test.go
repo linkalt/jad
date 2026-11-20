@@ -368,3 +368,113 @@ func TestAdvancedPlanTurn3Round1HasNoBP4(t *testing.T) {
 		t.Fatalf("u3 must not carry BP4: %+v", request.Messages[8])
 	}
 }
+
+// BP3 disabled (last_turn.enabled=false): Turn 3 Round 1 marks BP1 (system), BP2 (compaction),
+// and BP4 (u3 = msg8.0), with no top-level cache_control and no BP3.
+func TestAdvancedPlanBP3DisabledMarksTurn3Round1Opener(t *testing.T) {
+	profile, err := promptcache.ParseProfile("a-nobp3.json", []byte(`{
+		"mode":"advanced","provider":"anthropic","ttl":"5m",
+		"breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"ttl":"1h"},"last_turn":{"enabled":false},"last_step":{"enabled":true,"every":1,"ttl":"5m"}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"model":"m","instructions":"rules","input":[
+		{"role":"developer","content":"system prompt"},
+		{"role":"user","content":"c_u"},
+		{"role":"assistant","content":[{"type":"output_text","text":"c_a"}]},
+		{"role":"user","content":"u1"},
+		{"role":"assistant","content":[{"type":"output_text","text":"a1"}]},
+		{"role":"user","content":"u2"},
+		{"type":"function_call","call_id":"c2","name":"a","arguments":"{}"},
+		{"type":"function_call_output","call_id":"c2","output":"out2"},
+		{"role":"assistant","content":[{"type":"output_text","text":"a2_final"}]},
+		{"role":"user","content":"u3"}
+	],"tools":[{"type":"function","name":"a","parameters":{}}]}`
+
+	builder := promptcache.NewLayoutBuilder(0)
+	builder.Add(1, promptcache.ItemUserMessage, false, false)
+	builder.Add(2, promptcache.ItemOther, false, false)
+	builder.Add(3, promptcache.ItemUserMessage, false, true)
+	builder.Add(4, promptcache.ItemOther, false, true)
+	builder.Add(5, promptcache.ItemUserMessage, false, true)
+	builder.Add(6, promptcache.ItemOther, false, true)
+	builder.Add(7, promptcache.ItemToolOutput, false, true)
+	builder.Add(8, promptcache.ItemOther, false, true)
+	builder.Add(9, promptcache.ItemUserMessage, false, true)
+	layout := builder.Layout()
+	layout.ActiveRun = true
+
+	plan := promptcache.PlanFor(promptcache.APIAnthropicMessages, profile, layout)
+	request := translatePlan(t, mustConfig(t, `{}`), body, &plan)
+	if request.CacheControl != nil {
+		t.Fatalf("BP3 disabled must not set top-level cache_control: %+v", request.CacheControl)
+	}
+	if got := marked(t, request); got != "system1,msg1.0,msg8.0" {
+		t.Fatalf("Turn 3 round 1 (BP3 disabled) marked %q, want system1,msg1.0,msg8.0\n%s", got, asJSON(t, request))
+	}
+	if request.Messages[8].Content[0].Text != "u3" {
+		t.Fatalf("msg8.0 = %+v, want u3", request.Messages[8].Content[0])
+	}
+}
+
+// BP4 disabled (last_step.enabled=false): sets top-level cache_control with profile.TTL
+// alongside explicit BP1/BP2 markers, with no BP3 or BP4 message markers.
+func TestAdvancedPlanBP4DisabledSetsTopLevelAndExplicitBP1BP2(t *testing.T) {
+	profile, err := promptcache.ParseProfile("a-nobp4.json", []byte(`{
+		"mode":"advanced","provider":"anthropic","ttl":"5m",
+		"breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"ttl":"1h"},"last_step":{"enabled":false}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"model":"m","instructions":"rules","input":[
+		{"role":"developer","content":"system prompt"},
+		{"role":"user","content":"c_u"},
+		{"role":"assistant","content":[{"type":"output_text","text":"c_a"}]},
+		{"role":"user","content":"u1"},
+		{"role":"assistant","content":[{"type":"output_text","text":"a1"}]},
+		{"role":"user","content":"u2"}
+	],"tools":[{"type":"function","name":"a","parameters":{}}]}`
+
+	builder := promptcache.NewLayoutBuilder(0)
+	builder.Add(1, promptcache.ItemUserMessage, false, false)
+	builder.Add(2, promptcache.ItemOther, false, false)
+	builder.Add(3, promptcache.ItemUserMessage, false, true)
+	builder.Add(4, promptcache.ItemOther, false, true)
+	builder.Add(5, promptcache.ItemUserMessage, false, true)
+	layout := builder.Layout()
+	layout.ActiveRun = true
+
+	plan := promptcache.PlanFor(promptcache.APIAnthropicMessages, profile, layout)
+	request := translatePlan(t, mustConfig(t, `{}`), body, &plan)
+	if got := marked(t, request); got != "top,system1,msg1.0" {
+		t.Fatalf("BP4 disabled marked %q, want top,system1,msg1.0\n%s", got, asJSON(t, request))
+	}
+	if got := asJSON(t, request.CacheControl); got != `{"type":"ephemeral"}` {
+		t.Errorf("top-level marker = %s, want 5m ephemeral", got)
+	}
+	if got := asJSON(t, request.System[1].CacheControl); got != `{"type":"ephemeral","ttl":"1h"}` {
+		t.Errorf("system1 marker = %s, want 1h", got)
+	}
+	if got := asJSON(t, request.Messages[1].Content[0].CacheControl); got != `{"type":"ephemeral","ttl":"1h"}` {
+		t.Errorf("msg1.0 marker = %s, want 1h", got)
+	}
+
+	// Verify 1h top-level TTL when profile.ttl is 1h.
+	profile1h, err := promptcache.ParseProfile("a-nobp4-1h.json", []byte(`{
+		"mode":"advanced","provider":"anthropic","ttl":"1h",
+		"breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"enabled":false},"last_step":{"enabled":false}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan1h := promptcache.PlanFor(promptcache.APIAnthropicMessages, profile1h, layout)
+	req1h := translatePlan(t, mustConfig(t, `{}`), body, &plan1h)
+	if got := marked(t, req1h); got != "top,system1" {
+		t.Fatalf("BP4 disabled 1h marked %q, want top,system1", got)
+	}
+	if got := asJSON(t, req1h.CacheControl); got != `{"type":"ephemeral","ttl":"1h"}` {
+		t.Errorf("top-level 1h marker = %s", got)
+	}
+}

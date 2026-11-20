@@ -22,7 +22,7 @@
     },
     "breakpoints": {
       "type": "object",
-      "description": "Advanced only. The four slots in prefix order: system (the system prefix), compaction_cache (the end of the compacted history, when the history has a compaction summary), last_turn (the end of the newest finished user turn) and last_step (the end of the newest finished step of the running turn). A slot not named is enabled with every 1 and the profile's ttl; all four disabled is refused (use mode disabled). A slot's ttl may not be longer than that of an enabled slot before it: a provider expects the longer lifetimes earlier in the prefix. When both last_turn and last_step are enabled, they must share the same ttl because last_step promotes to last_turn on turn completion. When nothing follows the compacted history, last_turn and last_step place no breakpoint; last_step also places no breakpoint before the running turn has a finished step.",
+      "description": "Advanced only. The four slots in prefix order: system (the system prefix), compaction_cache (the end of the compacted history, when the history has a compaction summary), last_turn (the end of the newest finished user turn) and last_step (the end of the newest finished step). A slot not named is enabled with every 1 and the profile's ttl. A slot's ttl may not be longer than that of an enabled slot before it: a provider expects the longer lifetimes earlier in the prefix. When both last_turn and last_step are enabled, they must share the same ttl because last_step promotes to last_turn on turn completion, and last_step places no breakpoint before the running turn has a finished step; when nothing follows the compacted history, neither places a breakpoint. When last_turn is disabled while last_step is enabled, last_step never hands over to last_turn and marks every post-compaction step (including turn-opening user messages) across turns. When last_step is disabled, last_turn is automatically disabled too and global implicit caching is enabled at the end of the request using the profile's ttl (prompt_cache_options.mode = \"implicit\" on OpenAI Responses; top-level cache_control on Anthropic Messages) alongside any enabled system/compaction_cache breakpoints; system or compaction_cache must stay enabled (disabling system, compaction_cache and last_step disables all breakpoints and is refused) and their ttl must be at least as long as the profile's ttl.",
       "properties": {
         "system": {"$ref": "#/$defs/slot"},
         "compaction_cache": {"$ref": "#/$defs/slot"},
@@ -59,7 +59,7 @@
     "strided_slot": {
       "type": "object",
       "properties": {
-        "enabled": {"type": "boolean", "default": true, "description": "false leaves this breakpoint out."},
+        "enabled": {"type": "boolean", "default": true, "description": "false leaves this breakpoint out. On last_turn: last_step tracks every post-compaction step across turns without handing over. On last_step: automatically disables last_turn and enables global implicit caching with the profile's ttl."},
         "ttl": {"enum": ["30m", "12h", "5m", "1h"], "description": "Lifetime of this breakpoint; the profile's ttl when absent. The provider's plugin narrows it like the profile's ttl."},
         "every": {"type": "integer", "minimum": 1, "maximum": 100, "default": 1, "description": "Stride: the breakpoint moves forward only when the count of finished turns (last_turn) or steps (last_step) reaches a multiple of N, so the marked prefix stays put in between. 1 moves it every time."}
       },

@@ -145,3 +145,42 @@ func TestPrepareErrors(t *testing.T) {
 		t.Errorf("unknown mode: %v", err)
 	}
 }
+
+func TestPrepareBP3AndBP4Disabled(t *testing.T) {
+	body := requestBody(devPrompt, userQ1, answerA1, userQ2)
+	layout := buildLayout(1, item{u, false}, item{o, false}, item{u, false})
+
+	// Responses BP3 disabled: Turn 2 round 1 marks Q2 with BP4 and mode:explicit.
+	oaiNoBP3 := mustParse(t, "o3", `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"last_turn":{"enabled":false}}}`)
+	_, got, err := Prepare(WithRequestLayout(context.Background(), layout), APIResponses, oaiNoBP3, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) ||
+		!strings.Contains(string(got), `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"Q2"`) {
+		t.Errorf("responses BP3 disabled: %s", got)
+	}
+
+	// Responses BP4 disabled: mode:implicit + BP1 only.
+	oaiNoBP4 := mustParse(t, "o4", `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{"system":{"ttl":"12h"},"last_step":{"enabled":false}}}`)
+	_, got, err = Prepare(WithRequestLayout(context.Background(), layout), APIResponses, oaiNoBP4, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"prompt_cache_options":{"mode":"implicit","ttl":"30m"}`) ||
+		strings.Count(string(got), breakpointKey) != 1 ||
+		!strings.Contains(string(got), `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"},"text":"You are jad"`) {
+		t.Errorf("responses BP4 disabled: %s", got)
+	}
+
+	// Anthropic BP4 disabled: Plan carries Implicit=true and only BP1/BP2 anchors.
+	antNoBP4 := mustParse(t, "a4", `{"mode":"advanced","provider":"anthropic","ttl":"5m","breakpoints":{"system":{"ttl":"1h"},"last_step":{"enabled":false}}}`)
+	ctx, _, err := Prepare(WithRequestLayout(context.Background(), layout), APIAnthropicMessages, antNoBP4, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, ok := PlanFrom(ctx)
+	if !ok || !plan.Implicit || plan.TTL != "5m" || len(plan.Anchors) != 1 || plan.Anchors[0].Slot != SlotSystem {
+		t.Errorf("anthropic BP4 disabled plan: %+v (ok=%v)", plan, ok)
+	}
+}

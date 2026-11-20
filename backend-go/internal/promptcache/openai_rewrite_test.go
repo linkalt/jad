@@ -304,3 +304,64 @@ func mustJSON(value any) []byte {
 	}
 	return out
 }
+
+func TestRebuildBP3Disabled(t *testing.T) {
+	profile := mustParse(t, "no-bp3", `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{
+		"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"enabled":false},"last_step":{"every":1,"ttl":"30m"}}}`)
+	userQ3 := `{"type":"message","role":"user","content":[{"type":"input_text","text":"Q3"}]}`
+	answerA2 := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"A2"}]}`
+
+	// Turn 3 round 1: BP1 on devPrompt, BP4 on Q3 (no BP3, explicit options).
+	layout := buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false})
+	body := requestBody(devPrompt, userQ1, answerA1, userQ2, callC2, outC2, answerA2, userQ3)
+	got := rebuild(t, profile, layout, body)
+	if n := strings.Count(got, breakpointKey); n != 2 {
+		t.Fatalf("Turn 3 round 1: got %d markers, want 2: %s", n, got)
+	}
+	if !strings.Contains(got, `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) ||
+		!strings.Contains(got, `{"content":[{"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"Q3","type":"input_text"}],"role":"user","type":"message"}`) {
+		t.Fatalf("Turn 3 round 1 missing explicit options or BP4 on Q3: %s", got)
+	}
+
+	// Pure chat with every:2 across 3 turns: BP1 on devPrompt + BP4 pinned on Q2.
+	chatProfile := withStrides(profile, 1, 2)
+	chatLayout := buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{u, false})
+	chatBody := requestBody(devPrompt, userQ1, answerA1, userQ2, answerA2, userQ3)
+	chatGot := rebuild(t, chatProfile, chatLayout, chatBody)
+	if n := strings.Count(chatGot, breakpointKey); n != 2 ||
+		!strings.Contains(chatGot, `{"content":[{"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"Q2","type":"input_text"}],"role":"user","type":"message"}`) {
+		t.Fatalf("pure chat every:2: %s", chatGot)
+	}
+}
+
+func TestRebuildBP4Disabled(t *testing.T) {
+	profile := mustParse(t, "no-bp4", `{"mode":"advanced","provider":"openai","ttl":"30m","breakpoints":{
+		"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_step":{"enabled":false}}}`)
+	// History with compaction items [1..2] and turn 2 [3..5].
+	builder := NewLayoutBuilder(0)
+	builder.Add(1, u, false, false)
+	builder.Add(2, o, false, false)
+	builder.Add(3, u, false, true)
+	builder.Add(4, o, false, true)
+	builder.Add(5, r, false, true)
+	layout := builder.Layout()
+	layout.ActiveRun = true
+
+	body := requestBody(devPrompt, userQ1, answerA1, userQ2, callC2, outC2)
+	got := rebuild(t, profile, layout, body)
+	// Emits mode:"implicit" with ttl:"30m" AND explicit BP1 (devPrompt) + BP2 (Q1, since A1 is assistant), no BP3/BP4 on Q2 or outC2.
+	if !strings.Contains(got, `"prompt_cache_options":{"mode":"implicit","ttl":"30m"}`) {
+		t.Fatalf("want implicit prompt_cache_options: %s", got)
+	}
+	if n := strings.Count(got, breakpointKey); n != 2 {
+		t.Fatalf("got %d markers, want 2 (BP1 + BP2 only): %s", n, got)
+	}
+	if !strings.Contains(got, `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"},"text":"You are jad"`) ||
+		!strings.Contains(got, `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"},"text":"Q1"`) ||
+		strings.Contains(got, `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"}`) {
+		t.Fatalf("unexpected markers: %s", got)
+	}
+	if again := rebuild(t, profile, layout, json.RawMessage(got)); again != got {
+		t.Errorf("Rebuild is not idempotent:\n%s\n%s", got, again)
+	}
+}
