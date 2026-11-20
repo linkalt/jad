@@ -83,7 +83,7 @@ func TestCodeContextTaskDescription(t *testing.T) {
 	}
 	// With items it is set in the same write, and every item still runs.
 	got := f.call(`{"action":"read","task":"T-5","task_description":"Fix the loader.\nKeep the schema, too.","path":"d.go","priority":2,"items":[{"start":1,"end":2,"description":"a"},{"start":3,"end":4,"description":"b"}]}`)
-	if !strings.HasPrefix(got, "{\"gen\":2}\nitem 1: saved #1\n") {
+	if !strings.HasPrefix(got, "{\"gen\":2}\nsaved\n") {
 		t.Fatalf("task_description with items answered:\n%s", got)
 	}
 	if got := f.call(`{"action":"get","task":"T-5"}`); !strings.HasPrefix(got, "{\"gen\":2}\ntask description: Fix the loader.\n  Keep the schema, too.\n\n=== d.go lines 1-4 ===") {

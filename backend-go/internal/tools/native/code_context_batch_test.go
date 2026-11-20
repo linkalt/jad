@@ -17,10 +17,8 @@ func TestCodeContextBatchReadRunsEveryItemInOneWrite(t *testing.T) {
 		{"start":20,"end":21,"description":"outside the file"},
 		{"start":4,"end":5,"description":"second","priority":1},
 		{"start":1,"end":2,"description":"first again"}]}`)
-	want := ccV2(1, "item 1: saved #1\n#1 p2 b.go:1-2\n"+
-		"item 2 failed (range_outside_file): b.go has 10 lines; the range is 20-21\n"+
-		"item 3: saved #2\n#2 p1 b.go:4-5\n"+
-		"item 4: updated #1\n#1 p2 b.go:1-2\n")
+	want := ccV2(1, "saved\n"+
+		"item 2 failed (range_outside_file): b.go has 10 lines; the range is 20-21\n")
 	if got != want {
 		t.Fatalf("batch read answered:\n%s\nwant:\n%s", got, want)
 	}
@@ -34,16 +32,15 @@ func TestCodeContextBatchUpdateAndMissingFields(t *testing.T) {
 	f.write("u.go", numbered("u", 6))
 	f.call(`{"action":"read","task":"T-31","path":"u.go","priority":3,"items":[{"start":1,"end":2,"description":"one"},{"start":3,"end":4,"description":"two"}]}`)
 	got := f.call(`{"action":"update","task":"T-31","items":[{"id":1,"description":"one, described"},{"id":9,"description":"none"},{"id":2,"priority":1},{"priority":2}]}`)
-	want := ccV2(2, "item 1: updated #1\n#1 p3 u.go:1-2\n"+
+	want := ccV2(2, "saved\n"+
 		"item 2 failed (entry_not_found): task T-31 has no entry 9\n"+
-		"item 3: updated #2\n#2 p1 u.go:3-4  two\n"+
 		"item 4 failed (missing_fields): update needs id\n")
 	if got != want {
 		t.Fatalf("batch update answered:\n%s\nwant:\n%s", got, want)
 	}
 	// A read item without its range fails on its own, as a single read without one does.
 	got = f.call(`{"action":"read","task":"T-31","path":"u.go","items":[{"start":5},{"start":5,"end":6,"description":"five"}]}`)
-	if !strings.Contains(got, "item 1 failed (missing_fields): read needs path, start and end\n") || !strings.Contains(got, "item 2: saved #3\n") {
+	if got != ccV2(3, "saved\nitem 1 failed (missing_fields): read needs path, start and end\n") {
 		t.Fatalf("missing fields of one item were not reported on that item:\n%s", got)
 	}
 	if got := f.call(`{"action":"read","task":"T-31","path":"u.go","start":5}`); ccCode(t, got) != "missing_fields" || !strings.Contains(got, "read needs path, start and end") {
@@ -123,12 +120,42 @@ func TestCodeContextBatchInheritedDescriptionIsNotEchoed(t *testing.T) {
 	got := f.call(`{"action":"read","task":"T-32","path":"b.go","description":"shared desc","items":[
 		{"start":1,"end":2},
 		{"start":3,"end":4,"description":"item desc"}]}`)
-	want := ccV2(1, "item 1: saved #1\n#1 p6 b.go:1-2\n"+
-		"item 2: saved #2\n#2 p6 b.go:3-4\n")
+	want := ccV2(1, "saved\n")
 	if got != want {
 		t.Fatalf("batch read with inherited description answered:\n%s\nwant:\n%s", got, want)
 	}
 	if list := f.call(`{"action":"list","task":"T-32"}`); list != ccV2(1, "#1 p6 b.go:1-2  shared desc\n#2 p6 b.go:3-4  item desc\n") {
 		t.Fatalf("list after batch read:\n%s", list)
+	}
+}
+
+// A batch that saves answers the word saved once, whatever it mixes with: a read without
+// a description still prints its code, and every failed item keeps its own line.
+func TestCodeContextBatchMixesSavedPrintedAndFailedItems(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+	f.write("m.go", numbered("m", 10))
+	got := f.call(`{"action":"read","task":"T-38","path":"m.go","items":[
+		{"start":1,"end":2,"description":"one"},
+		{"start":3,"end":4},
+		{"start":30,"end":31,"description":"outside the file"}]}`)
+	want := ccV2(1, "saved\nitem 2: saved #2 (no description)\n=== m.go lines 3-4 ===\n")
+	if !strings.HasPrefix(got, want) || !strings.Contains(got, "item 3 failed (range_outside_file): m.go has 10 lines; the range is 30-31\n") || codeBlock(t, got, "m.go") != "m3\nm4\n" {
+		t.Fatalf("mixed batch answered:\n%s", got)
+	}
+	if strings.Count(got, "\nsaved\n") != 1 || strings.Contains(got, "item 1") {
+		t.Fatalf("the saved item was listed:\n%s", got)
+	}
+}
+
+// A batch of saves names the entries it left stale, then says saved, then lists failures.
+func TestCodeContextBatchSavedKeepsStaleNoticeAndFailures(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+	f.write("s.go", numbered("s", 10))
+	f.call(`{"action":"read","task":"T-39","path":"s.go","items":[{"start":1,"end":2,"description":"one"},{"start":3,"end":4,"description":"two"}]}`)
+	f.write("s.go", strings.Replace(numbered("s", 10), "s1\n", "s1 edited\n", 1))
+	got := f.call(`{"action":"read","task":"T-39","path":"s.go","items":[{"start":8,"end":9,"description":"eight"},{"start":20,"end":21,"description":"outside"}]}`)
+	want := ccV2(2, "stale #1\nsaved\nitem 2 failed (range_outside_file): s.go has 10 lines; the range is 20-21\n")
+	if got != want {
+		t.Fatalf("batch save answered:\n%s\nwant:\n%s", got, want)
 	}
 }

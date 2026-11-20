@@ -22,10 +22,9 @@ type codeContextResult struct {
 	path string
 	// data is the whole file the item read, at path, so the task's other entries of
 	// that file are checked without reading it again.
-	data            []byte
-	print           bool
-	describedByCall bool
-	changed         bool
+	data    []byte
+	print   bool
+	changed bool
 }
 
 // errCodeContextAllFailed ends a mutation whose every item failed, so nothing is written.
@@ -94,7 +93,11 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 	case !batch && len(items) == 0:
 		// task_description-only update emits empty body in v2
 	case !batch && len(items) == 1:
-		v2Out.WriteString(results[0].v2Summary)
+		if results[0].print {
+			v2Out.WriteString(results[0].v2Summary)
+		} else {
+			v2Out.WriteString("saved")
+		}
 		if len(stale) > 0 {
 			v2Out.WriteString("; stale " + codeContextIDSpans(stale))
 		}
@@ -104,10 +107,16 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 		if len(stale) > 0 {
 			v2Out.WriteString("stale " + codeContextIDSpans(stale) + "\n")
 		}
+		if slices.ContainsFunc(results, func(result codeContextResult) bool { return result.failure == nil && !result.print }) {
+			v2Out.WriteString("saved\n")
+		}
 		v2Budget := reader.settings.MaxOutputBytes
 		for index, result := range results {
 			if result.failure != nil {
 				fmt.Fprintf(&v2Out, "item %d failed (%s): %s\n", index+1, result.failure.code, oneLine(result.failure.summary))
+				continue
+			}
+			if !result.print {
 				continue
 			}
 			fmt.Fprintf(&v2Out, "item %d: %s\n", index+1, result.v2Summary)
@@ -149,28 +158,18 @@ func codeContextStaleInFilesRead(document codeContextDocument, results []codeCon
 	return stale
 }
 
-// writeCodeContextResult writes an item's entry and, for a read that prints, its code
-// while it fits budget bytes. It answers the code bytes printed.
+// writeCodeContextResult writes a printing read's entry and its code while it fits
+// budget bytes. It answers the code bytes printed. A write that only saves has nothing
+// to print: its answer is the word saved.
 func writeCodeContextResult(output *strings.Builder, result codeContextResult, budget int64) int64 {
 	if !result.print {
-		if result.kept {
-			if result.describedByCall {
-				writeCodeContextEntryHeader(output, result.entry, codeContextWhere(result.entry), "")
-			} else {
-				writeCodeContextEntry(output, result.entry, codeContextWhere(result.entry), "")
-			}
-		}
 		return 0
 	}
 	start, end := result.entry.Start, result.entry.End
 	fmt.Fprintf(output, "=== %s lines %d-%d ===\n", result.path, start, end)
 	if result.kept {
 		where := fmt.Sprintf("lines %d-%d", start, end)
-		if result.describedByCall {
-			writeCodeContextEntryHeader(output, result.entry, where, "")
-		} else {
-			writeCodeContextEntry(output, result.entry, where, "")
-		}
+		writeCodeContextEntry(output, result.entry, where, "")
 	}
 	printed := int64(len(result.code))
 	if printed > budget {
@@ -213,7 +212,7 @@ func applyCodeContextRead(document *codeContextDocument, call codeContextCall, r
 	if failure != nil {
 		return codeContextResult{failure: failure}
 	}
-	result := codeContextResult{code: read.content, path: read.path, data: read.data, print: !call.has["description"], describedByCall: call.has["description"], kept: true}
+	result := codeContextResult{code: read.content, path: read.path, data: read.data, print: !call.has["description"], kept: true}
 	holds := func(entry codeContextEntry) bool {
 		content, _, ok := codeContextLines(read.data, entry.Start, entry.End)
 		return ok && codeContextSHA256(content) == entry.ContentSHA256
@@ -307,7 +306,7 @@ func applyCodeContextUpdate(document *codeContextDocument, call codeContextCall,
 	setCodeContextFields(&entry, call)
 	entry.UpdatedBy, entry.UpdatedAt, entry.Generation = by, codeContextTimestamp(), document.Generation
 	document.Entries[index] = entry
-	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, describedByCall: call.has["description"], changed: true, v2Summary: fmt.Sprintf("updated #%d", entry.ID)}
+	return codeContextResult{entry: entry, path: read.path, data: read.data, kept: true, changed: true, v2Summary: fmt.Sprintf("updated #%d", entry.ID)}
 }
 
 // setCodeContextFields sets the description and priority the call gives.

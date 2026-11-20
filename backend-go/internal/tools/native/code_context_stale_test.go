@@ -38,11 +38,11 @@ func TestCodeContextStaleIDsInHeaders(t *testing.T) {
 	}
 
 	// read reports the stale entries of the file it read, never those of another file.
-	if got := f.call(`{"action":"read","task":"T-50","path":"a.go","start":15,"end":16,"description":"five"}`); !strings.HasPrefix(got, "{\"gen\":2}\nsaved #5; stale #1-2\n") {
+	if got := f.call(`{"action":"read","task":"T-50","path":"a.go","start":15,"end":16,"description":"five"}`); !strings.HasPrefix(got, "{\"gen\":2}\nsaved; stale #1-2\n") {
 		t.Fatalf("read of a.go did not name its stale entries:\n%s", got)
 	}
 	// update refreshes #1, so only #2 is left in a.go; a batch over both files names #4 too.
-	if got := f.call(`{"action":"update","task":"T-50","items":[{"id":1},{"id":4,"description":"four, read again","start":3,"end":4}]}`); !strings.HasPrefix(got, "{\"gen\":3}\nstale #2\nitem 1: updated #1\n") {
+	if got := f.call(`{"action":"update","task":"T-50","items":[{"id":1},{"id":4,"description":"four, read again","start":3,"end":4}]}`); !strings.HasPrefix(got, "{\"gen\":3}\nstale #2\nsaved\n") {
 		t.Fatalf("update did not name the entries still stale:\n%s", got)
 	}
 	f.write("b.go", strings.Replace(numbered("b", 10), "b3\n", "b3 edited\n", 1))

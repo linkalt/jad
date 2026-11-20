@@ -140,7 +140,7 @@ func TestCodeContextSaveListAndGetPrintExactCode(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("pkg/a.go", numbered("a", 10))
 	added := f.call(`{"action":"read","task":"T-001","path":"pkg/a.go","start":3,"end":5,"priority":1,"description":"  Builds the matcher.\nThe cap lives here.  "}`)
-	if added != ccV2(1, "saved #1\n#1 p1 pkg/a.go:3-5\n") {
+	if added != ccV2(1, "saved\n") {
 		t.Fatalf("read with a description = %s", added)
 	}
 	// The same range again is not a second entry.
@@ -203,7 +203,7 @@ func TestCodeContextEntryIsStaleOnlyWhenItsLinesChange(t *testing.T) {
 
 	// The caller re-reads and updates the range; the id is kept.
 	updated := f.call(`{"action":"update","task":"T-002","id":1,"start":6,"end":8}`)
-	if updated != ccV2(3, "updated #1\n#1 p1 b.go:6-8  the target\n") {
+	if updated != ccV2(3, "saved\n") {
 		t.Fatalf("update = %s", updated)
 	}
 	if got := f.call(`{"action":"get","task":"T-002"}`); codeBlock(t, got, "b.go") != "b4\nb5 changed\nb6\n" || strings.Contains(got, "stale") {
@@ -322,8 +322,11 @@ func TestCodeContextDropClearAndRefusals(t *testing.T) {
 		t.Fatalf("drop = %q", got)
 	}
 	// Ids are never reused.
-	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); !strings.HasPrefix(got, "{\"gen\":4}\nsaved #3\n") {
+	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); got != ccV2(4, "saved\n") {
 		t.Fatalf("id after a drop: %s", got)
+	}
+	if got := f.call(`{"action":"list","task":"T-6"}`); !strings.Contains(got, "#3 p1 d.go:7-8") {
+		t.Fatalf("the saved entry did not get the next id:\n%s", got)
 	}
 	if got := f.call(`{"action":"clear","task":"T-6"}`); got != "{}\n" {
 		t.Fatalf("clear = %q", got)
@@ -386,7 +389,7 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 	updated, _ := tools.Render(updatedRes)
 	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	listed, _ = tools.Render(listedRes)
-	if !strings.Contains(updated, "updated #1") || !strings.Contains(listed, "T-8: 1 entries, generation 2, by checker, ") {
+	if !strings.Contains(updated, "saved") || !strings.Contains(listed, "T-8: 1 entries, generation 2, by checker, ") {
 		t.Fatalf("update by a sub-agent = %s\n%s", updated, listed)
 	}
 }

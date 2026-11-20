@@ -120,7 +120,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		if headSave["gen"] != float64(2) {
 			t.Fatalf("v2 save head = %#v", headSave)
 		}
-		if !strings.HasPrefix(bodySave, "saved #2\n#2 p2 a.go:4-5\n") || strings.Contains(bodySave, "--- code ") {
+		if bodySave != "saved\n" || strings.Contains(bodySave, "--- code ") {
 			t.Fatalf("v2 save body unexpected:\n%s", bodySave)
 		}
 
@@ -130,7 +130,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 			"action": "read", "task": "T-2", "path": "a.go", "start": 7, "end": 8, "description": "tail",
 		})
 		_, bodyStale := parseCodeContextV2Output(t, outStale)
-		if !strings.HasPrefix(bodyStale, "saved #3; stale #1\n") {
+		if !strings.HasPrefix(bodyStale, "saved; stale #1\n") {
 			t.Fatalf("v2 stale notice body unexpected:\n%s", bodyStale)
 		}
 
@@ -148,7 +148,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 			"action": "update", "task": "T-2", "id": 1, "description": "updated desc",
 		})
 		_, bodyUpd := parseCodeContextV2Output(t, outUpd)
-		if !strings.HasPrefix(bodyUpd, "updated #1\n#1 p6 a.go:1-2\n") {
+		if bodyUpd != "saved\n" {
 			t.Fatalf("v2 update body unexpected:\n%s", bodyUpd)
 		}
 
@@ -405,7 +405,7 @@ func TestCodeContextResultBatchAndTypedFailures(t *testing.T) {
 	if head["gen"] != float64(1) {
 		t.Fatalf("v2 partial batch head = %#v", head)
 	}
-	if !strings.Contains(body, "item 1: saved #1\n") || !strings.Contains(body, "item 2 failed (not_found):") {
+	if body != "saved\nitem 2 failed (not_found): Could not find missing.go\n" || !strings.Contains(body, "item 2 failed (not_found):") {
 		t.Fatalf("v2 partial batch body unexpected:\n%s", body)
 	}
 
