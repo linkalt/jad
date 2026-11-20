@@ -304,8 +304,9 @@ export function liveAwaitsCanonicalDelivery<
 
 /**
  * Exposes the terminal canonical handoff gate independently of optional metadata,
- * preserving failed/uncommitted partial live content instead of unconditionally deleting it
- * unless whole-live coverage proves it persisted.
+ * preserving uncommitted partial live content instead of unconditionally deleting it unless whole-live
+ * coverage proves it persisted. A completed, failed (a failed run is a completed turn) or unknown outcome
+ * hands off at the post-terminal canonical barrier; aborted and disconnected outcomes keep their partial.
  */
 export function canHandoffLiveAssistantToCanonical(
   input: LiveAssistantHandoffInput,
@@ -328,7 +329,7 @@ export function canHandoffLiveAssistantToCanonical(
   }
   if (
     input.postTerminalSnapshotApplied &&
-    (input.outcome === 'completed' || input.outcome === 'unknown')
+    (input.outcome === 'completed' || input.outcome === 'failed' || input.outcome === 'unknown')
   ) {
     return {
       shouldRetireLiveMessage: true,
@@ -336,7 +337,8 @@ export function canHandoffLiveAssistantToCanonical(
       reason: 'post_terminal_canonical_barrier',
     };
   }
-  const retainPartial = input.outcome !== 'completed' && input.outcome !== 'unknown';
+  const retainPartial =
+    input.outcome !== 'completed' && input.outcome !== 'failed' && input.outcome !== 'unknown';
   return {
     shouldRetireLiveMessage: false,
     retainLivePartial: retainPartial,

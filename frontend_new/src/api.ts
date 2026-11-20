@@ -2094,14 +2094,16 @@ export class RunTerminalError extends Error {
 /**
  * The terminal a failed run stream records. Only the stream's terminal `error` event (`RunTerminalError`) is
  * server-end evidence; an HTTP, transport, reconnect or abort failure is not, whatever its outcome label.
+ * A server-confirmed failure is a completed turn: it does not retain the live partial, so the post-terminal
+ * canonical snapshot hands the turn off at once. An unconfirmed failure keeps the partial it cannot prove persisted.
  */
 export function runStreamFailureTerminal(error: unknown): {
   readonly outcome: 'disconnected' | 'failed';
-  readonly retainPartialContent: true;
+  readonly retainPartialContent: boolean;
   readonly serverEnded?: true;
 } {
   if (error instanceof RunTerminalError) {
-    return {outcome: 'failed', retainPartialContent: true, serverEnded: true};
+    return {outcome: 'failed', retainPartialContent: false, serverEnded: true};
   }
   const message = error instanceof Error ? error.message : String(error);
   const disconnected =

@@ -395,8 +395,9 @@ test('lifetime: a no-text completion shows a presentation-only notice that hides
   assert.equal(app.record(VIEW), undefined);
 });
 
-test('lifetime: failed partials survive cleanup, accepted stop, detach and confirmed end without content proof; whole-live coverage retires them; poll terminal reaches the handoff without finally', async () => {
-  // Terminal SSE error (server-end evidence) on a partial: confirmed end alone does not prove the suffix.
+test('lifetime: aborted and detached partials survive cleanup, accepted stop and detach without content proof; a server-confirmed failed run hands off at the post-terminal snapshot; whole-live coverage retires them; poll terminal reaches the handoff without finally', async () => {
+  // Terminal SSE error (server-end evidence): a failed run is a completed turn, so the first post-terminal
+  // snapshot hands the turn off even though the partial suffix was never persisted.
   for (const ui of UI_VARIANTS) {
     const app = createAppHarness();
     const stream = openStream();
@@ -413,11 +414,13 @@ test('lifetime: failed partials survive cleanup, accepted stop, detach and confi
     const prefix = [userRow('u1', 'question'), withUi(replyRow('a1', 'part', RESP(['resp-1'])), ui)];
     const result = await app.applySnapshot(VIEW, prefix);
     assert.equal(result.applyResult.satisfiesServerEndBarrier, true);
-    assert.deepEqual(app.rendered(VIEW).at(-1), 'live:partial', 'the unrepresented suffix is kept');
-    assert.notEqual(app.record(VIEW), undefined);
+    // A server-confirmed failed run is a completed turn: the post-terminal snapshot retires the live
+    // partial at once, with no further user message needed.
+    assert.equal(app.record(VIEW), undefined);
+    assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:part']);
   }
 
-  // A settled failed partial whose every response is persisted is retired by coverage, not by a label.
+  // A server-confirmed failed run hands off even when only some of its responses were persisted.
   {
     const app = createAppHarness();
     const stream = openStream();
@@ -428,6 +431,18 @@ test('lifetime: failed partials survive cleanup, accepted stop, detach and confi
     stream.send('error', {message: 'provider failed'});
     stream.close();
     await run.done;
+    await app.applySnapshot(VIEW, [userRow('u1', 'question'), replyRow('a1', 'done', RESP(['resp-1']))]);
+    assert.equal(app.record(VIEW), undefined, 'a failed run is a completed turn: the first post-terminal snapshot hands off');
+    assert.deepEqual(app.rendered(VIEW), ['user:question', 'assistant:done']);
+  }
+
+  // An unconfirmed end (aborted) keeps the partial until whole-live coverage proves every response persisted.
+  {
+    const app = createAppHarness();
+    const {attemptId} = app.lifecycle.beginRunAttempt(VIEW, {kind: 'submit'});
+    app.lifecycle.bindRunTurnId(VIEW, attemptId, 'turn-1');
+    app.presentAssistant({kind: 'message', viewKey: VIEW, attemptId, message: live('done part', RESP(['resp-1', 'resp-2']))});
+    app.lifecycle.noteRunTerminal(VIEW, attemptId, {outcome: 'aborted', retainPartialContent: true});
     await app.applySnapshot(VIEW, [userRow('u1', 'question'), replyRow('a1', 'done', RESP(['resp-1']))]);
     assert.notEqual(app.record(VIEW), undefined, 'partial coverage never retires the whole live message');
     await app.applySnapshot(VIEW, [userRow('u1', 'question'), replyRow('a1', 'done', RESP(['resp-1'])), replyRow('a2', 'part', RESP(['resp-2']))]);
@@ -718,6 +733,15 @@ test('publication and revisions: 304/error/history failure, a rejected delayed c
     app.flushReact();
     assert.equal(app.rendered(VIEW).at(-1), 'live:ab');
   }
+
+  // A failed run that hands off (no retained partial) still never drops a live delta its terminal did not witness.
+  {
+    const app = createAppHarness();
+    const attemptId = await ended(app, live('a', RESP(['resp-1'])), {outcome: 'failed', retainPartialContent: false, serverEnded: true});
+    app.presentAssistant({kind: 'delta', viewKey: VIEW, attemptId, messageId: 'live-1', index: 0, append: 'b'});
+    await app.applySnapshot(VIEW, [userRow('u1', 'question')]);
+    assert.equal(app.rendered(VIEW).at(-1), 'live:ab');
+  }
   // A new attempt begun before the delayed handoff is untouched by the old proof; old frames are ignored.
   {
     const app = createAppHarness();
@@ -948,7 +972,7 @@ test('S17-R1 controls: unchanged quiet-stream completed poll (streaming, never s
   assert.equal(applyPendingPresentationOp(EMPTY_PENDING_PRESENTATION, {kind: 'terminal', viewKey: VIEW, attemptId: 4}), EMPTY_PENDING_PRESENTATION);
 });
 
-test('S17-R2 actual App release: submit/attach finally release the run slot, running flag, interactions and waits and finalize the view while the completed reply and failed partial stay until the handoff', async () => {
+test('S17-R2 actual App release: submit/attach finally release the run slot, running flag, interactions and waits and finalize the view while the completed reply and failed partial stay until the post-terminal snapshot hands off', async () => {
   for (const kind of ['submit', 'attach']) {
     // Completed reply.
     {
@@ -986,8 +1010,11 @@ test('S17-R2 actual App release: submit/attach finally release the run slot, run
       assert.equal(app.runAbortRefs.current.has(VIEW), false, kind);
       assert.equal(app.resources.running.get(VIEW), false, kind);
       assert.equal(app.rendered(VIEW).at(-1), 'live:partial', `${kind}: failed partial kept through the actual finally`);
+      // A failed run is a completed turn: the post-terminal snapshot retires the partial at once, with no
+      // new user message needed to unstick the transcript.
       await app.applySnapshot(VIEW, [userRow('u1', 'question')]);
-      assert.equal(app.rendered(VIEW).at(-1), 'live:partial', kind);
+      assert.equal(app.record(VIEW), undefined, kind);
+      assert.deepEqual(app.rendered(VIEW), ['user:question'], kind);
     }
   }
 });

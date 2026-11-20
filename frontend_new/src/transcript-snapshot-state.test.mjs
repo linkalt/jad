@@ -372,8 +372,8 @@ test('replaying identical or older markers is idempotent and does not starve in-
   assert.equal(isSnapshotTicketCurrent(state, preAdvance.ticket).reason, 'generation_stale');
 });
 
-test('failed/aborted/disconnected terminal barrier retains partial content across fresh post-terminal snapshot', () => {
-  for (const outcome of ['failed', 'aborted', 'disconnected']) {
+test('aborted/disconnected terminal barrier retains partial content across fresh post-terminal snapshot', () => {
+  for (const outcome of ['aborted', 'disconnected']) {
     let state = EMPTY_TRANSCRIPT_SNAPSHOT_STATE;
     const viewKey = `root:${outcome}`;
     const run = beginRunAttempt(state, viewKey, {kind: 'submit'});
@@ -387,6 +387,28 @@ test('failed/aborted/disconnected terminal barrier retains partial content acros
     assert.equal(res.satisfiesTerminalBarrier, true);
     assert.equal(res.canonicalHandoffEligible, false);
     assert.equal(res.retainLivePartial, true);
+  }
+});
+
+test('failed terminal is a completed turn: it hands off across a fresh post-terminal snapshot unless the caller explicitly retains the partial', () => {
+  for (const [retainPartialContent, handoff] of [[undefined, true], [false, true], [true, false]]) {
+    let state = EMPTY_TRANSCRIPT_SNAPSHOT_STATE;
+    const viewKey = `root:failed:${String(retainPartialContent)}`;
+    const run = beginRunAttempt(state, viewKey, {kind: 'submit'});
+    state = run.state;
+    state = noteRunTerminal(state, viewKey, run.attemptId, {
+      outcome: 'failed',
+      serverEnded: true,
+      ...(retainPartialContent === undefined ? {} : {retainPartialContent}),
+    }).state;
+
+    const req = beginSnapshotRequest(state, viewKey);
+    state = req.state;
+    const res = applySnapshotSuccess(state, req.ticket);
+    assert.equal(res.applied, true);
+    assert.equal(res.satisfiesTerminalBarrier, true);
+    assert.equal(res.canonicalHandoffEligible, handoff, String(retainPartialContent));
+    assert.equal(res.retainLivePartial, !handoff, String(retainPartialContent));
   }
 });
 

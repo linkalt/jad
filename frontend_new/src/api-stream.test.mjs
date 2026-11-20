@@ -11,7 +11,7 @@ globalThis.fetch = async (input, init = {}) => {
   return typeof response === 'function' ? response(init) : response;
 };
 
-const {attachSessionRun, streamSessionRun} = await import('./api.ts');
+const {RunTerminalError, attachSessionRun, runStreamFailureTerminal, streamSessionRun} = await import('./api.ts');
 const {default: appConfig} = await import('./config.json', {with: {type: 'json'}});
 
 after(() => {
@@ -1162,4 +1162,22 @@ test('a command\'s tools and an execute-plan run reach the run body', async () =
   assert.equal(JSON.parse(requests[0].body).model, 'openai/fast');
   assert.deepEqual(JSON.parse(requests[1].body), {input: '', supports_interaction: true, execute_plan: true});
   for (const key of ['tools', 'execute_plan']) assert.equal(key in JSON.parse(requests[2].body), false);
+});
+
+test('runStreamFailureTerminal: only the server terminal error is a completed failed turn; every other failure retains the partial without server-end evidence', () => {
+  assert.deepEqual(runStreamFailureTerminal(new RunTerminalError('provider failed')), {
+    outcome: 'failed',
+    retainPartialContent: false,
+    serverEnded: true,
+  });
+  assert.deepEqual(runStreamFailureTerminal(new Error('the run stream could not be restored: boom')), {
+    outcome: 'disconnected',
+    retainPartialContent: true,
+  });
+  assert.deepEqual(runStreamFailureTerminal(new Error('the run stream ended before completion and could not be restored')), {
+    outcome: 'disconnected',
+    retainPartialContent: true,
+  });
+  assert.deepEqual(runStreamFailureTerminal(new Error('HTTP 500')), {outcome: 'failed', retainPartialContent: true});
+  assert.deepEqual(runStreamFailureTerminal('boom'), {outcome: 'failed', retainPartialContent: true});
 });

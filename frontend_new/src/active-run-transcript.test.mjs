@@ -298,17 +298,48 @@ test('terminal canonical handoff gate authorizes old-server completed handoff wh
     }
   }
 
+  // A failed run is a completed turn: with nothing uncommitted it hands off at the post-terminal barrier,
+  // and still waits for that barrier before then.
   assert.deepEqual(
     canHandoffLiveAssistantToCanonical({
       postTerminalSnapshotApplied: true,
-      outcome: 'aborted',
+      outcome: 'failed',
+      hasUncommittedPartialContent: false,
+      coveredByCanonical: false,
+    }),
+    {
+      shouldRetireLiveMessage: true,
+      retainLivePartial: false,
+      reason: 'post_terminal_canonical_barrier',
+    },
+  );
+  assert.deepEqual(
+    canHandoffLiveAssistantToCanonical({
+      postTerminalSnapshotApplied: false,
+      outcome: 'failed',
       hasUncommittedPartialContent: false,
       coveredByCanonical: false,
     }),
     {
       shouldRetireLiveMessage: false,
-      retainLivePartial: true,
+      retainLivePartial: false,
       reason: 'awaiting_proof_or_barrier',
     },
   );
+
+  for (const outcome of ['aborted', 'disconnected']) {
+    assert.deepEqual(
+      canHandoffLiveAssistantToCanonical({
+        postTerminalSnapshotApplied: true,
+        outcome,
+        hasUncommittedPartialContent: false,
+        coveredByCanonical: false,
+      }),
+      {
+        shouldRetireLiveMessage: false,
+        retainLivePartial: true,
+        reason: 'awaiting_proof_or_barrier',
+      },
+    );
+  }
 });

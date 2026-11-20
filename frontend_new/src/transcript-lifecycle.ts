@@ -1072,7 +1072,7 @@ export function planQuietStreamTerminals(
     const status = serverRun?.status;
     const serverEnded = isRecognizedTerminalStatus(status);
     const outcome: RunTerminalOutcome = serverEnded ? status : 'unknown';
-    ended.push({viewKey, turnId, outcome, retainPartialContent: outcome !== 'completed', serverEnded});
+    ended.push({viewKey, turnId, outcome, retainPartialContent: outcome !== 'completed' && outcome !== 'failed', serverEnded});
   }
   return ended;
 }

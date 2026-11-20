@@ -1196,7 +1196,8 @@ test('quiet-stream poll dispatch ends only the matching turn of a non-focused pr
     key => ({turn_id: `t-${key}`, status: statuses.get(key), started_at: 'x'}),
   );
   assert.deepEqual(plans.map(plan => [plan.viewKey, plan.outcome, plan.retainPartialContent, plan.serverEnded]), [
-    ['a', 'failed', true, true],
+    // A server-failed turn is a completed turn: its partial does not outlive the post-terminal snapshot.
+    ['a', 'failed', false, true],
     ['b', 'aborted', true, true],
     ['c', 'completed', false, true],
     // A non-running status the client does not recognize ends the local run but is no server-end evidence.

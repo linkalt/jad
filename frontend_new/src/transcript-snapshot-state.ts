@@ -206,7 +206,7 @@ function defaultRetainPartial(
   if (explicitRetainPartial !== undefined) {
     return explicitRetainPartial;
   }
-  return outcome !== 'completed' && outcome !== 'unknown';
+  return outcome !== 'completed' && outcome !== 'failed' && outcome !== 'unknown';
 }
 
 function ensureView(
