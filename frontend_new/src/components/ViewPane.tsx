@@ -355,6 +355,8 @@ export function ViewPane({
     liveMessage,
     liveCovered,
     liveToolParts,
+    assistantModels,
+    liveModel,
   } = useActiveTranscript<MessageRecord>({
     threads,
     pendingInputs,
@@ -730,6 +732,7 @@ export function ViewPane({
                     <TranscriptRow
                       message={message}
                       onLoadFull={onLoadFull}
+                      assistantAttribution={assistantModels.get(message.id)}
                       isFrontCompactionSelectable={isFrontCompactionSelectionMode}
                       isFrontCompactionSelected={
                         isFrontCompactionConfirmationOpen &&
@@ -762,7 +765,7 @@ export function ViewPane({
                       width="100%"
                       xstyle={styles.assistantBubble}
                       name={
-                        <AssistantIdentity isRunning={isStreaming} />
+                        <AssistantIdentity isRunning={isStreaming} attribution={liveModel} />
                       }
                       metadata={
                         // The owned terminal message shows the server's delivery fact exactly as its canonical row will.
@@ -801,8 +804,8 @@ export function ViewPane({
                             headingLevelStart={3}
                           >
                             {pendingDraft
-                              ? 'Astra is waiting for your answer…'
-                              : 'Astra is working through the request…'}
+                              ? 'Jad is waiting for your answer…'
+                              : 'Jad is working through the request…'}
                           </MarkdownText>
                         </VStack>
                       )}

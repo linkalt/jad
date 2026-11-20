@@ -97,7 +97,8 @@ export async function loadTranscriptRowRenderer() {
     },
     AssistantIdentity: assistant.AssistantIdentity,
     renderText,
-    renderRow: message => renderText(React.createElement(module.TranscriptRow, {message})),
+    renderRow: (message, assistantAttribution) =>
+      renderText(React.createElement(module.TranscriptRow, {message, assistantAttribution})),
     async close() {
       delete globalThis.window;
       delete globalThis.__paneTitleInputs;

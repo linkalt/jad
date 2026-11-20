@@ -2,6 +2,7 @@ import {Avatar, ChatMessage, ChatMessageBubble, ChatMessageMetadata, ChatToolCal
 import {spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {type MessageRecord} from '../app-types';
+import type {TurnModelAttribution} from '../turn-model-attribution';
 import {formatDeliveredTime} from '../message-annotations';
 import appConfig from '../config.json';
 import {copyActionLabel, useCopyToClipboard} from '../copy-to-clipboard';
@@ -23,10 +24,18 @@ const styles = stylex.create({
     minWidth: 0,
     maxWidth: '100%',
   },
+  assistantModel: {
+    minWidth: 0,
+    maxWidth: '100%',
+    flexShrink: 1,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
 });
 
 /**
- * The Astra avatar, sized to the identity line.
+ * The Jad avatar, sized to the identity line.
  *
  * `ChatMessageBubble` renders its `name` slot at a fixed `--spacing-5` (20px)
  * height, and that row is the first box of the message, so the row's top edge
@@ -38,7 +47,7 @@ const styles = stylex.create({
 function AgentAvatar({isRunning = false}: {isRunning?: boolean}) {
   return (
     <Avatar
-      name="Astra"
+      name="Jad"
       size="xsm"
       status={
         isRunning ? <StatusDot variant="accent" label="Working" isPulsing /> : undefined
@@ -48,8 +57,9 @@ function AgentAvatar({isRunning = false}: {isRunning?: boolean}) {
 }
 
 /**
- * The sender identity line: the Astra avatar, then a stable role label. The model
- * a turn was asked to use belongs to the user message that started it, not here.
+ * The sender identity line: the Jad avatar, then the provider, the model ID and the reasoning effort the
+ * turn was recorded as using. Those come from the user row that started the turn, never from the pane's
+ * next-run choice; a turn with no recorded pair is labelled `Jad`, and nothing is invented.
  *
  * The avatar belongs to this line, not to `ChatMessage`'s `avatar` slot: that
  * slot reserves a column as wide as the avatar plus the root gap, so every
@@ -57,11 +67,29 @@ function AgentAvatar({isRunning = false}: {isRunning?: boolean}) {
  * this line the avatar adds no indent of its own, and the live row keeps its
  * "working" dot.
  */
-export function AssistantIdentity({isRunning = false}: {isRunning?: boolean}) {
+export function AssistantIdentity({
+  attribution,
+  isRunning = false,
+}: {
+  attribution?: TurnModelAttribution;
+  isRunning?: boolean;
+}) {
   return (
     <HStack align="center" gap={2} xstyle={styles.assistantIdentity}>
       <AgentAvatar isRunning={isRunning} />
-      <Text type="label" weight="semibold">Assistant</Text>
+      {attribution === undefined ? (
+        <Text type="label" weight="semibold">Jad</Text>
+      ) : (
+        <>
+          <Text type="label" weight="semibold">{attribution.provider}</Text>
+          <Text type="supporting" color="secondary" maxLines={1} xstyle={styles.assistantModel}>
+            {attribution.model}
+          </Text>
+          {attribution.effort === undefined ? null : (
+            <Text type="supporting" color="secondary">{attribution.effort}</Text>
+          )}
+        </>
+      )}
     </HStack>
   );
 }
@@ -135,10 +163,13 @@ export function MessageDeliveryStatus({message}: {message: {deliveredAt?: string
 
 export function AssistantMessage({
   message,
+  attribution,
   onLoadFull,
   onForkAfter,
 }: {
   message: MessageRecord;
+  /** The model recorded for this row's turn. */
+  attribution?: TurnModelAttribution;
   onLoadFull?: (message: MessageRecord) => void | Promise<void>;
   /** Forks the conversation through the end of this message's turn. */
   onForkAfter?: () => void;
@@ -158,7 +189,7 @@ export function AssistantMessage({
         variant="ghost"
         width="100%"
         xstyle={styles.assistantBubble}
-        name={<AssistantIdentity />}
+        name={<AssistantIdentity attribution={attribution} />}
         metadata={
           <ChatMessageMetadata
             footer={

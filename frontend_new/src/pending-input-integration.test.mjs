@@ -1760,8 +1760,11 @@ test('T-030 the real snapshot publication keeps the overlay with its settings un
   const pane = paneOf(app, view);
   assert.equal(labelCount(app, view), 1, 'saved row plus assistant/tool rounds: the same single label, no leftover overlay');
   assert.equal(occurrences(pane, TOOL_NAME), 1, 'the saved tool work is rendered, independently of the label');
-  assert.ok(pane.indexOf(PRIMARY_LABEL) < pane.indexOf('Assistant'), 'the label sits on the user row before the assistant rows');
-  assert.equal(pane.slice(pane.indexOf('Assistant')).includes('Primary model'), false, 'nothing after the user row carries a label');
+  const afterUser = pane.indexOf('answer');
+  assert.ok(pane.indexOf(PRIMARY_LABEL) < afterUser, 'the label sits on the user row before the assistant rows');
+  assert.equal(pane.slice(afterUser).includes('Primary model'), false, 'nothing after the user row carries a label');
+  // The saved user row carries no turn ID, so its assistant rows follow it by position and show its recorded model.
+  assert.ok(pane.slice(pane.indexOf(PRIMARY_LABEL) + PRIMARY_LABEL.length).includes('ollama'), 'the assistant rows show the recorded model');
   const rows = mergePendingOverlays(app.react.threads[view], app.react.presentation[view]);
   assert.deepEqual(rows.map(row => row.id), ['session-user-o9', 'session-assistant-o10', 'session-assistant-o11']);
   assert.deepEqual(rows[0].settings, PRIMARY);

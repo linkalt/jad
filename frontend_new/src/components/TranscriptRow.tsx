@@ -13,6 +13,7 @@ import {SentImages} from './ImageAttachments';
 import {MarkdownText} from './MarkdownText';
 import {MessageHistoryDetails} from './MessageHistoryDetails';
 import {StoredImages} from './StoredImages';
+import type {TurnModelAttribution} from '../turn-model-attribution';
 
 /**
  * The width cap for a user bubble, in CSS terms.
@@ -81,8 +82,11 @@ export const TranscriptRow = memo(
     isFrontCompactionSelected = false,
     onSelectFrontCompaction,
     onFork,
+    assistantAttribution,
   }: {
     message: MessageRecord;
+    /** The model recorded for this assistant row's turn; absent when none was recorded. */
+    assistantAttribution?: TurnModelAttribution;
     onLoadFull?: (message: MessageRecord) => void | Promise<void>;
     isFrontCompactionSelectable?: boolean;
     isFrontCompactionSelected?: boolean;
@@ -213,6 +217,7 @@ export const TranscriptRow = memo(
     return (
       <AssistantMessage
         message={message}
+        attribution={assistantAttribution}
         onLoadFull={onLoadFull}
         onForkAfter={onFork === undefined || message.status === 'streaming' ? undefined : () => onFork(message, true)}
       />
@@ -225,5 +230,8 @@ export const TranscriptRow = memo(
     previous.isFrontCompactionSelectable === next.isFrontCompactionSelectable &&
     previous.isFrontCompactionSelected === next.isFrontCompactionSelected &&
     previous.onSelectFrontCompaction === next.onSelectFrontCompaction &&
-    previous.onFork === next.onFork,
+    previous.onFork === next.onFork &&
+    previous.assistantAttribution?.provider === next.assistantAttribution?.provider &&
+    previous.assistantAttribution?.model === next.assistantAttribution?.model &&
+    previous.assistantAttribution?.effort === next.assistantAttribution?.effort,
 );

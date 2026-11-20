@@ -9,6 +9,8 @@ import {mergePendingOverlays, type PendingPresentationState} from './pending-inp
 import {recentUserTexts} from './input-history';
 import {placeRunFailures} from './run-failures';
 import {latestToolCallMessage} from './transcript-facts';
+import {parseMessageUI} from './message-annotations';
+import {resolveAssistantTurnModels, resolveLiveAssistantModel} from './turn-model-attribution';
 
 type TranscriptMessage = Omit<WebUiMessage, 'parts'> & {
   parts?: WebUiPart[];
@@ -86,6 +88,21 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
     return sourceMessage?.parts ?? null;
   }, [isRunning, messages, presentedMessage]);
 
+  // The recorded model of each turn, read from the unwindowed rows: the user row that carries it can lie
+  // outside the tail window the assistant row is rendered in.
+  const assistantModels = useMemo(() => resolveAssistantTurnModels(messages), [messages]);
+  const liveModel = useMemo(() => {
+    if (assistantPresentation === undefined || assistantPresentation.notice === true) {
+      return undefined;
+    }
+    const ownedTurnId = assistantPresentation.turnId;
+    const messageTurnId = parseMessageUI(assistant.liveMessage?.ui ?? assistantPresentation.message?.ui)?.turnId;
+    if (ownedTurnId !== undefined && messageTurnId !== undefined && ownedTurnId !== messageTurnId) {
+      return undefined;
+    }
+    return resolveLiveAssistantModel(messages, ownedTurnId ?? messageTurnId);
+  }, [assistant.liveMessage, assistantPresentation, messages]);
+
   const inputHistory = useMemo(
     () => recentUserTexts(messages, appConfig.composer_input_history_size),
     [messages],
@@ -97,6 +114,8 @@ export function useActiveTranscript<Message extends TranscriptMessage>({
     hiddenCount,
     revealEarlier,
     placedFailures,
+    assistantModels,
+    liveModel,
     liveMessage: assistant.liveMessage,
     liveCovered: assistant.covered,
     liveToolParts,
