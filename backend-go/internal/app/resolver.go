@@ -23,6 +23,7 @@ import (
 	"jad/backend-go/internal/inprocess"
 	"jad/backend-go/internal/logging"
 	"jad/backend-go/internal/openaiapi"
+	"jad/backend-go/internal/promptcache"
 	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/serverconfig"
 	"jad/backend-go/internal/session"
@@ -1344,7 +1345,10 @@ func fingerprintRunner(config sessionfs.SessionConfig, apiKey string) string {
 		Pricing *sessionfs.ModelPricing
 		// The runner's model settings hold the prompt cache key.
 		PromptCacheKey string
+		// The cache manager wrapper holds the profile.
+		CacheProfile promptcache.Profile
 	}{
+		CacheProfile:     config.Model.CacheProfile,
 		PromptCacheKey:   config.Model.PromptCacheKey,
 		ModelPath:        config.ModelPath,
 		Provider:         config.Model.Provider,

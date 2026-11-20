@@ -4,14 +4,11 @@
   "api": "anthropic_messages",
   "api_key_env": "ANTHROPIC_API_KEY",
   "model": "claude-haiku-5",
+  "cache_profile": "anthropic-5m",
   "request": {
     "max_output_tokens": 8192
   },
   "anthropic": {
-    "cache": {
-      "system": true,
-      "history": true
-    },
     "default_profile": {
       "thinking": "adaptive",
       "display": "summarized",

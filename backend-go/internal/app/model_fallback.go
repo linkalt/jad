@@ -324,7 +324,9 @@ func (r *Resolver) buildRunStreamer(plan streamerPlan) responses.Streamer {
 	for _, skipped := range plan.skipped {
 		r.logger.Warn(skipped.message, skipped.args...)
 	}
-	primary := withPricing(r.newProviderStreamer(plan.config, plan.apiKey), plan.config.Model)
+	// Each target's cache manager wraps its own client, so a fallback gets its own cache
+	// profile applied to the body rewriteForModel built for it. Pricing only observes events.
+	primary := withPricing(withPromptCache(r.newProviderStreamer(plan.config, plan.apiKey), plan.config.Model.API, plan.config.Model.CacheProfile), plan.config.Model)
 	if len(plan.targets) == 0 {
 		return primary
 	}
@@ -334,7 +336,7 @@ func (r *Resolver) buildRunStreamer(plan streamerPlan) responses.Streamer {
 			id:       target.id,
 			shape:    shapeOf(target.config.Model),
 			info:     modelInfoForConfig(target.config, target.id),
-			streamer: withPricing(r.newProviderStreamer(target.config, target.apiKey), target.config.Model),
+			streamer: withPricing(withPromptCache(r.newProviderStreamer(target.config, target.apiKey), target.config.Model.API, target.config.Model.CacheProfile), target.config.Model),
 		})
 	}
 	return streamer

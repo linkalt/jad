@@ -120,14 +120,6 @@ func TestExtraBodyConfigValidation(t *testing.T) {
 			t.Errorf("owned key %s in default_profile: error %v", key, err)
 		}
 	}
-	_, err := LoadConfig(writeConfig(t, `{"cache":{"automatic":true},"models":[{"match":"^a"},{"match":"^b","extra_body":{"cache_control":{"type":"ephemeral"}}}]}`))
-	if err == nil || !strings.Contains(err.Error(), "models[1].extra_body.cache_control") || !strings.Contains(err.Error(), "cache.automatic") {
-		t.Errorf("cache_control with cache.automatic (model): error %v", err)
-	}
-	_, err = LoadConfig(writeConfig(t, `{"cache":{"automatic":true},"default_profile":{"extra_body":{"cache_control":{"type":"ephemeral"}}}}`))
-	if err == nil || !strings.Contains(err.Error(), "default_profile.extra_body.cache_control") {
-		t.Errorf("cache_control with cache.automatic (default): error %v", err)
-	}
 	if _, err := LoadConfig(writeConfig(t, `{"models":[{"match":"^a","extra_body":{"cache_control":{"type":"ephemeral","ttl":"1h"}}}]}`)); err != nil {
 		t.Errorf("cache_control alone rejected: %v", err)
 	}

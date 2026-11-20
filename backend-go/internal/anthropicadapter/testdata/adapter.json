@@ -15,10 +15,6 @@
     }
   },
   "default_max_tokens": 16384,
-  "cache": {
-    "system": true,
-    "history": true
-  },
   "default_profile": {
     "thinking": "none",
     "structured_output": "unsupported",

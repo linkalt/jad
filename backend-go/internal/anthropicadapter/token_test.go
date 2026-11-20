@@ -2,9 +2,12 @@ package anthropicadapter
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"jad/backend-go/internal/promptcache"
 )
 
 const simpleRequest = `{"model":"claude-x","input":"hi"}`
@@ -50,8 +53,13 @@ func sentSystem(t *testing.T, body string) []struct {
 
 func TestSystemPrefixIsTheFirstBlockAndTheCallersInstructionsFollow(t *testing.T) {
 	upstream, calls := fakeAnthropic(t, 200, messageBody, nil)
-	config := mustConfig(t, `{"upstream":{"base_url":"`+upstream.URL+`","system_prefix":`+strconvQuote(prefixSentence)+`},"cache":{"system":true}}`)
-	server := httptest.NewServer(NewHandler(config, nil))
+	config := mustConfig(t, `{"upstream":{"base_url":"`+upstream.URL+`","system_prefix":`+strconvQuote(prefixSentence)+`}}`)
+	// The cache manager's plan marks the system slot; it travels on the request context.
+	handler := NewHandler(config, nil)
+	plan := promptcache.Plan{Mode: promptcache.ModeAdvanced, Provider: "anthropic", Anchors: []promptcache.Anchor{{Slot: promptcache.SlotSystem}}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r.WithContext(promptcache.WithPlan(r.Context(), plan)))
+	}))
 	t.Cleanup(server.Close)
 	post(t, server.URL+"/v1/responses", `{"model":"claude-x","instructions":"Be brief.","input":[{"role":"developer","content":"also this"},{"role":"user","content":"hi"}]}`, map[string]string{"Authorization": "Bearer t"})
 	system := sentSystem(t, (*calls)[0].Body)

@@ -122,6 +122,8 @@ type providerRequest struct {
 	ToolTypes []string
 	// PromptCacheKey is the request's prompt_cache_key, "" when it has none.
 	PromptCacheKey string
+	// PromptCacheOptions is the request's prompt_cache_options as sent, "" when it has none.
+	PromptCacheOptions string
 	// RawTools is every element of the request's tools array as the client sent it, byte for
 	// byte, so a test can compare the prefix a provider caches from one request to the next.
 	RawTools    []string
@@ -139,12 +141,14 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 			Tools          []json.RawMessage `json:"tools"`
 			Input          []json.RawMessage `json:"input"`
 			PromptCacheKey string            `json:"prompt_cache_key"`
+			// PromptCacheOptions is what the cache manager set for the model's cache profile.
+			PromptCacheOptions json.RawMessage `json:"prompt_cache_options"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, "invalid Responses request", http.StatusBadRequest)
 			return
 		}
-		record := providerRequest{Model: body.Model, Input: body.Input, Authorization: r.Header.Get("Authorization"), PromptCacheKey: body.PromptCacheKey, HasToolsKey: body.Tools != nil}
+		record := providerRequest{Model: body.Model, Input: body.Input, Authorization: r.Header.Get("Authorization"), PromptCacheKey: body.PromptCacheKey, PromptCacheOptions: string(body.PromptCacheOptions), HasToolsKey: body.Tools != nil}
 		for _, tool := range body.Tools {
 			var named struct {
 				Type        string          `json:"type"`

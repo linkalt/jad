@@ -29,8 +29,8 @@ func translateRequest(config *Config, body []byte) (*translation, *apiError) {
 	return translateRequestWithPlan(config, body, nil)
 }
 
-// translateRequestWithPlan converts a Responses API request body. With a plan, the cache
-// manager's breakpoints are placed; without one, the adapter's own cache settings apply.
+// translateRequestWithPlan converts a Responses API request body and places the cache
+// manager's breakpoints of plan; a nil plan places none.
 func translateRequestWithPlan(config *Config, body []byte, plan *promptcache.Plan) (*translation, *apiError) {
 	fields := map[string]json.RawMessage{}
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -99,11 +99,7 @@ func translateRequestWithPlan(config *Config, body []byte, plan *promptcache.Pla
 		}
 		out.OutputConfig.Format = outputFormat
 	}
-	if plan != nil {
-		applyCachePlan(out, plan)
-	} else {
-		applyCache(out, &config.Cache)
-	}
+	applyCachePlan(out, plan)
 	sort.Strings(result.Ignored)
 	return result, nil
 }

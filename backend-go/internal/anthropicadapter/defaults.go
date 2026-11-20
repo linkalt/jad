@@ -22,8 +22,6 @@ const (
 	DefaultMissingToolResultText     = "No result was recorded for this tool call."
 	MaxRequestTimeoutMS              = 60 * 60 * 1000
 	DefaultStreamRetryMax            = 0
-	CacheTTLDefault                  = ""
-	CacheTTLOneHour                  = "1h"
 	DefaultStreamRetryDelayMS        = 1000
 	MaxStreamRetryMax                = 10
 	MaxStreamRetryDelayMS            = 60_000
@@ -59,7 +57,8 @@ var reservedUpstreamHeaders = []string{
 }
 
 // ownedRequestFields are the body fields the adapter builds from the client request; a profile's extra_body
-// cannot set them. cache_control is not listed: it is allowed unless cache.automatic sets it too.
+// cannot set them. cache_control is not listed: it is allowed, and a jad model sends it only with the
+// disabled cache profile (the model loader refuses it under any other).
 var ownedRequestFields = []string{
 	"model", "max_tokens", "system", "messages", "tools", "tool_choice", "stream",
 	"temperature", "top_p", "thinking", "output_config",

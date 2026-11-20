@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "description": "Anthropic 4-breakpoint caching with the 5-minute lifetime",
+  "mode": "advanced",
+  "provider": "anthropic",
+  "ttl": "5m",
+  "breakpoints": {
+    "system": { "enabled": true, "ttl": "5m" },
+    "compaction_cache": { "enabled": true, "ttl": "5m" },
+    "last_turn": { "enabled": true, "every": 1, "ttl": "5m" },
+    "last_step": { "enabled": true, "every": 1, "ttl": "5m" }
+  }
+}

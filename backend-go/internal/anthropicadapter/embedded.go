@@ -13,25 +13,19 @@ import (
 // file says why instead of reporting an unknown field.
 var embeddedRefusedKeys = []string{"listen", "caller_token_env"}
 
+// movedKeys are top-level keys whose setting moved out of the anthropic object. They are
+// refused by name with where it went, so an old model file says what to do instead of
+// reporting an unknown field.
+var movedKeys = []struct{ name, hint string }{
+	{"cache", "anthropic.cache moved to cache profiles: create a cache profile in catalogs.cache (e.g. G/cache/anthropic-5m.json) and reference it with cache_profile in model.json (or omit cache_profile for default standard caching), then delete anthropic.cache"},
+}
+
 // removedUpstreamKeys are the upstream keys of the Claude subscription sign-in, which was
 // removed. They are refused by name: dropping them quietly would send the request with the
 // caller's credential instead of the signed-in account the key promised.
 var removedUpstreamKeys = []struct{ name, hint string }{
 	{"credential_file", "signing in with a Claude subscription is no longer supported; use an Anthropic API key (api_key_env in the model file) and delete the key"},
 	{"expiry_margin_ms", "it only applied to upstream.credential_file, which was removed; delete the key"},
-}
-
-// EmbeddedCacheDefault is the prompt caching of a model jad serves in process when its file
-// sets no cache: breakpoints on the tools, the system prompt and the last conversation
-// block, with the 5-minute lifetime. An agent sends the same tools, instructions and
-// growing history every round, seconds apart, so the prefix is read back from the cache
-// far more often than it is written. (DefaultConfig keeps caching off, the
-// base of the fixtures in the tests.) The last-history breakpoint, not the automatic one, because jad
-// inserts its state context (task list, records, processes) as messages after conversation
-// items; the adapter folds them into text it never marks, so the breakpoint stays on the
-// conversation and a changed state block does not move it.
-func EmbeddedCacheDefault() CacheConfig {
-	return CacheConfig{Tools: true, System: true, History: true}
 }
 
 // ParseEmbeddedConfig reads the anthropic object of a model file, for a model jad serves
@@ -65,16 +59,14 @@ func ParseEmbeddedConfig(raw json.RawMessage, baseURL string) (*Config, error) {
 				}
 			}
 		}
-		// The embedded default caches; a cache object in the file replaces that default
-		// as a whole, so {} turns caching off and one switch does not bring the others.
-		if _, ok := keys["cache"]; !ok {
-			config.Cache = EmbeddedCacheDefault()
+		for _, moved := range movedKeys {
+			if _, ok := keys[moved.name]; ok {
+				return nil, fmt.Errorf("%s was removed: %s", moved.name, moved.hint)
+			}
 		}
 		if err := decodeConfig(trimmed, &config); err != nil {
 			return nil, err
 		}
-	} else {
-		config.Cache = EmbeddedCacheDefault()
 	}
 	if baseURL != "" {
 		config.Upstream.BaseURL = baseURL

@@ -161,10 +161,6 @@ func TestSampleConfigRequests(t *testing.T) {
 	if asJSON(t, legacy.Thinking) != `{"type":"enabled","budget_tokens":8192,"display":"summarized"}` || legacy.OutputConfig != nil {
 		t.Fatalf("budget-mode request wrong: %s %s", asJSON(t, legacy.Thinking), asJSON(t, legacy.OutputConfig))
 	}
-	cached := translateOK(t, config, cacheBody)
-	if got := strings.Join(markedPaths(t, cached), ","); got != "system1,msg2.0" {
-		t.Fatalf("the sample's cache settings placed %q", got)
-	}
 }
 
 // fixed_sampling is set exactly on the profiles whose models the thinking page lists as

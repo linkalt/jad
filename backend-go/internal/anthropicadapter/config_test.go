@@ -16,7 +16,7 @@ const schemaPath = "../../../sample/schemes/anthropic-adapter.schema.json"
 
 // LoadConfig reads a standalone-format config file (testdata/*.json, written by writeConfig)
 // the way ParseEmbeddedConfig reads a model file's anthropic object, minus the embedded
-// restrictions (upstream.base_url is allowed) and the embedded cache default. An empty path
+// restrictions (upstream.base_url is allowed). An empty path
 // returns the defaults. The standalone command that used it is gone; tests keep it as
 // the fixture loader.
 func LoadConfig(path string) (*Config, error) {
@@ -119,21 +119,6 @@ func TestSchemaDefaultsMatchGo(t *testing.T) {
 	gotHeaders, _ := json.Marshal(logSchema.Properties["headers"].Default)
 	if string(wantHeaders) != string(gotHeaders) {
 		t.Errorf("log.headers schema default %s, Go default %s", gotHeaders, wantHeaders)
-	}
-	var cacheSchema struct {
-		Properties map[string]struct {
-			Default any `json:"default"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal(schema.Properties["cache"], &cacheSchema); err != nil {
-		t.Fatal(err)
-	}
-	if cacheSchema.Properties["automatic"].Default != config.Cache.Automatic ||
-		cacheSchema.Properties["tools"].Default != config.Cache.Tools ||
-		cacheSchema.Properties["system"].Default != config.Cache.System ||
-		cacheSchema.Properties["history"].Default != config.Cache.History ||
-		cacheSchema.Properties["ttl"].Default != config.Cache.TTL {
-		t.Errorf("cache schema defaults differ from Go: %+v", cacheSchema.Properties)
 	}
 	var upstream struct {
 		Properties map[string]struct {

@@ -34,7 +34,8 @@ func TestLoadModelAPIRefusals(t *testing.T) {
 		"object without api":  {`,"chat_completions":{}`, "chat_completions needs api chat_completions"},
 		"hosted tools":        {`,"api":"anthropic_messages","hosted_tools":[{"type":"web_search"}]`, "hosted_tools needs api responses"},
 		"bad adapter key":     {`,"api":"anthropic_messages","anthropic":{"listen":"127.0.0.1:1"}`, "anthropic: listen is not used"},
-		"bad adapter value":   {`,"api":"anthropic_messages","anthropic":{"cache":{"ttl":"2h"}}`, "anthropic: config: cache.ttl"},
+		"bad adapter value":   {`,"api":"anthropic_messages","anthropic":{"default_max_tokens":0}`, "anthropic: config: default_max_tokens"},
+		"moved adapter key":   {`,"api":"anthropic_messages","anthropic":{"cache":{"system":true}}`, "anthropic: cache was removed: anthropic.cache moved to cache profiles"},
 		"bad chat key":        {`,"api":"chat_completions","chat_completions":{"usage":true}`, "chat_completions: parse"},
 		"bad chat value":      {`,"api":"chat_completions","chat_completions":{"system_role":"user"}`, "chat_completions: system_role"},
 	} {
@@ -45,13 +46,14 @@ func TestLoadModelAPIRefusals(t *testing.T) {
 	}
 }
 
-// The sample model files load: the Claude model of sample/jad and the Chat Completions example.
+// The sample model files load: the Claude model of sample/jad (with its cache profile from
+// sample/jad/cache) and the Chat Completions example.
 func TestSampleTranslatedModelsLoad(t *testing.T) {
 	for path, api := range map[string]string{
 		filepath.Join("..", "..", "..", "sample", "jad", "models", "cheap", "haiku.json"): APIAnthropicMessages,
 		filepath.Join("..", "..", "..", "sample", "model-chat-completions.json"):          APIChatCompletions,
 	} {
-		model, err := loadModel(path, "", "", cacheEnv{})
+		model, err := loadModel(path, "", "", cacheEnv{Dir: filepath.Join("..", "..", "..", "sample", "jad", "cache")})
 		if err != nil || model.API != api {
 			t.Errorf("%s: api %q, err %v", path, model.API, err)
 		}

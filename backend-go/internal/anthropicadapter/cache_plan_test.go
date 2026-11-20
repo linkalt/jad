@@ -59,17 +59,17 @@ func TestStandardPlanSendsTheTopLevelMarker(t *testing.T) {
 	}
 }
 
-// A plan replaces the adapter's own cache settings completely; only a nil plan keeps them.
-func TestDisabledPlanMarksNothingAndNilPlanKeepsTheLegacySettings(t *testing.T) {
-	config := mustConfig(t, `{"cache":{"automatic":true,"tools":true,"system":true,"history":true}}`)
+// A disabled plan marks nothing, and a standard plan sets only the top-level marker.
+func TestDisabledPlanMarksNothingAndStandardOnlyTheTopLevel(t *testing.T) {
+	config := mustConfig(t, `{}`)
 	if got := marked(t, translatePlan(t, config, planBody, &promptcache.Plan{Mode: promptcache.ModeDisabled})); got != "" {
 		t.Errorf("disabled plan marked %q", got)
 	}
-	if got := marked(t, translatePlan(t, config, planBody, nil)); got != "top,tool1,system1,msg4.0" {
-		t.Errorf("nil plan must keep the legacy markers, marked %q", got)
+	if got := marked(t, translatePlan(t, config, planBody, nil)); got != "" {
+		t.Errorf("nil plan marked %q", got)
 	}
 	if got := marked(t, translatePlan(t, config, planBody, &promptcache.Plan{Mode: promptcache.ModeStandard})); got != "top" {
-		t.Errorf("a standard plan must not add the legacy markers, marked %q", got)
+		t.Errorf("a standard plan must set only the top-level marker, marked %q", got)
 	}
 }
 
@@ -270,7 +270,7 @@ func TestTTLRankFollowsThePlugin(t *testing.T) {
 // The plan travels on the request context the in-process transport passes on.
 func TestHandlerAppliesThePlanFromTheRequestContext(t *testing.T) {
 	upstream, calls := fakeAnthropic(t, 200, messageBody, nil)
-	config := mustConfig(t, `{"upstream":{"base_url":"`+upstream.URL+`"},"cache":{"system":true}}`)
+	config := mustConfig(t, `{"upstream":{"base_url":"`+upstream.URL+`"}}`)
 	handler := NewHandler(config, nil)
 	send := func(plan *promptcache.Plan) string {
 		request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"claude-x","instructions":"rules","input":"hi"}`))
@@ -285,8 +285,11 @@ func TestHandlerAppliesThePlanFromTheRequestContext(t *testing.T) {
 		}
 		return (*calls)[len(*calls)-1].Body
 	}
-	if body := send(nil); !strings.Contains(body, `"system":[{"type":"text","text":"rules","cache_control":{"type":"ephemeral"}}]`) {
-		t.Errorf("without a plan the adapter's own settings apply: %s", body)
+	if body := send(nil); strings.Contains(body, "cache_control") {
+		t.Errorf("without a plan no marker is sent: %s", body)
+	}
+	if body := send(advanced(anchor(promptcache.SlotSystem, -1, "5m"))); !strings.Contains(body, `"system":[{"type":"text","text":"rules","cache_control":{"type":"ephemeral"}}]`) {
+		t.Errorf("an advanced plan marks the system block: %s", body)
 	}
 	body := send(&promptcache.Plan{Mode: promptcache.ModeStandard, Provider: "anthropic", TTL: "1h"})
 	if !strings.Contains(body, `"cache_control":{"type":"ephemeral","ttl":"1h"}`) || strings.Contains(body, `"text":"rules","cache_control"`) {

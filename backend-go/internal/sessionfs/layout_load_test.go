@@ -57,7 +57,8 @@ func sampleLayout(t *testing.T) (Layout, Location, string) {
 	}
 	layout := Layout{
 		Profiles: filepath.Join(root, "profiles"), Models: filepath.Join(root, "models"),
-		Tools: filepath.Join(root, "tools"), MCP: filepath.Join(root, "mcp"), State: filepath.Join(cwd, ".jad", "state"),
+		Tools: filepath.Join(root, "tools"), MCP: filepath.Join(root, "mcp"), Cache: filepath.Join(root, "cache"),
+		State: filepath.Join(cwd, ".jad", "state"),
 	}
 	location := Location{
 		Reference: "default", SessionID: "default", File: sessionFile,
@@ -455,13 +456,13 @@ func TestMergeSettingsMergesObjectsAndReplacesTheRest(t *testing.T) {
 }
 
 // rootFromSample builds a workspace from the sample catalogs (sample/jad): its models, tools, MCP
-// servers and sandbox templates are G's, its profiles and its session are the workspace's. The
+// servers, sandbox templates and cache profiles are G's, its profiles and its session are the workspace's. The
 // session works in the workspace itself. It returns the loaded config and W/.jad.
 func rootFromSample(t *testing.T) (Config, string) {
 	t.Helper()
 	f := newWSFixture(t)
 	sample := filepath.Join("..", "..", "..", "sample", "jad")
-	for _, name := range []string{"models", "tools", "mcp", "sandbox"} {
+	for _, name := range []string{"models", "tools", "mcp", "sandbox", "cache"} {
 		copyTree(t, filepath.Join(sample, name), filepath.Join(f.global, name))
 	}
 	w := filepath.Join(f.base, "proj")

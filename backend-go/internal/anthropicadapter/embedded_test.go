@@ -14,11 +14,11 @@ func TestParseEmbeddedConfigDefaultsAndValues(t *testing.T) {
 	if config.Upstream.BaseURL != DefaultUpstreamBaseURL || config.DefaultMaxTokens != DefaultMaxTokens {
 		t.Fatalf("defaults = %+v", config)
 	}
-	config, err = ParseEmbeddedConfig(json.RawMessage(`{"default_max_tokens":1000,"cache":{"system":true},"models":[{"match":"^claude-","thinking":"adaptive"}]}`), "http://gateway:8080")
+	config, err = ParseEmbeddedConfig(json.RawMessage(`{"default_max_tokens":1000,"models":[{"match":"^claude-","thinking":"adaptive"}]}`), "http://gateway:8080")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Upstream.BaseURL != "http://gateway:8080" || config.DefaultMaxTokens != 1000 || !config.Cache.System || config.ProfileFor("claude-x").Thinking != ThinkingAdaptive {
+	if config.Upstream.BaseURL != "http://gateway:8080" || config.DefaultMaxTokens != 1000 || config.ProfileFor("claude-x").Thinking != ThinkingAdaptive {
 		t.Fatalf("config = %+v", config)
 	}
 }
@@ -61,30 +61,24 @@ func TestParseEmbeddedConfigRefusals(t *testing.T) {
 	}
 }
 
-// A model jad serves in process caches by default: tools, system and the last conversation
-// block (not the state context after it). A cache object replaces the default as a whole.
-func TestEmbeddedConfigCachesByDefault(t *testing.T) {
-	for _, test := range []struct {
-		raw, want string
-	}{
-		{``, "tool1,system1,msg2.0"},
-		{`null`, "tool1,system1,msg2.0"},
-		{`{"default_max_tokens":1000}`, "tool1,system1,msg2.0"},
-		{`{"cache":{}}`, ""},
-		{`{"cache":{"automatic":true}}`, "top"},
-		{`{"cache":{"tools":true,"ttl":"1h"}}`, "tool1"},
-	} {
-		config, err := ParseEmbeddedConfig(json.RawMessage(test.raw), "")
+// A model jad serves in process places no breakpoint of its own: caching is the cache
+// manager's (the model's cache_profile). anthropic.cache, the old adapter switches, is refused
+// by name with the way to move it, not as an unknown field.
+func TestEmbeddedConfigRefusesTheMovedCacheKey(t *testing.T) {
+	for _, raw := range []string{``, `null`, `{"default_max_tokens":1000}`} {
+		config, err := ParseEmbeddedConfig(json.RawMessage(raw), "")
 		if err != nil {
-			t.Fatalf("%s: %v", test.raw, err)
+			t.Fatalf("%s: %v", raw, err)
 		}
-		request := translateOK(t, config, cacheBody)
-		if got := strings.Join(markedPaths(t, request), ","); got != test.want {
-			t.Errorf("%q: marked %q, want %q", test.raw, got, test.want)
+		if got := markedPaths(t, translateOK(t, config, cacheBody)); len(got) != 0 {
+			t.Errorf("%q: marked %v without a plan", raw, got)
 		}
 	}
-	// DefaultConfig itself keeps caching off.
-	if DefaultConfig().Cache != (CacheConfig{}) {
-		t.Fatalf("DefaultConfig().Cache = %+v", DefaultConfig().Cache)
+	for _, raw := range []string{`{"cache":{}}`, `{"cache":{"automatic":true}}`, `{"cache":{"tools":true,"ttl":"1h"}}`} {
+		_, err := ParseEmbeddedConfig(json.RawMessage(raw), "")
+		if err == nil || !strings.HasPrefix(err.Error(), "cache was removed: anthropic.cache moved to cache profiles") ||
+			!strings.Contains(err.Error(), "cache_profile") || strings.Contains(err.Error(), "unknown field") {
+			t.Errorf("%s: error %v", raw, err)
+		}
 	}
 }

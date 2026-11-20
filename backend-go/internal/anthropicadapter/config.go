@@ -26,7 +26,6 @@ type Config struct {
 	// Anthropic answers 400 for oneOf, allOf and anyOf there.
 	StripSchemaKeywords []string       `json:"strip_schema_keywords"`
 	Log                 LogConfig      `json:"log"`
-	Cache               CacheConfig    `json:"cache"`
 	DefaultProfile      ModelProfile   `json:"default_profile"`
 	Models              []ModelProfile `json:"models"`
 }
@@ -42,26 +41,6 @@ type LogConfig struct {
 	BodyBytes int `json:"body_bytes"`
 	// Headers are the response header names that are logged; an entry ending in * matches a prefix.
 	Headers []string `json:"headers"`
-}
-
-// CacheConfig selects the prompt-caching breakpoints. Everything is off by
-// default: a cache write costs more than a plain input token, so caching only
-// pays when the same prefix is reused within the TTL.
-type CacheConfig struct {
-	// Automatic sends the top-level cache_control, which marks the last block
-	// of the request.
-	Automatic bool `json:"automatic"`
-	// Tools marks the last tool definition.
-	Tools bool `json:"tools"`
-	// System marks the last system block. The cached prefix covers tools too.
-	System bool `json:"system"`
-	// History marks the last block that comes from a real conversation item,
-	// skipping system or developer text appended after it. A caller that
-	// appends changing context at the end of every request needs this: the
-	// automatic breakpoint would land on that changing text and never hit.
-	History bool `json:"history"`
-	// TTL is "" for the 5-minute default or "1h".
-	TTL string `json:"ttl"`
 }
 
 // UpstreamConfig describes the Anthropic endpoint.
@@ -226,14 +205,11 @@ func (c *Config) finish() error {
 			return errors.New("config: strip_schema_keywords entries must be non-empty strings")
 		}
 	}
-	if c.Cache.TTL != CacheTTLDefault && c.Cache.TTL != CacheTTLOneHour {
-		return fmt.Errorf("config: cache.ttl must be empty or %q, got %q", CacheTTLOneHour, c.Cache.TTL)
-	}
-	if err := c.DefaultProfile.finish("default_profile", false, c.Cache.Automatic); err != nil {
+	if err := c.DefaultProfile.finish("default_profile", false); err != nil {
 		return err
 	}
 	for index := range c.Models {
-		if err := c.Models[index].finish(fmt.Sprintf("models[%d]", index), true, c.Cache.Automatic); err != nil {
+		if err := c.Models[index].finish(fmt.Sprintf("models[%d]", index), true); err != nil {
 			return err
 		}
 	}
@@ -292,14 +268,11 @@ func (r *StreamRetryConfig) validate() error {
 	return nil
 }
 
-func (p *ModelProfile) finish(path string, needsMatch, cacheAutomatic bool) error {
+func (p *ModelProfile) finish(path string, needsMatch bool) error {
 	for name := range p.ExtraBody {
 		if slices.Contains(ownedRequestFields, name) {
 			return fmt.Errorf("config: %s.extra_body.%s is built from the client request and cannot be set here", path, name)
 		}
-	}
-	if _, ok := p.ExtraBody["cache_control"]; ok && cacheAutomatic {
-		return fmt.Errorf("config: %s.extra_body.cache_control conflicts with cache.automatic, which sets the same top-level field; use one of them", path)
 	}
 	if p.Thinking == "" {
 		p.Thinking = ThinkingNone

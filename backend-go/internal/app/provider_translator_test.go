@@ -112,7 +112,10 @@ func TestChatCompletionsModelRunsAToolRoundInProcess(t *testing.T) {
 	}
 }
 
-func TestAnthropicModelRunsAToolRoundInProcess(t *testing.T) {
+// anthropicToolProvider is a fake Anthropic Messages server: the first request is answered
+// with a skill call, a request that carries its tool_result with the text "It says 42.".
+func anthropicToolProvider(t *testing.T) (*httptest.Server, *recorded) {
+	t.Helper()
 	requests := &recorded{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := requests.add(r)
@@ -148,6 +151,11 @@ func TestAnthropicModelRunsAToolRoundInProcess(t *testing.T) {
 		}
 	}))
 	t.Cleanup(provider.Close)
+	return provider, requests
+}
+
+func TestAnthropicModelRunsAToolRoundInProcess(t *testing.T) {
+	provider, requests := anthropicToolProvider(t)
 	f := translatorFixture(t, map[string]any{
 		"api": "anthropic_messages", "model": "claude-test", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL,
 		"anthropic": map[string]any{"default_max_tokens": 2048, "upstream": map[string]any{"auth_header": "x-api-key"}},
@@ -175,20 +183,14 @@ func TestAnthropicModelRunsAToolRoundInProcess(t *testing.T) {
 	if second.Model != "claude-test" || second.MaxTokens != 2048 || last.Role != "user" || last.Content[0]["type"] != "tool_result" || last.Content[0]["tool_use_id"] != "toolu_r" || !strings.Contains(fmt.Sprint(last.Content[0]["content"]), "file body 42") {
 		t.Fatalf("second request = %s", requests.bodies[1])
 	}
-	// The model file sets no cache, so the in-process default marks the last tool and the
-	// last conversation block (the tool result); nothing else.
+	// The model file names no cache_profile, so the built-in standard profile sends Anthropic's
+	// top-level automatic cache_control and no block marker (settled decision Q1).
 	var marks struct {
-		Tools []struct {
-			Name         string         `json:"name"`
-			CacheControl map[string]any `json:"cache_control"`
-		} `json:"tools"`
+		CacheControl map[string]any `json:"cache_control"`
 	}
 	_ = json.Unmarshal([]byte(requests.bodies[1]), &marks)
-	if len(marks.Tools) == 0 || marks.Tools[len(marks.Tools)-1].CacheControl["type"] != "ephemeral" || last.Content[0]["cache_control"] == nil {
-		t.Fatalf("cache breakpoints missing: %s", requests.bodies[1])
-	}
-	if count := strings.Count(requests.bodies[1], `"cache_control"`); count > 4 {
-		t.Fatalf("%d breakpoints, Anthropic allows 4: %s", count, requests.bodies[1])
+	if marks.CacheControl["type"] != "ephemeral" || strings.Count(requests.bodies[1], `"cache_control"`) != 1 {
+		t.Fatalf("want only the top-level cache_control: %s", requests.bodies[1])
 	}
 }
 

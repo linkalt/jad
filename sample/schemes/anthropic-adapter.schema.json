@@ -130,22 +130,6 @@
         }
       }
     },
-    "cache": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Prompt-caching breakpoints. All off by default (a jad model file with api anthropic_messages and no cache object gets tools, system and history on instead): a cache write costs 1.25x (5 minutes) or 2x (1 hour) the input price, so caching only pays when the same prefix is reused within the TTL. Anthropic allows 4 breakpoints per request; these four switches use at most 4. Prompts below the model's minimum cacheable length are processed without caching and without an error.",
-      "properties": {
-        "automatic": { "type": "boolean", "default": false, "description": "Send the top-level cache_control, which marks the last cacheable block of the request." },
-        "tools": { "type": "boolean", "default": false, "description": "Mark the last tool definition." },
-        "system": { "type": "boolean", "default": false, "description": "Mark the last system block. The cached prefix covers the tools as well." },
-        "history": {
-          "type": "boolean",
-          "default": false,
-          "description": "Mark the last block that comes from a real conversation item, skipping system or developer text appended after it. Use it instead of automatic when the caller appends changing context (a timestamp, state) at the end of every request: the automatic breakpoint would land on that text and never hit."
-        },
-        "ttl": { "enum": ["", "1h"], "default": "", "description": "Empty for the 5-minute default, or 1h." }
-      }
-    },
     "default_profile": { "$ref": "#/$defs/profile" },
     "models": {
       "type": "array",
@@ -210,7 +194,7 @@
           "type": "object",
           "propertyNames": { "not": { "enum": ["model", "max_tokens", "system", "messages", "tools", "tool_choice", "stream", "temperature", "top_p", "thinking", "output_config"] } },
           "default": {},
-          "description": "Top-level fields merged last into the /v1/messages request body of requests served by this profile (no global extra body exists: models differ in what they accept), each value sent as written (for example metadata, top_k, stop_sequences, service_tier, or cache_control {\"type\":\"ephemeral\",\"ttl\":\"1h\"}). Fields the adapter builds from the client request (model, max_tokens, system, messages, tools, tool_choice, stream, temperature, top_p, thinking, output_config) are refused. cache_control conflicts with cache.automatic and is refused when both are set."
+          "description": "Top-level fields merged last into the /v1/messages request body of requests served by this profile (no global extra body exists: models differ in what they accept), each value sent as written (for example metadata, top_k, stop_sequences, service_tier, or cache_control {\"type\":\"ephemeral\",\"ttl\":\"1h\"}). Fields the adapter builds from the client request (model, max_tokens, system, messages, tools, tool_choice, stream, temperature, top_p, thinking, output_config) are refused. In a jad model file, cache_control is allowed only with \"cache_profile\": \"disabled\" (any other cache profile sets the cache markers itself)."
         }
       }
     }
