@@ -68,6 +68,7 @@ type LayoutBuilder struct {
 	layout   RequestLayout
 	lastKind ItemKind // kind of the last post-compaction item
 	post     bool     // a post-compaction item was added
+	inOpener bool     // still in the opening user message(s) of the current turn (not a step end)
 }
 
 // NewLayoutBuilder starts a layout whose system prompt sits at systemInputIndex (-1: none).
@@ -95,11 +96,22 @@ func (b *LayoutBuilder) Add(at int, kind ItemKind, continued, postCompaction boo
 		layout.Turns = append(layout.Turns, TurnSpan{StartInputIndex: at})
 		layout.ActiveTurnStepEnds = layout.ActiveTurnStepEnds[:0]
 		b.lastKind = ItemOther
+		b.inOpener = kind == ItemUserMessage && !continued
 	}
 	layout.Turns[len(layout.Turns)-1].EndInputIndex = at
+	if b.inOpener {
+		if kind == ItemUserMessage {
+			// The opening user prompt (and any immediately following user message before
+			// the first non-user item) is not a completed step of the turn yet.
+			b.lastKind = kind
+			b.post = true
+			return
+		}
+		b.inOpener = false
+	}
 	if kind.inputKind() {
 		// A run of input-kind items ends one step at its last item.
-		if b.post && b.lastKind.inputKind() {
+		if b.post && b.lastKind.inputKind() && len(layout.ActiveTurnStepEnds) > 0 {
 			layout.ActiveTurnStepEnds[len(layout.ActiveTurnStepEnds)-1] = at
 		} else {
 			layout.ActiveTurnStepEnds = append(layout.ActiveTurnStepEnds, at)
@@ -114,7 +126,7 @@ func (b *LayoutBuilder) Layout() RequestLayout {
 	layout := b.layout
 	layout.Turns = append([]TurnSpan(nil), b.layout.Turns...)
 	layout.ActiveTurnStepEnds = append([]int(nil), b.layout.ActiveTurnStepEnds...)
-	if b.post && !b.lastKind.inputKind() {
+	if b.post && !b.inOpener && !b.lastKind.inputKind() {
 		// The history ends on a non-input item: it ends the last step too.
 		layout.ActiveTurnStepEnds = append(layout.ActiveTurnStepEnds, layout.HistoryEndInputIndex)
 	}

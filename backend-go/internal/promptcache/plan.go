@@ -63,9 +63,9 @@ func PlanFor(api string, profile Profile, layout RequestLayout) Plan {
 	if bps.LastStep.Enabled {
 		ends := layout.ActiveTurnStepEnds
 		// In a Runner round (ActiveRun) BP3 covers finished turns only, so BP4 is never
-		// before it; without ActiveRun BP3 may cover the last turn past a quantized step
-		// end, and a BP4 there would add nothing (and break the TTL order).
-		if anchorStep := quantize(len(ends), bps.LastStep.Every); anchorStep > 0 && ends[anchorStep-1] >= bp3End {
+		// before it; without ActiveRun BP3 may cover the last turn up to or past a
+		// quantized step end, and a BP4 at or before BP3 would add nothing.
+		if anchorStep := quantize(len(ends), bps.LastStep.Every); anchorStep > 0 && ends[anchorStep-1] > bp3End {
 			floor := ce + 1
 			if len(layout.Turns) > 0 {
 				floor = layout.Turns[len(layout.Turns)-1].StartInputIndex

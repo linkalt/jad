@@ -66,25 +66,29 @@ func TestPrepareResponsesStandard(t *testing.T) {
 
 func TestPrepareResponsesAdvanced(t *testing.T) {
 	profile := mustParse(t, "p", openaiAdvancedJSON)
-	body := requestBody(devPrompt, userQ1, answerA1, userQ2)
-	// The layout on ctx wins: claiming the history ends at input[1] keeps BP4 on Q1.
+	body := requestBody(devPrompt, userQ1, callC1, outC1, answerA1, userQ2)
+	// The layout on ctx wins: claiming the history ends at input[3] puts BP4 on outC1 (not Q2).
 	builder := NewLayoutBuilder(0)
 	builder.Add(1, u, false, true)
+	builder.Add(2, o, false, true)
+	builder.Add(3, r, false, true)
 	layout := builder.Layout()
 	layout.ActiveRun = true
 	_, got, err := Prepare(WithRequestLayout(context.Background(), layout), APIResponses, profile, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(got), `"text":"Q1","type":"input_text"`) || strings.Contains(string(got), `"text":"Q2","type":"input_text"`) {
+	if !strings.Contains(string(got), `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"tool \u003cone\u003e"`) ||
+		strings.Contains(string(got), `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"Q2"`) {
 		t.Errorf("ctx layout not used: %s", got)
 	}
-	// Without a layout one is derived: Q2 opens the active turn → BP3 forward and BP4 on Q2.
+	// Without a layout one is derived: Q2 opens Turn 2 with no step yet → BP1 + BP3 forward on Q2 (no BP4).
 	_, got, err = Prepare(context.Background(), APIResponses, profile, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(got), `"text":"Q2","type":"input_text"`) || strings.Count(string(got), breakpointKey) != 2 ||
+	if !strings.Contains(string(got), `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"Q2","type":"input_text"`) ||
+		strings.Count(string(got), breakpointKey) != 2 ||
 		!strings.Contains(string(got), `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) {
 		t.Errorf("derived layout: %s", got)
 	}
@@ -108,6 +112,7 @@ func TestPrepareAnthropic(t *testing.T) {
 	}
 
 	profile := mustParse(t, "a", `{"mode":"advanced","provider":"anthropic","ttl":"5m","breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"ttl":"1h"}}}`)
+	// Turn 2 opener only: BP1 (system) + BP3 (last_turn), no BP4 yet.
 	layout := buildLayout(1, item{u, false}, item{o, false}, item{u, false})
 	ctx, got, err = Prepare(WithRequestLayout(context.Background(), layout), APIAnthropicMessages, profile, body)
 	if err != nil || string(got) != string(body) {
@@ -115,8 +120,14 @@ func TestPrepareAnthropic(t *testing.T) {
 	}
 	plan, ok := PlanFrom(ctx)
 	want := PlanFor(APIAnthropicMessages, profile, layout)
-	if !ok || !reflect.DeepEqual(*plan, want) || len(want.Anchors) != 3 || want.Anchors[0].TTL != "1h" {
+	if !ok || !reflect.DeepEqual(*plan, want) || len(want.Anchors) != 2 || want.Anchors[0].TTL != "1h" {
 		t.Errorf("advanced plan: %+v, want %+v", plan, want)
+	}
+	// Turn 2 after a step: BP1 + BP3 + BP4.
+	withStep := buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false})
+	ctx, _, err = Prepare(WithRequestLayout(context.Background(), withStep), APIAnthropicMessages, profile, body)
+	if plan, ok := PlanFrom(ctx); err != nil || !ok || len(plan.Anchors) != 3 {
+		t.Errorf("advanced plan with step: %+v (err %v)", plan, err)
 	}
 	// Without a layout on ctx the plan uses the derived layout.
 	ctx, _, err = Prepare(context.Background(), APIAnthropicMessages, profile, body)

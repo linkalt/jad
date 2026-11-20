@@ -22,7 +22,7 @@
     },
     "breakpoints": {
       "type": "object",
-      "description": "Advanced only. The four slots in prefix order: system (the system prefix), compaction_cache (the end of the compacted history, when the history has a compaction summary), last_turn (the end of the newest finished user turn) and last_step (the end of the newest finished step of the running turn). A slot not named is enabled with every 1 and the profile's ttl; all four disabled is refused (use mode disabled). A slot's ttl may not be longer than that of an enabled slot before it: a provider expects the longer lifetimes earlier in the prefix. When nothing follows the compacted history, last_turn and last_step place no breakpoint.",
+      "description": "Advanced only. The four slots in prefix order: system (the system prefix), compaction_cache (the end of the compacted history, when the history has a compaction summary), last_turn (the end of the newest finished user turn) and last_step (the end of the newest finished step of the running turn). A slot not named is enabled with every 1 and the profile's ttl; all four disabled is refused (use mode disabled). A slot's ttl may not be longer than that of an enabled slot before it: a provider expects the longer lifetimes earlier in the prefix. When both last_turn and last_step are enabled, they must share the same ttl because last_step promotes to last_turn on turn completion. When nothing follows the compacted history, last_turn and last_step place no breakpoint; last_step also places no breakpoint before the running turn has a finished step.",
       "properties": {
         "system": {"$ref": "#/$defs/slot"},
         "compaction_cache": {"$ref": "#/$defs/slot"},

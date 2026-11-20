@@ -60,14 +60,14 @@ func TestParseProfileExamples(t *testing.T) {
   "breakpoints": {
     "system":           { "enabled": true, "ttl": "12h" },
     "compaction_cache": { "enabled": true, "ttl": "12h" },
-    "last_turn":        { "enabled": true, "every": 2, "ttl": "12h" },
+    "last_turn":        { "enabled": true, "every": 2, "ttl": "30m" },
     "last_step":        { "enabled": true, "every": 1, "ttl": "30m" }
   }
 }`)
 	want := Profile{Name: "openai-advanced", Mode: ModeAdvanced, Provider: "openai", TTL: "30m", Breakpoints: Breakpoints{
 		System:     Breakpoint{Enabled: true, TTL: "12h"},
 		Compaction: Breakpoint{Enabled: true, TTL: "12h"},
-		LastTurn:   Breakpoint{Enabled: true, TTL: "12h", Every: 2},
+		LastTurn:   Breakpoint{Enabled: true, TTL: "30m", Every: 2},
 		LastStep:   Breakpoint{Enabled: true, TTL: "30m", Every: 1},
 	}}
 	if got != want {
@@ -137,6 +137,10 @@ func TestParseProfileErrors(t *testing.T) {
 		{"all disabled", "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"enabled":false},"compaction_cache":{"enabled":false},"last_turn":{"enabled":false},"last_step":{"enabled":false}}}`, "all breakpoints are disabled"},
 		{"monotonic", "p", `{"mode":"advanced","provider":"anthropic","breakpoints":{"system":{"ttl":"5m"},"compaction_cache":{"ttl":"1h"}}}`, `breakpoints.compaction_cache.ttl "1h" is longer than breakpoints.system.ttl "5m"`},
 		{"monotonic later slot", "p", `{"mode":"advanced","provider":"openai","breakpoints":{"last_step":{"ttl":"12h"}}}`, `breakpoints.last_step.ttl "12h" is longer than breakpoints.last_turn.ttl "30m"`},
+		{"bp3 bp4 mismatch openai", "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"ttl":"12h"},"last_step":{"ttl":"30m"}}}`, `breakpoints.last_turn.ttl "12h" and breakpoints.last_step.ttl "30m" must match`},
+		{"bp3 bp4 mismatch openai inherited", "p", `{"mode":"advanced","provider":"openai","ttl":"12h","breakpoints":{"last_step":{"ttl":"30m"}}}`, `breakpoints.last_turn.ttl "12h" and breakpoints.last_step.ttl "30m" must match`},
+		{"bp3 bp4 mismatch anthropic", "p", `{"mode":"advanced","provider":"anthropic","breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"ttl":"1h"},"last_turn":{"ttl":"1h"},"last_step":{"ttl":"5m"}}}`, `breakpoints.last_turn.ttl "1h" and breakpoints.last_step.ttl "5m" must match`},
+		{"bp3 bp4 mismatch anthropic inherited", "p", `{"mode":"advanced","provider":"anthropic","ttl":"1h","breakpoints":{"last_step":{"ttl":"5m"}}}`, `breakpoints.last_turn.ttl "1h" and breakpoints.last_step.ttl "5m" must match`},
 	} {
 		path := "/g/cache/" + test.file + ".json"
 		_, err := ParseProfile(path, []byte(test.data))
@@ -147,10 +151,28 @@ func TestParseProfileErrors(t *testing.T) {
 }
 
 func TestParseProfileMonotonicSkipsDisabledSlots(t *testing.T) {
-	// A disabled slot with a short TTL does not constrain later enabled slots.
-	got := mustParse(t, "p", `{"mode":"advanced","provider":"anthropic","ttl":"1h","breakpoints":{"compaction_cache":{"enabled":false,"ttl":"5m"},"last_step":{"ttl":"5m"}}}`)
-	if got.Breakpoints.Compaction != (Breakpoint{}) || got.Breakpoints.LastTurn.TTL != "1h" || got.Breakpoints.LastStep.TTL != "5m" {
-		t.Errorf("got %+v", got.Breakpoints)
+	// A disabled slot with a short TTL does not constrain later enabled slots, and disabling
+	// either last_turn or last_step lifts the equal-TTL requirement between them.
+	got := mustParse(t, "p", `{"mode":"advanced","provider":"anthropic","ttl":"1h","breakpoints":{"compaction_cache":{"enabled":false,"ttl":"5m"}}}`)
+	if got.Breakpoints.Compaction != (Breakpoint{}) || got.Breakpoints.LastTurn.TTL != "1h" || got.Breakpoints.LastStep.TTL != "1h" {
+		t.Errorf("disabled compaction: got %+v", got.Breakpoints)
+	}
+	got = mustParse(t, "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"ttl":"12h"},"last_step":{"enabled":false}}}`)
+	if got.Breakpoints.LastTurn.TTL != "12h" || got.Breakpoints.LastStep != (Breakpoint{}) {
+		t.Errorf("last_step disabled: got %+v", got.Breakpoints)
+	}
+	got = mustParse(t, "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"enabled":false},"last_step":{"ttl":"30m"}}}`)
+	if got.Breakpoints.LastTurn != (Breakpoint{}) || got.Breakpoints.LastStep.TTL != "30m" {
+		t.Errorf("last_turn disabled: got %+v", got.Breakpoints)
+	}
+	// Matching BP3/BP4 TTLs at both short and long lifetimes are accepted.
+	for _, data := range []string{
+		`{"mode":"advanced","provider":"openai","breakpoints":{"last_turn":{"ttl":"30m"},"last_step":{"ttl":"30m"}}}`,
+		`{"mode":"advanced","provider":"openai","ttl":"12h","breakpoints":{"last_turn":{"ttl":"12h"},"last_step":{"ttl":"12h"}}}`,
+		`{"mode":"advanced","provider":"anthropic","breakpoints":{"last_turn":{"ttl":"5m"},"last_step":{"ttl":"5m"}}}`,
+		`{"mode":"advanced","provider":"anthropic","ttl":"1h","breakpoints":{"last_turn":{"ttl":"1h"},"last_step":{"ttl":"1h"}}}`,
+	} {
+		mustParse(t, "match", data)
 	}
 }
 

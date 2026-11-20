@@ -66,7 +66,7 @@ func TestCacheProfileSchemaExamplesAndSamplesLoad(t *testing.T) {
 }
 
 // cache-profile.schema.json and the Go parser take and refuse the same profiles. The provider's
-// own TTL vocabulary (openai 30m|12h, anthropic 5m|1h) and the order of the slots' TTLs are
+// own TTL vocabulary (openai 30m|12h, anthropic 5m|1h) and the order/equality of the slots' TTLs are
 // the parser's only extra rules.
 func TestCacheProfileSchemaAgreesWithTheParser(t *testing.T) {
 	schema := compileSchema(t, "cache-profile.schema.json")

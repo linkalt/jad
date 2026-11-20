@@ -316,3 +316,55 @@ func TestHasExtraBodyCacheControlPerProfile(t *testing.T) {
 		t.Error("the default profile's extra_body counts for models no pattern matches")
 	}
 }
+
+// Turn 3 Round 1 (user3 only, no step in Turn 3 yet) via PlanFor + applyCachePlan:
+// marks BP1 (system), BP2 (compaction), and BP3 (last_turn = asst2_final), with NO BP4.
+func TestAdvancedPlanTurn3Round1HasNoBP4(t *testing.T) {
+	profile, err := promptcache.ParseProfile("a.json", []byte(`{
+		"mode":"advanced","provider":"anthropic","ttl":"5m",
+		"breakpoints":{"system":{"ttl":"1h"},"compaction_cache":{"ttl":"1h"}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// input[]: 0 sys | 1 compU | 2 compA | 3 u1 | 4 a1 | 5 u2 | 6 call2 | 7 out2 | 8 a2_final | 9 u3
+	body := `{"model":"m","instructions":"rules","input":[
+		{"role":"developer","content":"system prompt"},
+		{"role":"user","content":"c_u"},
+		{"role":"assistant","content":[{"type":"output_text","text":"c_a"}]},
+		{"role":"user","content":"u1"},
+		{"role":"assistant","content":[{"type":"output_text","text":"a1"}]},
+		{"role":"user","content":"u2"},
+		{"type":"function_call","call_id":"c2","name":"a","arguments":"{}"},
+		{"type":"function_call_output","call_id":"c2","output":"out2"},
+		{"role":"assistant","content":[{"type":"output_text","text":"a2_final"}]},
+		{"role":"user","content":"u3"}
+	],"tools":[{"type":"function","name":"a","parameters":{}}]}`
+
+	builder := promptcache.NewLayoutBuilder(0)
+	builder.Add(1, promptcache.ItemUserMessage, false, false)
+	builder.Add(2, promptcache.ItemOther, false, false)
+	builder.Add(3, promptcache.ItemUserMessage, false, true)
+	builder.Add(4, promptcache.ItemOther, false, true)
+	builder.Add(5, promptcache.ItemUserMessage, false, true)
+	builder.Add(6, promptcache.ItemOther, false, true)
+	builder.Add(7, promptcache.ItemToolOutput, false, true)
+	builder.Add(8, promptcache.ItemOther, false, true)
+	builder.Add(9, promptcache.ItemUserMessage, false, true)
+	layout := builder.Layout()
+	layout.ActiveRun = true
+
+	plan := promptcache.PlanFor(promptcache.APIAnthropicMessages, profile, layout)
+	request := translatePlan(t, mustConfig(t, `{}`), body, &plan)
+	// Messages: 0 c_u, 1 c_a, 2 u1, 3 a1, 4 u2, 5 call2+out2? (call2 in msg5 assistant, out2 in msg6 user, a2_final in msg7 assistant, u3 in msg8 user).
+	// Verify system1 (1h), c_a (msg1.0, 1h), and a2_final (msg7.0, 5m) are marked, and u3 (msg8.0) is NOT marked.
+	if got := marked(t, request); got != "system1,msg1.0,msg7.0" {
+		t.Fatalf("Turn 3 round 1 marked %q, want system1,msg1.0,msg7.0\n%s", got, asJSON(t, request))
+	}
+	if request.Messages[7].Content[0].Text != "a2_final" {
+		t.Fatalf("msg7.0 = %+v, want a2_final", request.Messages[7].Content[0])
+	}
+	if request.Messages[8].Content[0].CacheControl != nil {
+		t.Fatalf("u3 must not carry BP4: %+v", request.Messages[8])
+	}
+}

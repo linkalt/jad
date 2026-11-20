@@ -394,28 +394,37 @@ func TestAnthropicModelSendsItsCacheProfile(t *testing.T) {
 // request layout: the cache manager derives one from the body, so the profile still applies.
 func TestCompleteTextThroughTheRunStreamerAppliesTheCacheProfile(t *testing.T) {
 	resolver := &Resolver{logger: slog.New(slog.DiscardHandler)}
-	complete := func(t *testing.T, model sessionfs.Model) {
+	complete := func(t *testing.T, model sessionfs.Model, msgs []session.TextMessage) {
 		t.Helper()
 		config := sessionfs.SessionConfig{ModelPath: "m.json", Model: model}
 		streamer, _ := resolver.runStreamer(config, "k")
 		// The fake providers answer with a tool call, so the text is empty; the request is what counts.
-		if _, err := session.CompleteText(context.Background(), streamer, runnerModelSettings(config), "Be brief.", []session.TextMessage{{Role: "user", Text: "hi"}}, 100, 0); err != nil {
+		if _, err := session.CompleteText(context.Background(), streamer, runnerModelSettings(config), "Be brief.", msgs, 100, 0); err != nil {
 			t.Fatalf("CompleteText: %v", err)
 		}
 	}
+	twoTurns := []session.TextMessage{{Role: "user", Text: "q1"}, {Role: "assistant", Text: "a1"}, {Role: "user", Text: "hi"}}
 	t.Run("responses", func(t *testing.T) {
 		provider, requests := responsesToolProvider(t)
-		complete(t, sessionfs.Model{Name: "gpt-test", API: sessionfs.APIResponses, BaseURL: provider.URL + "/v1", CacheProfile: parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile)})
+		complete(t, sessionfs.Model{Name: "gpt-test", API: sessionfs.APIResponses, BaseURL: provider.URL + "/v1", CacheProfile: parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile)}, twoTurns)
 		if sent := requests.bodies[0]; !strings.Contains(sent, `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) || !strings.Contains(sent, `"prompt_cache_breakpoint"`) {
 			t.Fatalf("no derived breakpoints: %s", sent)
 		}
 	})
 	t.Run("anthropic_messages", func(t *testing.T) {
 		provider, requests := anthropicToolProvider(t)
-		complete(t, sessionfs.Model{Name: "claude-test", API: sessionfs.APIAnthropicMessages, BaseURL: provider.URL, CacheProfile: parseCacheProfile(t, "anthropic-5m", sampleCacheProfile(t, "anthropic-5m"))})
+		model := sessionfs.Model{Name: "claude-test", API: sessionfs.APIAnthropicMessages, BaseURL: provider.URL, CacheProfile: parseCacheProfile(t, "anthropic-5m", sampleCacheProfile(t, "anthropic-5m"))}
+		// 1-turn: only system gets BP1 (no BP4 before a step).
+		complete(t, model, []session.TextMessage{{Role: "user", Text: "hi"}})
 		marks := readAnthropicMarks(t, requests.bodies[0])
-		if marks.CacheControl != nil || len(marks.System) == 0 || marks.System[len(marks.System)-1].CacheControl == nil || marks.Messages[len(marks.Messages)-1].Content[0].CacheControl == nil {
-			t.Fatalf("want the system and last message markers and no top-level one: %s", requests.bodies[0])
+		if marks.CacheControl != nil || len(marks.System) == 0 || marks.System[len(marks.System)-1].CacheControl == nil || marks.Messages[0].Content[0].CacheControl != nil {
+			t.Fatalf("1-turn want system marker only and no BP4 on user: %s", requests.bodies[0])
+		}
+		// 2-turn: system (BP1) and finished turn 1 assistant (BP3), no BP4 on turn 2 user.
+		complete(t, model, twoTurns)
+		marks = readAnthropicMarks(t, requests.bodies[1])
+		if marks.CacheControl != nil || len(marks.System) == 0 || marks.System[len(marks.System)-1].CacheControl == nil || marks.Messages[1].Content[0].CacheControl == nil || marks.Messages[2].Content[0].CacheControl != nil {
+			t.Fatalf("2-turn want system and turn-1 assistant markers only: %s", requests.bodies[1])
 		}
 	})
 }
@@ -576,9 +585,17 @@ func TestModelFallbackTargetSendsItsOwnCacheProfile(t *testing.T) {
 	if len(requests.bodies) != 2 {
 		t.Fatalf("fallback requests = %d", len(requests.bodies))
 	}
-	for _, sent := range requests.bodies {
-		if !strings.Contains(sent, `"model":"spare"`) || !strings.Contains(sent, `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) || !strings.Contains(sent, `"prompt_cache_breakpoint"`) {
-			t.Fatalf("the fallback did not send its own profile: %s", sent)
+	for index, sent := range requests.bodies {
+		if !strings.Contains(sent, `"model":"spare"`) || !strings.Contains(sent, `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`) {
+			t.Fatalf("request %d: the fallback did not send its own profile: %s", index, sent)
 		}
+	}
+	// Round 0 has only the opening user message (no system prompt, no step): no breakpoint yet.
+	if strings.Contains(requests.bodies[0], `"prompt_cache_breakpoint"`) {
+		t.Fatalf("round 0 should not carry BP4 before a step: %s", requests.bodies[0])
+	}
+	// Round 1 has the tool output step: BP4 lands on call_r's output.
+	if marked := markedOutputs(t, requests.bodies[1]); len(marked) != 1 || marked[0] != "call_r" {
+		t.Fatalf("round 1 want BP4 on call_r, got %v: %s", marked, requests.bodies[1])
 	}
 }

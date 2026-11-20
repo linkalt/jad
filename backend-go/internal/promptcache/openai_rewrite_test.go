@@ -61,16 +61,25 @@ func TestRebuildWorkedExample(t *testing.T) {
 }
 
 func TestRebuildDedupKeepsLongestTTL(t *testing.T) {
-	// Turn 2 round 1: BP3's forward anchor and BP4 are the same part; with last_turn 12h the
-	// single marker carries 12h.
-	profile := mustParse(t, "p", `{"mode":"advanced","provider":"openai","breakpoints":{"system":{"ttl":"12h"},"compaction_cache":{"ttl":"12h"},"last_turn":{"ttl":"12h"}}}`)
-	layout := buildLayout(1, item{u, false}, item{o, false}, item{u, false})
-	got := rebuild(t, profile, layout, requestBody(devPrompt, userQ1, answerA1, userQ2))
-	if n := strings.Count(got, breakpointKey); n != 2 {
-		t.Fatalf("%d markers in %s", n, got)
-	}
-	if !strings.Contains(got, `{"content":[{"prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"},"text":"Q2"`) {
-		t.Errorf("merged marker does not carry 12h: %s", got)
+	// Two anchors resolving to the same part merge into one marker keeping the longest TTL.
+	plugin, _ := LookupPlugin("openai")
+	rewriter := plugin.(ResponsesRewriter)
+	body := requestBody(devPrompt, userQ1, answerA1)
+	for name, anchors := range map[string][]Anchor{
+		"long first":  {{Slot: SlotSystem, Index: 0, Forward: -1, TTL: "12h"}, {Slot: SlotCompaction, Index: 1, Floor: 0, Forward: -1, TTL: "12h"}, {Slot: SlotLastTurn, Index: 2, Floor: 1, Forward: -1, TTL: "30m"}},
+		"short first": {{Slot: SlotSystem, Index: 0, Forward: -1, TTL: "12h"}, {Slot: SlotCompaction, Index: 1, Floor: 0, Forward: -1, TTL: "30m"}, {Slot: SlotLastTurn, Index: 2, Floor: 1, Forward: -1, TTL: "12h"}},
+	} {
+		out, err := rewriter.Rebuild(body, Plan{Mode: ModeAdvanced, Provider: "openai", TTL: "30m", Anchors: anchors})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := string(out)
+		if n := strings.Count(got, breakpointKey); n != 2 {
+			t.Fatalf("%s: %d markers in %s", name, n, got)
+		}
+		if !strings.Contains(got, `{"content":[{"prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"},"text":"Q1"`) {
+			t.Errorf("%s: merged marker does not carry 12h: %s", name, got)
+		}
 	}
 }
 
@@ -176,16 +185,38 @@ func TestRebuildMarkableParts(t *testing.T) {
 
 func TestRebuildPreservesUnknownKeysAndNoPrompt(t *testing.T) {
 	profile := mustParse(t, "p", openaiAdvancedJSON)
-	body := json.RawMessage(`{"z_extra":{"b":2, "a":[1, 2]},"input":[` + userQ1 + `],"metadata":{"k":"v"},"model":"m"}`)
+	body := json.RawMessage(`{"z_extra":{"b":2, "a":[1, 2]},"input":[` + userQ1 + `,` + callC1 + `,` + outC1 + `],"metadata":{"k":"v"},"model":"m"}`)
 	builder := NewLayoutBuilder(-1)
 	builder.Add(0, u, false, true)
+	builder.Add(1, o, false, true)
+	builder.Add(2, r, false, true)
 	layout := builder.Layout()
 	layout.ActiveRun = true
 	got := rebuild(t, profile, layout, body)
-	want := `{"input":[{"content":[{"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"Q1","type":"input_text"}],"role":"user","type":"message"}],` +
+	want := `{"input":[` + userQ1 + `,` + callC1 + `,{"call_id":"c1","output":[{"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"tool \u003cone\u003e","type":"input_text"}],"type":"function_call_output"}],` +
 		`"metadata":{"k":"v"},"model":"m","prompt_cache_options":{"mode":"explicit","ttl":"30m"},"z_extra":{"b":2, "a":[1, 2]}}`
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestRebuildTurnTransitionNoBP4OnTurn3Round1(t *testing.T) {
+	profile := mustParse(t, "openai-advanced", openaiAdvancedJSON)
+	// Turn 3 round 1: [devPrompt, userQ1, answerA1, userQ2, callC2, outC2, answerA2, userQ3]
+	// Expect BP1 on devPrompt, BP3 forward on userQ3 (covering Turn 2), and NO BP4.
+	userQ3 := `{"type":"message","role":"user","content":[{"type":"input_text","text":"Q3"}]}`
+	answerA2 := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"A2"}]}`
+	layout := buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false})
+	body := requestBody(devPrompt, userQ1, answerA1, userQ2, callC2, outC2, answerA2, userQ3)
+	got := rebuild(t, profile, layout, body)
+	if n := strings.Count(got, breakpointKey); n != 2 {
+		t.Fatalf("Turn 3 round 1: got %d markers, want 2 (BP1 + BP3 only): %s", n, got)
+	}
+	if !strings.Contains(got, `"text":"You are jad"`) || !strings.Contains(got, `{"content":[{"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"Q3"`) {
+		t.Fatalf("Turn 3 round 1 missing BP1 or BP3 forward on Q3: %s", got)
+	}
+	if strings.Contains(got, `"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"},"text":"two"`) {
+		t.Fatalf("Turn 2 outC2 must not still carry BP4 on Turn 3 round 1: %s", got)
 	}
 }
 

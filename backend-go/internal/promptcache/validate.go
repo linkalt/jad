@@ -220,7 +220,8 @@ func parseSlot(plugin Plugin, name SlotName, raw json.RawMessage, profileTTL str
 }
 
 // checkMonotonicTTL refuses an enabled slot whose TTL is longer than an earlier enabled slot's:
-// a provider expects longer TTLs earlier in the prefix.
+// a provider expects longer TTLs earlier in the prefix. When both last_turn and last_step are
+// enabled, their TTLs must match because last_step promotes to last_turn on turn completion.
 func checkMonotonicTTL(plugin Plugin, breakpoints Breakpoints) error {
 	var prevName SlotName
 	prevTTL := ""
@@ -234,6 +235,10 @@ func checkMonotonicTTL(plugin Plugin, breakpoints Breakpoints) error {
 				name, bp.TTL, prevName, prevTTL)
 		}
 		prevName, prevTTL = name, bp.TTL
+	}
+	if breakpoints.LastTurn.Enabled && breakpoints.LastStep.Enabled && breakpoints.LastTurn.TTL != breakpoints.LastStep.TTL {
+		return fmt.Errorf("breakpoints.last_turn.ttl %q and breakpoints.last_step.ttl %q must match when both are enabled: last_step promotes to last_turn on turn completion",
+			breakpoints.LastTurn.TTL, breakpoints.LastStep.TTL)
 	}
 	return nil
 }

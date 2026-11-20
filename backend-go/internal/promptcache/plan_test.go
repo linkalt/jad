@@ -23,14 +23,18 @@ func TestPlanForLifecycle(t *testing.T) {
 		layout RequestLayout
 		want   []Anchor
 	}{
-		{"turn 1 round 1", buildLayout(1, item{u, false}),
-			[]Anchor{bp1, {Slot: SlotLastStep, Index: 1, Floor: 1, Forward: -1, TTL: "30m"}}},
-		{"turn 2 round 1", buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}),
-			[]Anchor{bp1, {Slot: SlotLastTurn, Index: 4, Floor: 1, Forward: 5, TTL: "30m"}, {Slot: SlotLastStep, Index: 5, Floor: 5, Forward: -1, TTL: "30m"}}},
-		{"turn 2 round 2", buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}),
+		{"turn 1 round 1 (no step yet -> BP1 only)", buildLayout(1, item{u, false}),
+			[]Anchor{bp1}},
+		{"turn 2 round 1 (no step in turn 2 -> BP3 only)", buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}),
+			[]Anchor{bp1, {Slot: SlotLastTurn, Index: 4, Floor: 1, Forward: 5, TTL: "30m"}}},
+		{"turn 2 after step 1", buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}),
 			[]Anchor{bp1, {Slot: SlotLastTurn, Index: 4, Floor: 1, Forward: 5, TTL: "30m"}, {Slot: SlotLastStep, Index: 7, Floor: 5, Forward: -1, TTL: "30m"}}},
-		{"turn 3 round 1", buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}),
-			[]Anchor{bp1, {Slot: SlotLastTurn, Index: 6, Floor: 3, Forward: 7, TTL: "30m"}, {Slot: SlotLastStep, Index: 7, Floor: 7, Forward: -1, TTL: "30m"}}},
+		{"turn 2 after step 1 and step 2", buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{r, false}),
+			[]Anchor{bp1, {Slot: SlotLastTurn, Index: 4, Floor: 1, Forward: 5, TTL: "30m"}, {Slot: SlotLastStep, Index: 9, Floor: 5, Forward: -1, TTL: "30m"}}},
+		{"turn 3 round 1 (no step in turn 3 -> turn 2 BP3, no BP4)", buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}),
+			[]Anchor{bp1, {Slot: SlotLastTurn, Index: 6, Floor: 3, Forward: 7, TTL: "30m"}}},
+		{"turn 3 after step 1 (turn 2 BP3 + turn 3 step 1 BP4)", buildLayout(1, item{u, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{u, false}, item{o, false}, item{r, false}),
+			[]Anchor{bp1, {Slot: SlotLastTurn, Index: 6, Floor: 3, Forward: 7, TTL: "30m"}, {Slot: SlotLastStep, Index: 9, Floor: 7, Forward: -1, TTL: "30m"}}},
 	} {
 		if got := PlanFor(APIResponses, profile, test.layout); got.Mode != ModeAdvanced || got.Provider != "openai" || got.TTL != "30m" || !reflect.DeepEqual(got.Anchors, test.want) {
 			t.Errorf("%s: got %+v, want anchors %+v", test.name, got, test.want)
@@ -83,11 +87,15 @@ func TestPlanForTurnStride(t *testing.T) {
 
 func TestPlanForStepStride(t *testing.T) {
 	base := mustParse(t, "p", openaiAdvancedJSON)
-	// One turn: U, call, out, call, out → step ends [1, 3, 5].
-	layout := buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{r, false})
+	// One turn: U(1), call(2), out(3), call(4), out(5), call(6), out(7), call(8), out(9) → step ends [3, 5, 7, 9].
+	layout := buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{r, false}, item{o, false}, item{r, false}, item{o, false}, item{r, false})
 	for _, test := range []struct {
 		every, steps, want int // want -1 = omitted
-	}{{1, 3, 5}, {2, 1, -1}, {2, 2, 3}, {2, 3, 3}, {3, 2, -1}, {3, 3, 5}} {
+	}{
+		{1, 0, -1}, {1, 1, 3}, {1, 2, 5}, {1, 3, 7}, {1, 4, 9},
+		{2, 0, -1}, {2, 1, -1}, {2, 2, 5}, {2, 3, 5}, {2, 4, 9},
+		{3, 2, -1}, {3, 3, 7}, {3, 4, 7},
+	} {
 		l := layout
 		l.ActiveTurnStepEnds = layout.ActiveTurnStepEnds[:test.steps]
 		anchor, ok := anchorFor(PlanFor(APIResponses, withStrides(base, 1, test.every), l), SlotLastStep)
@@ -121,11 +129,19 @@ func TestPlanForCompactionCeiling(t *testing.T) {
 	}
 
 	builder.Add(5, u, false, true)
-	after := builder.Layout()
-	after.ActiveRun = true
-	want := []Anchor{bp1, bp2, {Slot: SlotLastStep, Index: 5, Floor: 5, Forward: -1, TTL: "30m"}}
-	if got := PlanFor(APIResponses, profile, after); !reflect.DeepEqual(got.Anchors, want) {
-		t.Errorf("after the ceiling: got %+v", got.Anchors)
+	afterOpener := builder.Layout()
+	afterOpener.ActiveRun = true
+	if got := PlanFor(APIResponses, profile, afterOpener); !reflect.DeepEqual(got.Anchors, []Anchor{bp1, bp2}) {
+		t.Errorf("after the ceiling (opener only): got %+v", got.Anchors)
+	}
+
+	builder.Add(6, o, false, true)
+	builder.Add(7, r, false, true)
+	afterStep := builder.Layout()
+	afterStep.ActiveRun = true
+	want := []Anchor{bp1, bp2, {Slot: SlotLastStep, Index: 7, Floor: 5, Forward: -1, TTL: "30m"}}
+	if got := PlanFor(APIResponses, profile, afterStep); !reflect.DeepEqual(got.Anchors, want) {
+		t.Errorf("after the ceiling (step 1): got %+v", got.Anchors)
 	}
 }
 
@@ -136,14 +152,22 @@ func TestPlanForEmptyHistoryAndNoPrompt(t *testing.T) {
 		t.Errorf("empty history: %+v", got.Anchors)
 	}
 	// No PromptText: BP1 is planned at index -1 (the plugin decides: OpenAI drops it,
-	// Anthropic marks the last tool).
+	// Anthropic marks the last tool). Turn 1 opener alone gets no BP4; after step 1 it does.
 	builder := NewLayoutBuilder(-1)
 	builder.Add(0, u, false, true)
 	layout := builder.Layout()
 	layout.ActiveRun = true
 	got := PlanFor(APIResponses, profile, layout)
-	if len(got.Anchors) != 2 || got.Anchors[0].Slot != SlotSystem || got.Anchors[0].Index != -1 || got.Anchors[1].Slot != SlotLastStep {
-		t.Errorf("no prompt: %+v", got.Anchors)
+	if len(got.Anchors) != 1 || got.Anchors[0].Slot != SlotSystem || got.Anchors[0].Index != -1 {
+		t.Errorf("no prompt, opener only: %+v", got.Anchors)
+	}
+	builder.Add(1, o, false, true)
+	builder.Add(2, r, false, true)
+	layout = builder.Layout()
+	layout.ActiveRun = true
+	got = PlanFor(APIResponses, profile, layout)
+	if len(got.Anchors) != 2 || got.Anchors[0].Slot != SlotSystem || got.Anchors[0].Index != -1 || got.Anchors[1].Slot != SlotLastStep || got.Anchors[1].Index != 2 {
+		t.Errorf("no prompt, after step: %+v", got.Anchors)
 	}
 }
 
@@ -257,21 +281,31 @@ func TestPlanForInvariants(t *testing.T) {
 		check(SlotSystem, SlotCompaction, true)
 		check(SlotCompaction, SlotLastTurn, true)
 		check(SlotCompaction, SlotLastStep, true)
-		check(SlotLastTurn, SlotLastStep, false)
+		check(SlotLastTurn, SlotLastStep, true)
 	}
 }
 
 func TestPlanForDropsStepBehindLastTurn(t *testing.T) {
-	// Without ActiveRun BP3 covers the whole last turn; a quantized BP4 behind it is dropped.
+	// Without ActiveRun BP3 covers the whole last turn; a BP4 at or behind BP3 is dropped.
 	profile := withStrides(mustParse(t, "p", openaiAdvancedJSON), 1, 2)
 	layout := buildLayout(1, item{u, false}, item{o, false}, item{r, false}, item{o, false}, item{r, false})
-	layout.ActiveRun = false // step ends [1, 3, 5] → BP4 at 3, BP3 at 5
+	layout.ActiveRun = false // step ends [3, 5] → BP4 at 5, BP3 at 5 (5 > 5 false → no duplicate BP4)
 	plan := PlanFor(APIResponses, profile, layout)
 	if _, ok := anchorFor(plan, SlotLastStep); ok {
-		t.Errorf("BP4 kept behind BP3: %+v", plan.Anchors)
+		t.Errorf("BP4 duplicated at BP3: %+v", plan.Anchors)
 	}
-	layout.ActiveRun = true // BP3 omitted (no finished turn) → BP4 at 3
-	if anchor, ok := anchorFor(PlanFor(APIResponses, profile, layout), SlotLastStep); !ok || anchor.Index != 3 {
+	// Single-step completed turn with every=1: BP3 at 2, BP4 at 2 is dropped too.
+	single := buildLayout(1, item{u, false}, item{o, false})
+	single.ActiveRun = false
+	planSingle := PlanFor(APIResponses, mustParse(t, "p", openaiAdvancedJSON), single)
+	if bp3, ok := anchorFor(planSingle, SlotLastTurn); !ok || bp3.Index != 2 {
+		t.Fatalf("single completed turn BP3: %+v", planSingle.Anchors)
+	}
+	if _, ok := anchorFor(planSingle, SlotLastStep); ok {
+		t.Errorf("single completed turn BP4 kept at BP3: %+v", planSingle.Anchors)
+	}
+	layout.ActiveRun = true // BP3 omitted (no finished turn) → BP4 at 5
+	if anchor, ok := anchorFor(PlanFor(APIResponses, profile, layout), SlotLastStep); !ok || anchor.Index != 5 {
 		t.Errorf("active run: got %+v", anchor)
 	}
 }
