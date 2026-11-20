@@ -57,6 +57,10 @@ type anthropicBlock struct {
 	// folded is set on text that came from a system or developer message and
 	// was placed among the messages. The history breakpoint skips it.
 	folded bool
+	// inputRef is the 1-based input[] index of the Responses item this block came from;
+	// 0 for blocks that did not come from input[] (the system prefix, the instructions).
+	// The cache plan resolves its input[] anchors with it. It is never sent.
+	inputRef int
 }
 
 // anthropicSource is the source of an image or document block.

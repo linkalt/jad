@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"sort"
+
+	"jad/backend-go/internal/promptcache"
 )
 
 // translation is the result of converting one Responses request.
@@ -22,8 +24,14 @@ var silentFields = map[string]bool{
 	"service_tier": true, "stream_options": true, "truncation": true,
 }
 
-// translateRequest converts a Responses API request body.
+// translateRequest converts a Responses API request body without a cache plan.
 func translateRequest(config *Config, body []byte) (*translation, *apiError) {
+	return translateRequestWithPlan(config, body, nil)
+}
+
+// translateRequestWithPlan converts a Responses API request body. With a plan, the cache
+// manager's breakpoints are placed; without one, the adapter's own cache settings apply.
+func translateRequestWithPlan(config *Config, body []byte, plan *promptcache.Plan) (*translation, *apiError) {
 	fields := map[string]json.RawMessage{}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	if err := decoder.Decode(&fields); err != nil {
@@ -91,7 +99,11 @@ func translateRequest(config *Config, body []byte) (*translation, *apiError) {
 		}
 		out.OutputConfig.Format = outputFormat
 	}
-	applyCache(out, &config.Cache)
+	if plan != nil {
+		applyCachePlan(out, plan)
+	} else {
+		applyCache(out, &config.Cache)
+	}
 	sort.Strings(result.Ignored)
 	return result, nil
 }

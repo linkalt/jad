@@ -375,6 +375,13 @@ func (c *Config) ProfileFor(model string) *ModelProfile {
 	return &c.DefaultProfile
 }
 
+// HasExtraBodyCacheControl reports whether the profile that serves model sends its own
+// cache_control in extra_body.
+func (c *Config) HasExtraBodyCacheControl(model string) bool {
+	_, ok := c.ProfileFor(model).ExtraBody["cache_control"]
+	return ok
+}
+
 // validHeaderName reports whether name is an RFC 9110 token.
 func validHeaderName(name string) bool {
 	if name == "" {

@@ -31,6 +31,10 @@ var registry = []Descriptor{
 			handler.SetLogger(deps.Logger)
 			return handler, nil
 		},
+		RawCacheControl: func(settings json.RawMessage, baseURL, model string) bool {
+			config, err := anthropicadapter.ParseEmbeddedConfig(settings, baseURL)
+			return err == nil && config.HasExtraBodyCacheControl(model)
+		},
 	},
 	{
 		API:         ChatCompletions,

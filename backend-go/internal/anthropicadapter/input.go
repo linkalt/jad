@@ -28,8 +28,15 @@ type inputBuilder struct {
 	system  []anthropicBlock
 	// messages are the finished and open messages in order.
 	messages []anthropicMessage
-	// pending holds tool_use ids of the last assistant message without a result.
-	pending []string
+	// pending holds the tool_use calls of the last assistant message without a result.
+	pending []pendingCall
+}
+
+// pendingCall is a tool_use without a result yet.
+type pendingCall struct {
+	id string
+	// inputRef is the function_call item's input[] index + 1.
+	inputRef int
 }
 
 // translateInput converts instructions and the input items.
@@ -43,7 +50,7 @@ func translateInput(config *Config, profile *ModelProfile, instructions string, 
 	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
-		builder.addUser([]anthropicBlock{{Type: "text", Text: text}})
+		builder.addUser([]anthropicBlock{{Type: "text", Text: text, inputRef: 1}})
 		return builder.finish()
 	}
 	var items []json.RawMessage
@@ -81,7 +88,7 @@ func (b *inputBuilder) add(index int, item *inputItem) *apiError {
 	case "function_call_output":
 		return b.addFunctionResult(index, item)
 	case "reasoning":
-		return b.addReasoning(item)
+		return b.addReasoning(index, item)
 	default:
 		return unsupported("input", "input[%d]: item type %q is not supported", index, item.Type)
 	}
@@ -95,6 +102,7 @@ func (b *inputBuilder) addMessage(index int, item *inputItem) *apiError {
 		if apiErr != nil {
 			return apiErr
 		}
+		setInputRef(blocks, index+1)
 		if apiErr := b.flushPending(); apiErr != nil {
 			return apiErr
 		}
@@ -104,6 +112,7 @@ func (b *inputBuilder) addMessage(index int, item *inputItem) *apiError {
 		if apiErr != nil {
 			return apiErr
 		}
+		setInputRef(blocks, index+1)
 		if apiErr := b.flushPending(); apiErr != nil {
 			return apiErr
 		}
@@ -113,6 +122,7 @@ func (b *inputBuilder) addMessage(index int, item *inputItem) *apiError {
 		if apiErr != nil {
 			return apiErr
 		}
+		setInputRef(blocks, index+1)
 		return b.addSystem(blocks)
 	default:
 		return badRequest(fmt.Sprintf("input[%d].role", index), "role %q is not supported", item.Role)
@@ -152,9 +162,9 @@ func (b *inputBuilder) addFunctionCall(index int, item *inputItem) *apiError {
 	// A call right after another call or assistant text joins that turn.
 	b.addAssistant([]anthropicBlock{{
 		Type: "tool_use", ID: item.CallID, Name: item.Name,
-		Input: b.toolInput(item.Arguments),
+		Input: b.toolInput(item.Arguments), inputRef: index + 1,
 	}})
-	b.pending = append(b.pending, item.CallID)
+	b.pending = append(b.pending, pendingCall{id: item.CallID, inputRef: index + 1})
 	return nil
 }
 
@@ -179,24 +189,27 @@ func (b *inputBuilder) addFunctionResult(index int, item *inputItem) *apiError {
 	if apiErr != nil {
 		return apiErr
 	}
-	position := indexOf(b.pending, item.CallID)
+	position := b.pendingIndex(item.CallID)
 	if position < 0 {
 		// No open call carries this id (for example after compaction). Anthropic
 		// would reject a lone tool_result, so keep the text as user content.
 		text := anthropicBlock{Type: "text", Text: fmt.Sprintf("Result of tool call %s:", item.CallID)}
-		b.addUser(append([]anthropicBlock{text}, content...))
+		blocks := append([]anthropicBlock{text}, content...)
+		setInputRef(blocks, index+1)
+		b.addUser(blocks)
 		return nil
 	}
 	b.pending = append(b.pending[:position], b.pending[position+1:]...)
-	b.addToolResult(anthropicBlock{Type: "tool_result", ToolUseID: item.CallID, Content: content})
+	b.addToolResult(anthropicBlock{Type: "tool_result", ToolUseID: item.CallID, Content: content, inputRef: index + 1})
 	return nil
 }
 
-func (b *inputBuilder) addReasoning(item *inputItem) *apiError {
+func (b *inputBuilder) addReasoning(index int, item *inputItem) *apiError {
 	blocks := decodeThinkingBlocks(item.EncryptedContent)
 	if len(blocks) == 0 {
 		return nil
 	}
+	setInputRef(blocks, index+1)
 	if apiErr := b.flushPending(); apiErr != nil {
 		return apiErr
 	}
@@ -210,11 +223,11 @@ func (b *inputBuilder) flushPending() *apiError {
 		return nil
 	}
 	if !b.config.SynthesizeMissingToolResults {
-		return badRequest("input", "function_call %s has no function_call_output", b.pending[0])
+		return badRequest("input", "function_call %s has no function_call_output", b.pending[0].id)
 	}
-	for _, id := range b.pending {
+	for _, call := range b.pending {
 		b.addToolResult(anthropicBlock{
-			Type: "tool_result", ToolUseID: id, IsError: true,
+			Type: "tool_result", ToolUseID: call.id, IsError: true, inputRef: call.inputRef,
 			Content: []anthropicBlock{{Type: "text", Text: b.config.MissingToolResultText}},
 		})
 	}
@@ -270,11 +283,19 @@ func (b *inputBuilder) last() *anthropicMessage {
 	return &b.messages[len(b.messages)-1]
 }
 
-func indexOf(values []string, target string) int {
-	for index, value := range values {
-		if value == target {
+// pendingIndex returns the position of the open call with the given id, or -1.
+func (b *inputBuilder) pendingIndex(id string) int {
+	for index, call := range b.pending {
+		if call.id == id {
 			return index
 		}
 	}
 	return -1
+}
+
+// setInputRef marks every block as coming from the input[] item with the 1-based index ref.
+func setInputRef(blocks []anthropicBlock, ref int) {
+	for index := range blocks {
+		blocks[index].inputRef = ref
+	}
 }

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"jad/backend-go/internal/promptcache"
 )
 
 // Handler serves the Responses API routes.
@@ -65,7 +67,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			Code: "request_too_large", Message: "request body exceeds max_request_bytes"})
 		return
 	}
-	translated, apiErr := translateRequest(h.config, body)
+	plan, _ := promptcache.PlanFrom(r.Context())
+	translated, apiErr := translateRequestWithPlan(h.config, body, plan)
 	if apiErr != nil {
 		writeError(w, apiErr)
 		return

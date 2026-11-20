@@ -46,6 +46,10 @@ type Descriptor struct {
 	// NewHandler parses the settings and builds the in-process handler, returning the
 	// adapter's own parse error. Nil for responses.
 	NewHandler func(settings json.RawMessage, baseURL string, deps BuildDeps) (http.Handler, error)
+	// RawCacheControl reports whether the settings object, for the model named model, sends
+	// its own cache_control (anthropic: extra_body.cache_control of the profile that serves
+	// model). Nil: false.
+	RawCacheControl func(settings json.RawMessage, baseURL, model string) bool
 }
 
 // Descriptors returns the protocols in registry order: the order api values are listed in
