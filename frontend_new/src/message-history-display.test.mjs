@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import React from 'react';
-import {renderToStaticMarkup} from 'react-dom/server';
 
 import {historyDisplay} from './message-history-display.ts';
 import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
@@ -10,41 +9,69 @@ import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 // Compile the real component (Node cannot load .tsx) and import it from a scratch dir.
 async function loadComponent() {
   const {transformWithOxc} = await import('vite');
-  const scratch = new URL('../node_modules/.cache/message-history-details-test/', import.meta.url);
+  const scratch = new URL('../node_modules/.cache/user-message-avatar-test/', import.meta.url);
   mkdirSync(scratch, {recursive: true});
-  const source = readFileSync(new URL('./components/MessageHistoryDetails.tsx', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('./components/UserMessageAvatar.tsx', import.meta.url), 'utf8')
     .replace("from '../message-history-display.ts'", `from ${JSON.stringify(new URL('./message-history-display.ts', import.meta.url).href)}`);
-  const compiled = await transformWithOxc(source, 'MessageHistoryDetails.tsx', {jsx: {runtime: 'automatic'}});
-  writeFileSync(new URL('MessageHistoryDetails.mjs', scratch), compiled.code);
-  const mod = await import(new URL('MessageHistoryDetails.mjs', scratch).href);
-  return {MessageHistoryDetails: mod.MessageHistoryDetails, cleanup: () => rmSync(scratch, {recursive: true, force: true})};
+  const compiled = await transformWithOxc(source, 'UserMessageAvatar.tsx', {jsx: {runtime: 'automatic'}});
+  writeFileSync(new URL('UserMessageAvatar.mjs', scratch), compiled.code);
+  const mod = await import(new URL('UserMessageAvatar.mjs', scratch).href);
+  return {UserMessageAvatar: mod.UserMessageAvatar, cleanup: () => rmSync(scratch, {recursive: true, force: true})};
 }
-const {MessageHistoryDetails, cleanup} = await loadComponent();
+const {UserMessageAvatar, cleanup} = await loadComponent();
 test.after(cleanup);
 
 const rowsOf = m => Object.fromEntries(historyDisplay(m).rows.map(r => [r.label, r.value]));
 const req = extra => ({version: 1, scope: 'requested', ...extra});
-const html = (m, open = true) => renderToStaticMarkup(React.createElement(MessageHistoryDetails, {message: m, defaultIsOpen: open}));
 
 test('requested and prepared scopes are labelled without implying the answering model', () => {
   assert.equal(historyDisplay({settings: req({mode: 'plan'})}).heading, 'Requested settings');
   assert.equal(historyDisplay({settings: {version: 1, scope: 'prepared_primary'}}).heading, 'Prepared primary settings');
 });
 
-test('missing, malformed, wrong version or unknown scope are not recorded', () => {
+const ALL5 = ['Mode', 'Reasoning effort', 'Origin', 'Provider', 'Model'];
+const NR = 'not recorded';
+const prim = extra => ({version: 1, scope: 'prepared_primary', provider: 'ollama', model: 'qwen3:30b-a3b', ...extra});
+
+test('missing, malformed, wrong version or unknown scope are all not recorded, with the five rows in order', () => {
   for (const settings of [undefined, null, 'x', [], {}, {version: 2, scope: 'requested'}, {version: 1, scope: 'actual'}]) {
     const d = historyDisplay({settings});
     assert.equal(d.heading, 'Settings: not recorded');
-    assert.deepEqual(d.rows.map(r => r.label), ['Origin']);
+    assert.deepEqual(d.rows.map(r => r.label), ALL5);
+    assert.ok(d.rows.every(r => r.value === NR));
   }
 });
 
+test('a valid prepared_primary row shows all five fields in order', () => {
+  const d = historyDisplay({settings: prim({mode: 'plan', reasoning: {effort: 'high'}}), ui: {kind: 'steer'}});
+  assert.equal(d.heading, 'Prepared primary settings');
+  assert.deepEqual(d.rows.map(r => `${r.label}: ${r.value}`), [
+    'Mode: plan', 'Reasoning effort: high', 'Origin: Steering', 'Provider: ollama', 'Model: qwen3:30b-a3b',
+  ]);
+});
+
+test('provider and model are only the validated prepared_primary pair, never requested, half or invalid', () => {
+  for (const settings of [
+    req({provider: 'ollama', model: 'm', mode: 'plan'}),
+    prim({model: undefined}),
+    prim({provider: undefined}),
+    prim({provider: 'http://evil'}),
+    prim({model: '../etc/passwd'}),
+    {version: 1, scope: 'prepared_primary'},
+  ]) {
+    const r = rowsOf({settings});
+    assert.equal(r.Provider, NR, JSON.stringify(settings));
+    assert.equal(r.Model, NR, JSON.stringify(settings));
+  }
+  assert.equal(rowsOf({settings: req({mode: 'plan'})}).Mode, 'plan', 'requested mode is still shown');
+});
+
 test('mode and effort: missing is not recorded, explicit none and literals are kept', () => {
-  assert.deepEqual(rowsOf({settings: req()}), {Mode: 'not recorded', 'Reasoning effort': 'not recorded', Origin: 'not recorded'});
+  assert.deepEqual(rowsOf({settings: req()}), {Mode: NR, 'Reasoning effort': NR, Origin: NR, Provider: NR, Model: NR});
   assert.equal(rowsOf({settings: req({reasoning: {effort: 'none'}})})['Reasoning effort'], 'none');
   assert.equal(rowsOf({settings: req({reasoning: {effort: 'xhigh'}, mode: 'normal'})})['Reasoning effort'], 'xhigh');
-  assert.equal(rowsOf({settings: req({reasoning: {effort: ''}})})['Reasoning effort'], 'not recorded');
-  assert.equal(rowsOf({settings: req({mode: 'bogus'})}).Mode, 'not recorded');
+  assert.equal(rowsOf({settings: req({reasoning: {effort: ''}})})['Reasoning effort'], NR);
+  assert.equal(rowsOf({settings: req({mode: 'bogus'})}).Mode, NR);
   assert.equal(rowsOf({settings: req({mode: 'plan'})}).Mode, 'plan');
 });
 
@@ -58,49 +85,6 @@ test('origin kinds are labelled; settings and ui are independent', () => {
   assert.equal(rowsOf({settings: req({mode: 'plan'}), ui: 'bad'}).Mode, 'plan');
 });
 
-test('withheld identity fields never appear in rows or rendered output', () => {
-  const secret = 'SECRET-xyz';
-  const message = {
-    settings: {...req({mode: 'plan'}), profile: secret, model_ref: secret, model_path: secret, modelid: secret, provider: secret, app_version: secret, reasoning: {effort: 'high', model_ref: secret}},
-    ui: {kind: 'steer', profile: secret, clientMessageId: secret},
-  };
-  assert.ok(!JSON.stringify(historyDisplay(message)).includes(secret));
-  const out = html(message);
-  assert.ok(!out.includes(secret));
-  assert.ok(out.includes('Requested settings') && out.includes('Mode: plan') && out.includes('Reasoning effort: high') && out.includes('Origin: Steering'));
-});
-
-test('values render as literal text, not markup', () => {
-  const out = html({settings: req({reasoning: {effort: '<b>x</b>[l](http://e)'}})});
-  assert.ok(!out.includes('<b>x'));
-  assert.ok(out.includes('&lt;b&gt;x&lt;/b&gt;[l](http://e)'));
-  assert.ok(!out.includes('<a '));
-});
-
-test('component renders a labelled trigger, absent metadata does not throw', () => {
-  const out = html({}, false);
-  assert.match(out, /<button/);
-  assert.ok(out.includes('Details'));
-  assert.ok(html({}).includes('Settings: not recorded'));
-});
-
-test('SOURCE ONLY: footer wires the details and the row guards the DOM model below mirrors are still present', () => {
-  const src = readFileSync(new URL('./components/TranscriptRow.tsx', import.meta.url), 'utf8');
-  assert.match(src, /<MessageHistoryDetails message=\{message\} \/>/);
-  assert.match(src, /target\.closest\('a, button, input, textarea, select'\)/);
-  assert.match(src, /event\.target !== event\.currentTarget \|\| \(event\.key !== 'Enter' && event\.key !== ' '\)/);
-  assert.match(src, /if \(window\.getSelection\(\)\?\.toString\(\)\) return;/);
-  const comp = readFileSync(new URL('./components/MessageHistoryDetails.tsx', import.meta.url), 'utf8');
-  assert.match(comp, /stopPropagation/);
-});
-
-
-// ---- DOM behaviour (jsdom executes the REAL compiled MessageHistoryDetails) ----
-// Boundary: the surrounding row is a small stand-in whose onClick/onKeyDown copy the guards of
-// TranscriptRow (pinned by the source test above). TranscriptRow itself and a browser are NOT mounted.
-// jsdom does not turn synthetic Enter/Space keydown into the native button click; that default action
-// is the HTML <button> contract and is not observed here. What IS executed: the button's native click
-// path (a click event on the trigger) and how key events propagate.
 const DOM_GLOBALS = ['window', 'document', 'navigator', 'HTMLElement', 'HTMLButtonElement', 'HTMLInputElement', 'Element', 'Node', 'MouseEvent', 'KeyboardEvent', 'Event'];
 
 async function withDom(message, body) {
@@ -130,14 +114,15 @@ async function withDom(message, body) {
       selections.push('key');
     },
   },
-  React.createElement('p', {id: 'row-text'}, 'message body outside the disclosure'),
-  React.createElement(MessageHistoryDetails, {message}));
+  React.createElement('p', {id: 'row-text'}, 'message body outside the avatar'),
+  React.createElement(UserMessageAvatar, {message}));
   const doc = dom.window.document;
   const ctx = {
     dom, doc, selections,
     row: () => doc.querySelector('[data-testid="row"]'),
-    button: () => doc.querySelector('button'),
-    region: () => doc.getElementById(ctx.button().getAttribute('aria-controls')),
+    trigger: () => doc.querySelector('[tabindex="0"]:not([data-testid])'),
+    tooltip: () => doc.querySelector('[role="tooltip"]'),
+    tipText: () => doc.body.textContent,
     act: fn => React.act(fn),
     key: (target, key) => {
       const ev = new dom.window.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
@@ -157,102 +142,86 @@ async function withDom(message, body) {
   }
 }
 
-const PLAN = {settings: req({mode: 'plan', reasoning: {effort: 'high'}}), ui: {kind: 'steer'}};
+const PRIMARY = {settings: prim({mode: 'plan', reasoning: {effort: 'high'}}), ui: {kind: 'steer'}};
+const FIVE = ['Mode: plan', 'Reasoning effort: high', 'Origin: Steering', 'Provider: ollama', 'Model: qwen3:30b-a3b'];
 
-// Opens the disclosure and returns a rendered text node element that lives INSIDE the expanded region.
-async function openAndPickContent(c) {
-  await c.act(() => { c.button().click(); });
-  const region = c.region();
-  assert.ok(region, 'aria-controls resolves to a rendered region');
-  const target = [...region.querySelectorAll('span')].find(el => el.textContent === 'Mode: plan');
-  assert.ok(target, 'a settings text element exists inside the expanded region');
-  assert.ok(c.row().contains(region), 'the region is inside the row');
-  assert.ok(region.contains(target) && c.row().contains(target), 'target is inside region and row');
-  assert.ok(!c.button().contains(target), 'target is not the trigger');
-  assert.ok(!target.closest('a, button, input, textarea, select'), 'target is not covered by the row\'s interactive-descendant guard');
-  return {region, target};
-}
+const lines = tip => [...tip.querySelectorAll('span')].map(el => el.textContent).filter(t => t.includes(': '));
+const settle = async c => { await new Promise(r => setTimeout(r, 350)); await c.act(() => {}); };
 
-test('DOM: trigger is a focusable, enabled native button with a name and ARIA linkage', async () => {
-  await withDom(PLAN, async c => {
-    const b = c.button();
-    assert.ok(b, 'trigger exists');
-    assert.equal(b.tagName, 'BUTTON');
-    assert.equal(b.getAttribute('type'), 'button');
-    assert.equal(b.disabled, false);
-    assert.equal(b.tabIndex, 0);
-    assert.ok(b.textContent.includes('Details'), 'accessible name text');
-    b.focus();
-    assert.equal(c.doc.activeElement, b, 'trigger can take focus');
-    assert.equal(b.getAttribute('aria-expanded'), 'false');
-    const id = b.getAttribute('aria-controls');
-    assert.ok(id, 'aria-controls is set');
-    await c.act(() => { b.click(); });
-    assert.equal(b.getAttribute('aria-expanded'), 'true');
-    const region = c.doc.getElementById(id);
-    assert.ok(region && region.textContent.includes('Mode: plan'), 'aria-controls names the region holding the settings');
-    assert.ok(!region.contains(b));
-    await c.act(() => { b.click(); });
-    assert.equal(b.getAttribute('aria-expanded'), 'false');
+test('DOM: the avatar is a focusable trigger and focusing it shows all five fields in the tooltip', async () => {
+  await withDom(PRIMARY, async c => {
+    const t = c.trigger();
+    assert.ok(t, 'trigger exists');
+    assert.equal(t.tabIndex, 0);
+    assert.ok(t.querySelector('[role="img"]'), 'the avatar is inside the trigger');
+    await c.act(() => { t.focus(); });
+    await settle(c);
+    assert.equal(c.doc.activeElement, t);
+    const tip = c.tooltip();
+    assert.ok(tip, 'tooltip rendered on focus');
+    assert.equal(t.getAttribute('aria-describedby'), tip.id, 'trigger is described by the tooltip');
+    assert.deepEqual(lines(tip), FIVE);
   });
 });
 
-test('DOM: a click on the trigger toggles it and does not select the row (trigger case)', async () => {
-  await withDom(PLAN, async c => {
-    await c.act(() => { c.button().click(); });
-    assert.equal(c.button().getAttribute('aria-expanded'), 'true');
-    await c.act(() => { c.button().click(); });
-    assert.equal(c.button().getAttribute('aria-expanded'), 'false');
-    assert.deepEqual(c.selections, [], 'trigger clicks never select the row');
+test('DOM: hovering the avatar shows the same five fields', async () => {
+  await withDom(PRIMARY, async c => {
+    await c.act(() => { c.trigger().dispatchEvent(new c.dom.window.MouseEvent('mouseover', {bubbles: true})); c.trigger().dispatchEvent(new c.dom.window.MouseEvent('mouseenter')); });
+    await settle(c);
+    assert.deepEqual(lines(c.tooltip()), FIVE);
   });
 });
 
-test('DOM: a click on expanded settings text does not select the row (expanded-content case)', async () => {
-  await withDom(PLAN, async c => {
-    const {region, target} = await openAndPickContent(c);
-    await c.act(() => { target.click(); });
-    assert.deepEqual(c.selections, [], 'click on expanded text must not reach the row');
-    // every text element inside the expanded region behaves the same, including the region itself
-    for (const el of [region, ...region.querySelectorAll('*')]) {
-      await c.act(() => { el.click(); });
-    }
-    assert.deepEqual(c.selections, [], 'no element inside the disclosure selects the row');
+test('DOM: an unrecorded message shows five not-recorded rows without throwing', async () => {
+  await withDom({}, async c => {
+    await c.act(() => { c.trigger().focus(); });
+    await settle(c);
+    assert.deepEqual(lines(c.tooltip()), ALL5.map(l => `${l}: ${NR}`));
   });
 });
 
-test('DOM: positive control - a click outside the disclosure but inside the row does select it', async () => {
-  await withDom(PLAN, async c => {
-    await openAndPickContent(c);
-    const outside = c.doc.getElementById('row-text');
-    assert.ok(c.row().contains(outside) && !c.region().contains(outside));
-    await c.act(() => { outside.click(); });
-    assert.deepEqual(c.selections, ['click'], 'the row handler is connected and actionable');
-    // and the row does see a click that lands directly on it
-    await c.act(() => { c.row().click(); });
-    assert.deepEqual(c.selections, ['click', 'click']);
+test('DOM: withheld identity fields and non-prepared provider/model never reach the tooltip', async () => {
+  const secret = 'SECRET-xyz';
+  const message = {
+    settings: {...req({mode: 'plan'}), profile: secret, model_ref: secret, model_path: secret, modelid: secret, provider: secret, model: secret, app_version: secret, reasoning: {effort: 'high', model_ref: secret}},
+    ui: {kind: 'steer', profile: secret, clientMessageId: secret},
+  };
+  assert.ok(!JSON.stringify(historyDisplay(message)).includes(secret));
+  await withDom(message, async c => {
+    await c.act(() => { c.trigger().focus(); });
+    await settle(c);
+    assert.ok(!c.doc.body.innerHTML.includes(secret));
+    assert.deepEqual(lines(c.tooltip()), ['Mode: plan', 'Reasoning effort: high', 'Origin: Steering', `Provider: ${NR}`, `Model: ${NR}`]);
   });
 });
 
-test('DOM: Enter/Space keydown on the trigger or expanded text does not select the row nor block the native action', async () => {
-  await withDom(PLAN, async c => {
-    const {target} = await openAndPickContent(c);
-    for (const el of [c.button(), target]) {
-      for (const key of ['Enter', ' ']) {
-        const ev = c.key(el, key);
-        assert.equal(ev.defaultPrevented, false, `row must not preventDefault ${JSON.stringify(key)} on a descendant (that would cancel native button activation)`);
-      }
-    }
-    assert.deepEqual(c.selections, [], 'descendant key events never select the row');
+test('DOM: values render as literal text, not markup', async () => {
+  await withDom({settings: req({reasoning: {effort: '<b>x</b>[l](http://e)'}})}, async c => {
+    await c.act(() => { c.trigger().focus(); });
+    await settle(c);
+    const tip = c.tooltip();
+    assert.ok(!tip.querySelector('b') && !tip.querySelector('a'));
+    assert.ok(lines(tip).includes('Reasoning effort: <b>x</b>[l](http://e)'));
   });
 });
 
-test('DOM: positive control - Enter and Space on the row itself select it', async () => {
-  await withDom(PLAN, async c => {
+test('DOM: clicks and keys on the avatar do not select the row (isolation)', async () => {
+  await withDom(PRIMARY, async c => {
+    await c.act(() => { c.trigger().click(); });
+    await c.act(() => { c.trigger().querySelector('[role="img"]').click(); });
     for (const key of ['Enter', ' ']) {
-      const ev = c.key(c.row(), key);
-      assert.equal(ev.defaultPrevented, true);
+      c.key(c.trigger(), key);
     }
-    assert.equal(c.key(c.row(), 'a').defaultPrevented, false, 'other keys are ignored');
-    assert.deepEqual(c.selections, ['key', 'key'], 'the row key handler is connected, so the descendant case above is not vacuous');
+    assert.deepEqual(c.selections, [], 'avatar interaction never selects the row');
+  });
+});
+
+test('DOM: positive control - a click outside the avatar but inside the row selects it, Enter/Space on the row too', async () => {
+  await withDom(PRIMARY, async c => {
+    await c.act(() => { c.doc.getElementById('row-text').click(); });
+    assert.deepEqual(c.selections, ['click']);
+    for (const key of ['Enter', ' ']) assert.equal(c.key(c.row(), key).defaultPrevented, true);
+    assert.equal(c.key(c.row(), 'a').defaultPrevented, false);
+    assert.deepEqual(c.selections, ['click', 'key', 'key'], 'the row handlers are connected, so the isolation test is not vacuous');
   });
 });

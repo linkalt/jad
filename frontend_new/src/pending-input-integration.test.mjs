@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {historyDisplay} from './message-history-display.ts';
 import {after, test} from 'node:test';
 
 // Step 16 behavioral suite. Every scenario drives the production seams App consumes:
@@ -1700,7 +1701,7 @@ test('T-030 the settings operation patches only an existing overlay and keeps it
   assert.deepEqual(late['root:s1'].items.map(entry => entry.localId), ['l2']);
 });
 
-const PRIMARY_LABEL = 'Primary model: ollama / qwen3:30b-a3b · high';
+const PRIMARY_PAIR = 'ollama / qwen3:30b-a3b';
 const TOOL_NAME = 'readfile';
 const assistantRow = (id, text, {tool = false} = {}) => ({
   id, sender: 'assistant', text, timestamp: 't', status: 'complete',
@@ -1716,11 +1717,24 @@ const occurrences = (text, needle) => text.split(needle).length - 1;
 /** The pane's real row list (canonical rows plus overlays) rendered through the production ViewPane. */
 const paneOf = (app, viewKey, overrides) =>
   rowRenderer.renderPane(viewKey, mergePendingOverlays(app.react.threads[viewKey] ?? [], app.react.presentation[viewKey]), overrides);
-/** Occurrences of the label in the whole rendered pane; every occurrence of the phrase must be the expected label. */
+/** The recorded `Provider / Model` of every user row the pane renders, read from the same display helper the avatar tooltip uses. */
+const recordedPairs = (app, viewKey) =>
+  mergePendingOverlays(app.react.threads[viewKey] ?? [], app.react.presentation[viewKey])
+    .filter(row => row.sender === 'user')
+    .map(row => Object.fromEntries(historyDisplay(row).rows.map(r => [r.label, r.value])))
+    .filter(rows => rows.Provider !== 'not recorded' && rows.Model !== 'not recorded')
+    .map(rows => `${rows.Provider} / ${rows.Model}`);
+/** The user bubble no longer prints the model or a disclosure: it lives only in the avatar tooltip. */
+const assertNoBubbleLabel = text => {
+  assert.equal(text.includes('Primary model'), false, 'no Primary model label in a bubble');
+  assert.equal(text.includes('Details'), false, 'no Details disclosure in a bubble');
+};
+/** Number of user rows recording the expected pair; the rendered pane carries no label text. */
 const labelCount = (app, viewKey) => {
-  const text = paneOf(app, viewKey);
-  assert.equal(occurrences(text, 'Primary model:'), occurrences(text, PRIMARY_LABEL), 'only the expected label text is shown');
-  return occurrences(text, PRIMARY_LABEL);
+  assertNoBubbleLabel(paneOf(app, viewKey));
+  const pairs = recordedPairs(app, viewKey);
+  assert.deepEqual(pairs.filter(pair => pair !== PRIMARY_PAIR), [], 'only the expected pair is recorded');
+  return pairs.length;
 };
 
 test('T-030 the real snapshot publication keeps the overlay with its settings until the saved row is published', async () => {
@@ -1761,10 +1775,11 @@ test('T-030 the real snapshot publication keeps the overlay with its settings un
   assert.equal(labelCount(app, view), 1, 'saved row plus assistant/tool rounds: the same single label, no leftover overlay');
   assert.equal(occurrences(pane, TOOL_NAME), 1, 'the saved tool work is rendered, independently of the label');
   const afterUser = pane.indexOf('answer');
-  assert.ok(pane.indexOf(PRIMARY_LABEL) < afterUser, 'the label sits on the user row before the assistant rows');
-  assert.equal(pane.slice(afterUser).includes('Primary model'), false, 'nothing after the user row carries a label');
-  // The saved user row carries no turn ID, so its assistant rows follow it by position and show its recorded model.
-  assert.ok(pane.slice(pane.indexOf(PRIMARY_LABEL) + PRIMARY_LABEL.length).includes('ollama'), 'the assistant rows show the recorded model');
+  assert.ok(afterUser > 0, 'the assistant rows are rendered');
+  assertNoBubbleLabel(pane);
+  // The saved user row carries no turn ID, so its assistant rows follow it by position and show its recorded model;
+  // the user bubble itself no longer prints it, so its presence in the pane comes from the assistant header.
+  assert.ok(pane.includes('ollama') && pane.includes('qwen3:30b-a3b'), 'the assistant rows show the recorded model');
   const rows = mergePendingOverlays(app.react.threads[view], app.react.presentation[view]);
   assert.deepEqual(rows.map(row => row.id), ['session-user-o9', 'session-assistant-o10', 'session-assistant-o11']);
   assert.deepEqual(rows[0].settings, PRIMARY);
@@ -1788,7 +1803,7 @@ test('T-030 a direct run and a delegated target each show only their own recorde
   const target = 'root:t1';
   const app = createAppHarness([direct, target]);
   const DELEGATED = {version: 1, scope: 'prepared_primary', provider: 'anthropic', model: 'claude-target', reasoning: {effort: 'low'}};
-  const DELEGATED_LABEL = 'Primary model: anthropic / claude-target · low';
+  const DELEGATED_PAIR = 'anthropic / claude-target';
   // The pane's current choice for its next run differs from both recorded selections.
   const nextRun = {provider: 'NEXTPROV', model: 'NEXTMODEL', effortLabel: 'max'};
   const show = viewKey => {
@@ -1799,7 +1814,8 @@ test('T-030 a direct run and a delegated target each show only their own recorde
     // The real pane gave the title helper the next-run choice, and the rows never saw it.
     assert.deepEqual([titles[0].provider, titles[0].model, titles[0].effort], ['NEXTPROV', 'NEXTMODEL', 'max']);
     assert.equal(/NEXTPROV|NEXTMODEL/.test(text), false, 'the next-run choice is not in any row');
-    assert.ok(occurrences(text, 'Primary model:') <= 1, 'at most one label per pane');
+    assertNoBubbleLabel(text);
+    assert.ok(recordedPairs(app, viewKey).length <= 1, 'at most one recorded pair per pane');
     return text;
   };
 
@@ -1814,9 +1830,9 @@ test('T-030 a direct run and a delegated target each show only their own recorde
   assert.equal(overlayOf(app, direct).length, 1);
   let directText = show(direct);
   let targetText = show(target);
-  assert.equal(occurrences(directText, PRIMARY_LABEL), 1);
+  assert.deepEqual(recordedPairs(app, direct), [PRIMARY_PAIR]);
   assert.equal(directText.includes('anthropic'), false);
-  assert.equal(targetText.includes('Primary model'), false, 'the delegated view shows nothing until its saved row is published');
+  assert.deepEqual(recordedPairs(app, target), [], 'the delegated view records nothing until its saved row is published');
 
   // The saved rows arrive through the real snapshot publication path, with the wire shape the browser sanitizes.
   const wireUser = (id, settings) => sanitizeMessageAnnotations({...userRow(id, 'ask'), parts: [{type: 'text', text: 'ask'}], settings});
@@ -1832,8 +1848,8 @@ test('T-030 a direct run and a delegated target each show only their own recorde
   assert.equal(app.react.presentation[direct], undefined);
   directText = show(direct);
   targetText = show(target);
-  assert.equal(occurrences(directText, PRIMARY_LABEL), 1);
-  assert.equal(occurrences(targetText, DELEGATED_LABEL), 1);
+  assert.deepEqual(recordedPairs(app, direct), [PRIMARY_PAIR]);
+  assert.deepEqual(recordedPairs(app, target), [DELEGATED_PAIR]);
   assert.equal(directText.includes('anthropic'), false, 'the direct view never shows the delegated selection');
   assert.equal(targetText.includes('ollama'), false, 'the delegated view never shows the direct selection');
   assert.equal(occurrences(directText, TOOL_NAME), 1);

@@ -1,14 +1,15 @@
-// The primary-model label renders once, on the accepted user row, from the typed settings the
-// ingress already admitted. Assistant rows carry a stable role label and no model identity.
+// The primary model of an accepted user row is exposed only through the avatar tooltip's display rows (the
+// bubble prints no label). Assistant rows show only their own turn's attribution.
 import assert from 'node:assert/strict';
 import {after, test} from 'node:test';
 import React from 'react';
 
 const {sanitizeMessageAnnotations} = await import('./message-annotations.ts');
 const {readFileSync} = await import('node:fs');
+const {historyDisplay} = await import('./message-history-display.ts');
 const {loadTranscriptRowRenderer} = await import('./transcript-row-render.mjs');
 const renderer = await loadTranscriptRowRenderer();
-const {primaryModelLabel, AssistantIdentity, renderText: render, renderRow: row} = renderer;
+const {AssistantIdentity, renderText: render, renderRow: row} = renderer;
 after(() => renderer.close());
 
 const count = (html, needle) => html.split(needle).length - 1;
@@ -21,45 +22,50 @@ const user = (settings, extra = {}) => sanitizeMessageAnnotations({
   parts: [{type: 'text', text: 'q'}], ...(settings === undefined ? {} : {settings}), ...extra,
 });
 
-test('an accepted user row shows the primary pair and effort exactly once', () => {
-  const html = row(user(wire()));
-  assert.equal(count(html, 'Primary model:'), 1);
-  assert.ok(html.includes('Primary model: ollama / qwen3:30b-a3b · high'));
+const shown = message => Object.fromEntries(historyDisplay(message).rows.map(r => [r.label, r.value]));
+
+test('an accepted user row exposes the primary pair and effort in its tooltip rows, and prints no label in the bubble', () => {
+  const message = user(wire());
+  assert.deepEqual(shown(message), {Mode: 'not recorded', 'Reasoning effort': 'high', Origin: 'not recorded', Provider: 'ollama', Model: 'qwen3:30b-a3b'});
+  const html = row(message);
+  assert.equal(html.includes('Primary model'), false);
+  assert.equal(html.includes('Details'), false);
+  assert.equal(html.includes('qwen3:30b-a3b'), false, 'the bubble itself carries no model text; it lives in the tooltip');
 });
 
-test('a known effort of none is shown and an absent effort is not invented', () => {
-  assert.ok(row(user(wire({reasoning: {effort: 'none'}}))).includes('ollama / qwen3:30b-a3b · none'));
-  const html = row(user(wire({reasoning: undefined})));
-  assert.ok(html.includes('Primary model: ollama / qwen3:30b-a3b'));
-  assert.equal(html.includes('·'), false);
+test('a known effort of none is exposed and an absent effort is not invented', () => {
+  assert.equal(shown(user(wire({reasoning: {effort: 'none'}})))['Reasoning effort'], 'none');
+  assert.equal(shown(user(wire({reasoning: undefined})))['Reasoning effort'], 'not recorded');
 });
 
-test('an attachment-only user row still shows the label', () => {
+test('an attachment-only user row renders its attachment without a label', () => {
   const message = user(wire(), {text: '[file: a.pdf]', parts: [{type: 'text', text: '[file: a.pdf]', files: ['a.pdf']}]});
   const html = row(message);
   assert.ok(html.includes('a.pdf'), 'the attachment is rendered');
-  assert.equal(count(html, 'Primary model:'), 1);
+  assert.equal(html.includes('Primary model'), false);
+  assert.equal(shown(message).Provider, 'ollama');
 });
 
-test('legacy, optimistic, requested, half-pair and invalid-pair rows show no label', () => {
+test('legacy, optimistic, requested, half-pair and invalid-pair rows record no provider or model', () => {
   for (const message of [
     user(undefined),
-    user({version: 1, scope: 'requested', reasoning: {effort: 'high'}}),
+    user({version: 1, scope: 'requested', reasoning: {effort: 'high'}, provider: 'ollama', model: 'm'}),
     user(wire({model: undefined})),
     user(wire({provider: undefined})),
     user(wire({provider: 'http://evil'})),
     {id: 'pending-1', sender: 'user', text: 'q', timestamp: '', parts: [{type: 'text', text: 'q'}]},
   ]) {
     assert.equal(row(message).includes('Primary model'), false);
-    assert.equal(primaryModelLabel(message), undefined);
+    assert.equal(shown(message).Provider, 'not recorded');
+    assert.equal(shown(message).Model, 'not recorded');
   }
 });
 
 test('rows keep their own recorded selections; the row takes only the message, never a pane selection', () => {
   const a = user(wire({provider: 'p1', model: 'm1'}), {id: 'session-user-o0'});
   const b = user(wire({provider: 'p2', model: 'm2'}), {id: 'session-user-o2'});
-  assert.ok(row(a).includes('p1 / m1') && !row(a).includes('p2'));
-  assert.ok(row(b).includes('p2 / m2') && !row(b).includes('p1'));
+  assert.deepEqual([shown(a).Provider, shown(a).Model], ['p1', 'm1']);
+  assert.deepEqual([shown(b).Provider, shown(b).Model], ['p2', 'm2']);
   // The only input is the message: the pane's current selection feeds the title/drawer, not the row.
   const read = name => readFileSync(new URL(`./components/${name}`, import.meta.url), 'utf8');
   const props = read('ViewPane.tsx').match(/<TranscriptRow[\s\S]*?\/>/)[0];
@@ -67,10 +73,10 @@ test('rows keep their own recorded selections; the row takes only the message, n
   assert.doesNotMatch(props, /provider|model=|effortLabel|settings/);
 });
 
-test('a canonical user row renders the label with an explicit user role', () => {
+test('a canonical user row has an explicit user role and renders the avatar without a label', () => {
   const message = user(wire());
   assert.equal(message.sender, 'user');
-  assert.equal(count(row(message), 'Primary model:'), 1);
+  assert.equal(count(row(message), 'Primary model:'), 0);
 });
 
 test('assistant identity shows the turn\'s recorded provider, model and effort, and Jad otherwise', () => {

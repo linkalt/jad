@@ -1,5 +1,4 @@
-import * as stylex from '@stylexjs/stylex';
-import {Avatar, ChatMessage, ChatMessageBubble, ChatMessageMetadata, ChatSystemMessage, HStack, Icon, IconButton, Text, VStack} from '@astryxdesign/core';
+import {ChatMessage, ChatMessageBubble, ChatMessageMetadata, ChatSystemMessage, HStack, Icon, IconButton, Text, VStack} from '@astryxdesign/core';
 import {type CSSProperties, memo} from 'react';
 import {type MessageRecord} from '../app-types';
 import appConfig from '../config.json';
@@ -11,8 +10,8 @@ import {ForkIcon} from './AppIcons';
 import {SentFiles} from './FileAttachments';
 import {SentImages} from './ImageAttachments';
 import {MarkdownText} from './MarkdownText';
-import {MessageHistoryDetails} from './MessageHistoryDetails';
 import {StoredImages} from './StoredImages';
+import {UserMessageAvatar} from './UserMessageAvatar';
 import type {TurnModelAttribution} from '../turn-model-attribution';
 
 /**
@@ -30,35 +29,6 @@ import type {TurnModelAttribution} from '../turn-model-attribution';
 const userBubbleStyle: CSSProperties = {
   maxWidth: `min(100%, max(80%, ${appConfig.user_bubble_min_width}px))`,
 };
-
-const styles = stylex.create({
-  // The label sits in the user column, whose width the bubble sets. A valid provider or model token can be
-  // one long unbreakable run, so it takes at most the column's width and may break anywhere instead of
-  // widening the row; minWidth lets the flex item shrink below its content.
-  primaryLabel: {
-    maxWidth: '100%',
-    minWidth: 0,
-    overflowWrap: 'anywhere',
-  },
-});
-
-/**
- * The primary model the server recorded when it accepted this user message, or
- * undefined: only a complete `prepared_primary` pair is shown, and an effort only
- * when one was recorded. Nothing is guessed from the session or the catalog.
- */
-export function primaryModelLabel(message: MessageRecord): string | undefined {
-  const settings = message.sender === 'user' ? message.settings : undefined;
-  if (
-    settings?.scope !== 'prepared_primary' ||
-    settings.provider === undefined ||
-    settings.model === undefined
-  ) {
-    return undefined;
-  }
-  const effort = settings.reasoning?.effort;
-  return `Primary model: ${settings.provider} / ${settings.model}${effort === undefined ? '' : ` · ${effort}`}`;
-}
 
 export function isActiveTranscriptUserMessage(message: MessageRecord): boolean {
   return message.sender === 'user' && /^session-user-o(0|[1-9][0-9]*)$/.test(message.id);
@@ -139,7 +109,6 @@ export const TranscriptRow = memo(
         : {...deferredRowStyle(message.id), ...selectionStyle};
 
       const userImages = userMessageImages(message);
-      const primaryLabel = primaryModelLabel(message);
 
       return (
         <ChatMessage
@@ -182,9 +151,6 @@ export const TranscriptRow = memo(
                   <MarkdownText density="compact" contentWidth="100%" isStreaming={false}>{userImages.text}</MarkdownText>
                 </ChatMessageBubble>
               )}
-              {primaryLabel !== undefined && (
-                <Text type="supporting" color="secondary" justify="end" xstyle={styles.primaryLabel}>{primaryLabel}</Text>
-              )}
               <ChatMessageMetadata
                 footer={
                   <HStack align="center" gap={2}>
@@ -203,12 +169,11 @@ export const TranscriptRow = memo(
                       />
                     ) : null}
                     <DeliveryStatus status="read" />
-                    <MessageHistoryDetails message={message} />
                   </HStack>
                 }
               />
             </VStack>
-            <Avatar name="You" size="sm" />
+            <UserMessageAvatar message={message} />
           </HStack>
         </ChatMessage>
       );
