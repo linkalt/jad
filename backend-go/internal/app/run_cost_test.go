@@ -150,3 +150,29 @@ func TestResponseCostPricesOpenAICacheWrites(t *testing.T) {
 		}
 	}
 }
+
+// Counts near the int64 limit must neither wrap nor push short writes into a longer lifetime:
+// whatever the input budget holds is priced, shorter lifetimes first.
+func TestResponseCostBoundsHugeCacheWriteCounts(t *testing.T) {
+	streamer := &pricedStreamer{pricing: sessionfs.ModelPricing{InputPerMTok: 3, CachedInputPerMTok: 0.3, CacheWritePerMTok: 3.75, CacheWrite1hPerMTok: 6, CacheWrite12hPerMTok: 9, OutputPerMTok: 15}}
+	const huge = "9223372036854775807"
+	for _, test := range []struct {
+		name, details string
+		want          float64
+	}{
+		{"both ttl details huge", `{"cache_write_tokens_details":{"ttl_30m_tokens":` + huge + `,"ttl_12h_tokens":` + huge + `}}`, 1e6 * 3.75 / 1e6},
+		{"only 12h huge", `{"cache_write_tokens_details":{"ttl_12h_tokens":` + huge + `}}`, 1e6 * 9 / 1e6},
+		{"huge total, small 12h", `{"cache_write_tokens":` + huge + `,"cache_write_tokens_details":{"ttl_12h_tokens":400000}}`, (0.6*3.75 + 0.4*9)},
+		{"anthropic split huge", `{"cache_creation_tokens":0,"cache_creation_5m_tokens":` + huge + `,"cache_creation_1h_tokens":` + huge + `}`, 3.75},
+		{"anthropic 1h huge, openai 30m added", `{"cache_creation_1h_tokens":` + huge + `,"cache_write_tokens_details":{"ttl_30m_tokens":300000}}`, 0.3*3.75 + 0.7*6},
+		{"legacy 5m near limit plus 30m", `{"cache_creation_5m_tokens":` + huge + `,"cache_write_tokens_details":{"ttl_30m_tokens":` + huge + `}}`, 3.75},
+		{"huge cached leaves nothing", `{"cached_tokens":` + huge + `,"cache_write_tokens":` + huge + `}`, 0.3},
+		{"min int64 counts", `{"cache_write_tokens":-9223372036854775808,"cache_creation_tokens":-9223372036854775808,"cache_write_tokens_details":{"ttl_30m_tokens":-9223372036854775808}}`, 3},
+	} {
+		raw := `{"response":{"usage":{"input_tokens":1000000,"output_tokens":0,"input_tokens_details":` + test.details + `}}}`
+		got, ok := streamer.responseCost(json.RawMessage(raw))
+		if !ok || math.Abs(got-test.want) > 1e-9 {
+			t.Errorf("%s: cost %v (%v), want %v", test.name, got, ok, test.want)
+		}
+	}
+}
