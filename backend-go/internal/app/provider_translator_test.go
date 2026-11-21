@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -264,19 +265,21 @@ func TestAnthropicModelNeedsItsEnvironmentKey(t *testing.T) {
 }
 
 // Usage the chat translation reports is priced by the model's own pricing: cache hits (nested
-// or DeepSeek's name) and cache writes at their prices. (A failed response's usage is priced
-// by TestPricedStreamerBillsFailedResponseUsage.)
+// or DeepSeek's name) and cache writes at their prices. messages.jsonl keeps only the token
+// totals and the cache hits of that usage (never the cache writes). (A failed response's usage
+// is priced by TestPricedStreamerBillsFailedResponseUsage.)
 func TestChatCompletionsUsageIsPriced(t *testing.T) {
 	pricing := map[string]any{"input_per_mtok": 3, "cached_input_per_mtok": 0.3, "cache_write_per_mtok": 3.75, "output_per_mtok": 15}
 	for name, test := range map[string]struct {
 		finish, usage string
 		status        string
 		want          float64
+		committedHit  float64
 	}{
 		"nested hit and write": {"stop", `{"prompt_tokens":1000000,"completion_tokens":100000,"prompt_tokens_details":{"cached_tokens":500000,"cache_write_tokens":200000}}`,
-			headless.StatusCompleted, 0.3*3 + 0.5*0.3 + 0.2*3.75 + 0.1*15},
+			headless.StatusCompleted, 0.3*3 + 0.5*0.3 + 0.2*3.75 + 0.1*15, 500000},
 		"deepseek hit, miss not added": {"stop", `{"prompt_tokens":1000000,"completion_tokens":100000,"prompt_cache_hit_tokens":600000,"prompt_cache_miss_tokens":400000}`,
-			headless.StatusCompleted, 0.4*3 + 0.6*0.3 + 0.1*15},
+			headless.StatusCompleted, 0.4*3 + 0.6*0.3 + 0.1*15, 600000},
 	} {
 		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -292,6 +295,29 @@ func TestChatCompletionsUsageIsPriced(t *testing.T) {
 		provider.Close()
 		if result.Status != test.status || result.CostUSD == nil || math.Abs(*result.CostUSD-test.want) > 1e-9 {
 			t.Errorf("%s: result %+v cost %v, want %v", name, result, result.CostUSD, test.want)
+		}
+		// The committed response record carries the normalized usage the run was billed on.
+		transcript, err := os.ReadFile(filepath.Join(f.cwd, ".jad", "state", "demo", "dev", "coder", "messages.jsonl"))
+		if err != nil {
+			t.Errorf("%s: transcript: %v", name, err)
+			continue
+		}
+		var committed []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(string(transcript)), "\n") {
+			var record struct {
+				Type     string `json:"type"`
+				Response struct {
+					Usage map[string]any `json:"usage"`
+				} `json:"response"`
+			}
+			if json.Unmarshal([]byte(line), &record) == nil && record.Type == "response.completed" {
+				committed = append(committed, record.Response.Usage)
+			}
+		}
+		wantUsage := map[string]any{"input_tokens": 1000000.0, "output_tokens": 100000.0, "total_tokens": 1100000.0,
+			"input_tokens_details": map[string]any{"cached_tokens": test.committedHit}}
+		if len(committed) != 1 || !reflect.DeepEqual(committed[0], wantUsage) {
+			t.Errorf("%s: committed usage %v, want one record %v", name, committed, wantUsage)
 		}
 	}
 }
