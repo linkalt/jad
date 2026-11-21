@@ -300,7 +300,7 @@ func TestParseConfigKeepsStaticExtrasAsWritten(t *testing.T) {
 }
 
 type schemaNode struct {
-	Type                 string                `json:"type"`
+	Type                 any                   `json:"type"`
 	AdditionalProperties json.RawMessage       `json:"additionalProperties"`
 	Properties           map[string]schemaNode `json:"properties"`
 	Default              any                   `json:"default"`
@@ -324,8 +324,9 @@ func TestSchemaMatchesTheConfig(t *testing.T) {
 	if err := json.Unmarshal(data, &schema); err != nil {
 		t.Fatal(err)
 	}
-	if schema.Type != "object" || string(schema.AdditionalProperties) != "false" {
-		t.Fatal("the settings object must be a closed object")
+	// The root admits exactly a closed object or null (null means the defaults).
+	if !reflect.DeepEqual(schema.Type, []any{"object", "null"}) || string(schema.AdditionalProperties) != "false" {
+		t.Fatalf("the settings must be a closed object or null, got type %v", schema.Type)
 	}
 	defaults := DefaultConfig()
 	want := map[string]struct {
@@ -409,8 +410,8 @@ func compileSchema(t *testing.T) *jsonschema.Schema {
 }
 
 // TestSchemaAndLoaderAgree runs the same documents through the schema and ParseConfig.
-// The two cases the schema cannot express (case-insensitive duplicate header names and a
-// duplicate JSON key) are refused by the loader only.
+// The cases the schema cannot express (case-insensitive duplicate header names, a
+// duplicate JSON key and integral non-integer literals) are refused by the loader only.
 func TestSchemaAndLoaderAgree(t *testing.T) {
 	schema := compileSchema(t)
 	check := func(text string) error {
@@ -421,7 +422,7 @@ func TestSchemaAndLoaderAgree(t *testing.T) {
 		return schema.Validate(instance)
 	}
 	valid := []string{
-		`{}`,
+		`null`, `{}`,
 		`{"extra_headers":{"X-Goog-User-Project":"p","X-Tab":"a\tb"},"extra_body":{"safety_settings":[],"labels":{"a":"b"},"service_tier":"flex"}}`,
 		`{"request_timeout_ms":1,"max_request_bytes":1073741824,"max_event_bytes":1,"max_response_bytes":1073741824}`,
 	}
@@ -429,11 +430,15 @@ func TestSchemaAndLoaderAgree(t *testing.T) {
 		if err := check(text); err != nil {
 			t.Errorf("schema refuses %s: %v", text, err)
 		}
-		if _, err := ParseConfig(json.RawMessage(text), ""); err != nil {
+		config, err := ParseConfig(json.RawMessage(text), "")
+		if err != nil {
 			t.Errorf("loader refuses %s: %v", text, err)
+		} else if text == `null` && !reflect.DeepEqual(*config, DefaultConfig()) {
+			t.Errorf("loader reads null as %+v, want the defaults", *config)
 		}
 	}
 	invalid := []string{
+		`1`, `"x"`, `true`, `[]`, `[{}]`,
 		`{"bogus":1}`, `{"base_url":"https://x"}`,
 		`{"request_timeout_ms":0}`, `{"request_timeout_ms":3600001}`, `{"request_timeout_ms":1.5}`, `{"request_timeout_ms":null}`,
 		`{"max_request_bytes":0}`, `{"max_event_bytes":1073741825}`, `{"max_response_bytes":"1"}`,
@@ -455,7 +460,7 @@ func TestSchemaAndLoaderAgree(t *testing.T) {
 			t.Errorf("loader accepts %s", text)
 		}
 	}
-	for _, text := range []string{`{"extra_headers":{"X-A":"1","x-a":"2"}}`, `{"max_event_bytes":1,"max_event_bytes":2}`} {
+	for _, text := range []string{`{"extra_headers":{"X-A":"1","x-a":"2"}}`, `{"max_event_bytes":1,"max_event_bytes":2}`, `{"max_event_bytes":1.0}`} {
 		if err := check(text); err != nil {
 			t.Errorf("schema refuses %s: %v", text, err)
 		}

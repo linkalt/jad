@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "gemini-interactions.schema.json",
   "title": "Gemini Interactions adapter settings",
-  "description": "Settings of the in-process Gemini Interactions translation, which serves the OpenAI Responses API on top of Google's Interactions API (POST {base_url}/interactions). The model file's base_url is the versioned API base (default https://generativelanguage.googleapis.com/v1beta; an explicit one is used as written, without trailing slashes, and needs a host and no user info, query or fragment) and is where the API key is sent as x-goog-api-key. The key comes from api_key_env (default GEMINI_API_KEY), never from this object. Every key is optional; absent or null means these defaults. The loader is authoritative where this schema cannot express a rule (header names are compared without regard to case; a key may appear only once).",
-  "type": "object",
+  "description": "Settings of the in-process Gemini Interactions translation, which serves the OpenAI Responses API on top of Google's Interactions API (POST {base_url}/interactions). The model file's base_url is the versioned API base (default https://generativelanguage.googleapis.com/v1beta; an explicit one is used as written, without trailing slashes, and needs a host and no user info, query or fragment) and is where the API key is sent as x-goog-api-key. The key comes from api_key_env (default GEMINI_API_KEY), never from this object. The settings object itself may be omitted or null, which means all the defaults. Within an object every key is optional and an omitted key takes its default, but a present key must have its declared type: null is not accepted in place of a value. The loader is authoritative where this schema cannot express a rule (integer options must be written as integer literals, so 1.0 and 1e3 are refused; header names are compared without regard to case; a key may appear only once).",
+  "type": ["object", "null"],
   "additionalProperties": false,
   "properties": {
     "extra_headers": {
