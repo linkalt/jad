@@ -364,6 +364,34 @@ func TestStreamEndings(t *testing.T) {
 				return compact(t, r["error"]) == `{"code":"overloaded","message":"overloaded"}`
 			},
 		},
+		"done without finish fails": {
+			[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"par"}}]}`, `[DONE]`},
+			"response.failed", func(r map[string]any) bool { return r["error"].(map[string]any)["code"] == "upstream_stream_ended" },
+		},
+		"finish error fails": {
+			[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"par"},"finish_reason":"error"}]}`, `[DONE]`},
+			"response.failed", func(r map[string]any) bool { return r["error"].(map[string]any)["code"] == "upstream_finish_error" },
+		},
+		"finish aborted fails with a partial call": {
+			[]string{`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"read","arguments":"{"}}]},"finish_reason":"aborted"}]}`},
+			"response.failed", func(r map[string]any) bool { return r["error"].(map[string]any)["code"] == "upstream_finish_aborted" },
+		},
+		"finish insufficient resource fails": {
+			[]string{`{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"insufficient_system_resource"}]}`, `[DONE]`},
+			"response.failed", func(r map[string]any) bool {
+				return r["error"].(map[string]any)["code"] == "upstream_finish_insufficient_system_resource"
+			},
+		},
+		"content filter is incomplete": {
+			[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"c"},"finish_reason":"content_filter"}]}`, `[DONE]`},
+			"response.incomplete", func(r map[string]any) bool {
+				return compact(t, r["incomplete_details"]) == `{"reason":"content_filter"}`
+			},
+		},
+		"unknown finish stays compatible": {
+			[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"c"},"finish_reason":"eos"}]}`, `[DONE]`},
+			"response.completed", func(r map[string]any) bool { return r["status"] == "completed" },
+		},
 		"invalid json fails": {
 			[]string{`{not json`},
 			"response.failed", func(r map[string]any) bool { return r["error"].(map[string]any)["code"] == "upstream_invalid_event" },
@@ -405,6 +433,20 @@ func TestJSONCompletionIsTranslatedAsOneChunk(t *testing.T) {
 	response := completed.Data["response"].(map[string]any)
 	if completed.Type != "response.completed" || len(response["output"].([]any)) != 2 || compact(t, response["usage"].(map[string]any)["total_tokens"]) != "5" {
 		t.Fatalf("completed = %v", completed.Data)
+	}
+}
+
+func TestJSONCompletionWithoutFinishFails(t *testing.T) {
+	upstream := &fakeUpstream{contentType: "application/json", body: `{"id":"chatcmpl-j","choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}]}`}
+	_, _, events, _ := serve(t, upstream, "", `{"model":"m","stream":true,"input":"x"}`)
+	last := events[len(events)-1]
+	if last.Type != "response.failed" || last.Data["response"].(map[string]any)["error"].(map[string]any)["code"] != "upstream_stream_ended" {
+		t.Fatalf("last = %v", last.Data)
+	}
+	upstream = &fakeUpstream{contentType: "application/json", body: `{"id":"chatcmpl-j","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"error"}]}`}
+	_, _, events, _ = serve(t, upstream, "", `{"model":"m","stream":true,"input":"x"}`)
+	if last = events[len(events)-1]; last.Type != "response.failed" || strings.Count(names(events), "failed") != 1 {
+		t.Fatalf("error finish = %v", names(events))
 	}
 }
 

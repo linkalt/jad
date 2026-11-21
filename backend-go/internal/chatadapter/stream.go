@@ -365,6 +365,16 @@ func (t *translator) complete() {
 	if t.done {
 		return
 	}
+	// The terminal decision is made here for every ingress ([DONE], EOF, JSON answer)
+	// before any open item is closed.
+	if !t.finished {
+		t.fail("upstream_stream_ended", "the upstream ended before a finish_reason")
+		return
+	}
+	if code, message, failed := failedFinish(t.finish); failed {
+		t.fail(code, message)
+		return
+	}
 	t.ensureStarted()
 	t.closeReasoning()
 	t.closeText()
@@ -387,6 +397,15 @@ func (t *translator) complete() {
 	t.sink.event(kind, map[string]any{"response": response})
 	t.sink.done()
 	t.done = true
+}
+
+// failedFinish reports finish reasons that mean the generation failed, not that it ended.
+func failedFinish(reason string) (code, message string, failed bool) {
+	switch reason {
+	case "error", "aborted", "insufficient_system_resource":
+		return "upstream_finish_" + reason, "the upstream ended the generation with finish_reason " + reason, true
+	}
+	return "", "", false
 }
 
 // fail writes response.failed. Open items are not closed: a partial item would look
