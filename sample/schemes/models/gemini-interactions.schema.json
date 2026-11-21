@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gemini-interactions.schema.json",
+  "title": "Gemini Interactions adapter settings",
+  "description": "Settings of the in-process Gemini Interactions translation, which serves the OpenAI Responses API on top of Google's Interactions API (POST {base_url}/interactions). The model file's base_url is the versioned API base (default https://generativelanguage.googleapis.com/v1beta; an explicit one is used as written, without trailing slashes, and needs a host and no user info, query or fragment) and is where the API key is sent as x-goog-api-key. The key comes from api_key_env (default GEMINI_API_KEY), never from this object. Every key is optional; absent or null means these defaults. The loader is authoritative where this schema cannot express a rule (header names are compared without regard to case; a key may appear only once).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "extra_headers": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+        "not": { "pattern": "^([Aa][Cc][Cc][Ee][Pp][Tt]|[Aa][Cc][Cc][Ee][Pp][Tt]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Yy][Pp][Ee]|[Ee][Xx][Pp][Ee][Cc][Tt]|[Hh][Oo][Ss][Tt]|[Kk][Ee][Ee][Pp]-[Aa][Ll][Ii][Vv][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Pp][Rr][Oo][Xx][Yy]-[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn]|[Tt][Ee]|[Tt][Rr][Aa][Ii][Ll][Ee][Rr]|[Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]|[Uu][Pp][Gg][Rr][Aa][Dd][Ee]|[Xx]-[Gg][Oo][Oo][Gg]-[Aa][Pp][Ii]-[Kk][Ee][Yy])$" }
+      },
+      "additionalProperties": { "type": "string", "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$" },
+      "default": {},
+      "description": "Headers added to every upstream request, each value a string without control characters other than tab. Names are HTTP tokens, unique without regard to case. Refused in any letter case: the credentials (authorization, proxy-authorization, x-goog-api-key), what the adapter or transport sets (accept, accept-encoding, content-type, content-length, content-encoding, host, expect) and hop-by-hop controls (connection, keep-alive, proxy-connection, te, trailer, transfer-encoding, upgrade). Error messages name a header but never quote its value."
+    },
+    "extra_body": {
+      "type": "object",
+      "propertyNames": {
+        "minLength": 1,
+        "not": { "enum": ["agent", "agent_config", "background", "cache_control", "cached_content", "continuation_token", "created", "environment", "environment_id", "generation_config", "id", "input", "model", "previous_interaction_id", "response_format", "response_mime_type", "response_modalities", "status", "store", "stream", "system_instruction", "tools", "updated", "webhook_config"] }
+      },
+      "default": {},
+      "description": "Top-level fields added to every request body, each value sent as written (for example safety_settings, labels or service_tier). Fields the adapter builds from the request or fixes for a stateless model call are refused, even when a request would not send them: model, input, system_instruction, tools, generation_config, response_format, response_mime_type, response_modalities, stream, store, background, previous_interaction_id, continuation_token, agent, agent_config, environment, environment_id, webhook_config, the output-only id, status, created and updated, and the cache selectors cached_content and cache_control. Values are not merged into the request's own fields."
+    },
+    "request_timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600000,
+      "default": 600000,
+      "description": "Bound of one upstream request, response body included, in milliseconds."
+    },
+    "max_request_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1073741824,
+      "default": 67108864,
+      "description": "Largest Responses request body the adapter accepts, in bytes."
+    },
+    "max_event_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1073741824,
+      "default": 16777216,
+      "description": "Largest single upstream SSE event, in bytes; a larger one fails the response."
+    },
+    "max_response_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1073741824,
+      "default": 67108864,
+      "description": "Largest upstream JSON response body, or total bytes read from one stream; a larger one fails the response."
+    }
+  }
+}
