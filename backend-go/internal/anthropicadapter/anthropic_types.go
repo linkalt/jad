@@ -113,6 +113,13 @@ type anthropicUsage struct {
 	CacheCreationInputTokens int                 `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     int                 `json:"cache_read_input_tokens"`
 	CacheCreation            *cacheCreationUsage `json:"cache_creation"`
+	// OutputTokensDetails carries thinking_tokens, which is part of output_tokens.
+	OutputTokensDetails *outputTokensDetailsUsage `json:"output_tokens_details,omitempty"`
+}
+
+// outputTokensDetailsUsage breaks output_tokens down.
+type outputTokensDetailsUsage struct {
+	ThinkingTokens int `json:"thinking_tokens"`
 }
 
 // cacheCreationUsage splits cache writes by lifetime.

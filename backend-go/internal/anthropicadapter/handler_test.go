@@ -209,6 +209,7 @@ func TestStopReasons(t *testing.T) {
 		"max_tokens":                    {"incomplete", "max_output_tokens"},
 		"refusal":                       {"incomplete", "content_filter"},
 		"pause_turn":                    {"incomplete", "pause_turn"},
+		"compaction":                    {"incomplete", "compaction"},
 		"model_context_window_exceeded": {"incomplete", "model_context_window_exceeded"},
 	}
 	for stop, want := range cases {
@@ -397,5 +398,44 @@ func TestRequestIDIsForwardedOnErrorsAndSuccess(t *testing.T) {
 	response.Body.Close()
 	if response.Header.Get("request-id") != "req_STREAM" {
 		t.Fatalf("stream request-id = %q", response.Header.Get("request-id"))
+	}
+}
+
+func TestNonStreamBodyTypeValidation(t *testing.T) {
+	cases := map[string]int{
+		`{}`:               502,
+		`{"type":"other"}`: 502,
+		`{"type":"error","error":{"type":"api_error","message":"x"}}`: 502,
+		`{"id":"msg_1","type":"message","role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`: 200,
+	}
+	for body, want := range cases {
+		upstream, _ := fakeAnthropic(t, 200, body, nil)
+		adapter := adapterFor(t, upstream.URL, "")
+		status, _, raw := post(t, adapter.URL+"/v1/responses", `{"model":"m","input":"x"}`, map[string]string{"x-api-key": "k"})
+		if status != want {
+			t.Errorf("%s: status %d, want %d (%s)", body, status, want, raw)
+		}
+		if want == 502 && body != `{"type":"error","error":{"type":"api_error","message":"x"}}` && !strings.Contains(raw, "upstream_invalid_body") {
+			t.Errorf("%s: code missing in %s", body, raw)
+		}
+	}
+}
+
+func TestNonStreamThinkingTokens(t *testing.T) {
+	for usage, want := range map[string]float64{
+		`{"input_tokens":1,"output_tokens":9,"output_tokens_details":{"thinking_tokens":4}}`:  4,
+		`{"input_tokens":1,"output_tokens":9,"output_tokens_details":{"thinking_tokens":-3}}`: 0,
+		`{"input_tokens":1,"output_tokens":9}`:                                                0,
+	} {
+		body := `{"id":"msg_1","type":"message","role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}],"usage":` + usage + `}`
+		upstream, _ := fakeAnthropic(t, 200, body, nil)
+		adapter := adapterFor(t, upstream.URL, "")
+		_, _, raw := post(t, adapter.URL+"/v1/responses", `{"model":"m","input":"x"}`, map[string]string{"x-api-key": "k"})
+		var decoded map[string]any
+		_ = json.Unmarshal([]byte(raw), &decoded)
+		got := decoded["usage"].(map[string]any)["output_tokens_details"].(map[string]any)["reasoning_tokens"]
+		if got != want {
+			t.Errorf("%s: reasoning_tokens %v, want %v", usage, got, want)
+		}
 	}
 }

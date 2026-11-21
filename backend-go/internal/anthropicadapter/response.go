@@ -71,6 +71,8 @@ func statusFor(stopReason string) (string, *incompleteDetails) {
 		return "incomplete", &incompleteDetails{Reason: "content_filter"}
 	case "pause_turn":
 		return "incomplete", &incompleteDetails{Reason: "pause_turn"}
+	case "compaction":
+		return "incomplete", &incompleteDetails{Reason: "compaction"}
 	}
 	return "completed", nil
 }
@@ -83,6 +85,10 @@ func translateUsage(usage *anthropicUsage) responsesUsage {
 	if usage.CacheCreation != nil {
 		split = *usage.CacheCreation
 	}
+	reasoning := 0
+	if usage.OutputTokensDetails != nil && usage.OutputTokensDetails.ThinkingTokens > 0 {
+		reasoning = usage.OutputTokensDetails.ThinkingTokens
+	}
 	return responsesUsage{
 		InputTokens: input,
 		InputTokensDetails: map[string]int{
@@ -92,7 +98,7 @@ func translateUsage(usage *anthropicUsage) responsesUsage {
 			"cache_creation_1h_tokens": split.Ephemeral1hInputTokens,
 		},
 		OutputTokens:        usage.OutputTokens,
-		OutputTokensDetails: map[string]int{"reasoning_tokens": 0},
+		OutputTokensDetails: map[string]int{"reasoning_tokens": reasoning},
 		TotalTokens:         input + usage.OutputTokens,
 	}
 }

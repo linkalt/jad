@@ -106,6 +106,11 @@ func imageBlock(param string, part *responsesPart) (anthropicBlock, *apiError) {
 		if !strings.HasPrefix(mediaType, "image/") {
 			return anthropicBlock{}, badRequest(param, "image data URL has media type %q", mediaType)
 		}
+		switch mediaType {
+		case "image/jpeg", "image/png", "image/gif", "image/webp":
+		default:
+			return anthropicBlock{}, unsupported(param, "image media type %q is not supported, use image/jpeg, image/png, image/gif or image/webp", mediaType)
+		}
 		return anthropicBlock{Type: "image", Source: &anthropicSource{Type: "base64", MediaType: mediaType, Data: data}}, nil
 	}
 	if !strings.HasPrefix(part.ImageURL, "http://") && !strings.HasPrefix(part.ImageURL, "https://") {
@@ -119,6 +124,9 @@ func fileBlock(param string, part *responsesPart) (anthropicBlock, *apiError) {
 		return anthropicBlock{}, unsupported(param, "file_id files are not supported, send file_data or file_url")
 	}
 	if part.FileURL != "" {
+		if !strings.HasPrefix(part.FileURL, "http://") && !strings.HasPrefix(part.FileURL, "https://") {
+			return anthropicBlock{}, badRequest(param, "file_url must be an http(s) URL")
+		}
 		return anthropicBlock{Type: "document", Title: part.Filename,
 			Source: &anthropicSource{Type: "url", URL: part.FileURL}}, nil
 	}

@@ -524,3 +524,29 @@ func TestSamplingRangeValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaValidation(t *testing.T) {
+	config := mustConfig(t, `{}`)
+	image := func(url string) string {
+		return `{"model":"m","input":[{"role":"user","content":[{"type":"input_image","image_url":"` + url + `"}]}]}`
+	}
+	for _, mt := range []string{"jpeg", "png", "gif", "webp"} {
+		if _, apiErr := translateRequest(config, []byte(image("data:image/"+mt+";base64,AAAA"))); apiErr != nil {
+			t.Errorf("image/%s rejected: %v", mt, apiErr)
+		}
+	}
+	for _, mt := range []string{"image/svg+xml", "image/bmp", "text/plain"} {
+		translateFail(t, config, image("data:"+mt+";base64,AAAA"))
+	}
+	file := func(url string) string {
+		return `{"model":"m","input":[{"role":"user","content":[{"type":"input_file","file_url":"` + url + `"}]}]}`
+	}
+	for _, url := range []string{"http://x/a.pdf", "https://x/a.pdf"} {
+		if _, apiErr := translateRequest(config, []byte(file(url))); apiErr != nil {
+			t.Errorf("%s rejected: %v", url, apiErr)
+		}
+	}
+	for _, url := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://x/a.pdf"} {
+		translateFail(t, config, file(url))
+	}
+}

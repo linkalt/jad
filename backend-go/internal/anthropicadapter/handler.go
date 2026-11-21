@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -125,6 +126,13 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, apiKey string,
 		h.logUpstreamFailure(upstreamFailure{Kind: "error_body_with_200", Status: upstream.StatusCode, Model: translated.Request.Model,
 			Header: upstream.Header, Body: string(payload), SentHeaders: sentHeaderNames(h.upstreamHeaders(""))})
 		writeError(w, upstreamError(http.StatusBadGateway, payload, upstream.Header))
+		return
+	}
+	if response.Type != "message" {
+		h.logUpstreamFailure(upstreamFailure{Kind: "unexpected_body_type", Status: upstream.StatusCode, Model: translated.Request.Model,
+			Header: upstream.Header, Body: string(payload), SentHeaders: sentHeaderNames(h.upstreamHeaders(""))})
+		writeError(w, &apiError{Status: http.StatusBadGateway, Type: "api_error", Code: "upstream_invalid_body",
+			Message: fmt.Sprintf("the upstream response has type %q, expected \"message\"", response.Type)})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

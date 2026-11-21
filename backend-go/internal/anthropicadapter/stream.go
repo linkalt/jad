@@ -283,17 +283,18 @@ func (t *streamTranslator) onMessageDelta(event *anthropicStreamEvent) {
 	}
 	// Usage in message_delta is cumulative; a field it omits keeps its value.
 	var usage struct {
-		InputTokens              *int                `json:"input_tokens"`
-		OutputTokens             *int                `json:"output_tokens"`
-		CacheCreationInputTokens *int                `json:"cache_creation_input_tokens"`
-		CacheReadInputTokens     *int                `json:"cache_read_input_tokens"`
-		CacheCreation            *cacheCreationUsage `json:"cache_creation"`
+		InputTokens              *int                      `json:"input_tokens"`
+		OutputTokens             *int                      `json:"output_tokens"`
+		CacheCreationInputTokens *int                      `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     *int                      `json:"cache_read_input_tokens"`
+		CacheCreation            *cacheCreationUsage       `json:"cache_creation"`
+		OutputTokensDetails      *outputTokensDetailsUsage `json:"output_tokens_details"`
 	}
 	if json.Unmarshal(event.Usage, &usage) != nil {
 		return
 	}
 	if usage.InputTokens != nil || usage.OutputTokens != nil || usage.CacheCreationInputTokens != nil ||
-		usage.CacheReadInputTokens != nil || usage.CacheCreation != nil {
+		usage.CacheReadInputTokens != nil || usage.CacheCreation != nil || usage.OutputTokensDetails != nil {
 		t.hasUsage = true
 	}
 	set := func(target *int, value *int) {
@@ -307,6 +308,9 @@ func (t *streamTranslator) onMessageDelta(event *anthropicStreamEvent) {
 	set(&t.usage.CacheReadInputTokens, usage.CacheReadInputTokens)
 	if usage.CacheCreation != nil {
 		t.usage.CacheCreation = usage.CacheCreation
+	}
+	if usage.OutputTokensDetails != nil {
+		t.usage.OutputTokensDetails = usage.OutputTokensDetails
 	}
 }
 

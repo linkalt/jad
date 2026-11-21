@@ -248,6 +248,7 @@ func TestStreamStopReasons(t *testing.T) {
 		"end_turn":                      {"response.completed", ""},
 		"max_tokens":                    {"response.incomplete", "max_output_tokens"},
 		"refusal":                       {"response.incomplete", "content_filter"},
+		"compaction":                    {"response.incomplete", "compaction"},
 		"model_context_window_exceeded": {"response.incomplete", "model_context_window_exceeded"},
 	}
 	for stop, want := range cases {
@@ -776,5 +777,27 @@ func TestStreamDispatchFallsBackToEventName(t *testing.T) {
 	got := types(events)
 	if !done || got[len(got)-1] != "response.completed" {
 		t.Fatalf("the SSE event name must dispatch when the JSON has no type, got %v", got)
+	}
+}
+
+func TestStreamThinkingTokens(t *testing.T) {
+	run := func(start, delta string) any {
+		upstream, _ := scriptedUpstream(t, sse(start, delta, `message_stop|{"type":"message_stop"}`))
+		_, events, _ := postStream(t, adapterFor(t, upstream.URL, "").URL, `{"model":"m","input":"x","stream":true}`)
+		return events[len(events)-1].get("response", "usage", "output_tokens_details", "reasoning_tokens")
+	}
+	plain := `message_start|{"type":"message_start","message":{"id":"msg_s1","model":"m","usage":{"input_tokens":1,"output_tokens":1}}}`
+	withStart := `message_start|{"type":"message_start","message":{"id":"msg_s1","model":"m","usage":{"input_tokens":1,"output_tokens":1,"output_tokens_details":{"thinking_tokens":2}}}}`
+	if got := run(plain, `message_delta|{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9,"output_tokens_details":{"thinking_tokens":5}}}`); got != float64(5) {
+		t.Fatalf("delta thinking_tokens: %v", got)
+	}
+	if got := run(withStart, `message_delta|{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}`); got != float64(2) {
+		t.Fatalf("omitted in delta must keep the start value: %v", got)
+	}
+	if got := run(plain, `message_delta|{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9,"output_tokens_details":{"thinking_tokens":-1}}}`); got != float64(0) {
+		t.Fatalf("negative must clamp: %v", got)
+	}
+	if got := run(plain, `message_delta|{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}`); got != float64(0) {
+		t.Fatalf("omitted: %v", got)
 	}
 }
