@@ -39,7 +39,7 @@ const (
 var (
 	compactionOverflowKeys = []string{"enabled", "max_attempts", "patterns", "tool_output_max_bytes"}
 	// defaultCompactionOverflowPatterns are the context-window errors of the providers jad
-	// speaks to: OpenAI (code context_length_exceeded), Anthropic ("prompt is too long"),
+	// speaks to: OpenAI (code context_length_exceeded), Anthropic ("prompt is too long", stop reason/error model_context_window_exceeded),
 	// and the wordings of common OpenAI-compatible servers.
 	defaultCompactionOverflowPatterns = []string{
 		"context_length_exceeded",
@@ -50,6 +50,7 @@ var (
 		"too many tokens",
 		"exceeds the context",
 		"context length",
+		"model_context_window_exceeded",
 	}
 )
 

@@ -62,6 +62,7 @@ Which thinking parameters a Claude model accepts differs per model, and changes 
 | `thinking` | `none` sends no thinking parameter. `adaptive` sends `thinking: {type: adaptive}` and `output_config.effort`. `budget` sends `thinking: {type: enabled, budget_tokens}` for models that still need it. |
 | `display` | `thinking.display` to send: `summarized`, `omitted` or empty. Many current models default to `omitted`, which returns the signature without any text. |
 | `default_effort` | Used when the request has no `reasoning.effort`. `none` turns thinking off. |
+| (thinking `disabled`) | `thinking: "disabled"` in a profile sends `thinking: {type: disabled}`; a request `reasoning.effort` of `none` does the same. Adaptive thinking is skipped when `tool_choice` forces a tool (`required` or a named function). `temperature` and `top_p` outside `[0, 1]` are refused with 400. `extra_body.top_k` is omitted while thinking is on and under `fixed_sampling`. |
 | `effort_map` | Responses effort to `output_config.effort`. Missing keys use the defaults. |
 | `effort_budget` | Responses effort to `budget_tokens` in `budget` mode. Missing keys use the defaults. |
 | `mid_conversation_system` | Send later system and developer messages as `role: system` instead of folding them into a user message. |
@@ -87,8 +88,8 @@ A cache write costs 1.25x (5 minutes) or 2x (1 hour) the input price, so caching
 - **Reasoning.** Anthropic's `thinking` and `redacted_thinking` blocks, signature included, travel JSON-encoded in the Responses `reasoning` item's `encrypted_content`, and are decoded and sent back unchanged on the next request. Anthropic requires this when tools are used. A reasoning item the adapter did not produce, or a block without a signature, is dropped.
 - **Tools.** `function` tools, `tool_choice` (`auto`, `required`, `none`, a named function) and `parallel_tool_calls: false`.
 - **Output.** Text, function calls and reasoning, as streamed events (`response.output_item.added`, `output_text.delta`, `function_call_arguments.delta`, `reasoning_text.delta`, ..., `response.completed`) or as one response object. The terminal event carries the full `output` list, which the TypeScript backend rebuilds from.
-- **Stop reasons.** `end_turn`, `tool_use` and `stop_sequence` complete. `max_tokens` and `model_context_window_exceeded` give `response.incomplete` (`max_output_tokens`), `refusal` gives `incomplete` (`content_filter`).
-- **Usage.** Cache read and creation tokens are added into `input_tokens`, as the Responses API counts them, and reported in `input_tokens_details`. Reasoning tokens are not reported separately: Anthropic does not split them out.
+- **Stop reasons.** `end_turn`, `tool_use` and `stop_sequence` complete. `max_tokens` gives `response.incomplete` (`max_output_tokens`); `model_context_window_exceeded`, `pause_turn` and `compaction` give `incomplete` with that same string as the reason; `refusal` gives `incomplete` (`content_filter`).
+- **Usage.** Cache read and creation tokens are added into `input_tokens`, as the Responses API counts them, and reported in `input_tokens_details`. `output_tokens_details.thinking_tokens` is reported as `output_tokens_details.reasoning_tokens` (0 when omitted), in streams too. A stream that fails after usage arrived carries that usage on `response.failed`, so it is still billed.
 - **Errors.** An HTTP error from Anthropic is returned with its status and `Retry-After`, before any stream byte, so the backend's own `provider_retry` handles it. An `error` event inside a stream, or a stream that ends before `message_stop`, becomes `response.failed` with the Anthropic error type as `code`. A half-built item is never closed.
 
 ## What is not supported

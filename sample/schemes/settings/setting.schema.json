@@ -1155,7 +1155,8 @@
                 "input is too long",
                 "too many tokens",
                 "exceeds the context",
-                "context length"
+                "context length",
+                "model_context_window_exceeded"
               ]
             },
             "tool_output_max_bytes": {

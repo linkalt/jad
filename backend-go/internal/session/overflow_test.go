@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"jad/backend-go/internal/responses"
+	"jad/backend-go/internal/sessionfs"
 )
 
 // scriptedStreamer answers call n with errs[n] when it is set, or with rounds[n].
@@ -267,6 +268,19 @@ func TestIsContextOverflowReadsOnlyTheProvidersErrorOfAFailedStream(t *testing.T
 		if !strings.HasPrefix(err.Error(), "Responses stream terminated without response.completed: ") {
 			t.Errorf("%s: error text changed: %s", test.name, err)
 		}
+	}
+}
+
+// The Anthropic adapter's model_context_window_exceeded is matched by the default patterns,
+// as a plain error and as a failed stream.
+func TestModelContextWindowExceededMatchesDefaultOverflowPatterns(t *testing.T) {
+	patterns := sessionfs.DefaultCompactionOverflow().Patterns
+	if !IsContextOverflow(errors.New(`400 {"error":{"type":"invalid_request_error","message":"model_context_window_exceeded"}}`), patterns) {
+		t.Error("plain error is not an overflow")
+	}
+	err := terminalFailureError([]byte(`{"type":"response.failed","response":{"error":{"code":"model_context_window_exceeded","message":"The context is full."}}}`), "response.failed")
+	if !IsContextOverflow(fmt.Errorf("round: %w", err), patterns) {
+		t.Error("response.failed is not an overflow")
 	}
 }
 
