@@ -97,9 +97,14 @@ func DefaultConfig() Config {
 }
 
 // ParseConfig reads the chat_completions object of a model file; absent or null means
-// the defaults. An empty baseURL keeps DefaultBaseURL.
+// the defaults. An empty baseURL keeps DefaultBaseURL. For DeepSeek's official API
+// (IsDeepSeekOrigin) max_tokens_field defaults to max_tokens, the only field it reads;
+// an explicit value still wins.
 func ParseConfig(raw json.RawMessage, baseURL string) (*Config, error) {
 	config := DefaultConfig()
+	if IsDeepSeekOrigin(baseURL) {
+		config.MaxTokensField = MaxTokensFieldLegacy
+	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 && string(trimmed) != "null" {
 		if trimmed[0] != '{' {

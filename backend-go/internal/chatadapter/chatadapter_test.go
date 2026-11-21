@@ -511,3 +511,57 @@ func TestUsageTranslationAndFailedUsage(t *testing.T) {
 		}
 	}
 }
+
+// DeepSeek's official API, and only it, gets max_tokens by default; an explicit
+// max_tokens_field wins either way.
+func TestDeepSeekOriginDefaults(t *testing.T) {
+	for baseURL, official := range map[string]bool{
+		"https://api.deepseek.com":                            true,
+		"https://api.deepseek.com/v1":                         true,
+		"https://api.deepseek.com/beta":                       true,
+		"https://API.DeepSeek.COM/v1":                         true,
+		"HTTPS://api.deepseek.com":                            true,
+		"https://api.deepseek.com:443/v1":                     true,
+		" https://api.deepseek.com/v1 ":                       true,
+		"https://api.deepseek.com:8443/v1":                    false,
+		"http://api.deepseek.com/v1":                          false,
+		"https://user:pass@api.deepseek.com/v1":               false,
+		"https://user@api.deepseek.com":                       false,
+		"https://api.deepseek.com.evil.example/v1":            false,
+		"https://evilapi.deepseek.com/v1":                     false,
+		"https://deepseek.com/v1":                             false,
+		"https://proxy.example/api.deepseek.com/v1":           false,
+		"https://proxy.example/v1?u=https://api.deepseek.com": false,
+		"https://openrouter.ai/api/v1":                        false,
+		"https://api.openai.com/v1":                           false,
+		"":                                                    false,
+	} {
+		if got := IsDeepSeekOrigin(baseURL); got != official {
+			t.Errorf("IsDeepSeekOrigin(%q) = %v, want %v", baseURL, got, official)
+		}
+		if got, want := APIKeyEnvDefault(baseURL), map[bool]string{true: DeepSeekAPIKeyEnv, false: ""}[official]; got != want {
+			t.Errorf("APIKeyEnvDefault(%q) = %q, want %q", baseURL, got, want)
+		}
+		if baseURL == "" || strings.TrimSpace(baseURL) != baseURL {
+			continue // the loader trims base_url; ParseConfig refuses padding
+		}
+		want := map[bool]string{true: MaxTokensFieldLegacy, false: MaxTokensFieldCompletion}[official]
+		config := mustConfig(t, "", baseURL)
+		if config.MaxTokensField != want {
+			t.Errorf("%q: max_tokens_field = %q, want %q", baseURL, config.MaxTokensField, want)
+		}
+		got := translate(t, config, `{"model":"m","stream":true,"input":"hi","max_output_tokens":7}`)
+		if got[want] != float64(7) || len(got) != 5 {
+			t.Errorf("%q: body = %v, want %s 7", baseURL, got, want)
+		}
+		for _, explicit := range []string{MaxTokensFieldCompletion, MaxTokensFieldLegacy} {
+			if config := mustConfig(t, `{"max_tokens_field":"`+explicit+`"}`, baseURL); config.MaxTokensField != explicit {
+				t.Errorf("%q: explicit %s became %q", baseURL, explicit, config.MaxTokensField)
+			}
+		}
+		// Other keys keep the official default.
+		if config := mustConfig(t, `{"include_usage":false}`, baseURL); config.MaxTokensField != want {
+			t.Errorf("%q with other keys: max_tokens_field = %q, want %q", baseURL, config.MaxTokensField, want)
+		}
+	}
+}

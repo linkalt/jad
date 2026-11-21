@@ -1059,8 +1059,15 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 	if strings.EqualFold(provider, "openrouter") || strings.Contains(baseURL, "openrouter.ai") {
 		apiKeyEnvDefault = "OPENROUTER_API_KEY"
 	}
-	if descriptor, ok := providerprotocol.Lookup(api); ok && descriptor.APIKeyEnvDefault != "" {
-		apiKeyEnvDefault = descriptor.APIKeyEnvDefault
+	if descriptor, ok := providerprotocol.Lookup(api); ok {
+		if descriptor.APIKeyEnvDefault != "" {
+			apiKeyEnvDefault = descriptor.APIKeyEnvDefault
+		}
+		if descriptor.APIKeyEnvDefaultFor != nil {
+			if byURL := descriptor.APIKeyEnvDefaultFor(baseURL); byURL != "" {
+				apiKeyEnvDefault = byURL
+			}
+		}
 	}
 	apiKeyEnv, err := stringField(fields, "api_key_env", apiKeyEnvDefault, path)
 	if err != nil {

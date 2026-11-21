@@ -2,9 +2,12 @@ package sessionfs
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"jad/backend-go/internal/chatadapter"
 )
 
 func TestLoadModelAPIDefaultsAndValues(t *testing.T) {
@@ -101,6 +104,49 @@ func TestLoadModelExtraHeadersRefusals(t *testing.T) {
 		_, err := hostedToolsModel(t, test.extra)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: error %v, want %q", name, err, test.want)
+		}
+	}
+}
+
+// api_key_env defaults to DEEPSEEK_API_KEY for a chat_completions model on DeepSeek's
+// official API only, whatever its provider label; the handler reads the same base_url and
+// picks max_tokens. Other origins, protocols and explicit values are unchanged.
+func TestLoadModelDeepSeekDefaults(t *testing.T) {
+	for name, test := range map[string]struct{ fields, keyEnv, tokens string }{
+		"official v1":           {`"provider":"openai","api":"chat_completions","base_url":"https://api.deepseek.com/v1"`, "DEEPSEEK_API_KEY", "max_tokens"},
+		"official beta":         {`"provider":"deepseek","api":"chat_completions","base_url":"https://API.DEEPSEEK.com:443/beta/"`, "DEEPSEEK_API_KEY", "max_tokens"},
+		"official openrouter":   {`"provider":"openrouter","api":"chat_completions","base_url":"https://api.deepseek.com"`, "DEEPSEEK_API_KEY", "max_tokens"},
+		"official query text":   {`"api":"chat_completions","base_url":"https://api.deepseek.com/v1?x=openrouter.ai"`, "DEEPSEEK_API_KEY", "max_tokens"},
+		"explicit key":          {`"api":"chat_completions","base_url":"https://api.deepseek.com","api_key_env":"MY_KEY","chat_completions":{"max_tokens_field":"max_completion_tokens"}`, "MY_KEY", "max_completion_tokens"},
+		"other port":            {`"api":"chat_completions","base_url":"https://api.deepseek.com:8443/v1"`, "OPENAI_API_KEY", "max_completion_tokens"},
+		"http":                  {`"api":"chat_completions","base_url":"http://api.deepseek.com/v1"`, "OPENAI_API_KEY", "max_completion_tokens"},
+		"userinfo":              {`"api":"chat_completions","base_url":"https://u:p@api.deepseek.com/v1"`, "OPENAI_API_KEY", "max_completion_tokens"},
+		"lookalike":             {`"api":"chat_completions","base_url":"https://api.deepseek.com.example.net/v1"`, "OPENAI_API_KEY", "max_completion_tokens"},
+		"proxy path":            {`"api":"chat_completions","base_url":"https://proxy.example/api.deepseek.com/v1"`, "OPENAI_API_KEY", "max_completion_tokens"},
+		"label only":            {`"provider":"deepseek","api":"chat_completions","base_url":"https://proxy.example/v1"`, "OPENAI_API_KEY", "max_completion_tokens"},
+		"openrouter host":       {`"api":"chat_completions","base_url":"https://openrouter.ai/api/v1"`, "OPENROUTER_API_KEY", "max_completion_tokens"},
+		"openrouter label":      {`"provider":"openrouter","api":"chat_completions"`, "OPENROUTER_API_KEY", "max_completion_tokens"},
+		"responses on deepseek": {`"api":"responses","base_url":"https://api.deepseek.com/v1"`, "OPENAI_API_KEY", ""},
+		"anthropic on deepseek": {`"api":"anthropic_messages","base_url":"https://api.deepseek.com/anthropic"`, "ANTHROPIC_API_KEY", ""},
+	} {
+		path := filepath.Join(t.TempDir(), "model.json")
+		if err := os.WriteFile(path, []byte(`{"schema_version":1,"model":"m",`+test.fields+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		model, err := loadModel(path, "", "", cacheEnv{})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if model.APIKeyEnv != test.keyEnv {
+			t.Errorf("%s: api_key_env = %q, want %q", name, model.APIKeyEnv, test.keyEnv)
+		}
+		if test.tokens == "" {
+			continue
+		}
+		config, err := chatadapter.ParseConfig(model.ProtocolSettings, model.BaseURL)
+		if err != nil || config.MaxTokensField != test.tokens {
+			t.Errorf("%s: handler max_tokens_field = %v (err %v), want %q", name, config, err, test.tokens)
 		}
 	}
 }

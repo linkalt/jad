@@ -40,6 +40,10 @@ type Descriptor struct {
 	// APIKeyEnvDefault replaces the core OpenAI/OpenRouter api_key_env default when set;
 	// empty keeps it.
 	APIKeyEnvDefault string
+	// APIKeyEnvDefaultFor, when set, returns the api_key_env default for the model's
+	// base_url; a non-empty result replaces both defaults above, empty keeps them. Nil:
+	// no base_url-dependent default.
+	APIKeyEnvDefaultFor func(baseURL string) string
 	// Validate checks the settings object (nil or null mean the defaults) against the
 	// model's base_url, and returns the adapter's own error. Nil for responses.
 	Validate func(settings json.RawMessage, baseURL string) error

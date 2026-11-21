@@ -37,8 +37,9 @@ var registry = []Descriptor{
 		},
 	},
 	{
-		API:         ChatCompletions,
-		SettingsKey: "chat_completions",
+		API:                 ChatCompletions,
+		SettingsKey:         "chat_completions",
+		APIKeyEnvDefaultFor: chatadapter.APIKeyEnvDefault,
 		Validate: func(settings json.RawMessage, baseURL string) error {
 			_, err := chatadapter.ParseConfig(settings, baseURL)
 			return err

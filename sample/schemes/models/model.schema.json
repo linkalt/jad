@@ -36,7 +36,7 @@
     "api_key_env": {
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-      "description": "Environment variable containing the provider API key. The key is always read from this variable; signing in with a ChatGPT subscription (auth_mode openai_oauth) was removed."
+      "description": "Environment variable containing the provider API key. The key is always read from this variable; signing in with a ChatGPT subscription (auth_mode openai_oauth) was removed. Default OPENAI_API_KEY; OPENROUTER_API_KEY when provider is openrouter or base_url contains openrouter.ai; ANTHROPIC_API_KEY for api anthropic_messages; DEEPSEEK_API_KEY for api chat_completions when base_url is DeepSeek's official API (https, host api.deepseek.com in any case, default port, no userinfo, any path), whatever the provider label."
     },
     "auth_mode": {
       "type": "string",
@@ -120,7 +120,7 @@
           "type": "string",
           "enum": ["max_completion_tokens", "max_tokens"],
           "default": "max_completion_tokens",
-          "description": "Field that carries request.max_output_tokens: max_completion_tokens (OpenAI's current name) or max_tokens (older servers)."
+          "description": "Field that carries request.max_output_tokens: max_completion_tokens (OpenAI's current name) or max_tokens (older servers). Exception: when base_url is DeepSeek's official API (https, host api.deepseek.com in any case, default port, no userinfo, any path such as /v1 or /beta) the default is max_tokens, the only field DeepSeek reads; an explicit value still wins."
         },
         "include_usage": {
           "type": "boolean",
