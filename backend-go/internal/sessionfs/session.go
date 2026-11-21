@@ -240,6 +240,7 @@ type SessionConfig struct {
 	NativeProfileMessage     *NativeProfileMessageSettings
 	NativeToolSmith          *NativeToolSmithSettings
 	NativeLoadTool           *NativeLoadToolSettings
+	NativeTurnSummary        *NativeTurnSummarySettings
 	// ExtensionTranscript and ExtensionTranscripts are tools.extension.transcript and
 	// tools.extension.transcripts: the transcript tools, which can be lazy through load_tool.
 	ExtensionTranscript  *NativeTranscriptSettings

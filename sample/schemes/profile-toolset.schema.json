@@ -752,6 +752,27 @@
                 }
               },
               "additionalProperties": false
+            },
+            "turn_summary": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's native.turn_summary; every other key is refused. Refused by name: max_turns: it is a limit on what the tool may start, keep or store, which only the user changes.",
+              "properties": {
+                "default_turns": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_output_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

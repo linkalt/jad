@@ -10,7 +10,7 @@ import (
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
-		"read_image", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "load_tool",
+		"read_image", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "load_tool", "turn_summary",
 	}
 	// removedNativeTools are the tools exec replaced (and memory, renamed to records), each
 	// with what to do instead. Their keys are refused by name, never ignored, so a setting that still names one says why.

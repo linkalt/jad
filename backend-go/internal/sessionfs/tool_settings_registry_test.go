@@ -36,6 +36,7 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"extension", "profile_action", "ExtensionProfileAction"},
 	{"extension", "profile_edit", "ExtensionProfileEdit"},
 	{"native", "load_tool", "NativeLoadTool"},
+	{"native", "turn_summary", "NativeTurnSummary"},
 }
 
 // isToolSettingsPointer reports whether a SessionConfig field is a pointer to one tool's

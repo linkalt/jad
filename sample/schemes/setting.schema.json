@@ -724,7 +724,7 @@
           "type": "array",
           "default": [],
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_info|profile_action|profile_edit|load_tool|mcp:[A-Za-z0-9_-]+:\\S+)$"},
+          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"},
           "description": "Tools kept in plan mode although they can change something, as tools.allow entries: a native tool name, mcp:<server>:<tool> or mcp:<server>:*. tools.allow and tools.deny still apply to them."
         }
       },
@@ -1492,6 +1492,16 @@
                   "default": 16,
                   "description": "Most lazy tools one load_tool describe call (names) may match, and most items one load_tool runs call may list; a longer batch is refused and nothing is described or run. A profile's own toolset (profile:) may tune it."
                 }
+              },
+              "additionalProperties": false
+            },
+            "turn_summary": {
+              "type": "object",
+              "description": "Go backend only. Shows the latest completed turns, each a user message and its final assistant summary, oldest first; a turn without a final assistant summary is left out. A profile reads its messages backup; a subagent reads the latest finished runs of the same subagent profile. Needs turn_summary in tool_definition_paths.",
+              "properties": {
+                "default_turns": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 3, "description": "Turns a call without turns returns. When omitted it is 3, or max_turns when that is lower; a value above max_turns is refused."},
+                "max_turns": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 20, "description": "Most turns one call returns; a larger request is clamped to it."},
+                "max_output_bytes": {"type": "integer", "minimum": 1024, "maximum": 10485760, "default": 65536, "description": "Most bytes of text one call returns; the newest turns are kept and longer text is cut."}
               },
               "additionalProperties": false
             },

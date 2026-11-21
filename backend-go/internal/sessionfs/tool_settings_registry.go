@@ -161,6 +161,12 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeLoadToolSettings(in.setting, in.settingPath)
 		},
 	),
+	toolSection("native", "turn_summary",
+		func(c *SessionConfig) **NativeTurnSummarySettings { return &c.NativeTurnSummary },
+		func(in toolSettingsInput) (*NativeTurnSummarySettings, error) {
+			return normalizeNativeTurnSummarySettings(in.setting, in.settingPath)
+		},
+	),
 }
 
 // loadEarlyToolSettings runs every entry in order into a provisional config and

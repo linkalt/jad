@@ -114,6 +114,17 @@ func TestNativeToolSchemasAgreeWithTheLoader(t *testing.T) {
 		{"load_tool toolset empty string", "load_tool", `{"toolset":[""]}`, false},
 		{"load_tool toolset blank string", "load_tool", `{"toolset":[" "]}`, false},
 		{"load_tool toolset not an array", "load_tool", `{"toolset":"extra/search"}`, false},
+		{"turn_summary no keys", "turn_summary", `{}`, true},
+		{"turn_summary every key", "turn_summary", `{"default_turns":5,"max_turns":50,"max_output_bytes":2048}`, true},
+		{"turn_summary unknown", "turn_summary", `{"turns":3}`, false},
+		{"turn_summary default zero", "turn_summary", `{"default_turns":0}`, false},
+		{"turn_summary default over the maximum", "turn_summary", `{"default_turns":1001}`, false},
+		{"turn_summary max zero", "turn_summary", `{"max_turns":0}`, false},
+		{"turn_summary max over the maximum", "turn_summary", `{"max_turns":1001}`, false},
+		{"turn_summary bytes below the minimum", "turn_summary", `{"max_output_bytes":1023}`, false},
+		{"turn_summary bytes at the maximum", "turn_summary", `{"max_output_bytes":10485760}`, true},
+		{"turn_summary bytes over the maximum", "turn_summary", `{"max_output_bytes":10485761}`, false},
+		{"turn_summary text", "turn_summary", `{"max_turns":"5"}`, false},
 		{"load_tool unknown", "load_tool", `{"nope":1}`, false},
 		{"load_tool lazy native tool", "load_tool", `{"lazy":["exec"]}`, false},
 		{"load_tool lazy itself", "load_tool", `{"lazy":["load_tool"]}`, false},
@@ -202,7 +213,7 @@ func TestExecAndReadImageSchemaKeysMatchTheLoader(t *testing.T) {
 	if strings.Join(decideSystemoneKeys, ",") != strings.Join(wantDecideSystemone, ",") {
 		t.Errorf("decide_systemone schema keys\n  %v\nloader accepts\n  %v", decideSystemoneKeys, wantDecideSystemone)
 	}
-	for tool, want := range map[string][]string{"exec": nativeExecKeys, "load_tool": nativeLoadToolKeys, "read_image": nativeReadImageKeys, "profile_message": nativeProfileMessageKeys, "tool_smith": nativeToolSmithKeys} {
+	for tool, want := range map[string][]string{"exec": nativeExecKeys, "load_tool": nativeLoadToolKeys, "turn_summary": nativeTurnSummaryKeys, "read_image": nativeReadImageKeys, "profile_message": nativeProfileMessageKeys, "tool_smith": nativeToolSmithKeys} {
 		got := flattenSchemaKeys(native[tool].(map[string]any), defs)
 		sort.Strings(got)
 		want = append([]string(nil), want...)

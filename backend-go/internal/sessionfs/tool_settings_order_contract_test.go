@@ -99,6 +99,11 @@ var contractPeelOrder = []contractPeelStep{
 	},
 	{
 		namespace: "native",
+		name:      "turn_summary",
+		wantErr:   "tools.native.turn_summary.unknown_setting_key is not supported; supported keys are default_turns, max_output_bytes, max_turns",
+	},
+	{
+		namespace: "native",
 		name:      "async",
 		wantErr:   "tools.native.async.unknown_setting_key is not supported; supported keys are default_block_ms, default_wait_ms, index_flush_ms, keep_finished, latest_bytes, latest_lines, latest_scan_max_bytes, latest_total_bytes, latest_value_bytes, list_default_limit, list_max_limit, max_block_ms, max_handles, max_handles_total, max_wait_ms, min_block_ms, peer_check_ms, response_max_bytes, retention_days, sse_max_ids, status_summary_max_bytes, stop_wait_ms, summary_max_bytes, unread_max, unread_ttl_days, wait_max_signals, waiting_conversation",
 	},
@@ -131,6 +136,7 @@ func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.Ra
 		"profile_message": json.RawMessage(`{}`),
 		"tool_smith":      json.RawMessage(`{}`),
 		"load_tool":       json.RawMessage(`{}`),
+		"turn_summary":    json.RawMessage(`{}`),
 	}
 	extension := map[string]json.RawMessage{
 		"lsp":              json.RawMessage(`{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`),
@@ -412,6 +418,7 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		{"ExtensionTranscript", config.ExtensionTranscript != nil},
 		{"ExtensionTranscripts", config.ExtensionTranscripts != nil},
 		{"NativeLoadTool", config.NativeLoadTool != nil},
+		{"NativeTurnSummary", config.NativeTurnSummary != nil},
 	}
 	for _, check := range checks {
 		if check.set != wantNonNil {
@@ -499,6 +506,7 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			{"ExtensionTranscript", derivedAll.ExtensionTranscript != nil, true},
 			{"ExtensionTranscripts", derivedAll.ExtensionTranscripts != nil, true},
 			{"NativeLoadTool", derivedAll.NativeLoadTool != nil, true},
+			{"NativeTurnSummary", derivedAll.NativeTurnSummary != nil, true},
 			{"NativeAsync", derivedAll.NativeAsync != nil, true},
 		} {
 			if check.set != check.want {
