@@ -309,6 +309,7 @@ func (b *messageBuilder) add(index int, item *inputItem) *apiError {
 		if last := b.last(); last != nil && last["role"] == "assistant" {
 			calls, _ := last["tool_calls"].([]map[string]any)
 			last["tool_calls"] = append(calls, call)
+			b.attachReasoning(last)
 		} else {
 			b.appendAssistant(map[string]any{"role": "assistant", "content": nil, "tool_calls": []map[string]any{call}})
 		}
@@ -364,11 +365,22 @@ func (b *messageBuilder) addMessage(param string, item *inputItem) *apiError {
 
 // appendAssistant adds an assistant message, carrying the reasoning item before it.
 func (b *messageBuilder) appendAssistant(message map[string]any) {
-	if b.reasoning != "" {
-		message[b.config.EchoReasoningField] = b.reasoning
-		b.reasoning = ""
-	}
+	b.attachReasoning(message)
 	b.messages = append(b.messages, message)
+}
+
+// attachReasoning moves the pending reasoning text onto an assistant message, after any
+// reasoning text the message already carries, and consumes it.
+func (b *messageBuilder) attachReasoning(message map[string]any) {
+	if b.reasoning == "" {
+		return
+	}
+	if existing, _ := message[b.config.EchoReasoningField].(string); existing != "" {
+		message[b.config.EchoReasoningField] = existing + "\n\n" + b.reasoning
+	} else {
+		message[b.config.EchoReasoningField] = b.reasoning
+	}
+	b.reasoning = ""
 }
 
 func (b *messageBuilder) addResult(param string, item *inputItem) *apiError {
@@ -495,6 +507,10 @@ func userContent(param string, parts []part, deepSeek bool) (any, *apiError) {
 			return nil, apiErr
 		}
 		converted = append(converted, value)
+	}
+	if len(converted) == 0 {
+		// Chat Completions refuses an empty content array.
+		return "", nil
 	}
 	return converted, nil
 }
