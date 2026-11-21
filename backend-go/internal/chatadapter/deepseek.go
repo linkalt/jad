@@ -42,3 +42,11 @@ func APIKeyEnvDefault(baseURL string) string {
 	}
 	return ""
 }
+
+// Limits DeepSeek documents for the Chat Completions request (create-chat-completion).
+const (
+	// DeepSeekMaxUserIDBytes bounds user_id; its characters are ASCII letters, digits, _ and -.
+	DeepSeekMaxUserIDBytes = 512
+	// DeepSeekMaxImageURLChars bounds the URL of an image part that is not a data URL.
+	DeepSeekMaxImageURLChars = 8192
+)

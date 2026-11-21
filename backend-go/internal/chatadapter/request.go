@@ -55,6 +55,7 @@ type chatRequest struct {
 	ReasoningEffort     string           `json:"reasoning_effort,omitempty"`
 	ResponseFormat      map[string]any   `json:"response_format,omitempty"`
 	User                string           `json:"user,omitempty"`
+	UserID              string           `json:"user_id,omitempty"`
 	Stream              bool             `json:"stream"`
 	StreamOptions       map[string]any   `json:"stream_options,omitempty"`
 }
@@ -74,7 +75,8 @@ func translateRequest(config *Config, body []byte) ([]byte, string, *apiError) {
 	if request.PreviousResponseID != "" || (len(request.Conversation) > 0 && !isNull(request.Conversation)) || request.Background {
 		return nil, "", badRequest("previous_response_id", "previous_response_id, conversation and background are not supported: the adapter keeps no state, send the full input")
 	}
-	builder := &messageBuilder{config: config}
+	deepSeek := IsDeepSeekOrigin(config.BaseURL)
+	builder := &messageBuilder{config: config, deepSeek: deepSeek}
 	if len(request.Instructions) > 0 && !isNull(request.Instructions) {
 		var instructions string
 		if err := json.Unmarshal(request.Instructions, &instructions); err != nil {
@@ -126,15 +128,19 @@ func translateRequest(config *Config, body []byte) ([]byte, string, *apiError) {
 	if request.Reasoning != nil {
 		chat.ReasoningEffort = request.Reasoning.Effort
 	}
+	explicitFormat := false
 	if request.Text != nil {
-		format, apiErr := translateFormat(request.Text.Format)
+		format, explicit, apiErr := translateFormat(request.Text.Format)
 		if apiErr != nil {
 			return nil, "", apiErr
 		}
-		chat.ResponseFormat = format
+		chat.ResponseFormat, explicitFormat = format, explicit
 	}
 	if config.IncludeUsage {
 		chat.StreamOptions = map[string]any{"include_usage": true}
+	}
+	if apiErr := checkEffectiveRequest(config, &chat, explicitFormat, deepSeek); apiErr != nil {
+		return nil, "", apiErr
 	}
 	payload, err := json.Marshal(chat)
 	if err != nil {
@@ -177,36 +183,38 @@ func translateToolChoice(raw json.RawMessage) (any, *apiError) {
 	return nil, badRequest("tool_choice", "tool_choice must be auto, none, required or a function")
 }
 
-func translateFormat(raw json.RawMessage) (map[string]any, *apiError) {
+func translateFormat(raw json.RawMessage) (format map[string]any, explicit bool, apiErr *apiError) {
 	if len(raw) == 0 || isNull(raw) {
-		return nil, nil
+		return nil, false, nil
 	}
-	var format struct {
+	var parsed struct {
 		Type        string          `json:"type"`
 		Name        string          `json:"name"`
 		Description string          `json:"description"`
 		Schema      json.RawMessage `json:"schema"`
 		Strict      *bool           `json:"strict"`
 	}
-	if err := json.Unmarshal(raw, &format); err != nil {
-		return nil, badRequest("text.format", "text.format must be an object")
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, false, badRequest("text.format", "text.format must be an object")
 	}
-	switch format.Type {
-	case "", "text":
-		return nil, nil
+	switch parsed.Type {
+	case "":
+		return nil, false, nil
+	case "text":
+		return nil, true, nil
 	case "json_object":
-		return map[string]any{"type": "json_object"}, nil
+		return map[string]any{"type": "json_object"}, true, nil
 	case "json_schema":
-		schema := map[string]any{"name": format.Name, "schema": format.Schema}
-		if format.Description != "" {
-			schema["description"] = format.Description
+		schema := map[string]any{"name": parsed.Name, "schema": parsed.Schema}
+		if parsed.Description != "" {
+			schema["description"] = parsed.Description
 		}
-		if format.Strict != nil {
-			schema["strict"] = *format.Strict
+		if parsed.Strict != nil {
+			schema["strict"] = *parsed.Strict
 		}
-		return map[string]any{"type": "json_schema", "json_schema": schema}, nil
+		return map[string]any{"type": "json_schema", "json_schema": schema}, true, nil
 	}
-	return nil, badRequest("text.format", "text.format type %q is not supported", format.Type)
+	return nil, false, badRequest("text.format", "text.format type %q is not supported", parsed.Type)
 }
 
 // inputItem is one element of the Responses input array.
@@ -244,7 +252,10 @@ type part struct {
 // back what cannot go between tool messages (images a tool returned, a result whose
 // call is not in the history) until every call is answered.
 type messageBuilder struct {
-	config   *Config
+	config *Config
+	// deepSeek is set for DeepSeek's official API (IsDeepSeekOrigin): its file and image
+	// parts are checked against the documented limits.
+	deepSeek bool
 	messages []map[string]any
 	pending  []string
 	deferred []map[string]any
@@ -323,7 +334,7 @@ func (b *messageBuilder) addMessage(param string, item *inputItem) *apiError {
 	}
 	switch item.Role {
 	case "user":
-		content, apiErr := userContent(param+".content", parts)
+		content, apiErr := userContent(param+".content", parts, b.deepSeek)
 		if apiErr != nil {
 			return apiErr
 		}
@@ -372,7 +383,7 @@ func (b *messageBuilder) addResult(param string, item *inputItem) *apiError {
 		case "input_text", "output_text", "text":
 			text.WriteString(one.Text)
 		case "input_image", "input_file":
-			converted, apiErr := convertPart(fmt.Sprintf("%s.output[%d]", param, index), &one)
+			converted, apiErr := convertPart(fmt.Sprintf("%s.output[%d]", param, index), &one, b.deepSeek)
 			if apiErr != nil {
 				return apiErr
 			}
@@ -470,7 +481,7 @@ func decodeParts(param string, raw json.RawMessage) ([]part, *apiError) {
 }
 
 // userContent is a string when the message is one text part, else an array of parts.
-func userContent(param string, parts []part) (any, *apiError) {
+func userContent(param string, parts []part, deepSeek bool) (any, *apiError) {
 	if len(parts) == 1 && isTextPart(parts[0].Type) {
 		return parts[0].Text, nil
 	}
@@ -479,7 +490,7 @@ func userContent(param string, parts []part) (any, *apiError) {
 		if isTextPart(one.Type) && one.Text == "" {
 			continue
 		}
-		value, apiErr := convertPart(fmt.Sprintf("%s[%d]", param, index), &one)
+		value, apiErr := convertPart(fmt.Sprintf("%s[%d]", param, index), &one, deepSeek)
 		if apiErr != nil {
 			return nil, apiErr
 		}
@@ -508,7 +519,7 @@ func isTextPart(kind string) bool {
 	return kind == "input_text" || kind == "output_text" || kind == "text"
 }
 
-func convertPart(param string, one *part) (map[string]any, *apiError) {
+func convertPart(param string, one *part, deepSeek bool) (map[string]any, *apiError) {
 	switch {
 	case isTextPart(one.Type):
 		return map[string]any{"type": "text", "text": one.Text}, nil
@@ -516,12 +527,22 @@ func convertPart(param string, one *part) (map[string]any, *apiError) {
 		if one.ImageURL == "" {
 			return nil, badRequest(param, "input_image needs image_url; file_id images are not supported")
 		}
+		if deepSeek {
+			if apiErr := checkDeepSeekImageURL(param, one.ImageURL); apiErr != nil {
+				return nil, apiErr
+			}
+		}
 		image := map[string]any{"url": one.ImageURL}
 		if one.Detail != "" {
 			image["detail"] = one.Detail
 		}
 		return map[string]any{"type": "image_url", "image_url": image}, nil
 	case one.Type == "input_file":
+		if deepSeek {
+			if apiErr := checkDeepSeekFile(param, one); apiErr != nil {
+				return nil, apiErr
+			}
+		}
 		file := map[string]any{}
 		switch {
 		case one.FileData != "":

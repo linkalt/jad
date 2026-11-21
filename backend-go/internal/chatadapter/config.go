@@ -75,6 +75,9 @@ type Config struct {
 	ExtraHeaders map[string]string `json:"extra_headers"`
 	// ExtraBody holds top-level fields merged last into every request body, as raw JSON
 	// (for example {"chat_template_kwargs":{"enable_thinking":true}} for vLLM).
+	// Except where checkEffectiveRequest refuses a value that would contradict the
+	// request: response_format vs an explicit text.format, user_id vs user on DeepSeek,
+	// reasoning.effort/max_tokens vs reasoning_effort on OpenRouter.
 	ExtraBody map[string]json.RawMessage `json:"extra_body"`
 }
 

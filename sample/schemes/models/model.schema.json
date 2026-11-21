@@ -114,7 +114,7 @@
     },
     "chat_completions": {
       "type": "object",
-      "description": "Settings of the Chat Completions translation, for api chat_completions only. Absent means these defaults. The request carries model, messages, tools, tool_choice, parallel_tool_calls, temperature, top_p, the max tokens field, reasoning_effort (from request.reasoning.effort), response_format (from request.text.format), user and stream; other Responses fields (store, include, metadata, prompt_cache_key, ...) are dropped.",
+      "description": "Settings of the Chat Completions translation, for api chat_completions only. Absent means these defaults. The request carries model, messages, tools, tool_choice, parallel_tool_calls, temperature, top_p, the max tokens field, reasoning_effort (from request.reasoning.effort), response_format (from request.text.format), user and stream; other Responses fields (store, include, metadata, prompt_cache_key, ...) are dropped. On DeepSeek's official API (the max_tokens_field condition) the request user is sent as user_id (ASCII letters, digits, _ and -, at most 512 bytes; otherwise 400), and a 400 answers a json_schema text.format, an explicit parallel_tool_calls sent with tools (unless extra_body sets that key), a required or named tool_choice while thinking is on (the default; off with reasoning.effort none or extra_body thinking type disabled), a file part that does not have exactly one of file_id and a base64 data URL file_data or has a filename with file_id, and a web image URL longer than 8192 characters.",
       "properties": {
         "max_tokens_field": {
           "type": "string",
@@ -180,7 +180,7 @@
         "extra_body": {
           "type": "object",
           "default": {},
-          "description": "Top-level fields merged last into every request body, as written (for example {\"chat_template_kwargs\": {\"enable_thinking\": true}} for vLLM). model, messages, tools, tool_choice, stream and stream_options are refused."
+          "description": "Top-level fields merged last into every request body, as written (for example {\"chat_template_kwargs\": {\"enable_thinking\": true}} for vLLM). model, messages, tools, tool_choice, stream and stream_options are refused. Merging last means a value here replaces the adapter's, with these exceptions, which fail the request with a 400 instead of silently replacing a per-request value: a response_format that differs from an explicit request text.format (an equal one is allowed, and any when no text.format is sent); on DeepSeek's official API a user_id that differs from the request user; on OpenRouter (host openrouter.ai) a reasoning with effort or max_tokens while reasoning_effort is also sent (set extra_body reasoning_effort to null to send only reasoning)."
         }
       },
       "additionalProperties": false
