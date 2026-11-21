@@ -42,18 +42,25 @@ const (
 	stepFunctionResult = "function_result"
 )
 
-// InputError is a Responses input the adapter refuses to translate. Unsupported marks a
-// valid input that uses something the adapter does not map (the caller reports it as an
-// unsupported parameter) as opposed to a malformed one. Messages name the input position
-// and the offending type, never message text, image data, arguments or results.
+// InputError is a Responses request (its input or one of its controls) the adapter refuses
+// to translate. Unsupported marks a valid request that uses something the adapter does not
+// map (the caller reports it as an unsupported parameter) as opposed to a malformed one.
+// Messages name the parameter position and the offending type or short control value, never
+// message text, image data, arguments, results or schemas.
 type InputError struct {
-	// Param is the request parameter path, for example "input[3].content[0]".
+	// Param is the request parameter path, for example "input[3].content[0]" or
+	// "tool_choice"; empty when no parameter can be named.
 	Param       string
 	Message     string
 	Unsupported bool
 }
 
-func (e *InputError) Error() string { return e.Param + ": " + e.Message }
+func (e *InputError) Error() string {
+	if e.Param == "" {
+		return e.Message
+	}
+	return e.Param + ": " + e.Message
+}
 
 func badInput(param, format string, args ...any) *InputError {
 	return &InputError{Param: param, Message: fmt.Sprintf(format, args...)}
