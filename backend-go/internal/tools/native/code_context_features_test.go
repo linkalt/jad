@@ -116,7 +116,7 @@ func TestCodeContextReadPrintsAndSaves(t *testing.T) {
 	}
 	// A description on the same range describes the entry, and the code is not printed:
 	// the caller has seen it.
-	if got := f.call(`{"action":"read","task":"T-15","path":"r.go","start":3,"end":6,"description":"the loop\nand its exit","priority":2}`); got != ccV2(2, "saved\n") {
+	if got := f.call(`{"action":"read","task":"T-15","path":"r.go","start":3,"end":6,"description":"the loop\nand its exit","priority":2}`); got != ccV2(2, "saved: #1\n") {
 		t.Fatalf("read with a description:\n%s", got)
 	}
 

@@ -140,7 +140,7 @@ func TestCodeContextSaveListAndGetPrintExactCode(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("pkg/a.go", numbered("a", 10))
 	added := f.call(`{"action":"read","task":"T-001","path":"pkg/a.go","start":3,"end":5,"priority":1,"description":"  Builds the matcher.\nThe cap lives here.  "}`)
-	if added != ccV2(1, "saved\n") {
+	if added != ccV2(1, "saved: #1\n") {
 		t.Fatalf("read with a description = %s", added)
 	}
 	// The same range again is not a second entry.
@@ -203,7 +203,7 @@ func TestCodeContextEntryIsStaleOnlyWhenItsLinesChange(t *testing.T) {
 
 	// The caller re-reads and updates the range; the id is kept.
 	updated := f.call(`{"action":"update","task":"T-002","id":1,"start":6,"end":8}`)
-	if updated != ccV2(3, "saved\n") {
+	if updated != ccV2(3, "saved: #1\n") {
 		t.Fatalf("update = %s", updated)
 	}
 	if got := f.call(`{"action":"get","task":"T-002"}`); codeBlock(t, got, "b.go") != "b4\nb5 changed\nb6\n" || strings.Contains(got, "stale") {
@@ -322,7 +322,7 @@ func TestCodeContextDropClearAndRefusals(t *testing.T) {
 		t.Fatalf("drop = %q", got)
 	}
 	// Ids are never reused.
-	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); got != ccV2(4, "saved\n") {
+	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); got != ccV2(4, "saved: #3\n") {
 		t.Fatalf("id after a drop: %s", got)
 	}
 	if got := f.call(`{"action":"list","task":"T-6"}`); !strings.Contains(got, "#3 p1 d.go:7-8") {

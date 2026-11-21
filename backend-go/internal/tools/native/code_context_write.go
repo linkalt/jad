@@ -96,7 +96,7 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 		if results[0].print {
 			v2Out.WriteString(results[0].v2Summary)
 		} else {
-			v2Out.WriteString("saved")
+			fmt.Fprintf(&v2Out, "saved: #%d", results[0].entry.ID)
 		}
 		if len(stale) > 0 {
 			v2Out.WriteString("; stale " + codeContextIDSpans(stale))
@@ -107,8 +107,15 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 		if len(stale) > 0 {
 			v2Out.WriteString("stale " + codeContextIDSpans(stale) + "\n")
 		}
-		if slices.ContainsFunc(results, func(result codeContextResult) bool { return result.failure == nil && !result.print }) {
-			v2Out.WriteString("saved\n")
+		// Saved ids keep the input order of the items: not sorted, not collapsed into spans.
+		var saved []string
+		for _, result := range results {
+			if result.failure == nil && !result.print {
+				saved = append(saved, fmt.Sprintf("#%d", result.entry.ID))
+			}
+		}
+		if len(saved) > 0 {
+			v2Out.WriteString("saved: " + strings.Join(saved, " ") + "\n")
 		}
 		v2Budget := reader.settings.MaxOutputBytes
 		for index, result := range results {
