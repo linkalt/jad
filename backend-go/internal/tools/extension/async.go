@@ -45,9 +45,9 @@ type AsyncSpec struct {
 	LabelPrefix string
 	// ResultsDir is the folder of finished results inside the async folder; empty: Kind.
 	ResultsDir string
-	// DefaultBlockMs is how long a call that names no wait_ms blocks (0: async default_block_ms).
-	// A call other calls of its response wait behind takes async default_block_ms instead.
-	DefaultBlockMs int64
+	// DefaultWaitMs is how long a call that names no wait_ms blocks (0: async default_wait_ms).
+	// A call other calls of its response wait behind takes async default_wait_ms instead.
+	DefaultWaitMs int64
 	// StopBound is how long a stopped run may take to report its end; it bounds the server's
 	// shutdown wait for the run (0: async stop_wait_ms).
 	StopBound time.Duration
@@ -64,7 +64,7 @@ func (spec AsyncSpec) Validate() error {
 		return fmt.Errorf("async id prefix %q is longer than %d bytes", spec.IDPrefix, asyncIDMaxChars-asyncIDRandomChars)
 	case spec.ResultsDir != "" && !asyncSegment.MatchString(spec.ResultsDir):
 		return fmt.Errorf("async results folder %q must be one segment of letters, digits, _ or -", spec.ResultsDir)
-	case spec.DefaultBlockMs < 0:
+	case spec.DefaultWaitMs < 0:
 		return fmt.Errorf("async default block of kind %q is negative", spec.Kind)
 	case spec.StopBound < 0:
 		return fmt.Errorf("async stop bound of kind %q is negative", spec.Kind)
@@ -193,7 +193,7 @@ type AsyncRequest struct {
 	// Tags is registration metadata of the handle.
 	Tags []string
 	// WaitMs is the call's wait (WaitArgument): nil takes the spec's default, zero or less
-	// returns at once, a positive value is floored to min_block_ms; all within max_block_ms.
+	// returns at once, a positive value is floored to min_wait_ms; all within max_wait_ms.
 	WaitMs *int64
 	// Queued starts the handle queued; the run calls MarkRunning when its work starts.
 	Queued bool

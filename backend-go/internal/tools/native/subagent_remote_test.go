@@ -125,7 +125,7 @@ func (f *remoteSubagentFixture) asyncCall(t *testing.T, arguments map[string]any
 	return out
 }
 
-func TestRemoteSubagentAnswersWithinBlockMs(t *testing.T) {
+func TestRemoteSubagentAnswersWithinWaitMs(t *testing.T) {
 	f := newRemoteSubagentFixture(t, peerGrant, nil)
 	go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "the answer is 42"}) }()
 	out := f.start(t, remoteAgent, 5000, remoteCaller)

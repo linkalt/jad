@@ -14,10 +14,11 @@ import (
 )
 
 // TestAgentBlockUsesTheToolsOwnDefault: a call without wait_ms waits the tool's
-// default_block_ms (zero: the async default_block_ms), within max_block_ms; wait_ms wins. A
-// call that later calls of its response wait behind takes the async default_block_ms instead.
+// default_wait_ms (zero: the async default_wait_ms), within max_wait_ms; wait_ms wins. A
+// call that later calls of its response wait behind takes the async default_wait_ms instead.
 func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
-	config := asyncmgr.DefaultConfig() // default_block_ms 10 s, max_block_ms 120 s
+	config := asyncmgr.DefaultConfig() // max_wait_ms 120 s, min_wait_ms 10 s
+	config.DefaultWaitMs = 10_000      // the async default, apart from the tools' own 90 s
 	for name, tc := range map[string]struct {
 		arguments    map[string]any
 		toolDefault  int64
@@ -33,13 +34,13 @@ func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 		"held batch: async default": {map[string]any{}, 90_000, true, 10 * time.Second},
 		"held batch: wait_ms wins":  {map[string]any{"wait_ms": json.Number("90000")}, 90_000, true, 90 * time.Second},
 	} {
-		if got := agentBlock(config, tc.arguments, tc.toolDefault, tc.batchWaiting); got != tc.want {
+		if got := agentWait(config, tc.arguments, tc.toolDefault, tc.batchWaiting); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}
 	floored := config
-	floored.MinBlockMs = 5_000
-	floored.DefaultBlockMs = 2_000 // below the floor: an omitted wait_ms must not be raised to it
+	floored.MinWaitMs = 5_000
+	floored.DefaultWaitMs = 2_000 // below the floor: an omitted wait_ms must not be raised to it
 	for name, tc := range map[string]struct {
 		arguments    map[string]any
 		toolDefault  int64
@@ -52,8 +53,8 @@ func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 		"floor skips held batch":   {map[string]any{}, 90_000, true, 2 * time.Second},
 		"floor skips async dflt":   {map[string]any{}, 0, false, 2 * time.Second},
 	} {
-		if got := agentBlock(floored, tc.arguments, tc.toolDefault, tc.batchWaiting); got != tc.want {
-			t.Errorf("min_block_ms 5 s, %s: %v, want %v", name, got, tc.want)
+		if got := agentWait(floored, tc.arguments, tc.toolDefault, tc.batchWaiting); got != tc.want {
+			t.Errorf("min_wait_ms 5 s, %s: %v, want %v", name, got, tc.want)
 		}
 	}
 	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), config, nil)
@@ -61,18 +62,18 @@ func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer host.Close()
-	message := &profileMessageTool{settings: sessionfs.NativeProfileMessageSettings{DefaultBlockMs: 90_000}, host: host}
-	if got := message.blockFor(map[string]any{}, tools.ExecutionContext{}); got != 90*time.Second {
-		t.Errorf("profile_message block = %v, want its default_block_ms", got)
+	message := &profileMessageTool{settings: sessionfs.NativeProfileMessageSettings{DefaultWaitMs: 90_000}, host: host}
+	if got := message.waitFor(map[string]any{}, tools.ExecutionContext{}); got != 90*time.Second {
+		t.Errorf("profile_message block = %v, want its default_wait_ms", got)
 	}
-	if got := message.blockFor(map[string]any{}, tools.ExecutionContext{BatchWaiting: true}); got != 10*time.Second {
-		t.Errorf("profile_message block with calls waiting behind it = %v, want the async default_block_ms", got)
+	if got := message.waitFor(map[string]any{}, tools.ExecutionContext{BatchWaiting: true}); got != 10*time.Second {
+		t.Errorf("profile_message block with calls waiting behind it = %v, want the async default_wait_ms", got)
 	}
 }
 
-// TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock: through the tool, a call that sends no
-// wait_ms returns a run id after the agent tool's default_block_ms, not the async default.
-func TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock(t *testing.T) {
+// TestSubagentCallWithoutWaitMsWaitsItsDefaultBlock: through the tool, a call that sends no
+// wait_ms returns a run id after the agent tool's default_wait_ms, not the async default.
+func TestSubagentCallWithoutWaitMsWaitsItsDefaultBlock(t *testing.T) {
 	dir := t.TempDir()
 	host, err := NewAsyncHost(filepath.Join(dir, ".async"), asyncmgr.DefaultConfig(), nil)
 	if err != nil {
@@ -86,7 +87,7 @@ func TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock(t *testing.T) {
 		return SubagentResult{}, ctx.Err()
 	}}
 	settings := subagentSettings(agentNamed("explore"))
-	settings.DefaultBlockMs = 300
+	settings.DefaultWaitMs = 300
 	sub, err := newSubagentToolAsync(settings, withExecutors(t, readOnlyTool("read")), nil, launcher, nil, manager, host)
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +101,6 @@ func TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock(t *testing.T) {
 	id := runIDOf(t, out)
 	defer host.Manager().Stop(context.Background(), "s1", id, "test_cleanup")
 	if !strings.Contains(out, "running") || elapsed < 250*time.Millisecond || elapsed > 5*time.Second {
-		t.Fatalf("returned after %v (default_block_ms 300, async default 10 s):\n%s", elapsed, out)
+		t.Fatalf("returned after %v (default_wait_ms 300, async default 120 s):\n%s", elapsed, out)
 	}
 }

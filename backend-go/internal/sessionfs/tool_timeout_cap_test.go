@@ -57,7 +57,7 @@ func TestToolTimeoutSettingsAreCappedAtSixHours(t *testing.T) {
 			return err
 		}, `{"timeout_ms":` + sixHours + `}`, `{"timeout_ms":` + over + `}`, "timeout_ms"},
 	}
-	for _, key := range []string{"default_block_ms", "max_block_ms", "default_wait_ms", "max_wait_ms", "stop_wait_ms"} {
+	for _, key := range []string{"default_wait_ms", "max_wait_ms", "min_wait_ms", "stop_wait_ms"} {
 		okBody := `{"` + key + `":` + sixHours + `}`
 		if strings.HasPrefix(key, "default_") {
 			okBody = `{"` + key + `":` + sixHours + `,"max_` + strings.TrimPrefix(key, "default_") + `":` + sixHours + `}`

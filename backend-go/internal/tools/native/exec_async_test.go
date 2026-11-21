@@ -47,15 +47,15 @@ func newExecAsyncFixtureTimeout(t *testing.T, timeoutMs int64) execAsyncFixture 
 // short positive wait_ms must expire into a handle.
 func newShortBlockExecFixture(t *testing.T) execAsyncFixture {
 	t.Helper()
-	return newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) { c.MinBlockMs = 0 })
+	return newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) { c.MinWaitMs = 0 })
 }
 
 // shortBlockConfig is the production async default with the explicit-wait_ms floor
-// (min_block_ms) off, for tests whose deliberately short positive wait_ms must expire
+// (min_wait_ms) off, for tests whose deliberately short positive wait_ms must expire
 // rather than be raised to 10 s. Tests of the floor itself use asyncmgr.DefaultConfig().
 func shortBlockConfig() asyncmgr.Config {
 	cfg := asyncmgr.DefaultConfig()
-	cfg.MinBlockMs = 0
+	cfg.MinWaitMs = 0
 	return cfg
 }
 
@@ -132,12 +132,12 @@ func (f execAsyncFixture) waitState(t *testing.T, owner, id string, want asyncmg
 	}
 }
 
-func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.T) {
+func TestExecFinishingWithinWaitMsReturnsInlineAndConsumesTheSignal(t *testing.T) {
 	// The omitted default and the explicit request are both 1 ms, so only the production
-	// min_block_ms floor (the DefaultConfig 10 s) can keep the 0.3 s command inline: ignoring
+	// min_wait_ms floor (the DefaultConfig 10 s) can keep the 0.3 s command inline: ignoring
 	// the floor or dropping the request turns this into a running handle.
 	f := newExecAsyncFixtureConfig(t, 20_000, func(c *asyncmgr.Config) {
-		c.DefaultBlockMs = 1
+		c.DefaultWaitMs = 1
 	})
 	out := f.run(t, "s1", `{"code":"sleep 0.3; echo quick","wait_ms":1}`)
 	if out != "{}\nquick\n" {
@@ -151,7 +151,7 @@ func TestExecFinishingWithinBlockMsReturnsInlineAndConsumesTheSignal(t *testing.
 	}
 }
 
-func TestExecOutlastingBlockMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t *testing.T) {
+func TestExecOutlastingWaitMsGivesAHandleDeliveredOnceAndLeavesNothingBehind(t *testing.T) {
 	tmp := useOwnTempDir(t)
 	f := newShortBlockExecFixture(t)
 	baseline := runtime.NumGoroutine()
@@ -274,7 +274,7 @@ func TestExecRefusedCallsRegisterNoHandle(t *testing.T) {
 	}
 }
 
-func TestExecSchemaAndDescriptionOfferBlockMs(t *testing.T) {
+func TestExecSchemaAndDescriptionOfferWaitMs(t *testing.T) {
 	var schema struct {
 		Properties map[string]struct {
 			Minimum *int `json:"minimum"`

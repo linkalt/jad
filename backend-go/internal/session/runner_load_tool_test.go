@@ -184,13 +184,13 @@ func TestImageResizeSeesTheSourceOfALoadToolRunTarget(t *testing.T) {
 func asyncLoadToolCatalog(t *testing.T) (catalog *tools.Catalog, executions func(query string) tools.ExecutionContext) {
 	t.Helper()
 	cfg := asyncmgr.DefaultConfig()
-	cfg.DefaultBlockMs, cfg.MinBlockMs = 20, 0
+	cfg.DefaultWaitMs, cfg.MinWaitMs = 20, 0
 	host, err := native.NewAsyncHost(t.TempDir(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(host.Close)
-	spec := extension.AsyncSpec{Kind: "ext_search", IDPrefix: "xs_", Noun: "Search", DefaultBlockMs: 60_000}
+	spec := extension.AsyncSpec{Kind: "ext_search", IDPrefix: "xs_", Noun: "Search", DefaultWaitMs: 60_000}
 	runner, err := extension.BindAsync(host.ExtensionAsyncHost(), spec)
 	if err != nil {
 		t.Fatal(err)

@@ -16,8 +16,8 @@ import (
 )
 
 var (
-	lazySearchSpec = extension.AsyncSpec{Kind: "ext_search", IDPrefix: "xs_", Noun: "Search", LabelPrefix: "search: ", DefaultBlockMs: 60_000}
-	lazyCrawlSpec  = extension.AsyncSpec{Kind: "ext_crawl", IDPrefix: "xc_", Noun: "Crawl", LabelPrefix: "crawl: ", DefaultBlockMs: 60_000}
+	lazySearchSpec = extension.AsyncSpec{Kind: "ext_search", IDPrefix: "xs_", Noun: "Search", LabelPrefix: "search: ", DefaultWaitMs: 60_000}
+	lazyCrawlSpec  = extension.AsyncSpec{Kind: "ext_crawl", IDPrefix: "xc_", Noun: "Crawl", LabelPrefix: "crawl: ", DefaultWaitMs: 60_000}
 )
 
 const lazyAsyncSchema = `{"type":"object","properties":{"query":{"type":"string"},"queued":{"type":"boolean"},"wait_ms":{"type":"integer"}},"required":["query"],"additionalProperties":false}`
@@ -40,7 +40,7 @@ type asyncLoadFixture struct {
 func newAsyncLoadFixture(t *testing.T) *asyncLoadFixture {
 	t.Helper()
 	cfg := asyncmgr.DefaultConfig()
-	cfg.DefaultBlockMs, cfg.MinBlockMs = 20, 0
+	cfg.DefaultWaitMs, cfg.MinWaitMs = 20, 0
 	host, err := NewAsyncHost(t.TempDir(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -312,7 +312,7 @@ func TestLazyExtensionAsyncRunThatFinishesInTimeReturnsItsResult(t *testing.T) {
 // wait_ms given as a decimal string is read by the tool's own catalog normalizer: it reaches the
 // tool through load_tool, so the call returns the handle at once instead of waiting the tool's
 // default. block_ms, the removed old name, is no alias: the tool's schema refuses it.
-func TestLazyExtensionAsyncRunNormalizesWaitMsAndRefusesBlockMs(t *testing.T) {
+func TestLazyExtensionAsyncRunNormalizesWaitMsAndRefusesTheRemovedBlockArgument(t *testing.T) {
 	f := newAsyncLoadFixture(t)
 	begun := time.Now()
 	out, meta := f.runLoad(t, `{"run":"ext_search","arguments":{"query":"normalized","wait_ms":"0"}}`, lazyOwner)

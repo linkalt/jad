@@ -41,7 +41,7 @@ type remoteSettings struct {
 func (r remoteSettings) allowed(name string) bool { return slices.Contains(r.names, name) }
 
 // executeRemote sends the message to remote:<name>/<session>/<category>/<profile> and follows the
-// run the way a local message is followed: an answer within block_ms, else a handle.
+// run the way a local message is followed: an answer within wait_ms, else a handle.
 func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, reference, message string) (tools.Result, error) {
 	callID := execution.CallID
 	if p.remotes.directory == nil || len(p.remotes.names) == 0 {
@@ -96,7 +96,7 @@ func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[st
 	}
 	owner, canHandle := handleOwner(execution)
 	handled := p.host != nil && canHandle
-	block := p.blockFor(arguments, execution)
+	block := p.waitFor(arguments, execution)
 	plan := &remotePlan{
 		directory: p.remotes.directory,
 		target:    target,

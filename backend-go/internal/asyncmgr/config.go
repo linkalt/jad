@@ -13,13 +13,12 @@ const MaxSSEIDs = 100
 type Config struct {
 	MaxHandles      int64 `json:"max_handles"`
 	MaxHandlesTotal int64 `json:"max_handles_total"`
-	DefaultBlockMs  int64 `json:"default_block_ms"`
-	MaxBlockMs      int64 `json:"max_block_ms"`
-	// MinBlockMs floors an explicit positive block_ms of a start tool; zero disables it and
-	// max_block_ms still wins. It never applies to an omitted block_ms or to wait_ms.
-	MinBlockMs         int64 `json:"min_block_ms"`
-	DefaultWaitMs      int64 `json:"default_wait_ms"`
-	MaxWaitMs          int64 `json:"max_wait_ms"`
+	DefaultWaitMs   int64 `json:"default_wait_ms"`
+	MaxWaitMs       int64 `json:"max_wait_ms"`
+	// MinWaitMs floors an explicit positive wait_ms of a start tool or of the async wait
+	// action; zero disables it and max_wait_ms still wins. It never applies to an omitted
+	// wait_ms (default_wait_ms applies) or to wait_ms 0 (an immediate background start or poll).
+	MinWaitMs          int64 `json:"min_wait_ms"`
 	WaitMaxSignals     int64 `json:"wait_max_signals"`
 	ListDefaultLimit   int64 `json:"list_default_limit"`
 	ListMaxLimit       int64 `json:"list_max_limit"`
@@ -83,8 +82,7 @@ const EntryOverheadBytes = 1024
 func DefaultConfig() Config {
 	return Config{
 		MaxHandles: 16, MaxHandlesTotal: 64,
-		DefaultBlockMs: 10_000, MaxBlockMs: 120_000, MinBlockMs: 10_000,
-		DefaultWaitMs: 120_000, MaxWaitMs: 120_000,
+		DefaultWaitMs: 120_000, MaxWaitMs: 120_000, MinWaitMs: 10_000,
 		WaitMaxSignals: 10, ListDefaultLimit: 10, ListMaxLimit: 50,
 		SummaryMaxBytes: 512, StatusSummaryBytes: 4096, ResponseMaxBytes: 8192,
 		KeepFinished: 200, RetentionDays: 14, UnreadMax: 100, UnreadTTLDays: 7,
@@ -101,7 +99,6 @@ func (c Config) Validate() error {
 		value int64
 	}{
 		{"max_handles", c.MaxHandles}, {"max_handles_total", c.MaxHandlesTotal},
-		{"default_block_ms", c.DefaultBlockMs}, {"max_block_ms", c.MaxBlockMs},
 		{"default_wait_ms", c.DefaultWaitMs}, {"max_wait_ms", c.MaxWaitMs},
 		{"wait_max_signals", c.WaitMaxSignals}, {"list_default_limit", c.ListDefaultLimit},
 		{"list_max_limit", c.ListMaxLimit}, {"summary_max_bytes", c.SummaryMaxBytes},
@@ -115,8 +112,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%s must be at least 1", field.name)
 		}
 	}
-	if c.MinBlockMs < 0 {
-		return fmt.Errorf("min_block_ms must not be negative")
+	if c.MinWaitMs < 0 {
+		return fmt.Errorf("min_wait_ms must not be negative")
 	}
 	if c.RetentionDays < 0 || c.UnreadTTLDays < 0 || c.StopWaitMs < 0 || c.PeerCheckMs < 0 {
 		return fmt.Errorf("retention_days, unread_ttl_days, stop_wait_ms and peer_check_ms must not be negative")
@@ -126,9 +123,6 @@ func (c Config) Validate() error {
 	}
 	if c.SSEMaxIDs < 0 || c.SSEMaxIDs > MaxSSEIDs {
 		return fmt.Errorf("sse_max_ids must be between 0 and %d", MaxSSEIDs)
-	}
-	if c.MaxBlockMs < c.DefaultBlockMs {
-		return fmt.Errorf("max_block_ms must be greater than or equal to default_block_ms")
 	}
 	if c.MaxWaitMs < c.DefaultWaitMs {
 		return fmt.Errorf("max_wait_ms must be greater than or equal to default_wait_ms")

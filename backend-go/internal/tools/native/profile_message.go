@@ -520,7 +520,7 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 	}
 	owner, canHandle := handleOwner(execution)
 	handled := p.host != nil && canHandle
-	block := p.blockFor(arguments, execution)
+	block := p.waitFor(arguments, execution)
 	environment := callerEnvironment(execution)
 	request := ProfileMessageRequest{
 		Blocking:       !handled || block > 0,

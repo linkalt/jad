@@ -104,7 +104,7 @@ func buildSubagentCatalogOn(t *testing.T, host *AsyncHost, settings sessionfs.Na
 // testSessionKey is the session the test helpers call as unless a test names another.
 const testSessionKey = "test"
 
-// newTestAsyncHost is a host over the production async default, min_block_ms included: a
+// newTestAsyncHost is a host over the production async default, min_wait_ms included: a
 // short positive wait_ms is raised to it. Tests that need such a block to expire into a
 // handle use newShortBlockAsyncHost.
 func newTestAsyncHost(t *testing.T) *AsyncHost {

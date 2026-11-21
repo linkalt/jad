@@ -902,25 +902,17 @@ func sortedRows(set map[string]*row) []*row {
 	return rows
 }
 
-// BlockDuration clamps a start tool's block_ms: nil means default_block_ms. An explicit
-// positive value is raised to min_block_ms; zero or less is an immediate background start.
-// max_block_ms always wins, even over min_block_ms.
-func (c Config) BlockDuration(ms *int64) time.Duration {
-	value := c.DefaultBlockMs
-	if ms != nil {
-		value = max(*ms, 0)
-		if value > 0 {
-			value = max(value, c.MinBlockMs)
-		}
-	}
-	return time.Duration(min(value, c.MaxBlockMs)) * time.Millisecond
-}
-
-// WaitDuration clamps the async tool's wait_ms: nil means default_wait_ms.
+// WaitDuration clamps the wait_ms of a start tool or of the async wait action: nil means
+// default_wait_ms (never raised to min_wait_ms); zero or less is an immediate background
+// start or poll; an explicit positive value is raised to min_wait_ms. max_wait_ms always
+// wins, even over min_wait_ms.
 func (c Config) WaitDuration(ms *int64) time.Duration {
 	value := c.DefaultWaitMs
 	if ms != nil {
-		value = min(max(*ms, 0), c.MaxWaitMs)
+		value = max(*ms, 0)
+		if value > 0 {
+			value = max(value, c.MinWaitMs)
+		}
 	}
-	return time.Duration(value) * time.Millisecond
+	return time.Duration(min(value, c.MaxWaitMs)) * time.Millisecond
 }

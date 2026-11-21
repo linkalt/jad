@@ -126,7 +126,7 @@ type ExecutionContext struct {
 	// BatchWaiting says that other calls of the same model response cannot start until this
 	// one returns (the batch runs one call at a time, or has fewer slots than calls). A tool
 	// that would wait long by default, like subagent and profile_message, then waits only
-	// the async default_block_ms, so it does not hold the rest of the response back.
+	// the async default_wait_ms, so it does not hold the rest of the response back.
 	BatchWaiting bool
 	// Dispatcher is the catalog that dispatches this call. The catalog sets it for every call
 	// it runs, so a runner tool (load_tool run) dispatches its target through the catalog the

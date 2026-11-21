@@ -143,7 +143,7 @@ func TestBuildCatalogAcceptsTheFrozenPreP3Manifests(t *testing.T) {
 
 // A definition file whose schema takes block_ms, the removed old name of wait_ms, is refused like
 // any other changed schema: the message names the sample file to copy again.
-func TestBuildCatalogRefusesABlockMsManifest(t *testing.T) {
+func TestBuildCatalogRefusesARemovedBlockArgumentManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, id string
 		schema   json.RawMessage
@@ -232,7 +232,7 @@ func TestBuildCatalogSubstitutesTheEffectiveSettingsIntoDescriptions(t *testing.
 	config.NativeExec.DefaultLang = "python"
 	config.NativeExec.Child.TimeoutMs = 5000
 	async := asyncmgr.DefaultConfig()
-	async.MaxBlockMs = 60000
+	async.MaxWaitMs, async.DefaultWaitMs = 60000, 60000
 	config.NativeAsync = &sessionfs.NativeAsyncSettings{Config: async}
 	catalog, err := BuildCatalogWith(config, CatalogDeps{Messenger: &fakeMessenger{}})
 	if err != nil {
@@ -324,7 +324,7 @@ func TestSandboxedChildReadsTheSubstitutedBaseDescription(t *testing.T) {
 	subagent := subagentSettings(boxed)
 	subagent.StorageDir = t.TempDir()
 	async := asyncmgr.DefaultConfig()
-	async.MaxBlockMs = 45000
+	async.MaxWaitMs, async.DefaultWaitMs = 45000, 45000
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths: []string{smithManifest, sampleManifestPath("native", "async"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
@@ -417,7 +417,7 @@ func requireSubstitutedSubagentSchema(t *testing.T, label string, schema json.Ra
 }
 
 // The subagent schema a nesting child is offered is the substituted one: BuildCatalog passes the
-// session's async max_block_ms into the constructor, which substitutes before the tool keeps the
+// session's async max_wait_ms into the constructor, which substitutes before the tool keeps the
 // copy that child catalogs carry.
 func TestBuildCatalogSubstitutesTheNestedSubagentSchema(t *testing.T) {
 	nester := nestingAgent("nester", "subagent")
@@ -425,7 +425,7 @@ func TestBuildCatalogSubstitutesTheNestedSubagentSchema(t *testing.T) {
 	subagent.MaxDepth = 2
 	subagent.StorageDir = t.TempDir()
 	async := asyncmgr.DefaultConfig()
-	async.MaxBlockMs = 45000
+	async.MaxWaitMs, async.DefaultWaitMs = 45000, 45000
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths: []string{sampleManifestPath("native", "async"), sampleManifestPath("native", "subagent")},
@@ -457,7 +457,7 @@ func TestDirectSubagentToolSubstitutesTheDefaultWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait := formatInt(asyncmgr.DefaultConfig().MaxBlockMs)
+	wait := formatInt(asyncmgr.DefaultConfig().MaxWaitMs)
 	requireSubstitutedSubagentSchema(t, "owner", owner.Definition.InputSchema, wait)
 	requireSubstitutedSubagentSchema(t, "nested", mcp.tool.nestedSelf().Definition.InputSchema, wait)
 }

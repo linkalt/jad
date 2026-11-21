@@ -477,14 +477,14 @@ func TestLSPOwnToolsetMigration(t *testing.T) {
 	}
 }
 
-// min_block_ms is a limit on what the tool may start, so a profile's own toolset cannot set it.
-func TestOwnToolsetRefusesMinBlockMs(t *testing.T) {
+// min_wait_ms is a limit on what the tool may start, so a profile's own toolset cannot set it.
+func TestOwnToolsetRefusesMinWaitMs(t *testing.T) {
 	rule := ownToolsetTools["native"]["async"]
-	if _, tune := rule.keys["min_block_ms"]; tune {
-		t.Error("min_block_ms is tuning")
+	if _, tune := rule.keys["min_wait_ms"]; tune {
+		t.Error("min_wait_ms is tuning")
 	}
-	if rule.refused["min_block_ms"] != refusedToolLimit {
-		t.Errorf("min_block_ms refused as %q, want %q", rule.refused["min_block_ms"], refusedToolLimit)
+	if rule.refused["min_wait_ms"] != refusedToolLimit {
+		t.Errorf("min_wait_ms refused as %q, want %q", rule.refused["min_wait_ms"], refusedToolLimit)
 	}
 }
 

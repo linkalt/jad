@@ -70,12 +70,12 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "subagent",
-		wantErr:   "tools.native.subagent.unknown_setting_key is not supported; supported keys are agents, agents_dir, agents_dir_missing_ok, agents_dir_override, background_writers, changed_files_max, default_block_ms, delete_transcripts, deny_agents, keep_finished, list_max_bytes, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, max_tag_chars, max_tags, model_choice, persist_runs, remote_timeout_ms, remotes, result_max_bytes, sandbox_choice, statecontext, storage_dir, worktree",
+		wantErr:   "tools.native.subagent.unknown_setting_key is not supported; supported keys are agents, agents_dir, agents_dir_missing_ok, agents_dir_override, background_writers, changed_files_max, default_wait_ms, delete_transcripts, deny_agents, keep_finished, list_max_bytes, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, max_tag_chars, max_tags, model_choice, persist_runs, remote_timeout_ms, remotes, result_max_bytes, sandbox_choice, statecontext, storage_dir, worktree",
 	},
 	{
 		namespace: "native",
 		name:      "profile_message",
-		wantErr:   "tools.native.profile_message.unknown_setting_key is not supported; supported keys are busy_wait_ms, context_trigger, default_block_ms, deny, max_chain, max_queued_per_profile, model_choice, remotes, result_max_bytes, sandbox_choice, timeout_ms, wait_controls",
+		wantErr:   "tools.native.profile_message.unknown_setting_key is not supported; supported keys are busy_wait_ms, context_trigger, default_wait_ms, deny, max_chain, max_queued_per_profile, model_choice, remotes, result_max_bytes, sandbox_choice, timeout_ms, wait_controls",
 	},
 	{
 		namespace: "native",
@@ -105,7 +105,7 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "async",
-		wantErr:   "tools.native.async.unknown_setting_key is not supported; supported keys are default_block_ms, default_wait_ms, index_flush_ms, keep_finished, latest_bytes, latest_lines, latest_scan_max_bytes, latest_total_bytes, latest_value_bytes, list_default_limit, list_max_limit, max_block_ms, max_handles, max_handles_total, max_wait_ms, min_block_ms, peer_check_ms, response_max_bytes, retention_days, sse_max_ids, status_summary_max_bytes, stop_wait_ms, summary_max_bytes, unread_max, unread_ttl_days, wait_max_signals, waiting_conversation",
+		wantErr:   "tools.native.async.unknown_setting_key is not supported; supported keys are default_wait_ms, index_flush_ms, keep_finished, latest_bytes, latest_lines, latest_scan_max_bytes, latest_total_bytes, latest_value_bytes, list_default_limit, list_max_limit, max_handles, max_handles_total, max_wait_ms, min_wait_ms, peer_check_ms, response_max_bytes, retention_days, sse_max_ids, status_summary_max_bytes, stop_wait_ms, summary_max_bytes, unread_max, unread_ttl_days, wait_max_signals, waiting_conversation",
 	},
 }
 

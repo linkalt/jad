@@ -50,9 +50,17 @@ func asyncConfig(t *testing.T) sessionfs.SessionConfig {
 	}
 }
 
+// shortWaitConfig is the production async config with the wait floor (min_wait_ms) off, for
+// tests whose deliberately short positive wait_ms must expire as asked.
+func shortWaitConfig() asyncmgr.Config {
+	cfg := asyncmgr.DefaultConfig()
+	cfg.MinWaitMs = 0
+	return cfg
+}
+
 func newAsyncToolFixture(t *testing.T) (tools.Tool, *AsyncHost, *asyncFakeDriver) {
 	t.Helper()
-	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), asyncmgr.DefaultConfig(), nil)
+	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), shortWaitConfig(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,9 +345,37 @@ func TestAsyncToolWaitEndsWhenTheCallIsCancelled(t *testing.T) {
 	}
 }
 
-// TestAsyncToolRefusesBlockMs: block_ms, the removed old name of the wait, is no alias: alone or
+// TestAsyncToolWaitIsFlooredByMinWaitMs: an explicit positive wait_ms of the async wait action is
+// raised to min_wait_ms, wait_ms 0 is still an immediate poll, and the cap wins over the floor.
+func TestAsyncToolWaitIsFlooredByMinWaitMs(t *testing.T) {
+	cfg := asyncmgr.DefaultConfig()
+	cfg.MinWaitMs, cfg.DefaultWaitMs, cfg.MaxWaitMs = 400, 400, 400
+	tool, host := newAsyncToolWithConfig(t, cfg)
+	if err := host.Manager().Register(asyncmgr.Registration{ID: "j", Owner: "s1", Kind: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		wait     string
+		min, max time.Duration
+	}{
+		{"floored", "20", 350 * time.Millisecond, 3 * time.Second},
+		{"zero polls", "0", 0, 200 * time.Millisecond},
+	} {
+		start := time.Now()
+		out, err := execToolText(tool, context.Background(), map[string]any{"action": "wait", "wait_ms": json.Number(tc.wait)}, tools.ExecutionContext{CallID: "c-" + tc.name, SessionKey: "s1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed < tc.min || elapsed > tc.max || !strings.HasPrefix(out, "{\"pending\":1}") {
+			t.Errorf("%s: wait_ms %s took %v (want %v..%v):\n%s", tc.name, tc.wait, elapsed, tc.min, tc.max, out)
+		}
+	}
+}
+
+// TestAsyncToolRefusesTheRemovedBlockArgument: block_ms, the removed old name of the wait, is no alias: alone or
 // beside wait_ms the schema refuses it, and wait_ms ends the wait.
-func TestAsyncToolRefusesBlockMs(t *testing.T) {
+func TestAsyncToolRefusesTheRemovedBlockArgument(t *testing.T) {
 	tool, host, _ := newAsyncToolFixture(t)
 	if err := host.Manager().Register(asyncmgr.Registration{ID: "j", Owner: "s1", Kind: "fake"}); err != nil {
 		t.Fatal(err)
@@ -366,7 +402,7 @@ func TestAsyncToolRefusesBlockMs(t *testing.T) {
 	for _, arguments := range []string{`{"action":"wait","wait_ms":50}`, `{"wait_ms":50}`} {
 		start := time.Now()
 		out := call(arguments)
-		// The default wait is 10 s; the handle never ends, so only wait_ms ends this one.
+		// The default wait is 120 s; the handle never ends, so only wait_ms ends this one.
 		if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.HasPrefix(out, "{\"pending\":1}") {
 			t.Errorf("%s took %v:\n%s", arguments, elapsed, out)
 		}
@@ -596,7 +632,7 @@ func TestAsyncToolPublishMessagesBeforeBlockingWithReadyOrZeroPending(t *testing
 
 func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	// Subcase A: wait_ms: 0 poll NEVER qualifies even when min_wait_ms == 0.
-	cfgZeroMin := asyncmgr.DefaultConfig()
+	cfgZeroMin := shortWaitConfig()
 	cfgZeroMin.WaitingConversation.MinWaitMs = 0
 	toolZero, hostZero := newAsyncToolWithConfig(t, cfgZeroMin)
 	if err := hostZero.Manager().Register(asyncmgr.Registration{ID: "hz", Owner: "s1", Kind: "fake"}); err != nil {
@@ -613,7 +649,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	}
 
 	// Subcase B: effectiveWait < min_wait_ms does not qualify.
-	cfgMin := asyncmgr.DefaultConfig()
+	cfgMin := shortWaitConfig()
 	cfgMin.WaitingConversation.MinWaitMs = 500
 	toolMin, hostMin := newAsyncToolWithConfig(t, cfgMin)
 	if err := hostMin.Manager().Register(asyncmgr.Registration{ID: "hm", Owner: "s1", Kind: "fake"}); err != nil {
@@ -630,7 +666,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	}
 
 	// Subcase C: waiting_conversation.enabled == false does not qualify.
-	cfgDisabled := asyncmgr.DefaultConfig()
+	cfgDisabled := shortWaitConfig()
 	cfgDisabled.WaitingConversation.Enabled = false
 	cfgDisabled.WaitingConversation.MinWaitMs = 10
 	toolDis, hostDis := newAsyncToolWithConfig(t, cfgDisabled)
@@ -662,7 +698,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 	}
 
 	// Subcase E: eligible wait registers StartWait once and settles Finish(false) on timeout.
-	cfgElig := asyncmgr.DefaultConfig()
+	cfgElig := shortWaitConfig()
 	cfgElig.WaitingConversation.MinWaitMs = 20
 	toolElig, hostElig := newAsyncToolWithConfig(t, cfgElig)
 	if err := hostElig.Manager().Register(asyncmgr.Registration{ID: "he", Owner: "s1", Kind: "fake"}); err != nil {
@@ -691,7 +727,7 @@ func TestAsyncToolWaitControlEligibility(t *testing.T) {
 }
 
 func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
-	cfg := asyncmgr.DefaultConfig()
+	cfg := shortWaitConfig()
 	cfg.WaitingConversation.MinWaitMs = 30_000
 	tool, host := newAsyncToolWithConfig(t, cfg)
 	if err := host.Manager().Register(asyncmgr.Registration{ID: "h1", Owner: "s1", Kind: "fake"}); err != nil {
@@ -738,7 +774,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 	}
 
 	// 4. Disabled config STILL never qualifies even when messages != "" and IsConversationActive() == true.
-	cfgDisabled := asyncmgr.DefaultConfig()
+	cfgDisabled := shortWaitConfig()
 	cfgDisabled.WaitingConversation.Enabled = false
 	toolDis, hostDis := newAsyncToolWithConfig(t, cfgDisabled)
 	if err := hostDis.Manager().Register(asyncmgr.Registration{ID: "h2", Owner: "s1", Kind: "fake"}); err != nil {
@@ -759,7 +795,7 @@ func TestAsyncToolWaitControlMultiTurnContinuity(t *testing.T) {
 }
 
 func TestAsyncToolUserReleaseReturnsConversationLatestAndSignals(t *testing.T) {
-	cfg := asyncmgr.DefaultConfig()
+	cfg := shortWaitConfig()
 	cfg.WaitingConversation.MinWaitMs = 100
 	tool, host := newAsyncToolWithConfig(t, cfg, "progress line 1")
 	m := host.Manager()

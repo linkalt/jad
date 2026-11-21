@@ -321,7 +321,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 		_, _ = s.async.Manager().Complete(id, result)
 	}()
 	s.async.Manager().MarkRunning(id)
-	timer := time.NewTimer(s.blockFor(arguments, execution))
+	timer := time.NewTimer(s.waitFor(arguments, execution))
 	defer timer.Stop()
 	select {
 	case <-ended:

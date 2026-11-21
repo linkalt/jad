@@ -187,7 +187,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 	config.NativeExec.DefaultLang = "python"
 	config.NativeExec.Child.TimeoutMs = 5000
 	async := asyncmgr.DefaultConfig()
-	async.MaxBlockMs = 61000
+	async.MaxWaitMs, async.DefaultWaitMs = 61000, 61000
 	config.NativeAsync = &sessionfs.NativeAsyncSettings{Config: async}
 	catalog, err := BuildCatalogWith(config, CatalogDeps{Messenger: &fakeMessenger{}})
 	if err != nil {

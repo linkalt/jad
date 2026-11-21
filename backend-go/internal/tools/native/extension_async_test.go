@@ -314,7 +314,7 @@ func TestExtensionAsyncCapacity(t *testing.T) {
 
 func TestExtensionAsyncBlock(t *testing.T) {
 	cfg := asyncmgr.DefaultConfig()
-	cfg.DefaultBlockMs, cfg.MinBlockMs, cfg.MaxBlockMs = 100, 50, 1000
+	cfg.DefaultWaitMs, cfg.MinWaitMs, cfg.MaxWaitMs = 100, 50, 1000
 	host, err := NewAsyncHost(filepath.Join(t.TempDir(), ".async"), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -337,7 +337,7 @@ func TestExtensionAsyncBlock(t *testing.T) {
 		{"wait capped", 0, extensionWait(9000), false, 1000 * ms},
 	} {
 		spec := testExtensionSpec
-		spec.DefaultBlockMs = tc.spec
+		spec.DefaultWaitMs = tc.spec
 		got := host.extensionBlock(spec, extension.AsyncRequest{WaitMs: tc.wait, Execution: tools.ExecutionContext{BatchWaiting: tc.batching}})
 		if got != tc.want {
 			t.Errorf("%s: block %v, want %v", tc.name, got, tc.want)
@@ -347,9 +347,9 @@ func TestExtensionAsyncBlock(t *testing.T) {
 
 func TestExtensionAsyncBatchWaitingReturnsHandleEarly(t *testing.T) {
 	cfg := asyncmgr.DefaultConfig()
-	cfg.DefaultBlockMs, cfg.MinBlockMs = 20, 0
+	cfg.DefaultWaitMs, cfg.MinWaitMs = 20, 0
 	spec := testExtensionSpec
-	spec.DefaultBlockMs = 60_000
+	spec.DefaultWaitMs = 60_000
 	_, _, runner := newExtensionAsyncFixture(t, cfg, spec)
 	started, release := make(chan struct{}), make(chan struct{})
 	defer close(release)

@@ -24,7 +24,7 @@ var (
 		"grep":        "search with exec (rg, grep)",
 		"glob":        "list files with exec (rg --files, find)",
 		"bash":        "exec runs shell commands (lang bash, its default); move the settings to tools.native.exec",
-		"process":     "exec runs long commands: a call that outlasts block_ms becomes an async handle",
+		"process":     "exec runs long commands: a call that outlasts wait_ms becomes an async handle",
 		"fetch":       "fetch pages with exec (curl, or a helper)",
 		"memory":      "memory was renamed to records; move the settings to tools.native.records and use the name records in tool lists",
 	}

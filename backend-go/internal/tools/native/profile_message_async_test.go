@@ -200,7 +200,7 @@ func (f *profileMessageHandleFixture) asyncCall(t *testing.T, execution tools.Ex
 
 var sessionCaller = tools.ExecutionContext{SessionKey: "s1:main"}
 
-func TestProfileMessageAnsweringWithinBlockMsReturnsTheAnswerAndConsumesTheSignal(t *testing.T) {
+func TestProfileMessageAnsweringWithinWaitMsReturnsTheAnswerAndConsumesTheSignal(t *testing.T) {
 	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	go func() {
 		for f.messenger.started() == 0 {
@@ -217,7 +217,7 @@ func TestProfileMessageAnsweringWithinBlockMsReturnsTheAnswerAndConsumesTheSigna
 	}
 }
 
-func TestProfileMessageOutlastingBlockMsBecomesAHandleTheAsyncToolCollects(t *testing.T) {
+func TestProfileMessageOutlastingWaitMsBecomesAHandleTheAsyncToolCollects(t *testing.T) {
 	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	out := f.send(t, sessionCaller, 0)
 	id := handleIDPattern.FindString(out)

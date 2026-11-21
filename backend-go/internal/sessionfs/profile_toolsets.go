@@ -108,8 +108,8 @@ func transcriptsOwnRule() ownKeyRule {
 // against the tools' key lists.
 var ownToolsetTools = map[string]map[string]ownKeyRule{
 	"native": {
-		"async": ownToolRule([]string{"default_block_ms", "default_wait_ms", "wait_max_signals", "list_default_limit", "list_max_limit", "summary_max_bytes", "status_summary_max_bytes", "response_max_bytes", "latest_bytes", "latest_lines", "latest_value_bytes"},
-			refuseKeys(refusedToolLimit, "max_handles", "max_handles_total", "max_block_ms", "min_block_ms", "max_wait_ms", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "latest_total_bytes", "latest_scan_max_bytes"),
+		"async": ownToolRule([]string{"default_wait_ms", "wait_max_signals", "list_default_limit", "list_max_limit", "summary_max_bytes", "status_summary_max_bytes", "response_max_bytes", "latest_bytes", "latest_lines", "latest_value_bytes"},
+			refuseKeys(refusedToolLimit, "max_handles", "max_handles_total", "max_wait_ms", "min_wait_ms", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "latest_total_bytes", "latest_scan_max_bytes"),
 			refuseKeys(refusedToolEngine, "stop_wait_ms", "sse_max_ids", "index_flush_ms", "peer_check_ms", "waiting_conversation")),
 		"exec": ownToolRule([]string{"timeout_ms", "max_bytes", "max_line_chars", "stdin_max_bytes", "strip_ansi", "arg_max_bytes", "code_max_bytes", "default_lang", "function_max_bytes", "input_max_bytes", "line_aware", "list_header_bytes", "list_max_files", "list_max_results", "result_max_bytes"},
 			append(bashStyleRefused("paths"), refuseKeys(refusedToolCommand, "runners"))...),
@@ -122,10 +122,10 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"read_image":   ownToolRule([]string{"max_image_bytes"}, refuseKeys(refusedToolPath, "paths")),
 		"skill":        ownToolRule([]string{"max_bytes"}),
 		"load_tool":    ownToolRule([]string{"lazy_summary_bytes", "lazy_load_max"}, refuseKeys(refusedToolLazy, "lazy"), refuseKeys(refusedToolLoadToolset, "toolset")),
-		"profile_message": ownToolRule([]string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "default_block_ms"},
+		"profile_message": ownToolRule([]string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "default_wait_ms"},
 			refuseKeys(refusedToolReach, "deny", "context_trigger", "remotes", "model_choice", "sandbox_choice", "wait_controls"),
 			refuseKeys(refusedToolLimit, "max_chain", "max_queued_per_profile")),
-		"subagent": ownToolRule([]string{"result_max_bytes", "list_max_bytes", "changed_files_max", "max_tags", "max_tag_chars", "default_block_ms", "remote_timeout_ms"},
+		"subagent": ownToolRule([]string{"result_max_bytes", "list_max_bytes", "changed_files_max", "max_tags", "max_tag_chars", "default_wait_ms", "remote_timeout_ms"},
 			refuseKeys(refusedToolReach, "agents", "deny_agents", "background_writers", "statecontext", "remotes", "model_choice", "sandbox_choice"),
 			refuseKeys(refusedToolPath, "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "storage_dir", "worktree"),
 			refuseKeys(refusedToolLimit, "max_concurrent", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session")),

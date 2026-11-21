@@ -14,7 +14,7 @@ const maxNativeAsyncValue int64 = 10_000_000
 const maxNativeAsyncDays int64 = 100_000
 
 var nativeAsyncKeys = []string{
-	"max_handles", "max_handles_total", "default_block_ms", "max_block_ms", "min_block_ms", "default_wait_ms", "max_wait_ms",
+	"max_handles", "max_handles_total", "default_wait_ms", "max_wait_ms", "min_wait_ms",
 	"wait_max_signals", "list_default_limit", "list_max_limit", "summary_max_bytes", "status_summary_max_bytes",
 	"response_max_bytes", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "stop_wait_ms", "sse_max_ids", "index_flush_ms",
 	"peer_check_ms",
@@ -64,8 +64,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 	config := asyncmgr.DefaultConfig()
 	targets := map[string]*int64{
 		"max_handles": &config.MaxHandles, "max_handles_total": &config.MaxHandlesTotal,
-		"default_block_ms": &config.DefaultBlockMs, "max_block_ms": &config.MaxBlockMs, "min_block_ms": &config.MinBlockMs,
-		"default_wait_ms": &config.DefaultWaitMs, "max_wait_ms": &config.MaxWaitMs,
+		"default_wait_ms": &config.DefaultWaitMs, "max_wait_ms": &config.MaxWaitMs, "min_wait_ms": &config.MinWaitMs,
 		"wait_max_signals": &config.WaitMaxSignals, "list_default_limit": &config.ListDefaultLimit,
 		"list_max_limit": &config.ListMaxLimit, "summary_max_bytes": &config.SummaryMaxBytes,
 		"status_summary_max_bytes": &config.StatusSummaryBytes, "response_max_bytes": &config.ResponseMaxBytes,
@@ -83,7 +82,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 			continue
 		}
 		minimum := int64(1)
-		if key == "min_block_ms" || key == "retention_days" || key == "unread_ttl_days" || key == "stop_wait_ms" || key == "sse_max_ids" || key == "index_flush_ms" || key == "peer_check_ms" {
+		if key == "min_wait_ms" || key == "retention_days" || key == "unread_ttl_days" || key == "stop_wait_ms" || key == "sse_max_ids" || key == "index_flush_ms" || key == "peer_check_ms" {
 			minimum = 0
 		}
 		maximum := maxNativeAsyncValue
@@ -97,7 +96,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 			return nil, err
 		}
 	}
-	minWaitSet := false
+	wcMinWaitSet := false
 	if wcRaw, exists := fields["waiting_conversation"]; exists && strings.TrimSpace(string(wcRaw)) != "null" {
 		wcSection := section + ".waiting_conversation"
 		wcFields, err := decodeConfigObject(wcRaw, settingPath+": "+wcSection)
@@ -117,7 +116,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 			return nil, err
 		}
 		if minRaw, ok := wcFields["min_wait_ms"]; ok && strings.TrimSpace(string(minRaw)) != "null" {
-			minWaitSet = true
+			wcMinWaitSet = true
 		}
 		if config.WaitingConversation.MinWaitMs, err = configuredInteger(wcFields, "min_wait_ms", config.WaitingConversation.MinWaitMs, 0, maxToolTimeoutMs, settingPath, wcSection); err != nil {
 			return nil, err
@@ -131,7 +130,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 	if err := config.Validate(); err != nil {
 		return nil, configError("%s: %s: %v", settingPath, section, err)
 	}
-	if minWaitSet && config.WaitingConversation.Enabled && config.WaitingConversation.MinWaitMs > config.MaxWaitMs {
+	if wcMinWaitSet && config.WaitingConversation.Enabled && config.WaitingConversation.MinWaitMs > config.MaxWaitMs {
 		return nil, configError("%s: %s.waiting_conversation.min_wait_ms (%d) must not exceed max_wait_ms (%d) while enabled", settingPath, section, config.WaitingConversation.MinWaitMs, config.MaxWaitMs)
 	}
 	return &NativeAsyncSettings{Config: config}, nil

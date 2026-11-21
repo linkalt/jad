@@ -15,11 +15,11 @@ const (
 	maxNativeProfileMessageMaxQueued          int64 = 256
 )
 
-// DefaultNativeAgentBlockMs is the default_block_ms of subagent and profile_message: a model
+// DefaultNativeAgentWaitMs is the default_wait_ms of subagent and profile_message: a model
 // run usually takes longer than a shell command, so these calls wait longer for the answer
-// than tools.native.async default_block_ms (which the other start tools use) before they
+// than tools.native.async default_wait_ms (which the other start tools use) before they
 // hand back an id to collect with async.
-const DefaultNativeAgentBlockMs int64 = 120_000
+const DefaultNativeAgentWaitMs int64 = 120_000
 
 // DefaultProfileMessageMaxChain is the longest chain of profiles a message may travel
 // through when max_chain is not set: the caller and one profile it reaches.
@@ -28,19 +28,19 @@ const DefaultProfileMessageMaxChain = 2
 // nativeProfileMessageKeys are the keys the section knows. deny_profiles and sessions (the
 // removed v1 keys) are refused before this list is looked at, so that they get their replacement
 // hint, not a generic unknown key.
-var nativeProfileMessageKeys = []string{"deny", "timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "remotes", "default_block_ms", "model_choice", "sandbox_choice", "wait_controls"}
+var nativeProfileMessageKeys = []string{"deny", "timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "remotes", "default_wait_ms", "model_choice", "sandbox_choice", "wait_controls"}
 
 // NativeProfileMessageSettings holds the settings of native.profile_message. A nil
 // pointer in SessionConfig means the tool is not configured.
 type NativeProfileMessageSettings struct {
 	// TimeoutMs bounds the whole call, the time queued behind a busy target included.
 	TimeoutMs int
-	// DefaultBlockMs is how long a call that sends no block_ms waits for the answer before
-	// it returns an id, clamped to tools.native.async max_block_ms. Zero (settings built in
-	// code) means the async default_block_ms.
+	// DefaultWaitMs is how long a call that sends no wait_ms waits for the answer before
+	// it returns an id, clamped to tools.native.async max_wait_ms. Zero (settings built in
+	// code) means the async default_wait_ms.
 	// A call that later calls of its response wait behind (ExecutionContext.BatchWaiting) waits
-	// the async default_block_ms instead.
-	DefaultBlockMs int64
+	// the async default_wait_ms instead.
+	DefaultWaitMs int64
 	// BusyWaitMs is the longest a call may stay queued behind a busy target before it fails
 	// with profile_busy; 0 (default) sets no limit of its own, so TimeoutMs bounds the wait.
 	BusyWaitMs int
@@ -168,7 +168,7 @@ func normalizeNativeProfileMessageSettings(setting map[string]json.RawMessage, s
 	if busyWaitMS > timeoutMS {
 		return nil, configError("%s: %s.busy_wait_ms must not exceed timeout_ms", settingPath, section)
 	}
-	defaultBlockMS, err := configuredInteger(fields, "default_block_ms", DefaultNativeAgentBlockMs, 1, maxToolTimeoutMs, settingPath, section)
+	defaultWaitMS, err := configuredInteger(fields, "default_wait_ms", DefaultNativeAgentWaitMs, 1, maxToolTimeoutMs, settingPath, section)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func normalizeNativeProfileMessageSettings(setting map[string]json.RawMessage, s
 	if err != nil {
 		return nil, err
 	}
-	return &NativeProfileMessageSettings{Caller: caller, Deny: deny, ModelChoice: modelChoice, WaitControls: waitControls, SandboxChoice: sandboxChoice, Remotes: remotes, TimeoutMs: int(timeoutMS), DefaultBlockMs: defaultBlockMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
+	return &NativeProfileMessageSettings{Caller: caller, Deny: deny, ModelChoice: modelChoice, WaitControls: waitControls, SandboxChoice: sandboxChoice, Remotes: remotes, TimeoutMs: int(timeoutMS), DefaultWaitMs: defaultWaitMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
 }
 
 // ProfileMessageTargets returns the session's profiles other than the caller's own, in session

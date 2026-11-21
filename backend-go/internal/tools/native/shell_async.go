@@ -263,10 +263,10 @@ func shellStopBound(settings sessionfs.NativeBashSettings) time.Duration {
 	return time.Duration(settings.KillGraceMs)*time.Millisecond + deadline + drain
 }
 
-// startShellAsync runs the child as a handle of the async manager and blocks up to blockMs
+// startShellAsync runs the child as a handle of the async manager and blocks up to waitMs
 // for it. run gets a context of its own: only a stop, the child's timeout or the end of the
 // server ends it, never the end of the call.
-func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, stopBound time.Duration, execution tools.ExecutionContext, label string, blockMs *int64, run func(context.Context) shellRunResult) (tools.Result, error) {
+func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, stopBound time.Duration, execution tools.ExecutionContext, label string, waitMs *int64, run func(context.Context) shellRunResult) (tools.Result, error) {
 	owner, _ := handleOwner(execution)
 	random := make([]byte, 4)
 	if _, err := rand.Read(random); err != nil {
@@ -336,7 +336,7 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 		host.dropShellRun(id)
 	}()
 
-	timer := time.NewTimer(host.Config().BlockDuration(blockMs))
+	timer := time.NewTimer(host.Config().WaitDuration(waitMs))
 	defer timer.Stop()
 	select {
 	case <-handle.done:

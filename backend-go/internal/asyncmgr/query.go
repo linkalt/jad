@@ -335,7 +335,7 @@ func (m *Manager) awaitAllTerminal(ctx context.Context, ids []string) {
 }
 
 // MarkRead consumes the unread signal of a handle whose result the caller already
-// returned to the model (a start tool that finished within block_ms), so a later wait
+// returned to the model (a start tool that finished within wait_ms), so a later wait
 // does not deliver it again. An unknown id, another owner's handle or a read one is a no-op.
 func (m *Manager) MarkRead(owner, id string) {
 	m.mu.Lock()

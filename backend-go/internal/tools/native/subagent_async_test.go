@@ -271,8 +271,8 @@ func TestSubagentAsyncSummaryIsNotPushedPastTheResultLimit(t *testing.T) {
 	}
 }
 
-func TestSubagentBlockForWithoutAnAsyncHostIsZero(t *testing.T) {
-	if got := (&subagentTool{}).blockFor(map[string]any{"wait_ms": int64(5)}, tools.ExecutionContext{}); got != 0 {
-		t.Fatalf("blockFor without a host = %v, want 0", got)
+func TestSubagentWaitForWithoutAnAsyncHostIsZero(t *testing.T) {
+	if got := (&subagentTool{}).waitFor(map[string]any{"wait_ms": int64(5)}, tools.ExecutionContext{}); got != 0 {
+		t.Fatalf("waitFor without a host = %v, want 0", got)
 	}
 }

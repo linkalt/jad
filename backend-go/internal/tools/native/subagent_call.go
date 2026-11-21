@@ -329,7 +329,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// end stops the wait, never the run.
 	wait := -time.Millisecond
 	if handle != nil {
-		wait = s.blockFor(arguments, execution)
+		wait = s.waitFor(arguments, execution)
 	}
 	return s.await(ctx, callID, run, wait, handle == nil)
 }
@@ -400,13 +400,13 @@ func handleOwner(execution tools.ExecutionContext) (string, bool) {
 	return execution.SessionKey, execution.SessionKey != ""
 }
 
-// blockFor is the block the call asked for, or the tool's default_block_ms, within the async
+// waitFor is the block the call asked for, or the tool's default_wait_ms, within the async
 // policy cap.
-func (s *subagentTool) blockFor(arguments map[string]any, execution tools.ExecutionContext) time.Duration {
+func (s *subagentTool) waitFor(arguments map[string]any, execution tools.ExecutionContext) time.Duration {
 	if s.async == nil {
 		return 0
 	}
-	return agentBlock(s.async.Config(), arguments, s.settings.DefaultBlockMs, execution.BatchWaiting)
+	return agentWait(s.async.Config(), arguments, s.settings.DefaultWaitMs, execution.BatchWaiting)
 }
 
 // waitArgument is the wait a start call asked for: wait_ms. Nil when it is not a safe integer.
@@ -417,19 +417,19 @@ func waitArgument(arguments map[string]any) *int64 {
 	return nil
 }
 
-// agentBlock is the block of a subagent or profile_message call: the call's wait_ms (an
-// explicit positive one is raised to min_block_ms), else the tool's own default (zero: the
-// async default_block_ms, never floored), clamped to max_block_ms. A call that other calls of
+// agentWait is the block of a subagent or profile_message call: the call's wait_ms (an
+// explicit positive one is raised to min_wait_ms), else the tool's own default (zero: the
+// async default_wait_ms, never floored), clamped to max_wait_ms. A call that other calls of
 // its response wait behind (batchWaiting) and that names no wait_ms takes the async
-// default_block_ms instead of the tool's own, so the long default does not delay them.
-func agentBlock(config asyncmgr.Config, arguments map[string]any, toolDefault int64, batchWaiting bool) time.Duration {
+// default_wait_ms instead of the tool's own, so the long default does not delay them.
+func agentWait(config asyncmgr.Config, arguments map[string]any, toolDefault int64, batchWaiting bool) time.Duration {
 	if value := waitArgument(arguments); value != nil {
-		return config.BlockDuration(value)
+		return config.WaitDuration(value)
 	}
 	if toolDefault > 0 && !batchWaiting {
-		config.DefaultBlockMs = toolDefault
+		config.DefaultWaitMs = toolDefault
 	}
-	return config.BlockDuration(nil)
+	return config.WaitDuration(nil)
 }
 
 // await waits for a run to end, for at most wait (a negative wait has no limit), and

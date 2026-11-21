@@ -469,9 +469,9 @@ func newSubagentToolDescribed(settings sessionfs.NativeSubagentSettings, parentT
 func newSubagentToolWithParams(settings sessionfs.NativeSubagentSettings, parentTools []tools.Tool, descriptions map[string]string, toolsets map[string]subagentToolset, launcher SubagentLauncher, mcp *SubagentMCP, manager *SubagentManager, host *AsyncHost, remotes *remote.Directory, schemaParams map[string]string) (tools.Tool, error) {
 	rawSchema := optionalPropertiesSchema(subagentInputSchema, []optionalProperty{{subagentModelProperty, settings.ModelChoice}, {subagentSandboxProperty, settings.SandboxChoice != nil}})
 	if schemaParams == nil {
-		wait := asyncmgr.DefaultConfig().MaxBlockMs
-		if host != nil && host.Manager() != nil && host.Config().MaxBlockMs > 0 {
-			wait = host.Config().MaxBlockMs
+		wait := asyncmgr.DefaultConfig().MaxWaitMs
+		if host != nil && host.Manager() != nil && host.Config().MaxWaitMs > 0 {
+			wait = host.Config().MaxWaitMs
 		}
 		schemaParams = map[string]string{"max_wait_ms": formatInt(wait)}
 	}

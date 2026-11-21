@@ -93,9 +93,9 @@ func descriptionParamsFor(config sessionfs.SessionConfig, toolID string) map[str
 		}
 		return map[string]string{"default_turns": formatInt(defaultTurns), "max_turns": formatInt(maxTurns)}
 	case subagentToolID, profileMessageToolID, toolSmithToolID:
-		wait := asyncmgr.DefaultConfig().MaxBlockMs
-		if config.NativeAsync != nil && config.NativeAsync.Config.MaxBlockMs > 0 {
-			wait = config.NativeAsync.Config.MaxBlockMs
+		wait := asyncmgr.DefaultConfig().MaxWaitMs
+		if config.NativeAsync != nil && config.NativeAsync.Config.MaxWaitMs > 0 {
+			wait = config.NativeAsync.Config.MaxWaitMs
 		}
 		return map[string]string{"max_wait_ms": formatInt(wait)}
 	}

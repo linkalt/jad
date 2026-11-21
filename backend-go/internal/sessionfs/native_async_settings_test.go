@@ -41,11 +41,11 @@ func TestNativeAsyncSettingsEmptyObjectUsesDefaults(t *testing.T) {
 }
 
 func TestNativeAsyncSettingsEveryKeyOverridesAndNullKeepsDefault(t *testing.T) {
-	settings, err := normalizeAsync(t, `{"native":{"async":{"max_handles":3,"max_handles_total":9,"default_block_ms":5,"max_block_ms":50,"min_block_ms":7,"default_wait_ms":6,"max_wait_ms":60,"wait_max_signals":4,"list_default_limit":5,"list_max_limit":25,"summary_max_bytes":100,"status_summary_max_bytes":200,"response_max_bytes":4000,"keep_finished":7,"retention_days":0,"unread_max":8,"unread_ttl_days":0,"stop_wait_ms":0,"sse_max_ids":4,"index_flush_ms":0,"peer_check_ms":0,"waiting_conversation":{"enabled":false,"min_wait_ms":10}}}}`)
+	settings, err := normalizeAsync(t, `{"native":{"async":{"max_handles":3,"max_handles_total":9,"default_wait_ms":6,"max_wait_ms":60,"min_wait_ms":7,"wait_max_signals":4,"list_default_limit":5,"list_max_limit":25,"summary_max_bytes":100,"status_summary_max_bytes":200,"response_max_bytes":4000,"keep_finished":7,"retention_days":0,"unread_max":8,"unread_ttl_days":0,"stop_wait_ms":0,"sse_max_ids":4,"index_flush_ms":0,"peer_check_ms":0,"waiting_conversation":{"enabled":false,"min_wait_ms":10}}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := asyncmgr.Config{MaxHandles: 3, MaxHandlesTotal: 9, DefaultBlockMs: 5, MaxBlockMs: 50, MinBlockMs: 7, DefaultWaitMs: 6, MaxWaitMs: 60,
+	want := asyncmgr.Config{MaxHandles: 3, MaxHandlesTotal: 9, DefaultWaitMs: 6, MaxWaitMs: 60, MinWaitMs: 7,
 		WaitMaxSignals: 4, ListDefaultLimit: 5, ListMaxLimit: 25, SummaryMaxBytes: 100, StatusSummaryBytes: 200, ResponseMaxBytes: 4000,
 		KeepFinished: 7, RetentionDays: 0, UnreadMax: 8, UnreadTTLDays: 0, StopWaitMs: 0, SSEMaxIDs: 4,
 		LatestBytes: 500, LatestLines: 3, LatestTotalBytes: 2000, LatestValueBytes: 80, LatestScanMaxBytes: 8 << 20,
@@ -59,19 +59,21 @@ func TestNativeAsyncSettingsEveryKeyOverridesAndNullKeepsDefault(t *testing.T) {
 	}
 }
 
-func TestNativeAsyncMinBlockMsSetting(t *testing.T) {
-	if got := asyncmgr.DefaultConfig().MinBlockMs; got != 10_000 {
-		t.Fatalf("default min_block_ms = %d, want 10000", got)
+func TestNativeAsyncMinWaitMsSetting(t *testing.T) {
+	if got := asyncmgr.DefaultConfig().MinWaitMs; got != 10_000 {
+		t.Fatalf("default min_wait_ms = %d, want 10000", got)
 	}
 	ok := map[string]int64{
-		`{}`:                    10_000,
-		`{"min_block_ms":null}`: 10_000,
-		`{"min_block_ms":0}`:    0,
-		`{"min_block_ms":250}`:  250,
-		`{"min_block_ms":21600000,"max_block_ms":21600000}`: 21_600_000,
+		`{}`:                   10_000,
+		`{"min_wait_ms":null}`: 10_000,
+		`{"min_wait_ms":0}`:    0,
+		`{"min_wait_ms":250}`:  250,
+		`{"min_wait_ms":21600000,"max_wait_ms":21600000}`: 21_600_000,
 		// A cap that was valid before the floor existed still loads; the cap wins at run time.
-		`{"default_block_ms":1000,"max_block_ms":5000}`: 10_000,
-		`{"default_block_ms":1,"max_block_ms":1}`:       10_000,
+		`{"default_wait_ms":1000,"max_wait_ms":5000}`: 10_000,
+		`{"default_wait_ms":1,"max_wait_ms":1}`:       10_000,
+		// The nested waiting_conversation floor is a separate setting.
+		`{"waiting_conversation":{"min_wait_ms":20}}`: 10_000,
 	}
 	for body, want := range ok {
 		settings, err := normalizeAsync(t, `{"native":{"async":`+body+`}}`)
@@ -79,24 +81,42 @@ func TestNativeAsyncMinBlockMsSetting(t *testing.T) {
 			t.Errorf("%s: %v", body, err)
 			continue
 		}
-		if settings.Config.MinBlockMs != want {
-			t.Errorf("%s: min_block_ms = %d, want %d", body, settings.Config.MinBlockMs, want)
+		if settings.Config.MinWaitMs != want {
+			t.Errorf("%s: min_wait_ms = %d, want %d", body, settings.Config.MinWaitMs, want)
 		}
 	}
-	for _, body := range []string{`{"min_block_ms":-1}`, `{"min_block_ms":1.5}`, `{"min_block_ms":"10"}`, `{"min_block_ms":21600001}`} {
+	nested, err := normalizeAsync(t, `{"native":{"async":{"min_wait_ms":5,"waiting_conversation":{"min_wait_ms":20}}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nested.Config.MinWaitMs != 5 || nested.Config.WaitingConversation.MinWaitMs != 20 {
+		t.Errorf("min_wait_ms %d, waiting_conversation.min_wait_ms %d, want 5 and 20", nested.Config.MinWaitMs, nested.Config.WaitingConversation.MinWaitMs)
+	}
+	for _, body := range []string{`{"min_wait_ms":-1}`, `{"min_wait_ms":1.5}`, `{"min_wait_ms":"10"}`, `{"min_wait_ms":21600001}`} {
 		if _, err := normalizeAsync(t, `{"native":{"async":`+body+`}}`); err == nil {
 			t.Errorf("accepted %s", body)
 		}
 	}
 	// A floor above the cap is valid and the cap wins.
-	settings, err := normalizeAsync(t, `{"native":{"async":{"default_block_ms":1000,"max_block_ms":5000}}}`)
+	settings, err := normalizeAsync(t, `{"native":{"async":{"default_wait_ms":1000,"max_wait_ms":5000}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := settings.Config
 	explicit := int64(1000)
-	if got := cfg.BlockDuration(&explicit); got != 5*time.Second {
+	if got := cfg.WaitDuration(&explicit); got != 5*time.Second {
 		t.Errorf("explicit 1000 ms under cap 5000 = %v, want 5s", got)
+	}
+}
+
+// TestNativeAsyncSettingsRefusesTheRemovedBlockKeys: the *_block_ms keys were replaced by
+// default_wait_ms, max_wait_ms and min_wait_ms; they are refused as unknown keys.
+func TestNativeAsyncSettingsRefusesTheRemovedBlockKeys(t *testing.T) {
+	for _, key := range []string{"default_block_ms", "max_block_ms", "min_block_ms"} {
+		_, err := normalizeAsync(t, `{"native":{"async":{"`+key+`":1000}}}`)
+		if err == nil || !strings.Contains(err.Error(), key+" is not supported") {
+			t.Errorf("%s: err = %v, want an unsupported-key refusal", key, err)
+		}
 	}
 }
 
@@ -111,7 +131,6 @@ func TestNativeAsyncSettingsRejectsBadInput(t *testing.T) {
 		"retention too long":  `{"native":{"async":{"retention_days":100001}}}`,
 		"unread ttl too long": `{"native":{"async":{"unread_ttl_days":100001}}}`,
 		"wait order":          `{"native":{"async":{"default_wait_ms":500,"max_wait_ms":100}}}`,
-		"block order":         `{"native":{"async":{"default_block_ms":500,"max_block_ms":100}}}`,
 		"budget too small":    `{"native":{"async":{"response_max_bytes":600}}}`,
 		"unread below wait":   `{"native":{"async":{"unread_max":2}}}`,
 		"flush negative":      `{"native":{"async":{"index_flush_ms":-1}}}`,

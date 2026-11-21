@@ -262,13 +262,13 @@ func extensionAsyncResult(outcome extension.AsyncOutcome, stored, stopReason str
 }
 
 // extensionBlock is how long a start blocks: the request's wait, else the spec's default, which a
-// call other calls of its response wait behind replaces by async default_block_ms (agentBlock).
+// call other calls of its response wait behind replaces by async default_wait_ms (agentWait).
 func (h *AsyncHost) extensionBlock(spec extension.AsyncSpec, req extension.AsyncRequest) time.Duration {
 	var arguments map[string]any
 	if req.WaitMs != nil {
 		arguments = map[string]any{"wait_ms": *req.WaitMs}
 	}
-	return agentBlock(h.Config(), arguments, spec.DefaultBlockMs, req.Execution.BatchWaiting)
+	return agentWait(h.Config(), arguments, spec.DefaultWaitMs, req.Execution.BatchWaiting)
 }
 
 // adoptExtensionRun records a run before its goroutine starts, so Close sees every run it has to

@@ -186,7 +186,7 @@ func TestToolSmithSchemaHasNoListObject(t *testing.T) {
 	}
 }
 
-func TestToolSmithRunWithinBlockMsReturnsTheResultAndConsumesTheSignal(t *testing.T) {
+func TestToolSmithRunWithinWaitMsReturnsTheResultAndConsumesTheSignal(t *testing.T) {
 	f := newToolSmithAsyncFixtureV2(t, `echo quick > "$EXEC_RESULT"`)
 	out := f.run(t, "s1", `{"code":"return 1;","wait_ms":5000}`)
 	if out != "{}\n[result]\nquick" {
@@ -202,7 +202,7 @@ func TestToolSmithRunWithinBlockMsReturnsTheResultAndConsumesTheSignal(t *testin
 	}
 }
 
-func TestToolSmithEndToEndBlockMsHandleWaitOnceStopAndNoGoroutineLeak(t *testing.T) {
+func TestToolSmithEndToEndWaitMsHandleWaitOnceStopAndNoGoroutineLeak(t *testing.T) {
 	tmp := useOwnTempDir(t)
 	f := newShortBlockToolSmithFixtureV2(t, `sleep 1; echo slow-answer > "$EXEC_RESULT"`)
 	baseline := runtime.NumGoroutine()

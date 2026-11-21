@@ -48,7 +48,7 @@ const (
 )
 
 var (
-	nativeSubagentKeys = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "statecontext", "remotes", "remote_timeout_ms", "default_block_ms", "worktree", "model_choice", "sandbox_choice"}
+	nativeSubagentKeys = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "statecontext", "remotes", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
 	// defaultNativeSubagentStateNames are the runs a model may still be waiting for.
 	defaultNativeSubagentStateNames = []string{"queued", "running"}
 	allowedNativeSubagentStates     = map[string]struct{}{
@@ -82,12 +82,12 @@ type NativeSubagentSettings struct {
 	// RemoteTimeoutMs bounds a remote sub-agent run from the local side: past it the run is
 	// stopped on the remote and ends as timed_out.
 	RemoteTimeoutMs int64
-	// DefaultBlockMs is how long a call that sends no block_ms waits for the answer before
-	// it returns a run id, clamped to tools.native.async max_block_ms. Zero (settings built
-	// in code) means the async default_block_ms.
+	// DefaultWaitMs is how long a call that sends no wait_ms waits for the answer before
+	// it returns a run id, clamped to tools.native.async max_wait_ms. Zero (settings built
+	// in code) means the async default_wait_ms.
 	// A call that later calls of its response wait behind (ExecutionContext.BatchWaiting) waits
-	// the async default_block_ms instead.
-	DefaultBlockMs int64
+	// the async default_wait_ms instead.
+	DefaultWaitMs int64
 	// MaxConcurrent is the most children that run at once. Children outlive a call, so
 	// the limit counts every child of the same storage directory, across runs; the
 	// session that first uses the directory sets it.
@@ -105,7 +105,7 @@ type NativeSubagentSettings struct {
 	MaxTags     int64
 	MaxTagChars int64
 	// BackgroundWriters lets an agent that can change files run as an async handle (it
-	// honours block_ms). Off by default: a writer then runs to its end, as before.
+	// honours wait_ms). Off by default: a writer then runs to its end, as before.
 	BackgroundWriters bool
 	// MaxBackgroundWriters is the most writer runs one session may have going as handles
 	// at once; a writer started beyond it runs to its end instead. Zero, only possible in
@@ -365,7 +365,7 @@ func normalizeNativeSubagentSettings(setting map[string]json.RawMessage, setting
 	if settings.RemoteTimeoutMs, err = configuredInteger(fields, "remote_timeout_ms", defaultNativeSubagentTimeoutMS, 1000, maxNativeSubagentTimeoutMS, settingPath, section); err != nil {
 		return nil, err
 	}
-	if settings.DefaultBlockMs, err = configuredInteger(fields, "default_block_ms", DefaultNativeAgentBlockMs, 1, maxToolTimeoutMs, settingPath, section); err != nil {
+	if settings.DefaultWaitMs, err = configuredInteger(fields, "default_wait_ms", DefaultNativeAgentWaitMs, 1, maxToolTimeoutMs, settingPath, section); err != nil {
 		return nil, err
 	}
 	if settings.MaxConcurrent, err = configuredInteger(fields, "max_concurrent", defaultNativeSubagentMaxConcurrent, 1, maxNativeSubagentConcurrent, settingPath, section); err != nil {

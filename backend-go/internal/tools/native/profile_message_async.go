@@ -116,11 +116,11 @@ func (h *AsyncHost) dropProfileMessageRun(id string) {
 	delete(h.profileMessages, id)
 }
 
-func (p *profileMessageTool) blockFor(arguments map[string]any, execution tools.ExecutionContext) time.Duration {
+func (p *profileMessageTool) waitFor(arguments map[string]any, execution tools.ExecutionContext) time.Duration {
 	if p.host == nil {
 		return 0
 	}
-	return agentBlock(p.host.Config(), arguments, p.settings.DefaultBlockMs, execution.BatchWaiting)
+	return agentWait(p.host.Config(), arguments, p.settings.DefaultWaitMs, execution.BatchWaiting)
 }
 
 // beginProfileMessageWaits marks the owner's run as blocked on the profile_message handles
@@ -153,7 +153,7 @@ func (h *AsyncHost) beginProfileMessageWaits(owner string, ids []string) func() 
 	}
 }
 
-// runHandle sends the message as a handle of the async manager and blocks up to block_ms
+// runHandle sends the message as a handle of the async manager and blocks up to wait_ms
 // for its end. The handle outlives the call: the call ending stops the wait, never the
 // message.
 func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, message, owner string, plan ProfileMessagePlan, block time.Duration) (tools.Result, error) {

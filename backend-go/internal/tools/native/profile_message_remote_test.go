@@ -309,7 +309,7 @@ const remoteTarget = "remote:peer/main/review/reviewer"
 
 var remoteCaller = tools.ExecutionContext{SessionKey: "s1:main"}
 
-func TestRemoteProfileMessageAnswersWithinBlockMs(t *testing.T) {
+func TestRemoteProfileMessageAnswersWithinWaitMs(t *testing.T) {
 	f := newRemoteMessageFixtureV2(t, peerGrant, nil)
 	go func() { f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "looks fine"}) }()
 	out := f.send(t, remoteTarget, 5000, remoteCaller)

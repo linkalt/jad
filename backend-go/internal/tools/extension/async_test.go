@@ -28,7 +28,7 @@ func TestAsyncSpecValidate(t *testing.T) {
 		"prefix too long":   func(s *AsyncSpec) { s.IDPrefix = strings.Repeat("a", 57) },
 		"results dir path":  func(s *AsyncSpec) { s.ResultsDir = "a/b" },
 		"results dir dots":  func(s *AsyncSpec) { s.ResultsDir = ".." },
-		"negative block":    func(s *AsyncSpec) { s.DefaultBlockMs = -1 },
+		"negative block":    func(s *AsyncSpec) { s.DefaultWaitMs = -1 },
 		"negative stop":     func(s *AsyncSpec) { s.StopBound = -1 },
 		"prefix leading _":  func(s *AsyncSpec) { s.IDPrefix = "_x" },
 		"kind with a space": func(s *AsyncSpec) { s.Kind = "a b" },

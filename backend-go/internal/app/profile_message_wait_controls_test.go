@@ -455,14 +455,15 @@ func TestProfileMessageDelegatedWaitControlsEndToEnd(t *testing.T) {
 		masterPMConfig string
 		execAsyncCfg   string
 	}{
-		// min_wait_ms: 100 and wait_ms: 300 satisfy waiting_conversation rules so only the
+		// min_wait_ms: 0 keeps the 300 ms wait_ms from being raised to the async floor, and
+		// waiting_conversation.min_wait_ms: 100 with wait_ms: 300 satisfy waiting_conversation rules so only the
 		// caller's wait_controls flag keeps controls off; if the gate ignores the flag,
 		// wait_controls with can_stop=true would be emitted immediately.
-		{name: "disabled_absent", masterPMConfig: `{}`, execAsyncCfg: `{"waiting_conversation":{"enabled":true,"min_wait_ms":100}}`},
-		{name: "disabled_false", masterPMConfig: `{"wait_controls":false}`, execAsyncCfg: `{"waiting_conversation":{"enabled":true,"min_wait_ms":100}}`},
+		{name: "disabled_absent", masterPMConfig: `{}`, execAsyncCfg: `{"min_wait_ms":0,"waiting_conversation":{"enabled":true,"min_wait_ms":100}}`},
+		{name: "disabled_false", masterPMConfig: `{"wait_controls":false}`, execAsyncCfg: `{"min_wait_ms":0,"waiting_conversation":{"enabled":true,"min_wait_ms":100}}`},
 		// Target veto (D4): even with caller wait_controls on, the target's own
 		// waiting_conversation.enabled=false prevents wait_controls from showing.
-		{name: "target_veto_disabled", masterPMConfig: `{"wait_controls":true}`, execAsyncCfg: `{"waiting_conversation":{"enabled":false,"min_wait_ms":100}}`},
+		{name: "target_veto_disabled", masterPMConfig: `{"wait_controls":true}`, execAsyncCfg: `{"min_wait_ms":0,"waiting_conversation":{"enabled":false,"min_wait_ms":100}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, stopFile := setupDelegatedWaitFixture(t, tc.masterPMConfig, tc.execAsyncCfg)

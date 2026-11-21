@@ -23,7 +23,7 @@ func TestDefaultConfigIsValid(t *testing.T) {
 func TestConfigValidateRejectsBadBounds(t *testing.T) {
 	cases := map[string]func(*Config){
 		"zero handles":                      func(c *Config) { c.MaxHandles = 0 },
-		"block order":                       func(c *Config) { c.MaxBlockMs = c.DefaultBlockMs - 1 },
+		"negative min_wait_ms":              func(c *Config) { c.MinWaitMs = -1 },
 		"wait order":                        func(c *Config) { c.MaxWaitMs = c.DefaultWaitMs - 1 },
 		"list order":                        func(c *Config) { c.ListMaxLimit = c.ListDefaultLimit - 1 },
 		"status below entry":                func(c *Config) { c.StatusSummaryBytes = c.SummaryMaxBytes - 1 },
@@ -41,20 +41,17 @@ func TestConfigValidateRejectsBadBounds(t *testing.T) {
 	}
 }
 
-func TestBlockAndWaitDurationClamp(t *testing.T) {
+func TestWaitDurationClamp(t *testing.T) {
 	cfg := DefaultConfig()
 	big, neg := int64(10_000_000), int64(-5)
-	if cfg.BlockDuration(nil) != 10*time.Second || cfg.BlockDuration(&big) != 120*time.Second || cfg.BlockDuration(&neg) != 0 {
-		t.Fatal("BlockDuration does not default and clamp")
-	}
 	if cfg.WaitDuration(nil) != 120*time.Second || cfg.WaitDuration(&big) != 120*time.Second || cfg.WaitDuration(&neg) != 0 {
 		t.Fatal("WaitDuration does not default and clamp")
 	}
 }
 
-// TestBlockDurationMinBlock: an explicit positive wait_ms is floored at min_block_ms, the cap
+// TestWaitDurationMinWait: an explicit positive wait_ms is floored at min_wait_ms, the cap
 // wins over the floor, and nil, zero and negative requests are not floored.
-func TestBlockDurationMinBlock(t *testing.T) {
+func TestWaitDurationMinWait(t *testing.T) {
 	ptr := func(v int64) *int64 { return &v }
 	for name, tc := range map[string]struct {
 		min, def, max int64
@@ -67,49 +64,49 @@ func TestBlockDurationMinBlock(t *testing.T) {
 		"above the cap":        {10_000, 5_000, 120_000, ptr(500_000), 120 * time.Second},
 		"cap below the floor":  {10_000, 2_000, 3_000, ptr(1_000), 3 * time.Second},
 		"omitted, low default": {10_000, 2_000, 120_000, nil, 2 * time.Second},
+		"omitted, cap below":   {10_000, 5_000, 3_000, nil, 3 * time.Second},
+		"omitted, no floor":    {10_000, 1_000, 120_000, nil, time.Second},
 		"zero":                 {10_000, 5_000, 120_000, ptr(0), 0},
 		"negative":             {10_000, 5_000, 120_000, ptr(-5), 0},
 		"floor disabled":       {0, 5_000, 120_000, ptr(250), 250 * time.Millisecond},
+		"floor disabled, zero": {0, 5_000, 120_000, ptr(0), 0},
 	} {
 		cfg := DefaultConfig()
-		cfg.MinBlockMs, cfg.DefaultBlockMs, cfg.MaxBlockMs = tc.min, tc.def, tc.max
-		if got := cfg.BlockDuration(tc.ask); got != tc.want {
+		cfg.MinWaitMs, cfg.DefaultWaitMs, cfg.MaxWaitMs = tc.min, tc.def, tc.max
+		if got := cfg.WaitDuration(tc.ask); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}
 	cfg := DefaultConfig()
-	cfg.MinBlockMs = -1
+	cfg.MinWaitMs = -1
 	if cfg.Validate() == nil {
-		t.Error("negative min_block_ms accepted")
+		t.Error("negative min_wait_ms accepted")
 	}
-	cfg.MinBlockMs = 500_000 // above max_block_ms: the cap wins, no ordering rule
+	cfg.MinWaitMs = 500_000 // above max_wait_ms: the cap wins, no ordering rule
 	if err := cfg.Validate(); err != nil {
-		t.Errorf("min_block_ms above the cap rejected: %v", err)
+		t.Errorf("min_wait_ms above the cap rejected: %v", err)
 	}
-	wait := int64(1_000)
-	cfg.MinBlockMs = 10_000
-	if cfg.WaitDuration(&wait) != time.Second {
-		t.Error("min_block_ms floored wait_ms")
+	cfg.MinWaitMs = 0
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("min_wait_ms 0 rejected: %v", err)
 	}
 }
 
-// TestDefaultConfigFloorsShortExplicitBlock: the production defaults give an explicit short
-// wait_ms a 10 s budget, keep zero as an immediate start, and leave omitted and wait separate.
-func TestDefaultConfigFloorsShortExplicitBlock(t *testing.T) {
+// TestDefaultConfigFloorsShortExplicitWait: the production defaults give an explicit short
+// wait_ms a 10 s budget on start tools and on the async wait action alike, keep zero as an
+// immediate start or poll, and leave an omitted wait_ms at the unfloored default.
+func TestDefaultConfigFloorsShortExplicitWait(t *testing.T) {
 	cfg := DefaultConfig()
-	one, zero, wait := int64(1_000), int64(0), int64(1_000)
-	if got := cfg.BlockDuration(&one); got != 10*time.Second {
+	one, zero := int64(1_000), int64(0)
+	if got := cfg.WaitDuration(&one); got != 10*time.Second {
 		t.Errorf("wait_ms 1000 = %v, want 10s", got)
 	}
-	if got := cfg.BlockDuration(&zero); got != 0 {
+	if got := cfg.WaitDuration(&zero); got != 0 {
 		t.Errorf("wait_ms 0 = %v, want 0", got)
 	}
-	cfg.DefaultBlockMs = 2_000
-	if got := cfg.BlockDuration(nil); got != 2*time.Second {
+	cfg.DefaultWaitMs = 2_000
+	if got := cfg.WaitDuration(nil); got != 2*time.Second {
 		t.Errorf("omitted wait_ms = %v, want the 2s default", got)
-	}
-	if got := cfg.WaitDuration(&wait); got != time.Second {
-		t.Errorf("wait_ms 1000 = %v, want 1s", got)
 	}
 }
 

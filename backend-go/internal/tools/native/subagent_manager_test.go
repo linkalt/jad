@@ -151,7 +151,7 @@ func TestSubagentBlockIsClampedToTheAsyncCap(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	config := asyncmgr.DefaultConfig()
-	config.DefaultBlockMs, config.MaxBlockMs = 10, 40
+	config.DefaultWaitMs, config.MaxWaitMs = 10, 40
 	f := newSubagentAsyncFixtureV2(t, config, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
 	started := time.Now()
 	output := f.start(t, "s1", map[string]any{"task": "x", "wait_ms": int64(3600000)})
