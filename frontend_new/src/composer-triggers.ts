@@ -69,7 +69,7 @@ export const BUILTIN_MENTION_FILES: readonly string[] = [
   'frontend_new/src/components/PromptLibraryPanel.tsx',
   'frontend_new/src/themes/neutral/neutralTheme.ts',
   'frontend_new/src/themes/neutral/icons.tsx',
-  'sample/schemes/setting.schema.json',
+  'sample/schemes/settings/setting.schema.json',
   'sample/tools/native/exec.json',
 ];
 

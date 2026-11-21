@@ -6,9 +6,12 @@ const {createCatalogValidator} = await import('./catalog-validation.ts');
 const {clampProblems, locatePointer, syntaxProblem} = await import('./json-document.ts');
 
 const schemesDir = new URL('../../sample/schemes/', import.meta.url);
+// Keyed by POSIX path relative to sample/schemes, as the virtual module is.
 const schemes = Object.fromEntries(
-  readdirSync(schemesDir)
+  readdirSync(schemesDir, {recursive: true})
+    .map(name => name.split('\\').join('/'))
     .filter(name => name.endsWith('.json'))
+    .sort()
     .map(name => [name, JSON.parse(readFileSync(new URL(name, schemesDir), 'utf8'))]),
 );
 const validator = createCatalogValidator(schemes);
@@ -125,6 +128,19 @@ test('settings are checked against setting.schema.json through the cross-file re
   const problems = validator.validate('profiles', text);
   assert.ok(problems.length >= 1);
   assert.ok(problems.some(problem => sliceOf(text, problem).includes('not_a_setting')));
+});
+
+test('references across folders and between siblings resolve for every kind', () => {
+  // profiles and toolsets point at ../settings/setting.schema.json; sessions point at a sibling.
+  const bad = {settings: {not_a_setting: 1}};
+  const profile = pretty({...goodProfile, ...bad});
+  assert.ok(validator.validate('profiles', profile).some(problem => sliceOf(profile, problem).includes('not_a_setting')));
+  const session = pretty({schema_version: 1, settings: {not_a_setting: 1}});
+  assert.ok(validator.validate('sessions', session).some(problem => sliceOf(session, problem).includes('not_a_setting')));
+  const model = pretty({schema_version: 1, provider: 'openai', model: 'x'});
+  assert.deepEqual(validator.validate('models', model), []);
+  assert.deepEqual(validator.validate('mcp', '{"schema_version": 1}').length > 0, true);
+  assert.ok(Object.keys(schemes).every(name => name.includes('/') && !name.endsWith('README.md')));
 });
 
 test('a wrong const reports the expected value', () => {

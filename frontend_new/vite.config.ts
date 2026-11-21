@@ -22,7 +22,8 @@ function catalogSchemes(): Plugin {
     configureServer(server) {
       server.watcher.add(schemesDir);
       const onChange = (file: string) => {
-        if (path.dirname(file) !== schemesDir || !file.endsWith('.json')) return;
+        const rel = path.relative(schemesDir, file);
+        if (rel.startsWith('..') || path.isAbsolute(rel) || !file.endsWith('.json')) return;
         const mod = server.moduleGraph.getModuleById(`\0${schemesModuleId}`);
         if (mod) server.moduleGraph.invalidateModule(mod);
         server.ws.send({type: 'full-reload'});
@@ -33,9 +34,13 @@ function catalogSchemes(): Plugin {
     load(id) {
       if (id !== `\0${schemesModuleId}`) return undefined;
       const schemes: Record<string, unknown> = {};
-      for (const file of fs.readdirSync(schemesDir).filter(name => name.endsWith('.json')).sort()) {
-        const filePath = path.join(schemesDir, file);
-        schemes[file] = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      // Keyed by POSIX path relative to schemesDir, e.g. "profiles/profile.schema.json".
+      const files = (fs.readdirSync(schemesDir, {recursive: true}) as string[])
+        .map(name => name.split(path.sep).join('/'))
+        .filter(name => name.endsWith('.json'))
+        .sort();
+      for (const file of files) {
+        schemes[file] = JSON.parse(fs.readFileSync(path.join(schemesDir, file), 'utf8'));
       }
       return `export default ${JSON.stringify(schemes)};`;
     },

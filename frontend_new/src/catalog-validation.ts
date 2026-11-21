@@ -11,11 +11,11 @@ import {locatePointer, problemRange, syntaxProblem, type DocumentProblem} from '
 
 /** The catalog kinds the editor handles, and the scheme that describes each. */
 export const CATALOG_SCHEMES = {
-  profiles: 'profile.schema.json',
-  models: 'model.schema.json',
-  sessions: 'session.schema.json',
-  toolsets: 'toolset.schema.json',
-  mcp: 'mcp-server.schema.json',
+  profiles: 'profiles/profile.schema.json',
+  models: 'models/model.schema.json',
+  sessions: 'settings/session.schema.json',
+  toolsets: 'tools/toolset.schema.json',
+  mcp: 'tools/mcp-server.schema.json',
 } as const;
 
 export type CatalogKind = keyof typeof CATALOG_SCHEMES;
@@ -82,6 +82,9 @@ function anchor(error: ErrorObject): {pointer: string; preferKey: boolean} {
   return {pointer: error.instancePath, preferKey: error.keyword !== 'required'};
 }
 
+/** The in-memory base the schemes are registered under, so relative $refs resolve between folders. */
+const SCHEME_BASE = 'https://jad.local/schemes/';
+
 /**
  * All schemes are registered together because a profile, a session and a toolset
  * point into setting.schema.json. Formats are not checked: the schemes use "uri"
@@ -90,13 +93,13 @@ function anchor(error: ErrorObject): {pointer: string; preferKey: boolean} {
 export function createCatalogValidator(schemes: Readonly<Record<string, unknown>>): CatalogValidator {
   const ajv = new Ajv2020({allErrors: true, strict: false, validateFormats: false});
   for (const [file, schema] of Object.entries(schemes)) {
-    ajv.addSchema(schema as object, file);
+    ajv.addSchema({...(schema as Record<string, unknown>), $id: `${SCHEME_BASE}${file}`});
   }
   const compiled = new Map<CatalogKind, ValidateFunction>();
   const validatorFor = (kind: CatalogKind): ValidateFunction => {
     const cached = compiled.get(kind);
     if (cached) return cached;
-    const check = ajv.getSchema(CATALOG_SCHEMES[kind]);
+    const check = ajv.getSchema(`${SCHEME_BASE}${CATALOG_SCHEMES[kind]}`);
     if (!check) throw new Error(`the scheme ${CATALOG_SCHEMES[kind]} is missing`);
     compiled.set(kind, check);
     return check;
