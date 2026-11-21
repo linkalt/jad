@@ -163,29 +163,28 @@ func (h *AsyncHost) StartExtensionAsync(ctx context.Context, spec extension.Asyn
 	}
 	go h.runExtension(runCtx, spec, run, req.Run)
 
-	timer := time.NewTimer(h.extensionBlock(spec, req))
-	defer timer.Stop()
-	select {
-	case <-run.done:
-	case <-timer.C:
-	case <-ctx.Done():
-		return tools.Result{}, ctx.Err()
+	// A user release ends this wait only: the run goes on as a handle and is read with async.
+	finished, settlement, err := h.blockWaitControl(ctx, req.Execution, req.Execution.CallID, h.extensionBlock(spec, req), run.done)
+	if err != nil {
+		return tools.Result{}, err
 	}
-	select {
-	case <-run.done:
+	if finished {
 		h.manager.MarkRead(owner, id)
-		return run.result, nil
-	default:
+		res := run.result
+		applyUserReleasedWait(&res, settlement, id, true)
+		return res, nil
 	}
 	state := asyncmgr.StateRunning
 	if _, live, _, ok := h.manager.LiveInfo(owner, id); ok && live == asyncmgr.StateQueued {
 		state = asyncmgr.StateQueued
 	}
-	return tools.Result{
+	res := tools.Result{
 		Head: []tools.Information{{Key: "run", Value: id}},
 		Body: h.latestText(owner, id),
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(state), Ref: id},
-	}, nil
+	}
+	applyUserReleasedWait(&res, settlement, id, false)
+	return res, nil
 }
 
 // runExtension is the goroutine of one run: it runs work, saves the rendered result, completes the

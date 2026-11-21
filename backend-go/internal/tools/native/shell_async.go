@@ -336,26 +336,25 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 		host.dropShellRun(id)
 	}()
 
-	timer := time.NewTimer(host.Config().WaitDuration(waitMs))
-	defer timer.Stop()
-	select {
-	case <-handle.done:
-	case <-timer.C:
-	case <-ctx.Done():
-		return tools.Result{}, ctx.Err()
+	// A user release ends this wait only: the run goes on as a handle and is read with async.
+	finished, settlement, err := host.blockWaitControl(ctx, execution, execution.CallID, host.Config().WaitDuration(waitMs), handle.done)
+	if err != nil {
+		return tools.Result{}, err
 	}
-	select {
-	case <-handle.done:
+	if finished {
 		host.Manager().MarkRead(owner, id)
-		return handle.result, nil
-	default:
+		res := handle.result
+		applyUserReleasedWait(&res, settlement, id, true)
+		return res, nil
 	}
 	latest := host.latestText(owner, id)
-	return tools.Result{
+	res := tools.Result{
 		Head: []tools.Information{{Key: "run", Value: id}},
 		Body: latest,
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: "running"},
-	}, nil
+	}
+	applyUserReleasedWait(&res, settlement, id, false)
+	return res, nil
 }
 
 // shellLabel is the first line of the program, cut for the handle list.

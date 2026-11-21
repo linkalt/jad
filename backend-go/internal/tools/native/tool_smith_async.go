@@ -27,7 +27,10 @@ func startToolSmithAsync(ctx context.Context, host *AsyncHost, script toolSmithS
 	// a divergence to fix).
 	execution.RequestInteraction = nil
 	execution.OnInteractionResolved = nil
+	// The script outlives the call, and so does nothing that releases the call's wait: its
+	// nested calls never get the wait control, only this call's own wait does.
 	script.execution = execution
+	script.execution.WaitControl = nil
 	return startShellAsync(ctx, host, toolSmithAsync, shellStopBound(script.settings.Child), execution, shellLabel(toolSmithAsync, script.body), waitMs, func(runCtx context.Context) shellRunResult {
 		return runToolSmithScript(runCtx, script)
 	})

@@ -54,8 +54,10 @@ type ExecutionContext struct {
 	SessionKey            string
 	RequestInteraction    InteractionHandler
 	OnInteractionResolved InteractionResolvedHandler
-	// WaitControl wires an eligible foreground async.wait call to the active run stream.
-	// It is per-call and cleared by ForNested so subagents and tool_smith scripts never expose wait controls.
+	// WaitControl wires an eligible foreground wait on an async handle to the active run
+	// stream: async.wait, and the start of exec, tool_smith or an extension async tool that
+	// blocks on the handle it leaves behind. It is per-call and cleared by ForNested so
+	// subagents and tool_smith scripts never expose wait controls.
 	WaitControl WaitControlHandler
 	// RawArguments retains the provider's original JSON text for tools whose
 	// persisted format depends on object insertion order.
