@@ -404,3 +404,22 @@ func TestAppendWritesToolMetaOnFunctionCallOutputsOnly(t *testing.T) {
 		}
 	}
 }
+
+// A release record belongs to no tool in particular: the result of any tool that blocked on a
+// handle (exec, subagent, profile_message, ...) and was stopped by the user keeps it, with the
+// running state and the summary, through the record the transcript stores.
+func TestToolMetaOfAStoppedStartCallKeepsItsConversation(t *testing.T) {
+	tool := &ToolMeta{
+		V: 1, OK: true, Status: "ok", State: "running",
+		Summary:      "User stopped this wait and has a message for you: \"hurry\"\nThe background handle sub_1 is still running",
+		Conversation: &AsyncConversation{Reason: "user_released_wait", Message: "hurry", ElapsedMS: toolInt64(1200), RemainingMS: toolInt64(3400)},
+	}
+	encoded := encodeToolRecordMeta(tool, DefaultMetaMaxBytes)
+	if !strings.Contains(string(encoded), `"conversation":{"reason":"user_released_wait","message":"hurry","elapsed_ms":1200,"remaining_ms":3400}`) {
+		t.Fatalf("encoded = %s", encoded)
+	}
+	record := `{"type":"function_call_output","call_id":"c","output":"x","` + MetaField + `":` + string(encoded) + `}`
+	if decoded := ReadMeta([]byte(record)).Tool; !reflect.DeepEqual(decoded, tool) {
+		t.Fatalf("ReadMeta = %+v, want %+v", decoded, tool)
+	}
+}

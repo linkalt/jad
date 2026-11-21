@@ -585,7 +585,7 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 	if !handled {
 		return p.runInline(ctx, callID, label, plan)
 	}
-	return p.runHandle(ctx, callID, label, message, owner, plan, block)
+	return p.runHandle(ctx, execution, callID, label, message, owner, plan, block)
 }
 
 func boundedChoices(items []string, limit int) []string {

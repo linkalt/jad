@@ -331,7 +331,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	if handle != nil {
 		wait = s.waitFor(arguments, execution)
 	}
-	return s.await(ctx, callID, run, wait, handle == nil)
+	return s.await(ctx, execution, callID, run, wait, handle == nil)
 }
 
 // errChildChannelClosed is what a question of a child that outlived its call is answered with.
@@ -434,26 +434,31 @@ func agentWait(config asyncmgr.Config, arguments map[string]any, toolDefault int
 
 // await waits for a run to end, for at most wait (a negative wait has no limit), and
 // renders where it stands. When ownsRun is set and ctx ends first, the run is cancelled
-// and awaited, so the child has stopped when the call returns.
-func (s *subagentTool) await(ctx context.Context, callID string, run *subagentRun, wait time.Duration, ownsRun bool) (tools.Result, error) {
-	var expired <-chan time.Time
-	if wait >= 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		expired = timer.C
-	}
-	cancelled := func() (tools.Result, error) {
-		if ownsRun {
+// and awaited, so the child has stopped when the call returns. A run that is not owned has
+// a handle that outlives the call, so its wait may be stopped by the user with a message
+// (blockWaitControl); the run keeps going.
+func (s *subagentTool) await(ctx context.Context, execution tools.ExecutionContext, callID string, run *subagentRun, wait time.Duration, ownsRun bool) (tools.Result, error) {
+	var settlement tools.WaitControlSettlement
+	if ownsRun {
+		var expired <-chan time.Time
+		if wait >= 0 {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			expired = timer.C
+		}
+		select {
+		case <-run.done:
+		case <-expired:
+		case <-ctx.Done():
 			s.manager.stop(run)
 			<-run.done
+			return tools.Result{}, ctx.Err()
 		}
-		return tools.Result{}, ctx.Err()
-	}
-	select {
-	case <-run.done:
-	case <-expired:
-	case <-ctx.Done():
-		return cancelled()
+	} else {
+		var err error
+		if _, settlement, err = s.async.blockWaitControl(ctx, execution, callID, wait, run.done); err != nil {
+			return tools.Result{}, err
+		}
 	}
 	view := run.view()
 	var latestText string
@@ -466,7 +471,9 @@ func (s *subagentTool) await(ctx context.Context, callID string, run *subagentRu
 	if run.async != nil && view.state != subagentRunQueued && view.state != subagentRunRunning {
 		run.async.markRead(run.id)
 	}
-	return s.renderRun(callID, view, latestText), nil
+	res := s.renderRun(callID, view, latestText)
+	applyUserReleasedWait(&res, settlement, run.id, view.state != subagentRunQueued && view.state != subagentRunRunning)
+	return res, nil
 }
 
 // changesNote is added to the result of a child that can change files and did not

@@ -321,21 +321,15 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 		_, _ = s.async.Manager().Complete(id, result)
 	}()
 	s.async.Manager().MarkRunning(id)
-	timer := time.NewTimer(s.waitFor(arguments, execution))
-	defer timer.Stop()
-	select {
-	case <-ended:
-		s.async.Manager().MarkRead(owner, id)
-		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Tags(), run.Outcome()), nil
-	case <-timer.C:
-	case <-ctx.Done():
-		return tools.Result{}, ctx.Err()
+	finished, settlement, err := s.async.blockWaitControl(ctx, execution, callID, s.waitFor(arguments, execution), ended)
+	if err != nil {
+		return tools.Result{}, err
 	}
-	select {
-	case <-ended:
+	if finished {
 		s.async.Manager().MarkRead(owner, id)
-		return s.renderRemoteOutcome(callID, target, run.Reference(), run.Tags(), run.Outcome()), nil
-	default:
+		res := s.renderRemoteOutcome(callID, target, run.Reference(), run.Tags(), run.Outcome())
+		applyUserReleasedWait(&res, settlement, id, true)
+		return res, nil
 	}
 	latestText := s.async.latestText(owner, id)
 	summary := fmt.Sprintf("Agent %s is still running (run %s). Do not start the task again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or cancel it (stop)",
@@ -344,11 +338,13 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	if ref := run.Reference(); ref != "" {
 		head = append(head, tools.Information{Key: "remote_run", Value: ref})
 	}
-	return tools.Result{
+	res := tools.Result{
 		Head: head,
 		Body: latestText,
 		Meta: withRemoteRunMeta(tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: subagentRunRunning}, target, run.Tags(), summary, false),
-	}, nil
+	}
+	applyUserReleasedWait(&res, settlement, id, false)
+	return res, nil
 }
 
 // beforeRemoteBackgroundRelease and beforeRemoteAsyncComplete are test seams: nil in production. A

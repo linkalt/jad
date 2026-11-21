@@ -1055,3 +1055,106 @@ gotSteerReply:
 	}
 	plainRun.finish("completed", nil)
 }
+
+// nextWaitControls reads the queue up to the next wait_controls frame.
+func nextWaitControls(t *testing.T, queue *eventQueue) WaitControlsState {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		event, ok := queue.next(ctx)
+		if !ok {
+			t.Fatal("no wait_controls frame arrived")
+		}
+		if event.name != "wait_controls" {
+			continue
+		}
+		_, data, _ := strings.Cut(string(event.frame), "data: ")
+		return decodeWaitControlsPayload(t, []byte(strings.TrimSpace(data)))
+	}
+}
+
+func activeCallIDs(state WaitControlsState) []string {
+	ids := make([]string, 0, len(state.Active))
+	for _, active := range state.Active {
+		ids = append(ids, active.CallID)
+	}
+	return ids
+}
+
+// Waits of different tools (exec, subagent, profile_message, ...) can be active in one run at
+// once; each is released by its own wait_id and the others stay active, with a snapshot
+// showing exactly the waits still active.
+func TestWaitControlsTwoSimultaneousWaitsReleaseIndependently(t *testing.T) {
+	registry := newRunRegistry(time.Minute, 16*1024, 0)
+	defer registry.close(time.Second)
+	run, err := registry.begin("two-waits\x00dev", "turn-two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.mu.Lock()
+	run.supportsInteraction = true
+	run.mu.Unlock()
+	queue := run.subscribe()
+	wc := run.waitControlHandler()
+
+	now := time.Now()
+	start := func(callID string) tools.WaitControlSession {
+		s, ok := wc.StartWait(tools.WaitControlRegistration{CallID: callID, EffectiveWaitMs: 60_000, StartedAt: now, DeadlineAt: now.Add(time.Minute)})
+		if !ok {
+			t.Fatalf("StartWait(%s) refused", callID)
+		}
+		return s
+	}
+	first, second := start("call-exec"), start("call-subagent")
+	if got := activeCallIDs(nextWaitControls(t, queue)); len(got) != 1 || got[0] != "call-exec" {
+		t.Fatalf("after the first start: %v", got)
+	}
+	state := nextWaitControls(t, queue)
+	if got := activeCallIDs(state); len(got) != 2 || got[0] != "call-exec" || got[1] != "call-subagent" {
+		t.Fatalf("after the second start: %v", got)
+	}
+	firstID, secondID := state.Active[0].WaitID, state.Active[1].WaitID
+	if firstID == secondID || !state.Active[0].CanStop || !state.Active[1].CanStop {
+		t.Fatalf("active = %+v", state.Active)
+	}
+
+	// Releasing the second wait wakes only its own session.
+	if result, err := run.releaseWait(secondID, "req-2", "stop the subagent"); err != nil || result.CallID != "call-subagent" {
+		t.Fatalf("release second = %+v, %v", result, err)
+	}
+	select {
+	case <-second.Release():
+	default:
+		t.Fatal("the released wait was not woken")
+	}
+	select {
+	case <-first.Release():
+		t.Fatal("releasing one wait woke the other")
+	default:
+	}
+	if got := activeCallIDs(nextWaitControls(t, queue)); len(got) != 1 || got[0] != "call-exec" {
+		t.Fatalf("after releasing the second: %v", got)
+	}
+	settled := second.Finish(true)
+	if !settled.UserReleased || settled.Message != "stop the subagent" {
+		t.Fatalf("second settlement = %+v", settled)
+	}
+
+	// The first is still releasable, with its own message.
+	if _, err := run.releaseWait(firstID, "req-1", "stop the exec"); err != nil {
+		t.Fatalf("release first: %v", err)
+	}
+	if got := activeCallIDs(nextWaitControls(t, queue)); len(got) != 0 {
+		t.Fatalf("after releasing both: %v", got)
+	}
+	if settled := first.Finish(true); !settled.UserReleased || settled.Message != "stop the exec" {
+		t.Fatalf("first settlement = %+v", settled)
+	}
+	// A released wait cannot be released again under another request.
+	var statusErr *StatusError
+	if _, err := run.releaseWait(secondID, "req-again", "late"); !errors.As(err, &statusErr) || statusErr.Code != http.StatusConflict {
+		t.Fatalf("second release of a settled wait = %v, want 409", err)
+	}
+	run.finish("completed", nil)
+}

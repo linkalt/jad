@@ -108,7 +108,7 @@ func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[st
 	if !handled {
 		return p.runInline(ctx, callID, reference, plan)
 	}
-	return p.runHandle(ctx, callID, reference, message, owner, plan, block)
+	return p.runHandle(ctx, execution, callID, reference, message, owner, plan, block)
 }
 
 // remoteProblem words a remote entry that could not be used, without any secret: the loader's

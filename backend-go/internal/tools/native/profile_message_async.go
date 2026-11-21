@@ -156,7 +156,7 @@ func (h *AsyncHost) beginProfileMessageWaits(owner string, ids []string) func() 
 // runHandle sends the message as a handle of the async manager and blocks up to wait_ms
 // for its end. The handle outlives the call: the call ending stops the wait, never the
 // message.
-func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, message, owner string, plan ProfileMessagePlan, block time.Duration) (tools.Result, error) {
+func (p *profileMessageTool) runHandle(ctx context.Context, execution tools.ExecutionContext, callID, profile, message, owner string, plan ProfileMessagePlan, block time.Duration) (tools.Result, error) {
 	host := p.host
 	random := make([]byte, 4)
 	if _, err := rand.Read(random); err != nil {
@@ -213,21 +213,17 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 	if blocker, ok := run.(ProfileMessageBlocker); ok {
 		defer blocker.EndStartWait()
 	}
-	timer := time.NewTimer(block)
-	defer timer.Stop()
-	select {
-	case <-ended:
-		host.Manager().MarkRead(owner, id)
-		return p.renderOutcome(callID, profile, run.Outcome(), profileMessageInformation(plan, run))
-	case <-timer.C:
-	case <-ctx.Done():
-		return tools.Result{}, ctx.Err()
+	finished, settlement, err := host.blockWaitControl(ctx, execution, callID, block, ended)
+	if err != nil {
+		return tools.Result{}, err
 	}
-	select {
-	case <-ended:
+	if finished {
 		host.Manager().MarkRead(owner, id)
-		return p.renderOutcome(callID, profile, run.Outcome(), profileMessageInformation(plan, run))
-	default:
+		res, err := p.renderOutcome(callID, profile, run.Outcome(), profileMessageInformation(plan, run))
+		if err == nil {
+			applyUserReleasedWait(&res, settlement, id, true)
+		}
+		return res, err
 	}
 	state, note := "running", "is still working on it"
 	if run.Queued() {
@@ -244,7 +240,7 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 	}
 	summary := fmt.Sprintf("Profile %s %s (message %s). Do not send the message again: use the async tool with id %s to wait for the answer (action wait), look at it (status) or stop it",
 		profile, note, id, id)
-	return tools.Result{
+	res := tools.Result{
 		Head: head,
 		Body: latest,
 		Meta: tools.ToolMeta{
@@ -254,7 +250,9 @@ func (p *profileMessageTool) runHandle(ctx context.Context, callID, profile, mes
 			State:   state,
 			Summary: summary,
 		},
-	}, nil
+	}
+	applyUserReleasedWait(&res, settlement, id, false)
+	return res, nil
 }
 
 // profileMessageAsyncResult maps how a message ended to the unified result. The answer, or

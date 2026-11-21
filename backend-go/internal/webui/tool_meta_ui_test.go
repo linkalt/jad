@@ -274,3 +274,37 @@ func TestSubagentStepResultsKeepTheirConversation(t *testing.T) {
 		t.Fatalf("result = %+v, want error status with the release record", result)
 	}
 }
+
+// TestConversationOfAStoppedStartCallReachesItsToolPart: the release record is the same for every
+// tool that blocks on a handle, so an exec, a subagent or a profile_message call stopped by the user
+// carries it to the browser on its result part, from the stored transcript and from the live run.
+func TestConversationOfAStoppedStartCallReachesItsToolPart(t *testing.T) {
+	for _, name := range []string{"exec", "subagent", "profile_message", "tool_smith"} {
+		t.Run(name, func(t *testing.T) {
+			tool := `{"v":1,"ok":true,"state":"running","conversation":{"reason":"user_released_wait","message":"hurry","elapsed_ms":1200,"remaining_ms":3400}}`
+			call, err := json.Marshal(map[string]any{"type": "response.completed", "session_turn": 1, "session_step": 1, "response": map[string]any{
+				"id": "r1", "status": "completed",
+				"output": []any{map[string]any{"type": "function_call", "call_id": "c1", "name": name, "arguments": "{}"}},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := toolOutputRecord(t, "{\"run\":\"h1\"}", tool)
+			messages, err := NormalizeTranscript([]TranscriptRecord{{Offset: 0, Prefix: "o", Raw: call}, {Offset: 100, Prefix: "o", Raw: output}})
+			if err != nil || len(messages) != 1 || len(messages[0].Parts) != 2 {
+				t.Fatalf("NormalizeTranscript = %+v, %v; want one message with the call and its result", messages, err)
+			}
+			if messages[0].Parts[0].Name != name {
+				t.Fatalf("call part = %+v", messages[0].Parts[0])
+			}
+			elapsed, remaining := int64(1200), int64(3400)
+			want := &AsyncConversation{Reason: "user_released_wait", Message: "hurry", ElapsedMS: &elapsed, RemainingMS: &remaining}
+			live := liveToolResult(t, output, &transcript.ToolMeta{V: 1, OK: true, State: "running", Conversation: &transcript.AsyncConversation{Reason: "user_released_wait", Message: "hurry", ElapsedMS: &elapsed, RemainingMS: &remaining}})
+			for source, part := range map[string]Part{"persisted": messages[0].Parts[1], "live": live} {
+				if !reflect.DeepEqual(part.AsyncConversation, want) {
+					t.Errorf("%s conversation = %+v, want %+v", source, part.AsyncConversation, want)
+				}
+			}
+		})
+	}
+}
