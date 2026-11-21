@@ -310,7 +310,11 @@ func TestChatCompletionsUsageIsPriced(t *testing.T) {
 					Usage map[string]any `json:"usage"`
 				} `json:"response"`
 			}
-			if json.Unmarshal([]byte(line), &record) == nil && record.Type == "response.completed" {
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Errorf("%s: malformed transcript record %q: %v", name, line, err)
+				continue
+			}
+			if record.Type == "response.completed" {
 				committed = append(committed, record.Response.Usage)
 			}
 		}
