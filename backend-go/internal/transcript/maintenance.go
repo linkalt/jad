@@ -157,9 +157,17 @@ func (s *TurnStore) CompactHistory(options CompactionOptions) (CompactionResult,
 			return result, err
 		}
 	}
-	sourceHash, sourceBytes, err := hashTranscriptFile(s.journal.path)
-	if err != nil {
-		return result, err
+	// Nothing is retained, so there is nothing for a compaction cache to hold: the
+	// active tail alone becomes the transcript and no cache is written (the previous one,
+	// if any, is dropped below). A cache is still written when the latest turn is kept.
+	writesCache := len(retained) > 0
+	var sourceHash string
+	var sourceBytes int64
+	if writesCache {
+		sourceHash, sourceBytes, err = hashTranscriptFile(s.journal.path)
+		if err != nil {
+			return result, err
+		}
 	}
 	if s.options.MessagesBackupPath != "" {
 		if err := backupTranscript(s.journal.path, s.options.MessagesBackupPath, options.BackupMode, options.AppendLimit, s.journal.durability); err != nil {
@@ -168,36 +176,42 @@ func (s *TurnStore) CompactHistory(options CompactionOptions) (CompactionResult,
 	}
 	result.CompactedItems = len(history)
 	result.BackupPath = s.options.MessagesBackupPath
-	cache := compactionCache{
-		SchemaVersion:            1,
-		SourceSHA256:             sourceHash,
-		SourceBytes:              sourceBytes,
-		Items:                    make([]json.RawMessage, len(retained)),
-		AssistantFinalItems:      make([]string, 0),
-		ActiveTail:               compactedActiveTail,
-		ResetLatestResponseUsage: true,
-	}
-	if len(continuedItems) > 0 {
-		cache.ContinuedItems = continuedItems
-	}
-	for index, item := range retained {
-		cache.Items[index] = append(json.RawMessage(nil), item...)
-		fields, parseErr := objectFields(item)
-		if parseErr != nil {
-			continue
+	if writesCache {
+		cache := compactionCache{
+			SchemaVersion:            1,
+			SourceSHA256:             sourceHash,
+			SourceBytes:              sourceBytes,
+			Items:                    make([]json.RawMessage, len(retained)),
+			AssistantFinalItems:      make([]string, 0),
+			ActiveTail:               compactedActiveTail,
+			ResetLatestResponseUsage: true,
 		}
-		typeRaw, _ := fieldValue(fields, "type")
-		itemType, _ := stringValue(typeRaw)
-		roleRaw, _ := fieldValue(fields, "role")
-		role, _ := stringValue(roleRaw)
-		if itemType == "message" && role == "assistant" {
-			if _, isFinal := finalAssistant[string(item)]; isFinal {
-				cache.AssistantFinalItems = append(cache.AssistantFinalItems, string(item))
+		if len(continuedItems) > 0 {
+			cache.ContinuedItems = continuedItems
+		}
+		for index, item := range retained {
+			cache.Items[index] = append(json.RawMessage(nil), item...)
+			fields, parseErr := objectFields(item)
+			if parseErr != nil {
+				continue
+			}
+			typeRaw, _ := fieldValue(fields, "type")
+			itemType, _ := stringValue(typeRaw)
+			roleRaw, _ := fieldValue(fields, "role")
+			role, _ := stringValue(roleRaw)
+			if itemType == "message" && role == "assistant" {
+				if _, isFinal := finalAssistant[string(item)]; isFinal {
+					cache.AssistantFinalItems = append(cache.AssistantFinalItems, string(item))
+				}
 			}
 		}
-	}
-	if err := s.writeCompactionCache(cache); err != nil {
-		return result, fmt.Errorf("write compaction cache: %w", err)
+		if err := s.writeCompactionCache(cache); err != nil {
+			return result, fmt.Errorf("write compaction cache: %w", err)
+		}
+	} else if err := s.removeCompactionCaches(); err != nil {
+		// Before the publish, like Reset: a cache that outlived the replacement would be
+		// served as history in front of the new transcript.
+		return result, err
 	}
 	activeTailRecords := make([][]byte, len(compactedActiveTail))
 	for index, record := range compactedActiveTail {
@@ -205,9 +219,12 @@ func (s *TurnStore) CompactHistory(options CompactionOptions) (CompactionResult,
 	}
 	if err := s.journal.ReplaceRecordsWith(options.BeforePublish, activeTailRecords...); err != nil {
 		// The cache describes the transcript that was not replaced; drop it so the
-		// next read serves the old transcript as it is.
-		if removeErr := s.removeCompactionCaches(); removeErr != nil {
-			return result, errors.Join(fmt.Errorf("replace transcript during compaction: %w", err), removeErr)
+		// next read serves the old transcript as it is. Without a new cache the previous
+		// one is already gone.
+		if writesCache {
+			if removeErr := s.removeCompactionCaches(); removeErr != nil {
+				return result, errors.Join(fmt.Errorf("replace transcript during compaction: %w", err), removeErr)
+			}
 		}
 		return result, fmt.Errorf("replace transcript during compaction: %w", err)
 	}
