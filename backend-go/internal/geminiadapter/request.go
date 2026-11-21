@@ -118,8 +118,14 @@ func checkOtherFields(fields map[string]json.RawMessage) error {
 		}
 		param := safeParam("", name)
 		switch name {
-		case "metadata", "prompt_cache_key", "prompt_cache_retention", "safety_identifier", "user", "stream_options":
-			// Bookkeeping: JAD's own cache key, attribution and stream options.
+		case "metadata", "prompt_cache_key", "safety_identifier", "user":
+			// Bookkeeping: JAD's own cache key and attribution.
+		case "prompt_cache_retention":
+			return unsupportedInput(param, "prompt_cache_retention is not supported: Gemini manages implicit caching itself")
+		case "stream_options":
+			if err := checkStreamOptions(raw); err != nil {
+				return err
+			}
 		case "previous_response_id", "conversation":
 			return unsupportedInput(param, "%s is not supported: the adapter keeps no conversation state, send the full input", name)
 		case "store", "background":
@@ -147,6 +153,27 @@ func checkOtherFields(fields map[string]json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// checkStreamOptions accepts stream_options that ask for nothing: an object whose
+// include_obfuscation is absent, null or false (the translated stream carries no
+// obfuscation). Requested obfuscation and any other option are refused.
+func checkStreamOptions(raw json.RawMessage) error {
+	fields, err := objectFields("stream_options", raw)
+	if err != nil {
+		return err
+	}
+	if err := rejectOtherFields("stream_options", fields, "include_obfuscation"); err != nil {
+		return err
+	}
+	obfuscation := fields["include_obfuscation"]
+	switch {
+	case isAbsent(obfuscation), isJSONValue(obfuscation, "false"):
+		return nil
+	case isJSONValue(obfuscation, "true"):
+		return unsupportedInput("stream_options.include_obfuscation", "include_obfuscation is not supported: the stream carries no obfuscation")
+	}
+	return badInput("stream_options.include_obfuscation", "include_obfuscation must be a boolean")
 }
 
 // onlyEncryptedReasoning reports whether raw is an array whose entries all ask for

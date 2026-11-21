@@ -202,8 +202,9 @@ func TestTranslateRequestBodyAndRequiredFields(t *testing.T) {
 func TestTranslateRequestIgnoresBookkeeping(t *testing.T) {
 	want := string(translate(t, defaultConfig(), `{"model":"m","input":"x"}`).Body)
 	for _, extra := range []string{
-		`"metadata":{"a":"b"}`, `"prompt_cache_key":"k"`, `"prompt_cache_retention":"24h"`, `"safety_identifier":"u"`,
-		`"user":"u"`, `"stream_options":{"include_obfuscation":false}`, `"store":false`, `"background":false`,
+		`"metadata":{"a":"b"}`, `"prompt_cache_key":"k"`, `"prompt_cache_retention":null`, `"safety_identifier":"u"`,
+		`"user":"u"`, `"stream_options":{"include_obfuscation":false}`, `"stream_options":null`, `"stream_options":{}`,
+		`"stream_options":{"include_obfuscation":null}`, `"stream_options":{"other":null}`, `"store":false`, `"background":false`,
 		`"truncation":"disabled"`, `"service_tier":"auto"`, `"service_tier":"default"`, `"parallel_tool_calls":true`,
 		`"include":[]`, `"include":["reasoning.encrypted_content"]`, `"previous_response_id":null`, `"conversation":null`,
 		`"anything":null`, `"tools":[]`, `"tools":null`, `"reasoning":null`, `"text":null`, `"text":{"format":null}`,
@@ -232,11 +233,34 @@ func TestTranslateRequestRefusesUnsupportedFields(t *testing.T) {
 		"prompt":        {`"prompt":{"id":"p"}`, "prompt"},
 		"unknown":       {`"frobnicate":1`, "frobnicate"},
 		"odd name":      {`"a b\u0000c":1`, ""},
+		"retention 24h": {`"prompt_cache_retention":"24h"`, "prompt_cache_retention"},
+		"retention mem": {`"prompt_cache_retention":"in_memory"`, "prompt_cache_retention"},
+		"retention odd": {`"prompt_cache_retention":1`, "prompt_cache_retention"},
+		"obfuscation":   {`"stream_options":{"include_obfuscation":true}`, "stream_options.include_obfuscation"},
+		"stream other":  {`"stream_options":{"include_usage":true}`, "stream_options.include_usage"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := refused(t, defaultConfig(), `{"model":"m","input":"x",`+tc.extra+`}`)
 			if !got.Unsupported || got.Param != tc.param {
 				t.Errorf("got %+v, want unsupported at %q", got, tc.param)
+			}
+		})
+	}
+}
+
+func TestTranslateRequestRefusesMalformedStreamOptions(t *testing.T) {
+	for name, tc := range map[string]struct{ extra, param string }{
+		"string":      {`"stream_options":"x"`, "stream_options"},
+		"array":       {`"stream_options":[]`, "stream_options"},
+		"bool":        {`"stream_options":true`, "stream_options"},
+		"duplicate":   {`"stream_options":{"include_obfuscation":false,"include_obfuscation":false}`, "stream_options"},
+		"obfus text":  {`"stream_options":{"include_obfuscation":"true"}`, "stream_options.include_obfuscation"},
+		"obfus empty": {`"stream_options":{"include_obfuscation":{}}`, "stream_options.include_obfuscation"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := refused(t, defaultConfig(), `{"model":"m","input":"x",`+tc.extra+`}`)
+			if got.Unsupported || got.Param != tc.param {
+				t.Errorf("got %+v, want malformed at %q", got, tc.param)
 			}
 		})
 	}
@@ -264,6 +288,8 @@ func TestTranslateRequestErrorsDoNotEchoTheRequest(t *testing.T) {
 		"toolchoice":    `{"model":"m","input":"x","tool_choice":"` + secret + `"}`,
 		"verbosity":     `{"model":"m","input":"x","text":{"verbosity":"` + secret + `"}}`,
 		"storetrue":     `{"model":"m","input":"x","store":"` + secret + `"}`,
+		"retention":     `{"model":"m","input":"x","prompt_cache_retention":"` + secret + `"}`,
+		"obfuscation":   `{"model":"m","input":"x","stream_options":{"include_obfuscation":"` + secret + `"}}`,
 	} {
 		got, err := TranslateRequest(defaultConfig(), []byte(body))
 		if err == nil {
