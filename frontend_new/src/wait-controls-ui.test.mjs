@@ -611,3 +611,19 @@ test('TranscriptParts async row shows one stop icon that opens the messages pane
     rmSync(scratch, {recursive: true, force: true});
   }
 });
+
+test('TranscriptParts wait-control gates are not limited to the async tool', () => {
+  const partsSrc = readFileSync(new URL('./components/TranscriptParts.tsx', import.meta.url), 'utf8');
+  const activityGroupSrc = partsSrc.slice(
+    partsSrc.indexOf('function WebUiActivityGroup('),
+    partsSrc.indexOf('export function WebUiParts('),
+  );
+  // Any tool's active can_stop wait holds the group open; messages resolve for every call.
+  assert.equal(activityGroupSrc.includes("call.name !== 'async'"), false);
+  assert.equal(activityGroupSrc.includes("call.name === 'async'"), false);
+  assert.ok(activityGroupSrc.includes('for (const {call} of groupCalls) {'));
+  assert.ok(activityGroupSrc.includes('findActiveWaitForCall(call.callId, waitControl.waitControls)?.can_stop === true'));
+  assert.ok(activityGroupSrc.includes('const callMessages = resolveAsyncCallMessages(call, waitControl?.waitControls);'));
+  // The conversation button still comes from the result's record, whatever the tool.
+  assert.ok(activityGroupSrc.includes('release?.message !== undefined'));
+});

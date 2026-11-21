@@ -926,9 +926,6 @@ function WebUiActivityGroup({
   const waitControlCallIds = new Set<string>();
   if (waitControl !== null) {
     for (const {call} of groupCalls) {
-      if (call.name !== 'async') {
-        continue;
-      }
       // Only a wait that can still be stopped holds the group open; messages and
       // release records persist after the call finishes and must not pin it open.
       if (findActiveWaitForCall(call.callId, waitControl.waitControls)?.can_stop === true) {
@@ -1002,9 +999,7 @@ function WebUiActivityGroup({
     result: WebUiToolResult | undefined,
     expandGroup?: {expand: () => void; listId: string},
   ) => {
-    const callMessages = call.name === 'async'
-      ? resolveAsyncCallMessages(call, waitControl?.waitControls)
-      : undefined;
+    const callMessages = resolveAsyncCallMessages(call, waitControl?.waitControls);
     const item = toolCallItem(
       call,
       result,

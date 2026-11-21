@@ -446,3 +446,34 @@ test('request id, message byte-length validation, and countdown formatting', () 
   assert.equal(formatWaitCountdown(deadline, Date.parse('2026-01-01T00:03:00.000Z')), '0s left');
   assert.equal(formatWaitCountdown('not-a-date', base), '');
 });
+
+test('non-async tools resolve server messages and seed the release thread, but never read their own arguments', () => {
+  for (const name of ['exec', 'subagent', 'profile_message', 'tool_smith']) {
+    const call = {
+      name,
+      callId: `c-${name}`,
+      partial: false,
+      arguments: JSON.stringify({action: 'wait', messages: 'tool argument, not a wait message'}),
+    };
+    assert.equal(extractAsyncCallMessages(call), undefined);
+    assert.equal(resolveAsyncCallMessages(call, undefined), undefined);
+    const live = {
+      turn_id: 't1',
+      seq: 1,
+      active: [{
+        wait_id: `w-${name}`,
+        call_id: call.callId,
+        effective_wait_ms: 60000,
+        started_at: '2026-01-01T00:00:00Z',
+        deadline_at: '2026-01-01T00:01:00Z',
+        can_stop: true,
+        messages: 'From active',
+      }],
+      call_messages: {[call.callId]: 'From call_messages'},
+    };
+    assert.equal(resolveAsyncCallMessages(call, live), 'From call_messages');
+    assert.equal(resolveAsyncCallMessages(call, {...live, call_messages: undefined}), 'From active');
+    const thread = seedWaitThreadFromCall(call.callId, undefined, {message: 'stop now'});
+    assert.deepEqual(thread.map(entry => [entry.role, entry.text]), [['user', 'stop now']]);
+  }
+});
