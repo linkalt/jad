@@ -16,7 +16,7 @@ import (
 )
 
 // Defaults and bounds of every configurable key. The model schema documents the same
-// values; config_test.go keeps the two in step.
+// values; chatadapter_test.go (TestSchemaMatchesTheConfig) keeps the two in step.
 const (
 	DefaultBaseURL               = "https://api.openai.com/v1"
 	MaxTokensFieldCompletion     = "max_completion_tokens"

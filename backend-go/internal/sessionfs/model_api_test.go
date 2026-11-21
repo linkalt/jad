@@ -53,12 +53,36 @@ func TestLoadModelAPIRefusals(t *testing.T) {
 // sample/jad/cache) and the Chat Completions example.
 func TestSampleTranslatedModelsLoad(t *testing.T) {
 	for path, api := range map[string]string{
-		filepath.Join("..", "..", "..", "sample", "jad", "models", "cheap", "haiku.json"): APIAnthropicMessages,
-		filepath.Join("..", "..", "..", "sample", "model-chat-completions.json"):          APIChatCompletions,
+		filepath.Join("..", "..", "..", "sample", "jad", "models", "cheap", "haiku.json"):   APIAnthropicMessages,
+		filepath.Join("..", "..", "..", "sample", "model-chat-completions.json"):            APIChatCompletions,
+		filepath.Join("..", "..", "..", "sample", "model-chat-completions-deepseek.json"):   APIChatCompletions,
+		filepath.Join("..", "..", "..", "sample", "model-chat-completions-openrouter.json"): APIChatCompletions,
 	} {
 		model, err := loadModel(path, "", "", cacheEnv{Dir: filepath.Join("..", "..", "..", "sample", "jad", "cache")})
 		if err != nil || model.API != api {
 			t.Errorf("%s: api %q, err %v", path, model.API, err)
+		}
+	}
+}
+
+// The DeepSeek and OpenRouter examples load through the real loader and chat parser: the
+// credential name, endpoint, token field and reasoning echo are the documented ones (echo
+// is on for DeepSeek only, by explicit opt-in).
+func TestSampleChatProviderExamples(t *testing.T) {
+	for file, want := range map[string]struct{ keyEnv, baseURL, tokens, echo string }{
+		"model-chat-completions-deepseek.json":   {"DEEPSEEK_API_KEY", "https://api.deepseek.com", "max_tokens", "reasoning_content"},
+		"model-chat-completions-openrouter.json": {"OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", "max_completion_tokens", ""},
+	} {
+		model, err := loadModel(filepath.Join("..", "..", "..", "sample", file), "", "", cacheEnv{})
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		config, err := chatadapter.ParseConfig(model.ProtocolSettings, model.BaseURL)
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if model.APIKeyEnv != want.keyEnv || model.BaseURL != want.baseURL || config.MaxTokensField != want.tokens || config.EchoReasoningField != want.echo {
+			t.Errorf("%s: key %q url %q tokens %q echo %q, want %+v", file, model.APIKeyEnv, model.BaseURL, config.MaxTokensField, config.EchoReasoningField, want)
 		}
 	}
 }

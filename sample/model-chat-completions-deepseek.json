@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "deepseek",
+  "api": "chat_completions",
+  "base_url": "https://api.deepseek.com",
+  "model": "deepseek-v4-pro",
+  "request": {
+    "max_output_tokens": 8192
+  },
+  "chat_completions": {
+    "echo_reasoning_field": "reasoning_content"
+  }
+}
