@@ -76,7 +76,8 @@ func messagesPayload(config *Config, request *anthropicRequest) ([]byte, *apiErr
 // body the bytes are exactly the marshalled request; raw values are kept as written.
 func encodeRequestBody(config *Config, request *anthropicRequest) ([]byte, error) {
 	payload, err := json.Marshal(request)
-	extra := config.ProfileFor(request.Model).ExtraBody
+	profile := config.ProfileFor(request.Model)
+	extra := profile.ExtraBody
 	if err != nil || len(extra) == 0 {
 		return payload, err
 	}
@@ -84,7 +85,12 @@ func encodeRequestBody(config *Config, request *anthropicRequest) ([]byte, error
 	if err := json.Unmarshal(payload, &fields); err != nil {
 		return nil, err
 	}
+	// Anthropic rejects top_k while thinking is on and on fixed-sampling models.
+	dropTopK := (request.Thinking != nil && request.Thinking.Type != "disabled") || profile.FixedSampling
 	for name, value := range extra {
+		if name == "top_k" && dropTopK {
+			continue
+		}
 		fields[name] = value
 	}
 	return json.Marshal(fields)

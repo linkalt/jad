@@ -181,7 +181,8 @@ func compileSchema(t *testing.T) *jsonschema.Schema {
 func TestSchemaAcceptsAndRejects(t *testing.T) {
 	schema := compileSchema(t)
 	valid := `{"schema_version":1,"upstream":{"beta":["a-b"]},
-	  "models":[{"match":"^claude-opus-5","thinking":"adaptive","display":"summarized","effort_map":{"max":"max"}}]}`
+	  "models":[{"match":"^claude-opus-5","thinking":"adaptive","display":"summarized","effort_map":{"max":"max"}},
+	    {"match":"^off","thinking":"disabled"}]}`
 	invalid := map[string]string{
 		"unknown key":       `{"bogus":1}`,
 		"listen":            `{"listen":"127.0.0.1:8788"}`,

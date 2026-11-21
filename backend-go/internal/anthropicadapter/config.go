@@ -80,7 +80,7 @@ type ModelProfile struct {
 	// Match is a regular expression tested against the request's model name.
 	// It is ignored in default_profile.
 	Match string `json:"match,omitempty"`
-	// Thinking is none, adaptive or budget.
+	// Thinking is none, adaptive, budget or disabled.
 	Thinking string `json:"thinking"`
 	// Display is the thinking.display value to send, or empty to omit it.
 	Display string `json:"display"`
@@ -277,8 +277,8 @@ func (p *ModelProfile) finish(path string, needsMatch bool) error {
 	if p.Thinking == "" {
 		p.Thinking = ThinkingNone
 	}
-	if !slices.Contains([]string{ThinkingNone, ThinkingAdaptive, ThinkingBudget}, p.Thinking) {
-		return fmt.Errorf("config: %s.thinking must be none, adaptive or budget, got %q", path, p.Thinking)
+	if !slices.Contains([]string{ThinkingNone, ThinkingAdaptive, ThinkingBudget, ThinkingDisabled}, p.Thinking) {
+		return fmt.Errorf("config: %s.thinking must be none, adaptive, budget or disabled, got %q", path, p.Thinking)
 	}
 	if !slices.Contains([]string{DisplayDefault, DisplaySummarized, DisplayOmitted}, p.Display) {
 		return fmt.Errorf("config: %s.display must be empty, summarized or omitted, got %q", path, p.Display)

@@ -93,6 +93,12 @@ func translateRequestWithPlan(config *Config, body []byte, plan *promptcache.Pla
 	out.ToolChoice = choice
 	dropFixedSampling(out, profile, &result.Ignored)
 	applyThinking(out, profile, request.Reasoning, &result.Ignored)
+	if out.Temperature != nil && (*out.Temperature < 0 || *out.Temperature > 1) {
+		return nil, badRequest("temperature", "temperature must be between 0 and 1")
+	}
+	if out.TopP != nil && (*out.TopP < 0 || *out.TopP > 1) {
+		return nil, badRequest("top_p", "top_p must be between 0 and 1")
+	}
 	if outputFormat != nil {
 		if out.OutputConfig == nil {
 			out.OutputConfig = &anthropicOutputConfig{}

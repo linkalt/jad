@@ -148,9 +148,9 @@
       "properties": {
         "match": { "type": "string", "minLength": 1, "description": "Regular expression tested against the model name." },
         "thinking": {
-          "enum": ["none", "adaptive", "budget"],
+          "enum": ["none", "adaptive", "budget", "disabled"],
           "default": "none",
-          "description": "none sends no thinking parameter. adaptive sends thinking {type: adaptive} and output_config.effort. budget sends thinking {type: enabled, budget_tokens} for models that still need it."
+          "description": "none sends no thinking parameter. adaptive sends thinking {type: adaptive} and output_config.effort. budget sends thinking {type: enabled, budget_tokens} for models that still need it. disabled always sends thinking {type: disabled}, for models that think by default. With adaptive or budget, reasoning.effort none also sends thinking {type: disabled}."
         },
         "display": {
           "enum": ["", "summarized", "omitted"],

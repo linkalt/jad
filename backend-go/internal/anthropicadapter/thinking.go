@@ -9,6 +9,8 @@ import (
 // model profile.
 //
 //   - none: nothing is sent, so the model keeps its own default.
+//   - disabled: thinking {type: disabled} is always sent. For adaptive and
+//     budget profiles, effort none does the same.
 //   - adaptive: thinking {type: adaptive} plus output_config.effort from
 //     effort_map.
 //   - budget: thinking {type: enabled, budget_tokens} from effort_budget, only
@@ -20,6 +22,10 @@ func applyThinking(out *anthropicRequest, profile *ModelProfile, reasoning *stru
 	if profile.Thinking == ThinkingNone {
 		return
 	}
+	if profile.Thinking == ThinkingDisabled {
+		out.Thinking = &anthropicThinking{Type: "disabled"}
+		return
+	}
 	effort := profile.DefaultEffort
 	var summary string
 	if reasoning != nil {
@@ -29,6 +35,7 @@ func applyThinking(out *anthropicRequest, profile *ModelProfile, reasoning *stru
 		summary = stringOf(reasoning.Summary)
 	}
 	if effort == "none" {
+		out.Thinking = &anthropicThinking{Type: "disabled"}
 		return
 	}
 	display := profile.Display
@@ -37,6 +44,10 @@ func applyThinking(out *anthropicRequest, profile *ModelProfile, reasoning *stru
 	}
 	switch profile.Thinking {
 	case ThinkingAdaptive:
+		// Adaptive thinking, like manual, rejects forced tool use.
+		if toolChoiceForcesTool(out.ToolChoice) {
+			return
+		}
 		out.Thinking = &anthropicThinking{Type: "adaptive", Display: display}
 		if mapped := profile.EffortMap[effort]; mapped != "" {
 			out.OutputConfig = &anthropicOutputConfig{Effort: mapped}
@@ -47,7 +58,7 @@ func applyThinking(out *anthropicRequest, profile *ModelProfile, reasoning *stru
 			return
 		}
 		// Manual thinking rejects forced tool use, and needs budget < max_tokens.
-		if out.ToolChoice != nil && slices.Contains([]string{"any", "tool"}, out.ToolChoice.Type) {
+		if toolChoiceForcesTool(out.ToolChoice) {
 			return
 		}
 		if budget >= out.MaxTokens {
@@ -63,6 +74,12 @@ func applyThinking(out *anthropicRequest, profile *ModelProfile, reasoning *stru
 		out.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget, Display: display}
 	}
 	dropSamplingForThinking(out, ignored)
+}
+
+// toolChoiceForcesTool reports whether the choice makes the model call a tool,
+// which Anthropic refuses while thinking is on.
+func toolChoiceForcesTool(choice *anthropicToolChoice) bool {
+	return choice != nil && slices.Contains([]string{"any", "tool"}, choice.Type)
 }
 
 // dropFixedSampling omits temperature and top_p for models that reject them on
@@ -84,7 +101,7 @@ func dropFixedSampling(out *anthropicRequest, profile *ModelProfile, ignored *[]
 // Anthropic rejects temperature (and top_k) while thinking is on, and top_p
 // outside 0.95..1. The values are dropped rather than failing the request.
 func dropSamplingForThinking(out *anthropicRequest, ignored *[]string) {
-	if out.Thinking == nil {
+	if out.Thinking == nil || out.Thinking.Type == "disabled" {
 		return
 	}
 	if out.Temperature != nil {

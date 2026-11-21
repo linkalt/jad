@@ -233,8 +233,12 @@ func TestThinkingModes(t *testing.T) {
 		t.Fatalf("default effort not used: %s", asJSON(t, fallback.OutputConfig))
 	}
 	off := translateOK(t, config, `{"model":"adaptive-1","input":"x","reasoning":{"effort":"none"}}`)
-	if off.Thinking != nil || off.OutputConfig != nil {
-		t.Fatal("effort none must send no thinking")
+	if asJSON(t, off.Thinking) != `{"type":"disabled"}` || off.OutputConfig != nil {
+		t.Fatalf("effort none must send thinking disabled: %s %s", asJSON(t, off.Thinking), asJSON(t, off.OutputConfig))
+	}
+	offBudget := translateOK(t, config, `{"model":"budget-1","input":"x","reasoning":{"effort":"none"}}`)
+	if asJSON(t, offBudget.Thinking) != `{"type":"disabled"}` {
+		t.Fatalf("budget effort none = %s", asJSON(t, offBudget.Thinking))
 	}
 	budget := translateOK(t, config, `{"model":"budget-1","input":"x","max_output_tokens":4000,"reasoning":{"effort":"high","summary":"auto"}}`)
 	if asJSON(t, budget.Thinking) != `{"type":"enabled","budget_tokens":3999,"display":"summarized"}` {
@@ -452,6 +456,71 @@ func TestServerToolRejectionNamesTheType(t *testing.T) {
 	for _, want := range []string{"web_search", "server tools", "only function tools"} {
 		if !strings.Contains(apiErr.Message, want) {
 			t.Fatalf("message %q lacks %q", apiErr.Message, want)
+		}
+	}
+}
+
+func TestThinkingDisabledProfile(t *testing.T) {
+	config := mustConfig(t, `{"models":[{"match":"^off","thinking":"disabled"}]}`)
+	request := translateOK(t, config, `{"model":"off-1","input":"x","temperature":0.5,"top_p":0.5,"reasoning":{"effort":"high"}}`)
+	if asJSON(t, request.Thinking) != `{"type":"disabled"}` || request.OutputConfig != nil {
+		t.Fatalf("thinking=%s output_config=%s", asJSON(t, request.Thinking), asJSON(t, request.OutputConfig))
+	}
+	if request.Temperature == nil || request.TopP == nil {
+		t.Fatal("disabled thinking must keep temperature and top_p")
+	}
+	// effort none on an adaptive profile keeps sampling and output_config.format.
+	adaptive := mustConfig(t, `{"models":[{"match":"^a","thinking":"adaptive","structured_output":"native"}]}`)
+	got := translateOK(t, adaptive, `{"model":"a-1","input":"x","temperature":0.5,"reasoning":{"effort":"none"},
+	  "text":{"format":{"type":"json_schema","name":"n","schema":{"type":"object"}}}}`)
+	if got.Temperature == nil || got.OutputConfig == nil || len(got.OutputConfig.Format) == 0 || got.OutputConfig.Effort != "" {
+		t.Fatalf("effort none: temperature=%v output_config=%s", got.Temperature, asJSON(t, got.OutputConfig))
+	}
+}
+
+func TestAdaptiveThinkingSkippedWhenToolUseForced(t *testing.T) {
+	config := mustConfig(t, `{"models":[{"match":"^a","thinking":"adaptive"}]}`)
+	for _, choice := range []string{`"required"`, `{"type":"function","name":"f"}`} {
+		forced := translateOK(t, config, `{"model":"a-1","input":"x","temperature":0.5,"reasoning":{"effort":"high"},
+		  "tools":[{"type":"function","name":"f","parameters":{}}],"tool_choice":`+choice+`}`)
+		if forced.Thinking != nil || forced.OutputConfig != nil || forced.Temperature == nil {
+			t.Fatalf("%s: thinking=%s output_config=%s", choice, asJSON(t, forced.Thinking), asJSON(t, forced.OutputConfig))
+		}
+	}
+	auto := translateOK(t, config, `{"model":"a-1","input":"x","reasoning":{"effort":"high"},
+	  "tools":[{"type":"function","name":"f","parameters":{}}],"tool_choice":"auto"}`)
+	if auto.Thinking == nil {
+		t.Fatal("auto tool_choice must keep adaptive thinking")
+	}
+	off := translateOK(t, config, `{"model":"a-1","input":"x","reasoning":{"effort":"none"},
+	  "tools":[{"type":"function","name":"f","parameters":{}}],"tool_choice":"required"}`)
+	if asJSON(t, off.Thinking) != `{"type":"disabled"}` {
+		t.Fatalf("effort none with forced tool use = %s", asJSON(t, off.Thinking))
+	}
+}
+
+func TestSamplingRangeValidation(t *testing.T) {
+	config := mustConfig(t, `{"models":[{"match":"^fixed","fixed_sampling":true},{"match":"^think","thinking":"adaptive"}]}`)
+	for _, body := range []string{
+		`{"model":"m","input":"x","temperature":1.5}`,
+		`{"model":"m","input":"x","temperature":-0.1}`,
+		`{"model":"m","input":"x","top_p":2}`,
+		`{"model":"m","input":"x","top_p":-1}`,
+	} {
+		if _, apiErr := translateRequest(config, []byte(body)); apiErr == nil || apiErr.Status != 400 {
+			t.Errorf("%s: want 400, got %v", body, apiErr)
+		}
+	}
+	if _, apiErr := translateRequest(config, []byte(`{"model":"m","input":"x","temperature":1,"top_p":0}`)); apiErr != nil {
+		t.Fatalf("boundary values must pass: %v", apiErr)
+	}
+	// Dropped values are never validated.
+	for _, body := range []string{
+		`{"model":"fixed-1","input":"x","temperature":5,"top_p":5}`,
+		`{"model":"think-1","input":"x","temperature":5,"top_p":5,"reasoning":{"effort":"high"}}`,
+	} {
+		if _, apiErr := translateRequest(config, []byte(body)); apiErr != nil {
+			t.Errorf("%s: dropped value must not fail: %v", body, apiErr)
 		}
 	}
 }

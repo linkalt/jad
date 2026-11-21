@@ -32,6 +32,7 @@ const (
 	ThinkingNone                     = "none"
 	ThinkingAdaptive                 = "adaptive"
 	ThinkingBudget                   = "budget"
+	ThinkingDisabled                 = "disabled"
 	DisplayDefault                   = ""
 	DisplaySummarized                = "summarized"
 	DisplayOmitted                   = "omitted"

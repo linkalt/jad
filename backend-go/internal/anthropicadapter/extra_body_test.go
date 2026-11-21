@@ -191,3 +191,31 @@ func mustUnmarshalJSON(t *testing.T, text string) any {
 	}
 	return instance
 }
+
+func TestExtraBodyTopKDroppedUnderThinking(t *testing.T) {
+	config := mustConfig(t, `{"models":[
+	  {"match":"^think","thinking":"adaptive","extra_body":{"top_k":5,"stop_sequences":["x"]}},
+	  {"match":"^fixed","fixed_sampling":true,"extra_body":{"top_k":5}},
+	  {"match":"^off","thinking":"disabled","extra_body":{"top_k":5}},
+	  {"match":"^plain","extra_body":{"top_k":5}}]}`)
+	cases := map[string]bool{
+		`{"model":"think-1","input":"x","reasoning":{"effort":"high"}}`: false,
+		`{"model":"think-1","input":"x","reasoning":{"effort":"none"}}`: true,
+		`{"model":"fixed-1","input":"x"}`:                               false,
+		`{"model":"off-1","input":"x"}`:                                 true,
+		`{"model":"plain-1","input":"x"}`:                               true,
+	}
+	for body, wantTopK := range cases {
+		request := translateOK(t, config, body)
+		payload, err := encodeRequestBody(config, &request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(payload), `"top_k"`); got != wantTopK {
+			t.Errorf("%s: top_k present = %v, want %v: %s", body, got, wantTopK, payload)
+		}
+		if strings.Contains(body, "think-1") && !strings.Contains(string(payload), `"stop_sequences":["x"]`) {
+			t.Errorf("other extra_body keys must stay: %s", payload)
+		}
+	}
+}
