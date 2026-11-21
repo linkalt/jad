@@ -508,3 +508,38 @@ func TestRefusalDeltaStreamsAsText(t *testing.T) {
 		t.Fatalf("refusal delta = %+v", message.Parts)
 	}
 }
+
+func refusalResponse(content string) string {
+	return `{"type":"response.completed","response":{"id":"resp-1","status":"completed","output":[{"type":"message","id":"m1","role":"assistant","status":"completed","content":` + content + `}]}}`
+}
+
+// A completed refusal part is displayed on reload and after live completion, in
+// content order, without duplicating text streamed as deltas.
+func TestCompletedRefusalIsDisplayedOnReloadAndLiveCompletion(t *testing.T) {
+	cases := map[string]struct{ content, want string }{
+		"refusal only":      {`[{"type":"refusal","refusal":"No."}]`, "No."},
+		"text refusal text": {`[{"type":"output_text","text":"A.","annotations":[]},{"type":"refusal","refusal":"No."},{"type":"output_text","text":"B.","annotations":[]}]`, "A.No.B."},
+		"canonical wins":    {`[{"type":"refusal","refusal":"No.","text":"legacy"}]`, "No."},
+		"empty canonical":   {`[{"type":"output_text","text":"A.","annotations":[]},{"type":"refusal","refusal":"","text":"legacy"}]`, "A."},
+		"legacy text":       {`[{"type":"refusal","text":"legacy"}]`, "legacy"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			raw := refusalResponse(tc.content)
+			messages, err := NormalizeTranscript([]TranscriptRecord{{Offset: 0, Raw: json.RawMessage(raw)}})
+			if err != nil || len(messages) != 1 {
+				t.Fatalf("reload = %+v, %v", messages, err)
+			}
+			if text, _ := FieldsFromParts(messages[0].Parts); text != tc.want {
+				t.Fatalf("reload text = %q, want %q", text, tc.want)
+			}
+			run := NewStreamingRun("turn-1", "10:10 AM")
+			run.Update(json.RawMessage(`{"type":"response.created","response":{"id":"resp-1"}}`))
+			run.Update(json.RawMessage(`{"type":"response.refusal.delta","delta":"No."}`))
+			final := run.Complete(json.RawMessage(raw))
+			if text, _ := FieldsFromParts(final.Parts); text != tc.want {
+				t.Fatalf("live text = %q, want %q (parts %+v)", text, tc.want, final.Parts)
+			}
+		})
+	}
+}

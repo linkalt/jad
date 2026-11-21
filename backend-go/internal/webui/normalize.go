@@ -259,6 +259,7 @@ func responseParts(response map[string]json.RawMessage) []Part {
 			var contents []struct {
 				Type        string          `json:"type"`
 				Text        string          `json:"text"`
+				Refusal     *string         `json:"refusal"`
 				Annotations json.RawMessage `json:"annotations"`
 			}
 			if json.Unmarshal(output["content"], &contents) == nil {
@@ -267,7 +268,13 @@ func responseParts(response map[string]json.RawMessage) []Part {
 					case "output_text":
 						parts = appendCitedTextPart(parts, content.Text, citationsFromAnnotations(content.Annotations))
 					case "refusal":
-						parts = appendTextPart(parts, "text", content.Text)
+						// The canonical refusal field wins even when empty; the
+						// text key is a read-only fallback for older records.
+						refusal := content.Text
+						if content.Refusal != nil {
+							refusal = *content.Refusal
+						}
+						parts = appendTextPart(parts, "text", refusal)
 					case "reasoning":
 						parts = appendTextPart(parts, "reasoning", content.Text)
 					}

@@ -137,7 +137,7 @@ func TestChatCompletionsRefusalIsCommittedAndReplayed(t *testing.T) {
 	f := translatorFixture(t, map[string]any{"api": "chat_completions", "model": "local-model", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL + "/v1"})
 
 	result := runCoder(t, f)
-	if result.Status != headless.StatusCompleted || result.Text != "Part.Done." || len(requests.bodies) != 2 {
+	if result.Status != headless.StatusCompleted || result.Text != "Part.No.Done." || len(requests.bodies) != 2 {
 		t.Fatalf("result = %+v, %d requests", result, len(requests.bodies))
 	}
 	var second struct {
