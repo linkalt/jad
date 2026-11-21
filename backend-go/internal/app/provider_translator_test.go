@@ -112,6 +112,36 @@ func TestChatCompletionsModelRunsAToolRoundInProcess(t *testing.T) {
 	}
 }
 
+// A generation the provider aborts mid tool call fails the run: the partial call is never
+// executed and nothing of the turn reaches messages.jsonl.
+func TestChatCompletionsAbortedToolCallIsNotExecutedOrCommitted(t *testing.T) {
+	requests := &recorded{}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.add(r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []string{
+			`{"id":"chatcmpl-1","model":"local-model","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_partial","type":"function","function":{"name":"skill","arguments":"{\"name\":\"hel"}}]},"finish_reason":"aborted"}]}`,
+			"[DONE]",
+		} {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	f := translatorFixture(t, map[string]any{"api": "chat_completions", "model": "local-model", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL + "/v1"})
+
+	result := runCoder(t, f)
+	if result.Status != headless.StatusFailed {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(requests.bodies) != 1 {
+		t.Fatalf("a failed answer was followed by %d requests", len(requests.bodies))
+	}
+	transcript, _ := os.ReadFile(filepath.Join(f.cwd, ".jad", "state", "demo", "dev", "coder", "messages.jsonl"))
+	if strings.Contains(string(transcript), "call_partial") || strings.Contains(string(transcript), "function_call") {
+		t.Fatalf("the aborted call was committed:\n%s", transcript)
+	}
+}
+
 // anthropicToolProvider is a fake Anthropic Messages server: the first request is answered
 // with a skill call, a request that carries its tool_result with the text "It says 42.".
 func anthropicToolProvider(t *testing.T) (*httptest.Server, *recorded) {

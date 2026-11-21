@@ -382,6 +382,10 @@ func TestStreamEndings(t *testing.T) {
 				return r["error"].(map[string]any)["code"] == "upstream_finish_insufficient_system_resource"
 			},
 		},
+		"finish on another choice does not finish choice zero": {
+			[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"par"}},{"index":1,"delta":{"content":"o"},"finish_reason":"stop"}]}`, `[DONE]`},
+			"response.failed", func(r map[string]any) bool { return r["error"].(map[string]any)["code"] == "upstream_stream_ended" },
+		},
 		"content filter is incomplete": {
 			[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"c"},"finish_reason":"content_filter"}]}`, `[DONE]`},
 			"response.incomplete", func(r map[string]any) bool {
