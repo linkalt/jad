@@ -125,3 +125,28 @@ func TestResponseCostPricesCacheWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestResponseCostPricesOpenAICacheWrites(t *testing.T) {
+	streamer := &pricedStreamer{pricing: sessionfs.ModelPricing{InputPerMTok: 3, CachedInputPerMTok: 0.3, CacheWritePerMTok: 3.75, CacheWrite1hPerMTok: 6, CacheWrite12hPerMTok: 9, OutputPerMTok: 15}}
+	for _, test := range []struct {
+		details string
+		want    float64
+	}{
+		// The ttl split prices each lifetime.
+		{`{"cached_tokens":500000,"cache_write_tokens":300000,"cache_write_tokens_details":{"ttl_30m_tokens":200000,"ttl_12h_tokens":100000}}`, 0.2*3 + 0.5*0.3 + 0.2*3.75 + 0.1*9},
+		// A total without details, as OpenRouter reports it, is priced as the shorter lifetime.
+		{`{"cached_tokens":500000,"cache_write_tokens":300000}`, 0.2*3 + 0.5*0.3 + 0.3*3.75},
+		// A total larger than its split leaves the rest at the shorter lifetime.
+		{`{"cache_write_tokens":300000,"cache_write_tokens_details":{"ttl_12h_tokens":100000}}`, 0.7*3 + 0.2*3.75 + 0.1*9},
+		// Negative counts are ignored.
+		{`{"cached_tokens":0,"cache_write_tokens":-5,"cache_write_tokens_details":{"ttl_30m_tokens":-1,"ttl_12h_tokens":-2}}`, 3},
+		// Anthropic's names still price as before.
+		{`{"cache_creation_tokens":300000,"cache_creation_5m_tokens":200000,"cache_creation_1h_tokens":100000}`, 0.7*3 + 0.2*3.75 + 0.1*6},
+	} {
+		raw := `{"response":{"usage":{"input_tokens":1000000,"output_tokens":0,"input_tokens_details":` + test.details + `}}}`
+		got, ok := streamer.responseCost(json.RawMessage(raw))
+		if !ok || math.Abs(got-test.want) > 1e-9 {
+			t.Errorf("%s: cost %v (%v), want %v", test.details, got, ok, test.want)
+		}
+	}
+}

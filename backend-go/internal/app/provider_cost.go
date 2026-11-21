@@ -55,6 +55,12 @@ func (p *pricedStreamer) responseCost(raw json.RawMessage) (float64, bool) {
 					CacheCreationTokens   int64 `json:"cache_creation_tokens"`
 					CacheCreation5mTokens int64 `json:"cache_creation_5m_tokens"`
 					CacheCreation1hTokens int64 `json:"cache_creation_1h_tokens"`
+					// OpenAI and OpenRouter report cache writes with their own names.
+					CacheWriteTokens        int64 `json:"cache_write_tokens"`
+					CacheWriteTokensDetails struct {
+						TTL30mTokens int64 `json:"ttl_30m_tokens"`
+						TTL12hTokens int64 `json:"ttl_12h_tokens"`
+					} `json:"cache_write_tokens_details"`
 				} `json:"input_tokens_details"`
 			} `json:"usage"`
 		} `json:"response"`
@@ -70,8 +76,12 @@ func (p *pricedStreamer) responseCost(raw json.RawMessage) (float64, bool) {
 	if rest := details.CacheCreationTokens - write5m - write1h; rest > 0 {
 		write5m += rest
 	}
+	// cache_write_tokens: the ttl_30m part and any part the details leave out are written
+	// for the shorter lifetime; ttl_12h_tokens are written for 12 hours.
+	ttl30m, ttl12h := max(details.CacheWriteTokensDetails.TTL30mTokens, 0), max(details.CacheWriteTokensDetails.TTL12hTokens, 0)
+	write5m += ttl30m + max(0, max(details.CacheWriteTokens, 0)-ttl30m-ttl12h)
 	return p.pricing.Cost(sessionfs.TokenUsage{
 		InputTokens: usage.InputTokens, CachedTokens: details.CachedTokens,
-		CacheWriteTokens: write5m, CacheWrite1hTokens: write1h, OutputTokens: usage.OutputTokens,
+		CacheWriteTokens: write5m, CacheWrite1hTokens: write1h, CacheWrite12hTokens: ttl12h, OutputTokens: usage.OutputTokens,
 	}), true
 }

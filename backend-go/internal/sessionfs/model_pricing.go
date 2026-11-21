@@ -9,7 +9,7 @@ import (
 // maxModelPricePerMTok bounds a price, so a typo of a few orders of magnitude is caught.
 const maxModelPricePerMTok = 100_000.0
 
-var modelPricingKeys = []string{"input_per_mtok", "cached_input_per_mtok", "cache_write_per_mtok", "cache_write_1h_per_mtok", "output_per_mtok"}
+var modelPricingKeys = []string{"input_per_mtok", "cached_input_per_mtok", "cache_write_per_mtok", "cache_write_1h_per_mtok", "cache_write_12h_per_mtok", "output_per_mtok"}
 
 // ModelPricing is what a model costs, in US dollars per million tokens.
 type ModelPricing struct {
@@ -19,13 +19,15 @@ type ModelPricing struct {
 	// cache with the 5-minute and the 1-hour lifetime (Anthropic charges more for both).
 	CacheWritePerMTok   float64
 	CacheWrite1hPerMTok float64
-	OutputPerMTok       float64
+	// CacheWrite12hPerMTok prices the 12-hour lifetime (OpenAI, OpenRouter).
+	CacheWrite12hPerMTok float64
+	OutputPerMTok        float64
 }
 
-// TokenUsage is the token counts of one response that pricing reads. CacheWrite and
-// CacheWrite1h are parts of InputTokens, like Cached.
+// TokenUsage is the token counts of one response that pricing reads. CacheWrite,
+// CacheWrite1h and CacheWrite12h are parts of InputTokens, like Cached.
 type TokenUsage struct {
-	InputTokens, CachedTokens, CacheWriteTokens, CacheWrite1hTokens, OutputTokens int64
+	InputTokens, CachedTokens, CacheWriteTokens, CacheWrite1hTokens, CacheWrite12hTokens, OutputTokens int64
 }
 
 // CostUSD is the price of one response's usage without cache writes; see Cost.
@@ -43,9 +45,9 @@ func (p ModelPricing) Cost(usage TokenUsage) float64 {
 		left -= count
 		return count
 	}
-	cached, write, write1h := take(usage.CachedTokens), take(usage.CacheWriteTokens), take(usage.CacheWrite1hTokens)
+	cached, write, write1h, write12h := take(usage.CachedTokens), take(usage.CacheWriteTokens), take(usage.CacheWrite1hTokens), take(usage.CacheWrite12hTokens)
 	return (float64(left)*p.InputPerMTok + float64(cached)*p.CachedInputPerMTok + float64(write)*p.CacheWritePerMTok +
-		float64(write1h)*p.CacheWrite1hPerMTok + float64(max(usage.OutputTokens, 0))*p.OutputPerMTok) / 1_000_000
+		float64(write1h)*p.CacheWrite1hPerMTok + float64(write12h)*p.CacheWrite12hPerMTok + float64(max(usage.OutputTokens, 0))*p.OutputPerMTok) / 1_000_000
 }
 
 // modelPricingField reads a model file's pricing; absent or null is nil (unknown cost).
@@ -101,6 +103,11 @@ func modelPricingField(fields map[string]json.RawMessage, path string) (*ModelPr
 		return nil, err
 	} else if !has {
 		pricing.CacheWrite1hPerMTok = pricing.CacheWritePerMTok
+	}
+	if pricing.CacheWrite12hPerMTok, has, err = price("cache_write_12h_per_mtok"); err != nil {
+		return nil, err
+	} else if !has {
+		pricing.CacheWrite12hPerMTok = pricing.CacheWrite1hPerMTok
 	}
 	return pricing, nil
 }
