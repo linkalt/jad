@@ -90,6 +90,7 @@ func responseFunctionCalls(event json.RawMessage) ([]json.RawMessage, error) {
 func responseTokensAndCalls(event json.RawMessage) (int64, []json.RawMessage, error) {
 	var envelope struct {
 		Response struct {
+			Status string                     `json:"status"`
 			Output []json.RawMessage          `json:"output"`
 			Usage  map[string]json.RawMessage `json:"usage"`
 		} `json:"response"`
@@ -98,7 +99,13 @@ func responseTokensAndCalls(event json.RawMessage) (int64, []json.RawMessage, er
 		calls, err := responseFunctionCalls(event)
 		return responseTokens(event), calls, err
 	}
-	return usageTokens(envelope.Response.Usage), outputFunctionCalls(envelope.Response.Output), nil
+	tokens := usageTokens(envelope.Response.Usage)
+	if envelope.Response.Status != "" && envelope.Response.Status != "completed" {
+		// A truncated or filtered response (incomplete) carries partial tool arguments: its
+		// tokens count, but none of its calls run.
+		return tokens, nil, nil
+	}
+	return tokens, outputFunctionCalls(envelope.Response.Output), nil
 }
 
 // outputFunctionCalls copies the function_call items of a response output, in order.
@@ -106,12 +113,13 @@ func outputFunctionCalls(output []json.RawMessage) []json.RawMessage {
 	calls := make([]json.RawMessage, 0)
 	for _, item := range output {
 		var header struct {
-			Type string `json:"type"`
+			Type   string `json:"type"`
+			Status string `json:"status"`
 		}
 		if err := json.Unmarshal(item, &header); err != nil {
 			continue
 		}
-		if header.Type == "function_call" {
+		if header.Type == "function_call" && header.Status != "incomplete" {
 			calls = append(calls, cloneRaw(item))
 		}
 	}

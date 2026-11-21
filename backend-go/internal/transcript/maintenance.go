@@ -572,6 +572,11 @@ func retainCompactedTurn(turn [][]byte, options CompactionOptions, assistantFina
 			}
 			continue
 		}
+		if itemType == "compaction" {
+			// A server-side compaction checkpoint replaces the history before it.
+			retained = append(retained, item)
+			continue
+		}
 		if options.TurnType == "assistant_final" {
 			if _, isFinal := assistantFinal[string(item)]; isFinal {
 				retained = append(retained, item)

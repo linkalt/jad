@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -43,5 +44,20 @@ func TestResponseOutputTextToleratesHostedItemsWithStringContent(t *testing.T) {
 
 	if got := responseOutputText([]byte(event)); got != "Go 1.26.5" {
 		t.Fatalf("responseOutputText = %q, want %q", got, "Go 1.26.5")
+	}
+}
+
+func TestCompleteTextReturnsATypedErrorForAnIncompleteResponse(t *testing.T) {
+	streamer := &multiRoundStreamer{rounds: [][]responses.Event{{{
+		Type: "response.incomplete",
+		Raw:  json.RawMessage(`{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"cut of"}]}]}}`),
+	}}}}
+	text, err := CompleteText(context.Background(), streamer, ModelSettings{Model: "gpt-test"}, "", []TextMessage{{Role: "user", Text: "hi"}}, 0, 0)
+	var incomplete *ResponseIncompleteError
+	if !errors.As(err, &incomplete) || incomplete.Reason != "max_output_tokens" || text != "" {
+		t.Fatalf("CompleteText = %q, %v; want *ResponseIncompleteError max_output_tokens", text, err)
+	}
+	if !strings.Contains(err.Error(), "max_output_tokens") {
+		t.Errorf("error = %q", err)
 	}
 }

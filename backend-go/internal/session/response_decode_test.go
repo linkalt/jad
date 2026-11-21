@@ -44,3 +44,18 @@ func TestResponseTokensAndCallsMatchesTheSeparateDecoders(t *testing.T) {
 		}
 	}
 }
+
+// An incomplete response keeps its tokens but runs none of its calls, and a call that is
+// itself incomplete is skipped while the others run.
+func TestResponseTokensAndCallsSkipsIncompleteCalls(t *testing.T) {
+	call := `{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}`
+	partial := `{"type":"function_call","call_id":"c2","name":"read","arguments":"{","status":"incomplete"}`
+	tokens, calls, err := responseTokensAndCalls(json.RawMessage(`{"response":{"status":"incomplete","output":[` + call + `],"usage":{"total_tokens":7}}}`))
+	if err != nil || tokens != 7 || len(calls) != 0 {
+		t.Errorf("incomplete response: tokens=%d calls=%d err=%v, want 7 tokens and no calls", tokens, len(calls), err)
+	}
+	_, calls, err = responseTokensAndCalls(json.RawMessage(`{"response":{"status":"completed","output":[` + partial + `,` + call + `]}}`))
+	if err != nil || len(calls) != 1 || functionCallID(calls[0]) != "c1" {
+		t.Errorf("completed response with a partial call: calls=%s err=%v, want only c1", calls, err)
+	}
+}

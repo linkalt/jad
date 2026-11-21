@@ -83,9 +83,11 @@ func CompleteText(ctx context.Context, streamer responses.Streamer, model ModelS
 	completed := false
 	err = streamer.Stream(ctx, body, func(event responses.Event) error {
 		switch event.Type {
-		case "response.completed", "response.incomplete":
+		case "response.completed":
 			completed = true
 			text = responseOutputText(event.Raw)
+		case "response.incomplete":
+			terminal = incompleteResponseError(event.Raw)
 		case "response.failed", "error":
 			terminal = terminalFailureError(event.Raw, event.Type)
 		}
@@ -100,6 +102,33 @@ func CompleteText(ctx context.Context, streamer responses.Streamer, model ModelS
 		return "", errors.New("the response ended without response.completed")
 	}
 	return strings.TrimSpace(text), nil
+}
+
+// ResponseIncompleteError is a one-shot completion the provider cut short, for example at
+// max_output_tokens or by a content filter. Its text would be truncated, so it is not
+// returned as an answer.
+type ResponseIncompleteError struct {
+	// Reason is response.incomplete_details.reason; empty when the provider gave none.
+	Reason string
+}
+
+func (e *ResponseIncompleteError) Error() string {
+	if e.Reason == "" {
+		return "the response was incomplete"
+	}
+	return "the response was incomplete: " + e.Reason
+}
+
+func incompleteResponseError(raw json.RawMessage) error {
+	var event struct {
+		Response struct {
+			IncompleteDetails struct {
+				Reason string `json:"reason"`
+			} `json:"incomplete_details"`
+		} `json:"response"`
+	}
+	_ = json.Unmarshal(raw, &event)
+	return &ResponseIncompleteError{Reason: event.Response.IncompleteDetails.Reason}
 }
 
 // promptMessageItem is a message input item with text content.
