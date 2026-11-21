@@ -405,7 +405,7 @@ func TestCodeContextResultBatchAndTypedFailures(t *testing.T) {
 	if head["gen"] != float64(1) {
 		t.Fatalf("v2 partial batch head = %#v", head)
 	}
-	if body != "saved: #1\nitem 2 failed (not_found): Could not find missing.go\n" || !strings.Contains(body, "item 2 failed (not_found):") {
+	if body != "saved: #1 failed\nitem 2 failed (not_found): Could not find missing.go\n" || !strings.Contains(body, "item 2 failed (not_found):") {
 		t.Fatalf("v2 partial batch body unexpected:\n%s", body)
 	}
 

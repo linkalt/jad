@@ -107,14 +107,29 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 		if len(stale) > 0 {
 			v2Out.WriteString("stale " + codeContextIDSpans(stale) + "\n")
 		}
-		// Saved ids keep the input order of the items: not sorted, not collapsed into spans.
-		var saved []string
+		// The saved line has one token per input item, in input order: "#<id>" for a saved
+		// item, "failed" for a failed one (its detail follows below) and "unsaved" for a
+		// printed read that max_entries kept out of the task. It is left out when no item
+		// was saved, so a batch that only prints or only fails has no saved line.
+		hasSaved := false
 		for _, result := range results {
 			if result.failure == nil && !result.print {
-				saved = append(saved, fmt.Sprintf("#%d", result.entry.ID))
+				hasSaved = true
+				break
 			}
 		}
-		if len(saved) > 0 {
+		if hasSaved {
+			saved := make([]string, len(results))
+			for index, result := range results {
+				switch {
+				case result.failure != nil:
+					saved[index] = "failed"
+				case result.entry.ID > 0:
+					saved[index] = fmt.Sprintf("#%d", result.entry.ID)
+				default:
+					saved[index] = "unsaved"
+				}
+			}
 			v2Out.WriteString("saved: " + strings.Join(saved, " ") + "\n")
 		}
 		v2Budget := reader.settings.MaxOutputBytes
