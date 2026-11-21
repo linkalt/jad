@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -20,6 +21,9 @@ import (
 	sdkresponses "github.com/openai/openai-go/v3/responses"
 	streamresponses "jad/backend-go/internal/responses"
 )
+
+// defaultBaseURL is the OpenAI production API root used when Config.BaseURL is empty.
+const defaultBaseURL = "https://api.openai.com/v1/"
 
 // Config configures the OpenAI-compatible Responses API client.
 type Config struct {
@@ -45,8 +49,12 @@ type EventHandler = streamresponses.EventHandler
 
 // Client adapts the OpenAI Go SDK's Responses streaming API to raw JSON events.
 type Client struct {
-	sdk   *openai.Client
-	retry *RetryConfig
+	// responses is built with sdkresponses.NewResponseService rather than openai.NewClient
+	// so the SDK's DefaultClientOptions never read OPENAI_BASE_URL, OPENAI_ORG_ID,
+	// OPENAI_PROJECT_ID, OPENAI_CUSTOM_HEADERS and similar variables, which would leak
+	// OpenAI settings into requests for other providers.
+	responses *sdkresponses.ResponseService
+	retry     *RetryConfig
 	// idleTimeout is the longest a provider call may stay silent; zero means no limit.
 	idleTimeout time.Duration
 	// configErr is an invalid Config detected by NewClient; Stream returns it unsent.
@@ -56,18 +64,24 @@ type Client struct {
 	random func() float64
 }
 
-// NewClient creates a client. An empty APIKey leaves credential lookup to the
-// SDK's standard OPENAI_API_KEY environment-variable behavior; an empty BaseURL
-// uses the SDK default.
+// NewClient creates a client. An empty APIKey falls back to the OPENAI_API_KEY
+// environment variable (no other OPENAI_* variable is read); an empty BaseURL uses
+// the OpenAI production URL.
 func NewClient(config Config) *Client {
 	options := make([]option.RequestOption, 0, 4)
 	options = append(options, option.WithMiddleware(normalizeErrorBodyMiddleware))
-	if config.APIKey != "" {
-		options = append(options, option.WithAPIKey(config.APIKey))
+	apiKey := config.APIKey
+	if apiKey == "" {
+		apiKey = os.Getenv("OPENAI_API_KEY")
 	}
-	if config.BaseURL != "" {
-		options = append(options, option.WithBaseURL(config.BaseURL))
+	if apiKey != "" {
+		options = append(options, option.WithAPIKey(apiKey))
 	}
+	baseURL := config.BaseURL
+	if baseURL == "" {
+		baseURL = defaultBaseURL
+	}
+	options = append(options, option.WithBaseURL(baseURL))
 	if config.HTTPClient != nil {
 		options = append(options, option.WithHTTPClient(config.HTTPClient))
 	}
@@ -79,8 +93,8 @@ func NewClient(config Config) *Client {
 			options = append(options, option.WithHeader(name, config.ExtraHeaders[name]))
 		}
 	}
-	sdk := openai.NewClient(options...)
-	return &Client{sdk: &sdk, retry: config.Retry, idleTimeout: config.IdleTimeout, configErr: configErr, sleep: sleepContext, random: defaultRandom}
+	service := sdkresponses.NewResponseService(options...)
+	return &Client{responses: &service, retry: config.Retry, idleTimeout: config.IdleTimeout, configErr: configErr, sleep: sleepContext, random: defaultRandom}
 }
 
 // normalizeErrorBodyMiddleware rewrites HTTP >= 400 JSON bodies whose top-level "error"
@@ -143,7 +157,7 @@ func normalizeErrorJSON(contents []byte) []byte {
 // HTTP transport, and SSE framing; request fields are injected as raw JSON so
 // provider-specific and future request fields remain available.
 func (c *Client) Stream(ctx context.Context, request json.RawMessage, handle EventHandler) error {
-	if c == nil || c.sdk == nil {
+	if c == nil || c.responses == nil {
 		return errors.New("OpenAI client is not initialized")
 	}
 	if c.configErr != nil {
@@ -202,7 +216,7 @@ func (c *Client) Stream(ctx context.Context, request json.RawMessage, handle Eve
 // broke later": only the first is retried, because after that partial output was shown.
 func (c *Client) openStream(ctx context.Context, requestOptions []option.RequestOption, guard *idleGuard) *ssestream.Stream[sdkresponses.ResponseStreamEventUnion] {
 	if c.retry == nil {
-		return c.sdk.Responses.NewStreaming(ctx, sdkresponses.ResponseNewParams{}, requestOptions...)
+		return c.responses.NewStreaming(ctx, sdkresponses.ResponseNewParams{}, requestOptions...)
 	}
 	options := append(append([]option.RequestOption{}, requestOptions...), option.WithMaxRetries(0))
 	notify := streamresponses.RetryNotifierFrom(ctx)
@@ -215,7 +229,7 @@ func (c *Client) openStream(ctx context.Context, requestOptions []option.Request
 		}
 	}()
 	for attempt := 0; ; attempt++ {
-		stream := c.sdk.Responses.NewStreaming(ctx, sdkresponses.ResponseNewParams{}, options...)
+		stream := c.responses.NewStreaming(ctx, sdkresponses.ResponseNewParams{}, options...)
 		err := stream.Err()
 		if err == nil || attempt >= c.retry.MaxRetries || ctx.Err() != nil || !isRetryableError(err) {
 			return stream

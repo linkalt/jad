@@ -59,3 +59,24 @@ func TestResponseTokensAndCallsSkipsIncompleteCalls(t *testing.T) {
 		t.Errorf("completed response with a partial call: calls=%s err=%v, want only c1", calls, err)
 	}
 }
+
+// The fallback decode (taken when the shared decode fails, here on a malformed usage) must
+// keep the incomplete-response guard: no call of an incomplete or failed response runs.
+func TestResponseFunctionCallsFallbackSkipsIncompleteResponse(t *testing.T) {
+	call := `{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"}`
+	for _, status := range []string{"incomplete", "failed"} {
+		event := json.RawMessage(`{"response":{"status":"` + status + `","output":[` + call + `],"usage":"bad"}}`)
+		calls, err := responseFunctionCalls(event)
+		if err != nil || len(calls) != 0 {
+			t.Errorf("responseFunctionCalls(%s): calls=%d err=%v, want none", status, len(calls), err)
+		}
+		_, calls, err = responseTokensAndCalls(event)
+		if err != nil || len(calls) != 0 {
+			t.Errorf("responseTokensAndCalls fallback(%s): calls=%d err=%v, want none", status, len(calls), err)
+		}
+	}
+	calls, err := responseFunctionCalls(json.RawMessage(`{"response":{"status":"completed","output":[` + call + `],"usage":"bad"}}`))
+	if err != nil || len(calls) != 1 {
+		t.Errorf("completed fallback: calls=%d err=%v, want 1", len(calls), err)
+	}
+}

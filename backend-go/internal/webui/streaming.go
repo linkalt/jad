@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"jad/backend-go/internal/transcript"
@@ -196,7 +197,7 @@ func (r *StreamingRun) Update(raw json.RawMessage) (Message, bool) {
 		r.ensureStep(id)
 		r.beginResponse(id)
 		return Message{}, false
-	case "response.output_text.delta":
+	case "response.output_text.delta", "response.refusal.delta":
 		if delta := stringField(fields["delta"]); delta != "" {
 			r.ensureStep("")
 			r.appendDelta("text", delta)
@@ -216,7 +217,7 @@ func (r *StreamingRun) Update(raw json.RawMessage) (Message, bool) {
 		item, _ := rawObject(fields["item"])
 		if len(item) > 0 {
 			if isHostedToolItem(item) {
-				return r.upsertHostedTool(item)
+				return r.upsertHostedTool(fields, item)
 			}
 			return r.addToolCall(fields, item, true)
 		}
@@ -238,7 +239,7 @@ func (r *StreamingRun) Update(raw json.RawMessage) (Message, bool) {
 		item, _ := rawObject(fields["item"])
 		if len(item) > 0 {
 			if isHostedToolItem(item) {
-				return r.upsertHostedTool(item)
+				return r.upsertHostedTool(fields, item)
 			}
 			return r.addToolCall(fields, item, false)
 		}
@@ -395,8 +396,12 @@ func (r *StreamingRun) addToolCall(event, item map[string]json.RawMessage, parti
 
 // upsertHostedTool shows a provider-hosted tool as it starts and as its state
 // changes. It does not mark the step as a tool step: no client reply follows.
-func (r *StreamingRun) upsertHostedTool(item map[string]json.RawMessage) (Message, bool) {
-	part, ok := hostedToolPart(item, r.hostedRawLimit)
+func (r *StreamingRun) upsertHostedTool(event, item map[string]json.RawMessage) (Message, bool) {
+	outputIndex := -1
+	if value, err := strconv.Atoi(strings.TrimSpace(string(event["output_index"]))); err == nil && value >= 0 {
+		outputIndex = value
+	}
+	part, ok := hostedToolPartAt(item, outputIndex, r.hostedRawLimit)
 	if !ok {
 		return Message{}, false
 	}

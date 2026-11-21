@@ -2,8 +2,11 @@ package webui
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -11,13 +14,15 @@ import (
 )
 
 // handledItemTypes are the response output items the reducers already turn into
-// text, reasoning or client tool calls. Every other item that has an id is a
-// provider-hosted tool: the provider ran it itself and no client reply follows.
+// text, reasoning or client tool calls ("compaction" is an opaque state item with
+// nothing to show). Every other item is a provider-hosted tool: the provider ran it
+// itself and no client reply follows.
 var handledItemTypes = map[string]struct{}{
 	"message":              {},
 	"reasoning":            {},
 	"function_call":        {},
 	"function_call_output": {},
+	"compaction":           {},
 }
 
 // isHostedToolItem reports whether a response output item is a provider-hosted
@@ -25,11 +30,30 @@ var handledItemTypes = map[string]struct{}{
 // future provider tool all qualify, so none needs its own code.
 func isHostedToolItem(item map[string]json.RawMessage) bool {
 	typeName := stringField(item["type"])
-	if typeName == "" || stringField(item["id"]) == "" {
+	if typeName == "" {
 		return false
 	}
 	_, handled := handledItemTypes[typeName]
 	return !handled
+}
+
+// hostedToolCallID names a hosted tool part: the item id, else its call_id, else
+// "<type>:<output_index>", else "<type>:<hash of the item>". The live stream and the
+// stored response give an item the same output index, so both name it the same.
+func hostedToolCallID(item map[string]json.RawMessage, outputIndex int) string {
+	if id := stringField(item["id"]); id != "" {
+		return id
+	}
+	if id := stringField(item["call_id"]); id != "" {
+		return id
+	}
+	typeName := stringField(item["type"])
+	if outputIndex >= 0 {
+		return typeName + ":" + strconv.Itoa(outputIndex)
+	}
+	raw, _ := encodeCompact(item)
+	sum := sha256.Sum256([]byte(raw))
+	return typeName + ":" + hex.EncodeToString(sum[:6])
 }
 
 // hostedToolName is what the UI calls the tool: the item type without a trailing
@@ -44,12 +68,18 @@ func hostedToolName(typeName string) string {
 // hostedToolPart projects one provider-hosted tool item. limit is the inline cap
 // for the raw JSON in bytes; 0 keeps it whole (snapshots are capped later).
 func hostedToolPart(item map[string]json.RawMessage, limit int) (Part, bool) {
+	return hostedToolPartAt(item, -1, limit)
+}
+
+// hostedToolPartAt is hostedToolPart for an item whose position in the response
+// output is outputIndex (negative when unknown), which names an item that has no id.
+func hostedToolPartAt(item map[string]json.RawMessage, outputIndex, limit int) (Part, bool) {
 	if !isHostedToolItem(item) {
 		return Part{}, false
 	}
 	part := Part{
 		Type:   "hosted_tool",
-		CallID: stringField(item["id"]),
+		CallID: hostedToolCallID(item, outputIndex),
 		Name:   hostedToolName(stringField(item["type"])),
 		Status: stringField(item["status"]),
 		Target: hostedToolTarget(item),

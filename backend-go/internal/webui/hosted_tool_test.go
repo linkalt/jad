@@ -35,11 +35,13 @@ func TestHostedToolNameDropsOnlyATrailingCall(t *testing.T) {
 	}
 }
 
-func TestAnyUnhandledItemWithAnIDIsAHostedTool(t *testing.T) {
+func TestAnyUnhandledItemIsAHostedTool(t *testing.T) {
 	for _, text := range []string{
 		`{"type":"web_search_call","id":"a"}`,
 		`{"type":"openrouter:web_fetch","id":"a"}`,
 		`{"type":"some_future_tool","id":"a"}`,
+		`{"type":"web_search_call"}`,
+		`{"type":"openrouter:web_search","id":""}`,
 	} {
 		if !isHostedToolItem(rawItem(t, text)) {
 			t.Errorf("%s was not a hosted tool", text)
@@ -50,8 +52,7 @@ func TestAnyUnhandledItemWithAnIDIsAHostedTool(t *testing.T) {
 		`{"type":"reasoning","id":"a"}`,
 		`{"type":"function_call","id":"a"}`,
 		`{"type":"function_call_output","id":"a"}`,
-		`{"type":"web_search_call"}`,
-		`{"type":"web_search_call","id":""}`,
+		`{"type":"compaction","id":"a"}`,
 		`{"id":"a"}`,
 		`{}`,
 	} {
@@ -445,5 +446,65 @@ func TestLiveHostedToolRawFollowsTheLatestReportedState(t *testing.T) {
 	part := message.Parts[0]
 	if part.Status != "completed" || !strings.Contains(part.Raw, `"status":"completed"`) || strings.Contains(part.Raw, "in_progress") {
 		t.Fatalf("raw disagrees with status: status %q raw %.120s", part.Status, part.Raw)
+	}
+}
+
+func TestHostedToolCallIDFallbacks(t *testing.T) {
+	cases := []struct {
+		item  string
+		index int
+		want  string
+	}{
+		{`{"type":"web_search_call","id":"ws_1","call_id":"c"}`, 3, "ws_1"},
+		{`{"type":"openrouter:web_fetch","call_id":"c9"}`, 3, "c9"},
+		{`{"type":"openrouter:web_fetch"}`, 3, "openrouter:web_fetch:3"},
+		{`{"type":"openrouter:web_fetch"}`, 0, "openrouter:web_fetch:0"},
+	}
+	for _, tc := range cases {
+		part, ok := hostedToolPartAt(rawItem(t, tc.item), tc.index, 0)
+		if !ok || part.CallID != tc.want {
+			t.Errorf("%s @%d -> %q ok=%v, want %q", tc.item, tc.index, part.CallID, ok, tc.want)
+		}
+	}
+	first, _ := hostedToolPart(rawItem(t, `{"type":"openrouter:web_fetch","url":"a"}`), 0)
+	again, _ := hostedToolPart(rawItem(t, `{"type":"openrouter:web_fetch","url":"a"}`), 0)
+	other, _ := hostedToolPart(rawItem(t, `{"type":"openrouter:web_fetch","url":"b"}`), 0)
+	if !strings.HasPrefix(first.CallID, "openrouter:web_fetch:") || first.CallID == "openrouter:web_fetch:" || first.CallID != again.CallID || first.CallID == other.CallID {
+		t.Errorf("hash ids = %q, %q, %q, want deterministic, non-empty and content specific", first.CallID, again.CallID, other.CallID)
+	}
+}
+
+func TestIDLessHostedToolKeepsOnePartAcrossStreamAndFinalResponse(t *testing.T) {
+	run := NewStreamingRun("turn-1", "10:10 AM")
+	run.Update(json.RawMessage(`{"type":"response.created","response":{"id":"resp-1"}}`))
+	added := updateStreamingRun(t, run, `{"type":"response.output_item.added","output_index":1,"item":{"type":"openrouter:web_fetch","status":"in_progress"}}`)
+	if len(added.Parts) != 1 || added.Parts[0].Type != "hosted_tool" || added.Parts[0].CallID != "openrouter:web_fetch:1" {
+		t.Fatalf("announced = %+v", added.Parts)
+	}
+	done := updateStreamingRun(t, run, `{"type":"response.output_item.done","output_index":1,"item":{"type":"openrouter:web_fetch","status":"completed","url":"https://go.dev"}}`)
+	if len(done.Parts) != 1 || done.Parts[0].Status != "completed" || done.Parts[0].Target != "https://go.dev" {
+		t.Fatalf("finished = %+v", done.Parts)
+	}
+	final := run.Complete(json.RawMessage(`{"type":"response.completed","response":{"id":"resp-1","status":"completed","output":[{"type":"reasoning","id":"rs","summary":[]},{"type":"openrouter:web_fetch","status":"completed","url":"https://go.dev"},{"type":"compaction","id":"cmp_1","encrypted_content":"x"}]}}`))
+	hosted := 0
+	for _, part := range final.Parts {
+		if part.Type == "hosted_tool" {
+			hosted++
+			if part.CallID != "openrouter:web_fetch:1" {
+				t.Errorf("final CallID = %q, want the streamed one", part.CallID)
+			}
+		}
+	}
+	if hosted != 1 {
+		t.Errorf("hosted parts = %d, want 1 (parts %+v)", hosted, final.Parts)
+	}
+}
+
+func TestRefusalDeltaStreamsAsText(t *testing.T) {
+	run := NewStreamingRun("turn-1", "10:10 AM")
+	run.Update(json.RawMessage(`{"type":"response.created","response":{"id":"resp-1"}}`))
+	message := updateStreamingRun(t, run, `{"type":"response.refusal.delta","delta":"I can't help."}`)
+	if len(message.Parts) != 1 || message.Parts[0].Type != "text" || message.Parts[0].Text != "I can't help." {
+		t.Fatalf("refusal delta = %+v", message.Parts)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -282,3 +283,52 @@ func TestStreamErrorNormalizesNonObjectErrorField(t *testing.T) {
 		})
 	}
 }
+
+func TestNewClientIgnoresOpenAIEnvironmentExceptAPIKey(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "http://127.0.0.1:1/leaked")
+	t.Setenv("OPENAI_ORG_ID", "org-leak")
+	t.Setenv("OPENAI_PROJECT_ID", "proj-leak")
+	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Leak: yes")
+	t.Setenv("OPENAI_API_KEY", "env-key")
+
+	type seen struct {
+		url    string
+		header http.Header
+	}
+	var got seen
+	capture := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		got = seen{url: r.URL.String(), header: r.Header.Clone()}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})}
+	check := func(t *testing.T, wantURL string) {
+		t.Helper()
+		if got.url != wantURL {
+			t.Errorf("url = %q, want %q", got.url, wantURL)
+		}
+		for _, name := range []string{"OpenAI-Organization", "OpenAI-Project", "X-Leak"} {
+			if v := got.header.Get(name); v != "" {
+				t.Errorf("header %s = %q leaked from the environment", name, v)
+			}
+		}
+		if auth := got.header.Get("Authorization"); auth != "Bearer env-key" {
+			t.Errorf("Authorization = %q, want the OPENAI_API_KEY fallback", auth)
+		}
+	}
+
+	t.Run("default base url", func(t *testing.T) {
+		got = seen{}
+		client := NewClient(Config{HTTPClient: capture})
+		_ = client.Stream(context.Background(), json.RawMessage(`{"model":"m"}`), func(Event) error { return nil })
+		check(t, "https://api.openai.com/v1/responses")
+	})
+	t.Run("explicit base url", func(t *testing.T) {
+		got = seen{}
+		client := NewClient(Config{HTTPClient: capture, BaseURL: "http://provider.test/v1"})
+		_ = client.Stream(context.Background(), json.RawMessage(`{"model":"m"}`), func(Event) error { return nil })
+		check(t, "http://provider.test/v1/responses")
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -74,11 +74,16 @@ func pendingToolCalls(history [][]byte) []json.RawMessage {
 func responseFunctionCalls(event json.RawMessage) ([]json.RawMessage, error) {
 	var envelope struct {
 		Response struct {
+			Status string            `json:"status"`
 			Output []json.RawMessage `json:"output"`
 		} `json:"response"`
 	}
 	if err := json.Unmarshal(event, &envelope); err != nil {
 		return nil, fmt.Errorf("decode committed response for tool calls: %w", err)
+	}
+	if envelope.Response.Status != "" && envelope.Response.Status != "completed" {
+		// Same guard as responseTokensAndCalls: no call of an incomplete response runs.
+		return nil, nil
 	}
 	return outputFunctionCalls(envelope.Response.Output), nil
 }

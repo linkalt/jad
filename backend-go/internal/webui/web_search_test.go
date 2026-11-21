@@ -66,8 +66,8 @@ func TestWebSearchPartFallsBackFromQueryToQueriesURLAndPattern(t *testing.T) {
 			t.Fatalf("%s -> %+v ok=%v, want query %q", input, part, ok, want)
 		}
 	}
-	if _, ok := hostedToolPart(map[string]json.RawMessage{"type": json.RawMessage(`"web_search_call"`), "status": json.RawMessage(`"completed"`)}, 0); ok {
-		t.Fatal("an item without id produced a part")
+	if part, ok := hostedToolPart(map[string]json.RawMessage{"type": json.RawMessage(`"web_search_call"`), "status": json.RawMessage(`"completed"`)}, 0); !ok || part.CallID == "" {
+		t.Fatalf("an item without id gave %+v ok=%v, want a part with a derived call id", part, ok)
 	}
 }
 
@@ -127,10 +127,11 @@ func TestStreamingRunShowsSearchWhileItRunsThenKeepsOnePart(t *testing.T) {
 	}
 }
 
-func TestStreamingRunIgnoresSearchItemWithoutID(t *testing.T) {
+func TestStreamingRunShowsSearchItemWithoutID(t *testing.T) {
 	run := NewStreamingRun("turn-1", "10:10 AM")
-	if _, changed := run.Update(json.RawMessage(`{"type":"response.output_item.added","item":{"type":"web_search_call","status":"in_progress"}}`)); changed {
-		t.Fatal("an item without id changed the message")
+	message, changed := run.Update(json.RawMessage(`{"type":"response.output_item.added","output_index":2,"item":{"type":"web_search_call","status":"in_progress"}}`))
+	if !changed || len(message.Parts) != 1 || message.Parts[0].CallID != "web_search_call:2" {
+		t.Fatalf("an item without id gave %+v changed=%v, want one part named by its output index", message.Parts, changed)
 	}
 }
 

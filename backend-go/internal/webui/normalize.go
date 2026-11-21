@@ -243,7 +243,7 @@ func responseParts(response map[string]json.RawMessage) []Part {
 		return nil
 	}
 	parts := make([]Part, 0)
-	for _, raw := range outputs {
+	for outputIndex, raw := range outputs {
 		var output map[string]json.RawMessage
 		if json.Unmarshal(raw, &output) != nil || output == nil {
 			continue
@@ -275,7 +275,7 @@ func responseParts(response map[string]json.RawMessage) []Part {
 			}
 			continue
 		}
-		if part, ok := hostedToolPart(output, 0); ok {
+		if part, ok := hostedToolPartAt(output, outputIndex, 0); ok {
 			parts = append(parts, part)
 			continue
 		}

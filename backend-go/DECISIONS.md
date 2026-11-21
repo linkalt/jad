@@ -24,7 +24,9 @@ The resolver reads session `setting.json`/`model.json`, path-profile model and s
 
 Use the official `github.com/openai/openai-go/v3` SDK behind a small adapter. The existing backend uses the Responses API, including streaming, custom provider base URLs, and function calls; keep SDK-specific types out of session and persistence code.
 
-The v3.66.0 SDK is pinned in `go.mod` and was tested against an offline HTTP/SSE fixture. It provides `Responses.NewStreaming` and `ResponseStreamEventUnion.RawJSON()`, supplying raw event JSON to the compatibility/persistence layer. Its README states v3.45.0 and later require Go 1.25+. The current environment is Go 1.27.1; confirm the deployment Go version before cutover.
+The v3.99.0 SDK is pinned in `go.mod` and was tested against an offline HTTP/SSE fixture. It provides `Responses.NewStreaming` and `ResponseStreamEventUnion.RawJSON()`, supplying raw event JSON to the compatibility/persistence layer. Its README states v3.45.0 and later require Go 1.25+. The current environment is Go 1.27.1; confirm the deployment Go version before cutover.
+
+`internal/openaiapi` builds `responses.NewResponseService` directly instead of `openai.NewClient`, so the SDK's `DefaultClientOptions` never read `OPENAI_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, `OPENAI_CUSTOM_HEADERS`, `OPENAI_ADMIN_KEY` or `OPENAI_WEBHOOK_SECRET` and leak them into requests for other providers. Only `OPENAI_API_KEY` is read, and only when the configured key is empty; an empty base URL means `https://api.openai.com/v1/`.
 
 Do not reconstruct persisted provider events solely by marshaling typed SDK structs: preserve unknown response fields and verify the raw-event path in tests.
 
