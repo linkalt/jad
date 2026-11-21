@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -524,6 +525,12 @@ func TestDeepSeekOriginDefaults(t *testing.T) {
 		"https://api.deepseek.com:443/v1":                     true,
 		" https://api.deepseek.com/v1 ":                       true,
 		"https://api.deepseek.com:8443/v1":                    false,
+		"https://api.deepsee\u212a.com/v1":                    false, // Kelvin sign folds to k
+		"https://api.deep\u017feek.com/v1":                    false, // long s folds to s
+		"https://api.deepseek.com:/v1":                        false,
+		"https://[api.deepseek.com]/v1":                       false,
+		"https://[api.deepseek.com]:443/v1":                   false,
+		"https://api.deepseek.com./v1":                        false,
 		"http://api.deepseek.com/v1":                          false,
 		"https://user:pass@api.deepseek.com/v1":               false,
 		"https://user@api.deepseek.com":                       false,
@@ -542,8 +549,8 @@ func TestDeepSeekOriginDefaults(t *testing.T) {
 		if got, want := APIKeyEnvDefault(baseURL), map[bool]string{true: DeepSeekAPIKeyEnv, false: ""}[official]; got != want {
 			t.Errorf("APIKeyEnvDefault(%q) = %q, want %q", baseURL, got, want)
 		}
-		if baseURL == "" || strings.TrimSpace(baseURL) != baseURL {
-			continue // the loader trims base_url; ParseConfig refuses padding
+		if _, err := url.Parse(baseURL); err != nil || baseURL == "" || strings.TrimSpace(baseURL) != baseURL {
+			continue // the loader trims base_url; ParseConfig refuses padding and unparsable URLs
 		}
 		want := map[bool]string{true: MaxTokensFieldLegacy, false: MaxTokensFieldCompletion}[official]
 		config := mustConfig(t, "", baseURL)
