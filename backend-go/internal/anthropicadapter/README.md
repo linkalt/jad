@@ -1,6 +1,6 @@
 # anthropic adapter
 
-Serves the OpenAI **Responses API** (`POST /v1/responses`, streaming and not) on top of the **Anthropic Messages API**. jad runs it in its own process when a model file says `"api": "anthropic_messages"`: nothing to start. The settings below go in the model file's `anthropic` object (`sample/schemes/model.schema.json`, `sample/jad/models/cheap/haiku.json`), except `listen`, `caller_token_env` and `upstream.base_url`, which are refused there: nothing listens, and the upstream is the model file's `base_url`. See "Other provider protocols" in `backend-go/README.md`.
+Serves the OpenAI **Responses API** (`POST /v1/responses`, streaming and not) on top of the **Anthropic Messages API**. jad runs it in its own process when a model file says `"api": "anthropic_messages"`: nothing to start. The settings below go in the model file's `anthropic` object (`sample/schemes/models/model.schema.json`, `sample/jad/models/cheap/haiku.json`), except `listen`, `caller_token_env` and `upstream.base_url`, which are refused there: nothing listens, and the upstream is the model file's `base_url`. See "Other provider protocols" in `backend-go/README.md`.
 
 **The standalone `anthropic-adapter` command was removed** (T-014, `backend-go/DECISIONS.md`). It served this translation on a TCP port for other clients; a model file that pointed `base_url` at it must switch to `"api": "anthropic_messages"` with the real Anthropic `base_url` (or leave `base_url` out), and a config file of that command becomes the model file's `anthropic` object without `listen`, `caller_token_env` and `upstream.base_url`. The text below was written for the command and keeps its description of the translation, the limits and the credential findings.
 
@@ -28,7 +28,7 @@ So Anthropic recognises this traffic as a third-party app and bills it as **extr
 
 ## Configuration
 
-Schema: `sample/schemes/anthropic-adapter.schema.json`. A standalone-format test fixture with the per-model table: `testdata/adapter.json`. Unknown keys are rejected, so a misspelled key cannot fall back to a default silently. Every key below is optional.
+Schema: `sample/schemes/models/anthropic-adapter.schema.json`. A standalone-format test fixture with the per-model table: `testdata/adapter.json`. Unknown keys are rejected, so a misspelled key cannot fall back to a default silently. Every key below is optional.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ Which thinking parameters a Claude model accepts differs per model, and changes 
 
 ### Prompt caching
 
-The adapter has no cache keys of its own. Since T-041 the markers come from the cache manager (`internal/promptcache`): the model file's `cache_profile` (built-in `disabled` by default when omitted, opt-in `standard`, or a file in `catalogs.cache`; see `sample/schemes/cache-profile.schema.json`) is turned into a plan that the runner puts on the request context, and the adapter places the markers the plan names. `anthropic.cache` was removed: a model file that still has it fails to load with the migration text, and `ParseEmbeddedConfig` no longer turns caching on by default. A request without a plan (the adapter used directly, or `cache_profile: disabled`) carries no marker.
+The adapter has no cache keys of its own. Since T-041 the markers come from the cache manager (`internal/promptcache`): the model file's `cache_profile` (built-in `disabled` by default when omitted, opt-in `standard`, or a file in `catalogs.cache`; see `sample/schemes/models/cache-profile.schema.json`) is turned into a plan that the runner puts on the request context, and the adapter places the markers the plan names. `anthropic.cache` was removed: a model file that still has it fails to load with the migration text, and `ParseEmbeddedConfig` no longer turns caching on by default. A request without a plan (the adapter used directly, or `cache_profile: disabled`) carries no marker.
 
 A cache write costs 1.25x (5 minutes) or 2x (1 hour) the input price, so caching pays only when the same prefix is reused within the TTL. Anthropic allows four breakpoints per request.
 

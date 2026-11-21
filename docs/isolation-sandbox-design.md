@@ -166,8 +166,8 @@ Named refusals (`sessionfs/native_subagent_settings.go:473-478`, hints `sessionf
 small enum normaliser (`sessionfs/native_exec_settings.go:347-358`), unknown-key refusal with
 suggestion (`sessionfs/layout_files.go:199-222`), worktree settings normaliser
 (`sessionfs/native_subagent_worktree.go:85-134`), hand-written schemas checked by loader-agreement
-tests (`sample/schemes/setting.schema.json:627-678`, `sessionfs/sandbox_test.go:140-173`,
-`sample/schemes/agent.schema.json:92-97`).
+tests (`sample/schemes/settings/setting.schema.json:627-678`, `sessionfs/sandbox_test.go:140-173`,
+`sample/schemes/tools/agent.schema.json:92-97`).
 
 ### 1.8 What this repository measures **[measured]**
 
@@ -903,7 +903,7 @@ plus `read`, `write`, `isolation` of §9.1) with the catalog file header:
   gains `lsp`) or not in the run's tool set has no effect, and a name listed twice counts once. Only
   the shape is refused: not an array, an empty array, or a blank name.
 - `schema_version` and `description` are the only keys outside the sandbox object.
-- Schema: new hand-written `sample/schemes/sandbox.schema.json`, whose properties are the
+- Schema: new hand-written `sample/schemes/sandbox/sandbox.schema.json`, whose properties are the
   `sandbox` definition of `setting.schema.json:627-678` (shared through `$ref`), plus the header and
   `"required": ["schema_version", "enabled"]`.
 

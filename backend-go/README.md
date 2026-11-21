@@ -37,7 +37,7 @@ jad run --session demo --format jsonl --timeout 10m "..." > events.jsonl
 
 ## Evals: `jad eval`
 
-`jad eval suite.json` runs a suite of tasks (format: `sample/schemes/eval-suite.schema.json`, example: `sample/evals/smoke/suite.json`). Each attempt gets a fresh copy of the case's workspace and its own session, one headless turn, then the case's `checks` (shell commands that must exit 0) and `expect_text` patterns. The JSON report goes to stdout or `--out`; progress and a summary go to stderr; the exit status is 0 only when every attempt passed.
+`jad eval suite.json` runs a suite of tasks (format: `sample/schemes/eval/eval-suite.schema.json`, example: `sample/evals/smoke/suite.json`). Each attempt gets a fresh copy of the case's workspace and its own session, one headless turn, then the case's `checks` (shell commands that must exit 0) and `expect_text` patterns. The JSON report goes to stdout or `--out`; progress and a summary go to stderr; the exit status is 0 only when every attempt passed.
 
 ```sh
 jad eval --out report.json ../sample/evals/smoke/suite.json
@@ -79,6 +79,6 @@ Prompt caching is a model-level setting handled by the cache manager (`internal/
 
 - **Omitted or `"disabled"`** (built in, default): jad sends no cache setting. A model that sets `request.prompt_cache_options` or an Anthropic `extra_body.cache_control` by hand works with this; with any other profile it fails to load, because the profile would manage the same setting.
 - **`"standard"`** (built in, opt-in): `api: responses` sends `prompt_cache_options: {"mode": "implicit"}`, `api: anthropic_messages` sends a top-level automatic `cache_control` (an agent with state context should prefer an advanced profile, see `internal/anthropicadapter/README.md`), `api: chat_completions` sends nothing.
-- **A name**: the file `<catalogs.cache>/<name>.json` (default `G/cache/`, flat files, read-only in every sandbox; schema `sample/schemes/cache-profile.schema.json`, samples `sample/jad/cache/`). `mode: advanced` places up to four breakpoints (`system`, `compaction_cache`, `last_turn`, `last_step`) with their own TTLs and strides. `standard.json` and `disabled.json` are refused. A profile's own model inherits its base's `cache_profile`.
+- **A name**: the file `<catalogs.cache>/<name>.json` (default `G/cache/`, flat files, read-only in every sandbox; schema `sample/schemes/models/cache-profile.schema.json`, samples `sample/jad/cache/`). `mode: advanced` places up to four breakpoints (`system`, `compaction_cache`, `last_turn`, `last_step`) with their own TTLs and strides. `standard.json` and `disabled.json` are refused. A profile's own model inherits its base's `cache_profile`.
 
 `anthropic.cache` and `anthropicadapter.EmbeddedCacheDefault` were removed. A model file that still has `anthropic.cache` fails to load with a message that says what to do; a model on an older or non-OpenAI Responses server that refuses `prompt_cache_options` can omit `cache_profile` or set `"cache_profile": "disabled"`. Cache profiles are managed through `/api/catalog/cache` and `jad check` covers the folder; editing a profile reloads the sessions that use it.

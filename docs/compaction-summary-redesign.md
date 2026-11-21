@@ -50,7 +50,7 @@ Labels: **[verified]** means read in the code. **[observed]** means a scratch te
 
 **P5. The summary always uses the session's model and client.**
 - `summaryRequest` copies `model.Model`, `model.Request` and `PromptRole` (`session/compaction_summary.go:128-160`). The streamer is `r.streamer` (`session/runner.go:998`) or the manual `runStreamer` (`app/compaction_summary.go:68-69`).
-- Only nine keys are accepted (`sessionfs/compaction_summary_settings.go:71`). Any other key is rejected (`:121`), and the schema has `additionalProperties: false` (`sample/schemes/setting.schema.json:1135`). **[verified]**
+- Only nine keys are accepted (`sessionfs/compaction_summary_settings.go:71`). Any other key is rejected (`:121`), and the schema has `additionalProperties: false` (`sample/schemes/settings/setting.schema.json:1135`). **[verified]**
 - There is a reusable pattern for a per-use model. Sub-agents have their own `model` (`sessionfs/native_subagent_settings.go:172-179`, `:503-510`). `resolveSubagentModels` turns it into a model file (`sessionfs/layout_load.go:211-250`, called at `:113`). `resolveFallbackModels` also checks the reasoning effort (`:125-149`). `childConfig` loads the model with `WithModel` (`app/subagent.go:232-247`). **[verified]**
 
 **P6. Summarizing in-turn tool work makes each summary input large.**
@@ -228,7 +228,7 @@ The no-op path already exists (`transcript/compaction_summary.go:111-113`). It i
 
 ## 9. Config, schema, compatibility, migration
 
-New keys under `compaction.summary`. Each needs a normalizer, `sample/schemes/setting.schema.json` (the summary object is `additionalProperties: false`) and `sessionfs/compaction_summary_settings_test.go`.
+New keys under `compaction.summary`. Each needs a normalizer, `sample/schemes/settings/setting.schema.json` (the summary object is `additionalProperties: false`) and `sessionfs/compaction_summary_settings_test.go`.
 
 | Key | Type / default | Phase |
 |---|---|---|
@@ -312,7 +312,7 @@ Final gate: affected packages while iterating, then `verify-go.sh --race "./inte
 
 **Phase 1, smallest viable: guard + P7.** No behavior change unless a summary is too small, or an earlier summary would have been lost.
 - `sessionfs/compaction_summary_settings.go` +12 (key, default, bound)
-- `sample/schemes/setting.schema.json` +6
+- `sample/schemes/settings/setting.schema.json` +6
 - `session/compaction_summary.go` +20 (measure without the earlier summary, return skipped, info log)
 - `app/compaction_summary.go` +2
 - `transcript/maintenance.go` +4 (`SummaryHeader`)

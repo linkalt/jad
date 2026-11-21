@@ -514,7 +514,7 @@ tests, `verify-go.sh` (with targeted `--race`), frontend tests and typecheck whe
    - **1a (built):** writer audit, mode selection, `G/global.json` and `workspace.json`, workspace
      list and Q2 checks, per-workspace Layout and state, scoped model and toolset names,
      ordered ceilings (Q7), sandbox read-only and fixed hidden paths (Q4), cross-workspace
-     tool limits (Q6), schemas `sample/schemes/global.schema.json` and `workspace.schema.json`.
+     tool limits (Q6), schemas `sample/schemes/settings/global.schema.json` and `sample/schemes/settings/workspace.schema.json`.
    - **1b (built, section 11):** prompt libraries following the mode (global `libraries` from
      `global.json`, workspace `libraries` in `workspace.json` from `W/.jad`, visible only in that
      workspace, a name in both an error; the HTTP library, the `skill` tool and commands),
@@ -961,7 +961,7 @@ Decider 3c C1, C2 and C4, stage 1: own models written by hand. Self-edit of them
 toolsets (3c.3) followed (sections 19 and 21).
 
 - **File and format:** `W/.jad/profile-own/<cat>/<name>/models/<model cat>/<model name>.json`
-  (schema `sample/schemes/profile-model.schema.json`) holds `schema_version`, `based_on` (a
+  (schema `sample/schemes/profiles/profile-model.schema.json`) holds `schema_version`, `based_on` (a
   shared model with its scope, `global:x/y` or `workspace:x/y`; never `profile:`) and `set`,
   the keys it changes (3c.1b: one key table, `ownModelSet`, shared with 3c.2). `name`,
   `efforts` and `prompt_cache_key` replace the base's value; `request`, `anthropic` and
@@ -1420,7 +1420,7 @@ Decider (phase 4 ruling, after 4b), built in 4c.
 
 **`libraries.tool_definition_paths` in `workspace.json`.** Tool definitions in `W/.jad` are tools
 private to the workspace, so v2 gets a place for them. The key sits in `workspace.json`'s
-`libraries` next to the four folder keys (`sample/schemes/workspace.schema.json`). A relative
+`libraries` next to the four folder keys (`sample/schemes/settings/workspace.schema.json`). A relative
 path is relative to `W/.jad` (the file's own folder), an absolute path is kept; an empty string,
 a non-array or `null` fails the start. The loader reads the global list first (G/global.json,
 from G), then the workspace's own; the same file in both is read once. `Layout.WorkspaceToolDefinitions`

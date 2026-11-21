@@ -71,8 +71,8 @@ D1, D6 and D14, plus design §13 (risks).
   - `sandboxIsolationKeys` (line 75) accepts only `mode` and `base` today. `materialize` and
     `share_paths` are refused as unknown keys, and `SandboxIsolation` (around line 160) has no
     fields for them yet.
-  - Add both keys, then update `sample/schemes/sandbox.schema.json`, `setting.schema.json`,
-    `agent.schema.json` and the config tests (CLAUDE.md rule 3).
+  - Add both keys, then update `sample/schemes/sandbox/sandbox.schema.json`, `sample/schemes/settings/setting.schema.json`,
+    `sample/schemes/tools/agent.schema.json` and the config tests (CLAUDE.md rule 3).
   - `sandbox_template_test.go` checks the current refusals; update it.
 - **Materialiser:** `internal/worktree/`.
   - `Create` and `add` (`worktree.go:188`, `:256`) build today's checkout.
@@ -113,7 +113,7 @@ D1, D6 and D14, plus design §13 (risks).
 - **Remote callers:** delegated runs are not narrowed by a remote caller's sandbox (P3 completion,
   item list).
 - **macOS:** seatbelt read-deny and `{system}` are untested; there is no macOS runner.
-- **Unrelated doc bug (not fixed):** in `sample/schemes/setting.schema.json`, the
+- **Unrelated doc bug (not fixed):** in `sample/schemes/settings/setting.schema.json`, the
   `tools.native.subagent` description (around line 1982) still mentions an agent `read_only` key,
   which T-119 removed.
 

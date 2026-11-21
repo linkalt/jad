@@ -340,7 +340,7 @@ To trace in R0, because they read the items or the turn split:
 
 All the keys are under `compaction.summary`. Each needs a normalizer in
 `sessionfs/compaction_summary_settings.go` (`compactionSummaryKeys` at `:71` rejects unknown
-keys), `sample/schemes/setting.schema.json` (`additionalProperties: false`) and config tests
+keys), `sample/schemes/settings/setting.schema.json` (`additionalProperties: false`) and config tests
 (CLAUDE.md rule 3).
 
 | Key | Type, default, bounds | Phase |
