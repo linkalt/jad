@@ -31,11 +31,15 @@ type chatChoice struct {
 }
 
 type chatUsage struct {
-	PromptTokens        int `json:"prompt_tokens"`
-	CompletionTokens    int `json:"completion_tokens"`
-	TotalTokens         int `json:"total_tokens"`
-	PromptTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+	// PromptCacheHitTokens is DeepSeek's name for cached input; the nested cached_tokens
+	// wins when both are present, an explicit zero included.
+	PromptCacheHitTokens *int `json:"prompt_cache_hit_tokens"`
+	PromptTokensDetails  *struct {
+		CachedTokens     *int `json:"cached_tokens"`
+		CacheWriteTokens *int `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
@@ -123,6 +127,10 @@ func (t *translator) run(body io.Reader) {
 }
 
 func (t *translator) onChunk(chunk *chatChunk) {
+	// Usage a failing chunk reports is kept: the tokens were spent.
+	if chunk.Usage != nil {
+		t.usage = chunk.Usage
+	}
 	if chunk.Error != nil {
 		t.fail(errorCode(chunk.Error), chunk.Error.Message)
 		return
@@ -132,9 +140,6 @@ func (t *translator) onChunk(chunk *chatChunk) {
 	}
 	if chunk.Model != "" {
 		t.model = chunk.Model
-	}
-	if chunk.Usage != nil {
-		t.usage = chunk.Usage
 	}
 	for _, choice := range chunk.Choices {
 		if choice.Index != 0 {
@@ -417,6 +422,10 @@ func (t *translator) fail(code, message string) {
 	t.ensureStarted()
 	response := t.response("failed")
 	response["error"] = map[string]any{"code": code, "message": message}
+	// Usage is attached only when the upstream reported it, so an unbilled failure stays so.
+	if t.usage != nil {
+		response["usage"] = translateUsage(t.usage)
+	}
 	t.sink.event("response.failed", map[string]any{"response": response})
 	t.sink.done()
 	t.done = true
@@ -427,9 +436,19 @@ func translateUsage(usage *chatUsage) map[string]any {
 		usage = &chatUsage{}
 	}
 	cached, reasoning := 0, 0
-	if usage.PromptTokensDetails != nil {
-		cached = usage.PromptTokensDetails.CachedTokens
+	details := map[string]int{}
+	if usage.PromptCacheHitTokens != nil {
+		cached = *usage.PromptCacheHitTokens
 	}
+	if nested := usage.PromptTokensDetails; nested != nil {
+		if nested.CachedTokens != nil {
+			cached = *nested.CachedTokens
+		}
+		if nested.CacheWriteTokens != nil {
+			details["cache_write_tokens"] = *nested.CacheWriteTokens
+		}
+	}
+	details["cached_tokens"] = cached
 	if usage.CompletionTokensDetails != nil {
 		reasoning = usage.CompletionTokensDetails.ReasoningTokens
 	}
@@ -438,7 +457,7 @@ func translateUsage(usage *chatUsage) map[string]any {
 		total = usage.PromptTokens + usage.CompletionTokens
 	}
 	return map[string]any{
-		"input_tokens": usage.PromptTokens, "input_tokens_details": map[string]int{"cached_tokens": cached},
+		"input_tokens": usage.PromptTokens, "input_tokens_details": details,
 		"output_tokens": usage.CompletionTokens, "output_tokens_details": map[string]int{"reasoning_tokens": reasoning},
 		"total_tokens": total,
 	}

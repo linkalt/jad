@@ -470,3 +470,44 @@ func TestOversizedEventFails(t *testing.T) {
 		t.Fatalf("last = %v", last.Data)
 	}
 }
+
+// Usage is translated with cache hits and writes; nested cached_tokens wins over DeepSeek's
+// prompt_cache_hit_tokens (an explicit zero included), and a failed response carries the
+// usage the upstream reported, in a chunk of its own or in the failing one.
+func TestUsageTranslationAndFailedUsage(t *testing.T) {
+	content := `{"id":"x","choices":[{"index":0,"delta":{"content":"a"}}]}`
+	stop := `{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`
+	for name, test := range map[string]struct {
+		events []string
+		last   string
+		usage  string // empty: no usage key
+	}{
+		"deepseek hit": {[]string{content, stop, `{"id":"x","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_cache_hit_tokens":6,"prompt_cache_miss_tokens":4}}`},
+			"response.completed", `{"input_tokens":10,"input_tokens_details":{"cached_tokens":6},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12}`},
+		"nested wins over hit": {[]string{content, stop, `{"id":"x","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_cache_hit_tokens":6,"prompt_tokens_details":{"cached_tokens":3}}}`},
+			"response.completed", `{"input_tokens":10,"input_tokens_details":{"cached_tokens":3},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12}`},
+		"explicit nested zero wins": {[]string{content, stop, `{"id":"x","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_cache_hit_tokens":6,"prompt_tokens_details":{"cached_tokens":0}}}`},
+			"response.completed", `{"input_tokens":10,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12}`},
+		"nested without cached keeps hit": {[]string{content, stop, `{"id":"x","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_cache_hit_tokens":6,"prompt_tokens_details":{"cache_write_tokens":0}}}`},
+			"response.completed", `{"input_tokens":10,"input_tokens_details":{"cache_write_tokens":0,"cached_tokens":6},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12}`},
+		"cache write": {[]string{content, stop, `{"id":"x","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":2,"cache_write_tokens":5}}}`},
+			"response.completed", `{"input_tokens":10,"input_tokens_details":{"cache_write_tokens":5,"cached_tokens":2},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12}`},
+		"failed finish with usage": {[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"a"},"finish_reason":"error"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cache_write_tokens":4}}}`, `[DONE]`},
+			"response.failed", `{"input_tokens":10,"input_tokens_details":{"cache_write_tokens":4,"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":12}`},
+		"error chunk carrying usage": {[]string{content, `{"error":{"message":"boom","code":"overloaded"},"usage":{"prompt_tokens":7,"completion_tokens":1}}`},
+			"response.failed", `{"input_tokens":7,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":8}`},
+		"usage before a later error chunk": {[]string{`{"id":"x","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":1}}`, `{"error":{"message":"boom"}}`},
+			"response.failed", `{"input_tokens":7,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":8}`},
+		"cut stream with usage": {[]string{`{"id":"x","choices":[{"index":0,"delta":{"content":"a"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`},
+			"response.failed", `{"input_tokens":3,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":4}`},
+		"failure without usage": {[]string{content, `{"error":{"message":"boom"}}`}, "response.failed", ""},
+	} {
+		_, _, events, _ := serve(t, &fakeUpstream{events: test.events}, "", `{"model":"m","stream":true,"input":"x"}`)
+		last := events[len(events)-1]
+		response := last.Data["response"].(map[string]any)
+		usage, has := response["usage"]
+		if last.Type != test.last || has != (test.usage != "") || (has && compact(t, usage) != test.usage) {
+			t.Errorf("%s: %s usage %v (%v), want %s", name, last.Type, usage, has, test.usage)
+		}
+	}
+}

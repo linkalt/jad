@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -136,7 +137,10 @@ func TestChatCompletionsAbortedToolCallIsNotExecutedOrCommitted(t *testing.T) {
 	if len(requests.bodies) != 1 {
 		t.Fatalf("a failed answer was followed by %d requests", len(requests.bodies))
 	}
-	transcript, _ := os.ReadFile(filepath.Join(f.cwd, ".jad", "state", "demo", "dev", "coder", "messages.jsonl"))
+	transcript, err := os.ReadFile(filepath.Join(f.cwd, ".jad", "state", "demo", "dev", "coder", "messages.jsonl"))
+	if err != nil {
+		t.Fatalf("the transcript must be readable for the negative check to mean anything: %v", err)
+	}
 	if strings.Contains(string(transcript), "call_partial") || strings.Contains(string(transcript), "function_call") {
 		t.Fatalf("the aborted call was committed:\n%s", transcript)
 	}
@@ -255,6 +259,39 @@ func TestAnthropicModelNeedsItsEnvironmentKey(t *testing.T) {
 		resolver = &Resolver{environment: map[string]string{"ANTHROPIC_API_KEY": " sk-ant-api03-x "}}
 		if key, err := resolver.providerAPIKey(config); err != nil || key != "sk-ant-api03-x" {
 			t.Fatalf("settings %q with the key: %q %v", settings, key, err)
+		}
+	}
+}
+
+// Usage the chat translation reports is priced by the model's own pricing: cache hits (nested
+// or DeepSeek's name) and cache writes at their prices. (A failed response's usage is priced
+// by TestPricedStreamerBillsFailedResponseUsage.)
+func TestChatCompletionsUsageIsPriced(t *testing.T) {
+	pricing := map[string]any{"input_per_mtok": 3, "cached_input_per_mtok": 0.3, "cache_write_per_mtok": 3.75, "output_per_mtok": 15}
+	for name, test := range map[string]struct {
+		finish, usage string
+		status        string
+		want          float64
+	}{
+		"nested hit and write": {"stop", `{"prompt_tokens":1000000,"completion_tokens":100000,"prompt_tokens_details":{"cached_tokens":500000,"cache_write_tokens":200000}}`,
+			headless.StatusCompleted, 0.3*3 + 0.5*0.3 + 0.2*3.75 + 0.1*15},
+		"deepseek hit, miss not added": {"stop", `{"prompt_tokens":1000000,"completion_tokens":100000,"prompt_cache_hit_tokens":600000,"prompt_cache_miss_tokens":400000}`,
+			headless.StatusCompleted, 0.4*3 + 0.6*0.3 + 0.1*15},
+	} {
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, event := range []string{
+				`{"id":"chatcmpl-1","model":"local-model","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"` + test.finish + `"}],"usage":` + test.usage + `}`,
+				"[DONE]",
+			} {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+			}
+		}))
+		f := translatorFixture(t, map[string]any{"api": "chat_completions", "model": "local-model", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL + "/v1", "pricing": pricing})
+		result := runCoder(t, f)
+		provider.Close()
+		if result.Status != test.status || result.CostUSD == nil || math.Abs(*result.CostUSD-test.want) > 1e-9 {
+			t.Errorf("%s: result %+v cost %v, want %v", name, result, result.CostUSD, test.want)
 		}
 	}
 }

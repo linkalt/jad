@@ -188,6 +188,9 @@ func TestPricedStreamerBillsFailedResponseUsage(t *testing.T) {
 	}{
 		{"usage with cache writes", `{"response":{"status":"failed","usage":{"input_tokens":1000000,"output_tokens":100000,"input_tokens_details":{"cached_tokens":500000,"cache_creation_tokens":300000,"cache_creation_5m_tokens":200000,"cache_creation_1h_tokens":100000}}}}`,
 			0.2*3 + 0.5*0.3 + 0.2*3.75 + 0.1*6 + 0.1*15},
+		// The chat translation's failed response: cache hit and write under their own names.
+		{"chat usage with cache write", `{"response":{"status":"failed","usage":{"input_tokens":1000000,"output_tokens":100000,"input_tokens_details":{"cached_tokens":500000,"cache_write_tokens":200000}}}}`,
+			0.3*3 + 0.5*0.3 + 0.2*3.75 + 0.1*15},
 		{"no usage", `{"response":{"status":"failed","error":{"code":"x","message":"y"}}}`, 0},
 	} {
 		inner := failedStreamer{raw: test.raw}
