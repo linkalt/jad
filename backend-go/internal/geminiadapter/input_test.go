@@ -117,10 +117,10 @@ func TestConvertInputToolRound(t *testing.T) {
 
 func TestConvertInputCallArguments(t *testing.T) {
 	for raw, want := range map[string]string{
-		`""`:            `{}`,
-		`"  "`:          `{}`,
-		`"{}"`:          `{}`,
-		`" {\"a\":1} "`: `{"a":1}`,
+		`"{}"`:                           `{}`,
+		`" { } "`:                        `{}`,
+		`"{\"n\":12345678901234567890}"`: `{"n":12345678901234567890}`,
+		`" {\"a\":1} "`:                  `{"a":1}`,
 	} {
 		input := `[{"type":"function_call","call_id":"c","name":"f","arguments":` + raw + `},{"type":"function_call_output","call_id":"c","output":"ok"}]`
 		got := mustConvert(t, "", input)
@@ -152,15 +152,13 @@ func TestConvertInputOrphanResultBecomesUserText(t *testing.T) {
 	 {"type":"function_call_output","call_id":"gone","output":"42"},
 	 {"type":"function_call_output","call_id":"obj","output":{"a":1}},
 	 {"type":"function_call","call_id":"c","name":"f","arguments":"{}"},
-	 {"type":"function_call_output","call_id":"c","output":"ok"},
-	 {"type":"function_call_output","call_id":"c","output":"again"}]`
+	 {"type":"function_call_output","call_id":"c","output":"ok"}]`
 	got := mustConvert(t, "", input)
 	want := `[{"type":"user_input","content":[{"type":"text","text":"q"}]},` +
 		`{"type":"user_input","content":[{"type":"text","text":"Result of tool call gone:"},{"type":"text","text":"42"}]},` +
 		`{"type":"user_input","content":[{"type":"text","text":"Result of tool call obj:"},{"type":"text","text":"{\"a\":1}"}]},` +
 		`{"type":"function_call","id":"c","name":"f","arguments":{}},` +
-		`{"type":"function_result","name":"f","call_id":"c","result":"ok"},` +
-		`{"type":"user_input","content":[{"type":"text","text":"Result of tool call c:"},{"type":"text","text":"again"}]}]`
+		`{"type":"function_result","name":"f","call_id":"c","result":"ok"}]`
 	if stepsJSON(t, got.Steps) != want {
 		t.Errorf("steps =\n%s\nwant\n%s", stepsJSON(t, got.Steps), want)
 	}
@@ -217,52 +215,57 @@ func TestConvertInputErrors(t *testing.T) {
 		unsupported bool
 		contains    string
 	}{
-		"missing":             {input: ``, param: "input"},
-		"null":                {input: `null`, param: "input"},
-		"number":              {input: `3`, param: "input"},
-		"object":              {input: `{"role":"user"}`, param: "input"},
-		"empty string":        {input: `""`, param: "input"},
-		"empty list":          {input: `[]`, param: "input"},
-		"only system":         {input: `[{"role":"system","content":"x"}]`, param: "input"},
-		"item not object":     {input: `["x"]`, param: "input[0]"},
-		"item mistyped":       {input: `[{"role":5}]`, param: "input[0]"},
-		"unknown item":        {input: `[{"role":"user","content":"a"},{"type":"web_search_call","id":"ws"}]`, param: "input[1]", unsupported: true},
-		"unknown role":        {input: `[{"role":"tool","content":"a"}]`, param: "input[0].role"},
-		"no role":             {input: `[{"content":"a"}]`, param: "input[0].role"},
-		"no content":          {input: `[{"role":"user"}]`, param: "input[0].content"},
-		"content number":      {input: `[{"role":"user","content":4}]`, param: "input[0].content"},
-		"unknown part":        {input: `[{"role":"user","content":[{"type":"input_audio"}]}]`, param: "input[0].content[0]", unsupported: true},
-		"file part":           {input: `[{"role":"user","content":[{"type":"input_file","file_data":"AAAA"}]}]`, param: "input[0].content[0]", unsupported: true},
-		"text part no text":   {input: `[{"role":"user","content":[{"type":"input_text"}]}]`, param: "input[0].content[0]"},
-		"text part mistyped":  {input: `[{"role":"user","content":[{"type":"input_text","text":5}]}]`, param: "input[0].content"},
-		"image file id":       {input: `[{"role":"user","content":[{"type":"input_image","file_id":"file-1"}]}]`, param: "input[0].content[0]", unsupported: true},
-		"image no url":        {input: `[{"role":"user","content":[{"type":"input_image"}]}]`, param: "input[0].content[0]"},
-		"image gopher":        {input: `[{"role":"user","content":[{"type":"input_image","image_url":"file:///etc/passwd"}]}]`, param: "input[0].content[0]"},
-		"image creds":         {input: `[{"role":"user","content":[{"type":"input_image","image_url":"https://u:p@example.com/a.png"}]}]`, param: "input[0].content[0]"},
-		"image no host":       {input: `[{"role":"user","content":[{"type":"input_image","image_url":"https:///a.png"}]}]`, param: "input[0].content[0]"},
-		"image svg":           {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/svg+xml;base64,AAAA"}]}]`, param: "input[0].content[0]", unsupported: true},
-		"image not base64":    {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png,AAAA"}]}]`, param: "input[0].content[0]"},
-		"image bad data":      {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,@@@"}]}]`, param: "input[0].content[0]"},
-		"image line breaks":   {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA\nAAAA"}]}]`, param: "input[0].content[0]"},
-		"image empty data":    {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,"}]}]`, param: "input[0].content[0]"},
-		"assistant image":     {input: `[{"role":"assistant","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]`, param: "input[0].content[0]", unsupported: true},
-		"system image":        {input: `[{"role":"system","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]`, param: "input[0].content[0]", unsupported: true},
-		"call no id":          {input: `[{"type":"function_call","name":"f","arguments":"{}"}]`, param: "input[0]"},
-		"call no name":        {input: `[{"type":"function_call","call_id":"c","arguments":"{}"}]`, param: "input[0]"},
-		"call id is item id":  {input: `[{"type":"function_call","id":"fc_1","name":"f","arguments":"{}"}]`, param: "input[0]"},
-		"call no arguments":   {input: `[{"type":"function_call","call_id":"c","name":"f"}]`, param: "input[0].arguments"},
-		"call object args":    {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":{"a":1}}]`, param: "input[0].arguments"},
-		"call array args":     {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"[1]"}]`, param: "input[0].arguments"},
-		"call string args":    {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"\"x\""}]`, param: "input[0].arguments"},
-		"call broken args":    {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{\"a\":"}]`, param: "input[0].arguments"},
-		"call trailing args":  {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{} {}"}]`, param: "input[0].arguments"},
-		"call repeated":       {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}]`, param: "input[1]"},
-		"call without result": {input: `[{"role":"user","content":"a"},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}]`, param: "input[1]", contains: `"c"`},
-		"result no id":        {input: `[{"type":"function_call_output","output":"x"}]`, param: "input[0]"},
-		"result no output":    {input: `[{"type":"function_call_output","call_id":"c"}]`, param: "input[0].output"},
-		"result null":         {input: `[{"type":"function_call_output","call_id":"c","output":null}]`, param: "input[0].output"},
-		"result number":       {input: `[{"type":"function_call_output","call_id":"c","output":5}]`, param: "input[0].output"},
-		"result file part":    {input: `[{"type":"function_call_output","call_id":"c","output":[{"type":"input_file","file_data":"A"}]}]`, param: "input[0].output[0]", unsupported: true},
+		"missing":              {input: ``, param: "input"},
+		"null":                 {input: `null`, param: "input"},
+		"number":               {input: `3`, param: "input"},
+		"object":               {input: `{"role":"user"}`, param: "input"},
+		"empty string":         {input: `""`, param: "input"},
+		"empty list":           {input: `[]`, param: "input"},
+		"only system":          {input: `[{"role":"system","content":"x"}]`, param: "input"},
+		"item not object":      {input: `["x"]`, param: "input[0]"},
+		"item mistyped":        {input: `[{"role":5}]`, param: "input[0]"},
+		"unknown item":         {input: `[{"role":"user","content":"a"},{"type":"web_search_call","id":"ws"}]`, param: "input[1]", unsupported: true},
+		"unknown role":         {input: `[{"role":"tool","content":"a"}]`, param: "input[0].role"},
+		"no role":              {input: `[{"content":"a"}]`, param: "input[0].role"},
+		"no content":           {input: `[{"role":"user"}]`, param: "input[0].content"},
+		"content number":       {input: `[{"role":"user","content":4}]`, param: "input[0].content"},
+		"unknown part":         {input: `[{"role":"user","content":[{"type":"input_audio"}]}]`, param: "input[0].content[0]", unsupported: true},
+		"file part":            {input: `[{"role":"user","content":[{"type":"input_file","file_data":"AAAA"}]}]`, param: "input[0].content[0]", unsupported: true},
+		"text part no text":    {input: `[{"role":"user","content":[{"type":"input_text"}]}]`, param: "input[0].content[0]"},
+		"text part mistyped":   {input: `[{"role":"user","content":[{"type":"input_text","text":5}]}]`, param: "input[0].content"},
+		"image file id":        {input: `[{"role":"user","content":[{"type":"input_image","file_id":"file-1"}]}]`, param: "input[0].content[0]", unsupported: true},
+		"image no url":         {input: `[{"role":"user","content":[{"type":"input_image"}]}]`, param: "input[0].content[0]"},
+		"image gopher":         {input: `[{"role":"user","content":[{"type":"input_image","image_url":"file:///etc/passwd"}]}]`, param: "input[0].content[0]"},
+		"image creds":          {input: `[{"role":"user","content":[{"type":"input_image","image_url":"https://u:p@example.com/a.png"}]}]`, param: "input[0].content[0]"},
+		"image no host":        {input: `[{"role":"user","content":[{"type":"input_image","image_url":"https:///a.png"}]}]`, param: "input[0].content[0]"},
+		"image svg":            {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/svg+xml;base64,AAAA"}]}]`, param: "input[0].content[0]", unsupported: true},
+		"image not base64":     {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png,AAAA"}]}]`, param: "input[0].content[0]"},
+		"image bad data":       {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,@@@"}]}]`, param: "input[0].content[0]"},
+		"image line breaks":    {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA\nAAAA"}]}]`, param: "input[0].content[0]"},
+		"image empty data":     {input: `[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,"}]}]`, param: "input[0].content[0]"},
+		"assistant image":      {input: `[{"role":"assistant","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]`, param: "input[0].content[0]", unsupported: true},
+		"system image":         {input: `[{"role":"system","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}]`, param: "input[0].content[0]", unsupported: true},
+		"call no id":           {input: `[{"type":"function_call","name":"f","arguments":"{}"}]`, param: "input[0]"},
+		"call no name":         {input: `[{"type":"function_call","call_id":"c","arguments":"{}"}]`, param: "input[0]"},
+		"call id is item id":   {input: `[{"type":"function_call","id":"fc_1","name":"f","arguments":"{}"}]`, param: "input[0]"},
+		"call no arguments":    {input: `[{"type":"function_call","call_id":"c","name":"f"}]`, param: "input[0].arguments"},
+		"call object args":     {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":{"a":1}}]`, param: "input[0].arguments"},
+		"call array args":      {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"[1]"}]`, param: "input[0].arguments"},
+		"call string args":     {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"\"x\""}]`, param: "input[0].arguments"},
+		"call broken args":     {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{\"a\":"}]`, param: "input[0].arguments"},
+		"call empty args":      {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":""}]`, param: "input[0].arguments"},
+		"call blank args":      {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"  "}]`, param: "input[0].arguments"},
+		"call trailing args":   {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{} {}"}]`, param: "input[0].arguments"},
+		"call repeated":        {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}]`, param: "input[1]"},
+		"call without result":  {input: `[{"role":"user","content":"a"},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}]`, param: "input[1]", contains: `"c"`},
+		"first of open calls":  {input: `[{"role":"user","content":"a"},{"type":"function_call","call_id":"a","name":"f","arguments":"{}"},{"type":"function_call","call_id":"b","name":"f","arguments":"{}"},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"type":"function_call","call_id":"d","name":"f","arguments":"{}"},{"type":"function_call_output","call_id":"d","output":"x"},{"type":"function_call_output","call_id":"a","output":"x"}]`, param: "input[2]", contains: `"b"`},
+		"result repeated":      {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"type":"function_call_output","call_id":"c","output":"ok"},{"type":"function_call_output","call_id":"c","output":"again"}]`, param: "input[2]", contains: `"c"`},
+		"result before repeat": {input: `[{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"type":"function_call","call_id":"d","name":"f","arguments":"{}"},{"type":"function_call_output","call_id":"c","output":"ok"},{"type":"function_call_output","call_id":"c","output":"again"},{"type":"function_call_output","call_id":"d","output":"ok"}]`, param: "input[3]", contains: `"c"`},
+		"result no id":         {input: `[{"type":"function_call_output","output":"x"}]`, param: "input[0]"},
+		"result no output":     {input: `[{"type":"function_call_output","call_id":"c"}]`, param: "input[0].output"},
+		"result null":          {input: `[{"type":"function_call_output","call_id":"c","output":null}]`, param: "input[0].output"},
+		"result number":        {input: `[{"type":"function_call_output","call_id":"c","output":5}]`, param: "input[0].output"},
+		"result file part":     {input: `[{"type":"function_call_output","call_id":"c","output":[{"type":"input_file","file_data":"A"}]}]`, param: "input[0].output[0]", unsupported: true},
 	} {
 		_, err := ConvertInput("", json.RawMessage(tc.input))
 		var inputErr *InputError

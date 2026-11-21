@@ -38,8 +38,6 @@ type inputBuilder struct {
 	// without a result to the index of their item.
 	calls map[string]string
 	open  map[string]int
-	// openOrder lists open ids in call order, so the error names the first.
-	openOrder []string
 }
 
 // ConvertInput translates a Responses input: a string, or an item list of messages,
@@ -50,9 +48,10 @@ type inputBuilder struct {
 // Order is kept exactly, so a call and its result stay where the runner put them.
 // Each message is one step; adjacent messages are not merged. A function_call keeps its
 // call_id as the Gemini call id; a function_call_output whose call is not earlier in the
-// input is sent as plain user text (as after a compaction); a call without any result is
-// an error. A reasoning item yields thought steps only from valid Gemini-tagged
-// encrypted_content (see EncodeThoughts), and only the signed ones.
+// input is sent as plain user text (as after a compaction); a second result for a call
+// already answered, or a call without any result, is an error. A reasoning item yields
+// thought steps only from valid Gemini-tagged encrypted_content (see EncodeThoughts), and
+// only the signed ones.
 func ConvertInput(instructions string, raw json.RawMessage) (*Input, error) {
 	b := &inputBuilder{calls: map[string]string{}, open: map[string]int{}}
 	if instructions != "" {
@@ -85,9 +84,15 @@ func ConvertInput(instructions string, raw json.RawMessage) (*Input, error) {
 	default:
 		return nil, badInput("input", "input must be a string or an array of items")
 	}
-	if len(b.openOrder) > 0 {
-		id := b.openOrder[0]
-		return nil, badInput(fmt.Sprintf("input[%d]", b.open[id]), "function_call %s has no function_call_output", quoted(id))
+	if len(b.open) > 0 {
+		// Name the earliest unanswered call, so the error does not depend on map order.
+		first, firstIndex := "", -1
+		for id, index := range b.open {
+			if firstIndex < 0 || index < firstIndex {
+				first, firstIndex = id, index
+			}
+		}
+		return nil, badInput(fmt.Sprintf("input[%d]", firstIndex), "function_call %s has no function_call_output", quoted(first))
 	}
 	if len(b.steps) == 0 {
 		return nil, badInput("input", "input has no content to send")
@@ -165,7 +170,6 @@ func (b *inputBuilder) addFunctionCall(index int, item *inputItem) error {
 	}
 	b.calls[item.CallID] = item.Name
 	b.open[item.CallID] = index
-	b.openOrder = append(b.openOrder, item.CallID)
 	b.steps = append(b.steps, Step{Type: stepFunctionCall, ID: item.CallID, Name: item.Name, Arguments: arguments})
 	return nil
 }
@@ -178,28 +182,26 @@ func (b *inputBuilder) addFunctionResult(param string, item *inputItem) error {
 	if err != nil {
 		return err
 	}
-	if _, open := b.open[item.CallID]; !open {
-		// No open call carries this id (a compaction can cut the pair, or the result is
-		// repeated). A function_result without its call would be refused, so keep the
-		// content as user text.
+	name, known := b.calls[item.CallID]
+	if !known {
+		// The call is not earlier in the input (a compaction can cut the pair). A
+		// function_result without its call would be refused, so keep the content as user text.
 		contents := append(textContents("Result of tool call "+item.CallID+":"), resultContents(result)...)
 		b.addMessageStep(stepUserInput, contents)
 		return nil
 	}
-	delete(b.open, item.CallID)
-	for position, id := range b.openOrder {
-		if id == item.CallID {
-			b.openOrder = append(b.openOrder[:position], b.openOrder[position+1:]...)
-			break
-		}
+	if _, open := b.open[item.CallID]; !open {
+		return badInput(param, "function_call_output repeats the result of call %s", quoted(item.CallID))
 	}
-	b.steps = append(b.steps, Step{Type: stepFunctionResult, CallID: item.CallID, Name: b.calls[item.CallID], Result: result})
+	delete(b.open, item.CallID)
+	b.steps = append(b.steps, Step{Type: stepFunctionResult, CallID: item.CallID, Name: name, Result: result})
 	return nil
 }
 
 // callArguments turns the Responses arguments string into the JSON object Gemini wants.
-// The text is compacted, not re-encoded, so number literals keep every digit. An empty
-// string is an empty object; anything else that is not a JSON object is refused.
+// The text is compacted, not re-encoded, so number literals keep every digit. Anything
+// that is not a JSON object is refused, an empty string too: a call without arguments
+// carries "{}".
 func callArguments(param string, raw json.RawMessage) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '"' {
@@ -210,11 +212,8 @@ func callArguments(param string, raw json.RawMessage) (json.RawMessage, error) {
 		return nil, badInput(param, "arguments is not a valid string")
 	}
 	text = strings.TrimSpace(text)
-	if text == "" {
-		return json.RawMessage(`{}`), nil
-	}
 	var compact bytes.Buffer
-	if text[0] != '{' || json.Compact(&compact, []byte(text)) != nil {
+	if text == "" || text[0] != '{' || json.Compact(&compact, []byte(text)) != nil {
 		return nil, badInput(param, "arguments must be a JSON object")
 	}
 	return compact.Bytes(), nil
