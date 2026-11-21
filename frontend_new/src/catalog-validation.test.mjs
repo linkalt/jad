@@ -131,16 +131,37 @@ test('settings are checked against setting.schema.json through the cross-file re
 });
 
 test('references across folders and between siblings resolve for every kind', () => {
-  // profiles and toolsets point at ../settings/setting.schema.json; sessions point at a sibling.
-  const bad = {settings: {not_a_setting: 1}};
-  const profile = pretty({...goodProfile, ...bad});
-  assert.ok(validator.validate('profiles', profile).some(problem => sliceOf(profile, problem).includes('not_a_setting')));
-  const session = pretty({schema_version: 1, settings: {not_a_setting: 1}});
-  assert.ok(validator.validate('sessions', session).some(problem => sliceOf(session, problem).includes('not_a_setting')));
-  const model = pretty({schema_version: 1, provider: 'openai', model: 'x'});
-  assert.deepEqual(validator.validate('models', model), []);
-  assert.deepEqual(validator.validate('mcp', '{"schema_version": 1}').length > 0, true);
-  assert.ok(Object.keys(schemes).every(name => name.includes('/') && !name.endsWith('README.md')));
+  const flagged = (kind, value, key) => {
+    const text = pretty(value);
+    return validator.validate(kind, text).some(problem => sliceOf(text, problem).includes(key));
+  };
+  // profiles/ and tools/ point at ../settings/setting.schema.json; settings/session.schema.json at its sibling.
+  assert.ok(flagged('profiles', {...goodProfile, settings: {not_a_setting: 1}}, 'not_a_setting'));
+  assert.ok(flagged('sessions', {schema_version: 1, settings: {not_a_setting: 1}}, 'not_a_setting'));
+  assert.ok(flagged('toolsets', {schema_version: 1, native: {not_a_tool: {}}}, 'not_a_tool'));
+  assert.ok(flagged('toolsets', {schema_version: 1, hooks: {bogus_hook: []}}, 'bogus_hook'));
+  assert.deepEqual(validator.validate('toolsets', pretty({schema_version: 1, native: {}})), []);
+  // models/model.schema.json points at its sibling models/anthropic-adapter.schema.json.
+  const anthropic = anthropicBlock => ({schema_version: 1, api: 'anthropic_messages', model: 'x', anthropic: anthropicBlock});
+  assert.ok(flagged('models', anthropic({bogus_key: 1}), 'bogus_key'));
+  assert.deepEqual(validator.validate('models', pretty(anthropic({upstream: {auth_header: 'x-api-key'}}))), []);
+  assert.notDeepEqual(validator.validate('models', pretty(anthropic({upstream: {base_url: 'https://example.com'}}))), []);
+  assert.notDeepEqual(validator.validate('mcp', '{"schema_version": 1}'), []);
+});
+
+test('the validator registers copies: the caller schemes keep their bare $id', () => {
+  const schemes = {
+    'profiles/profile.schema.json': {$id: 'profile.schema.json', type: 'object'},
+    'tools/mcp-server.schema.json': {$id: 'mcp-server.schema.json', type: 'object'},
+  };
+  createCatalogValidator(schemes).validate('profiles', '{}');
+  assert.equal(schemes['profiles/profile.schema.json'].$id, 'profile.schema.json');
+  assert.equal(schemes['tools/mcp-server.schema.json'].$id, 'mcp-server.schema.json');
+});
+
+test('every scheme is keyed by its path under a domain folder', () => {
+  assert.ok(Object.keys(schemes).length > 0);
+  assert.ok(Object.keys(schemes).every(name => /^[a-z]+\/[^/]+\.json$/.test(name)), Object.keys(schemes).join(', '));
 });
 
 test('a wrong const reports the expected value', () => {

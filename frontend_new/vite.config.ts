@@ -23,7 +23,7 @@ function catalogSchemes(): Plugin {
       server.watcher.add(schemesDir);
       const onChange = (file: string) => {
         const rel = path.relative(schemesDir, file);
-        if (rel.startsWith('..') || path.isAbsolute(rel) || !file.endsWith('.json')) return;
+        if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || !file.endsWith('.json')) return;
         const mod = server.moduleGraph.getModuleById(`\0${schemesModuleId}`);
         if (mod) server.moduleGraph.invalidateModule(mod);
         server.ws.send({type: 'full-reload'});
