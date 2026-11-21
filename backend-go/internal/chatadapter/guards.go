@@ -1,8 +1,11 @@
 package chatadapter
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
-	"reflect"
+	"io"
+	"math/big"
 	"strings"
 	"unicode/utf8"
 
@@ -11,12 +14,13 @@ import (
 
 // checkEffectiveRequest refuses, before any upstream call, the requests whose effective
 // wire body would silently drop or contradict what the Responses request asked for.
-// extra_body is merged last (translateRequest), so each check compares the adapter's
+// extra_body is merged last (translateRequest), so most checks compare the adapter's
 // value with the static extra_body value that would replace it:
 //   - every target: a static response_format that differs from an explicit text.format;
 //   - DeepSeek's official API (IsDeepSeekOrigin): a user that is not a valid user_id or
-//     differs from a static user_id, json_schema, a forwarded parallel_tool_calls, and a
-//     forced tool_choice while thinking is on;
+//     differs from a static user_id, json_schema, an explicit parallel_tool_calls with
+//     tools (whatever extra_body sets for that key), and a forced tool_choice while
+//     thinking is on;
 //   - OpenRouter (host check): reasoning_effort together with reasoning.effort or
 //     reasoning.max_tokens.
 //
@@ -39,6 +43,8 @@ func checkEffectiveRequest(config *Config, chat *chatRequest, explicitFormat, de
 
 // sameFormat reports whether a static response_format equals the translated text.format
 // (nil is text, which sends no response_format: a static null or {"type":"text"} is equal).
+// The comparison is structural (key order and spacing do not matter) and numbers compare
+// by exact value, so a schema constant beyond float64 precision is not taken as equal.
 func sameFormat(static json.RawMessage, dynamic map[string]any) bool {
 	var want any
 	if dynamic == nil {
@@ -48,12 +54,96 @@ func sameFormat(static json.RawMessage, dynamic map[string]any) bool {
 		}
 	} else {
 		encoded, err := json.Marshal(dynamic)
-		if err != nil || json.Unmarshal(encoded, &want) != nil {
+		if err != nil {
+			return false
+		}
+		if want, err = decodeExact(encoded); err != nil {
 			return false
 		}
 	}
-	var got any
-	return json.Unmarshal(static, &got) == nil && reflect.DeepEqual(got, want)
+	got, err := decodeExact(static)
+	return err == nil && sameJSON(got, want)
+}
+
+// decodeExact decodes one JSON value keeping numbers as their literal text.
+func decodeExact(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	err := decoder.Decode(&value)
+	return value, err
+}
+
+// sameJSON compares two decodeExact values: objects by key, arrays in order, numbers by value.
+func sameJSON(a, b any) bool {
+	switch a := a.(type) {
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for key, value := range a {
+			other, present := b[key]
+			if !present || !sameJSON(value, other) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		b, ok := b.([]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for index := range a {
+			if !sameJSON(a[index], b[index]) {
+				return false
+			}
+		}
+		return true
+	case json.Number:
+		b, ok := b.(json.Number)
+		return ok && sameNumber(string(a), string(b))
+	case string:
+		b, ok := b.(string)
+		return ok && a == b
+	case bool:
+		b, ok := b.(bool)
+		return ok && a == b
+	case nil:
+		return b == nil
+	}
+	return false
+}
+
+// sameNumber compares two JSON number literals by exact value without expanding them:
+// each becomes sign, significant digits and a decimal exponent (1, 1.0 and 10e-1 agree).
+func sameNumber(a, b string) bool {
+	aNeg, aDigits, aExp, aOK := decimalParts(a)
+	bNeg, bDigits, bExp, bOK := decimalParts(b)
+	return aOK && bOK && aDigits == bDigits && (aDigits == "" || aNeg == bNeg && aExp.Cmp(bExp) == 0)
+}
+
+// decimalParts splits a JSON number into 0.<digits> x 10^exp with digits free of leading
+// and trailing zeros; zero has no digits. The exponent stays as large as written.
+func decimalParts(number string) (negative bool, digits string, exponent *big.Int, ok bool) {
+	negative = strings.HasPrefix(number, "-")
+	number = strings.TrimPrefix(number, "-")
+	exponent = new(big.Int)
+	if cut := strings.IndexAny(number, "eE"); cut >= 0 {
+		if _, ok := exponent.SetString(number[cut+1:], 10); !ok {
+			return false, "", nil, false
+		}
+		number = number[:cut]
+	}
+	integer, fraction, _ := strings.Cut(number, ".")
+	digits = integer + fraction
+	shift := len(integer)
+	for len(digits) > 0 && digits[0] == '0' {
+		digits = digits[1:]
+		shift--
+	}
+	digits = strings.TrimRight(digits, "0")
+	return negative, digits, exponent.Add(exponent, big.NewInt(int64(shift))), true
 }
 
 func checkDeepSeekRequest(extra map[string]json.RawMessage, chat *chatRequest) *apiError {
@@ -72,7 +162,9 @@ func checkDeepSeekRequest(extra map[string]json.RawMessage, chat *chatRequest) *
 	if chat.ResponseFormat["type"] == "json_schema" {
 		return badRequest("text.format", "text.format json_schema is not supported by DeepSeek: it accepts text and json_object")
 	}
-	if _, overridden := extra["parallel_tool_calls"]; chat.ParallelToolCalls != nil && !overridden {
+	// A control still present after the no-tools drop is refused even when extra_body sets
+	// the key: the static value would then reach DeepSeek or silently replace the request's.
+	if chat.ParallelToolCalls != nil {
 		return badRequest("parallel_tool_calls", "parallel_tool_calls is not supported by DeepSeek: remove it from the request")
 	}
 	if forcesTool(chat.ToolChoice) && deepSeekThinking(extra, chat.ReasoningEffort) {
@@ -141,7 +233,7 @@ func checkDeepSeekImageURL(param, url string) *apiError {
 }
 
 // checkDeepSeekFile applies DeepSeek's file rules: exactly one of file_id and file_data,
-// file_data is a base64 data URL, and filename goes with file_data only.
+// file_data is a base64 data URL whose data decodes, and filename goes with file_data only.
 func checkDeepSeekFile(param string, one *part) *apiError {
 	switch {
 	case one.FileData != "" && one.FileID != "":
@@ -152,13 +244,20 @@ func checkDeepSeekFile(param string, one *part) *apiError {
 		if comma >= 0 {
 			header = strings.ToLower(one.FileData[:comma])
 		}
-		if !strings.HasPrefix(header, "data:") || !strings.HasSuffix(header, ";base64") {
+		if !strings.HasPrefix(header, "data:") || !strings.HasSuffix(header, ";base64") || !validBase64(one.FileData[comma+1:]) {
 			return badRequest(param, "input_file file_data must be a base64 data URL (data:<type>;base64,<data>) for DeepSeek")
 		}
 	case one.FileID != "" && one.Filename != "":
 		return badRequest(param, "input_file filename is valid with file_data only; DeepSeek refuses it with file_id")
 	}
 	return nil
+}
+
+// validBase64 reports whether data is standard padded base64, decoding it in small blocks
+// that are thrown away so no second file-sized buffer is kept.
+func validBase64(data string) bool {
+	_, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	return err == nil
 }
 
 // checkOpenRouterReasoning refuses reasoning_effort together with reasoning.effort or

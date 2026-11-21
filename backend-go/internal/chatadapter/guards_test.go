@@ -81,7 +81,13 @@ func TestDeepSeekRefusesUnsupportedControls(t *testing.T) {
 		{"parallel true with tools", deepSeekURL, ``, request(oneTool + `,"parallel_tool_calls":true`), "parallel_tool_calls"},
 		{"parallel absent with tools", deepSeekURL, ``, request(oneTool), ""},
 		{"parallel without tools is dropped", deepSeekURL, ``, request(`,"parallel_tool_calls":false`), ""},
-		{"static parallel_tool_calls replaces it", deepSeekURL, `{"extra_body":{"parallel_tool_calls":null}}`, request(oneTool + `,"parallel_tool_calls":false`), ""},
+		// An explicit control with tools is refused whatever extra_body sets for that key.
+		{"parallel true, static true", deepSeekURL, `{"extra_body":{"parallel_tool_calls":true}}`, request(oneTool + `,"parallel_tool_calls":true`), "parallel_tool_calls"},
+		{"parallel true, static false", deepSeekURL, `{"extra_body":{"parallel_tool_calls":false}}`, request(oneTool + `,"parallel_tool_calls":true`), "parallel_tool_calls"},
+		{"parallel false, static null", deepSeekURL, `{"extra_body":{"parallel_tool_calls":null}}`, request(oneTool + `,"parallel_tool_calls":false`), "parallel_tool_calls"},
+		{"static parallel only, with tools", deepSeekURL, `{"extra_body":{"parallel_tool_calls":false}}`, request(oneTool), ""},
+		{"static parallel, explicit control without tools", deepSeekURL, `{"extra_body":{"parallel_tool_calls":true}}`, request(`,"parallel_tool_calls":false`), ""},
+		{"other origin, explicit and static parallel", "https://proxy.example/v1", `{"extra_body":{"parallel_tool_calls":true}}`, request(oneTool + `,"parallel_tool_calls":false`), ""},
 		{"other origin forwards parallel", "https://proxy.example/v1", ``, request(oneTool + `,"parallel_tool_calls":false`), ""},
 		{"json_schema", deepSeekURL, ``, request(`,"text":{"format":{"type":"json_schema","name":"a","schema":{"type":"object"}}}`), "text.format"},
 		{"json_schema with an equal static format", deepSeekURL, `{"extra_body":{"response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}}}}`, request(`,"text":{"format":{"type":"json_schema","name":"a","schema":{"type":"object"}}}`), "text.format"},
@@ -143,6 +149,12 @@ func TestDeepSeekChecksFilesAndImages(t *testing.T) {
 			{path.name + ": file_id with filename", deepSeekURL, ``, path.wrap(file(`"file_id":"file-api-1","filename":"a.pdf"`)), "input[1]"},
 			{path.name + ": raw base64", deepSeekURL, ``, path.wrap(file(`"file_data":"AAAA"`)), "input[1]"},
 			{path.name + ": data URL without base64", deepSeekURL, ``, path.wrap(file(`"file_data":"data:text/plain,hello"`)), "input[1]"},
+			{path.name + ": data URL, bad alphabet", deepSeekURL, ``, path.wrap(file(`"file_data":"data:application/pdf;base64,!!!!"`)), "input[1]"},
+			{path.name + ": data URL, unfinished", deepSeekURL, ``, path.wrap(file(`"file_data":"data:application/pdf;base64,AAA"`)), "input[1]"},
+			{path.name + ": data URL, short padding", deepSeekURL, ``, path.wrap(file(`"file_data":"data:application/pdf;base64,AA="`)), "input[1]"},
+			{path.name + ": data URL, data after padding", deepSeekURL, ``, path.wrap(file(`"file_data":"data:application/pdf;base64,AA==AA=="`)), "input[1]"},
+			{path.name + ": data URL, padded", deepSeekURL, ``, path.wrap(file(`"file_data":"DATA:application/pdf;BASE64,aGk+Pz8/+/8="`)), ""},
+			{path.name + ": other origin, bad base64", "https://proxy.example/v1", ``, path.wrap(file(`"file_data":"data:application/pdf;base64,!!!!"`)), ""},
 			{path.name + ": image URL of 8192", deepSeekURL, ``, path.wrap(image(webURL(8192))), ""},
 			{path.name + ": image URL of 8193", deepSeekURL, ``, path.wrap(image(webURL(8193))), "input[1]"},
 			{path.name + ": long data image", deepSeekURL, ``, path.wrap(image("data:image/png;base64," + strings.Repeat("A", 20000))), ""},
@@ -208,6 +220,14 @@ func TestStaticResponseFormatMustNotContradictTextFormat(t *testing.T) {
 			{"static only, null format", baseURL, static(`{"type":"json_object"}`), request(`,"text":{"format":null}`), ""},
 			{"static only, text without format", baseURL, static(`{"type":"json_object"}`), request(`,"text":{"verbosity":"low"}`), ""},
 			{"dynamic only", baseURL, ``, withFormat(schema), ""},
+			// Integers beyond 2^53 compare exactly; equal numbers in another notation agree.
+			{"adjacent large consts differ", baseURL, static(`{"type":"json_schema","json_schema":{"name":"a","schema":{"const":9007199254740992}}}`), withFormat(`{"type":"json_schema","name":"a","schema":{"const":9007199254740993}}`), "text.format"},
+			{"equal large consts", baseURL, static(`{"type":"json_schema","json_schema":{"name":"a","schema":{"const":9007199254740993}}}`), withFormat(`{"type":"json_schema","name":"a","schema":{"const":9007199254740993}}`), ""},
+			{"equal numbers beyond float64", baseURL, static(`{"type":"json_schema","json_schema":{"name":"a","schema":{"maximum":1e400,"minimum":-12345678901234567890123}}}`), withFormat(`{"type":"json_schema","name":"a","schema":{"minimum":-1.2345678901234567890123e22,"maximum":10e399}}`), ""},
+			{"equivalent literals", baseURL, static(`{"json_schema":{"schema":{"maximum":1.0,"minimum":0,"multipleOf":0.50},"name":"a"},"type":"json_schema"}`), withFormat(`{"type":"json_schema","name":"a","schema":{"maximum":1,"minimum":-0.0e5,"multipleOf":5e-1}}`), ""},
+			{"huge exponents differ", baseURL, static(`{"type":"json_schema","json_schema":{"name":"a","schema":{"maximum":1e999999999999999999999}}}`), withFormat(`{"type":"json_schema","name":"a","schema":{"maximum":1e999999999999999999998}}`), "text.format"},
+			{"array order matters", baseURL, static(`{"type":"json_schema","json_schema":{"name":"a","schema":{"enum":[1,2]}}}`), withFormat(`{"type":"json_schema","name":"a","schema":{"enum":[2,1]}}`), "text.format"},
+			{"number vs string", baseURL, static(`{"type":"json_schema","json_schema":{"name":"a","schema":{"const":"1"}}}`), withFormat(`{"type":"json_schema","name":"a","schema":{"const":1}}`), "text.format"},
 		})
 	}
 	// Equal and static-only formats reach the wire as written.
@@ -223,10 +243,15 @@ func TestGuardRefusalNeverReachesTheUpstream(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	t.Cleanup(upstream.Close)
 	// 127.0.0.1 is not DeepSeek's origin, so use the format guard that applies everywhere.
-	handler := NewHandler(mustConfig(t, `{"extra_body":{"response_format":{"type":"json_object"}}}`, upstream.URL+"/v1"), nil, nil)
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(request(`,"text":{"format":{"type":"text"}}`))))
-	if recorder.Code != http.StatusBadRequest || called || !strings.Contains(recorder.Body.String(), `"param":"text.format"`) {
-		t.Fatalf("status %d, upstream called %v, body %s", recorder.Code, called, recorder.Body.String())
+	for _, one := range []struct{ static, format string }{
+		{`{"type":"json_object"}`, `{"type":"text"}`},
+		{`{"type":"json_schema","json_schema":{"name":"a","schema":{"const":9007199254740992}}}`, `{"type":"json_schema","name":"a","schema":{"const":9007199254740993}}`},
+	} {
+		handler := NewHandler(mustConfig(t, `{"extra_body":{"response_format":`+one.static+`}}`, upstream.URL+"/v1"), nil, nil)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(request(`,"text":{"format":`+one.format+`}`))))
+		if recorder.Code != http.StatusBadRequest || called || !strings.Contains(recorder.Body.String(), `"param":"text.format"`) {
+			t.Fatalf("%s: status %d, upstream called %v, body %s", one.format, recorder.Code, called, recorder.Body.String())
+		}
 	}
 }
