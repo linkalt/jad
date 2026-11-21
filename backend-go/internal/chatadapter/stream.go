@@ -55,12 +55,32 @@ type toolCallDelta struct {
 	} `json:"function"`
 }
 
-// openItem is a message or reasoning item being streamed.
+// openItem is a reasoning item being streamed.
 type openItem struct {
 	outputIndex int
 	itemID      string
 	text        strings.Builder
 }
+
+// openMessage is an assistant message being streamed. Its parts are output_text or
+// refusal in the order they arrived; successive fragments of one kind share a part, and
+// only the last part is still open.
+type openMessage struct {
+	outputIndex int
+	itemID      string
+	parts       []*openPart
+}
+
+// openPart is one content part of an assistant message.
+type openPart struct {
+	kind string // partText or partRefusal
+	text strings.Builder
+}
+
+const (
+	partText    = "output_text"
+	partRefusal = "refusal"
+)
 
 // openCall is a function call being streamed.
 type openCall struct {
@@ -80,7 +100,7 @@ type translator struct {
 	responseID string
 	started    bool
 	nextIndex  int
-	text       *openItem
+	text       *openMessage
 	reasoning  *openItem
 	calls      map[int]*openCall
 	// outputs are the finished items. They are closed in the order the stream ends
@@ -164,10 +184,10 @@ func (t *translator) onDelta(delta map[string]json.RawMessage) {
 		}
 	}
 	if text := stringValue(delta["content"]); text != "" {
-		t.textDelta(text)
+		t.textDelta(partText, text)
 	}
 	if text := stringValue(delta["refusal"]); text != "" {
-		t.textDelta(text)
+		t.textDelta(partRefusal, text)
 	}
 	if raw, ok := delta["tool_calls"]; ok && !isNull(raw) {
 		var calls []toolCallDelta
@@ -268,25 +288,68 @@ func (t *translator) closeReasoning() {
 	t.outputs = append(t.outputs, finishedItem{open.outputIndex, item})
 }
 
-func (t *translator) textDelta(text string) {
+// textDelta adds output text or refusal text to the open assistant message. A change of
+// kind closes the current part and opens the next one in the same message.
+func (t *translator) textDelta(kind, text string) {
 	t.ensureStarted()
 	t.closeReasoning()
 	if t.text == nil {
 		index := t.allocate()
-		t.text = &openItem{outputIndex: index, itemID: t.itemID("msg", index)}
+		t.text = &openMessage{outputIndex: index, itemID: t.itemID("msg", index)}
 		t.sink.event("response.output_item.added", map[string]any{
 			"output_index": index,
 			"item":         map[string]any{"type": "message", "id": t.text.itemID, "status": "in_progress", "role": "assistant", "content": []any{}},
 		})
+	}
+	open := t.text
+	if len(open.parts) == 0 || open.parts[len(open.parts)-1].kind != kind {
+		if len(open.parts) > 0 {
+			t.closePart(open)
+		}
+		open.parts = append(open.parts, &openPart{kind: kind})
 		t.sink.event("response.content_part.added", map[string]any{
-			"item_id": t.text.itemID, "output_index": index, "content_index": 0,
-			"part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}},
+			"item_id": open.itemID, "output_index": open.outputIndex, "content_index": len(open.parts) - 1,
+			"part": contentPart(kind, ""),
 		})
 	}
-	t.text.text.WriteString(text)
-	t.sink.event("response.output_text.delta", map[string]any{
-		"item_id": t.text.itemID, "output_index": t.text.outputIndex, "content_index": 0, "delta": text,
+	current := open.parts[len(open.parts)-1]
+	current.text.WriteString(text)
+	deltaKind := "response.output_text.delta"
+	if kind == partRefusal {
+		deltaKind = "response.refusal.delta"
+	}
+	t.sink.event(deltaKind, map[string]any{
+		"item_id": open.itemID, "output_index": open.outputIndex, "content_index": len(open.parts) - 1, "delta": text,
 	})
+}
+
+// closePart finishes the last part of the message.
+func (t *translator) closePart(open *openMessage) {
+	contentIndex := len(open.parts) - 1
+	current := open.parts[contentIndex]
+	text := current.text.String()
+	if current.kind == partRefusal {
+		t.sink.event("response.refusal.done", map[string]any{
+			"item_id": open.itemID, "output_index": open.outputIndex, "content_index": contentIndex, "refusal": text,
+		})
+	} else {
+		t.sink.event("response.output_text.done", map[string]any{
+			"item_id": open.itemID, "output_index": open.outputIndex, "content_index": contentIndex, "text": text,
+		})
+	}
+	t.sink.event("response.content_part.done", map[string]any{
+		"item_id": open.itemID, "output_index": open.outputIndex, "content_index": contentIndex,
+		"part": contentPart(current.kind, text),
+	})
+}
+
+// contentPart is the Responses form of a message part: output_text carries text and
+// annotations, refusal carries refusal.
+func contentPart(kind, text string) map[string]any {
+	if kind == partRefusal {
+		return map[string]any{"type": partRefusal, "refusal": text}
+	}
+	return map[string]any{"type": partText, "text": text, "annotations": []any{}}
 }
 
 func (t *translator) closeText() {
@@ -295,17 +358,13 @@ func (t *translator) closeText() {
 		return
 	}
 	t.text = nil
-	text := open.text.String()
-	t.sink.event("response.output_text.done", map[string]any{
-		"item_id": open.itemID, "output_index": open.outputIndex, "content_index": 0, "text": text,
-	})
-	t.sink.event("response.content_part.done", map[string]any{
-		"item_id": open.itemID, "output_index": open.outputIndex, "content_index": 0,
-		"part": map[string]any{"type": "output_text", "text": text, "annotations": []any{}},
-	})
+	t.closePart(open)
+	content := make([]map[string]any, len(open.parts))
+	for index, one := range open.parts {
+		content[index] = contentPart(one.kind, one.text.String())
+	}
 	item := map[string]any{
-		"type": "message", "id": open.itemID, "status": "completed", "role": "assistant",
-		"content": []map[string]any{{"type": "output_text", "text": text, "annotations": []any{}}},
+		"type": "message", "id": open.itemID, "status": "completed", "role": "assistant", "content": content,
 	}
 	t.sink.event("response.output_item.done", map[string]any{"output_index": open.outputIndex, "item": item})
 	t.outputs = append(t.outputs, finishedItem{open.outputIndex, item})

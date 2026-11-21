@@ -343,14 +343,18 @@ func (b *messageBuilder) addMessage(param string, item *inputItem) *apiError {
 		b.reasoning = ""
 		b.messages = append(b.messages, map[string]any{"role": "user", "content": content})
 	case "assistant":
-		text, apiErr := textOf(param+".content", parts, true)
+		text, refusal, apiErr := textOf(param+".content", parts, true)
 		if apiErr != nil {
 			return apiErr
 		}
 		b.answerPending()
-		b.appendAssistant(map[string]any{"role": "assistant", "content": text})
+		message := map[string]any{"role": "assistant", "content": text}
+		if refusal != "" {
+			message["refusal"] = refusal
+		}
+		b.appendAssistant(message)
 	case "system", "developer":
-		text, apiErr := textOf(param+".content", parts, false)
+		text, _, apiErr := textOf(param+".content", parts, false)
 		if apiErr != nil {
 			return apiErr
 		}
@@ -515,20 +519,22 @@ func userContent(param string, parts []part, deepSeek bool) (any, *apiError) {
 	return converted, nil
 }
 
-// textOf joins the text of assistant or system content; other parts are refused.
-func textOf(param string, parts []part, allowRefusal bool) (string, *apiError) {
-	var text strings.Builder
+// textOf joins the text parts of assistant or system content, and separately the refusal
+// parts of assistant content (Chat Completions carries them in the assistant refusal
+// field); other parts are refused.
+func textOf(param string, parts []part, allowRefusal bool) (text, refusal string, apiErr *apiError) {
+	var texts, refusals strings.Builder
 	for index, one := range parts {
 		switch {
 		case isTextPart(one.Type):
-			text.WriteString(one.Text)
+			texts.WriteString(one.Text)
 		case one.Type == "refusal" && allowRefusal:
-			text.WriteString(one.Refusal)
+			refusals.WriteString(one.Refusal)
 		default:
-			return "", badRequest(fmt.Sprintf("%s[%d]", param, index), "content part type %q is not supported in this message", one.Type)
+			return "", "", badRequest(fmt.Sprintf("%s[%d]", param, index), "content part type %q is not supported in this message", one.Type)
 		}
 	}
-	return text.String(), nil
+	return texts.String(), refusals.String(), nil
 }
 
 func isTextPart(kind string) bool {

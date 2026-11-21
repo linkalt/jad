@@ -137,12 +137,12 @@
           "type": "array",
           "items": { "type": "string", "pattern": "\\S" },
           "default": ["reasoning_content", "reasoning"],
-          "description": "Delta fields read as reasoning text, first match wins. reasoning_content: DeepSeek, vLLM, llama.cpp; reasoning: OpenRouter, Ollama. Empty reads none."
+          "description": "Delta fields read as reasoning text, first match wins. reasoning_content: DeepSeek, vLLM, llama.cpp; reasoning: OpenRouter, Ollama. Empty reads none. refusal is refused: it is read as the assistant's refusal."
         },
         "echo_reasoning_field": {
           "type": "string",
           "default": "",
-          "description": "When set, the text of a reasoning item in the history is sent on the next assistant message under this field (reasoning_content for DeepSeek's thinking mode with tool calls). Empty drops reasoning from the history."
+          "description": "When set, the text of a reasoning item in the history is sent on the next assistant message under this field (reasoning_content for DeepSeek's thinking mode with tool calls). Empty drops reasoning from the history. role, content, tool_calls, tool_call_id, name and refusal are refused: the adapter sets them (an assistant refusal is sent under refusal)."
         },
         "missing_tool_result_text": {
           "type": "string",

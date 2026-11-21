@@ -146,8 +146,11 @@ func (c *Config) validate() error {
 		if strings.TrimSpace(field) == "" {
 			return errors.New("reasoning_fields entries must be non-empty strings")
 		}
+		if field == "refusal" {
+			return errors.New("reasoning_fields: refusal is read as the assistant's refusal, not as reasoning; remove it")
+		}
 	}
-	if c.EchoReasoningField != "" && (strings.TrimSpace(c.EchoReasoningField) != c.EchoReasoningField || slices.Contains([]string{"role", "content", "tool_calls", "tool_call_id", "name"}, c.EchoReasoningField)) {
+	if c.EchoReasoningField != "" && (strings.TrimSpace(c.EchoReasoningField) != c.EchoReasoningField || slices.Contains([]string{"role", "content", "tool_calls", "tool_call_id", "name", "refusal"}, c.EchoReasoningField)) {
 		return fmt.Errorf("echo_reasoning_field %q is not usable as a message field", c.EchoReasoningField)
 	}
 	if strings.TrimSpace(c.MissingToolResultText) == "" {

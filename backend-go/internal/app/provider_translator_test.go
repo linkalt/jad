@@ -114,6 +114,54 @@ func TestChatCompletionsModelRunsAToolRoundInProcess(t *testing.T) {
 	}
 }
 
+// A refusal next to text and a call is committed as a refusal part and replayed as the
+// assistant refusal field of the next request, not as content.
+func TestChatCompletionsRefusalIsCommittedAndReplayed(t *testing.T) {
+	requests := &recorded{}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := requests.add(r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		events := []string{
+			`{"id":"chatcmpl-1","model":"local-model","choices":[{"index":0,"delta":{"content":"Part."}}]}`,
+			`{"id":"chatcmpl-1","choices":[{"index":0,"delta":{"refusal":"No."}}]}`,
+			`{"id":"chatcmpl-1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_r","type":"function","function":{"name":"skill","arguments":"{\"name\":\"hello\"}"}}]},"finish_reason":"tool_calls"}]}`,
+		}
+		if strings.Contains(body, `"role":"tool"`) {
+			events = []string{`{"id":"chatcmpl-2","model":"local-model","choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}]}`}
+		}
+		for _, event := range append(events, "[DONE]") {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	f := translatorFixture(t, map[string]any{"api": "chat_completions", "model": "local-model", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL + "/v1"})
+
+	result := runCoder(t, f)
+	if result.Status != headless.StatusCompleted || result.Text != "Part.Done." || len(requests.bodies) != 2 {
+		t.Fatalf("result = %+v, %d requests", result, len(requests.bodies))
+	}
+	var second struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(requests.bodies[1]), &second); err != nil {
+		t.Fatal(err)
+	}
+	var assistant map[string]any
+	for _, message := range second.Messages {
+		if message["role"] == "assistant" {
+			assistant = message
+		}
+	}
+	calls, _ := assistant["tool_calls"].([]any)
+	if assistant["content"] != "Part." || assistant["refusal"] != "No." || len(calls) != 1 || calls[0].(map[string]any)["id"] != "call_r" {
+		t.Fatalf("replayed assistant message = %v", assistant)
+	}
+	transcript, err := os.ReadFile(filepath.Join(f.cwd, ".jad", "state", "demo", "dev", "coder", "messages.jsonl"))
+	if err != nil || !strings.Contains(string(transcript), `{"refusal":"No.","type":"refusal"}`) {
+		t.Fatalf("transcript: %v\n%s", err, transcript)
+	}
+}
+
 // A generation the provider aborts mid tool call fails the run: the partial call is never
 // executed and nothing of the turn reaches messages.jsonl.
 func TestChatCompletionsAbortedToolCallIsNotExecutedOrCommitted(t *testing.T) {
