@@ -130,6 +130,17 @@ var earlyTools = []earlyTool{
 	{
 		configuredTool: configuredTool{
 			source:     "native",
+			name:       "turn_summary",
+			configured: func(config sessionfs.SessionConfig) bool { return config.NativeTurnSummary != nil },
+		},
+		definition: nativeDefinition("turn_summary", turnSummaryToolID, turnSummaryInputSchema),
+		build: func(ctx earlyBuildContext) (tools.Tool, error) {
+			return NewTurnSummaryTool(ctx.config)
+		},
+	},
+	{
+		configuredTool: configuredTool{
+			source:     "native",
 			name:       "request_draft",
 			configured: func(config sessionfs.SessionConfig) bool { return config.NativeRequestDraft != nil },
 		},

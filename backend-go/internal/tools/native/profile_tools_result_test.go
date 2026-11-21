@@ -474,7 +474,7 @@ func TestAllRegisteredToolsHaveStructuredOrOutputExecutor(t *testing.T) {
 		}
 	}
 	want := []string{
-		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "request_draft", "skill", "tool_smith",
+		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
 		"transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "profile_message", "load_tool",
 	}

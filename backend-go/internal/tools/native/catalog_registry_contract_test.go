@@ -36,6 +36,7 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("native", "subagent"),
 		sampleManifestPath("native", "task"),
 		sampleManifestPath("native", "tool_smith"),
+		sampleManifestPath("native", "turn_summary"),
 		sampleManifestPath("extension", "decide_systemone"),
 		sampleManifestPath("extension", "lsp"),
 		sampleManifestPath("extension", "web_search"),
@@ -82,6 +83,7 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		NativeProfileMessage:     &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		NativeSubagent:           &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
 		NativeLoadTool:           &sessionfs.NativeLoadToolSettings{LoadMax: 16},
+		NativeTurnSummary:        &sessionfs.NativeTurnSummarySettings{DefaultTurns: 3, MaxTurns: 20, MaxOutputBytes: 65536},
 	}
 }
 
@@ -116,7 +118,7 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	}
 	names, responseHash, routeHash := catalogContractHashes(t, catalog)
 	wantNames := []string{
-		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "request_draft", "skill", "tool_smith",
+		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
 		"transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "load_tool",
 	}
@@ -124,8 +126,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "98dc20d0afd8829fa8a47d80a8358bad7e43b3f141a19edf95d232f967387a80"
-		wantRouteHash    = "bcfd8f9a9f73434795148307fc48326c1eb98f812d177911d42c9d015d77d409"
+		wantResponseHash = "88f71a975fd888e16cd04233876965f00148865d0b2bb869ae62f52fb034ad0c"
+		wantRouteHash    = "77891426525b29b9e2ec2162d32a4541e3fab87eb38a0a049e60a7e9714e1257"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -143,7 +145,7 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	}
 	names, responseHash, routeHash := catalogContractHashes(t, catalog)
 	wantNames := []string{
-		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "request_draft", "skill", "tool_smith",
+		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
 		"transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "profile_message", "load_tool",
 	}
@@ -151,8 +153,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "c358e48d976b7ac44298d60269fff1dad31a7f11a0c542ad029b139d379497bd"
-		wantRouteHash    = "50616d51b9b59c95949327e53538db9bc2ad94bbd007c81294c420aa91755b46"
+		wantResponseHash = "623e78c575fc2debc0538933a41e218c2a56f72c60c135df0a2ae9dd404f4f49"
+		wantRouteHash    = "fdd7200d3b6b9f380fe38d8f28c8dfedc5e9903d6612847aecf5565f0fd84ff2"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -171,12 +173,13 @@ func shownDefinitionText(definition tools.Definition) string {
 	return definition.Description + "\n" + string(definition.InputSchema)
 }
 
-// §11.2: a catalog built from the 20 shipped definition files shows the session's effective
-// settings in the 9 tools with description parameters, and no definition keeps a {{token}} or names
+// §11.2: a catalog built from the 21 shipped definition files shows the session's effective
+// settings in the 10 tools with description parameters, and no definition keeps a {{token}} or names
 // a tools.<setting> path.
 func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfigPaths(t *testing.T) {
 	config := fullContractConfig(t)
 	config.NativeLoadTool.LoadMax = 7
+	config.NativeTurnSummary.DefaultTurns, config.NativeTurnSummary.MaxTurns = 2, 9
 	config.ExtensionWebSearch.MaxResults = 9
 	config.ExtensionProfileInfo.ResponseMaxBytes = 4096
 	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
@@ -193,6 +196,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 	for name, wants := range map[string][]string{
 		"load_tool":       {"describe up to 7,", "run up to 7 in one call", "At most 7 matched tools.", "At most 7 items."},
 		"transcript":      {"another profile. path:<file> allowed. The header"},
+		"turn_summary":    {"Defaults to 2 turns (max 9).", "(default 2, max 9)."},
 		"web_search":      {"(at most 9)."},
 		"profile_info":    {"one larger than 4096 bytes fails"},
 		"request_draft":   {"after 1234 ms."},
@@ -208,8 +212,8 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 			}
 		}
 	}
-	if len(catalog.Definitions()) != 20 {
-		t.Fatalf("catalog has %d definitions, want 20", len(catalog.Definitions()))
+	if len(catalog.Definitions()) != 21 {
+		t.Fatalf("catalog has %d definitions, want 21", len(catalog.Definitions()))
 	}
 	for _, definition := range catalog.Definitions() {
 		text := shownDefinitionText(definition)

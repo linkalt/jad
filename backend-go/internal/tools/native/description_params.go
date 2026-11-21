@@ -79,6 +79,19 @@ func descriptionParamsFor(config sessionfs.SessionConfig, toolID string) map[str
 			}
 		}
 		return map[string]string{"default_lang": lang, "timeout_ms": formatInt(timeout)}
+	case turnSummaryToolID:
+		defaultTurns, maxTurns := int64(descriptionTurnSummaryDefaultTurns), int64(descriptionTurnSummaryMaxTurns)
+		if settings := config.NativeTurnSummary; settings != nil {
+			if settings.MaxTurns > 0 {
+				maxTurns = settings.MaxTurns
+			}
+			if settings.DefaultTurns > 0 {
+				defaultTurns = settings.DefaultTurns
+			} else {
+				defaultTurns = min(defaultTurns, maxTurns)
+			}
+		}
+		return map[string]string{"default_turns": formatInt(defaultTurns), "max_turns": formatInt(maxTurns)}
 	case subagentToolID, profileMessageToolID, toolSmithToolID:
 		wait := asyncmgr.DefaultConfig().MaxBlockMs
 		if config.NativeAsync != nil && config.NativeAsync.Config.MaxBlockMs > 0 {

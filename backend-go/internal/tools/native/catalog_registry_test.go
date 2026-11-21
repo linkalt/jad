@@ -15,7 +15,7 @@ import (
 func TestCatalogRegistryUniqueAndPartitioned(t *testing.T) {
 	wantEarlyOrder := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context",
-		"records", "request_draft", "skill", "tool_smith", "decide_systemone", "web_search",
+		"records", "turn_summary", "request_draft", "skill", "tool_smith", "decide_systemone", "web_search",
 	}
 	wantLateNames := []string{
 		"profile_message", "subagent", "load_tool", "transcript", "transcripts",
