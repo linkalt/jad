@@ -171,7 +171,7 @@ func TestLibraryDefinitionConcreteWildcard(t *testing.T) {
 }
 
 func TestLibraryDefinitionPathSchemas(t *testing.T) {
-	for _, name := range []string{"global.schema.json", "workspace.schema.json"} {
+	for _, name := range []string{"settings/global.schema.json", "settings/workspace.schema.json"} {
 		schema := compileSchema(t, name)
 		for _, raw := range []string{`[]`, `["defs/*.json","defs/?.json","defs/[ab].json"]`} {
 			if !schemaAccepts(t, schema, `{"libraries":{"tool_definition_paths":`+raw+`}}`) {

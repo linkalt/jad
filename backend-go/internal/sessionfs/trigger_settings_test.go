@@ -77,7 +77,7 @@ func TestTriggerSettingsRefusals(t *testing.T) {
 
 // The schema and the loader take and refuse the same trigger settings.
 func TestTriggerSchemaAgreesWithTheLoader(t *testing.T) {
-	schema := compileSchema(t, "root-setting.schema.json#/properties/server/properties/triggers")
+	schema := compileSchema(t, "settings/root-setting.schema.json#/properties/server/properties/triggers")
 	for _, test := range []struct {
 		raw    string
 		accept bool
@@ -190,7 +190,7 @@ func TestTriggerNotifySettings(t *testing.T) {
 // schema cannot say: a notify name missing from server.triggers.notify, Host and
 // Content-Length, and one header written in two cases.
 func TestTriggerNotifySchemaAgreesWithTheLoader(t *testing.T) {
-	schema := compileSchema(t, "root-setting.schema.json#/properties/server/properties/triggers")
+	schema := compileSchema(t, "settings/root-setting.schema.json#/properties/server/properties/triggers")
 	for _, test := range []struct {
 		raw    string
 		accept bool

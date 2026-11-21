@@ -95,7 +95,7 @@ func TestNormalizeCompactionIgnoresRemovedSummaryAndMinTurns(t *testing.T) {
 }
 
 func TestAppendLimitSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/setting.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/settings/setting.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestNormalizeCompactionRejectsInvalidKeepBatch(t *testing.T) {
 }
 
 func TestKeepBatchSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/setting.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/settings/setting.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

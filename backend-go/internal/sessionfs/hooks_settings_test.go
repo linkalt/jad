@@ -253,7 +253,7 @@ func TestHooksSampleFileLoadsAndMatchesTheSchema(t *testing.T) {
 		t.Fatalf("sample hooks = %+v", config.Hooks)
 	}
 
-	schemaData, err := os.ReadFile("../../../sample/schemes/setting.schema.json")
+	schemaData, err := os.ReadFile("../../../sample/schemes/settings/setting.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

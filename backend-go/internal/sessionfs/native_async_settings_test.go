@@ -280,8 +280,8 @@ func TestNativeAsyncSettingsWaitingConversation(t *testing.T) {
 		t.Fatalf("typo error = %v, want suggestion for min_wait_ms", err)
 	}
 
-	settingSchema := compileSchema(t, "setting.schema.json")
-	toolsetSchema := compileSchema(t, "toolset.schema.json")
+	settingSchema := compileSchema(t, "settings/setting.schema.json")
+	toolsetSchema := compileSchema(t, "tools/toolset.schema.json")
 	validDoc := `{"tools":{"native":{"async":{"waiting_conversation":{"enabled":true,"min_wait_ms":30000}}}}}`
 	if !schemaAccepts(t, settingSchema, validDoc) {
 		t.Errorf("setting.schema.json rejected %s", validDoc)

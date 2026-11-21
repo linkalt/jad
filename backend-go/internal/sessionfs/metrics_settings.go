@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Defaults and bounds of server.metrics. The schema (root-setting.schema.json) states the
+// Defaults and bounds of server.metrics. The schema (sample/schemes/settings/root-setting.schema.json) states the
 // same values.
 const (
 	DefaultMetricsServiceName      = "jad"

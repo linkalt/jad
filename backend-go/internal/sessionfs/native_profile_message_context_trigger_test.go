@@ -12,7 +12,7 @@ import (
 // bounds and refusal of unknown keys have to agree with the loader, and its text has to say
 // that reset deletes history.
 func TestProfileMessageContextTriggerSchemaMatchesTheLoader(t *testing.T) {
-	setting := readSchemaJSON(t, "setting.schema.json")
+	setting := readSchemaJSON(t, "settings/setting.schema.json")
 	native := setting["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)
 	trigger := native["profile_message"].(map[string]any)["properties"].(map[string]any)["context_trigger"].(map[string]any)
 	if trigger["additionalProperties"] != false {
@@ -63,7 +63,7 @@ func TestProfileMessageLegacyCompactKeysAreGoneFromLoaderAndSchema(t *testing.T)
 	if !containsString(nativeProfileMessageKeys, "context_trigger") {
 		t.Error("nativeProfileMessageKeys lost context_trigger")
 	}
-	setting := readSchemaJSON(t, "setting.schema.json")
+	setting := readSchemaJSON(t, "settings/setting.schema.json")
 	native := setting["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)
 	properties := native["profile_message"].(map[string]any)["properties"].(map[string]any)
 	for _, key := range []string{"compact", "compact_after"} {

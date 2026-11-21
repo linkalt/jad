@@ -24,7 +24,7 @@ func TestServerForkNameMaxBytesDefaultValuesAndRefusals(t *testing.T) {
 			t.Errorf("fork_name_max_bytes %s error = %v, want a refusal naming the key", value, err)
 		}
 	}
-	schema := compileSchema(t, "root-setting.schema.json#/properties/server/properties/fork_name_max_bytes")
+	schema := compileSchema(t, "settings/root-setting.schema.json#/properties/server/properties/fork_name_max_bytes")
 	for raw, accept := range map[string]bool{"1": true, "250": true, "0": false, "251": false, "1.5": false} {
 		if got := schemaAccepts(t, schema, raw); got != accept {
 			t.Errorf("schema accepts %s = %v, want %v", raw, got, accept)

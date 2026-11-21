@@ -244,8 +244,8 @@ func TestOwnToolsetTunesTheExtensionTranscriptForms(t *testing.T) {
 
 // The schemas take and refuse the extension transcript settings as the loader does.
 func TestExtensionTranscriptSchemasAgreeWithTheLoader(t *testing.T) {
-	toolset := compileSchema(t, "toolset.schema.json")
-	setting := compileSchema(t, "setting.schema.json")
+	toolset := compileSchema(t, "tools/toolset.schema.json")
+	setting := compileSchema(t, "settings/setting.schema.json")
 	for _, tc := range []struct {
 		name, tool, config string
 		ok                 bool

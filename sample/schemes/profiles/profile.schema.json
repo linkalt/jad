@@ -90,7 +90,7 @@
       "additionalProperties": false
     },
     "settings": {
-      "$ref": "setting.schema.json#/$defs/layout_settings",
+      "$ref": "../settings/setting.schema.json#/$defs/layout_settings",
       "description": "Overrides of the setting keys listed in propertyNames. Objects merge key by key with the level above; arrays and scalars replace it. Each value follows the same key in setting.schema.json."
     }
   },

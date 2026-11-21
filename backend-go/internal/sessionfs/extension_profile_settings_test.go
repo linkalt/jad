@@ -268,8 +268,8 @@ func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 
 // The schemas take and refuse the extension profile settings as the loader does.
 func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
-	toolset := compileSchema(t, "toolset.schema.json")
-	setting := compileSchema(t, "setting.schema.json")
+	toolset := compileSchema(t, "tools/toolset.schema.json")
+	setting := compileSchema(t, "settings/setting.schema.json")
 	for _, tc := range []struct {
 		name, tool, config string
 		ok                 bool

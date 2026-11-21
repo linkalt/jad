@@ -43,13 +43,13 @@ func TestProfileMessageWaitControlsSchemaMatchesTheLoader(t *testing.T) {
 	if !containsString(nativeProfileMessageKeys, "wait_controls") {
 		t.Fatal("wait_controls is not a key of native.profile_message")
 	}
-	setting := readSchemaJSON(t, "setting.schema.json")
+	setting := readSchemaJSON(t, "settings/setting.schema.json")
 	native := setting["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)
 	key := native["profile_message"].(map[string]any)["properties"].(map[string]any)["wait_controls"].(map[string]any)
 	if key["type"] != "boolean" || key["default"] != false {
 		t.Fatalf("schema = %v, want a boolean with default false", key)
 	}
-	compiled := compileSchema(t, "setting.schema.json")
+	compiled := compileSchema(t, "settings/setting.schema.json")
 	for _, doc := range []string{`true`, `false`} {
 		if text := `{"tools":{"native":{"profile_message":{"wait_controls":` + doc + `}}}}`; !schemaAccepts(t, compiled, text) {
 			t.Errorf("setting.schema.json rejected %s", text)
@@ -67,7 +67,7 @@ func TestProfileMessageWaitControlsSchemaMatchesTheLoader(t *testing.T) {
 	if _, refused := rule.refused["wait_controls"]; !refused {
 		t.Error("wait_controls is not refused by name in an own toolset")
 	}
-	toolset := readSchemaJSON(t, "profile-toolset.schema.json")
+	toolset := readSchemaJSON(t, "profiles/profile-toolset.schema.json")
 	set := toolset["properties"].(map[string]any)["set"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["profile_message"].(map[string]any)
 	if description, _ := set["description"].(string); !strings.Contains(description, "wait_controls") {
 		t.Error("the own toolset schema does not name wait_controls among the refused keys")

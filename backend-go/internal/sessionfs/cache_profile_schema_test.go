@@ -34,8 +34,8 @@ func readSchemaExamples(t *testing.T, name string) []string {
 // The examples of cache-profile.schema.json and the sample profiles follow the schema and load
 // with the Go parser, so the documented shapes are the ones jad accepts.
 func TestCacheProfileSchemaExamplesAndSamplesLoad(t *testing.T) {
-	schema := compileSchema(t, "cache-profile.schema.json")
-	examples := readSchemaExamples(t, "cache-profile.schema.json")
+	schema := compileSchema(t, "models/cache-profile.schema.json")
+	examples := readSchemaExamples(t, "models/cache-profile.schema.json")
 	if len(examples) != 4 {
 		t.Fatalf("%d examples, want the four profiles of the design", len(examples))
 	}
@@ -69,7 +69,7 @@ func TestCacheProfileSchemaExamplesAndSamplesLoad(t *testing.T) {
 // own TTL vocabulary (openai 30m|12h, anthropic 5m|1h) and the order/equality of the slots' TTLs are
 // the parser's only extra rules.
 func TestCacheProfileSchemaAgreesWithTheParser(t *testing.T) {
-	schema := compileSchema(t, "cache-profile.schema.json")
+	schema := compileSchema(t, "models/cache-profile.schema.json")
 	for name, test := range map[string]struct {
 		profile string
 		valid   bool
@@ -121,7 +121,7 @@ func TestCacheProfileSchemaAgreesWithTheParser(t *testing.T) {
 // global.json names the cache folder under catalogs, and a model file names its profile with
 // cache_profile; the schemas follow the loader's rules for both.
 func TestCacheProfileKeysInTheGlobalAndModelSchemas(t *testing.T) {
-	global := compileSchema(t, "global.schema.json")
+	global := compileSchema(t, "settings/global.schema.json")
 	if !schemaAccepts(t, global, `{"schema_version":2,"catalogs":{"cache":"profiles-cache"}}`) {
 		t.Error("global.json catalogs.cache is refused")
 	}
@@ -130,7 +130,7 @@ func TestCacheProfileKeysInTheGlobalAndModelSchemas(t *testing.T) {
 			t.Errorf("global.json %s is accepted", refused)
 		}
 	}
-	model := compileSchema(t, "model.schema.json")
+	model := compileSchema(t, "models/model.schema.json")
 	for _, name := range []string{"standard", "disabled", "anthropic-5m", "a.b_c-1"} {
 		if !schemaAccepts(t, model, `{"model":"m","cache_profile":"`+name+`"}`) {
 			t.Errorf("model.json cache_profile %q is refused", name)
@@ -150,7 +150,7 @@ func TestCacheProfileKeysInTheGlobalAndModelSchemas(t *testing.T) {
 // The sample models follow model.schema.json, and the Anthropic sample names a sample cache
 // profile that exists, so a copy of sample/jad loads with the profile it shows.
 func TestSampleModelsFollowTheSchemaAndNameTheirCacheProfile(t *testing.T) {
-	model := compileSchema(t, "model.schema.json")
+	model := compileSchema(t, "models/model.schema.json")
 	files, err := filepath.Glob(filepath.Join(sampleDir, "jad", "models", "*", "*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("sample models = %v, %v", files, err)

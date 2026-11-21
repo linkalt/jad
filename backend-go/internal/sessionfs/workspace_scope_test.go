@@ -153,7 +153,7 @@ func TestScopePrefixesAndTheWorkspacePlaceholder(t *testing.T) {
 
 // The profile schema takes the scope prefixes the loader takes, and refuses others.
 func TestProfileSchemaTakesScopePrefixes(t *testing.T) {
-	schema := compileSchema(t, "profile.schema.json")
+	schema := compileSchema(t, "profiles/profile.schema.json")
 	if !schemaAccepts(t, schema, `{"schema_version":1,"models":["workspace:openai/default","global:openai","global:*"],"model_default":"global:openai/mini@high","toolset":["global:dev/t","dev/u"]}`) {
 		t.Error("a profile with scope prefixes is refused")
 	}

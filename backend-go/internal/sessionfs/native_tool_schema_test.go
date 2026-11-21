@@ -33,8 +33,8 @@ func schemaAccepts(t *testing.T, schema *jsonschema.Schema, text string) bool {
 // schema and the loader must take and refuse the same tool settings, in the toolset file
 // and in the inline tools.native block.
 func TestNativeToolSchemasAgreeWithTheLoader(t *testing.T) {
-	toolset := compileSchema(t, "toolset.schema.json")
-	setting := compileSchema(t, "setting.schema.json")
+	toolset := compileSchema(t, "tools/toolset.schema.json")
+	setting := compileSchema(t, "settings/setting.schema.json")
 	paths := `{"allow":["a"],"deny":["b"]}`
 	child := `"shell":"/bin/sh","login_shell":true,"kill_grace_ms":5,"max_line_chars":100,"stdin_max_bytes":10,"strip_ansi":false,"env":{"A":"1"},"env_deny":["B"],"paths":` + paths
 	envFile := filepath.Join(t.TempDir(), "tool_smith.env")
@@ -192,13 +192,13 @@ func TestNativeToolSchemasAgreeWithTheLoader(t *testing.T) {
 // the tool settings are written once. The schema lists the same keys for exec as the loader
 // accepts, so a key added to one is caught in the other.
 func TestExecAndReadImageSchemaKeysMatchTheLoader(t *testing.T) {
-	setting := readSchemaJSON(t, "setting.schema.json")
+	setting := readSchemaJSON(t, "settings/setting.schema.json")
 	defs, _ := setting["$defs"].(map[string]any)
 	nativeBlock := setting["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)
 	native := nativeBlock["properties"].(map[string]any)
 
-	toolsetNative := readSchemaJSON(t, "toolset.schema.json")["properties"].(map[string]any)["native"].(map[string]any)
-	if ref := toolsetNative["$ref"]; ref != "setting.schema.json#/properties/tools/properties/native" {
+	toolsetNative := readSchemaJSON(t, "tools/toolset.schema.json")["properties"].(map[string]any)["native"].(map[string]any)
+	if ref := toolsetNative["$ref"]; ref != "../settings/setting.schema.json#/properties/tools/properties/native" {
 		t.Errorf("toolset.schema.json native $ref = %v, want the tools.native block of setting.schema.json", ref)
 	}
 	if _, copied := toolsetNative["properties"]; copied {

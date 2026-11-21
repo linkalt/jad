@@ -75,7 +75,7 @@ func TestConfigDefaultsAndRefusals(t *testing.T) {
 
 // The schema documents the loader's keys and defaults.
 func TestSchemaMatchesTheConfig(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "model.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "models", "model.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

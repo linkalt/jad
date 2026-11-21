@@ -200,7 +200,7 @@ func loadPersistenceMetaConfig(t *testing.T, setting string) SessionConfig {
 }
 
 func TestPersistenceMetaSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/setting.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/settings/setting.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

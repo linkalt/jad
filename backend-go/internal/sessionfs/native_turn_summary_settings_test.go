@@ -98,7 +98,7 @@ func TestTurnSummaryIsAnAllowedToolName(t *testing.T) {
 	if err := checkDenyToolEntry("turn_summary"); err != nil {
 		t.Fatal(err)
 	}
-	profile := compileSchema(t, "profile.schema.json")
+	profile := compileSchema(t, "profiles/profile.schema.json")
 	for _, list := range []string{"allow", "deny"} {
 		if !schemaAccepts(t, profile, `{"schema_version":1,"tools":{"`+list+`":["turn_summary"]}}`) {
 			t.Errorf("profile.schema.json refuses turn_summary in %s", list)

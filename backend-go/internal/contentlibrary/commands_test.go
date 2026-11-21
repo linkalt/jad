@@ -164,7 +164,7 @@ func TestDefaultDirectoriesIncludeCommands(t *testing.T) {
 	if strings.Join(defaults["command_dirs"], ",") != ".agent/commands" {
 		t.Fatalf("command_dirs default = %v", defaults["command_dirs"])
 	}
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "root-setting.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "root-setting.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

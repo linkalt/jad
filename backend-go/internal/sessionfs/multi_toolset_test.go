@@ -222,7 +222,7 @@ func TestToolsetMCPEntryTurnsOnResourcesAndPrompts(t *testing.T) {
 
 // The toolset schema accepts the same mcp entry keys as the loader.
 func TestToolsetSchemaMCPEntryMatchesTheLoader(t *testing.T) {
-	schema := compileSchema(t, "toolset.schema.json")
+	schema := compileSchema(t, "tools/toolset.schema.json")
 	for text, want := range map[string]bool{
 		`{"mcp":{"srv/files":{"resources":true,"prompts":false}}}`:   true,
 		`{"mcp":{"srv/files":{"enabled":false,"deny_tools":["x"]}}}`: true,

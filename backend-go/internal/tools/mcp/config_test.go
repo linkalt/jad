@@ -169,10 +169,10 @@ func TestMCPInputSchemaSupportsDraft04Through202012(t *testing.T) {
 	}
 }
 
-// The schema in sample/schemes is the user-facing contract of an MCP server file: its
+// The schema in sample/schemes/tools is the user-facing contract of an MCP server file: its
 // keys, defaults and bounds must be the ones the loader enforces.
 func TestMCPConfigSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../../sample/schemes/mcp-server.schema.json")
+	data, err := os.ReadFile("../../../../sample/schemes/tools/mcp-server.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestNormalizeOAuthDefaultsAndRefusals(t *testing.T) {
 // The schema's transport.oauth accepts what the loader accepts, for every rule a schema can
 // state (the loopback rule of redirect_url is the loader's alone).
 func TestMCPConfigSchemaOAuthMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../../sample/schemes/mcp-server.schema.json")
+	data, err := os.ReadFile("../../../../sample/schemes/tools/mcp-server.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 const evalUsage = `usage: jad eval [--out <report.json>] [--cases <regexp>] [--repeat <n>] [--parallel <n>]
                 [--no-commands] [--log-level <level>] <suite.json>
 
-Runs an eval suite (sample/schemes/eval-suite.schema.json): each case gets a fresh copy of
+Runs an eval suite (sample/schemes/eval/eval-suite.schema.json): each case gets a fresh copy of
 its workspace and a new session, one headless turn, then its checks.
 Progress goes to stderr; the JSON report goes to --out, or to stdout without it.
 

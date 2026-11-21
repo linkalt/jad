@@ -793,7 +793,7 @@ func TestLayoutSettingKeysMatchTheSchemas(t *testing.T) {
 		want = append(want, key)
 	}
 	sort.Strings(want)
-	settingData, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "setting.schema.json"))
+	settingData, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "setting.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -824,10 +824,12 @@ func TestLayoutSettingKeysMatchTheSchemas(t *testing.T) {
 	if strings.Join(described, ",") != strings.Join(want, ",") {
 		t.Errorf("layout_settings.properties = %v, loader keys = %v", described, want)
 	}
-	for _, file := range []struct{ name, property string }{
-		{"session.schema.json", "settings"},
-		{"profile.schema.json", "settings"},
-		{"root-setting.schema.json", "defaults"},
+	// $refs are relative to the schema file: the settings folder holds setting.schema.json
+	// itself, the profiles folder reaches it through ../settings.
+	for _, file := range []struct{ name, property, ref string }{
+		{"settings/session.schema.json", "settings", "setting.schema.json#/$defs/layout_settings"},
+		{"profiles/profile.schema.json", "settings", "../settings/setting.schema.json#/$defs/layout_settings"},
+		{"settings/root-setting.schema.json", "defaults", "setting.schema.json#/$defs/layout_settings"},
 	} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", file.name))
 		if err != nil {
@@ -841,7 +843,7 @@ func TestLayoutSettingKeysMatchTheSchemas(t *testing.T) {
 		if err := json.Unmarshal(data, &schema); err != nil {
 			t.Fatal(err)
 		}
-		if ref := schema.Properties[file.property].Ref; ref != "setting.schema.json#/$defs/layout_settings" {
+		if ref := schema.Properties[file.property].Ref; ref != file.ref {
 			t.Errorf("%s %s $ref = %q, want the shared layout_settings definition", file.name, file.property, ref)
 		}
 	}

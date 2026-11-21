@@ -32,7 +32,7 @@ func TestServerSteerMaxPendingDefaultValuesAndRefusals(t *testing.T) {
 }
 
 func TestServerSteerMaxPendingSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/root-setting.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/settings/root-setting.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

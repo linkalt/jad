@@ -12,7 +12,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-const schemaPath = "../../../sample/schemes/anthropic-adapter.schema.json"
+const schemaPath = "../../../sample/schemes/models/anthropic-adapter.schema.json"
 
 // LoadConfig reads a standalone-format config file (testdata/*.json, written by writeConfig)
 // the way ParseEmbeddedConfig reads a model file's anthropic object, minus the embedded

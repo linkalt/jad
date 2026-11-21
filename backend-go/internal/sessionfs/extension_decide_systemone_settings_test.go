@@ -87,10 +87,10 @@ func TestNormalizeExtensionDecideSystemoneSettingsRejectsInvalidSettings(t *test
 	}
 }
 
-// The schema in sample/schemes is the user-facing contract; it must list the keys the
+// The schema in sample/schemes/settings is the user-facing contract; it must list the keys the
 // loader accepts and the backend defaults it describes.
 func TestDecideSystemoneSchemaListsTheKeysTheLoaderAccepts(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/setting.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/settings/setting.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

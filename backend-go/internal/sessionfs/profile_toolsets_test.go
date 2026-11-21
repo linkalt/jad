@@ -275,7 +275,7 @@ func TestOwnToolsetTableClassifiesEveryToolKey(t *testing.T) {
 
 // The own toolset schema allows the keys the table allows for each tool and refuses others.
 func TestOwnToolsetSchemaAgreesWithTheTable(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "profile-toolset.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "profiles", "profile-toolset.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestOwnToolsetSchemaAgreesWithTheTable(t *testing.T) {
 			}
 		}
 	}
-	compiled := compileSchema(t, "profile-toolset.schema.json")
+	compiled := compileSchema(t, "profiles/profile-toolset.schema.json")
 	if !schemaAccepts(t, compiled, ownLean) {
 		t.Error("a valid own toolset is refused")
 	}
@@ -454,7 +454,7 @@ func TestLSPOwnToolsetMigration(t *testing.T) {
 	if err != nil || config.ExtensionLSP != nil || config.NativeExec == nil {
 		t.Fatalf("omitted = %+v, %v", config.ExtensionLSP, err)
 	}
-	schema := compileSchema(t, "profile-toolset.schema.json")
+	schema := compileSchema(t, "profiles/profile-toolset.schema.json")
 	for _, tc := range []struct {
 		set, want string
 		accept    bool
@@ -502,14 +502,14 @@ func TestOwnToolsetOverridesCodeContextMaxListBytes(t *testing.T) {
 }
 
 func TestProfileToolsetSchemaCodeContextMaxListBytesBoundsAndMirror(t *testing.T) {
-	profileSchema := readSchemaJSON(t, "profile-toolset.schema.json")
-	settingSchema := readSchemaJSON(t, "setting.schema.json")
+	profileSchema := readSchemaJSON(t, "profiles/profile-toolset.schema.json")
+	settingSchema := readSchemaJSON(t, "settings/setting.schema.json")
 	profileProp := profileSchema["properties"].(map[string]any)["set"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
 	settingProp := settingSchema["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
 	if !reflect.DeepEqual(profileProp, settingProp) {
 		t.Fatalf("profile-toolset max_list_bytes = %#v, want mirror of setting.schema.json %#v", profileProp, settingProp)
 	}
-	compiled := compileSchema(t, "profile-toolset.schema.json")
+	compiled := compileSchema(t, "profiles/profile-toolset.schema.json")
 	for _, tc := range []struct {
 		name   string
 		value  string

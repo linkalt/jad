@@ -28,7 +28,7 @@ func TestCLISettingsDefaultsValuesAndRefusals(t *testing.T) {
 			t.Errorf("%s: error %v, want %q", raw, err, want)
 		}
 	}
-	schema := compileSchema(t, "root-setting.schema.json#/properties/cli")
+	schema := compileSchema(t, "settings/root-setting.schema.json#/properties/cli")
 	for raw, accept := range map[string]bool{
 		`{}`: true, `{"plugin_install_timeout_ms":0,"mcp_login_timeout_ms":1}`: true, `{"mcp_login_timeout_ms":86400000}`: true,
 		`{"timeout_ms":1}`: false, `{"plugin_install_timeout_ms":-1}`: false, `{"mcp_login_timeout_ms":0}`: false, `{"mcp_login_timeout_ms":86400001}`: false,

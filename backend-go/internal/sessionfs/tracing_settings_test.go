@@ -52,7 +52,7 @@ func TestTracingSettingsRefusals(t *testing.T) {
 
 // The schema states the loader's defaults and bounds, and lists the loader's keys.
 func TestTracingSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "root-setting.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "root-setting.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

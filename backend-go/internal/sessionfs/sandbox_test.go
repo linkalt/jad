@@ -184,7 +184,7 @@ func TestSandboxLoadsFromTheSessionSettings(t *testing.T) {
 // The schema and the loader must take and refuse the same sandbox settings. Only disabled
 // sandboxes are compared: an enabled one also needs its program on this machine.
 func TestSandboxSchemaAgreesWithTheLoader(t *testing.T) {
-	schema := compileSchema(t, "setting.schema.json")
+	schema := compileSchema(t, "settings/setting.schema.json")
 	for _, test := range []struct {
 		raw    string
 		accept bool
@@ -346,7 +346,7 @@ func TestSandboxNetworkAllowSeatbeltAndMCP(t *testing.T) {
 
 // sandbox.schema.json and the template loader take and refuse the same template files.
 func TestSandboxTemplateSchemaAgreesWithTheLoader(t *testing.T) {
-	schema := compileSchema(t, "sandbox.schema.json")
+	schema := compileSchema(t, "sandbox/sandbox.schema.json")
 	for _, test := range []struct {
 		raw    string
 		accept bool
@@ -368,7 +368,7 @@ func TestSandboxTemplateSchemaAgreesWithTheLoader(t *testing.T) {
 			t.Errorf("loader accepts %s = %v (err %v), want %v", test.raw, err == nil, err, test.accept)
 		}
 	}
-	setting := compileSchema(t, "setting.schema.json")
+	setting := compileSchema(t, "settings/setting.schema.json")
 	for raw, accept := range map[string]bool{`"reader"`: true, `{"template":"reader","network":true}`: true, `null`: true, `"team/reader"`: false, `""`: false} {
 		if got := schemaAccepts(t, setting, `{"sandbox":`+raw+`}`); got != accept {
 			t.Errorf("setting schema accepts sandbox %s = %v, want %v", raw, got, accept)

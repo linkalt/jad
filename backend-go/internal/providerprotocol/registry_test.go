@@ -18,7 +18,7 @@ import (
 
 // modelSchemaPath is the user-facing contract of the model file; go test runs in the
 // package directory.
-var modelSchemaPath = filepath.Join("..", "..", "..", "sample", "schemes", "model.schema.json")
+var modelSchemaPath = filepath.Join("..", "..", "..", "sample", "schemes", "models", "model.schema.json")
 
 func readModelSchema(t *testing.T) (apiEnum []string, properties map[string]json.RawMessage) {
 	t.Helper()

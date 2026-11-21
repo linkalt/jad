@@ -470,7 +470,7 @@ func TestSampleSandboxTemplates(t *testing.T) {
 	if _, err := exec.LookPath("bwrap"); err != nil || runtime.GOOS != "linux" {
 		t.Skip("the sample templates use bwrap, which an enabled template must be able to run")
 	}
-	schema := compileSchema(t, "sandbox.schema.json")
+	schema := compileSchema(t, "sandbox/sandbox.schema.json")
 	dir := filepath.Join("..", "..", "..", "sample", "jad", "sandbox")
 	names := ListSandboxTemplates(dir)
 	if len(names) == 0 {

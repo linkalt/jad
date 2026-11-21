@@ -326,7 +326,7 @@ func TestSharedCatalogTakesNoThirdFolder(t *testing.T) {
 
 // The schema of an own model file has the loader's keys and refuses what it refuses.
 func TestOwnModelSchemaAgreesWithTheLoader(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "profile-model.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "profiles", "profile-model.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestOwnModelSchemaAgreesWithTheLoader(t *testing.T) {
 		t.Fatalf("schema keys %v, loader %v", top, ownModelKeys)
 	}
 	compareOwnSchema(t, "set", schema.Properties["set"], ownModelSet)
-	compiled := compileSchema(t, "profile-model.schema.json")
+	compiled := compileSchema(t, "profiles/profile-model.schema.json")
 	if !schemaAccepts(t, compiled, ownFast) {
 		t.Error("a valid own model is refused")
 	}

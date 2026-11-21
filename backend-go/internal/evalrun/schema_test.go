@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	schemaPath = filepath.Join("..", "..", "..", "sample", "schemes", "eval-suite.schema.json")
+	schemaPath = filepath.Join("..", "..", "..", "sample", "schemes", "eval", "eval-suite.schema.json")
 	samplePath = filepath.Join("..", "..", "..", "sample", "evals", "smoke", "suite.json")
 )
 

@@ -88,7 +88,7 @@ func routeRow(catalog *tools.Catalog, name string) (tools.RouteDefinition, bool)
 // setting schema, which the sessionfs schema tests hold to the loader's default.
 func schemaLazySummaryBytes(t *testing.T) int {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "schemes", "setting.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "schemes", "settings", "setting.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

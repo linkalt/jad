@@ -65,7 +65,7 @@ func TestSubagentDenyAgentsRemovesInlineAndFolderAgents(t *testing.T) {
 }
 
 func TestSubagentDenyAgentsSchemaAgreesWithTheLoader(t *testing.T) {
-	setting := compileSchema(t, "setting.schema.json")
+	setting := compileSchema(t, "settings/setting.schema.json")
 	for value, ok := range map[string]bool{
 		`["a","b-1"]`:   true,
 		`[]`:            true,

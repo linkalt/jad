@@ -320,8 +320,8 @@ func TestSubagentSchemasAgreeWithTheLoader(t *testing.T) {
 		}
 		return value
 	}
-	agentSchema := read("agent.schema.json")
-	settingSchema := read("setting.schema.json")
+	agentSchema := read("tools/agent.schema.json")
+	settingSchema := read("settings/setting.schema.json")
 	walk := func(value map[string]any, path ...string) map[string]any {
 		for _, key := range path {
 			next, ok := value[key].(map[string]any)
@@ -358,6 +358,9 @@ func TestSubagentSchemasAgreeWithTheLoader(t *testing.T) {
 	for _, key := range want {
 		a, _ := json.Marshal(inline[key])
 		b, _ := json.Marshal(file[key])
+		// agent.schema.json sits in tools/, so it reaches setting.schema.json through ../settings/;
+		// setting.schema.json refers to itself by its own name.
+		b = []byte(strings.ReplaceAll(string(b), `"$ref":"../settings/`, `"$ref":"`))
 		if string(a) != string(b) {
 			t.Errorf("key %s differs between setting.schema.json and agent.schema.json:\n%s\n%s", key, a, b)
 		}
@@ -377,7 +380,7 @@ func TestSubagentSchemasAgreeWithTheLoader(t *testing.T) {
 
 func TestAgentSchemaValidatesAgentFilesTheLoaderAccepts(t *testing.T) {
 	compiler := jsonschema.NewCompiler()
-	schema, err := compiler.Compile(filepath.Join("..", "..", "..", "sample", "schemes", "agent.schema.json"))
+	schema, err := compiler.Compile(filepath.Join("..", "..", "..", "sample", "schemes", "tools", "agent.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +432,7 @@ func TestAgentSchemaValidatesAgentFilesTheLoaderAccepts(t *testing.T) {
 }
 
 func TestInlineAgentSchemaChecksTheToolsetList(t *testing.T) {
-	file, err := os.Open(filepath.Join("..", "..", "..", "sample", "schemes", "setting.schema.json"))
+	file, err := os.Open(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "setting.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +497,7 @@ func TestSampleSubagentFolderLoadsAndMatchesTheSchema(t *testing.T) {
 		t.Fatalf("explore = %+v", explore)
 	}
 	compiler := jsonschema.NewCompiler()
-	schema, err := compiler.Compile(filepath.Join("..", "..", "..", "sample", "schemes", "agent.schema.json"))
+	schema, err := compiler.Compile(filepath.Join("..", "..", "..", "sample", "schemes", "tools", "agent.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

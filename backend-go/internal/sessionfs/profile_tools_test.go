@@ -235,7 +235,7 @@ func TestProfileOutsideTheScopeIsNotChecked(t *testing.T) {
 
 // The schema file documents the same keys and entry forms the loader accepts.
 func TestProfileToolsSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/profile.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/profiles/profile.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -198,7 +198,7 @@ func TestNormalizeStateContextSettingsPromptErrors(t *testing.T) {
 
 // The schema and the loader must take and refuse the same statecontext settings.
 func TestStateContextSchemaAgreesWithTheLoader(t *testing.T) {
-	schema := compileSchema(t, "setting.schema.json")
+	schema := compileSchema(t, "settings/setting.schema.json")
 	for _, test := range []struct {
 		raw    string
 		accept bool

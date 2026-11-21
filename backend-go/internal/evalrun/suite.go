@@ -1,7 +1,7 @@
 // Package evalrun runs an eval suite: for each case it prepares a fresh workspace, makes a
 // session whose working directory is that workspace, runs one headless turn, then runs the
 // case's checks in the workspace and records whether they passed. The suite file format is
-// sample/schemes/eval-suite.schema.json.
+// sample/schemes/eval/eval-suite.schema.json.
 package evalrun
 
 import (

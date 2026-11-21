@@ -277,7 +277,7 @@ func TestLoadToolSchemaMatchesTheLoader(t *testing.T) {
 			} `json:"tools"`
 		} `json:"properties"`
 	}
-	readJSONFile(t, filepath.Join("..", "..", "..", "sample", "schemes", "profile.schema.json"), &profile)
+	readJSONFile(t, filepath.Join("..", "..", "..", "sample", "schemes", "profiles", "profile.schema.json"), &profile)
 	for _, key := range []string{"lazy", "lazy_summary_bytes", "lazy_load_max"} {
 		if _, found := profile.Properties.Tools.Properties[key]; found {
 			t.Errorf("profile.schema.json tools has %s, which the loader refuses by name", key)
@@ -299,7 +299,7 @@ func TestLoadToolSchemaMatchesTheLoader(t *testing.T) {
 			} `json:"tools"`
 		} `json:"properties"`
 	}
-	readJSONFile(t, filepath.Join("..", "..", "..", "sample", "schemes", "setting.schema.json"), &setting)
+	readJSONFile(t, filepath.Join("..", "..", "..", "sample", "schemes", "settings", "setting.schema.json"), &setting)
 	node := setting.Properties.Tools.Properties.Native.Properties.LoadTool
 	if got := slices.Sorted(maps.Keys(node.Properties)); !slices.Equal(got, slices.Sorted(slices.Values(nativeLoadToolKeys))) || node.AdditionalProperties {
 		t.Fatalf("setting.schema.json load_tool keys %v (additionalProperties %v), loader accepts %v and refuses others", got, node.AdditionalProperties, nativeLoadToolKeys)
@@ -360,7 +360,7 @@ func TestLoadToolSchemaMatchesTheLoader(t *testing.T) {
 	if toolset.Type != "array" || !toolset.UniqueItems || toolset.Items.Type != "string" {
 		t.Errorf("toolset schema %+v, want unique array of strings", toolset)
 	}
-	settingCompiled := compileSchema(t, "setting.schema.json")
+	settingCompiled := compileSchema(t, "settings/setting.schema.json")
 	if !schemaAccepts(t, settingCompiled, `{"tools":{"native":{"load_tool":{"toolset":["extra/search","global:extra/docs"]}}}}`) {
 		t.Error("setting.schema.json rejected non-empty load_tool.toolset")
 	}

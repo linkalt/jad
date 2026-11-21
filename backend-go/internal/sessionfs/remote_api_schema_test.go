@@ -13,7 +13,7 @@ import (
 // other write bit is refused. Each mode in that range must get the answer the description
 // states: refused exactly when mode & 0o022 is set.
 func TestRemoteAPIListenUnixModeSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "root-setting.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "root-setting.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

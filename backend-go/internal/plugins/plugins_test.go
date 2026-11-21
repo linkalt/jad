@@ -323,7 +323,7 @@ func assertNoHiddenLeftovers(t *testing.T, target Target) {
 
 // plugin.schema.json accepts the manifests ReadManifest accepts.
 func TestManifestSchemaMatchesTheReader(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/plugin.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/tools/plugin.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

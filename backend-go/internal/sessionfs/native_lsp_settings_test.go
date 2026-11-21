@@ -68,7 +68,7 @@ func TestLSPSettingsRefusals(t *testing.T) {
 }
 
 func TestLSPSchemaAgreesWithTheLoader(t *testing.T) {
-	schema := compileSchema(t, "setting.schema.json#/properties/tools/properties/extension/properties/lsp")
+	schema := compileSchema(t, "settings/setting.schema.json#/properties/tools/properties/extension/properties/lsp")
 	gopls := `"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}`
 	for _, test := range []struct {
 		raw    string
@@ -121,7 +121,7 @@ func TestLSPNamespaceMigration(t *testing.T) {
 		t.Fatalf("ordinary shared toolset = %v", err)
 	}
 	// Validate the actual parent nodes: a native property must be rejected, not merely absent.
-	schema := compileSchema(t, "setting.schema.json#/properties/tools")
+	schema := compileSchema(t, "settings/setting.schema.json#/properties/tools")
 	for _, tc := range []struct {
 		raw    string
 		accept bool
@@ -137,7 +137,7 @@ func TestLSPNamespaceMigration(t *testing.T) {
 }
 
 func TestLSPNameStaysValidInToolLists(t *testing.T) {
-	schema := compileSchema(t, "setting.schema.json#/properties/tools/properties/native/properties/load_tool/properties/lazy")
+	schema := compileSchema(t, "settings/setting.schema.json#/properties/tools/properties/native/properties/load_tool/properties/lazy")
 	if !schemaAccepts(t, schema, `["lsp"]`) || schemaAccepts(t, schema, `["exec"]`) {
 		t.Fatal("lazy schema must accept extension lsp, not native exec")
 	}

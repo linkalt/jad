@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Defaults and bounds of server.tracing. The schema (root-setting.schema.json) states the
+// Defaults and bounds of server.tracing. The schema (sample/schemes/settings/root-setting.schema.json) states the
 // same values.
 const (
 	DefaultTracingServiceName     = "jad"

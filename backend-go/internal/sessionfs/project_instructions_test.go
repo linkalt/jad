@@ -57,7 +57,7 @@ func TestProjectInstructionsSubfolderKeysAreRefused(t *testing.T) {
 }
 
 func TestProjectInstructionsSchemaMatchesTheLoader(t *testing.T) {
-	data, err := os.ReadFile("../../../sample/schemes/setting.schema.json")
+	data, err := os.ReadFile("../../../sample/schemes/settings/setting.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
