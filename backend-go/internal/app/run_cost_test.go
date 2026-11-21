@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"jad/backend-go/internal/headless"
+	"jad/backend-go/internal/responses"
+	"jad/backend-go/internal/session"
 	"jad/backend-go/internal/sessionfs"
 )
 
@@ -175,4 +177,33 @@ func TestResponseCostBoundsHugeCacheWriteCounts(t *testing.T) {
 			t.Errorf("%s: cost %v (%v), want %v", test.name, got, ok, test.want)
 		}
 	}
+}
+
+// A failed stream that reported usage is still billed; one without usage costs nothing.
+func TestPricedStreamerBillsFailedResponseUsage(t *testing.T) {
+	pricing := sessionfs.ModelPricing{InputPerMTok: 3, CachedInputPerMTok: 0.3, CacheWritePerMTok: 3.75, CacheWrite1hPerMTok: 6, OutputPerMTok: 15}
+	for _, test := range []struct {
+		name, raw string
+		want      float64
+	}{
+		{"usage with cache writes", `{"response":{"status":"failed","usage":{"input_tokens":1000000,"output_tokens":100000,"input_tokens_details":{"cached_tokens":500000,"cache_creation_tokens":300000,"cache_creation_5m_tokens":200000,"cache_creation_1h_tokens":100000}}}}`,
+			0.2*3 + 0.5*0.3 + 0.2*3.75 + 0.1*6 + 0.1*15},
+		{"no usage", `{"response":{"status":"failed","error":{"code":"x","message":"y"}}}`, 0},
+	} {
+		inner := failedStreamer{raw: test.raw}
+		meter := session.NewCostMeter(nil)
+		streamer := &pricedStreamer{inner: inner, pricing: pricing}
+		if err := streamer.Stream(session.WithCostMeter(context.Background(), meter), nil, func(responses.Event) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := meter.Total(); math.Abs(got-test.want) > 1e-9 {
+			t.Errorf("%s: cost %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+type failedStreamer struct{ raw string }
+
+func (f failedStreamer) Stream(_ context.Context, _ json.RawMessage, handle responses.EventHandler) error {
+	return handle(responses.Event{Type: "response.failed", Raw: json.RawMessage(f.raw)})
 }

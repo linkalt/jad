@@ -52,7 +52,9 @@ type streamTranslator struct {
 	now       func() time.Time
 	messageID string
 	usage     anthropicUsage
-	stop      string
+	// hasUsage is set once the upstream reported usage; fail attaches it then.
+	hasUsage bool
+	stop     string
 
 	started   bool
 	nextIndex int
@@ -95,6 +97,9 @@ func (t *streamTranslator) run(body io.Reader) streamOutcome {
 			t.fail("upstream_invalid_event", "the upstream sent an event that is not valid JSON: "+err.Error())
 			outcome.Finished = true
 			return false
+		}
+		if event.Type == "" {
+			event.Type = raw.Name
 		}
 		switch event.Type {
 		case "ping":
@@ -159,15 +164,17 @@ func errorCode(kind string) string {
 
 func (t *streamTranslator) onMessageStart(event *anthropicStreamEvent) {
 	var start struct {
-		ID    string         `json:"id"`
-		Model string         `json:"model"`
-		Usage anthropicUsage `json:"usage"`
+		ID    string          `json:"id"`
+		Model string          `json:"model"`
+		Usage *anthropicUsage `json:"usage"`
 	}
 	if json.Unmarshal(event.Message, &start) != nil {
 		return
 	}
 	t.messageID = start.ID
-	t.usage = start.Usage
+	if start.Usage != nil {
+		t.usage, t.hasUsage = *start.Usage, true
+	}
 	if start.Model != "" {
 		t.model = start.Model
 	}
@@ -285,6 +292,10 @@ func (t *streamTranslator) onMessageDelta(event *anthropicStreamEvent) {
 	if json.Unmarshal(event.Usage, &usage) != nil {
 		return
 	}
+	if usage.InputTokens != nil || usage.OutputTokens != nil || usage.CacheCreationInputTokens != nil ||
+		usage.CacheReadInputTokens != nil || usage.CacheCreation != nil {
+		t.hasUsage = true
+	}
 	set := func(target *int, value *int) {
 		if value != nil {
 			*target = *value
@@ -324,6 +335,10 @@ func (t *streamTranslator) fail(code, message string) {
 	t.ensureStarted()
 	response := t.skeleton("failed")
 	response.Error = &responseError{Code: code, Message: message}
+	if t.hasUsage {
+		usage := translateUsage(&t.usage)
+		response.Usage = &usage
+	}
 	t.sink.event("response.failed", map[string]any{"response": response})
 	t.sink.done()
 	t.done = true

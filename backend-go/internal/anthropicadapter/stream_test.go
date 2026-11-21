@@ -723,3 +723,58 @@ func TestStreamedOutputIndexesMatchOutputPositionsAcrossToolCalls(t *testing.T) 
 		}
 	}
 }
+
+func TestStreamFailedCarriesUsage(t *testing.T) {
+	const withWrites = `message_start|{"type":"message_start","message":{"id":"msg_s1","model":"claude-x","usage":{"input_tokens":25,"output_tokens":1,"cache_read_input_tokens":5,"cache_creation_input_tokens":30,"cache_creation":{"ephemeral_5m_input_tokens":10,"ephemeral_1h_input_tokens":20}}}}`
+	for name, body := range map[string]string{
+		"error event":      sse(withWrites, `error|{"type":"error","error":{"type":"api_error","message":"boom"}}`),
+		"truncated stream": sse(withWrites),
+		"after delta": sse(startEvent,
+			`message_delta|{"type":"message_delta","delta":{},"usage":{"output_tokens":9,"cache_creation_input_tokens":30,"cache_creation":{"ephemeral_5m_input_tokens":10,"ephemeral_1h_input_tokens":20}}}`,
+			`error|{"type":"error","error":{"type":"api_error","message":"boom"}}`),
+	} {
+		upstream, _ := scriptedUpstream(t, body)
+		_, events, _ := postStream(t, adapterFor(t, upstream.URL, "").URL, `{"model":"m","input":"x","stream":true}`)
+		last := events[len(events)-1]
+		if last.Body["type"] != "response.failed" {
+			t.Fatalf("%s: want response.failed, got %v", name, last.Body)
+		}
+		if last.get("response", "usage", "input_tokens") != float64(60) ||
+			last.get("response", "usage", "input_tokens_details", "cached_tokens") != float64(5) ||
+			last.get("response", "usage", "input_tokens_details", "cache_creation_5m_tokens") != float64(10) ||
+			last.get("response", "usage", "input_tokens_details", "cache_creation_1h_tokens") != float64(20) {
+			t.Fatalf("%s: failed event must carry the usage seen: %v", name, last.Body)
+		}
+		if name == "after delta" && last.get("response", "usage", "output_tokens") != float64(9) {
+			t.Fatalf("%s: cumulative output tokens missing: %v", name, last.Body)
+		}
+	}
+}
+
+func TestStreamFailedWithoutUsageOmitsIt(t *testing.T) {
+	for name, body := range map[string]string{
+		"invalid first event": "event: message_start\ndata: not json\n\n",
+		"empty stream":        "",
+		"error before start":  sse(`error|{"type":"error","error":{"type":"api_error","message":"boom"}}`),
+		"start without usage": sse(`message_start|{"type":"message_start","message":{"id":"msg_s1","model":"claude-x"}}`),
+	} {
+		upstream, _ := scriptedUpstream(t, body)
+		_, events, _ := postStream(t, adapterFor(t, upstream.URL, "").URL, `{"model":"m","input":"x","stream":true}`)
+		last := events[len(events)-1]
+		if last.Body["type"] != "response.failed" || last.get("response", "usage") != nil {
+			t.Fatalf("%s: a failure before any usage must not report usage: %v", name, last.Body)
+		}
+	}
+}
+
+func TestStreamDispatchFallsBackToEventName(t *testing.T) {
+	body := "event: message_start\ndata: " + strings.TrimPrefix(startEvent, "message_start|") + "\n\n" +
+		"event: ping\ndata: {}\n\n" +
+		"event: message_stop\ndata: {}\n\n"
+	upstream, _ := scriptedUpstream(t, body)
+	_, events, done := postStream(t, adapterFor(t, upstream.URL, "").URL, `{"model":"m","input":"x","stream":true}`)
+	got := types(events)
+	if !done || got[len(got)-1] != "response.completed" {
+		t.Fatalf("the SSE event name must dispatch when the JSON has no type, got %v", got)
+	}
+}
