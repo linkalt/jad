@@ -175,9 +175,13 @@ func TestModelCacheProfileConflictsAreRefusedAtLoadAndInCheck(t *testing.T) {
 		"prompt_cache_options": {map[string]any{"provider": "openai", "model": "gpt-cached", "api_key_env": "FIXTURE_KEY", "cache_profile": "fast",
 			"request": map[string]any{"prompt_cache_options": map[string]any{"mode": "implicit"}}}, "request.prompt_cache_options is set"},
 		"extra_body.cache_control": {map[string]any{"api": "anthropic_messages", "model": "claude-raw-1", "cache_profile": "fast", "anthropic": rawControl}, "extra_body.cache_control is set"},
+		"responses request.cache_control": {map[string]any{"provider": "openrouter", "model": "gpt-cached", "api_key_env": "FIXTURE_KEY", "cache_profile": "fast",
+			"request": map[string]any{"cache_control": map[string]any{"type": "ephemeral"}}}, "request.cache_control is set"},
+		"openrouter provider standard ttl": {map[string]any{"provider": "openrouter", "model": "gpt-cached", "api_key_env": "FIXTURE_KEY", "cache_profile": "slow"}, `only accepts mode "explicit"`},
+		"openrouter base_url standard ttl": {map[string]any{"provider": "openai", "model": "gpt-cached", "api_key_env": "FIXTURE_KEY", "base_url": "https://openrouter.ai/api/v1", "cache_profile": "slow"}, `only accepts mode "explicit"`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			spec := cacheModelSpec("fast", map[string]map[string]any{"fast": {"mode": "standard"}, "anthro": {"mode": "standard", "provider": "anthropic"}})
+			spec := cacheModelSpec("fast", map[string]map[string]any{"fast": {"mode": "standard"}, "slow": {"mode": "standard", "ttl": "12h"}, "anthro": {"mode": "standard", "provider": "anthropic"}})
 			spec.Models["openai/cached"] = test.model
 			fixture := layouttest.Write(t, spec)
 			backdateTree(t, fixture.Root, fixture.GlobalDir)
@@ -266,5 +270,25 @@ func TestCacheProfileUsersCountAPaddedName(t *testing.T) {
 	users, err := cacheProfileUsers(layout, roots, "fast")
 	if err != nil || !slices.Equal(users, []string{"model openai/default"}) {
 		t.Fatalf("users = %v, %v", users, err)
+	}
+}
+
+// What the OpenRouter and cache_control checks leave alone still loads: a TTL standard profile
+// on a direct OpenAI model, a TTL-less one on OpenRouter, and cache_control under a disabled
+// profile.
+func TestModelCacheProfileOpenRouterChecksLeaveOtherModelsAlone(t *testing.T) {
+	spec := cacheModelSpec("fast", map[string]map[string]any{"fast": {"mode": "standard"}, "slow": {"mode": "standard", "ttl": "12h"}})
+	spec.Models["openai/direct"] = map[string]any{"provider": "openai", "model": "gpt-direct", "api_key_env": "FIXTURE_KEY", "base_url": "https://api.openai.com/v1", "cache_profile": "slow"}
+	spec.Models["openai/router"] = map[string]any{"provider": "openrouter", "model": "gpt-router", "api_key_env": "FIXTURE_KEY", "cache_profile": "fast"}
+	spec.Models["openai/off"] = map[string]any{"provider": "openrouter", "model": "gpt-off", "api_key_env": "FIXTURE_KEY", "cache_profile": "disabled",
+		"request": map[string]any{"cache_control": map[string]any{"type": "ephemeral"}, "prompt_cache_options": map[string]any{"mode": "explicit"}}}
+	spec.ProfileModels = append(spec.ProfileModels, "openai/direct", "openai/router", "openai/off")
+	fixture := layouttest.Write(t, spec)
+	backdateTree(t, fixture.Root, fixture.GlobalDir)
+	config, _ := stampedLoad(t, fixture)
+	for _, id := range []string{"openai/direct", "openai/router", "openai/off"} {
+		if !slices.Contains(config.Models, id) {
+			t.Errorf("%s is not offered: %v / warnings %q", id, config.Models, config.Warnings)
+		}
 	}
 }

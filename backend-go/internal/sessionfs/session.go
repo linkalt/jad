@@ -1110,7 +1110,7 @@ func modelFromFields(fields map[string]json.RawMessage, path, promptRole, prompt
 	}
 	cacheProfile, cachePath, err := resolveCacheProfile(cacheName, env, path)
 	if err == nil && !env.Skip {
-		if err = checkCacheForModel(cacheProfile, api, request, protocolSettings, baseURL, modelName); err != nil {
+		if err = checkCacheForModel(cacheProfile, api, request, protocolSettings, provider, baseURL, modelName); err != nil {
 			err = configError("%s: %v", path, err)
 		}
 	}

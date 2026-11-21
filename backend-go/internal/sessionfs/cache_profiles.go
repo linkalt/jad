@@ -128,22 +128,29 @@ func resolveCacheProfile(name string, env cacheEnv, where string) (profile promp
 }
 
 // checkCacheForModel judges the profile against one model: its api, and the hand-written
-// request.prompt_cache_options or extra_body.cache_control the profile would manage
-// (promptcache.ValidateForModel). settings is the model's protocol settings object.
-func checkCacheForModel(profile promptcache.Profile, api string, request, settings json.RawMessage, baseURL, modelName string) error {
+// request.prompt_cache_options, request.cache_control (Responses) or extra_body.cache_control
+// (anthropic) the profile would manage, and the OpenRouter target (provider label or base_url)
+// whose Responses cache has no implicit mode (promptcache.ValidateModel). settings is the
+// model's protocol settings object.
+func checkCacheForModel(profile promptcache.Profile, api string, request, settings json.RawMessage, provider, baseURL, modelName string) error {
 	var requestFields map[string]json.RawMessage
 	if len(bytes.TrimSpace(request)) > 0 {
 		_ = json.Unmarshal(request, &requestFields)
 	}
-	rawOptions := false
-	if raw, ok := requestFields["prompt_cache_options"]; ok && string(bytes.TrimSpace(raw)) != "null" {
-		rawOptions = true
+	set := func(key string) bool {
+		raw, ok := requestFields[key]
+		return ok && string(bytes.TrimSpace(raw)) != "null"
 	}
-	rawCacheControl := false
+	check := promptcache.ModelCheck{
+		API:                      api,
+		RawPromptCacheOptions:    set("prompt_cache_options"),
+		RawResponsesCacheControl: api == promptcache.APIResponses && set("cache_control"),
+		OpenRouter:               promptcache.IsOpenRouterTarget(provider, baseURL),
+	}
 	if descriptor, ok := providerprotocol.Lookup(api); ok && descriptor.RawCacheControl != nil {
-		rawCacheControl = descriptor.RawCacheControl(settings, baseURL, modelName)
+		check.RawAnthropicCacheControl = descriptor.RawCacheControl(settings, baseURL, modelName)
 	}
-	return promptcache.ValidateForModel(profile, api, rawOptions, rawCacheControl)
+	return promptcache.ValidateModel(profile, check)
 }
 
 // cacheModel is one model file that names a cache profile.
@@ -152,6 +159,7 @@ type cacheModel struct {
 	api      string
 	request  json.RawMessage
 	settings json.RawMessage
+	provider string
 	baseURL  string
 	name     string
 }
@@ -199,6 +207,8 @@ func readCacheModel(entry catalog.Entry, profile string) (cacheModel, bool) {
 	}
 	model := cacheModel{id: entry.ID(), request: json.RawMessage(`{}`)}
 	_ = json.Unmarshal(fields["model"], &model.name)
+	// The provider label as the model loader reads it (default openai).
+	model.provider = stringFieldOr(fields, "provider", "openai")
 	if raw, ok := fields["request"]; ok && string(bytes.TrimSpace(raw)) != "null" {
 		model.request = raw
 	}
@@ -225,7 +235,7 @@ func validateCacheProfileFile(layout Layout, roots []Root, path string, data []b
 		return configError("%v", err)
 	}
 	for _, model := range modelsNamingCacheProfile(layout, roots, profile.Name) {
-		if err := checkCacheForModel(profile, model.api, model.request, model.settings, model.baseURL, model.name); err != nil {
+		if err := checkCacheForModel(profile, model.api, model.request, model.settings, model.provider, model.baseURL, model.name); err != nil {
 			return configError("%s: model %s would stop loading: %v", path, model.id, err)
 		}
 	}

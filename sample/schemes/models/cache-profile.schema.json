@@ -18,7 +18,7 @@
     },
     "ttl": {
       "enum": ["30m", "12h", "5m", "1h"],
-      "description": "Cache lifetime. The provider's plugin narrows it: openai takes 30m (default) or 12h, anthropic takes 5m (default; sent as no ttl) or 1h. Refused for disabled; for advanced it is the lifetime of every breakpoint that sets none."
+      "description": "Cache lifetime. The provider's plugin narrows it: openai takes 30m (default) or 12h, anthropic takes 5m (default; sent as no ttl) or 1h. Refused for disabled; for advanced it is the lifetime of every breakpoint that sets none. A standard profile with a ttl is refused on an OpenRouter Responses model (OpenRouter has no implicit mode)."
     },
     "breakpoints": {
       "type": "object",

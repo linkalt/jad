@@ -115,12 +115,12 @@ func TestWithPromptCacheIsAPassthroughWhenItChangesNothing(t *testing.T) {
 		"chat_completions":     {sessionfs.APIChatCompletions, standard},
 		"chat_completions off": {sessionfs.APIChatCompletions, disabled},
 	} {
-		if got := withPromptCache(inner, test.api, test.profile); got != responses.Streamer(inner) {
+		if got := withPromptCache(inner, test.api, test.profile, promptcache.PrepareOptions{}); got != responses.Streamer(inner) {
 			t.Errorf("%s: wrapped as %T", name, got)
 		}
 	}
 	for _, api := range []string{sessionfs.APIResponses, sessionfs.APIAnthropicMessages} {
-		if _, ok := withPromptCache(inner, api, standard).(*promptCacheStreamer); !ok {
+		if _, ok := withPromptCache(inner, api, standard, promptcache.PrepareOptions{}).(*promptCacheStreamer); !ok {
 			t.Errorf("%s standard: not wrapped", api)
 		}
 	}
@@ -130,7 +130,7 @@ func TestWithPromptCacheIsAPassthroughWhenItChangesNothing(t *testing.T) {
 // error (not a provider status, so no fallback masks it).
 func TestPromptCacheStreamerFailsBeforeTheProvider(t *testing.T) {
 	inner := &cacheRecorder{}
-	streamer := withPromptCache(inner, sessionfs.APIResponses, parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile))
+	streamer := withPromptCache(inner, sessionfs.APIResponses, parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile), promptcache.PrepareOptions{})
 	err := streamer.Stream(context.Background(), json.RawMessage(`[]`), func(responses.Event) error { return nil })
 	if err == nil || !strings.HasPrefix(err.Error(), "prompt cache: ") || providerStatus(err) != 0 {
 		t.Fatalf("error %v", err)
@@ -159,11 +159,11 @@ func TestFallbackTargetsApplyTheirOwnCacheProfiles(t *testing.T) {
 	overloaded := statusError(t, 503)
 	primary, claude, plain := &cacheRecorder{err: overloaded}, &cacheRecorder{err: overloaded}, &cacheRecorder{}
 	streamer := &fallbackStreamer{
-		primary: withPromptCache(primary, sessionfs.APIResponses, parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile)),
+		primary: withPromptCache(primary, sessionfs.APIResponses, parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile), promptcache.PrepareOptions{}),
 		shape:   modelShape{name: "primary"}, settings: fallbackDefaults, logger: slog.New(slog.DiscardHandler), now: time.Now,
 		targets: []fallbackTarget{
-			{id: "fb/claude", shape: modelShape{name: "claude"}, streamer: withPromptCache(claude, sessionfs.APIAnthropicMessages, parseCacheProfile(t, "anthropic-5m", sampleCacheProfile(t, "anthropic-5m")))},
-			{id: "fb/plain", shape: modelShape{name: "plain"}, streamer: withPromptCache(plain, sessionfs.APIResponses, builtinCacheProfile(t, promptcache.BuiltinDisabled))},
+			{id: "fb/claude", shape: modelShape{name: "claude"}, streamer: withPromptCache(claude, sessionfs.APIAnthropicMessages, parseCacheProfile(t, "anthropic-5m", sampleCacheProfile(t, "anthropic-5m")), promptcache.PrepareOptions{})},
+			{id: "fb/plain", shape: modelShape{name: "plain"}, streamer: withPromptCache(plain, sessionfs.APIResponses, builtinCacheProfile(t, promptcache.BuiltinDisabled), promptcache.PrepareOptions{})},
 		},
 	}
 	body := json.RawMessage(fallbackBody)
@@ -531,7 +531,7 @@ func TestPromptCacheMarksTheRequestResentWithoutToolImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := openaiapi.NewClient(openaiapi.Config{APIKey: "k", BaseURL: server.URL + "/v1", Retry: &openaiapi.RetryConfig{MaxRetries: 0}})
-	runner, err := session.NewRunner(store, withPromptCache(client, sessionfs.APIResponses, parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile)), session.ModelSettings{Model: "m"})
+	runner, err := session.NewRunner(store, withPromptCache(client, sessionfs.APIResponses, parseCacheProfile(t, "openai-advanced", openaiAdvancedProfile), promptcache.PrepareOptions{}), session.ModelSettings{Model: "m"})
 	if err != nil {
 		t.Fatal(err)
 	}

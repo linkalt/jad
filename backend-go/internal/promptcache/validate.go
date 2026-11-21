@@ -330,13 +330,37 @@ func pluginTTLs(plugin Plugin) []string {
 // reports a hand-written request.prompt_cache_options, rawAnthropicCacheControl a hand-written
 // Anthropic extra_body.cache_control. It does no I/O.
 func ValidateForModel(p Profile, api string, rawPromptCacheOptions, rawAnthropicCacheControl bool) error {
+	return ValidateModel(p, ModelCheck{API: api, RawPromptCacheOptions: rawPromptCacheOptions, RawAnthropicCacheControl: rawAnthropicCacheControl})
+}
+
+// ModelCheck is what ValidateModel knows of one model.
+type ModelCheck struct {
+	API string
+	// RawPromptCacheOptions: the model's request sets a non-null prompt_cache_options.
+	RawPromptCacheOptions bool
+	// RawAnthropicCacheControl: the anthropic settings send their own extra_body.cache_control.
+	RawAnthropicCacheControl bool
+	// RawResponsesCacheControl: a Responses model's request sets a non-null cache_control
+	// (OpenRouter's automatic caching), which an enabled profile would combine with.
+	RawResponsesCacheControl bool
+	// OpenRouter: the model talks to OpenRouter (IsOpenRouterTarget).
+	OpenRouter bool
+}
+
+// ValidateModel is ValidateForModel with the Responses request.cache_control and the
+// OpenRouter target known.
+func ValidateModel(p Profile, check ModelCheck) error {
+	api := check.API
 	if p.Mode == "" || p.Mode == ModeDisabled {
 		return nil
 	}
-	if rawPromptCacheOptions {
+	if check.RawPromptCacheOptions {
 		return errors.New(`request.prompt_cache_options is set; the cache profile would manage it: set "cache_profile": "disabled" to manage it by hand`)
 	}
-	if rawAnthropicCacheControl {
+	if check.RawResponsesCacheControl && api == APIResponses {
+		return errors.New(`request.cache_control is set; the cache profile would combine with it: set "cache_profile": "disabled" to keep it`)
+	}
+	if check.RawAnthropicCacheControl {
 		return errors.New(`anthropic extra_body.cache_control is set; set "cache_profile": "disabled" to keep it`)
 	}
 	switch api {
@@ -359,6 +383,9 @@ func ValidateForModel(p Profile, api string, rawPromptCacheOptions, rawAnthropic
 			return fmt.Errorf("cache profile %q: mode advanced is not supported for api %s", p.Name, api)
 		}
 	case ModeStandard:
+		if check.OpenRouter && api == APIResponses && p.TTL != "" {
+			return errOpenRouterStandardTTL(p.Name)
+		}
 		if p.Provider != "" || p.TTL == "" {
 			return nil
 		}

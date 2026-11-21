@@ -32,6 +32,11 @@ type partTarget struct {
 //  5. prompt_cache_options becomes {"mode":"explicit","ttl":plan.TTL}, or
 //     {"mode":"implicit","ttl":plan.TTL} when plan.Implicit is true (last_step disabled).
 //
+// For an OpenRouter target (plan.OpenRouter) only non-empty input_text parts are markable
+// (its breakpoint is defined on input_text only), and prompt_cache_options, whose mode enum
+// is just "explicit", is left out when plan.Implicit is true: the explicit breakpoints
+// still carry their own mode and TTL.
+//
 // Items and top-level values that do not change keep their bytes; objects are written with
 // sorted keys, like the session request builder.
 func rebuildResponses(body json.RawMessage, plan Plan, order func(string) int) (json.RawMessage, error) {
@@ -54,7 +59,7 @@ func rebuildResponses(body json.RawMessage, plan Plan, order func(string) int) (
 
 	var targets []partTarget
 	for _, anchor := range plan.Anchors {
-		target, ok := resolveAnchor(input, anchor)
+		target, ok := resolveAnchor(input, anchor, plan.OpenRouter)
 		if !ok {
 			continue
 		}
@@ -79,6 +84,10 @@ func rebuildResponses(body json.RawMessage, plan Plan, order func(string) int) (
 	}
 
 	fields["input"] = encodeArray(input)
+	if plan.OpenRouter && plan.Implicit {
+		delete(fields, cacheOptionsKey)
+		return encodeObject(fields), nil
+	}
 	optionsMode := "explicit"
 	if plan.Implicit {
 		optionsMode = "implicit"
@@ -137,8 +146,9 @@ func textPart(text json.RawMessage) json.RawMessage {
 var markableRoles = map[string]bool{"system": true, "developer": true, "user": true}
 
 // lastMarkablePart returns the index of the last part of item that may carry a breakpoint.
-// A message with bare-string content counts as one input_text part (index 0).
-func lastMarkablePart(item json.RawMessage) (int, bool) {
+// A message with bare-string content counts as one input_text part (index 0). textOnly
+// (OpenRouter) leaves input_image and input_file parts unmarkable.
+func lastMarkablePart(item json.RawMessage, textOnly bool) (int, bool) {
 	var head struct {
 		Type    string          `json:"type"`
 		Role    string          `json:"role"`
@@ -169,15 +179,16 @@ func lastMarkablePart(item json.RawMessage) (int, bool) {
 		return 0, false
 	}
 	for index := len(list) - 1; index >= 0; index-- {
-		if markablePart(list[index]) {
+		if markablePart(list[index], textOnly) {
 			return index, true
 		}
 	}
 	return 0, false
 }
 
-// markablePart reports a non-empty input_text, an input_image or an input_file part.
-func markablePart(part json.RawMessage) bool {
+// markablePart reports a non-empty input_text, an input_image or an input_file part; with
+// textOnly, only the non-empty input_text.
+func markablePart(part json.RawMessage, textOnly bool) bool {
 	var head struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -189,24 +200,24 @@ func markablePart(part json.RawMessage) bool {
 	case "input_text":
 		return head.Text != ""
 	case "input_image", "input_file":
-		return true
+		return !textOnly
 	}
 	return false
 }
 
 // resolveAnchor finds the part an anchor marks, never outside [Floor, Index] except the
 // Forward item.
-func resolveAnchor(input []json.RawMessage, anchor Anchor) (partTarget, bool) {
+func resolveAnchor(input []json.RawMessage, anchor Anchor, textOnly bool) (partTarget, bool) {
 	if anchor.Index < 0 {
 		return partTarget{}, false
 	}
 	if anchor.Forward >= 0 && anchor.Forward < len(input) {
-		if part, ok := lastMarkablePart(input[anchor.Forward]); ok {
+		if part, ok := lastMarkablePart(input[anchor.Forward], textOnly); ok {
 			return partTarget{Item: anchor.Forward, Part: part, TTL: anchor.TTL}, true
 		}
 	}
 	for index := min(anchor.Index, len(input)-1); index >= max(anchor.Floor, 0); index-- {
-		if part, ok := lastMarkablePart(input[index]); ok {
+		if part, ok := lastMarkablePart(input[index], textOnly); ok {
 			return partTarget{Item: index, Part: part, TTL: anchor.TTL}, true
 		}
 	}

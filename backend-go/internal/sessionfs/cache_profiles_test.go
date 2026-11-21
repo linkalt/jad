@@ -233,6 +233,8 @@ func TestCacheProfileCrossCheckRefusesHandWrittenCacheSettings(t *testing.T) {
 	}{
 		"prompt_cache_options": {map[string]any{"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_KEY", "cache_profile": "fast",
 			"request": map[string]any{"prompt_cache_options": map[string]any{"mode": "implicit"}}}, "request.prompt_cache_options is set"},
+		"request.cache_control": {map[string]any{"provider": "openrouter", "model": "gpt-test", "api_key_env": "FIXTURE_KEY", "cache_profile": "fast",
+			"request": map[string]any{"cache_control": map[string]any{"type": "ephemeral"}}}, "request.cache_control is set"},
 		"extra_body.cache_control": {map[string]any{"api": "anthropic_messages", "model": "claude-raw-1", "cache_profile": "fast",
 			"anthropic": map[string]any{"models": []any{map[string]any{"match": "^claude-raw", "extra_body": map[string]any{"cache_control": map[string]any{"type": "ephemeral"}}}}}}, "extra_body.cache_control is set"},
 	} {
@@ -383,8 +385,12 @@ func TestCheckCacheForModel(t *testing.T) {
 		"other model of the same": {fast, "anthropic_messages", json.RawMessage(`{}`), raw, "claude-plain", ""},
 		"raw when disabled":       {disabled, "anthropic_messages", json.RawMessage(`{}`), raw, "claude-raw-1", ""},
 		"provider mismatch":       {anthropic, "responses", json.RawMessage(`{}`), nil, "gpt", "does not serve api responses"},
+		"responses cache_control": {fast, "responses", json.RawMessage(`{"cache_control":{"type":"ephemeral"}}`), nil, "gpt", "request.cache_control is set"},
+		"null cache_control":      {fast, "responses", json.RawMessage(`{"cache_control":null}`), nil, "gpt", ""},
+		"cache_control disabled":  {disabled, "responses", json.RawMessage(`{"cache_control":{"type":"ephemeral"}}`), nil, "gpt", ""},
+		"anthropic request cache_control is not checked": {fast, "anthropic_messages", json.RawMessage(`{"cache_control":{"type":"ephemeral"}}`), nil, "claude", ""},
 	} {
-		err := checkCacheForModel(test.profile, test.api, test.request, test.settings, "", test.model)
+		err := checkCacheForModel(test.profile, test.api, test.request, test.settings, "", "", test.model)
 		if (test.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), test.want)) {
 			t.Errorf("%s: %v, want %q", name, err, test.want)
 		}
@@ -439,5 +445,52 @@ func TestCheckLayoutReportsCacheProfileFiles(t *testing.T) {
 		if problem.Kind == "cache" {
 			t.Errorf("a missing cache folder is reported: %+v", problem)
 		}
+	}
+}
+
+func TestCheckCacheForModelOpenRouterTarget(t *testing.T) {
+	ttl := promptcache.Profile{Name: "slow", Mode: promptcache.ModeStandard, TTL: "12h"}
+	plain := promptcache.Profile{Name: "fast", Mode: promptcache.ModeStandard}
+	for name, test := range map[string]struct {
+		profile           promptcache.Profile
+		provider, baseURL string
+		want              string
+	}{
+		"provider label":       {ttl, "openrouter", "", `only accepts mode "explicit"`},
+		"base_url host":        {ttl, "openai", "https://openrouter.ai/api/v1", `only accepts mode "explicit"`},
+		"direct openai":        {ttl, "openai", "https://api.openai.com/v1", ""},
+		"openrouter no ttl":    {plain, "openrouter", "", ""},
+		"lookalike host":       {ttl, "openai", "https://proxy.example/openrouter.ai", ""},
+		"anthropic ignores it": {ttl, "openrouter", "", "does not serve"},
+	} {
+		api := "responses"
+		profile := test.profile
+		if name == "anthropic ignores it" {
+			api, profile = "anthropic_messages", promptcache.Profile{Name: "a", Mode: promptcache.ModeStandard, Provider: "openai"}
+		}
+		err := checkCacheForModel(profile, api, json.RawMessage(`{}`), nil, test.provider, test.baseURL, "m")
+		if (test.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), test.want)) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}
+
+// The write-time cross-check reads each model's provider label (default openai) and base_url.
+func TestCacheProfileCrossCheckRefusesTTLOnOpenRouterModels(t *testing.T) {
+	for name, model := range map[string]map[string]any{
+		"provider label": {"provider": "openrouter", "model": "gpt-test", "api_key_env": "FIXTURE_KEY", "cache_profile": "fast"},
+		"base_url":       {"model": "gpt-test", "api_key_env": "FIXTURE_KEY", "base_url": "https://openrouter.ai/api/v1", "cache_profile": "fast"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, roots, _ := cacheFixture(t, layouttest.Spec{Models: map[string]map[string]any{"vendor/model": model}})
+			layout := globalCacheLayout(t, roots, CatalogCache)
+			_, _, err := WriteCatalogFile(layout, roots, CatalogCache, "fast", []byte(`{"mode":"standard","ttl":"12h"}`), WriteCondition{IfNoneMatch: "*"}, false, nil)
+			if err == nil || !strings.Contains(err.Error(), "model vendor/model would stop loading") || !strings.Contains(err.Error(), `only accepts mode "explicit"`) {
+				t.Fatalf("ttl profile over an OpenRouter model: %v", err)
+			}
+			if _, _, err := WriteCatalogFile(layout, roots, CatalogCache, "fast", []byte(`{"mode":"standard"}`), WriteCondition{IfNoneMatch: "*"}, false, nil); err != nil {
+				t.Fatalf("ttl-less profile over an OpenRouter model: %v", err)
+			}
+		})
 	}
 }

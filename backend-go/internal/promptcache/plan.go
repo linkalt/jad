@@ -14,9 +14,12 @@ type Anchor struct {
 type Plan struct {
 	Mode     Mode
 	Provider string
-	TTL      string   // the profile TTL: standard "" = provider default; advanced: the request-level TTL
-	Implicit bool     // advanced with last_step disabled: enable global implicit cache alongside BP1/BP2
-	Anchors  []Anchor // advanced: BP1..BP4 order, at most Plugin.MaxBreakpoints() (minus 1 when Implicit)
+	TTL      string // the profile TTL: standard "" = provider default; advanced: the request-level TTL
+	Implicit bool   // advanced with last_step disabled: enable global implicit cache alongside BP1/BP2
+	// OpenRouter marks a Responses request bound for OpenRouter (set by PrepareWithOptions,
+	// not by PlanFor): text parts only carry breakpoints and mode "implicit" is never sent.
+	OpenRouter bool
+	Anchors    []Anchor // advanced: BP1..BP4 order, at most Plugin.MaxBreakpoints() (minus 1 when Implicit)
 }
 
 // PlanFor plans profile for one request of the given api with the given layout. Disabled and
