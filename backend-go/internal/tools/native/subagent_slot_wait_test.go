@@ -18,10 +18,10 @@ func TestSubagentSlotWaitIsNotBoundedByTheAgentsTimeout(t *testing.T) {
 	settings := subagentSettings(agentNamed("holder"), quick)
 	settings.MaxConcurrent = 1
 	catalog, _ := buildSubagentCatalogV2(t, settings, blockedLauncher(release, nil), readOnlyTool("read"))
-	if out, meta := subagentCallMeta(t, catalog, `{"agent":"holder","task":"hold","block_ms":0}`); meta.State != subagentRunRunning {
+	if out, meta := subagentCallMeta(t, catalog, `{"agent":"holder","task":"hold","wait_ms":0}`); meta.State != subagentRunRunning {
 		t.Fatalf("holder:\n%s", out)
 	}
-	queued := runIDOf(t, subagentCall(t, catalog, `{"agent":"quick","task":"wait","block_ms":0}`))
+	queued := runIDOf(t, subagentCall(t, catalog, `{"agent":"quick","task":"wait","wait_ms":0}`))
 	time.Sleep(3 * time.Duration(quick.TimeoutMS) * time.Millisecond)
 	if out := asyncCall(t, catalog, `{"action":"status","id":"`+queued+`"}`); !strings.Contains(out, "queued") || strings.Contains(out, "timed_out") {
 		t.Fatalf("after three times its timeout_ms in the queue the run must still be queued:\n%s", out)

@@ -90,8 +90,6 @@ const asyncDescription = "Manage background work started by other tools. wait: b
 
 func normalizeAsyncArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
-	// I3: block_ms, the old name of the start tools' wait, is wait_ms.
-	tools.NormalizeAliasKey(normalized, "wait_ms", "block_ms")
 	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
 	for _, key := range []string{"action", "id", "state", "kind", "cursor", "messages"} {
 		if value, ok := normalized[key].(string); ok {

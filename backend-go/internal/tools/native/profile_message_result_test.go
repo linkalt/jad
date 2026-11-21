@@ -293,7 +293,7 @@ func TestProfileMessageResultStillWorkingRunningAndQueued(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v2, m2 := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi", "block_ms": 0}, tools.ExecutionContext{SessionKey: "s1:main"})
+			v2, m2 := callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi", "wait_ms": 0}, tools.ExecutionContext{SessionKey: "s1:main"})
 			head, body := parseV2HeadAndBody(t, v2)
 			runID, _ := head["run"].(string)
 			if !strings.HasPrefix(runID, "pm_") {

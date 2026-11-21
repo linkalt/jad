@@ -424,8 +424,8 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		settings := subagentSettings(agentNamed("explore"))
 		catalog, _ := buildShortBlockSubagentCatalog(t, settings, launcher, readOnlyTool("read"))
 
-		// Sync finish within block_ms
-		v2, m2, err := callSubagentCatalog(t, catalog, map[string]any{"task": "quick", "block_ms": 5000}, tools.ExecutionContext{SessionKey: testSessionKey})
+		// Sync finish within wait_ms
+		v2, m2, err := callSubagentCatalog(t, catalog, map[string]any{"task": "quick", "wait_ms": 5000}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -437,9 +437,9 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 			t.Fatalf("v2 sync head=%v body=%q", head, body)
 		}
 
-		// Still-running handoff in v2: OnTranscript runs before block_ms expires,
+		// Still-running handoff in v2: OnTranscript runs before wait_ms expires,
 		// ensuring s.async.latestText populates body in v2.
-		v2Run, m2Run, err := callSubagentCatalog(t, catalog, map[string]any{"task": "slow", "block_ms": 500}, tools.ExecutionContext{SessionKey: testSessionKey})
+		v2Run, m2Run, err := callSubagentCatalog(t, catalog, map[string]any{"task": "slow", "wait_ms": 500}, tools.ExecutionContext{SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -641,11 +641,11 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		firstDone := make(chan struct{})
 		go func() {
 			defer close(firstDone)
-			_, _, _ = callSubagentCatalog(t, busyCatalog, map[string]any{"task": "hold", "block_ms": 5000}, tools.ExecutionContext{SessionKey: testSessionKey})
+			_, _, _ = callSubagentCatalog(t, busyCatalog, map[string]any{"task": "hold", "wait_ms": 5000}, tools.ExecutionContext{SessionKey: testSessionKey})
 		}()
 		<-entered
 		{
-			out, meta, err := callSubagentCatalog(t, busyCatalog, map[string]any{"task": "second", "block_ms": 0}, tools.ExecutionContext{SessionKey: testSessionKey})
+			out, meta, err := callSubagentCatalog(t, busyCatalog, map[string]any{"task": "second", "wait_ms": 0}, tools.ExecutionContext{SessionKey: testSessionKey})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -670,8 +670,8 @@ func TestSubagentResultLiveLocalTool(t *testing.T) {
 		limitCatalog, _, _ := nestingFixture(t, limitSettings, map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				// First nested call consumes root cap (1); second nested call triggers subagent_limit_reached.
-				_, _, _ = callSubagentCatalog(t, request.Tools, map[string]any{"task": "t1", "agent": "leaf", "block_ms": 0}, request.Execution)
-				limitResult.out, limitResult.meta, _ = callSubagentCatalog(t, request.Tools, map[string]any{"task": "t2", "agent": "leaf", "block_ms": 0}, request.Execution)
+				_, _, _ = callSubagentCatalog(t, request.Tools, map[string]any{"task": "t1", "agent": "leaf", "wait_ms": 0}, request.Execution)
+				limitResult.out, limitResult.meta, _ = callSubagentCatalog(t, request.Tools, map[string]any{"task": "t2", "agent": "leaf", "wait_ms": 0}, request.Execution)
 				return SubagentResult{Text: "boss done"}, nil
 			},
 			"leaf": holdUntilCancelled(nil),
@@ -795,7 +795,7 @@ func TestSubagentResultResumeRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		actCat := catalogWithAsync(t, actHost, actParent, actTool)
-		out := subagentCall(t, actCat, `{"task":"slow","block_ms":0}`)
+		out := subagentCall(t, actCat, `{"task":"slow","wait_ms":0}`)
 		<-activeStarted
 		activeID := runIDOf(t, out)
 		assertRefusal(t, actCat, map[string]any{"task": "more", "resume": activeID}, tools.ExecutionContext{SessionKey: testSessionKey}, "resume_active", false)
@@ -825,7 +825,7 @@ func TestSubagentResultResumeRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		c1 := catalogWithAsync(t, host1, p1, t1)
-		lostID := runIDOf(t, subagentCall(t, c1, `{"task":"slow","block_ms":0}`))
+		lostID := runIDOf(t, subagentCall(t, c1, `{"task":"slow","wait_ms":0}`))
 
 		cat2, _ := persistedCatalog(t, lostRoot, &fakeLauncher{}, 10)
 		assertRefusal(t, cat2, map[string]any{"task": "more", "resume": lostID}, tools.ExecutionContext{SessionKey: testSessionKey}, "resume_lost", false)
@@ -1095,7 +1095,7 @@ func TestSubagentResultRemote(t *testing.T) {
 		go func() {
 			f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "remote ok"})
 		}()
-		v2Live, m2Live, err := callSubagentCatalog(t, cat, map[string]any{"task": "find", "agent": remoteAgent, "block_ms": 5000}, remoteCaller)
+		v2Live, m2Live, err := callSubagentCatalog(t, cat, map[string]any{"task": "find", "agent": remoteAgent, "wait_ms": 5000}, remoteCaller)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1142,7 +1142,7 @@ func TestSubagentResultWrapperComposition(t *testing.T) {
 	}
 
 	t.Run("read_only_with_hooks", func(t *testing.T) {
-		out, meta, err := callSubagentCatalog(t, planCat, map[string]any{"task": "search", "agent": "explore", "block_ms": 5000}, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: testSessionKey})
+		out, meta, err := callSubagentCatalog(t, planCat, map[string]any{"task": "search", "agent": "explore", "wait_ms": 5000}, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: testSessionKey})
 		if err != nil {
 			t.Fatal(err)
 		}

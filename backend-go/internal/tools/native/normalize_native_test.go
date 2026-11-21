@@ -180,23 +180,21 @@ func TestNormalizeProfileInfoArguments(t *testing.T) {
 }
 
 // waitMsProbes runs the shared wait_ms rules against one tool: a decimal string is read as an
-// integer, a negative one becomes 0, and a non-integer is left for the schema. I3: block_ms is
-// wait_ms; beside an equal wait_ms it is dropped, beside a different one the schema refuses it.
+// integer, a negative one becomes 0, and a non-integer is left for the schema. The removed
+// block_ms is no alias: sent alone or beside wait_ms, the schema refuses it.
 func waitMsProbes(t *testing.T, tool tools.Tool, base string) {
 	t.Helper()
 	probe := newNormalizeProbe(t, tool)
 	with := func(fields string) string { return strings.Replace(base, "}", ","+fields+"}", 1) }
-	for _, key := range []string{"wait_ms", "block_ms"} {
-		probe.accepted(t, with(`"`+key+`":"250"`), map[string]any{"wait_ms": 250, "block_ms": nil})
-		probe.accepted(t, with(`"`+key+`":250`), map[string]any{"wait_ms": 250, "block_ms": nil})
-		probe.accepted(t, with(`"`+key+`":"-5"`), map[string]any{"wait_ms": 0, "block_ms": nil})
-		probe.accepted(t, with(`"`+key+`":-5`), map[string]any{"wait_ms": 0, "block_ms": nil})
-		probe.refused(t, with(`"`+key+`":"abc"`))
-		probe.refused(t, with(`"`+key+`":"1.5"`))
-		probe.refused(t, with(`"`+key+`":1.5`))
-	}
-	probe.accepted(t, with(`"wait_ms":50,"block_ms":50`), map[string]any{"wait_ms": 50, "block_ms": nil})
-	probe.accepted(t, with(`"wait_ms":"50","block_ms":50`), map[string]any{"wait_ms": 50, "block_ms": nil})
+	probe.accepted(t, with(`"wait_ms":"250"`), map[string]any{"wait_ms": 250})
+	probe.accepted(t, with(`"wait_ms":250`), map[string]any{"wait_ms": 250})
+	probe.accepted(t, with(`"wait_ms":"-5"`), map[string]any{"wait_ms": 0})
+	probe.accepted(t, with(`"wait_ms":-5`), map[string]any{"wait_ms": 0})
+	probe.refused(t, with(`"wait_ms":"abc"`))
+	probe.refused(t, with(`"wait_ms":"1.5"`))
+	probe.refused(t, with(`"wait_ms":1.5`))
+	probe.refused(t, with(`"block_ms":50`))
+	probe.refused(t, with(`"wait_ms":50,"block_ms":50`))
 	probe.refused(t, with(`"wait_ms":50,"block_ms":100`))
 	if schema := string(tool.Definition.InputSchema); !strings.Contains(schema, `"wait_ms"`) || strings.Contains(schema, `"block_ms"`) {
 		t.Fatalf("%s schema must take wait_ms only: %s", tool.Definition.Name, schema)
@@ -261,16 +259,16 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 			return map[string]any{"section": "SUMMARY", "limit": "0"}
 		}},
 		"exec": {func(a map[string]any) map[string]any { return normalizeExecArguments(a, "bash") }, func() map[string]any {
-			return map[string]any{"command": "ls", "block_ms": "-5"}
+			return map[string]any{"command": "ls", "wait_ms": "-5"}
 		}},
 		"tool_smith": {normalizeToolSmithArguments, func() map[string]any {
-			return map[string]any{"code": "return 1;", "block_ms": "-5"}
+			return map[string]any{"code": "return 1;", "wait_ms": "-5"}
 		}},
 		"subagent": {normalizeSubagentArguments, func() map[string]any {
-			return map[string]any{"task": "x", "agent": " a ", "tags": []any{" T "}, "block_ms": "-5"}
+			return map[string]any{"task": "x", "agent": " a ", "tags": []any{" T "}, "wait_ms": "-5"}
 		}},
 		"profile_message": {normalizeProfileMessageArguments, func() map[string]any {
-			return map[string]any{"profile": " dev/a ", "message": "hi", "block_ms": "-5"}
+			return map[string]any{"profile": " dev/a ", "message": "hi", "wait_ms": "-5"}
 		}},
 		"records": {normalizeRecordsArguments, func() map[string]any {
 			return map[string]any{"op": "GET", "ref": "note/1", "limit": "0"}
@@ -287,17 +285,14 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 		"load_tool": {normalizeLoadToolArguments, func() map[string]any {
 			return map[string]any{"runs": []any{map[string]any{"run": "peek"}}}
 		}},
-		"exec wait": {func(a map[string]any) map[string]any { return normalizeExecArguments(a, "bash") }, func() map[string]any {
-			return map[string]any{"code": "ls", "wait_ms": 5, "block_ms": "5"}
-		}},
 		"code_context": {normalizeCodeContextArguments, func() map[string]any {
 			return map[string]any{"op": "update", "task": "T-1", "id": 1, "start": "2"}
 		}},
 		"async": {normalizeAsyncArguments, func() map[string]any {
 			return map[string]any{"id": " job ", "state": "TIMED OUT"}
 		}},
-		"async block_ms": {normalizeAsyncArguments, func() map[string]any {
-			return map[string]any{"action": "wait", "block_ms": "5"}
+		"async wait_ms": {normalizeAsyncArguments, func() map[string]any {
+			return map[string]any{"action": "wait", "wait_ms": "-5"}
 		}},
 	}
 	for name, tc := range cases {

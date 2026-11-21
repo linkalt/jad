@@ -195,7 +195,7 @@ func asyncLoadToolCatalog(t *testing.T) (catalog *tools.Catalog, executions func
 	if err != nil {
 		t.Fatal(err)
 	}
-	const schema = `{"type":"object","properties":{"query":{"type":"string"},"wait_ms":{"type":"integer"},"block_ms":{"type":"integer"}},"additionalProperties":false}`
+	const schema = `{"type":"object","properties":{"query":{"type":"string"},"wait_ms":{"type":"integer"}},"additionalProperties":false}`
 	validator, err := tools.CompileSchema(json.RawMessage(schema))
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func TestRoundCarriesTheRunningStateOfALazyExtensionAsyncRun(t *testing.T) {
 	}
 	calls := []json.RawMessage{
 		loadToolCall("c1", `{"run":"ext_search","arguments":{"query":"single","wait_ms":0}}`),
-		loadToolCall("c2", `{"items":[{"run":"ext_search","arguments":{"query":"batched","block_ms":0}},{"run":"peek"}]}`),
+		loadToolCall("c2", `{"items":[{"run":"ext_search","arguments":{"query":"batched","wait_ms":0}},{"run":"peek"}]}`),
 		loadToolCall("c3", `{"items":[{"run":"peek"}]}`),
 	}
 	execution := tools.ExecutionContext{SessionKey: "s1"}

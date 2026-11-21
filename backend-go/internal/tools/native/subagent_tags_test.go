@@ -120,7 +120,7 @@ func TestSubagentTagsRuntimeRefusesBeforeAnyWork(t *testing.T) {
 				if err := json.Unmarshal([]byte(raw), &tags); err != nil {
 					t.Fatal(err)
 				}
-				args := map[string]any{"task": "find the answer", "agent": "explore", "tags": tags, "block_ms": json.Number("0")}
+				args := map[string]any{"task": "find the answer", "agent": "explore", "tags": tags, "wait_ms": json.Number("0")}
 				if strings.Contains(target, "remote") {
 					args["agent"] = remoteAgent
 				}

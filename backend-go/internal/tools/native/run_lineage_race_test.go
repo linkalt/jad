@@ -183,7 +183,7 @@ func TestAStopOfAHandleStillStartingIsAppliedOnceItsRunExists(t *testing.T) {
 	manager.afterBegin = func(string) {
 		chosen.Store(int64(host.Manager().CancelLineage(keyIs("k1"), "user_stop")))
 	}
-	id := runIDOf(t, subagentCallWith(t, WithRunLineage(context.Background(), []string{"k1"}), catalog, `{"task":"t","agent":"explore","block_ms":0}`))
+	id := runIDOf(t, subagentCallWith(t, WithRunLineage(context.Background(), []string{"k1"}), catalog, `{"task":"t","agent":"explore","wait_ms":0}`))
 	if chosen.Load() != 1 {
 		t.Fatalf("the stop chose %d handles, want the starting one", chosen.Load())
 	}

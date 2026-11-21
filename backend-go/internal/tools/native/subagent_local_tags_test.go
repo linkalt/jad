@@ -69,13 +69,13 @@ func TestSubagentLocalTagsQueued(t *testing.T) {
 			t.Error("run published before registration hook")
 		}
 	}
-	args := map[string]any{"task": "first", "tags": []any{" WORK ", "work"}, "block_ms": int64(0)}
+	args := map[string]any{"task": "first", "tags": []any{" WORK ", "work"}, "wait_ms": int64(0)}
 	one := runIDOf(t, f.start(t, "s1", args))
 	if task := <-launched; task != "first" {
 		t.Fatalf("first launch = %s", task)
 	}
 	args["tags"].([]any)[0] = "mutated"
-	out, outMeta := f.startMeta(t, "s1", map[string]any{"task": "second", "tags": []any{"work"}, "block_ms": int64(0)})
+	out, outMeta := f.startMeta(t, "s1", map[string]any{"task": "second", "tags": []any{"work"}, "wait_ms": int64(0)})
 	two := runIDOf(t, out)
 	// v2 shows the model the queued state only; the tags are in meta.
 	if !strings.Contains(out, `"state":"queued"`) || strings.Contains(out, "tags") || outMeta.State != subagentRunQueued || !reflect.DeepEqual(outMeta.Tags, []string{"work"}) {
@@ -156,7 +156,7 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 				}
 			}}
 			f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), localTagsSettings(agentNamed("explore")), launcher)
-			id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "go", "tags": []any{"task"}, "block_ms": int64(0)}))
+			id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "go", "tags": []any{"task"}, "wait_ms": int64(0)}))
 			run := f.manager.byID(id)
 			if state == subagentRunStopped {
 				stop, err := f.host.Manager().Stop(context.Background(), "s1", id, "user_stop")
@@ -191,8 +191,8 @@ func TestSubagentLocalTagsTerminal(t *testing.T) {
 	settings := localTagsSettings(agentNamed("explore"))
 	settings.MaxConcurrent = 1
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, blockedLauncher(make(chan struct{}), nil))
-	f.start(t, "s1", map[string]any{"task": "hold", "block_ms": int64(0)})
-	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "queued", "tags": []any{"queued"}, "block_ms": int64(0)}))
+	f.start(t, "s1", map[string]any{"task": "hold", "wait_ms": int64(0)})
+	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "queued", "tags": []any{"queued"}, "wait_ms": int64(0)}))
 	if _, err := f.host.Manager().Stop(context.Background(), "s1", id, "user_stop"); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestSubagentLocalTagsLoweredLimits(t *testing.T) {
 					t.Fatalf("reservation leak: %d %d %d", running, queued, writers)
 				}
 				for _, tags := range [][]any{{"ok"}, {}, {" "}} {
-					output, meta = execToolTextMeta(t, tool, context.Background(), map[string]any{"task": "more", "resume": source, "tags": tags, "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
+					output, meta = execToolTextMeta(t, tool, context.Background(), map[string]any{"task": "more", "resume": source, "tags": tags, "wait_ms": int64(5000)}, tools.ExecutionContext{CallID: "resume", SessionKey: "s1"})
 					if !strings.HasSuffix(output, "\nthe answer") || !meta.OK {
 						t.Fatalf("replacement/clear refused = %q (meta %+v)", output, meta)
 					}
@@ -456,7 +456,7 @@ func TestSubagentLocalTagsNoParentInheritance(t *testing.T) {
 	launcher := &fakeLauncher{run: func(ctx context.Context, r SubagentRequest) (SubagentResult, error) {
 		if r.Agent.Name == "nester" {
 			execution := r.Execution
-			out, err := r.Tools.ExecuteFunctionCall(ctx, subagentFunctionCall(`{"task":"fresh child","agent":"reader","block_ms":5000}`), execution)
+			out, err := r.Tools.ExecuteFunctionCall(ctx, subagentFunctionCall(`{"task":"fresh child","agent":"reader","wait_ms":5000}`), execution)
 			if err != nil || strings.Contains(string(out), "tags") || !strings.Contains(string(out), `{\"run\":\"sub_`) || !strings.Contains(string(out), "answer") {
 				return SubagentResult{}, fmt.Errorf("nested: %s %v", out, err)
 			}
@@ -464,7 +464,7 @@ func TestSubagentLocalTagsNoParentInheritance(t *testing.T) {
 		return SubagentResult{Text: "answer"}, nil
 	}}
 	f := newSubagentAsyncFixtureV2(t, asyncmgr.DefaultConfig(), settings, launcher)
-	out, meta := f.startMeta(t, "s1", map[string]any{"task": "parent", "agent": "nester", "tags": []any{"parent"}, "block_ms": int64(5000)})
+	out, meta := f.startMeta(t, "s1", map[string]any{"task": "parent", "agent": "nester", "tags": []any{"parent"}, "wait_ms": int64(5000)})
 	if !strings.HasPrefix(out, `{"run":"sub_`) || !strings.HasSuffix(out, "\nanswer") || !reflect.DeepEqual(meta.Tags, []string{"parent"}) {
 		t.Fatalf("parent = %s (meta %+v)", out, meta)
 	}
@@ -487,7 +487,7 @@ func TestSubagentLocalTagsTightAsyncOutput(t *testing.T) {
 	release := make(chan struct{})
 	f := newSubagentAsyncFixtureV2(t, config, settings, blockedLauncher(release, nil))
 	tags := []any{"a" + strings.Repeat("\x00", 199), "b" + strings.Repeat("\x00", 199), "c" + strings.Repeat("\x00", 199)}
-	out, outMeta := f.startMeta(t, "s1", map[string]any{"task": "go", "tags": tags, "block_ms": int64(0)})
+	out, outMeta := f.startMeta(t, "s1", map[string]any{"task": "go", "tags": tags, "wait_ms": int64(0)})
 	id := runIDOf(t, out)
 	if len(outMeta.Tags) != len(tags) {
 		t.Fatalf("ordinary run meta omitted tags: %+v", outMeta)

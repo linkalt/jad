@@ -208,7 +208,7 @@ func TestToolSmithResultV2AsyncRunningAndDone(t *testing.T) {
 	requireInterpreters(t, "bash")
 	root := t.TempDir()
 
-	// (6a) Still running (block_ms: 0)
+	// (6a) Still running (wait_ms: 0)
 	hostRun := newTestAsyncHost(t)
 	settingsRun := fakeToolSmithSettings(t, root, `sleep 30`)
 	settingsRun.Child.TimeoutMs = 10_000
@@ -216,7 +216,7 @@ func TestToolSmithResultV2AsyncRunningAndDone(t *testing.T) {
 	v2Run := newToolSmithV2Catalog(t, settingsRun, nil, hostRun)
 	runCtx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-ts-run"}
 
-	outV2, metaV2 := callToolSmithCatalogWithMeta(t, v2Run, `{"code":"return 1;","block_ms":0}`, runCtx)
+	outV2, metaV2 := callToolSmithCatalogWithMeta(t, v2Run, `{"code":"return 1;","wait_ms":0}`, runCtx)
 	runningPattern := regexp.MustCompile(`^\{"run":"(smith_[0-9a-f]{8})"\}
 `)
 	matches := runningPattern.FindStringSubmatch(outV2)
@@ -235,7 +235,7 @@ func TestToolSmithResultV2AsyncRunningAndDone(t *testing.T) {
 	v2Done := newToolSmithV2Catalog(t, settingsDone, nil, hostDone)
 
 	doneV2Ctx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-ts-done-v2"}
-	outV2, metaV2 = callToolSmithCatalogWithMeta(t, v2Done, `{"code":"return 1;","filters":["x"],"block_ms":5000}`, doneV2Ctx)
+	outV2, metaV2 = callToolSmithCatalogWithMeta(t, v2Done, `{"code":"return 1;","filters":["x"],"wait_ms":5000}`, doneV2Ctx)
 	wantDoneV2 := "{\"ignored\":[\"filters\"]}\n[result]\nok"
 	if outV2 != wantDoneV2 {
 		t.Fatalf("case (6b) v2 output = %q, want %q", outV2, wantDoneV2)

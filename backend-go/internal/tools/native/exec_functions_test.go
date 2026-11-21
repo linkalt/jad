@@ -263,7 +263,7 @@ func TestExecHelperCallsRunThroughAHandleAndStopKillsTheHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.exec = tool
-	id := execRunIDV2(t, f.run(t, "s1", `{"code":"slow.sh","block_ms":0}`))
+	id := execRunIDV2(t, f.run(t, "s1", `{"code":"slow.sh","wait_ms":0}`))
 	var pid int
 	for deadline := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if data, err := os.ReadFile(marker); err == nil {

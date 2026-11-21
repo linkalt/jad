@@ -68,46 +68,8 @@ var execInputSchemaBeforeInputType = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-// execInputSchemaPreP3 is the schema exec had before the P3 rewrite of its descriptions (block_ms
-// as the wait argument): a verbatim, frozen copy. A tool definition file copied from that version
-// still loads (see requireExecDefinition), and the three older schemas below derive from it, so
-// editing execInputSchema never changes what an old file is compared with.
-var execInputSchemaPreP3 = json.RawMessage(`{
-  "type":"object",
-  "properties":{
-    "lang":{"type":"string","minLength":1,"description":"Interpreter name, e.g. python, node, bash. Defaults to bash."},
-    "code":{"type":"string","minLength":1,"description":"Program source, run by the interpreter named by lang. A plain command is lang bash with the command as code."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"Only with no code: list the saved helpers whose name or description matches every filter, case-insensitive. A filter with * or ? is a wildcard pattern (read*, *file*); any other is a substring."},
-    "input":{"description":"Any JSON value, written to the program's standard input as one line of JSON. Without input, stdin is empty."},
-    "cwd":{"type":"string","minLength":1,"description":"Directory to run in, relative to the workspace root or absolute. Defaults to the workspace root."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result. If the program is still running an id is returned; collect it with the async tool."},
-    "read_only":{"type":"boolean","description":"Set true for a call that changes no file: searching, listing, printing files, git log, diff or status. Read-only calls of one response may run at the same time. The call runs in a sandbox where only the plan-mode writable paths (by default the temp folder) can be written; on a host where no such sandbox works, read_only does not count and the call runs in order. In plan mode every call runs in that sandbox, and where there is none plan mode refuses calls with code."}
-  },
-  "additionalProperties":false
-}`)
-
 // execReadOnlyProperty is the argument that marks an exec call as one that changes no file.
 const execReadOnlyProperty = "read_only"
-
-// execInputSchemaBeforeReadOnly is the schema exec had before read_only, which a tool
-// definition file written then still holds (see requireExecDefinition).
-var execInputSchemaBeforeReadOnly = schemaWithoutProperty(execInputSchemaPreP3, execReadOnlyProperty)
-
-// execReadOnlyPromiseText is read_only's description before it said that a session may
-// ignore read_only (tools.native.exec.read_only_calls "sandboxed" with no sandbox).
-const execReadOnlyPromiseText = "Set true for a call that changes no file: searching, listing, printing files, git log, diff or status. Read-only calls of one response may run at the same time, and plan mode runs only these. Under a bwrap or seatbelt sandbox only the plan-mode writable paths (by default the temp folder) are writable for the call; without one, read_only is your promise not to change files."
-
-// execInputSchemaPromiseOnly is the schema with that description, which a tool definition
-// file written then still holds (see requireExecDefinition).
-var execInputSchemaPromiseOnly = schemaWithPropertyDescription(execInputSchemaPreP3, execReadOnlyProperty, execReadOnlyPromiseText)
-
-// execReadOnlyIgnorableText is read_only's description while tools.native.exec.read_only_calls
-// chose whether it counted without a sandbox (removed with D3).
-const execReadOnlyIgnorableText = "Set true for a call that changes no file: searching, listing, printing files, git log, diff or status. Read-only calls of one response may run at the same time, and plan mode runs only these. Under a bwrap or seatbelt sandbox only the plan-mode writable paths (by default the temp folder) are writable for the call; without one, read_only is your promise not to change files, and a session may be set to ignore it: the call then runs in order and plan mode refuses it."
-
-// execInputSchemaIgnorable is the schema with that description, which a tool definition file
-// written then still holds (see requireExecDefinition).
-var execInputSchemaIgnorable = schemaWithPropertyDescription(execInputSchemaPreP3, execReadOnlyProperty, execReadOnlyIgnorableText)
 
 const execDescription = "Run code in an interpreter (python, node, bash, ...) to compute, filter or combine data in one call; a command is lang bash. With no code (or only filters, e.g. read*) it lists saved helpers; code calls them as the listing shows (fn.<name>(...)). Pass data as input (stdin JSON). Print the answer to stdout; write a short structured answer to the file $JAD_RESULT. $JAD_CONTEXT_FILE describes this profile. Waits up to wait_ms (default lang {{default_lang}}, timeout {{timeout_ms}} ms). A result with run is still running; collect with async wait; never re-run. Read cut.full with exec."
 
@@ -177,52 +139,6 @@ func execCallMayChangeFiles(arguments map[string]any, enforced bool) bool {
 	return execGiven(arguments, "code") && !(enforced && execReadOnly(arguments))
 }
 
-// schemaWithoutProperty returns schema, a JSON object schema, without the named property.
-// It panics on a schema that is not such an object: it is only called on the constants here.
-func schemaWithoutProperty(schema json.RawMessage, name string) json.RawMessage {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(schema, &fields); err != nil {
-		panic(fmt.Sprintf("schemaWithoutProperty: %v", err))
-	}
-	var properties map[string]json.RawMessage
-	if err := json.Unmarshal(fields["properties"], &properties); err != nil {
-		panic(fmt.Sprintf("schemaWithoutProperty: properties: %v", err))
-	}
-	delete(properties, name)
-	encoded, err := json.Marshal(properties)
-	if err != nil {
-		panic(fmt.Sprintf("schemaWithoutProperty: %v", err))
-	}
-	fields["properties"] = encoded
-	if encoded, err = json.Marshal(fields); err != nil {
-		panic(fmt.Sprintf("schemaWithoutProperty: %v", err))
-	}
-	return encoded
-}
-
-// schemaWithPropertyDescription returns schema, a JSON object schema, with the named
-// property's description replaced. It panics like schemaWithoutProperty.
-func schemaWithPropertyDescription(schema json.RawMessage, name, description string) json.RawMessage {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(schema, &fields); err != nil {
-		panic(fmt.Sprintf("schemaWithPropertyDescription: %v", err))
-	}
-	var properties map[string]map[string]any
-	if err := json.Unmarshal(fields["properties"], &properties); err != nil || properties[name] == nil {
-		panic(fmt.Sprintf("schemaWithPropertyDescription: properties.%s: %v", name, err))
-	}
-	properties[name]["description"] = description
-	encoded, err := json.Marshal(properties)
-	if err != nil {
-		panic(fmt.Sprintf("schemaWithPropertyDescription: %v", err))
-	}
-	fields["properties"] = encoded
-	if encoded, err = json.Marshal(fields); err != nil {
-		panic(fmt.Sprintf("schemaWithPropertyDescription: %v", err))
-	}
-	return encoded
-}
-
 // execRejectedProperties names the right key for a name an older exec, or another tool,
 // accepted. There is one way to say each thing.
 var execRejectedProperties = map[string]string{
@@ -269,7 +185,7 @@ func unwrapExecJSONInput(arguments map[string]any) {
 }
 
 // normalizeExecArguments repairs what a model gets wrong without changing the intent: a
-// null or blank lang means "not given", block_ms is taken as wait_ms (I3), wait_ms is clamped,
+// null or blank lang means "not given", wait_ms is clamped,
 // and an input sent as the JSON text of an object or array is taken as that value.
 func normalizeExecArguments(arguments map[string]any, defaultLang string) map[string]any {
 	normalized := tools.CloneArguments(arguments)
@@ -279,7 +195,6 @@ func normalizeExecArguments(arguments map[string]any, defaultLang string) map[st
 	}
 	foldExecCommandAlias(normalized)
 	unwrapExecJSONInput(normalized)
-	tools.NormalizeAliasKey(normalized, "wait_ms", "block_ms")
 	tools.NormalizeIntMin(normalized, "wait_ms", 0)
 	if lang, ok := normalized["lang"].(string); ok {
 		// A blank language is "not given" too.

@@ -176,7 +176,7 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 
 	// (6) Async still running under v2
 	runningExecCtx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-run"}
-	out, meta := callExecCatalogWithMeta(t, v2Catalog, `{"code":"sleep 30","block_ms":0}`, runningExecCtx)
+	out, meta := callExecCatalogWithMeta(t, v2Catalog, `{"code":"sleep 30","wait_ms":0}`, runningExecCtx)
 	runningPattern := regexp.MustCompile(`^\{"run":"(exec_[0-9a-f]{8})"\}\n`)
 	matches := runningPattern.FindStringSubmatch(out)
 	if matches == nil {
@@ -191,7 +191,7 @@ func TestExecResultV2AsyncRunningDoneAndPanic(t *testing.T) {
 
 	// (7) Async done within the block under v2 (stored file holds v2)
 	doneV2Ctx := tools.ExecutionContext{WorkspaceRoot: root, SessionDir: root, SessionKey: "s-done-v2"}
-	out, meta = callExecCatalogWithMeta(t, v2Catalog, `{"code":"echo done-async","block_ms":5000}`, doneV2Ctx)
+	out, meta = callExecCatalogWithMeta(t, v2Catalog, `{"code":"echo done-async","wait_ms":5000}`, doneV2Ctx)
 	if out != "{}\ndone-async\n" {
 		t.Fatalf("case (7) v2 output = %q, want %q", out, "{}\ndone-async\n")
 	}

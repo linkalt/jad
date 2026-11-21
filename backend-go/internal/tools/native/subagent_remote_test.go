@@ -109,7 +109,7 @@ func (f *remoteSubagentFixture) start(t *testing.T, agent string, block int64, e
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
-	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "find the answer", "agent": agent, "block_ms": json.Number(fmt.Sprint(block))}, execution)
+	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "find the answer", "agent": agent, "wait_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestRemoteSubagentHopsAreSentAndLimited(t *testing.T) {
 
 func TestRemoteSubagentLocalAgentsAreUntouched(t *testing.T) {
 	f := newRemoteSubagentFixture(t, peerGrant, nil)
-	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "local work", "agent": "explore", "block_ms": json.Number("5000")}, tools.ExecutionContext{CallID: "c", SessionKey: "s1:main"})
+	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "local work", "agent": "explore", "wait_ms": json.Number("5000")}, tools.ExecutionContext{CallID: "c", SessionKey: "s1:main"})
 	if err != nil || !strings.Contains(out, "local child") {
 		t.Fatalf("a local agent still runs locally: %v\n%s", err, out)
 	}
@@ -315,7 +315,7 @@ func TestRemoteSubagentInlineCancelDoesNotWaitForAnUnreachableRemote(t *testing.
 	defer cancel()
 	returned := make(chan error, 1)
 	go func() {
-		_, err := f.tool.ExecuteResult(ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "call"})
+		_, err := f.tool.ExecuteResult(ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "wait_ms": json.Number("0")}, tools.ExecutionContext{CallID: "call"})
 		returned <- err
 	}()
 	f.peer.backend.run(t, 0)
@@ -429,7 +429,7 @@ func TestRemoteRunReleasesItsCapSlotOnCancel(t *testing.T) {
 		cancel()
 		run.finish(remoteapi.RunResult{State: "stopped", Reason: "caller_cancelled"})
 	}()
-	_, _ = f.tool.ExecuteResult(ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("5000")}, nested)
+	_, _ = f.tool.ExecuteResult(ctx, map[string]any{"task": "find the answer", "agent": remoteAgent, "wait_ms": json.Number("5000")}, nested)
 	// The place is held until the remote run ends, not until the call returns: poll for the end.
 	deadline := time.Now().Add(5 * time.Second)
 	for f.manager.sessionRuns(remoteCaller.SessionKey) != 0 && time.Now().Before(deadline) {
@@ -512,7 +512,7 @@ func TestRemoteResumeResultNamesItsSourceAndConfigNote(t *testing.T) {
 	go func() {
 		f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "the answer is 42", ResumedFrom: "rr_0123456789abcdef", ConfigNote: "the agent changed since the source run"})
 	}()
-	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "block_ms": json.Number("5000")}, f.callerContext(remoteCaller))
+	out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "wait_ms": json.Number("5000")}, f.callerContext(remoteCaller))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +527,7 @@ func (f *remoteSubagentFixture) callerContext(execution tools.ExecutionContext) 
 	return execution
 }
 
-// resumeRemote starts a resume of the remote run rr_0123456789abcdef with block_ms as given.
+// resumeRemote starts a resume of the remote run rr_0123456789abcdef with wait_ms as given.
 func (f *remoteSubagentFixture) resumeRemote(t *testing.T, block int64) string {
 	out, _ := f.resumeRemoteMeta(t, block)
 	return out
@@ -540,7 +540,7 @@ func (f *remoteSubagentFixture) resumeRemoteMeta(t *testing.T, block int64) (str
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
-	res, err := f.tool.ExecuteResult(context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "block_ms": json.Number(fmt.Sprint(block))}, execution)
+	res, err := f.tool.ExecuteResult(context.Background(), map[string]any{"task": "more", "agent": remoteAgent, "resume": "peer/rr_0123456789abcdef", "wait_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -120,7 +120,7 @@ func TestAdmissionOrderOfCompetingLimitsIsUnchanged(t *testing.T) {
 		if tc.seed.closed {
 			_ = manager.Close()
 		}
-		call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_a", "name": "subagent", "arguments": `{"task":"t","agent":"leaf","block_ms":0}`})
+		call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_a", "name": "subagent", "arguments": `{"task":"t","agent":"leaf","wait_ms":0}`})
 		raw, err := catalog.ExecuteFunctionCall(context.Background(), call, execution)
 		if err != nil {
 			t.Fatal(err)

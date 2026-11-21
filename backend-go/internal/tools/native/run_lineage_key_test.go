@@ -59,7 +59,7 @@ func TestRunLineageKeysAreUniqueAcrossManagersWithTheSameRunID(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := catalogWithAsync(t, host, parent, tool)
-		if got := runIDOf(t, subagentCall(t, catalog, `{"task":"t","agent":"explore","block_ms":0}`)); got != id {
+		if got := runIDOf(t, subagentCall(t, catalog, `{"task":"t","agent":"explore","wait_ms":0}`)); got != id {
 			t.Fatalf("run id %s, want %s", got, id)
 		}
 		return side{manager, catalog, lineage}
@@ -70,8 +70,8 @@ func TestRunLineageKeysAreUniqueAcrossManagersWithTheSameRunID(t *testing.T) {
 	if keyA == keyB || keyA == id || !strings.Contains(keyA, id) {
 		t.Fatalf("keys %q and %q: want two keys that name the id and differ", keyA, keyB)
 	}
-	workA := runIDOf(t, subagentCallWith(t, WithRunLineage(context.Background(), lineageA), workerCatalog, `{"task":"a","agent":"explore","block_ms":0}`))
-	workB := runIDOf(t, subagentCallWith(t, WithRunLineage(context.Background(), lineageB), workerCatalog, `{"task":"b","agent":"explore","block_ms":0}`))
+	workA := runIDOf(t, subagentCallWith(t, WithRunLineage(context.Background(), lineageA), workerCatalog, `{"task":"a","agent":"explore","wait_ms":0}`))
+	workB := runIDOf(t, subagentCallWith(t, WithRunLineage(context.Background(), lineageB), workerCatalog, `{"task":"b","agent":"explore","wait_ms":0}`))
 
 	asyncCall(t, a.catalog, `{"action":"stop","id":"`+id+`"}`)
 	eventually(t, "A's run to end stopped", func() bool { return a.manager.byID(id).view().state == subagentRunStopped })
@@ -117,7 +117,7 @@ func TestAHandleStopNeverStopsAnotherManagersRunOfTheSameID(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := catalogWithAsync(t, host, parent, tool)
-	if got := runIDOf(t, subagentCall(t, catalog, `{"task":"a","agent":"explore","block_ms":0}`)); got != id {
+	if got := runIDOf(t, subagentCall(t, catalog, `{"task":"a","agent":"explore","wait_ms":0}`)); got != id {
 		t.Fatalf("run id %s, want %s", got, id)
 	}
 	asyncCall(t, catalog, `{"action":"stop","id":"`+id+`"}`)

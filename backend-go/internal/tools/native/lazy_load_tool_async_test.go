@@ -20,7 +20,7 @@ var (
 	lazyCrawlSpec  = extension.AsyncSpec{Kind: "ext_crawl", IDPrefix: "xc_", Noun: "Crawl", LabelPrefix: "crawl: ", DefaultBlockMs: 60_000}
 )
 
-const lazyAsyncSchema = `{"type":"object","properties":{"query":{"type":"string"},"queued":{"type":"boolean"},"wait_ms":{"type":"integer"},"block_ms":{"type":"integer"}},"required":["query"],"additionalProperties":false}`
+const lazyAsyncSchema = `{"type":"object","properties":{"query":{"type":"string"},"queued":{"type":"boolean"},"wait_ms":{"type":"integer"}},"required":["query"],"additionalProperties":false}`
 
 // asyncLoadFixture is a catalog of load_tool, the async tool and lazy tools gated by one set: two
 // extension tools that start async handles (ext_search, ext_crawl), a synchronous extension tool
@@ -247,7 +247,7 @@ func TestLazyExtensionAsyncToolIsListedDescribedAndRefusedDirectly(t *testing.T)
 		t.Fatalf("list lacks the async extension tools:\n%s", list)
 	}
 	described, _ := f.runLoad(t, `{"names":["ext_search"]}`, lazyOwner)
-	if !strings.Contains(described, "ext_search") || !strings.Contains(described, "wait_ms") || !strings.Contains(described, "block_ms") {
+	if !strings.Contains(described, "ext_search") || !strings.Contains(described, "wait_ms") || strings.Contains(described, "block_ms") {
 		t.Fatalf("describe lacks the tool and its wait arguments:\n%s", described)
 	}
 	direct, meta := f.call(t, "ext_search", `{"query":"x"}`, lazyOwner)
@@ -309,14 +309,19 @@ func TestLazyExtensionAsyncRunThatFinishesInTimeReturnsItsResult(t *testing.T) {
 	}
 }
 
-// block_ms is the alias of wait_ms that the tool's own catalog normalizes: it reaches the tool
-// through load_tool, so the call returns the handle at once instead of waiting the tool's default.
-func TestLazyExtensionAsyncRunNormalizesBlockMs(t *testing.T) {
+// wait_ms given as a decimal string is read by the tool's own catalog normalizer: it reaches the
+// tool through load_tool, so the call returns the handle at once instead of waiting the tool's
+// default. block_ms, the removed old name, is no alias: the tool's schema refuses it.
+func TestLazyExtensionAsyncRunNormalizesWaitMsAndRefusesBlockMs(t *testing.T) {
 	f := newAsyncLoadFixture(t)
 	begun := time.Now()
-	out, meta := f.runLoad(t, `{"run":"ext_search","arguments":{"query":"aliased","block_ms":0}}`, lazyOwner)
+	out, meta := f.runLoad(t, `{"run":"ext_search","arguments":{"query":"normalized","wait_ms":"0"}}`, lazyOwner)
 	if meta.State != "running" || !strings.HasPrefix(meta.Ref, "xs_") || time.Since(begun) > 10*time.Second {
-		t.Fatalf("block_ms 0 = %q meta %+v after %v", out, meta, time.Since(begun))
+		t.Fatalf("wait_ms \"0\" = %q meta %+v after %v", out, meta, time.Since(begun))
+	}
+	out, meta = f.runLoad(t, `{"run":"ext_search","arguments":{"query":"aliased","block_ms":0}}`, lazyOwner)
+	if meta.State == "running" || meta.Ref != "" || !strings.Contains(out, "block_ms") {
+		t.Fatalf("block_ms 0 must be refused by the schema, got %q meta %+v", out, meta)
 	}
 }
 
@@ -358,7 +363,7 @@ func TestLazyExtensionAsyncBatchMixesAsyncSyncAndMCPItems(t *testing.T) {
 		lazyItem("ext_search", `{"query":"fast"}`),
 		lazyItem("peek", `{}`),
 		lazyItem("mcp:docs:lookup", `{}`),
-		lazyItem("ext_crawl", `{"query":"pages","block_ms":0}`),
+		lazyItem("ext_crawl", `{"query":"pages","wait_ms":0}`),
 		lazyItem("ext_search", `{"query":"slow","wait_ms":0}`),
 	), execution)
 	for _, want := range []string{"== 1 ext_search", "result for fast", "== 2 peek", "peeked", "== 3 mcp:docs:lookup", "found", "== 4 ext_crawl", "== 5 ext_search"} {

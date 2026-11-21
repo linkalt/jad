@@ -46,7 +46,7 @@ func TestRunLineageIsCarriedDownAndRecordedOnHandles(t *testing.T) {
 			seen[request.Execution.ProcessOwner] = RunLineageOf(ctx)
 			mu.Unlock()
 			if request.Task == "chain" {
-				leafIDs <- runIDOf(t, childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
+				leafIDs <- runIDOf(t, childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","wait_ms":0}`))
 			}
 			<-ctx.Done()
 			return SubagentResult{}, ctx.Err()
@@ -60,8 +60,8 @@ func TestRunLineageIsCarriedDownAndRecordedOnHandles(t *testing.T) {
 		},
 	})
 	under := WithRunLineage(context.Background(), []string{"demo\x00dev/coder", "profile_run_7"})
-	boss := runIDOf(t, subagentCallWith(t, under, catalog, `{"task":"chain","agent":"boss","block_ms":0}`))
-	outside := runIDOf(t, subagentCall(t, catalog, `{"task":"alone","agent":"boss","block_ms":0}`))
+	boss := runIDOf(t, subagentCallWith(t, under, catalog, `{"task":"chain","agent":"boss","wait_ms":0}`))
+	outside := runIDOf(t, subagentCall(t, catalog, `{"task":"alone","agent":"boss","wait_ms":0}`))
 	leaf := <-leafIDs
 	eventually(t, "every run to have started", func() bool {
 		mu.Lock()
@@ -201,9 +201,9 @@ func TestStopCascadeIsToldOfStoppedRunsOnly(t *testing.T) {
 		calls = append(calls, told{key, reason})
 		mu.Unlock()
 	})
-	stopped := runIDOf(t, subagentCall(t, catalog, `{"task":"stop me","agent":"explore","block_ms":0}`))
-	done := runIDOf(t, subagentCall(t, catalog, `{"task":"finish","agent":"explore","block_ms":0}`))
-	timedOut := runIDOf(t, subagentCall(t, catalog, `{"task":"late","agent":"slow","block_ms":0}`))
+	stopped := runIDOf(t, subagentCall(t, catalog, `{"task":"stop me","agent":"explore","wait_ms":0}`))
+	done := runIDOf(t, subagentCall(t, catalog, `{"task":"finish","agent":"explore","wait_ms":0}`))
+	timedOut := runIDOf(t, subagentCall(t, catalog, `{"task":"late","agent":"slow","wait_ms":0}`))
 	eventually(t, "the slow run to time out", func() bool { return manager.byID(timedOut).view().state == subagentRunTimedOut })
 	if out := asyncCall(t, catalog, `{"action":"stop","id":"`+stopped+`"}`); out == "" {
 		t.Fatal("no stop result")
@@ -225,8 +225,8 @@ func TestExecAndProfileMessageHandlesRecordTheCallsLineage(t *testing.T) {
 	under := WithRunLineage(context.Background(), []string{"demo\x00dev/coder", "profile_run_3"})
 
 	f := newExecAsyncFixture(t)
-	execID := execRunIDV2(t, f.runCtx(under, t, "s1", `{"code":"sleep 30","block_ms":0}`))
-	plain := execRunIDV2(t, f.run(t, "s1", `{"code":"sleep 30","block_ms":0}`))
+	execID := execRunIDV2(t, f.runCtx(under, t, "s1", `{"code":"sleep 30","wait_ms":0}`))
+	plain := execRunIDV2(t, f.run(t, "s1", `{"code":"sleep 30","wait_ms":0}`))
 	if n := f.host.Manager().CancelLineage(keyIs("profile_run_3"), "caller_stopped"); n != 1 {
 		t.Fatalf("the key reached %d exec handles, want 1", n)
 	}
@@ -241,7 +241,7 @@ func TestExecAndProfileMessageHandlesRecordTheCallsLineage(t *testing.T) {
 	p := newProfileMessageHandleFixture(t, nil, nil)
 	execution := sessionCaller
 	execution.CallID = "call"
-	out, err := execToolText(p.message, under, map[string]any{"profile": "reviewer", "message": "check it", "block_ms": json.Number("0")}, execution)
+	out, err := execToolText(p.message, under, map[string]any{"profile": "reviewer", "message": "check it", "wait_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,13 +274,13 @@ func TestLineageCancelRacesWithStartsAndEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := catalogWithAsync(t, host, parent, tool)
-	outside := runIDOf(t, subagentCall(t, catalog, `{"task":"outside","block_ms":0}`))
+	outside := runIDOf(t, subagentCall(t, catalog, `{"task":"outside","wait_ms":0}`))
 	under := WithRunLineage(context.Background(), []string{"profile_run_9"})
 	var starts sync.WaitGroup
 	for range 8 {
 		starts.Go(func() {
 			for range 4 {
-				subagentCallWith(t, under, catalog, `{"task":"under","block_ms":0}`)
+				subagentCallWith(t, under, catalog, `{"task":"under","wait_ms":0}`)
 			}
 		})
 	}
@@ -334,7 +334,7 @@ func TestRemoteSubagentHandleRecordsTheCallsLineage(t *testing.T) {
 	execution := remoteCaller
 	execution.CallID = "call"
 	under := WithRunLineage(context.Background(), []string{"demo\x00dev/coder", "profile_run_4"})
-	out, err := execToolText(f.tool, under, map[string]any{"task": "find the answer", "agent": remoteAgent, "block_ms": json.Number("0")}, execution)
+	out, err := execToolText(f.tool, under, map[string]any{"task": "find the answer", "agent": remoteAgent, "wait_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

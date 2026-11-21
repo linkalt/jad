@@ -130,7 +130,7 @@ func TestIsolatedRunsCallerKeepsTheCallersWorkspace(t *testing.T) {
 	settings.StorageDir = t.TempDir()
 	launcher := &fakeLauncher{run: child.run}
 	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
-	worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"fix it","block_ms":3000}`)
+	worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"fix it","wait_ms":3000}`)
 	execution := <-child.executions
 	caller := lastRequest(t, launcher).Caller
 	if execution.WorkspaceRoot == repo || execution.WorkspaceOrigin != repo {

@@ -107,19 +107,19 @@ func newLineageChain(t *testing.T, options lineageOptions) *lineageChain {
 		case output:
 			return ""
 		case model == "model-small" && options.coderMessages:
-			return layoutCall("call-pm", "profile_message", map[string]any{"profile": options.target, "message": "please review", "block_ms": 0})
+			return layoutCall("call-pm", "profile_message", map[string]any{"profile": options.target, "message": "please review", "wait_ms": 0})
 		case model == "model-small" && strings.Contains(last, "ask the reviewer"):
 			return layoutCall("call-pm", "profile_message", map[string]any{"profile": options.target, "message": "please review"})
 		case model == "model-small":
 			arguments := map[string]any{"agent": "explore", "task": "ask the reviewer"}
 			if options.coderStopsExplore {
-				arguments["block_ms"] = 0
+				arguments["wait_ms"] = 0
 			}
 			return layoutCall("call-sub", "subagent", arguments)
 		case strings.Contains(last, "work alone"):
-			return layoutCall("call-own", "subagent", map[string]any{"agent": "finder", "task": "watch the logs", "block_ms": 0})
+			return layoutCall("call-own", "subagent", map[string]any{"agent": "finder", "task": "watch the logs", "wait_ms": 0})
 		default:
-			return layoutCall("call-rsub", "subagent", map[string]any{"agent": "finder", "task": "look around", "block_ms": 0})
+			return layoutCall("call-rsub", "subagent", map[string]any{"agent": "finder", "task": "look around", "wait_ms": 0})
 		}
 	}
 	return c

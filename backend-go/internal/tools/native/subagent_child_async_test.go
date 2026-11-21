@@ -39,7 +39,7 @@ func TestChildGetsAsyncOnlyWhenItsToolsListNamesIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			catalog := catalogWithAsync(t, host, withExecutors(t, readOnlyTool("read")), tool)
-			subagentCall(t, catalog, "{\"task\":\"x\",\"block_ms\":2000}")
+			subagentCall(t, catalog, "{\"task\":\"x\",\"wait_ms\":2000}")
 			if got := strings.Join(toolNames(launcher.requests[0].Tools), ","); got != tc.want {
 				t.Fatalf("child tools = %q, want %q", got, tc.want)
 			}
@@ -89,7 +89,7 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 
 	const parentKey = "sess|a"
 	parentExec := tools.ExecutionContext{CallID: "p", WorkspaceRoot: dir, SessionDir: dir, SessionKey: parentKey}
-	out, err := execToolText(process, context.Background(), map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}, parentExec)
+	out, err := execToolText(process, context.Background(), map[string]any{"lang": "bash", "code": "sleep 30", "wait_ms": json.Number("0")}, parentExec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +116,12 @@ func TestChildAsyncIsScopedToTheChildsOwnRun(t *testing.T) {
 			}
 			return result
 		}
-		ids.finished = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 0.3; exit 7", "block_ms": json.Number("50")}))
+		ids.finished = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 0.3; exit 7", "wait_ms": json.Number("50")}))
 		if got := call(async, map[string]any{"action": "wait", "wait_ms": json.Number("5000")}); !exitSevenPattern.MatchString(got) || !strings.Contains(got, ids.finished) {
 			fail("child wait did not give the exit code", got)
 		}
-		ids.stopped = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}))
-		ids.left = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "block_ms": json.Number("0")}))
+		ids.stopped = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "wait_ms": json.Number("0")}))
+		ids.left = execRunIDV2(t, call(process, map[string]any{"lang": "bash", "code": "sleep 30", "wait_ms": json.Number("0")}))
 		listed := call(async, map[string]any{"action": "list"})
 		if !strings.Contains(listed, ids.stopped) || !strings.Contains(listed, ids.left) || strings.Contains(listed, parentProcess) {
 			fail("child list must hold its own handles only", listed)

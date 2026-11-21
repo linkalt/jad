@@ -192,7 +192,7 @@ func TestProfileMessageModelChoiceSamplesOnlyForItsOwnRunAndItsChildren(t *testi
 	script.holds["bg"] = make(chan struct{})
 	release := sync.OnceFunc(func() { close(script.holds["bg"]) })
 	t.Cleanup(release)
-	script.then["look"] = layoutCall("call-sub", "subagent", map[string]any{"agent": "finder", "task": "go-bg", "block_ms": 0})
+	script.then["look"] = layoutCall("call-sub", "subagent", map[string]any{"agent": "finder", "task": "go-bg", "wait_ms": 0})
 	f.script = script.answer
 	ownRun := func(key string) {
 		t.Helper()

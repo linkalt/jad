@@ -261,24 +261,17 @@ func RunAsyncInCall(ctx context.Context, req AsyncRequest) tools.Result {
 	return req.Run(ctx, NewAsyncReporter(nil)).Result
 }
 
-// WaitArgument is the wait a start call asked for: wait_ms, or for a call that was not
-// normalized (NormalizeAsyncWaitArguments) block_ms. Nil when neither is a safe integer.
+// WaitArgument is the wait a start call asked for: wait_ms. Nil when it is not a safe integer.
 func WaitArgument(arguments map[string]any) *int64 {
-	key := "wait_ms"
-	if _, has := arguments[key]; !has {
-		key = "block_ms"
-	}
-	if value, ok := tools.SafeInteger(arguments[key]); ok {
+	if value, ok := tools.SafeInteger(arguments["wait_ms"]); ok {
 		return &value
 	}
 	return nil
 }
 
-// NormalizeAsyncWaitArguments folds block_ms, the old name of a start tool's wait, into wait_ms
-// and reads it as an integer of at least 0, on a copy of arguments.
+// NormalizeAsyncWaitArguments reads wait_ms as an integer of at least 0, on a copy of arguments.
 func NormalizeAsyncWaitArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
-	tools.NormalizeAliasKey(normalized, "wait_ms", "block_ms")
 	tools.NormalizeIntMin(normalized, "wait_ms", 0)
 	return normalized
 }

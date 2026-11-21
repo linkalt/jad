@@ -105,7 +105,7 @@ func BenchmarkSubagentDetachedWake(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		arguments := tool.NormalizeArguments(map[string]any{"task": "x", "block_ms": int64(0)})
+		arguments := tool.NormalizeArguments(map[string]any{"task": "x", "wait_ms": int64(0)})
 		out, err := execToolText(tool, context.Background(), arguments, exec)
 		if err != nil || subagentRunIDPattern.FindString(out) == "" {
 			b.Fatalf("no run id in %s (err %v)", out, err)

@@ -125,7 +125,7 @@ func TestAsyncUnknownHandleListsOnlyTheSessionsHandles(t *testing.T) {
 	if out := asyncCallAs(t, first, "alpha", `{"action":"status","id":"sub_00000000"}`); !strings.Contains(out, "unknown_handle") {
 		t.Errorf("an unknown id:\n%s", out)
 	}
-	id := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"x","block_ms":5}`))
+	id := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"x","wait_ms":5}`))
 	if other := asyncCallAs(t, second, "beta", `{"action":"list"}`); strings.Contains(other, id) {
 		t.Errorf("another session was offered the run id:\n%s", other)
 	}

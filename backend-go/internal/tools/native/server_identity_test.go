@@ -31,8 +31,8 @@ func subagentCallAs(t *testing.T, catalog *tools.Catalog, sessionKey, arguments 
 
 // sharedManagerCatalogs builds two tools over one manager, as two sessions that share a
 // storage directory get.
-// Every caller starts runs with a block_ms of a few milliseconds that must expire into a
-// handle, so the host has the explicit-block_ms floor off.
+// Every caller starts runs with a wait_ms of a few milliseconds that must expire into a
+// handle, so the host has the explicit-wait_ms floor off.
 func sharedManagerCatalogs(t *testing.T, launcher SubagentLauncher) (*tools.Catalog, *tools.Catalog, *SubagentManager) {
 	t.Helper()
 	manager := NewSubagentManager()
@@ -55,7 +55,7 @@ func TestSubagentRunBelongsToTheSessionThatStartedIt(t *testing.T) {
 	var cancelled atomic.Int64
 	first, second, _ := sharedManagerCatalogs(t, blockedLauncher(release, &cancelled))
 
-	id := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"x","block_ms":5}`))
+	id := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"x","wait_ms":5}`))
 
 	for name, arguments := range map[string]string{
 		"status": `{"action":"status","id":"` + id + `"}`,
@@ -85,8 +85,8 @@ func TestSubagentCancelOwnerStopsOnlyThatSessionsActiveRuns(t *testing.T) {
 	var cancelled atomic.Int64
 	first, _, manager := sharedManagerCatalogs(t, blockedLauncher(release, &cancelled))
 
-	mine := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"one","block_ms":5}`))
-	other := runIDOf(t, subagentCallAs(t, first, "beta", `{"task":"two","block_ms":5}`))
+	mine := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"one","wait_ms":5}`))
+	other := runIDOf(t, subagentCallAs(t, first, "beta", `{"task":"two","wait_ms":5}`))
 
 	if got := manager.CancelOwner("alpha"); got != 1 {
 		t.Fatalf("CancelOwner(alpha) = %d, want 1", got)
@@ -130,8 +130,8 @@ func TestSubagentCancelOwnerReachesAQueuedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := catalogWithAsync(t, host, parent, tool)
-	subagentCallAs(t, catalog, "alpha", `{"task":"holds the slot","block_ms":5}`)
-	queued := runIDOf(t, subagentCallAs(t, catalog, "alpha", `{"task":"waits","block_ms":5}`))
+	subagentCallAs(t, catalog, "alpha", `{"task":"holds the slot","wait_ms":5}`)
+	queued := runIDOf(t, subagentCallAs(t, catalog, "alpha", `{"task":"waits","wait_ms":5}`))
 	if out := asyncCallAs(t, catalog, "alpha", `{"action":"status","id":"`+queued+`"}`); !strings.Contains(out, "queued") {
 		t.Fatalf("second run is not queued:\n%s", out)
 	}
@@ -151,8 +151,8 @@ func TestSubagentStateContextListsOnlyTheSessionsRunsInTheAllowedStates(t *testi
 	release := make(chan struct{})
 	first, _, manager := sharedManagerCatalogs(t, blockedLauncher(release, nil))
 
-	running := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"still going","block_ms":5}`))
-	subagentCallAs(t, first, "beta", `{"task":"belongs to beta","block_ms":5}`)
+	running := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"still going","wait_ms":5}`))
+	subagentCallAs(t, first, "beta", `{"task":"belongs to beta","wait_ms":5}`)
 	close(release)
 	// Both are done now.
 	eventually(t, "the running run to finish", func() bool {
@@ -187,7 +187,7 @@ func TestSubagentStateContextSortsNewestFirstAndLimits(t *testing.T) {
 	manager.now = newSteppedClock().now
 	var ids []string
 	for _, task := range []string{"one", "two", "three"} {
-		ids = append(ids, runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"`+task+`","block_ms":2}`)))
+		ids = append(ids, runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"`+task+`","wait_ms":2}`)))
 	}
 	// Max concurrent is 2, so the third is queued; both states are listed.
 	settings := sessionfs.NativeSubagentStateContextSettings{States: []string{"queued", "running"}, Limit: 2}

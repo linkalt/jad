@@ -134,7 +134,7 @@ func TestResumeRefusesARunThatIsNotFinished(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := catalogWithAsync(t, host, parent, tool)
-	out := subagentCallAs(t, catalog, testSessionKey, `{"task":"slow","block_ms":5}`)
+	out := subagentCallAs(t, catalog, testSessionKey, `{"task":"slow","wait_ms":5}`)
 	id := runIDOf(t, out)
 	if state := manager.byID(id).view().state; state != subagentRunRunning {
 		t.Fatalf("source state = %q, want running", state)
@@ -212,7 +212,7 @@ func TestResumeRefusesALostRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := catalogWithAsync(t, host, parent, firstTool)
-	id := runIDOf(t, subagentCallAs(t, first, testSessionKey, `{"task":"slow","block_ms":5}`))
+	id := runIDOf(t, subagentCallAs(t, first, testSessionKey, `{"task":"slow","wait_ms":5}`))
 	// The server dies here: the manifest still says running. The restart reads it as lost.
 	catalog, _ := persistedCatalogV2(t, root, &fakeLauncher{}, 10)
 	got := resumeCall(t, catalog, testSessionKey, `{"resume":"`+id+`","task":"more"}`)
@@ -259,7 +259,7 @@ func TestResumedRunIsAnAsyncHandleAndWaitStatusStopWorkOnIt(t *testing.T) {
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	// The source has ended; only the resumed run is held until its handle is in hand.
 	open := holdUntilHandle(t, launcher)
-	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","block_ms":0}`)
+	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","wait_ms":0}`)
 	resumed := runIDOf(t, out)
 	open()
 	if v2HeadOf(t, out)["resumed_from"] != source {
@@ -366,7 +366,7 @@ func TestResumedLocalRunAsyncWaitNamesItsSourceAndConfigNote(t *testing.T) {
 	manager.byID(source).config = "an older definition"
 	// The source has ended; only the resumed run is held until its handle is in hand.
 	open := holdUntilHandle(t, launcher)
-	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","block_ms":0}`)
+	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","wait_ms":0}`)
 	resumed := runIDOf(t, out)
 	open()
 	waited := asyncWait(t, catalog)

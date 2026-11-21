@@ -43,7 +43,7 @@ func blockedLauncher(release chan struct{}, cancelled *atomic.Int64) *fakeLaunch
 }
 
 // holdUntilHandle makes every run of launcher wait before it starts its work, until the returned
-// open is called or the run's context ends. A call with block_ms 0 hands off a handle only when
+// open is called or the run's context ends. A call with wait_ms 0 hands off a handle only when
 // its run has not ended by the time the call looks, so a test that needs the run id calls open
 // once the handle is in hand. open may be called any number of times; it also runs when the test
 // ends, so a failing test leaves no run held. The launcher must have a run func, and holdUntilHandle
@@ -84,7 +84,7 @@ func TestSubagentSlowChildReturnsARunIdAndKeepsRunning(t *testing.T) {
 	catalog, _ := buildShortBlockSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, &cancelled), readOnlyTool("read"))
 
 	started := time.Now()
-	output, meta := subagentCallMeta(t, catalog, `{"task":"slow search","block_ms":30}`)
+	output, meta := subagentCallMeta(t, catalog, `{"task":"slow search","wait_ms":30}`)
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("a 30 ms block took %v", elapsed)
 	}
@@ -113,7 +113,7 @@ func TestSubagentAsyncWaitNeverStartsASecondChild(t *testing.T) {
 	release := make(chan struct{})
 	launcher := blockedLauncher(release, nil)
 	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":10}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":10}`))
 	for range 3 {
 		asyncCall(t, catalog, `{"action":"status","id":"`+id+`"}`)
 	}
@@ -141,9 +141,9 @@ func TestSubagentZeroBlockDetachesAtOnce(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil), readOnlyTool("read"))
-	output, meta := subagentCallMeta(t, catalog, `{"task":"x","block_ms":0}`)
+	output, meta := subagentCallMeta(t, catalog, `{"task":"x","wait_ms":0}`)
 	if !strings.HasPrefix(output, `{"run":"sub_`) || meta.State != subagentRunRunning {
-		t.Fatalf("block_ms 0 did not return a run id:\n%s", output)
+		t.Fatalf("wait_ms 0 did not return a run id:\n%s", output)
 	}
 }
 
@@ -154,7 +154,7 @@ func TestSubagentBlockIsClampedToTheAsyncCap(t *testing.T) {
 	config.DefaultBlockMs, config.MaxBlockMs = 10, 40
 	f := newSubagentAsyncFixtureV2(t, config, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
 	started := time.Now()
-	output := f.start(t, "s1", map[string]any{"task": "x", "block_ms": int64(3600000)})
+	output := f.start(t, "s1", map[string]any{"task": "x", "wait_ms": int64(3600000)})
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("an hour-long block was not clamped to 40 ms: %v", elapsed)
 	}
@@ -168,7 +168,7 @@ func TestSubagentAsyncStopCancelsADetachedChild(t *testing.T) {
 	defer close(release)
 	var cancelled atomic.Int64
 	catalog, _ := buildShortBlockSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, &cancelled), readOnlyTool("read"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":10}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":10}`))
 
 	// v2 does not echo the id in a stop result; the head names the state.
 	output := asyncCall(t, catalog, `{"action":"stop","id":"`+id+`"}`)
@@ -188,7 +188,7 @@ func TestSubagentTimeoutAfterDetachingIsSignalledAsTimedOut(t *testing.T) {
 	agent := agentNamed("slow")
 	agent.TimeoutMS = 60
 	catalog, _ := buildShortBlockSubagentCatalog(t, subagentSettings(agent), blockedLauncher(make(chan struct{}), nil), readOnlyTool("read"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":5}`))
 	output := asyncWait(t, catalog)
 	for _, want := range []string{id, "timed_out"} {
 		if !strings.Contains(output, want) {
@@ -209,7 +209,7 @@ func TestSubagentCancellingTheStartCallDoesNotStopTheRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := tool.ExecuteResult(ctx, map[string]any{"task": "x", "block_ms": int64(5000)}, tools.ExecutionContext{CallID: "c", SessionKey: testSessionKey})
+		_, err := tool.ExecuteResult(ctx, map[string]any{"task": "x", "wait_ms": int64(5000)}, tools.ExecutionContext{CallID: "c", SessionKey: testSessionKey})
 		done <- err
 	}()
 	eventually(t, "the child to start", func() bool { return launcher.count() == 1 })
@@ -266,7 +266,7 @@ func TestSubagentRemovedArgumentsAreRejected(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	slow, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil), readOnlyTool("read"))
-	if out, meta := subagentCallMeta(t, slow, `{"task":"x","block_ms":-5}`); !strings.HasPrefix(out, `{"run":"sub_`) || meta.State != subagentRunRunning {
+	if out, meta := subagentCallMeta(t, slow, `{"task":"x","wait_ms":-5}`); !strings.HasPrefix(out, `{"run":"sub_`) || meta.State != subagentRunRunning {
 		t.Errorf("negative block:\n%s", out)
 	}
 }
@@ -279,9 +279,9 @@ func TestSubagentRefusesARunWhenTheQueueIsFull(t *testing.T) {
 	settings.MaxQueued = 1
 	catalog, _ := buildSubagentCatalogV2(t, settings, blockedLauncher(release, nil), readOnlyTool("read"))
 
-	first, firstMeta := subagentCallMeta(t, catalog, `{"task":"a","block_ms":0}`)
-	second, secondMeta := subagentCallMeta(t, catalog, `{"task":"b","block_ms":0}`)
-	third, thirdMeta := subagentCallMeta(t, catalog, `{"task":"c","block_ms":0}`)
+	first, firstMeta := subagentCallMeta(t, catalog, `{"task":"a","wait_ms":0}`)
+	second, secondMeta := subagentCallMeta(t, catalog, `{"task":"b","wait_ms":0}`)
+	third, thirdMeta := subagentCallMeta(t, catalog, `{"task":"c","wait_ms":0}`)
 	if !strings.HasPrefix(first, `{"run":"sub_`) || strings.Contains(first, `"state"`) || firstMeta.State != subagentRunRunning {
 		t.Errorf("first run:\n%s", first)
 	}
@@ -301,8 +301,8 @@ func TestSubagentQueuedRunStartsWhenASlotFrees(t *testing.T) {
 	settings := subagentSettings(agentNamed("explore"))
 	settings.MaxConcurrent = 1
 	catalog, _ := buildSubagentCatalog(t, settings, blockedLauncher(release, nil), readOnlyTool("read"))
-	subagentCall(t, catalog, `{"task":"a","block_ms":0}`)
-	queued := runIDOf(t, subagentCall(t, catalog, `{"task":"b","block_ms":0}`))
+	subagentCall(t, catalog, `{"task":"a","wait_ms":0}`)
+	queued := runIDOf(t, subagentCall(t, catalog, `{"task":"b","wait_ms":0}`))
 	if out := asyncCall(t, catalog, `{"action":"status","id":"`+queued+`"}`); !strings.Contains(out, "queued") {
 		t.Errorf("the waiting run is not queued:\n%s", out)
 	}
@@ -331,10 +331,10 @@ func TestSubagentCountsRunningChildrenAcrossToolsSharingAManager(t *testing.T) {
 		}
 		calls[index] = catalogWithAsync(t, host, parent, tool)
 	}
-	if out, meta := subagentCallMeta(t, calls[0], `{"task":"a","block_ms":0}`); meta.State != subagentRunRunning {
+	if out, meta := subagentCallMeta(t, calls[0], `{"task":"a","wait_ms":0}`); meta.State != subagentRunRunning {
 		t.Fatalf("first:\n%s", out)
 	}
-	if out := subagentCall(t, calls[1], `{"task":"b","block_ms":0}`); !strings.HasPrefix(out, `{"error":"subagent_busy"`) {
+	if out := subagentCall(t, calls[1], `{"task":"b","wait_ms":0}`); !strings.HasPrefix(out, `{"error":"subagent_busy"`) {
 		t.Fatalf("a second request did not see the first request's child:\n%s", out)
 	}
 }
@@ -359,7 +359,7 @@ func TestSubagentKeepsOnlyTheNewestFinishedRuns(t *testing.T) {
 	catalog := catalogWithAsync(t, host, parent, tool)
 	var ids []string
 	for range 4 {
-		ids = append(ids, runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`)))
+		ids = append(ids, runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":0}`)))
 		proceed <- struct{}{}
 		waitUntilListed(t, catalog, ids[len(ids)-1], "done")
 	}
@@ -387,7 +387,7 @@ func TestSubagentNeverDropsARunThatIsStillGoing(t *testing.T) {
 	catalog, _ := buildSubagentCatalog(t, settings, blockedLauncher(release, nil), readOnlyTool("read"))
 	var ids []string
 	for range 4 {
-		ids = append(ids, runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`)))
+		ids = append(ids, runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":0}`)))
 	}
 	for _, id := range ids {
 		if out := asyncCall(t, catalog, `{"action":"status","id":"`+id+`"}`); strings.Contains(out, "unknown_handle") {
@@ -400,7 +400,7 @@ func TestSubagentAsyncListShowsTheRunsWithTheirState(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil), readOnlyTool("read"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"find the retry delay in the provider","block_ms":0}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"find the retry delay in the provider","wait_ms":0}`))
 	list := asyncCall(t, catalog, `{"action":"list"}`)
 	for _, want := range []string{id, "subagent", "running", "find the retry delay in the provider"} {
 		if !strings.Contains(list, want) {
@@ -417,7 +417,7 @@ func TestSubagentTheHandleKeepsOnlyAShortTaskLabel(t *testing.T) {
 	defer close(release)
 	catalog, _ := buildSubagentCatalog(t, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil), readOnlyTool("read"))
 	long := strings.Repeat("secret-detail ", 50)
-	subagentCall(t, catalog, `{"task":"`+long+`","block_ms":0}`)
+	subagentCall(t, catalog, `{"task":"`+long+`","wait_ms":0}`)
 	list := asyncCall(t, catalog, `{"action":"list"}`)
 	if strings.Contains(list, long) || !strings.Contains(list, "explore: secret-detail") {
 		t.Fatalf("the handle holds the whole task:\n%s", list)
@@ -432,7 +432,7 @@ func TestSubagentCutsALateAnswerToTheResultLimit(t *testing.T) {
 		return SubagentResult{Text: long, Rounds: 1}, nil
 	}}
 	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), launcher, readOnlyTool("read"))
-	runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`))
+	runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":0}`))
 	close(proceed)
 	out := asyncWait(t, catalog)
 	if !strings.Contains(out, " done [cut]\n") {
@@ -463,7 +463,7 @@ func TestSubagentManagerCloseStopsDetachedChildrenAndWaitsForThem(t *testing.T) 
 		t.Fatal(err)
 	}
 	catalog := catalogWithAsync(t, host, parent, tool)
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":0}`))
 
 	if err := manager.Close(); err != nil {
 		t.Fatal(err)

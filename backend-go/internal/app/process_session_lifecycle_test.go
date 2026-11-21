@@ -88,13 +88,13 @@ type handle struct {
 	pid int
 }
 
-// start runs code under exec with block_ms 0, so it becomes a handle; the program writes
+// start runs code under exec with wait_ms 0, so it becomes a handle; the program writes
 // its pid first and then becomes the command (exec), so the pid is the command's.
 func (p processHandleFixture) start(t *testing.T, sessionKey, command string) handle {
 	t.Helper()
 	pidFile := filepath.Join(p.storage, fmt.Sprintf("pid-%d", time.Now().UnixNano()))
 	code := fmt.Sprintf("echo $$ > %q; exec bash -c %q", pidFile, command)
-	arguments := p.exec.NormalizeArguments(map[string]any{"code": code, "block_ms": json.Number("0")})
+	arguments := p.exec.NormalizeArguments(map[string]any{"code": code, "wait_ms": json.Number("0")})
 	execution := tools.ExecutionContext{CallID: "c", WorkspaceRoot: p.f.cwd, SessionDir: p.storage, SessionKey: sessionKey}
 	res, err := p.exec.ExecuteResult(context.Background(), arguments, execution)
 	if err != nil {

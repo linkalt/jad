@@ -40,27 +40,6 @@ var subagentInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-// The PreP3 forms below are verbatim, frozen copies of the model and sandbox lines and of the
-// schema subagent had before the P3 rewrite (block_ms as the wait argument). A tool
-// definition file copied from that version still loads (see requireOptionalPropertiesDefinition).
-const subagentModelPropertyPreP3 = `
-    "model":{"type":"string","description":"Model ID for this run, optionally with @<effort>: one of the models listed below. Omit to use the agent's model, or the session's model default when the agent names none."},`
-
-const subagentSandboxPropertyPreP3 = `
-    "sandbox":{"type":"string","description":"Sandbox template for this run: one of the sandboxes listed below. Omit to use the agent's own sandbox, or the session's when the agent names none. A template can only narrow what the run may read, write and reach; one that would widen it is refused."},`
-
-var subagentInputSchemaPreP3 = json.RawMessage(`{
-  "type":"object",
-  "properties":{
-    "task":{"type":"string","minLength":1,"description":"Self-contained instructions. The agent sees nothing of this conversation. Omit to list the agents."},
-    "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},` + subagentModelPropertyPreP3 + subagentSandboxPropertyPreP3 + `
-    "tags":{"type":"array","items":{"type":"string"},"description":"Task labels: trimmed, lowercased, blanks removed and deduplicated. On resume, omit to inherit; an array replaces tags, and [] clears them."},
-    "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue from its transcript. The new run is a copy: the old run is not changed, and the result names it as resumed_from."},
-    "block_ms":{"type":"integer","minimum":0,"description":"Most time this call blocks for the answer; 0 returns a run id at once. Clamped to the async policy. An agent marked [can change files; runs to its end] ignores it and runs to its end."}
-  },
-  "additionalProperties":false
-}`)
-
 const subagentDescription = "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends."
 
 // subagentExample is shown to the model when its arguments are rejected.
@@ -1205,7 +1184,6 @@ func normalizeSubagentArguments(arguments map[string]any) map[string]any {
 			arguments[key] = trimmed
 		}
 	}
-	tools.NormalizeAliasKey(arguments, "wait_ms", "block_ms")
 	tools.NormalizeIntMin(arguments, "wait_ms", 0)
 	return arguments
 }

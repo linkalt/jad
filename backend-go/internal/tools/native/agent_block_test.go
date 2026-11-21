@@ -13,8 +13,8 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// TestAgentBlockUsesTheToolsOwnDefault: a call without block_ms waits the tool's
-// default_block_ms (zero: the async default_block_ms), within max_block_ms; block_ms wins. A
+// TestAgentBlockUsesTheToolsOwnDefault: a call without wait_ms waits the tool's
+// default_block_ms (zero: the async default_block_ms), within max_block_ms; wait_ms wins. A
 // call that later calls of its response wait behind takes the async default_block_ms instead.
 func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 	config := asyncmgr.DefaultConfig() // default_block_ms 10 s, max_block_ms 120 s
@@ -27,11 +27,11 @@ func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 		"tool default":              {map[string]any{}, 90_000, false, 90 * time.Second},
 		"zero is async default":     {map[string]any{}, 0, false, 10 * time.Second},
 		"clamped to the cap":        {map[string]any{}, 600_000, false, 120 * time.Second},
-		"short block_ms is floored": {map[string]any{"block_ms": json.Number("250")}, 90_000, false, 10 * time.Second},
-		"block_ms wins":             {map[string]any{"block_ms": json.Number("30000")}, 90_000, false, 30 * time.Second},
-		"block_ms zero is a run":    {map[string]any{"block_ms": json.Number("0")}, 90_000, false, 0},
+		"short wait_ms is floored":  {map[string]any{"wait_ms": json.Number("250")}, 90_000, false, 10 * time.Second},
+		"wait_ms wins":              {map[string]any{"wait_ms": json.Number("30000")}, 90_000, false, 30 * time.Second},
+		"wait_ms zero is a run":     {map[string]any{"wait_ms": json.Number("0")}, 90_000, false, 0},
 		"held batch: async default": {map[string]any{}, 90_000, true, 10 * time.Second},
-		"held batch: block_ms wins": {map[string]any{"block_ms": json.Number("90000")}, 90_000, true, 90 * time.Second},
+		"held batch: wait_ms wins":  {map[string]any{"wait_ms": json.Number("90000")}, 90_000, true, 90 * time.Second},
 	} {
 		if got := agentBlock(config, tc.arguments, tc.toolDefault, tc.batchWaiting); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
@@ -39,15 +39,15 @@ func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 	}
 	floored := config
 	floored.MinBlockMs = 5_000
-	floored.DefaultBlockMs = 2_000 // below the floor: an omitted block_ms must not be raised to it
+	floored.DefaultBlockMs = 2_000 // below the floor: an omitted wait_ms must not be raised to it
 	for name, tc := range map[string]struct {
 		arguments    map[string]any
 		toolDefault  int64
 		batchWaiting bool
 		want         time.Duration
 	}{
-		"floor raises a request":   {map[string]any{"block_ms": json.Number("250")}, 90_000, false, 5 * time.Second},
-		"floor keeps zero":         {map[string]any{"block_ms": json.Number("0")}, 90_000, false, 0},
+		"floor raises a request":   {map[string]any{"wait_ms": json.Number("250")}, 90_000, false, 5 * time.Second},
+		"floor keeps zero":         {map[string]any{"wait_ms": json.Number("0")}, 90_000, false, 0},
 		"floor skips tool default": {map[string]any{}, 1_000, false, time.Second},
 		"floor skips held batch":   {map[string]any{}, 90_000, true, 2 * time.Second},
 		"floor skips async dflt":   {map[string]any{}, 0, false, 2 * time.Second},
@@ -71,7 +71,7 @@ func TestAgentBlockUsesTheToolsOwnDefault(t *testing.T) {
 }
 
 // TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock: through the tool, a call that sends no
-// block_ms returns a run id after the agent tool's default_block_ms, not the async default.
+// wait_ms returns a run id after the agent tool's default_block_ms, not the async default.
 func TestSubagentCallWithoutBlockMsWaitsItsDefaultBlock(t *testing.T) {
 	dir := t.TempDir()
 	host, err := NewAsyncHost(filepath.Join(dir, ".async"), asyncmgr.DefaultConfig(), nil)

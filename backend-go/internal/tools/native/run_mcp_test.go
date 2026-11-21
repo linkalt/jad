@@ -146,7 +146,7 @@ func TestIsolatedRunStartsItsMCPServersInItsWorktree(t *testing.T) {
 	settings.StorageDir = t.TempDir()
 	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load)
 
-	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","block_ms":3000}`)
+	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","wait_ms":3000}`)
 	if len(loader.requests) != 1 {
 		t.Fatalf("the loader was asked %d times, want once\n%s", len(loader.requests), out)
 	}
@@ -181,7 +181,7 @@ func TestIsolatedRunEndsWhenItsMCPServersDoNotStart(t *testing.T) {
 	settings.StorageDir = t.TempDir()
 	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load)
 
-	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","block_ms":3000}`)
+	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","wait_ms":3000}`)
 	if !strings.Contains(out, "subagent_failed") || !strings.Contains(out, "the run's MCP servers could not be started: MCP server zvec failed to start") {
 		t.Fatalf("result:\n%s", out)
 	}
@@ -219,7 +219,7 @@ func TestRunsThatNeedNoServersOfTheirOwnStartNone(t *testing.T) {
 	settings.StorageDir = t.TempDir()
 	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load)
 	for _, agent := range []string{"inplace", "noservers"} {
-		worktreeCall(t, catalog, repo, `{"agent":"`+agent+`","task":"x","block_ms":3000}`)
+		worktreeCall(t, catalog, repo, `{"agent":"`+agent+`","task":"x","wait_ms":3000}`)
 	}
 	if loads, _ := loader.counts(); loads != 0 {
 		t.Fatalf("%d starts for runs that need none", loads)
@@ -233,7 +233,7 @@ func TestRunsThatNeedNoServersOfTheirOwnStartNone(t *testing.T) {
 	// Without the loader the isolated agent runs on the session's servers, as before P6.
 	routes = nil
 	catalog = buildIsolatedWithMCP(t, settings, launcher, nil)
-	worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","block_ms":3000}`)
+	worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","wait_ms":3000}`)
 	if got := askRoute(t, routes[0], "zvec", "search"); got.covered {
 		t.Fatalf("without a loader the run's calls were covered: %+v", got)
 	}
@@ -260,9 +260,9 @@ func TestResumedIsolatedRunStartsFreshMCPServers(t *testing.T) {
 	settings := writeSettings(mcpAgent(isolatedAgent("fixer")))
 	settings.StorageDir = t.TempDir()
 	catalog := buildIsolatedWithMCP(t, settings, launcher, loader.load)
-	first := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"one","block_ms":3000}`)
+	first := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"one","wait_ms":3000}`)
 	run := runIDOf(t, first)
-	second := worktreeCall(t, catalog, repo, `{"resume":"`+run+`","task":"two","block_ms":3000}`)
+	second := worktreeCall(t, catalog, repo, `{"resume":"`+run+`","task":"two","wait_ms":3000}`)
 	if v2HeadOf(t, second)["resumed_from"] != run {
 		t.Fatalf("second result:\n%s", second)
 	}

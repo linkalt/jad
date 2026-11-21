@@ -58,7 +58,7 @@ func newToolSmithAsyncFixture(t *testing.T, shellScript string) toolSmithAsyncFi
 }
 
 // newShortBlockToolSmithFixture is the fixture over newShortBlockAsyncHost, for the tests whose
-// short positive block_ms must expire into a handle.
+// short positive wait_ms must expire into a handle.
 func newShortBlockToolSmithFixture(t *testing.T, shellScript string) toolSmithAsyncFixture {
 	t.Helper()
 	return newToolSmithAsyncFixtureOn(t, shellScript, newShortBlockAsyncHost(t))
@@ -188,7 +188,7 @@ func TestToolSmithSchemaHasNoListObject(t *testing.T) {
 
 func TestToolSmithRunWithinBlockMsReturnsTheResultAndConsumesTheSignal(t *testing.T) {
 	f := newToolSmithAsyncFixtureV2(t, `echo quick > "$EXEC_RESULT"`)
-	out := f.run(t, "s1", `{"code":"return 1;","block_ms":5000}`)
+	out := f.run(t, "s1", `{"code":"return 1;","wait_ms":5000}`)
 	if out != "{}\n[result]\nquick" {
 		t.Fatalf("result:\n%s", out)
 	}
@@ -206,7 +206,7 @@ func TestToolSmithEndToEndBlockMsHandleWaitOnceStopAndNoGoroutineLeak(t *testing
 	tmp := useOwnTempDir(t)
 	f := newShortBlockToolSmithFixtureV2(t, `sleep 1; echo slow-answer > "$EXEC_RESULT"`)
 	baseline := runtime.NumGoroutine()
-	started := f.run(t, "s1", `{"code":"return 1;","block_ms":50}`)
+	started := f.run(t, "s1", `{"code":"return 1;","wait_ms":50}`)
 	id := smithRunIDV2(t, started)
 	if !strings.HasPrefix(started, `{"run":"`+id+`"}`+"\n") || !strings.Contains(started, "running") {
 		t.Fatalf("expected a running handle:\n%s", started)
@@ -232,7 +232,7 @@ func TestToolSmithEndToEndBlockMsHandleWaitOnceStopAndNoGoroutineLeak(t *testing
 		t.Fatalf("the ref file %s: %q %v", entry.Ref, data, err)
 	}
 
-	second := smithRunIDV2(t, f.run(t, "s1", `{"code":"return 2;","block_ms":0}`))
+	second := smithRunIDV2(t, f.run(t, "s1", `{"code":"return 2;","wait_ms":0}`))
 	stop := f.callAsync(t, "s1", map[string]any{"action": "stop", "id": second})
 	if !strings.HasPrefix(stop, `{"state":"stopped"}`) {
 		t.Fatalf("stop = %s", stop)
@@ -250,7 +250,7 @@ func TestToolSmithRunSurvivesTheEndOfTheCallAndIsStoppedByTheOwnerFanOut(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan string, 1)
 	go func() {
-		out, _ := execToolText(f.smith, ctx, f.smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
+		out, _ := execToolText(f.smith, ctx, f.smith.NormalizeArguments(map[string]any{"code": "return 1;", "wait_ms": json.Number("0")}),
 			tools.ExecutionContext{CallID: "smith", WorkspaceRoot: f.root, SessionDir: f.root, SessionKey: "s1"})
 		done <- out
 	}()
@@ -281,7 +281,7 @@ func TestToolSmithRunWithoutAHostRunsToItsEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := execToolText(smith, context.Background(), smith.NormalizeArguments(map[string]any{"code": "return 1;", "block_ms": json.Number("0")}),
+	out, err := execToolText(smith, context.Background(), smith.NormalizeArguments(map[string]any{"code": "return 1;", "wait_ms": json.Number("0")}),
 		tools.ExecutionContext{CallID: "smith", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 	if err != nil || out != "{}\n[result]\nblocked-result" {
 		t.Fatalf("a session without the async tool must run to its end: %s %v", out, err)
@@ -323,7 +323,7 @@ func TestToolSmithAsyncRunPanicFailsTheHandleNotTheServer(t *testing.T) {
 
 func TestToolSmithRunTimeoutAndFailureStates(t *testing.T) {
 	f := newToolSmithAsyncFixtureV2(t, `echo oops >&2; exit 3`)
-	id := smithRunIDV2(t, f.run(t, "s1", `{"code":"return 1;","block_ms":0}`))
+	id := smithRunIDV2(t, f.run(t, "s1", `{"code":"return 1;","wait_ms":0}`))
 	waited := f.callAsync(t, "s1", map[string]any{"action": "wait", "wait_ms": json.Number("10000")})
 	if !strings.Contains(waited, "== "+id+" done (3)") || strings.Contains(waited, "== "+id+" done\n") {
 		t.Fatalf("a non-zero exit must not be ok:\n%s", waited)
@@ -342,7 +342,7 @@ func TestToolSmithRunIDsAreNotAcceptedAsPathsForDetail(t *testing.T) {
 
 func TestToolSmithSummariesSayScriptAndNoReturnMeansNoResultBlock(t *testing.T) {
 	f := newToolSmithAsyncFixtureV2(t, `echo printed`)
-	out, meta := f.runMeta(t, "s1", `{"code":"console.log(1);","block_ms":5000}`)
+	out, meta := f.runMeta(t, "s1", `{"code":"console.log(1);","wait_ms":5000}`)
 	// The summary is UI-only meta in v2; the model text has no summary line.
 	if !strings.HasPrefix(meta.Summary, "Script completed in ") || strings.Contains(meta.Summary, "Command") || !meta.OK {
 		t.Fatalf("summary wording: %+v\n%s", meta, out)
@@ -351,7 +351,7 @@ func TestToolSmithSummariesSayScriptAndNoReturnMeansNoResultBlock(t *testing.T) 
 		t.Fatalf("a body without a return value must show only its output:\n%s", out)
 	}
 	failing := newToolSmithAsyncFixtureV2(t, `exit 3`)
-	out, meta = failing.runMeta(t, "s1", `{"code":"return 1;","block_ms":5000}`)
+	out, meta = failing.runMeta(t, "s1", `{"code":"return 1;","wait_ms":5000}`)
 	if meta.Summary != "Script exited with 3" || meta.OK || !strings.HasPrefix(out, `{"exit":3}`) {
 		t.Fatalf("failure wording: %+v\n%s", meta, out)
 	}

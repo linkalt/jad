@@ -107,7 +107,7 @@ func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
 		catalog, manager := releaseFixture(t, settings, blockedLauncher(release, nil))
-		id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`))
+		id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":0}`))
 		if liveTreeRuns(manager) != 1 {
 			t.Fatalf("a running run counts %d runs, want 1", liveTreeRuns(manager))
 		}
@@ -119,8 +119,8 @@ func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
 		one.MaxConcurrent, one.MaxQueued = 1, 2
 		release := make(chan struct{})
 		catalog, manager := releaseFixture(t, one, blockedLauncher(release, nil))
-		runIDOf(t, subagentCall(t, catalog, `{"task":"first","block_ms":0}`))
-		queued := runIDOf(t, subagentCall(t, catalog, `{"task":"second","block_ms":0}`))
+		runIDOf(t, subagentCall(t, catalog, `{"task":"first","wait_ms":0}`))
+		queued := runIDOf(t, subagentCall(t, catalog, `{"task":"second","wait_ms":0}`))
 		if liveTreeRuns(manager) != 2 {
 			t.Fatalf("a running and a queued run count %d runs, want 2", liveTreeRuns(manager))
 		}
@@ -138,14 +138,14 @@ func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
 	t.Run("closed between the handle and the run", func(t *testing.T) {
 		catalog, manager := releaseFixture(t, settings, answer)
 		manager.afterBegin = func(string) { _ = manager.Close() }
-		if out := subagentCall(t, catalog, `{"task":"x","block_ms":0}`); !strings.Contains(out, "subagent_unavailable") {
+		if out := subagentCall(t, catalog, `{"task":"x","wait_ms":0}`); !strings.Contains(out, "subagent_unavailable") {
 			t.Fatalf("output:\n%s", out)
 		}
 		awaitNoLiveTreeRuns(t, manager, "closed between the handle and the run")
 	})
 	t.Run("manager closed while running", func(t *testing.T) {
 		catalog, manager := releaseFixture(t, settings, blockedLauncher(make(chan struct{}), nil))
-		runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`))
+		runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":0}`))
 		_ = manager.Close()
 		awaitNoLiveTreeRuns(t, manager, "manager closed while running")
 	})
@@ -154,8 +154,8 @@ func TestEveryLocalRunEndGivesBackItsRunCapPlaces(t *testing.T) {
 		one.MaxConcurrent, one.MaxQueued = 1, 0
 		release := make(chan struct{})
 		catalog, manager := releaseFixture(t, one, blockedLauncher(release, nil))
-		runIDOf(t, subagentCall(t, catalog, `{"task":"first","block_ms":0}`))
-		if out := subagentCall(t, catalog, `{"task":"second","block_ms":0}`); !strings.Contains(out, "subagent_busy") {
+		runIDOf(t, subagentCall(t, catalog, `{"task":"first","wait_ms":0}`))
+		if out := subagentCall(t, catalog, `{"task":"second","wait_ms":0}`); !strings.Contains(out, "subagent_busy") {
 			t.Fatalf("output:\n%s", out)
 		}
 		if got := liveTreeRuns(manager); got != 1 {

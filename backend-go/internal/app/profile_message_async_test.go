@@ -103,7 +103,7 @@ func (p *pmFixture) callerCtx(t *testing.T, profile string) context.Context {
 func (p *pmFixture) sendAs(t *testing.T, ctx context.Context, execution tools.ExecutionContext, text string) string {
 	t.Helper()
 	execution.CallID = "call"
-	res, err := p.message.ExecuteResult(ctx, map[string]any{"profile": "review/reviewer", "message": text, "block_ms": json.Number("0")}, execution)
+	res, err := p.message.ExecuteResult(ctx, map[string]any{"profile": "review/reviewer", "message": text, "wait_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestProfileMessageFromANestedChildIsOwnedByTheChildAndKeepsTheChainGuard(t 
 	}
 	// The child acts as the session's profile: it cannot message that profile back.
 	cycle := p.message
-	res, err := cycle.ExecuteResult(ctx, map[string]any{"profile": "dev/coder", "message": "hi", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "c", SessionKey: p.owner, ProcessOwner: "sub_00000001", ProcessAsync: true, AgentDepth: 1})
+	res, err := cycle.ExecuteResult(ctx, map[string]any{"profile": "dev/coder", "message": "hi", "wait_ms": json.Number("0")}, tools.ExecutionContext{CallID: "c", SessionKey: p.owner, ProcessOwner: "sub_00000001", ProcessAsync: true, AgentDepth: 1})
 	out = ""
 	if err == nil {
 		out, err = tools.Render(res)
@@ -429,7 +429,7 @@ func TestProfileMessageConcurrentArrivalsQueueInOrderWithoutARace(t *testing.T) 
 func (p *pmFixture) sendTo(t *testing.T, ctx context.Context, execution tools.ExecutionContext, profile, text string, blockMs int) string {
 	t.Helper()
 	execution.CallID = "call"
-	res, err := p.message.ExecuteResult(ctx, map[string]any{"profile": profile, "message": text, "block_ms": json.Number(fmt.Sprint(blockMs))}, execution)
+	res, err := p.message.ExecuteResult(ctx, map[string]any{"profile": profile, "message": text, "wait_ms": json.Number(fmt.Sprint(blockMs))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

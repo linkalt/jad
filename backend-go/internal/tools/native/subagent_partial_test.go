@@ -36,7 +36,7 @@ func TestSubagentTimeoutSignalCarriesThePartialTextAndTheTranscript(t *testing.T
 	agent := agentNamed("slow")
 	agent.TimeoutMS = 60
 	catalog, host := shortBlockV2Catalog(t, subagentSettings(agent), cutOffLauncher("found two files so far", "/tmp/kids/call-1"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":5}`))
 
 	output := asyncWait(t, catalog)
 	if !strings.Contains(output, "== "+id+" timed_out") || !strings.Contains(output, "found two files so far") {
@@ -51,7 +51,7 @@ func TestSubagentTimeoutSignalCarriesThePartialTextAndTheTranscript(t *testing.T
 
 func TestSubagentStopSignalCarriesThePartialTextAndTheTranscript(t *testing.T) {
 	catalog, host := shortBlockV2Catalog(t, subagentSettings(agentNamed("explore")), cutOffLauncher("half a list", "/tmp/kids/call-2"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":5}`))
 	output := asyncCall(t, catalog, `{"action":"stop","id":"`+id+`"}`)
 	if !strings.HasPrefix(output, `{"state":"stopped"`) {
 		t.Errorf("stop result:\n%s", output)
@@ -66,7 +66,7 @@ func TestSubagentCutOffWithoutTextStillNamesTheTranscript(t *testing.T) {
 	agent := agentNamed("slow")
 	agent.TimeoutMS = 60
 	catalog, host := shortBlockV2Catalog(t, subagentSettings(agent), cutOffLauncher("", "/tmp/kids/call-3"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":5}`))
 
 	output := asyncWait(t, catalog)
 	if !strings.Contains(output, "== "+id+" timed_out") {
@@ -87,7 +87,7 @@ func TestSubagentPartialTextIsCutToTheSummaryLimit(t *testing.T) {
 	settings := subagentSettings(agent)
 	settings.ResultMaxBytes = 10
 	catalog, host := shortBlockV2Catalog(t, settings, cutOffLauncher(strings.Repeat("x", 100), "/tmp/kids/call-4"))
-	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":5}`))
+	id := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":5}`))
 
 	output := asyncWait(t, catalog)
 	if !strings.Contains(output, "== "+id+" timed_out [cut]") || strings.Contains(output, strings.Repeat("x", 11)) {

@@ -121,7 +121,7 @@ func TestIsolatedAgentWorksInAWorktreeAndReturnsABranch(t *testing.T) {
 	settings.StorageDir = t.TempDir()
 	catalog, _ := buildSubagentCatalogV2(t, settings, &fakeLauncher{run: child.run}, readOnlyTool("read"), writeTool("exec"))
 
-	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"fix it","block_ms":3000}`)
+	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"fix it","wait_ms":3000}`)
 	execution := <-child.executions
 	if execution.WorkspaceOrigin != repo || !strings.Contains(execution.WorkspaceRoot, filepath.Join(".git", "jad-worktrees", "sub_")) {
 		t.Fatalf("child root %q, origin %q", execution.WorkspaceRoot, execution.WorkspaceOrigin)
@@ -188,7 +188,7 @@ func TestIsolatedRunThatChangesNothingLeavesNoBranch(t *testing.T) {
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
 	catalog, _ := buildSubagentCatalogV2(t, settings, &fakeLauncher{run: child.run}, readOnlyTool("read"), writeTool("exec"))
-	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"look","block_ms":3000}`)
+	out := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"look","wait_ms":3000}`)
 	<-child.executions
 	// A run that changed nothing has no worktree key in v2: its worktree and branch were removed.
 	if head := v2HeadOf(t, out); len(head) != 1 || head["run"] == nil {
@@ -209,7 +209,7 @@ func TestIsolatedRunOutsideARepositoryFails(t *testing.T) {
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
 	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
-	out := worktreeCall(t, catalog, t.TempDir(), `{"agent":"fixer","task":"x","block_ms":3000}`)
+	out := worktreeCall(t, catalog, t.TempDir(), `{"agent":"fixer","task":"x","wait_ms":3000}`)
 	if !strings.Contains(out, "subagent_failed") || !strings.Contains(out, "not inside a git repository") || len(launcher.requests) != 0 {
 		t.Fatalf("result (launches %d):\n%s", len(launcher.requests), out)
 	}
@@ -235,11 +235,11 @@ func TestIsolatedResumeStartsFromTheRunsBranch(t *testing.T) {
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
 	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
-	first := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"one","block_ms":3000}`)
+	first := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"one","wait_ms":3000}`)
 	<-child.executions
 	run := runIDOf(t, first)
 	child.files = map[string]string{"b.txt": "second\n"}
-	second := worktreeCall(t, catalog, repo, `{"resume":"`+run+`","task":"two","block_ms":3000}`)
+	second := worktreeCall(t, catalog, repo, `{"resume":"`+run+`","task":"two","wait_ms":3000}`)
 	<-child.executions
 	if seen != "first\n" {
 		t.Fatalf("the resumed run saw a.txt = %q, want the first run's change\n%s", seen, second)
@@ -289,7 +289,7 @@ func TestIsolatedRunIsAHandleAndItsWaitNamesTheBranch(t *testing.T) {
 	settings := writeSettings(isolatedAgent("fixer"))
 	settings.StorageDir = t.TempDir()
 	catalog, _ := buildSubagentCatalogV2(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
-	started := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"later","block_ms":0}`)
+	started := worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"later","wait_ms":0}`)
 	if !strings.HasPrefix(started, `{"run":"sub_`) || !strings.Contains(started, "running") {
 		t.Fatalf("start:\n%s", started)
 	}
@@ -333,11 +333,11 @@ func TestIsolatedAgentReadsHowGitWorks(t *testing.T) {
 	settings := writeSettings(isolatedAgent("fixer"), writerAgent("plain", "read", "exec"))
 	settings.StorageDir = t.TempDir()
 	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
-	worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","block_ms":3000}`)
+	worktreeCall(t, catalog, repo, `{"agent":"fixer","task":"x","wait_ms":3000}`)
 	if !<-registered {
 		t.Fatal("the running isolated run's git folders are not registered")
 	}
-	worktreeCall(t, catalog, repo, `{"agent":"plain","task":"x","block_ms":3000}`)
+	worktreeCall(t, catalog, repo, `{"agent":"plain","task":"x","wait_ms":3000}`)
 	<-registered
 	if got := childDescriptionOf(t, launcher, "fixer", execToolID); !strings.HasSuffix(got, isolationDescription) {
 		t.Fatalf("isolated exec description = %q", got)
@@ -414,7 +414,7 @@ func TestIsolatedAgentStartsFromTheWorkingState(t *testing.T) {
 	settings.StorageDir = t.TempDir()
 	catalog, _ := buildSubagentCatalog(t, settings, launcher, readOnlyTool("read"), writeTool("exec"))
 	for agent, want := range map[string]string{"working": "dirty\n", "head": "a\n"} {
-		worktreeCall(t, catalog, repo, `{"agent":"`+agent+`","task":"x","block_ms":3000}`)
+		worktreeCall(t, catalog, repo, `{"agent":"`+agent+`","task":"x","wait_ms":3000}`)
 		if got := <-seen; got != want {
 			t.Errorf("%s saw a.txt = %q, want %q", agent, got, want)
 		}

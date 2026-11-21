@@ -83,7 +83,7 @@ func buildSubagentCatalog(t *testing.T, settings sessionfs.NativeSubagentSetting
 }
 
 // buildShortBlockSubagentCatalog is buildSubagentCatalog over newShortBlockAsyncHost, for the
-// calls whose short positive block_ms must expire into a handle.
+// calls whose short positive wait_ms must expire into a handle.
 func buildShortBlockSubagentCatalog(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, parent ...tools.Tool) (*tools.Catalog, tools.Tool) {
 	t.Helper()
 	return buildSubagentCatalogOn(t, newShortBlockAsyncHost(t), settings, launcher, parent...)
@@ -105,14 +105,14 @@ func buildSubagentCatalogOn(t *testing.T, host *AsyncHost, settings sessionfs.Na
 const testSessionKey = "test"
 
 // newTestAsyncHost is a host over the production async default, min_block_ms included: a
-// short positive block_ms is raised to it. Tests that need such a block to expire into a
+// short positive wait_ms is raised to it. Tests that need such a block to expire into a
 // handle use newShortBlockAsyncHost.
 func newTestAsyncHost(t *testing.T) *AsyncHost {
 	t.Helper()
 	return newAsyncHostOver(t, asyncmgr.DefaultConfig())
 }
 
-// newShortBlockAsyncHost is newTestAsyncHost with the explicit-block_ms floor off.
+// newShortBlockAsyncHost is newTestAsyncHost with the explicit-wait_ms floor off.
 func newShortBlockAsyncHost(t *testing.T) *AsyncHost {
 	t.Helper()
 	return newAsyncHostOver(t, shortBlockConfig())

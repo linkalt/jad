@@ -14,10 +14,10 @@ import (
 	"jad/backend-go/internal/tools/extension"
 )
 
-// Step S13-1 (D24, §11): the schemas and the task description of exec, task, profile_message and
-// subagent are frozen as they were before the P3 rewrite, a definition file copied from that
-// version still loads, and the {{key}} tokens of a definition are replaced by the session's values
-// as the second phase of a catalog build.
+// Step S13-1 (D24, §11): the schema and the description of task are frozen as they were before the
+// P3 rewrite and a definition file copied from that version still loads; the exec, profile_message
+// and subagent schemas that took block_ms are no longer accepted (T-054). The {{key}} tokens of a
+// definition are replaced by the session's values as the second phase of a catalog build.
 
 // tweakedManifests copies the 20 sample manifests into a temp folder, letting tweak change each
 // tool (decoded) on the way, and returns the paths in allSampleManifestPaths order.
@@ -70,32 +70,15 @@ func builtDefinition(t *testing.T, catalog *tools.Catalog, name string) tools.De
 	return tools.Definition{}
 }
 
-// Since S13-2 the current exec, profile_message and subagent schemas carry the P3 descriptions, and
-// since S14-2 the task schema takes cursor for offset, so they differ from the frozen copies; task
-// keeps its pre-P3 description until S15. The copies are separate values, so editing a current
-// schema does not move them.
-func TestFrozenPreP3SchemasDifferFromTheCurrentOnes(t *testing.T) {
-	for name, pair := range map[string][2]json.RawMessage{
-		"exec":            {execInputSchemaPreP3, execInputSchema},
-		"profile_message": {profileMessageInputSchemaPreP3, profileMessageInputSchema},
-		"subagent":        {subagentInputSchemaPreP3, subagentInputSchema},
-		"task":            {taskInputSchemaPreP3, taskInputSchema},
-	} {
-		if same, err := sameJSON(pair[0], pair[1]); err != nil || same {
-			t.Errorf("%s: frozen pre-P3 schema still equals the current one (%v, %v)", name, same, err)
-		}
+// Since S14-2 the task schema takes cursor for offset, so it differs from the frozen copy; task
+// keeps its pre-P3 description until S15. The copy is a separate value, so editing the current
+// schema does not move it.
+func TestFrozenPreP3TaskSchemaDiffersFromTheCurrentOne(t *testing.T) {
+	if same, err := sameJSON(taskInputSchemaPreP3, taskInputSchema); err != nil || same {
+		t.Errorf("task: frozen pre-P3 schema still equals the current one (%v, %v)", same, err)
 	}
 	if taskDescriptionPreP3 == taskDescription {
 		t.Errorf("taskDescriptionPreP3 still equals the current description %q", taskDescription)
-	}
-	// The three older exec schemas derive from the frozen copy, not from the current schema.
-	for name, schema := range map[string]json.RawMessage{
-		"promise only": execInputSchemaPromiseOnly,
-		"ignorable":    execInputSchemaIgnorable,
-	} {
-		if !strings.Contains(string(schema), `"block_ms"`) {
-			t.Errorf("exec schema %s does not derive from the pre-P3 copy: %s", name, schema)
-		}
 	}
 }
 
@@ -111,15 +94,12 @@ func TestBuildCatalogAcceptsTheFrozenPreP3Manifests(t *testing.T) {
 		wantDesc  string
 		wantShown json.RawMessage
 	}{
-		{"exec", execToolID, execInputSchemaPreP3, "my exec", "my exec", execInputSchema},
 		{"task with the pre-P3 description", taskToolID, taskInputSchemaPreP3, taskDescriptionPreP3, taskDescription, taskInputSchema},
 		{"task with a custom description", taskToolID, taskInputSchemaPreP3, "Our own task text.", "Our own task text.", taskInputSchema},
-		{"profile_message full", profileMessageToolID, profileMessageInputSchemaPreP3, "my message", "my message", nil},
-		{"profile_message without sandbox", profileMessageToolID, optional(profileMessageInputSchemaPreP3, profileMessageModelPropertyPreP3, profileMessageSandboxPropertyPreP3, true, false), "my message", "my message", nil},
-		{"profile_message without model and sandbox", profileMessageToolID, optional(profileMessageInputSchemaPreP3, profileMessageModelPropertyPreP3, profileMessageSandboxPropertyPreP3, false, false), "my message", "my message", nil},
-		{"subagent full", subagentToolID, subagentInputSchemaPreP3, "my subagent", "my subagent", nil},
-		{"subagent without sandbox", subagentToolID, optional(subagentInputSchemaPreP3, subagentModelPropertyPreP3, subagentSandboxPropertyPreP3, true, false), "my subagent", "my subagent", nil},
-		{"subagent without model and sandbox", subagentToolID, optional(subagentInputSchemaPreP3, subagentModelPropertyPreP3, subagentSandboxPropertyPreP3, false, false), "my subagent", "my subagent", nil},
+		{"profile_message without sandbox", profileMessageToolID, optional(profileMessageInputSchema, profileMessageModelProperty, profileMessageSandboxProperty, true, false), "my message", "my message", nil},
+		{"profile_message without model and sandbox", profileMessageToolID, optional(profileMessageInputSchema, profileMessageModelProperty, profileMessageSandboxProperty, false, false), "my message", "my message", nil},
+		{"subagent without sandbox", subagentToolID, optional(subagentInputSchema, subagentModelProperty, subagentSandboxProperty, true, false), "my subagent", "my subagent", nil},
+		{"subagent without model and sandbox", subagentToolID, optional(subagentInputSchema, subagentModelProperty, subagentSandboxProperty, false, false), "my subagent", "my subagent", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths := tweakedManifests(t, func(tool map[string]any) {
@@ -156,6 +136,40 @@ func TestBuildCatalogAcceptsTheFrozenPreP3Manifests(t *testing.T) {
 				if (key == "max_wait_ms" || key == "timeout_ms") && !strings.Contains(string(shown.InputSchema), value+" ms") {
 					t.Errorf("%s = %s is not in the shown schema:\n%s", key, value, shown.InputSchema)
 				}
+			}
+		})
+	}
+}
+
+// A definition file whose schema takes block_ms, the removed old name of wait_ms, is refused like
+// any other changed schema: the message names the sample file to copy again.
+func TestBuildCatalogRefusesABlockMsManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		schema   json.RawMessage
+	}{
+		{"exec", execToolID, execInputSchema},
+		{"profile_message", profileMessageToolID, profileMessageInputSchema},
+		{"subagent", subagentToolID, subagentInputSchema},
+		{"tool_smith", toolSmithToolID, toolSmithInputSchema},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := json.RawMessage(strings.Replace(string(tc.schema), `"wait_ms"`, `"block_ms"`, 1))
+			if string(old) == string(tc.schema) {
+				t.Fatal("the current schema has no wait_ms to rename")
+			}
+			paths := tweakedManifests(t, func(tool map[string]any) {
+				if tool["id"] == tc.id {
+					tool["inputSchema"] = rawSchemaValue(t, old)
+				}
+			})
+			config := fullContractConfig(t)
+			config.ToolDefinitionPaths = paths
+			_, err := BuildCatalogWith(config, CatalogDeps{Messenger: &fakeMessenger{}})
+			var configError *sessionfs.ConfigError
+			want := "must be replaced with sample/tools/native/" + tc.name + ".json of this version"
+			if !errors.As(err, &configError) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("a block_ms %s manifest: err = %v, want it to contain %q", tc.name, err, want)
 			}
 		})
 	}
@@ -448,31 +462,33 @@ func TestDirectSubagentToolSubstitutesTheDefaultWait(t *testing.T) {
 	requireSubstitutedSubagentSchema(t, "nested", mcp.tool.nestedSelf().Definition.InputSchema, wait)
 }
 
-// The pre-P3 branch of requireOptionalPropertiesDefinition is told apart from the current one only
-// once the two schemas differ, so it is checked here with a frozen schema that does.
-func TestRequireOptionalPropertiesDefinitionAcceptsAFrozenSchemaThatDiffers(t *testing.T) {
+// requireOptionalPropertiesDefinition accepts the schema without sandbox and the schema without
+// model and sandbox, and refuses anything else; the schema that took block_ms is no longer known.
+func TestRequireOptionalPropertiesDefinitionAcceptsTheOlderForms(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "setting.json"}
-	frozen := json.RawMessage(strings.Replace(string(subagentInputSchema), "Self-contained instructions.", "Old instructions.", 1))
-	if same, err := sameJSON(frozen, subagentInputSchema); err != nil || same {
-		t.Fatalf("the test schema must differ from the current one (%v, %v)", same, err)
-	}
 	for name, properties := range map[string][]optionalProperty{
 		"full":                      {{subagentModelProperty, true}, {subagentSandboxProperty, true}},
 		"without sandbox":           {{subagentModelProperty, true}, {subagentSandboxProperty, false}},
 		"without model and sandbox": {{subagentModelProperty, false}, {subagentSandboxProperty, false}},
 	} {
-		file := tools.Definition{ID: subagentToolID, Source: "native", Name: "subagent", Description: "mine", InputSchema: optionalPropertiesSchema(frozen, properties)}
-		got, err := requireOptionalPropertiesDefinition(config, map[string]tools.Definition{subagentToolID: file}, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty, frozen, subagentModelProperty, subagentSandboxProperty)
+		file := tools.Definition{ID: subagentToolID, Source: "native", Name: "subagent", Description: "mine", InputSchema: optionalPropertiesSchema(subagentInputSchema, properties)}
+		got, err := requireOptionalPropertiesDefinition(config, map[string]tools.Definition{subagentToolID: file}, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if same, err := sameJSON(got.InputSchema, subagentInputSchema); err != nil || !same || got.Description != "mine" {
-			t.Fatalf("%s: the definition does not carry the current schema: %s", name, got.InputSchema)
+		if got.Description != "mine" {
+			t.Fatalf("%s: the definition lost its description: %q", name, got.Description)
 		}
 	}
-	other := tools.Definition{ID: subagentToolID, Source: "native", Name: "subagent", InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)}
-	_, err := requireOptionalPropertiesDefinition(config, map[string]tools.Definition{subagentToolID: other}, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty, frozen, subagentModelProperty, subagentSandboxProperty)
-	if err == nil || !strings.Contains(err.Error(), "sample/tools/native/subagent.json") {
-		t.Fatalf("an unrelated schema: %v", err)
+	renamed := json.RawMessage(strings.Replace(string(subagentInputSchema), `"wait_ms"`, `"block_ms"`, 1))
+	for name, schema := range map[string]json.RawMessage{
+		"block_ms":  renamed,
+		"unrelated": json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+	} {
+		other := tools.Definition{ID: subagentToolID, Source: "native", Name: "subagent", InputSchema: schema}
+		_, err := requireOptionalPropertiesDefinition(config, map[string]tools.Definition{subagentToolID: other}, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty)
+		if err == nil || !strings.Contains(err.Error(), "sample/tools/native/subagent.json") {
+			t.Fatalf("%s schema: %v", name, err)
+		}
 	}
 }

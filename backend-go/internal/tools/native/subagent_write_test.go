@@ -87,12 +87,12 @@ func TestSubagentCallMayChangeFilesOnlyForAnAgentThatCan(t *testing.T) {
 		arguments string
 		want      bool
 	}{
-		"writer starts a task":     {`{"agent":"fixer","task":"fix it"}`, true},
-		"reader starts a task":     {`{"agent":"reader","task":"look"}`, false},
-		"list the agents":          {`{}`, false},
-		"unknown agent":            {`{"agent":"nobody","task":"x"}`, false},
-		"blank task is the list":   {`{"agent":"fixer","task":"  "}`, false},
-		"writer, block_ms ignored": {`{"agent":"fixer","task":"fix","block_ms":0}`, true},
+		"writer starts a task":    {`{"agent":"fixer","task":"fix it"}`, true},
+		"reader starts a task":    {`{"agent":"reader","task":"look"}`, false},
+		"list the agents":         {`{}`, false},
+		"unknown agent":           {`{"agent":"nobody","task":"x"}`, false},
+		"blank task is the list":  {`{"agent":"fixer","task":"  "}`, false},
+		"writer, wait_ms ignored": {`{"agent":"fixer","task":"fix","wait_ms":0}`, true},
 	} {
 		call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "c", "name": "subagent", "arguments": tc.arguments})
 		if got := catalog.CallMayChangeFiles(call); got != tc.want {
@@ -122,10 +122,10 @@ func TestSubagentWriterIsNeverHandedOffAndBlockMSIsIgnored(t *testing.T) {
 	launcher := blockedLauncher(release, &cancelled)
 	catalog, _ := buildSubagentCatalogV2(t, writeSettings(writerAgent("fixer", "read", "exec")), launcher, readOnlyTool("read"), writeTool("exec"))
 	done := make(chan string, 1)
-	go func() { done <- subagentCall(t, catalog, `{"task":"fix","block_ms":0}`) }()
+	go func() { done <- subagentCall(t, catalog, `{"task":"fix","wait_ms":0}`) }()
 	select {
 	case out := <-done:
-		t.Fatalf("a writer was handed off with block_ms 0:\n%s", out)
+		t.Fatalf("a writer was handed off with wait_ms 0:\n%s", out)
 	case <-time.After(150 * time.Millisecond):
 	}
 	close(release)
@@ -144,7 +144,7 @@ func TestSubagentReaderIsStillHandedOffNextToWriters(t *testing.T) {
 	var cancelled atomic.Int64
 	catalog, _ := buildSubagentCatalogV2(t, writeSettings(writerAgent("reader", "read"), writerAgent("fixer", "read", "exec")), blockedLauncher(release, &cancelled), readOnlyTool("read"), writeTool("exec"))
 	defer close(release)
-	out, meta := subagentCallMeta(t, catalog, `{"agent":"reader","task":"look","block_ms":0}`)
+	out, meta := subagentCallMeta(t, catalog, `{"agent":"reader","task":"look","wait_ms":0}`)
 	if !strings.HasPrefix(out, `{"run":"sub_`) || meta.State != subagentRunRunning {
 		t.Fatalf("a read-only agent lost its handoff:\n%s", out)
 	}

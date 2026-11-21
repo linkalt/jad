@@ -86,11 +86,10 @@ func NewToolSmithTool(settings sessionfs.NativeToolSmithSettings, apiKeyEnv stri
 	}, nil
 }
 
-// normalizeToolSmithArguments takes block_ms as wait_ms (I3), reads wait_ms given as a decimal
-// string and raises a negative one to 0.
+// normalizeToolSmithArguments reads wait_ms given as a decimal string and raises a negative
+// one to 0.
 func normalizeToolSmithArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
-	tools.NormalizeAliasKey(normalized, "wait_ms", "block_ms")
 	tools.NormalizeIntMin(normalized, "wait_ms", 0)
 	return normalized
 }

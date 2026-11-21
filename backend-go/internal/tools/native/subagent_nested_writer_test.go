@@ -244,7 +244,7 @@ func TestWorktreeChoiceIsRefusedForAnMCPOnlyAgent(t *testing.T) {
 }
 
 // A remote on this machine can change the files the call's checkpoint and ordered slot cover, so a call
-// to it is never handed off: it waits for the remote run to end whatever block_ms says, and no handle
+// to it is never handed off: it waits for the remote run to end whatever wait_ms says, and no handle
 // outlives the call. A remote of another machine is handed off as it was.
 func TestRemoteOnThisHostIsNeverHandedOff(t *testing.T) {
 	f := newRemoteSubagentFixtureWith(t, func(peerURL string) map[string]string { return map[string]string{"near": peerURL} },
@@ -257,13 +257,13 @@ func TestRemoteOnThisHostIsNeverHandedOff(t *testing.T) {
 	}
 	replies := make(chan reply, 1)
 	go func() {
-		out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "edit", "agent": near, "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
+		out, err := execToolText(f.tool, context.Background(), map[string]any{"task": "edit", "agent": near, "wait_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
 		replies <- reply{out, err}
 	}()
 	run := f.peer.backend.run(t, 0)
 	select {
 	case got := <-replies:
-		t.Fatalf("a call to a remote on this machine returned while the remote still runs (block_ms 0):\n%s", got.out)
+		t.Fatalf("a call to a remote on this machine returned while the remote still runs (wait_ms 0):\n%s", got.out)
 	case <-time.After(400 * time.Millisecond):
 	}
 	if list := f.asyncCall(t, map[string]any{"action": "list"}); strings.Contains(list, "remote_subagent") {
@@ -295,7 +295,7 @@ func TestRemoteOnThisHostIsStoppedWithItsCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errs := make(chan error, 1)
 	go func() {
-		_, err := f.tool.ExecuteResult(ctx, map[string]any{"task": "edit", "agent": "remote:near/main/review/reviewer/explore", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
+		_, err := f.tool.ExecuteResult(ctx, map[string]any{"task": "edit", "agent": "remote:near/main/review/reviewer/explore", "wait_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
 		errs <- err
 	}()
 	run := f.peer.backend.run(t, 0)
@@ -314,7 +314,7 @@ func TestRemoteEntryEditedBetweenSchedulingAndStartIsRefused(t *testing.T) {
 	f := newRemoteSubagentFixtureWith(t, func(string) map[string]string { return map[string]string{"far": "http://192.0.2.7:8080"} },
 		func(s *sessionfs.NativeSubagentSettings) { s.Remotes = []string{"far"} })
 	far := "remote:far/main/review/reviewer/explore"
-	call := map[string]any{"task": "edit", "agent": far, "block_ms": json.Number("0")}
+	call := map[string]any{"task": "edit", "agent": far, "wait_ms": json.Number("0")}
 	if f.tool.MayChangeFiles(call) {
 		t.Fatal("a remote of another machine is scheduled as a reader")
 	}

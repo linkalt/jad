@@ -76,9 +76,9 @@ func TestALiveDescendantStartsChildrenAfterItsParentsNodeIsGone(t *testing.T) {
 			defer close(bossDone)
 			close(bossStarted)
 			<-parentGone
-			first = childCall(t, ctx, request, "subagent", `{"task":"g1","agent":"leaf","block_ms":0}`)
+			first = childCall(t, ctx, request, "subagent", `{"task":"g1","agent":"leaf","wait_ms":0}`)
 			snapshot = tree.Nodes()
-			second = childCall(t, ctx, request, "subagent", `{"task":"g2","agent":"leaf","block_ms":0}`)
+			second = childCall(t, ctx, request, "subagent", `{"task":"g2","agent":"leaf","wait_ms":0}`)
 			close(leafRelease)
 			return SubagentResult{Text: "boss"}, nil
 		},
@@ -99,7 +99,7 @@ func TestALiveDescendantStartsChildrenAfterItsParentsNodeIsGone(t *testing.T) {
 	}
 	execution := chainExecution(1)
 	execution.RunNode = target.ID()
-	if out := chainCall(t, catalog, execution, `{"task":"b","agent":"boss","block_ms":0}`); !strings.Contains(out, "sub_") {
+	if out := chainCall(t, catalog, execution, `{"task":"b","agent":"boss","wait_ms":0}`); !strings.Contains(out, "sub_") {
 		t.Fatalf("the target's background start: %s", out)
 	}
 	awaitSignal(t, bossStarted, "boss to start")
@@ -189,7 +189,7 @@ func TestAPanicInsideFinishOfABackgroundRunEndsItsHandleAndGivesEverythingBack(t
 			panic("finish exploded")
 		}
 	}
-	out, returned := callReturnsWithin(t, catalog, `{"task":"fix","block_ms":0}`, 2*time.Second)
+	out, returned := callReturnsWithin(t, catalog, `{"task":"fix","wait_ms":0}`, 2*time.Second)
 	if !returned {
 		close(release)
 		t.Fatal("the writer was not handed off")
@@ -220,7 +220,7 @@ func TestAPanicInsideFinishOfABackgroundRunEndsItsHandleAndGivesEverythingBack(t
 	}
 	// release is closed, so a second run would end at once: hold it until its handle is in hand.
 	open := holdUntilHandle(t, launcher)
-	second := runIDOf(t, subagentCall(t, catalog, `{"task":"again","block_ms":0}`))
+	second := runIDOf(t, subagentCall(t, catalog, `{"task":"again","wait_ms":0}`))
 	open()
 	if got := asyncWait(t, catalog); !strings.Contains(got, second) || !strings.Contains(got, "done") {
 		t.Fatalf("a handoff after the panic:\n%s", got)

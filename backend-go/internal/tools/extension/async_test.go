@@ -68,19 +68,23 @@ func TestWaitArgumentAndNormalize(t *testing.T) {
 	if got := WaitArgument(map[string]any{"wait_ms": json.Number("250")}); got == nil || *got != 250 {
 		t.Fatalf("wait_ms = %v", got)
 	}
-	if got := WaitArgument(map[string]any{"block_ms": float64(40)}); got == nil || *got != 40 {
-		t.Fatalf("block_ms fallback = %v", got)
+	// block_ms, the removed old name, is not read: it is no fallback for a missing or invalid wait_ms.
+	if got := WaitArgument(map[string]any{"block_ms": float64(40)}); got != nil {
+		t.Fatalf("block_ms must not be read as the wait: %v", *got)
 	}
 	if got := WaitArgument(map[string]any{"wait_ms": "x", "block_ms": 5}); got != nil {
 		t.Fatalf("an invalid wait_ms must not fall back to block_ms: %v", *got)
 	}
-	in := map[string]any{"block_ms": float64(-3), "query": "q"}
+	in := map[string]any{"wait_ms": float64(-3), "block_ms": float64(7), "query": "q"}
 	out := NormalizeAsyncWaitArguments(in)
-	if _, has := in["wait_ms"]; has {
+	if in["wait_ms"] != float64(-3) {
 		t.Fatal("input changed")
 	}
-	if out["wait_ms"] != json.Number("0") || out["block_ms"] != nil || out["query"] != "q" {
+	if out["wait_ms"] != json.Number("0") || out["block_ms"] != float64(7) || out["query"] != "q" {
 		t.Fatalf("normalized = %#v", out)
+	}
+	if only := NormalizeAsyncWaitArguments(map[string]any{"block_ms": float64(7)}); only["block_ms"] != float64(7) || only["wait_ms"] != nil {
+		t.Fatalf("block_ms must stay as sent, not become wait_ms: %#v", only)
 	}
 }
 

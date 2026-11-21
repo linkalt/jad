@@ -45,7 +45,7 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 		// The start call runs under a context that ends with the run, as a model turn does.
 		turn, endTurn := context.WithCancel(context.Background())
 		started := time.Now()
-		out, err := execToolText(tool, turn, map[string]any{"task": "long search", "block_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1"})
+		out, err := execToolText(tool, turn, map[string]any{"task": "long search", "wait_ms": int64(50)}, tools.ExecutionContext{CallID: "c1", SessionKey: "s1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +78,7 @@ func TestSubagentEndToEndHandleWaitStopAndNoLeak(t *testing.T) {
 		}
 
 		// Stop a second run through the async tool.
-		second := runIDOf(t, subagentCallAs(t, catalog, "s1", `{"task":"stop me","block_ms":0}`))
+		second := runIDOf(t, subagentCallAs(t, catalog, "s1", `{"task":"stop me","wait_ms":0}`))
 		stopped := asyncCallAs(t, catalog, "s1", `{"action":"stop","id":"`+second+`"}`)
 		if !strings.HasPrefix(stopped, `{"state":"stopped"`) {
 			t.Errorf("stop result:\n%s", stopped)

@@ -84,7 +84,7 @@ func NormalizeInt(args map[string]any, key string) {
 }
 
 // NormalizeIntMin is NormalizeInt that raises a value below minVal to minVal, for the soft
-// bounds (block_ms >= 0, limit >= 1).
+// bounds (wait_ms >= 0, limit >= 1).
 func NormalizeIntMin(args map[string]any, key string, minVal int64) {
 	value, ok := normalizedIntAt(args, key)
 	if !ok {

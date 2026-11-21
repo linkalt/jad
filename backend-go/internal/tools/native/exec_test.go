@@ -674,7 +674,7 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 		}
 		runAsync := func(code string) string {
 			out, err := execToolText(execTool, context.Background(), execTool.NormalizeArguments(map[string]any{
-				"code": code, "block_ms": json.Number("0"),
+				"code": code, "wait_ms": json.Number("0"),
 			}), tools.ExecutionContext{CallID: "exec", WorkspaceRoot: root, SessionDir: root, SessionKey: "s1"})
 			if err != nil {
 				t.Fatal(err)

@@ -170,8 +170,8 @@ func TestProfileMessageDelegatedWaitControlsEndToEnd(t *testing.T) {
 		t.Cleanup(func() { closeFinishOnce.Do(func() { close(allowExecFinish) }) })
 
 		bgArgs, _ := json.Marshal(map[string]any{
-			"code":     fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done", stopFile),
-			"block_ms": 0,
+			"code":    fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done", stopFile),
+			"wait_ms": 0,
 		})
 		bgCall, _ := json.Marshal(map[string]any{
 			"type": "function_call", "call_id": "call-exec-bg", "name": "exec", "arguments": string(bgArgs),
@@ -476,8 +476,8 @@ func TestProfileMessageDelegatedWaitControlsEndToEnd(t *testing.T) {
 			)
 			t.Cleanup(func() { sseAttachedOnce.Do(func() { close(sseAttached) }) })
 			bgArgs, _ := json.Marshal(map[string]any{
-				"code":     fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done", stopFile),
-				"block_ms": 0,
+				"code":    fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done", stopFile),
+				"wait_ms": 0,
 			})
 			bgCall, _ := json.Marshal(map[string]any{
 				"type": "function_call", "call_id": "call-exec-bg", "name": "exec", "arguments": string(bgArgs),

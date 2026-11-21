@@ -39,9 +39,9 @@ func TestBackgroundWriterCapIsTheOwnersAcrossManagers(t *testing.T) {
 		case output || model != "model-small":
 			return ""
 		case strings.Contains(last, "first"):
-			return layoutCall("call-a", "subagent", map[string]any{"agent": "explore", "task": "hold A", "block_ms": 0})
+			return layoutCall("call-a", "subagent", map[string]any{"agent": "explore", "task": "hold A", "wait_ms": 0})
 		case strings.Contains(last, "second"):
-			return layoutCall("call-b", "subagent", map[string]any{"agent": "explore", "task": "quick B", "block_ms": 0})
+			return layoutCall("call-b", "subagent", map[string]any{"agent": "explore", "task": "quick B", "wait_ms": 0})
 		default:
 			return ""
 		}

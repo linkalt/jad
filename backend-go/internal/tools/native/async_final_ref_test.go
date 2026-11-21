@@ -137,7 +137,7 @@ func TestSubagentFinalAnswerIsSavedWholeBehindRef(t *testing.T) {
 	settings.ResultMaxBytes = 1024
 	open := holdUntilHandle(t, launcher)
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
-	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
+	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "wait_ms": int64(0)}))
 	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
 	status, err := f.host.Manager().Status("s1", id)
@@ -160,7 +160,7 @@ func TestSubagentShortFinalAnswerIsNotCutAndHasNoTranscriptBeforeOne(t *testing.
 	}}
 	open := holdUntilHandle(t, launcher)
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), launcher)
-	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
+	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "wait_ms": int64(0)}))
 	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
 	status, err := f.host.Manager().Status("s1", id)
@@ -354,7 +354,7 @@ func TestLocalRunDoesNotKeepItsWholeAnswerInMemory(t *testing.T) {
 	settings.ResultMaxBytes = 1024
 	open := holdUntilHandle(t, launcher)
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), settings, launcher)
-	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "block_ms": int64(0)}))
+	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "look", "wait_ms": int64(0)}))
 	open()
 	waitForState(t, f.host, "s1", id, asyncmgr.StateDone)
 	if run := f.manager.byID(id); run == nil || run.full != "" {

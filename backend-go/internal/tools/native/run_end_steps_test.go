@@ -64,7 +64,7 @@ func newEndStepsFixture(t *testing.T) *endStepsFixture {
 	fixture.asyncWait = func() string { return asyncWait(t, catalog) }
 	fixture.handoff = func(t *testing.T) (string, bool) {
 		done := make(chan string, 1)
-		go func() { done <- subagentCallWith(t, under, catalog, `{"task":"two","block_ms":0}`) }()
+		go func() { done <- subagentCallWith(t, under, catalog, `{"task":"two","wait_ms":0}`) }()
 		select {
 		case out := <-done:
 			return out, true

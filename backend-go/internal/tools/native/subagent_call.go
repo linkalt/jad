@@ -409,14 +409,9 @@ func (s *subagentTool) blockFor(arguments map[string]any, execution tools.Execut
 	return agentBlock(s.async.Config(), arguments, s.settings.DefaultBlockMs, execution.BatchWaiting)
 }
 
-// waitArgument is the wait a start call asked for: wait_ms, or for a call that was not
-// normalized (I3 folds block_ms into wait_ms) block_ms. Nil when neither is a safe integer.
+// waitArgument is the wait a start call asked for: wait_ms. Nil when it is not a safe integer.
 func waitArgument(arguments map[string]any) *int64 {
-	key := "wait_ms"
-	if _, has := arguments[key]; !has {
-		key = "block_ms"
-	}
-	if value, ok := safeInteger(arguments[key]); ok {
+	if value, ok := safeInteger(arguments["wait_ms"]); ok {
 		return &value
 	}
 	return nil

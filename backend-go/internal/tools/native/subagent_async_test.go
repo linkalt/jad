@@ -86,7 +86,7 @@ func (f subagentAsyncFixture) startMeta(t *testing.T, owner string, arguments ma
 func TestSubagentRunIsAnAsyncHandleOwnedByTheSession(t *testing.T) {
 	release := make(chan struct{})
 	f := newSubagentAsyncFixtureV2(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
-	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "find the retry delay", "block_ms": int64(5)}))
+	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "find the retry delay", "wait_ms": int64(5)}))
 	entry, err := f.host.Manager().Status("s1", id)
 	if err != nil || entry.Kind != "subagent" || entry.State != asyncmgr.StateRunning || !strings.Contains(entry.Label, "explore") {
 		t.Fatalf("entry = %+v, err = %v", entry, err)
@@ -129,9 +129,9 @@ func TestSubagentAsyncStatesKeepTheirNameAndAreNotOK(t *testing.T) {
 	var detonate sync.Once
 	// Registered after the fixture's own cleanups, so it runs before them and frees a held child.
 	t.Cleanup(func() { detonate.Do(func() { close(explode) }) })
-	failed := runIDOf(t, f.start(t, "s1", map[string]any{"task": "boom", "block_ms": int64(0)}))
+	failed := runIDOf(t, f.start(t, "s1", map[string]any{"task": "boom", "wait_ms": int64(0)}))
 	detonate.Do(func() { close(explode) })
-	timedOut := runIDOf(t, f.start(t, "s1", map[string]any{"task": "slow", "block_ms": int64(0)}))
+	timedOut := runIDOf(t, f.start(t, "s1", map[string]any{"task": "slow", "wait_ms": int64(0)}))
 	// A signal is a v2 "== <id> <state>" block; the loop is bounded so a missing signal fails the
 	// test rather than hanging it.
 	got := map[string]string{}
@@ -165,7 +165,7 @@ func TestSubagentAsyncStatesKeepTheirNameAndAreNotOK(t *testing.T) {
 func TestSubagentAsyncStopIsNonBlockingAndEndsAsStopped(t *testing.T) {
 	var cancelled atomic.Int64
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(make(chan struct{}), &cancelled))
-	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "x", "block_ms": int64(0)}))
+	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "x", "wait_ms": int64(0)}))
 	started := time.Now()
 	if n := f.host.Manager().CancelOwner("s1", "user_stop"); n != 1 {
 		t.Fatalf("CancelOwner = %d", n)
@@ -185,7 +185,7 @@ func TestSubagentAsyncStopIsNonBlockingAndEndsAsStopped(t *testing.T) {
 func TestSubagentStopCountsAnAsyncRunOnce(t *testing.T) {
 	var cancelled atomic.Int64
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), blockedLauncher(make(chan struct{}), &cancelled))
-	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "x", "block_ms": int64(0)}))
+	id := runIDOf(t, f.start(t, "s1", map[string]any{"task": "x", "wait_ms": int64(0)}))
 	if n := f.manager.CancelUnmanagedOwner("s1", "user_stop"); n != 0 {
 		t.Fatalf("sub-agent manager counted a handle the async manager stops: %d", n)
 	}
@@ -206,8 +206,8 @@ func TestSubagentStartOverTheAsyncCapCreatesNoRun(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	f := newSubagentAsyncFixture(t, config, subagentSettings(agentNamed("explore")), blockedLauncher(release, nil))
-	f.start(t, "s1", map[string]any{"task": "first", "block_ms": int64(0)})
-	out := f.start(t, "s1", map[string]any{"task": "second", "block_ms": int64(0)})
+	f.start(t, "s1", map[string]any{"task": "first", "wait_ms": int64(0)})
+	out := f.start(t, "s1", map[string]any{"task": "second", "wait_ms": int64(0)})
 	if !strings.Contains(out, "async_capacity_reached") {
 		t.Fatalf("want a capacity error:\n%s", out)
 	}
@@ -245,7 +245,7 @@ func TestSubagentWriterIsNeverAHandle(t *testing.T) {
 
 func TestSubagentReportedInTheCallConsumesItsSignal(t *testing.T) {
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), subagentSettings(agentNamed("explore")), &fakeLauncher{})
-	out := f.start(t, "s1", map[string]any{"task": "quick", "block_ms": int64(5000)})
+	out := f.start(t, "s1", map[string]any{"task": "quick", "wait_ms": int64(5000)})
 	if !strings.Contains(out, "found it") {
 		t.Fatalf("out = %s", out)
 	}
@@ -272,7 +272,7 @@ func TestSubagentAsyncSummaryIsNotPushedPastTheResultLimit(t *testing.T) {
 }
 
 func TestSubagentBlockForWithoutAnAsyncHostIsZero(t *testing.T) {
-	if got := (&subagentTool{}).blockFor(map[string]any{"block_ms": int64(5)}, tools.ExecutionContext{}); got != 0 {
+	if got := (&subagentTool{}).blockFor(map[string]any{"wait_ms": int64(5)}, tools.ExecutionContext{}); got != 0 {
 		t.Fatalf("blockFor without a host = %v, want 0", got)
 	}
 }

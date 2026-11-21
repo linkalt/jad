@@ -44,19 +44,19 @@ func TestSubagentResultNamesTheChildTranscriptInEveryOutcome(t *testing.T) {
 		return SubagentResult{Text: "the answer", Rounds: 1}, nil
 	})
 	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), finished, readOnlyTool("read"))
-	out, meta := subagentCallMeta(t, catalog, `{"task":"x","block_ms":5000}`)
+	out, meta := subagentCallMeta(t, catalog, `{"task":"x","wait_ms":5000}`)
 	wantTranscriptMeta(t, "finished", out, meta.Transcript, want)
 
 	empty := transcriptReportingLauncher("/kids/call-1", func(context.Context) (SubagentResult, error) { return SubagentResult{}, nil })
 	catalog, _ = buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), empty, readOnlyTool("read"))
-	out, meta = subagentCallMeta(t, catalog, `{"task":"x","block_ms":5000}`)
+	out, meta = subagentCallMeta(t, catalog, `{"task":"x","wait_ms":5000}`)
 	wantTranscriptMeta(t, "empty", out, meta.Transcript, want)
 
 	failing := transcriptReportingLauncher("/kids/call-1", func(context.Context) (SubagentResult, error) {
 		return SubagentResult{}, errors.New("provider exploded")
 	})
 	catalog, _ = buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), failing, readOnlyTool("read"))
-	out, meta = subagentCallMeta(t, catalog, `{"task":"x","block_ms":5000}`)
+	out, meta = subagentCallMeta(t, catalog, `{"task":"x","wait_ms":5000}`)
 	wantTranscriptMeta(t, "failed", out, meta.Transcript, want)
 
 	release := make(chan struct{})
@@ -69,7 +69,7 @@ func TestSubagentResultNamesTheChildTranscriptInEveryOutcome(t *testing.T) {
 	})
 	host := newShortBlockAsyncHost(t)
 	catalog, _ = buildSubagentCatalogOn(t, host, subagentSettings(agentNamed("explore")), running, readOnlyTool("read"))
-	out, meta = subagentCallMeta(t, catalog, `{"task":"x","block_ms":50}`)
+	out, meta = subagentCallMeta(t, catalog, `{"task":"x","wait_ms":50}`)
 	close(release)
 	wantTranscriptMeta(t, "still running", out, meta.Transcript, want)
 	id, _ := v2HeadOf(t, out)["run"].(string)
@@ -84,7 +84,7 @@ func TestProfileMessageResultNamesOnlyTheTargetTranscript(t *testing.T) {
 	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	execution := sessionCaller
 	execution.CallID = "call"
-	out, meta := execToolTextMeta(t, f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "block_ms": json.Number("0")}, execution)
+	out, meta := execToolTextMeta(t, f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "wait_ms": json.Number("0")}, execution)
 	if strings.Contains(out, "/state/") || meta.CallerTranscript != "" {
 		t.Errorf("a running handle names a host path or the caller's transcript: %q, %+v", out, meta)
 	}

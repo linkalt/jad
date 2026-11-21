@@ -181,7 +181,7 @@ func (f *profileMessageHandleFixture) send(t *testing.T, execution tools.Executi
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
-	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
+	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "wait_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestProfileMessageWithoutTheAsyncHostWaitsInlineAndCancelStopsIt(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan string, 1)
 	go func() {
-		out, _ := execToolText(tool, ctx, map[string]any{"profile": "reviewer", "message": "hi", "block_ms": json.Number("0")}, tools.ExecutionContext{CallID: "c", SessionKey: "s1:main"})
+		out, _ := execToolText(tool, ctx, map[string]any{"profile": "reviewer", "message": "hi", "wait_ms": json.Number("0")}, tools.ExecutionContext{CallID: "c", SessionKey: "s1:main"})
 		done <- out
 	}()
 	eventually(t, "the message to start", func() bool { return messenger.started() == 1 })
@@ -408,7 +408,7 @@ func TestProfileMessageFromAChildIsAHandleOnlyWhenTheChildHasTheAsyncTool(t *tes
 		}
 		f.messenger.run(t, 1).finish(ProfileMessageOutcome{Text: "inline answer"})
 	}()
-	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "hi", "block_ms": json.Number("0")}, without)
+	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "hi", "wait_ms": json.Number("0")}, without)
 	if err != nil || !strings.Contains(out, "inline answer") {
 		t.Fatalf("output = %s, err %v", out, err)
 	}

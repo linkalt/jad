@@ -175,7 +175,7 @@ func TestSubagentRunThatWasGoingAtARestartIsLostWithItsPartialWork(t *testing.T)
 		t.Fatal(err)
 	}
 	first := catalogWithAsync(t, host, parent, firstTool)
-	id := runIDOf(t, subagentCall(t, first, `{"task":"slow","block_ms":5}`))
+	id := runIDOf(t, subagentCall(t, first, `{"task":"slow","wait_ms":5}`))
 	// The process dies here: nothing closes the first manager, so the manifest still
 	// says running. The test reads it as the restart would.
 	if got := manifestOf(t, root, id); got.State != subagentRunRunning || got.Dir != transcript {

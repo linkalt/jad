@@ -51,7 +51,7 @@ func runNarrowedBackgroundChild(t *testing.T, releaseInRunnerReturned bool) {
 		case output:
 			return ""
 		default:
-			return layoutCall("call-rsub", "subagent", map[string]any{"agent": "finder", "task": "use the server", "block_ms": 0})
+			return layoutCall("call-rsub", "subagent", map[string]any{"agent": "finder", "task": "use the server", "wait_ms": 0})
 		}
 	}
 	liveAtReturn := make(chan bool, 1)

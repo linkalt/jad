@@ -119,7 +119,7 @@ func TestBackgroundChildRequestDraftFailsClosedOnceItsCallReturned(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			release := make(chan struct{})
 			f := newInteractionFixture(t, release)
-			if out := f.call(t, `{"task":"x","block_ms":0}`, handler()); !strings.Contains(out, `{\"run\":\"sub_`) || !strings.Contains(out, "running") {
+			if out := f.call(t, `{"task":"x","wait_ms":0}`, handler()); !strings.Contains(out, `{\"run\":\"sub_`) || !strings.Contains(out, "running") {
 				t.Fatalf("the child was not handed off:\n%s", out)
 			}
 			close(release)

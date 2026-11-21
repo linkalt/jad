@@ -80,11 +80,11 @@ type subagentProvider struct {
 	childRounds      int
 	childInputTokens int
 	childRequests    int
-	// detach scripts the parent to start the child with block_ms 0, so the call returns
+	// detach scripts the parent to start the child with wait_ms 0, so the call returns
 	// a run id at once, and then to collect the answer with that id. childHold keeps
 	// the child's first request waiting until the parent has seen the handoff.
 	detach bool
-	// handoffOnly scripts the parent to start the child with block_ms 0 and then end its
+	// handoffOnly scripts the parent to start the child with wait_ms 0 and then end its
 	// run with a final answer, leaving the child going.
 	handoffOnly  bool
 	childHold    chan struct{}
@@ -242,9 +242,9 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 				events = functionCallEvents("call-collect", "async", fmt.Sprintf(`{"action":"status","id":%q}`, p.collectID))
 			}
 		case body.Model == "parent-model" && p.handoffOnly && !strings.Contains(record.Text, "function_call_output"):
-			events = functionCallEvents("call-sub", "subagent", `{"task":"find the answer","block_ms":0}`)
+			events = functionCallEvents("call-sub", "subagent", `{"task":"find the answer","wait_ms":0}`)
 		case body.Model == "parent-model" && p.detach && !strings.Contains(record.Text, "function_call_output"):
-			events = functionCallEvents("call-sub", "subagent", `{"task":"find the answer","block_ms":0}`)
+			events = functionCallEvents("call-sub", "subagent", `{"task":"find the answer","wait_ms":0}`)
 		case body.Model == "parent-model" && p.detach && !strings.Contains(record.Text, "the answer is 42"):
 			// The handoff came back. Let the child go, then collect with the id from it.
 			p.holdReleased.Do(func() { close(p.childHold) })

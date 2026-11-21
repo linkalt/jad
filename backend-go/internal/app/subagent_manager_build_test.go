@@ -391,7 +391,7 @@ func subagentOrphanCatalog(t *testing.T, workspace string, manager *native.Subag
 // subagentOutputOf starts one run through the catalog and returns the tool result text.
 func subagentOutputOf(t *testing.T, catalog *tools.Catalog) string {
 	t.Helper()
-	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_1", "name": "subagent", "arguments": `{"task":"x","block_ms":0}`})
+	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_1", "name": "subagent", "arguments": `{"task":"x","wait_ms":0}`})
 	raw, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{SessionKey: "session"})
 	if err != nil {
 		t.Fatal(err)

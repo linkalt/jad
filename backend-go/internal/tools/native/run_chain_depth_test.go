@@ -104,7 +104,7 @@ func TestAStartWithNoRunNodeIsGatedAndFailsFastButNotCapped(t *testing.T) {
 			},
 		})
 		tc.seed.apply(manager, testSessionKey)
-		out := admissionOutcomeV2(manager, tc.seed, chainCall(t, catalog, chainExecution(tc.chainDepth), `{"task":"t","agent":"leaf","block_ms":0}`))
+		out := admissionOutcomeV2(manager, tc.seed, chainCall(t, catalog, chainExecution(tc.chainDepth), `{"task":"t","agent":"leaf","wait_ms":0}`))
 		if !strings.Contains(out, tc.want) {
 			t.Errorf("%s: %s, want %s", tc.name, out, tc.want)
 		}
@@ -174,7 +174,7 @@ func TestAProfileTargetDeepInAChainKeepsItsOwnRunActions(t *testing.T) {
 	catalog := catalogWithAsync(t, host, parent, subagent)
 	source := finishedSource(t, catalog, manager, testSessionKey)
 	execution := chainExecution(1)
-	if out := chainCall(t, catalog, execution, `{"resume":"`+source+`","task":"more","block_ms":0}`); v2HeadOf(t, out)["resumed_from"] != source {
+	if out := chainCall(t, catalog, execution, `{"resume":"`+source+`","task":"more","wait_ms":0}`); v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("a profile target at chain depth 1 could not resume a run of its session:\n%s", out)
 	}
 }

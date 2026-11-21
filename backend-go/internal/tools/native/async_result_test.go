@@ -497,7 +497,7 @@ func TestAsyncResultN2FailedShellStartCompactV2Summary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Trigger a failed start asynchronously with a non-executable interpreter file while block_ms=0 forces async.
+	// Trigger a failed start asynchronously with a non-executable interpreter file while wait_ms=0 forces async.
 	badBin := filepath.Join(t.TempDir(), "not-exec")
 	if err := os.WriteFile(badBin, []byte("not executable"), 0o600); err != nil {
 		t.Fatal(err)
@@ -526,9 +526,9 @@ func TestAsyncResultN2FailedShellStartCompactV2Summary(t *testing.T) {
 		ProcessAsync:  true,
 	}
 	startRes, err := execTool.ExecuteResult(context.Background(), map[string]any{
-		"lang":     "bash",
-		"code":     "echo hi",
-		"block_ms": json.Number("0"),
+		"lang":    "bash",
+		"code":    "echo hi",
+		"wait_ms": json.Number("0"),
 	}, execCtx)
 	if err != nil {
 		t.Fatal(err)

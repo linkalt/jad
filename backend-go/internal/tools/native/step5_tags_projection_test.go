@@ -18,8 +18,8 @@ func TestSubagentStateContextTags(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), localTagsSettings(agentNamed("explore")), blockedLauncher(release, nil))
-	tagged := runIDOf(t, f.start(t, "s1", map[string]any{"task": "go", "tags": []any{"alpha", "b c"}, "block_ms": int64(0)}))
-	plain := runIDOf(t, f.start(t, "s1", map[string]any{"task": "plain", "block_ms": int64(0)}))
+	tagged := runIDOf(t, f.start(t, "s1", map[string]any{"task": "go", "tags": []any{"alpha", "b c"}, "wait_ms": int64(0)}))
+	plain := runIDOf(t, f.start(t, "s1", map[string]any{"task": "plain", "wait_ms": int64(0)}))
 	section, err := CollectSubagentStateContext(f.manager, "s1", sessionfs.NativeSubagentStateContextSettings{States: []string{"queued", "running"}, Limit: 5})
 	if err != nil || len(section.Items) != 2 {
 		t.Fatalf("section = %+v %v", section, err)
@@ -51,9 +51,9 @@ func TestAsyncStateContextTagsAndCut(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	f := newSubagentAsyncFixture(t, config, settings, blockedLauncher(release, nil))
-	small := runIDOf(t, f.start(t, "s1", map[string]any{"task": "small", "tags": []any{"x"}, "block_ms": int64(0)}))
-	plain := runIDOf(t, f.start(t, "s1", map[string]any{"task": "plain", "block_ms": int64(0)}))
-	big := runIDOf(t, f.start(t, "s1", map[string]any{"task": "big", "block_ms": int64(0), "tags": []any{"a" + strings.Repeat("\x00", 199), "b" + strings.Repeat("\x00", 199), "c" + strings.Repeat("\x00", 199)}}))
+	small := runIDOf(t, f.start(t, "s1", map[string]any{"task": "small", "tags": []any{"x"}, "wait_ms": int64(0)}))
+	plain := runIDOf(t, f.start(t, "s1", map[string]any{"task": "plain", "wait_ms": int64(0)}))
+	big := runIDOf(t, f.start(t, "s1", map[string]any{"task": "big", "wait_ms": int64(0), "tags": []any{"a" + strings.Repeat("\x00", 199), "b" + strings.Repeat("\x00", 199), "c" + strings.Repeat("\x00", 199)}}))
 	section, err := CollectAsyncStateContext(f.host.Manager(), "s1")
 	if err != nil || len(section.Items) != 3 {
 		t.Fatalf("section = %+v %v", section, err)
@@ -180,8 +180,8 @@ func TestTranscriptsLiveRunTags(t *testing.T) {
 	defer close(release)
 	f := newRunsFixture(t)
 	async := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), localTagsSettings(agentNamed("explore")), blockedLauncher(release, nil))
-	id := runIDOf(t, async.start(t, runOwn, map[string]any{"task": "go", "tags": []any{"live", "t|1"}, "block_ms": int64(0)}))
-	plain := runIDOf(t, async.start(t, runOwn, map[string]any{"task": "plain", "block_ms": int64(0)}))
+	id := runIDOf(t, async.start(t, runOwn, map[string]any{"task": "go", "tags": []any{"live", "t|1"}, "wait_ms": int64(0)}))
+	plain := runIDOf(t, async.start(t, runOwn, map[string]any{"task": "plain", "wait_ms": int64(0)}))
 	f.target.Runs = async.manager
 	f.set()
 	rec := &recordingTranscriptsOutput{}

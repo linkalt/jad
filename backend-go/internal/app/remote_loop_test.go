@@ -72,7 +72,7 @@ func (l *remoteLoop) answer(raw []byte, plain string) string {
 	if !ok || strings.Contains(string(raw), "function_call_output") {
 		return plain
 	}
-	arguments, _ := json.Marshal(map[string]any{"profile": target, "message": "round and round", "block_ms": 20000})
+	arguments, _ := json.Marshal(map[string]any{"profile": target, "message": "round and round", "wait_ms": 20000})
 	item, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call-1", "name": "profile_message", "arguments": string(arguments)})
 	return string(item)
 }

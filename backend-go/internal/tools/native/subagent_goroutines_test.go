@@ -15,10 +15,10 @@ func TestSubagentRunCyclesLeaveNoGoroutines(t *testing.T) {
 	release := make(chan struct{})
 	catalog, _ := buildSubagentCatalogOver(t, manager, newTestAsyncHost(t), blockedLauncher(release, nil))
 	cycle := func() {
-		stopped := runIDOf(t, subagentCall(t, catalog, `{"task":"x","block_ms":0}`))
+		stopped := runIDOf(t, subagentCall(t, catalog, `{"task":"x","wait_ms":0}`))
 		asyncCall(t, catalog, `{"action":"stop","id":"`+stopped+`"}`)
 		asyncWait(t, catalog)
-		runIDOf(t, subagentCall(t, catalog, `{"task":"y","block_ms":0}`))
+		runIDOf(t, subagentCall(t, catalog, `{"task":"y","wait_ms":0}`))
 		release <- struct{}{}
 		asyncWait(t, catalog)
 	}
@@ -40,7 +40,7 @@ func TestSubagentManagerCloseWithDetachedRunsLeavesNoGoroutines(t *testing.T) {
 		manager := NewSubagentManager()
 		catalog, _ := buildSubagentCatalogOver(t, manager, host, blockedLauncher(make(chan struct{}), nil))
 		for range 2 {
-			subagentCall(t, catalog, `{"task":"x","block_ms":0}`)
+			subagentCall(t, catalog, `{"task":"x","wait_ms":0}`)
 		}
 		if err := manager.Close(); err != nil {
 			t.Fatal(err)

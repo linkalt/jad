@@ -29,7 +29,7 @@ func TestALateProfileMessageFromATargetsBackgroundScriptJoinsItsTree(t *testing.
 	gate, out := filepath.Join(f.cwd, "gate"), filepath.Join(f.cwd, "late.json")
 	code := `const fs = await import("node:fs");
 while (!fs.existsSync(input.gate)) { await new Promise((r) => setTimeout(r, 20)); }
-const r = await tools.profile_message({ profile: "dev/coder", message: "late hello", block_ms: 30000 });
+const r = await tools.profile_message({ profile: "dev/coder", message: "late hello", wait_ms: 30000 });
 fs.writeFileSync(input.out, JSON.stringify(r));`
 	f.script = func(model, body string) string {
 		last := lastInputItem(t, body)
@@ -42,7 +42,7 @@ fs.writeFileSync(input.out, JSON.stringify(r));`
 		case model == "model-small":
 			return layoutCall("call-pm", "profile_message", map[string]any{"profile": "review/reviewer", "message": "please review"})
 		default:
-			return layoutCall("call-smith", "tool_smith", map[string]any{"code": code, "input": map[string]any{"gate": gate, "out": out}, "block_ms": 0})
+			return layoutCall("call-smith", "tool_smith", map[string]any{"code": code, "input": map[string]any{"gate": gate, "out": out}, "wait_ms": 0})
 		}
 	}
 	if body := runMixedChain(t, f); !strings.Contains(body, "event: completed") {

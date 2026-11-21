@@ -17,7 +17,7 @@ func remoteDeadlockFixture(t *testing.T) *layoutFixture {
 	f.bindRemote(t, "peer", server.url)
 	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{"remotes":["peer"]}},"mcp":{}}`)
 	f.captureBodies = true
-	f.script = scriptFunctionCall("profile_message", map[string]any{"profile": "remote:peer/demo/dev/coder", "message": "what is the answer", "block_ms": 0})
+	f.script = scriptFunctionCall("profile_message", map[string]any{"profile": "remote:peer/demo/dev/coder", "message": "what is the answer", "wait_ms": 0})
 	return f
 }
 

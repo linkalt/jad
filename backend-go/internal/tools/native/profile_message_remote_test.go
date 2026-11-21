@@ -289,7 +289,7 @@ func (f *remoteMessageFixture) send(t *testing.T, target string, block int64, ex
 	if execution.CallID == "" {
 		execution.CallID = "call"
 	}
-	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": target, "message": "check it", "block_ms": json.Number(fmt.Sprint(block))}, execution)
+	out, err := execToolText(f.message, context.Background(), map[string]any{"profile": target, "message": "check it", "wait_ms": json.Number(fmt.Sprint(block))}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

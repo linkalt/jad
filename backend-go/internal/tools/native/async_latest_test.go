@@ -65,7 +65,7 @@ func newLatestFixture(t *testing.T) latestFixture {
 }
 
 // newShortBlockLatestFixture is newLatestFixture over newShortBlockExecFixture, for the test
-// whose short positive block_ms must expire into a handle.
+// whose short positive wait_ms must expire into a handle.
 func newShortBlockLatestFixture(t *testing.T) latestFixture {
 	t.Helper()
 	return newLatestFixtureOn(t, newShortBlockExecFixture(t))
@@ -89,7 +89,7 @@ func newLatestFixtureOn(t *testing.T, f execAsyncFixture) latestFixture {
 // start runs command and returns the id of its handle.
 func (f latestFixture) start(t *testing.T, owner, command string) string {
 	t.Helper()
-	arguments, _ := json.Marshal(map[string]any{"lang": "bash", "code": command, "block_ms": 0})
+	arguments, _ := json.Marshal(map[string]any{"lang": "bash", "code": command, "wait_ms": 0})
 	return execRunIDOf(t, f.run(t, owner, string(arguments)))
 }
 
@@ -171,7 +171,7 @@ func TestLatestCutsTheFrontWithAMarkerAndStripsControlCodes(t *testing.T) {
 
 func TestLatestStartToolReturnsTheBlockAndWaitContinuesFromIt(t *testing.T) {
 	f := newShortBlockLatestFixture(t)
-	out := f.run(t, "s1", `{"lang":"bash","code":"echo early; sleep 30","block_ms":300}`)
+	out := f.run(t, "s1", `{"lang":"bash","code":"echo early; sleep 30","wait_ms":300}`)
 	id := execRunIDOf(t, out)
 	_, latest, _ := strings.Cut(out, "\n")
 	if !strings.Contains(latest, "early") {
@@ -261,7 +261,7 @@ func (d *fakeLatestDriver) latest(id string, _ latestInfo, prev any, _ asyncmgr.
 
 func TestLatestForExecAndToolSmithHandles(t *testing.T) {
 	f := newShortBlockExecFixture(t)
-	started := f.run(t, "s1", `{"code":"echo exec-early; sleep 30","block_ms":400}`)
+	started := f.run(t, "s1", `{"code":"echo exec-early; sleep 30","wait_ms":400}`)
 	id := execRunIDOf(t, started)
 	_, latest, _ := strings.Cut(started, "\n")
 	if !strings.Contains(latest, "exec-early") {
@@ -356,7 +356,7 @@ func TestSubagentHandleReportsItsActivityThroughAsyncStatus(t *testing.T) {
 		}
 	}}
 	f := newSubagentAsyncFixtureV2(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
-	out, meta := f.startMeta(t, "s1", map[string]any{"task": "look", "block_ms": int64(400)})
+	out, meta := f.startMeta(t, "s1", map[string]any{"task": "look", "wait_ms": int64(400)})
 	<-started
 	id := runIDOf(t, out)
 	// In v2, the transcript path is in meta.Transcript only (never in the model-visible text).
@@ -404,7 +404,7 @@ func TestSubagentStartResultWithoutFolderThenPollNamesTranscript(t *testing.T) {
 		}
 	}}
 	f := newSubagentAsyncFixtureV2(t, shortBlockConfig(), subagentSettings(agentNamed("explore")), launcher)
-	out, meta := f.startMeta(t, "s1", map[string]any{"task": "look", "block_ms": int64(100)})
+	out, meta := f.startMeta(t, "s1", map[string]any{"task": "look", "wait_ms": int64(100)})
 	id := runIDOf(t, out)
 	_, latest, _ := strings.Cut(out, "\n")
 	if meta.Transcript != "" || strings.Contains(out, "messages.jsonl") || !strings.Contains(latest, "no transcript yet") {
@@ -498,7 +498,7 @@ func TestLatestIsNotShownForAFinishedHandle(t *testing.T) {
 
 func TestLatestForARunningToolSmithShowsNewOutputOnlyThenNothingNew(t *testing.T) {
 	f := newShortBlockToolSmithFixture(t, `echo smith-early; sleep 30`)
-	started := f.run(t, "s1", `{"code":"return 1;","block_ms":600}`)
+	started := f.run(t, "s1", `{"code":"return 1;","wait_ms":600}`)
 	id := smithRunIDV2(t, started)
 	_, latest, _ := strings.Cut(started, "\n")
 	if !strings.Contains(latest, "smith-early") {

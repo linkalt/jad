@@ -37,12 +37,12 @@ func remoteCallOf(t *testing.T, catalog *tools.Catalog, owner, caller, arguments
 func TestRemoteCallerResumesARunItStarted(t *testing.T) {
 	root := t.TempDir()
 	catalog, manager := persistedCatalogV2(t, root, transcribingLauncher(t, root), 10)
-	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5000}`)
+	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","wait_ms":5000}`)
 	source := manager.list(testSessionKey)[0].id
 	if caller := manager.byID(source).caller; caller != "remote:tok1" {
 		t.Fatalf("the run does not record the remote caller that started it: %q", caller)
 	}
-	out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","block_ms":5000}`)
+	out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","wait_ms":5000}`)
 	if v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("the remote resume does not name its source %s:\n%s", source, out)
 	}
@@ -52,7 +52,7 @@ func TestRemoteCallerResumesARunItStarted(t *testing.T) {
 func TestRemoteResumeOfAnotherCallersRunIsUnknown(t *testing.T) {
 	root := t.TempDir()
 	catalog, manager := persistedCatalog(t, root, transcribingLauncher(t, root), 10)
-	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5000}`)
+	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","wait_ms":5000}`)
 	source := manager.list(testSessionKey)[0].id
 	for name, caller := range map[string]string{"other token": "remote:tok2", "local call": ""} {
 		t.Run(name, func(t *testing.T) {
@@ -89,9 +89,9 @@ func TestRemoteResumedRunsChildHasNoRemoteCaller(t *testing.T) {
 		return writer.Run(ctx, request)
 	}}
 	catalog, manager := persistedCatalog(t, root, launcher, 10)
-	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5000}`)
+	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","wait_ms":5000}`)
 	source := manager.list(testSessionKey)[0].id
-	if out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","block_ms":5000}`); !strings.Contains(out, "resumed_from") {
+	if out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","wait_ms":5000}`); !strings.Contains(out, "resumed_from") {
 		t.Fatalf("the remote resume did not start:\n%s", out)
 	}
 	mu.Lock()
@@ -126,7 +126,7 @@ func TestLocalCallCannotResumeAnotherSessionsRun(t *testing.T) {
 func TestRemoteResumeRefusalsMatchTheLocalOnes(t *testing.T) {
 	root := t.TempDir()
 	catalog, manager := persistedCatalogV2(t, root, transcribingLauncher(t, root), 10)
-	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5000}`)
+	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","wait_ms":5000}`)
 	source := manager.list(testSessionKey)[0].id
 	dir := manifestOf(t, root, source).Dir
 
@@ -156,7 +156,7 @@ func TestRemoteResumeRefusalsMatchTheLocalOnes(t *testing.T) {
 func TestRemoteCallerChildCannotResume(t *testing.T) {
 	root := t.TempDir()
 	catalog, manager := persistedCatalog(t, root, transcribingLauncher(t, root), 10)
-	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5000}`)
+	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","wait_ms":5000}`)
 	source := manager.list(testSessionKey)[0].id
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_child", "name": "subagent", "arguments": `{"task":"more","agent":"explore","resume":"` + source + `"}`})
 	ctx := WithRemoteCaller(context.Background(), "remote:tok1")
@@ -185,12 +185,12 @@ func TestRemoteResumeGoesThroughTheManagersStart(t *testing.T) {
 		return SubagentResult{Text: "done", Rounds: 1}, nil
 	}}
 	catalog, manager := persistedCatalogV2(t, root, launcher, 10)
-	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","block_ms":5}`)
+	remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"first","agent":"explore","wait_ms":5}`)
 	source := manager.list(testSessionKey)[0].id
 	manager.mu.Lock()
 	manager.runs[source].state = subagentRunDone
 	manager.mu.Unlock()
-	out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","block_ms":5}`)
+	out := remoteCallOf(t, catalog, testSessionKey, "remote:tok1", `{"task":"more","agent":"explore","resume":"`+source+`","wait_ms":5}`)
 	if v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("the remote resume did not start:\n%s", out)
 	}
@@ -228,8 +228,8 @@ func TestQueuedRunIsRefusedAsActiveWhenResumed(t *testing.T) {
 	}
 	catalog := catalogWithAsync(t, host, parentTools, tool)
 	// The first run holds the one slot and the second waits in the queue, as the queue test shows.
-	subagentCallAs(t, catalog, testSessionKey, `{"task":"holds the slot","block_ms":0}`)
-	subagentCallAs(t, catalog, testSessionKey, `{"task":"waits","block_ms":0}`)
+	subagentCallAs(t, catalog, testSessionKey, `{"task":"holds the slot","wait_ms":0}`)
+	subagentCallAs(t, catalog, testSessionKey, `{"task":"waits","wait_ms":0}`)
 	var queued string
 	for _, run := range manager.list(testSessionKey) {
 		if run.state == subagentRunQueued {

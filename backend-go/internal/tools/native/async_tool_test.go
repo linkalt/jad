@@ -337,11 +337,9 @@ func TestAsyncToolWaitEndsWhenTheCallIsCancelled(t *testing.T) {
 	}
 }
 
-// TestAsyncToolTakesBlockMsAsWaitMs: block_ms is the old name of the wait (I3), so a wait that
-// sends it gets that wait instead of a bare schema refusal (and, through Execute, instead of the
-// default wait). Sent beside an equal wait_ms it is dropped; beside a different one the schema
-// refuses the call.
-func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
+// TestAsyncToolRefusesBlockMs: block_ms, the removed old name of the wait, is no alias: alone or
+// beside wait_ms the schema refuses it, and wait_ms ends the wait.
+func TestAsyncToolRefusesBlockMs(t *testing.T) {
 	tool, host, _ := newAsyncToolFixture(t)
 	if err := host.Manager().Register(asyncmgr.Registration{ID: "j", Owner: "s1", Kind: "fake"}); err != nil {
 		t.Fatal(err)
@@ -365,22 +363,19 @@ func TestAsyncToolTakesBlockMsAsWaitMs(t *testing.T) {
 		}
 		return output.Output
 	}
-	for _, arguments := range []string{`{"action":"wait","block_ms":50}`, `{"block_ms":50}`} {
+	for _, arguments := range []string{`{"action":"wait","wait_ms":50}`, `{"wait_ms":50}`} {
 		start := time.Now()
 		out := call(arguments)
-		// The default wait is 10 s; the handle never ends, so only block_ms ends this one.
+		// The default wait is 10 s; the handle never ends, so only wait_ms ends this one.
 		if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.HasPrefix(out, "{\"pending\":1}") {
 			t.Errorf("%s took %v:\n%s", arguments, elapsed, out)
 		}
 	}
-	start := time.Now()
-	out := call(`{"action":"wait","wait_ms":50,"block_ms":"50"}`)
-	if elapsed := time.Since(start); elapsed > 5*time.Second || !strings.HasPrefix(out, "{\"pending\":1}") {
-		t.Errorf("block_ms equal to wait_ms took %v:\n%s", elapsed, out)
-	}
-	out = call(`{"action":"wait","wait_ms":50,"block_ms":100}`)
-	if !strings.HasPrefix(out, "{\"error\":\"validation_failed\"") || !strings.Contains(out, "block_ms") {
-		t.Errorf("block_ms beside a different wait_ms:\n%s", out)
+	for _, arguments := range []string{`{"action":"wait","block_ms":50}`, `{"block_ms":50}`, `{"action":"wait","wait_ms":50,"block_ms":50}`, `{"action":"wait","wait_ms":50,"block_ms":100}`} {
+		out := call(arguments)
+		if !strings.HasPrefix(out, "{\"error\":\"validation_failed\"") || !strings.Contains(out, "block_ms") {
+			t.Errorf("%s was not refused for block_ms:\n%s", arguments, out)
+		}
 	}
 }
 

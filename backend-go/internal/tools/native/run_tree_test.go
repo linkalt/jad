@@ -133,7 +133,7 @@ func TestManagersWithTheSameRunIDsShareOneTree(t *testing.T) {
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				var replies []string
 				for range 2 {
-					replies = append(replies, childCallV2(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
+					replies = append(replies, childCallV2(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","wait_ms":0}`))
 				}
 				outputs.Store(name, replies)
 				held <- struct{}{}
@@ -152,7 +152,7 @@ func TestManagersWithTheSameRunIDsShareOneTree(t *testing.T) {
 		calls.Add(1)
 		go func() {
 			defer calls.Done()
-			subagentCall(t, catalog, `{"task":"x","agent":"boss","block_ms":0}`)
+			subagentCall(t, catalog, `{"task":"x","agent":"boss","wait_ms":0}`)
 		}()
 		return manager
 	}
@@ -202,7 +202,7 @@ func TestAStartFromAProfileTargetIsCappedInItsCallersTree(t *testing.T) {
 	}
 	execution := chainExecution(1)
 	execution.RunNode = target.ID()
-	if out := chainCall(t, catalog, execution, `{"task":"t","agent":"leaf","block_ms":0}`); !strings.Contains(out, "subagent_limit_reached") || launched.Load() != 0 {
+	if out := chainCall(t, catalog, execution, `{"task":"t","agent":"leaf","wait_ms":0}`); !strings.Contains(out, "subagent_limit_reached") || launched.Load() != 0 {
 		t.Fatalf("a target's start past its tree's ceiling of 1: %s", out)
 	}
 	if got := tree.SessionRuns(testSessionKey); got != 1 {

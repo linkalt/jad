@@ -158,7 +158,7 @@ func TestNestedStartsAreBoundedPerRootAndPerSessionAndNeverQueue(t *testing.T) {
 			catalog, manager, _ := nestingFixtureV2(t, settings, map[string]nestedBehaviour{
 				"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 					for range 3 {
-						outputs = append(outputs, childCallV2(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
+						outputs = append(outputs, childCallV2(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","wait_ms":0}`))
 					}
 					return SubagentResult{Text: "started"}, nil
 				},
@@ -195,20 +195,20 @@ func TestStoppingARunCancelsItsDescendantsAndLeavesNoGoroutines(t *testing.T) {
 	catalog, manager, host := nestingFixture(t, nestingSettings(nestingAgent("boss", "read", "subagent", "async"), nestingAgent("mid", "read", "subagent", "async"), nestingAgent("leaf", "read")),
 		map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-				childCall(t, ctx, request, "subagent", `{"task":"t","agent":"mid","block_ms":0}`)
+				childCall(t, ctx, request, "subagent", `{"task":"t","agent":"mid","wait_ms":0}`)
 				<-ctx.Done()
 				cancelled.Add(1)
 				return SubagentResult{}, ctx.Err()
 			},
 			"mid": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-				leafStarted <- childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`)
+				leafStarted <- childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","wait_ms":0}`)
 				<-ctx.Done()
 				cancelled.Add(1)
 				return SubagentResult{}, ctx.Err()
 			},
 			"leaf": holdUntilCancelled(&cancelled),
 		})
-	bossID := runIDOf(t, subagentCall(t, catalog, `{"task":"x","agent":"boss","block_ms":0}`))
+	bossID := runIDOf(t, subagentCall(t, catalog, `{"task":"x","agent":"boss","wait_ms":0}`))
 	select {
 	case out := <-leafStarted:
 		if !strings.Contains(out, "unknown_tool") && !strings.Contains(out, "depth_exceeded") && !strings.Contains(out, "is still running") {
@@ -242,7 +242,7 @@ func TestAChildSeesOnlyTheHandlesItsOwnRunStarted(t *testing.T) {
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
 				if request.Task == "one" {
 					bossOne.Store(request.Execution.ProcessOwner)
-					leafIDs <- runIDOf(t, childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","block_ms":0}`))
+					leafIDs <- runIDOf(t, childCall(t, ctx, request, "subagent", `{"task":"t","agent":"leaf","wait_ms":0}`))
 					<-release
 					return SubagentResult{Text: "one done"}, nil
 				}
@@ -253,7 +253,7 @@ func TestAChildSeesOnlyTheHandlesItsOwnRunStarted(t *testing.T) {
 			},
 			"leaf": holdUntilCancelled(nil),
 		})
-	runIDOf(t, subagentCall(t, catalog, `{"task":"one","agent":"boss","block_ms":0}`))
+	runIDOf(t, subagentCall(t, catalog, `{"task":"one","agent":"boss","wait_ms":0}`))
 	subagentCall(t, catalog, `{"task":"two","agent":"boss"}`)
 	leaf := <-leafIDs
 	if got := <-siblingSaw; !strings.Contains(got, "unknown_handle") {
@@ -299,14 +299,14 @@ func TestNestedRunBelongsToTheSessionThatStartedTheTree(t *testing.T) {
 	catalog, manager, _ := nestingFixtureOn(t, newShortBlockAsyncHost(t), nestingSettings(nestingAgent("boss", "read", "subagent", "async"), nestingAgent("leaf", "read")),
 		map[string]nestedBehaviour{
 			"boss": func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-				grandchild <- childCall(t, ctx, request, "subagent", `{"task":"deep","agent":"leaf","block_ms":5}`)
+				grandchild <- childCall(t, ctx, request, "subagent", `{"task":"deep","agent":"leaf","wait_ms":5}`)
 				<-release
 				return SubagentResult{Text: "boss done"}, nil
 			},
 			"leaf": blockedLauncher(release, nil).run,
 		})
 	go func() {
-		_, _ = catalog.ExecuteFunctionCall(context.Background(), []byte(`{"type":"function_call","call_id":"c","name":"subagent","arguments":"{\"task\":\"go\",\"agent\":\"boss\",\"block_ms\":5}"}`), tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: "alpha"})
+		_, _ = catalog.ExecuteFunctionCall(context.Background(), []byte(`{"type":"function_call","call_id":"c","name":"subagent","arguments":"{\"task\":\"go\",\"agent\":\"boss\",\"wait_ms\":5}"}`), tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: "alpha"})
 	}()
 	var childID string
 	select {
