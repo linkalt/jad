@@ -6326,3 +6326,10 @@ Implements `tmp/design_prompt_cache_breakpoints_impl.md` (design T-040, proposal
 - **Scoped to OpenRouter** (`base_url` host `openrouter.ai` or a subdomain): `reasoning_effort`, from the request or a static value, together with a static `reasoning.effort` or `reasoning.max_tokens` is refused; a static `reasoning_effort: null` sends only `reasoning`.
 - **Elsewhere** (proxies, gateways serving the same models, other hosts) only the `response_format` check applies; the other fields are forwarded unchanged.
 - **Tests.** `internal/chatadapter/guards_test.go`, including a handler case proving a refusal never reaches the upstream. Nothing ran against a live DeepSeek or OpenRouter server.
+
+## Completed refusal text: typed in provider history, shown in transcript display (T-062 Step 6a, Go, 2026-11-25)
+
+- **Decision.** A refusal stays a typed `refusal` content part in the stored response and in provider replay (Step 6, separate `refusal` field). It is not folded into `output_text`. Consumers that display a finished turn read the refusal string as well, in message order: transcript reload (`webui.responseParts`) and the live completion and headless `Result.Text` paths show it as ordinary text between the surrounding parts.
+- **Reader rule.** The canonical `refusal` field wins, even when it is an explicit empty string; the older `text` key on a refusal part is a read-only fallback used only when `refusal` is absent. Nothing is written back and no storage migration is needed.
+- **Unchanged contract.** Consumers that explicitly read `output_text` parts only keep that contract: a refusal does not appear in them. Provider history still carries the refusal as its own typed part.
+- **Not covered.** No live provider was called; the display of a refusal that was streamed but never completed is not changed.
