@@ -47,7 +47,7 @@ section 3):
   (`checkUniqueSessionIDs`).
 - **State** (transcripts, staging, HTTP debug) is `<Layout.State>/<sid>/<cat>/<name>/`.
   **Tool storage** is `W/.jad/state/<sid>/<cat>/<name>/tools` (`tool_storage_dir`), next to
-  `messages.jsonl` (T-069, section 16).
+  `messages.jsonl` (T-069, section 32).
 - **Settings layering** is `mergeSettings`: root `defaults` < session `settings` < profile
   `settings`; the session cwd is the nearest of profile, session and defaults, and is required.
 - **The only per-session catalog** is `catalogs.sandbox: "{cwd}/..."` (D28).
@@ -110,7 +110,7 @@ or added these points:
 7. **Which relative paths follow the declaring file.** The decider's rule "relative paths
    resolve against the folder of the declaring file" was narrowed for `prompt_documents` (D2).
    The same reasoning applies to every key that is cwd-relative today (`agents_dir`, MCP
-   config paths, `project_instructions`, `tool_storage_dir`). See Q5.
+   config paths, `project_instructions`, and `tool_storage_dir` until T-069, section 32). See Q5.
 8. **Unselected-profile check.** The private-document check (D1) can run in
    `checkUnselectedProfile` with `filepath.EvalSymlinks` on the path only, without reading the
    document, so the decider's stop condition for it should not be hit (confirmed in phase 2).
@@ -228,8 +228,8 @@ command can come later).
   resolve from `G`, of `workspace.json` from `W/.jad`. `defaults.cwd` of `workspace.json`
   resolves from `W` (a cwd inside `.jad` would run tools there), of the global setting from
   `G`; without any cwd a session works in `W`. Everything cwd-relative today stays so
-  (`prompt_documents`, `agents_dir`, MCP config paths, `project_instructions`,
-  `tool_storage_dir`). Other relative paths resolve from the folder their file came from
+  (`prompt_documents`, `agents_dir`, MCP config paths, `project_instructions`); `tool_storage_dir`
+  was one of them and is from `W/.jad` since T-069 (section 32). Other relative paths resolve from the folder their file came from
   (decider ruling on phase 1a, built in 1b): `W/.jad` for the files of a workspace (sessions,
   profiles, workspace toolsets), `G` for global ones (global toolsets, `global.json`). The
   composed settings are read with `W/.jad` as the base (`Root.pathBase`); a global toolset's
@@ -596,7 +596,8 @@ put to the decider follow.
 - **Q5. Relative paths** (blocks phase 1). Proposed: the declaring-file rule applies to paths
   in the global setting and `workspace.json` (`catalogs`, `libraries`, `workspaces`,
   `env_file`); keys that are cwd-relative today (`prompt_documents`, `agents_dir`, MCP config
-  paths, `project_instructions`, `tool_storage_dir`) stay cwd-relative, like D2.
+  paths, `project_instructions`) stay cwd-relative, like D2; `tool_storage_dir` is superseded by
+  T-069 (section 32: from `W/.jad`, or `{cwd}/<path>`).
 - **Q6. Cross-workspace transcript reads** (blocks phase 1; for `profile_message` superseded by
   section 29, `transcript`, `transcripts` and the profile actions keep it). Proposed: in v2 the `transcript`
   and `transcripts` tools and `profile_message` reach only the own workspace; another
@@ -2070,14 +2071,15 @@ T-035), the v1 remote entry and token parsers, the `Workspace == ""` v1 arms and
 holds the shared `server`, `cli`, `libraries` and `defaults` definitions that `global.schema.json`
 and `workspace.schema.json` reference.
 
-## 16. Workspace state and the working directory (T-069)
+## 32. Workspace state and the working directory (T-069)
 
 `W` is the workspace folder and `cwd` the session working directory (the run's worktree for an
 isolated run). They were one folder in the first layout and are now separate.
 
 - **Unified state (D1, D2).** Tool storage lives under `W/.jad/state/<sid>/<cat>/<name>/tools`, the
-  folder of `messages.jsonl`. `tool_storage_dir` defaults to `.jad/state`; a relative value is from
-  `W/.jad`, `{cwd}/<path>` from the cwd, an absolute one as written. Old data under a cwd other
+  folder of `messages.jsonl`. When `tool_storage_dir` is omitted the storage is that folder (the relative
+  value `state` from `W/.jad`, not `.jad/state`); a configured relative value is from `W/.jad` (`G`
+  outside a workspace), `{cwd}/<path>` from the cwd, an absolute one as written. Old data under a cwd other
   than `W` is not moved.
 - **Placeholders (D3).** `{workspace}` is the cwd or the run's worktree. `{workspace_dir}` is `W`
   and a worktree never moves it. `{profile_state}` is the profile's state folder
