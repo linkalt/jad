@@ -188,16 +188,36 @@ func TestGeminiModelRunsAToolRoundInProcess(t *testing.T) {
 	}
 	for n := range bodies {
 		fields, _ := decode(n)
-		keys := make([]string, 0, len(fields))
+		keys := make(map[string]bool, len(fields))
 		for key := range fields {
-			keys = append(keys, key)
+			keys[key] = true
 		}
-		// The standard cache profile adds nothing: no cache directive, no stored state.
+		// Exactly these fields: the standard cache profile adds nothing (no cache directive,
+		// no stored state) and none of them is left out.
 		want := map[string]bool{"generation_config": true, "input": true, "model": true, "store": true, "stream": true, "tools": true}
-		for _, key := range keys {
-			if !want[key] {
-				t.Errorf("request %d has the unexpected field %q", n, key)
+		if !reflect.DeepEqual(keys, want) {
+			t.Errorf("request %d fields = %v, want %v", n, keys, want)
+		}
+		// Gemini is offered the skill function with its name argument, on the wire and not
+		// only in the adapter's local allow-list.
+		var tools []struct {
+			Type       string `json:"type"`
+			Name       string `json:"name"`
+			Parameters struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"parameters"`
+		}
+		if err := json.Unmarshal(fields["tools"], &tools); err != nil {
+			t.Fatalf("request %d tools: %v", n, err)
+		}
+		offered := false
+		for _, tool := range tools {
+			if tool.Type == "function" && tool.Name == "skill" && tool.Parameters.Properties["name"] != nil {
+				offered = true
 			}
+		}
+		if !offered {
+			t.Errorf("request %d does not offer the skill function with a name argument: %s", n, fields["tools"])
 		}
 		if string(fields["model"]) != `"gemini-test"` || string(fields["store"]) != "false" || string(fields["stream"]) != "true" ||
 			string(fields["generation_config"]) != `{"thinking_level":"medium","thinking_summaries":"auto"}` {
