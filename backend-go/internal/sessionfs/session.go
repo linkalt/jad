@@ -105,11 +105,12 @@ type Model struct {
 	HostedTools []json.RawMessage
 	PromptRole  string
 	PromptText  string
-	// API is the protocol of the provider: "responses" (the default), "anthropic_messages"
-	// or "chat_completions". The last two are translated in process.
+	// API is the protocol of the provider: "responses" (the default), "anthropic_messages",
+	// "chat_completions" or "gemini_interactions". All but responses are translated in process.
 	API string
 	// ProtocolSettings is the settings object of the selected api's key ("anthropic" for
-	// anthropic_messages, "chat_completions" for chat_completions), trimmed; nil when absent or null.
+	// anthropic_messages, "chat_completions" for chat_completions, "gemini_interactions" for
+	// gemini_interactions), trimmed; nil when absent or null.
 	ProtocolSettings json.RawMessage
 	// Pricing is what the model costs per million tokens; nil means unknown, and its runs
 	// report no cost.
@@ -139,9 +140,10 @@ const (
 
 // Provider protocols a model file can name in api.
 const (
-	APIResponses         = providerprotocol.Responses
-	APIAnthropicMessages = providerprotocol.AnthropicMessages
-	APIChatCompletions   = providerprotocol.ChatCompletions
+	APIResponses          = providerprotocol.Responses
+	APIAnthropicMessages  = providerprotocol.AnthropicMessages
+	APIChatCompletions    = providerprotocol.ChatCompletions
+	APIGeminiInteractions = providerprotocol.GeminiInteractions
 )
 
 // RemoteKey is a key file (G/auth/keys/<name>.json) a session may use for a binding.

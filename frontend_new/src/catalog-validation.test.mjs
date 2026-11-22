@@ -146,6 +146,15 @@ test('references across folders and between siblings resolve for every kind', ()
   assert.ok(flagged('models', anthropic({bogus_key: 1}), 'bogus_key'));
   assert.deepEqual(validator.validate('models', pretty(anthropic({upstream: {auth_header: 'x-api-key'}}))), []);
   assert.notDeepEqual(validator.validate('models', pretty(anthropic({upstream: {base_url: 'https://example.com'}}))), []);
+  // ... and at its sibling models/gemini-interactions.schema.json.
+  const gemini = settings => ({schema_version: 1, api: 'gemini_interactions', model: 'x', gemini_interactions: settings});
+  assert.ok(flagged('models', gemini({bogus_key: 1}), 'bogus_key'));
+  assert.deepEqual(validator.validate('models', pretty(gemini({request_timeout_ms: 1000, extra_body: {labels: {a: 'b'}}}))), []);
+  assert.deepEqual(validator.validate('models', pretty(gemini(null))), []);
+  assert.notDeepEqual(validator.validate('models', pretty(gemini({extra_body: {store: true}}))), []);
+  assert.notDeepEqual(validator.validate('models', pretty(gemini({request_timeout_ms: 0}))), []);
+  const geminiSample = readFileSync(new URL('../../sample/model-gemini-interactions.json', import.meta.url), 'utf8');
+  assert.deepEqual(validator.validate('models', geminiSample), []);
   assert.notDeepEqual(validator.validate('mcp', '{"schema_version": 1}'), []);
 });
 

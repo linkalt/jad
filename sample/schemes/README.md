@@ -19,6 +19,7 @@ and the catalog editor in `frontend_new` loads every `*.json` below this folder.
 | | `profile-toolset.schema.json` | A profile's own toolset, `profile-own/<cat>/<name>/tools/...` |
 | `models/` | `model.schema.json` | A model/provider file |
 | | `anthropic-adapter.schema.json` | The Anthropic adapter settings inside a model file |
+| | `gemini-interactions.schema.json` | The Gemini Interactions adapter settings inside a model file |
 | | `cache-profile.schema.json` | A cache profile, `<catalogs.cache>/<name>.json` |
 | `tools/` | `toolset.schema.json` | A shared toolset, `<.jad>/tools/<cat>/<name>.json` |
 | | `agent.schema.json` | A subagent folder's `agent.json` |

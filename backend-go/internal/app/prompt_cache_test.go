@@ -96,8 +96,9 @@ func (c *cacheRecorder) Stream(ctx context.Context, body json.RawMessage, _ resp
 
 // The cache manager names the api values the protocol registry and the model loader use.
 func TestPromptCacheAPINamesMatchTheProtocols(t *testing.T) {
-	if promptcache.APIResponses != sessionfs.APIResponses || promptcache.APIAnthropicMessages != sessionfs.APIAnthropicMessages || promptcache.APIChatCompletions != sessionfs.APIChatCompletions {
-		t.Fatalf("promptcache api names differ from sessionfs: %q %q %q", promptcache.APIResponses, promptcache.APIAnthropicMessages, promptcache.APIChatCompletions)
+	if promptcache.APIResponses != sessionfs.APIResponses || promptcache.APIAnthropicMessages != sessionfs.APIAnthropicMessages || promptcache.APIChatCompletions != sessionfs.APIChatCompletions ||
+		promptcache.APIGeminiInteractions != sessionfs.APIGeminiInteractions {
+		t.Fatalf("promptcache api names differ from sessionfs: %q %q %q %q", promptcache.APIResponses, promptcache.APIAnthropicMessages, promptcache.APIChatCompletions, promptcache.APIGeminiInteractions)
 	}
 }
 

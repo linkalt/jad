@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"go/parser"
 	"go/token"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 
 	"jad/backend-go/internal/anthropicadapter"
 	"jad/backend-go/internal/chatadapter"
+	"jad/backend-go/internal/geminiadapter"
 )
 
 // modelSchemaPath is the user-facing contract of the model file; go test runs in the
@@ -51,11 +54,11 @@ func apis(descriptors []Descriptor) []string {
 
 func TestRegistryOrderAndConstants(t *testing.T) {
 	got := strings.Join(apis(Descriptors()), ",")
-	want := strings.Join([]string{Responses, AnthropicMessages, ChatCompletions}, ",")
+	want := strings.Join([]string{Responses, AnthropicMessages, ChatCompletions, GeminiInteractions}, ",")
 	if got != want {
 		t.Fatalf("registry order = %s, want %s", got, want)
 	}
-	if want != "responses,anthropic_messages,chat_completions" {
+	if want != "responses,anthropic_messages,chat_completions,gemini_interactions" {
 		t.Fatalf("api constants = %s", want)
 	}
 }
@@ -89,6 +92,7 @@ func TestRegistryDescriptorContents(t *testing.T) {
 		{Responses, "", "", false},
 		{AnthropicMessages, "anthropic", "ANTHROPIC_API_KEY", true},
 		{ChatCompletions, "chat_completions", "", true},
+		{GeminiInteractions, "gemini_interactions", "GEMINI_API_KEY", true},
 	}
 	descriptors := Descriptors()
 	if len(descriptors) != len(tests) {
@@ -117,7 +121,7 @@ func TestDescriptorsReturnsACopy(t *testing.T) {
 	first[2].NewHandler = nil
 
 	got := Descriptors()
-	if names := strings.Join(apis(got), ","); names != "responses,anthropic_messages,chat_completions" {
+	if names := strings.Join(apis(got), ","); names != "responses,anthropic_messages,chat_completions,gemini_interactions" {
 		t.Fatalf("registry changed through a returned slice: %s", names)
 	}
 	if got[2].Validate == nil || got[2].NewHandler == nil {
@@ -129,13 +133,13 @@ func TestDescriptorsReturnsACopy(t *testing.T) {
 }
 
 func TestLookup(t *testing.T) {
-	for _, api := range []string{Responses, AnthropicMessages, ChatCompletions} {
+	for _, api := range []string{Responses, AnthropicMessages, ChatCompletions, GeminiInteractions} {
 		descriptor, ok := Lookup(api)
 		if !ok || descriptor.API != api {
 			t.Errorf("Lookup(%q) = %+v, %t", api, descriptor, ok)
 		}
 	}
-	for _, api := range []string{"", "Responses", "anthropic", "openai", "chat_completions "} {
+	for _, api := range []string{"", "Responses", "anthropic", "openai", "chat_completions ", "gemini", "Gemini_Interactions"} {
 		if descriptor, ok := Lookup(api); ok {
 			t.Errorf("Lookup(%q) = %+v, want no match", api, descriptor)
 		}
@@ -167,6 +171,7 @@ func TestPackageImportsOnlyAdaptersAndStdlib(t *testing.T) {
 	allowed := map[string]bool{
 		"jad/backend-go/internal/anthropicadapter": true,
 		"jad/backend-go/internal/chatadapter":      true,
+		"jad/backend-go/internal/geminiadapter":    true,
 	}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -226,6 +231,18 @@ func TestTranslatorErrorsAreTheAdapterErrors(t *testing.T) {
 			_, err := chatadapter.ParseConfig(raw, base)
 			return err
 		}},
+		{GeminiInteractions, ``, "ftp://bad.example", func(raw json.RawMessage, base string) error {
+			_, err := geminiadapter.ParseConfig(raw, base)
+			return err
+		}},
+		{GeminiInteractions, `{"nope":1}`, "", func(raw json.RawMessage, base string) error {
+			_, err := geminiadapter.ParseConfig(raw, base)
+			return err
+		}},
+		{GeminiInteractions, `[]`, "", func(raw json.RawMessage, base string) error {
+			_, err := geminiadapter.ParseConfig(raw, base)
+			return err
+		}},
 	}
 	for _, test := range tests {
 		name := test.api + " " + test.settings + " " + test.baseURL
@@ -252,7 +269,7 @@ func TestTranslatorErrorsAreTheAdapterErrors(t *testing.T) {
 }
 
 func TestTranslatorsBuildHandlersFromAbsentAndNullSettings(t *testing.T) {
-	for _, api := range []string{AnthropicMessages, ChatCompletions} {
+	for _, api := range []string{AnthropicMessages, ChatCompletions, GeminiInteractions} {
 		descriptor, _ := Lookup(api)
 		for _, settings := range []json.RawMessage{nil, json.RawMessage("null"), json.RawMessage(" {} ")} {
 			if err := descriptor.Validate(settings, ""); err != nil {
@@ -273,5 +290,38 @@ func TestTranslatorsBuildHandlersFromAbsentAndNullSettings(t *testing.T) {
 	handler, err = descriptor.NewHandler(nil, "", testDeps)
 	if _, ok := handler.(*chatadapter.Handler); err != nil || !ok {
 		t.Errorf("chat handler = %T, %v", handler, err)
+	}
+	descriptor, _ = Lookup(GeminiInteractions)
+	handler, err = descriptor.NewHandler(nil, "", testDeps)
+	if _, ok := handler.(*geminiadapter.Handler); err != nil || !ok {
+		t.Errorf("gemini handler = %T, %v", handler, err)
+	}
+}
+
+type recordingTransport struct{ requests []*http.Request }
+
+func (r *recordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	r.requests = append(r.requests, request)
+	return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: request}, nil
+}
+
+// The Gemini handler calls the provider through the injected client's transport, at the
+// model's base_url, with the caller's key.
+func TestGeminiHandlerUsesTheInjectedUpstream(t *testing.T) {
+	transport := &recordingTransport{}
+	descriptor, _ := Lookup(GeminiInteractions)
+	handler, err := descriptor.NewHandler(nil, "https://gemini.example/v1beta", BuildDeps{Upstream: &http.Client{Transport: transport}, Logger: testDeps.Logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gemini-test","input":"hi"}`))
+	request.Header.Set("Authorization", "Bearer test-key")
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if len(transport.requests) != 1 {
+		t.Fatalf("%d upstream requests, want 1", len(transport.requests))
+	}
+	upstream := transport.requests[0]
+	if upstream.URL.String() != "https://gemini.example/v1beta/interactions" || upstream.Header.Get("x-goog-api-key") != "test-key" {
+		t.Errorf("upstream request %s, x-goog-api-key %q", upstream.URL, upstream.Header.Get("x-goog-api-key"))
 	}
 }

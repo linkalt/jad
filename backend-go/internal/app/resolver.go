@@ -634,9 +634,10 @@ func (r *Resolver) providerAPIKey(config sessionfs.SessionConfig) (string, error
 }
 
 // newProviderStreamer builds the provider client of a loaded model, wrapped by the HTTP
-// debug logger when that is on. A model in api anthropic_messages or chat_completions
-// gets the same Responses client with an in-process translator in place of the network;
-// the translator's own calls use the network, and the HTTP debug logger records them.
+// debug logger when that is on. A model in a translated api (anthropic_messages,
+// chat_completions or gemini_interactions) gets the same Responses client with an
+// in-process translator in place of the network; the translator's own calls use the
+// network, and the HTTP debug logger records them.
 func (r *Resolver) newProviderStreamer(config sessionfs.SessionConfig, apiKey string) *openaiapi.Client {
 	httpClient := providerHTTPClient(config, r.logger)
 	baseURL := config.Model.BaseURL

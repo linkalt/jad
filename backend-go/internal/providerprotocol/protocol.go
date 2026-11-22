@@ -17,9 +17,10 @@ import (
 
 // The api values of a model file.
 const (
-	Responses         = "responses"
-	AnthropicMessages = "anthropic_messages"
-	ChatCompletions   = "chat_completions"
+	Responses          = "responses"
+	AnthropicMessages  = "anthropic_messages"
+	ChatCompletions    = "chat_completions"
+	GeminiInteractions = "gemini_interactions"
 )
 
 // BuildDeps are what a translator is built with.

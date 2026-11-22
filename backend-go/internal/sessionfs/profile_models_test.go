@@ -532,6 +532,8 @@ func TestOwnModelAdapterBlocksAreMergedIntoTheBase(t *testing.T) {
 		"chat_completions.max_tokens_field":                 {chatBase, `{"chat_completions":{"max_tokens_field":"x"}}`},
 		"chat_completions.request_timeout_ms":               {chatBase, `{"chat_completions":{"request_timeout_ms":"slow"}}`},
 		"anthropic.default_profile.effort_budget.high":      {anthropicBase, `{"anthropic":{"default_profile":{"effort_budget":{"high":"many"}}}}`},
+		// Gemini settings are not own-model tuning: the whole object is refused.
+		"gemini_interactions": {`{"provider":"google","api":"gemini_interactions","api_key_env":"FIXTURE_KEY","model":"g"}`, `{"gemini_interactions":{"request_timeout_ms":1000}}`},
 	}
 	for name, test := range refused {
 		t.Run(name, func(t *testing.T) {

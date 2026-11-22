@@ -16,7 +16,7 @@ import (
 var organizedSchemes = map[string][]string{
 	"settings": {"global", "root-setting", "session", "setting", "workspace"},
 	"profiles": {"profile", "profile-model", "profile-toolset"},
-	"models":   {"anthropic-adapter", "cache-profile", "model"},
+	"models":   {"anthropic-adapter", "cache-profile", "gemini-interactions", "model"},
 	"tools":    {"agent", "mcp-server", "plugin", "toolset"},
 	"remotes":  {"remote", "remote-key"},
 	"sandbox":  {"sandbox"},
@@ -61,8 +61,8 @@ func TestSampleSchemesAreOrganizedAndCompile(t *testing.T) {
 			t.Errorf("sample/schemes/%s is missing", rel)
 		}
 	}
-	if len(want) != 19 {
-		t.Fatalf("layout lists %d schemas, want 19", len(want))
+	if len(want) != 20 {
+		t.Fatalf("layout lists %d schemas, want 20", len(want))
 	}
 	sort.Strings(rels)
 	for _, rel := range rels {

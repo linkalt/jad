@@ -97,6 +97,10 @@ func TestProviderTranslatorNilHandlers(t *testing.T) {
 		if got := providerTranslator(chatCfg, nil, nil); got == nil {
 			t.Fatal("chat_completions returned nil handler")
 		}
+		geminiCfg := f.loadWith(t, `{"schema_version":1,"provider":"google","model":"gemini-test","api":"gemini_interactions"}`)
+		if got := providerTranslator(geminiCfg, nil, nil); got == nil {
+			t.Fatal("gemini_interactions returned nil handler")
+		}
 	})
 }
 
@@ -117,6 +121,11 @@ func TestProviderTranslatorExact422Bodies(t *testing.T) {
 			name:     "chat_completions invalid in-memory base_url",
 			modelRaw: `{"schema_version":1,"provider":"openai","model":"gpt-test","api":"chat_completions","chat_completions":{"system_role":"developer"}}`,
 			wantBody: `{"error":{"code":"invalid_model_settings","message":"chat_completions: base_url must be an http or https URL, got \"ftp://bad.example\"","type":"invalid_request_error"}}` + "\n",
+		},
+		{
+			name:     "gemini_interactions invalid in-memory base_url",
+			modelRaw: `{"schema_version":1,"provider":"google","model":"gemini-test","api":"gemini_interactions","gemini_interactions":{"request_timeout_ms":1000}}`,
+			wantBody: `{"error":{"code":"invalid_model_settings","message":"gemini_interactions: base_url must be an http or https URL","type":"invalid_request_error"}}` + "\n",
 		},
 	}
 
