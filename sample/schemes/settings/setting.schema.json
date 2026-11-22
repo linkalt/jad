@@ -27,7 +27,7 @@
           "additionalProperties": false,
           "description": "What a child can read (backend bwrap or seatbelt).",
           "properties": {
-            "paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "default": ["/"], "description": "The only paths a child can read; [\"/\"], the default, is the whole file system. Anything else starts from an empty root: list {system} for the programs, then the folders the work needs, for example [\"{system}\", \"{workspace}\", \"{home}/.cache/go-build\"]. Every write path is readable as well. {system} is a path of its own, never part of one. A layer that sets paths clears the add_paths of the layers below it."},
+            "paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "default": ["/"], "description": "The only paths a child can read; [\"/\"], the default, is the whole file system. Anything else starts from an empty root: list {system} for the programs, then the folders the work needs, for example [\"{system}\", \"{workspace}\", \"{home}/.cache/go-build\"]. {workspace} is the session working directory (cwd), or the run's own worktree; {workspace_dir} is the workspace folder W (the project root that holds .jad), never moved into a worktree; {profile_state} is W/.jad/state/<session>/<category>/<name>, the profile's own state folder. Every write path is readable as well. {system} is a path of its own, never part of one. A layer that sets paths clears the add_paths of the layers below it."},
             "add_paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "description": "Paths added to paths instead of replacing them; they add up across the template, the root defaults, the session and the profile."}
           }
         },
@@ -36,9 +36,9 @@
           "additionalProperties": false,
           "description": "What a child can write (backend bwrap or seatbelt). writable_paths and plan_writable_paths are the older spellings of paths and plan_paths; one object may not set both spellings of one list.",
           "properties": {
-            "paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "default": ["{workspace}", "{git_common_dir}", "{tmp}"], "description": "Paths bound read-write; everything else is read-only. Absolute paths or paths starting with a placeholder. exec and tool_smith keep their code, result and socket files under {tmp}, the call's own temp folder, so leave it in."},
+            "paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "default": ["{workspace}", "{git_common_dir}", "{tmp}"], "description": "Paths bound read-write; everything else is read-only. Absolute paths or paths starting with a placeholder. exec and tool_smith keep their code, result and socket files under {tmp}, the call's own temp folder, so leave it in. {workspace} is the session cwd or the run's worktree; {workspace_dir} is W and is not moved into a worktree, so leave it out of a worktree-isolated sandbox when writes must stay in the worktree. {profile_state} is read-only or hidden only: it is refused here. In a restricted sandbox the call's own spill folder is mounted read-only without being listed."},
             "add_paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "description": "Paths added to paths; they add up across the layers."},
-            "plan_paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "default": ["{tmp}"], "description": "The paths bound read-write for the calls of a plan-mode run and for exec calls with read_only, in place of paths, so a tool plan mode keeps, or a call that says it only reads, cannot change the project. Leave {tmp} in for exec and tool_smith. With the sandbox off (or not covering exec), exec's read_only and plan-mode calls still start in a bwrap (Linux) or seatbelt (macOS) sandbox with these paths writable, wherever one works on the host."},
+            "plan_paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "default": ["{tmp}"], "description": "The paths bound read-write for the calls of a plan-mode run and for exec calls with read_only, in place of paths, so a tool plan mode keeps, or a call that says it only reads, cannot change the project. Leave {tmp} in for exec and tool_smith. {profile_state} is refused here as in paths. With the sandbox off (or not covering exec), exec's read_only and plan-mode calls still start in a bwrap (Linux) or seatbelt (macOS) sandbox with these paths writable, wherever one works on the host."},
             "add_plan_paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^(/|\\{)"}, "description": "Paths added to plan_paths; they add up across the layers."}
           }
         },
@@ -520,7 +520,7 @@
         "tool_storage_dir": {
           "type": "string",
           "pattern": "\\S",
-          "description": "Folder that holds the tool storage (exec spill, records, tasks, async handles, sub-agent runs), as <folder>/<session>/<category>/<name>/tools. A relative path is relative to the session cwd; the default is .jad/state. The transcript and staging stay in the root state folder. Defaults, session and profile may all set it; the nearer level wins."
+          "description": "Folder that holds the tool storage (exec spill, records, tasks, async handles, sub-agent runs), as <folder>/<session>/<category>/<name>/tools. The default is .jad/state of the workspace folder W, the same folder as the transcript (messages.jsonl). A relative path is relative to W/.jad; {cwd}/<path> is relative to the session cwd; an absolute path is used as written. Defaults, session and profile may all set it; the nearer level wins."
         }
       }
     }
@@ -1283,7 +1283,7 @@
                 "standby_max": {"type": "integer", "minimum": 1, "maximum": 256, "default": 8, "description": "Most waiting interpreters in the whole backend, over every session and runner. Past it a call starts its interpreter itself."},
                 "input_max_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 1048576, "description": "Largest JSON input one call may write to the program's stdin, in UTF-8 bytes."},
                 "arg_max_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 100000, "description": "Largest code a mode arg runner receives as one argument; the kernel limits a single argument (128 KiB on Linux)."},
-                "functions_dir": {"type": "string", "minLength": 1, "default": ".jad/exec", "description": "Root of the saved helpers, relative to the workspace root: one folder per runner name (bash/, python/, ...). Code reaches its own language's folder through the runner's lib_env and every folder through $JAD_FUNCTIONS_DIR. Separate from tool_smith's."},
+                "functions_dir": {"type": "string", "minLength": 1, "default": ".jad/exec", "description": "Root of the saved helpers. A plain relative path is relative to the workspace folder W (also in a worktree run); {cwd}/<path> is relative to the session cwd (or the run's worktree); absolute paths and .. are refused. In a restricted sandbox an existing library is mounted read-only; a missing one is not created. One folder per runner name (bash/, python/, ...). Code reaches its own language's folder through the runner's lib_env and every folder through $JAD_FUNCTIONS_DIR. Separate from tool_smith's."},
                 "list_max_results": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Most functions one listing shows."},
                 "list_max_files": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 200, "description": "Most files of functions_dir one listing scans."},
                 "list_header_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "default": 2048, "description": "Bytes read from the top of a function file for its description."},
@@ -1337,7 +1337,7 @@
                   "type": "string",
                   "minLength": 1,
                   "default": ".jad/functions",
-                  "description": "Library of saved functions, a relative directory inside the workspace. The model reads and edits the files with the ordinary tools. list checks workspace containment and symlinks, but not the read path rules."
+                  "description": "Library of saved functions. A plain relative path is relative to the workspace folder W (also in a worktree run); {cwd}/<path> is relative to the session cwd (or the run's worktree); absolute paths and .. are refused. The model reads and edits the files with the ordinary tools. list checks workspace containment and symlinks, but not the read path rules."
                 },
                 "code_max_bytes": {
                   "type": "integer",

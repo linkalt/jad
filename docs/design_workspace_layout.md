@@ -46,8 +46,8 @@ section 3):
   shares them. Session IDs must be unique across roots because the roots share one state folder
   (`checkUniqueSessionIDs`).
 - **State** (transcripts, staging, HTTP debug) is `<Layout.State>/<sid>/<cat>/<name>/`.
-  **Tool storage** is `<cwd>/.jad/state/<sid>/<cat>/<name>/tools` (`tool_storage_dir`), so it is
-  already per project.
+  **Tool storage** is `W/.jad/state/<sid>/<cat>/<name>/tools` (`tool_storage_dir`), next to
+  `messages.jsonl` (T-069, section 16).
 - **Settings layering** is `mergeSettings`: root `defaults` < session `settings` < profile
   `settings`; the session cwd is the nearest of profile, session and defaults, and is required.
 - **The only per-session catalog** is `catalogs.sandbox: "{cwd}/..."` (D28).
@@ -129,7 +129,7 @@ or added these points:
 | Workspace `W` (one exact directory) | `W/.jad/` | `workspace.json`, `sessions/`, `profiles/<cat>/<name>.json`, private `models/` and `tools/`, `state/<sid>/<cat>/<name>/` (same shape as today), `documents/` (suggested, not created) | the user; the engine writes sessions and state |
 | Profile | `W/.jad/profile-own/<cat>/<name>/{models,tools,documents}` | the profile's private models, toolsets and prompt documents | that profile, only through `profile_edit` (4.7) |
 | Profile working data | `W/.jad/data/profiles/<cat>/<name>/` | notes and memory the profile keeps across sessions | that profile, with ordinary tools (`{profile_data}`) |
-| Tool storage | unchanged (`tool_storage_dir`, under the session cwd) | | |
+| Tool storage | `W/.jad/state/<sid>/<cat>/<name>/tools` (`tool_storage_dir`, T-069) | | |
 
 There is no global profile catalog. A profile is reused elsewhere by copying it (an import
 command can come later).
@@ -303,7 +303,7 @@ sandbox that hides other profiles' `profile-own/`, a profile can still read them
   sandbox templates, `workspace.json`, `W/.jad/sessions`, `models`, `tools`) still applies.
 - **Writable inside the sealed `W/.jad`:** only the engine's helper folders `W/.jad/exec` (when
   the sandbox covers `exec`) and `W/.jad/functions` (when it covers `tool_smith`), the default
-  `functions_dir` of each tool for a session working in `W`; made when missing. A
+  `functions_dir` of each tool (plain relative paths are from `W`, T-069); made when missing. A
   `functions_dir` configured elsewhere in `W/.jad` is read-only. Tool storage under `W/.jad/state`
   was already read-only to sandboxed calls (the session state folder is a configuration path),
   so nothing that worked before needs `W/.jad` writable. Phase 2b adds the running profile's
@@ -905,8 +905,7 @@ checked where the loader resolves the write targets, not on the setting's text.
   staging, HTTP debug, tool storage (`tool_storage_dir`), the `storage_dir` of task, records,
   code_context and subagent, the subagent worktree folder, the spill folder and the folders of
   the `stdout_full`/`stderr_full` files of exec and tool_smith, `image_store.dir`, and the
-  `functions_dir` of exec and tool_smith (relative from the cwd, as a top-level run resolves
-  it). Each is taken as the loader resolved it (placeholders, relative base, `Clean`), then the
+  `functions_dir` of exec and tool_smith (relative from `W`, or `{cwd}/...` from the cwd, T-069). Each is taken as the loader resolved it (placeholders, relative base, `Clean`), then the
   links of its existing part are followed; one inside the `profile-own` folder of any known
   workspace (as written or after links) fails the load with the setting's name.
 - **Who meets it:** a self-edit through its trial load (so a toolset switch whose storage
@@ -2070,3 +2069,33 @@ T-035), the v1 remote entry and token parsers, the `Workspace == ""` v1 arms and
 (catalog listing of G and the toolset check), which is not v1. `root-setting.schema.json` now only
 holds the shared `server`, `cli`, `libraries` and `defaults` definitions that `global.schema.json`
 and `workspace.schema.json` reference.
+
+## 16. Workspace state and the working directory (T-069)
+
+`W` is the workspace folder and `cwd` the session working directory (the run's worktree for an
+isolated run). They were one folder in the first layout and are now separate.
+
+- **Unified state (D1, D2).** Tool storage lives under `W/.jad/state/<sid>/<cat>/<name>/tools`, the
+  folder of `messages.jsonl`. `tool_storage_dir` defaults to `.jad/state`; a relative value is from
+  `W/.jad`, `{cwd}/<path>` from the cwd, an absolute one as written. Old data under a cwd other
+  than `W` is not moved.
+- **Placeholders (D3).** `{workspace}` is the cwd or the run's worktree. `{workspace_dir}` is `W`
+  and a worktree never moves it. `{profile_state}` is the profile's state folder
+  `W/.jad/state/<sid>/<cat>/<name>`; it can be read or hidden, and is refused in `write.paths`
+  and `plan_write.paths` (G-S2-2), since a writable root inside the state folder would leave the
+  transcript writable.
+- **Worktree caveat (G-S2-1, accepted).** `{workspace_dir}` in `write.paths` is not rewritten to the
+  worktree, so such a run can write `W`. Leave it out when writes must stay in the worktree.
+- **Spill folder (D5, D7).** A restricted sandbox (read paths other than `/`) mounts the call's own
+  spill folder read-only without being listed, made on the host only where shown. The samples
+  `reader.json` and `workspace-writer.json` stay tight and do not list `{profile_state}`.
+- **Logical selectors (D6).** `transcript` (`profile:`, `subagent:`), `transcripts`, `profile_info`
+  and `profile_action` read `W/.jad/state` even when the sandbox read paths do not cover it;
+  hidden paths, temporary roots, other runs' worktrees and explicit deny rules still apply. A
+  `path:` selector keeps the full policy. A symlink or missing file is not exempted.
+- **`functions_dir` (D8, N4-1).** A plain relative value is from `W`, also in a worktree run;
+  `{cwd}/<rel>` is from the cwd or worktree. Absolute paths and `..` are refused. `exec` mounts an
+  existing library read-only in a restricted sandbox and does not create a missing one.
+- **Symlinked ancestors (M3-2).** A read-only bind of a path whose ancestor is a link outside the
+  writable roots binds the path and its target; a link a sandboxed child controls, or a dangling
+  path, is refused. The same check guards the helper library, spill folder and `jad` executable.
