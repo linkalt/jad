@@ -8,10 +8,12 @@ import (
 
 // The profile_message address grammar of the workspace layout (v2; docs/design_workspace_layout.md
 // §30, tmp/decider_handoff.md §2). A profile is written in one of five forms with a fixed
-// number of '/' separated segments; a colon appears only after the local: or remote: prefix.
+// number of '/' separated segments; a colon appears only after the local: or remote: prefix
+// (or the profile: alias of category/name).
 //
 //	name                                         the caller's workspace, session and category
 //	category/name                                the caller's workspace and session
+//	profile:category/name                        the same as category/name (an input alias)
 //	session/category/name                        the caller's workspace
 //	local:workspace/session/category/name        a listed workspace of this process
 //	remote:binding/session/category/name         a remote binding
@@ -23,6 +25,8 @@ const (
 	LocalPrefix = "local:"
 	// RemotePrefix starts a remote address.
 	RemotePrefix = "remote:"
+	// ProfilePrefix starts the alias of the two-segment category/name form.
+	ProfilePrefix = "profile:"
 )
 
 // MessageCaller is who writes an address: the workspace, session and profile (<category>/<name>)
@@ -76,10 +80,12 @@ func ParseMessageRef(reference string, caller MessageCaller) (MessageRef, error)
 	if reference == "" || strings.HasPrefix(reference, RemotePrefix) {
 		return MessageRef{}, ErrInvalidMessageRef
 	}
-	qualified := false
+	qualified, alias := false, false
 	body := reference
 	if rest, found := strings.CutPrefix(reference, LocalPrefix); found {
 		qualified, body = true, rest
+	} else if rest, found := strings.CutPrefix(reference, ProfilePrefix); found {
+		alias, body = true, rest
 	}
 	if strings.Contains(body, ":") {
 		return MessageRef{}, ErrInvalidMessageRef
@@ -96,6 +102,8 @@ func ParseMessageRef(reference string, caller MessageCaller) (MessageRef, error)
 	case qualified && len(segments) == 4:
 		ref = MessageRef{Workspace: segments[0], Session: segments[1], Profile: segments[2] + "/" + segments[3]}
 	case qualified:
+		return MessageRef{}, ErrInvalidMessageRef
+	case alias && len(segments) != 2:
 		return MessageRef{}, ErrInvalidMessageRef
 	case len(segments) == 1:
 		if callerCategory == "" {

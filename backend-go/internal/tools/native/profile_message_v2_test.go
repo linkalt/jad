@@ -67,6 +67,7 @@ func TestProfileMessageV2AddressForms(t *testing.T) {
 	}{
 		"name only":                  {"reviewer", "", "dev/reviewer", "local:app/release/dev/reviewer"},
 		"category and name":          {"review/security", "", "review/security", "local:app/release/review/security"},
+		"profile prefix":             {"profile:review/security", "", "review/security", "local:app/release/review/security"},
 		"own session spelled out":    {"release/review/security", "", "review/security", "local:app/release/review/security"},
 		"own workspace and session":  {"local:app/release/dev/reviewer", "", "dev/reviewer", "local:app/release/dev/reviewer"},
 		"another session":            {"nightly/review/security", "nightly", "review/security", "local:app/nightly/review/security"},
@@ -102,6 +103,11 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 		"release/../security",
 		"dev/coder\x00",
 		"dev//coder",
+		"profile:security",
+		"profile:release/review/security",
+		"profile:local:app/release/dev/reviewer",
+		"profile:dev//reviewer",
+		"profile:../security",
 	} {
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { t.Fatal("messenger called"); return "", nil }}
 		output := callV2(t, v2Settings(), messenger, profile)
@@ -120,7 +126,7 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 // A profile of the calling session that the session does not hold, and the caller itself, read
 // like an unknown profile; any other session, workspace or profile is the messenger's to judge.
 func TestProfileMessageV2OwnSessionTargetsAreTheSessionsProfiles(t *testing.T) {
-	for _, profile := range []string{"ghost", "dev/ghost", "release/dev/ghost", "local:app/release/dev/ghost", "coder", "dev/coder", "local:app/release/dev/coder"} {
+	for _, profile := range []string{"ghost", "dev/ghost", "release/dev/ghost", "local:app/release/dev/ghost", "coder", "dev/coder", "local:app/release/dev/coder", "profile:dev/ghost", "profile:dev/coder"} {
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { t.Fatal("messenger called"); return "", nil }}
 		if output := callV2(t, v2Settings(), messenger, profile); v2HeadOf(t, output)["error"] != "unknown_profile" {
 			t.Errorf("%s: %s", profile, output)
