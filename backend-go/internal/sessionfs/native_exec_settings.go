@@ -148,7 +148,7 @@ type NativeExecSettings struct {
 	InputMaxBytes int64
 	// ArgMaxBytes is the largest code a mode arg runner receives as one argument.
 	ArgMaxBytes int64
-	// FunctionsDir is the saved-function folder as configured, relative to the workspace.
+	// FunctionsDir is the saved-function folder as configured: relative to the workspace folder W, or "{cwd}/..." relative to the working directory (SplitFunctionsDir).
 	FunctionsDir string
 	// ListMaxResults, ListMaxFiles, ListHeaderBytes and FunctionMaxBytes bound the listing
 	// and the reading of saved functions, with tool_smith's meaning.

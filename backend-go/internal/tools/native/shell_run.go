@@ -64,6 +64,9 @@ type shellChildRun struct {
 	// readsJad lets the child read the jad binary under restricted read paths, so that exec's
 	// code can run "$JAD_EXECUTABLE" (sandboxWithExecutable).
 	readsJad bool
+	// readsDir is a folder the child reads under restricted read paths: exec's helper library
+	// (JAD_FUNCTIONS_DIR), when it exists (sandboxWithReadPath).
+	readsDir string
 }
 
 type shellResultFile struct {
@@ -167,6 +170,11 @@ func runShellChildDetailed(
 	place := executionPlace(execution, resolved.realPath, tmp)
 	if run.readsJad {
 		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
+	}
+	// The helper library of exec is read by the child, so it is bound read-only where the read
+	// paths leave it out, as for a standby of the call (takeExecStandby).
+	if run.readsDir != "" {
+		sandbox = sandboxWithReadPath(sandbox, place, run.readsDir)
 	}
 	// The call's spill files (cut.full) stay readable to it where its read paths leave their
 	// folder out; a standby of the call started in the same form (takeExecStandby,

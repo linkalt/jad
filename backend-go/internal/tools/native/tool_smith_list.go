@@ -25,30 +25,24 @@ type toolSmithListEntry struct {
 }
 
 // resolveToolSmithFunctionsDir returns the real functions directory, which must lie inside the
-// real workspace root and outside every folder of profileOwnRoots (NativeBashSettings.ProfileOwnRoots:
-// a worktree run resolves the library against its own worktree).
-func resolveToolSmithFunctionsDir(configured, workspaceRoot string, profileOwnRoots []string) (dir, realRoot string, err error) {
-	if strings.TrimSpace(configured) == "" {
-		return "", "", fmt.Errorf("functions_dir is empty")
-	}
-	if filepath.IsAbs(configured) || strings.HasPrefix(configured, "/") {
-		return "", "", fmt.Errorf("functions_dir %q must be relative to the workspace", configured)
-	}
-	for _, part := range strings.Split(filepath.ToSlash(configured), "/") {
-		if part == ".." {
-			return "", "", fmt.Errorf("functions_dir %q must not contain ..", configured)
-		}
-	}
-	if workspaceRoot == "" {
-		return "", "", fmt.Errorf("the workspace root is unknown")
+// real folder it is relative to and outside every folder of profileOwnRoots
+// (NativeBashSettings.ProfileOwnRoots: a worktree run resolves a library under its working
+// directory against its own worktree). A plain relative functions_dir is relative to the
+// workspace folder W (workspaceDir, as the sandbox seals the libraries of W/.jad), "{cwd}/..."
+// to the working directory, workspaceRoot, and without a W everything is relative to the
+// working directory (sessionfs.SplitFunctionsDir). realRoot is that folder, resolved.
+func resolveToolSmithFunctionsDir(configured, workspaceDir, workspaceRoot string, profileOwnRoots []string) (dir, realRoot string, err error) {
+	base, rel, err := sessionfs.SplitFunctionsDir(configured, workspaceDir, workspaceRoot)
+	if err != nil {
+		return "", "", err
 	}
 	// Resolved as the run sees its workspace; an overlay run's files are read through its
 	// holder (viewPath) by every reader of the library.
-	realRoot, err = evalSymlinksInRun(workspaceRoot)
+	realRoot, err = evalSymlinksInRun(base)
 	if err != nil {
 		return "", "", fmt.Errorf("workspace root: %w", err)
 	}
-	dir, err = evalSymlinksInRun(filepath.Join(realRoot, configured))
+	dir, err = evalSymlinksInRun(filepath.Join(realRoot, rel))
 	if err != nil {
 		return "", "", err
 	}
@@ -91,7 +85,7 @@ func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToo
 		}
 	}
 
-	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, execution.WorkspaceRoot, settings.Child.ProfileOwnRoots)
+	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, execution.WorkspaceDir, execution.WorkspaceRoot, settings.Child.ProfileOwnRoots)
 	var files []string
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

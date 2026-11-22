@@ -122,7 +122,7 @@ func (t *profileActionTool) execute(ctx context.Context, arguments map[string]an
 	}
 	if t.profiles != nil {
 		target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
-		if err == nil && transcriptDenied(scopedPolicy(t.settings.Policy, execution), target.Files.Messages) {
+		if err == nil && logicalTranscriptDenied(t.settings.Policy, target.Files.Messages, execution) {
 			return t.failQuiet(tools.StatusForbidden, "profile_denied", "This profile's transcript is not readable by this tool: session_files.paths denies it")
 		}
 	}

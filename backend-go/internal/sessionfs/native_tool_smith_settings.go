@@ -63,7 +63,7 @@ func nativeBashStyleKeysWithout(excluded ...string) []string {
 // the shared child settings (NativeBashSettings); tool_smith never reads exec.
 type NativeToolSmithSettings struct {
 	Child NativeBashSettings
-	// FunctionsDir is the function library directory as configured (relative to the working directory).
+	// FunctionsDir is the function library directory as configured: relative to the workspace folder W, or "{cwd}/..." relative to the working directory (SplitFunctionsDir).
 	FunctionsDir string
 	// CodeMaxBytes is the largest script a call may carry; more is refused, never cut.
 	CodeMaxBytes int64

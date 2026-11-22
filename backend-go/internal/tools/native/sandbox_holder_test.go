@@ -472,7 +472,7 @@ func TestOverlayRunIsReadAndWrittenByJadThroughItsHolder(t *testing.T) {
 		t.Fatalf("changes reported = %q", changed)
 	}
 
-	dir, realRoot, err := resolveToolSmithFunctionsDir("fns", tree.Workspace, nil)
+	dir, realRoot, err := resolveToolSmithFunctionsDir("fns", "", tree.Workspace, nil)
 	if err != nil || dir != filepath.Join(tree.Workspace, "fns") {
 		t.Fatalf("functions dir %q: %v", dir, err)
 	}

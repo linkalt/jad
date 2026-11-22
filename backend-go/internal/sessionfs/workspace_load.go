@@ -236,7 +236,7 @@ func loadWorkspaces(cwd, configuredGlobal string, env map[string]string) (Config
 			layout.MessageWorkspaces = slices.Clone(listedIDs)
 		}
 		layout.SealedPaths = appendNewStrings(appendNewStrings([]string{global}, globalReal), appendNewStrings([]string{ownJad}, realPath(ownJad))...)
-		// The default functions_dir of each tool when the session works in W (cwd W/.jad/<dir>).
+		// The default functions_dir of each tool (relative to W, whatever the session's cwd is; SplitFunctionsDir).
 		layout.SealedHelpers = map[string]string{"exec": filepath.Join(ownJad, "exec"), "tool_smith": filepath.Join(ownJad, "functions")}
 		for _, workspace := range workspaces {
 			if workspace.ID != spec.id {

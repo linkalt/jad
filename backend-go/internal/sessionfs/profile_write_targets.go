@@ -15,7 +15,8 @@ type writeTarget struct {
 // caches and staging, tool storage, the storage of the task, records, code_context and
 // subagent tools, the spill folders and files of exec and tool_smith, the image store, the
 // subagent worktree folder and the function libraries of exec and tool_smith. A relative
-// functions_dir is taken from the cwd, as the tools resolve it for a top-level run.
+// functions_dir is taken from W and "{cwd}/..." from the cwd, as the tools resolve it
+// (SplitFunctionsDir).
 func (c SessionConfig) writeTargets() []writeTarget {
 	storage := c.StoragePaths
 	targets := []writeTarget{
@@ -56,6 +57,11 @@ func (c SessionConfig) appendChildTargets(targets []writeTarget, section string,
 		}
 	}
 	if functionsDir != "" {
+		// A value the tools cannot use is judged as written (an absolute one is a target as
+		// it stands); the call reports it.
+		if base, rel, err := SplitFunctionsDir(functionsDir, c.WorkspaceDir, c.WorkingDir); err == nil {
+			functionsDir = filepath.Join(base, rel)
+		}
 		targets = append(targets, writeTarget{section + ".functions_dir", functionsDir})
 	}
 	return targets

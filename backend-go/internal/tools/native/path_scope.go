@@ -172,6 +172,14 @@ func narrowScope(workspaceRoot string, parent *tools.PathScope, own *tools.PathS
 // of other runs are denied; with read paths, only what they and the writable paths show is
 // within reach. Without an environment the policy is returned as it is.
 func environmentPolicy(policy sessionfs.NativePathPolicy, execution tools.ExecutionContext) sessionfs.NativePathPolicy {
+	return environmentPolicyWith(policy, execution, true)
+}
+
+// environmentPolicyWith is environmentPolicy; with limitReach false only the denied paths are
+// added and what the sandbox reaches is left out (Within and the refusal of everything where it
+// reaches nothing), for a file the engine keeps outside the call's working directory
+// (logicalTranscriptDenied).
+func environmentPolicyWith(policy sessionfs.NativePathPolicy, execution tools.ExecutionContext, limitReach bool) sessionfs.NativePathPolicy {
 	if execution.Environment == nil || execution.Environment.Sandbox == nil {
 		return policy
 	}
@@ -202,7 +210,7 @@ func environmentPolicy(policy sessionfs.NativePathPolicy, execution tools.Execut
 	for _, path := range otherRunsWorktrees(root) {
 		deny(path)
 	}
-	if sandbox.WholeFileSystemReadable() {
+	if !limitReach || sandbox.WholeFileSystemReadable() {
 		return mirrored
 	}
 	writable := sandboxWritableRoots(sandboxWritePaths(sandbox.WritablePaths, place), expand)

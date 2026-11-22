@@ -493,13 +493,55 @@ func transcriptDenied(policy sessionfs.NativePathPolicy, target string) bool {
 	return len(policy.Within) > 0 && !withinAny(policy.Within, target)
 }
 
-// deniedFile applies the read path rules to the file as it is on disk, symlinks resolved.
-func (t *transcriptTool) deniedFile(path string, policy sessionfs.NativePathPolicy) bool {
+// workspaceStateRoot is the folder W/.jad/state that holds the state of every session of the
+// call's workspace (transcripts, sub-agent runs, tool storage): under the workspace folder W,
+// which is not the working directory when the profile works in another folder, else the
+// folder around the session's own. Empty when the call knows neither.
+func workspaceStateRoot(execution tools.ExecutionContext) string {
+	if execution.WorkspaceDir != "" {
+		return filepath.Join(execution.WorkspaceDir, ".jad", "state")
+	}
+	if execution.SessionDir != "" {
+		return filepath.Dir(execution.SessionDir)
+	}
+	return ""
+}
+
+// logicalTranscriptDenied is transcriptDenied for a transcript a logical selector names
+// (profile:, subagent:, the profiles and sessions the listings show), judged by the tool's
+// own read path policy as the call has it (scopedPolicy). Such a file is one the engine keeps
+// in the workspace state folder, which lies outside the working directory, and so outside the
+// reach of a restricted sandbox, when the profile works elsewhere than W: the file is not held
+// to the reach of the sandbox's read paths (environmentPolicyWith). Everything else still
+// refuses it: a hidden path, a deny rule, the policy's own Within and the call's path scope,
+// and a file that only reaches the state folder through a link, since it is judged where it is
+// on disk. A file outside the state folder stays under every rule. A path: selector names a
+// file itself and uses the path rules (resolveExistingTargetFailure), not this.
+func logicalTranscriptDenied(policy sessionfs.NativePathPolicy, path string, execution tools.ExecutionContext) bool {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		real = path
 	}
-	return transcriptDenied(policy, real)
+	scoped := scopedPolicy(policy, execution)
+	// A name that is there but does not resolve (a dangling link) is nowhere yet: not the
+	// state folder, whatever its own name says.
+	_, notThere := os.Lstat(path)
+	if state := workspaceStateRoot(execution); state != "" && (err == nil || notThere != nil) {
+		realState, err := filepath.EvalSymlinks(state)
+		if err != nil {
+			realState = state
+		}
+		if sessionfs.PathWithin(realState, sessionfs.ResolveExisting(real)) {
+			scoped = environmentPolicyWith(pathScopePolicy(workspacePolicy(policy, execution), execution), execution, false)
+		}
+	}
+	return transcriptDenied(scoped, real)
+}
+
+// deniedFile applies the read path rules to the file a logical selector names, as it is on
+// disk, symlinks resolved (logicalTranscriptDenied).
+func (t *transcriptTool) deniedFile(path string, execution tools.ExecutionContext) bool {
+	return logicalTranscriptDenied(t.settings.Policy, path, execution)
 }
 
 // looksLikeTranscript reports whether path is a regular file whose first line is a JSON

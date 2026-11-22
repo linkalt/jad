@@ -84,13 +84,13 @@ func TestFunctionsDirInProfileOwnIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := resolveToolSmithFunctionsDir("fns", inside, []string{own}); err == nil || !strings.Contains(err.Error(), "functions_dir") || !strings.Contains(err.Error(), "profile-own") {
+	if _, _, err := resolveToolSmithFunctionsDir("fns", "", inside, []string{own}); err == nil || !strings.Contains(err.Error(), "functions_dir") || !strings.Contains(err.Error(), "profile-own") {
 		t.Fatalf("a library in profile-own: %v", err)
 	}
-	if dir, _, err := resolveToolSmithFunctionsDir("fns", inside, nil); err != nil || !strings.HasSuffix(dir, filepath.Join("coder", "fns")) {
+	if dir, _, err := resolveToolSmithFunctionsDir("fns", "", inside, nil); err != nil || !strings.HasSuffix(dir, filepath.Join("coder", "fns")) {
 		t.Fatalf("without roots: %q %v", dir, err)
 	}
-	if _, _, err := resolveToolSmithFunctionsDir("fns", root, []string{own}); err != nil {
+	if _, _, err := resolveToolSmithFunctionsDir("fns", "", root, []string{own}); err != nil {
 		t.Fatalf("a library outside profile-own: %v", err)
 	}
 }

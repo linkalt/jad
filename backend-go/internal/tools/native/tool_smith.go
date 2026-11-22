@@ -232,7 +232,7 @@ func runToolSmithScript(ctx context.Context, script toolSmithScript) shellRunRes
 			tools.Information{Key: "system_error", Value: err.Error()})
 		return shellRunResult{result: res}
 	}
-	if err := stageToolSmithFunctions(workDir, settings, execution.WorkspaceRoot); err != nil {
+	if err := stageToolSmithFunctions(workDir, settings, execution.WorkspaceDir, execution.WorkspaceRoot); err != nil {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "spawn_failed", "The saved functions could not be staged",
 			tools.Information{Key: "system_error", Value: err.Error()})
 		return shellRunResult{result: res}

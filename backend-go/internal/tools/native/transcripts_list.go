@@ -143,13 +143,10 @@ func statTranscriptsFile(path string) transcriptsFile {
 
 func transcriptsTime(value time.Time) string { return value.UTC().Format(time.RFC3339) }
 
-// transcriptsFileDenied applies the read path rules to a transcript as it is on disk.
+// fileDenied applies the read path rules to a transcript as it is on disk
+// (logicalTranscriptDenied).
 func (t *transcriptsTool) fileDenied(path string, execution tools.ExecutionContext) bool {
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		real = path
-	}
-	return transcriptDenied(scopedPolicy(t.settings.Policy, execution), real)
+	return logicalTranscriptDenied(t.settings.Policy, path, execution)
 }
 
 func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, tools.Result, bool) {

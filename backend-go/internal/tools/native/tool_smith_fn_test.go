@@ -43,7 +43,7 @@ func fnWrite(t *testing.T, root, name, content string) {
 func fnStage(t *testing.T, root string, settings sessionfs.NativeToolSmithSettings) (workDir string, manifest toolSmithFunctionsManifest) {
 	t.Helper()
 	workDir = t.TempDir()
-	if err := stageToolSmithFunctions(workDir, settings, root); err != nil {
+	if err := stageToolSmithFunctions(workDir, settings, "", root); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(workDir, "fn-manifest.json"))

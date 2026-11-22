@@ -171,7 +171,7 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			return TranscriptFiles{}, "", t.fail(execution, tools.StatusNotFound, "no_transcript_yet", "Sub-agent run "+id+" has no transcript yet"), false
 		}
 		files := TranscriptFiles{Messages: filepath.Join(dir, "messages.jsonl"), OtherSession: ownerSession != callerSession}
-		if t.deniedFile(files.Messages, policy) {
+		if t.deniedFile(files.Messages, execution) {
 			return forbid("path_denied", "The sub-agent transcript is denied by the read path rules")
 		}
 		return files, canonical, tools.Result{}, true
@@ -195,7 +195,7 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		if refusal := t.profileRefusal(otherSession, otherProfile); refusal != nil {
 			return forbid(refusal[0], refusal[1])
 		}
-		if (otherSession || otherProfile) && t.deniedFile(target.Files.Messages, policy) {
+		if (otherSession || otherProfile) && t.deniedFile(target.Files.Messages, execution) {
 			return forbid("path_denied", "The transcript is denied by the read path rules")
 		}
 		files := target.Files

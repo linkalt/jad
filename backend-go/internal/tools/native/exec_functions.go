@@ -30,8 +30,8 @@ type execFunction struct {
 // prepend puts functions_dir/<runner> in front of the runner's list variable, extra sets
 // JAD_FUNCTIONS_DIR to the real library root. Both are empty when the library does not exist;
 // prepend is empty when the runner's directory is missing or does not resolve inside the library.
-func execHelperEnvironment(settings sessionfs.NativeExecSettings, runner sessionfs.NativeExecLang, name, workspaceRoot string) (prepend map[string]string, extra map[string]string) {
-	root, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, workspaceRoot, settings.Child.ProfileOwnRoots)
+func execHelperEnvironment(settings sessionfs.NativeExecSettings, runner sessionfs.NativeExecLang, name, workspaceDir, workspaceRoot string) (prepend map[string]string, extra map[string]string) {
+	root, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, workspaceDir, workspaceRoot, settings.Child.ProfileOwnRoots)
 	if err != nil {
 		return nil, nil
 	}
@@ -255,7 +255,7 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 			filters = append(filters, newToolSmithFilter(text))
 		}
 	}
-	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, execution.WorkspaceRoot, settings.Child.ProfileOwnRoots)
+	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, execution.WorkspaceDir, execution.WorkspaceRoot, settings.Child.ProfileOwnRoots)
 	var files, scanned []execHelperFile
 	var strays []string
 	switch {

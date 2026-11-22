@@ -24,9 +24,9 @@ type toolSmithFunctionsManifest struct {
 
 // stageToolSmithFunctions copies the valid saved functions to workDir/fn and writes workDir/fn-manifest.json.
 // An unusable library is reported in the manifest, not as an error.
-func stageToolSmithFunctions(workDir string, settings sessionfs.NativeToolSmithSettings, workspaceRoot string) error {
+func stageToolSmithFunctions(workDir string, settings sessionfs.NativeToolSmithSettings, workspaceDir, workspaceRoot string) error {
 	manifest := toolSmithFunctionsManifest{Available: []string{}, Callable: []string{}, Malformed: map[string]string{}}
-	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, workspaceRoot, settings.Child.ProfileOwnRoots)
+	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, workspaceDir, workspaceRoot, settings.Child.ProfileOwnRoots)
 	if err != nil {
 		manifest.LibraryError = err.Error()
 		return writeToolSmithManifest(workDir, manifest)

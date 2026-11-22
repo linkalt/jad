@@ -140,8 +140,10 @@ func sandboxWithExecutable(sandbox *sessionfs.SandboxSettings, place sandboxPlac
 // the read paths are whole, or path is readable already; otherwise a copy (never the
 // original, decision N7) whose read paths also list path. bwrap binds it and seatbelt allows
 // it from the read paths like any other, and execPathReadable judges the same settings, so
-// path is readable exactly where it is bound. A hidden path or fixed rule that covers path or
-// a folder above it wins: the copy is dropped and path stays unreadable.
+// path is readable exactly where it is bound. A link on the way to path is followed: the
+// place it leads to is listed too (sandboxReadForms), as the bind is made there. A hidden path
+// or fixed rule that covers path or a folder above it wins: the copy is dropped and path stays
+// unreadable, a hidden profile folder (hidden only where it is readable itself) included.
 func sandboxWithReadPath(sandbox *sessionfs.SandboxSettings, place sandboxPlace, path string) *sessionfs.SandboxSettings {
 	if path == "" || !filepath.IsAbs(path) || strings.Contains(path, "{") || sandbox.WholeFileSystemReadable() {
 		return sandbox
@@ -152,12 +154,63 @@ func sandboxWithReadPath(sandbox *sessionfs.SandboxSettings, place sandboxPlace,
 	if execPathReadable(sandbox, place)(path) {
 		return sandbox
 	}
+	forms, ok := sandboxReadForms(sandbox, place, path)
+	if !ok {
+		return sandbox
+	}
 	form := *sandbox
-	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), path)
-	if !execPathReadable(&form, place)(path) {
+	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), forms...)
+	if profileHiddenForms(&form, place, forms) || !execPathReadable(&form, place)(path) {
 		return sandbox
 	}
 	return &form
+}
+
+// sandboxReadForms are the places a read path names for the sandbox: path as it is and,
+// where a link on the way leads elsewhere (a macOS /var folder, a workspace reached through a
+// link), the place it ends, where bwrap binds and the child sees it. ok is false where a
+// link a writable root holds leads away, since the child could have made or changed that link
+// and would be shown whatever it points at (as sandboxReadRoots leaves such a read path out),
+// and where the part of path that exists does not resolve. The part of path not made yet is
+// kept as written.
+func sandboxReadForms(sandbox *sessionfs.SandboxSettings, place sandboxPlace, path string) (forms []string, ok bool) {
+	path = filepath.Clean(path)
+	existing := path
+	for {
+		if _, err := os.Lstat(existing); err == nil {
+			break
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return nil, false
+		}
+		existing = parent
+	}
+	writable := sandboxWritableRoots(sandboxWritePaths(sandbox.WritablePaths, place), sandboxExpander(place))
+	_, controlled, resolves := resolveThrough(existing, writable)
+	if !resolves {
+		return nil, false
+	}
+	real := sessionfs.ResolveExisting(path)
+	if real == path {
+		return []string{path}, true
+	}
+	if controlled {
+		return nil, false
+	}
+	return []string{path, real}, true
+}
+
+// profileHiddenForms is whether any of forms lies in a hidden profile folder of sandbox (as
+// sandboxResolvedForm lists them, links resolved) outside its shown folders.
+func profileHiddenForms(sandbox *sessionfs.SandboxSettings, place sandboxPlace, forms []string) bool {
+	judged := sandboxResolvedForm(sandbox, place)
+	for _, form := range forms {
+		if profileHiddenCovers(judged, form) {
+			return true
+		}
+	}
+	return false
 }
 
 // sandboxWithSpillDir is the sandbox a call starts in at place, so that it can read the
@@ -191,11 +244,13 @@ func sandboxWithSpillDir(sandbox *sessionfs.SandboxSettings, place sandboxPlace,
 	if execPathReadable(sandbox, place)(dir) {
 		return sandbox
 	}
+	forms, ok := sandboxReadForms(sandbox, place, dir)
+	if !ok {
+		return sandbox
+	}
 	form := *sandbox
-	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), dir)
-	judged := sandboxResolvedForm(&form, place)
-	real := sessionfs.ResolveExisting(dir)
-	if profileHiddenCovers(judged, dir) || profileHiddenCovers(judged, real) {
+	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), forms...)
+	if profileHiddenForms(&form, place, forms) {
 		// A hidden profile folder is hidden only where it is readable itself, so a folder
 		// inside it bound alone would show; it is not bound.
 		return sandbox
@@ -204,8 +259,9 @@ func sandboxWithSpillDir(sandbox *sessionfs.SandboxSettings, place sandboxPlace,
 		if !errors.Is(err, os.ErrNotExist) {
 			return sandbox
 		}
+		judged := sandboxResolvedForm(&form, place)
 		raw, resolved := sandboxReadScopes(place)
-		if !sandboxPathReadable(judged, raw, dir) || !sandboxPathReadable(judged, resolved, real) {
+		if !sandboxPathReadable(judged, raw, dir) || !sandboxPathReadable(judged, resolved, forms[len(forms)-1]) {
 			return sandbox
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {

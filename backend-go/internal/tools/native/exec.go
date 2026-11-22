@@ -288,13 +288,13 @@ func executeNativeExecAsync(
 	run := func(ctx context.Context) shellRunResult {
 		var template []byte
 		if plan.lang.Template != "" {
-			text, err := execTemplateText(settings, plan.lang, plan.langName, execution.WorkspaceRoot)
+			text, err := execTemplateText(settings, plan.lang, plan.langName, execution.WorkspaceDir, execution.WorkspaceRoot)
 			if err != nil {
 				return shellRunResult{result: execTemplateErrorResult(plan, err)}
 			}
 			template = text
 		}
-		helperPrepend, helperEnv := execHelperEnvironment(settings, plan.lang, plan.langName, execution.WorkspaceRoot)
+		helperPrepend, helperEnv := execHelperEnvironment(settings, plan.lang, plan.langName, execution.WorkspaceDir, execution.WorkspaceRoot)
 		standby := takeExecStandby(plan, settings, apiKeyEnv, execution, ownerPlanMode, cwd, template, helperPrepend, helperEnv)
 		// A private directory per call holds the code file (file delivery), the template and the
 		// result file; it is removed afterwards, whatever the program did. A standby brings its own.
@@ -346,6 +346,7 @@ func executeNativeExecAsync(
 		// before it starts, or before the code goes into the standby whose directory it is.
 		child.reservedEnv = execContextReserved()
 		child.readsJad = true
+		child.readsDir = helperEnv[execFunctionsDirEnv]
 		child.contextEnv = func(sandbox *sessionfs.SandboxSettings, place sandboxPlace) map[string]string {
 			return execContextEnvironment(workDir, execution, ownerPlanMode, apiKeyEnv, sandbox, place)
 		}
@@ -506,10 +507,11 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 		if tmpErr != nil {
 			return func(string) (standbySpawn, error) { return standbySpawn{}, tmpErr }
 		}
-		// The standby starts in the form a fresh start of the call has, the jad binary and the
-		// spill folder readable included (runShellChildDetailed).
+		// The standby starts in the form a fresh start of the call has, the jad binary, the
+		// helper library and the spill folder readable included (runShellChildDetailed).
 		place := executionPlace(execution, resolved.realPath, tmp)
 		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
+		sandbox = sandboxWithReadPath(sandbox, place, helperEnv[execFunctionsDirEnv])
 		sandbox = sandboxWithSpillDir(sandbox, place, settings.Child.Spill, settings.Child.ProfileOwnRoots)
 		// The JAD_* context is built here, once, for the form and place the standby starts in
 		// (the prospective read-only form too); a standby's variables name its own directory,
