@@ -178,9 +178,9 @@ func TestConvertInteractionRefusesMalformedOutput(t *testing.T) {
 	for name, tc := range map[string][2]string{
 		"not an object":   {`[]`, "not a valid JSON object"},
 		"duplicate field": {`{"id":"i","status":"completed","status":"failed"}`, "not a valid JSON object"},
-		"steps not array": {`{"id":"i","status":"completed","steps":{}}`, "unexpected types"},
+		"steps not array": {`{"id":"i","status":"completed","steps":{}}`, "not a list"},
 		"no steps":        {`{"id":"i","status":"completed"}`, "has no steps"},
-		"null steps":      {`{"id":"i","status":"requires_action","steps":null}`, "has no steps"},
+		"null steps":      {`{"id":"i","status":"requires_action","steps":null}`, "not a list"},
 		"negative usage":  {`{"id":"i","status":"completed","steps":[],"usage":{"total_input_tokens":-1}}`, "negative"},
 		"string usage":    {`{"id":"i","status":"completed","steps":[],"usage":{"total_input_tokens":"5"}}`, "usage is not"},
 	} {
@@ -213,6 +213,8 @@ func TestConvertInteractionStatuses(t *testing.T) {
 		"cancelled":                   {"cancelled", "[" + call + "]", want{"failed", "interaction_cancelled", 0, ""}},
 		"requires_continuation":       {"requires_continuation", "[" + text + "]", want{"failed", "interaction_requires_continuation", 0, ""}},
 		"failed with malformed steps": {"failed", `[{"type":"google_search_call"}]`, want{"failed", "interaction_failed", 0, ""}},
+		"failed with null steps":      {"failed", `null`, want{"failed", "interaction_failed", 0, ""}},
+		"failed with steps not array": {"failed", `{}`, want{"failed", "interaction_failed", 0, ""}},
 	}
 	for name, tc := range cases {
 		got := convertJSON(t, firstTurn(t), `{"id":"i","status":"`+tc.status+`","steps":`+tc.steps+`}`)

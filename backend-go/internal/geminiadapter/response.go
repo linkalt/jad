@@ -3,6 +3,7 @@ package geminiadapter
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,9 +17,14 @@ type Interaction struct {
 	Status  string
 	Model   string
 	Created string
-	Steps   []json.RawMessage
-	Usage   json.RawMessage
-	Errors  []InteractionError
+	// Steps is nil when the steps field is missing or invalid (see StepsInvalid); an empty
+	// list is not nil.
+	Steps []json.RawMessage
+	// StepsInvalid is set when the steps field is there but null or not a list: the output
+	// is then neither given nor left out.
+	StepsInvalid bool
+	Usage        json.RawMessage
+	Errors       []InteractionError
 }
 
 // InteractionError is one diagnostic of an interaction: a URI naming the error type and a
@@ -121,6 +127,9 @@ func ConvertInteraction(request *Request, body []byte, now time.Time) (*Response
 	} else if !final {
 		return nil, badOutput("interaction status %s is not a final status", quoted(interaction.Status))
 	}
+	if interaction.StepsInvalid {
+		return nil, badOutput("interaction with status %s has steps that are not a list", quoted(interaction.Status))
+	}
 	if interaction.Steps == nil {
 		// Without steps the output is unknown; an empty output would pass for an empty answer.
 		return nil, badOutput("interaction with status %s has no steps", quoted(interaction.Status))
@@ -155,8 +164,13 @@ func decodeInteraction(body []byte) (*Interaction, error) {
 			return nil, badOutput("interaction fields have unexpected types")
 		}
 	}
-	if !isAbsent(fields["steps"]) && json.Unmarshal(fields["steps"], &interaction.Steps) != nil {
-		return nil, badOutput("interaction fields have unexpected types")
+	// Steps are read here but judged by the status: a failed interaction is a failure
+	// whatever its steps are.
+	if raw, given := fields["steps"]; given {
+		interaction.StepsInvalid = isAbsent(raw) || json.Unmarshal(raw, &interaction.Steps) != nil
+		if interaction.StepsInvalid {
+			interaction.Steps = nil
+		}
 	}
 	if !isAbsent(fields["errors"]) {
 		var entries []json.RawMessage
@@ -223,6 +237,9 @@ func failureFor(status string, errors []InteractionError) (failure *ResponseErro
 	case interactionCompleted, interactionRequiresAction, interactionIncomplete, interactionBudgetExceeded:
 		return nil, true
 	case interactionFailed:
+		if isInputTooLong(errors) {
+			return interactionFailure(codeContextOverflow, inputTooLongMessage, errors), true
+		}
 		return interactionFailure("interaction_failed", "Gemini interaction failed", errors), true
 	case interactionCancelled:
 		return interactionFailure("interaction_cancelled", "Gemini interaction was cancelled", errors), true
@@ -231,6 +248,44 @@ func failureFor(status string, errors []InteractionError) (failure *ResponseErro
 			"Gemini interaction needs a continuation request, which the adapter does not send", errors), true
 	}
 	return nil, false
+}
+
+// inputTooLongMessage is the message of a context_length_exceeded failure, before the
+// provider's diagnostics.
+const inputTooLongMessage = "Gemini input is longer than the model accepts"
+
+// inputTooLongCodes are error codes that name an input longer than the model accepts,
+// matched against the last path segment of a diagnostic code (a URI or a bare code).
+var inputTooLongCodes = []string{"context_length_exceeded"}
+
+// inputTooLongWording is Gemini's statement that one request's input is over the model's
+// limit: "The input token count (2000000) exceeds the maximum number of tokens allowed
+// (1048576)." notQuotaWording keeps a quota or rate limit worded alike from matching.
+var (
+	inputTooLongWording = regexp.MustCompile(`(?i)\binput token count\b[^.;]*\bexceeds the maximum number of tokens allowed\b`)
+	notQuotaWording     = regexp.MustCompile(`(?i)quota|per[- ]minute|rate[- ]limit`)
+)
+
+// isInputTooLong reports whether provider diagnostics, as received and before any excerpt
+// is cut, say that the input is longer than the model accepts: by an explicit code or by
+// the wording of that error. A bare mention of input tokens or of a context window, a
+// quota, a rate limit or an HTTP status alone does not. Callers apply it to the errors of
+// a failed interaction and of an error event only; cancelled, continuation, incomplete and
+// the adapter's own limits keep their codes.
+func isInputTooLong(diagnostics []InteractionError) bool {
+	for _, diagnostic := range diagnostics {
+		code := strings.TrimSpace(diagnostic.Code)
+		code = code[strings.LastIndex(code, "/")+1:]
+		for _, want := range inputTooLongCodes {
+			if strings.EqualFold(code, want) {
+				return true
+			}
+		}
+		if inputTooLongWording.MatchString(diagnostic.Message) && !notQuotaWording.MatchString(diagnostic.Message) {
+			return true
+		}
+	}
+	return false
 }
 
 // interactionFailure is a failed response's error: code and a message that adds an

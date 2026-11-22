@@ -20,7 +20,8 @@ var (
 // sseReader reads the data of the events of an upstream server-sent event stream, within
 // two caps: maxFrame bytes for one event (all its lines, comments and terminators
 // included) and maxTotal bytes for the whole stream (every byte read: events, comments,
-// blank lines and lines of fields it skips). Lines end with LF or CRLF.
+// blank lines and lines of fields it skips). Lines end with LF or CRLF; a lone CR, which
+// EventSource also accepts, is not a line end here.
 type sseReader struct {
 	reader   *bufio.Reader
 	maxFrame int64
@@ -35,8 +36,10 @@ func newSSEReader(body io.Reader, maxFrame, maxTotal int64) *sseReader {
 }
 
 // next returns the data of the next event, its data lines joined by LF. Comments, fields
-// other than data, and events without data are skipped. At the end of the stream it
-// returns io.EOF; an event the stream ends in the middle of is dropped, as SSE requires.
+// other than data, and events without a data field are skipped; an event whose only data
+// field is empty is returned as empty data, for the caller to refuse (EventSource would
+// skip it). At the end of the stream it returns io.EOF; an event the stream ends in the
+// middle of is dropped, as SSE requires.
 func (r *sseReader) next() (string, error) {
 	var data []string
 	r.frame = 0
@@ -47,10 +50,9 @@ func (r *sseReader) next() (string, error) {
 		}
 		if line == "" {
 			r.frame = 0
-			if text := strings.Join(data, "\n"); len(data) > 1 || text != "" {
-				return text, nil
+			if len(data) > 0 {
+				return strings.Join(data, "\n"), nil
 			}
-			data = data[:0]
 			continue
 		}
 		if line[0] == ':' {

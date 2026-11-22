@@ -508,7 +508,7 @@ func TestStreamLimits(t *testing.T) {
 			t.Errorf("%s: %+v, read %d", name, outcome.Failure, reader.read)
 		}
 		// Neither cap is an input-too-long error.
-		if isInputTooLong(outcome.Failure.Code, outcome.Failure.Message) {
+		if isInputTooLong([]InteractionError{{Code: outcome.Failure.Code, Message: outcome.Failure.Message}}) {
 			t.Errorf("%s: %s reads as a context overflow", name, outcome.Failure.Message)
 		}
 	}
@@ -658,5 +658,174 @@ func TestStreamHandlerWritesEarlyFailure(t *testing.T) {
 	outcome, recorder, driver = runDriver(t, firstTurn(t), defaultConfig(), frames(createdEvent, completedEvent(`{"id":"int_1","status":"completed"}`)))
 	if outcome.Failure != nil || driver.writeFailure(&ResponseError{Code: "late"}) == nil || strings.Contains(recorder.Body.String(), "late") {
 		t.Errorf("failure after completed: %s", recorder.Body.String())
+	}
+}
+
+// TestStreamInputTooLong checks the one overflow classification of an error event, a
+// failed interaction streamed and the same interaction as a JSON reply.
+func TestStreamInputTooLong(t *testing.T) {
+	realistic := "The input token count (2000000) exceeds the maximum number of tokens allowed (1048576)."
+	for name, test := range map[string]struct {
+		code, message string
+		overflow      bool
+	}{
+		"length code":            {"context_length_exceeded", "too long", true},
+		"length code URI":        {"https://g/errors/CONTEXT_LENGTH_EXCEEDED", "", true},
+		"realistic wording":      {"INVALID_ARGUMENT", realistic, true},
+		"wording past excerpt":   {"400", strings.Repeat("x", 3000) + " " + realistic, true},
+		"input token quota":      {"RESOURCE_EXHAUSTED", "per-minute input token count quota exceeded", false},
+		"quota worded alike":     {"429", "The input token count (9) exceeds the maximum number of tokens allowed (5) per minute.", false},
+		"invalid count":          {"INVALID_ARGUMENT", "invalid input token count", false},
+		"context window mention": {"INVALID_ARGUMENT", "the context window parameter is not supported", false},
+		"rate limit":             {"429", "rate limit exceeded", false},
+		"ordinary":               {"500", "internal", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := map[bool]string{true: codeContextOverflow, false: "interaction_failed"}[test.overflow]
+			diagnostic := `{"code":` + jsonString(test.code) + `,"message":` + jsonString(test.message) + `}`
+			interaction := `{"id":"int_1","status":"failed","errors":[` + diagnostic + `]}`
+			got := convertJSON(t, firstTurn(t), interaction)
+			if got.Error.Code != want || len(got.Error.Message) > 1200 {
+				t.Errorf("JSON failure %+v, want %s", got.Error, want)
+			}
+			outcome, _, _ := runDriver(t, firstTurn(t), defaultConfig(), frames(createdEvent, completedEvent(interaction)))
+			if outcome.Failure == nil || !reflect.DeepEqual(outcome.Failure, got.Error) {
+				t.Errorf("stream failure %+v, want %+v", outcome.Failure, got.Error)
+			}
+			want = map[bool]string{true: codeContextOverflow, false: codeUpstreamError}[test.overflow]
+			outcome, _, _ = runDriver(t, firstTurn(t), defaultConfig(), frames(createdEvent, `{"event_type":"error","error":`+diagnostic+`}`))
+			if outcome.Failure == nil || outcome.Failure.Code != want {
+				t.Errorf("error event failure %+v, want %s", outcome.Failure, want)
+			}
+			// The provider's own words stay in the message, within the bound.
+			if detail := utf8Prefix(test.code, 20); !strings.Contains(outcome.Failure.Message, detail) || len(outcome.Failure.Message) > 1200 {
+				t.Errorf("error event message %q", outcome.Failure.Message)
+			}
+		})
+	}
+	// Statuses other than failed keep their meaning, whatever the diagnostics say.
+	errors := `,"errors":[{"code":"context_length_exceeded","message":"` + realistic + `"}]`
+	for status, want := range map[string]string{"cancelled": "interaction_cancelled", "requires_continuation": "interaction_requires_continuation"} {
+		interaction := `{"id":"int_1","status":"` + status + `"` + errors + `}`
+		outcome, _, _ := runDriver(t, firstTurn(t), defaultConfig(), frames(createdEvent, completedEvent(interaction)))
+		if got := convertJSON(t, firstTurn(t), interaction); got.Error.Code != want || outcome.Failure == nil || outcome.Failure.Code != want {
+			t.Errorf("%s: JSON %+v stream %+v", status, got.Error, outcome.Failure)
+		}
+	}
+	out, _ := streamed(t, firstTurn(t), frames(createdEvent, completedEvent(`{"id":"int_1","status":"budget_exceeded","steps":[]`+errors+`}`)))
+	if kind := out.terminals()[0].kind; kind != "response.incomplete" {
+		t.Errorf("budget_exceeded ended %s", kind)
+	}
+}
+
+func jsonString(text string) string {
+	encoded, _ := json.Marshal(text)
+	return string(encoded)
+}
+
+// endReader yields data, then calls atEnd and returns endErr at every later read; reads
+// counts the calls.
+type endReader struct {
+	data   *strings.Reader
+	atEnd  func()
+	endErr error
+	reads  int
+}
+
+func (r *endReader) Read(p []byte) (int, error) {
+	r.reads++
+	if r.data.Len() == 0 {
+		r.atEnd()
+		return 0, r.endErr
+	}
+	return r.data.Read(p)
+}
+
+func TestStreamContextWinsOverRead(t *testing.T) {
+	output := frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a"))
+	run := func(ctx context.Context, reader *endReader) (streamOutcome, *httptest.ResponseRecorder) {
+		recorder := httptest.NewRecorder()
+		driver := newStreamDriver(firstTurn(t), defaultConfig(), recorder, func() time.Time { return testNow })
+		return driver.run(ctx, reader), recorder
+	}
+	// A request cancelled before the stream is read reads nothing and writes nothing.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reader := &endReader{data: strings.NewReader(output), atEnd: func() {}, endErr: io.EOF}
+	outcome, recorder := run(ctx, reader)
+	if !errors.Is(outcome.Err, context.Canceled) || outcome.Committed || reader.reads != 0 || recorder.Body.Len() != 0 {
+		t.Errorf("pre-cancelled: %+v after %d reads, wrote %q", outcome, reader.reads, recorder.Body.String())
+	}
+	// A cancellation that comes with the end of the stream, after output: no more writes.
+	for _, endErr := range []error{io.EOF, errors.New("connection reset")} {
+		ctx, cancel = context.WithCancel(context.Background())
+		outcome, recorder = run(ctx, &endReader{data: strings.NewReader(output), atEnd: cancel, endErr: endErr})
+		out := parseDownstream(t, recorder.Body.String())
+		if !errors.Is(outcome.Err, context.Canceled) || outcome.Failure == nil || outcome.Failure.Code != codeRequestCancelled ||
+			!outcome.Committed || len(out.terminals()) != 0 || out.done {
+			t.Errorf("cancel at %v: %+v, events %v", endErr, outcome, out.kinds())
+		}
+	}
+	// A deadline that comes with the end of the stream is a timeout, sent to the client.
+	expired := false
+	reader = &endReader{data: strings.NewReader(output), atEnd: func() { expired = true }, endErr: io.EOF}
+	outcome, recorder = run(&expiredContext{Context: context.Background(), expired: &expired}, reader)
+	terminals := parseDownstream(t, recorder.Body.String()).terminals()
+	if outcome.Err != nil || outcome.Failure == nil || outcome.Failure.Code != codeUpstreamTimeout || len(terminals) != 1 ||
+		terminals[0].fields["response"].(map[string]any)["error"].(map[string]any)["code"] != codeUpstreamTimeout {
+		t.Errorf("deadline at EOF: %+v, terminals %v", outcome, terminals)
+	}
+	// A deadline before the stream is read: no read, nothing written, for the handler.
+	expired = true
+	reader = &endReader{data: strings.NewReader(output), atEnd: func() {}, endErr: io.EOF}
+	outcome, recorder = run(&expiredContext{Context: context.Background(), expired: &expired}, reader)
+	if outcome.Err != nil || outcome.Committed || outcome.Failure == nil || outcome.Failure.Code != codeUpstreamTimeout || reader.reads != 0 || recorder.Body.Len() != 0 {
+		t.Errorf("pre-expired: %+v after %d reads", outcome, reader.reads)
+	}
+}
+
+// TestStreamMalformedLifecycle checks that a malformed lifecycle event fails the stream
+// once and never ends it completed, even when valid events follow.
+func TestStreamMalformedLifecycle(t *testing.T) {
+	call := `{"type":"function_call","id":"call_a","name":"get_weather","arguments":{"city":"Paris"}}`
+	stoppedCall := []string{createdEvent, startEvent(0, call), stopEvent(0)}
+	withCall := func(events ...string) []string { return append(append([]string{}, stoppedCall...), events...) }
+	for name, test := range map[string]struct {
+		body      string
+		code      string
+		committed bool
+	}{
+		"created without status": {frames(`{"event_type":"interaction.created","interaction":{"id":"int_1"}}`,
+			completedEvent(`{"id":"int_1","status":"completed","steps":[]}`)), codeInvalidStream, false},
+		"created with null status": {frames(`{"event_type":"interaction.created","interaction":{"id":"int_1","status":null}}`,
+			completedEvent(`{"id":"int_1","status":"completed","steps":[]}`)), codeInvalidStream, false},
+		"status update without status": {frames(withCall(`{"event_type":"interaction.status_update","interaction_id":"int_1"}`,
+			completedEvent(`{"id":"int_1","status":"completed"}`))...), codeInvalidStream, true},
+		"status update with null status": {frames(withCall(`{"event_type":"interaction.status_update","interaction_id":"int_1","status":null}`,
+			completedEvent(`{"id":"int_1","status":"completed"}`))...), codeInvalidStream, true},
+		"status update with empty status": {frames(createdEvent, `{"event_type":"interaction.status_update","interaction_id":"int_1","status":""}`,
+			completedEvent(`{"id":"int_1","status":"completed","steps":[]}`)), codeInvalidStream, false},
+		"empty data": {frame(createdEvent) + "data:\n\n" + frames(withCall(completedEvent(`{"id":"int_1","status":"completed"}`))[1:]...),
+			codeInvalidStream, false},
+		"null final steps after call": {frames(withCall(completedEvent(`{"id":"int_1","status":"completed","steps":null}`))...), codeInvalidStream, true},
+		"final steps not a list":      {frames(withCall(completedEvent(`{"id":"int_1","status":"requires_action","steps":{}}`))...), codeInvalidStream, true},
+		// A provider failure is reported as such, however its steps look.
+		"failed with null steps": {frames(withCall(completedEvent(`{"id":"int_1","status":"failed","steps":null}`))...), "interaction_failed", true},
+		"failed with open step": {frames(createdEvent, startEvent(0, call),
+			completedEvent(`{"id":"int_1","status":"failed","steps":"x"}`)), "interaction_failed", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outcome, recorder, _ := runDriver(t, firstTurn(t), defaultConfig(), test.body)
+			if outcome.Err != nil || outcome.Failure == nil || outcome.Failure.Code != test.code || outcome.Committed != test.committed {
+				t.Fatalf("outcome %+v, failure %+v; want %s committed %v", outcome, outcome.Failure, test.code, test.committed)
+			}
+			out := parseDownstream(t, recorder.Body.String())
+			if test.committed && (len(out.terminals()) != 1 || out.terminals()[0].kind != "response.failed" || !out.done) {
+				t.Errorf("events %v", out.kinds())
+			}
+			if !test.committed && recorder.Body.Len() != 0 {
+				t.Errorf("wrote %q", recorder.Body.String())
+			}
+		})
 	}
 }

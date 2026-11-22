@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -78,17 +77,22 @@ const (
 
 // run reads the upstream stream body until the interaction ends, a failure, or a write
 // error. It stops reading at the terminal event and never waits for what follows it; the
-// caller closes body and owns ctx, which is only checked here to tell a cancellation from
-// a read failure.
+// caller closes body and owns ctx. ctx is checked before every read and when a read
+// returns, before what it returned: a cancellation or deadline then wins over an end of
+// stream or read error that came with it. run does not interrupt a read that blocks; the
+// caller binds the upstream request to ctx for that.
 func (d *streamDriver) run(ctx context.Context, body io.Reader) streamOutcome {
 	reader := newSSEReader(body, d.config.MaxEventBytes, d.config.MaxResponseBytes)
 	for {
+		if err := ctx.Err(); err != nil {
+			return d.contextEnded(err)
+		}
 		data, err := reader.next()
-		if err == nil && ctx.Err() != nil {
-			err = ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return d.contextEnded(ctxErr)
 		}
 		if err != nil {
-			return d.readFailed(ctx, err)
+			return d.readFailed(err)
 		}
 		if data == "[DONE]" {
 			return d.fail(&ResponseError{Code: codeStreamEnded, Message: "the upstream stream ended before interaction.completed"})
@@ -110,8 +114,19 @@ func (d *streamDriver) outcome(failure *ResponseError, err error) streamOutcome 
 	return streamOutcome{Committed: d.out.begun, Failure: failure, Err: err}
 }
 
+// contextEnded ends the stream once ctx is done: a cancelled request writes nothing more,
+// since nobody reads the stream, and returns the cancellation as Err; a deadline is a
+// timeout failure, sent while the client still reads.
+func (d *streamDriver) contextEnded(err error) streamOutcome {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return d.fail(&ResponseError{Code: codeUpstreamTimeout,
+			Message: fmt.Sprintf("the upstream did not finish within request_timeout_ms (%d)", d.config.RequestTimeoutMS)})
+	}
+	return d.outcome(&ResponseError{Code: codeRequestCancelled, Message: "the request was cancelled"}, err)
+}
+
 // readFailed ends the stream after the upstream body could not be read further.
-func (d *streamDriver) readFailed(ctx context.Context, err error) streamOutcome {
+func (d *streamDriver) readFailed(err error) streamOutcome {
 	switch {
 	case errors.Is(err, io.EOF):
 		return d.fail(&ResponseError{Code: codeStreamEnded, Message: "the upstream stream ended before interaction.completed"})
@@ -121,12 +136,6 @@ func (d *streamDriver) readFailed(ctx context.Context, err error) streamOutcome 
 	case errors.Is(err, errStreamTooLarge):
 		return d.fail(&ResponseError{Code: codeStreamTooLarge,
 			Message: fmt.Sprintf("the upstream stream is larger than max_response_bytes (%d)", d.config.MaxResponseBytes)})
-	case errors.Is(ctx.Err(), context.Canceled):
-		// The request was cancelled: nobody reads the stream any more.
-		return d.outcome(&ResponseError{Code: codeRequestCancelled, Message: "the request was cancelled"}, ctx.Err())
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return d.fail(&ResponseError{Code: codeUpstreamTimeout,
-			Message: fmt.Sprintf("the upstream did not finish within request_timeout_ms (%d)", d.config.RequestTimeoutMS)})
 	}
 	return d.fail(&ResponseError{Code: codeReadFailed, Message: "reading the upstream stream failed"})
 }
@@ -265,6 +274,9 @@ func (d *streamDriver) created(fields map[string]json.RawMessage) error {
 	if interaction.ID == "" {
 		return badOutput("interaction.created has no interaction id")
 	}
+	if interaction.Status == "" {
+		return badOutput("interaction.created has no interaction status")
+	}
 	if err := d.observeUsage("interaction.created usage", interaction.Usage); err != nil {
 		return err
 	}
@@ -281,8 +293,8 @@ func (d *streamDriver) statusUpdate(fields map[string]json.RawMessage) error {
 	if err != nil || id != d.interactionID {
 		return badOutput("interaction.status_update names another interaction")
 	}
-	if _, err := stringField(fields, "status"); err != nil {
-		return badOutput("interaction.status_update status is not a string")
+	if status, err := stringField(fields, "status"); err != nil || status == "" {
+		return badOutput("interaction.status_update has no status")
 	}
 	return d.observeUsage("interaction.status_update usage", fields["usage"])
 }
@@ -317,9 +329,9 @@ func (d *streamDriver) observeUsage(name string, raw json.RawMessage) error {
 	return nil
 }
 
-// providerError is the failure of an error event: a clear input-too-long error is
-// context_length_exceeded, any other upstream_error; both keep a bounded excerpt of the
-// provider's code and message.
+// providerError is the failure of an error event: an input-too-long error (see
+// isInputTooLong) is context_length_exceeded, any other upstream_error; both keep a
+// bounded excerpt of the provider's code and message.
 func (d *streamDriver) providerError(fields map[string]json.RawMessage) *ResponseError {
 	detail, err := decodeObject(bytes.TrimSpace(fields["error"]))
 	if err != nil {
@@ -331,24 +343,10 @@ func (d *streamDriver) providerError(fields map[string]json.RawMessage) *Respons
 		return invalidStream(badOutput("error event has no string code and message"))
 	}
 	diagnostics := []InteractionError{{Code: code, Message: message}}
-	if isInputTooLong(code, message) {
-		return interactionFailure(codeContextOverflow, "Gemini input is longer than the model accepts", diagnostics)
+	if isInputTooLong(diagnostics) {
+		return interactionFailure(codeContextOverflow, inputTooLongMessage, diagnostics)
 	}
 	return interactionFailure(codeUpstreamError, "Gemini stream reported an error", diagnostics)
-}
-
-// inputTooLongPhrases are the wordings of a Gemini error for an input longer than the
-// model's context window. Nothing else, a rate limit or an invalid request, matches them.
-var inputTooLongPhrases = []string{"input token count", "context_length_exceeded", "context window"}
-
-func isInputTooLong(code, message string) bool {
-	text := strings.ToLower(code + " " + message)
-	for _, phrase := range inputTooLongPhrases {
-		if strings.Contains(text, phrase) {
-			return true
-		}
-	}
-	return false
 }
 
 // completed reads interaction.completed and ends the response by the interaction's own
@@ -374,6 +372,10 @@ func (d *streamDriver) completed(fields map[string]json.RawMessage) (done bool, 
 		return false, failure
 	} else if !final {
 		return false, invalidStream(badOutput("interaction status %s is not a final status", quoted(interaction.Status)))
+	}
+	if interaction.StepsInvalid {
+		// Only a missing steps field leaves the output to what was streamed.
+		return false, invalidStream(badOutput("interaction.completed has steps that are not a list"))
 	}
 	var allow func([]OutputItem) error
 	if interaction.Status == interactionCompleted || interaction.Status == interactionRequiresAction {
