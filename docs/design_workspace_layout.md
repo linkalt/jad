@@ -424,8 +424,7 @@ JSON locally; a result over `response_max_bytes` (default 16384) fails with `too
 rather than truncating an edit-ready object. Real revisions are `CatalogETag` strings
 (quoted SHA-256), not illustrative short revision IDs.
 
-**Own-profile patch.** `profile_edit` accepts an omitted path, `self` or `profile:<category>/<name>`
-naming the caller, not another profile or agent edits in P1.
+**Own-profile patch.** `profile_edit` accepts omitted path or `self`, not agent edits in P1.
 `set` replaces each named **top-level value whole**; `unset` removes top-level keys. There is
 no deep merge. `if_match` is the current profile revision, required even for files-only
 changes. Existing documents/models/toolsets also require their own revisions for replacement
@@ -1892,8 +1891,8 @@ Every other string, including every earlier colon form (`reports:daily/c/n`,
 The alias is only `profile:<category>/<name>`: `profile:<name>`, `profile:<session>/<category>/<name>`
 and `profile:local:...` are invalid here, although `profile:<session>/<category>/<name>` is a valid
 `path` of `profile_info` and the transcript tools. That `path` is a different operand: this
-grammar is `profile_message.profile` only. The alias changes no permission: `profile_edit` stays
-self-only (Own-profile patch above) and `profile_action` peer-only. A workspace
+grammar is `profile_message.profile` only. The alias changes no permission: `profile_action` stays
+peer-only. A workspace
 named `remote` is an ordinary local workspace: `local:remote/s/c/n`; `remote:` always means a
 remote server. A profile id always has a category, so the one-segment form is defined by the
 caller alone (U1).
