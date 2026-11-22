@@ -168,6 +168,12 @@ func runShellChildDetailed(
 	if run.readsJad {
 		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
 	}
+	// The call's spill files (cut.full) stay readable to it where its read paths leave their
+	// folder out; a standby of the call started in the same form (takeExecStandby,
+	// takeToolSmithStandby).
+	if spillPlan != nil {
+		sandbox = sandboxWithSpillDir(sandbox, place, settings.Spill, settings.ProfileOwnRoots)
+	}
 	if run.contextEnv != nil {
 		generated := run.contextEnv(sandbox, place)
 		if run.standby != nil && !maps.Equal(generated, run.standby.context) {

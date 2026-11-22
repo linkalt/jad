@@ -1,6 +1,7 @@
 package native
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -128,29 +129,111 @@ var jadExecutable = sync.OnceValue(func() string {
 })
 
 // sandboxWithExecutable is the sandbox an exec call starts in at place, so that its code can
-// run jad (JAD_EXECUTABLE): sandbox itself when exe is empty, the backend is neither bwrap
-// nor seatbelt, the read paths are whole, or exe is readable already; otherwise a copy (never
-// the original, decision N7) whose read paths also list exe, the one file. bwrap binds it and
-// seatbelt allows it from the read paths like any other, and execPathReadable judges the same
-// settings, so the binary is readable exactly where it is bound. A hidden path or fixed rule
-// that covers exe or a folder above it wins: the copy is dropped and exe stays unreadable.
+// run jad (JAD_EXECUTABLE): sandboxWithReadPath of exe, the one file.
 func sandboxWithExecutable(sandbox *sessionfs.SandboxSettings, place sandboxPlace, exe string) *sessionfs.SandboxSettings {
-	if exe == "" || !filepath.IsAbs(exe) || strings.Contains(exe, "{") || sandbox.WholeFileSystemReadable() {
-		// A "{" could read as a placeholder when the read paths are expanded.
+	return sandboxWithReadPath(sandbox, place, exe)
+}
+
+// sandboxWithReadPath is the sandbox a child starts in at place, so that it can read path:
+// sandbox itself when path is empty, not absolute or has a "{" (it could read as a
+// placeholder when the read paths are expanded), the backend is neither bwrap nor seatbelt,
+// the read paths are whole, or path is readable already; otherwise a copy (never the
+// original, decision N7) whose read paths also list path. bwrap binds it and seatbelt allows
+// it from the read paths like any other, and execPathReadable judges the same settings, so
+// path is readable exactly where it is bound. A hidden path or fixed rule that covers path or
+// a folder above it wins: the copy is dropped and path stays unreadable.
+func sandboxWithReadPath(sandbox *sessionfs.SandboxSettings, place sandboxPlace, path string) *sessionfs.SandboxSettings {
+	if path == "" || !filepath.IsAbs(path) || strings.Contains(path, "{") || sandbox.WholeFileSystemReadable() {
 		return sandbox
 	}
 	if sandbox.Backend != sessionfs.SandboxBackendBwrap && sandbox.Backend != sessionfs.SandboxBackendSeatbelt {
 		return sandbox
 	}
-	if execPathReadable(sandbox, place)(exe) {
+	if execPathReadable(sandbox, place)(path) {
 		return sandbox
 	}
 	form := *sandbox
-	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), exe)
-	if !execPathReadable(&form, place)(exe) {
+	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), path)
+	if !execPathReadable(&form, place)(path) {
 		return sandbox
 	}
 	return &form
+}
+
+// sandboxWithSpillDir is the sandbox a call starts in at place, so that it can read the
+// files its output spills to (cut.full) where its read paths leave them out, as when the
+// tool storage under W/.jad/state is outside a working directory below W: sandboxWithReadPath
+// of the spill folder alone (spill.storage_dir, relative to the workspace root as the spill
+// writer takes it), never the profile state folder around it (design D5, D7). The folder is
+// read-only to the child: jad writes it, from outside. It is made before the child starts,
+// since a folder that does not exist then is not bound, and only where the child would then
+// read it: neither a hidden path (as configured or through links), a hidden profile folder
+// nor a profile-own folder gets a folder made. sandbox itself when spill is off or uses the
+// older stdout_full and stderr_full templates.
+func sandboxWithSpillDir(sandbox *sessionfs.SandboxSettings, place sandboxPlace, spill sessionfs.NativeBashSpillSettings, profileOwnRoots []string) *sessionfs.SandboxSettings {
+	if !spill.Enabled || spill.StorageDir == "" || strings.Contains(spill.StorageDir, "{") || sandbox.WholeFileSystemReadable() {
+		return sandbox
+	}
+	if sandbox.Backend != sessionfs.SandboxBackendBwrap && sandbox.Backend != sessionfs.SandboxBackendSeatbelt {
+		return sandbox
+	}
+	dir := spill.StorageDir
+	if !filepath.IsAbs(dir) {
+		if place.workspace == "" {
+			return sandbox
+		}
+		dir = filepath.Join(place.workspace, dir)
+	}
+	dir = filepath.Clean(dir)
+	if _, root := sessionfs.ProfileOwnTarget(profileOwnRoots, dir); root != "" {
+		return sandbox
+	}
+	if execPathReadable(sandbox, place)(dir) {
+		return sandbox
+	}
+	form := *sandbox
+	form.ReadPaths = append(slices.Clone(sandbox.ReadPaths), dir)
+	judged := sandboxResolvedForm(&form, place)
+	real := sessionfs.ResolveExisting(dir)
+	if profileHiddenCovers(judged, dir) || profileHiddenCovers(judged, real) {
+		// A hidden profile folder is hidden only where it is readable itself, so a folder
+		// inside it bound alone would show; it is not bound.
+		return sandbox
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return sandbox
+		}
+		raw, resolved := sandboxReadScopes(place)
+		if !sandboxPathReadable(judged, raw, dir) || !sandboxPathReadable(judged, resolved, real) {
+			return sandbox
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return sandbox
+		}
+	}
+	return sandboxWithReadPath(sandbox, place, dir)
+}
+
+// profileHiddenCovers is whether path lies in one of the sandbox's hidden profile folders
+// outside the shown ones inside it.
+func profileHiddenCovers(sandbox *sessionfs.SandboxSettings, path string) bool {
+	for _, hidden := range sandbox.ProfileHidden {
+		if !pathInside(path, hidden) {
+			continue
+		}
+		shown := false
+		for _, kept := range sandbox.ProfileShown {
+			if pathInside(kept, hidden) && pathInside(path, kept) {
+				shown = true
+				break
+			}
+		}
+		if !shown {
+			return true
+		}
+	}
+	return false
 }
 
 // execPathReadable is whether the child started in sandbox at place can read a path

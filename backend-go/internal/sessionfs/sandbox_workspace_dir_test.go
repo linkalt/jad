@@ -1,6 +1,7 @@
 package sessionfs
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -82,5 +83,36 @@ func TestInheritSandboxFillsTheWorkspaceDirPlaceholders(t *testing.T) {
 	}
 	if want := []string{"/w/sub", "{tmp}"}; !reflect.DeepEqual(inherited.WritablePaths, want) {
 		t.Fatalf("write = %v, want %v", inherited.WritablePaths, want)
+	}
+}
+
+// {profile_state} holds the engine's own state of the running profile (its transcript among
+// it): a write or plan-mode write path may not name it, in any spelling, while a read or hide
+// path still may (T-069 G-S2-2).
+func TestSandboxRefusesWritingTheProfileState(t *testing.T) {
+	for name, raw := range map[string]string{
+		"write":               `{"write":{"paths":["{profile_state}"]}}`,
+		"write sub":           `{"write":{"paths":["{workspace}","{profile_state}/tools"]}}`,
+		"write add":           `{"write":{"add_paths":["{profile_state}"]}}`,
+		"plan write":          `{"write":{"plan_paths":["{profile_state}"]}}`,
+		"plan write sub":      `{"write":{"plan_paths":["{profile_state}/staging"]}}`,
+		"plan write add":      `{"write":{"add_plan_paths":["{profile_state}/tools"]}}`,
+		"older writable":      `{"writable_paths":["{profile_state}"]}`,
+		"older plan writable": `{"plan_writable_paths":["{profile_state}/tools"]}`,
+	} {
+		_, err := normalizeSandbox(json.RawMessage(raw), "s")
+		if err == nil || !strings.Contains(err.Error(), "{profile_state} is the engine's own state") {
+			t.Errorf("%s: error %v", name, err)
+		}
+	}
+	got, err := normalizeSandbox(json.RawMessage(`{"enabled":true,"backend":"command","command":["env"],"read":{"paths":["{system}","{profile_state}"],"add_paths":["{profile_state}/tools"]},"hide_paths":["{profile_state}/staging"],"add_hide_paths":["{profile_state}"]}`), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"{system}", "{profile_state}", "{profile_state}/tools"}; !reflect.DeepEqual(got.ReadPaths[:3], want) {
+		t.Fatalf("read = %v", got.ReadPaths)
+	}
+	if want := []string{"{profile_state}/staging", "{profile_state}"}; !reflect.DeepEqual(got.HidePaths, want) {
+		t.Fatalf("hide = %v", got.HidePaths)
 	}
 }

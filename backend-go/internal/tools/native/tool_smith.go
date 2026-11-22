@@ -335,10 +335,14 @@ func takeToolSmithStandby(settings sessionfs.NativeToolSmithSettings, apiKeyEnv 
 	if err != nil {
 		return nil
 	}
+	// The standby starts in the form a fresh start has, the spill folder readable included
+	// (runShellChildDetailed).
+	place := executionPlace(execution, resolved.realPath, tmp)
+	sandbox = sandboxWithSpillDir(sandbox, place, settings.Child.Spill, settings.Child.ProfileOwnRoots)
 	build := func(workDir, token string) standbySpawn {
 		launch := toolSmithLaunch(settings, workDir, bridged, token)
 		environment := shellChildEnvironment(shellChildRun{extraEnv: launch.extraEnv}, settings.Child, callModelKeys(apiKeyEnv, execution)...)
-		return standbySpawn{file: launch.argv[0], argv: launch.argv[1:], cwd: resolved.realPath, environment: environment, files: launch.files, gate: true, token: token, sandbox: sandbox, place: executionPlace(execution, resolved.realPath, tmp)}
+		return standbySpawn{file: launch.argv[0], argv: launch.argv[1:], cwd: resolved.realPath, environment: environment, files: launch.files, gate: true, token: token, sandbox: sandbox, place: place}
 	}
 	spawn := func(workDir string) (standbySpawn, error) {
 		token := ""

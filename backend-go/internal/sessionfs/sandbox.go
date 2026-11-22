@@ -459,13 +459,13 @@ func readSandboxPathKeys(settings *SandboxSettings, fields map[string]json.RawMe
 		object     map[string]json.RawMessage
 		key, where string
 		fallback   []string
-		system     bool
+		kind       sandboxPathKind
 	}
 	lists := []list{
-		{&settings.ReadPaths, read, "paths", section + ".read", defaultSandboxReadPaths, true},
-		{&settings.WritablePaths, write, "paths", section + ".write", defaultSandboxWritablePaths, false},
-		{&settings.PlanWritablePaths, write, "plan_paths", section + ".write", defaultSandboxPlanWritablePaths, false},
-		{&settings.HidePaths, fields, "hide_paths", section, defaultSandboxHidePaths, false},
+		{&settings.ReadPaths, read, "paths", section + ".read", defaultSandboxReadPaths, sandboxReadPathKind},
+		{&settings.WritablePaths, write, "paths", section + ".write", defaultSandboxWritablePaths, sandboxWritePathKind},
+		{&settings.PlanWritablePaths, write, "plan_paths", section + ".write", defaultSandboxPlanWritablePaths, sandboxWritePathKind},
+		{&settings.HidePaths, fields, "hide_paths", section, defaultSandboxHidePaths, sandboxHidePathKind},
 	}
 	if _, has := fields["writable_paths"]; has {
 		lists[1].object, lists[1].key, lists[1].where = fields, "writable_paths", section
@@ -475,7 +475,7 @@ func readSandboxPathKeys(settings *SandboxSettings, fields map[string]json.RawMe
 	}
 	addKeys := map[string]string{"writable_paths": "add_paths", "plan_writable_paths": "add_plan_paths"}
 	for _, item := range lists {
-		values, err := sandboxPaths(item.object, item.key, item.fallback, path, item.where, item.system)
+		values, err := sandboxPaths(item.object, item.key, item.fallback, path, item.where, item.kind)
 		if err != nil {
 			return err
 		}
@@ -483,7 +483,7 @@ func readSandboxPathKeys(settings *SandboxSettings, fields map[string]json.RawMe
 		if key, older := addKeys[item.key]; older {
 			addObject, addKey, addWhere = write, key, section+".write"
 		}
-		added, err := sandboxPaths(addObject, addKey, nil, path, addWhere, item.system)
+		added, err := sandboxPaths(addObject, addKey, nil, path, addWhere, item.kind)
 		if err != nil {
 			return err
 		}
@@ -582,8 +582,19 @@ func appendNewStrings(list []string, values ...string) []string {
 	return list
 }
 
-// sandboxPaths reads one list of paths; system says {system} may be an entry (read paths).
-func sandboxPaths(fields map[string]json.RawMessage, name string, fallback []string, path, section string, system bool) ([]string, error) {
+// sandboxPathKind is what a list of sandbox paths does: read paths may have {system} as an
+// entry, and write paths may not name {profile_state}, the engine's own state of the running
+// profile (its transcript, staging and tool folders), which no sandboxed child may change.
+type sandboxPathKind int
+
+const (
+	sandboxReadPathKind sandboxPathKind = iota
+	sandboxWritePathKind
+	sandboxHidePathKind
+)
+
+// sandboxPaths reads one list of paths of the given kind.
+func sandboxPaths(fields map[string]json.RawMessage, name string, fallback []string, path, section string, kind sandboxPathKind) ([]string, error) {
 	raw, exists := fields[name]
 	if !exists || strings.TrimSpace(string(raw)) == "null" {
 		return append([]string(nil), fallback...), nil
@@ -598,8 +609,11 @@ func sandboxPaths(fields map[string]json.RawMessage, name string, fallback []str
 		if err := checkSandboxPlaceholders(value); err != nil {
 			return nil, configError("%s: %s.%s[%d]: %v", path, section, name, index, err)
 		}
-		if strings.Contains(value, SandboxSystemPlaceholder) && (!system || value != SandboxSystemPlaceholder) {
+		if strings.Contains(value, SandboxSystemPlaceholder) && (kind != sandboxReadPathKind || value != SandboxSystemPlaceholder) {
 			return nil, configError("%s: %s.%s[%d]: {system} is a read path of its own (read.paths or read.add_paths), not part of a path", path, section, name, index)
+		}
+		if kind == sandboxWritePathKind && strings.Contains(value, ProfileStatePlaceholder) {
+			return nil, configError("%s: %s.%s[%d]: {profile_state} is the engine's own state of the running profile; it may be read or hidden, not written", path, section, name, index)
 		}
 		if !strings.HasPrefix(value, "{") && !filepath.IsAbs(value) {
 			return nil, configError("%s: %s.%s[%d] must be an absolute path or start with a placeholder (%s)", path, section, name, index, sandboxPlaceholderList)

@@ -506,10 +506,11 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 		if tmpErr != nil {
 			return func(string) (standbySpawn, error) { return standbySpawn{}, tmpErr }
 		}
-		// The standby starts in the form a fresh start of the call has, the jad binary readable
-		// included (runShellChildDetailed).
+		// The standby starts in the form a fresh start of the call has, the jad binary and the
+		// spill folder readable included (runShellChildDetailed).
 		place := executionPlace(execution, resolved.realPath, tmp)
 		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
+		sandbox = sandboxWithSpillDir(sandbox, place, settings.Child.Spill, settings.Child.ProfileOwnRoots)
 		// The JAD_* context is built here, once, for the form and place the standby starts in
 		// (the prospective read-only form too); a standby's variables name its own directory,
 		// so only their values enter the key, never the files written at handover (design §9).

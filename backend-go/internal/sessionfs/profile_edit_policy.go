@@ -300,6 +300,10 @@ func within(path, root string) bool {
 	return PathWithin(root, path) || PathWithin(realPath(root), path)
 }
 
+// ResolveExisting is resolveExisting for other packages: a path that is not there yet,
+// judged by where it would be (a sandboxed folder made before a child starts).
+func ResolveExisting(path string) string { return resolveExisting(path) }
+
 // resolveExisting resolves the links of the longest part of path that exists and keeps the
 // rest as written, so a path that is not there yet is judged by where it would be.
 func resolveExisting(path string) string {
