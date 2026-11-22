@@ -83,8 +83,9 @@ func translateTools(raw json.RawMessage) (encoded []byte, names []string, err er
 
 // translateGenerationConfig builds generation_config from the sampling, token limit,
 // reasoning and tool choice controls, or returns nil when none is set. Values are sent as
-// given, zero included; nothing is defaulted.
-func translateGenerationConfig(fields map[string]json.RawMessage, declared []string) ([]byte, error) {
+// given, zero included; nothing is defaulted. allowed is the functions the model may call
+// (see translateToolChoice).
+func translateGenerationConfig(fields map[string]json.RawMessage, declared []string) (encoded []byte, allowed []string, err error) {
 	config := map[string][]byte{}
 	for _, name := range []string{"temperature", "top_p"} {
 		if isAbsent(fields[name]) {
@@ -92,29 +93,29 @@ func translateGenerationConfig(fields map[string]json.RawMessage, declared []str
 		}
 		var number float64
 		if json.Unmarshal(fields[name], &number) != nil {
-			return nil, badInput(name, "%s must be a number", name)
+			return nil, nil, badInput(name, "%s must be a number", name)
 		}
 		config[name], _ = compactJSON(fields[name])
 	}
 	if raw := fields["max_output_tokens"]; !isAbsent(raw) {
 		limit, err := strconv.ParseInt(string(bytes.TrimSpace(raw)), 10, 64)
 		if err != nil || limit < 1 || limit > 1<<31-1 {
-			return nil, badInput("max_output_tokens", "max_output_tokens must be an integer from 1 to %d", 1<<31-1)
+			return nil, nil, badInput("max_output_tokens", "max_output_tokens must be an integer from 1 to %d", 1<<31-1)
 		}
 		config["max_output_tokens"] = []byte(strconv.FormatInt(limit, 10))
 	}
 	if err := translateReasoning(fields["reasoning"], config); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	choice, err := translateToolChoice(fields["tool_choice"], declared)
+	choice, allowed, err := translateToolChoice(fields["tool_choice"], declared)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	setIfPresent(config, "tool_choice", choice)
 	if len(config) == 0 {
-		return nil, nil
+		return nil, allowed, nil
 	}
-	return encodeObject(config), nil
+	return encodeObject(config), allowed, nil
 }
 
 // thinkingLevels are the reasoning.effort values that are Gemini thinking levels as well.
@@ -169,56 +170,66 @@ func translateReasoning(raw json.RawMessage, config map[string][]byte) error {
 // list becomes an AllowedTools restriction (mode any or auto, with function names), so the
 // model cannot pick another function. Without tools, auto and none change nothing and are
 // not sent; a choice that requires or names a tool is an error.
-func translateToolChoice(raw json.RawMessage, declared []string) ([]byte, error) {
+//
+// allowed is the functions a new function_call of the reply may name: the declared ones,
+// none for "none", or those a named or allowed_tools choice keeps.
+func translateToolChoice(raw json.RawMessage, declared []string) (encoded []byte, allowed []string, err error) {
 	if isAbsent(raw) {
-		return nil, nil
+		return nil, declared, nil
 	}
 	var mode string
 	if bytes.TrimSpace(raw)[0] == '"' {
 		_ = json.Unmarshal(raw, &mode)
 		switch mode {
 		case "auto", "none":
-			if len(declared) == 0 {
-				return nil, nil
+			if mode == "auto" {
+				allowed = declared
 			}
-			return marshalJSON(mode)
+			if len(declared) == 0 {
+				return nil, allowed, nil
+			}
+			encoded, err = marshalJSON(mode)
+			return encoded, allowed, err
 		case "required":
 			if len(declared) == 0 {
-				return nil, badInput("tool_choice", "tool_choice required needs tools")
+				return nil, nil, badInput("tool_choice", "tool_choice required needs tools")
 			}
-			return marshalJSON("any")
+			encoded, err = marshalJSON("any")
+			return encoded, declared, err
 		}
-		return nil, badInput("tool_choice", "tool_choice must be auto, none or required, or an object")
+		return nil, nil, badInput("tool_choice", "tool_choice must be auto, none or required, or an object")
 	}
 	fields, err := objectFields("tool_choice", raw)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var choiceType string
 	if json.Unmarshal(fields["type"], &choiceType) != nil || choiceType == "" {
-		return nil, badInput("tool_choice.type", "tool_choice needs a type")
+		return nil, nil, badInput("tool_choice.type", "tool_choice needs a type")
 	}
 	switch choiceType {
 	case "function":
 		if err := rejectOtherFields("tool_choice", fields, "type", "name"); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		name, err := declaredName("tool_choice.name", fields["name"], declared)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return allowedTools("any", []string{name})
+		encoded, err = allowedTools("any", []string{name})
+		return encoded, []string{name}, err
 	case "allowed_tools":
 		if err := rejectOtherFields("tool_choice", fields, "type", "mode", "tools"); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		return translateAllowedTools(fields, declared)
 	}
-	return nil, unsupportedInput("tool_choice.type", "tool_choice type %s is not supported: only function tools are", quoted(choiceType))
+	return nil, nil, unsupportedInput("tool_choice.type", "tool_choice type %s is not supported: only function tools are", quoted(choiceType))
 }
 
-// translateAllowedTools converts {"type":"allowed_tools","mode":auto|required,"tools":[{"type":"function","name":...}]}.
-func translateAllowedTools(fields map[string]json.RawMessage, declared []string) ([]byte, error) {
+// translateAllowedTools converts {"type":"allowed_tools","mode":auto|required,"tools":[{"type":"function","name":...}]}
+// and returns the names it keeps.
+func translateAllowedTools(fields map[string]json.RawMessage, declared []string) (encoded []byte, names []string, err error) {
 	var mode string
 	_ = json.Unmarshal(fields["mode"], &mode)
 	switch mode {
@@ -226,36 +237,37 @@ func translateAllowedTools(fields map[string]json.RawMessage, declared []string)
 	case "required":
 		mode = "any"
 	default:
-		return nil, badInput("tool_choice.mode", "allowed_tools mode must be auto or required")
+		return nil, nil, badInput("tool_choice.mode", "allowed_tools mode must be auto or required")
 	}
 	var items []json.RawMessage
 	if json.Unmarshal(fields["tools"], &items) != nil || len(items) == 0 {
-		return nil, badInput("tool_choice.tools", "allowed_tools needs a non-empty tools array")
+		return nil, nil, badInput("tool_choice.tools", "allowed_tools needs a non-empty tools array")
 	}
-	names := make([]string, 0, len(items))
+	names = make([]string, 0, len(items))
 	for index, item := range items {
 		param := fmt.Sprintf("tool_choice.tools[%d]", index)
 		entry, err := objectFields(param, item)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var entryType string
 		if json.Unmarshal(entry["type"], &entryType) != nil || entryType == "" {
-			return nil, badInput(param+".type", "tool needs a type")
+			return nil, nil, badInput(param+".type", "tool needs a type")
 		}
 		if entryType != "function" {
-			return nil, unsupportedInput(param+".type", "tool type %s is not supported: only function tools are", quoted(entryType))
+			return nil, nil, unsupportedInput(param+".type", "tool type %s is not supported: only function tools are", quoted(entryType))
 		}
 		if err := rejectOtherFields(param, entry, "type", "name"); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		name, err := declaredName(param+".name", entry["name"], declared)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		names = append(names, name)
 	}
-	return allowedTools(mode, names)
+	encoded, err = allowedTools(mode, names)
+	return encoded, names, err
 }
 
 // declaredName reads a function name that must be one of the declared tools.

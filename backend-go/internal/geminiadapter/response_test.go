@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 var testNow = time.Unix(1_700_000_000, 0)
@@ -29,8 +30,8 @@ func convertJSON(t *testing.T, request *Request, body string) *Response {
 func convertRefused(t *testing.T, request *Request, body string) *OutputError {
 	t.Helper()
 	got, err := ConvertInteraction(request, []byte(body), testNow)
-	if err == nil {
-		t.Fatalf("ConvertInteraction(%s) = %+v, want an error", body, got)
+	if err == nil || got != nil {
+		t.Fatalf("ConvertInteraction(%s) = %+v, %v; want only an error", body, got, err)
 	}
 	var outputErr *OutputError
 	if !errors.As(err, &outputErr) {
@@ -155,6 +156,8 @@ func TestConvertInteractionRefusesMalformedOutput(t *testing.T) {
 		"string arguments":        {`[{"type":"function_call","id":"c","name":"get_weather","arguments":"{\"secret\":1}"}]`, "needs an arguments object"},
 		"array arguments":         {`[{"type":"function_call","id":"c","name":"get_weather","arguments":[1]}]`, "needs an arguments object"},
 		"duplicate argument":      {`[{"type":"function_call","id":"c","name":"get_weather","arguments":{"secret":1,"secret":2}}]`, "without duplicate fields"},
+		"nested duplicate":        {`[{"type":"function_call","id":"c","name":"get_weather","arguments":{"a":{"b":{"secret":1,"secret":2}}}}]`, "without duplicate fields"},
+		"duplicate in array":      {`[{"type":"function_call","id":"c","name":"get_weather","arguments":{"a":[1,{"secret":1,"secret":2}]}}]`, "without duplicate fields"},
 		"duplicate field":         {`[{"type":"function_call","id":"c","id":"d","name":"get_weather","arguments":{}}]`, "steps[0] is not a valid step object"},
 		"hosted tool step":        {`[{"type":"google_search_call","id":"g"}]`, "step type \"google_search_call\" is not supported"},
 		"missing type":            {`[{"content":[]}]`, "has no step type"},
@@ -300,11 +303,16 @@ func TestConvertInteractionUsageIsWhatPricingReads(t *testing.T) {
 }
 
 func TestConvertInteractionIdentityAndDefaults(t *testing.T) {
-	got := convertJSON(t, firstTurn(t), `{"status":"completed","created":"yesterday","steps":[
+	for _, status := range []string{"completed", "failed"} {
+		if err := convertRefused(t, firstTurn(t), `{"status":"`+status+`","steps":[]}`); err.Message != "interaction has no id" {
+			t.Errorf("%s without id: %s", status, err.Message)
+		}
+	}
+	got := convertJSON(t, firstTurn(t), `{"id":"g","status":"completed","created":"yesterday","steps":[
 		{"type":"model_output","content":[{"type":"text","text":""},{"type":"text","text":"a"},{"type":"text","text":"b"}]},
 		{"type":"thought"},
 		{"type":"function_call","id":"fc_gemini_0","name":"get_weather","arguments":{}}]}`)
-	if got.ID != "resp_gemini" || got.Model != "gemini-2.5-pro" || got.CreatedAt != testNow.Unix() {
+	if got.ID != "resp_g" || got.Model != "gemini-2.5-pro" || got.CreatedAt != testNow.Unix() {
 		t.Errorf("id %q model %q created %d", got.ID, got.Model, got.CreatedAt)
 	}
 	ids := map[string]bool{}
@@ -318,8 +326,8 @@ func TestConvertInteractionIdentityAndDefaults(t *testing.T) {
 		t.Errorf("message content %+v", got.Output[0].Content)
 	}
 	encoded, _ := json.Marshal(got.Output[1])
-	sameJSON(t, encoded, `{"type":"reasoning","id":"rs_gemini_1","summary":[]}`)
-	if call := got.Output[2]; call.ID != "fc_gemini_2" || call.CallID != "fc_gemini_0" {
+	sameJSON(t, encoded, `{"type":"reasoning","id":"rs_g_1","summary":[]}`)
+	if call := got.Output[2]; call.ID != "fc_g_2" || call.CallID != "fc_gemini_0" {
 		t.Errorf("call item %+v", call)
 	}
 	encoded, _ = json.Marshal(OutputItem{Type: itemMessage, ID: "msg_x_0", Status: statusCompleted, Role: "assistant"})
@@ -337,6 +345,222 @@ func TestCanonicalNumber(t *testing.T) {
 	for _, pair := range different {
 		if sameNumber(pair[0], pair[1]) {
 			t.Errorf("%s == %s", pair[0], pair[1])
+		}
+	}
+}
+
+// offerRequest is a request declaring get_weather and get_time, with the given extra
+// request fields (such as tool_choice).
+func offerRequest(t *testing.T, extra string) *Request {
+	t.Helper()
+	return translate(t, defaultConfig(), `{"model":"m","input":"q"`+extra+`}`)
+}
+
+const offeredTools = `,"tools":[{"type":"function","name":"get_weather"},{"type":"function","name":"get_time"}]`
+
+func TestConvertInteractionChecksOfferedFunctions(t *testing.T) {
+	weather := `{"type":"function_call","id":"c1","name":"get_weather","arguments":{}}`
+	clock := `{"type":"function_call","id":"c2","name":"get_time","arguments":{}}`
+	cases := map[string]struct {
+		extra, steps string
+		allowed      bool
+	}{
+		"no tools":                    {``, weather, false},
+		"no tools, choice none":       {`,"tool_choice":"none"`, weather, false},
+		"choice none":                 {offeredTools + `,"tool_choice":"none"`, weather, false},
+		"undeclared":                  {offeredTools, `{"type":"function_call","id":"c3","name":"rm_rf","arguments":{}}`, false},
+		"named other":                 {offeredTools + `,"tool_choice":{"type":"function","name":"get_time"}`, weather, false},
+		"named":                       {offeredTools + `,"tool_choice":{"type":"function","name":"get_time"}`, clock, true},
+		"allowed subset other":        {offeredTools + `,"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"get_weather"}]}`, clock, false},
+		"allowed subset":              {offeredTools + `,"tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"get_weather"}]}`, weather, true},
+		"mixed valid and invalid":     {offeredTools + `,"tool_choice":{"type":"function","name":"get_time"}`, clock + "," + weather, false},
+		"invalid after valid message": {offeredTools + `,"tool_choice":"none"`, `{"type":"model_output","content":[{"type":"text","text":"x"}]},` + clock, false},
+		"declared, no choice":         {offeredTools, weather + "," + clock, true},
+		"auto":                        {offeredTools + `,"tool_choice":"auto"`, clock, true},
+		"required":                    {offeredTools + `,"tool_choice":"required"`, weather, true},
+	}
+	for name, tc := range cases {
+		request := offerRequest(t, tc.extra)
+		for _, status := range []string{"completed", "requires_action"} {
+			body := `{"id":"i","status":"` + status + `","steps":[` + tc.steps + `]}`
+			if !tc.allowed {
+				err := convertRefused(t, request, body)
+				if !strings.Contains(err.Message, "which the request does not offer") {
+					t.Errorf("%s/%s: %s", name, status, err.Message)
+				}
+				continue
+			}
+			got := convertJSON(t, request, body)
+			if got.Status != "completed" {
+				t.Errorf("%s/%s: status %s", name, status, got.Status)
+			}
+		}
+	}
+
+	// An incomplete reply runs no call, so a call outside the offer is kept, marked incomplete.
+	got := convertJSON(t, offerRequest(t, ""), `{"id":"i","status":"incomplete","steps":[`+weather+`]}`)
+	if got.Status != "incomplete" || got.Output[0].Status != "incomplete" {
+		t.Errorf("incomplete: %+v", got)
+	}
+
+	// Calls in the history are not checked against this request's tools.
+	request := translate(t, defaultConfig(), `{"model":"m","input":[{"role":"user","content":"q"},
+		{"type":"function_call","call_id":"old","name":"retired_tool","arguments":"{}"},
+		{"type":"function_call_output","call_id":"old","output":"r"}]}`)
+	echo := `{"id":"i","status":"completed","steps":[{"type":"user_input","content":[{"type":"text","text":"q"}]},
+		{"type":"function_call","id":"old","name":"retired_tool","arguments":{}},
+		{"type":"function_result","call_id":"old","name":"retired_tool","result":"r"},
+		{"type":"model_output","content":[{"type":"text","text":"done"}]}]}`
+	if got := convertJSON(t, request, echo); len(got.Output) != 1 || got.Output[0].Type != itemMessage {
+		t.Errorf("history call: %+v", got.Output)
+	}
+}
+
+func TestConvertInteractionKeepsNestedArguments(t *testing.T) {
+	got := convertJSON(t, offerRequest(t, offeredTools), `{"id":"i","status":"completed","steps":[
+		{"type":"function_call","id":"c","name":"get_weather","arguments":{"a":[{"k":1},{"k":2.50}],"b":{"k":{"k":1e400}}}}]}`)
+	if want := `{"a":[{"k":1},{"k":2.50}],"b":{"k":{"k":1e400}}}`; got.Output[0].Arguments != want {
+		t.Errorf("arguments %s, want %s", got.Output[0].Arguments, want)
+	}
+}
+
+func TestUniqueFields(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{}`:                                  true,
+		`{"a":{"a":1},"b":[{"a":1},{"a":2}]}`: true,
+		`{"a":"a","b":["a","a"]}`:             true,
+		`{"a":1,"a":1}`:                       false,
+		`{"a":[[{"x":1,"y":{},"x":2}]]}`:      false,
+		`{"a":1} {"b":2}`:                     false,
+		`{"a":1`:                              false,
+		`{"a":}`:                              false,
+	} {
+		if got := uniqueFields([]byte(raw)); got != want {
+			t.Errorf("uniqueFields(%s) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+func TestConvertInteractionModelOnlyInput(t *testing.T) {
+	request := translate(t, defaultConfig(), `{"model":"m","input":[{"role":"assistant","content":"yes"}]}`)
+	for name, steps := range map[string]string{
+		"same text":      `[{"type":"model_output","content":[{"type":"text","text":"yes"}]}]`,
+		"same then more": `[{"type":"model_output","content":[{"type":"text","text":"yes"}]},{"type":"model_output","content":[{"type":"text","text":"more"}]}]`,
+	} {
+		if err := convertRefused(t, request, `{"id":"i","status":"completed","steps":`+steps+`}`); !strings.Contains(err.Message, "cannot be told from new output") {
+			t.Errorf("%s: %s", name, err.Message)
+		}
+	}
+	got := convertJSON(t, request, `{"id":"i","status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":"no"}]}]}`)
+	if len(got.Output) != 1 || got.Output[0].Content[0].Text != "no" {
+		t.Errorf("distinct output: %+v", got.Output)
+	}
+}
+
+func TestConvertInteractionEchoPayloadIsExact(t *testing.T) {
+	request := translate(t, defaultConfig(), `{"model":"m","input":[{"role":"user","content":"q"},
+		{"type":"function_call","call_id":"c","name":"f","arguments":"{\"t\":1,\"o\":{\"k\":2}}"},
+		{"type":"function_call_output","call_id":"c","output":[{"type":"input_text","text":"r"}]}]}`)
+	echo := func(arguments, result string) string {
+		return `{"id":"i","status":"completed","steps":[{"type":"user_input","content":[{"type":"text","text":"q","annotations":[]}],"meta":1},
+			{"type":"function_call","id":"c","name":"f","arguments":` + arguments + `,"signature":"x"},
+			{"type":"function_result","call_id":"c","name":"f","result":` + result + `,"is_error":false},
+			{"type":"model_output","content":[{"type":"text","text":"new"}]}]}`
+	}
+	sentResult := stepsJSON(t, request.Steps[2:])
+	sentResult = sentResult[strings.Index(sentResult, `"result":`)+len(`"result":`) : len(sentResult)-2]
+	got := convertJSON(t, request, echo(`{"o":{"k":2.0},"t":1}`, sentResult))
+	if len(got.Output) != 1 || got.Output[0].Content[0].Text != "new" {
+		t.Errorf("harmless metadata: %+v", got.Output)
+	}
+	for name, body := range map[string]string{
+		"extra argument":        echo(`{"t":1,"o":{"k":2},"x":true}`, sentResult),
+		"nested extra argument": echo(`{"t":1,"o":{"k":2,"x":true}}`, sentResult),
+		"extra result key":      echo(`{"t":1,"o":{"k":2}}`, strings.Replace(sentResult, `"text":"r"`, `"text":"r","x":1`, 1)),
+		"duplicate in echo":     echo(`{"t":1,"o":{"k":2},"t":1}`, sentResult),
+	} {
+		if err := convertRefused(t, request, body); !strings.Contains(err.Message, "input steps sent") {
+			t.Errorf("%s: %s", name, err.Message)
+		}
+	}
+
+	objectRequest := translate(t, defaultConfig(), `{"model":"m","input":[{"role":"user","content":"q"},
+		{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},
+		{"type":"function_call_output","call_id":"c","output":{"ok":true,"n":{"m":1}}}]}`)
+	objectResult := stepsJSON(t, objectRequest.Steps[2:])
+	objectResult = objectResult[strings.Index(objectResult, `"result":`)+len(`"result":`) : len(objectResult)-2]
+	objectEcho := func(result string) string {
+		return `{"id":"i","status":"completed","steps":[{"type":"user_input","content":[{"type":"text","text":"q"}]},
+			{"type":"function_call","id":"c","name":"f","arguments":{}},
+			{"type":"function_result","call_id":"c","name":"f","result":` + result + `},
+			{"type":"model_output","content":[{"type":"text","text":"new"}]}]}`
+	}
+	if objectResult != `{"ok":true,"n":{"m":1}}` {
+		t.Fatalf("object result sent as %s", objectResult)
+	}
+	convertJSON(t, objectRequest, objectEcho(`{"n":{"m":1.0},"ok":true}`))
+	for name, result := range map[string]string{
+		"extra key":        `{"ok":true,"n":{"m":1},"injected":1}`,
+		"nested extra key": `{"ok":true,"n":{"m":1,"injected":1}}`,
+	} {
+		if err := convertRefused(t, objectRequest, objectEcho(result)); !strings.Contains(err.Message, "input steps sent") {
+			t.Errorf("object result %s: %s", name, err.Message)
+		}
+	}
+}
+
+func TestConvertInteractionMatchesFieldNamesExactly(t *testing.T) {
+	call := `{"type":"function_call","id":"c1","name":"get_weather","arguments":{}}`
+	got := convertJSON(t, firstTurn(t), `{"id":"i","status":"incomplete","STATUS":"completed","Status":"completed","steps":[`+call+`]}`)
+	if got.Status != "incomplete" || got.Output[0].Status != "incomplete" {
+		t.Errorf("case alias changed the status: %s / %s", got.Status, got.Output[0].Status)
+	}
+	if err := convertRefused(t, firstTurn(t), `{"id":"i","Status":"completed","steps":[]}`); !strings.Contains(err.Message, "not a final status") {
+		t.Errorf("alias alone: %s", err.Message)
+	}
+	if err := convertRefused(t, firstTurn(t), `{"id":"i","status":"completed","Steps":[`+call+`]}`); !strings.Contains(err.Message, "has no steps") {
+		t.Errorf("steps alias: %s", err.Message)
+	}
+	got = convertJSON(t, firstTurn(t), `{"id":"i","ID":"other","status":"completed","steps":[],"usage":{"total_tokens":5,"TOTAL_TOKENS":9,"Total_Input_Tokens":3}}`)
+	if got.ID != "resp_i" || !reflect.DeepEqual(got.Usage, &Usage{TotalTokens: 5}) {
+		t.Errorf("id %s usage %+v", got.ID, got.Usage)
+	}
+	if err := convertRefused(t, firstTurn(t), `{"id":"i","status":"completed","steps":[],"usage":{"total_tokens":5,"total_tokens":9}}`); !strings.Contains(err.Message, "usage is not") {
+		t.Errorf("duplicate usage count: %s", err.Message)
+	}
+}
+
+func TestConvertInteractionUsageOverflow(t *testing.T) {
+	counts := `"total_input_tokens":9223372036854775807,"total_output_tokens":1`
+	if err := convertRefused(t, firstTurn(t), `{"id":"i","status":"completed","steps":[],"usage":{`+counts+`}}`); !strings.Contains(err.Message, "past the largest total") {
+		t.Errorf("overflow: %s", err.Message)
+	}
+	got := convertJSON(t, firstTurn(t), `{"id":"i","status":"completed","steps":[],"usage":{`+counts+`,"total_tokens":12}}`)
+	if got.Usage.TotalTokens != 12 || got.Usage.InputTokens != 9223372036854775807 {
+		t.Errorf("authoritative total: %+v", got.Usage)
+	}
+}
+
+func TestConvertInteractionBoundsDiagnostics(t *testing.T) {
+	long := strings.Repeat("é", 700) // 1400 bytes
+	got := convertJSON(t, firstTurn(t), `{"id":"i","status":"failed","errors":[{"message":"short"},{"code":"c","message":"`+long+`"},{"message":"never read"}]}`)
+	prefix := "Gemini interaction failed: "
+	excerpt, found := strings.CutPrefix(got.Error.Message, prefix)
+	if !found || len(excerpt) > maxDiagnosticBytes || !utf8.ValidString(excerpt) ||
+		!strings.HasPrefix(excerpt, "short; c é") || !strings.HasSuffix(excerpt, "...") || strings.Contains(excerpt, "never") {
+		t.Errorf("excerpt (%d bytes) %q", len(excerpt), excerpt)
+	}
+	if got.Status != "failed" || len(got.Output) != 0 {
+		t.Errorf("status %s output %d", got.Status, len(got.Output))
+	}
+	// A diagnostic that ends just short of the limit leaves no room for the next one.
+	got = convertJSON(t, firstTurn(t), `{"id":"i","status":"failed","errors":[{"message":"`+strings.Repeat("a", maxDiagnosticBytes-1)+`"},{"message":"bc"}]}`)
+	if excerpt := strings.TrimPrefix(got.Error.Message, prefix); len(excerpt) != maxDiagnosticBytes || !strings.HasSuffix(excerpt, "a...") {
+		t.Errorf("edge excerpt %d bytes, ends %q", len(excerpt), excerpt[len(excerpt)-5:])
+	}
+	for limit, want := range map[int]string{0: "", 1: "a", 2: "a", 3: "aé", 10: "aéb"} {
+		if got := utf8Prefix("aéb", limit); got != want {
+			t.Errorf("utf8Prefix(%d) = %q, want %q", limit, got, want)
 		}
 	}
 }

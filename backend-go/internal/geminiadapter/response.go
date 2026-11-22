@@ -3,26 +3,29 @@ package geminiadapter
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
-// Interaction is the part of an Interactions Interaction resource the adapter reads.
+// Interaction is the part of an Interactions Interaction resource the adapter reads. It is
+// filled by decodeInteraction, which matches field names exactly.
 type Interaction struct {
-	ID      string             `json:"id"`
-	Status  string             `json:"status"`
-	Model   string             `json:"model"`
-	Created string             `json:"created"`
-	Steps   []json.RawMessage  `json:"steps"`
-	Usage   json.RawMessage    `json:"usage"`
-	Errors  []InteractionError `json:"errors"`
+	ID      string
+	Status  string
+	Model   string
+	Created string
+	Steps   []json.RawMessage
+	Usage   json.RawMessage
+	Errors  []InteractionError
 }
 
 // InteractionError is one diagnostic of an interaction: a URI naming the error type and a
 // message.
 type InteractionError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string
+	Message string
 }
 
 // Response is a Responses response object, the final snapshot of one interaction.
@@ -69,15 +72,9 @@ type OutputTokensDetails struct {
 	ReasoningTokens int64 `json:"reasoning_tokens"`
 }
 
-// interactionUsage is the part of an Interactions Usage the adapter reads; a nil count was
-// not reported.
-type interactionUsage struct {
-	TotalInputTokens   *int64 `json:"total_input_tokens"`
-	TotalCachedTokens  *int64 `json:"total_cached_tokens"`
-	TotalOutputTokens  *int64 `json:"total_output_tokens"`
-	TotalThoughtTokens *int64 `json:"total_thought_tokens"`
-	TotalTokens        *int64 `json:"total_tokens"`
-}
+// maxDiagnosticBytes bounds the provider diagnostics a failed response's message repeats,
+// all of them together, so a large error list does not become a large message.
+const maxDiagnosticBytes = 1024
 
 // Interaction statuses.
 const (
@@ -100,17 +97,19 @@ const (
 // requires_continuation interaction is a failed response without output; any other final
 // status needs the steps field (an empty list is an empty answer). A status that is not final
 // (in_progress, or one the adapter does not know) or output that cannot be converted
-// faithfully is an *OutputError, never a completed response.
+// faithfully is an *OutputError, never a completed response. So is an interaction without
+// an id, and a completed or requires_action one with a function_call that names a
+// function outside request.AllowedFunctions.
 func ConvertInteraction(request *Request, body []byte, now time.Time) (*Response, error) {
-	trimmed := bytes.TrimSpace(body)
-	if _, err := decodeObject(trimmed); err != nil {
-		return nil, badOutput("interaction is not a valid JSON object without duplicate fields")
+	interaction, err := decodeInteraction(body)
+	if err != nil {
+		return nil, err
 	}
-	var interaction Interaction
-	if err := json.Unmarshal(trimmed, &interaction); err != nil {
-		return nil, badOutput("interaction fields have unexpected types")
+	if interaction.ID == "" {
+		// The response id comes from it; a made-up one would repeat across responses.
+		return nil, badOutput("interaction has no id")
 	}
-	response := newResponse(&interaction, request.Model, now)
+	response := newResponse(interaction, request.Model, now)
 	usage, err := convertUsage(interaction.Usage)
 	if err != nil {
 		return nil, err
@@ -130,8 +129,68 @@ func ConvertInteraction(request *Request, body []byte, now time.Time) (*Response
 	if err != nil {
 		return nil, err
 	}
+	if interaction.Status == interactionCompleted || interaction.Status == interactionRequiresAction {
+		// These are the statuses whose calls run; one call the request did not offer makes
+		// the whole reply unusable, not just that call.
+		if err := checkCalls(items, request.AllowedFunctions); err != nil {
+			return nil, err
+		}
+	}
 	finishResponse(response, interaction.Status, items, calls)
 	return response, nil
+}
+
+// decodeInteraction reads the Interaction fields the adapter uses. Names are matched
+// exactly, unlike encoding/json, so a field such as "STATUS" is an ignored extra and never
+// stands in for "status"; a repeated field is an error.
+func decodeInteraction(body []byte) (*Interaction, error) {
+	fields, err := decodeObject(bytes.TrimSpace(body))
+	if err != nil {
+		return nil, badOutput("interaction is not a valid JSON object without duplicate fields")
+	}
+	interaction := &Interaction{Usage: fields["usage"]}
+	for name, target := range map[string]*string{"id": &interaction.ID, "status": &interaction.Status,
+		"model": &interaction.Model, "created": &interaction.Created} {
+		if *target, err = stringField(fields, name); err != nil {
+			return nil, badOutput("interaction fields have unexpected types")
+		}
+	}
+	if !isAbsent(fields["steps"]) && json.Unmarshal(fields["steps"], &interaction.Steps) != nil {
+		return nil, badOutput("interaction fields have unexpected types")
+	}
+	if !isAbsent(fields["errors"]) {
+		var entries []json.RawMessage
+		if json.Unmarshal(fields["errors"], &entries) != nil {
+			return nil, badOutput("interaction fields have unexpected types")
+		}
+		for _, entry := range entries {
+			diagnostic, err := decodeObject(bytes.TrimSpace(entry))
+			if err != nil {
+				return nil, badOutput("interaction fields have unexpected types")
+			}
+			code, err := stringField(diagnostic, "code")
+			if err != nil {
+				return nil, badOutput("interaction fields have unexpected types")
+			}
+			message, err := stringField(diagnostic, "message")
+			if err != nil {
+				return nil, badOutput("interaction fields have unexpected types")
+			}
+			interaction.Errors = append(interaction.Errors, InteractionError{Code: code, Message: message})
+		}
+	}
+	return interaction, nil
+}
+
+// checkCalls refuses output whose function_call items name a function outside allowed.
+func checkCalls(items []OutputItem, allowed []string) error {
+	for index, item := range items {
+		if item.Type == itemFunctionCall && !slices.Contains(allowed, item.Name) {
+			return badOutput("output item %d: function_call %s names %s, which the request does not offer",
+				index, quoted(item.CallID), quoted(item.Name))
+		}
+	}
+	return nil
 }
 
 // newResponse starts the response of an interaction: its id, the model (the request's
@@ -152,11 +211,8 @@ func newResponse(interaction *Interaction, requestModel string, now time.Time) *
 	}
 }
 
-// responseID turns an interaction id into a Responses id.
+// responseID turns an interaction id, which must not be empty, into a Responses id.
 func responseID(interactionID string) string {
-	if interactionID == "" {
-		return "resp_gemini"
-	}
 	return "resp_" + interactionID
 }
 
@@ -177,23 +233,48 @@ func failureFor(status string, errors []InteractionError) (failure *ResponseErro
 	return nil, false
 }
 
-// interactionFailure is a failed response's error: code and a message that adds the
-// interaction's own diagnostics, if any.
+// interactionFailure is a failed response's error: code and a message that adds an
+// excerpt of the interaction's own diagnostics, if any, at most maxDiagnosticBytes of them
+// in all. A cut excerpt ends with "..." and diagnostics after the cut are left out; no
+// diagnostic is copied whole before it is cut.
 func interactionFailure(code, message string, errors []InteractionError) *ResponseError {
-	details := make([]string, 0, len(errors))
+	excerpt := ""
 	for _, diagnostic := range errors {
-		detail := strings.TrimSpace(diagnostic.Message)
-		if diagnostic.Code != "" {
-			detail = strings.TrimSpace(diagnostic.Code + " " + detail)
+		detail := strings.TrimSpace(utf8Prefix(strings.TrimSpace(diagnostic.Message), maxDiagnosticBytes+1))
+		if codeText := strings.TrimSpace(utf8Prefix(diagnostic.Code, maxDiagnosticBytes+1)); codeText != "" {
+			detail = strings.TrimSpace(codeText + " " + detail)
 		}
-		if detail != "" {
-			details = append(details, detail)
+		if detail == "" {
+			continue
 		}
+		if excerpt != "" {
+			detail = "; " + detail
+		}
+		if len(excerpt)+len(detail) > maxDiagnosticBytes {
+			excerpt = utf8Prefix(excerpt+detail, maxDiagnosticBytes-len("...")) + "..."
+			break
+		}
+		excerpt += detail
 	}
-	if len(details) > 0 {
-		message += ": " + strings.Join(details, "; ")
+	if excerpt != "" {
+		message += ": " + excerpt
 	}
 	return &ResponseError{Code: code, Message: message}
+}
+
+// utf8Prefix is the longest prefix of text of at most limit bytes that does not cut a
+// character.
+func utf8Prefix(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }
 
 // finishResponse completes a response from the output items of an interaction that ended
@@ -234,44 +315,44 @@ func finishResponse(response *Response, status string, items []OutputItem, calls
 // total_cached_tokens as its cached part, total_output_tokens is output_tokens with
 // total_thought_tokens as its reasoning part, so neither part is added again. The reported
 // total_tokens is kept even when it differs from input plus output; without one, the total
-// is the sum of the reported input and output. Tool-use tokens are not added anywhere.
+// is the sum of the reported input and output, and a sum past the int64 range is an
+// error. Tool-use tokens are not added anywhere. Field names are matched exactly.
 func convertUsage(raw json.RawMessage) (*Usage, error) {
 	if isAbsent(raw) {
 		return nil, nil
 	}
-	var reported interactionUsage
-	if err := json.Unmarshal(raw, &reported); err != nil {
+	fields, err := decodeObject(bytes.TrimSpace(raw))
+	if err != nil {
 		return nil, badOutput("interaction usage is not an object of token counts")
 	}
-	counts := []*int64{reported.TotalInputTokens, reported.TotalCachedTokens, reported.TotalOutputTokens,
-		reported.TotalThoughtTokens, reported.TotalTokens}
-	found := false
-	for _, count := range counts {
-		if count != nil {
-			if *count < 0 {
-				return nil, badOutput("interaction usage has a negative token count")
-			}
-			found = true
+	names := []string{"total_input_tokens", "total_cached_tokens", "total_output_tokens", "total_thought_tokens", "total_tokens"}
+	counts := make(map[string]int64, len(names))
+	for _, name := range names {
+		if isAbsent(fields[name]) {
+			continue
 		}
+		var count int64
+		if json.Unmarshal(fields[name], &count) != nil {
+			return nil, badOutput("interaction usage is not an object of token counts")
+		}
+		if count < 0 {
+			return nil, badOutput("interaction usage has a negative token count")
+		}
+		counts[name] = count
 	}
-	if !found {
+	if len(counts) == 0 {
 		return nil, nil
 	}
-	value := func(count *int64) int64 {
-		if count == nil {
-			return 0
-		}
-		return *count
-	}
 	usage := &Usage{
-		InputTokens:         value(reported.TotalInputTokens),
-		InputTokensDetails:  InputTokensDetails{CachedTokens: value(reported.TotalCachedTokens)},
-		OutputTokens:        value(reported.TotalOutputTokens),
-		OutputTokensDetails: OutputTokensDetails{ReasoningTokens: value(reported.TotalThoughtTokens)},
+		InputTokens:         counts["total_input_tokens"],
+		InputTokensDetails:  InputTokensDetails{CachedTokens: counts["total_cached_tokens"]},
+		OutputTokens:        counts["total_output_tokens"],
+		OutputTokensDetails: OutputTokensDetails{ReasoningTokens: counts["total_thought_tokens"]},
 	}
-	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-	if reported.TotalTokens != nil {
-		usage.TotalTokens = *reported.TotalTokens
+	if total, reported := counts["total_tokens"]; reported {
+		usage.TotalTokens = total
+	} else if usage.TotalTokens = usage.InputTokens + usage.OutputTokens; usage.TotalTokens < 0 {
+		return nil, badOutput("interaction usage token counts add up past the largest total")
 	}
 	return usage, nil
 }

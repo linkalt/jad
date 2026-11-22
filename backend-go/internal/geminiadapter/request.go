@@ -19,6 +19,10 @@ type Request struct {
 	Stream bool
 	// Steps are the input steps sent, in order.
 	Steps []Step
+	// AllowedFunctions are the functions a new function_call of the reply may name: the
+	// declared tools as restricted by tool_choice (none without tools or for "none"). Calls
+	// already in Steps are history and are not checked against it.
+	AllowedFunctions []string
 	// Body is the JSON request body.
 	Body []byte
 }
@@ -69,7 +73,7 @@ func TranslateRequest(config *Config, body []byte) (*Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	generation, err := translateGenerationConfig(fields, declared)
+	generation, allowed, err := translateGenerationConfig(fields, declared)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +108,7 @@ func TranslateRequest(config *Config, body []byte) (*Request, error) {
 		}
 		wire[name] = compact
 	}
-	return &Request{Model: model, Stream: stream, Steps: input.Steps, Body: encodeObject(wire)}, nil
+	return &Request{Model: model, Stream: stream, Steps: input.Steps, AllowedFunctions: allowed, Body: encodeObject(wire)}, nil
 }
 
 // checkOtherFields refuses every request field the adapter does not read, unless it is

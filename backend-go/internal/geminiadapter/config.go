@@ -1,6 +1,9 @@
 // Package geminiadapter serves the OpenAI Responses API on top of Google's Gemini
 // Interactions API (POST {base_url}/interactions, CreateModelInteraction). jad runs it in
 // process; it keeps no state, so every request carries the full history and store:false.
+//
+// Only text and function calls are mapped. Gemini text annotations (citations) are not
+// carried over: output_text annotations are always empty.
 package geminiadapter
 
 import (

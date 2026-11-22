@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -166,8 +168,8 @@ func decodeOutputStep(position string, raw json.RawMessage) (Step, error) {
 		if len(arguments) == 0 || arguments[0] != '{' {
 			return Step{}, badOutput("%s: function_call %s needs an arguments object", position, quoted(step.ID))
 		}
-		// A repeated argument name would leave the value to whichever parser reads it.
-		if _, err := decodeObject(arguments); err != nil {
+		// A repeated name at any depth would leave the value to whichever parser reads it.
+		if !uniqueFields(arguments) {
 			return Step{}, badOutput("%s: function_call %s arguments are not a valid JSON object without duplicate fields", position, quoted(step.ID))
 		}
 		if step.Arguments, err = compactJSON(arguments); err != nil {
@@ -179,6 +181,51 @@ func decodeOutputStep(position string, raw json.RawMessage) (Step, error) {
 		return Step{}, badOutput("%s: step type %s is not supported", position, quoted(stepType))
 	}
 	return step, nil
+}
+
+// uniqueFields reports whether raw is one valid JSON value in which no object repeats a
+// field name, at any depth. It reads tokens one by one, keeping only the names of the
+// objects still open, and never decodes or copies the values themselves.
+func uniqueFields(raw []byte) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	// open holds, per open object or array, the names seen so far (nil for an array) and
+	// whether the next token of an object is a name.
+	type container struct {
+		names    map[string]bool
+		wantName bool
+	}
+	var open []container
+	for started := false; !started || len(open) > 0; started = true {
+		token, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		if delim, ok := token.(json.Delim); ok && (delim == '}' || delim == ']') {
+			open = open[:len(open)-1]
+			continue
+		}
+		if top := len(open) - 1; top >= 0 && open[top].names != nil {
+			if open[top].wantName {
+				name := token.(string)
+				if open[top].names[name] {
+					return false
+				}
+				open[top].names[name] = true
+				open[top].wantName = false
+				continue
+			}
+			open[top].wantName = true
+		}
+		switch token {
+		case json.Delim('{'):
+			open = append(open, container{names: map[string]bool{}, wantName: true})
+		case json.Delim('['):
+			open = append(open, container{})
+		}
+	}
+	_, err := decoder.Token()
+	return err == io.EOF
 }
 
 // stringField reads an optional string field; absent or null is "".
@@ -228,6 +275,11 @@ func textContent(param string, raw json.RawMessage) ([]Content, error) {
 // only part of the input is ambiguous (which steps are new cannot be told) and is an
 // error. The count is never taken from the length of sent alone: a step counts only when
 // it carries every field of the sent step with an equal value (see sameStep).
+//
+// A full repeat is an echo only when the input has a user_input or function_result step,
+// which the model cannot produce. An input of model steps alone (assistant messages,
+// thoughts, calls) that the reply starts with may be an echo or new output saying the same;
+// that is an error too, rather than a guess either way.
 func echoedInput(sent []Step, steps []json.RawMessage) (int, error) {
 	count := 0
 	for count < len(sent) && count < len(steps) && sameStep(sent[count], steps[count]) {
@@ -236,12 +288,22 @@ func echoedInput(sent []Step, steps []json.RawMessage) (int, error) {
 	if count > 0 && count < len(sent) {
 		return 0, badOutput("interaction repeats %d of the %d input steps sent; the model output cannot be told apart", count, len(sent))
 	}
+	if count > 0 && !slices.ContainsFunc(sent, isInputOnly) {
+		return 0, badOutput("interaction starts with the %d model steps sent as input; an echo cannot be told from new output", count)
+	}
 	return count, nil
+}
+
+// isInputOnly reports whether a step is one only a request input has.
+func isInputOnly(step Step) bool {
+	return step.Type == stepUserInput || step.Type == stepFunctionResult
 }
 
 // sameStep reports whether raw is an echo of sent: every field sent is present with an
 // equal value. Object key order and whitespace do not matter, numbers are compared by
-// value without rounding, and fields the API adds (such as annotations) are allowed.
+// value without rounding, and fields the API adds to a step or a content block (such as
+// annotations) are allowed. The payloads, call arguments and a function result, must be
+// equal exactly: a field added inside them is a different call or result.
 func sameStep(sent Step, raw json.RawMessage) bool {
 	encoded, err := marshalJSON(sent)
 	if err != nil {
@@ -251,8 +313,34 @@ func sameStep(sent Step, raw json.RawMessage) bool {
 	if !ok {
 		return false
 	}
+	// A repeated field would let the echo say one thing to this check and another to a
+	// different reader.
+	if !uniqueFields(raw) {
+		return false
+	}
 	got, ok := decodeValue(raw)
-	return ok && containsValue(want, got)
+	if !ok {
+		return false
+	}
+	wantFields, ok := want.(map[string]any)
+	gotFields, ok2 := got.(map[string]any)
+	if !ok || !ok2 {
+		return false
+	}
+	for name, value := range wantFields {
+		other, present := gotFields[name]
+		if !present {
+			return false
+		}
+		if name == "arguments" || name == "result" {
+			if !equalValue(value, other) {
+				return false
+			}
+		} else if !containsValue(value, other) {
+			return false
+		}
+	}
+	return true
 }
 
 func decodeValue(raw []byte) (any, bool) {
@@ -298,6 +386,12 @@ func containsValue(want, got any) bool {
 	default:
 		return want == got
 	}
+}
+
+// equalValue reports whether two decoded JSON values are equal: containsValue both ways,
+// so objects have the same keys and numbers the same exact value.
+func equalValue(a, b any) bool {
+	return containsValue(a, b) && containsValue(b, a)
 }
 
 // sameNumber compares two JSON number literals by exact decimal value: 1, 1.0 and 1e0 are
