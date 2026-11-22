@@ -378,6 +378,48 @@ func TestTransportRedactsTokenHeadersAndTheURLInATransportError(t *testing.T) {
 	}
 }
 
+// The Gemini adapter sends its API key as x-goog-api-key: no debug file may hold it, with
+// every capture on.
+func TestTransportRedactsTheGoogleAPIKeyHeader(t *testing.T) {
+	const key = "AIzaSy-synthetic-test-key"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("X-Goog-Api-Key") != key {
+			t.Errorf("provider got x-goog-api-key %q", request.Header.Get("X-Goog-Api-Key"))
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"id":"int_1"}`)
+	}))
+	defer server.Close()
+	directory := t.TempDir()
+	transport := NewTransport(directory, Settings{Enabled: true, IncludeRequestHeaders: true, IncludeRequestBody: true,
+		IncludeResponseHeaders: true, IncludeResponseBody: true, MaxBodyBytes: 1024}, server.Client().Transport).(*Transport)
+	request, err := http.NewRequest(http.MethodPost, server.URL+"/v1beta/interactions", strings.NewReader(`{"model":"m"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("x-goog-api-key", key)
+	response, err := (&http.Client{Transport: transport}).Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	transport.logger.pending.Wait()
+
+	if headers := readRecord(t, directory, "request1")["headers"].(map[string]any); headers["x-goog-api-key"] != redactedValue {
+		t.Errorf("request headers = %#v", headers)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("debug files: %v %v", entries, err)
+	}
+	for _, entry := range entries {
+		if raw := readRaw(t, directory, entry.Name()); strings.Contains(raw, key) || strings.Contains(raw, "synthetic") {
+			t.Errorf("%s holds the API key: %s", entry.Name(), raw)
+		}
+	}
+}
+
 func TestTransportPrunesOldestFilesBeyondTheTotalCap(t *testing.T) {
 	directory := t.TempDir()
 	base := time.Now().Add(-time.Hour)

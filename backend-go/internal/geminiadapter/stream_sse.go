@@ -36,10 +36,11 @@ func newSSEReader(body io.Reader, maxFrame, maxTotal int64) *sseReader {
 }
 
 // next returns the data of the next event, its data lines joined by LF. Comments, fields
-// other than data, and events without a data field are skipped; an event whose only data
-// field is empty is returned as empty data, for the caller to refuse (EventSource would
-// skip it). At the end of the stream it returns io.EOF; an event the stream ends in the
-// middle of is dropped, as SSE requires.
+// other than data, and events without a data field are skipped. A data field with an empty
+// value counts, as in EventSource (it adds an empty line, and the trailing LF is
+// stripped): an event whose only data field is empty is returned as empty data, which the
+// caller refuses as not a JSON object. At the end of the stream it returns io.EOF; an
+// event the stream ends in the middle of is dropped, as SSE requires.
 func (r *sseReader) next() (string, error) {
 	var data []string
 	r.frame = 0

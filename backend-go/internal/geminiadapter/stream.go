@@ -13,10 +13,11 @@ import (
 
 // streamOutcome is how an interaction stream ended, for the handler.
 //
-// Committed is set once a byte was written to the client: the HTTP status was sent and
-// the stream has ended with one terminal event (or the client is gone, see Err). While it
-// is false nothing was written, and the handler still answers Failure as it chooses: as
-// an HTTP error response, or as a stream with writeFailure.
+// Committed is set once the response headers were committed (status 200, an event
+// stream), even when writing the body then failed (see Err): the stream has ended with one
+// terminal event or cannot be written to. While it is false nothing was written, and the
+// handler still answers Failure as it chooses: as an HTTP error response, or as a stream
+// with writeFailure.
 type streamOutcome struct {
 	Committed bool
 	// Failure is why the response failed; nil when it ended completed or incomplete.
