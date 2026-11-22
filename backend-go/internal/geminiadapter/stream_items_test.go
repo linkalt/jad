@@ -584,3 +584,194 @@ func TestStreamItemsSinkError(t *testing.T) {
 		}
 	}
 }
+
+// partEvents lists the content_part.added and output_text.delta events as
+// "added:index" and "delta:index:text".
+func partEvents(t *testing.T, events []streamEvent) []string {
+	t.Helper()
+	var got []string
+	for _, event := range events {
+		index := numberField(t, event.fields["content_index"])
+		switch event.kind {
+		case "response.content_part.added":
+			got = append(got, fmt.Sprintf("added:%d", index))
+		case "response.output_text.delta":
+			got = append(got, fmt.Sprintf("delta:%d:%s", index, event.fields["delta"]))
+		}
+	}
+	return got
+}
+
+func TestStreamItemsTextBlocks(t *testing.T) {
+	for name, test := range map[string]struct {
+		start  string
+		deltas []string
+		// before are the part events before the stop, held those of the step held back (its
+		// text so far in one delta per part) when it differs; steps the same step whole.
+		before, held []string
+		steps        string
+	}{
+		"empty last block": {
+			start: `[{"type":"text","text":"A"},{"type":"text","text":""}]`, deltas: []string{"B"},
+			before: []string{"added:0", "delta:0:A", "added:1", "delta:1:B"},
+			steps:  `[{"type":"text","text":"A"},{"type":"text","text":"B"}]`,
+		},
+		"empty blocks between": {
+			start: `[{"type":"text","text":""},{"type":"text","text":"A"},{"type":"text","text":""},{"type":"text","text":""}]`, deltas: []string{"B", "C"},
+			before: []string{"added:0", "delta:0:A", "added:1", "delta:1:B", "delta:1:C"},
+			held:   []string{"added:0", "delta:0:A", "added:1", "delta:1:BC"},
+			steps:  `[{"type":"text","text":""},{"type":"text","text":"A"},{"type":"text","text":""},{"type":"text","text":"BC"}]`,
+		},
+		"empty blocks only": {
+			start: `[{"type":"text","text":""},{"type":"text","text":""}]`,
+			steps: `[{"type":"text","text":""},{"type":"text","text":""}]`,
+		},
+		"last block extended": {
+			start: `[{"type":"text","text":""},{"type":"text","text":"A"}]`, deltas: []string{"B"},
+			before: []string{"added:0", "delta:0:A", "delta:0:B"},
+			held:   []string{"added:0", "delta:0:AB"},
+			steps:  `[{"type":"text","text":""},{"type":"text","text":"AB"}]`,
+		},
+		"no blocks": {
+			deltas: []string{"A", "B"},
+			before: []string{"added:0", "delta:0:A", "delta:0:B"},
+			held:   []string{"added:0", "delta:0:AB"},
+			steps:  `[{"type":"text","text":"AB"}]`,
+		},
+	} {
+		start := `{"type":"model_output"}`
+		if test.start != "" {
+			start = `{"type":"model_output","content":` + test.start + `}`
+		}
+		events := []string{startEvent(0, start)}
+		for _, text := range test.deltas {
+			events = append(events, textDelta(0, text))
+		}
+		steps := `[{"type":"model_output","content":` + test.steps + `}]`
+
+		// Live: every part is announced once, when its first text comes.
+		request := firstTurn(t)
+		items, recorder := newRecorded(request)
+		mustFeed(t, items, events...)
+		if got := partEvents(t, recorder.events); !reflect.DeepEqual(got, test.before) {
+			t.Errorf("%s: before the stop %v, want %v", name, got, test.before)
+		}
+		mustFeed(t, items, stopEvent(0))
+		output := finished(t, items)
+		checkLifecycle(t, recorder.events, output)
+		sameAsJSON(t, request, output, steps)
+
+		// Held as a possible echo, then sent on as output: the same parts.
+		request = translate(t, defaultConfig(), `{"model":"m","input":[{"role":"assistant","content":"Z"},{"role":"user","content":"q"}]}`)
+		items, recorder = newRecorded(request)
+		mustFeed(t, items, events...)
+		if len(recorder.events) != 0 {
+			t.Fatalf("%s: held step sent %v", name, recorder.kinds())
+		}
+		mustFeed(t, items, stopEvent(0))
+		if test.held == nil {
+			test.held = test.before
+		}
+		if got := partEvents(t, recorder.events); !reflect.DeepEqual(got, test.held) {
+			t.Errorf("%s: held step parts %v, want %v", name, got, test.held)
+		}
+		output = finished(t, items)
+		checkLifecycle(t, recorder.events, output)
+		sameAsJSON(t, request, output, steps)
+	}
+}
+
+// TestStreamItemsEchoAsSent compares a possible echo with the input as the API sends it,
+// empty blocks included, as convertOutput does.
+func TestStreamItemsEchoAsSent(t *testing.T) {
+	signed := string(mustJSON(t, EncodeThoughts([]Thought{{Signature: "s1", Summary: []Content{{Type: "text", Text: "X"}}}})))
+	withText := translate(t, defaultConfig(), `{"model":"m","input":[{"role":"user","content":"q"},{"role":"assistant","content":"A"}]}`)
+	withThought := translate(t, defaultConfig(), `{"model":"m","input":[{"role":"user","content":"q"},{"type":"reasoning","encrypted_content":`+signed+`}]}`)
+	withUserText := translate(t, defaultConfig(), `{"model":"m","input":[{"role":"user","content":"qx"},{"role":"assistant","content":"A"}]}`)
+	user := startEvent(0, `{"type":"user_input","content":[{"type":"text","text":"q"}]}`)
+	for name, test := range map[string]struct {
+		request *Request
+		events  []string
+		steps   string // the same steps whole
+	}{
+		"text with an empty block": {
+			request: withText,
+			events:  []string{user, stopEvent(0), startEvent(1, `{"type":"model_output","content":[{"type":"text","text":"A"},{"type":"text","text":""}]}`), stopEvent(1)},
+			steps:   `[{"type":"user_input","content":[{"type":"text","text":"q"}]},{"type":"model_output","content":[{"type":"text","text":"A"},{"type":"text","text":""}]}]`,
+		},
+		"text in two blocks": {
+			request: withText,
+			events: []string{user, stopEvent(0), startEvent(1, `{"type":"model_output","content":[{"type":"text","text":""},{"type":"text","text":""}]}`),
+				textDelta(1, "A"), deltaEvent(1, `{"type":"text","text":""}`), stopEvent(1)},
+			steps: `[{"type":"user_input","content":[{"type":"text","text":"q"}]},{"type":"model_output","content":[{"type":"text","text":""},{"type":"text","text":"A"}]}]`,
+		},
+		"summary with an empty block": {
+			request: withThought,
+			events:  []string{user, stopEvent(0), startEvent(1, `{"type":"thought","signature":"s1","summary":[{"type":"text","text":"X"},{"type":"text","text":""}]}`), stopEvent(1)},
+			steps:   `[{"type":"user_input","content":[{"type":"text","text":"q"}]},{"type":"thought","signature":"s1","summary":[{"type":"text","text":"X"},{"type":"text","text":""}]}]`,
+		},
+		"summary delta with an empty block": {
+			request: withThought,
+			events: []string{user, stopEvent(0), startEvent(1, `{"type":"thought","signature":"s1"}`),
+				deltaEvent(1, `{"type":"thought_summary","content":{"type":"text","text":"X"}}`),
+				deltaEvent(1, `{"type":"thought_summary","content":{"type":"text","text":""}}`), stopEvent(1)},
+			steps: `[{"type":"user_input","content":[{"type":"text","text":"q"}]},{"type":"thought","signature":"s1","summary":[{"type":"text","text":"X"},{"type":"text","text":""}]}]`,
+		},
+		"user text in two blocks": {
+			request: withUserText,
+			events: []string{startEvent(0, `{"type":"user_input","content":[{"type":"text","text":"q"},{"type":"text","text":""}]}`), textDelta(0, "x"), stopEvent(0),
+				startEvent(1, `{"type":"model_output","content":[{"type":"text","text":"A"}]}`), stopEvent(1)},
+			steps: `[{"type":"user_input","content":[{"type":"text","text":"q"},{"type":"text","text":"x"}]},{"type":"model_output","content":[{"type":"text","text":"A"}]}]`,
+		},
+	} {
+		var raw []json.RawMessage
+		if err := json.Unmarshal([]byte(test.steps), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := convertOutput("resp_int_1", test.request.Steps, raw); err == nil {
+			t.Fatalf("%s: JSON accepts the steps", name)
+		}
+		items, recorder := newRecorded(test.request)
+		err := feed(t, items, test.events...)
+		if err == nil {
+			_, _, err = items.finish()
+		}
+		var outputErr *OutputError
+		if !errors.As(err, &outputErr) {
+			t.Errorf("%s: error %v, events %v", name, err, recorder.kinds())
+		}
+	}
+
+	// A true echo, also one rebuilt from deltas, is still skipped.
+	for name, test := range map[string]struct {
+		request *Request
+		events  []string
+	}{
+		"text": {withText, []string{user, stopEvent(0), startEvent(1, `{"type":"model_output","content":[{"type":"text","text":""}]}`), textDelta(1, "A"), stopEvent(1)}},
+		"summary": {withThought, []string{user, stopEvent(0), startEvent(1, `{"type":"thought","signature":"s1"}`),
+			deltaEvent(1, `{"type":"thought_summary","content":{"type":"text","text":"X"}}`), stopEvent(1)}},
+		"user text": {withUserText, []string{startEvent(0, `{"type":"user_input"}`), textDelta(0, "q"), textDelta(0, "x"), stopEvent(0),
+			startEvent(1, `{"type":"model_output","content":[{"type":"text","text":"A","annotations":[]}]}`), stopEvent(1)}},
+	} {
+		items, recorder := newRecorded(test.request)
+		mustFeed(t, items, append(test.events, startEvent(5, `{"type":"model_output","content":[{"type":"text","text":"new"}]}`), stopEvent(5))...)
+		output := finished(t, items)
+		checkLifecycle(t, recorder.events, output)
+		if len(output) != 1 || output[0].Content[0].Text != "new" {
+			t.Errorf("%s: output %+v", name, output)
+		}
+	}
+}
+
+func TestStreamItemsSinkErrorOnLaterPart(t *testing.T) {
+	// The part that a text delta makes visible fails to be announced: nothing more is sent.
+	recorder := &streamRecorder{failAt: 4}
+	items := newStreamItems(firstTurn(t), "resp_int_1", recorder.sink)
+	err := feed(t, items, startEvent(0, `{"type":"model_output","content":[{"type":"text","text":"A"},{"type":"text","text":""}]}`), textDelta(0, "B"))
+	if !errors.Is(err, errSink) || recorder.calls != 4 || recorder.events[2].kind != "response.output_text.delta" {
+		t.Fatalf("error %v after %d calls: %v", err, recorder.calls, recorder.kinds())
+	}
+	if again := feed(t, items, textDelta(0, "C"), stopEvent(0)); !errors.Is(again, errSink) || recorder.calls != 4 {
+		t.Errorf("after the sink error %v, %d calls", again, recorder.calls)
+	}
+}

@@ -69,11 +69,11 @@ type streamStep struct {
 	outputIndex int
 	itemID      string
 
-	// parts are the text parts of model_output (and of user_input once a text delta came).
-	parts     []*strings.Builder
+	// content holds the text blocks of model_output (and of user_input once a text delta
+	// came, textParts); summary the thought's summary blocks, and signature its signature.
+	content   textBlocks
 	textParts bool
-	// summary and signature are the thought's summary texts and signature.
-	summary   []string
+	summary   textBlocks
 	signature string
 	// callID, name, arguments (from the start) and fragments (from arguments_delta) are the
 	// function_call's; fragmented is set by the first non-empty fragment.
@@ -174,22 +174,16 @@ func newStreamStep(index int, raw json.RawMessage) (*streamStep, error) {
 	step := &streamStep{index: index, kind: kind, fields: fields}
 	switch kind {
 	case stepModelOutput:
-		contents, err := textContent(position+".content", fields["content"])
-		if err != nil {
+		if step.content, err = readTextBlocks(position+".content", fields["content"]); err != nil {
 			return nil, err
 		}
 		step.textParts = true
-		step.parts = textBuilders(contents)
 	case stepThought:
 		if step.signature, err = stringField(fields, "signature"); err != nil {
 			return nil, badOutput("%s.signature is not a string", position)
 		}
-		summary, err := textContent(position+".summary", fields["summary"])
-		if err != nil {
+		if step.summary, err = readTextBlocks(position+".summary", fields["summary"]); err != nil {
 			return nil, err
-		}
-		for _, content := range textSummary(summary) {
-			step.summary = append(step.summary, content.Text)
 		}
 	case stepFunctionCall:
 		if step.callID, err = stringField(fields, "id"); err != nil || step.callID == "" {
@@ -208,17 +202,92 @@ func newStreamStep(index int, raw json.RawMessage) (*streamStep, error) {
 	return step, nil
 }
 
-// textBuilders holds the non-empty texts of contents, one part each.
-func textBuilders(contents []Content) []*strings.Builder {
-	var parts []*strings.Builder
-	for _, content := range contents {
-		if content.Text != "" {
-			part := &strings.Builder{}
-			part.WriteString(content.Text)
-			parts = append(parts, part)
-		}
+// textBlocks are the text blocks of a content or summary list as the API sends them,
+// empty ones included, so the step can be rebuilt as sent (final). Only the non-empty
+// blocks are Responses parts: visible counts the blocks given a part index so far.
+type textBlocks struct {
+	parts   []*textPart
+	visible int
+	// edited is set once a delta changed the blocks of the start.
+	edited bool
+}
+
+// textPart is one text block: the block object of the start (nil for one a delta began),
+// its text, and its Responses part index (content or summary index), -1 while it is empty.
+type textPart struct {
+	fields map[string]json.RawMessage
+	text   strings.Builder
+	index  int
+}
+
+// readTextBlocks reads an optional list of text blocks (see textContent), keeping every
+// block object.
+func readTextBlocks(param string, raw json.RawMessage) (textBlocks, error) {
+	contents, err := textContent(param, raw)
+	if err != nil || len(contents) == 0 {
+		return textBlocks{}, err
 	}
-	return parts
+	var objects []json.RawMessage
+	if err := json.Unmarshal(raw, &objects); err != nil {
+		return textBlocks{}, badOutput("%s is not a content list", param)
+	}
+	blocks := textBlocks{parts: make([]*textPart, 0, len(contents))}
+	for index, content := range contents {
+		fields, err := decodeObject(bytes.TrimSpace(objects[index]))
+		if err != nil {
+			return textBlocks{}, badOutput("%s[%d] is not a valid content object", param, index)
+		}
+		// The text is kept once, in the part; encode writes it back.
+		delete(fields, "text")
+		blocks.add(fields, content.Text)
+	}
+	return blocks, nil
+}
+
+// add appends a block with text.
+func (b *textBlocks) add(fields map[string]json.RawMessage, text string) *textPart {
+	part := &textPart{fields: fields, index: -1}
+	b.parts = append(b.parts, part)
+	b.write(part, text)
+	return part
+}
+
+// write appends text to part. shown reports whether the part was empty before, and so got
+// the next part index now.
+func (b *textBlocks) write(part *textPart, text string) (shown bool) {
+	part.text.WriteString(text)
+	if part.index >= 0 || text == "" {
+		return false
+	}
+	part.index = b.visible
+	b.visible++
+	return true
+}
+
+// encode writes the blocks as a content list: every block object with its full text.
+func (b *textBlocks) encode() (json.RawMessage, error) {
+	var list bytes.Buffer
+	list.WriteByte('[')
+	for position, part := range b.parts {
+		if position > 0 {
+			list.WriteByte(',')
+		}
+		fields := make(map[string][]byte, len(part.fields)+2)
+		for name, value := range part.fields {
+			fields[name] = value
+		}
+		if part.fields == nil {
+			fields["type"] = []byte(`"text"`)
+		}
+		text, err := marshalJSON(part.text.String())
+		if err != nil {
+			return nil, err
+		}
+		fields["text"] = text
+		list.Write(encodeObject(fields))
+	}
+	list.WriteByte(']')
+	return list.Bytes(), nil
 }
 
 // delta handles a step.delta event.
@@ -279,12 +348,12 @@ func (s *streamItems) applyDelta(step *streamStep, kind string, delta map[string
 		if isAbsent(delta["content"]) {
 			return nil
 		}
-		contents, err := textContent(position+".summary", append(append([]byte{'['}, delta["content"]...), ']'))
+		blocks, err := readTextBlocks(position+".summary", append(append([]byte{'['}, delta["content"]...), ']'))
 		if err != nil {
 			return err
 		}
-		for _, content := range textSummary(contents) {
-			if err := s.addSummary(step, content.Text); err != nil {
+		for _, part := range blocks.parts {
+			if err := s.addSummary(step, part); err != nil {
 				return err
 			}
 		}
@@ -329,39 +398,47 @@ func (s *streamItems) applyDelta(step *streamStep, kind string, delta map[string
 	return nil
 }
 
-// addText appends text to the last text part, starting one if there is none.
+// addText appends text to the last text block, starting one if there is none. The block
+// becomes a Responses part when its first text comes.
 func (s *streamItems) addText(step *streamStep, text string) error {
 	if text == "" {
 		return nil
 	}
 	if !step.textParts {
 		// A user_input step (a possible echo) takes text only when it holds text alone.
-		contents, err := textContent(fmt.Sprintf("step index %d.content", step.index), step.fields["content"])
+		blocks, err := readTextBlocks(fmt.Sprintf("step index %d.content", step.index), step.fields["content"])
 		if err != nil {
 			return err
 		}
-		step.textParts, step.parts = true, textBuilders(contents)
+		step.textParts, step.content = true, blocks
 	}
-	if len(step.parts) == 0 {
-		step.parts = append(step.parts, &strings.Builder{})
-		if err := s.sendPartAdded(step, 0); err != nil {
+	if len(step.content.parts) == 0 {
+		step.content.add(nil, "")
+	}
+	step.content.edited = true
+	part := step.content.parts[len(step.content.parts)-1]
+	if step.content.write(part, text) {
+		if err := s.sendPartAdded(step, part.index); err != nil {
 			return err
 		}
 	}
-	last := len(step.parts) - 1
-	step.parts[last].WriteString(text)
 	if !step.live {
 		return nil
 	}
 	return s.send("response.output_text.delta", map[string]any{
-		"item_id": step.itemID, "output_index": step.outputIndex, "content_index": last, "delta": text,
+		"item_id": step.itemID, "output_index": step.outputIndex, "content_index": part.index, "delta": text,
 	})
 }
 
-// addSummary adds one summary text: each thought_summary delta is a new summary item.
-func (s *streamItems) addSummary(step *streamStep, text string) error {
-	step.summary = append(step.summary, text)
-	return s.sendSummary(step, len(step.summary)-1)
+// addSummary adds one summary block: each thought_summary delta is a new summary block,
+// and a non-empty one a new summary part.
+func (s *streamItems) addSummary(step *streamStep, block *textPart) error {
+	step.summary.edited = true
+	part := step.summary.add(block.fields, block.text.String())
+	if part.index < 0 {
+		return nil
+	}
+	return s.sendSummary(step, part)
 }
 
 func (s *streamItems) sendPartAdded(step *streamStep, index int) error {
@@ -375,11 +452,11 @@ func (s *streamItems) sendPartAdded(step *streamStep, index int) error {
 }
 
 // sendSummary sends a whole summary part of a live reasoning item.
-func (s *streamItems) sendSummary(step *streamStep, index int) error {
+func (s *streamItems) sendSummary(step *streamStep, part *textPart) error {
 	if !step.live {
 		return nil
 	}
-	text := step.summary[index]
+	text, index := part.text.String(), part.index
 	ids := func(more map[string]any) map[string]any {
 		more["item_id"], more["output_index"], more["summary_index"] = step.itemID, step.outputIndex, index
 		return more
@@ -508,18 +585,24 @@ func (s *streamItems) publish(step *streamStep) error {
 	if err := s.send("response.output_item.added", map[string]any{"output_index": step.outputIndex, "item": item}); err != nil {
 		return err
 	}
-	for index, part := range step.parts {
-		if err := s.sendPartAdded(step, index); err != nil {
+	for _, part := range step.content.parts {
+		if part.index < 0 {
+			continue
+		}
+		if err := s.sendPartAdded(step, part.index); err != nil {
 			return err
 		}
 		if err := s.send("response.output_text.delta", map[string]any{
-			"item_id": step.itemID, "output_index": step.outputIndex, "content_index": index, "delta": part.String(),
+			"item_id": step.itemID, "output_index": step.outputIndex, "content_index": part.index, "delta": part.text.String(),
 		}); err != nil {
 			return err
 		}
 	}
-	for index := range step.summary {
-		if err := s.sendSummary(step, index); err != nil {
+	for _, part := range step.summary.parts {
+		if part.index < 0 {
+			continue
+		}
+		if err := s.sendSummary(step, part); err != nil {
 			return err
 		}
 	}
@@ -537,7 +620,9 @@ func (s *streamItems) publish(step *streamStep) error {
 }
 
 // final is the complete step as an interaction would list it: the start's step object
-// with the parts, summary, signature, arguments and result the deltas brought.
+// with the text blocks, summary blocks, signature, arguments and result the deltas
+// brought. Blocks are kept as the API sends them, empty ones included, and a list no
+// delta changed is the start's own, so an echo is compared as sent (sameStep).
 //
 // Arguments come from the fragments when there are any, and from the start otherwise. A
 // start that already has arguments other than {} must then say the same, or which one the
@@ -556,16 +641,12 @@ func (step *streamStep) final() (json.RawMessage, error) {
 	var err error
 	switch step.kind {
 	case stepModelOutput, stepUserInput:
-		if step.textParts {
-			err = set("content", partContents(step.parts), len(step.parts) > 0)
+		if step.content.edited {
+			fields["content"], err = step.content.encode()
 		}
 	case stepThought:
-		if err = set("signature", step.signature, step.signature != ""); err == nil {
-			summary := make([]Content, 0, len(step.summary))
-			for _, text := range step.summary {
-				summary = append(summary, Content{Type: "text", Text: text})
-			}
-			err = set("summary", summary, len(summary) > 0)
+		if err = set("signature", step.signature, step.signature != ""); err == nil && step.summary.edited {
+			fields["summary"], err = step.summary.encode()
 		}
 	case stepFunctionCall:
 		if step.fragmented {
@@ -612,14 +693,6 @@ func sameArguments(index int, start, fragments json.RawMessage) error {
 	return nil
 }
 
-func partContents(parts []*strings.Builder) []Content {
-	contents := make([]Content, 0, len(parts))
-	for _, part := range parts {
-		contents = append(contents, Content{Type: "text", Text: part.String()})
-	}
-	return contents
-}
-
 // finishStep completes a stopped output step: it checks the whole step as convertOutput
 // does, closes its parts and sends output_item.done with the item of the final snapshot.
 func (s *streamItems) finishStep(step *streamStep) error {
@@ -657,7 +730,7 @@ func (s *streamItems) finishStep(step *streamStep) error {
 		}
 	}
 	step.item = item
-	step.parts, step.summary, step.fields, step.arguments = nil, nil, nil, nil
+	step.content, step.summary, step.fields, step.arguments = textBlocks{}, textBlocks{}, nil, nil
 	step.fragments.Reset()
 	return s.send("response.output_item.done", map[string]any{"output_index": step.outputIndex, "item": item})
 }
