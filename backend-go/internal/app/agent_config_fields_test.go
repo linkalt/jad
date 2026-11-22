@@ -85,7 +85,7 @@ var agentConfigFields = map[string]agentConfigField{
 
 	// Layers shared by both.
 	"SessionName": fieldLayer, "ModelDefault": fieldLayer, "Models": fieldLayer, "SettingPath": fieldLayer,
-	"StateDir": fieldLayer, "MessagesPath": fieldLayer, "MessagesBackupPath": fieldLayer, "UsageCachePath": fieldLayer,
+	"StateDir": fieldLayer, "WorkspaceDir": fieldLayer, "ProfileStateDir": fieldLayer, "MessagesPath": fieldLayer, "MessagesBackupPath": fieldLayer, "UsageCachePath": fieldLayer,
 	"StagingDir": fieldLayer, "StoragePaths": fieldLayer, "WorkingDir": fieldLayer, "SessionFiles": fieldLayer,
 	"FilePolicy": fieldLayer, "Libraries": fieldLayer, "HTTPDebug": fieldLayer, "ToolDefinitionPaths": fieldLayer,
 	"MaxToolRounds": fieldLayer, "MaxParallelToolCalls": fieldLayer, "ToolCallScheduling": fieldLayer,

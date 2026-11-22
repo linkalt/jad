@@ -19,7 +19,8 @@ func TestLoadSessionConfigNormalizesProfileToolStorageAndExecPaths(t *testing.T)
 	if err != nil {
 		t.Fatalf("LoadSessionConfig() error = %v", err)
 	}
-	wantToolStorage := filepath.Join(rootDir, "custom-tools", "session-1", "dev", "coder", "tools")
+	// a relative tool_storage_dir is relative to W/.jad, not to the session cwd
+	wantToolStorage := filepath.Join(fixture.Root, "custom-tools", "session-1", "dev", "coder", "tools")
 	if config.StoragePaths.ToolStorage != wantToolStorage {
 		t.Fatalf("tool storage = %q, want %q", config.StoragePaths.ToolStorage, wantToolStorage)
 	}

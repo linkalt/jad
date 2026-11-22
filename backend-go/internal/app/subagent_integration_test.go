@@ -761,7 +761,7 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	return subagentFixture{
 		searchCalls: searchCalls,
 		workspace:   workspace, sessionFile: layout.SessionFile, sessionDir: layout.SessionStateDir, apiURL: apiURL, provider: provider, childProvider: childProvider, restart: restart,
-		stateDir: profileState, toolDir: filepath.Join(workspace, ".jad", "state", "demo", "dev", "coder", "tools"),
+		stateDir: profileState, toolDir: filepath.Join(profileState, "tools"),
 		modelsDir: filepath.Join(layout.GlobalDir, "models", "openai"), config: config,
 	}
 }

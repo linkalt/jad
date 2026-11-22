@@ -1138,27 +1138,32 @@ func TestLayoutSubagentWithoutModelKeepsTheCallersModel(t *testing.T) {
 // Tool state (bash spill, records, tasks, fetch, processes, sub-agent runs, write/edit
 // backups) lives under the session cwd, so the file tools reach it with no extra rule.
 // The transcript and staging stay under the root state folder.
-func TestLayoutToolStorageIsUnderTheCWD(t *testing.T) {
+// The tool storage is next to the transcript in the state folder, not under the cwd.
+func TestLayoutToolStorageIsUnderTheState(t *testing.T) {
 	layout, location, _ := sampleLayout(t)
 	layout.State = filepath.Join(t.TempDir(), "state")
 	config, err := LoadLayoutSessionSettings(location, layout, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(config.WorkingDir, ".jad", "state", "default", "dev", "coder", "tools")
+	want := filepath.Join(layout.State, "default", "dev", "coder", "tools")
 	if config.StoragePaths.ToolStorage != want {
 		t.Fatalf("tool storage = %s, want %s", config.StoragePaths.ToolStorage, want)
 	}
 	if !strings.HasPrefix(config.NativeExec.Child.Spill.StorageDir, want+string(filepath.Separator)) {
 		t.Fatalf("exec spill = %s, want it under %s", config.NativeExec.Child.Spill.StorageDir, want)
 	}
-	if !strings.HasPrefix(config.MessagesPath, layout.State+string(filepath.Separator)) {
-		t.Fatalf("messages = %s, want it under the root state %s", config.MessagesPath, layout.State)
+	if filepath.Dir(config.MessagesPath) != filepath.Dir(want) {
+		t.Fatalf("messages = %s, want it beside the tool storage %s", config.MessagesPath, want)
+	}
+	if strings.HasPrefix(config.StoragePaths.ToolStorage, config.WorkingDir+string(filepath.Separator)) {
+		t.Fatalf("tool storage %s is under the cwd %s", config.StoragePaths.ToolStorage, config.WorkingDir)
 	}
 }
 
-// tool_storage_dir sets the folder under the cwd; the nearest level wins and an absolute
-// path is used as it is.
+// tool_storage_dir moves the tool storage: the nearest level wins, a relative path is
+// relative to the folder settings paths resolve from (G without a workspace), {cwd}/... is
+// relative to the cwd and an absolute path is used as it is.
 func TestLayoutToolStorageDirIsConfigurable(t *testing.T) {
 	layout, location, root := sampleLayout(t)
 	layout.Defaults = map[string]json.RawMessage{"tool_storage_dir": json.RawMessage(`"from-defaults"`)}
@@ -1166,7 +1171,7 @@ func TestLayoutToolStorageDirIsConfigurable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(config.WorkingDir, "from-defaults", "default", "dev", "coder", "tools"); config.StoragePaths.ToolStorage != want {
+	if want := filepath.Join(root, "from-defaults", "default", "dev", "coder", "tools"); config.StoragePaths.ToolStorage != want {
 		t.Fatalf("defaults: tool storage = %s, want %s", config.StoragePaths.ToolStorage, want)
 	}
 	abs := filepath.Join(config.WorkingDir, "abs-tools")
@@ -1179,6 +1184,16 @@ func TestLayoutToolStorageDirIsConfigurable(t *testing.T) {
 	}
 	if want := filepath.Join(abs, "default", "dev", "coder", "tools"); config.StoragePaths.ToolStorage != want {
 		t.Fatalf("session: tool storage = %s, want %s", config.StoragePaths.ToolStorage, want)
+	}
+	editJSON(t, filepath.Join(root, "sessions", "default.json"), func(m map[string]any) {
+		m["settings"].(map[string]any)["tool_storage_dir"] = "{cwd}/local"
+	})
+	config, err = LoadLayoutSessionSettings(location, layout, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(config.WorkingDir, "local", "default", "dev", "coder", "tools"); config.StoragePaths.ToolStorage != want {
+		t.Fatalf("{cwd}: tool storage = %s, want %s", config.StoragePaths.ToolStorage, want)
 	}
 }
 

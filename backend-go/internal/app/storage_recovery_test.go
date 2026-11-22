@@ -70,7 +70,7 @@ func newTwoProfileFixture(t *testing.T, native map[string]any) recoveryFixture {
 
 // profileTools is where the named dev profile of session demo keeps its tool storage.
 func (f recoveryFixture) profileTools(name string) string {
-	return filepath.Join(f.workspace, ".jad", "state", "demo", "dev", name, "tools")
+	return filepath.Join(f.layout.StateDir, "demo", "dev", name, "tools")
 }
 
 // session adds a session that uses the given native tool settings (none: no toolset).

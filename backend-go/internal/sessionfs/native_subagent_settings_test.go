@@ -245,8 +245,8 @@ func TestLoadSessionConfigAcceptsTheSubagentToolAndNeverListsItForTypeScript(t *
 	if config.NativeSubagent == nil || len(config.NativeSubagent.Agents) != 1 || config.NativeSubagent.Agents[0].ModelPath != fastPath {
 		t.Fatalf("subagent = %+v", config.NativeSubagent)
 	}
-	if config.NativeSubagent.StorageDir != filepath.Join(rootDir, ".jad", "state", "session-1", "dev", "coder", "tools", ".subagents") {
-		t.Fatalf("storage dir = %q, want it under the working directory", config.NativeSubagent.StorageDir)
+	if config.NativeSubagent.StorageDir != filepath.Join(fixture.Workspace, ".jad", "state", "session-1", "dev", "coder", "tools", ".subagents") {
+		t.Fatalf("storage dir = %q, want it under the workspace state, not the working directory", config.NativeSubagent.StorageDir)
 	}
 }
 

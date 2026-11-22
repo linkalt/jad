@@ -37,10 +37,11 @@ func newWriteTargetFixture(t *testing.T) editFixture {
 func TestWriteTargetsInAProfileOwnFolderFailTheLoad(t *testing.T) {
 	e := newWriteTargetFixture(t)
 	refused := map[string]string{
-		"relative":       `"settings":{"tool_storage_dir":".jad/profile-own/dev/coder/documents"}`,
-		"dot-dot":        `"settings":{"tool_storage_dir":"src/../.jad/profile-own/dev/other"}`,
-		"placeholder":    `"settings":{"tool_storage_dir":"{profile_data}/../.jad/profile-own/dev/coder"}`,
-		"link":           `"settings":{"tool_storage_dir":"notes/state"}`,
+		"relative":       `"settings":{"tool_storage_dir":"profile-own/dev/coder/documents"}`,
+		"dot-dot":        `"settings":{"tool_storage_dir":"src/../profile-own/dev/other"}`,
+		"placeholder":    `"settings":{"tool_storage_dir":"{profile_data}/../profile-own/dev/coder"}`,
+		"cwd":            `"settings":{"tool_storage_dir":"{cwd}/.jad/profile-own/dev/coder/documents"}`,
+		"link":           `"settings":{"tool_storage_dir":"../notes/state"}`,
 		"image store":    `"settings":{"image_store":{"dir":"` + filepath.Join(e.w, "notes", "images") + `"}}`,
 		"records":        `"toolset":["t/records"]`,
 		"task by a link": `"toolset":["t/task"]`,
@@ -54,8 +55,8 @@ func TestWriteTargetsInAProfileOwnFolderFailTheLoad(t *testing.T) {
 		}
 	}
 	for name, value := range map[string]string{
-		"state":      `"settings":{"tool_storage_dir":".jad/state2"}`,
-		"data":       `"settings":{"tool_storage_dir":".jad/data/profiles/dev/coder/tools"}`,
+		"state":      `"settings":{"tool_storage_dir":"state2"}`,
+		"data":       `"settings":{"tool_storage_dir":"data/profiles/dev/coder/tools"}`,
 		"toolset":    `"toolset":["t/lawful"]`,
 		"no setting": `"description":"plain"`,
 	} {
@@ -75,10 +76,11 @@ func TestProfileEditRefusesWriteTargetsInAProfileOwnFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
-		"relative":    `"settings":{"tool_storage_dir":".jad/profile-own/dev/coder/documents"}`,
-		"dot-dot":     `"settings":{"tool_storage_dir":"src/../.jad/profile-own/dev/other"}`,
-		"placeholder": `"settings":{"tool_storage_dir":"{profile_data}/../.jad/profile-own/dev/coder"}`,
-		"link":        `"settings":{"tool_storage_dir":"notes/state"}`,
+		"relative":    `"settings":{"tool_storage_dir":"profile-own/dev/coder/documents"}`,
+		"dot-dot":     `"settings":{"tool_storage_dir":"src/../profile-own/dev/other"}`,
+		"placeholder": `"settings":{"tool_storage_dir":"{profile_data}/../profile-own/dev/coder"}`,
+		"cwd":         `"settings":{"tool_storage_dir":"{cwd}/.jad/profile-own/dev/coder/documents"}`,
+		"link":        `"settings":{"tool_storage_dir":"../notes/state"}`,
 		"records":     `"toolset":["t/records"]`,
 		"task":        `"toolset":["t/task"]`,
 		"functions":   `"toolset":["t/functions"]`,

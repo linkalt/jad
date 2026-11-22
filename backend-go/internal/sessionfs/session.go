@@ -216,7 +216,13 @@ type SessionConfig struct {
 	SettingPath     string
 	// StateDir is <state>/<session id>: the folder the session keeps its state in, and the
 	// "session directory" of relative image_store.dir and the {session_dir} spill placeholder.
-	StateDir           string
+	StateDir string
+	// WorkspaceDir is the workspace folder W that owns .jad; empty outside a workspace layout.
+	// It is not the working directory: WorkingDir may be another folder or a worktree.
+	WorkspaceDir string
+	// ProfileStateDir is <state>/<session id>/<category>/<name>, the folder of the profile's
+	// transcript, staging and default tool storage; empty when the session has no transcript path.
+	ProfileStateDir    string
 	MessagesPath       string
 	MessagesBackupPath string
 	UsageCachePath     string
@@ -441,6 +447,10 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		return SessionConfig{}, err
 	}
 	storagePaths.ToolStorage = toolStorageDir
+	profileState := ""
+	if storagePaths.Messages != "" {
+		profileState = filepath.Dir(storagePaths.Messages)
+	}
 	sessionFiles, err := normalizeSessionFileListing(setting["session_files"], settingPath)
 	if err != nil {
 		return SessionConfig{}, err
@@ -666,6 +676,8 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		Models:                models,
 		SettingPath:           settingPath,
 		StateDir:              location.StateDir(),
+		WorkspaceDir:          workspaceDir,
+		ProfileStateDir:       profileState,
 		MessagesPath:          messagesPath,
 		MessagesBackupPath:    messagesBackupPath,
 		UsageCachePath:        usageCachePath,

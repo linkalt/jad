@@ -717,13 +717,13 @@ func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[
 	}
 
 	entries := make(map[string]json.RawMessage, c.profiles.Len())
-	toolBase, err := toolStorageBase(setting)
-	if err != nil {
-		return nil, nil, configError("%s: %v", c.sessionPath, err)
-	}
 	c.profileNames = map[string]string{}
 	for _, other := range c.profiles.Entries() {
-		entry := c.storageEntry(other, toolBase)
+		toolStorage, err := c.toolStoragePath(other, setting, other.ID() == selected.ID())
+		if err != nil {
+			return nil, nil, configError("%s: %v", c.sessionPath, err)
+		}
+		entry := c.storageEntry(other, toolStorage)
 		if other.ID() == selected.ID() {
 			if err := c.addProfileFields(entry, other.ID(), selected.Path, profile, models); err != nil {
 				return nil, nil, err
@@ -785,17 +785,17 @@ func (c *layoutCompose) noteProfileName(id string, profile layoutProfileFile) {
 // storageEntry is the part of a profile entry every profile gets: where its state lives,
 // <state>/<session>/<category>/<name>/.
 //
-// The transcript, staging and HTTP debug stay under the root state folder. The tool
-// storage (bash spill, records, tasks, fetch, processes, sub-agent runs, write/edit
-// backups) lives under the session cwd, in toolBase, so the file tools reach it with no
-// extra path rule and a project keeps its own tool state.
-func (c *layoutCompose) storageEntry(profile catalog.Entry, toolBase string) map[string]any {
+// The transcript, staging, HTTP debug and tool storage (bash spill, records, tasks, fetch,
+// processes, sub-agent runs, write/edit backups) all live under the profile's state folder,
+// so a session keeps one state tree whatever its cwd, unless tool_storage_dir moves the tool
+// storage (toolStoragePath).
+func (c *layoutCompose) storageEntry(profile catalog.Entry, toolStorage string) map[string]any {
 	dir := profileStateDir(c.layout, c.location.SessionID, profile.Category, profile.Name)
 	return map[string]any{
 		"messages":     filepath.Join(dir, "messages.jsonl"),
 		"staging":      filepath.Join(dir, "staging"),
 		"http_debug":   filepath.Join(dir, "debug", "http"),
-		"tool_storage": filepath.Join(toolBase, c.location.SessionID, profile.Category, profile.Name, "tools"),
+		"tool_storage": toolStorage,
 	}
 }
 
@@ -817,24 +817,58 @@ func (l Location) ProfileMessagesPath(profileID string) (string, bool) {
 	return filepath.Join(profileStateDir(*l.Root.Layout, l.SessionID, category, name), "messages.jsonl"), true
 }
 
-// defaultToolStorageDir is the folder under the cwd that holds tool storage when
-// tool_storage_dir is not set.
-const defaultToolStorageDir = ".jad/state"
+// cwdPlaceholder starts a tool_storage_dir that is relative to the session cwd instead of W/.jad.
+const cwdPlaceholder = "{cwd}"
 
-// toolStorageBase is the folder that holds the tool storage of every profile of the
-// session: tool_storage_dir (default defaultToolStorageDir), relative to the cwd. A profile's
-// tool storage is <base>/<session>/<category>/<name>/tools.
-func toolStorageBase(setting map[string]json.RawMessage) (string, error) {
-	cwd, dir := "", defaultToolStorageDir
-	if err := json.Unmarshal(setting["cwd"], &cwd); err != nil {
-		return "", fmt.Errorf("cwd must be a string")
+// toolStoragePath is the tool storage of one profile of the session: by default
+// <state>/<session>/<category>/<name>/tools, next to its transcript. tool_storage_dir (any
+// settings level) moves it to <dir>/<session>/<category>/<name>/tools: a relative dir is
+// relative to W/.jad (G outside a workspace), "{cwd}/..." is relative to the cwd and an
+// absolute dir is used as it is. A setting the selected profile cannot use is an error; a
+// sibling profile whose own settings cannot be used falls back to the default, so an
+// unrelated profile never stops the selected one from loading. The selected profile's own
+// settings (and its cwd) never apply to a sibling.
+func (c *layoutCompose) toolStoragePath(profile catalog.Entry, selectedSetting map[string]json.RawMessage, selected bool) (string, error) {
+	setting := selectedSetting
+	if !selected {
+		setting = mergeSettings(mergeSettings(c.layout.Defaults, c.sessionLayer), c.judged.verdicts[profile.ID()].file.Settings)
 	}
-	if raw, ok := setting["tool_storage_dir"]; ok {
-		if err := json.Unmarshal(raw, &dir); err != nil || strings.TrimSpace(dir) == "" {
-			return "", fmt.Errorf("tool_storage_dir must be a non-empty string")
+	dir := profileStateDir(c.layout, c.location.SessionID, profile.Category, profile.Name)
+	base, set, err := c.location.Root.toolStorageBase(setting)
+	if err != nil {
+		if selected {
+			return "", err
 		}
+		return filepath.Join(dir, "tools"), nil
 	}
-	return resolveFrom(expandHome(strings.TrimSpace(cwd)), expandHome(strings.TrimSpace(dir))), nil
+	if !set {
+		return filepath.Join(dir, "tools"), nil
+	}
+	return filepath.Join(base, c.location.SessionID, profile.Category, profile.Name, "tools"), nil
+}
+
+// toolStorageBase is the folder tool_storage_dir names; set is false when the setting is
+// absent and the default under the state folder applies.
+func (r Root) toolStorageBase(setting map[string]json.RawMessage) (base string, set bool, err error) {
+	raw, ok := setting["tool_storage_dir"]
+	if !ok {
+		return "", false, nil
+	}
+	var dir string
+	if err := json.Unmarshal(raw, &dir); err != nil || strings.TrimSpace(dir) == "" {
+		return "", false, fmt.Errorf("tool_storage_dir must be a non-empty string")
+	}
+	dir = strings.TrimSpace(dir)
+	slashed := filepath.ToSlash(dir)
+	if slashed == cwdPlaceholder || strings.HasPrefix(slashed, cwdPlaceholder+"/") {
+		var cwd string
+		if err := json.Unmarshal(setting["cwd"], &cwd); err != nil {
+			return "", false, fmt.Errorf("cwd must be a string")
+		}
+		rest := strings.TrimPrefix(strings.TrimPrefix(slashed, cwdPlaceholder), "/")
+		return filepath.Clean(filepath.Join(expandHome(strings.TrimSpace(cwd)), filepath.FromSlash(rest))), true, nil
+	}
+	return resolveFrom(r.pathBase(), expandHome(dir)), true, nil
 }
 
 // addProfileFields adds the fields only the selected profile needs.
