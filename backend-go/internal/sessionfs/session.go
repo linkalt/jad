@@ -548,6 +548,8 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		envFileBase:    envFileBase,
 		filePolicy:     filePolicy,
 		caller:         messageCallerOf(location),
+
+		defaultAgentDirs: defaultSubagentAgentDirs(location.Root),
 	})
 	if err != nil {
 		return SessionConfig{}, err

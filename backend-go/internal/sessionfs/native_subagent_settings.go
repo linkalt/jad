@@ -151,13 +151,15 @@ type NativeSubagentSettings struct {
 	// StateContext bounds the run records copied into a compaction state-context
 	// snapshot when statecontext.tools lists subagent.
 	StateContext NativeSubagentStateContextSettings
-	// AgentDirs are the absolute agents_dir directories that exist, in configured order.
+	// AgentDirs are the absolute agent directories that exist, in load order: the default
+	// <global>/subagents and <workspace>/.jad/subagents, then agents_dir.
 	AgentDirs []string
-	// ConfiguredAgentDirs are all agents_dir directories in configured order, including
-	// those agents_dir_missing_ok skipped: the places a new agent folder can go.
+	// ConfiguredAgentDirs are all agent directories in load order, including the default
+	// ones and those agents_dir_missing_ok skipped: the places a new agent folder can go.
 	ConfiguredAgentDirs []string
 	// Agents are the configured children: the inline ones in file order, then each
-	// directory's folders in name order.
+	// directory's folders in name order; a later directory's agent replaces an earlier
+	// one's of the same name where it stood (subagentMayBeReplaced).
 	Agents []NativeSubagentAgent
 }
 
@@ -320,6 +322,12 @@ func (s NativeSubagentSettings) Agent(name string) (NativeSubagentAgent, bool) {
 }
 
 func normalizeNativeSubagentSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeSubagentSettings, error) {
+	return normalizeNativeSubagentSettingsWithDefaults(setting, settingPath, cwd, toolStorageDir, nil)
+}
+
+// normalizeNativeSubagentSettingsWithDefaults is normalizeNativeSubagentSettings with the
+// default agent directories (defaultSubagentAgentDirs) read before agents_dir.
+func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string, defaultAgentDirs []string) (*NativeSubagentSettings, error) {
 	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
 	if err != nil {
 		return nil, err
@@ -438,17 +446,17 @@ func normalizeNativeSubagentSettings(setting map[string]json.RawMessage, setting
 	if err != nil {
 		return nil, err
 	}
-	dirsRaw := fields["agents_dir"]
-	hasDirsKey := len(dirsRaw) > 0 && strings.TrimSpace(string(dirsRaw)) != "null"
-	if settings.AgentDirs, settings.ConfiguredAgentDirs, err = normalizeSubagentAgentDirs(fields, cwd, settingPath, missingOK); err != nil {
+	// Zero agents is a valid state (a new project the model fills itself), so a section
+	// with neither agents nor agents_dir is fine: it reads the default folders.
+	dirs, configured, err := normalizeSubagentAgentDirs(fields, cwd, settingPath, missingOK, defaultAgentDirs)
+	if err != nil {
 		return nil, err
 	}
-	// Zero agents is a valid state (a new project the model fills itself), but a section
-	// that names neither source is a mistake.
-	if !hasAgents && !hasDirsKey {
-		return nil, configError("%s: %s needs agents or agents_dir; an empty object or list is allowed when there is no agent yet", settingPath, section)
+	settings.ConfiguredAgentDirs = configured
+	for _, dir := range dirs {
+		settings.AgentDirs = append(settings.AgentDirs, dir.path)
 	}
-	taken := make(map[string]string)
+	taken := make(map[string]takenSubagent)
 	if hasAgents {
 		names, err := orderedObjectKeys(agentsRaw)
 		if err != nil {
@@ -466,12 +474,12 @@ func normalizeNativeSubagentSettings(setting map[string]json.RawMessage, setting
 			if err != nil {
 				return nil, err
 			}
-			taken[name] = settingPath + " (" + section + ".agents)"
+			taken[name] = takenSubagent{source: settingPath + " (" + section + ".agents)", kind: subagentFromInline}
 			settings.Agents = append(settings.Agents, agent)
 		}
 	}
 	inline := len(settings.Agents)
-	for _, dir := range settings.AgentDirs {
+	for _, dir := range dirs {
 		agents, err := loadSubagentDirAgents(dir, settingPath, taken, override)
 		if err != nil {
 			return nil, err

@@ -16,27 +16,83 @@ const (
 	subagentDirSection      = "agent"
 )
 
-// normalizeSubagentAgentDirs reads tools.native.subagent.agents_dir: a list of
-// directories, each holding one folder per agent. A relative path resolves from the
+// subagentDir is one agent directory in load order: the default global or workspace one,
+// or a configured agents_dir entry.
+type subagentDir struct {
+	path      string
+	isDefault bool
+}
+
+// Where a loaded agent came from, which decides whether a later folder may replace it:
+// an inline agent never is, a default-folder agent (global, workspace) is by any later
+// folder, and a custom agents_dir agent only with agents_dir_override.
+const (
+	subagentFromInline = iota
+	subagentFromDefaultDir
+	subagentFromCustomDir
+)
+
+// takenSubagent records where a name was first defined, for the "defined twice" error.
+type takenSubagent struct {
+	source string
+	kind   int
+}
+
+// defaultSubagentAgentDirs are the agent directories every session reads before the
+// configured agents_dir: <global>/subagents, then <workspace>/.jad/subagents. The global
+// folder is the layout's GlobalDir, else the root's GlobalJadRoot; a session without a
+// workspace has only that one. A path is listed once.
+func defaultSubagentAgentDirs(root Root) []string {
+	var dirs []string
+	add := func(directory string) {
+		if directory = filepath.Clean(directory); !containsString(dirs, directory) {
+			dirs = append(dirs, directory)
+		}
+	}
+	global := root.GlobalJadRoot
+	if root.Layout != nil && strings.TrimSpace(root.Layout.GlobalDir) != "" {
+		global = root.Layout.GlobalDir
+	}
+	if strings.TrimSpace(global) != "" {
+		add(filepath.Join(global, "subagents"))
+	}
+	if root.Layout != nil && strings.TrimSpace(root.Layout.Workspace) != "" {
+		add(filepath.Join(root.Layout.Workspace, ".jad", "subagents"))
+	}
+	return dirs
+}
+
+// normalizeSubagentAgentDirs builds the agent directories of tools.native.subagent: the
+// defaults (global, then workspace), then agents_dir, a list of directories each holding
+// one folder per agent. A default directory that does not exist is skipped, whatever
+// agents_dir_missing_ok says, so a workspace without agents still loads; one that exists
+// but is not a directory is an error. A relative agents_dir path resolves from the
 // session's cwd, like prompt_documents and the MCP config paths, so one project
-// directory works from every session. A directory that does not exist is an error,
+// directory works from every session. An agents_dir entry that does not exist is an error,
 // not an empty list, so a typo cannot silently remove every agent. With missingOK
-// (agents_dir_missing_ok) a directory that does not exist is skipped, so one toolset can
-// list a general folder and the project's own folder, which a new project may not have;
-// the session then simply has no agent from it. A path that exists but is not a
-// directory is always an error. It returns the directories that exist and, separately,
-// every configured one.
-func normalizeSubagentAgentDirs(fields map[string]json.RawMessage, cwd, settingPath string, missingOK bool) (existing, configured []string, err error) {
-	raw, exists := fields["agents_dir"]
-	if !exists || strings.TrimSpace(string(raw)) == "null" {
-		return nil, nil, nil
-	}
+// (agents_dir_missing_ok) such an entry is skipped, so one toolset can list a general
+// folder and the project's own folder, which a new project may not have; the session then
+// simply has no agent from it. A path that exists but is not a directory is always an
+// error. An entry that resolves to a default directory is read once, as the default.
+// It returns the directories that exist and, separately, every configured one.
+func normalizeSubagentAgentDirs(fields map[string]json.RawMessage, cwd, settingPath string, missingOK bool, defaults []string) (existing []subagentDir, configured []string, err error) {
 	var values []string
-	if err := json.Unmarshal(raw, &values); err != nil || values == nil {
-		return nil, nil, configError("%s: tools.native.subagent.agents_dir must be an array of directory paths", settingPath)
+	if raw, exists := fields["agents_dir"]; exists && strings.TrimSpace(string(raw)) != "null" {
+		if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+			return nil, nil, configError("%s: tools.native.subagent.agents_dir must be an array of directory paths", settingPath)
+		}
 	}
-	existing = make([]string, 0, len(values))
-	configured = make([]string, 0, len(values))
+	for _, directory := range defaults {
+		configured = append(configured, directory)
+		info, statErr := os.Stat(directory)
+		if errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if statErr != nil || !info.IsDir() {
+			return nil, nil, configError("%s: tools.native.subagent default agents folder is not a directory: %s", settingPath, directory)
+		}
+		existing = append(existing, subagentDir{path: directory, isDefault: true})
+	}
 	seen := make(map[string]struct{}, len(values))
 	for index, value := range values {
 		if strings.TrimSpace(value) == "" {
@@ -47,6 +103,9 @@ func normalizeSubagentAgentDirs(fields map[string]json.RawMessage, cwd, settingP
 			return nil, nil, configError("%s: tools.native.subagent.agents_dir lists %s twice", settingPath, directory)
 		}
 		seen[directory] = struct{}{}
+		if containsString(defaults, directory) {
+			continue
+		}
 		configured = append(configured, directory)
 		info, statErr := os.Stat(directory)
 		if missingOK && errors.Is(statErr, os.ErrNotExist) {
@@ -55,17 +114,18 @@ func normalizeSubagentAgentDirs(fields map[string]json.RawMessage, cwd, settingP
 		if statErr != nil || !info.IsDir() {
 			return nil, nil, configError("%s: tools.native.subagent.agents_dir[%d] is not a directory: %s", settingPath, index, directory)
 		}
-		existing = append(existing, directory)
+		existing = append(existing, subagentDir{path: directory})
 	}
 	return existing, configured, nil
 }
 
 // loadSubagentDirAgents loads every agent folder of one directory, in name order.
 // taken maps an agent name to where it was first defined, so the same name in two
-// places is refused instead of one silently winning. With override
-// (agents_dir_override) a name already taken by an earlier folder is replaced by this
-// one; a name taken inline (the folder is empty in taken) is still refused.
-func loadSubagentDirAgents(directory, settingPath string, taken map[string]string, override bool) ([]NativeSubagentAgent, error) {
+// places is refused instead of one silently winning. A name taken by a default folder is
+// replaced by this one; with override (agents_dir_override) so is a name taken by an earlier
+// configured folder; a name taken inline is still refused (subagentMayBeReplaced).
+func loadSubagentDirAgents(dir subagentDir, settingPath string, taken map[string]takenSubagent, override bool) ([]NativeSubagentAgent, error) {
+	directory := dir.path
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil, configError("%s: tools.native.subagent.agents_dir could not be read: %s: %v", settingPath, directory, err)
@@ -91,10 +151,14 @@ func loadSubagentDirAgents(directory, settingPath string, taken map[string]strin
 		if err != nil {
 			return nil, err
 		}
-		if previous, duplicate := taken[name]; duplicate && !(override && isSubagentFolderSource(previous)) {
-			return nil, configError("%s: tools.native.subagent: agent %s is defined twice: %s and %s", settingPath, name, previous, folder)
+		if previous, duplicate := taken[name]; duplicate && !subagentMayBeReplaced(previous, override) {
+			return nil, configError("%s: tools.native.subagent: agent %s is defined twice: %s and %s", settingPath, name, previous.source, folder)
 		}
-		taken[name] = folder
+		kind := subagentFromCustomDir
+		if dir.isDefault {
+			kind = subagentFromDefaultDir
+		}
+		taken[name] = takenSubagent{source: folder, kind: kind}
 		agents = append(agents, agent)
 	}
 	return agents, nil
@@ -181,11 +245,18 @@ func regularFileExists(path string) (bool, error) {
 	return info.Mode().IsRegular(), nil
 }
 
-// isSubagentFolderSource tells a name taken by an agents_dir folder from one taken inline.
-// loadSubagentDirAgents records a folder as its path; inline agents are recorded with a
-// "(tools.native.subagent.agents)" suffix.
-func isSubagentFolderSource(source string) bool {
-	return !strings.HasSuffix(source, ")")
+// subagentMayBeReplaced reports whether a later folder's agent may replace the one taken
+// records: an agent of a default folder always (so the workspace's beats the global one, and
+// a configured agents_dir beats both), one of a configured folder only with agents_dir_override,
+// and an inline one never.
+func subagentMayBeReplaced(previous takenSubagent, override bool) bool {
+	switch previous.kind {
+	case subagentFromDefaultDir:
+		return true
+	case subagentFromCustomDir:
+		return override
+	}
+	return false
 }
 
 // withSubagentOverrides appends the agents of one folder to agents. A folder agent whose

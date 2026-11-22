@@ -173,8 +173,8 @@ func TestNormalizeNativeSubagentSettingsRejectsInvalidSettings(t *testing.T) {
 	for name, tc := range map[string]struct{ setting, want string }{
 		"not object":         {`[]`, "tools.native.subagent must be an object"},
 		"null":               {`null`, "tools.native.subagent must be an object"},
-		"no agents":          {`{}`, "tools.native.subagent needs agents or agents_dir"},
-		"null agents":        {`{"agents":null}`, "tools.native.subagent needs agents or agents_dir"},
+		"no agents":          {`{}`, ""},
+		"null agents":        {`{"agents":null}`, ""},
 		"empty agents":       {`{"agents":{}}`, ""},
 		"agents array":       {`{"agents":[]}`, "tools.native.subagent.agents must be an object"},
 		"typo":               {`{"agent":{}}`, "tools.native.subagent.agent is not supported; did you mean agents?"},

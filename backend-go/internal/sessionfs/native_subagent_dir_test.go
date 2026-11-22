@@ -249,9 +249,9 @@ func TestSubagentAgentsDirRejectsInvalidSettings(t *testing.T) {
 
 func TestSubagentAgentsDirNullMeansAbsent(t *testing.T) {
 	root := subagentTree(t, nil)
-	_, err := loadWithDirs(t, root, `{"agents_dir":null}`)
-	if err == nil || !strings.Contains(err.Error(), "needs agents or agents_dir") {
-		t.Fatalf("error = %v", err)
+	got, err := loadWithDirs(t, root, `{"agents_dir":null}`)
+	if err != nil || len(got.Agents) != 0 || len(got.AgentDirs) != 0 || len(got.ConfiguredAgentDirs) != 0 {
+		t.Fatalf("settings = %+v, error = %v; want a valid section with no directory", got, err)
 	}
 }
 

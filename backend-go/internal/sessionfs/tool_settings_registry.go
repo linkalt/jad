@@ -14,6 +14,9 @@ type toolSettingsInput struct {
 	envFileBase    string
 	filePolicy     NativePathPolicy // session_files.paths
 	caller         MessageCaller    // messageCallerOf(location)
+	// defaultAgentDirs are the default tools.native.subagent agent directories,
+	// defaultSubagentAgentDirs(location.Root).
+	defaultAgentDirs []string
 }
 
 type toolSettingsLoader struct {
@@ -110,7 +113,7 @@ var earlyToolSettings = []toolSettingsLoader{
 	toolSection("native", "subagent",
 		func(c *SessionConfig) **NativeSubagentSettings { return &c.NativeSubagent },
 		func(in toolSettingsInput) (*NativeSubagentSettings, error) {
-			return normalizeNativeSubagentSettings(in.setting, in.settingPath, in.workingDir, in.toolStorageDir)
+			return normalizeNativeSubagentSettingsWithDefaults(in.setting, in.settingPath, in.workingDir, in.toolStorageDir, in.defaultAgentDirs)
 		},
 	),
 	toolSection("native", "profile_message",
