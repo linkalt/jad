@@ -18,12 +18,16 @@ const (
 	BuiltinDisabled = "disabled"
 )
 
-// API values. They equal providerprotocol.Responses, AnthropicMessages and ChatCompletions;
+// API values. They equal providerprotocol.Responses, AnthropicMessages, ChatCompletions and
+// GeminiInteractions;
 // promptcache does not import providerprotocol, so a test in internal/app pins them.
 const (
 	APIResponses         = "responses"
 	APIAnthropicMessages = "anthropic_messages"
 	APIChatCompletions   = "chat_completions"
+	// APIGeminiInteractions has implicit caching only: no cache_control or cache resource is
+	// sent, so only the unqualified standard profile (or none) is accepted.
+	APIGeminiInteractions = "gemini_interactions"
 )
 
 // SlotName names one of the four breakpoint slots of an advanced profile.

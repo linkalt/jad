@@ -365,6 +365,8 @@ func ValidateModel(p Profile, check ModelCheck) error {
 	}
 	switch api {
 	case APIResponses, APIAnthropicMessages, APIChatCompletions:
+	case APIGeminiInteractions:
+		return implicitOnlyError(p, api)
 	default:
 		return fmt.Errorf("cache profile %q: api %q is not known", p.Name, api)
 	}
@@ -398,6 +400,20 @@ func ValidateModel(p Profile, check ModelCheck) error {
 		}
 	default:
 		return fmt.Errorf("cache profile %q: mode %q is not valid", p.Name, p.Mode)
+	}
+	return nil
+}
+
+// implicitOnlyError reports why p cannot serve an api whose provider caches implicitly and
+// takes no cache directives: only the unqualified standard profile is accepted.
+func implicitOnlyError(p Profile, api string) error {
+	switch {
+	case p.Mode != ModeStandard:
+		return fmt.Errorf("cache profile %q: mode %s is not supported for api %s, which caches implicitly: use \"standard\" or \"disabled\"", p.Name, p.Mode, api)
+	case p.Provider != "":
+		return fmt.Errorf("cache profile %q: provider %q is not supported for api %s, which caches implicitly: use \"standard\" or \"disabled\"", p.Name, p.Provider, api)
+	case p.TTL != "":
+		return fmt.Errorf("cache profile %q: ttl has no meaning for api %s, which caches implicitly: use \"standard\" or \"disabled\"", p.Name, api)
 	}
 	return nil
 }

@@ -50,6 +50,12 @@ func PrepareWithOptions(ctx context.Context, api string, profile Profile, body j
 		return nil, nil, fmt.Errorf("cache profile %q: mode %q is not valid", profile.Name, profile.Mode)
 	}
 	switch api {
+	case APIGeminiInteractions:
+		// Implicit caching: the request is sent as is.
+		if err := implicitOnlyError(profile, api); err != nil {
+			return nil, nil, err
+		}
+		return ctx, body, nil
 	case APIResponses:
 		openRouter := opts.OpenRouter && api == APIResponses
 		if profile.Mode == ModeStandard && openRouter {

@@ -184,3 +184,33 @@ func TestPrepareBP3AndBP4Disabled(t *testing.T) {
 		t.Errorf("anthropic BP4 disabled plan: %+v (ok=%v)", plan, ok)
 	}
 }
+
+func TestPrepareGeminiInteractions(t *testing.T) {
+	standard, _ := Builtin("standard")
+	disabled, _ := Builtin("disabled")
+	body := json.RawMessage(`{"input":"hi"}`)
+	for _, profile := range []Profile{{}, disabled, standard} {
+		ctx := context.WithValue(context.Background(), ctxMarker{}, profile.Name)
+		gotCtx, gotBody, err := Prepare(ctx, APIGeminiInteractions, profile, body)
+		if err != nil || gotCtx != ctx || string(gotBody) != string(body) {
+			t.Errorf("%q: changed the request (err %v): %s", profile.Name, err, gotBody)
+		}
+		if _, ok := PlanFrom(gotCtx); ok {
+			t.Errorf("%q: plan attached", profile.Name)
+		}
+	}
+	for name, profile := range map[string]Profile{
+		"advanced":         mustParse(t, "p", openaiAdvancedJSON),
+		"standard ttl":     {Name: "p", Mode: ModeStandard, TTL: "5m"},
+		"standard openai":  {Name: "p", Mode: ModeStandard, Provider: "openai"},
+		"standard anthrop": {Name: "p", Mode: ModeStandard, Provider: "anthropic"},
+		"bad mode":         {Name: "p", Mode: "weird"},
+	} {
+		if gotCtx, gotBody, err := Prepare(context.Background(), APIGeminiInteractions, profile, body); err == nil || gotCtx != nil || gotBody != nil {
+			t.Errorf("%s: accepted (err %v)", name, err)
+		}
+	}
+	if _, _, err := Prepare(context.Background(), "gemini", standard, body); err == nil {
+		t.Error("api gemini is not the protocol name")
+	}
+}
