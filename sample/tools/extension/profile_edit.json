@@ -5,7 +5,7 @@
       "id": "extension.profile_edit",
       "source": "extension",
       "name": "profile_edit",
-      "description": "Edit or revert your own profile for future runs.\nOne atomic change that applies from your next run; it must pass profile_self_edit and load. Each result gives new revisions for the next call. Refused in plan mode, to sub-agents and in a run another run started.",
+      "description": "Edit or revert your own profile for future runs.\nOne atomic change that applies from your next run; it must pass profile_self_edit and load. Each result gives new revisions for the next call. Refused in plan mode, to sub-agents and in a run another run started. Path: omit, self, or profile:<category>/<name> naming you.",
       "inputSchema": {
         "type": "object",
         "properties": {

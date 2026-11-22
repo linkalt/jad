@@ -16,7 +16,7 @@ import (
 // profileEditDescription is the description of extension.profile_edit; the sample manifest carries
 // the same text. Its first line is the lazy summary. Only the shape of an edit is told here: what a
 // file may hold is judged by the loader, whose refusal names the rule.
-const profileEditDescription = "Edit or revert your own profile for future runs.\nOne atomic change that applies from your next run; it must pass profile_self_edit and load. Each result gives new revisions for the next call. Refused in plan mode, to sub-agents and in a run another run started."
+const profileEditDescription = "Edit or revert your own profile for future runs.\nOne atomic change that applies from your next run; it must pass profile_self_edit and load. Each result gives new revisions for the next call. Refused in plan mode, to sub-agents and in a run another run started. Path: omit, self, or profile:<category>/<name> naming you."
 
 // profileEditInputSchema is the input of extension.profile_edit: if_match is required, a patch
 // (set, unset), own files (documents, models, toolsets) or a revert is given.
