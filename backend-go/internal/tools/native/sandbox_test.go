@@ -226,11 +226,11 @@ func TestGitCommonDirOfACheckoutAndAWorktree(t *testing.T) {
 }
 
 func TestStandbyKeyIncludesTheSandbox(t *testing.T) {
-	spawn := standbySpawn{file: "python3", argv: []string{"-c", "pass"}, cwd: "/w", workspace: "/w"}
+	spawn := standbySpawn{file: "python3", argv: []string{"-c", "pass"}, cwd: "/w", place: sandboxPlace{workspace: "/w"}}
 	plain := standbyKey(spawn)
 	spawn.sandbox = bwrapSandbox()
 	boxed := standbyKey(spawn)
-	spawn.workspace = "/other"
+	spawn.place.workspace = "/other"
 	moved := standbyKey(spawn)
 	if plain == boxed || boxed == moved {
 		t.Fatal("a standby must not be shared across sandboxes or workspaces")

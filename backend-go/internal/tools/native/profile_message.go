@@ -535,7 +535,7 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 		MaxQueued:      p.settings.MaxQueued,
 		MaxRunsPerRoot: p.maxPerRoot,
 		Environment:    environment,
-		CallerPlace:    sessionfs.SandboxPlace{Workspace: execution.WorkspaceRoot, CWD: execution.WorkspaceRoot, SessionDir: execution.SessionDir, ProfileData: callerProfileData(environment)},
+		CallerPlace:    sessionfs.SandboxPlace{Workspace: execution.WorkspaceRoot, CWD: execution.WorkspaceRoot, SessionDir: execution.SessionDir, ProfileData: callerProfileData(environment), WorkspaceDir: execution.WorkspaceDir, ProfileState: execution.ProfileStateDir},
 		Sandbox:        choice,
 		Caller:         profileMessageCaller(ctx, execution, model, sandboxName),
 		WaitControls:   p.settings.WaitControls,

@@ -212,7 +212,7 @@ func collectLauncher(execution tools.ExecutionContext, tree *worktree.Tree) work
 		if err != nil {
 			return worktree.Launch{}, err
 		}
-		launch, err := sandboxed(&sandbox, sandboxPlace{workspace: execution.WorkspaceRoot, cwd: dir, tmp: tmp, sessionDir: execution.SessionDir}, git, resolved, args)
+		launch, err := sandboxed(&sandbox, executionPlace(execution, dir, tmp), git, resolved, args)
 		if err != nil {
 			return worktree.Launch{}, err
 		}

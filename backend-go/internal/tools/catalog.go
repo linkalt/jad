@@ -48,6 +48,12 @@ type ExecutionContext struct {
 	// rules written for the origin apply to the same paths in the worktree instead.
 	WorkspaceOrigin string
 	SessionDir      string
+	// WorkspaceDir is the workspace folder W that owns .jad (the sandbox {workspace_dir}),
+	// and ProfileStateDir the run's profile state folder W/.jad/state/<session>/<category>/<name>
+	// ({profile_state}). Neither is WorkspaceRoot: the working directory may be another folder
+	// or a worktree, and a worktree never moves them. Empty outside a workspace layout.
+	WorkspaceDir    string
+	ProfileStateDir string
 	// SessionKey identifies the session and profile the call belongs to. A tool that
 	// keeps state beyond one call uses it to scope that state, so a user stop or a
 	// reset of this session reaches only its own state.

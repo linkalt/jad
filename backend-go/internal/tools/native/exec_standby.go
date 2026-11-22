@@ -78,12 +78,10 @@ type standbySpawn struct {
 	// token is a secret in the environment that the call must use (tool_smith's bridge token);
 	// it is not part of the key.
 	token string
-	// sandbox, workspace, tmp and sessionDir start the standby in the sandbox the call would
-	// start in.
-	sandbox    *sessionfs.SandboxSettings
-	workspace  string
-	tmp        string
-	sessionDir string
+	// sandbox and place start the standby in the sandbox the call would start in; the
+	// place's cwd is always cwd (sandboxPlace of the spawn).
+	sandbox *sessionfs.SandboxSettings
+	place   sandboxPlace
 	// context is exec's JAD_* context part of environment (design §9), for the standby's own
 	// directory; it is in the key through environment. A handover hands the standby over only
 	// when the call's context, written just before, is exactly this.
@@ -94,6 +92,13 @@ type standbyFile struct {
 	path string
 	data []byte
 	dir  bool
+}
+
+// sandboxPlace is the place the standby starts in: its call's, in its own cwd.
+func (spawn standbySpawn) sandboxPlace() sandboxPlace {
+	place := spawn.place
+	place.cwd = spawn.cwd
+	return place
 }
 
 func standbyKey(spawn standbySpawn) string {
@@ -112,7 +117,7 @@ func standbyKey(spawn standbySpawn) string {
 	field(spawn.file)
 	field(spawn.cwd)
 	field(spawn.pipe)
-	field(sandboxKey(spawn.sandbox, sandboxPlace{workspace: spawn.workspace, cwd: spawn.cwd, tmp: spawn.tmp, sessionDir: spawn.sessionDir}))
+	field(sandboxKey(spawn.sandbox, spawn.sandboxPlace()))
 	if spawn.gate {
 		count(1)
 	} else {
@@ -455,7 +460,7 @@ func startStandby(spawn standbySpawn) (*standbyProcess, error) {
 	if err != nil {
 		return fail(err)
 	}
-	launch, err := sandboxed(spawn.sandbox, sandboxPlace{workspace: spawn.workspace, cwd: spawn.cwd, tmp: spawn.tmp, sessionDir: spawn.sessionDir}, spawn.file, resolved, spawn.argv)
+	launch, err := sandboxed(spawn.sandbox, spawn.sandboxPlace(), spawn.file, resolved, spawn.argv)
 	if err != nil {
 		return fail(err)
 	}

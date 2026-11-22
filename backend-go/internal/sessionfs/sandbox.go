@@ -92,10 +92,20 @@ var sandboxPlaceholderPattern = regexp.MustCompile(`\{([a-z_]+)\}`)
 // an MCP server), the user's home folder and the session's state folder. One that names
 // nothing (no repository, no home) leaves its path out. {system} is the platform's runtime
 // folders (SandboxSystemPaths) and is a whole read path of its own. {profile_data} is the
-// running profile's data folder (ProfileDataPlaceholder).
-var sandboxPlaceholders = map[string]bool{"workspace": true, "cwd": true, "git_common_dir": true, "tmp": true, "home": true, "session_dir": true, "system": true, "profile_data": true}
+// running profile's data folder (ProfileDataPlaceholder). {workspace_dir} is the workspace
+// folder W that owns .jad and {profile_state} the running profile's state folder
+// (W/.jad/state/<session>/<category>/<name>); unlike {workspace}, which is the call's working
+// directory or worktree, neither moves with the working directory or into a worktree.
+var sandboxPlaceholders = map[string]bool{"workspace": true, "cwd": true, "git_common_dir": true, "tmp": true, "home": true, "session_dir": true, "system": true, "profile_data": true, "workspace_dir": true, "profile_state": true}
 
-const sandboxPlaceholderList = "{workspace}, {cwd}, {git_common_dir}, {tmp}, {home}, {session_dir}, {system}, {profile_data}"
+const sandboxPlaceholderList = "{workspace}, {cwd}, {git_common_dir}, {tmp}, {home}, {session_dir}, {system}, {profile_data}, {workspace_dir}, {profile_state}"
+
+// WorkspaceDirPlaceholder is the workspace folder W in a sandbox path, and
+// ProfileStatePlaceholder the running profile's state folder.
+const (
+	WorkspaceDirPlaceholder = "{workspace_dir}"
+	ProfileStatePlaceholder = "{profile_state}"
+)
 
 // ProfileDataPlaceholder is the running profile's data folder in a sandbox path (always
 // the workspace layout). It names nothing where the sandbox is not that of the profile's

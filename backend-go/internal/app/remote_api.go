@@ -421,12 +421,14 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 	// from the body; the resume branch reads it and nothing else does.
 	runCtx = native.WithRemoteCaller(runCtx, request.Caller)
 	execution := tools.ExecutionContext{
-		WorkspaceRoot: config.WorkingDir,
-		SessionDir:    config.StateDir,
-		SessionKey:    sessionKey(resolved.Reference, resolved.Profile),
-		RemoteHops:    request.Hops,
-		Environment:   runEnvironment(config),
-		Run:           buildProfileRunInfo(config, bound.layout, bound.requestedModel),
+		WorkspaceRoot:   config.WorkingDir,
+		SessionDir:      config.StateDir,
+		WorkspaceDir:    config.WorkspaceDir,
+		ProfileStateDir: config.ProfileStateDir,
+		SessionKey:      sessionKey(resolved.Reference, resolved.Profile),
+		RemoteHops:      request.Hops,
+		Environment:     runEnvironment(config),
+		Run:             buildProfileRunInfo(config, bound.layout, bound.requestedModel),
 	}
 	var startMeta *tools.ToolMeta
 	go func() {

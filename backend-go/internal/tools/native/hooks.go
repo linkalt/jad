@@ -172,11 +172,12 @@ func runHookChildOutput(ctx context.Context, hooks sessionfs.HooksSettings, apiK
 		maxLineChars,
 		hooks.StripANSI,
 	)
-	sandbox, tmp, sessionDir := hooks.Sandbox, "", ""
+	sandbox, tmp, sessionDir, workspaceDir, profileState := hooks.Sandbox, "", "", "", ""
 	modelKeys := []string{apiKeyEnv}
 	if hook.call != nil {
 		modelKeys = callModelKeys(apiKeyEnv, *hook.call)
 		sandbox, sessionDir = callSandbox("hooks", sandbox, *hook.call), hook.call.SessionDir
+		workspaceDir, profileState = hook.call.WorkspaceDir, hook.call.ProfileStateDir
 		var err error
 		if tmp, err = callTempDir(sandbox, *hook.call); err != nil {
 			return "[" + hook.name + "] could not start: " + err.Error() + " (setting: " + hook.setting + ")", false, bashStreamOutput{}
@@ -198,6 +199,8 @@ func runHookChildOutput(ctx context.Context, hooks sessionfs.HooksSettings, apiK
 		workspace:                workspaceRoot,
 		tmp:                      tmp,
 		sessionDir:               sessionDir,
+		workspaceDir:             workspaceDir,
+		profileState:             profileState,
 	})
 	label := "[" + hook.name + "] "
 	timing := fmt.Sprintf("%d ms, in %s", child.durationMs, displayPath(workspaceRoot, cwd))

@@ -28,6 +28,9 @@ type CallerContext struct {
 	Workspace       string
 	WorkspaceOrigin string
 	SessionDir      string
+	// WorkspaceDir and ProfileStateDir are the caller's W and profile state folder.
+	WorkspaceDir    string
+	ProfileStateDir string
 	PathScope       *PathScope
 	// Environment is the caller's sandbox ceiling as its call carries it. A run started from
 	// here is narrowed by it, never widened.
@@ -83,6 +86,8 @@ func (e ExecutionContext) Caller() CallerContext {
 		Workspace:             e.WorkspaceRoot,
 		WorkspaceOrigin:       e.WorkspaceOrigin,
 		SessionDir:            e.SessionDir,
+		WorkspaceDir:          e.WorkspaceDir,
+		ProfileStateDir:       e.ProfileStateDir,
 		PathScope:             e.PathScope,
 		Environment:           e.Environment,
 		PlanMode:              e.PlanMode,

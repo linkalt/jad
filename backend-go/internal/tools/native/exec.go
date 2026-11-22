@@ -508,7 +508,7 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 		}
 		// The standby starts in the form a fresh start of the call has, the jad binary readable
 		// included (runShellChildDetailed).
-		place := sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir}
+		place := executionPlace(execution, resolved.realPath, tmp)
 		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
 		// The JAD_* context is built here, once, for the form and place the standby starts in
 		// (the prospective read-only form too); a standby's variables name its own directory,
@@ -532,12 +532,12 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 				// start of this call would have; only the code file is a named pipe for now.
 				launch := plan.launch(workDir, "", "code", template, helperPrepend, helperEnv)
 				environment, generated := environmentOf(launch, workDir)
-				return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: launch.templateFiles, pipe: launch.codeFiles[0].path, sandbox: sandbox, workspace: execution.WorkspaceRoot, tmp: tmp, sessionDir: execution.SessionDir, context: generated}, nil
+				return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: launch.templateFiles, pipe: launch.codeFiles[0].path, sandbox: sandbox, place: place, context: generated}, nil
 			}
 			launch := plan.launch(workDir, shim, standbyShimName, template, helperPrepend, helperEnv)
 			environment, generated := environmentOf(launch, workDir)
 			files := append(append([]standbyFile(nil), launch.templateFiles...), launch.codeFiles...)
-			return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: files, sandbox: sandbox, workspace: execution.WorkspaceRoot, tmp: tmp, sessionDir: execution.SessionDir, context: generated}, nil
+			return standbySpawn{file: launch.file, argv: launch.argv, cwd: resolved.realPath, environment: environment, files: files, sandbox: sandbox, place: place, context: generated}, nil
 		}
 	}
 	spawn := spawnFor(execution)
@@ -548,7 +548,7 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 	key := standbyKey(keyed)
 	idle := time.Duration(settings.StandbyIdleMs) * time.Millisecond
 	process := execStandby.take(key, idle)
-	execStandby.refill(key, execWorkDirIn(keyed.tmp), spawn, int(settings.StandbyPool), int(settings.StandbyMax), idle)
+	execStandby.refill(key, execWorkDirIn(keyed.place.tmp), spawn, int(settings.StandbyPool), int(settings.StandbyMax), idle)
 	// A read_only call starts in the plan-mode sandbox (the fallback one where no sandbox
 	// covers exec), so it cannot take a standby a call that may write started. A call outside
 	// plan mode also warms that form, after its own, so the run's read_only calls find one
@@ -559,7 +559,7 @@ func takeExecStandby(plan execPlan, settings sessionfs.NativeExecSettings, apiKe
 		readOnly.PlanMode = true
 		readOnlySpawn := spawnFor(readOnly)
 		if keyed, err := readOnlySpawn(standbyKeyDir); err == nil {
-			execStandby.refill(standbyKey(keyed), execWorkDirIn(keyed.tmp), readOnlySpawn, int(settings.StandbyPool), int(settings.StandbyMax), idle)
+			execStandby.refill(standbyKey(keyed), execWorkDirIn(keyed.place.tmp), readOnlySpawn, int(settings.StandbyPool), int(settings.StandbyMax), idle)
 		}
 	}
 	return process

@@ -191,12 +191,14 @@ func sandboxReadScopes(place sandboxPlace) (raw, resolved sandboxReadScope) {
 	}
 	common := gitCommonDir(place.workspace)
 	raw = sandboxReadScope{
-		workspace:  place.workspace,
-		cwd:        place.cwd,
-		tmp:        tmp,
-		tempRoot:   sandboxTempRoot(),
-		sessionDir: place.sessionDir,
-		home:       home,
+		workspace:    place.workspace,
+		cwd:          place.cwd,
+		tmp:          tmp,
+		tempRoot:     sandboxTempRoot(),
+		sessionDir:   place.sessionDir,
+		home:         home,
+		workspaceDir: place.workspaceDir,
+		profileState: place.profileState,
 	}
 	if common != "" {
 		raw.gitCommonDir = common
@@ -214,6 +216,8 @@ func sandboxReadScopes(place sandboxPlace) (raw, resolved sandboxReadScope) {
 		home:          resolvedOr(raw.home),
 		gitCommonDir:  resolvedOr(raw.gitCommonDir),
 		isolatedAdmin: resolvedOr(raw.isolatedAdmin),
+		workspaceDir:  resolvedOr(raw.workspaceDir),
+		profileState:  resolvedOr(raw.profileState),
 	}
 	if resolved.gitCommonDir != "" {
 		resolved.ownGitDir = resolvedOr(workspaceGitDir(place.workspace, resolved.gitCommonDir))

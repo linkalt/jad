@@ -289,13 +289,17 @@ type SandboxPlace struct {
 	SessionDir string
 	// ProfileData fills {profile_data}: the data folder of the run's profile, if any.
 	ProfileData string
+	// WorkspaceDir fills {workspace_dir} (the workspace folder W) and ProfileState
+	// {profile_state} (the run's profile state folder).
+	WorkspaceDir string
+	ProfileState string
 }
 
 // Expander fills the placeholders of place; a path whose placeholder names nothing is "".
 // {tmp} and {system} are left as they are.
 func (place SandboxPlace) Expander() SandboxExpander {
 	home, _ := os.UserHomeDir()
-	values := map[string]string{"{workspace}": place.Workspace, "{cwd}": place.CWD, "{home}": home, "{session_dir}": place.SessionDir, ProfileDataPlaceholder: place.ProfileData}
+	values := map[string]string{"{workspace}": place.Workspace, "{cwd}": place.CWD, "{home}": home, "{session_dir}": place.SessionDir, ProfileDataPlaceholder: place.ProfileData, WorkspaceDirPlaceholder: place.WorkspaceDir, ProfileStatePlaceholder: place.ProfileState}
 	gitDirKnown := false
 	return func(value string) string {
 		if keepsPlaceholder(value) {

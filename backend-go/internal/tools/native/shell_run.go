@@ -164,7 +164,7 @@ func runShellChildDetailed(
 	if err != nil {
 		return shellRunResult{result: sandboxTempErrorResult(err)}
 	}
-	place := sandboxPlace{workspace: execution.WorkspaceRoot, cwd: resolved.realPath, tmp: tmp, sessionDir: execution.SessionDir}
+	place := executionPlace(execution, resolved.realPath, tmp)
 	if run.readsJad {
 		sandbox = sandboxWithExecutable(sandbox, place, jadExecutable())
 	}
@@ -207,6 +207,8 @@ func runShellChildDetailed(
 		workspace:                execution.WorkspaceRoot,
 		tmp:                      tmp,
 		sessionDir:               execution.SessionDir,
+		workspaceDir:             execution.WorkspaceDir,
+		profileState:             execution.ProfileStateDir,
 	}
 	var child bashChildResult
 	if run.standby != nil {

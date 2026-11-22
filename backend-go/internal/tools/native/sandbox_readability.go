@@ -21,6 +21,8 @@ type sandboxReadScope struct {
 	gitCommonDir  string
 	ownGitDir     string
 	isolatedAdmin string
+	workspaceDir  string
+	profileState  string
 }
 
 // sandboxPathReadable reports whether target is provably readable inside a
@@ -54,6 +56,8 @@ func sandboxPathReadable(sandbox *sessionfs.SandboxSettings, scope sandboxReadSc
 	ownGitDir := cleanAbsPath(scope.ownGitDir)
 	isolatedAdmin := cleanAbsPath(scope.isolatedAdmin)
 	profileData := cleanAbsPath(sandbox.ProfileData)
+	workspaceDir := cleanAbsPath(scope.workspaceDir)
+	profileState := cleanAbsPath(scope.profileState)
 
 	expand := pureSandboxExpander([]sandboxPlaceholderValue{
 		{name: "{workspace}", value: workspace},
@@ -63,6 +67,8 @@ func sandboxPathReadable(sandbox *sessionfs.SandboxSettings, scope sandboxReadSc
 		{name: "{session_dir}", value: sessionDir},
 		{name: sessionfs.ProfileDataPlaceholder, value: profileData},
 		{name: "{git_common_dir}", value: gitCommon},
+		{name: sessionfs.WorkspaceDirPlaceholder, value: workspaceDir},
+		{name: sessionfs.ProfileStatePlaceholder, value: profileState},
 	})
 
 	writableSource := sandbox.WritablePaths

@@ -26,6 +26,16 @@ type sandboxPlace struct {
 	// profileData fills {profile_data}; sandboxedLaunch takes it from the sandbox
 	// (SandboxSettings.ProfileData), so it is empty wherever that was cleared.
 	profileData string
+	// workspaceDir fills {workspace_dir}, the workspace folder W (never the worktree), and
+	// profileState {profile_state}, the run's profile state folder.
+	workspaceDir string
+	profileState string
+}
+
+// executionPlace is the place of a child of a call in execution that starts in cwd with the
+// call's temp folder tmp.
+func executionPlace(execution tools.ExecutionContext, cwd, tmp string) sandboxPlace {
+	return sandboxPlace{workspace: execution.WorkspaceRoot, cwd: cwd, tmp: tmp, sessionDir: execution.SessionDir, workspaceDir: execution.WorkspaceDir, profileState: execution.ProfileStateDir}
 }
 
 // sandboxLaunch is the program that starts a child, possibly inside a sandbox: the name it is
@@ -235,18 +245,19 @@ func bwrapArguments(sandbox *sessionfs.SandboxSettings, place sandboxPlace, expa
 	return append(arguments, args...)
 }
 
-// sandboxExpander fills in {workspace}, {cwd}, {git_common_dir}, {tmp}, {home} and
-// {session_dir}. A value whose placeholder names nothing (no workspace, no repository, no
-// home, no session) becomes empty, so a path that names it is left out. {tmp} is the call's
-// own temp folder, or the system one for a process that belongs to no call. {system} stands
-// for several folders and is expanded by sandboxReadRoots, not here.
+// sandboxExpander fills in {workspace}, {cwd}, {git_common_dir}, {tmp}, {home},
+// {session_dir}, {profile_data}, {workspace_dir} and {profile_state}. A value whose
+// placeholder names nothing (no workspace, no repository, no home, no session) becomes empty,
+// so a path that names it is left out. {tmp} is the call's own temp folder, or the system
+// one for a process that belongs to no call. {system} stands for several folders and is
+// expanded by sandboxReadRoots, not here.
 func sandboxExpander(place sandboxPlace) func(string) string {
 	home, _ := os.UserHomeDir()
 	tmp := place.tmp
 	if tmp == "" {
 		tmp = os.TempDir()
 	}
-	values := map[string]string{"{workspace}": place.workspace, "{cwd}": place.cwd, "{tmp}": tmp, "{home}": home, "{session_dir}": place.sessionDir, sessionfs.ProfileDataPlaceholder: place.profileData}
+	values := map[string]string{"{workspace}": place.workspace, "{cwd}": place.cwd, "{tmp}": tmp, "{home}": home, "{session_dir}": place.sessionDir, sessionfs.ProfileDataPlaceholder: place.profileData, sessionfs.WorkspaceDirPlaceholder: place.workspaceDir, sessionfs.ProfileStatePlaceholder: place.profileState}
 	gitDirKnown := false
 	return func(value string) string {
 		if strings.Contains(value, "{git_common_dir}") && !gitDirKnown {
@@ -284,7 +295,7 @@ func sandboxKey(sandbox *sessionfs.SandboxSettings, place sandboxPlace) string {
 		return ""
 	}
 	settings, _ := json.Marshal(sandbox)
-	key := string(settings) + "\x00" + place.workspace + "\x00" + place.tmp + "\x00" + place.sessionDir
+	key := string(settings) + "\x00" + place.workspace + "\x00" + place.tmp + "\x00" + place.sessionDir + "\x00" + place.workspaceDir + "\x00" + place.profileState
 	if holder != 0 {
 		key += "\x00holder\x00" + strconv.Itoa(holder)
 	}
@@ -334,7 +345,7 @@ func sandboxPathList(paths []string) string {
 	if len(paths) == 0 {
 		return "nothing"
 	}
-	names := strings.NewReplacer("{workspace}", "<workspace>", "{cwd}", "<working directory>", "{git_common_dir}", "<repository git directory>", "{tmp}", "$TMPDIR (this session's own temp folder)", "{home}", "~", "{session_dir}", "<session state folder>", "{system}", "<system folders: "+strings.Join(sessionfs.SandboxSystemPaths(), " ")+">")
+	names := strings.NewReplacer("{workspace}", "<workspace>", "{cwd}", "<working directory>", "{git_common_dir}", "<repository git directory>", "{tmp}", "$TMPDIR (this session's own temp folder)", "{home}", "~", "{session_dir}", "<session state folder>", sessionfs.WorkspaceDirPlaceholder, "<workspace folder>", sessionfs.ProfileStatePlaceholder, "<profile state folder>", "{system}", "<system folders: "+strings.Join(sessionfs.SandboxSystemPaths(), " ")+">")
 	named := make([]string, len(paths))
 	for index, path := range paths {
 		named[index] = names.Replace(path)

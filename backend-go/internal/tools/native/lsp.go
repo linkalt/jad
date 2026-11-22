@@ -157,7 +157,7 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 	if err != nil {
 		return sandboxTempErrorResult(err), nil
 	}
-	place := sandboxPlace{workspace: execution.WorkspaceRoot, cwd: root, tmp: tmp, sessionDir: execution.SessionDir}
+	place := executionPlace(execution, root, tmp)
 	client, err := languageServers.acquire(ctx, *server, root, settings, sandbox, place)
 	if err != nil {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "server_unavailable", "The language server could not be started",

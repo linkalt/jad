@@ -231,6 +231,8 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	}
 	options.ToolExecution.WorkspaceRoot = r.config.WorkingDir
 	options.ToolExecution.SessionDir = r.config.StateDir
+	options.ToolExecution.WorkspaceDir = r.config.WorkspaceDir
+	options.ToolExecution.ProfileStateDir = r.config.ProfileStateDir
 	options.ToolExecution.SessionKey = sessionKey(r.reference, r.config.Profile)
 	options.ToolExecution.Environment = runEnvironment(r.config)
 	if r.delegation != nil && r.delegation.isolation.Mode == sessionfs.SandboxIsolationWorktree {

@@ -338,7 +338,7 @@ func takeToolSmithStandby(settings sessionfs.NativeToolSmithSettings, apiKeyEnv 
 	build := func(workDir, token string) standbySpawn {
 		launch := toolSmithLaunch(settings, workDir, bridged, token)
 		environment := shellChildEnvironment(shellChildRun{extraEnv: launch.extraEnv}, settings.Child, callModelKeys(apiKeyEnv, execution)...)
-		return standbySpawn{file: launch.argv[0], argv: launch.argv[1:], cwd: resolved.realPath, environment: environment, files: launch.files, gate: true, token: token, sandbox: sandbox, workspace: execution.WorkspaceRoot, tmp: tmp, sessionDir: execution.SessionDir}
+		return standbySpawn{file: launch.argv[0], argv: launch.argv[1:], cwd: resolved.realPath, environment: environment, files: launch.files, gate: true, token: token, sandbox: sandbox, place: executionPlace(execution, resolved.realPath, tmp)}
 	}
 	spawn := func(workDir string) (standbySpawn, error) {
 		token := ""

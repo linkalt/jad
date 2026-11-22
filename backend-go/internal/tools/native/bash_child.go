@@ -63,11 +63,14 @@ type bashChildRequest struct {
 	// sandbox, when set, is the sandbox the child starts in; workspace is the call's
 	// workspace root, which its {workspace} placeholder names, and tmp the call's own temp
 	// folder (callTempDir), which {tmp} names; sessionDir is the session's state folder,
-	// which {session_dir} names.
-	sandbox    *sessionfs.SandboxSettings
-	workspace  string
-	tmp        string
-	sessionDir string
+	// which {session_dir} names; workspaceDir and profileState the workspace folder W and
+	// the profile state folder, which {workspace_dir} and {profile_state} name.
+	sandbox      *sessionfs.SandboxSettings
+	workspace    string
+	tmp          string
+	sessionDir   string
+	workspaceDir string
+	profileState string
 }
 
 type bashChildResult struct {
@@ -121,7 +124,7 @@ func runBashCommand(ctx context.Context, request bashChildRequest) bashChildResu
 	resolvedFile, err := resolveBashExecutable(request.file, request.environment, request.cwd)
 	var launch sandboxLaunch
 	if err == nil {
-		launch, err = sandboxed(request.sandbox, sandboxPlace{workspace: request.workspace, cwd: request.cwd, tmp: request.tmp, sessionDir: request.sessionDir}, request.file, resolvedFile, request.args)
+		launch, err = sandboxed(request.sandbox, sandboxPlace{workspace: request.workspace, cwd: request.cwd, tmp: request.tmp, sessionDir: request.sessionDir, workspaceDir: request.workspaceDir, profileState: request.profileState}, request.file, resolvedFile, request.args)
 	}
 	if err != nil {
 		_ = stdoutReader.Close()

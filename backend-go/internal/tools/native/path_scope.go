@@ -180,7 +180,8 @@ func environmentPolicy(policy sessionfs.NativePathPolicy, execution tools.Execut
 		sandbox = sandbox.ForPlanMode()
 	}
 	root := execution.WorkspaceRoot
-	place := sandboxPlace{workspace: root, cwd: root, sessionDir: execution.SessionDir, profileData: sandbox.ProfileData}
+	place := executionPlace(execution, root, "")
+	place.profileData = sandbox.ProfileData
 	expand := sandboxExpander(place)
 	mirrored := sessionfs.NativePathPolicy{
 		Paths:             append([]sessionfs.NativePathRule(nil), policy.Paths...),

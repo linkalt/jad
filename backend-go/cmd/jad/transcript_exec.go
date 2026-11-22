@@ -177,7 +177,8 @@ func executeExecTool(tool tools.Tool, arguments map[string]any) (output string, 
 			err = fmt.Errorf("transcript failed: %v", recovered)
 		}
 	}()
-	workspace := os.Getenv("JAD_WORKSPACE_DIR")
+	workspaceDir := os.Getenv("JAD_WORKSPACE_DIR")
+	workspace := workspaceDir
 	if workspace == "" {
 		if workspace, err = os.Getwd(); err != nil {
 			return "", fmt.Errorf("find the working directory: %w", err)
@@ -187,6 +188,7 @@ func executeExecTool(tool tools.Tool, arguments map[string]any) (output string, 
 		CallID:        execTranscriptCallID,
 		ToolName:      tool.Definition.Name,
 		WorkspaceRoot: workspace,
+		WorkspaceDir:  workspaceDir,
 		SessionKey:    execTranscriptSession + "\x00" + execTranscriptProfile,
 	})
 	if err != nil {
