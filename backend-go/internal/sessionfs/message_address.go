@@ -70,7 +70,7 @@ func (r MessageRef) Reference(caller MessageCaller) string {
 var ErrInvalidMessageRef = errors.New("not a valid profile address")
 
 // MessageRefForms is the sentence the tool and its errors use to list the valid forms.
-const MessageRefForms = "<name>, <category>/<name>, <session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>"
+const MessageRefForms = "<name>, <category>/<name>, profile:<category>/<name>, <session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>"
 
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 

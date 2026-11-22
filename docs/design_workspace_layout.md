@@ -424,7 +424,8 @@ JSON locally; a result over `response_max_bytes` (default 16384) fails with `too
 rather than truncating an edit-ready object. Real revisions are `CatalogETag` strings
 (quoted SHA-256), not illustrative short revision IDs.
 
-**Own-profile patch.** `profile_edit` accepts omitted path or `self`, not agent edits in P1.
+**Own-profile patch.** `profile_edit` accepts an omitted path, `self` or `profile:<category>/<name>`
+naming the caller, not another profile or agent edits in P1.
 `set` replaces each named **top-level value whole**; `unset` removes top-level keys. There is
 no deep merge. `if_match` is the current profile revision, required even for files-only
 changes. Existing documents/models/toolsets also require their own revisions for replacement
@@ -1868,23 +1869,31 @@ refused by the target by default; credentials exist only for remote servers.
 
 ### 30.1 Address grammar (stage A, built)
 
-A profile is written in one of five forms with fixed segment counts; `/` separates segments and a
-colon appears only after the `local:` or `remote:` prefix.
+A profile is written in one of five forms with fixed segment counts, plus one input alias; `/`
+separates segments and a colon appears only after the `local:`, `remote:` or `profile:` prefix.
 
 | Written | Means |
 |---|---|
 | `name` | `<caller category>/name`, caller's workspace and session |
 | `category/name` | caller's workspace and session |
+| `profile:category/name` | the same as `category/name` (an input alias, exactly two segments) |
 | `session/category/name` | caller's workspace |
 | `local:<workspace>/<session>/<category>/<name>` | a workspace global.json lists, in this process |
 | `remote:<binding>/<session>/<category>/<name>` | a remote binding (stage C) |
 
 Nothing is searched, defaulted or guessed. The canonical form is
 `local:<workspace>/<session>/<category>/<name>`; `local:<own workspace>/<own session>/c/n` is the
-same as `c/n`. Results, handle labels, chain entries and (stage B) deny rules use the canonical
+same as `c/n`, and so is `profile:c/n` (for example `profile:review/security` names the caller's
+session's `review/security`, labelled `local:<own workspace>/<own session>/review/security`).
+Results, handle labels, chain entries and (stage B) deny rules use the canonical
 form; the label of a target in another workspace is its canonical form too (never a file path).
 Every other string, including every earlier colon form (`reports:daily/c/n`,
-`local:remote:s/c/n`), is `invalid_profile_ref`, whose text lists the five forms. A workspace
+`local:remote:s/c/n`), is `invalid_profile_ref`, whose text lists the five forms and the alias.
+The alias is only `profile:<category>/<name>`: `profile:<name>`, `profile:<session>/<category>/<name>`
+and `profile:local:...` are invalid here, although `profile:<session>/<category>/<name>` is a valid
+`path` of `profile_info` and the transcript tools. That `path` is a different operand: this
+grammar is `profile_message.profile` only. The alias changes no permission: `profile_edit` stays
+self-only (Own-profile patch above) and `profile_action` peer-only. A workspace
 named `remote` is an ordinary local workspace: `local:remote/s/c/n`; `remote:` always means a
 remote server. A profile id always has a category, so the one-segment form is defined by the
 caller alone (U1).
@@ -1907,9 +1916,10 @@ miss with the same `unknown_profile`.
 - Widening, stated plainly: without `sessions`, a v2 profile with `profile_message` reaches every
   session of its workspace, where `sessions` once limited it. That is the agreed design (the user
   wants no local admission lists); `deny` (stage B) is how to restrict.
-- The tool description lists the five forms, the session's profiles and the reachable workspaces.
-  It does not list other workspaces' sessions or profiles. A v2 profile whose session holds no
-  other profile still gets the tool, and `jad check` no longer calls that a mistake.
+- The tool description lists the five forms and the `profile:` alias, the session's profiles and
+  the reachable workspaces. It does not list other workspaces' sessions or profiles. A v2 profile
+  whose session holds no other profile still gets the tool, and `jad check` no longer calls that a
+  mistake.
 - Sandbox, depth, `max_chain`, cycle, same-transcript and queue rules are unchanged (§29's sandbox
   table still holds: a sandboxed caller needs a target sandbox of its own across workspaces).
 - A reset `context_trigger` across workspaces needs the target's `allow_reset` (§30.3).

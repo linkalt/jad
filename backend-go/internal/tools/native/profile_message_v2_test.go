@@ -89,8 +89,9 @@ func TestProfileMessageV2AddressForms(t *testing.T) {
 	}
 }
 
-// An address that is none of the five forms is invalid_profile_ref, whose text lists the forms;
-// the messenger is never reached. This includes every old colon form.
+// An address that is none of the five forms or the profile: alias is invalid_profile_ref, whose
+// text lists the forms, the alias included; the messenger is never reached. This includes every
+// old colon form.
 func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 	for _, profile := range []string{
 		"reports:daily/review/auditor",
@@ -115,7 +116,7 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 		if code != "invalid_profile_ref" {
 			t.Errorf("%q: output = %s", profile, output)
 		}
-		for _, want := range []string{"local:<workspace>/<session>/<category>/<name>", "remote:<binding>/<session>/<category>/<name>"} {
+		for _, want := range []string{"profile:<category>/<name>", "local:<workspace>/<session>/<category>/<name>", "remote:<binding>/<session>/<category>/<name>"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("%q: message lacks %q: %s", profile, want, output)
 			}
@@ -141,15 +142,15 @@ func TestProfileMessageV2OwnSessionTargetsAreTheSessionsProfiles(t *testing.T) {
 	}
 }
 
-// The description lists the five forms, the profiles of the session and the reachable
-// workspaces; a profile with no other profile still has a tool (it reaches by address).
+// The description lists the five forms and the profile: alias, the profiles of the session and
+// the reachable workspaces; a profile with no other profile still has a tool (it reaches by address).
 func TestProfileMessageV2Description(t *testing.T) {
 	tool, err := NewProfileMessageTool(v2Settings(), v2Targets, &fakeMessenger{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := tool.Definition.Description
-	for _, want := range []string{"Profiles: dev/reviewer, review/security.", sessionfs.MessageRefForms, "Workspaces you can reach: reports, remote."} {
+	for _, want := range []string{"Profiles: dev/reviewer, review/security.", sessionfs.MessageRefForms, "profile:<category>/<name>", "Workspaces you can reach: reports, remote."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("description lacks %q: %s", want, text)
 		}

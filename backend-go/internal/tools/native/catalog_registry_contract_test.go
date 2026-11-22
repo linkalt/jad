@@ -153,8 +153,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "00c155d9927304b489a0d1b59831994f87bd48a477324e36fec89c99aa8d3f1a"
-		wantRouteHash    = "fbcc53eb66f754c98a9f604f75cac73d826beb0d97d17bd2938c23177a9bf285"
+		wantResponseHash = "34914d2a2d37600029191d324376480aa253b7748247b32ebfab9db2a9de6c7d"
+		wantRouteHash    = "97fd67b712dc11e460169a2e4295612add81214efb43196f3798cc8d2dae3ca9"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
