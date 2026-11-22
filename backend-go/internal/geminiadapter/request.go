@@ -25,6 +25,9 @@ type Request struct {
 	AllowedFunctions []string
 	// Body is the JSON request body.
 	Body []byte
+	// apiKey is the caller's API key, set by the handler; it is never part of Body. The
+	// failure messages that repeat provider diagnostics withhold it (see interactionFailure).
+	apiKey string
 }
 
 // handledFields are the Responses request fields TranslateRequest reads.

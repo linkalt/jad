@@ -423,15 +423,21 @@ func TestHandlerRefusesRedirects(t *testing.T) {
 	}
 }
 
-// blockingUpstream answers with prefix (an event stream when it is not empty) and then
-// waits until the client goes away, reporting that on gone.
+// blockingUpstream answers with status 200 and prefix, then waits until the client goes
+// away, reporting that on gone.
 func blockingUpstream(t *testing.T, contentType, prefix string) (*fakeGemini, chan struct{}, chan struct{}) {
+	t.Helper()
+	return blockingUpstreamStatus(t, 200, contentType, prefix)
+}
+
+// blockingUpstreamStatus is blockingUpstream with another status.
+func blockingUpstreamStatus(t *testing.T, status int, contentType, prefix string) (*fakeGemini, chan struct{}, chan struct{}) {
 	t.Helper()
 	arrived, gone := make(chan struct{}, 4), make(chan struct{}, 4)
 	release := make(chan struct{})
 	upstream := newFakeGemini(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", contentType)
-		w.WriteHeader(200)
+		w.WriteHeader(status)
 		_, _ = io.WriteString(w, prefix)
 		w.(http.Flusher).Flush()
 		arrived <- struct{}{}
@@ -457,6 +463,15 @@ func waitFor(t *testing.T, signal chan struct{}, what string) {
 // request_timeout_ms ends the call and the reading of the body: 504 before the stream
 // started, response.failed after; the upstream request is closed either way.
 func TestHandlerTimeout(t *testing.T) {
+	// During an HTTP error's body the status stays Gemini's; only the detail is missing.
+	for _, request := range []string{jsonRequest, streamRequest} {
+		upstream, _, gone := blockingUpstreamStatus(t, 503, "application/json", `{"error":{"code":"unavailable",`)
+		recorder := serve(newTestHandler(t, `{"request_timeout_ms":100}`, upstream.URL, nil), request)
+		waitFor(t, gone, "upstream close during the error body")
+		if code, _, message := errorOf(t, recorder); recorder.Code != 503 || code != codeUpstreamError || message != "the Gemini API answered HTTP 503" {
+			t.Errorf("HTTP error body: %d %s %q", recorder.Code, code, message)
+		}
+	}
 	output := frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "partial"))
 	for _, test := range []struct {
 		name, request, contentType, prefix string
@@ -470,8 +485,9 @@ func TestHandlerTimeout(t *testing.T) {
 		recorder := serve(newTestHandler(t, `{"request_timeout_ms":100}`, upstream.URL, nil), test.request)
 		waitFor(t, gone, test.name+": upstream close")
 		if test.prefix == "" || test.request == jsonRequest {
-			if code, _, _ := errorOf(t, recorder); recorder.Code != 504 || code != codeUpstreamTimeout {
-				t.Errorf("%s: %d %s", test.name, recorder.Code, code)
+			if code, _, message := errorOf(t, recorder); recorder.Code != 504 || code != codeUpstreamTimeout ||
+				!strings.Contains(message, "request_timeout_ms (100)") {
+				t.Errorf("%s: %d %s %q", test.name, recorder.Code, code, message)
 			}
 			continue
 		}
@@ -523,6 +539,21 @@ func TestHandlerCallerCancel(t *testing.T) {
 			t.Errorf("caller deadline %q: wrote %v %q", test.prefix, recorder.Header(), recorder.Body.String())
 		}
 	}
+	// The caller gone while an HTTP error's body is read: nothing is written.
+	for _, request := range []string{jsonRequest, streamRequest} {
+		upstream, arrived, gone := blockingUpstreamStatus(t, 500, "application/json", `{"error":{"code":"internal",`)
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			<-arrived
+			time.Sleep(20 * time.Millisecond)
+			cancel()
+		}()
+		recorder := serveRequest(ctx, newTestHandler(t, `{}`, upstream.URL, nil), http.MethodPost, "/v1/responses", request, nil)
+		waitFor(t, gone, "upstream close during the error body")
+		if recorder.Body.Len() != 0 || len(recorder.Header()) != 0 {
+			t.Errorf("HTTP error body: wrote %v %q", recorder.Header(), recorder.Body.String())
+		}
+	}
 	// A caller gone before the call: nothing is sent.
 	upstream := newFakeGemini(t, answerWith(200, "application/json", interactionOK, nil))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -533,13 +564,216 @@ func TestHandlerCallerCancel(t *testing.T) {
 	}
 }
 
+// callerDeadline is a caller context whose own deadline passes on expire: it then ends
+// with context.DeadlineExceeded, as a caller's timeout does.
+type callerDeadline struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newCallerDeadline() *callerDeadline {
+	return &callerDeadline{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *callerDeadline) expire()                     { c.once.Do(func() { close(c.done) }) }
+func (c *callerDeadline) Done() <-chan struct{}       { return c.done }
+func (c *callerDeadline) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *callerDeadline) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// signalWriter is a response recorder that reports on seen once its body holds want.
+type signalWriter struct {
+	*httptest.ResponseRecorder
+	want string
+	seen chan struct{}
+	once sync.Once
+}
+
+func (s *signalWriter) Write(p []byte) (int, error) { return s.WriteString(string(p)) }
+
+// WriteString is what io.WriteString calls; the recorder's own would skip the signal.
+func (s *signalWriter) WriteString(text string) (int, error) {
+	n, err := s.ResponseRecorder.WriteString(text)
+	if strings.Contains(s.Body.String(), s.want) {
+		s.once.Do(func() { close(s.seen) })
+	}
+	return n, err
+}
+
+// The caller's own deadline after output was streamed is the caller gone: the stream
+// gets no failure and no [DONE], however request_timeout_ms stands.
+func TestHandlerCallerDeadlineAfterOutput(t *testing.T) {
+	output := frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "partial"))
+	upstream, _, gone := blockingUpstream(t, "text/event-stream", output)
+	ctx := newCallerDeadline()
+	writer := &signalWriter{ResponseRecorder: httptest.NewRecorder(), want: "response.output_text.delta", seen: make(chan struct{})}
+	go func() {
+		<-writer.seen
+		ctx.expire()
+	}()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(streamRequest))
+	request.Header.Set("Authorization", "Bearer test-key")
+	newTestHandler(t, `{}`, upstream.URL, nil).ServeHTTP(writer, request)
+	waitFor(t, gone, "upstream close after the caller's deadline")
+	out := parseDownstream(t, writer.Body.String())
+	if !strings.Contains(writer.Body.String(), "response.output_text.delta") || len(out.terminals()) != 0 || out.done {
+		t.Errorf("events %v", out.kinds())
+	}
+}
+
+// A timeout of the injected client is a timeout too, but not request_timeout_ms, which it
+// does not name: 504 before the stream started, response.failed after.
+func TestHandlerClientTimeout(t *testing.T) {
+	output := frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "partial"))
+	for _, test := range []struct {
+		name, request, contentType, prefix string
+		headers, stream                    bool
+	}{
+		{"awaiting headers", jsonRequest, "", "", false, false},
+		{"JSON body", jsonRequest, "application/json", `{"id":`, true, false},
+		{"stream before created", streamRequest, "text/event-stream", "", true, false},
+		{"stream after created", streamRequest, "text/event-stream", frame(createdEvent), true, true},
+		{"stream after output", streamRequest, "text/event-stream", output, true, true},
+	} {
+		var upstream *fakeGemini
+		var gone chan struct{}
+		if test.headers {
+			upstream, _, gone = blockingUpstream(t, test.contentType, test.prefix)
+		} else {
+			gone = make(chan struct{}, 1)
+			upstream = newFakeGemini(t, func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+				gone <- struct{}{}
+			})
+		}
+		client := &http.Client{Timeout: 150 * time.Millisecond}
+		recorder := serve(newTestHandler(t, `{}`, upstream.URL, client), test.request)
+		waitFor(t, gone, test.name+": upstream close")
+		var message string
+		if !test.stream {
+			var code string
+			code, _, message = errorOf(t, recorder)
+			if recorder.Code != 504 || code != codeUpstreamTimeout {
+				t.Errorf("%s: %d %s %q", test.name, recorder.Code, code, message)
+			}
+		} else {
+			out := parseDownstream(t, recorder.Body.String())
+			terminals := out.terminals()
+			if recorder.Code != 200 || len(terminals) != 1 || terminals[0].kind != "response.failed" || !out.done {
+				t.Fatalf("%s: %d events %v", test.name, recorder.Code, out.kinds())
+			}
+			failure := terminals[0].fields["response"].(map[string]any)["error"].(map[string]any)
+			if failure["code"] != codeUpstreamTimeout {
+				t.Errorf("%s: failure %v", test.name, failure)
+			}
+			message = failure["message"].(string)
+		}
+		if strings.Contains(message, "request_timeout_ms") {
+			t.Errorf("%s: a client timeout reported as request_timeout_ms: %q", test.name, message)
+		}
+	}
+}
+
 func TestHandlerUnreachable(t *testing.T) {
 	upstream := newFakeGemini(t, answerWith(200, "application/json", interactionOK, nil))
 	url := upstream.URL
 	upstream.Close()
 	recorder := serve(newTestHandler(t, `{}`, url, nil), jsonRequest)
-	if code, _, message := errorOf(t, recorder); recorder.Code != 502 || code != "upstream_unreachable" || strings.Contains(message, "test-key") {
+	if code, _, message := errorOf(t, recorder); recorder.Code != 502 || code != "upstream_unreachable" ||
+		message != "calling the Gemini API failed: connecting to it failed" {
 		t.Errorf("%d %s %s", recorder.Code, code, message)
+	}
+}
+
+// The text of a call error is never repeated: net/http quotes a redirect's Location it
+// cannot parse (before CheckRedirect runs) and the request URL.
+func TestHandlerCallErrorText(t *testing.T) {
+	const location = "/%zz-synthetic-location-marker"
+	for _, request := range []string{jsonRequest, streamRequest} {
+		upstream := newFakeGemini(t, answerWith(302, "", "", map[string]string{"Location": location}))
+		recorder := serve(newTestHandler(t, `{}`, upstream.URL, nil), request)
+		code, _, message := errorOf(t, recorder)
+		if recorder.Code != 502 || code != "upstream_unreachable" || message != "calling the Gemini API failed" {
+			t.Errorf("%d %s %q", recorder.Code, code, message)
+		}
+		for _, unwanted := range []string{"synthetic-location-marker", "%zz", upstream.URL, "interactions", "Location"} {
+			if strings.Contains(message, unwanted) || strings.Contains(recorder.Header().Get("Location"), "zz") {
+				t.Errorf("message %q repeats %q", message, unwanted)
+			}
+		}
+		if len(upstream.calls()) != 1 {
+			t.Errorf("%d upstream calls", len(upstream.calls()))
+		}
+	}
+}
+
+// The caller's key, when a gateway quotes it back in its diagnostics, is withheld from
+// every translated failure, before the excerpt is cut; overflow is still told from the
+// diagnostics as received.
+func TestHandlerWithholdsAPIKey(t *testing.T) {
+	const key = "AIzaSyntheticKey0123456789"
+	quoting := func(message string) string { return strings.ReplaceAll(message, "KEY", key) }
+	diagnostic := func(code, message string) string {
+		return fmt.Sprintf(`{"code":%q,"message":%q}`, quoting(code), quoting(message))
+	}
+	// The key straddles the excerpt's cut, so a cut before withholding would repeat a part.
+	straddling := strings.Repeat("y", maxDiagnosticBytes-len("x ")-len("...")-10) + "KEY"
+	overflow := "The input token count (2000000) exceeds the maximum number of tokens allowed (1048576) for KEY."
+	failedInteraction := func(errors string) string {
+		return `{"id":"int_1","status":"failed","errors":[` + errors + `]}`
+	}
+	for _, test := range []struct {
+		name, request, contentType string
+		status                     int
+		body                       string
+		wantCode                   string
+	}{
+		{"HTTP error", jsonRequest, "application/json", 403, `{"error":` + diagnostic("KEY", "API key KEY not valid") + `}`, codeUpstreamError},
+		{"HTTP error cut", streamRequest, "application/json", 400, `{"error":` + diagnostic("x", straddling) + `}`, codeUpstreamError},
+		{"HTTP overflow", jsonRequest, "application/json", 400, `{"error":` + diagnostic("invalid_argument", overflow) + `}`, codeContextOverflow},
+		{"failed JSON", jsonRequest, "application/json", 200, failedInteraction(diagnostic("x", "bad KEY")), "interaction_failed"},
+		{"failed JSON cut", jsonRequest, "application/json", 200, failedInteraction(diagnostic("x", straddling)), "interaction_failed"},
+		{"failed JSON overflow", jsonRequest, "application/json", 200, failedInteraction(diagnostic("x", overflow)), codeContextOverflow},
+		{"error event before created", streamRequest, "text/event-stream", 200,
+			frames(`{"event_type":"error","error":` + diagnostic("KEY", "bad KEY") + `}`), codeUpstreamError},
+		{"overflow event before created", streamRequest, "text/event-stream", 200,
+			frames(`{"event_type":"error","error":` + diagnostic("x", overflow) + `}`), codeContextOverflow},
+		{"error event after output", streamRequest, "text/event-stream", 200,
+			frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a"), `{"event_type":"error","error":`+diagnostic("x", straddling)+`}`), codeUpstreamError},
+		{"failed stream", streamRequest, "text/event-stream", 200,
+			frames(createdEvent, completedEvent(failedInteraction(diagnostic("KEY", "bad KEY")))), "interaction_failed"},
+	} {
+		upstream := newFakeGemini(t, answerWith(test.status, test.contentType, test.body, nil))
+		recorder := serveRequest(context.Background(), newTestHandler(t, `{}`, upstream.URL, nil), http.MethodPost, "/v1/responses",
+			test.request, map[string]string{"Authorization": "Bearer " + key})
+		var code, message string
+		if strings.HasPrefix(recorder.Header().Get("Content-Type"), "text/event-stream") {
+			terminals := parseDownstream(t, recorder.Body.String()).terminals()
+			if len(terminals) != 1 || terminals[0].kind != "response.failed" {
+				t.Fatalf("%s: terminals %v", test.name, terminals)
+			}
+			failure := terminals[0].fields["response"].(map[string]any)["error"].(map[string]any)
+			code, message = failure["code"].(string), failure["message"].(string)
+		} else {
+			code, _, message = errorOf(t, recorder)
+		}
+		// A cut excerpt may end inside withheldKey; its start is always there.
+		if code != test.wantCode || !strings.Contains(message, withheldKey[:4]) {
+			t.Errorf("%s: %s %q", test.name, code, message)
+		}
+		if strings.Contains(recorder.Body.String(), key[:4]) {
+			t.Errorf("%s: the answer repeats the key: %s", test.name, recorder.Body.String())
+		}
+		if calls := upstream.calls(); len(calls) != 1 || calls[0].Header.Get("x-goog-api-key") != key {
+			t.Errorf("%s: the key was not sent upstream", test.name)
+		}
 	}
 }
 

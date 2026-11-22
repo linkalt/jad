@@ -594,19 +594,36 @@ func TestStreamCancelled(t *testing.T) {
 	if out := parseDownstream(t, recorder.Body.String()); len(out.terminals()) != 0 || out.done {
 		t.Errorf("wrote %v after the cancellation", out.kinds())
 	}
-	// A deadline is a timeout failure, sent while the client still reads.
-	ctx, cancel = context.WithTimeout(context.Background(), time.Hour)
+	// request_timeout_ms is a timeout failure, sent while the client still reads.
 	recorder = httptest.NewRecorder()
 	driver = newStreamDriver(firstTurn(t), defaultConfig(), recorder, func() time.Time { return testNow })
 	reader := &deadlineReader{data: strings.NewReader(frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a")))}
-	outcome = driver.run(&expiredContext{Context: ctx, expired: &reader.expired}, reader)
-	cancel()
+	outcome = driver.run(&expiredContext{Context: requestTimeoutEnded(), expired: &reader.expired}, reader)
 	if outcome.Err != nil || outcome.Failure == nil || outcome.Failure.Code != codeUpstreamTimeout {
 		t.Fatalf("deadline outcome %+v", outcome)
 	}
 	if terminals := parseDownstream(t, recorder.Body.String()).terminals(); len(terminals) != 1 || terminals[0].kind != "response.failed" {
 		t.Errorf("deadline events %v", terminals)
 	}
+	// The caller's own deadline, after output was sent, is the caller gone: nothing more.
+	recorder = httptest.NewRecorder()
+	driver = newStreamDriver(firstTurn(t), defaultConfig(), recorder, func() time.Time { return testNow })
+	reader = &deadlineReader{data: strings.NewReader(frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a")))}
+	outcome = driver.run(&expiredContext{Context: context.Background(), expired: &reader.expired}, reader)
+	out := parseDownstream(t, recorder.Body.String())
+	if !errors.Is(outcome.Err, context.DeadlineExceeded) || !outcome.Committed || len(out.terminals()) != 0 || out.done ||
+		!strings.Contains(recorder.Body.String(), "response.output_text.delta") {
+		t.Errorf("caller deadline: %+v, events %v", outcome, out.kinds())
+	}
+}
+
+// requestTimeoutEnded is a context ended by request_timeout_ms, as the handler ends it:
+// expiredContext over it is the adapter's timeout; over context.Background, whose cause is
+// its error, it is the caller's own deadline.
+func requestTimeoutEnded() context.Context {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errRequestTimeout)
+	return ctx
 }
 
 // deadlineReader reports a deadline once its data is read; expiredContext then says so.
@@ -766,19 +783,28 @@ func TestStreamContextWinsOverRead(t *testing.T) {
 			t.Errorf("cancel at %v: %+v, events %v", endErr, outcome, out.kinds())
 		}
 	}
-	// A deadline that comes with the end of the stream is a timeout, sent to the client.
+	// The caller's deadline that comes with the end of the stream: no more writes either.
 	expired := false
 	reader = &endReader{data: strings.NewReader(output), atEnd: func() { expired = true }, endErr: io.EOF}
 	outcome, recorder = run(&expiredContext{Context: context.Background(), expired: &expired}, reader)
+	if out := parseDownstream(t, recorder.Body.String()); !errors.Is(outcome.Err, context.DeadlineExceeded) || len(out.terminals()) != 0 || out.done {
+		t.Errorf("caller deadline at EOF: %+v, events %v", outcome, out.kinds())
+	}
+	// request_timeout_ms that comes with the end of the stream is a timeout, sent to the
+	// client.
+	expired = false
+	reader = &endReader{data: strings.NewReader(output), atEnd: func() { expired = true }, endErr: io.EOF}
+	outcome, recorder = run(&expiredContext{Context: requestTimeoutEnded(), expired: &expired}, reader)
 	terminals := parseDownstream(t, recorder.Body.String()).terminals()
 	if outcome.Err != nil || outcome.Failure == nil || outcome.Failure.Code != codeUpstreamTimeout || len(terminals) != 1 ||
 		terminals[0].fields["response"].(map[string]any)["error"].(map[string]any)["code"] != codeUpstreamTimeout {
 		t.Errorf("deadline at EOF: %+v, terminals %v", outcome, terminals)
 	}
-	// A deadline before the stream is read: no read, nothing written, for the handler.
+	// request_timeout_ms before the stream is read: no read, nothing written, for the
+	// handler.
 	expired = true
 	reader = &endReader{data: strings.NewReader(output), atEnd: func() {}, endErr: io.EOF}
-	outcome, recorder = run(&expiredContext{Context: context.Background(), expired: &expired}, reader)
+	outcome, recorder = run(&expiredContext{Context: requestTimeoutEnded(), expired: &expired}, reader)
 	if outcome.Err != nil || outcome.Committed || outcome.Failure == nil || outcome.Failure.Code != codeUpstreamTimeout || reader.reads != 0 || recorder.Body.Len() != 0 {
 		t.Errorf("pre-expired: %+v after %d reads", outcome, reader.reads)
 	}

@@ -79,7 +79,7 @@ func (h *Handler) checkUpstream(upstream *http.Response, request *Request) *apiE
 		return gatewayError("upstream_redirect",
 			fmt.Sprintf("the Gemini API answered HTTP %d; the adapter does not follow redirects", status))
 	case status < 200 || status > 299:
-		apiErr := h.upstreamHTTPError(upstream)
+		apiErr := h.upstreamHTTPError(upstream, request)
 		h.logger.Warn("gemini upstream failed", "status", status, "code", apiErr.Code, "model", request.Model)
 		return apiErr
 	}
@@ -96,8 +96,9 @@ func (h *Handler) checkUpstream(upstream *http.Response, request *Request) *apiE
 // header is copied. The message carries a bounded excerpt of Gemini's error object
 // ({"error":{"code","message"}}), never other body text such as a proxy's page. Input too
 // long (isInputTooLong on the whole error object) is context_length_exceeded; a quota, a
-// rate limit or any other error keeps code upstream_error.
-func (h *Handler) upstreamHTTPError(upstream *http.Response) *apiError {
+// rate limit or any other error keeps code upstream_error. A body that cannot be read
+// whole only leaves the detail out: the status stays what Gemini said.
+func (h *Handler) upstreamHTTPError(upstream *http.Response, request *Request) *apiError {
 	status := upstream.StatusCode
 	apiErr := &apiError{Status: status, Type: "api_error", Code: codeUpstreamError, RetryAfter: safeRetryAfter(upstream.Header.Get("Retry-After"))}
 	if status < 400 || status > 599 {
@@ -112,7 +113,7 @@ func (h *Handler) upstreamHTTPError(upstream *http.Response) *apiError {
 	if isInputTooLong(diagnostics) {
 		apiErr.Type, apiErr.Code, message = "invalid_request_error", codeContextOverflow, inputTooLongMessage
 	}
-	apiErr.Message = interactionFailure(apiErr.Code, message, diagnostics).Message
+	apiErr.Message = interactionFailure(apiErr.Code, message, diagnostics, request.apiKey).Message
 	return apiErr
 }
 
@@ -159,37 +160,84 @@ func safeRetryAfter(value string) string {
 	return ""
 }
 
-// writeCallError answers a call that got no HTTP answer: nothing when the caller is gone,
-// 504 for request_timeout_ms or a transport timeout, 502 otherwise. The message names the
-// failure, not the request: the URL is base_url, which holds no secret.
-func (h *Handler) writeCallError(w http.ResponseWriter, r *http.Request, err error) {
-	if r.Context().Err() != nil {
-		return
-	}
-	var netErr net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		writeError(w, h.timeoutError())
-		return
-	}
-	writeError(w, gatewayError("upstream_unreachable", "calling the Gemini API failed: "+utf8Prefix(err.Error(), maxDiagnosticBytes)))
+// errRequestTimeout is the cause of the request context's end at request_timeout_ms. It
+// tells that timeout from the caller's own deadline, which ends the context with the same
+// context.DeadlineExceeded but means nobody reads the answer.
+var errRequestTimeout = errors.New("request_timeout_ms elapsed")
+
+// requestTimedOut reports whether ctx, the request context, ended by request_timeout_ms
+// rather than by the caller; false while it is live, whose cause is nil.
+func requestTimedOut(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errRequestTimeout)
 }
 
-// writeReadError answers a JSON body that could not be read whole.
-func (h *Handler) writeReadError(ctx context.Context, w http.ResponseWriter, r *http.Request, err error) {
+func requestTimeoutFailure(config *Config) *ResponseError {
+	return &ResponseError{Code: codeUpstreamTimeout,
+		Message: fmt.Sprintf("the upstream did not finish within request_timeout_ms (%d)", config.RequestTimeoutMS)}
+}
+
+// transportTimeoutFailure is a timeout of the transport, such as the injected client's
+// timeout, while the request context is live: it is not request_timeout_ms, whose value it
+// does not name.
+func transportTimeoutFailure() *ResponseError {
+	return &ResponseError{Code: codeUpstreamTimeout, Message: "the Gemini API call timed out"}
+}
+
+// isTimeout reports whether err is a timeout of the transport.
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// timeoutFailure is the failure of a call or read that failed with err while the caller is
+// still there, when it is a timeout: request_timeout_ms or a transport timeout. nil when
+// it is not one.
+func (h *Handler) timeoutFailure(ctx context.Context, err error) *ResponseError {
+	switch {
+	case requestTimedOut(ctx):
+		return requestTimeoutFailure(h.config)
+	case isTimeout(err):
+		return transportTimeoutFailure()
+	}
+	return nil
+}
+
+// writeCallError answers a call that got no HTTP answer: nothing when the caller is gone,
+// 504 for a timeout, 502 otherwise. The message is the adapter's own, from a short list:
+// the error text is not repeated, since it may quote the request URL or upstream headers
+// such as a redirect's Location.
+func (h *Handler) writeCallError(ctx context.Context, w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		return
 	}
-	var netErr net.Error
-	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		writeError(w, h.timeoutError())
+	if failure := h.timeoutFailure(ctx, err); failure != nil {
+		writeError(w, failureError(failure))
+		return
+	}
+	writeError(w, gatewayError("upstream_unreachable", callFailureMessage(err)))
+}
+
+// callFailureMessage names the kind of a call failure without repeating its text.
+func callFailureMessage(err error) string {
+	var dnsErr *net.DNSError
+	var opErr *net.OpError
+	switch {
+	case errors.As(err, &dnsErr):
+		return "calling the Gemini API failed: its host name could not be resolved"
+	case errors.As(err, &opErr) && opErr.Op == "dial":
+		return "calling the Gemini API failed: connecting to it failed"
+	}
+	return "calling the Gemini API failed"
+}
+
+// writeReadError answers, to a caller that is still there, a JSON body that could not be
+// read whole.
+func (h *Handler) writeReadError(ctx context.Context, w http.ResponseWriter, err error) {
+	if failure := h.timeoutFailure(ctx, err); failure != nil {
+		writeError(w, failureError(failure))
 		return
 	}
 	writeError(w, gatewayError(codeReadFailed, "reading the upstream response failed"))
-}
-
-func (h *Handler) timeoutError() *apiError {
-	return &apiError{Status: http.StatusGatewayTimeout, Type: "api_error", Code: codeUpstreamTimeout,
-		Message: fmt.Sprintf("the upstream did not finish within request_timeout_ms (%d)", h.config.RequestTimeoutMS)}
 }
 
 // apiError is an error the handler answers with, in the OpenAI error envelope.

@@ -85,12 +85,12 @@ const (
 func (d *streamDriver) run(ctx context.Context, body io.Reader) streamOutcome {
 	reader := newSSEReader(body, d.config.MaxEventBytes, d.config.MaxResponseBytes)
 	for {
-		if err := ctx.Err(); err != nil {
-			return d.contextEnded(err)
+		if ctx.Err() != nil {
+			return d.contextEnded(ctx)
 		}
 		data, err := reader.next()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return d.contextEnded(ctxErr)
+		if ctx.Err() != nil {
+			return d.contextEnded(ctx)
 		}
 		if err != nil {
 			return d.readFailed(err)
@@ -115,15 +115,15 @@ func (d *streamDriver) outcome(failure *ResponseError, err error) streamOutcome 
 	return streamOutcome{Committed: d.out.begun, Failure: failure, Err: err}
 }
 
-// contextEnded ends the stream once ctx is done: a cancelled request writes nothing more,
-// since nobody reads the stream, and returns the cancellation as Err; a deadline is a
-// timeout failure, sent while the client still reads.
-func (d *streamDriver) contextEnded(err error) streamOutcome {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return d.fail(&ResponseError{Code: codeUpstreamTimeout,
-			Message: fmt.Sprintf("the upstream did not finish within request_timeout_ms (%d)", d.config.RequestTimeoutMS)})
+// contextEnded ends the stream once ctx is done. When it ended by request_timeout_ms (see
+// requestTimedOut) that is a timeout failure, sent while the caller still reads. Any other
+// end is the caller's, its cancellation or its own deadline: nobody reads the stream, so
+// nothing more is written and ctx's error is Err.
+func (d *streamDriver) contextEnded(ctx context.Context) streamOutcome {
+	if requestTimedOut(ctx) {
+		return d.fail(requestTimeoutFailure(d.config))
 	}
-	return d.outcome(&ResponseError{Code: codeRequestCancelled, Message: "the request was cancelled"}, err)
+	return d.outcome(&ResponseError{Code: codeRequestCancelled, Message: "the request was cancelled"}, ctx.Err())
 }
 
 // readFailed ends the stream after the upstream body could not be read further.
@@ -137,6 +137,9 @@ func (d *streamDriver) readFailed(err error) streamOutcome {
 	case errors.Is(err, errStreamTooLarge):
 		return d.fail(&ResponseError{Code: codeStreamTooLarge,
 			Message: fmt.Sprintf("the upstream stream is larger than max_response_bytes (%d)", d.config.MaxResponseBytes)})
+	case isTimeout(err):
+		// A transport timeout, such as the injected client's, with ctx still live.
+		return d.fail(transportTimeoutFailure())
 	}
 	return d.fail(&ResponseError{Code: codeReadFailed, Message: "reading the upstream stream failed"})
 }
@@ -345,9 +348,9 @@ func (d *streamDriver) providerError(fields map[string]json.RawMessage) *Respons
 	}
 	diagnostics := []InteractionError{{Code: code, Message: message}}
 	if isInputTooLong(diagnostics) {
-		return interactionFailure(codeContextOverflow, inputTooLongMessage, diagnostics)
+		return interactionFailure(codeContextOverflow, inputTooLongMessage, diagnostics, d.request.apiKey)
 	}
-	return interactionFailure(codeUpstreamError, "Gemini stream reported an error", diagnostics)
+	return interactionFailure(codeUpstreamError, "Gemini stream reported an error", diagnostics, d.request.apiKey)
 }
 
 // completed reads interaction.completed and ends the response by the interaction's own
@@ -369,7 +372,7 @@ func (d *streamDriver) completed(fields map[string]json.RawMessage) (done bool, 
 	if err := d.observeUsage("interaction.completed usage", interaction.Usage); err != nil {
 		return false, d.streamFailure(err)
 	}
-	if failure, final := failureFor(interaction.Status, interaction.Errors); failure != nil {
+	if failure, final := failureFor(interaction.Status, interaction.Errors, d.request.apiKey); failure != nil {
 		return false, failure
 	} else if !final {
 		return false, invalidStream(badOutput("interaction status %s is not a final status", quoted(interaction.Status)))

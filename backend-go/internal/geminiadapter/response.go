@@ -121,7 +121,7 @@ func ConvertInteraction(request *Request, body []byte, now time.Time) (*Response
 		return nil, err
 	}
 	response.Usage = usage
-	if failure, final := failureFor(interaction.Status, interaction.Errors); failure != nil {
+	if failure, final := failureFor(interaction.Status, interaction.Errors, request.apiKey); failure != nil {
 		response.Status, response.Error = statusFailed, failure
 		return response, nil
 	} else if !final {
@@ -231,21 +231,22 @@ func responseID(interactionID string) string {
 }
 
 // failureFor maps a status that ends an interaction without a usable result to the error
-// of a failed response. final is false for a status that is not final at all.
-func failureFor(status string, errors []InteractionError) (failure *ResponseError, final bool) {
+// of a failed response. final is false for a status that is not final at all. apiKey is
+// withheld from the diagnostics the error repeats.
+func failureFor(status string, errors []InteractionError, apiKey string) (failure *ResponseError, final bool) {
 	switch status {
 	case interactionCompleted, interactionRequiresAction, interactionIncomplete, interactionBudgetExceeded:
 		return nil, true
 	case interactionFailed:
 		if isInputTooLong(errors) {
-			return interactionFailure(codeContextOverflow, inputTooLongMessage, errors), true
+			return interactionFailure(codeContextOverflow, inputTooLongMessage, errors, apiKey), true
 		}
-		return interactionFailure("interaction_failed", "Gemini interaction failed", errors), true
+		return interactionFailure("interaction_failed", "Gemini interaction failed", errors, apiKey), true
 	case interactionCancelled:
-		return interactionFailure("interaction_cancelled", "Gemini interaction was cancelled", errors), true
+		return interactionFailure("interaction_cancelled", "Gemini interaction was cancelled", errors, apiKey), true
 	case interactionRequiresContinuation:
 		return interactionFailure("interaction_requires_continuation",
-			"Gemini interaction needs a continuation request, which the adapter does not send", errors), true
+			"Gemini interaction needs a continuation request, which the adapter does not send", errors, apiKey), true
 	}
 	return nil, false
 }
@@ -291,12 +292,15 @@ func isInputTooLong(diagnostics []InteractionError) bool {
 // interactionFailure is a failed response's error: code and a message that adds an
 // excerpt of the interaction's own diagnostics, if any, at most maxDiagnosticBytes of them
 // in all. A cut excerpt ends with "..." and diagnostics after the cut are left out; no
-// diagnostic is copied whole before it is cut.
-func interactionFailure(code, message string, errors []InteractionError) *ResponseError {
+// diagnostic is copied whole before it is cut. Every occurrence of apiKey (the caller's
+// key, which a gateway may quote back) is replaced before anything is cut, so no part of
+// it is repeated; classification, such as isInputTooLong, reads the diagnostics as
+// received.
+func interactionFailure(code, message string, errors []InteractionError, apiKey string) *ResponseError {
 	excerpt := ""
 	for _, diagnostic := range errors {
-		detail := strings.TrimSpace(utf8Prefix(strings.TrimSpace(diagnostic.Message), maxDiagnosticBytes+1))
-		if codeText := strings.TrimSpace(utf8Prefix(diagnostic.Code, maxDiagnosticBytes+1)); codeText != "" {
+		detail := strings.TrimSpace(utf8Prefix(strings.TrimSpace(withheld(diagnostic.Message, apiKey)), maxDiagnosticBytes+1))
+		if codeText := strings.TrimSpace(utf8Prefix(withheld(diagnostic.Code, apiKey), maxDiagnosticBytes+1)); codeText != "" {
 			detail = strings.TrimSpace(codeText + " " + detail)
 		}
 		if detail == "" {
@@ -315,6 +319,18 @@ func interactionFailure(code, message string, errors []InteractionError) *Respon
 		message += ": " + excerpt
 	}
 	return &ResponseError{Code: code, Message: message}
+}
+
+// withheldKey replaces the caller's API key in the provider text a failure repeats.
+const withheldKey = "[api key withheld]"
+
+// withheld is text with every occurrence of apiKey replaced by withheldKey; text as it is
+// when apiKey is empty.
+func withheld(text, apiKey string) string {
+	if apiKey == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, apiKey, withheldKey)
 }
 
 // utf8Prefix is the longest prefix of text of at most limit bytes that does not cut a

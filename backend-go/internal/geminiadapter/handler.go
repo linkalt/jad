@@ -55,7 +55,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // create checks the credential and the request before anything is sent upstream, then
-// makes the one upstream call, bound to the caller's context and request_timeout_ms.
+// makes the one upstream call, bound to the caller's context and request_timeout_ms. The
+// request context ends at request_timeout_ms with cause errRequestTimeout, which tells that
+// timeout from the caller's own end. After every blocking call or read, a caller that is
+// gone gets nothing written.
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	apiKey, apiErr := bearerToken(r)
 	if apiErr != nil {
@@ -72,16 +75,20 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, translateError(err))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(h.config.RequestTimeoutMS)*time.Millisecond)
+	request.apiKey = apiKey
+	ctx, cancel := context.WithTimeoutCause(r.Context(), time.Duration(h.config.RequestTimeoutMS)*time.Millisecond, errRequestTimeout)
 	defer cancel()
 	upstream, err := h.send(ctx, apiKey, request)
 	if err != nil {
-		h.writeCallError(w, r, err)
+		h.writeCallError(ctx, w, r, err)
 		return
 	}
 	defer func() { _ = upstream.Body.Close() }()
 	if apiErr := h.checkUpstream(upstream, request); apiErr != nil {
-		writeError(w, apiErr)
+		// An HTTP error's body was read for its detail; the caller may have gone meanwhile.
+		if r.Context().Err() == nil {
+			writeError(w, apiErr)
+		}
 		return
 	}
 	if request.Stream {
@@ -126,8 +133,11 @@ func translateError(err error) *apiError {
 // interaction is a failed response with status 200, as the Responses API reports it.
 func (h *Handler) respond(ctx context.Context, w http.ResponseWriter, r *http.Request, upstream *http.Response, request *Request) {
 	data, err := io.ReadAll(io.LimitReader(upstream.Body, h.config.MaxResponseBytes+1))
+	if r.Context().Err() != nil {
+		return
+	}
 	if err != nil {
-		h.writeReadError(ctx, w, r, err)
+		h.writeReadError(ctx, w, err)
 		return
 	}
 	if int64(len(data)) > h.config.MaxResponseBytes {
@@ -170,13 +180,13 @@ func (h *Handler) respondStream(ctx context.Context, w http.ResponseWriter, r *h
 		_ = driver.writeFailure(outcome.Failure)
 		return
 	}
-	writeError(w, streamFailureError(outcome.Failure))
+	writeError(w, failureError(outcome.Failure))
 }
 
-// streamFailureError is the JSON error of a stream failure that came before any
-// interaction was known: input too long is the caller's request (400, never a retryable
-// gateway error), a timeout is 504, anything else of the upstream 502.
-func streamFailureError(failure *ResponseError) *apiError {
+// failureError is the JSON error of a failure answered before any interaction was known:
+// input too long is the caller's request (400, never a retryable gateway error), a timeout
+// is 504, anything else of the upstream 502.
+func failureError(failure *ResponseError) *apiError {
 	switch failure.Code {
 	case codeContextOverflow:
 		return &apiError{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: failure.Code, Message: failure.Message}
