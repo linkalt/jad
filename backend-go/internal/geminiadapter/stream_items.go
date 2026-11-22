@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -747,14 +748,30 @@ func (s *streamItems) finish() (items []OutputItem, calls int, err error) {
 	if len(s.open) > 0 {
 		return nil, 0, s.fail(badOutput("step index %d did not stop", slices.Min(slices.Collect(maps.Keys(s.open)))))
 	}
+	if err := s.closeEcho(); err != nil {
+		return nil, 0, s.fail(err)
+	}
+	items, calls = s.items()
+	return items, calls, nil
+}
+
+// closeEcho ends an echo of the input the stream ended in: it must be a whole one (see
+// echoedInput).
+func (s *streamItems) closeEcho() error {
 	if !s.echoDone && s.echoed > 0 {
 		if s.echoed < len(s.sent) {
-			return nil, 0, s.fail(badOutput("interaction repeats %d of the %d input steps sent; the model output cannot be told apart", s.echoed, len(s.sent)))
+			return badOutput("interaction repeats %d of the %d input steps sent; the model output cannot be told apart", s.echoed, len(s.sent))
 		}
 		if err := s.endEcho(); err != nil {
-			return nil, 0, s.fail(err)
+			return err
 		}
 	}
+	s.echoDone = true
+	return nil
+}
+
+// items are the finished output items in order, with calls the number of function calls.
+func (s *streamItems) items() (items []OutputItem, calls int) {
 	items = make([]OutputItem, 0, len(s.output))
 	for _, step := range s.output {
 		items = append(items, step.item)
@@ -762,5 +779,82 @@ func (s *streamItems) finish() (items []OutputItem, calls int, err error) {
 			calls++
 		}
 	}
+	return items, calls
+}
+
+// complete ends the assembly with the steps of the final interaction, the whole output
+// as the API lists it, or nil when the terminal event has none (an empty list is an empty
+// output, not a missing one). Without steps the output is the output streamed, as finish
+// returns it. allow, when not nil, checks the whole output (see checkCalls) before any item
+// of it that was not streamed is sent.
+//
+// With steps, every step must have stopped and the steps are converted as convertOutput
+// converts a JSON reply. The items streamed must be the first of those items, in order and
+// equal (sameItem); they are kept as sent. The steps after them are output the stream did
+// not carry: each is announced and finished now, once, at the next output index. Anything
+// else, such as a final list shorter than the output streamed or a different call, is an
+// error: which output is right cannot be told.
+func (s *streamItems) complete(steps []json.RawMessage, allow func([]OutputItem) error) (items []OutputItem, calls int, err error) {
+	if allow == nil {
+		allow = func([]OutputItem) error { return nil }
+	}
+	if steps == nil {
+		if items, calls, err = s.finish(); err == nil {
+			err = s.fail(allow(items))
+		}
+		return items, calls, err
+	}
+	if err := s.check(); err != nil {
+		return nil, 0, err
+	}
+	s.finished = true
+	if len(s.open) > 0 {
+		return nil, 0, s.fail(badOutput("step index %d did not stop", slices.Min(slices.Collect(maps.Keys(s.open)))))
+	}
+	want, _, err := convertOutput(s.responseID, s.sent, steps)
+	if err != nil {
+		return nil, 0, s.fail(err)
+	}
+	if err := s.closeEcho(); err != nil {
+		return nil, 0, s.fail(err)
+	}
+	if len(s.output) > len(want) {
+		return nil, 0, s.fail(badOutput("interaction lists %d output steps, fewer than the %d streamed", len(want), len(s.output)))
+	}
+	for index, step := range s.output {
+		if !sameItem(step.item, want[index]) {
+			return nil, 0, s.fail(badOutput("output item %d of the interaction differs from the item streamed", index))
+		}
+	}
+	if err := s.fail(allow(want)); err != nil {
+		return nil, 0, err
+	}
+	for position := len(steps) - len(want) + len(s.output); position < len(steps); position++ {
+		step, err := newStreamStep(position, steps[position])
+		if err != nil {
+			return nil, 0, s.fail(err)
+		}
+		step.stopped = true
+		if err := s.fail(s.publish(step)); err != nil {
+			return nil, 0, err
+		}
+	}
+	items, calls = s.items()
 	return items, calls, nil
+}
+
+// sameItem reports whether a streamed item and the item of the final steps are the same
+// output: equal in every field, the arguments of a call by JSON value (numbers exactly,
+// no duplicate names, see decodeOutputStep) rather than by text.
+func sameItem(streamed, final OutputItem) bool {
+	if streamed.Type != itemFunctionCall || final.Type != itemFunctionCall {
+		return reflect.DeepEqual(streamed, final)
+	}
+	got, ok := decodeValue([]byte(streamed.Arguments))
+	want, ok2 := decodeValue([]byte(final.Arguments))
+	if !ok || !ok2 || !equalValue(got, want) {
+		return false
+	}
+	streamed.Arguments = final.Arguments
+	return reflect.DeepEqual(streamed, final)
 }
