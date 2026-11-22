@@ -12,8 +12,10 @@ import (
 
 // OutputError is an interaction the adapter cannot turn into a Responses result without
 // losing or inventing part of it: a malformed or unsupported step, an ambiguous echo of the
-// request input, a repeated call id, or a status that is not a final one. Messages name the
-// step position, types and ids, never text, arguments or signatures.
+// request input, a repeated call id, or a status that is not a final one. Messages, which a
+// failure repeats, name the step position and the adapter's own types and field names,
+// never an upstream value: no id, name, type or status as received, text, arguments or
+// signature.
 type OutputError struct {
 	Message string
 }
@@ -162,23 +164,23 @@ func decodeOutputStep(position string, raw json.RawMessage) (Step, error) {
 			return Step{}, badOutput("%s: function_call needs a string id", position)
 		}
 		if step.Name, err = stringField(fields, "name"); err != nil || step.Name == "" {
-			return Step{}, badOutput("%s: function_call %s needs a string name", position, quoted(step.ID))
+			return Step{}, badOutput("%s: function_call needs a string name", position)
 		}
 		arguments := bytes.TrimSpace(fields["arguments"])
 		if len(arguments) == 0 || arguments[0] != '{' {
-			return Step{}, badOutput("%s: function_call %s needs an arguments object", position, quoted(step.ID))
+			return Step{}, badOutput("%s: function_call needs an arguments object", position)
 		}
 		// A repeated name at any depth would leave the value to whichever parser reads it.
 		if !uniqueFields(arguments) {
-			return Step{}, badOutput("%s: function_call %s arguments are not a valid JSON object without duplicate fields", position, quoted(step.ID))
+			return Step{}, badOutput("%s: function_call arguments are not a valid JSON object without duplicate fields", position)
 		}
 		if step.Arguments, err = compactJSON(arguments); err != nil {
-			return Step{}, badOutput("%s: function_call %s arguments are not valid JSON", position, quoted(step.ID))
+			return Step{}, badOutput("%s: function_call arguments are not valid JSON", position)
 		}
 	case stepUserInput, stepFunctionResult:
 		return Step{}, badOutput("%s is a %s step, which is input, not model output", position, stepType)
 	default:
-		return Step{}, badOutput("%s: step type %s is not supported", position, quoted(stepType))
+		return Step{}, badOutput("%s: step type is not supported", position)
 	}
 	return step, nil
 }
@@ -259,7 +261,7 @@ func textContent(param string, raw json.RawMessage) ([]Content, error) {
 		}
 		contentType, err := stringField(fields, "type")
 		if err != nil || contentType != "text" {
-			return nil, badOutput("%s: content type %s is not supported", blockParam, quoted(contentType))
+			return nil, badOutput("%s: content type is not supported", blockParam)
 		}
 		var text string
 		if isAbsent(fields["text"]) || json.Unmarshal(fields["text"], &text) != nil {
@@ -458,7 +460,7 @@ func convertOutput(responseID string, sent []Step, steps []json.RawMessage) (ite
 		}
 		if step.Type == stepFunctionCall {
 			if seen[step.ID] {
-				return nil, 0, badOutput("steps[%d]: function_call id %s is not unique", position, quoted(step.ID))
+				return nil, 0, badOutput("steps[%d]: function_call id is not unique", position)
 			}
 			seen[step.ID] = true
 			calls++

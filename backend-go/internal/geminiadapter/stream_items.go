@@ -191,14 +191,14 @@ func newStreamStep(index int, raw json.RawMessage) (*streamStep, error) {
 			return nil, badOutput("%s: function_call needs a string id", position)
 		}
 		if step.name, err = stringField(fields, "name"); err != nil || step.name == "" {
-			return nil, badOutput("%s: function_call %s needs a string name", position, quoted(step.callID))
+			return nil, badOutput("%s: function_call needs a string name", position)
 		}
 		if !isAbsent(fields["arguments"]) {
 			step.arguments = bytes.TrimSpace(fields["arguments"])
 		}
 	case stepUserInput, stepFunctionResult:
 	default:
-		return nil, badOutput("%s: step type %s is not supported", position, quoted(kind))
+		return nil, badOutput("%s: step type is not supported", position)
 	}
 	return step, nil
 }
@@ -313,7 +313,7 @@ func (s *streamItems) delta(fields map[string]json.RawMessage) error {
 		return s.fail(badOutput("step index %d: step.delta has no delta type", index))
 	}
 	if !deltaFits(kind, step.kind) {
-		return s.fail(badOutput("step index %d: a %s delta does not belong to a %s step", index, quoted(kind), step.kind))
+		return s.fail(badOutput("step index %d: the delta type does not belong to a %s step", index, step.kind))
 	}
 	return s.fail(s.applyDelta(step, kind, delta))
 }
@@ -563,7 +563,7 @@ func (s *streamItems) publish(step *streamStep) error {
 	case stepFunctionCall:
 		itemType = itemFunctionCall
 		if s.callIDs[step.callID] {
-			return badOutput("step index %d: function_call id %s is not unique", step.index, quoted(step.callID))
+			return badOutput("step index %d: function_call id is not unique", step.index)
 		}
 		s.callIDs[step.callID] = true
 	default:
@@ -654,8 +654,8 @@ func (step *streamStep) final() (json.RawMessage, error) {
 			fragments := json.RawMessage(step.fragments.String())
 			if !json.Valid(fragments) {
 				// The step object made with them would not be JSON either.
-				return nil, badOutput("step index %d: function_call %s arguments are not a valid JSON object without duplicate fields",
-					step.index, quoted(step.callID))
+				return nil, badOutput("step index %d: function_call arguments are not a valid JSON object without duplicate fields",
+					step.index)
 			}
 			if err := sameArguments(step.index, step.arguments, fragments); err != nil {
 				return nil, err

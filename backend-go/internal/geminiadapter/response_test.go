@@ -148,8 +148,8 @@ func TestConvertInteractionSkipsEchoedHistory(t *testing.T) {
 
 func TestConvertInteractionRefusesMalformedOutput(t *testing.T) {
 	cases := map[string][2]string{
-		"repeated call id":        {`[{"type":"function_call","id":"c","name":"get_weather","arguments":{}},{"type":"function_call","id":"c","name":"get_time","arguments":{}}]`, "steps[1]: function_call id \"c\" is not unique"},
-		"call id from history":    {`[{"type":"function_call","id":"old","name":"get_weather","arguments":{}}]`, "steps[0]: function_call id \"old\" is not unique"},
+		"repeated call id":        {`[{"type":"function_call","id":"c","name":"get_weather","arguments":{}},{"type":"function_call","id":"c","name":"get_time","arguments":{}}]`, "steps[1]: function_call id is not unique"},
+		"call id from history":    {`[{"type":"function_call","id":"old","name":"get_weather","arguments":{}}]`, "steps[0]: function_call id is not unique"},
 		"call without id":         {`[{"type":"function_call","name":"get_weather","arguments":{}}]`, "needs a string id"},
 		"call without name":       {`[{"type":"function_call","id":"c","arguments":{}}]`, "needs a string name"},
 		"call without arguments":  {`[{"type":"function_call","id":"c","name":"get_weather"}]`, "needs an arguments object"},
@@ -159,9 +159,9 @@ func TestConvertInteractionRefusesMalformedOutput(t *testing.T) {
 		"nested duplicate":        {`[{"type":"function_call","id":"c","name":"get_weather","arguments":{"a":{"b":{"secret":1,"secret":2}}}}]`, "without duplicate fields"},
 		"duplicate in array":      {`[{"type":"function_call","id":"c","name":"get_weather","arguments":{"a":[1,{"secret":1,"secret":2}]}}]`, "without duplicate fields"},
 		"duplicate field":         {`[{"type":"function_call","id":"c","id":"d","name":"get_weather","arguments":{}}]`, "steps[0] is not a valid step object"},
-		"hosted tool step":        {`[{"type":"google_search_call","id":"g"}]`, "step type \"google_search_call\" is not supported"},
+		"hosted tool step":        {`[{"type":"google_search_call","id":"g"}]`, "steps[0]: step type is not supported"},
 		"missing type":            {`[{"content":[]}]`, "has no step type"},
-		"image output":            {`[{"type":"model_output","content":[{"type":"image","data":"AAAA","mime_type":"image/png"}]}]`, "steps[0].content[0]: content type \"image\" is not supported"},
+		"image output":            {`[{"type":"model_output","content":[{"type":"image","data":"AAAA","mime_type":"image/png"}]}]`, "steps[0].content[0]: content type is not supported"},
 		"text without text":       {`[{"type":"model_output","content":[{"type":"text"}]}]`, "needs a string text"},
 		"image summary":           {`[{"type":"thought","signature":"secret-sig","summary":[{"type":"image","uri":"https://x"}]}]`, "steps[0].summary[0]: content type"},
 		"numeric signature":       {`[{"type":"thought","signature":5}]`, "signature is not a string"},
@@ -529,6 +529,30 @@ func TestConvertInteractionMatchesFieldNamesExactly(t *testing.T) {
 	}
 	if err := convertRefused(t, firstTurn(t), `{"id":"i","status":"completed","steps":[],"usage":{"total_tokens":5,"total_tokens":9}}`); !strings.Contains(err.Message, "usage is not") {
 		t.Errorf("duplicate usage count: %s", err.Message)
+	}
+}
+
+// A diagnostic field that contains the key, however often and wherever, even past the cut,
+// is replaced whole; clean fields next to it keep their detail, an empty key withholds
+// nothing, and input too long is still told from the field as received.
+func TestInteractionFailureWithholdsKeyFields(t *testing.T) {
+	const key = "AIzaSyntheticKey0123456789"
+	diagnostics := []InteractionError{
+		{Code: "PERMISSION_DENIED", Message: strings.Repeat("key "+key+" ", 200)},
+		{Code: "x/" + key, Message: "clean companion"},
+		{Code: "late", Message: strings.Repeat("a", 2*maxDiagnosticBytes) + key},
+	}
+	got := interactionFailure("interaction_failed", "failed", diagnostics, key).Message
+	want := "failed: PERMISSION_DENIED " + withheldKey + "; " + withheldKey + " clean companion; late " + withheldKey
+	if got != want {
+		t.Errorf("message %q, want %q", got, want)
+	}
+	if got := interactionFailure("c", "m", diagnostics[1:2], "").Message; got != "m: x/"+key+" clean companion" {
+		t.Errorf("empty key: %q", got)
+	}
+	overflow := []InteractionError{{Message: "The input token count (5) exceeds the maximum number of tokens allowed (4) for " + key + "."}}
+	if failure, _ := failureFor(interactionFailed, overflow, key); failure.Code != codeContextOverflow || failure.Message != inputTooLongMessage+": "+withheldKey {
+		t.Errorf("overflow: %+v", failure)
 	}
 }
 

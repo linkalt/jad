@@ -62,8 +62,8 @@ func newStreamDriver(request *Request, config *Config, w http.ResponseWriter, no
 	return &streamDriver{request: request, config: config, now: now, out: newSSEWriter(w)}
 }
 
-// Stream failure codes the adapter itself sets. The messages never repeat upstream text
-// beyond the provider's bounded diagnostics.
+// Stream failure codes the adapter itself sets. The messages never repeat upstream values
+// beyond the provider's bounded diagnostics (see interactionFailure).
 const (
 	codeInvalidStream    = "upstream_invalid_stream"
 	codeEventTooLarge    = "upstream_event_too_large"
@@ -215,7 +215,7 @@ func (d *streamDriver) handle(data []byte) (done bool, failure *ResponseError) {
 		return false, invalidStream(badOutput("an upstream event has no event_type"))
 	}
 	if kind != "interaction.created" && kind != "error" && d.response == nil {
-		return false, invalidStream(badOutput("%s came before interaction.created", quoted(kind)))
+		return false, invalidStream(badOutput("an upstream event came before interaction.created"))
 	}
 	switch kind {
 	case "interaction.created":
@@ -237,7 +237,7 @@ func (d *streamDriver) handle(data []byte) (done bool, failure *ResponseError) {
 	case "error":
 		return false, d.providerError(fields)
 	default:
-		err = badOutput("upstream event type %s is not supported", quoted(kind))
+		err = badOutput("an upstream event type is not supported")
 	}
 	if err != nil {
 		return false, d.streamFailure(err)
@@ -375,7 +375,7 @@ func (d *streamDriver) completed(fields map[string]json.RawMessage) (done bool, 
 	if failure, final := failureFor(interaction.Status, interaction.Errors, d.request.apiKey); failure != nil {
 		return false, failure
 	} else if !final {
-		return false, invalidStream(badOutput("interaction status %s is not a final status", quoted(interaction.Status)))
+		return false, invalidStream(badOutput("interaction.completed has a status that is not a final status"))
 	}
 	if interaction.StepsInvalid {
 		// Only a missing steps field leaves the output to what was streamed.

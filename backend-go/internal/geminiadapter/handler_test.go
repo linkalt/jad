@@ -715,15 +715,16 @@ func TestHandlerCallErrorText(t *testing.T) {
 }
 
 // The caller's key, when a gateway quotes it back in its diagnostics, is withheld from
-// every translated failure, before the excerpt is cut; overflow is still told from the
-// diagnostics as received.
+// every translated failure: a diagnostic field that contains it is replaced whole, even
+// when the key lies past the excerpt's cut; overflow is still told from the diagnostics as
+// received.
 func TestHandlerWithholdsAPIKey(t *testing.T) {
 	const key = "AIzaSyntheticKey0123456789"
 	quoting := func(message string) string { return strings.ReplaceAll(message, "KEY", key) }
 	diagnostic := func(code, message string) string {
 		return fmt.Sprintf(`{"code":%q,"message":%q}`, quoting(code), quoting(message))
 	}
-	// The key straddles the excerpt's cut, so a cut before withholding would repeat a part.
+	// The key straddles the excerpt's cut, so cutting the field would repeat a part.
 	straddling := strings.Repeat("y", maxDiagnosticBytes-len("x ")-len("...")-10) + "KEY"
 	overflow := "The input token count (2000000) exceeds the maximum number of tokens allowed (1048576) for KEY."
 	failedInteraction := func(errors string) string {
@@ -753,19 +754,8 @@ func TestHandlerWithholdsAPIKey(t *testing.T) {
 		upstream := newFakeGemini(t, answerWith(test.status, test.contentType, test.body, nil))
 		recorder := serveRequest(context.Background(), newTestHandler(t, `{}`, upstream.URL, nil), http.MethodPost, "/v1/responses",
 			test.request, map[string]string{"Authorization": "Bearer " + key})
-		var code, message string
-		if strings.HasPrefix(recorder.Header().Get("Content-Type"), "text/event-stream") {
-			terminals := parseDownstream(t, recorder.Body.String()).terminals()
-			if len(terminals) != 1 || terminals[0].kind != "response.failed" {
-				t.Fatalf("%s: terminals %v", test.name, terminals)
-			}
-			failure := terminals[0].fields["response"].(map[string]any)["error"].(map[string]any)
-			code, message = failure["code"].(string), failure["message"].(string)
-		} else {
-			code, _, message = errorOf(t, recorder)
-		}
-		// A cut excerpt may end inside withheldKey; its start is always there.
-		if code != test.wantCode || !strings.Contains(message, withheldKey[:4]) {
+		code, message := failureOf(t, test.name, recorder)
+		if code != test.wantCode || !strings.Contains(message, withheldKey) {
 			t.Errorf("%s: %s %q", test.name, code, message)
 		}
 		if strings.Contains(recorder.Body.String(), key[:4]) {
@@ -773,6 +763,81 @@ func TestHandlerWithholdsAPIKey(t *testing.T) {
 		}
 		if calls := upstream.calls(); len(calls) != 1 || calls[0].Header.Get("x-goog-api-key") != key {
 			t.Errorf("%s: the key was not sent upstream", test.name)
+		}
+	}
+}
+
+// failureOf is the code and message of a failed answer: the JSON error, or the error of the
+// one response.failed of a stream.
+func failureOf(t *testing.T, name string, recorder *httptest.ResponseRecorder) (code, message string) {
+	t.Helper()
+	if !strings.HasPrefix(recorder.Header().Get("Content-Type"), "text/event-stream") {
+		code, _, message = errorOf(t, recorder)
+		return code, message
+	}
+	terminals := parseDownstream(t, recorder.Body.String()).terminals()
+	if len(terminals) != 1 || terminals[0].kind != "response.failed" {
+		t.Fatalf("%s: terminals %v", name, terminals)
+	}
+	failure := terminals[0].fields["response"].(map[string]any)["error"].(map[string]any)
+	return failure["code"].(string), failure["message"].(string)
+}
+
+// Output the adapter cannot translate fails with the structural reason only: a wire value,
+// here the caller's key in an id, a name, a type or a status, is never repeated by the
+// failure, in a JSON answer, before interaction.created or after output. Only an item the
+// stream already sent as it was (streamed) carries it.
+func TestHandlerInvalidOutputRepeatsNoWireValue(t *testing.T) {
+	const key = "AIzaSyntheticKey0123456789"
+	interaction := func(status, steps string) string {
+		return `{"id":"int_1","status":"` + status + `","steps":[` + steps + `]}`
+	}
+	call := func(id, name string) string {
+		return `{"type":"function_call","id":"` + id + `","name":"` + name + `","arguments":{}}`
+	}
+	streamed := map[string]bool{"function not offered in stream": true}
+	for _, test := range []struct {
+		name, request, contentType, body string
+		wantStatus                       int
+		wantCode, wantMessage            string
+	}{
+		{"JSON status", jsonRequest, "application/json", interaction(key, ""), 502, "upstream_invalid_body", "interaction status is not a final status"},
+		{"JSON step type", jsonRequest, "application/json", interaction("completed", `{"type":"`+key+`"}`), 502, "upstream_invalid_body", "steps[0]: step type is not supported"},
+		{"JSON content type", jsonRequest, "application/json", interaction("completed", `{"type":"model_output","content":[{"type":"`+key+`"}]}`),
+			502, "upstream_invalid_body", "steps[0].content[0]: content type is not supported"},
+		{"JSON repeated call id", jsonRequest, "application/json", interaction("completed", call(key, "f")+","+call(key, "g")),
+			502, "upstream_invalid_body", "steps[1]: function_call id is not unique"},
+		{"JSON call without arguments", jsonRequest, "application/json", interaction("completed", `{"type":"function_call","id":"`+key+`","name":"f"}`),
+			502, "upstream_invalid_body", "steps[0]: function_call needs an arguments object"},
+		{"JSON function not offered", jsonRequest, "application/json", interaction("completed", call("c", key)),
+			502, "upstream_invalid_body", "output item 0: function_call names a function, which the request does not offer"},
+		{"event before created", streamRequest, "text/event-stream", frames(`{"event_type":"` + key + `"}`),
+			502, codeInvalidStream, "an upstream event came before interaction.created"},
+		{"event type after output", streamRequest, "text/event-stream",
+			frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a"), `{"event_type":"`+key+`"}`),
+			200, codeInvalidStream, "an upstream event type is not supported"},
+		{"step type after output", streamRequest, "text/event-stream",
+			frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a"), startEvent(1, `{"type":"`+key+`"}`)),
+			200, codeInvalidStream, "step index 1: step type is not supported"},
+		{"delta type after output", streamRequest, "text/event-stream",
+			frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a"), deltaEvent(0, `{"type":"`+key+`"}`)),
+			200, codeInvalidStream, "step index 0: the delta type does not belong to a model_output step"},
+		{"completed status after output", streamRequest, "text/event-stream",
+			frames(createdEvent, startEvent(0, `{"type":"model_output"}`), textDelta(0, "a"), completedEvent(interaction(key, ""))),
+			200, codeInvalidStream, "interaction.completed has a status that is not a final status"},
+		{"function not offered in stream", streamRequest, "text/event-stream",
+			frames(createdEvent, startEvent(0, call("c", key)), stopEvent(0), completedEvent(`{"id":"int_1","status":"completed"}`)),
+			200, codeInvalidStream, "output item 0: function_call names a function, which the request does not offer"},
+	} {
+		upstream := newFakeGemini(t, answerWith(200, test.contentType, test.body, nil))
+		recorder := serveRequest(context.Background(), newTestHandler(t, `{}`, upstream.URL, nil), http.MethodPost, "/v1/responses",
+			test.request, map[string]string{"Authorization": "Bearer " + key})
+		code, message := failureOf(t, test.name, recorder)
+		if recorder.Code != test.wantStatus || code != test.wantCode || !strings.HasSuffix(message, ": "+test.wantMessage) {
+			t.Errorf("%s: %d %s %q, want %q", test.name, recorder.Code, code, message, test.wantMessage)
+		}
+		if strings.Contains(message, key[:4]) || !streamed[test.name] && strings.Contains(recorder.Body.String(), key[:4]) {
+			t.Errorf("%s: the answer repeats a wire value: %s", test.name, recorder.Body.String())
 		}
 	}
 }

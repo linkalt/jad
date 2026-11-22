@@ -125,14 +125,14 @@ func ConvertInteraction(request *Request, body []byte, now time.Time) (*Response
 		response.Status, response.Error = statusFailed, failure
 		return response, nil
 	} else if !final {
-		return nil, badOutput("interaction status %s is not a final status", quoted(interaction.Status))
+		return nil, badOutput("interaction status is not a final status")
 	}
 	if interaction.StepsInvalid {
-		return nil, badOutput("interaction with status %s has steps that are not a list", quoted(interaction.Status))
+		return nil, badOutput("interaction has steps that are not a list")
 	}
 	if interaction.Steps == nil {
 		// Without steps the output is unknown; an empty output would pass for an empty answer.
-		return nil, badOutput("interaction with status %s has no steps", quoted(interaction.Status))
+		return nil, badOutput("interaction has no steps")
 	}
 	items, calls, err := convertOutput(response.ID, request.Steps, interaction.Steps)
 	if err != nil {
@@ -200,8 +200,7 @@ func decodeInteraction(body []byte) (*Interaction, error) {
 func checkCalls(items []OutputItem, allowed []string) error {
 	for index, item := range items {
 		if item.Type == itemFunctionCall && !slices.Contains(allowed, item.Name) {
-			return badOutput("output item %d: function_call %s names %s, which the request does not offer",
-				index, quoted(item.CallID), quoted(item.Name))
+			return badOutput("output item %d: function_call names a function, which the request does not offer", index)
 		}
 	}
 	return nil
@@ -292,15 +291,15 @@ func isInputTooLong(diagnostics []InteractionError) bool {
 // interactionFailure is a failed response's error: code and a message that adds an
 // excerpt of the interaction's own diagnostics, if any, at most maxDiagnosticBytes of them
 // in all. A cut excerpt ends with "..." and diagnostics after the cut are left out; no
-// diagnostic is copied whole before it is cut. Every occurrence of apiKey (the caller's
-// key, which a gateway may quote back) is replaced before anything is cut, so no part of
-// it is repeated; classification, such as isInputTooLong, reads the diagnostics as
-// received.
+// diagnostic is copied whole before it is cut. A code or message that contains apiKey (the
+// caller's key, which a gateway may quote back) anywhere is replaced whole by withheldKey,
+// so no part of the key is repeated; classification, such as isInputTooLong, reads the
+// diagnostics as received.
 func interactionFailure(code, message string, errors []InteractionError, apiKey string) *ResponseError {
 	excerpt := ""
 	for _, diagnostic := range errors {
-		detail := strings.TrimSpace(utf8Prefix(strings.TrimSpace(withheld(diagnostic.Message, apiKey)), maxDiagnosticBytes+1))
-		if codeText := strings.TrimSpace(utf8Prefix(withheld(diagnostic.Code, apiKey), maxDiagnosticBytes+1)); codeText != "" {
+		detail := diagnosticExcerpt(diagnostic.Message, apiKey)
+		if codeText := diagnosticExcerpt(diagnostic.Code, apiKey); codeText != "" {
 			detail = strings.TrimSpace(codeText + " " + detail)
 		}
 		if detail == "" {
@@ -321,16 +320,18 @@ func interactionFailure(code, message string, errors []InteractionError, apiKey 
 	return &ResponseError{Code: code, Message: message}
 }
 
-// withheldKey replaces the caller's API key in the provider text a failure repeats.
+// withheldKey stands for a provider diagnostic field that contains the caller's API key.
 const withheldKey = "[api key withheld]"
 
-// withheld is text with every occurrence of apiKey replaced by withheldKey; text as it is
-// when apiKey is empty.
-func withheld(text, apiKey string) string {
-	if apiKey == "" {
-		return text
+// diagnosticExcerpt is the part of one provider diagnostic field a failure may repeat:
+// withheldKey when the field contains apiKey (a nonempty key) anywhere, else its trimmed
+// UTF-8 prefix of at most maxDiagnosticBytes+1 bytes, which interactionFailure then cuts.
+// It reads text without copying it.
+func diagnosticExcerpt(text, apiKey string) string {
+	if apiKey != "" && strings.Contains(text, apiKey) {
+		return withheldKey
 	}
-	return strings.ReplaceAll(text, apiKey, withheldKey)
+	return strings.TrimSpace(utf8Prefix(strings.TrimSpace(text), maxDiagnosticBytes+1))
 }
 
 // utf8Prefix is the longest prefix of text of at most limit bytes that does not cut a
