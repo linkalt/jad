@@ -93,6 +93,10 @@ type Layout struct {
 	// workspace unless the session or the profile sets its own; nil when absent (workspace
 	// layout, design §30.4).
 	RemoteKeys *[]string
+	// GlobalAccess and Access are the access of global.json and of workspace.json: "" when the
+	// file does not set it (EffectiveAccess, design §30, T-071).
+	GlobalAccess string
+	Access       string
 
 	// scope and scopeUsers are set by ScopedCatalogLayout for the catalog routes only.
 	scope      catalogScope
@@ -138,6 +142,9 @@ type layoutSessionFile struct {
 	// RemoteKeys are the remote keys this session's profiles may use (workspace layout; nil
 	// when absent: the workspace's apply, an empty list: none).
 	RemoteKeys *[]string `json:"remote_keys"`
+	// Access is the level of reach this session allows (access_policy.go). Raw so that null and
+	// an empty string are refused and not read as absent.
+	Access json.RawMessage `json:"access"`
 }
 
 // defaultProfile is the profile a request that names none uses: the first profile in
@@ -188,6 +195,9 @@ type layoutProfileFile struct {
 	// RemoteKeys are the remote keys of this profile (workspace layout), replacing the session's
 	// and the workspace's; nil when absent. A profile cannot change it itself.
 	RemoteKeys *[]string `json:"remote_keys"`
+	// Access is the level of reach this profile allows (access_policy.go); a profile cannot change
+	// it itself. Raw so that null and an empty string are refused and not read as absent.
+	Access json.RawMessage `json:"access"`
 }
 
 // toolsetRefs is the toolset key of a profile: one "<category>/<name>" string or an

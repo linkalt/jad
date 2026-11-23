@@ -65,6 +65,9 @@ func checkProfileWith(path string, profile layoutProfileFile, allModels *catalog
 // a mistake in any profile of the session's scope is reported when the session loads and
 // not when someone switches to it. It does not read the prompt documents or the toolset.
 func checkUnselectedProfile(path string, profile layoutProfileFile) error {
+	if _, err := readAccessLevel(profile.Access, path+": "+accessKey); err != nil {
+		return err
+	}
 	if profile.Instructions != nil {
 		if _, ok := nonEmptyJSONString(profile.Instructions); !ok {
 			return configError("%s: instructions must be a non-empty string", path)

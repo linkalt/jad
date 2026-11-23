@@ -10,6 +10,11 @@ import (
 type ProfileInfo struct {
 	ActiveProfile string
 	Profiles      []string
+	// SessionAccess is the effective access of the session itself (no profile layer), and
+	// ProfileAccess the effective access of each usable profile in Profiles, by ID (design §30,
+	// T-071). Both come from the files ReadLayoutProfileInfo reads anyway.
+	SessionAccess ResolvedAccess
+	ProfileAccess map[string]ResolvedAccess
 }
 
 // ModelDefaultUpdate is the persisted model selection for one path profile.

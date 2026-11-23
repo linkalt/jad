@@ -81,6 +81,9 @@ func checkSelfEditPolicy(level string, current, candidate []byte, place selfEdit
 			}
 			continue
 		}
+		if key == accessKey {
+			return nil, &ClientError{Message: "access may not be changed by the profile itself: the level of reach a profile allows is set in global.json, workspace.json, the session file or the profile file by their owner, at every profile_self_edit level"}
+		}
 		if !slices.Contains(selfEditTopKeys, key) {
 			return nil, &ClientError{Message: fmt.Sprintf("%s is not a key of a profile file", key)}
 		}

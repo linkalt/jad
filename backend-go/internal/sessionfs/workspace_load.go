@@ -27,8 +27,8 @@ const (
 )
 
 var (
-	globalSettingKeys    = []string{"schema_version", "server", "cli", "workspaces", "catalogs", "defaults", "libraries", profileSelfEditKey, profileMessageKey}
-	workspaceSettingKeys = []string{"schema_version", "id", "label", "defaults", "libraries", profileSelfEditKey, profileMessageKey, remoteKeysKey}
+	globalSettingKeys    = []string{"schema_version", "server", "cli", "workspaces", "catalogs", "defaults", "libraries", profileSelfEditKey, profileMessageKey, accessKey}
+	workspaceSettingKeys = []string{"schema_version", "id", "label", "defaults", "libraries", profileSelfEditKey, profileMessageKey, remoteKeysKey, accessKey}
 	workspaceEntryKeys   = []string{"id", "label", "path"}
 	// globalCatalogKeys are the catalogs global.json may move; profiles and state belong to
 	// each workspace and have fixed folders there.
@@ -196,6 +196,9 @@ func loadWorkspaces(cwd, configuredGlobal string, env map[string]string) (Config
 		return Config{}, err
 	}
 	if base.ProfileSelfEdit, err = readProfileSelfEdit(setting, where); err != nil {
+		return Config{}, err
+	}
+	if base.GlobalAccess, err = readSettingAccess(setting, where); err != nil {
 		return Config{}, err
 	}
 
@@ -589,6 +592,9 @@ func (spec workspaceSpec) layout(base Layout, globalDefaults map[string]json.Raw
 	layout.Listed = spec.listed
 	layout.MessageDeny, layout.MessageAllowReset = messageDeny, messageAllowReset
 	if layout.RemoteKeys, err = readRemoteKeyNames(spec.setting[remoteKeysKey], where+": "+remoteKeysKey); err != nil {
+		return nil, err
+	}
+	if layout.Access, err = readSettingAccess(spec.setting, where); err != nil {
 		return nil, err
 	}
 	builtIn := map[string]json.RawMessage{"cwd": mustJSON(spec.dir)}

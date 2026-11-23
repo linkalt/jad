@@ -5,6 +5,10 @@
   "description": "<root>/<session id>.json; the file name without .json is the session id. A session is a working context: a cwd, the part of the catalogs it may use, and the active profile. It holds no model, tool or MCP definitions.",
   "type": "object",
   "properties": {
+    "access": {
+      "enum": ["none", "session", "workspace", "local", "open"],
+      "description": "Level of reach a target allows, nearest level wins: profile file, session file, workspace.json, global.json, then local. none: only the target itself; session: the other profiles of the same session; workspace: any session of the same workspace; local (the default): any listed workspace of this JAD process; open: everyone, a remote caller (authenticated by remote_api.tokens_file) included. This session."
+    },
     "remote_keys": {
       "type": "array",
       "uniqueItems": true,

@@ -23,7 +23,23 @@ func ReadLayoutProfileInfo(location Location) (ProfileInfo, error) {
 	if err != nil {
 		return ProfileInfo{}, err
 	}
-	return ProfileInfo{ActiveProfile: session.defaultProfile(judged.usable), Profiles: judged.usable.IDs()}, nil
+	// checkAccess ran in readLayoutSession and judgeScope left out a profile whose access is
+	// invalid, so these reads cannot fail; the error is returned all the same.
+	sessionLevel, err := readAccessLevel(session.Access, location.SettingFile()+": "+accessKey)
+	if err != nil {
+		return ProfileInfo{}, err
+	}
+	usable := judged.usable.IDs()
+	info := ProfileInfo{ActiveProfile: session.defaultProfile(judged.usable), Profiles: usable, ProfileAccess: make(map[string]ResolvedAccess, len(usable))}
+	info.SessionAccess = EffectiveAccess(layout.GlobalAccess, layout.Access, sessionLevel, "")
+	for _, id := range usable {
+		profileLevel, err := readAccessLevel(judged.verdicts[id].file.Access, id+": "+accessKey)
+		if err != nil {
+			return ProfileInfo{}, err
+		}
+		info.ProfileAccess[id] = EffectiveAccess(layout.GlobalAccess, layout.Access, sessionLevel, profileLevel)
+	}
+	return info, nil
 }
 
 func readLayoutSession(location Location) (layoutSessionFile, error) {
@@ -32,6 +48,9 @@ func readLayoutSession(location Location) (layoutSessionFile, error) {
 		return layoutSessionFile{}, err
 	}
 	if err := session.refuseModelDefaults(location.SettingFile()); err != nil {
+		return layoutSessionFile{}, err
+	}
+	if err := session.checkAccess(location.SettingFile()); err != nil {
 		return layoutSessionFile{}, err
 	}
 	return session, nil

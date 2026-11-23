@@ -81,6 +81,9 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 	if _, err := checkRemoteKeyNames(session.RemoteKeys, sessionPath+": "+remoteKeysKey); err != nil {
 		return SessionConfig{}, err
 	}
+	if err := session.checkAccess(sessionPath); err != nil {
+		return SessionConfig{}, err
+	}
 	if err := checkLayoutSettings(session.Settings, sessionPath+": settings"); err != nil {
 		return SessionConfig{}, err
 	}

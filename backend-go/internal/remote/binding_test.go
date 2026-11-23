@@ -269,3 +269,40 @@ func TestEntryPointsAtTheServerItself(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBindingAccess(t *testing.T) {
+	for name, c := range map[string]struct {
+		extra string
+		want  string
+		local bool
+	}{
+		"absent": {"", AccessOpen, true},
+		"open":   {`,"access":"open"`, AccessOpen, true},
+		"none":   {`,"access":"none"`, AccessNone, false},
+	} {
+		entry, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", c.extra))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if entry.Access != c.want || entry.AllowsLocalAccess() != c.local {
+			t.Errorf("%s: access %q allows %v, want %q %v", name, entry.Access, entry.AllowsLocalAccess(), c.want, c.local)
+		}
+	}
+	for name, extra := range map[string]string{
+		"null":    `,"access":null`,
+		"empty":   `,"access":""`,
+		"unknown": `,"access":"local"`,
+		"upper":   `,"access":"Open"`,
+		"bool":    `,"access":true`,
+		"number":  `,"access":1`,
+		"object":  `,"access":{}`,
+	} {
+		_, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", extra))
+		if err == nil || !strings.Contains(err.Error(), "remote.access must be") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if !(Entry{}).AllowsLocalAccess() {
+		t.Error("an Entry with no Access is open")
+	}
+}

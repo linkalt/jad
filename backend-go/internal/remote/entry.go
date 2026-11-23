@@ -35,6 +35,10 @@ const (
 	DefaultLostAfterMs = 60_000
 	MinLostAfterMs     = 1_000
 	MaxLostAfterMs     = 3_600_000
+	// AccessOpen and AccessNone are the values of remote.access in a binding file: whether the
+	// binding may be used by this server's own workspaces, sessions and profiles (T-071).
+	AccessOpen = "open"
+	AccessNone = "none"
 	// MinTokenBytes matches the server's minimum for its API tokens.
 	MinTokenBytes = 32
 	maxTokenFile  = 4096
@@ -71,6 +75,9 @@ type Entry struct {
 	// Workspace is the workspace of the server the binding reaches. A binding is one server and
 	// one workspace: a session is sent as <Workspace>:<session>.
 	Workspace string
+	// Access is remote.access: AccessOpen (the default) lets a session whose remote_keys hold a
+	// key for the binding use it; AccessNone closes the binding on this server for every tool.
+	Access string
 	// KeyFile is the key file (G/auth/keys/<key>.json) the calling session's remote_keys give
 	// this binding, and KeyName its name; both are set by a scoped Directory, never by the
 	// binding file, and are empty for an unkeyed binding.
@@ -98,6 +105,8 @@ type fileRemote struct {
 	LostAfterMs      *int64   `json:"lost_after_ms"`
 	Workspace        string   `json:"workspace"`
 	Profiles         []string `json:"profiles"`
+	// Access is kept raw so that null, "" and a non-string are refused and not read as absent.
+	Access json.RawMessage `json:"access"`
 }
 
 // inlineSecretKeys are keys a remote file must not carry: the message names the allowed sources.
@@ -145,6 +154,11 @@ func ParseBinding(name, path string, data []byte) (Entry, error) {
 		return Entry{}, fmt.Errorf("%s: remote.workspace is required: the id of the workspace on that server this binding reaches (1 to 64 letters, digits, '.', '_' or '-'); a second workspace on the same server is a second binding", path)
 	}
 	entry.Workspace = r.Workspace
+	access, err := readBindingAccess(path, r.Access)
+	if err != nil {
+		return Entry{}, err
+	}
+	entry.Access = access
 	// The credential is the caller's key: nothing in the binding names a token source.
 	for _, glob := range r.Profiles {
 		if strings.TrimSpace(glob) == "" || strings.ContainsAny(glob, "\x00\\[") {
@@ -328,6 +342,22 @@ func (e Entry) PointsAt(listenUnix, host string, port int) bool {
 // Keyed reports whether the entry can authenticate: only when the calling session's remote_keys
 // give the binding a key.
 func (e Entry) Keyed() bool { return e.KeyFile != "" }
+
+// AllowsLocalAccess says remote.access leaves the binding open to this server's own tools: false
+// only for AccessNone. An Entry that did not come from ParseBinding has no Access and is open.
+func (e Entry) AllowsLocalAccess() bool { return e.Access != AccessNone }
+
+// readBindingAccess reads remote.access: AccessOpen when absent, else exactly "open" or "none".
+func readBindingAccess(path string, raw json.RawMessage) (string, error) {
+	if raw == nil {
+		return AccessOpen, nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil || (value != AccessOpen && value != AccessNone) {
+		return "", fmt.Errorf(`%s: remote.access must be "open" (the binding may be used with a key from remote_keys) or "none" (the binding is closed on this server)`, path)
+	}
+	return value, nil
+}
 
 // WireSession is the session as the remote server's routes take it: <workspace>:<session>.
 func (e Entry) WireSession(session string) string {

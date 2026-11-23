@@ -121,6 +121,10 @@
       },
       "additionalProperties": false
     },
+    "access": {
+      "enum": ["none", "session", "workspace", "local", "open"],
+      "description": "Level of reach a target allows, nearest level wins: profile file, session file, workspace.json, global.json, then local. none: only the target itself; session: the other profiles of the same session; workspace: any session of the same workspace; local (the default): any listed workspace of this JAD process; open: everyone, a remote caller (authenticated by remote_api.tokens_file) included. The default of every workspace."
+    },
     "profile_self_edit": {
       "enum": [
         "off",
