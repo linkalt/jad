@@ -1599,7 +1599,7 @@
             },
             "code_context": {
               "type": "object",
-              "description": "Go backend only. Per task, a list of exact source ranges, read(path, start, end), each with a description and the hashes of what was read. read prints a range and saves it (with a description, saves it without printing); get prints each range's current code; find searches the task's saved descriptions and paths. A range whose saved bytes now occur exactly once elsewhere in the file is moved there (relocate); otherwise a range whose lines no longer hold the saved bytes is listed as stale for the caller to re-read and update, never printed as code. The tool never computes a new range from edits. The path rules are its own (read_style): without paths it reaches the workspace only. Needs code_context in tool_definition_paths.",
+              "description": "Go backend only. Per task, a list of exact source ranges, read(path, start, end), each with a description and the hashes of what was read. read prints a range and saves it (with a description, saves it without printing); get prints each range's current code; list shows the saved ranges, filtered by path or description. A range whose saved bytes now occur exactly once elsewhere in the file is moved there (relocate); otherwise a range whose lines no longer hold the saved bytes is listed as stale for the caller to re-read and update, never printed as code. The tool never computes a new range from edits. The path rules are its own (read_style): without paths it reaches the workspace only. Needs code_context in tool_definition_paths.",
               "allOf": [
                 {
                   "$ref": "#/$defs/read_style"
@@ -1616,7 +1616,6 @@
                 "max_storage_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 1048576, "description": "Largest task file; a write that would exceed it is refused."},
                 "relocate": {"type": "boolean", "default": true, "description": "Move a range whose saved bytes are no longer at its lines but occur exactly once elsewhere in the file (as many lines, the same length and SHA-256) to where they are now, and save the move. Off: such a range is stale."},
                 "default_priority": {"type": "integer", "minimum": 1, "maximum": 6, "default": 6, "description": "Priority of a range saved by read without one."},
-                "max_find_results": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 20, "description": "Most entries one find shows; the rest are counted."},
                 "max_scan_tasks": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 200, "description": "Most tasks a call without a task lists, most recently written first."},
                 "max_batch_items": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Most items one read or update call may hold; they are saved in one write."}
               },

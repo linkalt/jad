@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,13 +84,19 @@ func codeContextIDSpans(ids []int64) string {
 }
 
 // codeContextList answers list with a task: one line per entry, by priority, checked
-// against its file, and its description.
+// against its file, and its description. The entries are those ids name (all without) whose
+// path or description holds every filter; ids that name no entry are reported.
 func codeContextList(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	document, err := store.load(call.task)
 	if err != nil {
 		return codeContextStoreFailure(reader.execution.CallID, err)
 	}
-	selected, _ := selectCodeContextEntries(document, codeContextCall{})
+	selected, missing := selectCodeContextEntries(document, call)
+	if len(call.filters) > 0 {
+		selected = slices.DeleteFunc(selected, func(entry codeContextEntry) bool {
+			return !toolSmithMatchesFilters(toolSmithListEntry{name: entry.Path, description: entry.Description}, call.filters)
+		})
+	}
 	checked := checkCodeContextTask(call.task, reader, store, by, document, selected)
 	budget := reader.settings.MaxListBytes
 
@@ -99,6 +106,9 @@ func codeContextList(call codeContextCall, reader codeContextReader, store codeC
 	}
 	if checked.note != "" {
 		v2Out.WriteString(checked.note + "\n")
+	}
+	if len(missing) > 0 {
+		v2Out.WriteString("no entry " + strings.Join(missing, ", ") + "\n")
 	}
 	var v2EntryBuf strings.Builder
 	v2Withheld := 0

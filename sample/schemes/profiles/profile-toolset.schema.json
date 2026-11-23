@@ -162,13 +162,6 @@
                     "boolean"
                   ]
                 },
-                "max_find_results": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
                 "max_list_bytes": {
                   "type": "integer",
                   "minimum": 1,

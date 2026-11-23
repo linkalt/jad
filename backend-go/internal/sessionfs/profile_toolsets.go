@@ -115,7 +115,7 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			append(bashStyleRefused("paths"), refuseKeys(refusedToolCommand, "runners"))...),
 		"tool_smith": ownToolRule([]string{"timeout_ms", "max_bytes", "max_line_chars", "stdin_max_bytes", "strip_ansi", "code_max_bytes", "result_max_bytes", "nested_result_max_bytes", "nested_request_max_bytes", "list_max_results", "list_max_files", "list_header_bytes", "function_max_bytes"},
 			append(bashStyleRefused(), refuseKeys(refusedToolCommand, "interpreter"), refuseKeys(refusedToolLimit, "max_nested_calls", "max_parallel_calls"), refuseKeys(refusedToolReach, "tools"))...),
-		"code_context": ownToolRule([]string{"max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_list_bytes", "default_priority", "max_find_results", "max_batch_items", "relocate"},
+		"code_context": ownToolRule([]string{"max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_list_bytes", "default_priority", "max_batch_items", "relocate"},
 			refuseKeys(refusedToolPath, "storage_dir", "paths"),
 			refuseKeys(refusedToolLimit, "max_entries", "max_storage_bytes", "max_scan_tasks")),
 		"turn_summary": ownToolRule([]string{"default_turns", "max_output_bytes"}, refuseKeys(refusedToolLimit, "max_turns")),

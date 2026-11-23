@@ -26,7 +26,6 @@ func codeContextTestSettings(storage string) sessionfs.NativeCodeContextSettings
 		MaxStorageBytes:     1 << 20,
 		Relocate:            true,
 		DefaultPriority:     6,
-		MaxFindResults:      20,
 		MaxScanTasks:        200,
 		MaxBatchItems:       50,
 	}
@@ -139,12 +138,12 @@ func codeBlock(t *testing.T, output, path string) string {
 func TestCodeContextSaveListAndGetPrintExactCode(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("pkg/a.go", numbered("a", 10))
-	added := f.call(`{"action":"read","task":"T-001","path":"pkg/a.go","start":3,"end":5,"priority":1,"description":"  Builds the matcher.\nThe cap lives here.  "}`)
+	added := f.call(`{"action":"read","task":"T-001","items":[{"path":"pkg/a.go","start":3,"end":5,"description":"  Builds the matcher.\nThe cap lives here.  ","priority":1}]}`)
 	if added != ccV2(1, "saved: #1\n") {
 		t.Fatalf("read with a description = %s", added)
 	}
 	// The same range again is not a second entry.
-	again := f.call(`{"action":"read","task":"T-001","path":"./pkg/a.go","start":3,"end":5}`)
+	again := f.call(`{"action":"read","task":"T-001","items":[{"path":"./pkg/a.go","start":3,"end":5}]}`)
 	if !strings.HasPrefix(again, "{\"gen\":1}\nalready #1\n=== pkg/a.go lines 3-5 ===\n#1 p1 lines 3-5  Builds the matcher.\n  The cap lives here.\n") || codeBlock(t, again, "pkg/a.go") != "a3\na4\na5\n" {
 		t.Fatalf("read of a saved range = %s", again)
 	}
@@ -170,7 +169,7 @@ func TestCodeContextEntryIsStaleOnlyWhenItsLinesChange(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	original := numbered("b", 10)
 	f.write("b.go", original)
-	f.call(`{"action":"read","task":"T-002","path":"b.go","start":4,"end":6,"priority":1,"description":"the target"}`)
+	f.call(`{"action":"read","task":"T-002","items":[{"path":"b.go","start":4,"end":6,"description":"the target","priority":1}]}`)
 
 	// A change below the range leaves its lines as saved: still current.
 	f.write("b.go", strings.Replace(original, "b9\n", "b9 changed\n", 1))
@@ -202,7 +201,7 @@ func TestCodeContextEntryIsStaleOnlyWhenItsLinesChange(t *testing.T) {
 	}
 
 	// The caller re-reads and updates the range; the id is kept.
-	updated := f.call(`{"action":"update","task":"T-002","id":1,"start":6,"end":8}`)
+	updated := f.call(`{"action":"update","task":"T-002","items":[{"id":1,"start":6,"end":8}]}`)
 	if updated != ccV2(3, "saved: #1\n") {
 		t.Fatalf("update = %s", updated)
 	}
@@ -223,7 +222,7 @@ func TestCodeContextRevertedFileIsCurrentAgain(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	original := numbered("r", 5)
 	f.write("r.go", original)
-	f.call(`{"action":"read","task":"T-003","path":"r.go","start":2,"end":3,"priority":1,"description":"d"}`)
+	f.call(`{"action":"read","task":"T-003","items":[{"path":"r.go","start":2,"end":3,"description":"d","priority":1}]}`)
 	f.write("r.go", strings.Replace(original, "r2\n", "r2 edited\n", 1))
 	if got := f.call(`{"action":"get","task":"T-003"}`); staleIDs(got) != "#1" {
 		t.Fatalf("edited range not stale:\n%s", got)
@@ -237,10 +236,10 @@ func TestCodeContextRevertedFileIsCurrentAgain(t *testing.T) {
 func TestCodeContextGetMergesOverlappingRangesOfAFile(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("m.go", numbered("m", 20))
-	f.call(`{"action":"read","task":"T-004","path":"m.go","start":2,"end":6,"priority":3,"description":"first"}`)
-	f.call(`{"action":"read","task":"T-004","path":"m.go","start":5,"end":9,"priority":1,"description":"second"}`)
-	f.call(`{"action":"read","task":"T-004","path":"m.go","start":10,"end":11,"priority":2,"description":"touching"}`)
-	f.call(`{"action":"read","task":"T-004","path":"m.go","start":15,"end":16,"priority":4,"description":"apart"}`)
+	f.call(`{"action":"read","task":"T-004","items":[{"path":"m.go","start":2,"end":6,"description":"first","priority":3}]}`)
+	f.call(`{"action":"read","task":"T-004","items":[{"path":"m.go","start":5,"end":9,"description":"second","priority":1}]}`)
+	f.call(`{"action":"read","task":"T-004","items":[{"path":"m.go","start":10,"end":11,"description":"touching","priority":2}]}`)
+	f.call(`{"action":"read","task":"T-004","items":[{"path":"m.go","start":15,"end":16,"description":"apart","priority":4}]}`)
 	got := f.call(`{"action":"get","task":"T-004"}`)
 	if !strings.Contains(got, "=== m.go lines 2-11 ===") || !strings.Contains(got, "=== m.go lines 15-16 ===") || strings.Count(got, "--- code ") != 2 {
 		t.Fatalf("blocks:\n%s", got)
@@ -268,9 +267,9 @@ func TestCodeContextGetLeavesOutTheHighestPriorityNumbersFirst(t *testing.T) {
 	f.write("target.go", numbered("t", 5))
 	f.write("big_test.go", numbered("long test line ", 60))
 	f.write("helper.go", numbered("h", 3))
-	f.call(`{"action":"read","task":"T-005","path":"big_test.go","start":1,"end":60,"priority":5,"description":"tests"}`)
-	f.call(`{"action":"read","task":"T-005","path":"target.go","start":1,"end":5,"priority":1,"description":"target"}`)
-	f.call(`{"action":"read","task":"T-005","path":"helper.go","start":1,"end":3,"priority":6,"description":"helper"}`)
+	f.call(`{"action":"read","task":"T-005","items":[{"path":"big_test.go","start":1,"end":60,"description":"tests","priority":5}]}`)
+	f.call(`{"action":"read","task":"T-005","items":[{"path":"target.go","start":1,"end":5,"description":"target","priority":1}]}`)
+	f.call(`{"action":"read","task":"T-005","items":[{"path":"helper.go","start":1,"end":3,"description":"helper","priority":6}]}`)
 	got := f.call(`{"action":"get","task":"T-005"}`)
 	if !strings.Contains(got, "=== target.go lines 1-5 ===") || strings.Contains(got, "=== big_test.go") {
 		t.Fatalf("budget did not keep priority 1 and leave out priority 5:\n%s", got)
@@ -289,40 +288,39 @@ func TestCodeContextDropClearAndRefusals(t *testing.T) {
 	f.write("d.go", numbered("d", 10))
 	f.write("bin.dat", "a\x00b\n")
 	for arguments, want := range map[string]string{
-		`{"action":"read","task":"../x","path":"d.go","start":1,"end":2,"priority":1,"description":"d"}`:     "validation_failed",
-		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":7,"description":"d"}`:      "validation_failed",
-		`{"action":"read","task":"T-6","path":"d.go","start":9,"end":11,"priority":1,"description":"d"}`:     "range_outside_file",
-		`{"action":"read","task":"T-6","path":"d.go","start":5,"end":4,"priority":1,"description":"d"}`:      "invalid_range",
-		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":6,"priority":1,"description":"d"}`:      "range_too_long",
-		`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":1,"description":"   "}`:    "invalid_description",
-		`{"action":"read","task":"T-6","path":"none.go","start":1,"end":2,"priority":1,"description":"d"}`:   "not_found",
-		`{"action":"read","task":"T-6","path":"../out.go","start":1,"end":2,"priority":1,"description":"d"}`: "path_outside_workspace",
-		`{"action":"read","task":"T-6","path":"bin.dat","start":1,"end":1,"priority":1,"description":"d"}`:   "not_text",
-		`{"action":"drop","task":"T-6"}`:                         "missing_fields",
-		`{"action":"find","task":"T-6"}`:                         "missing_fields",
-		`{"action":"read","task":"T-6","path":"d.go","start":1}`: "missing_fields",
-		`{"action":"update","task":"T-6","description":"d"}`:     "missing_fields",
-		`{"action":"list","task":"T-6","task_description":"x"}`:  "invalid_field",
-		`{"action":"clear"}`:                                     "validation_failed",
-		`{"action":"update","task":"T-6","id":3}`:                "entry_not_found",
+		`{"action":"read","task":"../x","items":[{"path":"d.go","start":1,"end":2,"description":"d","priority":1}]}`:     "validation_failed",
+		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1,"end":2,"description":"d","priority":7}]}`:      "invalid_priority",
+		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":9,"end":11,"description":"d","priority":1}]}`:     "range_outside_file",
+		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":5,"end":4,"description":"d","priority":1}]}`:      "invalid_range",
+		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1,"end":6,"description":"d","priority":1}]}`:      "range_too_long",
+		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1,"end":2,"description":"   ","priority":1}]}`:    "invalid_description",
+		`{"action":"read","task":"T-6","items":[{"path":"none.go","start":1,"end":2,"description":"d","priority":1}]}`:   "not_found",
+		`{"action":"read","task":"T-6","items":[{"path":"../out.go","start":1,"end":2,"description":"d","priority":1}]}`: "path_outside_workspace",
+		`{"action":"read","task":"T-6","items":[{"path":"bin.dat","start":1,"end":1,"description":"d","priority":1}]}`:   "not_text",
+		`{"action":"drop","task":"T-6"}`:                                     "missing_fields",
+		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1}]}`: "missing_fields",
+		`{"action":"update","task":"T-6","items":[{"description":"d"}]}`:     "missing_fields",
+		`{"action":"list","task":"T-6","task_description":"x"}`:              "invalid_field",
+		`{"action":"clear"}`:                      "validation_failed",
+		`{"action":"update","task":"T-6","id":3}`: "entry_not_found",
 	} {
 		if got := f.call(arguments); ccCode(t, got) != want {
 			t.Errorf("%s = %s, want %s", arguments, got, want)
 		}
 	}
-	f.call(`{"action":"read","task":"T-6","path":"d.go","start":1,"end":2,"priority":1,"description":"one"}`)
-	f.call(`{"action":"read","task":"T-6","path":"d.go","start":4,"end":5,"priority":1,"description":"two"}`)
-	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); ccCode(t, got) != "too_many_entries" {
+	f.call(`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1,"end":2,"description":"one","priority":1}]}`)
+	f.call(`{"action":"read","task":"T-6","items":[{"path":"d.go","start":4,"end":5,"description":"two","priority":1}]}`)
+	if got := f.call(`{"action":"read","task":"T-6","items":[{"path":"d.go","start":7,"end":8,"description":"three","priority":1}]}`); ccCode(t, got) != "too_many_entries" {
 		t.Fatalf("max_entries not enforced: %s", got)
 	}
-	if got := f.call(`{"action":"update","task":"T-6","id":2,"start":1,"end":2}`); ccCode(t, got) != "duplicate_entry" {
+	if got := f.call(`{"action":"update","task":"T-6","items":[{"id":2,"start":1,"end":2}]}`); ccCode(t, got) != "duplicate_entry" {
 		t.Fatalf("update onto another entry's range: %s", got)
 	}
 	if got := f.call(`{"action":"drop","task":"T-6","ids":[1,5]}`); got != ccV2(3, "no entry 5\n") {
 		t.Fatalf("drop = %q", got)
 	}
 	// Ids are never reused.
-	if got := f.call(`{"action":"read","task":"T-6","path":"d.go","start":7,"end":8,"priority":1,"description":"three"}`); got != ccV2(4, "saved: #3\n") {
+	if got := f.call(`{"action":"read","task":"T-6","items":[{"path":"d.go","start":7,"end":8,"description":"three","priority":1}]}`); got != ccV2(4, "saved: #3\n") {
 		t.Fatalf("id after a drop: %s", got)
 	}
 	if got := f.call(`{"action":"list","task":"T-6"}`); !strings.Contains(got, "#3 p1 d.go:7-8") {
@@ -353,7 +351,7 @@ func TestCodeContextHonorsItsPathRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.write("secret/key.go", "k\n")
-	res, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "read", "task": "T-7", "path": "secret/key.go", "start": json.Number("1"), "end": json.Number("1"), "priority": json.Number("1"), "description": "d"}, f.execution)
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "read", "task": "T-7", "items": []any{map[string]any{"path": "secret/key.go", "start": json.Number("1"), "end": json.Number("1"), "priority": json.Number("1"), "description": "d"}}}, f.execution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +369,7 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 	}
 	executor, _ := NewCodeContextTool(codeContextTestSettings(shared))
 	reviewer, _ := NewCodeContextTool(codeContextTestSettings(shared))
-	add := map[string]any{"action": "read", "task": "T-8", "path": "s.go", "start": json.Number("1"), "end": json.Number("2"), "priority": json.Number("1"), "description": "d"}
+	add := map[string]any{"action": "read", "task": "T-8", "items": []any{map[string]any{"path": "s.go", "start": json.Number("1"), "end": json.Number("2"), "priority": json.Number("1"), "description": "d"}}}
 	if _, err := executor.ExecuteResult(context.Background(), add, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00jad/reviewer"}); err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +383,7 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 	if !strings.Contains(listed, "T-8: 1 entries, generation 1, by jad/reviewer, ") {
 		t.Fatalf("the task list does not name the profile that wrote it = %s", listed)
 	}
-	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "id": json.Number("1")}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "ids": []any{json.Number("1")}}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	updated, _ := tools.Render(updatedRes)
 	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	listed, _ = tools.Render(listedRes)
@@ -451,11 +449,11 @@ func TestCodeContextListByteBudgetExactFitAndStickyOverflow(t *testing.T) {
 		f.write("b.go", numbered("b", 5))
 		f.write("c.go", numbered("c", 5))
 		f.write("d.go", numbered("d", 5))
-		f.call(`{"action":"read","task":"T-LIST","path":"a.go","start":1,"end":2,"priority":1,"description":"αβγ line1\nline2"}`)
-		f.call(`{"action":"read","task":"T-LIST","path":"b.go","start":1,"end":2,"priority":2,"description":"second"}`)
+		f.call(`{"action":"read","task":"T-LIST","items":[{"path":"a.go","start":1,"end":2,"description":"αβγ line1\nline2","priority":1}]}`)
+		f.call(`{"action":"read","task":"T-LIST","items":[{"path":"b.go","start":1,"end":2,"description":"second","priority":2}]}`)
 		longDesc := strings.Repeat("w", 150)
-		f.call(`{"action":"read","task":"T-LIST","path":"c.go","start":1,"end":2,"priority":3,"description":"` + longDesc + `"}`)
-		f.call(`{"action":"read","task":"T-LIST","path":"d.go","start":1,"end":2,"priority":4,"description":"x"}`)
+		f.call(`{"action":"read","task":"T-LIST","items":[{"path":"c.go","start":1,"end":2,"description":"` + longDesc + `","priority":3}]}`)
+		f.call(`{"action":"read","task":"T-LIST","items":[{"path":"d.go","start":1,"end":2,"description":"x","priority":4}]}`)
 		// Make #3 moved and #4 stale.
 		f.write("c.go", "\n\n"+numbered("c", 5))
 		f.write("d.go", "changed\n"+numbered("d", 5)[2:])
@@ -553,8 +551,8 @@ func TestCodeContextListByteBudgetUnconditionalHeaderAndNoEmptyWithheldNote(t *t
 	fSeed := newCodeContextFixtureAt(t, root, storage, nil)
 	fSeed.write("a.go", numbered("a", 5))
 	fSeed.write("b.go", numbered("b", 5))
-	fSeed.call(`{"action":"read","task":"T-HDR","task_description":"long task description exceeding ten bytes","path":"a.go","start":1,"end":2,"priority":1}`)
-	fSeed.call(`{"action":"read","task":"T-HDR","path":"b.go","start":1,"end":2,"priority":2}`)
+	fSeed.call(`{"action":"read","task":"T-HDR","task_description":"long task description exceeding ten bytes","items":[{"path":"a.go","start":1,"end":2,"priority":1}]}`)
+	fSeed.call(`{"action":"read","task":"T-HDR","items":[{"path":"b.go","start":1,"end":2,"priority":2}]}`)
 	fSeed.write("a.go", "\n"+numbered("a", 5))
 
 	fList := newCodeContextFixtureAt(t, root, storage, func(settings *sessionfs.NativeCodeContextSettings) {
@@ -596,23 +594,12 @@ func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
 	}
 
 	// Nested + document order preserved even after NormalizeArguments lowercases action and copies the map.
+	// The schema validating a call does not look into the items, so an item of the wrong type is
+	// not an issue of the call: only the task is.
 	nestedOut := f.call(`{"action":" UPDATE ","items":[{"end":"x","start":0,"id":"bad"}],"task":"../x"}`)
-	if code, _ := v2Error(t, nestedOut); code != "validation_failed" || strings.Contains(nestedOut, "ajv_errors") {
+	if code, msg := v2Error(t, nestedOut); code != "validation_failed" || strings.Contains(nestedOut, "ajv_errors") ||
+		msg != `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.` {
 		t.Fatalf("nested output:\n%s", nestedOut)
-	}
-	wantOrder := []string{
-		`items[0].end: got \"x\"; want integer`,
-		`items[0].start: got 0; want >= 1`,
-		`items[0].id: got \"bad\"; want integer`,
-		`task: got \"../x\"; want a string matching`,
-	}
-	prevIdx := -1
-	for _, want := range wantOrder {
-		idx := strings.Index(nestedOut, want)
-		if idx < 0 || idx <= prevIdx {
-			t.Fatalf("missing or out-of-order %q in:\n%s", want, nestedOut)
-		}
-		prevIdx = idx
 	}
 }
 
@@ -626,7 +613,6 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 		`{"action":"read"}`,
 		`{"action":"update"}`,
 		`{"action":"drop"}`,
-		`{"action":"find"}`,
 		`{"action":"clear"}`,
 	} {
 		got := f.call(arguments)

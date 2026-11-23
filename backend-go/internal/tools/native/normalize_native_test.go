@@ -443,7 +443,10 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 	// I4: one id, as id or as a scalar ids, is ids.
 	probe.accepted(t, `{"action":"drop","task":"T-1","id":2}`, map[string]any{"ids": []any{2}, "id": nil})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":"2"}`, map[string]any{"ids": []any{"2"}, "id": nil})
-	probe.accepted(t, `{"action":"update","task":"T-1","id":2,"description":"d"}`, map[string]any{"ids": []any{2}, "id": nil})
+	probe.accepted(t, `{"action":"update","task":"T-1","id":2,"items":[{"description":"d"}]}`, map[string]any{"ids": []any{2}, "id": nil})
+	probe.accepted(t, `{"action":"list","task":"T-1","id":2}`, map[string]any{"ids": []any{2}, "id": nil})
+	probe.accepted(t, `{"action":"list","task":"T-1","items":[{"id":2},{"id":"4"}]}`, map[string]any{"ids": []any{2, 4}, "items": nil})
+	probe.accepted(t, `{"action":"list","task":"T-1","filters":"Glob"}`, map[string]any{"filters": []any{"Glob"}})
 	probe.accepted(t, `{"action":"get","task":"T-1","ids":"1 - 5"}`, map[string]any{"ids": []any{"1-5"}})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":[1]}`, map[string]any{"ids": []any{1}, "id": nil})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":"1"}`, map[string]any{"ids": []any{"1"}, "id": nil})
@@ -451,13 +454,14 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 	probe.accepted(t, `{"action":"get","task":"T-1","id":"1-3","ids":["1-4"]}`, map[string]any{"id": nil})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":[2]}`, map[string]any{"id": nil})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":[1,2]}`, map[string]any{"id": nil})
-	probe.accepted(t, `{"action":"read","task":"T-1","id":1,"path":"a","start":1,"end":1}`, map[string]any{"id": nil})
+	probe.accepted(t, `{"action":"read","task":"T-1","id":1,"items":[{"path":"a","start":1,"end":1}]}`, map[string]any{"id": nil})
 	// I9: whole numbers as text, without clamping.
-	probe.accepted(t, `{"action":"read","task":"T-1","path":"a","start":"1","end":"3","priority":"2"}`, map[string]any{"start": 1, "end": 3, "priority": 2})
+	probe.accepted(t, `{"action":"read","task":"T-1","items":[{"path":"a","start":"1","end":"3","priority":"2"}]}`, map[string]any{"items": []any{map[string]any{"path": "a", "start": 1, "end": 3, "priority": 2}}})
 	probe.accepted(t, `{"action":"update","task":"T-1","items":[{"id":"2","start":"1","end":"4","priority":"5"}]}`, map[string]any{"items": []any{map[string]any{"id": 2, "start": 1, "end": 4, "priority": 5}}})
-	probe.refused(t, `{"action":"read","task":"T-1","path":"a","start":"0","end":"3"}`)
-	probe.refused(t, `{"action":"read","task":"T-1","items":[{"path":"a","start":"0","end":"1"}]}`)
-	probe.refused(t, `{"action":"read","task":"T-1","path":"a","start":"one","end":"3"}`)
+	// The schema does not look into the items: a bad number is reported on its item when the call
+	// runs (TestCodeContextItemErrorsFailAlone), the text it is not a number is left as it is.
+	probe.accepted(t, `{"action":"read","task":"T-1","items":[{"path":"a","start":"0","end":"3"}]}`, map[string]any{"items": []any{map[string]any{"path": "a", "start": 0, "end": 3}}})
+	probe.accepted(t, `{"action":"read","task":"T-1","items":[{"path":"a","start":"one","end":"3"}]}`, map[string]any{"items": []any{map[string]any{"path": "a", "start": "one", "end": 3}}})
 
 	writeTestWorkspaceFile(t, root, "a.go", "one\ntwo\nthree\n")
 	run := func(arguments string) *tools.ToolMeta {
@@ -465,14 +469,14 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 		return toolMeta(t, tool, tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00executor"}, arguments)
 	}
 	for _, line := range []string{"1", "2"} {
-		if meta := run(`{"action":"read","task":"T-1","path":"a.go","start":` + line + `,"end":` + line + `,"description":"line ` + line + `"}`); meta == nil || !meta.OK {
+		if meta := run(`{"action":"read","task":"T-1","items":[{"path":"a.go","start":` + line + `,"end":` + line + `,"description":"line ` + line + `"}]}`); meta == nil || !meta.OK {
 			t.Fatalf("read line %s meta = %+v", line, meta)
 		}
 	}
 	for _, arguments := range []string{
-		`{"action":"update","task":"T-1","ids":1,"description":"by scalar ids"}`,
-		`{"action":"update","task":"T-1","ids":[1],"description":"by one ids"}`,
-		`{"action":"update","task":"T-1","id":1,"description":"by id"}`,
+		`{"action":"update","task":"T-1","ids":1,"items":[{"description":"by scalar ids"}]}`,
+		`{"action":"update","task":"T-1","ids":[1],"items":[{"description":"by one ids"}]}`,
+		`{"action":"update","task":"T-1","items":[{"id":1,"description":"by id"}]}`,
 		`{"action":"update","task":"T-1","items":[{"id":2,"description":"by item id"}]}`,
 	} {
 		if meta := run(arguments); meta == nil || !meta.OK {
@@ -480,8 +484,8 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 		}
 	}
 	for _, arguments := range []string{
-		`{"action":"update","task":"T-1","ids":[1,2],"description":"two"}`,
-		`{"action":"update","task":"T-1","ids":"1-3","description":"range"}`,
+		`{"action":"update","task":"T-1","ids":[1,2],"items":[{"description":"two"}]}`,
+		`{"action":"update","task":"T-1","ids":"1-3","items":[{"description":"range"}]}`,
 	} {
 		if meta := run(arguments); meta == nil || meta.OK || meta.Code != "invalid_id" {
 			t.Fatalf("%s: meta = %+v, want invalid_id", arguments, meta)
@@ -600,18 +604,21 @@ func TestNormalizeLoadToolArguments(t *testing.T) {
 func TestCodeContextReportsIgnoredArguments(t *testing.T) {
 	for arguments, want := range map[string][]string{
 		`{}`: nil,
-		`{"action":"list","path":"a","start":1,"query":"q"}`:                                                                {"path", "start", "query"},
-		`{"task":"T-1","ids":[1],"description":"d"}`:                                                                        {"ids", "description"},
-		`{"action":"get","task":"T-1","ids":[1],"priority":2}`:                                                              {"priority"},
-		`{"action":"drop","task":"T-1","ids":[1],"path":"a"}`:                                                               {"path"},
-		`{"action":"clear","task":"T-1","ids":[1]}`:                                                                         {"ids"},
-		`{"action":"find","task":"T-1","query":"q","ids":[1],"end":3}`:                                                      {"ids", "end"},
-		`{"action":"read","task":"T-1","path":"a","start":1,"end":2,"ids":[1],"query":"q"}`:                                 {"ids", "query"},
-		`{"action":"read","task":"T-1","path":"a","start":1,"items":[{"path":"b","start":1,"end":1},{"path":"c","end":2}]}`: {"path"},
-		`{"action":"read","task":"T-1","path":"a","items":["x"]}`:                                                           nil,
-		`{"action":"update","task":"T-1","ids":[1],"items":[{"id":2,"description":"x"}],"description":"y"}`:                 {"ids", "description"},
-		`{"action":"update","task":"T-1","ids":[1],"items":[{"description":"x"},{"id":3}]}`:                                 nil,
-		`{"action":"update","task":"T-1","ids":[1],"query":"q","description":"d"}`:                                          {"query"},
+		// list: ids and filters are read with a task; without one list shows the tasks.
+		`{"action":"list","filters":["x"]}`:                                                               nil,
+		`{"action":"list","ids":[1]}`:                                                                     {"ids"},
+		`{"task":"T-1","ids":[1],"filters":["a"]}`:                                                        nil,
+		`{"action":"get","task":"T-1","ids":[1],"filters":["a"]}`:                                         {"filters"},
+		`{"action":"drop","task":"T-1","ids":[1],"filters":["a"]}`:                                        {"filters"},
+		`{"action":"clear","task":"T-1","ids":[1],"filters":["a"]}`:                                       {"ids", "filters"},
+		`{"action":"read","task":"T-1","ids":[1],"filters":"a","items":[{"path":"a","start":1,"end":2}]}`: {"ids", "filters"},
+		// An item key the item does not take is reported with its place; read takes no id.
+		`{"action":"read","task":"T-1","items":[{"path":"a","start":1,"end":1,"id":3,"x":1},{"path":"c","end":2,"z":2,"y":1}]}`: {"items[0].id", "items[0].x", "items[1].y", "items[1].z"},
+		`{"action":"update","task":"T-1","items":[{"id":3,"description":"d","x":1}]}`:                                           {"items[0].x"},
+		`{"action":"read","task":"T-1","items":["x"]}`:                                                                          nil,
+		// ids of update are the default id of the items without one.
+		`{"action":"update","task":"T-1","ids":[1],"items":[{"id":2,"description":"x"}],"filters":["f"]}`: {"ids", "filters"},
+		`{"action":"update","task":"T-1","ids":[1],"items":[{"description":"x"},{"id":3}]}`:               nil,
 	} {
 		var decoded map[string]any
 		if err := json.Unmarshal([]byte(arguments), &decoded); err != nil {

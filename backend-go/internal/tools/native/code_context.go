@@ -25,38 +25,58 @@ const codeContextToolID = "native.code_context"
 var codeContextInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "action":{"type":"string","enum":["read","update","drop","get","list","find","clear"],"description":"read: print+save lines (description: save only). update, drop: by id. get: saved code. list: entries/tasks. find. clear."},
+    "action":{"type":"string","enum":["read","update","drop","get","list","clear"],"description":"read: print+save lines (description: save only). update, drop: by id. get: saved code. list: entries/tasks. clear."},
     "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023; required except when listing tasks."},
     "task_description":{"type":"string","minLength":1,"description":"read, update: what the task is about."},
-    "ids":{"type":["integer","string","array"],"minimum":1,"pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$","minItems":1,"items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"description":"update, drop, get: entry id(s) or ranges such as \"1-20\"; get without ids prints all."},
-    "path":{"type":"string","minLength":1,"description":"File, relative to cwd."},
-    "start":{"type":"integer","minimum":1,"description":"First line, 1-based."},
-    "end":{"type":"integer","minimum":1,"description":"Last line, inclusive."},
-    "description":{"type":"string","minLength":1,"description":"What the code does and why it matters for the task; no line numbers."},
-    "priority":{"type":"integer","minimum":1,"maximum":6,"description":"1 target, 2 callers/callees, 3 interfaces, 4 data, 5 tests, 6 other. get leaves out high numbers first."},
-    "query":{"type":"string","minLength":1,"description":"find: words to look for."},
-    "items":{"type":"array","minItems":1,"description":"read, update: several in one call; fields outside items are their defaults.","items":{"type":"object","properties":{
-      "id":{"type":"integer","minimum":1},
-      "path":{"type":"string","minLength":1},
-      "start":{"type":"integer","minimum":1},
-      "end":{"type":"integer","minimum":1},
-      "description":{"type":"string","minLength":1},
-      "priority":{"type":"integer","minimum":1,"maximum":6}
-    },"additionalProperties":false}}
+    "ids":{"type":["integer","string","array"],"minimum":1,"pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$","minItems":1,"items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"description":"update, drop, get, list: entry id(s) or ranges such as \"1-20\"; get and list without ids cover all."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"list: only entries (no task: tasks) whose path or description has every filter; * ? wildcards, else substring."},
+    "items":{"type":"array","minItems":1,"description":"read, update: one object per range; an item that fails does not fail the others.","items":{"type":"object","properties":{
+      "id":{"type":"integer","minimum":1,"description":"update: entry id."},
+      "path":{"type":"string","minLength":1,"description":"File, relative to cwd."},
+      "start":{"type":"integer","minimum":1,"description":"First line, 1-based."},
+      "end":{"type":"integer","minimum":1,"description":"Last line, inclusive."},
+      "description":{"type":"string","minLength":1,"description":"What the code does and why it matters for the task; no line numbers."},
+      "priority":{"type":"integer","minimum":1,"maximum":6,"description":"1 target, 2 callers/callees, 3 interfaces, 4 data, 5 tests, 6 other. get leaves out high numbers first."}
+    }}}
   },
   "additionalProperties":false,
   "allOf":[
-    {"if":{"properties":{"action":{"enum":["read","update","drop","get","find","clear"]}},"required":["action"]},"then":{"required":["task"]}}
+    {"if":{"properties":{"action":{"enum":["read","update","drop","get","clear"]}},"required":["action"]},"then":{"required":["task"]}}
   ]
 }`)
+
+// codeContextValidationSchema is the schema the catalog validates a call against: the model-facing
+// codeContextInputSchema without the schema of the items. A read or update item is checked on its
+// own (parseCodeContextItem), so an item of the wrong type fails that item and not the call.
+func codeContextValidationSchema() (json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(codeContextInputSchema))
+	decoder.UseNumber()
+	var schema map[string]any
+	if err := decoder.Decode(&schema); err != nil {
+		return nil, err
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	items, ok := properties["items"].(map[string]any)
+	if !ok {
+		return nil, errors.New("code_context schema has no items property")
+	}
+	delete(items, "items")
+	return json.Marshal(schema)
+}
 
 // NewCodeContextTool constructs native.code_context: per task, a list of exact source
 // ranges with descriptions. get reads each range again and prints its code. A range whose
 // saved bytes now occur exactly once elsewhere in the file is moved there; one whose bytes
 // changed is listed for the caller to re-read and update, never printed as code. The tool
-// never computes a new range from edits.
+// never computes a new range from edits. The path, start, end, description and priority of a
+// range are fields of the items of read and update only; a key the schema does not name is
+// ignored by the catalog.
 func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Tool, error) {
-	validator, err := tools.CompileSchema(codeContextInputSchema)
+	validationSchema, err := codeContextValidationSchema()
+	if err != nil {
+		return tools.Tool{}, fmt.Errorf("derive native code_context validation schema: %w", err)
+	}
+	validator, err := tools.CompileSchema(validationSchema)
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile native code_context schema: %w", err)
 	}
@@ -66,7 +86,7 @@ func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Too
 			ID:          codeContextToolID,
 			Source:      "native",
 			Name:        "code_context",
-			Description: "Save exact source ranges with descriptions per task, find them, and print their current code.",
+			Description: "Save exact source ranges with descriptions per task, list them, and print their current code.",
 			InputSchema: append(json.RawMessage(nil), codeContextInputSchema...),
 		},
 		Validator:          validator,
@@ -79,74 +99,83 @@ func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Too
 	}, nil
 }
 
-// codeContextIgnoredOrder is the order codeContextIgnoredArguments reports keys in.
-var codeContextIgnoredOrder = []string{"ids", "path", "start", "end", "priority", "description", "query"}
+// codeContextItemKeys are the keys an item of update takes; read takes them but id.
+var codeContextItemKeys = []string{"id", "path", "start", "end", "description", "priority"}
 
 // codeContextIgnoredArguments is Tool.IgnoredArguments of code_context: the keys a call's action
-// accepts without reading them, in codeContextIgnoredOrder. A top-level field that every item
-// of a read or update sets is overridden, so it is ignored too. task_description and items
-// outside read and update are not listed: validateCodeContextCall refuses them.
+// accepts without reading them (ids, then filters), then the keys of the items of read and update
+// that the item does not take, as items[i].key. A key the schema does not name is stripped by the
+// catalog and reported there. task_description and items outside read and update are not listed:
+// validateCodeContextCall refuses them.
 func codeContextIgnoredArguments(arguments map[string]any) []string {
-	ignored := map[string]bool{}
-	mark := func(keys ...string) {
-		for _, key := range keys {
-			ignored[key] = true
+	var keys []string
+	ignore := func(key string) {
+		if _, has := arguments[key]; has {
+			keys = append(keys, key)
 		}
 	}
 	action, _ := arguments["action"].(string)
+	task, _ := arguments["task"].(string)
+	items, _ := arguments["items"].([]any)
 	switch action {
-	case "", "list", "clear":
-		mark("ids", "path", "start", "end", "priority", "description", "query")
-	case "drop", "get":
-		mark("path", "start", "end", "priority", "description", "query")
-	case "find":
-		mark("ids", "path", "start", "end", "priority", "description")
-	case "read", "update":
-		mark("query")
-		if action == "read" {
-			mark("ids")
+	case "", "list":
+		// ids select the entries of a task; without a task list shows the tasks.
+		if task == "" {
+			ignore("ids")
 		}
-		items, _ := arguments["items"].([]any)
-		if len(items) == 0 {
-			break
-		}
+	case "clear", "read":
+		ignore("ids")
+		ignore("filters")
+	case "update":
 		// An item names its own entry by id; one without id takes the entry ids names.
-		overridden := map[string]bool{"id": true, "path": true, "start": true, "end": true, "priority": true, "description": true}
-		for _, item := range items {
-			fields, isObject := item.(map[string]any)
-			if !isObject {
-				overridden = nil
-				break
-			}
-			for key := range overridden {
-				if _, has := fields[key]; !has {
-					delete(overridden, key)
-				}
-			}
+		if codeContextItemsAllHaveID(items) {
+			ignore("ids")
 		}
-		for key := range overridden {
-			if key == "id" {
-				key = "ids"
-			}
-			mark(key)
-		}
+		ignore("filters")
+	case "drop", "get":
+		ignore("filters")
 	}
-	var keys []string
-	for _, key := range codeContextIgnoredOrder {
-		if _, has := arguments[key]; has && ignored[key] {
-			keys = append(keys, key)
+	if action != "read" && action != "update" {
+		return keys
+	}
+	taken := codeContextItemKeys
+	if action == "read" {
+		taken = taken[1:]
+	}
+	for index, item := range items {
+		fields, isObject := item.(map[string]any)
+		if !isObject {
+			continue
+		}
+		var unused []string
+		for key := range fields {
+			if !slices.Contains(taken, key) {
+				unused = append(unused, key)
+			}
+		}
+		slices.Sort(unused)
+		for _, key := range unused {
+			keys = append(keys, fmt.Sprintf("items[%d].%s", index, key))
 		}
 	}
 	return keys
 }
 
+// codeContextItemsAllHaveID answers whether there are items and every one is an object with an id.
+func codeContextItemsAllHaveID(items []any) bool {
+	for _, item := range items {
+		fields, isObject := item.(map[string]any)
+		if _, has := fields["id"]; !isObject || !has {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
 func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
 	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
-	for _, key := range []string{"start", "end", "priority"} {
-		tools.NormalizeInt(normalized, key)
-	}
-	for _, key := range []string{"action", "task", "path", "query"} {
+	for _, key := range []string{"action", "task"} {
 		if text, ok := normalized[key].(string); ok {
 			normalized[key] = strings.TrimSpace(text)
 		}
@@ -177,8 +206,8 @@ func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
 			}
 		}
 		normalized["items"] = copied
-		// drop and get take ids: items that only name an id become those ids.
-		if action == "drop" || action == "get" {
+		// drop, get and list take ids: items that only name an id become those ids.
+		if action == "drop" || action == "get" || action == "list" {
 			if ids, only := codeContextItemIDs(copied); only {
 				if _, hasIDs := normalized["ids"]; !hasIDs {
 					normalized["ids"] = ids
@@ -188,10 +217,11 @@ func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
 		}
 	}
 	// A single id, or a single range, is accepted where ids is expected (I4). An id next to
-	// an equal single ids is dropped; one next to different ids is kept for the schema to
-	// refuse, so neither wins silently.
+	// an equal single ids is dropped; one next to different ids is kept, and the catalog
+	// ignores it as a key the schema does not name, so ids win and the call says so.
 	tools.NormalizeScalarToArray(normalized, "ids")
-	if id, hasID := normalized["id"]; hasID && (action == "update" || action == "drop" || action == "get") {
+	tools.NormalizeScalarToArray(normalized, "filters")
+	if id, hasID := normalized["id"]; hasID && (action == "update" || action == "drop" || action == "get" || action == "list") {
 		ids, hasIDs := normalized["ids"]
 		if !hasIDs {
 			normalized["ids"] = []any{id}
@@ -252,7 +282,8 @@ func codeContextItemIDs(items []any) ([]any, bool) {
 	return ids, len(ids) > 0
 }
 
-// codeContextCall is one call's arguments, or one item's with the call's as defaults.
+// codeContextCall is one call's arguments, or, in items, one item of a read or update. Only an
+// item has path, start, end, description and priority.
 type codeContextCall struct {
 	action string
 	task   string
@@ -267,92 +298,147 @@ type codeContextCall struct {
 	start, end  int64
 	description string
 	priority    int64
-	query       string
 	// taskDescription describes the task itself, not an entry.
 	taskDescription string
+	// filters are the lower-case filters of list.
+	filters []toolSmithFilter
 	// items are the item calls of a read or update, nil without items.
 	items []codeContextCall
-	has   map[string]bool
+	// err is why an item cannot be done, found when it was read; the other items go on.
+	err *codeContextItemError
+	has map[string]bool
 }
 
 func parseCodeContextCall(arguments map[string]any) codeContextCall {
-	call := parseCodeContextFields(arguments, nil)
+	call := codeContextCall{has: map[string]bool{}}
+	call.action, _ = arguments["action"].(string)
+	call.task, _ = arguments["task"].(string)
+	if text, ok := arguments["task_description"].(string); ok {
+		call.taskDescription, call.has["task_description"] = normalizeCodeContextDescription(text), true
+	}
+	if given, ok := arguments["filters"].([]any); ok {
+		for _, item := range given {
+			text, _ := item.(string)
+			if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
+				call.filters = append(call.filters, newToolSmithFilter(text))
+			}
+		}
+	}
+	if items, ok := arguments["ids"].([]any); ok {
+		parseCodeContextIDs(&call, items)
+	}
+	// update names its entry by id; normalization moves that id into ids (I4).
+	if call.action == "update" && len(call.ids) == 1 && len(call.idRanges) == 0 && len(call.badIDs) == 0 {
+		call.id, call.has["id"] = call.ids[0], true
+	}
 	if items, ok := arguments["items"].([]any); ok {
 		call.has["items"] = true
 		call.items = make([]codeContextCall, len(items))
 		for index, item := range items {
-			fields, _ := item.(map[string]any)
-			call.items[index] = parseCodeContextFields(fields, &call)
+			call.items[index] = parseCodeContextItem(item, call)
 		}
 	}
 	return call
 }
 
-// parseCodeContextFields reads one call's fields; with base, a field the arguments leave
-// out is base's.
-func parseCodeContextFields(arguments map[string]any, base *codeContextCall) codeContextCall {
-	call := codeContextCall{has: map[string]bool{}}
-	if base != nil {
-		call = *base
-		call.items, call.has = nil, map[string]bool{}
-		for key, value := range base.has {
-			if key != "items" {
-				call.has[key] = value
-			}
-		}
-	} else {
-		call.action, _ = arguments["action"].(string)
-		call.task, _ = arguments["task"].(string)
-		if text, ok := arguments["task_description"].(string); ok {
-			call.taskDescription, call.has["task_description"] = normalizeCodeContextDescription(text), true
-		}
-		if text, ok := arguments["query"].(string); ok {
-			call.query, call.has["query"] = text, true
-		}
-		if items, ok := arguments["ids"].([]any); ok {
-			for _, item := range items {
-				value, ok := safeInteger(item)
-				if text, isText := item.(string); isText {
-					first, last, isRange := strings.Cut(text, "-")
-					if isRange {
-						from, fromErr := strconv.ParseInt(first, 10, 64)
-						to, toErr := strconv.ParseInt(last, 10, 64)
-						if fromErr != nil || toErr != nil {
-							call.badIDs = append(call.badIDs, text)
-						} else if span := [2]int64{from, to}; !slices.Contains(call.idRanges, span) {
-							call.idRanges = append(call.idRanges, span)
-						}
-						continue
-					}
-					parsed, err := strconv.ParseInt(text, 10, 64)
-					value, ok = parsed, err == nil
+// parseCodeContextIDs reads ids: integers or strings; a string with a dash is a range of two
+// int64s; other strings are ParseInt; a value below 1 or not an integer goes to badIDs.
+func parseCodeContextIDs(call *codeContextCall, items []any) {
+	for _, item := range items {
+		value, ok := safeInteger(item)
+		if text, isText := item.(string); isText {
+			first, last, isRange := strings.Cut(text, "-")
+			if isRange {
+				from, fromErr := strconv.ParseInt(first, 10, 64)
+				to, toErr := strconv.ParseInt(last, 10, 64)
+				if fromErr != nil || toErr != nil {
+					call.badIDs = append(call.badIDs, text)
+				} else if span := [2]int64{from, to}; !slices.Contains(call.idRanges, span) {
+					call.idRanges = append(call.idRanges, span)
 				}
-				switch {
-				case !ok || value < 1:
-					call.badIDs = append(call.badIDs, fmt.Sprint(item))
-				case !slices.Contains(call.ids, value):
-					call.ids = append(call.ids, value)
-				}
+				continue
 			}
-			call.has["ids"] = len(call.ids) > 0 || len(call.idRanges) > 0 || len(call.badIDs) > 0
+			parsed, err := strconv.ParseInt(text, 10, 64)
+			value, ok = parsed, err == nil
+		}
+		switch {
+		case !ok || value < 1:
+			call.badIDs = append(call.badIDs, fmt.Sprint(item))
+		case !slices.Contains(call.ids, value):
+			call.ids = append(call.ids, value)
 		}
 	}
-	if text, ok := arguments["path"].(string); ok {
-		call.path, call.has["path"] = text, true
+	call.has["ids"] = len(call.ids) > 0 || len(call.idRanges) > 0 || len(call.badIDs) > 0
+}
+
+// parseCodeContextItem reads one item of a read or update. The item carries the call's action and
+// task, and for update the id the call's single ids names. A field that is not what it should be
+// sets the item's err, the first in the order id (update), path, start, end, description,
+// priority, and no other item is touched. A null field is as if it were left out; a key the item does not take is
+// ignored (codeContextIgnoredArguments reports it).
+func parseCodeContextItem(raw any, base codeContextCall) codeContextCall {
+	item := codeContextCall{action: base.action, task: base.task, has: map[string]bool{}}
+	if base.has["id"] {
+		item.id, item.has["id"] = base.id, true
 	}
-	if text, ok := arguments["description"].(string); ok {
-		call.description, call.has["description"] = normalizeCodeContextDescription(text), true
+	fields, isObject := raw.(map[string]any)
+	if !isObject {
+		item.err = &codeContextItemError{status: tools.StatusInvalidInput, code: "invalid_item", summary: "item must be a JSON object"}
+		return item
 	}
-	for key, target := range map[string]*int64{"id": &call.id, "start": &call.start, "end": &call.end, "priority": &call.priority} {
-		if value, ok := safeInteger(arguments[key]); ok {
-			*target, call.has[key] = value, true
+	fail := func(code, summary string) {
+		if item.err == nil {
+			item.err = &codeContextItemError{status: tools.StatusInvalidInput, code: code, summary: summary}
 		}
 	}
-	// update names its entry by id; normalization moves that id into ids (I4).
-	if base == nil && call.action == "update" && !call.has["id"] && len(call.ids) == 1 && len(call.idRanges) == 0 && len(call.badIDs) == 0 {
-		call.id, call.has["id"] = call.ids[0], true
+	// given answers a field of the item that is present and not null.
+	given := func(key string) (any, bool) {
+		value, has := fields[key]
+		return value, has && value != nil
 	}
-	return call
+	integer := func(key string, min, max int64, code, summary string) int64 {
+		value, has := given(key)
+		if !has {
+			return 0
+		}
+		number, ok := safeInteger(value)
+		if !ok || number < min || number > max {
+			fail(code, summary)
+			return 0
+		}
+		return number
+	}
+	const unbounded = int64(1) << 53 // tools.SafeInteger already refuses a larger number
+	// Only update names an entry; the id of a read item is left alone, and reported as ignored.
+	if base.action == "update" {
+		if value := integer("id", 1, unbounded, "invalid_id", "id must be a whole number from 1"); value > 0 {
+			item.id, item.has["id"] = value, true
+		}
+	}
+	if value, has := given("path"); has {
+		if text, isText := value.(string); isText && strings.TrimSpace(text) != "" {
+			item.path, item.has["path"] = strings.TrimSpace(text), true
+		} else {
+			fail("invalid_field", "path must be a non-empty string")
+		}
+	}
+	if value := integer("start", 1, unbounded, "invalid_range", "start must be a whole number from 1"); value > 0 {
+		item.start, item.has["start"] = value, true
+	}
+	if value := integer("end", 1, unbounded, "invalid_range", "end must be a whole number from 1"); value > 0 {
+		item.end, item.has["end"] = value, true
+	}
+	if value, has := given("description"); has {
+		if text, isText := value.(string); isText {
+			item.description, item.has["description"] = normalizeCodeContextDescription(text), true
+		} else {
+			fail("invalid_description", "description must be a string")
+		}
+	}
+	if value := integer("priority", 1, 6, "invalid_priority", "priority must be 1 to 6"); value > 0 {
+		item.priority, item.has["priority"] = value, true
+	}
+	return item
 }
 
 // codeContextCaller names who wrote an entry: the sub-agent, else the session's profile.
@@ -405,7 +491,7 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 	switch call.action {
 	case "list":
 		if call.task == "" {
-			return codeContextTasks(store, settings, execution)
+			return codeContextTasks(call, store, settings, execution)
 		}
 		return codeContextList(call, reader, store, by)
 	case "read", "update":
@@ -414,8 +500,6 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 		return codeContextDrop(call, execution, store, settings, by)
 	case "get":
 		return codeContextGet(call, reader, store, by)
-	case "find":
-		return codeContextFind(call, reader, store, by)
 	case "clear":
 		removed, err := store.clear(call.task)
 		if err != nil {
@@ -426,11 +510,11 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 		}
 		return codeContextOKResult(nil, "")
 	}
-	return codeContextErrorResult(callID, tools.StatusInvalidInput, "invalid_action", "action must be read, update, drop, get, list, find or clear")
+	return codeContextErrorResult(callID, tools.StatusInvalidInput, "invalid_action", "action must be read, update, drop, get, list or clear")
 }
 
-// validateCodeContextCall checks what each action requires, the task, the lengths of the
-// descriptions and the priorities.
+// validateCodeContextCall checks what each action requires and the task. What an item holds is
+// checked per item, so that one item that is wrong does not refuse the others.
 func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCodeContextSettings, callID string) (tools.Result, bool) {
 	invalid := func(code, summary string) (tools.Result, bool) {
 		return codeContextErrorResult(callID, tools.StatusInvalidInput, code, summary), false
@@ -456,8 +540,8 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 	switch {
 	case call.action == "drop" && !call.has["ids"]:
 		return invalid("missing_fields", "drop needs ids")
-	case call.action == "find" && !call.has["query"]:
-		return invalid("missing_fields", "find needs query")
+	case call.action == "read" && !call.has["items"]:
+		return invalid("missing_fields", "read needs items")
 	case call.action == "update" && !call.has["items"] && !call.has["id"] && !call.has["task_description"]:
 		return invalid("missing_fields", "update needs id, items or task_description")
 	}
@@ -469,13 +553,10 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 	if call.has["task_description"] && !validCodeContextDescription(call.taskDescription, settings) {
 		return invalid("invalid_description", fmt.Sprintf("task_description is empty or longer than %d characters", settings.MaxDescriptionChars))
 	}
-	if failure := validateCodeContextItem(call, settings); failure != nil {
-		return failure.toResult(callID), false
-	}
 	return tools.Result{}, true
 }
 
-// validateCodeContextItem checks the fields of one read or update.
+// validateCodeContextItem checks the description and priority of one read or update item.
 func validateCodeContextItem(call codeContextCall, settings sessionfs.NativeCodeContextSettings) *codeContextItemError {
 	if call.has["description"] && !validCodeContextDescription(call.description, settings) {
 		return &codeContextItemError{

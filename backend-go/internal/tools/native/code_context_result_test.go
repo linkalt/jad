@@ -96,7 +96,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 
 		// read without description prints code
 		outRead, metaRead := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
-			"action": "read", "task": "T-2", "path": "a.go", "start": 1, "end": 2,
+			"action": "read", "task": "T-2", "items": []any{map[string]any{"path": "a.go", "start": 1, "end": 2}},
 		})
 		if metaRead == nil || !metaRead.OK || metaRead.Status != tools.StatusOK || metaRead.V != 1 {
 			t.Fatalf("v2 read meta = %+v", metaRead)
@@ -114,7 +114,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 
 		// read with description saves without printing
 		outSave, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
-			"action": "read", "task": "T-2", "path": "a.go", "start": 4, "end": 5, "description": "helper lines", "priority": 2,
+			"action": "read", "task": "T-2", "items": []any{map[string]any{"path": "a.go", "start": 4, "end": 5, "description": "helper lines", "priority": 2}},
 		})
 		headSave, bodySave := parseCodeContextV2Output(t, outSave)
 		if headSave["gen"] != float64(2) {
@@ -127,7 +127,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 		// Mutate lines 1-2 to make #1 stale, then read lines 7-8 of the same file
 		writeTestWorkspaceFile(t, rootV2, "a.go", "changed1\nchanged2\n"+strings.Join(strings.Split(numbered("a", 8), "\n")[2:], "\n"))
 		outStale, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
-			"action": "read", "task": "T-2", "path": "a.go", "start": 7, "end": 8, "description": "tail",
+			"action": "read", "task": "T-2", "items": []any{map[string]any{"path": "a.go", "start": 7, "end": 8, "description": "tail"}},
 		})
 		_, bodyStale := parseCodeContextV2Output(t, outStale)
 		if !strings.HasPrefix(bodyStale, "saved: #3; stale #1\n") {
@@ -136,7 +136,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 
 		// Refresh stale #1
 		outRefresh, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
-			"action": "read", "task": "T-2", "path": "a.go", "start": 1, "end": 2,
+			"action": "read", "task": "T-2", "items": []any{map[string]any{"path": "a.go", "start": 1, "end": 2}},
 		})
 		_, bodyRefresh := parseCodeContextV2Output(t, outRefresh)
 		if !strings.HasPrefix(bodyRefresh, "updated #1 (code changed; check description)\n") {
@@ -145,7 +145,7 @@ func TestCodeContextResultReadUpdateDropClear(t *testing.T) {
 
 		// update entry
 		outUpd, _ := callCodeContextCatalog(t, toolV2, rootV2, map[string]any{
-			"action": "update", "task": "T-2", "id": 1, "description": "updated desc",
+			"action": "update", "task": "T-2", "items": []any{map[string]any{"id": 1, "description": "updated desc"}},
 		})
 		_, bodyUpd := parseCodeContextV2Output(t, outUpd)
 		if bodyUpd != "saved: #1\n" {
@@ -227,7 +227,7 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 		writeTestWorkspaceFile(t, root, "a.go", numbered("a", 5))
 		for _, taskName := range []string{"T-1", "T-2", "T-3"} {
 			callCodeContextCatalog(t, tool, root, map[string]any{
-				"action": "read", "task": taskName, "path": "a.go", "start": 1, "end": 1, "description": "d",
+				"action": "read", "task": taskName, "items": []any{map[string]any{"path": "a.go", "start": 1, "end": 1, "description": "d"}},
 			})
 		}
 		outTasksV2, _ := callCodeContextCatalog(t, tool, root, map[string]any{"action": "list"})
@@ -341,10 +341,8 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 		}
 	})
 
-	t.Run("find_exact_partial_zero_and_limit", func(t *testing.T) {
-		root, tool, _ := newCodeContextResultTestEnv(t, func(s *sessionfs.NativeCodeContextSettings) {
-			s.MaxFindResults = 1
-		})
+	t.Run("list_filters_and_ids", func(t *testing.T) {
+		root, tool, _ := newCodeContextResultTestEnv(t, nil)
 		writeTestWorkspaceFile(t, root, "auth.go", numbered("auth", 6))
 		callCodeContextCatalog(t, tool, root, map[string]any{
 			"action": "read", "task": "T-FIND",
@@ -356,32 +354,29 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 
 		// Zero match -> {"gen":1} + empty body
 		outZero, _ := callCodeContextCatalog(t, tool, root, map[string]any{
-			"action": "find", "task": "T-FIND", "query": "nonexistent",
+			"action": "list", "task": "T-FIND", "filters": []any{"nonexistent"},
 		})
 		headZero, bodyZero := parseCodeContextV2Output(t, outZero)
 		if headZero["gen"] != float64(1) || bodyZero != "" {
-			t.Fatalf("v2 find zero head=%#v body=%q", headZero, bodyZero)
+			t.Fatalf("v2 list zero head=%#v body=%q", headZero, bodyZero)
 		}
 
-		// Exact match with max_find_results=1 truncation
-		outExact, _ := callCodeContextCatalog(t, tool, root, map[string]any{
-			"action": "find", "task": "T-FIND", "query": "alpha",
+		// Every filter must hold; no hint text about other actions is printed.
+		outBoth, _ := callCodeContextCatalog(t, tool, root, map[string]any{
+			"action": "list", "task": "T-FIND", "filters": []any{"ALPHA", "validator"},
 		})
-		headExact, bodyExact := parseCodeContextV2Output(t, outExact)
-		if headExact["gen"] != float64(1) {
-			t.Fatalf("v2 find exact head = %#v", headExact)
-		}
-		if strings.Contains(bodyExact, "code_context find") || !strings.HasPrefix(bodyExact, "(1 more omitted; max_find_results=1)\n#1 p6 auth.go:1-2  alpha token validator\n") {
-			t.Fatalf("v2 find exact body unexpected:\n%s", bodyExact)
+		headBoth, bodyBoth := parseCodeContextV2Output(t, outBoth)
+		if headBoth["gen"] != float64(1) || bodyBoth != "#1 p6 auth.go:1-2  alpha token validator\n" {
+			t.Fatalf("v2 list filters head=%#v body:\n%s", headBoth, bodyBoth)
 		}
 
-		// Partial match
-		outPartial, _ := callCodeContextCatalog(t, tool, root, map[string]any{
-			"action": "find", "task": "T-FIND", "query": "validator missingword",
+		// ids with filters: an id the filters leave out is not reported, one without entry is.
+		outIDs, _ := callCodeContextCatalog(t, tool, root, map[string]any{
+			"action": "list", "task": "T-FIND", "ids": []any{2, 7}, "filters": []any{"store"},
 		})
-		_, bodyPartial := parseCodeContextV2Output(t, outPartial)
-		if !strings.HasPrefix(bodyPartial, "partial match\n#1 p6 auth.go:1-2  alpha token validator\n") {
-			t.Fatalf("v2 find partial body unexpected:\n%s", bodyPartial)
+		_, bodyIDs := parseCodeContextV2Output(t, outIDs)
+		if bodyIDs != "no entry 7\n#2 p6 auth.go:3-4  alpha session store\n" {
+			t.Fatalf("v2 list ids and filters body:\n%s", bodyIDs)
 		}
 	})
 }
@@ -438,7 +433,7 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 	// H11 path refusals: not_found & path_outside_workspace
 
 	outOutsideV2, metaOutV2 := callCodeContextCatalog(t, tool, root, map[string]any{
-		"action": "read", "task": "T-ERR", "path": "../out.go", "start": 1, "end": 1,
+		"action": "read", "task": "T-ERR", "items": []any{map[string]any{"path": "../out.go", "start": 1, "end": 1}},
 	})
 	if metaOutV2 == nil || metaOutV2.OK || metaOutV2.Code != "path_outside_workspace" || metaOutV2.Status != tools.StatusForbidden {
 		t.Fatalf("v2 outside meta = %+v", metaOutV2)
@@ -452,7 +447,7 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 	}
 
 	outNFV2, metaNFV2 := callCodeContextCatalog(t, tool, root, map[string]any{
-		"action": "read", "task": "T-ERR", "path": "sub/nope.go", "start": 1, "end": 1,
+		"action": "read", "task": "T-ERR", "items": []any{map[string]any{"path": "sub/nope.go", "start": 1, "end": 1}},
 	})
 	if metaNFV2 == nil || metaNFV2.OK || metaNFV2.Code != "not_found" || metaNFV2.Status != tools.StatusNotFound {
 		t.Fatalf("v2 not_found meta = %+v", metaNFV2)
@@ -481,26 +476,20 @@ func TestCodeContextResultErrorsH11AndHooks(t *testing.T) {
 		wantStat tools.Status
 	}{
 		{
-			name:     "invalid_query",
-			args:     map[string]any{"action": "find", "task": "T-ERR", "query": "!!!"},
-			wantCode: "invalid_query",
-			wantStat: tools.StatusInvalidInput,
-		},
-		{
 			name:     "range_outside_file",
-			args:     map[string]any{"action": "read", "task": "T-ERR", "path": "a.go", "start": 1, "end": 99},
+			args:     map[string]any{"action": "read", "task": "T-ERR", "items": []any{map[string]any{"path": "a.go", "start": 1, "end": 99}}},
 			wantCode: "range_outside_file",
 			wantStat: tools.StatusInvalidInput,
 		},
 		{
 			name:     "entry_not_found",
-			args:     map[string]any{"action": "update", "task": "T-ERR", "id": 99, "description": "x"},
+			args:     map[string]any{"action": "update", "task": "T-ERR", "items": []any{map[string]any{"id": 99, "description": "x"}}},
 			wantCode: "entry_not_found",
 			wantStat: tools.StatusNotFound,
 		},
 		{
 			name:     "duplicate_entry",
-			args:     map[string]any{"action": "update", "task": "T-ERR", "id": 2, "start": 1, "end": 2},
+			args:     map[string]any{"action": "update", "task": "T-ERR", "items": []any{map[string]any{"id": 2, "start": 1, "end": 2}}},
 			wantCode: "duplicate_entry",
 			wantStat: tools.StatusInvalidInput,
 		},

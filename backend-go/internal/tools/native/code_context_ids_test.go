@@ -8,9 +8,12 @@ import (
 func TestCodeContextIDRanges(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("r.go", numbered("r", 20))
-	f.call(`{"action":"read","task":"T-40","path":"r.go","items":[
-		{"start":1,"end":1,"description":"one"},{"start":3,"end":3,"description":"two"},{"start":5,"end":5,"description":"three"},
-		{"start":7,"end":7,"description":"four"},{"start":9,"end":9,"description":"five"}]}`)
+	f.call(`{"action":"read","task":"T-40","items":[
+		{"start":1,"end":1,"description":"one","path":"r.go"},
+		{"start":3,"end":3,"description":"two","path":"r.go"},
+		{"start":5,"end":5,"description":"three","path":"r.go"},
+		{"start":7,"end":7,"description":"four","path":"r.go"},
+		{"start":9,"end":9,"description":"five","path":"r.go"}]}`)
 	f.call(`{"action":"drop","task":"T-40","ids":[2]}`)
 	shown := func(got string) []string {
 		var descriptions []string

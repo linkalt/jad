@@ -38,7 +38,7 @@ func TestCodeContextStaleIDsInHeaders(t *testing.T) {
 	}
 
 	// read reports the stale entries of the file it read, never those of another file.
-	if got := f.call(`{"action":"read","task":"T-50","path":"a.go","start":15,"end":16,"description":"five"}`); !strings.HasPrefix(got, "{\"gen\":2}\nsaved: #5; stale #1-2\n") {
+	if got := f.call(`{"action":"read","task":"T-50","items":[{"path":"a.go","start":15,"end":16,"description":"five"}]}`); !strings.HasPrefix(got, "{\"gen\":2}\nsaved: #5; stale #1-2\n") {
 		t.Fatalf("read of a.go did not name its stale entries:\n%s", got)
 	}
 	// update refreshes #1, so only #2 is left in a.go; a batch over both files names #4 too.
@@ -52,9 +52,9 @@ func TestCodeContextStaleIDsInHeaders(t *testing.T) {
 
 	// Code that only moved is not stale; nothing is reported.
 	f.write("c.go", numbered("c", 6))
-	f.call(`{"action":"read","task":"T-51","path":"c.go","start":2,"end":3,"description":"moves"}`)
+	f.call(`{"action":"read","task":"T-51","items":[{"path":"c.go","start":2,"end":3,"description":"moves"}]}`)
 	f.write("c.go", "top\n"+numbered("c", 6))
-	if got := f.call(`{"action":"read","task":"T-51","path":"c.go","start":6,"end":6}`); strings.Contains(got, "stale") {
+	if got := f.call(`{"action":"read","task":"T-51","items":[{"path":"c.go","start":6,"end":6}]}`); strings.Contains(got, "stale") {
 		t.Fatalf("a moved entry was reported stale:\n%s", got)
 	}
 }

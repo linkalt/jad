@@ -3,6 +3,7 @@ package native
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +18,8 @@ func TestCodeContextCallWithoutArgumentsListsTasks(t *testing.T) {
 		t.Fatalf("an empty storage is not an empty task list:\n%s", got)
 	}
 	f.write("t.go", numbered("t", 4))
-	f.call(`{"action":"read","task":"T-1","task_description":"Make the glob cap configurable.","path":"t.go","start":1,"end":2,"priority":1,"description":"cap"}`)
-	f.call(`{"action":"read","task":"T-2","path":"t.go","start":3,"end":4}`)
+	f.call(`{"action":"read","task":"T-1","task_description":"Make the glob cap configurable.","items":[{"path":"t.go","start":1,"end":2,"description":"cap","priority":1}]}`)
+	f.call(`{"action":"read","task":"T-2","items":[{"path":"t.go","start":3,"end":4}]}`)
 	// T-1 is written last, so it is listed first.
 	now := time.Now()
 	if err := os.Chtimes(filepath.Join(storage, "T-2.json"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
@@ -82,7 +83,9 @@ func TestCodeContextTaskDescription(t *testing.T) {
 		t.Fatalf("the task description was not set trimmed:\n%s", got)
 	}
 	// With items it is set in the same write, and every item still runs.
-	got := f.call(`{"action":"read","task":"T-5","task_description":"Fix the loader.\nKeep the schema, too.","path":"d.go","priority":2,"items":[{"start":1,"end":2,"description":"a"},{"start":3,"end":4,"description":"b"}]}`)
+	got := f.call(`{"action":"read","task":"T-5","task_description":"Fix the loader.\nKeep the schema, too.","items":[
+		{"start":1,"end":2,"description":"a","path":"d.go","priority":2},
+		{"start":3,"end":4,"description":"b","path":"d.go","priority":2}]}`)
 	if !strings.HasPrefix(got, "{\"gen\":2}\nsaved: #1 #2\n") {
 		t.Fatalf("task_description with items answered:\n%s", got)
 	}
@@ -102,5 +105,52 @@ func TestCodeContextTaskDescription(t *testing.T) {
 	long := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) { settings.MaxDescriptionChars = 5 })
 	if got := long.call(`{"action":"update","task":"T-5","task_description":"too long"}`); !strings.Contains(got, "task_description is empty or longer than 5 characters") || ccCode(t, got) == "" {
 		t.Fatalf("max_description_chars was not applied to task_description:\n%s", got)
+	}
+}
+
+// list without a task takes filters: the tasks whose name or description holds every one.
+func TestCodeContextTaskListTakesFilters(t *testing.T) {
+	var storage string
+	f := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) { storage = settings.StorageDir })
+	f.write("t.go", numbered("t", 4))
+	f.call(`{"action":"read","task":"T-1","task_description":"Make the glob cap configurable.","items":[{"path":"t.go","start":1,"end":2}]}`)
+	f.call(`{"action":"read","task":"T-2","task_description":"Fix the loader.","items":[{"path":"t.go","start":1,"end":2}]}`)
+	f.call(`{"action":"read","task":"Other","items":[{"path":"t.go","start":1,"end":2}]}`)
+	if err := os.WriteFile(filepath.Join(storage, "T-9.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tasks := func(arguments string) []string {
+		t.Helper()
+		var names []string
+		for _, line := range strings.Split(f.call(arguments), "\n") {
+			if name, _, found := strings.Cut(line, ": "); found && !strings.HasPrefix(line, " ") {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		return names
+	}
+	for arguments, want := range map[string][]string{
+		`{"filters":["glob"]}`:                          {"T-1"},
+		`{"filters":"LOADER"}`:                          {"T-2"},
+		`{"filters":["t-","the"]}`:                      {"T-1", "T-2"},
+		`{"filters":["t-","glob","loader"]}`:            nil,
+		`{"filters":["other"]}`:                         {"Other"},
+		`{"filters":["t-?"]}`:                           {"T-1", "T-2", "T-9"},
+		`{"filters":["fix *"]}`:                         {"T-2"},
+		`{"filters":["nothing"]}`:                       nil,
+		`{"filters":["t-9"]}`:                           {"T-9"},
+		`{"action":"list","filters":["glob"]}`:          {"T-1"},
+		`{"action":"list","ids":[1],"filters":["fix"]}`: {"T-2"},
+	} {
+		if got := tasks(arguments); !slices.Equal(got, want) {
+			t.Errorf("%s listed %q, want %q", arguments, got, want)
+		}
+	}
+	small := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) {
+		settings.StorageDir, settings.MaxScanTasks = storage, 2
+	})
+	if got := small.call(`{"filters":["t-"]}`); !strings.HasPrefix(got, "{}\n(2 of 4 tasks searched)\n") {
+		t.Errorf("a filtered task list did not say how many tasks it searched:\n%s", got)
 	}
 }

@@ -36,17 +36,32 @@ var errCodeContextAllFailed = errors.New("every item failed")
 // tool error.
 func codeContextWrite(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	callID := reader.execution.CallID
-	batch := call.has["items"]
 	items := call.items
-	if !batch && (call.action == "read" || call.has["id"]) {
+	if !call.has["items"] && call.has["id"] {
+		// update of one entry named by ids: no item says more, so its hashes are refreshed.
 		items = []codeContextCall{call}
 	}
+	// One item is answered as one range is: its own result, or its own error. More are a batch.
+	batch := len(items) > 1
+	// An item that cannot be done fails alone: a field of the wrong type (item.err), a description
+	// or priority out of bounds, or a field the action needs and the item lacks.
 	results := make([]codeContextResult, len(items))
+	failed := 0
 	for index, item := range items {
-		results[index].failure = validateCodeContextItem(item, reader.settings)
-		if missing := codeContextMissingFields(item); results[index].failure == nil && missing != "" {
-			results[index].failure = &codeContextItemError{status: tools.StatusInvalidInput, code: "missing_fields", summary: missing}
+		failure := item.err
+		if failure == nil {
+			failure = validateCodeContextItem(item, reader.settings)
 		}
+		if missing := codeContextMissingFields(item); failure == nil && missing != "" {
+			failure = &codeContextItemError{status: tools.StatusInvalidInput, code: "missing_fields", summary: missing}
+		}
+		if results[index].failure = failure; failure != nil {
+			failed++
+		}
+	}
+	if len(items) > 0 && failed == len(items) {
+		// Nothing to apply: the task is not even loaded.
+		return codeContextAllFailed(callID, batch, results)
 	}
 	done := 0
 	document, err := store.mutate(call.task, by, reader.settings.MaxStorageBytes, func(document *codeContextDocument) error {
@@ -152,7 +167,7 @@ func codeContextWrite(call codeContextCall, reader codeContextReader, store code
 // codeContextStaleInFilesRead checks the task's entries of the files the call's items
 // read against the bytes already read, and answers the stale ones' ids, smallest first.
 // No file is read again and no other file is checked; a relocation is not stale, and
-// get, list and find save it.
+// get and list save it.
 func codeContextStaleInFilesRead(document codeContextDocument, results []codeContextResult, reader codeContextReader) []int64 {
 	checker := newCodeContextChecker(reader)
 	for _, result := range results {
