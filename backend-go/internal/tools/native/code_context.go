@@ -25,11 +25,11 @@ const codeContextToolID = "native.code_context"
 var codeContextInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "action":{"type":"string","enum":["read","update","drop","get","list","clear"],"description":"read: print+save lines (description: save only). update, drop: by id. get: saved code. list: entries/tasks. clear."},
-    "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023; required except when listing tasks."},
+    "action":{"type":"string","enum":["read","update","drop","get","list","clear"],"description":"read: print+save lines (description: save only). update, drop: by id. get: saved code. list: task's entries. clear."},
+    "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023; required; no parameters lists tasks."},
     "task_description":{"type":"string","minLength":1,"description":"read, update: what the task is about."},
     "ids":{"type":["integer","string","array"],"minimum":1,"pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$","minItems":1,"items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"description":"update, drop, get, list: entry id(s) or ranges such as \"1-20\"; get and list without ids cover all."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"list: only entries (no task: tasks) whose path or description has every filter; * ? wildcards, else substring."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"Keep entries (or tasks, with no action/task) matching every filter; * ? wildcards, else substring."},
     "items":{"type":"array","minItems":1,"description":"read, update: one object per range; an item that fails does not fail the others.","items":{"type":"object","properties":{
       "id":{"type":"integer","minimum":1,"description":"update: entry id."},
       "path":{"type":"string","minLength":1,"description":"File, relative to cwd."},
@@ -41,7 +41,7 @@ var codeContextInputSchema = json.RawMessage(`{
   },
   "additionalProperties":false,
   "allOf":[
-    {"if":{"properties":{"action":{"enum":["read","update","drop","get","clear"]}},"required":["action"]},"then":{"required":["task"]}}
+    {"if":{"properties":{"action":{"enum":["read","update","drop","get","list","clear"]}},"required":["action"]},"then":{"required":["task"]}}
   ]
 }`)
 
@@ -86,7 +86,7 @@ func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Too
 			ID:          codeContextToolID,
 			Source:      "native",
 			Name:        "code_context",
-			Description: "Save exact source ranges with descriptions per task, list them, and print their current code.",
+			Description: "Save exact source ranges with descriptions per task, list a task's entries, and print their current code. Call with no parameters (or only filters) to list tasks.",
 			InputSchema: append(json.RawMessage(nil), codeContextInputSchema...),
 		},
 		Validator:          validator,
@@ -115,14 +115,11 @@ func codeContextIgnoredArguments(arguments map[string]any) []string {
 		}
 	}
 	action, _ := arguments["action"].(string)
-	task, _ := arguments["task"].(string)
 	items, _ := arguments["items"].([]any)
 	switch action {
-	case "", "list":
-		// ids select the entries of a task; without a task list shows the tasks.
-		if task == "" {
-			ignore("ids")
-		}
+	case "":
+		// Without action and task the call lists tasks, which ids do not select.
+		ignore("ids")
 	case "clear", "read":
 		ignore("ids")
 		ignore("filters")
@@ -180,13 +177,22 @@ func normalizeCodeContextArguments(arguments map[string]any) map[string]any {
 			normalized[key] = strings.TrimSpace(text)
 		}
 	}
-	// A call without an action lists: the tasks, or the entries of the task named.
-	action, _ := normalized["action"].(string)
-	action = strings.ToLower(action)
-	if action == "" {
-		action = "list"
+	// A blank action is no action. Without one, a call that names a task lists its entries and
+	// a call without a task lists the tasks (action stays absent); list itself needs a task.
+	action := ""
+	if text, ok := normalized["action"].(string); ok {
+		if action = strings.ToLower(text); action == "" {
+			delete(normalized, "action")
+		} else {
+			normalized["action"] = action
+		}
 	}
-	normalized["action"] = action
+	if _, has := normalized["action"]; !has {
+		if task, _ := normalized["task"].(string); task != "" {
+			action = "list"
+			normalized["action"] = action
+		}
+	}
 	if items, ok := normalized["items"].([]any); ok {
 		copied := make([]any, len(items))
 		for index, item := range items {
@@ -489,10 +495,9 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 	reader := codeContextReader{settings: settings, execution: execution}
 	by := codeContextCaller(execution)
 	switch call.action {
+	case "":
+		return codeContextTasks(call, store, settings, execution)
 	case "list":
-		if call.task == "" {
-			return codeContextTasks(call, store, settings, execution)
-		}
 		return codeContextList(call, reader, store, by)
 	case "read", "update":
 		return codeContextWrite(call, reader, store, by)
@@ -519,7 +524,7 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 	invalid := func(code, summary string) (tools.Result, bool) {
 		return codeContextErrorResult(callID, tools.StatusInvalidInput, code, summary), false
 	}
-	if !codeContextTaskPattern.MatchString(call.task) && (call.task != "" || call.action != "list") {
+	if !codeContextTaskPattern.MatchString(call.task) && (call.task != "" || call.action != "") {
 		return invalid("invalid_task", "task must be a plain name such as T-023")
 	}
 	writes := call.action == "read" || call.action == "update"

@@ -389,7 +389,7 @@ func TestNormalizeTaskArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"op":"list","task":"T-1"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"get","id":"1"}`, map[string]any{"action": "get", "operation": nil, "id": "T-001"})
 	// A conflicting alias is not merged; the catalog ignores it and the canonical key wins.
 	probe.accepted(t, `{"action":"list","op":"get"}`, map[string]any{"action": "list", "op": nil})
@@ -436,7 +436,7 @@ func TestNormalizeTaskArguments(t *testing.T) {
 func TestNormalizeCodeContextArguments(t *testing.T) {
 	root, tool, _ := newCodeContextResultTestEnv(t, nil)
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"op":"list","task":"T-1"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"GET","task":"T-1","ids":1}`, map[string]any{"action": "get", "operation": nil, "ids": []any{1}})
 	probe.refused(t, `{"op":"get","ids":1}`)
 	probe.accepted(t, `{"action":"get","op":"drop","task":"T-1"}`, map[string]any{"action": "get", "op": nil})
@@ -496,7 +496,7 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 func TestNormalizeAsyncArguments(t *testing.T) {
 	tool, host, _ := newAsyncToolFixture(t)
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"op":"list","task":"T-1"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"Kill","id":"h1"}`, map[string]any{"action": "stop", "operation": nil, "ids": []any{"h1"}})
 	probe.accepted(t, `{"action":"list","op":"wait"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"action":"list","state":"timed-out"}`, map[string]any{"state": "timed_out"})
@@ -604,13 +604,15 @@ func TestNormalizeLoadToolArguments(t *testing.T) {
 func TestCodeContextReportsIgnoredArguments(t *testing.T) {
 	for arguments, want := range map[string][]string{
 		`{}`: nil,
-		// list: ids and filters are read with a task; without one list shows the tasks.
-		`{"action":"list","filters":["x"]}`:                                                               nil,
-		`{"action":"list","ids":[1]}`:                                                                     {"ids"},
-		`{"task":"T-1","ids":[1],"filters":["a"]}`:                                                        nil,
-		`{"action":"get","task":"T-1","ids":[1],"filters":["a"]}`:                                         {"filters"},
-		`{"action":"drop","task":"T-1","ids":[1],"filters":["a"]}`:                                        {"filters"},
-		`{"action":"clear","task":"T-1","ids":[1],"filters":["a"]}`:                                       {"ids", "filters"},
+		// list takes a task and reads its ids and filters; a call without action and task lists tasks, which ids do not select.
+		`{"action":"list","task":"T-1","filters":["x"]}`:            nil,
+		`{"action":"list","task":"T-1","ids":[1]}`:                  nil,
+		`{"filters":["x"]}`:                                         nil,
+		`{"ids":[1]}`:                                               {"ids"},
+		`{"task":"T-1","ids":[1],"filters":["a"]}`:                  nil,
+		`{"action":"get","task":"T-1","ids":[1],"filters":["a"]}`:   {"filters"},
+		`{"action":"drop","task":"T-1","ids":[1],"filters":["a"]}`:  {"filters"},
+		`{"action":"clear","task":"T-1","ids":[1],"filters":["a"]}`: {"ids", "filters"},
 		`{"action":"read","task":"T-1","ids":[1],"filters":"a","items":[{"path":"a","start":1,"end":2}]}`: {"ids", "filters"},
 		// An item key the item does not take is reported with its place; read takes no id.
 		`{"action":"read","task":"T-1","items":[{"path":"a","start":1,"end":1,"id":3,"x":1},{"path":"c","end":2,"z":2,"y":1}]}`: {"items[0].id", "items[0].x", "items[1].y", "items[1].z"},
@@ -712,7 +714,7 @@ func TestSmallestValidCallsSucceed(t *testing.T) {
 	t.Run("code_context", func(t *testing.T) {
 		root, tool, _ := newCodeContextResultTestEnv(t, nil)
 		execution := tools.ExecutionContext{WorkspaceRoot: root, SessionKey: "demo\x00executor"}
-		for _, arguments := range []string{`{}`, `{"action":"list"}`} {
+		for _, arguments := range []string{`{}`, `{"task":"T-1"}`, `{"action":"list","task":"T-1"}`} {
 			out, meta := toolCall(t, tool, execution, arguments)
 			ok(t, "code_context "+arguments, out, meta)
 		}

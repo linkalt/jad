@@ -207,7 +207,7 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 			s.MaxScanTasks = 2
 		})
 		// Empty list without task
-		outEmptyV2, meta := callCodeContextCatalog(t, tool, root, map[string]any{"action": "list"})
+		outEmptyV2, meta := callCodeContextCatalog(t, tool, root, map[string]any{})
 		if meta == nil || !meta.OK {
 			t.Fatalf("meta = %+v", meta)
 		}
@@ -230,7 +230,7 @@ func TestCodeContextResultListAndD7Budget(t *testing.T) {
 				"action": "read", "task": taskName, "items": []any{map[string]any{"path": "a.go", "start": 1, "end": 1, "description": "d"}},
 			})
 		}
-		outTasksV2, _ := callCodeContextCatalog(t, tool, root, map[string]any{"action": "list"})
+		outTasksV2, _ := callCodeContextCatalog(t, tool, root, map[string]any{})
 		headTasks, bodyTasks := parseCodeContextV2Output(t, outTasksV2)
 		if len(headTasks) != 0 {
 			t.Fatalf("v2 tasks head = %#v, want {}", headTasks)

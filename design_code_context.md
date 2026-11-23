@@ -19,7 +19,7 @@ Every call saves the model a repeated read or search:
 
 ## Tasks
 
-A task is one file of entries, named by its key (`T-023`). A call without arguments, or `list` without `task`, lists the tasks of the storage, most recently written first (at most `max_scan_tasks`):
+A task is one file of entries, named by its key (`T-023`). A call without `action` and `task` (no arguments, or only `filters`) lists the tasks of the storage, most recently written first (at most `max_scan_tasks`):
 
 ```
 code_context: 2 tasks, most recently written first; list one with task
@@ -28,7 +28,7 @@ T-023: 12 entries, generation 31, by executor, 2026-11-07T10:42:00Z
 T-019: 4 entries, generation 6, by reviewer, 2026-11-06T16:03:11Z
 ```
 
-It reads only the task files, not the code, so it shows no staleness; `list` with `task` does. A task's description is set with `task_description` on `read` or `update`; `update` with only `task_description` sets it alone and may start a task with no entries. `list` and `get` of the task show it.
+It reads only the task files, not the code, so it shows no staleness; `list` does. A task's description is set with `task_description` on `read` or `update`; `update` with only `task_description` sets it alone and may start a task with no entries. `list` and `get` of the task show it.
 
 ## Entries
 
@@ -71,13 +71,13 @@ code_context({action: "update", task: "T-023", items: [{id: 1, description: "...
 code_context({action: "drop", task: "T-023", ids: [2]})
 code_context({action: "clear", task: "T-023"})
 code_context({})                                             // the tasks, with their descriptions
-code_context({action: "list", filters: ["glob"]})            // the tasks whose name or description has every filter
+code_context({filters: ["glob"]})                            // the tasks whose name or description has every filter
 code_context({action: "update", task: "T-023", task_description: "Make the glob brace cap configurable."})
 ```
 
 - **`read`**: always takes `items`, one object per range (`path`, `start`, `end`, optional `description` and `priority`). An item without a description prints lines start..end and saves them; the entry shows `(no description)` until a `read` with a description or an `update` adds one. Lines an entry already holds unchanged are printed but not saved again. Reading the exact range of a stale entry refreshes that entry. Beyond `max_entries` the code is printed and not saved. With a description the caller has seen the code, so the range is saved, or the entry of that exact range is described, without printing it; beyond `max_entries` that is a `too_many_entries` error.
 - **`update`**: takes `items` (each with the entry `id`, and the fields to change), a single top-level `ids` (one id), or only `task_description`. It re-reads the range, even when only the id is given, and stores the new hashes.
-- **`list`**: without `task`, the tasks; with `task`, the entries. `ids` (ids and `"a-b"` ranges) limits it to those entries, so a large task is listed in parts. `filters` keeps the entries (or, without `task`, the tasks) whose path or description (task name or description) contains every filter, case-insensitive; `*` and `?` are wildcards. It replaces the former `find`; each entry shown is checked against its file. A call's `ids` and `filters` combine.
+- **`list`**: requires `task` and lists that task's entries; it never lists tasks (a call without `action` and `task`, i.e. no arguments or only `filters`, does; `list` without `task` is refused with `validation_failed`, and a call with only `task` is that task's `list`). `ids` (ids and `"a-b"` ranges) limits it to those entries, so a large task is listed in parts. `filters` keeps the entries (or, in a call without `action` and `task`, the tasks) whose path or description (task name or description) contains every filter, case-insensitive; `*` and `?` are wildcards. It replaces the former `find`; each entry shown is checked against its file. A call's `ids` and `filters` combine.
 - **Ids**: an id is never reused after `drop`.
 - **`items`**: `read` and `update` take up to `max_batch_items` objects in one call. `path`, `start`, `end`, `description`, `priority` and `id` exist only inside an item; there is no shared top-level default. Items are applied in order in one write of the task file. Every failure of one item (a value of the wrong type, a bad range, a missing field, an unreadable file, a data error) is that item's alone: the other items still run. A `null` field counts as absent and an unknown key of an item is ignored. Output depends on the count: one item answers like a single call (compact `saved: #1`, a failure is the tool error itself); two or more list one line per item (`saved: #1 failed`, `item N failed (code: ...)`), and when every item fails nothing is written (not even `task_description`) and the answer is a tool error (`all_items_failed`). `read` prints each item's block, and once the call's code reaches `max_output_bytes` the remaining items are saved without printing their code. Items that only hold an `id` are taken as `ids` by `drop`, `get` and `list`.
 - **Requirements**: the schema holds only types; what an action needs (`drop` needs `ids`, `read` needs `items`, `update` needs an id, `items` or `task_description`) is checked by the tool and refused with `missing_fields` or `invalid_field`. `items` and `task_description` on `list`, `get`, `drop` or `clear` are refused with `invalid_field`, so a write sent with the wrong action is not silently dropped.
@@ -138,7 +138,7 @@ A reverted file makes its entries current again. Only the profile that changed t
 | `max_storage_bytes` | 1 MiB | largest task file |
 | `relocate` | true | move a range to the single place its saved bytes are now |
 | `default_priority` | 6 | priority of a range `read` saves without one |
-| `max_scan_tasks` | 200 | tasks a call without `task` lists, most recent first |
+| `max_scan_tasks` | 200 | tasks a call without `action` and `task` lists, most recent first |
 | `max_batch_items` | 50 | items one `read` or `update` may hold |
 
 Writes are atomic, and writes to the same task file are serialized within the process. Separate processes are not coordinated.

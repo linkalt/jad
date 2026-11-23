@@ -9,10 +9,10 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// codeContextTasks answers a call without a task: the tasks of the storage, most recently
+// codeContextTasks answers a call without action and task: the tasks of the storage, most recently
 // written first, with their descriptions and entry counts, those whose name or description
 // holds every filter. It reads only the task files, never the code, so it says nothing of
-// staleness; list with task does.
+// staleness; list does.
 func codeContextTasks(call codeContextCall, store codeContextStore, settings sessionfs.NativeCodeContextSettings, execution tools.ExecutionContext) tools.Result {
 	files, total, err := store.tasks(settings.MaxScanTasks)
 	if err != nil {

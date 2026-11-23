@@ -25,11 +25,17 @@ func TestCodeContextCallWithoutArgumentsListsTasks(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(storage, "T-2.json"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	for _, arguments := range []string{`{}`, `{"action":"list"}`, `{"action":" LIST "}`} {
+	for _, arguments := range []string{`{}`, `{"action":""}`} {
 		got := f.call(arguments)
 		if !strings.HasPrefix(got, "{}\nT-1: 1 entries, generation 1, by executor, ") ||
 			!strings.Contains(got, "Z\n  Make the glob cap configurable.\nT-2: 1 entries, generation 1, by executor, ") {
 			t.Fatalf("%s does not list both tasks, newest first:\n%s", arguments, got)
+		}
+	}
+	// action list is the list of a task's entries only; it never lists tasks.
+	for _, arguments := range []string{`{"action":"list"}`, `{"action":" LIST "}`, `{"action":"list","task":"  "}`, `{"task":"  "}`} {
+		if code, _ := v2Error(t, f.call(arguments)); code != "validation_failed" {
+			t.Fatalf("%s did not fail validation: %s", arguments, f.call(arguments))
 		}
 	}
 	// A task without an action is that task's list.
@@ -131,17 +137,16 @@ func TestCodeContextTaskListTakesFilters(t *testing.T) {
 		return names
 	}
 	for arguments, want := range map[string][]string{
-		`{"filters":["glob"]}`:                          {"T-1"},
-		`{"filters":"LOADER"}`:                          {"T-2"},
-		`{"filters":["t-","the"]}`:                      {"T-1", "T-2"},
-		`{"filters":["t-","glob","loader"]}`:            nil,
-		`{"filters":["other"]}`:                         {"Other"},
-		`{"filters":["t-?"]}`:                           {"T-1", "T-2", "T-9"},
-		`{"filters":["fix *"]}`:                         {"T-2"},
-		`{"filters":["nothing"]}`:                       nil,
-		`{"filters":["t-9"]}`:                           {"T-9"},
-		`{"action":"list","filters":["glob"]}`:          {"T-1"},
-		`{"action":"list","ids":[1],"filters":["fix"]}`: {"T-2"},
+		`{"filters":["glob"]}`:               {"T-1"},
+		`{"filters":"LOADER"}`:               {"T-2"},
+		`{"filters":["t-","the"]}`:           {"T-1", "T-2"},
+		`{"filters":["t-","glob","loader"]}`: nil,
+		`{"filters":["other"]}`:              {"Other"},
+		`{"filters":["t-?"]}`:                {"T-1", "T-2", "T-9"},
+		`{"filters":["fix *"]}`:              {"T-2"},
+		`{"filters":["nothing"]}`:            nil,
+		`{"filters":["t-9"]}`:                {"T-9"},
+		`{"ids":[1],"filters":["fix"]}`:      {"T-2"},
 	} {
 		if got := tasks(arguments); !slices.Equal(got, want) {
 			t.Errorf("%s listed %q, want %q", arguments, got, want)

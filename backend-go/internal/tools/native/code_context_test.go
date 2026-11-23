@@ -378,14 +378,14 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 	if !strings.Contains(got, "s1\ns2\n") {
 		t.Fatalf("shared get = %s", got)
 	}
-	listedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	listedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	listed, _ := tools.Render(listedRes)
 	if !strings.Contains(listed, "T-8: 1 entries, generation 1, by jad/reviewer, ") {
 		t.Fatalf("the task list does not name the profile that wrote it = %s", listed)
 	}
 	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "ids": []any{json.Number("1")}}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	updated, _ := tools.Render(updatedRes)
-	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{"action": "list"}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	listed, _ = tools.Render(listedRes)
 	if !strings.Contains(updated, "saved") || !strings.Contains(listed, "T-8: 1 entries, generation 2, by checker, ") {
 		t.Fatalf("update by a sub-agent = %s\n%s", updated, listed)
@@ -589,7 +589,7 @@ func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
 
 	// Pattern issue on task
 	patternOut := f.call(`{"action":"list","task":"../x"}`)
-	if code, msg := v2Error(t, patternOut); code != "validation_failed" || msg != `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.` {
+	if code, msg := v2Error(t, patternOut); code != "validation_failed" || msg != `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required; no parameters lists tasks.` {
 		t.Fatalf("pattern output:\n%s", patternOut)
 	}
 
@@ -598,14 +598,14 @@ func TestCodeContextCatalogReportsUnionPatternAndNormalizedOrder(t *testing.T) {
 	// not an issue of the call: only the task is.
 	nestedOut := f.call(`{"action":" UPDATE ","items":[{"end":"x","start":0,"id":"bad"}],"task":"../x"}`)
 	if code, msg := v2Error(t, nestedOut); code != "validation_failed" || strings.Contains(nestedOut, "ajv_errors") ||
-		msg != `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.` {
+		msg != `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required; no parameters lists tasks.` {
 		t.Fatalf("nested output:\n%s", nestedOut)
 	}
 }
 
 func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
-	const wantIssue = "task: missing; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ (Task key, e.g. T-023; required except when listing tasks)"
+	const wantIssue = "task: missing; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ (Task key, e.g. T-023; required; no parameters lists tasks)"
 
 	for _, arguments := range []string{
 		`{"action":"get"}`,
@@ -614,6 +614,10 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 		`{"action":"update"}`,
 		`{"action":"drop"}`,
 		`{"action":"clear"}`,
+		`{"action":"list"}`,
+		`{"action":" LIST "}`,
+		`{"action":"list","filters":["glob"]}`,
+		`{"action":"list","ids":[1],"filters":["fix"]}`,
 	} {
 		got := f.call(arguments)
 		if code, msg := v2Error(t, got); code != "validation_failed" || msg != wantIssue {
@@ -631,8 +635,8 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 		arguments string
 		wantGot   string
 	}{
-		{`{"action":"get","task":"../x"}`, `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
-		{`{"action":"get","task":""}`, `task: got ""; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required except when listing tasks.`},
+		{`{"action":"get","task":"../x"}`, `task: got "../x"; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required; no parameters lists tasks.`},
+		{`{"action":"get","task":""}`, `task: got ""; want a string matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; Task key, e.g. T-023; required; no parameters lists tasks.`},
 	} {
 		got := f.call(tc.arguments)
 		if code, msg := v2Error(t, got); code != "validation_failed" || msg != tc.wantGot {
@@ -643,8 +647,8 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 		}
 	}
 
-	// Omitted/default/explicit list still succeed without task, and valid get still runs.
-	for _, arguments := range []string{`{}`, `{"action":"list"}`, `{"action":" LIST "}`} {
+	// A call without action and task lists tasks; list with a task lists its entries.
+	for _, arguments := range []string{`{}`, `{"action":""}`, `{"action":"list","task":"T-999"}`} {
 		if got := f.call(arguments); got != "{}\n" {
 			t.Errorf("%s = %q", arguments, got)
 		}
@@ -665,5 +669,19 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	direct, err := tools.Render(directRes)
 	if err != nil || ccCode(t, direct) != "invalid_task" {
 		t.Fatalf("direct Execute backstop = %q, %v; want invalid_task", direct, err)
+	}
+	directRes, err = tool.ExecuteResult(context.Background(), map[string]any{"action": "list"}, f.execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if direct, err = tools.Render(directRes); err != nil || ccCode(t, direct) != "invalid_task" {
+		t.Fatalf("direct list without task = %q, %v; want invalid_task", direct, err)
+	}
+	directRes, err = tool.ExecuteResult(context.Background(), map[string]any{}, f.execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if direct, err = tools.Render(directRes); err != nil || direct != "{}\n" {
+		t.Fatalf("direct task list = %q, %v; want {}", direct, err)
 	}
 }

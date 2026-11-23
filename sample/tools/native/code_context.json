@@ -5,7 +5,7 @@
       "id": "native.code_context",
       "source": "native",
       "name": "code_context",
-      "description": "Save exact source ranges with descriptions per task, list them, and print their current code.",
+      "description": "Save exact source ranges with descriptions per task, list a task's entries, and print their current code. Call with no parameters (or only filters) to list tasks.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19,12 +19,12 @@
               "list",
               "clear"
             ],
-            "description": "read: print+save lines (description: save only). update, drop: by id. get: saved code. list: entries/tasks. clear."
+            "description": "read: print+save lines (description: save only). update, drop: by id. get: saved code. list: task's entries. clear."
           },
           "task": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-            "description": "Task key, e.g. T-023; required except when listing tasks."
+            "description": "Task key, e.g. T-023; required; no parameters lists tasks."
           },
           "task_description": {
             "type": "string",
@@ -59,7 +59,7 @@
             "items": {
               "type": "string"
             },
-            "description": "list: only entries (no task: tasks) whose path or description has every filter; * ? wildcards, else substring."
+            "description": "Keep entries (or tasks, with no action/task) matching every filter; * ? wildcards, else substring."
           },
           "items": {
             "type": "array",
@@ -114,6 +114,7 @@
                     "update",
                     "drop",
                     "get",
+                    "list",
                     "clear"
                   ]
                 }
