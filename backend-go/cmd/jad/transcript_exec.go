@@ -22,7 +22,7 @@ import (
 
 const (
 	// execTranscriptSession and execTranscriptProfile are the caller's own key in this process.
-	// The CLI knows no session or profile: only the files its variables name are its own, and
+	// The CLI knows no session or profile; only the files its variables name are its own, and
 	// every other key is refused by the port and before it.
 	execTranscriptSession = "exec"
 	execTranscriptProfile = "exec/caller"
@@ -285,9 +285,9 @@ func (k execTranscriptKind) unavailable(arguments map[string]any, getenv func(st
 			}
 		}
 		switch {
-		case path == "" || path == "profile:"+execTranscriptProfile:
+		case path == "" || path == execTranscriptProfile:
 			return needs("JAD_SUBAGENTS_DIR")
-		case path == "sessions", strings.HasPrefix(path, "session:"), strings.HasPrefix(path, "profile:"):
+		case path == "sessions" || isLocalAddress(path, true):
 			return others
 		}
 		return ""
@@ -304,16 +304,25 @@ func (k execTranscriptKind) unavailable(arguments map[string]any, getenv func(st
 			return needs("JAD_MESSAGES_BACKUP_FILE")
 		}
 		return needs("JAD_MESSAGES_FILE")
-	case strings.HasPrefix(selector, "profile:"), strings.HasPrefix(selector, "session:"):
-		return others
 	case strings.HasPrefix(selector, "subagent:"):
-		parts := strings.Split(strings.TrimPrefix(selector, "subagent:"), "/")
-		if len(parts) == 3 || len(parts) == 4 {
-			return others
-		}
-		if len(parts) == 1 {
+		rest := strings.TrimPrefix(selector, "subagent:")
+		cut := strings.LastIndex(rest, "/")
+		if cut < 0 {
 			return needs("JAD_SUBAGENTS_DIR")
 		}
+		if address, err := sessionfs.ParseLocalAddress(rest[:cut]); err == nil && address.Kind == sessionfs.LocalAddressProfile {
+			return others
+		}
+	case isLocalAddress(selector, false):
+		return others
 	}
 	return ""
+}
+
+// isLocalAddress reports whether the text is a local address of this process: a profile one, or
+// with anyKind also a session or workspace one. Other forms, the retired profile: and
+// session: ones included, are left to the tool to refuse.
+func isLocalAddress(text string, anyKind bool) bool {
+	address, err := sessionfs.ParseLocalAddress(text)
+	return err == nil && (anyKind || address.Kind == sessionfs.LocalAddressProfile)
 }

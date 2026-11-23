@@ -91,10 +91,10 @@ func formatExecHelp(kind execTranscriptKind, description string, props []execSch
 	b.WriteString("  tools.extension.transcript(s).allow_* switches do not apply here: the OS sandbox decides what files are readable.\n")
 	if kind == execRead {
 		b.WriteString("  path:<file> is always allowed for any sandbox-readable transcript; relative paths resolve against $JAD_WORKSPACE_DIR (else cwd). Use an absolute path for files outside the workspace.\n")
-		b.WriteString("  context_unavailable (exit 1, use: extension.transcript): emitted when JAD_MESSAGES_FILE (own read), JAD_MESSAGES_BACKUP_FILE (source:\"backup\"), or JAD_SUBAGENTS_DIR (own subagent:<id>) is unset/hidden, or for profile:, session:, or 3-4-part subagent: selectors.\n")
+		b.WriteString("  context_unavailable (exit 1, use: extension.transcript): emitted when JAD_MESSAGES_FILE (own read), JAD_MESSAGES_BACKUP_FILE (source:\"backup\"), or JAD_SUBAGENTS_DIR (own subagent:<id>) is unset/hidden, or for any other local profile address (<cat>/<name>, <session>/<cat>/<name>, <ws>/<session>/<cat>/<name>, local:...) and subagent:<profile address>/<run id> selectors.\n")
 		b.WriteString("  remote_unavailable_in_exec (exit 1, use: extension.transcript): emitted for remote: selectors and remote cursors.\n")
 	} else {
-		b.WriteString("  context_unavailable (exit 1, use: extension.transcripts): emitted when JAD_SUBAGENTS_DIR is unset/hidden (default {} or own runs), or for sessions, session:, or other profile: paths.\n")
+		b.WriteString("  context_unavailable (exit 1, use: extension.transcripts): emitted when JAD_SUBAGENTS_DIR is unset/hidden (default {} or own runs), or for sessions and any local address (<cat>/<name>, <session>/<cat>/<name>, local:<ws>[/<session>], ...) other than your own.\n")
 		b.WriteString("  remote_unavailable_in_exec (exit 1, use: extension.transcripts): emitted for remote: selectors and remote cursors.\n")
 	}
 	b.WriteString("  Exit codes: 0 ok (including empty body); 1 tool error, context_unavailable or remote_unavailable_in_exec; 2 usage or validation error (head on stdout).\n")

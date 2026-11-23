@@ -1669,12 +1669,14 @@ reaches the same `profile-own` and data folder, by design. v1 is unchanged, seve
 included.
 
 **Remote calls name the workspace.** The way across workspaces is a remote entry, which is
-configured, holds a token and has an allow-list. Its target is now
-`remote:<name>/[<workspace>:]<session>/<category>/<profile>`; `<workspace>` is the root id the
-remote server lists (`/api/workspaces`, `makeLocation`): `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, one
-colon, no more. One grammar serves every remote use: `profile_message`, `subagent`, `profile_info`
-summary (with its `remote:<binding>/profile:` prefix), `transcript` and `transcripts`
-(`remote.SessionRefPattern`), and the entry's `default_session` may be written the same way.
+configured, holds a token and has an allow-list. Its target is
+`remote:<name>/<session>/<category>/<profile>`; the binding names the remote workspace
+(`/api/workspaces`, `makeLocation`: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`), so the address writes no
+workspace of its own; the client sends the server `local:<workspace>/...` paths. One grammar serves every remote use: `profile_message`, `subagent`, `profile_info`
+summary (its `remote:<binding>/` prefix over the local forms), `transcript`
+(`remote:<binding>/<session>/<category>/<name>`, `remote:<binding>/subagent:<session>/<category>/<name>/<run id>`)
+and `transcripts` (`remote:<binding>/<session>`), and the entry's `default_session` may be written
+the same way.
 
 - The server's routes take the same form (`sessionPattern` in `remoteapi`) and resolve it with
   `sessionfs.Resolve`, which already read `root:session`. A bare id that more than one workspace
@@ -1869,34 +1871,32 @@ refused by the target by default; credentials exist only for remote servers.
 
 ### 30.1 Address grammar (stage A, built)
 
-A profile is written in one of five forms with fixed segment counts, plus one input alias; `/`
-separates segments and a colon appears only after the `local:`, `remote:` or `profile:` prefix.
+A local address has one of six forms with fixed segment counts; `/` separates segments and a
+colon appears only after the `local:` or `remote:` prefix. The same grammar serves
+`profile_message`, `profile_info`, `profile_action`, `profile_edit`, `transcript` and `transcripts`
+(their `path`); the tools differ only in which kinds they accept.
 
 | Written | Means |
 |---|---|
-| `name` | `<caller category>/name`, caller's workspace and session |
-| `category/name` | caller's workspace and session |
-| `profile:category/name` | the same as `category/name` (an input alias, exactly two segments) |
-| `session/category/name` | caller's workspace |
-| `local:<workspace>/<session>/<category>/<name>` | a workspace global.json lists, in this process |
+| `category/name` | a profile of the caller's workspace and session |
+| `session/category/name` | a profile of the caller's workspace |
+| `workspace/session/category/name` | a profile of a workspace global.json lists, in this process (the same as the `local:` form) |
+| `local:<workspace>/<session>/<category>/<name>` | the same profile, explicit |
+| `local:<workspace>/<session>` | a session (`profile_info`, `transcripts`) |
+| `local:<workspace>` | a workspace (`profile_info`) |
 | `remote:<binding>/<session>/<category>/<name>` | a remote binding (stage C) |
 
 Nothing is searched, defaulted or guessed. The canonical form is
 `local:<workspace>/<session>/<category>/<name>`; `local:<own workspace>/<own session>/c/n` is the
-same as `c/n`, and so is `profile:c/n` (for example `profile:review/security` names the caller's
-session's `review/security`, labelled `local:<own workspace>/<own session>/review/security`).
-Results, handle labels, chain entries and (stage B) deny rules use the canonical
+same as `c/n`. Results, handle labels, chain entries and (stage B) deny rules use the canonical
 form; the label of a target in another workspace is its canonical form too (never a file path).
-Every other string, including every earlier colon form (`reports:daily/c/n`,
-`local:remote:s/c/n`), is `invalid_profile_ref`, whose text lists the five forms and the alias.
-The alias is only `profile:<category>/<name>`: `profile:<name>`, `profile:<session>/<category>/<name>`
-and `profile:local:...` are invalid here, although `profile:<session>/<category>/<name>` is a valid
-`path` of `profile_info` and the transcript tools. That `path` is a different operand: this
-grammar is `profile_message.profile` only. The alias changes no permission: `profile_action` stays
-peer-only. A workspace
-named `remote` is an ordinary local workspace: `local:remote/s/c/n`; `remote:` always means a
-remote server. A profile id always has a category, so the one-segment form is defined by the
-caller alone (U1).
+Every other string, including the retired `profile:` and `session:<id>` prefixes, the bare
+`name` and every earlier colon form (`reports:daily/c/n`, `local:remote:s/c/n`), is invalid
+(`invalid_profile_ref` for `profile_message`, `invalid_path` for the others), and the text lists
+the forms. A `profile:` prefix survives only in the catalog (a model or toolset of a profile's own
+scope, `profile:<id>`), which is a different operand. A workspace named `remote` is an ordinary
+local workspace: `local:remote/s/c/n`; `remote:` always means a remote server. A profile id
+always has a category, so the one-segment form is defined by the caller alone (U1).
 
 Parsing is `sessionfs.ParseMessageRef` (one place); the tool reads the address
 (`profileMessageTool.parseLocalV2`), the messenger resolves it. A profile of the caller's own
@@ -1947,7 +1947,7 @@ sits in `G/global.json`, `W/.jad/workspace.json`, a session file and a profile f
 - Widening, stated plainly: without `sessions`, a v2 profile with `profile_message` reaches every
   session of its workspace, where `sessions` once limited it. That is the agreed design (the user
   wants no local admission lists); `deny` (stage B) is how to restrict.
-- The tool description lists the five forms and the `profile:` alias, the session's profiles and
+- The tool description lists the address forms, the session's profiles and
   the reachable workspaces. It does not list other workspaces' sessions or profiles. A v2 profile
   whose session holds no other profile still gets the tool, and `jad check` no longer calls that a
   mistake.
@@ -2129,7 +2129,7 @@ isolated run). They were one folder in the first layout and are now separate.
 - **Spill folder (D5, D7).** A restricted sandbox (read paths other than `/`) mounts the call's own
   spill folder read-only without being listed, made on the host only where shown. The samples
   `reader.json` and `workspace-writer.json` stay tight and do not list `{profile_state}`.
-- **Logical selectors (D6).** `transcript` (`profile:`, `subagent:`), `transcripts`, `profile_info`
+- **Logical selectors (D6).** `transcript` (profile addresses, `subagent:`), `transcripts`, `profile_info`
   and `profile_action` read `W/.jad/state` even when the sandbox read paths do not cover it;
   hidden paths, temporary roots, other runs' worktrees and explicit deny rules still apply. A
   `path:` selector keeps the full policy. A symlink or missing file is not exempted.

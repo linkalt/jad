@@ -301,7 +301,7 @@ func TestTranscriptExecRefusesRemotesBeforeReading(t *testing.T) {
 		args []string
 		use  string
 	}{
-		{[]string{"read", `{"path":"remote:other/profile:a/b"}`}, "extension.transcript"},
+		{[]string{"read", `{"path":"remote:other/s/a/b"}`}, "extension.transcript"},
 		{[]string{"read", `{"cursor":"` + cursor + `"}`}, "extension.transcript"},
 		{[]string{"list", `{"path":"remote:other/sessions"}`}, "extension.transcripts"},
 		{[]string{"list", `{"cursor":"` + cursor + `"}`}, "extension.transcripts"},
@@ -324,7 +324,7 @@ func encodedCursor(t *testing.T, value map[string]any) string {
 
 func TestTranscriptExecContextUnavailable(t *testing.T) {
 	f := newExecFixture(t)
-	otherProfile := encodedCursor(t, map[string]any{"x": "profile:cat/name", "s": "messages", "i": "", "o": 0, "e": 0})
+	otherProfile := encodedCursor(t, map[string]any{"x": "cat/name", "s": "messages", "i": "", "o": 0, "e": 0})
 	backupCursor := encodedCursor(t, map[string]any{"x": "", "s": "backup", "i": "", "o": 0, "e": 0})
 	sessionsCursor := encodedCursor(t, map[string]any{"l": "sessions", "a": 0, "k": ""})
 	cases := []struct {
@@ -340,16 +340,20 @@ func TestTranscriptExecContextUnavailable(t *testing.T) {
 		{"own sub-agent", "read", `{"path":"subagent:sub_aaaaaaaa"}`, "JAD_SUBAGENTS_DIR", "JAD_SUBAGENTS_DIR is", "extension.transcript"},
 		{"backup cursor", "read", `{"cursor":"` + backupCursor + `"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.transcript"},
 		{"own runs", "list", `{}`, "JAD_SUBAGENTS_DIR", "JAD_SUBAGENTS_DIR is", "extension.transcripts"},
-		{"profile", "read", `{"path":"profile:cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"profile of a session", "read", `{"path":"profile:s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"session", "read", `{"path":"session:s"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"profile", "read", `{"path":"cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"profile of a session", "read", `{"path":"s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"profile of a workspace", "read", `{"path":"w/s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"qualified profile", "read", `{"path":"local:w/s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"qualified sub-agent", "read", `{"path":"subagent:local:w/s/cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"workspace sub-agent", "read", `{"path":"subagent:w/s/cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
 		{"foreign sub-agent", "read", `{"path":"subagent:s/cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
 		{"other profile's sub-agent", "read", `{"path":"subagent:cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
 		{"profile cursor", "read", `{"cursor":"` + otherProfile + `"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
 		{"list sessions", "list", `{"path":"sessions"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
-		{"list a session", "list", `{"path":"session:s"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
-		{"list a profile", "list", `{"path":"profile:cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
-		{"list a profile of a session", "list", `{"path":"profile:s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list a session", "list", `{"path":"local:w/s"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list a workspace", "list", `{"path":"local:w"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list a profile", "list", `{"path":"cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
+		{"list a profile of a session", "list", `{"path":"s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
 		{"list cursor", "list", `{"cursor":"` + sessionsCursor + `"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
 	}
 	for _, test := range cases {
@@ -386,7 +390,7 @@ func TestTranscriptExecContextUnavailable(t *testing.T) {
 func TestTranscriptExecListsOwnRunsAndEveryPathReads(t *testing.T) {
 	f := newExecFixture(t)
 
-	for _, input := range []string{`{}`, `{"status":"done"}`, `{"path":"profile:` + execTranscriptProfile + `"}`} {
+	for _, input := range []string{`{}`, `{"status":"done"}`, `{"path":"` + execTranscriptProfile + `"}`} {
 		list := runExec(t, "", "list", input)
 		list.wantOK(t)
 		if _, warned := list.head(t)["warn"]; warned {
@@ -498,7 +502,7 @@ func TestTranscriptExecChangesNothingAndLeaksNoEnvironment(t *testing.T) {
 	calls := [][]string{
 		{"read"}, {"read", `{"source":"backup"}`}, {"read", `{"path":"subagent:sub_aaaaaaaa"}`}, {"read", `{"step":"1.1"}`},
 		{"read", `{"path":"path:` + filepath.Join(f.root, "marked", "messages.jsonl") + `"}`}, {"read", `{"turns":"9"}`}, {"read", `{"search":"answer","context":1}`},
-		{"read", `{"path":"profile:a/b"}`}, {"read", `{"turn":1}`}, {"read", `{"path":"remote:x/y"}`}, {"read", `{"path":"path:/does/not/exist"}`},
+		{"read", `{"path":"a/b"}`}, {"read", `{"turn":1}`}, {"read", `{"path":"remote:x/y"}`}, {"read", `{"path":"path:/does/not/exist"}`},
 		{"list"}, {"list", `{"path":"sessions"}`}, {"list", `{"filters":["aaaa"]}`}, {"list", `{"limit":"x"}`},
 		{"read", "strip-local", f.messages}, {"read", "--dry-run", f.messages}, {"list", "strip-steer", f.root},
 	}
@@ -696,5 +700,18 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 		// --help with extra arguments is not the help branch; it validates/fails with exit 2.
 		extra := runExec(t, "", tc.subcommand, "--help", "extra")
 		extra.wantError(t, exitUsage, "validation_failed")
+	}
+}
+
+// The retired profile: and session: forms and addresses of the wrong kind are not context
+// problems: the tool refuses them as invalid_path.
+func TestTranscriptExecRetiredAndMisshapenPathsAreInvalid(t *testing.T) {
+	f := newExecFixture(t)
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_SUBAGENTS_DIR": f.storage, "JAD_WORKSPACE_DIR": f.root})
+	for _, test := range []struct{ kind, path string }{
+		{"read", "profile:cat/name"}, {"read", "session:s"}, {"read", "local:w"}, {"read", "local:w/s"}, {"read", "subagent:local:w"},
+		{"list", "profile:cat/name"}, {"list", "session:s"},
+	} {
+		runExec(t, "", test.kind, `{"path":"`+test.path+`"}`).wantError(t, 1, "invalid_path")
 	}
 }
