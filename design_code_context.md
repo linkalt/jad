@@ -12,10 +12,10 @@ Every call saves the model a repeated read or search:
 |---|---|
 | reading code, then a second call to save it | `read` prints and saves in one call |
 | re-reading code that only moved | relocation by identical bytes |
-| `grep` for something already found | `find` |
-| one call per range saved, changed or read | `items` on `read` and `update`; `ids` on `drop` and `get` |
+| `grep` for something already found | `list` with `filters` |
+| one call per range saved, changed or read | `items` on `read` and `update`; `ids` on `drop`, `get` and `list` |
 
-`code_context` is a plain native tool. It has no `subagent` or `profile_message` hook, and nothing runs between profiles: an entry's staleness is checked whenever `get`, `list` or `find` runs, and for the files they read, whenever `read` or `update` runs.
+`code_context` is a plain native tool. It has no `subagent` or `profile_message` hook, and nothing runs between profiles: an entry's staleness is checked whenever `get` or `list` runs, and for the files they read, whenever `read` or `update` runs.
 
 ## Tasks
 
@@ -55,31 +55,33 @@ Priority is a number from 1 to 6, and `get` leaves out the highest numbers first
 ## Calls
 
 ```ts
-code_context({action: "read", task: "T-023", path: "internal/tools/native/glob_match.go", start: 34, end: 63})  // prints the code and saves it
-code_context({action: "read", task: "T-023", path: "internal/tools/native/glob_match.go", start: 34, end: 63, priority: 1,
-              description: "expandGlobBraces expands a brace pattern ... so this is where the cap becomes configurable."})  // saves, no code printed
+code_context({action: "read", task: "T-023", items: [{path: "internal/tools/native/glob_match.go", start: 34, end: 63}]})  // prints the code and saves it
+code_context({action: "read", task: "T-023", items: [{path: "internal/tools/native/glob_match.go", start: 34, end: 63, priority: 1,
+              description: "expandGlobBraces expands a brace pattern ... so this is where the cap becomes configurable."}]})  // saves, no code printed
+code_context({action: "read", task: "T-023", items: [{path: "a.go", start: 10, end: 20, description: "..."},
+              {path: "a.go", start: 80, end: 95, description: "...", priority: 1}, {path: "b.go", start: 5, end: 9}]})  // several in one call
 code_context({action: "get", task: "T-023"})                 // every entry: descriptions and current code
 code_context({action: "get", task: "T-023", ids: [4, 7]})
 code_context({action: "get", task: "T-023", ids: ["1-20"]})       // entries 1 to 20; ids and ranges mix: [3, "10-20"]
-code_context({action: "find", task: "T-023", query: "glob cap"})
 code_context({action: "list", task: "T-023"})                // one line per entry, no code, with stale and moved notes
-code_context({action: "update", task: "T-023", id: 1, start: 36, end: 70})  // id kept; omitted fields kept
+code_context({action: "list", task: "T-023", ids: ["21-40"]})     // a part of the entries
+code_context({action: "list", task: "T-023", filters: ["glob", "cap"]})  // entries whose path or description has every filter
+code_context({action: "update", task: "T-023", ids: 1})     // re-reads entry 1 (a single id)
+code_context({action: "update", task: "T-023", items: [{id: 1, description: "..."}, {id: 3, start: 40, end: 52}]})  // id kept; omitted fields kept
 code_context({action: "drop", task: "T-023", ids: [2]})
-code_context({action: "read", task: "T-023", path: "internal/tools/native/glob_match.go", priority: 2, items: [
-              {start: 10, end: 20, description: "..."}, {start: 80, end: 95, description: "...", priority: 1}]})  // several in one call
-code_context({action: "update", task: "T-023", items: [{id: 1, description: "..."}, {id: 3, start: 40, end: 52}]})
-code_context({action: "read", task: "T-023", items: [{path: "a.go", start: 1, end: 30}, {path: "b.go", start: 5, end: 9}]})
 code_context({action: "clear", task: "T-023"})
 code_context({})                                             // the tasks, with their descriptions
+code_context({action: "list", filters: ["glob"]})            // the tasks whose name or description has every filter
 code_context({action: "update", task: "T-023", task_description: "Make the glob brace cap configurable."})
 ```
 
-- **`read`**: without a description, prints lines start..end and saves them; the entry shows `(no description)` until a `read` with a description or an `update` adds one. Lines an entry already holds unchanged are printed but not saved again. Reading the exact range of a stale entry refreshes that entry. Beyond `max_entries` the code is printed and not saved. With a description the caller has seen the code, so the range is saved, or the entry of that exact range is described, without printing it; beyond `max_entries` that is a `too_many_entries` error.
-- **`update`**: re-reads the range, even when only the id is given, and stores the new hashes.
-- **`find`**: matches the query's words, case-insensitive, against each entry's path and description. Entries matching every word are shown; if none does, those matching most. Each is checked against its file.
+- **`read`**: always takes `items`, one object per range (`path`, `start`, `end`, optional `description` and `priority`). An item without a description prints lines start..end and saves them; the entry shows `(no description)` until a `read` with a description or an `update` adds one. Lines an entry already holds unchanged are printed but not saved again. Reading the exact range of a stale entry refreshes that entry. Beyond `max_entries` the code is printed and not saved. With a description the caller has seen the code, so the range is saved, or the entry of that exact range is described, without printing it; beyond `max_entries` that is a `too_many_entries` error.
+- **`update`**: takes `items` (each with the entry `id`, and the fields to change), a single top-level `ids` (one id), or only `task_description`. It re-reads the range, even when only the id is given, and stores the new hashes.
+- **`list`**: without `task`, the tasks; with `task`, the entries. `ids` (ids and `"a-b"` ranges) limits it to those entries, so a large task is listed in parts. `filters` keeps the entries (or, without `task`, the tasks) whose path or description (task name or description) contains every filter, case-insensitive; `*` and `?` are wildcards. It replaces the former `find`; each entry shown is checked against its file. A call's `ids` and `filters` combine.
 - **Ids**: an id is never reused after `drop`.
-- **`items`**: `read` and `update` take up to `max_batch_items` operations in one call. Each item takes the fields of a single call, and a field given outside `items` (a shared `path` or `priority`) applies to every item that leaves it out. The items are applied in order in one write of the task file; one that fails is reported on its line and does not stop the others. When every item fails nothing is written and the answer is a tool error (`all_items_failed`, one line per item). `read` prints each item's block, and once the call's code reaches `max_output_bytes` the remaining items are saved without printing their code. `drop` and `get` already take `ids`; items that only hold an `id` are taken as those ids.
-- **Requirements**: the schema holds only types; what an action needs (`drop` needs `ids`, `find` a `query`, `read` a `path`, `start` and `end`, `update` an `id`) is checked by the tool and refused with `missing_fields` or `invalid_field`.
+- **`items`**: `read` and `update` take up to `max_batch_items` objects in one call. `path`, `start`, `end`, `description`, `priority` and `id` exist only inside an item; there is no shared top-level default. Items are applied in order in one write of the task file. Every failure of one item (a value of the wrong type, a bad range, a missing field, an unreadable file, a data error) is that item's alone: the other items still run. A `null` field counts as absent and an unknown key of an item is ignored. Output depends on the count: one item answers like a single call (compact `saved: #1`, a failure is the tool error itself); two or more list one line per item (`saved: #1 failed`, `item N failed (code: ...)`), and when every item fails nothing is written (not even `task_description`) and the answer is a tool error (`all_items_failed`). `read` prints each item's block, and once the call's code reaches `max_output_bytes` the remaining items are saved without printing their code. Items that only hold an `id` are taken as `ids` by `drop`, `get` and `list`.
+- **Requirements**: the schema holds only types; what an action needs (`drop` needs `ids`, `read` needs `items`, `update` needs an id, `items` or `task_description`) is checked by the tool and refused with `missing_fields` or `invalid_field`. `items` and `task_description` on `list`, `get`, `drop` or `clear` are refused with `invalid_field`, so a write sent with the wrong action is not silently dropped.
+- **Unknown parameters**: like every tool, `code_context` ignores a parameter its schema does not name, at the top level and inside items, and runs; the answer's header names it (`ignored: ...`). Only the ones it does name are checked.
 
 ## Output
 
@@ -101,13 +103,13 @@ task description: Make the glob brace cap configurable.
 3. **Stale entries:** each entry's line with the reason, but no code. The caller re-reads the code and then updates or drops the entry.
 4. **Left out:** entries over `max_output_bytes`, as `#id p<priority> path:start-end`.
 
-`ids` of `get` and `drop` takes entry ids and ranges of ids, `"a-b"` with both included, so a large task is read in parts (`["1-20"]`, then `["21-40"]`). A range skips the ids no entry has (dropped ones); only a range that names no entry at all, or a single id with no entry, is reported as `no entry`. An id or range that is not a whole number an entry id can be (one too large, say) refuses the call with `invalid_id`, so it is never read as `get` without ids.
+`ids` of `get`, `list` and `drop` takes entry ids and ranges of ids, `"a-b"` with both included, so a large task is read in parts (`["1-20"]`, then `["21-40"]`). A range skips the ids no entry has (dropped ones); only a range that names no entry at all, or a single id with no entry, is reported as `no entry`. An id or range that is not a whole number an entry id can be (one too large, say) refuses the call with `invalid_id`, so it is never read as `get` without ids.
 
 ## Staleness
 
-Each distinct file is read once per `get`, `list` or `find`. An entry is current while its lines still hold the bytes it saved; another part of the file may have changed.
+Each distinct file is read once per `get` or `list`. An entry is current while its lines still hold the bytes it saved; another part of the file may have changed.
 
-When they do not, the tool looks for the saved bytes elsewhere in the file: as many lines, the same length, the same first line and the same SHA-256. If they occur exactly once, the code only moved. The entry is relocated there and `get`, `list` and `find` save the move; the output says where it was. If they occur several times, or the new range is one another entry already reads, the entry is stale.
+When they do not, the tool looks for the saved bytes elsewhere in the file: as many lines, the same length, the same first line and the same SHA-256. If they occur exactly once, the code only moved. The entry is relocated there and `get` and `list` save the move; the output says where it was. If they occur several times, or the new range is one another entry already reads, the entry is stale.
 
 Otherwise it is stale:
 
@@ -136,7 +138,6 @@ A reverted file makes its entries current again. Only the profile that changed t
 | `max_storage_bytes` | 1 MiB | largest task file |
 | `relocate` | true | move a range to the single place its saved bytes are now |
 | `default_priority` | 6 | priority of a range `read` saves without one |
-| `max_find_results` | 20 | entries one `find` shows |
 | `max_scan_tasks` | 200 | tasks a call without `task` lists, most recent first |
 | `max_batch_items` | 50 | items one `read` or `update` may hold |
 
@@ -144,7 +145,7 @@ Writes are atomic, and writes to the same task file are serialized within the pr
 
 ## Workflow it supports
 
-1. **Discovery:** a discovery profile (Code Context) runs `find`, searches the code, `read`s the ranges it needs (saving them as it goes) and describes them in one `update` with `items`.
+1. **Discovery:** a discovery profile (Code Context) runs `list` with `filters`, searches the code, `read`s the ranges it needs (saving them as it goes) and describes them in one `read` or `update` with `items`.
 2. **Executor:** runs `list`, then `get` (all, or `ids`), implements, then `update`s the entries for the code it changed and `read`s new dependencies.
 3. **Reviewer:** `get`s the task. Stale entries show which code changed; it fixes code directly and updates the entries the same way.
 
