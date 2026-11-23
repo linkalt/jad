@@ -136,6 +136,7 @@ func startHeldRemoteServer(t *testing.T, config Config, n int, runTimeoutMs int6
 	if err := os.WriteFile(table, []byte(tokenTable(tokenRow("peer", remoteTestSecret, fullGrant))), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	openToRemotes(t, config.Roots)
 	config.RemoteAPI = sessionfs.RemoteAPISettings{Enabled: true, TokensFile: table, MaxHops: 3, MaxRuns: n + 16, MaxRunsPerToken: n + 16, RunTimeoutMs: runTimeoutMs, RunRetentionMs: 60_000, WaitMaxMs: 5_000, BodyMaxBytes: 1 << 20, ResultMaxBytes: 64 << 10}
 	service, err := NewService(config)
 	if err != nil {

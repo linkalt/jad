@@ -59,7 +59,8 @@ func (g *outageGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // startRemoteServer turns the sub-agent fixture's config into a remote-API server: the same
-// sessions, profiles and provider as the fixture, plus a token table.
+// sessions, profiles and provider as the fixture, plus a token table. The sessions are opened
+// to remote callers (access open).
 func startRemoteServer(t *testing.T, f subagentFixture, tokens string) *remoteServer {
 	t.Helper()
 	table := filepath.Join(t.TempDir(), "tokens.json")
@@ -67,6 +68,7 @@ func startRemoteServer(t *testing.T, f subagentFixture, tokens string) *remoteSe
 		t.Fatal(err)
 	}
 	config := f.config
+	openToRemotes(t, config.Roots)
 	config.RemoteAPI = sessionfs.RemoteAPISettings{Enabled: true, TokensFile: table, MaxHops: 3, MaxRuns: 16, RunTimeoutMs: 60_000, RunRetentionMs: 60_000, WaitMaxMs: 5_000, BodyMaxBytes: 1 << 20, ResultMaxBytes: 64 << 10}
 	service, err := NewService(config)
 	if err != nil {

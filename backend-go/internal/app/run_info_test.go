@@ -392,6 +392,7 @@ func TestRunInfoForDepth1Depth2AndRemoteSubagents(t *testing.T) {
 	mu.Lock()
 	observed = nil
 	mu.Unlock()
+	openToRemotes(t, service.resolver.roots)
 	backend := remoteBackend{resolver: service.resolver, runTimeout: time.Minute, runs: newRemoteRunIndex()}
 	remoteRun, err := backend.StartSubagent(context.Background(), remoteapi.SubagentRequest{
 		Session: "s1",

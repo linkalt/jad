@@ -16,8 +16,10 @@ const remoteTranscriptCaller = "remote-api\x00reader"
 
 var errRemoteProfileHidden = errors.New("profile not found")
 
-// tokenProfiles lets the transcript tools see only the profiles a token's globs reach. A
-// profile outside them answers like one that does not exist, and no session is ever named.
+// tokenProfiles lets the transcript tools see only the profiles a token's globs reach and whose
+// access is open (the inner messenger judges that for remoteTranscriptCaller, design §30,
+// T-071). A profile outside them answers like one that does not exist, and no session is ever
+// named.
 type tokenProfiles struct {
 	inner profileMessenger
 	may   func(target string) bool
@@ -116,8 +118,8 @@ func remoteTranscriptPath(tool, path string) bool {
 }
 
 // Transcript implements remoteapi.TranscriptBackend: it runs the real transcript or
-// transcripts tool for the token, with the token's profile globs as the only view, no file
-// paths in the result and no path: reads.
+// transcripts tool for the token, with the token's profile globs and the targets' access as the
+// only view, no file paths in the result and no path: reads.
 func (b remoteBackend) Transcript(ctx context.Context, request remoteapi.TranscriptRequest) (string, error) {
 	path, _ := request.Arguments["path"].(string)
 	_, hasCursor := request.Arguments["cursor"]

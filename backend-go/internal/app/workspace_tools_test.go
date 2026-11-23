@@ -77,8 +77,8 @@ func TestWorkspaceToolsReachOnlyTheirOwnWorkspace(t *testing.T) {
 			t.Errorf("profile_message to %s: crossed %v, %v", foreign, crossed, err)
 		}
 		// profile info, compact and reset
-		_, _, err = m.profileTarget(owner, foreign, "dev/coder")
-		_, _, missingTarget := m.profileTarget(owner, "a:nope", "dev/coder")
+		_, _, _, err = m.profileTarget(owner, foreign, "dev/coder", accessActionRead)
+		_, _, _, missingTarget := m.profileTarget(owner, "a:nope", "dev/coder", accessActionRead)
 		if err == nil || missingTarget == nil || err.Error() != missingTarget.Error() {
 			t.Errorf("profile action on %s: %v, want %v", foreign, err, missingTarget)
 		}

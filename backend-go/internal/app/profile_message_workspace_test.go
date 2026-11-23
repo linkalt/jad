@@ -50,6 +50,7 @@ type messageWorkspaceOptions struct {
 	talk                   string // the profile_message section of the toolset coding/talk, {"timeout_ms":60000} by default
 	global                 string // the profile_message section of global.json, none by default
 	aReviewer              bool   // a also has review/reviewer
+	globalAccess           string // the access of global.json, none by default
 }
 
 func startMessageWorkspaces(t *testing.T, options messageWorkspaceOptions) *messageWorkspaces {
@@ -126,6 +127,9 @@ func startMessageWorkspaces(t *testing.T, options messageWorkspaceOptions) *mess
 	globalMessage := ""
 	if options.global != "" {
 		globalMessage = `,"profile_message":` + options.global
+	}
+	if options.globalAccess != "" {
+		globalMessage += `,"access":"` + options.globalAccess + `"`
 	}
 	put(filepath.Join(global, "global.json"), `{"workspaces":[`+workspaces+`],"libraries":{"tool_definition_paths":[`+strings.Join(paths, ",")+`]}`+globalMessage+`}`)
 	put(filepath.Join(global, "models", "openai", "default.json"), `{"provider":"openai","model":"gpt-test","api_key_env":"FIXTURE_KEY","base_url":"`+provider.URL+`/v1"}`)

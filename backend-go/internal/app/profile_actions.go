@@ -37,40 +37,58 @@ func (m profileMessenger) ProfileInfo(ctx context.Context, ownerKey, session, pr
 // CompactProfile implements native.ProfileActions through the same compaction the HTTP route
 // uses (Resolver.CompactProfile).
 func (m profileMessenger) CompactProfile(ctx context.Context, ownerKey, session, profile string) error {
-	reference, name, err := m.profileTarget(ownerKey, session, profile)
+	reference, name, offered, err := m.profileTarget(ownerKey, session, profile, sessionfs.MessageActionCompact)
 	if err != nil {
 		return err
 	}
 	_, err = m.resolver.CompactProfile(ctx, reference, name)
+	if !offered {
+		err = unofferedError(err)
+	}
 	return otherProfileError(ownerKey, name, err)
 }
 
 // ResetProfile implements native.ProfileActions through ResetProfile, which refuses while a run
 // of the profile is active.
 func (m profileMessenger) ResetProfile(ctx context.Context, ownerKey, session, profile string) error {
-	reference, name, err := m.profileTarget(ownerKey, session, profile)
+	reference, name, offered, err := m.profileTarget(ownerKey, session, profile, sessionfs.MessageActionReset)
 	if err != nil {
 		return err
 	}
-	return otherProfileError(ownerKey, name, m.resolver.ResetProfile(ctx, reference, name))
+	err = m.resolver.ResetProfile(ctx, reference, name)
+	if !offered {
+		err = unofferedError(err)
+	}
+	return otherProfileError(ownerKey, name, err)
 }
 
 // profileTarget resolves the session and profile a request names: an empty session is the
 // caller's, which the messenger does not know here, so the session must be given. The session
 // is looked up as the caller (ownerKey) sees it: in the workspace layout, in its own workspace.
-func (m profileMessenger) profileTarget(ownerKey, session, profile string) (string, string, error) {
+// action is what a refusal of the target's access names; offered is checkTargetAccess's.
+func (m profileMessenger) profileTarget(ownerKey, session, profile, action string) (reference, name string, offered bool, err error) {
 	if session == "" || profile == "" {
-		return "", "", errors.New("profile actions need the session and the profile named")
+		return "", "", false, errors.New("profile actions need the session and the profile named")
 	}
-	callerSession, _, _ := strings.Cut(ownerKey, "\x00")
+	callerSession, _, hasCaller := strings.Cut(ownerKey, "\x00")
 	location, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, session)
 	if err != nil {
-		return "", "", mapSessionError(err)
+		return "", "", false, mapSessionError(err)
 	}
 	if !location.UsesLayout() {
-		return "", "", native.ErrProfileUnknown
+		return "", "", false, native.ErrProfileUnknown
 	}
-	return location.Reference, strings.TrimSpace(profile), nil
+	name = strings.TrimSpace(profile)
+	// A local caller is judged by the target's access (design §30, T-071). The remote API's
+	// profile info passes the bare session as its owner key: it has judged the remote caller
+	// against the target's access already.
+	offered = true
+	if hasCaller {
+		if offered, err = m.checkTargetAccess(ownerKey, location, name, action); err != nil {
+			return "", "", false, err
+		}
+	}
+	return location.Reference, name, offered, nil
 }
 
 // ProfileConfig implements native.ProfileActions: the configuration of the caller's own
@@ -114,7 +132,7 @@ func (m profileMessenger) ownProfile(ownerKey string) (sessionfs.Location, strin
 	if !found || session == "" || profile == "" {
 		return sessionfs.Location{}, "", errors.New("a profile change needs the caller's session and profile")
 	}
-	reference, name, err := m.profileTarget(ownerKey, session, profile)
+	reference, name, _, err := m.profileTarget(ownerKey, session, profile, accessActionRead)
 	if err != nil {
 		return sessionfs.Location{}, "", err
 	}
@@ -127,7 +145,7 @@ func (m profileMessenger) ownProfile(ownerKey string) (sessionfs.Location, strin
 
 // profileConfig loads the settings of a profile of a session for a read.
 func (m profileMessenger) profileConfig(ownerKey, session, profile string) (sessionfs.SessionConfig, error) {
-	reference, name, err := m.profileTarget(ownerKey, session, profile)
+	reference, name, offered, err := m.profileTarget(ownerKey, session, profile, accessActionRead)
 	if err != nil {
 		return sessionfs.SessionConfig{}, err
 	}
@@ -136,6 +154,9 @@ func (m profileMessenger) profileConfig(ownerKey, session, profile string) (sess
 		return sessionfs.SessionConfig{}, mapSessionError(err)
 	}
 	config, err := sessionfs.LoadSessionSettings(location, name, "")
+	if err != nil && !offered {
+		err = unofferedError(err)
+	}
 	if err != nil {
 		return sessionfs.SessionConfig{}, mapSessionError(err)
 	}

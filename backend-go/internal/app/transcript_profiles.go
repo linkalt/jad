@@ -32,7 +32,24 @@ func (m profileMessenger) Profile(ctx context.Context, ownerKey, session, profil
 	if !ok {
 		return native.TranscriptTarget{}, fmt.Errorf("profile %q is not a <category>/<name> profile of a catalog session", profile)
 	}
+	// The target's access admits the caller, or nothing of the profile is loaded (design §30,
+	// T-071). A profile the session does not offer is not found, with no path and no list of the
+	// session's profiles (the load's error has both): the tools suggest the candidates the caller
+	// may reach.
+	notFound := fmt.Errorf("profile %q is not a profile of session %s", profile, location.Reference)
+	offered, err := m.checkTargetAccess(ownerKey, location, profile, accessActionRead)
+	if errors.Is(err, native.ErrProfileUnknown) {
+		return native.TranscriptTarget{}, notFound
+	}
+	if err != nil {
+		return native.TranscriptTarget{}, err
+	}
 	config, err := sessionfs.LoadSessionSettings(location, profile, "")
+	if err != nil && !offered {
+		if err = unofferedError(err); errors.Is(err, native.ErrProfileUnknown) {
+			return native.TranscriptTarget{}, notFound
+		}
+	}
 	if err != nil {
 		return native.TranscriptTarget{}, mapSessionError(err)
 	}
@@ -61,8 +78,8 @@ func (m profileMessenger) resolveSession(ownerKey, callerSession, session string
 	return sessionfs.ResolveFrom(m.resolver.roots, callerSession, session)
 }
 
-// Candidates implements native.TranscriptProfiles: the profiles of the session, or the
-// sessions when that session cannot be read.
+// Candidates implements native.TranscriptProfiles: the profiles of the session whose access
+// admits the caller, or the sessions when that session cannot be read.
 func (m profileMessenger) Candidates(ctx context.Context, ownerKey, session string) (profiles, sessions []string) {
 	callerSession, _, _ := strings.Cut(ownerKey, "\x00")
 	if session == "" {
@@ -70,14 +87,21 @@ func (m profileMessenger) Candidates(ctx context.Context, ownerKey, session stri
 	}
 	if location, err := m.resolveSession(ownerKey, callerSession, session); err == nil && location.UsesLayout() {
 		if info, err := sessionfs.ReadLayoutProfileInfo(location); err == nil {
-			return info.Profiles, nil
+			// Only profiles whose access admits the caller are named; a session none of
+			// them admits answers as one that cannot be read.
+			if caller, ok := m.accessCaller(ownerKey); ok {
+				if admitted := caller.admitted(location, info); len(admitted) > 0 {
+					return admitted, nil
+				}
+			}
 		}
 	}
 	return nil, m.Sessions(ctx, ownerKey)
 }
 
 // Sessions implements native.TranscriptSessions: the references of the catalog sessions the
-// caller may see (in the workspace layout, those of its own workspace).
+// caller may see (in the workspace layout, those of its own workspace) where a profile's access
+// admits the caller.
 func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []string {
 	callerSession, _, _ := strings.Cut(ownerKey, "\x00")
 	files, _ := sessionfs.ListSessionFiles(m.resolver.roots)
@@ -85,5 +109,33 @@ func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []strin
 	for _, file := range files {
 		sessions = append(sessions, file.ID)
 	}
-	return sessionfs.VisibleFrom(m.resolver.roots, callerSession, sessions)
+	visible := sessionfs.VisibleFrom(m.resolver.roots, callerSession, sessions)
+	caller, ok := m.accessCaller(ownerKey)
+	if !ok {
+		return nil
+	}
+	kept := visible[:0]
+	for _, reference := range visible {
+		if m.admitsSession(caller, callerSession, reference) {
+			kept = append(kept, reference)
+		}
+	}
+	return kept
+}
+
+// admitsSession tells whether a profile of the session reference admits the caller: a session
+// none of whose profiles does is not listed. The caller's own session always is.
+func (m profileMessenger) admitsSession(caller accessCaller, callerSession, reference string) bool {
+	location, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, reference)
+	if err != nil {
+		return false
+	}
+	if location.Root.ID == caller.workspace && location.SessionID == caller.session {
+		return true
+	}
+	if !location.UsesLayout() {
+		return false
+	}
+	info, err := sessionfs.ReadLayoutProfileInfo(location)
+	return err == nil && len(caller.admitted(location, info)) > 0
 }

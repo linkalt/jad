@@ -310,8 +310,9 @@ func otherProfileError(ownerKey, profile string, err error) error {
 	return fmt.Errorf("profile %s: its selected model could not be loaded", profile)
 }
 
-// checkPolicy judges the call by the profile_message policy (design §30.3) before the target is
-// looked at further, queued, reset, compacted or run: the global rules, the deny rules of the caller's and the target's workspace, and a reset across
+// checkPolicy judges the call before the target is looked at further, queued, reset, compacted or
+// run: the target's access, then the profile_message policy (design §30.3): the global rules, the
+// deny rules of the caller's and the target's workspace, and a reset across
 // workspaces against the target workspace's allow_reset. A refusal names who refused and the
 // action, never a path or a rule.
 func (m profileMessenger) checkPolicy(request native.ProfileMessageRequest, callerReference, caller, targetReference, target string) error {
@@ -322,6 +323,12 @@ func (m profileMessenger) checkPolicy(request native.ProfileMessageRequest, call
 	to, err := sessionfs.Resolve(m.resolver.roots, targetReference)
 	if err != nil {
 		return native.ErrProfileUnknown
+	}
+	// The target's access first (design §30, T-071): it must admit the caller at all. The rules
+	// below still apply to a call it admits.
+	boundary := sessionfs.BoundaryBetween(from.Root.ID, from.SessionID, caller, to.Root.ID, to.SessionID, target)
+	if _, err := targetAccessRefusal(boundary, to, target, sessionfs.MessageActionMessage); err != nil {
+		return err
 	}
 	actions := []string{sessionfs.MessageActionMessage}
 	switch request.ContextTrigger.Action {

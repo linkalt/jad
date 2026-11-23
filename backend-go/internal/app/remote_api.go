@@ -182,7 +182,21 @@ func (b remoteBackend) Profiles(_ context.Context, session string) ([]string, er
 	if err != nil {
 		return nil, err
 	}
-	return info.Profiles, nil
+	// Only profiles whose access is open are offered to another server (design §30, T-071).
+	open := make([]string, 0, len(info.Profiles))
+	for _, id := range info.Profiles {
+		if remoteAdmits(info, id) {
+			open = append(open, id)
+		}
+	}
+	return open, nil
+}
+
+// remoteAdmits tells whether the access of profile id of info admits a caller from another
+// server: only open does. A profile without a known access admits none (fail closed).
+func remoteAdmits(info sessionfs.ProfileInfo, id string) bool {
+	access, known := info.ProfileAccess[id]
+	return known && access.Allows(sessionfs.AccessBoundaryRemote)
 }
 
 func (b remoteBackend) resolveProfile(ctx context.Context, session, profile string) (httpapi.ResolvedSession, error) {
@@ -200,6 +214,11 @@ func (b remoteBackend) resolveProfile(ctx context.Context, session, profile stri
 	}
 	if !found {
 		return httpapi.ResolvedSession{}, remoteapi.ErrUnknownTarget
+	}
+	// A message or a sub-agent from another server needs the target's access open; the refusal
+	// answers as the server's own policy does.
+	if !remoteAdmits(info, profile) {
+		return httpapi.ResolvedSession{}, remoteapi.ErrForbidden
 	}
 	return b.resolver.Resolve(ctx, location.Reference, profile, "")
 }
@@ -538,8 +557,9 @@ func (r *remoteSubagentRun) Result() remoteapi.RunResult {
 }
 
 // ProfileInfo implements remoteapi.ProfileBackend: the context tokens of one profile, for a token
-// whose globs reach it. A profile outside the globs answers like one that does not exist, and the
-// read is the local one (profile_actions.go), so a remote never compacts or resets.
+// whose globs reach it. A profile outside the globs answers like one that does not exist, one
+// whose access is not open is forbidden (design §30, T-071), and the read is the local one
+// (profile_actions.go), so a remote never compacts or resets.
 func (b remoteBackend) ProfileInfo(ctx context.Context, request remoteapi.ProfileRequest) (string, error) {
 	if !request.MayProfile(request.Session + "/" + request.Profile) {
 		return "", remoteapi.ErrUnknownTarget
@@ -554,6 +574,9 @@ func (b remoteBackend) ProfileInfo(ctx context.Context, request remoteapi.Profil
 	}
 	if !slices.Contains(info.Profiles, request.Profile) {
 		return "", remoteapi.ErrUnknownTarget
+	}
+	if !remoteAdmits(info, request.Profile) {
+		return "", remoteapi.ErrForbidden
 	}
 	tokens, err := profileMessenger{resolver: b.resolver}.ProfileInfo(ctx, request.Session, request.Session, request.Profile)
 	if err != nil {

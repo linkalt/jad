@@ -94,6 +94,7 @@ func startRemoteWorkspacesWith(t *testing.T, tokens string, loop *remoteLoop) *r
 	if err := os.WriteFile(table, []byte(tokens), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	openToRemotes(t, config.Roots)
 	config.RemoteAPI = sessionfs.RemoteAPISettings{Enabled: true, TokensFile: table, MaxHops: 3, MaxRuns: 16, RunTimeoutMs: 60_000, RunRetentionMs: 60_000, WaitMaxMs: 5_000, BodyMaxBytes: 1 << 20, ResultMaxBytes: 64 << 10}
 	service, err := NewService(config)
 	if err != nil {
