@@ -103,9 +103,9 @@ func (m profileMessenger) Candidates(ctx context.Context, ownerKey, session stri
 	return nil, m.Sessions(ctx, ownerKey)
 }
 
-// Sessions implements native.TranscriptSessions: the references of the catalog sessions the
-// caller may see (in the workspace layout, those of its own workspace) where a profile's access
-// admits the caller.
+// Sessions implements native.TranscriptSessions: the catalog sessions the caller may see (in the
+// workspace layout, those of its own workspace) where a profile's access admits the caller, as
+// their session paths local:<workspace>/<session> (the bare id outside the layout).
 func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []string {
 	callerSession, _, _ := strings.Cut(ownerKey, "\x00")
 	files, _ := sessionfs.ListSessionFiles(m.resolver.roots)
@@ -118,10 +118,11 @@ func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []strin
 	if !ok {
 		return nil
 	}
-	kept := visible[:0]
+	kept := make([]string, 0, len(visible))
 	for _, reference := range visible {
-		if m.admitsSession(caller, callerSession, reference) {
-			kept = append(kept, reference)
+		location, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, reference)
+		if err == nil && admitsSessionLocation(caller, location) {
+			kept = append(kept, sessionfs.FormatLocalSessionPath(location.Root.ID, location.SessionID))
 		}
 	}
 	return kept
@@ -172,17 +173,8 @@ func (m profileMessenger) WorkspaceSessions(ctx context.Context, ownerKey, works
 	return paths, nil
 }
 
-// admitsSession tells whether a profile of the session reference admits the caller: a session
-// none of whose profiles does is not listed. The caller's own session always is.
-func (m profileMessenger) admitsSession(caller accessCaller, callerSession, reference string) bool {
-	location, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, reference)
-	if err != nil {
-		return false
-	}
-	return admitsSessionLocation(caller, location)
-}
-
-// admitsSessionLocation is admitsSession for a session already resolved.
+// admitsSessionLocation tells whether a profile of the session admits the caller: a session none
+// of whose profiles does is not listed. The caller's own session always is.
 func admitsSessionLocation(caller accessCaller, location sessionfs.Location) bool {
 	if location.Root.ID == caller.workspace && location.SessionID == caller.session {
 		return true

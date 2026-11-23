@@ -47,8 +47,15 @@ func parseLocalPath(path string) (sessionfs.LocalAddress, bool) {
 	return address, err == nil
 }
 
-// sessionRefParts splits a session reference, a bare session or <workspace>:<session>.
+// sessionRefParts splits a session reference: a bare session, <workspace>:<session> or the
+// session path local:<workspace>/<session> (what the sessions listings give). local:<session>
+// with no slash is the <workspace>:<session> form of a workspace named local.
 func sessionRefParts(reference string) (workspace, session string) {
+	if body, found := strings.CutPrefix(reference, sessionfs.LocalPrefix); found {
+		if workspace, session, found := strings.Cut(body, "/"); found && workspace != "" && session != "" && !strings.Contains(session, "/") {
+			return workspace, session
+		}
+	}
 	if workspace, session, found := strings.Cut(reference, ":"); found {
 		return workspace, session
 	}

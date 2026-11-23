@@ -5,7 +5,7 @@
       "id": "extension.transcript",
       "source": "extension",
       "name": "transcript",
-      "description": "Prefer the exec helper `transcript`; load this for remote: reads, profiles without exec, or runs kept only in memory.\nRead a messages.jsonl transcript: your own by default, or the one path names. Two modes. Without step it lists one short line per step (turn.step, e.g. 3.2), oldest step first within the page; the first page holds the newest steps and a cursor continues with older ones: messages cut to a preview, tool calls with their arguments cut, ok or error and the result size; results and reasoning are not listed. With step it returns that step whole, paged by cursor.",
+      "description": "Prefer the exec helper `transcript`; load this for remote: reads, profiles without exec, or runs kept only in memory.\nRead a messages.jsonl transcript: yours by default, or what path names ([[<workspace>/]<session>/]<category>/<name>, subagent:<run id>). Without step it lists one short line per step (turn.step, e.g. 3.2), oldest step first within the page; the first page holds the newest steps and a cursor continues with older ones: messages cut to a preview, calls with arguments cut, ok or error, result size; results and reasoning are not listed. With step: that step whole, paged by cursor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -30,7 +30,7 @@
             "type": "string"
           },
           "path": {
-            "description": "Omit for own; profile:/subagent: for another profile. {{allow_path_note}} {{allow_remote_note}} The header gives paths.",
+            "description": "Omit for own; a profile path or subagent: for another. {{allow_path_note}} {{allow_remote_note}} The header gives paths.",
             "minLength": 1,
             "type": "string"
           },

@@ -120,13 +120,13 @@ func TestNormalizeProfileActionArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"operation":"reset","path":"profile:dev/a"}`, map[string]any{"action": "reset", "operation": nil})
-	probe.accepted(t, `{"op":"compact","path":"profile:dev/a"}`, map[string]any{"action": "compact", "op": nil})
-	probe.accepted(t, `{"action":" COMPACT ","path":"profile:dev/a"}`, map[string]any{"action": "compact"})
-	probe.accepted(t, `{"action":"compact","operation":"Compact","path":"profile:dev/a"}`, map[string]any{"action": "compact", "operation": nil})
-	probe.accepted(t, `{"action":"compact","operation":"reset","path":"profile:dev/a"}`, map[string]any{"operation": nil})
-	probe.accepted(t, `{"action":"compact","op":"reset","path":"profile:dev/a"}`, map[string]any{"op": nil})
-	probe.refused(t, `{"action":"bogus","path":"profile:dev/a"}`)
+	probe.accepted(t, `{"operation":"reset","path":"dev/a"}`, map[string]any{"action": "reset", "operation": nil})
+	probe.accepted(t, `{"op":"compact","path":"dev/a"}`, map[string]any{"action": "compact", "op": nil})
+	probe.accepted(t, `{"action":" COMPACT ","path":"dev/a"}`, map[string]any{"action": "compact"})
+	probe.accepted(t, `{"action":"compact","operation":"Compact","path":"dev/a"}`, map[string]any{"action": "compact", "operation": nil})
+	probe.accepted(t, `{"action":"compact","operation":"reset","path":"dev/a"}`, map[string]any{"operation": nil})
+	probe.accepted(t, `{"action":"compact","op":"reset","path":"dev/a"}`, map[string]any{"op": nil})
+	probe.refused(t, `{"action":"bogus","path":"dev/a"}`)
 }
 
 func TestNormalizeTranscriptsArguments(t *testing.T) {
@@ -247,7 +247,7 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 			return map[string]any{"op": "Type-Definition", "path": "a.go", "line": "1"}
 		}},
 		"profile_action": {normalizeProfileActionArguments, func() map[string]any {
-			return map[string]any{"operation": "COMPACT", "path": "profile:dev/a"}
+			return map[string]any{"operation": "COMPACT", "path": "dev/a"}
 		}},
 		"transcripts": {normalizeTranscriptsArguments, func() map[string]any {
 			return map[string]any{"status": "TIMED OUT", "limit": "0"}

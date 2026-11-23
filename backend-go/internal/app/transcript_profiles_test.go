@@ -73,7 +73,8 @@ func TestTranscriptProfilesReportTheSubagentStorageOfTheProfile(t *testing.T) {
 func TestTranscriptSessionsListsTheCatalogSessions(t *testing.T) {
 	f := newLayoutFixture(t)
 	messenger := profileMessenger{resolver: f.service.resolver}
-	if sessions := messenger.Sessions(context.Background(), "demo\x00dev/coder"); !slices.Contains(sessions, "demo") {
+	// A session is listed by its session path, which names its workspace.
+	if sessions := messenger.Sessions(context.Background(), "demo\x00dev/coder"); !slices.Contains(sessions, "local:local/demo") {
 		t.Fatalf("sessions = %v", sessions)
 	}
 }
@@ -86,7 +87,7 @@ func TestTranscriptProfilesCandidatesListProfilesOfTheSessionOrTheSessions(t *te
 		t.Fatalf("profiles = %v, sessions = %v", profiles, sessions)
 	}
 	profiles, sessions = messenger.Candidates(context.Background(), profileMessageOwner, "no-such-session")
-	if profiles != nil || !slices.Contains(sessions, "demo") {
+	if profiles != nil || !slices.Contains(sessions, "local:local/demo") {
 		t.Fatalf("profiles = %v, sessions = %v", profiles, sessions)
 	}
 }

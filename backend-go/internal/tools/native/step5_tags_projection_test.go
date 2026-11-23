@@ -130,7 +130,7 @@ func TestTranscriptsRunListingTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = callTranscripts(t, toolBefore, `{"path":"profile:dev/coder"}`, toolsExecutionRunOwn())
+	_ = callTranscripts(t, toolBefore, `{"path":"dev/coder"}`, toolsExecutionRunOwn())
 	tags := []string{`q"uote`, "a | b", "x y"}
 	for _, id := range []string{"sub_aaaaaaaa", "sub_bbbbbbbb", "sub_cccccccc", "sub_dddddddd"} {
 		setManifestTags(t, f, id, tags)
@@ -140,7 +140,7 @@ func TestTranscriptsRunListingTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = callTranscripts(t, toolAfter, `{"path":"profile:dev/coder"}`, toolsExecutionRunOwn())
+	_ = callTranscripts(t, toolAfter, `{"path":"dev/coder"}`, toolsExecutionRunOwn())
 	beforeByID := map[string]string{}
 	for _, item := range recBefore.pages[0].items {
 		beforeByID[item.key] = item.line
@@ -165,7 +165,7 @@ func TestTranscriptsRunListingTags(t *testing.T) {
 			t.Errorf("%s line differs apart from tags:\n%s\n%s", id, got, beforeByID[id])
 		}
 	}
-	v2Out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	v2Out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	if strings.Contains(v2Out, "tags") {
 		t.Errorf("v2 transcripts output should omit tags:\n%s", v2Out)
 	}
@@ -189,7 +189,7 @@ func TestTranscriptsLiveRunTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = callTranscripts(t, tool, `{"path":"profile:dev/coder"}`, toolsExecutionRunOwn())
+	_ = callTranscripts(t, tool, `{"path":"dev/coder"}`, toolsExecutionRunOwn())
 	lines := map[string]string{}
 	for _, item := range rec.pages[0].items {
 		lines[item.key] = item.line
@@ -200,7 +200,7 @@ func TestTranscriptsLiveRunTags(t *testing.T) {
 	if line := lines[plain]; strings.Contains(line, "tags") {
 		t.Errorf("live untagged line: %s", line)
 	}
-	v2Out := f.calls(t, async.manager, `{"path":"profile:dev/coder"}`)
+	v2Out := f.calls(t, async.manager, `{"path":"dev/coder"}`)
 	if !strings.Contains(v2Out, id) || !strings.Contains(v2Out, plain) || strings.Contains(v2Out, "tags") {
 		t.Errorf("v2 live run listing: %s", v2Out)
 	}

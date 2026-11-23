@@ -84,15 +84,15 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 		}
 		return item.Output
 	}
-	listed := run("transcripts", map[string]any{"path": "remote:peer/profile:demo/dev/coder"})
+	listed := run("transcripts", map[string]any{"path": "remote:peer/demo/dev/coder"})
 	if !strings.HasPrefix(listed, "{}\n") || strings.Contains(listed, `"error"`) {
 		t.Fatalf("remote listing:\n%s", listed)
 	}
-	read := run("transcript", map[string]any{"path": "remote:peer/profile:demo/dev/coder"})
+	read := run("transcript", map[string]any{"path": "remote:peer/demo/dev/coder"})
 	if !strings.Contains(read, "forty-two") {
 		t.Fatalf("remote read:\n%s", read)
 	}
-	if detail := run("transcript", map[string]any{"path": "remote:peer/profile:demo/dev/coder", "step": "1.1"}); !strings.Contains(detail, "the answer is forty-two") {
+	if detail := run("transcript", map[string]any{"path": "remote:peer/demo/dev/coder", "step": "1.1"}); !strings.Contains(detail, "the answer is forty-two") {
 		t.Fatalf("remote detail:\n%s", detail)
 	}
 }

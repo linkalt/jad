@@ -92,7 +92,7 @@ func TestTranscriptsListsRunsWithPathFileStatusAndParentCall(t *testing.T) {
 	f := newRunsFixture(t)
 	dir := f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "researcher", "call_00_abc", "{\"type\":\"message\"}\n", time.Hour)
 	f.addRun(t, "sub_bbbbbbbb", runOwn, subagentRunRunning, "planner", "", "", time.Minute)
-	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	line := lineOf(out, "sub_aaaaaaaa")
 	for _, want := range []string{"subagent:sub_aaaaaaaa ", " done ", " 19B ", " call_00_abc ", " researcher"} {
 		if !strings.Contains(line, want) {
@@ -115,13 +115,13 @@ func TestTranscriptsStatusAndFiltersNarrowRuns(t *testing.T) {
 	f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "researcher", "call_1", "x\n", time.Hour)
 	f.addRun(t, "sub_bbbbbbbb", runOwn, subagentRunFailed, "planner", "call_2", "x\n", 2*time.Hour)
 	f.addRun(t, "sub_cccccccc", runOwn, subagentRunDone, "planner", "call_3", "x\n", 3*time.Hour)
-	if out := f.calls(t, nil, `{"path":"profile:dev/coder","status":"done"}`); !strings.Contains(out, "sub_aaaaaaaa") || !strings.Contains(out, "sub_cccccccc") || strings.Contains(out, "sub_bbbbbbbb") {
+	if out := f.calls(t, nil, `{"path":"dev/coder","status":"done"}`); !strings.Contains(out, "sub_aaaaaaaa") || !strings.Contains(out, "sub_cccccccc") || strings.Contains(out, "sub_bbbbbbbb") {
 		t.Errorf("status:\n%s", out)
 	}
-	if out := f.calls(t, nil, `{"path":"profile:dev/coder","filters":["plan*"]}`); !strings.Contains(out, "sub_bbbbbbbb") || strings.Contains(out, "sub_aaaaaaaa") {
+	if out := f.calls(t, nil, `{"path":"dev/coder","filters":["plan*"]}`); !strings.Contains(out, "sub_bbbbbbbb") || strings.Contains(out, "sub_aaaaaaaa") {
 		t.Errorf("filter on the agent name:\n%s", out)
 	}
-	if out := f.calls(t, nil, `{"path":"profile:dev/coder","filters":["call_3"]}`); !strings.Contains(out, "sub_cccccccc") || strings.Contains(out, "sub_aaaaaaaa") || strings.Contains(out, "sub_bbbbbbbb") {
+	if out := f.calls(t, nil, `{"path":"dev/coder","filters":["call_3"]}`); !strings.Contains(out, "sub_cccccccc") || strings.Contains(out, "sub_aaaaaaaa") || strings.Contains(out, "sub_bbbbbbbb") {
 		t.Errorf("filter on the parent call:\n%s", out)
 	}
 }
@@ -132,7 +132,7 @@ func TestTranscriptsRunsPageWithCursor(t *testing.T) {
 		f.addRun(t, id, runOwn, subagentRunDone, "a", "call_"+id, "x\n", time.Duration(i+1)*time.Hour)
 	}
 	seen := map[string]int{}
-	arguments := `{"path":"profile:dev/coder","limit":2}`
+	arguments := `{"path":"dev/coder","limit":2}`
 	for page := 0; page < 6; page++ {
 		out := f.calls(t, nil, arguments)
 		_, head, body := assertAgentEnvelopeValid(t, out)
@@ -162,13 +162,13 @@ func TestTranscriptsNotesPersistRunsOffAndNoStorage(t *testing.T) {
 	f := newRunsFixture(t)
 	f.target.PersistRuns = false
 	f.set()
-	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	if _, h, b := assertAgentEnvelopeValid(t, out); b != "" || !strings.Contains(out, `"nonpersistent_runs"`) || h["error"] != nil {
 		t.Errorf("persist off:\n%s", out)
 	}
 	f.target.SubagentDir = ""
 	f.set()
-	out = f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out = f.calls(t, nil, `{"path":"dev/coder"}`)
 	if _, h, b := assertAgentEnvelopeValid(t, out); b != "" || h["error"] != nil {
 		t.Errorf("no storage:\n%s", out)
 	}
@@ -176,7 +176,7 @@ func TestTranscriptsNotesPersistRunsOffAndNoStorage(t *testing.T) {
 
 func TestTranscriptsMissingStorageDirectoryListsAsEmpty(t *testing.T) {
 	f := newRunsFixture(t)
-	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	if hl, _, b := assertAgentEnvelopeValid(t, out); hl != "{}" || b != "" {
 		t.Fatalf("missing storage dir:\n%s", out)
 	}
@@ -190,7 +190,7 @@ func TestTranscriptsMergesLiveRunsWithManifestsAndLiveWins(t *testing.T) {
 	manager.runs["sub_dddddddd"] = &subagentRun{id: "sub_dddddddd", owner: runOwn, agent: "live", state: subagentRunRunning, startedAt: time.Now()}
 	f.target.Runs = manager
 	f.set()
-	out := f.calls(t, manager, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, manager, `{"path":"dev/coder"}`)
 	_, _, body := assertAgentEnvelopeValid(t, out)
 	if len(strings.Split(body, "\n")) != 2 || !strings.Contains(lineOf(out, "sub_aaaaaaaa"), "done") || !strings.Contains(out, "sub_dddddddd") {
 		t.Fatalf("live and manifest runs:\n%s", out)
@@ -202,20 +202,20 @@ func TestTranscriptsRunOwnerRules(t *testing.T) {
 	f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "a", "call_1", "x\n", time.Hour)
 	f.addRun(t, "sub_bbbbbbbb", runOther, subagentRunDone, "b", "call_2", "x\n", 2*time.Hour)
 	f.addRun(t, "sub_cccccccc", "demo\x00ops/never", subagentRunDone, "c", "call_3", "x\n", 3*time.Hour)
-	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	_, _, body := assertAgentEnvelopeValid(t, out)
 	if len(strings.Split(body, "\n")) != 3 {
 		t.Fatalf("defaults list every run of the storage:\n%s", out)
 	}
 	f.settings.AllowChildren = false
-	out = f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out = f.calls(t, nil, `{"path":"dev/coder"}`)
 	if !strings.Contains(out, "sub_aaaaaaaa") || strings.Contains(out, "sub_bbbbbbbb") || strings.Contains(out, "sub_cccccccc") || !strings.Contains(out, `"hidden:2"`) {
 		t.Fatalf("allow_children off: only the caller's own runs:\n%s", out)
 	}
 	// A run is hidden when the profile that started it refuses the caller (its access).
 	f.settings.AllowChildren = true
 	f.profiles.denied = map[string]bool{"other|dev/x": true}
-	out = f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out = f.calls(t, nil, `{"path":"dev/coder"}`)
 	if strings.Contains(out, "sub_bbbbbbbb") || !strings.Contains(out, "sub_cccccccc") {
 		t.Fatalf("a refusing starter hides its run only:\n%s", out)
 	}
@@ -231,15 +231,15 @@ func TestTranscriptsOtherProfileRunsUseTheOtherProfilesStorage(t *testing.T) {
 	if err := store.write(subagentManifest{Version: subagentManifestVersion, ID: "sub_eeeeeeee", Owner: "demo\x00dev/reviewer", Agent: "r", State: subagentRunDone, StartedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	out := f.calls(t, nil, `{"path":"profile:dev/reviewer"}`)
-	if !strings.Contains(out, "subagent:demo/dev/reviewer/sub_eeeeeeee ") {
+	out := f.calls(t, nil, `{"path":"dev/reviewer"}`)
+	if !strings.Contains(out, "subagent:main/demo/dev/reviewer/sub_eeeeeeee ") {
 		t.Fatalf("another profile's run path:\n%s", out)
 	}
-	if out = f.calls(t, nil, `{"path":"profile:dev/nobody"}`); !strings.Contains(out, "no_such_profile") {
+	if out = f.calls(t, nil, `{"path":"dev/nobody"}`); !strings.Contains(out, "no_such_profile") {
 		t.Fatalf("unknown profile:\n%s", out)
 	}
 	f.profiles.denied = map[string]bool{"demo|dev/reviewer": true}
-	if out = f.calls(t, nil, `{"path":"profile:dev/reviewer"}`); !strings.Contains(out, "profile_denied") || strings.Contains(out, "sub_eeeeeeee") {
+	if out = f.calls(t, nil, `{"path":"dev/reviewer"}`); !strings.Contains(out, "profile_denied") || strings.Contains(out, "sub_eeeeeeee") {
 		t.Fatalf("the target's access refuses:\n%s", out)
 	}
 }
@@ -263,7 +263,7 @@ func TestTranscriptsRunTranscriptOutsideTheStorageIsNotFollowed(t *testing.T) {
 	if err := newSubagentStore(f.storage, nil).write(subagentManifest{Version: subagentManifestVersion, ID: "sub_ffffffff", Owner: runOwn, Agent: "a", State: subagentRunDone, StartedAt: time.Now().UTC(), Dir: link}); err != nil {
 		t.Fatal(err)
 	}
-	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	line := lineOf(out, "sub_ffffffff")
 	if !strings.Contains(line, "unreadable") || strings.Contains(line, "777") || strings.Contains(line, outside) {
 		t.Fatalf("symlinked run folder:\n%s", out)
@@ -274,7 +274,7 @@ func TestTranscriptsRunDeniedByPathRulesIsHiddenAndCounted(t *testing.T) {
 	f := newRunsFixture(t)
 	dir := f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "a", "call_1", "x\n", time.Hour)
 	f.settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: dir}}}
-	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	if strings.Contains(out, "sub_aaaaaaaa") || !strings.Contains(out, `"hidden:1"`) {
 		t.Fatalf("denied run:\n%s", out)
 	}
@@ -295,7 +295,7 @@ func TestTranscriptsRunListingNeverWritesAnything(t *testing.T) {
 		return seen
 	}
 	before := snapshot()
-	f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	f.calls(t, nil, `{"path":"dev/coder"}`)
 	f.calls(t, nil, `{}`)
 	after := snapshot()
 	if len(before) != len(after) {
@@ -311,7 +311,7 @@ func TestTranscriptsRunListingNeverWritesAnything(t *testing.T) {
 func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 	f := newRunsFixture(t)
 	f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "a", "call_1", userLine("hello")+"\n", time.Hour)
-	out := f.calls(t, nil, `{"path":"profile:dev/coder"}`)
+	out := f.calls(t, nil, `{"path":"dev/coder"}`)
 	pathOf := func(out, kind string) string {
 		line := lineOf(out, kind)
 		path, _, _ := strings.Cut(line, " ")
@@ -333,9 +333,6 @@ func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 	if runPath != "subagent:sub_aaaaaaaa" || profilePath != "local:main/demo/dev/reviewer" {
 		t.Fatalf("paths = %q, %q", runPath, profilePath)
 	}
-	// The transcript tool still reads the profile: form until its own address redesign (T-073
-	// step 3): the listed profile path is read through it here.
-	profilePath = "profile:" + strings.TrimPrefix(profilePath, "local:main/")
 	reader, err := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{}, uniqueProfiles{f.profiles}, nil)
 	if err != nil {
 		t.Fatal(err)

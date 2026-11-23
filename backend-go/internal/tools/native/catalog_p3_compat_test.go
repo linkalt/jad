@@ -301,7 +301,7 @@ func TestDescriptionParamsForTheOptionalTranscriptNotes(t *testing.T) {
 	}
 	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowPath: true, Remotes: []string{"box"}}
 	got := descriptionParamsFor(config, extensionTranscriptToolID)
-	if got["allow_path_note"] != "path:<file> allowed." || !strings.HasPrefix(got["allow_remote_note"], "remote:<name>/") || !strings.HasSuffix(got["allow_remote_note"], "another JAD server.") {
+	if got["allow_path_note"] != "path:<file> allowed." || !strings.HasPrefix(got["allow_remote_note"], "remote:<binding>/<session>/<category>/<name>") || !strings.HasSuffix(got["allow_remote_note"], "another JAD server.") {
 		t.Fatalf("allow_path and a remote binding: %v", got)
 	}
 	if descriptionParamsFor(config, readImageToolID) != nil || descriptionParamsFor(config, recordsToolID) != nil {

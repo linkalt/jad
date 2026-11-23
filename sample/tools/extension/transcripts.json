@@ -5,14 +5,14 @@
       "id": "extension.transcripts",
       "source": "extension",
       "name": "transcripts",
-      "description": "Prefer the exec helper `transcripts`; load this for remote: listings, profiles without exec, or runs kept only in memory.\nList the sub-agent runs of a profile, newest first, or the sessions. Each line gives the exact path to pass to transcript and the full messages.jsonl file path, with size and time of last activity.",
+      "description": "Prefer the exec helper `transcripts`; load this for remote: listings, profiles without exec, or runs kept only in memory.\nList the sub-agent runs of a profile, newest first, or the sessions. A profile path is <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name> or local:<workspace>/<session>/<category>/<name>. Each line gives the exact path to pass to transcript and the full messages.jsonl file path, with size and time of last activity.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
             "minLength": 1,
-            "description": "profile:[<session>/]<category>/<name>: its runs. sessions. remote:<name>[/session:<id>] or remote:<name>/profile:..."
+            "description": "Profile path: its runs. sessions or local:<workspace>: the sessions. remote:<binding>/<session>[/<category>/<name>]."
           },
           "filters": {
             "type": "array",
@@ -32,7 +32,7 @@
               "stopped",
               "lost"
             ],
-            "description": "Only sub-agent runs in this state. Only with a profile: path."
+            "description": "Only sub-agent runs in this state. Only with a profile path."
           },
           "limit": {
             "type": "integer",

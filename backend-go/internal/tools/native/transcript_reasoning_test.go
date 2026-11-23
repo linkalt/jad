@@ -24,7 +24,7 @@ func TestTranscriptOtherSessionReasoningIsHiddenByDefault(t *testing.T) {
 	if settings.AllowOtherReasoning {
 		t.Fatal("allow_other_reasoning must default to false")
 	}
-	out := f.run(t, settings, map[string]any{"path": "profile:elsewhere/dev/coder", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
+	out := f.run(t, settings, map[string]any{"path": "elsewhere/dev/coder", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
 	if !strings.Contains(out, `"error":"reasoning_denied"`) || !strings.Contains(out, "allow_other_reasoning is false") {
 		t.Fatalf("other session reasoning must be refused by default: %s", out)
 	}
@@ -37,7 +37,7 @@ func TestTranscriptOtherSessionReasoningIsShownWhenEnabled(t *testing.T) {
 	f := reasoningFixture(t)
 	settings := transcriptTestSettings()
 	settings.AllowOtherReasoning = true
-	out := f.run(t, settings, map[string]any{"path": "profile:elsewhere/dev/coder", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
+	out := f.run(t, settings, map[string]any{"path": "elsewhere/dev/coder", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
 	if !strings.Contains(out, "private plan") || strings.Contains(out, "reasoning_denied") {
 		t.Fatalf("enabled reasoning must be shown: %s", out)
 	}
@@ -45,7 +45,7 @@ func TestTranscriptOtherSessionReasoningIsShownWhenEnabled(t *testing.T) {
 
 func TestTranscriptOtherSessionMessagesStayReadableWithReasoningHidden(t *testing.T) {
 	f := reasoningFixture(t)
-	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:elsewhere/dev/coder", "step": "1.2", "part": "both"}, tools.ExecutionContext{})
+	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "elsewhere/dev/coder", "step": "1.2", "part": "both"}, tools.ExecutionContext{})
 	if strings.Contains(out, "reasoning_denied") || !strings.Contains(out, "foreign answer") {
 		t.Fatalf("a non-reasoning read of another session must not change: %s", out)
 	}
@@ -53,7 +53,7 @@ func TestTranscriptOtherSessionMessagesStayReadableWithReasoningHidden(t *testin
 
 func TestTranscriptOwnAndOtherProfileReasoningIsNotGated(t *testing.T) {
 	f := reasoningFixture(t)
-	own := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:dev/coder", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
+	own := f.run(t, transcriptTestSettings(), map[string]any{"path": "dev/coder", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
 	if strings.Contains(own, "reasoning_denied") {
 		t.Fatalf("the caller's own reasoning must not be gated: %s", own)
 	}
@@ -61,7 +61,7 @@ func TestTranscriptOwnAndOtherProfileReasoningIsNotGated(t *testing.T) {
 	sameSession := filepath.Join(f.dir, "same-session.jsonl")
 	writeTestTranscript(t, sameSession, userLine("review question"), answerLine(1, 1, map[string]any{"type": "reasoning", "summary": []any{map[string]any{"text": "private plan"}}}, textItem("review answer")))
 	f.profiles.targets["|review/reviewer"] = TranscriptTarget{Session: "demo", Profile: "review/reviewer", Files: TranscriptFiles{Messages: sameSession}}
-	other := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
+	other := f.run(t, transcriptTestSettings(), map[string]any{"path": "review/reviewer", "step": "1.1", "part": "reasoning"}, tools.ExecutionContext{})
 	if strings.Contains(other, "reasoning_denied") || !strings.Contains(other, "private plan") {
 		t.Fatalf("another profile of the same session must keep its reasoning: %s", other)
 	}

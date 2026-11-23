@@ -254,8 +254,8 @@ func TestAgentTranscriptOlderOnlyForCompactedOwnMessages(t *testing.T) {
 		t.Fatalf("backup source must omit older: %s", hl)
 	}
 
-	// Compacted profile:, subagent:, path: -> older omitted (N15).
-	for _, selector := range []string{"profile:review/reviewer", "subagent:sub_00000001", "path:" + otherProfile} {
+	// Compacted profile path, subagent:, path: -> older omitted (N15).
+	for _, selector := range []string{"review/reviewer", "subagent:sub_00000001", "path:" + otherProfile} {
 		hl, h, _ = runAgentTranscript(t, tool, map[string]any{"path": selector}, execCtx)
 		if _, hasOlder := h["older"]; hasOlder {
 			t.Fatalf("selector %q must omit older: %s", selector, hl)
@@ -404,7 +404,7 @@ func TestAgentTranscriptRejectsRemoteBeforeExecuteRemote(t *testing.T) {
 	}
 
 	for _, args := range []map[string]any{
-		{"path": "remote:peer/profile:main/dev/coder"},
+		{"path": "remote:peer/main/dev/coder"},
 		{"cursor": "remote:peer/abc123"},
 	} {
 		hl, h, body := runAgentTranscript(t, tool, args, tools.ExecutionContext{CallID: "c"})

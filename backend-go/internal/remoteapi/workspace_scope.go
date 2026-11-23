@@ -8,7 +8,8 @@ import (
 
 // A token row reaches one workspace (Token.Workspace). The server limits
 // each request to it before any backend is asked, so the Backend stays as it was: it is given
-// <workspace>:<session>, which it already resolves to one root. A request that names another
+// the session with its workspace (<workspace>:<session>, or local:<workspace>/<session> in a
+// transcript path), which it already resolves to one root. A request that names another
 // workspace, a workspace the server does not serve and a session that does not exist all answer
 // as a missing session.
 
@@ -57,21 +58,41 @@ func (s *Server) may(token Token) (profile, agent func(string) bool) {
 	return inside(token.MayProfile), inside(token.MayAgent)
 }
 
-// qualifyPath makes the session of a transcript path (profile:<session>/..., subagent:<session>/...
-// or session:<session>) the reference the backend is given; a path of any other shape is left for the backend to refuse. ok is false when the path names a
-// session of another workspace.
+// qualifyPath makes the workspace of a transcript path the token's and checks that the session is
+// in it: local:<workspace>/<session>[/<category>/<name>], <session>/<category>/<name>,
+// <workspace>/<session>/<category>/<name>, subagent:<session>/<category>/<name>/<run id> and
+// subagent:<workspace>/<session>/<category>/<name>/<run id> become
+// local:<token workspace>/<session>[/<category>/<name>] or
+// subagent:<token workspace>/<session>/<category>/<name>/<run id>. A path of any other shape is
+// left for the backend to refuse. ok is false when the path names a session of another workspace.
 func (s *Server) qualifyPath(token Token, path string) (string, bool) {
-	kind, rest, found := strings.Cut(path, ":")
-	if !found || (kind != "profile" && kind != "subagent" && kind != "session") {
+	prefix, body := "local:", path
+	qualified := false
+	if rest, found := strings.CutPrefix(path, "subagent:"); found {
+		prefix, body = "subagent:", rest
+	} else if rest, found := strings.CutPrefix(path, "local:"); found {
+		body, qualified = rest, true
+	}
+	parts := strings.Split(body, "/")
+	// sessionParts is how many leading segments write the session: <workspace>/<session> or
+	// <session> alone.
+	sessionParts := 0
+	switch {
+	case prefix == "subagent:" && len(parts) == 5, qualified && (len(parts) == 2 || len(parts) == 4), !qualified && prefix == "local:" && len(parts) == 4:
+		sessionParts = 2
+	case prefix == "subagent:" && len(parts) == 4, !qualified && prefix == "local:" && len(parts) == 3:
+		sessionParts = 1
+	default:
 		return path, true
 	}
-	session, tail, hasTail := strings.Cut(rest, "/")
-	_, reference, ok := s.qualify(token, session)
+	for _, part := range parts[:sessionParts] {
+		if part == "" || strings.Contains(part, ":") {
+			return path, true
+		}
+	}
+	bare, _, ok := s.qualify(token, strings.Join(parts[:sessionParts], ":"))
 	if !ok {
 		return "", false
 	}
-	if hasTail {
-		reference += "/" + tail
-	}
-	return kind + ":" + reference, true
+	return prefix + strings.Join(append([]string{token.Workspace, bare}, parts[sessionParts:]...), "/"), true
 }

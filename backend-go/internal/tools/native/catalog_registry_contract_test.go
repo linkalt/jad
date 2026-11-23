@@ -126,8 +126,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "6623865b69ecb2b0ce0ff9d1cb9b27ecf24b5fa393f1f06db3a9c355a832f2af"
-		wantRouteHash    = "18da8b355ffd90bb55a8ad23a0460da23ab7b259b6ead75fe47e45458045eef5"
+		wantResponseHash = "100cbc52c598509b0c9ef4c2a738335ca6e95a34bcadbd15ff29d5d416ef9026"
+		wantRouteHash    = "cade244aa6787e785d4168ba68cc50c6e13ef4fa32bbfc7a44b3fafc4bda2e4c"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -153,8 +153,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "42cefcd6241131a5bad37218df37c69585ee641c40c150d38de0a7a922958376"
-		wantRouteHash    = "f2418c4a1703b07408685fe45cb30aee1e623fd4e57e5a01ff4b243a25ce10d2"
+		wantResponseHash = "e659f2c8288a54a92a51bc213f12c0fb294f9267e82a82448a0f103b1fa00e3f"
+		wantRouteHash    = "9b16b86b676b6ff4ab10012c36dac9dfe67874778f8854c3fa36a7a3dfb50edd"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -195,7 +195,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 	}
 	for name, wants := range map[string][]string{
 		"load_tool":       {"describe up to 7,", "run up to 7 in one call", "At most 7 matched tools.", "At most 7 items."},
-		"transcript":      {"another profile. path:<file> allowed. The header"},
+		"transcript":      {"for another. path:<file> allowed. The header"},
 		"turn_summary":    {"Defaults to 2 turns (max 9).", "(default 2, max 9)."},
 		"web_search":      {"(at most 9)."},
 		"profile_info":    {"one larger than 4096 bytes fails"},
@@ -231,7 +231,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 	if err != nil {
 		t.Fatalf("BuildCatalogWith() without allow_path error = %v", err)
 	}
-	if text := shownDefinitionText(builtDefinition(t, catalog, "transcript")); !strings.Contains(text, "another profile. The header") || strings.Contains(text, "path:<file> allowed") {
+	if text := shownDefinitionText(builtDefinition(t, catalog, "transcript")); !strings.Contains(text, "for another. The header") || strings.Contains(text, "path:<file> allowed") {
 		t.Errorf("transcript without allow_path:\n%s", text)
 	}
 }
@@ -254,10 +254,10 @@ func TestTranscriptOptionalNotesRenderCleanlyInEveryCombination(t *testing.T) {
 		allowPath, allowRemote bool
 		want                   string
 	}{
-		{false, false, "another profile. The header"},
-		{true, false, "another profile. path:<file> allowed. The header"},
-		{false, true, "another profile. remote:<name>/ before a profile: or subagent: path with session reads another JAD server. The header"},
-		{true, true, "another profile. path:<file> allowed. remote:<name>/ before a profile: or subagent: path with session reads another JAD server. The header"},
+		{false, false, "for another. The header"},
+		{true, false, "for another. path:<file> allowed. The header"},
+		{false, true, "for another. remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id> reads another JAD server. The header"},
+		{true, true, "for another. path:<file> allowed. remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id> reads another JAD server. The header"},
 	} {
 		config := sessionfs.SessionConfig{SettingPath: "setting.json", ExtensionTranscript: &sessionfs.NativeTranscriptSettings{AllowPath: tc.allowPath}}
 		if tc.allowRemote {

@@ -156,9 +156,9 @@ func TestTranscriptPathRefusesBadNamesAndListsThePrefixes(t *testing.T) {
 	f := newSelectFixture(t)
 	settings := transcriptTestSettings()
 	settings.AllowPath = true
-	for _, bad := range []string{"nowhere:x", "profile:", "profile:review", "profile:a/b/c/d", "profile:review//reviewer", "profile:../review/reviewer", "profile:review/./reviewer", "profile:review/rev\\iewer", "profile:/review/reviewer", "subagent:sub_zz", "subagent:demo/sub_00000001", "subagent:a/b/c/d/sub_00000001", "subagent:review/reviewer/sub_zz", "subagent:../sub_00000001", "subagent:", "plain"} {
+	for _, bad := range []string{"nowhere:x", "profile:", "profile:review/reviewer", "profile:demo/review/reviewer", "session:demo", "local:main", "local:main/demo", "local:main/review/reviewer", "local:a/b/c/d/e", "review", "a/b/c/d/e", "review//reviewer", "../review/reviewer", "review/./reviewer", "review/rev\\iewer", "/review/reviewer", "main:demo/review/reviewer", "subagent:sub_zz", "subagent:demo/sub_00000001", "subagent:a/b/c/d/e/sub_00000001", "subagent:review/reviewer/sub_zz", "subagent:../sub_00000001", "subagent:", "subagent:profile:review/reviewer/sub_00000001", "subagent:local:main/demo/sub_00000001", "path:", "plain"} {
 		out := f.run(t, settings, map[string]any{"path": bad}, tools.ExecutionContext{})
-		if !strings.Contains(out, "invalid_path") || !strings.Contains(out, "subagent:<run id>") || !strings.Contains(out, "subagent:<category>/<name>/<run id>") || !strings.Contains(out, "profile:<category>/<name>") {
+		if !strings.Contains(out, "invalid_path") || !strings.Contains(out, "subagent:<run id>") || !strings.Contains(out, "subagent:<category>/<name>/<run id>") || !strings.Contains(out, "local:<workspace>/<session>/<category>/<name>") || !strings.Contains(out, "subagent:<workspace>/<session>/<category>/<name>/<run id>") {
 			t.Errorf("%q: %s", bad, out)
 		}
 	}
@@ -169,7 +169,7 @@ func TestTranscriptPathRefusesBadNamesAndListsThePrefixes(t *testing.T) {
 
 func TestTranscriptHeaderPrintsThePathToReuse(t *testing.T) {
 	f := newSelectFixture(t)
-	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{})
+	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "review/reviewer"}, tools.ExecutionContext{})
 	if !strings.Contains(out, "other answer") {
 		t.Fatalf("profile output: %s", out)
 	}
@@ -186,14 +186,14 @@ func TestTranscriptNotFoundNamesTheNearestCandidatesUpToTheCap(t *testing.T) {
 	}
 	settings := transcriptTestSettings()
 	settings.SuggestMax = 20
-	out := f.run(t, settings, map[string]any{"path": "profile:review/revewer"}, tools.ExecutionContext{})
+	out := f.run(t, settings, map[string]any{"path": "review/revewer"}, tools.ExecutionContext{})
 	if !strings.Contains(out, "no_such_profile") || !strings.Contains(out, "available") || !strings.Contains(out, "review/reviewer") {
 		t.Fatalf("not found: %s", out)
 	}
 	if got := strings.Count(out, "cat/p"); got > 20 {
 		t.Fatalf("%d suggestions, want at most 20: %s", got, out)
 	}
-	out = f.run(t, settings, map[string]any{"path": "profile:nosuch/review/reviewer"}, tools.ExecutionContext{})
+	out = f.run(t, settings, map[string]any{"path": "nosuch/review/reviewer"}, tools.ExecutionContext{})
 	if !strings.Contains(out, "elsewhere") || !strings.Contains(out, "demo") {
 		t.Fatalf("an unknown session must list the sessions: %s", out)
 	}
@@ -276,7 +276,7 @@ func TestTranscriptResultNamesTheFileItRead(t *testing.T) {
 		body string
 	}{
 		"":                                      {f.own, "own answer"},
-		"profile:review/reviewer":               {f.other, "other answer"},
+		"review/reviewer":                       {f.other, "other answer"},
 		"subagent:sub_00000001":                 {filepath.Join(f.subRoot, "messages.jsonl"), "child answer"},
 		"subagent:review/reviewer/sub_00000004": {filepath.Join(f.subRoot, "messages.jsonl"), "child answer"},
 	}
@@ -305,11 +305,11 @@ func TestTranscriptDefaultIsTheSubagentsOwnRunWhenCalledByAChild(t *testing.T) {
 
 func TestTranscriptReadsAnotherProfileAndSessionByDefault(t *testing.T) {
 	f := newSelectFixture(t)
-	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{})
+	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "review/reviewer"}, tools.ExecutionContext{})
 	if !strings.Contains(out, "other answer") {
 		t.Fatalf("other profile: %s", out)
 	}
-	out = f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:elsewhere/dev/coder"}, tools.ExecutionContext{})
+	out = f.run(t, transcriptTestSettings(), map[string]any{"path": "elsewhere/dev/coder"}, tools.ExecutionContext{})
 	if !strings.Contains(out, "foreign answer") {
 		t.Fatalf("other session: %s", out)
 	}
@@ -320,17 +320,17 @@ func TestTranscriptReadsAnotherProfileAndSessionByDefault(t *testing.T) {
 func TestTranscriptTargetAccessRefusesOtherProfilesAndSessions(t *testing.T) {
 	f := newSelectFixture(t)
 	f.profiles.denied = map[string]bool{"demo|review/reviewer": true}
-	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || !strings.Contains(out, "does not admit this caller") || strings.Contains(out, "other answer") {
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || !strings.Contains(out, "does not admit this caller") || strings.Contains(out, "other answer") {
 		t.Fatalf("a profile whose access refuses: %s", out)
 	}
-	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "own answer") {
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "own answer") {
 		t.Fatalf("the caller's own profile stays readable: %s", out)
 	}
 	f.profiles.denied = map[string]bool{"elsewhere|dev/coder": true}
-	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:elsewhere/dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || strings.Contains(out, "foreign answer") {
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "elsewhere/dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || strings.Contains(out, "foreign answer") {
 		t.Fatalf("another session's profile whose access refuses: %s", out)
 	}
-	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "other answer") {
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "other answer") {
 		t.Fatalf("a profile nobody refuses stays readable: %s", out)
 	}
 }
@@ -339,12 +339,12 @@ func TestTranscriptOtherProfileFollowsTheReadPathRules(t *testing.T) {
 	f := newSelectFixture(t)
 	settings := transcriptTestSettings()
 	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: f.other}}}
-	if out := f.run(t, settings, map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "path_denied") {
+	if out := f.run(t, settings, map[string]any{"path": "review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "path_denied") {
 		t.Fatalf("a denied transcript must not be read through the tool: %s", out)
 	}
 	settings.Policy = sessionfs.NativePathPolicy{}
 	scoped := tools.ExecutionContext{PathScope: &tools.PathScope{Allow: []string{f.dir + "/nowhere"}}}
-	if out := f.run(t, settings, map[string]any{"path": "profile:review/reviewer"}, scoped); !strings.Contains(out, "path_denied") {
+	if out := f.run(t, settings, map[string]any{"path": "review/reviewer"}, scoped); !strings.Contains(out, "path_denied") {
 		t.Fatalf("a call scope that does not reach the transcript must refuse it: %s", out)
 	}
 }
@@ -446,7 +446,7 @@ func TestTranscriptCursorKeepsItsSelectorAndRefusesANewOne(t *testing.T) {
 	writeTestTranscript(t, f.other, lines...)
 	settings := transcriptTestSettings()
 	settings.ResponseMaxBytes = 400
-	first := f.run(t, settings, map[string]any{"path": "profile:review/reviewer", "turns": "1"}, tools.ExecutionContext{})
+	first := f.run(t, settings, map[string]any{"path": "review/reviewer", "turns": "1"}, tools.ExecutionContext{})
 	cursor := cursorOf(first)
 	if cursor == "" {
 		t.Fatalf("expected a cursor: %s", first)
@@ -455,7 +455,7 @@ func TestTranscriptCursorKeepsItsSelectorAndRefusesANewOne(t *testing.T) {
 	if !strings.Contains(next, "page-") {
 		t.Fatalf("the cursor must continue on the profile it was made for: %s", next)
 	}
-	if out := f.run(t, settings, map[string]any{"cursor": cursor, "path": "profile:dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "conflicting_selectors") {
+	if out := f.run(t, settings, map[string]any{"cursor": cursor, "path": "dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "conflicting_selectors") {
 		t.Fatalf("a cursor with a selector: %s", out)
 	}
 	f.profiles.denied = map[string]bool{"demo|review/reviewer": true}
@@ -467,7 +467,7 @@ func TestTranscriptCursorKeepsItsSelectorAndRefusesANewOne(t *testing.T) {
 func TestTranscriptWithoutASourceReadsOnlyTheOwnTranscript(t *testing.T) {
 	f := newSelectFixture(t)
 	tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: f.own}, nil, nil)
-	for _, arguments := range []map[string]any{{"path": "profile:review/reviewer"}, {"path": "subagent:sub_00000001"}} {
+	for _, arguments := range []map[string]any{{"path": "review/reviewer"}, {"path": "subagent:sub_00000001"}} {
 		res, _ := tool.ExecuteResult(t.Context(), arguments, tools.ExecutionContext{CallID: "c", SessionKey: selectCaller})
 		out, _ := tools.Render(res)
 		if !strings.Contains(out, "unavailable") {
@@ -493,7 +493,7 @@ func TestBuildCatalogGivesTheTranscriptToolTheMessengerProfilesAndTheRunManager(
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, arguments := range []string{`{"path":"profile:review/reviewer"}`, `{"path":"subagent:sub_00000001"}`} {
+	for _, arguments := range []string{`{"path":"review/reviewer"}`, `{"path":"subagent:sub_00000001"}`} {
 		call, _ := json.Marshal(map[string]any{"type": "function_call", "call_id": "c", "name": "transcript", "arguments": arguments})
 		raw, err := catalog.ExecuteFunctionCall(t.Context(), call, tools.ExecutionContext{SessionKey: selectCaller, WorkspaceRoot: f.dir})
 		out := string(raw)

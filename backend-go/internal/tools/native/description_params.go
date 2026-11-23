@@ -25,7 +25,7 @@ const (
 
 const (
 	transcriptAllowPathNote   = "path:<file> allowed."
-	transcriptAllowRemoteNote = "remote:<name>/ before a profile: or subagent: path with session reads another JAD server."
+	transcriptAllowRemoteNote = "remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id> reads another JAD server."
 )
 
 // descriptionParamsFor returns the values of the {{key}} tokens a tool's definition may use, from

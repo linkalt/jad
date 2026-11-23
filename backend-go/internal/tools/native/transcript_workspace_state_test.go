@@ -152,8 +152,8 @@ func TestTranscriptLogicalSelectorsReadTheWorkspaceState(t *testing.T) {
 	call := func(path string) string {
 		return callTranscripts(t, tool, `{"path":"`+path+`"}`, f.execution)
 	}
-	if out := call("profile:dev/reviewer"); !strings.Contains(out, "other answer") {
-		t.Fatalf("profile: = %s", out)
+	if out := call("dev/reviewer"); !strings.Contains(out, "other answer") {
+		t.Fatalf("profile path = %s", out)
 	}
 	if out := call("subagent:sub_00000001"); !strings.Contains(out, "child answer") {
 		t.Fatalf("subagent: = %s", out)
@@ -167,7 +167,7 @@ func TestTranscriptLogicalSelectorsReadTheWorkspaceState(t *testing.T) {
 	hidden.HidePaths = []string{filepath.Dir(f.reviewer())}
 	execution := f.execution
 	execution.Environment = &tools.Environment{Sandbox: &hidden}
-	if out := callTranscripts(t, tool, `{"path":"profile:dev/reviewer"}`, execution); !strings.Contains(out, "path_denied") {
+	if out := callTranscripts(t, tool, `{"path":"dev/reviewer"}`, execution); !strings.Contains(out, "path_denied") {
 		t.Fatalf("a hidden transcript = %s", out)
 	}
 }
@@ -189,7 +189,7 @@ func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
 	coder.SubagentDir = storage
 	f.list.profiles.targets["demo|dev/coder"], f.list.profiles.targets["|dev/coder"] = coder, coder
 	listing := f.list.tool(t, nil)
-	out := callTranscripts(t, listing, `{"path":"profile:dev/coder"}`, f.execution)
+	out := callTranscripts(t, listing, `{"path":"dev/coder"}`, f.execution)
 	if !strings.Contains(out, "sub_00000001") || strings.Contains(out, "hidden") {
 		t.Fatalf("transcripts listing = %s", out)
 	}
@@ -221,7 +221,7 @@ func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
 	hidden.HidePaths = []string{filepath.Dir(f.reviewer()), runDir}
 	execution := f.execution
 	execution.Environment = &tools.Environment{Sandbox: &hidden}
-	if out := callTranscripts(t, listing, `{"path":"profile:dev/coder"}`, execution); strings.Contains(out, "sub_00000001") || !strings.Contains(out, "hidden") {
+	if out := callTranscripts(t, listing, `{"path":"dev/coder"}`, execution); strings.Contains(out, "sub_00000001") || !strings.Contains(out, "hidden") {
 		t.Fatalf("transcripts listing with a hidden run = %s", out)
 	}
 	if page := infoFixture.page(t, `{"path":"session"}`, execution); len(page.Items) != 1 || page.Hidden != 1 {

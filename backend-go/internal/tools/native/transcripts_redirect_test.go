@@ -9,7 +9,7 @@ import (
 // listing, no paths. Its run list still lists.
 func TestTranscriptsProfileListingRedirectsToProfile(t *testing.T) {
 	f := newListFixture(t)
-	for _, arguments := range []string{`{}`, `{"path":"session:demo"}`} {
+	for _, arguments := range []string{`{}`, `{"path":"local:main/demo"}`} {
 		out := f.call(t, nil, arguments)
 		if !strings.Contains(out, "profiles_moved") || !strings.Contains(out, "listed by profile_info") {
 			t.Errorf("%s did not redirect: %s", arguments, out)

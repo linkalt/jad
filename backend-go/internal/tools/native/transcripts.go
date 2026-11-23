@@ -18,19 +18,19 @@ const transcriptsToolID = "native.transcripts"
 var transcriptsInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "path":{"type":"string","minLength":1,"description":"profile:[<session>/]<category>/<name>: its runs. sessions. remote:<name>[/session:<id>] or remote:<name>/profile:..."},
+    "path":{"type":"string","minLength":1,"description":"Profile path: its runs. sessions or local:<workspace>: the sessions. remote:<binding>/<session>[/<category>/<name>]."},
     "filters":{"type":"array","items":{"type":"string"},"description":"Names matching every filter, case-insensitive; * ? wildcards, else substring. Runs also match agent and parent call id."},
-    "status":{"type":"string","enum":["queued","running","done","failed","timed_out","stopped","lost"],"description":"Only sub-agent runs in this state. Only with a profile: path."},
+    "status":{"type":"string","enum":["queued","running","done","failed","timed_out","stopped","lost"],"description":"Only sub-agent runs in this state. Only with a profile path."},
     "limit":{"type":"integer","minimum":1,"description":"Most items in this response; capped by the configuration."},
     "cursor":{"type":"string","minLength":1,"description":"Continue where the previous response stopped; use the cursor it gave. Not with path, filters or status."}
   },
   "additionalProperties":false
 }`)
 
-const transcriptsDescription = "List the sub-agent runs of a profile, newest first, or the sessions. Each line gives the exact path to pass to transcript and the full messages.jsonl file path, with size and time of last activity."
+const transcriptsDescription = "List the sub-agent runs of a profile, newest first, or the sessions. A profile path is " + sessionfs.LocalProfileForms + ". Each line gives the exact path to pass to transcript and the full messages.jsonl file path, with size and time of last activity."
 
 // transcriptsKinds are the forms of path, as the error for a bad one lists them.
-const transcriptsKinds = "sessions, session:<id>, profile:<category>/<name>, profile:<session>/<category>/<name>"
+const transcriptsKinds = "sessions, local:<workspace>, " + sessionfs.LocalProfileForms
 
 // TranscriptSessions names the sessions a listing may show to the caller (ownerKey, the
 // session key of the calling run). The profile port finds the rest.
@@ -38,29 +38,29 @@ type TranscriptSessions interface {
 	Sessions(ctx context.Context, ownerKey string) []string
 }
 
-// transcriptsLevel is what a call lists: the sessions, the profiles of a session (an empty
-// session is the caller's) or the sub-agent runs of a profile.
+// transcriptsLevel is what a call lists: the sessions (of the caller's workspace, or of the
+// workspace named), the profiles of a session (an empty session is the caller's) or the
+// sub-agent runs of a profile. session is the reference the port takes: bare, or
+// <workspace>:<session>.
 type transcriptsLevel struct {
-	kind    string // "sessions", "profiles" or "runs"
-	session string
-	profile string
+	kind      string // "sessions", "profiles" or "runs"
+	workspace string
+	session   string
+	profile   string
 }
 
 // text is the path that selects this level; it is what a cursor carries.
 func (l transcriptsLevel) text() string {
 	switch l.kind {
 	case "sessions":
+		if l.workspace != "" {
+			return sessionfs.LocalPrefix + l.workspace
+		}
 		return "sessions"
 	case "runs":
-		if l.session == "" {
-			return "profile:" + l.profile
-		}
-		return "profile:" + l.session + "/" + l.profile
+		return sessionfs.FormatLocalProfilePath(l.workspace, l.session, l.profile)
 	}
-	if l.session == "" {
-		return ""
-	}
-	return "session:" + l.session
+	return sessionfs.FormatLocalSessionPath(l.workspace, l.session)
 }
 
 // parseTranscriptsPath reads the path input; ok is false for anything but the listed forms.
@@ -71,23 +71,22 @@ func parseTranscriptsPath(path string) (transcriptsLevel, bool) {
 	if path == "sessions" {
 		return transcriptsLevel{kind: "sessions"}, true
 	}
-	kind, rest, found := strings.Cut(path, ":")
-	if !found || rest == "" {
+	address, err := sessionfs.ParseLocalAddress(path)
+	if err != nil {
 		return transcriptsLevel{}, false
 	}
-	parts, ok := splitTranscriptName(rest)
-	if !ok {
-		return transcriptsLevel{}, false
+	switch address.Kind {
+	case sessionfs.LocalAddressWorkspace:
+		return transcriptsLevel{kind: "sessions", workspace: address.Workspace}, true
+	case sessionfs.LocalAddressSession:
+		return transcriptsLevel{kind: "profiles", workspace: address.Workspace, session: address.Session}, true
 	}
-	switch {
-	case kind == "session" && len(parts) == 1:
-		return transcriptsLevel{kind: "profiles", session: parts[0]}, true
-	case kind == "profile" && len(parts) == 2:
-		return transcriptsLevel{kind: "runs", profile: strings.Join(parts, "/")}, true
-	case kind == "profile" && len(parts) == 3:
-		return transcriptsLevel{kind: "runs", session: parts[0], profile: parts[1] + "/" + parts[2]}, true
-	}
-	return transcriptsLevel{}, false
+	return transcriptsLevel{kind: "runs", workspace: address.Workspace, session: address.Session, profile: address.Profile}, true
+}
+
+// sessionRef is the session reference of the level as the port takes it.
+func (l transcriptsLevel) sessionRef() string {
+	return sessionfs.LocalAddress{Workspace: l.workspace, Session: l.session}.SessionRef()
 }
 
 // transcriptsCursor continues a listing after the item (Activity, Key): items are ordered by
@@ -276,7 +275,7 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 		}
 	}
 	if status != "" && level.kind != "runs" {
-		return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "status only applies to the sub-agent runs of a profile: give path profile:<category>/<name>"), false
+		return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "status only applies to the sub-agent runs of a profile: give the profile's path, <category>/<name> for one of your session"), false
 	}
 	request.level, request.status = level, status
 	return request, tools.Result{}, true

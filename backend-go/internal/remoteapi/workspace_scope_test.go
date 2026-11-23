@@ -147,10 +147,15 @@ func TestWorkspaceRowQualifiesEverySessionOfItsRequests(t *testing.T) {
 // workspaces, are not the row's.
 func TestWorkspaceRowMayChecksUseCanonicalNamesInsideTheWorkspace(t *testing.T) {
 	f, backend := scopeFixture(t, "a", "b")
-	for _, path := range []string{"profile:s1/dev/base", "profile:a:s1/dev/base", "profile:b:s1/dev/base", "subagent:a:s1/dev/base/sub_1"} {
+	for _, c := range []struct{ path, given string }{
+		{"s1/dev/base", "local:a/s1/dev/base"}, {"a/s1/dev/base", "local:a/s1/dev/base"}, {"local:a/s1/dev/base", "local:a/s1/dev/base"},
+		{"subagent:s1/dev/base/sub_1", "subagent:a/s1/dev/base/sub_1"}, {"subagent:a/s1/dev/base/sub_1", "subagent:a/s1/dev/base/sub_1"},
+		{"b/s1/dev/base", ""}, {"local:b/s1/dev/base", ""}, {"subagent:b/s1/dev/base/sub_1", ""},
+	} {
+		path := c.path
 		backend.got = nil
 		_, _ = f.do("GET", Prefix+"/transcript?path="+url.QueryEscape(path), secretA, nil)
-		if strings.Contains(path, "b:s1") {
+		if c.given == "" {
 			if len(backend.got) != 0 {
 				t.Errorf("%s reached the backend", path)
 			}
@@ -160,8 +165,8 @@ func TestWorkspaceRowMayChecksUseCanonicalNamesInsideTheWorkspace(t *testing.T) 
 			t.Fatalf("%s: backend calls %d", path, len(backend.got))
 		}
 		got := backend.got[0]
-		if !strings.HasPrefix(got.Arguments["path"].(string), strings.SplitN(path, ":", 2)[0]+":a:s1/") {
-			t.Errorf("%s was given as %v", path, got.Arguments["path"])
+		if got.Arguments["path"] != c.given {
+			t.Errorf("%s was given as %v, want %s", path, got.Arguments["path"], c.given)
 		}
 		if !got.MayProfile("a:s1/dev/base") || got.MayProfile("a:s2/dev/base") || got.MayProfile("b:s1/dev/base") || got.MayProfile("s1/dev/base") {
 			t.Errorf("%s: MayProfile a:s1 %v, a:s2 %v, b:s1 %v, bare s1 %v", path, got.MayProfile("a:s1/dev/base"), got.MayProfile("a:s2/dev/base"), got.MayProfile("b:s1/dev/base"), got.MayProfile("s1/dev/base"))
@@ -191,5 +196,45 @@ func TestV1RowsGiveTheSessionAsWritten(t *testing.T) {
 	}
 	if f.backend.messages[0].Session != "main" {
 		t.Fatalf("a v1 row's session is passed as written: %q", f.backend.messages[0].Session)
+	}
+}
+
+// qualifyPath gives the backend the token's workspace in every transcript path it serves, refuses
+// a session of another workspace (or one that is not a session id) as missing, and leaves every
+// other shape, the retired profile: and session: forms among them, for the backend to refuse.
+func TestQualifyPathKeepsTheTokensWorkspace(t *testing.T) {
+	f, _ := scopeFixture(t, "a", "b")
+	token := Token{Workspace: "a"}
+	for path, want := range map[string]string{
+		"s1/dev/base":                  "local:a/s1/dev/base",
+		"a/s1/dev/base":                "local:a/s1/dev/base",
+		"local:a/s1/dev/base":          "local:a/s1/dev/base",
+		"local:a/s1":                   "local:a/s1",
+		"subagent:s1/dev/base/sub_1":   "subagent:a/s1/dev/base/sub_1",
+		"subagent:a/s1/dev/base/sub_1": "subagent:a/s1/dev/base/sub_1",
+		// Shapes the backend refuses pass unchanged.
+		"profile:s1/dev/base":          "profile:s1/dev/base",
+		"profile:a:s1/dev/base":        "profile:a:s1/dev/base",
+		"session:s1":                   "session:s1",
+		"a:s1/dev/base":                "a:s1/dev/base",
+		"local:a":                      "local:a",
+		"local:a/s1/dev":               "local:a/s1/dev",
+		"dev/base":                     "dev/base",
+		"path:/etc/passwd":             "path:/etc/passwd",
+		"/etc/passwd":                  "/etc/passwd",
+		"subagent:sub_1":               "subagent:sub_1",
+		"subagent:local:a/s1/dev/base": "subagent:local:a/s1/dev/base",
+	} {
+		if got, ok := f.server.qualifyPath(token, path); !ok || got != want {
+			t.Errorf("%s: %q %v, want %q", path, got, ok, want)
+		}
+	}
+	for _, path := range []string{"b/s1/dev/base", "local:b/s1/dev/base", "local:b/s1", "subagent:b/s1/dev/base/sub_1", "c/s1/dev/base", "local:a/../dev/base", "a/../dev/base"} {
+		if got, ok := f.server.qualifyPath(token, path); ok {
+			t.Errorf("%s was let through as %q", path, got)
+		}
+	}
+	if _, ok := f.server.qualifyPath(Token{Workspace: "c"}, "s1/dev/base"); ok {
+		t.Error("a token of a workspace the server does not serve was let through")
 	}
 }

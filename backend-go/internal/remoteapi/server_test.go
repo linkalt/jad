@@ -682,15 +682,15 @@ func (b *transcriptFake) Transcript(_ context.Context, r TranscriptRequest) (str
 
 func TestTranscriptRouteNeedsTheActionAndABackendThatServesIt(t *testing.T) {
 	plain := newFixture(t, defaultTable(t), nil)
-	if status, _ := plain.do("GET", Prefix+"/transcripts?path=session:main", secretA, nil); status != http.StatusForbidden {
+	if status, _ := plain.do("GET", Prefix+"/transcripts?path=sessions", secretA, nil); status != http.StatusForbidden {
 		t.Fatalf("a backend without transcripts: %d", status)
 	}
 	backend := &transcriptFake{fakeBackend: &fakeBackend{profiles: map[string][]string{"main": {"review/a"}}}}
 	f := newFixture(t, defaultTable(t), func(o *Options) { o.Backend = backend })
-	if status, _ := f.do("GET", Prefix+"/transcripts?path=session:main", secretB, nil); status != http.StatusForbidden || len(backend.got) != 0 {
+	if status, _ := f.do("GET", Prefix+"/transcripts?path=sessions", secretB, nil); status != http.StatusForbidden || len(backend.got) != 0 {
 		t.Fatalf("a token without the transcripts action: %d", status)
 	}
-	status, body := f.do("GET", Prefix+"/transcripts?path=session:main&filters=a&filters=b&limit=3", secretA, nil)
+	status, body := f.do("GET", Prefix+"/transcripts?path=sessions&filters=a&filters=b&limit=3", secretA, nil)
 	if status != 200 || body["output"] != "rendered" || len(backend.got) != 1 {
 		t.Fatalf("%d %v", status, body)
 	}

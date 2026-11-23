@@ -6387,9 +6387,9 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **Why.** `{}` and `list` without `task` both listing tasks made agents confuse listing tasks with listing a task's entries. No new `action` value was added.
 - **Schema text.** The `task` description is short (`required; no parameters lists tasks`) because the catalog cuts a validation message near 140 bytes. `sample/tools/native/code_context.json` and the `catalog_registry_contract_test.go` hashes were updated with the schema; the `run_baseline` goldens did not change.
 
-## Profile address syntax: transcript tools still read the old forms (T-073, Go, 2026-11-28)
+## Profile address syntax: the exec transcript helpers still read the old forms (T-073, Go, 2026-11-28)
 
-- **Done (step 2).** `profile_info`, `profile_action` and `profile_edit` read the local address grammar (`sessionfs.ParseLocalAddress`) and write canonical `local:<workspace>/<session>/<category>/<name>` paths; the profile tools, `transcript` and `transcripts` resolve a session through `sessionfs.ResolveMessageTarget`, so another listed workspace is reached by its name, judged by the target's access. `profile:` and `session:<id>` are refused by the profile tools.
-- **Open.** `transcript` and `transcripts` (and the remote wire they use) still read `profile:`/`session:<id>`; `TestTranscriptsListedPathsResolveInTheTranscriptTool` therefore feeds the transcript tool the `profile:` spelling of the path `profile_info` lists, and `target_access_test.go` uses `profile:` for `transcript`/`transcripts` calls.
-- **Why.** Their grammar, the cursors and the remote wire change together (step 3).
-- **Closure.** Step 3 removes the `profile:`/`session:<id>` forms there and restores the test to read the listed path as is, then this entry is removed from the open list.
+- **Done (step 3).** `transcript` and `transcripts` read the local address grammar and write canonical `local:<workspace>/<session>/<category>/<name>`, `subagent:<workspace>/<session>/<category>/<name>/<run id>` and `local:<workspace>/<session>` paths; `transcripts` lists a workspace's sessions by `local:<workspace>`; `profile:` and `session:<id>` are refused. The remote wire carries `local:<workspace>/...` and `subagent:<workspace>/...` (client `selector`, server `qualifyPath`, backend `remoteTranscriptPath` and the V1/V2 output rewriting together).
+- **Open.** `cmd/jad` (`transcript_exec.go`, `transcript_exec_help.go`) still names `profile:`/`session:` paths; `TestTranscriptExecListsOwnRunsAndEveryPathReads` fails (it lists `profile:<own profile>`, now `invalid_path`), and the exec helper's `context_unavailable` routing does not recognize the new local forms.
+- **Why.** The exec CLI is step 4 of the plan.
+- **Closure.** Step 4 moves the exec helpers, their help text and tests to the local forms, then this entry is removed.

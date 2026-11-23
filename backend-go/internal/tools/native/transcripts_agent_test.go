@@ -160,7 +160,7 @@ func TestAgentTranscriptsRunColumnsAndAllSizeKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	headLine, _, body := runAgentTranscripts(t, tool, `{"path":"profile:dev/coder"}`, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
+	headLine, _, body := runAgentTranscripts(t, tool, `{"path":"dev/coder"}`, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
 	if headLine != "{}" {
 		t.Fatalf("expected {} head, got %s", headLine)
 	}
@@ -240,7 +240,7 @@ func TestAgentTranscriptsHeadNextAndWarnCodes(t *testing.T) {
 	}
 
 	// Page 1 without explicit limit: next has no limit key; warn has nonpersistent_runs, hidden:1, truncated.
-	headLine, head, body := runAgentTranscripts(t, tool, `{"path":"profile:dev/coder","filters":["alp*"],"status":"done"}`, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
+	headLine, head, body := runAgentTranscripts(t, tool, `{"path":"dev/coder","filters":["alp*"],"status":"done"}`, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
 	nextMap := head["next"].(map[string]any)
 	if _, hasLimit := nextMap["limit"]; hasLimit {
 		t.Fatalf("next must omit limit when request gave none: %s", headLine)
@@ -341,14 +341,14 @@ func TestAgentTranscriptsDefaultOwnRunsAndRoundTrip(t *testing.T) {
 	}
 
 	// DD21: session:<id> still returns profiles_moved.
-	_, headMoved, bodyMoved := runAgentTranscripts(t, listTool, `{"path":"session:demo"}`, execCtx)
+	_, headMoved, bodyMoved := runAgentTranscripts(t, listTool, `{"path":"local:main/demo"}`, execCtx)
 	if bodyMoved != "" || headMoved["error"] != "profiles_moved" {
 		t.Fatalf("session:demo expected profiles_moved, got %#v body=%q", headMoved, bodyMoved)
 	}
 
 	// N22 round-trip: every selector listed by agent transcripts (own runs AND another profile target)
 	// is accepted and read by agent transcript over the same ports.
-	_, _, bodyOther := runAgentTranscripts(t, listTool, `{"path":"profile:dev/reviewer"}`, execCtx)
+	_, _, bodyOther := runAgentTranscripts(t, listTool, `{"path":"dev/reviewer"}`, execCtx)
 	for _, listBody := range []string{bodyEmpty, bodyOther} {
 		for _, line := range strings.Split(listBody, "\n") {
 			selector, _, _ := strings.Cut(line, " ")
@@ -386,7 +386,7 @@ func TestAgentTranscriptsRejectsRemoteBeforeExecuteRemote(t *testing.T) {
 	}
 
 	for _, args := range []string{
-		`{"path":"remote:peer/profile:main/dev/coder"}`,
+		`{"path":"remote:peer/main/dev/coder"}`,
 		`{"cursor":"remote:peer/abc123"}`,
 	} {
 		hl, h, body := runAgentTranscripts(t, tool, args, tools.ExecutionContext{CallID: "c"})
@@ -417,7 +417,7 @@ func TestAgentTranscriptsErrorAllowlistAndStripsPaths(t *testing.T) {
 	}
 
 	// no_such_profile preserves available without paths.
-	hl, h, body = runAgentTranscripts(t, tool, `{"path":"profile:dev/nobody"}`, execCtx)
+	hl, h, body = runAgentTranscripts(t, tool, `{"path":"dev/nobody"}`, execCtx)
 	if body != "" || h["error"] != "no_such_profile" || h["available"] == "" || strings.Contains(hl, f.dir) {
 		t.Fatalf("no_such_profile: head=%s body=%q", hl, body)
 	}
@@ -429,7 +429,7 @@ func TestAgentTranscriptsErrorAllowlistAndStripsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hl, h, body = runAgentTranscripts(t, smallTool, `{"path":"profile:dev/coder"}`, execCtx)
+	hl, h, body = runAgentTranscripts(t, smallTool, `{"path":"dev/coder"}`, execCtx)
 	if body != "" || h["error"] != "too_many" || h["matched"] != "2" || h["scan_max_entries"] != "1" {
 		t.Fatalf("too_many: head=%s body=%q", hl, body)
 	}
@@ -477,9 +477,9 @@ func TestAgentTranscriptsFailSitesParity(t *testing.T) {
 		`{"cursor":"!!"}`,
 		`{"cursor":"` + cursor + `","path":"sessions"}`,
 		`{"cursor":"` + cursor + `","filters":["a"]}`,
-		`{"path":"session:elsewhere"}`,
-		`{"path":"profile:elsewhere/dev/x"}`,
-		`{"path":"profile:dev/other"}`,
+		`{"path":"local:main/elsewhere"}`,
+		`{"path":"elsewhere/dev/x"}`,
+		`{"path":"dev/other"}`,
 	} {
 		nativeOut := callTranscripts(t, nativeTool, args, execution)
 		agentOut := callTranscripts(t, agentTool, args, execution)

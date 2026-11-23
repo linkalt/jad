@@ -60,11 +60,17 @@ func TestBuildCatalogNeedsTheTranscriptsManifest(t *testing.T) {
 
 func TestParseTranscriptsPath(t *testing.T) {
 	good := map[string]transcriptsLevel{
-		"":                       {kind: "profiles"},
-		"sessions":               {kind: "sessions"},
-		"session:demo":           {kind: "profiles", session: "demo"},
-		"profile:dev/coder":      {kind: "runs", profile: "dev/coder"},
-		"profile:demo/dev/coder": {kind: "runs", session: "demo", profile: "dev/coder"},
+		"":                          {kind: "profiles"},
+		"sessions":                  {kind: "sessions"},
+		"local:main":                {kind: "sessions", workspace: "main"},
+		"local:main/demo":           {kind: "profiles", workspace: "main", session: "demo"},
+		"dev/coder":                 {kind: "runs", profile: "dev/coder"},
+		"demo/dev/coder":            {kind: "runs", session: "demo", profile: "dev/coder"},
+		"local:main/demo/dev/coder": {kind: "runs", workspace: "main", session: "demo", profile: "dev/coder"},
+	}
+	// The four-segment form reads as its local: form, which is the path a cursor carries.
+	if got, ok := parseTranscriptsPath("main/demo/dev/coder"); !ok || got != (transcriptsLevel{kind: "runs", workspace: "main", session: "demo", profile: "dev/coder"}) || got.text() != "local:main/demo/dev/coder" {
+		t.Errorf("main/demo/dev/coder: got %+v ok=%v text=%q", got, ok, got.text())
 	}
 	for path, want := range good {
 		got, ok := parseTranscriptsPath(path)
@@ -72,7 +78,7 @@ func TestParseTranscriptsPath(t *testing.T) {
 			t.Errorf("%q: got %+v ok=%v text=%q", path, got, ok, got.text())
 		}
 	}
-	for _, path := range []string{"session:", "session:a/b", "session:..", "profile:dev", "profile:a/b/c/d", "profile:a/../b", "profile:a//b", "subagent:sub_00000000", "path:/etc", "nope", "sessions:x", "profile:a\\b/c", "session:a\x00"} {
+	for _, path := range []string{"session:", "session:demo", "session:a/b", "session:..", "profile:dev", "profile:dev/coder", "profile:demo/dev/coder", "local:", "local:a/b/c", "local:a/b/c/d/e", "a/b/c/d/e", "a/../b", "a//b", "subagent:sub_00000000", "path:/etc", "nope", "sessions:x", "a\\b/c", "main:demo/dev/coder", "remote:peer/demo", "demo\x00"} {
 		if _, ok := parseTranscriptsPath(path); ok {
 			t.Errorf("%q was accepted", path)
 		}
@@ -91,7 +97,10 @@ func TestTranscriptsRejectsBadInputNamingTheCause(t *testing.T) {
 	cursor := encodeTranscriptsCursor(transcriptsCursor{Level: "sessions"})
 	for arguments, want := range map[string]string{
 		`{"path":"subagent:sub_00000000"}`:              "invalid_path",
-		`{"path":"session:a/b"}`:                        "invalid_path",
+		`{"path":"session:demo"}`:                       "invalid_path",
+		`{"path":"profile:dev/coder"}`:                  "invalid_path",
+		`{"path":"local:a/b/c"}`:                        "invalid_path",
+		`{"path":"coder"}`:                              "invalid_path",
 		`{"status":"done"}`:                             "status only applies",
 		`{"path":"sessions","status":"done"}`:           "status only applies",
 		`{"cursor":"!!"}`:                               "invalid_cursor",
@@ -119,7 +128,7 @@ func TestTranscriptsChildrenSwitchRefusesASubAgent(t *testing.T) {
 }
 
 func TestTranscriptsCursorRoundTrip(t *testing.T) {
-	want := transcriptsCursor{Level: "profile:dev/coder", Filters: []string{"a*"}, Status: "done", Activity: 42, Key: "sub_00000001"}
+	want := transcriptsCursor{Level: "local:main/demo/dev/coder", Filters: []string{"a*"}, Status: "done", Activity: 42, Key: "sub_00000001"}
 	got, ok := decodeTranscriptsCursor(encodeTranscriptsCursor(want))
 	if !ok || got.Level != want.Level || got.Status != want.Status || got.Activity != 42 || got.Key != want.Key || len(got.Filters) != 1 {
 		t.Fatalf("got %+v ok=%v", got, ok)

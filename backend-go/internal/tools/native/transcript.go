@@ -24,7 +24,7 @@ const transcriptToolID = "native.transcript"
 var transcriptInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "path":{"type":"string","minLength":1,"description":"Omit for own; profile:/subagent: for another profile. {{allow_path_note}} {{allow_remote_note}} The header gives paths."},
+    "path":{"type":"string","minLength":1,"description":"Omit for own; a profile path or subagent: for another. {{allow_path_note}} {{allow_remote_note}} The header gives paths."},
     "turns":{"type":"string","minLength":1,"description":"List mode: turns 3, 3-7, -5 (last five) or 12- (from 12). A turn is a user message and its answer. Default: all, paged."},
     "source":{"type":"string","enum":["messages","backup"],"description":"messages (default) is the live transcript; backup is messages.backup.jsonl, the history before the last compaction."},
     "role":{"type":"string","enum":["user","assistant","tool"],"description":"List mode: only steps of this role; tool is a tool call (with its result)."},
@@ -38,16 +38,16 @@ var transcriptInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-const transcriptDescription = "Read a messages.jsonl transcript: your own by default, or the one path names. Two modes. Without step it lists one short line per step (turn.step, e.g. 3.2), oldest step first within the page; the first page holds the newest steps and a cursor continues with older ones: messages cut to a preview, tool calls with their arguments cut, ok or error and the result size; results and reasoning are not listed. With step it returns that step whole, paged by cursor."
+const transcriptDescription = "Read a messages.jsonl transcript: yours by default, or what path names ([[<workspace>/]<session>/]<category>/<name>, subagent:<run id>). Without step it lists one short line per step (turn.step, e.g. 3.2), oldest step first within the page; the first page holds the newest steps and a cursor continues with older ones: messages cut to a preview, calls with arguments cut, ok or error, result size; results and reasoning are not listed. With step: that step whole, paged by cursor."
 
 var transcriptRejectedProperties = map[string]string{
 	"offset":   "transcript has no offset; select by turns or cursor",
 	"tail":     "transcript has no tail; the first page of the list holds the newest steps, so read the first page, or use turns -N for the last N turns",
 	"limit":    "transcript has no limit; the response is capped by the configuration, use turns or cursor",
 	"full":     "transcript has no full; give step (3.2 or 3.1-3.4) to read a step whole",
-	"list":     "transcript has no list; a not-found error names the available profiles and sub-agent runs, and path selects one: profile:<category>/<name>, subagent:<run id> or path:<file>",
-	"profile":  "transcript has no profile; use path \"profile:<category>/<name>\"",
-	"session":  "transcript has no session; use path \"profile:<session>/<category>/<name>\"",
+	"list":     "transcript has no list; a not-found error names the available profiles and sub-agent runs, and path selects one: <category>/<name>, subagent:<run id> or path:<file>",
+	"profile":  "transcript has no profile; use path \"<category>/<name>\"",
+	"session":  "transcript has no session; use path \"<session>/<category>/<name>\"",
 	"subagent": "transcript has no subagent; use path \"subagent:<run id>\"",
 }
 
@@ -520,7 +520,7 @@ func workspaceStateRoot(execution tools.ExecutionContext) string {
 }
 
 // logicalTranscriptDenied is transcriptDenied for a transcript a logical selector names
-// (profile:, subagent:, the profiles and sessions the listings show), judged by the tool's
+// (a profile path, subagent:, the profiles and sessions the listings show), judged by the tool's
 // own read path policy as the call has it (scopedPolicy). Such a file is one the engine keeps
 // in the workspace state folder, which lies outside the working directory, and so outside the
 // reach of a restricted sandbox, when the profile works elsewhere than W: the file is not held

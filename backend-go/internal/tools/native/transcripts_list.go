@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
 
@@ -71,7 +72,7 @@ func (t *transcriptsTool) list(ctx context.Context, request transcriptsRequest, 
 	case "sessions":
 		listing, failure, ok = t.listSessions(ctx, request, execution)
 	case "profiles":
-		return t.fail(execution, tools.StatusInvalidInput, "profiles_moved", "The profiles of a session are listed by profile_info: use path session there, or session:<id> for another session.")
+		return t.fail(execution, tools.StatusInvalidInput, "profiles_moved", "The profiles of a session are listed by profile_info: use path session there, or local:<workspace>/<session> for another session.")
 	default:
 		listing, failure, ok = t.listRuns(ctx, request, execution)
 	}
@@ -151,19 +152,34 @@ func (t *transcriptsTool) fileDenied(path string, execution tools.ExecutionConte
 
 func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, tools.Result, bool) {
 	callerSession, _, _ := strings.Cut(execution.SessionKey, "\x00")
-	names := []string{callerSession}
-	if t.sessions != nil {
-		names = t.sessions.Sessions(ctx, execution.SessionKey)
-	}
+	var names []string
 	listing := transcriptsListing{what: "sessions"}
+	switch workspace := request.level.workspace; {
+	case workspace != "":
+		// A workspace that does not exist, one the caller may not reach and a source that cannot
+		// list workspaces all answer the same.
+		listing.what = "sessions of " + sessionfs.LocalPrefix + workspace
+		source, ok := t.profiles.(TranscriptWorkspaceSessions)
+		if !ok {
+			return listing, t.fail(execution, tools.StatusNotFound, "no_such_workspace", "No workspace "+workspace), false
+		}
+		var err error
+		if names, err = source.WorkspaceSessions(ctx, execution.SessionKey, workspace); err != nil {
+			return listing, t.fail(execution, tools.StatusNotFound, "no_such_workspace", "No workspace "+workspace), false
+		}
+	case t.sessions != nil:
+		names = t.sessions.Sessions(ctx, execution.SessionKey)
+	default:
+		names = []string{sessionfs.FormatLocalSessionPath("", callerSession)}
+	}
 	for _, name := range names {
 		if name == "" || !matchesFilters(request.filters, strings.ToLower(name), "") {
 			continue
 		}
 		listing.items = append(listing.items, transcriptsItem{
 			key:      name,
-			selector: "session:" + name,
-			line:     "session " + name + " | path session:" + name,
+			selector: name,
+			line:     "session " + name + " | path " + name,
 		})
 	}
 	if len(listing.items) > int(t.settings.ScanMaxEntries) {
@@ -239,21 +255,21 @@ func (r transcriptsRun) callOf() string {
 
 func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, tools.Result, bool) {
 	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
-	profile := request.level.profile
-	listing := transcriptsListing{what: "sub-agent runs of profile:" + callerSession + "/" + profile}
+	profile, session := request.level.profile, request.level.sessionRef()
+	listing := transcriptsListing{what: "sub-agent runs of " + sessionfs.FormatLocalProfilePath("", callerSession, profile)}
 	var target TranscriptTarget
-	own := profile == callerProfile && (request.level.session == "" || request.level.session == callerSession)
+	own := profile == callerProfile && (session == "" || sameSessionRef(session, callerSession))
 	switch {
 	case t.profiles != nil:
 		var err error
-		if target, err = t.profiles.Profile(ctx, execution.SessionKey, request.level.session, profile); err != nil {
+		if target, err = t.profiles.Profile(ctx, execution.SessionKey, session, profile); err != nil {
 			if denied := profileDenied(err); denied != nil {
 				return listing, t.fail(execution, tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied)), false
 			}
-			profiles, sessions := t.profiles.Candidates(ctx, execution.SessionKey, request.level.session)
+			profiles, sessions := t.profiles.Candidates(ctx, execution.SessionKey, session)
 			names, query := profiles, profile
 			if profiles == nil {
-				names, query = sessions, request.level.session
+				names, query = sessions, session
 			}
 			return listing, t.notFound(execution, "no_such_profile", err.Error(), query, names), false
 		}
@@ -263,10 +279,10 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 	default:
 		return listing, t.fail(execution, tools.StatusError, "profile_unavailable", "Listing another profile's sub-agent runs is not available here"), false
 	}
-	listing.what = "sub-agent runs of profile:" + target.Session + "/" + target.Profile
+	listing.what = "sub-agent runs of " + profileCanonicalPath(target)
 	prefix := "subagent:"
 	if !own {
-		prefix += target.Session + "/" + target.Profile + "/"
+		prefix = subagentPathPrefix(target)
 	}
 	if target.SubagentDir == "" && target.Runs == nil {
 		listing.notes = append(listing.notes, "this profile has no sub-agent storage")

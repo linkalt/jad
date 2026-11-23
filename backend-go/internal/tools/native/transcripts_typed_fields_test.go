@@ -104,7 +104,7 @@ func TestTranscriptsTypedItemFieldsMatchNativeLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := callTranscripts(t, tool, `{"path":"profile:dev/coder","limit":10}`, tools.ExecutionContext{SessionKey: runOwn})
+	out := callTranscripts(t, tool, `{"path":"dev/coder","limit":10}`, tools.ExecutionContext{SessionKey: runOwn})
 	if len(rec.pages) != 1 {
 		t.Fatalf("pages = %d, out=%s", len(rec.pages), out)
 	}
@@ -175,7 +175,7 @@ func TestTranscriptsTypedItemFieldsMatchNativeLines(t *testing.T) {
 
 	// Pagination facts (more, cursor, afterCursor, limit).
 	rec.pages = nil
-	_ = callTranscripts(t, tool, `{"path":"profile:dev/coder","limit":2}`, tools.ExecutionContext{SessionKey: runOwn})
+	_ = callTranscripts(t, tool, `{"path":"dev/coder","limit":2}`, tools.ExecutionContext{SessionKey: runOwn})
 	if len(rec.pages) != 1 || !rec.pages[0].more || rec.pages[0].cursor == "" || rec.pages[0].afterCursor || !rec.pages[0].hasLimit || rec.pages[0].limit != 2 || len(rec.pages[0].items) != 2 || rec.pages[0].total != 6 {
 		t.Fatalf("paginated page 1 = %+v", rec.pages)
 	}
@@ -196,7 +196,7 @@ func TestTranscriptsTypedItemFieldsMatchNativeLines(t *testing.T) {
 		t.Fatalf("session items = %+v", rec.pages[0].items)
 	}
 	for _, item := range rec.pages[0].items {
-		if item.selector != "session:"+item.key || !strings.Contains(item.line, "path "+item.selector) || !strings.Contains(item.line, "session "+item.key) {
+		if item.selector != item.key || !strings.Contains(item.line, "path "+item.selector) || !strings.Contains(item.line, "session "+item.key) {
 			t.Errorf("session item mismatch: %+v", item)
 		}
 	}
@@ -241,12 +241,12 @@ func TestTranscriptsTypedFieldsOtherProfileAndOutsideSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = callTranscripts(t, tool, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: runOwn})
+	_ = callTranscripts(t, tool, `{"path":"dev/reviewer"}`, tools.ExecutionContext{SessionKey: runOwn})
 	if len(rec.pages) != 1 || !rec.pages[0].nonpersistentRuns || len(rec.pages[0].items) != 1 {
 		t.Fatalf("pages = %+v", rec.pages)
 	}
 	item := rec.pages[0].items[0]
-	if item.selector != "subagent:demo/dev/reviewer/sub_66666666" || item.sizeKind != transcriptsSizeUnreadable || item.bytes != 0 {
+	if item.selector != "subagent:main/demo/dev/reviewer/sub_66666666" || item.sizeKind != transcriptsSizeUnreadable || item.bytes != 0 {
 		t.Errorf("other profile unreadable item = %+v", item)
 	}
 	if !strings.Contains(item.line, "path "+item.selector) {
@@ -255,7 +255,7 @@ func TestTranscriptsTypedFieldsOtherProfileAndOutsideSymlink(t *testing.T) {
 
 	// Verify local fail sites route through transcriptsOutput.fail and nil output falls back identically.
 	_ = callTranscripts(t, tool, `{}`, tools.ExecutionContext{SessionKey: runOwn})
-	_ = callTranscripts(t, tool, `{"path":"profile:dev/nobody"}`, tools.ExecutionContext{SessionKey: runOwn})
+	_ = callTranscripts(t, tool, `{"path":"dev/nobody"}`, tools.ExecutionContext{SessionKey: runOwn})
 	if len(rec.fails) != 2 || rec.fails[0] != "profiles_moved" || rec.fails[1] != "no_such_profile" {
 		t.Errorf("rec.fails = %v", rec.fails)
 	}
@@ -265,7 +265,7 @@ func TestTranscriptsTypedFieldsOtherProfileAndOutsideSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range []string{`{}`, `{"path":"profile:dev/reviewer"}`} {
+	for _, args := range []string{`{}`, `{"path":"dev/reviewer"}`} {
 		gotRes := nilOutputTool.execute(context.Background(), mustParseJSONMap(t, args), tools.ExecutionContext{CallID: "c1", SessionKey: runOwn})
 		got, err := tools.Render(gotRes)
 		if err != nil {

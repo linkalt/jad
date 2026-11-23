@@ -86,8 +86,8 @@ func TestCursorHelpersReadTheCursorsTheToolsMake(t *testing.T) {
 	if selector, source, ok := TranscriptCursorTarget(cursor); !ok || selector != "subagent:sub_aaaaaaaa" || source != "messages" {
 		t.Fatalf("transcript cursor: %q %q %v", selector, source, ok)
 	}
-	listing := encodeTranscriptsCursor(transcriptsCursor{Level: "profile:cat/name", Key: "k"})
-	if path, ok := TranscriptsCursorPath(listing); !ok || path != "profile:cat/name" {
+	listing := encodeTranscriptsCursor(transcriptsCursor{Level: "local:main/demo/cat/name", Key: "k"})
+	if path, ok := TranscriptsCursorPath(listing); !ok || path != "local:main/demo/cat/name" {
 		t.Fatalf("transcripts cursor: %q %v", path, ok)
 	}
 	for _, bad := range []string{"", "remote:other/abc", "not a cursor!"} {

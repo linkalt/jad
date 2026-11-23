@@ -329,7 +329,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 		{
 			name:     "no_such_profile",
 			tool:     nativeTool,
-			args:     map[string]any{"path": "profile:dev/nobody"},
+			args:     map[string]any{"path": "dev/nobody"},
 			exec:     execCtx,
 			wantCode: "no_such_profile",
 			wantStat: tools.StatusNotFound,
@@ -396,7 +396,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rRemote, err := remoteAgentTool.ExecuteResult(t.Context(), map[string]any{"path": "remote:peer/profile:main/dev/coder"}, tools.ExecutionContext{CallID: "cr"})
+	rRemote, err := remoteAgentTool.ExecuteResult(t.Context(), map[string]any{"path": "remote:peer/main/dev/coder"}, tools.ExecutionContext{CallID: "cr"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	}
 
 	// 2. Sub-agent runs with pagination next.limit and warn (nonpersistent_runs, hidden:1, skipped:1, truncated).
-	args := map[string]any{"path": "profile:dev/coder", "limit": float64(2)}
+	args := map[string]any{"path": "dev/coder", "limit": float64(2)}
 	resV2, outV2 = execResultAndRender(t, nativeTool, args, execCtx)
 	_, outAgent = execResultAndRender(t, agentTool, args, execCtx)
 	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
@@ -518,8 +518,8 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 		wantStat tools.Status
 	}{
 		{"invalid_path", nativeTool, map[string]any{"path": "bad:path"}, "invalid_path", tools.StatusInvalidInput},
-		{"too_many", smallScanNative, map[string]any{"path": "profile:dev/coder"}, "too_many", tools.StatusInvalidInput},
-		{"profile_denied", nativeTool, map[string]any{"path": "profile:other/dev/x"}, "profile_denied", tools.StatusForbidden},
+		{"too_many", smallScanNative, map[string]any{"path": "dev/coder"}, "too_many", tools.StatusInvalidInput},
+		{"profile_denied", nativeTool, map[string]any{"path": "other/dev/x"}, "profile_denied", tools.StatusForbidden},
 	}
 	for _, tc := range errCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -597,10 +597,11 @@ func TestDetectRemoteWireFormatAndRewriteRemoteV2(t *testing.T) {
 
 	// 2. rewriteRemoteOutputForTool / rewriteRemoteV2 for transcripts v2.
 	tsV2 := `{"next":{"cursor":"abc123","limit":25},"warn":["hidden:1"]}` + "\n" +
-		"profile:proj:main/dev/coder active - - - -\n" +
-		"subagent:proj:main/dev/coder/sub_12345678 done 10B - c1 coder\n" +
-		"session:proj:other\n" +
-		"item | path profile:proj:main/review/a | extra\n" +
+		"local:proj/main/dev/coder active - - - -\n" +
+		"subagent:proj/main/dev/coder/sub_12345678 done 10B - c1 coder\n" +
+		"local:proj/other\n" +
+		"local:elsewhere/other stays verbatim\n" +
+		"item | path local:proj/main/review/a | extra\n" +
 		"/etc/passwd untouched\n" +
 		"item | path /etc/passwd | ok"
 	rewrittenTS := rewriteRemoteOutputForTool(tsV2, "peer", "proj", "transcripts", 0)
@@ -610,10 +611,11 @@ func TestDetectRemoteWireFormatAndRewriteRemoteV2(t *testing.T) {
 		t.Fatalf("transcripts v2 next = %s", hlTS)
 	}
 	for _, want := range []string{
-		"remote:peer/profile:main/dev/coder active",
+		"remote:peer/main/dev/coder active",
 		"remote:peer/subagent:main/dev/coder/sub_12345678 done",
-		"remote:peer/session:other",
-		" | path remote:peer/profile:main/review/a | extra",
+		"remote:peer/other\n",
+		"local:elsewhere/other stays verbatim",
+		" | path remote:peer/main/review/a | extra",
 		"/etc/passwd untouched",
 		" | path /etc/passwd | ok",
 	} {
@@ -634,8 +636,8 @@ func TestDetectRemoteWireFormatAndRewriteRemoteV2(t *testing.T) {
 
 	// 3. rewriteRemoteOutputForTool / rewriteRemoteV2 for transcript v2 (body untouched!).
 	txV2 := `{"holds":"1-5","next":{"cursor":"cur_9","role":"assistant","tool":"exec","search":"foo","context":2}}` + "\n" +
-		"profile:proj:main/dev/coder should stay verbatim\n" +
-		"line | path profile:proj:main/dev/coder | stay verbatim"
+		"local:proj/main/dev/coder should stay verbatim\n" +
+		"line | path local:proj/main/dev/coder | stay verbatim"
 	rewrittenTX := rewriteRemoteOutputForTool(txV2, "peer", "proj", "transcript", 0)
 	hlTX, headTX, bodyTX := assertAgentEnvelopeValid(t, rewrittenTX)
 	nextTX := headTX["next"].(map[string]any)
@@ -699,10 +701,10 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	txArgs := map[string]any{"path": "remote:peer/profile:main/dev/coder"}
-	tsArgs := map[string]any{"path": "remote:peer/session:main"}
+	txArgs := map[string]any{"path": "remote:peer/main/dev/coder"}
+	tsArgs := map[string]any{"path": "remote:peer/main"}
 
-	v1TSOK := "{\"id\":\"r2\",\"status\":\"ok\",\"summary\":\"1 run\"}\n\n--- INFORMATION ---\nhidden: 2 not readable\nskipped: 1 could not be read\ntruncated: true\ncursor: ts_v1\n\n--- CONTENT token=t2 encoding=utf8 ---\n" + transcriptsLegend + "\nrun sub_1 | done | path subagent:proj:main/dev/coder/sub_1\n--- END CONTENT token=t2 ---\n"
+	v1TSOK := "{\"id\":\"r2\",\"status\":\"ok\",\"summary\":\"1 run\"}\n\n--- INFORMATION ---\nhidden: 2 not readable\nskipped: 1 could not be read\ntruncated: true\ncursor: ts_v1\n\n--- CONTENT token=t2 encoding=utf8 ---\n" + transcriptsLegend + "\nrun sub_1 | done | path subagent:proj/main/dev/coder/sub_1\n--- END CONTENT token=t2 ---\n"
 	v1Err := "{\"id\":\"re\",\"status\":\"not_found\",\"summary\":\"no such profile\"}\n\n--- INFORMATION ---\nerror_type: execution\nerror_code: no_such_profile\navailable: main\npath: /secret/host/path\n"
 
 	// §8.3 fallback: Remote wireV1 -> Local v2
@@ -741,11 +743,11 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	}
 
 	// Case 3: Remote wireV2 + Local v2
-	v2TXOK := "{\"holds\":\"1-3\",\"next\":{\"cursor\":\"c_v2\"}}\nprofile:proj:main/stay_verbatim"
+	v2TXOK := "{\"holds\":\"1-3\",\"next\":{\"cursor\":\"c_v2\"}}\nlocal:proj/main/stay_verbatim"
 	serveOutput(v2TXOK)
 	res, out = execResultAndRender(t, txTool, txArgs, tools.ExecutionContext{CallID: "c7"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
-	if !res.Meta.OK || h["next"].(map[string]any)["cursor"] != "remote:peer/c_v2" || b != "profile:proj:main/stay_verbatim" {
+	if !res.Meta.OK || h["next"].(map[string]any)["cursor"] != "remote:peer/c_v2" || b != "local:proj/main/stay_verbatim" {
 		t.Fatalf("v2+v2 tx OK: meta=%+v head=%s body=%q", res.Meta, hl, b)
 	}
 
@@ -764,11 +766,11 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		t.Fatalf("v2+v2 tx cut: meta=%+v head=%s body=%q", res.Meta, hl, b)
 	}
 
-	v2TSOK := "{\"next\":{\"cursor\":\"ts_v2\"}}\nprofile:proj:main/dev/coder done 5B - c1 coder"
+	v2TSOK := "{\"next\":{\"cursor\":\"ts_v2\"}}\nlocal:proj/main/dev/coder done 5B - c1 coder"
 	serveOutput(v2TSOK)
 	res, out = execResultAndRender(t, tsTool, tsArgs, tools.ExecutionContext{CallID: "c8"})
 	hl, h, b = assertAgentEnvelopeValid(t, out)
-	if !res.Meta.OK || h["next"].(map[string]any)["cursor"] != "remote:peer/ts_v2" || !strings.HasPrefix(b, "remote:peer/profile:main/dev/coder ") {
+	if !res.Meta.OK || h["next"].(map[string]any)["cursor"] != "remote:peer/ts_v2" || !strings.HasPrefix(b, "remote:peer/main/dev/coder ") {
 		t.Fatalf("v2+v2 ts OK: meta=%+v head=%s body=%q", res.Meta, hl, b)
 	}
 

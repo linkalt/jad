@@ -7,25 +7,47 @@ import (
 	"sort"
 	"strings"
 
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
 
 // transcriptPathKinds are the forms of path, as the error for a bad one lists them.
-const transcriptPathKinds = "profile:<category>/<name>, profile:<session>/<category>/<name>, subagent:<run id>, subagent:<category>/<name>/<run id>, subagent:<session>/<category>/<name>/<run id>, path:<file>"
+const transcriptPathKinds = sessionfs.LocalProfileForms + ", subagent:<run id>, subagent:<category>/<name>/<run id>, subagent:<session>/<category>/<name>/<run id>, subagent:<workspace>/<session>/<category>/<name>/<run id>, path:<file>"
+
+// transcriptSubagentForms is what the error for a bad subagent: path says.
+const transcriptSubagentForms = "subagent needs a run id (sub_ and eight hex digits), after the profile that started it unless it is yours: subagent:<run id>, subagent:<category>/<name>/<run id>, subagent:<session>/<category>/<name>/<run id> or subagent:<workspace>/<session>/<category>/<name>/<run id>"
+
+// subagentPathPrefix is the start of the subagent: path of a run of target: the profile written as
+// its local path without the local: prefix, so subagent:<workspace>/<session>/<category>/<name>/
+// (subagent:<session>/<category>/<name>/ when the source names no workspace).
+func subagentPathPrefix(target TranscriptTarget) string {
+	return "subagent:" + strings.TrimPrefix(profileCanonicalPath(target), sessionfs.LocalPrefix) + "/"
+}
+
+// parseSubagentPath reads the part of a subagent: path after the prefix: a run id, alone (the
+// caller's own profile) or after the profile that started it in one of the local profile forms
+// (local:<workspace>/... too). own is true for the bare run id.
+func parseSubagentPath(rest string) (address sessionfs.LocalAddress, id string, own, ok bool) {
+	profile, id, found := cutLast(rest, "/")
+	if !found {
+		return sessionfs.LocalAddress{}, rest, true, transcriptRunID.MatchString(rest)
+	}
+	address, err := sessionfs.ParseLocalAddress(profile)
+	if err != nil || address.Kind != sessionfs.LocalAddressProfile || !transcriptRunID.MatchString(id) {
+		return sessionfs.LocalAddress{}, "", false, false
+	}
+	return address, id, false, true
+}
+
+// cutLast cuts text around the last sep.
+func cutLast(text, sep string) (before, after string, found bool) {
+	if index := strings.LastIndex(text, sep); index >= 0 {
+		return text[:index], text[index+len(sep):], true
+	}
+	return "", text, false
+}
 
 var transcriptRunID = regexp.MustCompile("^sub_[0-9a-f]{8}$")
-
-// splitTranscriptName splits the part of path after its prefix at '/' and refuses an empty
-// segment, a dot segment, a backslash and NUL, so a name cannot climb out of what it names.
-func splitTranscriptName(text string) ([]string, bool) {
-	parts := strings.Split(text, "/")
-	for _, part := range parts {
-		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\\x00") {
-			return nil, false
-		}
-	}
-	return parts, true
-}
 
 // nearestTranscriptNames puts the names that share the longest start with query, or contain it,
 // first, then the rest in order, and cuts the list at limit.
@@ -83,12 +105,10 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		}
 		selector = "subagent:" + execution.ProcessOwner
 	}
-	kind, rest, found := strings.Cut(selector, ":")
-	if !found || rest == "" {
-		return invalid("path must start with a prefix and name something after it")
-	}
-	switch kind {
-	case "path":
+	if rest, ok := strings.CutPrefix(selector, "path:"); ok {
+		if rest == "" {
+			return invalid("path: needs a file after it")
+		}
 		if source == "backup" {
 			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "source backup does not apply to path: name the backup file itself"), false
 		}
@@ -103,37 +123,32 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "not_a_transcript", "The file is not a messages.jsonl transcript", tools.Information{Key: "path", Value: target.displayPath}), false
 		}
 		return TranscriptFiles{Messages: target.openPath}, "path:" + target.displayPath, tools.Result{}, true
-	case "subagent":
-		parts, ok := splitTranscriptName(rest)
-		if !ok || (len(parts) != 1 && len(parts) != 3 && len(parts) != 4) || !transcriptRunID.MatchString(parts[len(parts)-1]) {
-			return invalid("subagent needs a run id (sub_ and eight hex digits) after the profile that started it: subagent:<run id> for your profile, subagent:<category>/<name>/<run id> or subagent:<session>/<category>/<name>/<run id>; a run lives inside a profile, so subagent:<session>/<run id> is gone")
+	}
+	if rest, ok := strings.CutPrefix(selector, "subagent:"); ok {
+		address, id, own, valid := parseSubagentPath(rest)
+		if !valid {
+			return invalid(transcriptSubagentForms)
 		}
 		if source == "backup" {
 			return TranscriptFiles{}, "", t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "source backup does not apply to subagent: a sub-agent transcript has no backup"), false
 		}
-		id := parts[len(parts)-1]
 		canonical := "subagent:" + id
 		var dir, owner string
 		var found bool
 		var ids []string
-		own := len(parts) == 1
 		var target TranscriptTarget
 		if !own {
 			if t.profiles == nil {
 				return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "profile_unavailable", "Reading another profile's sub-agent run is not available here"), false
 			}
-			session := ""
-			if len(parts) == 4 {
-				session = parts[0]
-			}
 			var failure tools.Result
 			var okProfile bool
-			if target, failure, okProfile = t.lookupProfile(ctx, execution, session, strings.Join(parts[len(parts)-3:len(parts)-1], "/")); !okProfile {
+			if target, failure, okProfile = t.lookupProfile(ctx, execution, address.SessionRef(), address.Profile); !okProfile {
 				return TranscriptFiles{}, "", failure, false
 			}
 			otherSession, otherProfile := target.Session != callerSession, target.Profile != callerProfile
 			own = !otherSession && !otherProfile
-			canonical = "subagent:" + target.Session + "/" + target.Profile + "/" + id
+			canonical = subagentPathPrefix(target) + id
 		}
 		if own {
 			canonical = "subagent:" + id
@@ -176,31 +191,25 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			return forbid("path_denied", "The sub-agent transcript is denied by the read path rules")
 		}
 		return files, canonical, tools.Result{}, true
-	case "profile":
-		parts, ok := splitTranscriptName(rest)
-		if !ok || len(parts) < 2 || len(parts) > 3 {
-			return invalid("profile needs <category>/<name>, optionally after the session: profile:<category>/<name> or profile:<session>/<category>/<name>")
-		}
-		if t.profiles == nil {
-			return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "profile_unavailable", "Reading another profile's transcript is not available here"), false
-		}
-		session := ""
-		if len(parts) == 3 {
-			session = parts[0]
-		}
-		target, failure, okProfile := t.lookupProfile(ctx, execution, session, strings.Join(parts[len(parts)-2:], "/"))
-		if !okProfile {
-			return TranscriptFiles{}, "", failure, false
-		}
-		otherSession, otherProfile := target.Session != callerSession, target.Profile != callerProfile
-		if (otherSession || otherProfile) && t.deniedFile(target.Files.Messages, execution) {
-			return forbid("path_denied", "The transcript is denied by the read path rules")
-		}
-		files := target.Files
-		files.OtherSession = otherSession
-		return files, "profile:" + target.Session + "/" + target.Profile, tools.Result{}, true
 	}
-	return invalid("unknown prefix " + kind + ":")
+	address, err := sessionfs.ParseLocalAddress(selector)
+	if err != nil || address.Kind != sessionfs.LocalAddressProfile {
+		return invalid("path is not a profile, a sub-agent run or a file: a profile is " + sessionfs.LocalProfileForms)
+	}
+	if t.profiles == nil {
+		return TranscriptFiles{}, "", t.fail(execution, tools.StatusError, "profile_unavailable", "Reading another profile's transcript is not available here"), false
+	}
+	target, failure, okProfile := t.lookupProfile(ctx, execution, address.SessionRef(), address.Profile)
+	if !okProfile {
+		return TranscriptFiles{}, "", failure, false
+	}
+	otherSession, otherProfile := target.Session != callerSession, target.Profile != callerProfile
+	if (otherSession || otherProfile) && t.deniedFile(target.Files.Messages, execution) {
+		return forbid("path_denied", "The transcript is denied by the read path rules")
+	}
+	files := target.Files
+	files.OtherSession = otherSession
+	return files, profileCanonicalPath(target), tools.Result{}, true
 }
 
 // lookupProfile finds a profile of a session, or fails with a not-found error that names the

@@ -294,23 +294,28 @@ func TestRemoteTranscriptsOfARowAreOfItsWorkspace(t *testing.T) {
 		secret, path string
 		want         string
 	}{
-		{remoteTestSecret, "profile:s1/dev/base", "the words of a:s1"}, {remoteTestSecret, "profile:a:s1/dev/base", "the words of a:s1"},
-		{rowBSecret, "profile:s1/dev/base", "the words of b:s1"}, {rowBSecret, "profile:b:s1/dev/base", "the words of b:s1"},
-		{rowBSecret, "profile:only-b/dev/base", "answer 69"},
+		{remoteTestSecret, "s1/dev/base", "the words of a:s1"}, {remoteTestSecret, "a/s1/dev/base", "the words of a:s1"},
+		{remoteTestSecret, "local:a/s1/dev/base", "the words of a:s1"},
+		{rowBSecret, "s1/dev/base", "the words of b:s1"}, {rowBSecret, "b/s1/dev/base", "the words of b:s1"},
+		{rowBSecret, "local:b/s1/dev/base", "the words of b:s1"}, {rowBSecret, "only-b/dev/base", "answer 69"},
 	} {
 		if ok, out := read(c.secret, c.path); !ok || !strings.Contains(out, c.want) || strings.Contains(out, "messages.jsonl") || strings.Contains(out, w.a) {
 			t.Errorf("%s reading %s: %v\n%s", c.secret[:5], c.path, ok, out)
 		}
 	}
 	for _, c := range []struct{ secret, path string }{
-		{remoteTestSecret, "profile:b:s1/dev/base"}, {remoteTestSecret, "profile:only-b/dev/base"}, {remoteTestSecret, "profile:c:s1/dev/base"},
-		{rowBSecret, "profile:a:s1/dev/base"},
+		{remoteTestSecret, "b/s1/dev/base"}, {remoteTestSecret, "local:b/s1/dev/base"}, {remoteTestSecret, "only-b/dev/base"},
+		{remoteTestSecret, "c/s1/dev/base"}, {remoteTestSecret, "local:c/s1/dev/base"},
+		{rowBSecret, "a/s1/dev/base"}, {rowBSecret, "local:a/s1/dev/base"},
+		// The retired forms are refused whatever their workspace.
+		{remoteTestSecret, "profile:s1/dev/base"}, {remoteTestSecret, "profile:a:s1/dev/base"}, {rowBSecret, "profile:only-b/dev/base"},
+		{remoteTestSecret, "a:s1/dev/base"},
 	} {
 		if ok, out := read(c.secret, c.path); ok || strings.Contains(out, "the words of") {
 			t.Errorf("%s read %s outside its workspace:\n%s", c.secret[:5], c.path, out)
 		}
 	}
-	_, first := read(rowBSecret, "profile:only-b/dev/base")
+	_, first := read(rowBSecret, "only-b/dev/base")
 	match := remoteCursorLine.FindStringSubmatch(first)
 	if match == nil {
 		t.Fatalf("140 steps exceed one page, so a cursor is expected:\n%s", first)

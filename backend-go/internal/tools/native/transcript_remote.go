@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/remote"
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
 
@@ -44,25 +45,23 @@ type remoteRead struct {
 	query      url.Values
 }
 
-// remoteShapes are the forms of a remote path per tool: kind, parts without the session and
-// parts with it (the session is always written). A path: is never read on a remote.
-var remoteShapes = map[string]map[string][2]int{
-	"transcript":  {"profile": {2, 3}, "subagent": {3, 4}},
-	"transcripts": {"profile": {2, 3}, "session": {1, 1}},
+// remotePathForms are the forms of a remote path per tool in the workspace layout: the binding is
+// the workspace, so the session is always bare and always written. A path: is never read on a
+// remote.
+var remotePathForms = map[string]string{
+	"transcript":  "remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id>",
+	"transcripts": "remote:<binding>/<session>/<category>/<name> or remote:<binding>/<session>",
 }
 
-// bindingPathForms are the forms in the workspace layout: the binding is the workspace, so the
-// session is always bare and always written.
-const bindingPathForms = "remote:<binding>/profile:<session>/<category>/<name>, remote:<binding>/subagent:<session>/<category>/<name>/<run id>"
-
-// selector turns "remote:<name>/<rest>" into the name and the remote's own path, after the
-// switch, the allow-list of this tool and the entry's profile globs. An empty rest lists the
-// default session (transcripts only).
+// selector turns "remote:<name>/<rest>" into the remote's own path (the wire path), after the
+// switch, the allow-list of this tool and the entry's profile globs. The wire path names the
+// binding's workspace: local:<workspace>/<session>/<category>/<name>,
+// subagent:<workspace>/<session>/<category>/<name>/<run id> or local:<workspace>/<session>.
 func (r remoteReader) selector(tool, reference string) (path string, failure *remoteFailure) {
 	invalid := func(text string) (string, *remoteFailure) {
 		return "", &remoteFailure{status: tools.StatusInvalidInput, code: "bad_remote_reference", text: text}
 	}
-	forms := bindingPathForms
+	forms := remotePathForms[tool]
 	name, rest, _ := remote.Split(reference)
 	if !remote.NamePattern.MatchString(name) {
 		return invalid("a remote path is " + forms)
@@ -77,33 +76,46 @@ func (r remoteReader) selector(tool, reference string) (path string, failure *re
 	if rest == "" {
 		return invalid(fmt.Sprintf("name what to read on remote %s: %s", name, forms))
 	}
-	kind, body, found := strings.Cut(rest, ":")
-	shape, known := remoteShapes[tool][kind]
+	body, subagent := strings.CutPrefix(rest, "subagent:")
 	parts := strings.Split(body, "/")
-	if !found || !known || len(parts) < shape[0] || len(parts) > shape[1] {
-		return invalid("a remote path is " + forms + "; path: is never read on a remote")
+	var shapeOK bool
+	switch {
+	case subagent:
+		shapeOK = tool == "transcript" && len(parts) == 4
+	case tool == "transcripts" && len(parts) == 1:
+		shapeOK = true
+	default:
+		shapeOK = len(parts) == 3
 	}
-	if len(parts) == shape[0] && shape[0] != shape[1] {
-		return invalid("a remote path is " + forms + ": the session is always written")
+	if !shapeOK {
+		return invalid("a remote path is " + forms + "; path: is never read on a remote")
 	}
 	for index, part := range parts {
 		valid := remote.NamePattern.MatchString(part)
 		switch {
 		case index == 0:
 			valid = remote.SessionPattern.MatchString(part)
-		case kind == "subagent" && index == 3:
+		case subagent && index == 3:
 			valid = transcriptRunID.MatchString(part)
 		}
 		if !valid {
 			return invalid("a remote path is " + forms + " with plain names")
 		}
 	}
-	if kind != "session" && !entry.Allows(parts[1]+"/"+parts[2]) {
+	if len(parts) > 1 && !entry.Allows(parts[1]+"/"+parts[2]) {
 		return "", &remoteFailure{status: tools.StatusForbidden, code: "remote_not_allowed", text: fmt.Sprintf("Profile %s/%s is not among the profiles this session may reach on remote %s", parts[1], parts[2], name)}
 	}
-	// The binding is the workspace: the server is asked for <workspace>:<session>.
-	parts[0] = entry.WireSession(parts[0])
-	return kind + ":" + strings.Join(parts, "/"), nil
+	// The binding is the workspace: the server is asked for <workspace>/<session>.
+	if entry.Workspace != "" {
+		body = entry.Workspace + "/" + body
+	}
+	if subagent {
+		return "subagent:" + body, nil
+	}
+	if entry.Workspace == "" {
+		return body, nil
+	}
+	return sessionfs.LocalPrefix + body, nil
 }
 
 // check refuses a remote the session has no key for (or remote.access closes).
@@ -442,15 +454,32 @@ func rewriteRemoteOutputForTool(output, name, workspace, tool string, contentMax
 	}
 }
 
+// rewriteRemoteSelector turns a path the remote printed into the one that reads it again from
+// here: local:<workspace>/<rest> becomes remote:<name>/<rest> and subagent:<workspace>/<rest>
+// becomes remote:<name>/subagent:<rest> (prefix is remote:<name>/). The workspace must be the
+// binding's; with none known, a first segment that can be a workspace is taken for it. Anything
+// else is left as it is.
 func rewriteRemoteSelector(selector, prefix, workspace string) (string, bool) {
-	for _, kind := range []string{"profile:", "subagent:", "session:"} {
-		if strings.HasPrefix(selector, kind) {
-			rest := strings.TrimPrefix(selector, kind)
-			if workspace != "" {
-				rest = strings.TrimPrefix(rest, workspace+":")
-			}
-			return prefix + kind + rest, true
+	for _, kind := range []string{sessionfs.LocalPrefix, "subagent:"} {
+		body, found := strings.CutPrefix(selector, kind)
+		if !found {
+			continue
 		}
+		var rest string
+		if workspace != "" {
+			rest, found = strings.CutPrefix(body, workspace+"/")
+		} else {
+			var first string
+			first, rest, found = strings.Cut(body, "/")
+			found = found && first != "" && !strings.ContainsAny(first, "\" :|")
+		}
+		if !found || rest == "" {
+			return selector, false
+		}
+		if kind == sessionfs.LocalPrefix {
+			return prefix + rest, true
+		}
+		return prefix + kind + rest, true
 	}
 	return selector, false
 }
@@ -518,12 +547,11 @@ func rewriteRemoteV1(output, name, workspace string, contentMax int) string {
 		case strings.HasPrefix(line, "cursor: "):
 			lines[i] = "cursor: " + remoteCursor(name, strings.TrimPrefix(line, "cursor: "))
 		case i == 0 && strings.HasPrefix(line, `{"id":`):
-			for _, kind := range []string{"profile:", "subagent:", "session:"} {
-				lines[i] = strings.Replace(lines[i], `"summary":"`+kind, `"summary":"`+prefix+kind, 1)
-			}
-			if workspace != "" {
-				for _, kind := range []string{"profile:", "subagent:", "session:"} {
-					lines[i] = strings.Replace(lines[i], prefix+kind+workspace+":", prefix+kind, 1)
+			// The summary starts with the path the transcript was read by (its label).
+			const marker = `"summary":"`
+			if before, summary, found := strings.Cut(line, marker); found {
+				if rewritten, ok := rewriteRemoteSelector(summary, prefix, workspace); ok {
+					lines[i] = before + marker + rewritten
 				}
 			}
 		}

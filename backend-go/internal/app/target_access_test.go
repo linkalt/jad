@@ -150,10 +150,10 @@ func TestTargetAccessTellsNothingOfMissingOrRefusedTargets(t *testing.T) {
 		t.Errorf("message to a missing profile of the own session: %v", err)
 	}
 	// b:s1 admits nobody else: no candidate, and it is not among the sessions.
-	if profiles, sessions := m.Candidates(ctx, accessNeighbour, "b:s1"); profiles != nil || slices.Contains(sessions, "b:s1") {
+	if profiles, sessions := m.Candidates(ctx, accessNeighbour, "b:s1"); profiles != nil || slices.Contains(sessions, "local:b/s1") {
 		t.Errorf("candidates of b:s1 = %q %q", profiles, sessions)
 	}
-	if sessions := m.Sessions(ctx, accessNeighbour); !slices.Equal(sessions, []string{"b:only-b"}) {
+	if sessions := m.Sessions(ctx, accessNeighbour); !slices.Equal(sessions, []string{"local:b/only-b"}) {
 		t.Errorf("sessions = %q", sessions)
 	}
 	// The peer's own session is listed and offers the peer itself.
@@ -181,7 +181,7 @@ func TestTargetAccessTellsNothingOfMissingOrRefusedTargets(t *testing.T) {
 	if profiles, _ := one.messenger().Candidates(ctx, accessNeighbour, "b:s1"); !slices.Equal(profiles, []string{"dev/base"}) {
 		t.Errorf("candidates with one refused profile = %q", profiles)
 	}
-	if sessions := one.messenger().Sessions(ctx, accessNeighbour); !slices.Equal(sessions, []string{"b:only-b", "b:s1"}) {
+	if sessions := one.messenger().Sessions(ctx, accessNeighbour); !slices.Equal(sessions, []string{"local:b/only-b", "local:b/s1"}) {
 		t.Errorf("sessions with one refused profile = %q", sessions)
 	}
 }
@@ -271,14 +271,15 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 			t.Errorf("%s is not refused by the profile's access:\n%s", what, out)
 		}
 	}
-	// transcript and transcripts still read the profile: form; the profile tools read the local one.
-	target, localTarget := "profile:s1/review/reviewer", "s1/review/reviewer"
+	target := "s1/review/reviewer"
 	denied("transcript", run(transcript, accessNeighbour, map[string]any{"path": target}), false)
-	denied("profile_info", run(info, accessNeighbour, map[string]any{"path": localTarget}), true)
+	denied("transcript by its canonical path", run(transcript, accessNeighbour, map[string]any{"path": "local:b/s1/review/reviewer"}), false)
+	denied("profile_info", run(info, accessNeighbour, map[string]any{"path": target}), true)
 	denied("profile_info by its canonical path", run(info, accessNeighbour, map[string]any{"path": "local:b/s1/review/reviewer"}), true)
-	denied("profile_action compact", run(action, accessNeighbour, map[string]any{"action": "compact", "path": localTarget}), true)
-	denied("profile_action reset", run(action, accessNeighbour, map[string]any{"action": "reset", "path": localTarget}), true)
+	denied("profile_action compact", run(action, accessNeighbour, map[string]any{"action": "compact", "path": target}), true)
+	denied("profile_action reset", run(action, accessNeighbour, map[string]any{"action": "reset", "path": target}), true)
 	denied("transcripts", run(transcripts, accessNeighbour, map[string]any{"path": target}), false)
+	denied("transcripts by its canonical path", run(transcripts, accessNeighbour, map[string]any{"path": "b/s1/review/reviewer"}), false)
 	if out := run(transcript, accessPeer, map[string]any{"path": target}); strings.Contains(out, "profile_denied") {
 		t.Errorf("a peer is refused:\n%s", out)
 	}
@@ -290,7 +291,7 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 		t.Errorf("profile_info listing of s1 from a peer:\n%s", out)
 	}
 	// A missing profile is not found and its answer names no profile the caller may not reach.
-	if out := run(transcript, accessNeighbour, map[string]any{"path": "profile:s1/review/ghost"}); strings.Contains(out, "profile_denied") || strings.Contains(out, "review/reviewer") {
+	if out := run(transcript, accessNeighbour, map[string]any{"path": "s1/review/ghost"}); strings.Contains(out, "profile_denied") || strings.Contains(out, "review/reviewer") {
 		t.Errorf("transcript of a missing profile:\n%s", out)
 	}
 	// A session none of whose profiles admits the caller is not listed.
@@ -299,7 +300,7 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := run(closedTranscripts, accessNeighbour, map[string]any{"path": "sessions"}); strings.Contains(out, "session:b:s1") || !strings.Contains(out, "only-b") {
+	if out := run(closedTranscripts, accessNeighbour, map[string]any{"path": "sessions"}); strings.Contains(out, "local:b/s1") || !strings.Contains(out, "local:b/only-b") {
 		t.Errorf("sessions listing:\n%s", out)
 	}
 }
@@ -325,10 +326,10 @@ func TestRemoteAPIFailsClosedUntilTheTargetIsOpen(t *testing.T) {
 	if status, body := server.call(t, "GET", remoteapi.Prefix+"/profile?session=demo&profile=dev/coder", remoteTestSecret, nil); status != 403 || body["code"] != "forbidden" {
 		t.Errorf("profile info: %d %v", status, body)
 	}
-	if status, body := server.call(t, "GET", remoteapi.Prefix+"/transcript?path=profile:demo/dev/coder", remoteTestSecret, nil); !strings.Contains(fmt.Sprint(body), "no_such_profile") {
+	if status, body := server.call(t, "GET", remoteapi.Prefix+"/transcript?path=demo/dev/coder", remoteTestSecret, nil); !strings.Contains(fmt.Sprint(body), "no_such_profile") {
 		t.Errorf("transcript: %d %v", status, body)
 	}
-	if status, body := server.call(t, "GET", remoteapi.Prefix+"/transcripts?path=session:demo", remoteTestSecret, nil); strings.Contains(fmt.Sprint(body), "dev/coder") {
+	if status, body := server.call(t, "GET", remoteapi.Prefix+"/transcripts?path=local:local/demo", remoteTestSecret, nil); strings.Contains(fmt.Sprint(body), "dev/coder") {
 		t.Errorf("transcripts: %d %v", status, body)
 	}
 	if got := f.provider.forModel("parent-model"); len(got) != 0 {
@@ -341,7 +342,7 @@ func TestRemoteAPIFailsClosedUntilTheTargetIsOpen(t *testing.T) {
 	if status, body := server.call(t, "GET", remoteapi.Prefix+"/profile?session=demo&profile=dev/coder", remoteTestSecret, nil); status != 200 {
 		t.Errorf("open profile info: %d %v", status, body)
 	}
-	if status, body := server.call(t, "GET", remoteapi.Prefix+"/transcript?path=profile:demo/dev/coder", remoteTestSecret, nil); status != 200 || strings.Contains(fmt.Sprint(body), "no_such_profile") {
+	if status, body := server.call(t, "GET", remoteapi.Prefix+"/transcript?path=demo/dev/coder", remoteTestSecret, nil); status != 200 || strings.Contains(fmt.Sprint(body), "no_such_profile") {
 		t.Errorf("open transcript: %d %v", status, body)
 	}
 }

@@ -103,11 +103,11 @@ func TestWorkspaceToolsReachOwnAndListedWorkspaces(t *testing.T) {
 			t.Errorf("profile_message to %s: crossed %v, %v", foreign, crossed, err)
 		}
 	}
-	if sessions := m.Sessions(ctx, owner); !slices.Equal(sessions, []string{"a:s1"}) {
+	if sessions := m.Sessions(ctx, owner); !slices.Equal(sessions, []string{"local:a/s1"}) {
 		t.Fatalf("sessions listed = %q", sessions)
 	}
 	// The other workspace sees its own, both of them.
-	if sessions := m.Sessions(ctx, "b:s1\x00dev/coder"); !slices.Equal(sessions, []string{"b:only-b", "b:s1"}) {
+	if sessions := m.Sessions(ctx, "b:s1\x00dev/coder"); !slices.Equal(sessions, []string{"local:b/only-b", "local:b/s1"}) {
 		t.Fatalf("b's sessions = %q", sessions)
 	}
 	if reference, foreign, err := m.otherSession("b:s1", "only-b", "dev/coder"); err != nil || reference != "b:only-b" || foreign {

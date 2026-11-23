@@ -96,23 +96,32 @@ func canonicalOr(m profileMessenger, session string) string {
 	return session
 }
 
-// remoteTranscriptPath checks that a path names an explicit session and a profile, the only
-// forms the remote API serves: there is no "own" transcript for a remote caller.
+// remoteTranscriptPathForms is what the bad_path refusal lists: the wire paths the remote API serves.
+const remoteTranscriptPathForms = "local:<workspace>/<session>/<category>/<name>, subagent:<workspace>/<session>/<category>/<name>/<run id> or, for transcripts, local:<workspace>/<session>"
+
+// remoteTranscriptPath checks that a path names an explicit workspace, session and profile (or,
+// for transcripts, a session), the only forms the remote API serves: there is no "own"
+// transcript for a remote caller.
 func remoteTranscriptPath(tool, path string) bool {
-	kind, rest, found := strings.Cut(path, ":")
-	if !found || rest == "" {
+	if body, found := strings.CutPrefix(path, "subagent:"); found {
+		index := strings.LastIndex(body, "/")
+		if tool != "transcript" || index < 0 || body[index+1:] == "" {
+			return false
+		}
+		address, err := sessionfs.ParseLocalAddress(sessionfs.LocalPrefix + body[:index])
+		return err == nil && address.Kind == sessionfs.LocalAddressProfile
+	}
+	if !strings.HasPrefix(path, sessionfs.LocalPrefix) {
 		return false
 	}
-	parts := strings.Split(rest, "/")
+	address, err := sessionfs.ParseLocalAddress(path)
 	switch {
-	case tool == "transcript" && kind == "profile":
-		return len(parts) == 3
-	case tool == "transcript" && kind == "subagent":
-		return len(parts) == 4
-	case tool == "transcripts" && kind == "profile":
-		return len(parts) == 3
-	case tool == "transcripts" && kind == "session":
-		return len(parts) == 1
+	case err != nil:
+		return false
+	case address.Kind == sessionfs.LocalAddressProfile:
+		return true
+	case address.Kind == sessionfs.LocalAddressSession:
+		return tool == "transcripts"
 	}
 	return false
 }
@@ -124,7 +133,7 @@ func (b remoteBackend) Transcript(ctx context.Context, request remoteapi.Transcr
 	path, _ := request.Arguments["path"].(string)
 	_, hasCursor := request.Arguments["cursor"]
 	if !hasCursor && !remoteTranscriptPath(request.Tool, path) {
-		return "", &remoteapi.Refusal{Code: "bad_path", Message: "path must name a session and a profile: profile:<session>/<category>/<name>, subagent:<session>/<category>/<name>/<run id> or, for transcripts, session:<id>"}
+		return "", &remoteapi.Refusal{Code: "bad_path", Message: "path must name a workspace, a session and a profile: " + remoteTranscriptPathForms}
 	}
 	if hasCursor && path != "" && !remoteTranscriptPath(request.Tool, path) {
 		return "", &remoteapi.Refusal{Code: "bad_path", Message: "a cursor already names its transcript; do not give path with it"}
