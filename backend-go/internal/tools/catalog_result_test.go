@@ -135,9 +135,10 @@ func TestCatalogPreDispatchHeads(t *testing.T) {
 		}
 	})
 
-	t.Run("schema issues with rejected property hint", func(t *testing.T) {
+	t.Run("schema issues ignore an unknown property", func(t *testing.T) {
 		call := callJSON(t, "c-schema", "echo", `{"command":5,"legacy":true}`)
-		issues, err := base.Validator.validateArguments([]byte(`{"command":5,"legacy":true}`), []byte(`{"command":5,"legacy":true}`))
+		// legacy is ignored, so the report holds the issue of command only, with no hint for legacy.
+		issues, err := base.Validator.validateArguments([]byte(`{"command":5}`), []byte(`{"command":5,"legacy":true}`))
 		if err != nil {
 			t.Fatalf("ValidateArguments() error = %v", err)
 		}
@@ -160,8 +161,8 @@ func TestCatalogPreDispatchHeads(t *testing.T) {
 		if head.Error != "validation_failed" || head.Msg != wantMsg || head.Fix != nil {
 			t.Fatalf("head = %+v, want error=validation_failed msg=%q fix=nil", head, wantMsg)
 		}
-		if strings.Contains(got, "example_operation") {
-			t.Fatalf("unexpectedly included example_operation: %q", got)
+		if strings.Contains(got, "legacy") || strings.Contains(got, "example_operation") {
+			t.Fatalf("unexpectedly included legacy or example_operation: %q", got)
 		}
 		wantMeta := ToolMeta{V: 1, OK: false, Code: "validation_failed", Status: StatusInvalidInput}
 		if meta == nil || !reflect.DeepEqual(*meta, wantMeta) {

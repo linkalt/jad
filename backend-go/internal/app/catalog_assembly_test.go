@@ -284,7 +284,7 @@ func TestCatalogAssemblyRendersV2Results(t *testing.T) {
 		t.Errorf("v2 unknown-tool meta = %+v, want ErrorCode=unknown_tool", meta)
 	}
 
-	schemaCall := json.RawMessage(`{"type":"function_call","call_id":"c-bad","name":"subagent","arguments":"{\"unknown_field\":1}"}`)
+	schemaCall := json.RawMessage(`{"type":"function_call","call_id":"c-bad","name":"subagent","arguments":"{\"task\":5,\"unknown_field\":1}"}`)
 	schemaOut, schemaMeta, err := v2Catalog.ExecuteFunctionCallWithMeta(ctx, schemaCall, tools.ExecutionContext{CallID: "c-bad"})
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +294,9 @@ func TestCatalogAssemblyRendersV2Results(t *testing.T) {
 	}
 	if !strings.HasPrefix(item.Output, `{"error":`) || strings.Contains(item.Output, "--- INFORMATION ---") {
 		t.Errorf("v2 schema-error output = %q, want v2 JSON head without --- INFORMATION ---", item.Output)
+	}
+	if strings.Contains(item.Output, "unknown_field") {
+		t.Errorf("v2 schema-error output = %q, an unknown field is ignored, not reported", item.Output)
 	}
 	if schemaMeta == nil || schemaMeta.Code != "validation_failed" {
 		t.Errorf("v2 schema-error meta = %+v, want ErrorCode=invalid_arguments", schemaMeta)

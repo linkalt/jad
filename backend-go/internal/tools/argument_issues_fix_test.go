@@ -251,12 +251,35 @@ func TestCatalogSchemaFixV2AndV1ByteIdentity(t *testing.T) {
 		}
 	}
 
-	t.Run("fix.allowed", func(t *testing.T) {
-		args := `{"bogus":1}`
-		issues, _ := validator.validateArguments([]byte(args), []byte(args))
+	// An unknown property is ignored and named by the result; it never reaches the fix hints.
+	assertIgnored := func(t *testing.T, callID, argsJSON, wantHead string) {
+		t.Helper()
+		raw, meta, err := cat.ExecuteFunctionCallWithMeta(context.Background(), callJSON(t, callID, "sample", argsJSON), ExecutionContext{})
+		if err != nil {
+			t.Fatalf("error = %v", err)
+		}
+		if _, got := decodeOutput(t, raw); got != wantHead+"\nok" {
+			t.Fatalf("output =\n%q\nwant:\n%q", got, wantHead+"\nok")
+		}
+		if meta == nil || !meta.OK {
+			t.Fatalf("meta = %+v, want OK", meta)
+		}
+	}
+
+	t.Run("unknown property is ignored", func(t *testing.T) {
+		assertIgnored(t, "c-allowed", `{"bogus":1}`, `{"ignored":["bogus"]}`)
+		assertIgnored(t, "c-rejected", `{"old_field":1}`, `{"ignored":["old_field"]}`)
+	})
+
+	t.Run("unknown property beside a real issue is dropped from the report", func(t *testing.T) {
+		args := `{"action":"delete","bogus":1}`
+		issues, _ := validator.validateArguments([]byte(`{"action":"delete"}`), []byte(args))
 		wantMsg, _ := MarshalJSON(strings.Join(DescribeArgumentIssues(issues), "; "))
-		wantV2 := fmt.Sprintf(`{"error":"validation_failed","msg":%s,"fix":{"allowed":["action","secret","nested","nonscalar"]}}`+"\n", wantMsg)
-		assertParityAndV2Head(t, "c-allowed", args, wantV2)
+		wantV2 := fmt.Sprintf(`{"error":"validation_failed","msg":%s,"fix":{"one_of":["read","write"]}}`+"\n", wantMsg)
+		assertParityAndV2Head(t, "c-real-and-unknown", args, wantV2)
+		if strings.Contains(wantV2, "bogus") {
+			t.Fatalf("report names the ignored property: %s", wantV2)
+		}
 	})
 
 	t.Run("fix.one_of", func(t *testing.T) {
@@ -265,15 +288,6 @@ func TestCatalogSchemaFixV2AndV1ByteIdentity(t *testing.T) {
 		wantMsg, _ := MarshalJSON(strings.Join(DescribeArgumentIssues(issues), "; "))
 		wantV2 := fmt.Sprintf(`{"error":"validation_failed","msg":%s,"fix":{"one_of":["read","write"]}}`+"\n", wantMsg)
 		assertParityAndV2Head(t, "c-oneof", args, wantV2)
-	})
-
-	t.Run("no fix when rejected property clears allowed", func(t *testing.T) {
-		args := `{"old_field":1}`
-		issues, _ := validator.validateArguments([]byte(args), []byte(args))
-		issues = ApplyArgumentIssueHints(issues, tool.RejectedProperties)
-		wantMsg, _ := MarshalJSON(strings.Join(DescribeArgumentIssues(issues), "; "))
-		wantV2 := fmt.Sprintf(`{"error":"validation_failed","msg":%s}`+"\n", wantMsg)
-		assertParityAndV2Head(t, "c-rejected", args, wantV2)
 	})
 
 	t.Run("no fix for omitted enum (A5)", func(t *testing.T) {
@@ -292,12 +306,8 @@ func TestCatalogSchemaFixV2AndV1ByteIdentity(t *testing.T) {
 		assertParityAndV2Head(t, "c-nonscalar", args, wantV2)
 	})
 
-	t.Run("no fix for mixed issues across scopes", func(t *testing.T) {
-		args := `{"bogus":1,"nested":{"nope":2}}`
-		issues, _ := validator.validateArguments([]byte(args), []byte(args))
-		wantMsg, _ := MarshalJSON(strings.Join(DescribeArgumentIssues(issues), "; "))
-		wantV2 := fmt.Sprintf(`{"error":"validation_failed","msg":%s}`+"\n", wantMsg)
-		assertParityAndV2Head(t, "c-mixed", args, wantV2)
+	t.Run("unknown properties across scopes are all ignored", func(t *testing.T) {
+		assertIgnored(t, "c-mixed", `{"bogus":1,"nested":{"nope":2}}`, `{"ignored":["bogus","nested.nope"]}`)
 	})
 }
 

@@ -139,11 +139,8 @@ func TestCatalogValidatesNormalizesAndExecutesWithoutCoercion(t *testing.T) {
 		t.Fatalf("ExecuteFunctionCall(extra property) error = %v", err)
 	}
 	_, extraText := decodeOutput(t, extra)
-	if !strings.Contains(extraText, `"error":"validation_failed"`) ||
-		!strings.Contains(extraText, `"extra: unknown property; allowed: command"`) ||
-		!strings.Contains(extraText, `"fix":{"allowed":["command"]}`) ||
-		strings.Contains(extraText, "ajv_errors") {
-		t.Fatalf("extra-property validation output = %s", extraText)
+	if extraText != "{\"ignored\":[\"extra\"]}\necho:hello" {
+		t.Fatalf("extra-property output = %q, want the call to run and name the ignored property", extraText)
 	}
 }
 

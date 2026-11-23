@@ -328,23 +328,24 @@ func TestProfileMessageSandboxChoice(t *testing.T) {
 	}
 
 	for name, check := range map[string]struct{ arguments, want string }{
-		"unknown":  {`{"profile":"reviewer","message":"check","sandbox":"nope"}`, `"fix":{"one_of":["reader"]}`},
-		"remote":   {`{"profile":"remote:box/s/c/p","message":"check","sandbox":"reader"}`, "remote profile uses its own environment"},
-		"disabled": {`{"profile":"reviewer","message":"check","sandbox":"reader"}`, `{"error":"sandbox_unavailable"`},
+		"unknown": {`{"profile":"reviewer","message":"check","sandbox":"nope"}`, `"fix":{"one_of":["reader"]}`},
+		"remote":  {`{"profile":"remote:box/s/c/p","message":"check","sandbox":"reader"}`, "remote profile uses its own environment"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			settings := profileMessageChoiceSettings()
-			if name == "disabled" {
-				settings = profileMessageSettings()
-				// The schema has no sandbox then; the call is refused before the tool runs.
-				check.want = `{"error":"validation_failed"`
-			}
 			messenger := &fakeMessenger{}
-			out := callProfileMessageV2(t, settings, messenger, check.arguments)
+			out := callProfileMessageV2(t, profileMessageChoiceSettings(), messenger, check.arguments)
 			if !strings.Contains(out, check.want) || messenger.message != "" {
 				t.Fatalf("output (sent %q):\n%s", messenger.message, out)
 			}
 		})
+	}
+
+	// Without sandbox_choice the schema has no sandbox: the property is ignored and named, and the
+	// message goes with no choice.
+	plain := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
+	plainOut := callProfileMessageV2(t, profileMessageSettings(), plain, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
+	if plain.request.Sandbox != nil || plain.request.Message != "check" || !strings.Contains(plainOut, `"ignored":["sandbox"]`) {
+		t.Fatalf("a sandbox without sandbox_choice (request %+v):\n%s", plain.request, plainOut)
 	}
 
 	refusing := &fakeMessenger{prepareErr: &ProfileSandboxError{Message: sessionfs.SandboxWidensPrefix + "network is on", Choice: "reader"}}

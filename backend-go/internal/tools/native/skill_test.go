@@ -310,14 +310,13 @@ func TestSkillToolSchemaTakesOneOptionalNameOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ arguments, want string }{
-		{`{"name":"x","extra":true}`, `"allowed":["name"]`},
-		{`{"name":7}`, `name: got 7; want string`},
-	} {
-		output := executeCatalogCall(t, catalog, "skill", tc.arguments)
-		if !strings.Contains(output, `"error":"validation_failed"`) || !strings.Contains(output, tc.want) {
-			t.Fatalf("arguments %s were accepted or lack %q:\n%s", tc.arguments, tc.want, output)
-		}
+	// An extra key is ignored: the call goes on to look the skill up.
+	if output := executeCatalogCall(t, catalog, "skill", `{"name":"x","extra":true}`); strings.Contains(output, "validation_failed") || !strings.Contains(output, "skill_not_found") {
+		t.Fatalf("an extra key was not ignored:\n%s", output)
+	}
+	output := executeCatalogCall(t, catalog, "skill", `{"name":7}`)
+	if !strings.Contains(output, `"error":"validation_failed"`) || !strings.Contains(output, `name: got 7; want string`) {
+		t.Fatalf("a number name was accepted:\n%s", output)
 	}
 }
 

@@ -88,7 +88,7 @@ func TestToolSmithRunReturnsTheValueAndRemovesItsDirectory(t *testing.T) {
 	requireNoLeftovers(t, tmp)
 }
 
-func TestToolSmithRejectsTheOldKeysAndNamesCode(t *testing.T) {
+func TestToolSmithIgnoresTheOldKeys(t *testing.T) {
 	catalog, err := BuildCatalog(toolSmithConfig(t))
 	if err != nil {
 		t.Fatal(err)
@@ -100,16 +100,11 @@ func TestToolSmithRejectsTheOldKeysAndNamesCode(t *testing.T) {
 		`{"function":"return 1;"}`,
 		`{"script":"return 1;"}`,
 	} {
+		// The old key is ignored, so the schema does not refuse the call; the test settings give a
+		// script no room and list no saved helper, which is what ends it here.
 		output := executeCatalogCall(t, catalog, "tool_smith", arguments)
-		if !strings.HasPrefix(output, `{"error":"validation_failed"`) {
-			t.Errorf("arguments %s were accepted:\n%s", arguments, output)
-		}
-	}
-	for _, arguments := range []string{`{"run":{"code":"return 1;"}}`, `{"function":"return 1;"}`} {
-		output := executeCatalogCall(t, catalog, "tool_smith", arguments)
-		// The example sits inside the JSON string of the head's msg, so its quotes are escaped.
-		if !strings.Contains(output, "top-level code string") || !strings.Contains(output, `{\"code\":\"console.log(1);\"}`) {
-			t.Errorf("the error for %s does not name code:\n%s", arguments, output)
+		if strings.Contains(output, "validation_failed") || strings.Contains(output, "unknown property") {
+			t.Errorf("arguments %s were refused by the schema:\n%s", arguments, output)
 		}
 	}
 }
@@ -178,7 +173,7 @@ func TestToolSmithRunTimesOut(t *testing.T) {
 	requireNoLeftovers(t, tmp)
 }
 
-func TestToolSmithCatalogRejectsATimeoutArgument(t *testing.T) {
+func TestToolSmithCatalogIgnoresATimeoutArgument(t *testing.T) {
 	catalog, err := BuildCatalog(toolSmithConfig(t))
 	if err != nil {
 		t.Fatal(err)
@@ -187,8 +182,10 @@ func TestToolSmithCatalogRejectsATimeoutArgument(t *testing.T) {
 		`{"code":"return 1;","timeout_ms":60000}`,
 	} {
 		output := executeCatalogCall(t, catalog, "tool_smith", arguments)
-		if !strings.HasPrefix(output, `{"error":"validation_failed"`) || !strings.Contains(output, "timeout_ms: unknown property") {
-			t.Errorf("arguments %s were accepted:\n%s", arguments, output)
+		// The argument is ignored, so the call is not refused by the schema; the test settings
+		// give the script no room, which is what refuses it here.
+		if strings.Contains(output, "validation_failed") || strings.Contains(output, "unknown property") {
+			t.Errorf("arguments %s were refused by the schema:\n%s", arguments, output)
 		}
 	}
 }

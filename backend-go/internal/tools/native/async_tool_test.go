@@ -373,9 +373,9 @@ func TestAsyncToolWaitIsFlooredByMinWaitMs(t *testing.T) {
 	}
 }
 
-// TestAsyncToolRefusesTheRemovedBlockArgument: block_ms, the removed old name of the wait, is no alias: alone or
-// beside wait_ms the schema refuses it, and wait_ms ends the wait.
-func TestAsyncToolRefusesTheRemovedBlockArgument(t *testing.T) {
+// TestAsyncToolIgnoresTheRemovedBlockArgument: block_ms, the removed old name of the wait, is no alias: alone or
+// beside wait_ms it is ignored and named, and wait_ms ends the wait.
+func TestAsyncToolIgnoresTheRemovedBlockArgument(t *testing.T) {
 	tool, host, _ := newAsyncToolFixture(t)
 	if err := host.Manager().Register(asyncmgr.Registration{ID: "j", Owner: "s1", Kind: "fake"}); err != nil {
 		t.Fatal(err)
@@ -407,10 +407,14 @@ func TestAsyncToolRefusesTheRemovedBlockArgument(t *testing.T) {
 			t.Errorf("%s took %v:\n%s", arguments, elapsed, out)
 		}
 	}
-	for _, arguments := range []string{`{"action":"wait","block_ms":50}`, `{"block_ms":50}`, `{"action":"wait","wait_ms":50,"block_ms":50}`, `{"action":"wait","wait_ms":50,"block_ms":100}`} {
+	// block_ms is not a property any more: it is ignored and named, and wait_ms (or the action) rules.
+	// A wait without wait_ms would hold for the default 120 s, so only calls that return at once or
+	// carry wait_ms are made.
+	for _, arguments := range []string{`{"action":"list","block_ms":50}`, `{"action":"wait","wait_ms":50,"block_ms":50}`, `{"action":"wait","wait_ms":50,"block_ms":100}`} {
+		start := time.Now()
 		out := call(arguments)
-		if !strings.HasPrefix(out, "{\"error\":\"validation_failed\"") || !strings.Contains(out, "block_ms") {
-			t.Errorf("%s was not refused for block_ms:\n%s", arguments, out)
+		if elapsed := time.Since(start); elapsed > 5*time.Second || strings.Contains(out, "validation_failed") || !strings.Contains(out, `"ignored":["block_ms"]`) {
+			t.Errorf("%s was not ignored for block_ms (took %v):\n%s", arguments, elapsed, out)
 		}
 	}
 }

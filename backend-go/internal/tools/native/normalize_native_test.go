@@ -106,7 +106,7 @@ func TestNormalizeLSPArguments(t *testing.T) {
 	probe.accepted(t, `{"action":"Type Definition","path":"a.go"}`, map[string]any{"action": "type_definition"})
 	probe.accepted(t, `{"action":" Workspace-Symbols ","path":"a.go"}`, map[string]any{"action": "workspace_symbols"})
 	probe.accepted(t, `{"action":"hover","op":"HOVER","path":"a.go"}`, map[string]any{"action": "hover", "op": nil})
-	probe.refused(t, `{"action":"hover","op":"references","path":"a.go"}`)
+	probe.accepted(t, `{"action":"hover","op":"references","path":"a.go"}`, map[string]any{"op": nil})
 	probe.refused(t, `{"action":"hover","path":"a.go","line":"0"}`)
 	probe.refused(t, `{"action":"hover","path":"a.go","column":"-1"}`)
 	probe.refused(t, `{"action":"hover","path":"a.go","line":"1.5"}`)
@@ -124,8 +124,8 @@ func TestNormalizeProfileActionArguments(t *testing.T) {
 	probe.accepted(t, `{"op":"compact","path":"profile:dev/a"}`, map[string]any{"action": "compact", "op": nil})
 	probe.accepted(t, `{"action":" COMPACT ","path":"profile:dev/a"}`, map[string]any{"action": "compact"})
 	probe.accepted(t, `{"action":"compact","operation":"Compact","path":"profile:dev/a"}`, map[string]any{"action": "compact", "operation": nil})
-	probe.refused(t, `{"action":"compact","operation":"reset","path":"profile:dev/a"}`)
-	probe.refused(t, `{"action":"compact","op":"reset","path":"profile:dev/a"}`)
+	probe.accepted(t, `{"action":"compact","operation":"reset","path":"profile:dev/a"}`, map[string]any{"operation": nil})
+	probe.accepted(t, `{"action":"compact","op":"reset","path":"profile:dev/a"}`, map[string]any{"op": nil})
 	probe.refused(t, `{"action":"bogus","path":"profile:dev/a"}`)
 }
 
@@ -193,9 +193,9 @@ func waitMsProbes(t *testing.T, tool tools.Tool, base string) {
 	probe.refused(t, with(`"wait_ms":"abc"`))
 	probe.refused(t, with(`"wait_ms":"1.5"`))
 	probe.refused(t, with(`"wait_ms":1.5`))
-	probe.refused(t, with(`"block_ms":50`))
-	probe.refused(t, with(`"wait_ms":50,"block_ms":50`))
-	probe.refused(t, with(`"wait_ms":50,"block_ms":100`))
+	probe.accepted(t, with(`"block_ms":50`), map[string]any{"block_ms": nil})
+	probe.accepted(t, with(`"wait_ms":50,"block_ms":50`), map[string]any{"block_ms": nil})
+	probe.accepted(t, with(`"wait_ms":50,"block_ms":100`), map[string]any{"block_ms": nil})
 	if schema := string(tool.Definition.InputSchema); !strings.Contains(schema, `"wait_ms"`) || strings.Contains(schema, `"block_ms"`) {
 		t.Fatalf("%s schema must take wait_ms only: %s", tool.Definition.Name, schema)
 	}
@@ -356,7 +356,7 @@ func TestNormalizeRecordsArguments(t *testing.T) {
 	probe.accepted(t, `{"op":"list","type":"note"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":" GET ","type":"note","ref":"note/1"}`, map[string]any{"action": "get", "operation": nil})
 	probe.accepted(t, `{"action":"get","operation":"Get","type":"note","ref":"note/1"}`, map[string]any{"action": "get", "operation": nil})
-	probe.refused(t, `{"action":"get","op":"delete","type":"note","ref":"note/1"}`)
+	probe.accepted(t, `{"action":"get","op":"delete","type":"note","ref":"note/1"}`, map[string]any{"op": nil})
 	// I6: the type of a ref-based call comes from the ref; a type that was sent is kept.
 	probe.accepted(t, `{"action":"get","ref":"note/1"}`, map[string]any{"type": "note"})
 	probe.accepted(t, `{"action":"delete","ref":"note/1"}`, map[string]any{"type": "note"})
@@ -391,7 +391,8 @@ func TestNormalizeTaskArguments(t *testing.T) {
 	probe := newNormalizeProbe(t, tool)
 	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"get","id":"1"}`, map[string]any{"action": "get", "operation": nil, "id": "T-001"})
-	probe.refused(t, `{"action":"list","op":"get"}`)
+	// A conflicting alias is not merged; the catalog ignores it and the canonical key wins.
+	probe.accepted(t, `{"action":"list","op":"get"}`, map[string]any{"action": "list", "op": nil})
 	// I5: ops is items, and each item is normalized like a flat call.
 	for _, key := range []string{"items", "ops"} {
 		probe.accepted(t, `{"`+key+`":[{"op":"list","offset":2},{"operation":"get","id":"1"}]}`, map[string]any{"ops": nil, "action": nil, "items": []any{
@@ -400,16 +401,16 @@ func TestNormalizeTaskArguments(t *testing.T) {
 		}})
 	}
 	probe.accepted(t, `{"items":[{"action":"list"}],"ops":[{"action":"list"}]}`, map[string]any{"ops": nil, "items": []any{map[string]any{"action": "list"}}})
-	probe.refused(t, `{"items":[{"action":"list"}],"ops":[{"action":"get","id":"1"}]}`)
+	probe.accepted(t, `{"items":[{"action":"list"}],"ops":[{"action":"get","id":"1"}]}`, map[string]any{"ops": nil})
 	probe.refused(t, `{"items":"x"}`)
 	// I2: offset becomes the page cursor.
 	probe.accepted(t, `{"action":"list","offset":5}`, map[string]any{"cursor": "5", "offset": nil})
 	probe.accepted(t, `{"action":"list","offset":"5"}`, map[string]any{"cursor": "5", "offset": nil})
 	probe.accepted(t, `{"action":"list","offset":-4}`, map[string]any{"cursor": "0", "offset": nil})
 	probe.accepted(t, `{"action":"list","offset":3,"cursor":" 3 "}`, map[string]any{"cursor": "3", "offset": nil})
-	probe.refused(t, `{"action":"list","offset":3,"cursor":"4"}`)
-	probe.refused(t, `{"action":"list","offset":"x"}`)
-	probe.refused(t, `{"action":"list","offset":1.5}`)
+	probe.accepted(t, `{"action":"list","offset":3,"cursor":"4"}`, map[string]any{"offset": nil})
+	probe.accepted(t, `{"action":"list","offset":"x"}`, map[string]any{"offset": nil})
+	probe.accepted(t, `{"action":"list","offset":1.5}`, map[string]any{"offset": nil})
 	probe.accepted(t, `{"action":"list","limit":"3"}`, map[string]any{"limit": 3})
 	probe.accepted(t, `{"action":"list","limit":"0"}`, map[string]any{"limit": 1})
 	probe.refused(t, `{"action":"list","cursor":""}`)
@@ -438,7 +439,7 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"GET","task":"T-1","ids":1}`, map[string]any{"action": "get", "operation": nil, "ids": []any{1}})
 	probe.refused(t, `{"op":"get","ids":1}`)
-	probe.refused(t, `{"action":"get","op":"drop","task":"T-1"}`)
+	probe.accepted(t, `{"action":"get","op":"drop","task":"T-1"}`, map[string]any{"action": "get", "op": nil})
 	// I4: one id, as id or as a scalar ids, is ids.
 	probe.accepted(t, `{"action":"drop","task":"T-1","id":2}`, map[string]any{"ids": []any{2}, "id": nil})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":"2"}`, map[string]any{"ids": []any{"2"}, "id": nil})
@@ -447,10 +448,10 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":[1]}`, map[string]any{"ids": []any{1}, "id": nil})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":"1"}`, map[string]any{"ids": []any{"1"}, "id": nil})
 	probe.accepted(t, `{"action":"get","task":"T-1","id":"1 - 3","ids":"1-3"}`, map[string]any{"ids": []any{"1-3"}, "id": nil})
-	probe.refused(t, `{"action":"get","task":"T-1","id":"1-3","ids":["1-4"]}`)
-	probe.refused(t, `{"action":"get","task":"T-1","id":1,"ids":[2]}`)
-	probe.refused(t, `{"action":"get","task":"T-1","id":1,"ids":[1,2]}`)
-	probe.refused(t, `{"action":"read","task":"T-1","id":1,"path":"a","start":1,"end":1}`)
+	probe.accepted(t, `{"action":"get","task":"T-1","id":"1-3","ids":["1-4"]}`, map[string]any{"id": nil})
+	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":[2]}`, map[string]any{"id": nil})
+	probe.accepted(t, `{"action":"get","task":"T-1","id":1,"ids":[1,2]}`, map[string]any{"id": nil})
+	probe.accepted(t, `{"action":"read","task":"T-1","id":1,"path":"a","start":1,"end":1}`, map[string]any{"id": nil})
 	// I9: whole numbers as text, without clamping.
 	probe.accepted(t, `{"action":"read","task":"T-1","path":"a","start":"1","end":"3","priority":"2"}`, map[string]any{"start": 1, "end": 3, "priority": 2})
 	probe.accepted(t, `{"action":"update","task":"T-1","items":[{"id":"2","start":"1","end":"4","priority":"5"}]}`, map[string]any{"items": []any{map[string]any{"id": 2, "start": 1, "end": 4, "priority": 5}}})
@@ -493,7 +494,7 @@ func TestNormalizeAsyncArguments(t *testing.T) {
 	probe := newNormalizeProbe(t, tool)
 	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"Kill","id":"h1"}`, map[string]any{"action": "stop", "operation": nil, "ids": []any{"h1"}})
-	probe.refused(t, `{"action":"list","op":"wait"}`)
+	probe.accepted(t, `{"action":"list","op":"wait"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"action":"list","state":"timed-out"}`, map[string]any{"state": "timed_out"})
 	probe.accepted(t, `{"action":"list","state":"TIMED OUT"}`, map[string]any{"state": "timed_out"})
 	probe.accepted(t, `{"action":"wait","wait_ms":"250"}`, map[string]any{"wait_ms": 250})
@@ -506,8 +507,8 @@ func TestNormalizeAsyncArguments(t *testing.T) {
 	probe.accepted(t, `{"action":"wait","ids":"h1"}`, map[string]any{"ids": []any{"h1"}})
 	probe.accepted(t, `{"ids":"h1"}`, map[string]any{"ids": []any{"h1"}, "action": nil})
 	probe.accepted(t, `{"action":"status","id":"h1","ids":[" h1"]}`, map[string]any{"ids": []any{" h1"}, "id": nil})
-	probe.refused(t, `{"action":"status","id":"a","ids":["b"]}`)
-	probe.refused(t, `{"action":"status","id":"a","ids":["a","b"]}`)
+	probe.accepted(t, `{"action":"status","id":"a","ids":["b"]}`, map[string]any{"id": nil})
+	probe.accepted(t, `{"action":"status","id":"a","ids":["a","b"]}`, map[string]any{"id": nil})
 
 	execution := tools.ExecutionContext{SessionKey: "s1"}
 	for _, id := range []string{"h1", "h2", "h3"} {
@@ -558,7 +559,7 @@ func TestNormalizeLoadToolArguments(t *testing.T) {
 		probe.accepted(t, `{"`+key+`":[{"run":"peek"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
 	}
 	probe.accepted(t, `{"items":[{"run":"peek"}],"runs":[{"run":"peek"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
-	probe.refused(t, `{"items":[{"run":"peek"}],"runs":[{"run":"writer"}]}`)
+	probe.accepted(t, `{"items":[{"run":"peek"}],"runs":[{"run":"writer"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
 	if schema := string(loadTool.Definition.InputSchema); !strings.Contains(schema, `"items"`) || strings.Contains(schema, `"runs"`) {
 		t.Fatalf("load_tool schema must take items only: %s", schema)
 	}

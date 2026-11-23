@@ -87,8 +87,8 @@ func TestBuildCatalogLoadsProfileInfoFromTheSampleManifest(t *testing.T) {
 	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", profileInfoSummaryCall)); out != "{}\n"+`{"path":"profile:demo/dev/coder","context_tokens":7}` {
 		t.Fatalf("an eager call = %s", out)
 	}
-	// An argument the schema does not know is refused before the tool runs.
-	if out := executeNamedCall(t, catalog, "profile_info", `{"action":"info"}`); !strings.Contains(out, "action") || strings.Contains(out, "context_tokens") {
+	// An argument the schema does not know is ignored and named; the tool still runs.
+	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", `{"path":"profile:demo/dev/coder","action":"info"}`)); out != `{"ignored":["action"]}`+"\n"+`{"path":"profile:demo/dev/coder","context_tokens":7}` {
 		t.Fatalf("a call with an unknown argument = %s", out)
 	}
 }

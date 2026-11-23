@@ -285,7 +285,6 @@ func TestLoadToolRunsCannotBeCombinedAndRunsNothingWhenMalformed(t *testing.T) {
 		"with arguments":   {`{"runs":[{"run":"peek"}],"arguments":{}}`, "invalid_input"},
 		"empty list":       {`{"runs":[]}`, "validation_failed"},
 		"item without run": {`{"runs":[{"arguments":{}},{"run":"peek"}]}`, "validation_failed"},
-		"extra key":        {`{"runs":[{"run":"peek","name":"x"}]}`, "validation_failed"},
 		"not a list":       {`{"runs":"peek"}`, "validation_failed"},
 	} {
 		_, output := callEnvelope(t, f.catalog, "load_tool", tc.arguments, tools.ExecutionContext{})

@@ -173,22 +173,24 @@ func TestCodeContextFindSearchesTheTask(t *testing.T) {
 	}
 }
 
-// The fields and actions the tool dropped are refused, so a caller learns they are gone.
-func TestCodeContextRemovedFieldsAreRefused(t *testing.T) {
+// The fields the tool dropped are ignored, so a stale caller still gets its answer; an action the
+// tool dropped is refused, as it names what to do.
+func TestCodeContextRemovedFieldsAreIgnored(t *testing.T) {
 	f := newCodeContextFixture(t, nil)
 	f.write("a.go", numbered("a", 3))
 	f.call(`{"action":"read","task":"T-40","path":"a.go","start":1,"end":2,"description":"d"}`)
-	for _, arguments := range []string{
-		`{"action":"add","task":"T-40","path":"a.go","start":1,"end":2,"priority":1,"description":"d"}`,
-		`{"action":"get","task":"T-40","since":"000000000000"}`,
-		`{"action":"get","task":"T-40","mode":"outline"}`,
-		`{"action":"get","task":"T-40","max_priority":2}`,
-		`{"action":"find","task":"T-40","query":"d","all_tasks":true}`,
-		`{"action":"read","task":"T-41","from_task":"T-40","id":1}`,
-		`{"action":"read","task":"T-41","items":[{"from_task":"T-40","id":1}]}`,
+	if got := f.call(`{"action":"add","task":"T-40","path":"a.go","start":1,"end":2,"priority":1,"description":"d"}`); !strings.Contains(got, "validation_failed") {
+		t.Fatalf("the dropped add action was not refused:\n%s", got)
+	}
+	for arguments, key := range map[string]string{
+		`{"action":"get","task":"T-40","since":"000000000000"}`:        "since",
+		`{"action":"get","task":"T-40","mode":"outline"}`:              "mode",
+		`{"action":"get","task":"T-40","max_priority":2}`:              "max_priority",
+		`{"action":"find","task":"T-40","query":"d","all_tasks":true}`: "all_tasks",
+		`{"action":"get","task":"T-41","from_task":"T-40","ids":[1]}`:  "from_task",
 	} {
-		if got := f.call(arguments); !strings.Contains(got, "validation_failed") {
-			t.Fatalf("%s was not refused:\n%s", arguments, got)
+		if got := f.call(arguments); strings.Contains(got, "validation_failed") || !strings.Contains(got, `"`+key+`"`) {
+			t.Fatalf("%s was not ignored:\n%s", arguments, got)
 		}
 	}
 }

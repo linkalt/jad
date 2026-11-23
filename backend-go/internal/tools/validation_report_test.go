@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -139,32 +140,61 @@ func TestSchemaValidationReportKeepsEveryIssueForSmallFailures(t *testing.T) {
 // The strings inside one issue can grow on their own: the instance path names
 // properties from the arguments, and an enum carries values from the schema.
 func TestSchemaValidationReportCutsTheTextOfOneIssue(t *testing.T) {
+	validator, err := CompileSchema(tallyTool(t).Definition.InputSchema)
+	if err != nil {
+		t.Fatalf("CompileSchema() error = %v", err)
+	}
+	long := strings.Repeat("p", 1000)
+	arguments, err := json.Marshal(map[string]any{"a": []any{"x"}, long: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues, err := validator.Validate(arguments)
+	if err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	msg := strings.Join(DescribeArgumentIssues(issues), "; ")
+	t.Logf("report=%d bytes", len(msg))
+	if len(msg) > 2*maxReportedValidationTextSize+1024 {
+		t.Fatalf("one issue was not cut: %d bytes", len(msg))
+	}
+	if strings.Contains(msg, long) {
+		t.Fatal("the report holds the whole property name")
+	}
+	cut := strings.Repeat("p", maxReportedValidationTextSize-3) + "..."
+	if !strings.HasSuffix(msg, "; "+cut) || !strings.HasPrefix(msg, `a[0]: got "x"; want integer; `) {
+		t.Fatalf("expected the first issue and a 200-byte cut property name:\n%s", msg)
+	}
+	if last := msg[strings.LastIndex(msg, "; ")+2:]; len(last) > maxReportedValidationTextSize {
+		t.Fatalf("the cut issue length = %d, want <= %d: %q", len(last), maxReportedValidationTextSize, last)
+	}
+}
+
+// The catalog ignores an unknown property instead of reporting it, and the ignored list it
+// names is bounded, so a key the caller chose cannot grow the result.
+func TestCatalogIgnoredUnknownPropertiesAreBounded(t *testing.T) {
 	catalog := newTestCatalog(t, tallyTool(t))
 	long := strings.Repeat("p", 1000)
-	output, err := catalog.ExecuteFunctionCall(context.Background(), tallyCall(t, "call-wide", map[string]any{"a": []any{"x"}, long: 1}), ExecutionContext{})
+	output, err := catalog.ExecuteFunctionCall(context.Background(), tallyCall(t, "call-wide", map[string]any{"a": []any{1}, long: 1}), ExecutionContext{})
 	if err != nil {
 		t.Fatalf("ExecuteFunctionCall() error = %v", err)
 	}
 	_, text := decodeOutput(t, output)
-	t.Logf("report=%d bytes", len(text))
-	if len(text) > 2*maxReportedValidationTextSize+1024 {
-		t.Fatalf("one issue was not cut: %d bytes", len(text))
+	want := `{"ignored":["` + strings.Repeat("p", maxIgnoredKeyBytes-3) + `..."]}` + "\nok"
+	if text != want {
+		t.Fatalf("output = %q, want %q", text, want)
 	}
-	if strings.Contains(text, long) {
-		t.Fatal("the report holds the whole property name")
+
+	many := map[string]any{"a": []any{1}}
+	for i := range 25 {
+		many[fmt.Sprintf("junk_%02d", i)] = i
 	}
-	var head struct {
-		Error string `json:"error"`
-		Msg   string `json:"msg"`
+	output, err = catalog.ExecuteFunctionCall(context.Background(), tallyCall(t, "call-many-keys", many), ExecutionContext{})
+	if err != nil {
+		t.Fatalf("ExecuteFunctionCall() error = %v", err)
 	}
-	if err := json.Unmarshal([]byte(text), &head); err != nil || head.Error != "validation_failed" {
-		t.Fatalf("report is not a v2 validation_failed head (%v):\n%s", err, text)
-	}
-	cut := strings.Repeat("p", maxReportedValidationTextSize-3) + "..."
-	if !strings.HasSuffix(head.Msg, "; "+cut) || !strings.HasPrefix(head.Msg, `a[0]: got "x"; want integer; `) {
-		t.Fatalf("expected the first issue and a 200-byte cut property name:\n%s", text)
-	}
-	if last := head.Msg[strings.LastIndex(head.Msg, "; ")+2:]; len(last) > maxReportedValidationTextSize {
-		t.Fatalf("the cut issue length = %d, want <= %d: %q", len(last), maxReportedValidationTextSize, last)
+	_, text = decodeOutput(t, output)
+	if !strings.HasPrefix(text, `{"ignored":["junk_00","junk_01",`) || !strings.Contains(text, `"+15 more"]}`) || strings.Contains(text, "junk_10") {
+		t.Fatalf("output = %q, want ten names and a count of the rest", text)
 	}
 }

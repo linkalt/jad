@@ -609,8 +609,12 @@ func TestTurnSummaryRefusesInvalidArgumentsThroughTheCatalogAndIsReadOnly(t *tes
 	if out := functionCallOutput(t, executeNamedCall(t, catalog, "turn_summary", `{"turns":50}`)); strings.Count(out, "=== turn") != 3 || !strings.Contains(out, `"clamped":true`) {
 		t.Fatalf("clamped output =\n%s", out)
 	}
+	// A key the schema does not know is ignored and named.
+	if out := functionCallOutput(t, executeNamedCall(t, catalog, "turn_summary", `{"count":2}`)); strings.Contains(out, "validation_failed") || !strings.HasPrefix(out, `{"ignored":["count"]`) {
+		t.Errorf("an unknown count was not ignored:\n%s", out)
+	}
 	// Values the schema refuses stay refusals.
-	for _, arguments := range []string{`{"turns":0}`, `{"turns":-1}`, `{"turns":1.5}`, `{"turns":"many"}`, `{"count":2}`} {
+	for _, arguments := range []string{`{"turns":0}`, `{"turns":-1}`, `{"turns":1.5}`, `{"turns":"many"}`} {
 		if out := functionCallOutput(t, executeNamedCall(t, catalog, "turn_summary", arguments)); !strings.Contains(out, `"error":"validation_failed"`) {
 			t.Errorf("%s was accepted:\n%s", arguments, out)
 		}

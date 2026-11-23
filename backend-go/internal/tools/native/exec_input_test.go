@@ -82,7 +82,7 @@ func TestExecJadResultIsReadBack(t *testing.T) {
 	}
 }
 
-func TestExecOldNamesAreRefusedWithTheRightKey(t *testing.T) {
+func TestExecOldNamesAreIgnoredAndNamed(t *testing.T) {
 	requireInterpreters(t, "bash")
 	root := t.TempDir()
 	settings := execTestSettings()
@@ -102,8 +102,9 @@ func TestExecOldNamesAreRefusedWithTheRightKey(t *testing.T) {
 		{"stdin", "x", "use input"},
 		{"workdir", ".", "use cwd"},
 	} {
+		// The old name is an unknown property: the call runs without it and names it as ignored.
 		got := callExecThroughTheCatalogV2(t, root, settings, `{"code":"echo hi","`+tc.old+`":`+jsonText(tc.value)+`}`)
-		if !strings.Contains(got, tc.want) || strings.Contains(got, "hi\n") {
+		if !strings.HasPrefix(got, `{"ignored":["`+tc.old+`"]}`) || !strings.Contains(got, "hi\n") || strings.Contains(got, "validation_failed") {
 			t.Errorf("%s: %s", tc.old, got)
 		}
 	}
@@ -202,15 +203,17 @@ func TestExecCommandIsAnAliasOfCode(t *testing.T) {
 		{"code only", `{"code":"echo aliased"}`, true, ""},
 		{"both equal", `{"code":"echo aliased","command":"echo aliased"}`, true, ""},
 		{"command with null code", `{"code":null,"command":"echo aliased"}`, true, ""},
-		{"both different", `{"code":"echo one","command":"echo two"}`, false, "only an alias of code"},
-		{"non-string command", `{"command":["echo","x"]}`, false, "only an alias of code"},
+		// A command that differs from code stays an unknown key: code wins and the call names it.
+		{"both different", `{"code":"echo one","command":"echo two"}`, false, `{"ignored":["command"]}`},
+		// A command that is not a string is not an alias either: it is ignored, and no code is left.
+		{"non-string command", `{"command":["echo","x"]}`, false, ""},
 		{"neither", `{"lang":"bash"}`, false, ""},
 	} {
 		got := callExecThroughTheCatalogV2(t, root, settings, tc.args)
 		if tc.ran != strings.Contains(got, "aliased\n") || (tc.want != "" && !strings.Contains(got, tc.want)) {
 			t.Errorf("%s: %s", tc.name, got)
 		}
-		if strings.Contains(got, "echo two") && strings.Contains(got, "two\n") {
+		if strings.Contains(got, "two\n") {
 			t.Errorf("%s ran the alias: %s", tc.name, got)
 		}
 	}

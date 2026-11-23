@@ -409,7 +409,6 @@ func TestSubagentTrimsAnAgentNameAndRejectsBadArguments(t *testing.T) {
 		t.Fatalf("a padded name was not trimmed (meta %+v):\n%s", meta, output)
 	}
 	for name, arguments := range map[string]string{
-		"extra key":   `{"task":"x","timeout":5}`,
 		"task number": `{"task":7}`,
 		"not json":    `{`,
 	} {
@@ -417,6 +416,10 @@ func TestSubagentTrimsAnAgentNameAndRejectsBadArguments(t *testing.T) {
 		if !strings.HasPrefix(output, `{"error":"validation_failed"`) {
 			t.Errorf("%s was not rejected by the schema:\n%s", name, output)
 		}
+	}
+	// An extra key is ignored, so the call reaches the agent lookup.
+	if output := subagentCall(t, catalog, `{"task":"x","timeout":5}`); strings.Contains(output, "validation_failed") {
+		t.Errorf("an extra key was refused by the schema:\n%s", output)
 	}
 	// A missing, empty or blank task is not an error: it asks for the agent list.
 	for name, arguments := range map[string]string{"missing": `{}`, "empty": `{"task":""}`, "blank": `{"task":"   "}`} {

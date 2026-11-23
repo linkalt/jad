@@ -246,7 +246,7 @@ func TestSubagentRunWithoutAHandleStillDiesWithItsCall(t *testing.T) {
 	}
 }
 
-func TestSubagentRemovedArgumentsAreRejected(t *testing.T) {
+func TestSubagentRemovedArgumentsAreIgnored(t *testing.T) {
 	catalog, _ := buildSubagentCatalogV2(t, subagentSettings(agentNamed("explore")), &fakeLauncher{}, readOnlyTool("read"))
 	for name, arguments := range map[string]string{
 		"id":       `{"id":"sub_00000000"}`,
@@ -254,8 +254,8 @@ func TestSubagentRemovedArgumentsAreRejected(t *testing.T) {
 		"block_ms": `{"task":"x","wait_ms":5,"block_ms":6}`,
 	} {
 		out := subagentCall(t, catalog, arguments)
-		if !strings.HasPrefix(out, `{"error":"validation_failed"`) || !strings.Contains(out, name+": unknown property") {
-			t.Errorf("%s was not rejected:\n%s", name, out)
+		if strings.Contains(out, "validation_failed") || !strings.Contains(out, `"ignored":[`) || !strings.Contains(out, `"`+name+`"`) {
+			t.Errorf("%s was not ignored:\n%s", name, out)
 		}
 	}
 	// A blank task lists the agents.

@@ -230,7 +230,6 @@ func TestDecideSystemoneSchemaRejectsMissingParts(t *testing.T) {
 		"no input":        `{"questions":[{"instructions":"?"}]}`,
 		"no questions":    `{"input":"x"}`,
 		"empty questions": `{"input":"x","questions":[]}`,
-		"unknown field":   `{"input":"x","questions":[{"instructions":"?"}],"model":"other"}`,
 		"unknown type":    `{"input":"x","questions":[{"type":"rank","instructions":"?"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {

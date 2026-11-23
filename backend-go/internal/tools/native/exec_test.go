@@ -700,7 +700,7 @@ func TestExecDefaultLanguageSuggestionExitCodeGating(t *testing.T) {
 	})
 }
 
-func TestExecCatalogRejectedPropertyPrecedenceAndControls(t *testing.T) {
+func TestExecCatalogIgnoresUnknownPropertiesAndKeepsControls(t *testing.T) {
 	requireInterpreters(t, "bash")
 	root := t.TempDir()
 	settings := execTestSettings()
@@ -741,13 +741,13 @@ func TestExecCatalogRejectedPropertyPrecedenceAndControls(t *testing.T) {
 		return item.Output
 	}
 
-	// "language" is a prefix of "lang", so RejectedProperties must win over closestName ("did you mean").
+	// "language" is not a property of exec.
 	rejectedOut := call("exec-rejected", `{"language":"bash","code":"echo hi"}`)
-	if v2HeadOf(t, rejectedOut)["error"] != "validation_failed" ||
-		!strings.Contains(rejectedOut, "language: unknown property; exec has no language; use lang") ||
-		strings.Contains(rejectedOut, "did you mean") ||
-		strings.Contains(rejectedOut, "ajv_errors") {
-		t.Fatalf("exec rejected-property output:\n%s", rejectedOut)
+	// An unknown property is ignored, so the hint of RejectedProperties no longer fires: the call
+	// runs without it and the result names it.
+	if !strings.HasPrefix(rejectedOut, `{"ignored":["language"]}`+"\n") || execContent(rejectedOut) != "hi\n" ||
+		strings.Contains(rejectedOut, "validation_failed") {
+		t.Fatalf("exec ignored-property output:\n%s", rejectedOut)
 	}
 
 	// Normal execution succeeds through the catalog.

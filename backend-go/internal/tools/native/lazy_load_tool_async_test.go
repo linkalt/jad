@@ -312,16 +312,18 @@ func TestLazyExtensionAsyncRunThatFinishesInTimeReturnsItsResult(t *testing.T) {
 // wait_ms given as a decimal string is read by the tool's own catalog normalizer: it reaches the
 // tool through load_tool, so the call returns the handle at once instead of waiting the tool's
 // default. block_ms, the removed old name, is no alias: the tool's schema refuses it.
-func TestLazyExtensionAsyncRunNormalizesWaitMsAndRefusesTheRemovedBlockArgument(t *testing.T) {
+func TestLazyExtensionAsyncRunNormalizesWaitMsAndIgnoresTheRemovedBlockArgument(t *testing.T) {
 	f := newAsyncLoadFixture(t)
 	begun := time.Now()
 	out, meta := f.runLoad(t, `{"run":"ext_search","arguments":{"query":"normalized","wait_ms":"0"}}`, lazyOwner)
 	if meta.State != "running" || !strings.HasPrefix(meta.Ref, "xs_") || time.Since(begun) > 10*time.Second {
 		t.Fatalf("wait_ms \"0\" = %q meta %+v after %v", out, meta, time.Since(begun))
 	}
+	// block_ms is no property of the tool: it is ignored and named, and the default wait rules.
+	f.release("aliased")
 	out, meta = f.runLoad(t, `{"run":"ext_search","arguments":{"query":"aliased","block_ms":0}}`, lazyOwner)
-	if meta.State == "running" || meta.Ref != "" || !strings.Contains(out, "block_ms") {
-		t.Fatalf("block_ms 0 must be refused by the schema, got %q meta %+v", out, meta)
+	if meta.State == "running" || meta.Ref != "" || !strings.Contains(out, `"ignored":["block_ms"]`) || !strings.Contains(out, "result for aliased") {
+		t.Fatalf("block_ms 0 must be ignored, got %q meta %+v", out, meta)
 	}
 }
 

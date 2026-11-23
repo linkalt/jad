@@ -330,7 +330,9 @@ type Tool struct {
 	// v2 head key ignored on a successful result. Nil reports none.
 	IgnoredArguments func(map[string]any) []string
 	// RejectedProperties maps an argument name the schema no longer has to the message
-	// shown instead of "must NOT have additional properties".
+	// shown instead of "must NOT have additional properties". The catalog ignores an unknown
+	// property instead of refusing it, so only a validator run outside the catalog (a hook
+	// rewrite, the transcript command) reports it.
 	RejectedProperties map[string]string
 	// ExecuteResult is the structured result executor rendered by the catalog.
 	ExecuteResult func(context.Context, map[string]any, ExecutionContext) (Result, error)
@@ -955,6 +957,25 @@ func (c *Catalog) ExecuteFunctionCallWithMeta(ctx context.Context, call json.Raw
 	if err != nil {
 		return nil, nil, fmt.Errorf("validate arguments for tool %s: %w", name, err)
 	}
+	// An unknown property is ignored, never refused: the call goes on without it, and the
+	// result names it. The other issues of the arguments are still reported.
+	var strippedKeys []string
+	if isObject && hasUnknownPropertyIssue(issues) {
+		strippedKeys, err = stripUnknownRecovered(tool.Validator, object)
+		if err != nil {
+			return nil, nil, fmt.Errorf("strip unknown properties for tool %s: %w", name, err)
+		}
+		if len(strippedKeys) > 0 {
+			arguments, err = json.Marshal(object)
+			if err != nil {
+				return nil, nil, fmt.Errorf("encode arguments for tool %s: %w", name, err)
+			}
+			issues, err = validateRecovered(tool.Validator, arguments, execution.RawArguments)
+			if err != nil {
+				return nil, nil, fmt.Errorf("validate arguments for tool %s: %w", name, err)
+			}
+		}
+	}
 	if len(issues) > 0 {
 		issues = ApplyArgumentIssueHints(issues, tool.RejectedProperties)
 		res := Result{
@@ -987,6 +1008,7 @@ func (c *Catalog) ExecuteFunctionCallWithMeta(ctx context.Context, call json.Raw
 	if tool.IgnoredArguments != nil {
 		execution.IgnoredKeys = tool.IgnoredArguments(object)
 	}
+	execution.IgnoredKeys = mergeIgnoredKeys(strippedKeys, execution.IgnoredKeys)
 	return c.runTool(ctx, callID, tool, object, execution)
 }
 

@@ -236,6 +236,24 @@ func TestDecideSystemoneAssetsRefusalPrecedence(t *testing.T) {
 	}
 }
 
+// A key an asset does not have (a part, a url or a path to read from, any other) is ignored and
+// named, so the asset still goes as its data: no file or url is ever read for it.
+func TestDecideSystemoneAssetsIgnoreUnknownFields(t *testing.T) {
+	for key, value := range map[string]string{"part": `"p"`, "url": `"https://example.com/a.png"`, "path": `"/etc/passwd"`, "extra": `1`} {
+		t.Run(key, func(t *testing.T) {
+			rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)
+			assets := `{"u-1":{"` + key + `":` + value + `,"format":"png","data_base64":"` + assetCanary + `"}}`
+			output := rig.call(t, assetsCall(assets, assetsQ))
+			if want := `"ignored":["assets[\"u-1\"].` + key + `"]`; !strings.Contains(output, want) {
+				t.Fatalf("the unknown field %s was not ignored (want %s):\n%s", key, want, output)
+			}
+			if strings.Contains(output, "validation_failed") || strings.Contains(output, assetCanary) {
+				t.Fatalf("refused, or the image data leaked:\n%s", output)
+			}
+		})
+	}
+}
+
 func TestDecideSystemoneAssetsSchemaRefusals(t *testing.T) {
 	wantLines := map[string]string{
 		"assets is a string": "assets: got <omitted>; want object",
@@ -246,19 +264,15 @@ func TestDecideSystemoneAssetsSchemaRefusals(t *testing.T) {
 		"data is missing":    `assets["u-1"].data_base64: missing; want string`,
 	}
 	for name, assets := range map[string]string{
-		"assets is a string":  `"` + assetCanary + `"`,
-		"assets is an array":  `[` + assetOK + `]`,
-		"value is a string":   `{"u-1":"` + assetCanary + `"}`,
-		"part":                `{"u-1":{"part":"p","format":"png","data_base64":"` + assetCanary + `"}}`,
-		"url":                 `{"u-1":{"url":"https://example.com/a.png","format":"png","data_base64":"` + assetCanary + `"}}`,
-		"path":                `{"u-1":{"path":"/etc/passwd","format":"png","data_base64":"` + assetCanary + `"}}`,
-		"type is not image":   `{"u-1":{"type":"video","format":"png","data_base64":"` + assetCanary + `"}}`,
-		"format is missing":   `{"u-1":{"data_base64":"` + assetCanary + `"}}`,
-		"format is gif":       `{"u-1":{"format":"gif","data_base64":"` + assetCanary + `"}}`,
-		"data is missing":     `{"u-1":{"format":"png"}}`,
-		"data is a number":    `{"u-1":{"format":"png","data_base64":5}}`,
-		"data is an object":   `{"u-1":{"format":"png","data_base64":{"a":"` + assetCanary + `"}}}`,
-		"unknown extra field": `{"u-1":{"format":"png","data_base64":"` + assetCanary + `","extra":1}}`,
+		"assets is a string": `"` + assetCanary + `"`,
+		"assets is an array": `[` + assetOK + `]`,
+		"value is a string":  `{"u-1":"` + assetCanary + `"}`,
+		"type is not image":  `{"u-1":{"type":"video","format":"png","data_base64":"` + assetCanary + `"}}`,
+		"format is missing":  `{"u-1":{"data_base64":"` + assetCanary + `"}}`,
+		"format is gif":      `{"u-1":{"format":"gif","data_base64":"` + assetCanary + `"}}`,
+		"data is missing":    `{"u-1":{"format":"png"}}`,
+		"data is a number":   `{"u-1":{"format":"png","data_base64":5}}`,
+		"data is an object":  `{"u-1":{"format":"png","data_base64":{"a":"` + assetCanary + `"}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rig := newAssetsRig(t, 200, `{"answers":{}}`, nil)

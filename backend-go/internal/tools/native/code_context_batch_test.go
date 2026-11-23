@@ -95,7 +95,7 @@ func TestCodeContextItemsShapeAndIDs(t *testing.T) {
 	f.call(`{"action":"read","task":"T-34","path":"s.go","priority":1,"items":[{"start":1,"end":1,"description":"a"},{"start":2,"end":2,"description":"b"},{"start":3,"end":3,"description":"c"}]}`)
 	for arguments, want := range map[string]string{
 		`{"action":"get","task":"T-34","items":[{"path":"s.go"}]}`:                  "invalid_field",
-		`{"action":"read","task":"T-34","items":[{"start":1,"end":1,"query":"x"}]}`: "validation_failed",
+		`{"action":"read","task":"T-34","items":[{"start":1,"end":1,"query":"x"}]}`: "all_items_failed",
 		`{"action":"read","task":"T-34","items":[]}`:                                "validation_failed",
 	} {
 		if got := f.call(arguments); ccCode(t, got) != want {

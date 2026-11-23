@@ -127,7 +127,7 @@ func (f *selectFixture) run(t *testing.T, settings sessionfs.NativeTranscriptSet
 	return out
 }
 
-func TestTranscriptOldSelectorKeysAreRejectedNamingPath(t *testing.T) {
+func TestTranscriptOldSelectorKeysAreIgnored(t *testing.T) {
 	f := newSelectFixture(t)
 	tool, _ := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: f.own}, f.profiles, f.manager)
 	catalog, err := tools.NewCatalog([]tools.Tool{tool})
@@ -138,7 +138,8 @@ func TestTranscriptOldSelectorKeysAreRejectedNamingPath(t *testing.T) {
 		call, _ := json.Marshal(map[string]any{"type": "function_call", "call_id": "c", "name": "transcript", "arguments": "{\"" + key + "\":" + value + "}"})
 		raw, err := catalog.ExecuteFunctionCall(t.Context(), call, tools.ExecutionContext{SessionKey: selectCaller})
 		out := string(raw)
-		if err != nil || !strings.Contains(out, "transcript has no "+key) || !strings.Contains(out, "path") {
+		// The key is ignored and named; the call reads the caller's own transcript.
+		if err != nil || !strings.Contains(out, `\"ignored\":[\"`+key+`\"]`) || strings.Contains(out, "validation_failed") {
 			t.Errorf("%s: %q, err %v", key, out, err)
 		}
 	}

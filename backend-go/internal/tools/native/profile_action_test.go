@@ -368,11 +368,14 @@ func TestBuildCatalogLoadsProfileActionFromTheSampleManifest(t *testing.T) {
 	if strings.Join(actions.calls, "|") != "compact demo dev/reviewer" {
 		t.Fatalf("port calls = %v", actions.calls)
 	}
-	// An argument the schema does not know, and a missing one, are refused before the tool runs.
-	for _, bad := range []string{`{"action":"compact","path":"profile:dev/reviewer","extra":1}`, `{"action":"compact"}`} {
-		if out := executeAsV2(t, catalog, "profile_action", bad, tools.ExecutionContext{SessionKey: listCaller}); v2HeadOf(t, out)["error"] != "validation_failed" || len(actions.calls) != 1 {
-			t.Fatalf("%s = %s, calls %v", bad, out, actions.calls)
-		}
+	// A missing argument is refused before the tool runs.
+	if out := executeAsV2(t, catalog, "profile_action", `{"action":"compact"}`, tools.ExecutionContext{SessionKey: listCaller}); v2HeadOf(t, out)["error"] != "validation_failed" || len(actions.calls) != 1 {
+		t.Fatalf("a call without path = %s, calls %v", out, actions.calls)
+	}
+	// An argument the schema does not know is ignored and named; the tool still runs.
+	extra := `{"action":"compact","path":"profile:dev/reviewer","extra":1}`
+	if out := executeAsV2(t, catalog, "profile_action", extra, tools.ExecutionContext{SessionKey: listCaller}); !strings.HasPrefix(out, `{"ignored":["extra"]}`+"\n") || len(actions.calls) != 2 {
+		t.Fatalf("%s = %s, calls %v", extra, out, actions.calls)
 	}
 }
 

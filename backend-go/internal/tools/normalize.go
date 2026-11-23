@@ -28,7 +28,8 @@ func CloneArguments(args map[string]any) map[string]any {
 
 // NormalizeAliasKey folds each alias into canonical, in the order given. An alias is moved when
 // canonical is absent, and dropped when canonical holds an equal value. A differing pair stays
-// as it is, so additionalProperties: false refuses it rather than one value winning silently.
+// as it is: the canonical key keeps its value and the catalog ignores the alias as an unknown
+// property, so the alias never wins silently.
 func NormalizeAliasKey(args map[string]any, canonical string, aliases ...string) {
 	for _, alias := range aliases {
 		value, has := args[alias]

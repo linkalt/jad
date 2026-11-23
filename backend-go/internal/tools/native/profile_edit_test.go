@@ -415,11 +415,14 @@ func TestBuildCatalogLoadsProfileEditFromTheSampleManifest(t *testing.T) {
 	if out != "{}\n"+`{"changed":false,"revision":""}` || len(actions.calls) != 1 || !strings.HasPrefix(actions.calls[0], "edit demo dev/coder r") {
 		t.Fatalf("an eager call = %s, calls %v", out, actions.calls)
 	}
-	// A missing if_match and an argument the schema does not know are refused before the tool runs.
-	for _, bad := range []string{`{"set":{"name":"x"}}`, `{"if_match":"r","contents":{}}`, `{"if_match":"r","action":"edit"}`} {
-		if out := executeAsV2(t, catalog, "profile_edit", bad, tools.ExecutionContext{SessionKey: listCaller}); v2HeadOf(t, out)["error"] != "validation_failed" || len(actions.calls) != 1 {
-			t.Fatalf("%s = %s, calls %v", bad, out, actions.calls)
-		}
+	// A missing if_match is refused before the tool runs.
+	if out := executeAsV2(t, catalog, "profile_edit", `{"set":{"name":"x"}}`, tools.ExecutionContext{SessionKey: listCaller}); v2HeadOf(t, out)["error"] != "validation_failed" || len(actions.calls) != 1 {
+		t.Fatalf("a call without if_match = %s, calls %v", out, actions.calls)
+	}
+	// An argument the schema does not know is ignored and named; the tool still runs.
+	extra := `{"if_match":"r","set":{"name":"x"},"contents":{}}`
+	if out := executeAsV2(t, catalog, "profile_edit", extra, tools.ExecutionContext{SessionKey: listCaller}); !strings.HasPrefix(out, `{"ignored":["contents"]}`+"\n") || len(actions.calls) != 2 {
+		t.Fatalf("%s = %s, calls %v", extra, out, actions.calls)
 	}
 }
 
