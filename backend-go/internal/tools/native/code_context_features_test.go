@@ -220,3 +220,75 @@ func TestCodeContextRemovedFieldsAreIgnored(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeContextPriorityBoundsAndOrdering(t *testing.T) {
+	f := newCodeContextFixture(t, func(settings *sessionfs.NativeCodeContextSettings) { settings.MaxOutputBytes = 300 })
+	f.write("a.go", numbered("a", 3))
+	f.write("b.go", numbered("long line b ", 40))
+	f.write("c.go", numbered("c", 3))
+	for _, item := range []string{
+		`{"path":"c.go","start":1,"end":3,"description":"deep","priority":1000}`,
+		`{"path":"b.go","start":1,"end":40,"description":"mid","priority":500}`,
+		`{"path":"a.go","start":1,"end":3,"description":"near","priority":1}`,
+	} {
+		f.call(`{"action":"read","task":"T-P","items":[` + item + `]}`)
+	}
+	// A read without priority keeps the default of 6; 1001 and 0 are refused.
+	f.call(`{"action":"read","task":"T-P","items":[{"path":"a.go","start":2,"end":3,"description":"dflt"}]}`)
+	got := f.call(`{"action":"list","task":"T-P"}`)
+	for _, want := range []string{"#3 p1 a.go:1-3", "#4 p6 a.go:2-3", "#2 p500 b.go:1-40", "#1 p1000 c.go:1-3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("list lacks %q:\n%s", want, got)
+		}
+	}
+	for _, bad := range []string{"0", "1001"} {
+		if code := ccCode(t, f.call(`{"action":"read","task":"T-P","items":[{"path":"a.go","start":1,"end":1,"description":"x","priority":`+bad+`}]}`)); code != "invalid_priority" {
+			t.Errorf("priority %s code = %s", bad, code)
+		}
+	}
+	got = f.call(`{"action":"get","task":"T-P"}`)
+	if !strings.Contains(got, "=== a.go lines 1-3 ===") || !strings.Contains(got, "=== left out (max_output_bytes) ===\n#2 p500 b.go:1-40\n#1 p1000 c.go:1-3\n") {
+		t.Errorf("get with high priorities:\n%s", got)
+	}
+}
+
+func TestCodeContextListFiltersByPriority(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+	f.write("http1.go", numbered("h", 10))
+	f.write("glob.go", numbered("g", 10))
+	f.call(`{"action":"read","task":"T-PF","items":[
+		{"path":"glob.go","start":1,"end":2,"priority":1,"description":"one"},
+		{"path":"glob.go","start":3,"end":4,"priority":2,"description":"two"},
+		{"path":"glob.go","start":5,"end":6,"priority":10,"description":"ten"},
+		{"path":"glob.go","start":7,"end":8,"priority":1000,"description":"thousand"},
+		{"path":"http1.go","start":1,"end":2,"description":"step1 default"}]}`)
+	const (
+		p1    = "#1 p1 glob.go:1-2  one\n"
+		p2    = "#2 p2 glob.go:3-4  two\n"
+		p10   = "#3 p10 glob.go:5-6  ten\n"
+		p1000 = "#4 p1000 glob.go:7-8  thousand\n"
+		p6    = "#5 p6 http1.go:1-2  step1 default\n"
+	)
+	for arguments, want := range map[string]string{
+		`{"action":"list","task":"T-PF","filters":["p1"]}`:             p1,
+		`{"action":"list","task":"T-PF","filters":[" P2 "]}`:           p2,
+		`{"action":"list","task":"T-PF","filters":["p1000"]}`:          p1000,
+		`{"action":"list","task":"T-PF","filters":["p6"]}`:             p6,
+		`{"action":"list","task":"T-PF","filters":["p1","glob"]}`:      p1,
+		`{"action":"list","task":"T-PF","filters":["p1","http1"]}`:     "",
+		`{"action":"list","task":"T-PF","filters":["p1","p2"]}`:        "",
+		`{"action":"list","task":"T-PF","filters":["p01"]}`:            "",
+		`{"action":"list","task":"T-PF","filters":["p?"]}`:             p1 + p2 + p6,
+		`{"action":"list","task":"T-PF","filters":["p1*"]}`:            p1 + p10 + p1000,
+		`{"action":"list","task":"T-PF","filters":["p*"]}`:             p1 + p2 + p6 + p10 + p1000,
+		`{"action":"list","task":"T-PF","filters":["1"]}`:              p6,
+		`{"action":"list","task":"T-PF","filters":["http1"]}`:          p6,
+		`{"action":"list","task":"T-PF","ids":[1,3],"filters":["p1"]}`: p1,
+		`{"action":"list","task":"T-PF","ids":[2,9],"filters":["p1"]}`: "no entry 9\n",
+	} {
+		got := f.call(arguments)
+		if got != ccV2(1, want) {
+			t.Errorf("%s answered:\n%s\nwant body:\n%s", arguments, got, want)
+		}
+	}
+}

@@ -59,7 +59,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Keep entries (or tasks, with no action/task) matching every filter; * ? wildcards, else substring."
+            "description": "Keep entries (or tasks) matching every filter (path, description, priority like p1); * ? wildcards, else substring."
           },
           "items": {
             "type": "array",
@@ -96,8 +96,8 @@
                 "priority": {
                   "type": "integer",
                   "minimum": 1,
-                  "maximum": 6,
-                  "description": "1 target, 2 callers/callees, 3 interfaces, 4 data, 5 tests, 6 other. get leaves out high numbers first."
+                  "maximum": 1000,
+                  "description": "1-1000 (default 6); lower is higher priority / closer connection depth. get leaves out high numbers first."
                 }
               }
             }

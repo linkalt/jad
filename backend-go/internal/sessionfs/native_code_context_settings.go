@@ -24,9 +24,11 @@ const (
 	// secondary, until the caller ranks it.
 	defaultNativeCodeContextDefaultPriority int64 = 6
 	defaultNativeCodeContextMaxScanTasks    int64 = 200
-	maxNativeCodeContextMaxScanTasks        int64 = 10_000
-	defaultNativeCodeContextMaxBatchItems   int64 = 50
-	maxNativeCodeContextMaxBatchItems       int64 = 1_000
+	// maxNativeCodeContextPriority bounds default_priority; priority is a connection depth up to 1000.
+	maxNativeCodeContextPriority          int64 = 1000
+	maxNativeCodeContextMaxScanTasks      int64 = 10_000
+	defaultNativeCodeContextMaxBatchItems int64 = 50
+	maxNativeCodeContextMaxBatchItems     int64 = 1_000
 )
 
 var nativeCodeContextKeys = []string{"storage_dir", "paths", "max_entries", "max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_list_bytes", "max_storage_bytes", "relocate", "default_priority", "max_scan_tasks", "max_batch_items"}
@@ -111,7 +113,7 @@ func normalizeNativeCodeContextSettings(setting map[string]json.RawMessage, glob
 		{"max_output_bytes", &settings.MaxOutputBytes, defaultNativeCodeContextMaxOutputBytes, 1, maxNativeToolBytes},
 		{"max_list_bytes", &settings.MaxListBytes, defaultNativeCodeContextMaxListBytes, 1, maxNativeToolBytes},
 		{"max_storage_bytes", &settings.MaxStorageBytes, defaultNativeCodeContextMaxStorageBytes, 1, maxNativeToolBytes},
-		{"default_priority", &settings.DefaultPriority, defaultNativeCodeContextDefaultPriority, 1, 6},
+		{"default_priority", &settings.DefaultPriority, defaultNativeCodeContextDefaultPriority, 1, maxNativeCodeContextPriority},
 		{"max_scan_tasks", &settings.MaxScanTasks, defaultNativeCodeContextMaxScanTasks, 1, maxNativeCodeContextMaxScanTasks},
 		{"max_batch_items", &settings.MaxBatchItems, defaultNativeCodeContextMaxBatchItems, 1, maxNativeCodeContextMaxBatchItems},
 	} {

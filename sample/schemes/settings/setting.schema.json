@@ -1615,7 +1615,7 @@
                 "max_list_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 16384, "description": "Most bytes one task list prints with descriptions; once the next entry would pass it, that entry and later ones print as header lines only."},
                 "max_storage_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 1048576, "description": "Largest task file; a write that would exceed it is refused."},
                 "relocate": {"type": "boolean", "default": true, "description": "Move a range whose saved bytes are no longer at its lines but occur exactly once elsewhere in the file (as many lines, the same length and SHA-256) to where they are now, and save the move. Off: such a range is stale."},
-                "default_priority": {"type": "integer", "minimum": 1, "maximum": 6, "default": 6, "description": "Priority of a range saved by read without one."},
+                "default_priority": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 6, "description": "Priority of a range saved by read without one."},
                 "max_scan_tasks": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 200, "description": "Most tasks a call without a task lists, most recently written first."},
                 "max_batch_items": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Most items one read or update call may hold; they are saved in one write."}
               },

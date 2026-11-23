@@ -22,6 +22,12 @@ import (
 
 const codeContextToolID = "native.code_context"
 
+// The priority of an entry is a connection depth, 1 (closest) to 1000.
+const (
+	codeContextMinPriority int64 = 1
+	codeContextMaxPriority int64 = 1000
+)
+
 var codeContextInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
@@ -29,14 +35,14 @@ var codeContextInputSchema = json.RawMessage(`{
     "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023; required; no parameters lists tasks."},
     "task_description":{"type":"string","minLength":1,"description":"read, update: what the task is about."},
     "ids":{"type":["integer","string","array"],"minimum":1,"pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$","minItems":1,"items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"description":"update, drop, get, list: entry id(s) or ranges such as \"1-20\"; get and list without ids cover all."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"Keep entries (or tasks, with no action/task) matching every filter; * ? wildcards, else substring."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"Keep entries (or tasks) matching every filter (path, description, priority like p1); * ? wildcards, else substring."},
     "items":{"type":"array","minItems":1,"description":"read, update: one object per range; an item that fails does not fail the others.","items":{"type":"object","properties":{
       "id":{"type":"integer","minimum":1,"description":"update: entry id."},
       "path":{"type":"string","minLength":1,"description":"File, relative to cwd."},
       "start":{"type":"integer","minimum":1,"description":"First line, 1-based."},
       "end":{"type":"integer","minimum":1,"description":"Last line, inclusive."},
       "description":{"type":"string","minLength":1,"description":"What the code does and why it matters for the task; no line numbers."},
-      "priority":{"type":"integer","minimum":1,"maximum":6,"description":"1 target, 2 callers/callees, 3 interfaces, 4 data, 5 tests, 6 other. get leaves out high numbers first."}
+      "priority":{"type":"integer","minimum":1,"maximum":1000,"description":"1-1000 (default 6); lower is higher priority / closer connection depth. get leaves out high numbers first."}
     }}}
   },
   "additionalProperties":false,
@@ -441,7 +447,7 @@ func parseCodeContextItem(raw any, base codeContextCall) codeContextCall {
 			fail("invalid_description", "description must be a string")
 		}
 	}
-	if value := integer("priority", 1, 6, "invalid_priority", "priority must be 1 to 6"); value > 0 {
+	if value := integer("priority", codeContextMinPriority, codeContextMaxPriority, "invalid_priority", "priority must be 1 to 1000"); value > 0 {
 		item.priority, item.has["priority"] = value, true
 	}
 	return item
@@ -572,11 +578,11 @@ func validateCodeContextItem(call codeContextCall, settings sessionfs.NativeCode
 			summary: fmt.Sprintf("description is empty or longer than %d characters", settings.MaxDescriptionChars),
 		}
 	}
-	if call.has["priority"] && (call.priority < 1 || call.priority > 6) {
+	if call.has["priority"] && (call.priority < codeContextMinPriority || call.priority > codeContextMaxPriority) {
 		return &codeContextItemError{
 			status:  tools.StatusInvalidInput,
 			code:    "invalid_priority",
-			summary: "priority must be 1 to 6",
+			summary: "priority must be 1 to 1000",
 		}
 	}
 	return nil

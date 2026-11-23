@@ -88,7 +88,7 @@ func TestNormalizeNativeCodeContextSettingsRejectsInvalidValues(t *testing.T) {
 		`{"paths":"everywhere"}`,
 		`{"relocate":"yes"}`,
 		`{"default_priority":0}`,
-		`{"default_priority":7}`,
+		`{"default_priority":1001}`,
 		`{"max_deliveries":3}`,
 		`{"max_find_results":4}`, // removed with the find action
 		`{"max_scan_tasks":0}`,

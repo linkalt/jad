@@ -289,7 +289,7 @@ func TestCodeContextDropClearAndRefusals(t *testing.T) {
 	f.write("bin.dat", "a\x00b\n")
 	for arguments, want := range map[string]string{
 		`{"action":"read","task":"../x","items":[{"path":"d.go","start":1,"end":2,"description":"d","priority":1}]}`:     "validation_failed",
-		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1,"end":2,"description":"d","priority":7}]}`:      "invalid_priority",
+		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1,"end":2,"description":"d","priority":1001}]}`:   "invalid_priority",
 		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":9,"end":11,"description":"d","priority":1}]}`:     "range_outside_file",
 		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":5,"end":4,"description":"d","priority":1}]}`:      "invalid_range",
 		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1,"end":6,"description":"d","priority":1}]}`:      "range_too_long",

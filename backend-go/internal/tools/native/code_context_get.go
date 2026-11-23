@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"jad/backend-go/internal/tools"
@@ -94,7 +95,7 @@ func codeContextList(call codeContextCall, reader codeContextReader, store codeC
 	selected, missing := selectCodeContextEntries(document, call)
 	if len(call.filters) > 0 {
 		selected = slices.DeleteFunc(selected, func(entry codeContextEntry) bool {
-			return !toolSmithMatchesFilters(toolSmithListEntry{name: entry.Path, description: entry.Description}, call.filters)
+			return !codeContextMatchesFilters(entry, call.filters)
 		})
 	}
 	checked := checkCodeContextTask(call.task, reader, store, by, document, selected)
@@ -365,4 +366,40 @@ func writeCodeContextCode(output *strings.Builder, content []byte, token string)
 		output.WriteString("\n")
 	}
 	fmt.Fprintf(output, "--- end code %s ---\n", token)
+}
+
+// parseCodeContextPriorityFilter reads a canonical priority token p<N> (N from 1, no leading zero).
+func parseCodeContextPriorityFilter(text string) (int64, bool) {
+	if len(text) < 2 || text[0] != 'p' || text[1] < '1' || text[1] > '9' {
+		return 0, false
+	}
+	for index := 2; index < len(text); index++ {
+		if text[index] < '0' || text[index] > '9' {
+			return 0, false
+		}
+	}
+	number, err := strconv.ParseInt(text[1:], 10, 64)
+	return number, err == nil
+}
+
+// codeContextMatchesFilters is true when every filter holds. A priority token (p1) matches only
+// that priority; a wildcard also matches the priority tag; any other filter matches the path or
+// the description.
+func codeContextMatchesFilters(entry codeContextEntry, filters []toolSmithFilter) bool {
+	path, description := strings.ToLower(entry.Path), strings.ToLower(entry.Description)
+	tag := "p" + strconv.FormatInt(entry.Priority, 10)
+	for _, filter := range filters {
+		if !filter.wildcard {
+			if number, ok := parseCodeContextPriorityFilter(filter.text); ok {
+				if entry.Priority != number {
+					return false
+				}
+				continue
+			}
+		}
+		if !filter.matches(path) && !filter.matches(description) && !(filter.wildcard && filter.matches(tag)) {
+			return false
+		}
+	}
+	return true
 }

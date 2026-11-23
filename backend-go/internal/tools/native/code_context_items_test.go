@@ -33,15 +33,15 @@ func TestCodeContextItemErrorsFailAlone(t *testing.T) {
 		{`{"path":"e.go","start":1,"end":2,"description":5}`, "invalid_description"},
 		{`{"path":"e.go","start":1,"end":2,"description":"   "}`, "invalid_description"},
 		{`{"path":"e.go","start":1,"end":2,"description":"` + strings.Repeat("x", 401) + `"}`, "invalid_description"},
-		{`{"path":"e.go","start":1,"end":2,"priority":7}`, "invalid_priority"},
+		{`{"path":"e.go","start":1,"end":2,"priority":1001}`, "invalid_priority"},
 		{`{"path":"e.go","start":1,"end":2,"priority":0}`, "invalid_priority"},
 		{`{"path":"e.go","start":1,"end":2,"priority":"high"}`, "invalid_priority"},
 		{`{"path":"e.go","start":1,"end":2,"priority":2.5}`, "invalid_priority"},
 		{`{"path":"e.go","start":1,"end":2,"priority":{}}`, "invalid_priority"},
 		// Several faults on one item: the first in the order path, start, end, description, priority.
-		{`{"path":3,"start":"x","priority":9}`, "invalid_field"},
-		{`{"path":"e.go","start":"x","description":5,"priority":9}`, "invalid_range"},
-		{`{"path":"e.go","start":1,"end":2,"description":5,"priority":9}`, "invalid_description"},
+		{`{"path":3,"start":"x","priority":1001}`, "invalid_field"},
+		{`{"path":"e.go","start":"x","description":5,"priority":1001}`, "invalid_range"},
+		{`{"path":"e.go","start":1,"end":2,"description":5,"priority":1001}`, "invalid_description"},
 		// What the data refuses.
 		{`{"path":"e.go","start":1}`, "missing_fields"},
 		{`{"start":1,"end":2}`, "missing_fields"},
@@ -109,7 +109,7 @@ func TestCodeContextUpdateItemErrorsFailAlone(t *testing.T) {
 	got := f.call(`{"action":"update","task":"T-62","items":[
 		{"id":1,"description":"one, described"},
 		{"id":"zz","description":"x"},
-		{"id":1,"priority":9},
+		{"id":1,"priority":1001},
 		{"id":2,"start":0},
 		{"id":0},
 		"x",
@@ -119,7 +119,7 @@ func TestCodeContextUpdateItemErrorsFailAlone(t *testing.T) {
 		{"id":2,"priority":1}]}`)
 	want := ccV2(2, "saved: #1 failed failed failed failed failed failed failed failed #2\n"+
 		"item 2 failed (invalid_id): id must be a whole number from 1\n"+
-		"item 3 failed (invalid_priority): priority must be 1 to 6\n"+
+		"item 3 failed (invalid_priority): priority must be 1 to 1000\n"+
 		"item 4 failed (invalid_range): start must be a whole number from 1\n"+
 		"item 5 failed (invalid_id): id must be a whole number from 1\n"+
 		"item 6 failed (invalid_item): item must be a JSON object\n"+

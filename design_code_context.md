@@ -43,7 +43,7 @@ A command returns only code: never a match list, symbol table or summary. A grep
 
 The description says what the code does, its inputs, outputs and constraints, and why it matters for this task. It is written for a reader who will not open the file. It describes behavior, not line numbers, so it is still true after the range moves.
 
-Priority is a number from 1 to 6, and `get` leaves out the highest numbers first:
+Priority is a number from 1 to 1000 (default 6), a connection depth: lower is closer, and `get` leaves out the highest numbers first. The usual scale:
 
 1. target
 2. callers and callees
@@ -65,7 +65,7 @@ code_context({action: "get", task: "T-023", ids: [4, 7]})
 code_context({action: "get", task: "T-023", ids: ["1-20"]})       // entries 1 to 20; ids and ranges mix: [3, "10-20"]
 code_context({action: "list", task: "T-023"})                // one line per entry, no code, with stale and moved notes
 code_context({action: "list", task: "T-023", ids: ["21-40"]})     // a part of the entries
-code_context({action: "list", task: "T-023", filters: ["glob", "cap"]})  // entries whose path or description has every filter
+code_context({action: "list", task: "T-023", filters: ["glob", "cap"]})  // entries whose path, description or priority (p1; p? and p1* are wildcards) has every filter
 code_context({action: "update", task: "T-023", ids: 1})     // re-reads entry 1 (a single id)
 code_context({action: "update", task: "T-023", items: [{id: 1, description: "..."}, {id: 3, start: 40, end: 52}]})  // id kept; omitted fields kept
 code_context({action: "drop", task: "T-023", ids: [2]})
@@ -137,7 +137,7 @@ A reverted file makes its entries current again. Only the profile that changed t
 | `max_list_bytes` | 16384 | descriptions of one task `list` (past it, remaining entries print as header lines only) |
 | `max_storage_bytes` | 1 MiB | largest task file |
 | `relocate` | true | move a range to the single place its saved bytes are now |
-| `default_priority` | 6 | priority of a range `read` saves without one |
+| `default_priority` | 6 | priority (1 to 1000) of a range `read` saves without one |
 | `max_scan_tasks` | 200 | tasks a call without `action` and `task` lists, most recent first |
 | `max_batch_items` | 50 | items one `read` or `update` may hold |
 
