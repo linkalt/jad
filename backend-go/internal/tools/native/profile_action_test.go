@@ -17,7 +17,7 @@ import (
 var sampleExtensionProfileActionManifest = filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "profile_action.json")
 
 func profileActionTestSettings() sessionfs.ExtensionProfileActionSettings {
-	return sessionfs.ExtensionProfileActionSettings{AllowOtherSessions: true, AllowOtherProfiles: true}
+	return sessionfs.ExtensionProfileActionSettings{}
 }
 
 type profileActionFixture struct {
@@ -130,12 +130,10 @@ func TestProfileActionRefusesEveryOtherPathForm(t *testing.T) {
 		out := f.call(t, `{"action":"compact","path":`+string(encoded)+`}`, tools.ExecutionContext{})
 		requireRefused(t, "path "+path, out, "invalid_path", f.actions.calls)
 	}
-	// The path form is read before the switches: an invalid path is not a denied one.
-	settings := profileActionTestSettings()
-	settings.AllowOtherSessions, settings.AllowOtherProfiles = false, false
-	f = newProfileActionFixture(t, settings)
+	// The path form is read before the target's access: an invalid path is not a denied one.
+	f.list.profiles.denied = map[string]bool{"demo|dev/reviewer": true}
 	out := f.call(t, `{"action":"compact","path":"session:other"}`, tools.ExecutionContext{})
-	requireRefused(t, "invalid path with the switches off", out, "invalid_path", f.actions.calls)
+	requireRefused(t, "invalid path with a denied target", out, "invalid_path", f.actions.calls)
 }
 
 func TestProfileActionNeedsAKnownCaller(t *testing.T) {
@@ -149,50 +147,41 @@ func TestProfileActionNeedsAKnownCaller(t *testing.T) {
 	}
 }
 
-func TestProfileActionOtherSessionAndProfileSwitches(t *testing.T) {
-	settings := profileActionTestSettings()
-	settings.AllowOtherSessions = false
-	f := newProfileActionFixture(t, settings)
-	for _, action := range []string{"compact", "reset"} {
-		out := f.call(t, `{"action":"`+action+`","path":"profile:other/dev/reviewer"}`, tools.ExecutionContext{})
-		if !strings.Contains(out, `"error":"profile_session_denied"`) {
-			t.Fatalf("%s in another session = %s", action, out)
-		}
-		// The caller's own session is not "another": the long form of it, and the short form, pass.
-		for _, path := range []string{"profile:dev/reviewer", "profile:demo/dev/reviewer"} {
+// The tool has no reach switch of its own: another session's or another profile's target is reached
+// like the caller's, and the target's access refuses through the ports (*ProfileDeniedError), which
+// the tool answers profile_denied (forbidden) before or instead of the action.
+func TestProfileActionRendersTheTargetsAccessRefusal(t *testing.T) {
+	for _, path := range []string{"profile:dev/reviewer", "profile:other/dev/reviewer", "profile:demo/dev/reviewer"} {
+		f := newProfileActionFixture(t, profileActionTestSettings())
+		for _, action := range []string{"compact", "reset"} {
 			f.actions.calls = nil
 			if out := f.call(t, `{"action":"`+action+`","path":"`+path+`"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) || len(f.actions.calls) != 1 {
-				t.Fatalf("%s %s with allow_other_sessions off = %s, calls %v", action, path, out, f.actions.calls)
+				t.Fatalf("%s %s with no refusal = %s, calls %v", action, path, out, f.actions.calls)
 			}
 		}
-		f.actions.calls = nil
 	}
-
-	settings = profileActionTestSettings()
-	settings.AllowOtherProfiles = false
-	f = newProfileActionFixture(t, settings)
+	// The profile port refuses: nothing reaches the action port.
+	f := newProfileActionFixture(t, profileActionTestSettings())
+	f.list.profiles.denied = map[string]bool{"other|dev/reviewer": true}
+	for _, action := range []string{"compact", "reset"} {
+		out := f.call(t, `{"action":"`+action+`","path":"profile:other/dev/reviewer"}`, tools.ExecutionContext{})
+		requireRefused(t, action+" refused by the profile port", out, "profile_denied", f.actions.calls)
+	}
+	// The action port refuses (the host checks again at the action): the same answer, not profile_*_failed.
+	f = newProfileActionFixture(t, profileActionTestSettings())
+	f.actions.failErr = &ProfileDeniedError{By: "session", Action: "reset"}
 	for _, action := range []string{"compact", "reset"} {
 		out := f.call(t, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
-		if !strings.Contains(out, `"error":"profile_profile_denied"`) {
-			t.Fatalf("%s of another profile = %s", action, out)
+		if !strings.Contains(out, `"error":"profile_denied"`) || strings.Contains(out, "_failed") {
+			t.Fatalf("%s refused by the action port = %s", action, out)
 		}
 	}
-	if len(f.actions.calls) != 0 {
-		t.Fatalf("a denied action reached the port: %v", f.actions.calls)
-	}
-
-	// Both off: the session switch answers first.
-	settings.AllowOtherSessions = false
-	f = newProfileActionFixture(t, settings)
-	out := f.call(t, `{"action":"reset","path":"profile:other/dev/reviewer"}`, tools.ExecutionContext{})
-	requireRefused(t, "both switches off", out, "profile_session_denied", f.actions.calls)
 }
 
-// A profile may not act on itself, in either path form; the switches do not decide a self target,
-// and self is refused before the read policy and the port.
+// A profile may not act on itself, in either path form; self is refused before the read policy and
+// the port.
 func TestProfileActionSelfIsRefused(t *testing.T) {
 	settings := profileActionTestSettings()
-	settings.AllowOtherSessions, settings.AllowOtherProfiles = false, false
 	f := newProfileActionFixture(t, settings)
 	for _, action := range []string{"compact", "reset"} {
 		for _, path := range []string{"profile:dev/coder", "profile:demo/dev/coder"} {
@@ -334,7 +323,7 @@ func extensionProfileActionConfig(t *testing.T, lazy []string) sessionfs.Session
 	t.Helper()
 	config := extensionProfileConfig(t, lazy)
 	config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, sampleExtensionProfileActionManifest)
-	config.ExtensionProfileAction = &sessionfs.ExtensionProfileActionSettings{AllowOtherSessions: true, AllowOtherProfiles: true}
+	config.ExtensionProfileAction = &sessionfs.ExtensionProfileActionSettings{}
 	return config
 }
 

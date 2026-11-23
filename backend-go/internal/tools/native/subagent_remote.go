@@ -54,7 +54,8 @@ func (d *remoteSubagentDriver) Detail(id string, maxBytes int) string {
 	return text
 }
 
-// remoteAgentSettings is what the subagent tool knows about remotes.
+// remoteAgentSettings is what the subagent tool knows about remotes: the bindings the session has a
+// key for and remote.access leaves open.
 type remoteAgentSettings struct {
 	names     []string
 	directory *remote.Directory
@@ -117,7 +118,7 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 	}
 	if len(s.remotes.names) == 0 || s.remotes.directory == nil {
 		return tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "remote_unavailable",
-			"This session does not enable remote agents (tools.native.subagent.remotes; in the workspace layout each binding also needs a key in remote_keys)"), nil
+			"This session has no remote server to start agents on: "+noRemoteHint), nil
 	}
 	if !s.remotes.allowed(name) {
 		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "unknown_remote",

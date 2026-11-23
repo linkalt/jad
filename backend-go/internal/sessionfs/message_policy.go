@@ -175,14 +175,14 @@ func remoteForm(key, ownWorkspace string) string {
 	return ""
 }
 
-// MessageRefusal is the rule that refuses a profile_message call: who owns it (BySource: caller,
-// global or workspace:<id>) and the action that was refused. Neither names a path or a rule.
+// MessageRefusal is the rule that refuses a profile_message call: who owns it (BySource: global
+// or workspace:<id>) and the action that was refused. Neither names a path or a rule.
 type MessageRefusal struct {
 	By     string
 	Action string
 }
 
-// MessagePolicy is what refuses a call besides the caller's own toolset: the global rules and
+// MessagePolicy is what refuses a call besides the target's access: the global rules and
 // the rules of each workspace the call touches.
 type MessagePolicy struct {
 	Global []MessageRule
@@ -239,31 +239,24 @@ func PolicyOf(caller, target *Layout, callerID, targetID string) MessagePolicy {
 	return policy
 }
 
-// DeniesMessage reports whether a call from from to to is refused as a whole by the caller's
-// own toolset rules, the global rules or the caller workspace's rules. The tool uses it to leave
-// the profiles of its own session that it could never message out of its description.
+// DeniesMessage reports whether a call from from to to is refused as a whole by the global rules
+// or the caller workspace's rules. The tool uses it to leave the profiles of its own session that
+// it could never message out of its description.
 func (s NativeProfileMessageSettings) DeniesMessage(from, to string) bool {
-	return matchesAny(s.Deny, "", to, MessageActionMessage) || matchesAny(s.GlobalDeny, from, to, MessageActionMessage) || matchesAny(s.WorkspaceDeny, from, to, MessageActionMessage)
-}
-
-// DeniedBy is the refusal of the caller's own toolset rules for a call that asks for actions
-// (message first), or nil. The toolset's rules have no from: they are about what its profiles send.
-func (s NativeProfileMessageSettings) DeniedBy(to string, actions []string) *MessageRefusal {
-	for _, action := range actions {
-		if matchesAny(s.Deny, "", to, action) {
-			return &MessageRefusal{By: "caller", Action: action}
-		}
-	}
-	return nil
+	return matchesAny(s.GlobalDeny, from, to, MessageActionMessage) || matchesAny(s.WorkspaceDeny, from, to, MessageActionMessage)
 }
 
 // ShownTargets are the profiles of the caller's own session, other than the caller, that the
-// tool description lists: those no rule refuses as a whole. A refused profile is still
-// addressable (the call is answered profile_denied), it is only not advertised.
+// tool description lists: those no rule refuses as a whole and whose access admits a peer of
+// the session. A refused profile is still addressable (the call is answered profile_denied), it
+// is only not advertised.
 func (s NativeProfileMessageSettings) ShownTargets(targets []string) []string {
 	from := MessageRef{Workspace: s.Caller.Workspace, Session: s.Caller.Session, Profile: s.Caller.Profile}.Canonical()
 	shown := make([]string, 0, len(targets))
 	for _, id := range targets {
+		if s.AccessDeniedTargets[id] {
+			continue
+		}
 		if !s.DeniesMessage(from, MessageRef{Workspace: s.Caller.Workspace, Session: s.Caller.Session, Profile: id}.Canonical()) {
 			shown = append(shown, id)
 		}

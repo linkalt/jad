@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
@@ -297,33 +296,5 @@ func TestExtensionTranscriptNeedsItsDefinition(t *testing.T) {
 	}
 	if catalog := buildExtensionTranscriptCatalog(t, extensionTranscriptFixture(t, nil), nil); !catalog.Has("transcript") || !catalog.Has("transcripts") {
 		t.Fatal("with the sample definitions the extension forms are not built")
-	}
-}
-
-// N63: the late extension blocks name their own section in a remote-directory error.
-func TestExtensionTranscriptRemoteErrorsNameTheExtensionSection(t *testing.T) {
-	hub := remote.NewHub(nil)
-	t.Cleanup(hub.Close)
-	for _, form := range []string{"transcript", "transcripts"} {
-		config := extensionTranscriptFixture(t, nil)
-		config.ExtensionTranscript.Remotes, config.ExtensionTranscripts.Remotes = []string{"nowhere"}, []string{"nowhere"}
-		config.ExtensionTranscript.AllowRemote, config.ExtensionTranscripts.AllowRemote = true, true
-		if form == "transcript" {
-			config.ExtensionTranscripts = nil
-		} else {
-			config.ExtensionTranscript = nil
-		}
-		section, other := "extension", "tools.native."
-		check := func(deps CatalogDeps, want string) {
-			t.Helper()
-			_, err := BuildCatalogWith(config, deps)
-			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), other) {
-				t.Fatalf("%s %s: err %v, want %q and no %q", section, form, err, want, other)
-			}
-		}
-		// Without a messenger that reaches remotes, and with one whose folder has no such remote.
-		check(CatalogDeps{Launcher: &fakeLauncher{}}, "tools."+section+"."+form+".remotes needs a catalog-layout session with a remotes folder")
-		config.RemotesDir = t.TempDir()
-		check(CatalogDeps{Launcher: &fakeLauncher{}, Messenger: remoteMessenger{controlMessenger: &controlMessenger{}, hub: hub}}, "tools."+section+"."+form+`.remotes names remote "nowhere"`)
 	}
 }

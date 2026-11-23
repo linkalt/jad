@@ -84,10 +84,10 @@ func (t *profileActionTool) failQuiet(status tools.Status, code, summary string,
 	return res
 }
 
-// execute runs the gates in order: a sub-agent (always refused), plan mode, the path form, the other
-// session and other profile switches, the caller's own profile, the read policy on the target's
-// transcript, and the port. The result names the profile by its canonical path, whatever form the
-// input used.
+// execute runs the gates in order: a sub-agent (always refused), plan mode, the path form, the
+// caller's own profile, the read policy on the target's transcript, and the port, whose answer
+// *ProfileDeniedError is the target's access refusing the caller. The result names the profile by
+// its canonical path, whatever form the input used.
 func (t *profileActionTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
 	action, path := stringArgument(arguments, "action"), stringArgument(arguments, "path")
 	if execution.AgentDepth > 0 {
@@ -111,17 +111,14 @@ func (t *profileActionTool) execute(ctx context.Context, arguments map[string]an
 	if session == "" {
 		session = callerSession
 	}
-	if session != callerSession && !t.settings.AllowOtherSessions {
-		return t.failQuiet(tools.StatusForbidden, "profile_session_denied", "Another session: tools.extension.profile_action.allow_other_sessions is false")
-	}
-	if profile != callerProfile && !t.settings.AllowOtherProfiles {
-		return t.failQuiet(tools.StatusForbidden, "profile_profile_denied", "Another profile: tools.extension.profile_action.allow_other_profiles is false")
-	}
 	if session == callerSession && profile == callerProfile {
 		return t.fail(tools.StatusInvalidInput, "profile_self", "A profile may not "+action+" itself from inside its own run: name another profile, or call "+action+" outside a run")
 	}
 	if t.profiles != nil {
 		target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
+		if denied := profileDenied(err); denied != nil {
+			return t.failQuiet(tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied))
+		}
 		if err == nil && logicalTranscriptDenied(t.settings.Policy, target.Files.Messages, execution) {
 			return t.failQuiet(tools.StatusForbidden, "profile_denied", "This profile's transcript is not readable by this tool: session_files.paths denies it")
 		}
@@ -133,11 +130,17 @@ func (t *profileActionTool) execute(ctx context.Context, arguments map[string]an
 	switch action {
 	case "compact":
 		if err := t.actions.CompactProfile(ctx, execution.SessionKey, session, profile); err != nil {
+			if denied := profileDenied(err); denied != nil {
+				return t.failQuiet(tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied))
+			}
 			return t.fail(tools.StatusError, "profile_compact_failed", err.Error())
 		}
 		return t.done(canonical)
 	case "reset":
 		if err := t.actions.ResetProfile(ctx, execution.SessionKey, session, profile); err != nil {
+			if denied := profileDenied(err); denied != nil {
+				return t.failQuiet(tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied))
+			}
 			return t.fail(tools.StatusError, "profile_reset_failed", err.Error())
 		}
 		return t.done(canonical)

@@ -151,12 +151,9 @@ func (t *transcriptsTool) fileDenied(path string, execution tools.ExecutionConte
 
 func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsRequest, execution tools.ExecutionContext) (transcriptsListing, tools.Result, bool) {
 	callerSession, _, _ := strings.Cut(execution.SessionKey, "\x00")
-	var names []string
-	if t.sessions != nil && t.settings.AllowOtherSessions {
+	names := []string{callerSession}
+	if t.sessions != nil {
 		names = t.sessions.Sessions(ctx, execution.SessionKey)
-	}
-	if !t.settings.AllowOtherSessions || t.sessions == nil {
-		names = []string{callerSession}
 	}
 	listing := transcriptsListing{what: "sessions"}
 	for _, name := range names {
@@ -171,9 +168,6 @@ func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsR
 	}
 	if len(listing.items) > int(t.settings.ScanMaxEntries) {
 		return listing, t.tooMany(execution, len(listing.items)), false
-	}
-	if !t.settings.AllowOtherSessions {
-		listing.notes = append(listing.notes, "only your session: tools.extension.transcripts.allow_other_sessions is false")
 	}
 	return listing, tools.Result{}, true
 }
@@ -253,23 +247,17 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 	case t.profiles != nil:
 		var err error
 		if target, err = t.profiles.Profile(ctx, execution.SessionKey, request.level.session, profile); err != nil {
+			if denied := profileDenied(err); denied != nil {
+				return listing, t.fail(execution, tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied)), false
+			}
 			profiles, sessions := t.profiles.Candidates(ctx, execution.SessionKey, request.level.session)
 			names, query := profiles, profile
 			if profiles == nil {
 				names, query = sessions, request.level.session
-				if !t.settings.AllowOtherSessions {
-					names = nil
-				}
 			}
 			return listing, t.notFound(execution, "no_such_profile", err.Error(), query, names), false
 		}
 		own = target.Session == callerSession && target.Profile == callerProfile
-		if target.Session != callerSession && !t.settings.AllowOtherSessions {
-			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false"), false
-		}
-		if !own && target.Profile != callerProfile && !t.settings.AllowOtherProfiles {
-			return listing, t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false"), false
-		}
 	case own:
 		target = TranscriptTarget{Session: callerSession, Profile: callerProfile, Runs: t.runs}
 	default:
@@ -307,6 +295,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 	if target.SubagentDir != "" {
 		realStorage, _ = filepath.EvalSymlinks(target.SubagentDir)
 	}
+	owners := map[string]bool{}
 	for _, run := range runs {
 		if err := ctx.Err(); err != nil {
 			return listing, t.contextFailure(execution, err), false
@@ -317,7 +306,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 		if request.status != "" && run.state != request.status || !matchesFilters(request.filters, strings.ToLower(run.id), strings.ToLower(run.agent+" "+run.callOf())) {
 			continue
 		}
-		if !t.mayReadRun(run, execution, callerSession) {
+		if !t.mayReadRun(ctx, run, execution, owners) {
 			listing.hidden++
 			continue
 		}
@@ -331,13 +320,27 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 	return listing, tools.Result{}, true
 }
 
-// mayReadRun applies to a listed run the rules transcript applies to reading it.
-func (t *transcriptsTool) mayReadRun(run transcriptsRun, execution tools.ExecutionContext, callerSession string) bool {
+// mayReadRun applies to a listed run the rules transcript applies to reading it: a run another
+// profile of this session started needs allow_children, and the profile that started it must admit
+// the caller (its access), which owners remembers for the call.
+func (t *transcriptsTool) mayReadRun(ctx context.Context, run transcriptsRun, execution tools.ExecutionContext, owners map[string]bool) bool {
 	if run.owner == execution.SessionKey {
 		return true
 	}
-	ownerSession, _, _ := strings.Cut(run.owner, "\x00")
-	return t.settings.AllowChildren && (ownerSession == callerSession || t.settings.AllowOtherSessions)
+	if !t.settings.AllowChildren {
+		return false
+	}
+	if run.owner == "" || t.profiles == nil {
+		return true
+	}
+	allowed, known := owners[run.owner]
+	if !known {
+		ownerSession, ownerProfile, _ := strings.Cut(run.owner, "\x00")
+		_, err := t.profiles.Profile(ctx, execution.SessionKey, ownerSession, ownerProfile)
+		allowed = profileDenied(err) == nil
+		owners[run.owner] = allowed
+	}
+	return allowed
 }
 
 func absentTranscriptSizeKind(state string) transcriptsSizeKind {

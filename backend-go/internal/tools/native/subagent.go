@@ -449,7 +449,7 @@ func newSubagentToolAsync(settings sessionfs.NativeSubagentSettings, parentTools
 }
 
 // newSubagentToolRemotes is newSubagentToolAsync plus the remotes folder the session's
-// tools.native.subagent.remotes names are read from.
+// remote bindings (settings.Remotes, from its remote_keys) are read from.
 func newSubagentToolRemotes(settings sessionfs.NativeSubagentSettings, parentTools []tools.Tool, toolsets map[string]subagentToolset, launcher SubagentLauncher, mcp *SubagentMCP, manager *SubagentManager, host *AsyncHost, remotes *remote.Directory) (tools.Tool, error) {
 	return newSubagentToolDescribed(settings, parentTools, nil, toolsets, launcher, mcp, manager, host, remotes)
 }

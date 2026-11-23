@@ -28,7 +28,7 @@ const (
 
 var nativeTranscriptKeys = []string{
 	"response_max_bytes", "line_max_bytes", "scan_max_bytes",
-	"suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes", "allow_other_sessions", "allow_other_reasoning", "allow_other_profiles", "allow_children", "allow_path", "allow_remote", "remotes", "index_cache_entries",
+	"suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes", "allow_other_reasoning", "allow_children", "allow_path", "index_cache_entries",
 }
 
 // NativeTranscriptSettings holds the limits and switches of the transcript tool
@@ -47,18 +47,16 @@ type NativeTranscriptSettings struct {
 	MaxDetailBytes   int64
 	// IndexCacheEntries is how many transcripts' turn tables are kept between calls, so a call
 	// parses only what was appended since; 0 parses the whole file every call.
-	IndexCacheEntries  int64
-	AllowOtherSessions bool
+	IndexCacheEntries int64
 	// AllowOtherReasoning shows the reasoning of another session in detail mode. Off by default:
 	// reasoning is private planning, so a session reads another session's only when this is set.
 	AllowOtherReasoning bool
-	AllowOtherProfiles  bool
 	AllowChildren       bool
 	AllowPath           bool
-	// AllowRemote lets the tool read transcripts of other JAD servers (remote:<name>/...);
-	// Remotes are the remote entries it may use. Off by default.
-	AllowRemote bool
-	Remotes     []string
+	// Remotes are the remote bindings the tool may read with remote:<name>/...: the session's
+	// remote_keys whose binding is not closed by remote.access. It is not a setting; the catalog
+	// sets it. Which profiles and sessions a reader may reach is the target's access.
+	Remotes []string `json:"-"`
 	// HidePaths leaves file paths out of every result. It is not a key: the remote API sets it.
 	HidePaths bool
 }
@@ -93,11 +91,14 @@ func normalizeTranscriptSection(raw json.RawMessage, section, settingPath string
 		return nil, configError("%s: %s must be an object", settingPath, section)
 	}
 	for _, key := range keys {
+		if err := rejectRemovedReachKey(settingPath, section, key); err != nil {
+			return nil, err
+		}
 		if !containsString(nativeTranscriptKeys, key) {
 			return nil, unsupportedToolKey(settingPath+": "+section, key, nativeTranscriptKeys, "")
 		}
 	}
-	settings := &NativeTranscriptSettings{Policy: readPolicy, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true}
+	settings := &NativeTranscriptSettings{Policy: readPolicy, AllowChildren: true}
 	for _, field := range []struct {
 		target             *int64
 		name               string
@@ -122,27 +123,15 @@ func normalizeTranscriptSection(raw json.RawMessage, section, settingPath string
 		target *bool
 		name   string
 	}{
-		{&settings.AllowOtherSessions, "allow_other_sessions"},
 		{&settings.AllowOtherReasoning, "allow_other_reasoning"},
-		{&settings.AllowOtherProfiles, "allow_other_profiles"},
 		{&settings.AllowChildren, "allow_children"},
 		{&settings.AllowPath, "allow_path"},
-		{&settings.AllowRemote, "allow_remote"},
 	} {
 		if value, has := fields[field.name]; has && strings.TrimSpace(string(value)) != "null" {
 			if json.Unmarshal(value, field.target) != nil {
 				return nil, configError("%s: %s.%s must be a boolean", settingPath, section, field.name)
 			}
 		}
-	}
-	if settings.Remotes, err = normalizeRemoteNames(fields["remotes"], settingPath, section); err != nil {
-		return nil, err
-	}
-	if settings.AllowRemote && len(settings.Remotes) == 0 {
-		return nil, configError("%s: %s.allow_remote needs remotes: the names of the remote entries to read", settingPath, section)
-	}
-	if !settings.AllowRemote && len(settings.Remotes) > 0 {
-		return nil, configError("%s: %s.remotes is set but allow_remote is not true", settingPath, section)
 	}
 	return settings, nil
 }

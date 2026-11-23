@@ -170,6 +170,19 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 		if layout.Listed {
 			settings.Workspaces = otherThan(layout.MessageWorkspaces, settings.Caller.Workspace)
 		}
+		// Peers whose access refuses the session's other profiles are not advertised.
+		_, profileAccess, err := layout.effectiveAccess(session, sessionPath, judged)
+		if err != nil {
+			return SessionConfig{}, err
+		}
+		for id, access := range profileAccess {
+			if id != entry.ID() && !access.Allows(AccessBoundarySession) {
+				if settings.AccessDeniedTargets == nil {
+					settings.AccessDeniedTargets = map[string]bool{}
+				}
+				settings.AccessDeniedTargets[id] = true
+			}
+		}
 	}
 	if err := built.finishSandbox(&config); err != nil {
 		return SessionConfig{}, err

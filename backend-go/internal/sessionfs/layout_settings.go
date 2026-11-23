@@ -23,23 +23,31 @@ func ReadLayoutProfileInfo(location Location) (ProfileInfo, error) {
 	if err != nil {
 		return ProfileInfo{}, err
 	}
-	// checkAccess ran in readLayoutSession and judgeScope left out a profile whose access is
-	// invalid, so these reads cannot fail; the error is returned all the same.
-	sessionLevel, err := readAccessLevel(session.Access, location.SettingFile()+": "+accessKey)
+	sessionAccess, profileAccess, err := layout.effectiveAccess(session, location.SettingFile(), judged)
 	if err != nil {
 		return ProfileInfo{}, err
 	}
+	return ProfileInfo{ActiveProfile: session.defaultProfile(judged.usable), Profiles: judged.usable.IDs(), SessionAccess: sessionAccess, ProfileAccess: profileAccess}, nil
+}
+
+// effectiveAccess is the access of the session itself and of each usable profile of judged, by ID.
+// checkAccess ran in readLayoutSession and judgeScope left out a profile whose access is invalid,
+// so these reads cannot fail; the error is returned all the same.
+func (l Layout) effectiveAccess(session layoutSessionFile, sessionPath string, judged scopeJudgement) (ResolvedAccess, map[string]ResolvedAccess, error) {
+	sessionLevel, err := readAccessLevel(session.Access, sessionPath+": "+accessKey)
+	if err != nil {
+		return ResolvedAccess{}, nil, err
+	}
 	usable := judged.usable.IDs()
-	info := ProfileInfo{ActiveProfile: session.defaultProfile(judged.usable), Profiles: usable, ProfileAccess: make(map[string]ResolvedAccess, len(usable))}
-	info.SessionAccess = EffectiveAccess(layout.GlobalAccess, layout.Access, sessionLevel, "")
+	profiles := make(map[string]ResolvedAccess, len(usable))
 	for _, id := range usable {
 		profileLevel, err := readAccessLevel(judged.verdicts[id].file.Access, id+": "+accessKey)
 		if err != nil {
-			return ProfileInfo{}, err
+			return ResolvedAccess{}, nil, err
 		}
-		info.ProfileAccess[id] = EffectiveAccess(layout.GlobalAccess, layout.Access, sessionLevel, profileLevel)
+		profiles[id] = EffectiveAccess(l.GlobalAccess, l.Access, sessionLevel, profileLevel)
 	}
-	return info, nil
+	return EffectiveAccess(l.GlobalAccess, l.Access, sessionLevel, ""), profiles, nil
 }
 
 func readLayoutSession(location Location) (layoutSessionFile, error) {

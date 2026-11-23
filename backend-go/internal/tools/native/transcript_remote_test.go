@@ -22,7 +22,7 @@ func readerWithEntry(t *testing.T, profiles string) remoteReader {
 	}
 	hub := remote.NewHub(nil)
 	t.Cleanup(hub.Close)
-	return remoteReader{allow: true, names: []string{"peer"}, directory: hub.Directory(dir)}
+	return remoteReader{names: []string{"peer"}, directory: hub.Directory(dir)}
 }
 
 func TestRemoteSelectorSwitchListAndEntryGlobs(t *testing.T) {
@@ -34,7 +34,7 @@ func TestRemoteSelectorSwitchListAndEntryGlobs(t *testing.T) {
 		t.Fatalf("%+v", failure)
 	}
 	off := r
-	off.allow = false
+	off.names = nil
 	if _, failure := off.selector("transcript", "remote:peer/profile:main/review/a"); failure == nil || failure.code != "remote_disabled" {
 		t.Fatalf("%+v", failure)
 	}
@@ -98,7 +98,7 @@ func TestBindingReaderQualifiesTheSessionAndRewritesTheAnswer(t *testing.T) {
 	}
 	hub := remote.NewHub(nil)
 	defer hub.Close()
-	reader := remoteReader{allow: true, names: []string{"peer"}, directory: hub.Directory(dir).Scoped(remote.Scope{})}
+	reader := remoteReader{names: []string{"peer"}, directory: hub.Directory(dir).Scoped(remote.Scope{})}
 	for _, c := range []struct {
 		tool, reference, want string
 	}{

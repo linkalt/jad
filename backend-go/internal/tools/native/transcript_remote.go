@@ -16,10 +16,9 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// remoteReader is what transcript and transcripts know about remotes: whether the switch is on,
-// the remote entries they may use and the folder those live in.
+// remoteReader is what transcript and transcripts know about remotes: the bindings the session has
+// a key for (and remote.access leaves open) and the folder those live in. The zero value reads none.
 type remoteReader struct {
-	allow     bool
 	names     []string
 	directory *remote.Directory
 }
@@ -107,10 +106,10 @@ func (r remoteReader) selector(tool, reference string) (path string, failure *re
 	return kind + ":" + strings.Join(parts, "/"), nil
 }
 
-// check refuses a remote the switch or the allow-list does not give.
+// check refuses a remote the session has no key for (or remote.access closes).
 func (r remoteReader) check(name string) *remoteFailure {
-	if !r.allow || len(r.names) == 0 || r.directory == nil {
-		return &remoteFailure{status: tools.StatusForbidden, code: "remote_disabled", text: "Reading another JAD server is off: set allow_remote and remotes in this tool's settings"}
+	if len(r.names) == 0 || r.directory == nil {
+		return &remoteFailure{status: tools.StatusForbidden, code: "remote_disabled", text: "This session has no remote server to read: " + noRemoteHint}
 	}
 	if !r.permits(name) {
 		return &remoteFailure{status: tools.StatusInvalidInput, code: "unknown_remote", text: fmt.Sprintf("Remote %s is not available to this tool (available: %s)", name, strings.Join(r.names, ", "))}

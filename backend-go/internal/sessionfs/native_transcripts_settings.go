@@ -14,24 +14,21 @@ const (
 )
 
 var nativeTranscriptsKeys = []string{
-	"max_entries", "scan_max_entries", "timeout_ms", "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes",
+	"max_entries", "scan_max_entries", "timeout_ms", "allow_children",
 }
 
 // NativeTranscriptsSettings holds the limits and switches of the transcripts tool
 // (tools.extension.transcripts). The switches mean what they mean for transcript; the read path
 // policy is the read tool's.
 type NativeTranscriptsSettings struct {
-	Policy             NativePathPolicy
-	MaxEntries         int64
-	ScanMaxEntries     int64
-	TimeoutMs          int64
-	AllowOtherSessions bool
-	AllowOtherProfiles bool
-	AllowChildren      bool
-	// AllowRemote and Remotes: see NativeTranscriptSettings. Listing a remote reads its
-	// profiles and runs through the remote API.
-	AllowRemote bool
-	Remotes     []string
+	Policy         NativePathPolicy
+	MaxEntries     int64
+	ScanMaxEntries int64
+	TimeoutMs      int64
+	AllowChildren  bool
+	// Remotes: see NativeTranscriptSettings. Listing a remote reads its profiles and runs
+	// through the remote API.
+	Remotes []string `json:"-"`
 	// HidePaths leaves file paths out of every line; the remote API sets it.
 	HidePaths bool
 }
@@ -66,11 +63,14 @@ func normalizeTranscriptsSection(raw json.RawMessage, section, settingPath strin
 		return nil, configError("%s: %s must be an object", settingPath, section)
 	}
 	for _, key := range keys {
+		if err := rejectRemovedReachKey(settingPath, section, key); err != nil {
+			return nil, err
+		}
 		if !containsString(nativeTranscriptsKeys, key) {
 			return nil, unsupportedToolKey(settingPath+": "+section, key, nativeTranscriptsKeys, "")
 		}
 	}
-	settings := &NativeTranscriptsSettings{Policy: readPolicy, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true}
+	settings := &NativeTranscriptsSettings{Policy: readPolicy, AllowChildren: true}
 	for _, field := range []struct {
 		target             *int64
 		name               string
@@ -88,25 +88,13 @@ func normalizeTranscriptsSection(raw json.RawMessage, section, settingPath strin
 		target *bool
 		name   string
 	}{
-		{&settings.AllowOtherSessions, "allow_other_sessions"},
-		{&settings.AllowOtherProfiles, "allow_other_profiles"},
 		{&settings.AllowChildren, "allow_children"},
-		{&settings.AllowRemote, "allow_remote"},
 	} {
 		if value, has := fields[field.name]; has && strings.TrimSpace(string(value)) != "null" {
 			if json.Unmarshal(value, field.target) != nil {
 				return nil, configError("%s: %s.%s must be a boolean", settingPath, section, field.name)
 			}
 		}
-	}
-	if settings.Remotes, err = normalizeRemoteNames(fields["remotes"], settingPath, section); err != nil {
-		return nil, err
-	}
-	if settings.AllowRemote && len(settings.Remotes) == 0 {
-		return nil, configError("%s: %s.allow_remote needs remotes: the names of the remote entries to list", settingPath, section)
-	}
-	if !settings.AllowRemote && len(settings.Remotes) > 0 {
-		return nil, configError("%s: %s.remotes is set but allow_remote is not true", settingPath, section)
 	}
 	if settings.MaxEntries > settings.ScanMaxEntries {
 		return nil, configError("%s: %s.max_entries must not exceed scan_max_entries", settingPath, section)

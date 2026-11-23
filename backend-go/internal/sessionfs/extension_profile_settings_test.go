@@ -16,11 +16,11 @@ func TestExtensionProfileSettingsDefaults(t *testing.T) {
 	if info.MaxEntries != 50 || info.ScanMaxEntries != 2000 || info.ResponseMaxBytes != 16384 {
 		t.Errorf("profile_info limits = %+v", info)
 	}
-	if !info.AllowOtherSessions || !info.AllowOtherProfiles || !info.AllowChildren || info.AllowRemote || len(info.Remotes) != 0 || info.HidePaths {
+	if !info.AllowChildren || len(info.Remotes) != 0 || info.HidePaths {
 		t.Errorf("profile_info switches = %+v", info)
 	}
 	action, err := normalizeExtensionProfileActionSettings(extensionTranscriptSection("profile_action", `{}`), "s.json", NativePathPolicy{})
-	if err != nil || action == nil || !action.AllowOtherSessions || !action.AllowOtherProfiles {
+	if err != nil || action == nil {
 		t.Errorf("profile_action = %+v, %v", action, err)
 	}
 	edit, err := normalizeExtensionProfileEditSettings(extensionTranscriptSection("profile_edit", `{}`), "s.json")
@@ -34,7 +34,9 @@ func TestExtensionProfileInfoSettingsBounds(t *testing.T) {
 		name, body string
 		ok         bool
 	}{
-		{"every key", `{"max_entries":5,"scan_max_entries":10,"response_max_bytes":2048,"allow_other_sessions":false,"allow_other_profiles":false,"allow_children":false}`, true},
+		{"every key", `{"max_entries":5,"scan_max_entries":10,"response_max_bytes":2048,"allow_children":false}`, true},
+		{"allow_other_sessions removed", `{"allow_other_sessions":false}`, false},
+		{"allow_remote removed", `{"allow_remote":true}`, false},
 		{"max_entries 500", `{"max_entries":500}`, true},
 		{"max_entries 501", `{"max_entries":501}`, false},
 		{"max_entries 0", `{"max_entries":0}`, false},
@@ -70,14 +72,11 @@ func TestExtensionProfileSettingsRefuseUnknownKeysNamingTheSection(t *testing.T)
 	if err == nil || !strings.Contains(err.Error(), "tools.extension.profile_action.nope") {
 		t.Errorf("profile_action: %v", err)
 	}
-	// profile_action takes the two switches only: the listing keys belong to profile_info.
-	for _, key := range []string{"max_entries", "allow_children", "allow_remote", "remotes", "response_max_bytes"} {
+	// profile_action takes no keys: the listing keys belong to profile_info.
+	for _, key := range []string{"max_entries", "allow_children", "response_max_bytes"} {
 		if _, err := normalizeExtensionProfileActionSettings(extensionTranscriptSection("profile_action", `{"`+key+`":1}`), "s.json", NativePathPolicy{}); err == nil {
 			t.Errorf("profile_action accepted %s", key)
 		}
-	}
-	if _, err := normalizeExtensionProfileActionSettings(extensionTranscriptSection("profile_action", `{"allow_other_sessions":"no"}`), "s.json", NativePathPolicy{}); err == nil {
-		t.Error("profile_action accepted a non-boolean switch")
 	}
 }
 
@@ -94,25 +93,6 @@ func TestExtensionProfileEditTakesNoKeys(t *testing.T) {
 	}
 	if _, err := normalizeExtensionProfileEditSettings(extensionTranscriptSection("profile_edit", `[]`), "s.json"); err == nil {
 		t.Error("profile_edit: an array accepted")
-	}
-}
-
-func TestExtensionProfileInfoRemoteSwitchesNameTheExtensionSection(t *testing.T) {
-	normalize := func(body string) error {
-		_, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", body), "s.json", NativePathPolicy{})
-		return err
-	}
-	if err := normalize(`{"allow_remote":true}`); err == nil || !strings.Contains(err.Error(), "tools.extension.profile_info.allow_remote needs remotes") {
-		t.Errorf("allow_remote without remotes: %v", err)
-	}
-	if err := normalize(`{"remotes":["boxa"]}`); err == nil || !strings.Contains(err.Error(), "tools.extension.profile_info.remotes is set but allow_remote is not true") {
-		t.Errorf("remotes without allow_remote: %v", err)
-	}
-	if err := normalize(`{"allow_remote":true,"remotes":["boxa"]}`); err != nil {
-		t.Errorf("with both: %v", err)
-	}
-	if err := normalize(`{"allow_remote":true,"remotes":["bad name"]}`); err == nil {
-		t.Error("a remote name with a space accepted")
 	}
 }
 
@@ -156,7 +136,7 @@ func TestExtensionProfileLoadsThroughTheSession(t *testing.T) {
 		"native": map[string]any{},
 		"extension": map[string]any{
 			"profile_info":   map[string]any{"max_entries": 7, "response_max_bytes": 4096},
-			"profile_action": map[string]any{"allow_other_sessions": false},
+			"profile_action": map[string]any{},
 			"profile_edit":   map[string]any{},
 		},
 	}})
@@ -164,7 +144,7 @@ func TestExtensionProfileLoadsThroughTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.MaxEntries != 7 || config.ExtensionProfileInfo.ResponseMaxBytes != 4096 ||
-		config.ExtensionProfileAction == nil || config.ExtensionProfileAction.AllowOtherSessions || config.ExtensionProfileEdit == nil {
+		config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
 		t.Fatalf("extension = %+v / %+v / %+v", config.ExtensionProfileInfo, config.ExtensionProfileAction, config.ExtensionProfileEdit)
 	}
 	// The three sections are independent: one alone leaves the other two off.
@@ -222,20 +202,6 @@ func TestExtensionProfileReadersGetTheFixedHiddenPaths(t *testing.T) {
 	}
 }
 
-func TestCheckNotesAListedBindingOfTheExtensionProfileInfo(t *testing.T) {
-	k := newKeysFixture(t, `{"remote_keys":["ka"]}`, "", "")
-	wsPut(t, filepath.Join(k.f.global, "tools", "coding", "x.json"), `{"extension":{"profile_info":{"allow_remote":true,"remotes":["boxa","boxb"]}}}`)
-	wsPut(t, filepath.Join(k.w, ".jad", "profiles", "dev", "coder.json"), `{`+profileBase+`,"toolset":"coding/x"}`)
-	report := checkKeys(t, k)
-	if len(report.Problems) != 0 {
-		t.Fatalf("problems: %s", problemText(report))
-	}
-	want := "tools.extension.profile_info.remotes lists binding boxb, but no key in remote_keys reaches it"
-	if len(report.Notes) != 1 || !strings.Contains(report.Notes[0], want) {
-		t.Errorf("notes %q, want one holding %q", report.Notes, want)
-	}
-}
-
 // An own toolset can tune profile_info's limits and the response budget, and can not change what
 // the three tools reach.
 func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
@@ -248,14 +214,8 @@ func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 		t.Fatalf("composed = %+v, %v", config.ExtensionProfileInfo, err)
 	}
 	for _, tc := range []struct{ name, set, want string }{
-		{"info allow_other_sessions", `{"extension":{"profile_info":{"allow_other_sessions":true}}}`, "set.extension.profile_info.allow_other_sessions cannot be changed"},
-		{"info allow_other_profiles", `{"extension":{"profile_info":{"allow_other_profiles":true}}}`, "set.extension.profile_info.allow_other_profiles cannot be changed"},
 		{"info allow_children", `{"extension":{"profile_info":{"allow_children":false}}}`, "set.extension.profile_info.allow_children cannot be changed"},
-		{"info allow_remote", `{"extension":{"profile_info":{"allow_remote":true}}}`, "set.extension.profile_info.allow_remote cannot be changed"},
-		{"info remotes", `{"extension":{"profile_info":{"remotes":["boxa"]}}}`, "set.extension.profile_info.remotes cannot be changed"},
 		{"info unknown", `{"extension":{"profile_info":{"later":1}}}`, "set.extension.profile_info.later is not one"},
-		{"action allow_other_sessions", `{"extension":{"profile_action":{"allow_other_sessions":true}}}`, "set.extension.profile_action.allow_other_sessions cannot be changed"},
-		{"action allow_other_profiles", `{"extension":{"profile_action":{"allow_other_profiles":true}}}`, "set.extension.profile_action.allow_other_profiles cannot be changed"},
 		{"action unknown", `{"extension":{"profile_action":{"later":1}}}`, "set.extension.profile_action.later is not one"},
 		{"edit agent_paths", `{"extension":{"profile_edit":{"agent_paths":["x"]}}}`, "set.extension.profile_edit.agent_paths is not one"},
 	} {
@@ -274,7 +234,8 @@ func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
 		name, tool, config string
 		ok                 bool
 	}{
-		{"info every key", "profile_info", `{"max_entries":5,"scan_max_entries":10,"response_max_bytes":2048,"allow_other_sessions":false,"allow_other_profiles":false,"allow_children":false}`, true},
+		{"info every key", "profile_info", `{"max_entries":5,"scan_max_entries":10,"response_max_bytes":2048,"allow_children":false}`, true},
+		{"info allow_remote removed", "profile_info", `{"allow_remote":true}`, false},
 		{"info no keys", "profile_info", `{}`, true},
 		{"info unknown", "profile_info", `{"nope":1}`, false},
 		{"info hide_paths", "profile_info", `{"hide_paths":true}`, false},
@@ -285,12 +246,11 @@ func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
 		{"info response min", "profile_info", `{"response_max_bytes":1024}`, true},
 		{"info response over max", "profile_info", `{"response_max_bytes":4194305}`, false},
 		{"info bad switch", "profile_info", `{"allow_children":"yes"}`, false},
-		{"action every key", "profile_action", `{"allow_other_sessions":false,"allow_other_profiles":false}`, true},
+		{"action allow_other_sessions removed", "profile_action", `{"allow_other_sessions":false}`, false},
 		{"action no keys", "profile_action", `{}`, true},
 		{"action unknown", "profile_action", `{"nope":1}`, false},
 		{"action has no allow_children", "profile_action", `{"allow_children":true}`, false},
 		{"action has no max_entries", "profile_action", `{"max_entries":5}`, false},
-		{"action bad switch", "profile_action", `{"allow_other_sessions":"yes"}`, false},
 		{"edit no keys", "profile_edit", `{}`, true},
 		{"edit agent_paths", "profile_edit", `{"agent_paths":["x"]}`, false},
 		{"edit unknown", "profile_edit", `{"nope":1}`, false},

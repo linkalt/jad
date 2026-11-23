@@ -227,26 +227,25 @@ func (t *profileInfoTool) continuation(ctx context.Context, execution tools.Exec
 }
 
 // summary reports the context tokens of a profile: the input tokens of its last completed
-// response, or null before any response completed. The gates are the other session and profile
-// switches and the read path rules on the profile's transcript.
+// response, or null before any response completed. The gates are the target's access (the profile
+// port answers *ProfileDeniedError) and the read path rules on the profile's transcript.
 func (t *profileInfoTool) summary(ctx context.Context, execution tools.ExecutionContext, session, profile string) tools.Result {
-	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
-	if session != callerSession && !t.settings.AllowOtherSessions {
-		return t.failQuiet(tools.StatusForbidden, "profile_session_denied", "Another session: tools.extension.profile_info.allow_other_sessions is false")
-	}
-	if profile != callerProfile && !t.settings.AllowOtherProfiles {
-		return t.failQuiet(tools.StatusForbidden, "profile_profile_denied", "Another profile: tools.extension.profile_info.allow_other_profiles is false")
-	}
 	if t.actions == nil {
 		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
 	}
 	if t.profiles != nil {
 		target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
+		if denied := profileDenied(err); denied != nil {
+			return t.failQuiet(tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied))
+		}
 		if err == nil && logicalTranscriptDenied(t.settings.Policy, target.Files.Messages, execution) {
 			return t.failQuiet(tools.StatusForbidden, "profile_denied", "This profile's transcript is not readable by this tool: session_files.paths denies it")
 		}
 	}
 	tokens, err := t.actions.ProfileInfo(ctx, execution.SessionKey, session, profile)
+	if denied := profileDenied(err); denied != nil {
+		return t.failQuiet(tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied))
+	}
 	if err != nil {
 		return t.fail(tools.StatusError, "profile_info_failed", err.Error())
 	}
@@ -421,15 +420,13 @@ type profileInfoEntry struct {
 }
 
 // listing shows the profiles of a session, newest transcript first. A profile the caller may not
-// see is left out and counted (allow_other_profiles, the read path rules); the scan limit refuses a
-// listing that would examine too many, and the limit pages the result after the cursor.
+// see is left out and counted (the read path rules; a profile whose access refuses the caller is
+// not offered by the port); the scan limit refuses a listing that would examine too many, and the
+// limit pages the result after the cursor.
 func (t *profileInfoTool) listing(ctx context.Context, execution tools.ExecutionContext, session string, filterTexts []string, limit int, after *profileInfoListCursor) tools.Result {
 	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
 	if session == "" {
 		session = callerSession
-	}
-	if session != callerSession && !t.settings.AllowOtherSessions {
-		return t.failQuiet(tools.StatusForbidden, "profile_session_denied", "Another session: tools.extension.profile_info.allow_other_sessions is false")
 	}
 	filters := make([]toolSmithFilter, 0, len(filterTexts))
 	for _, text := range filterTexts {
@@ -444,9 +441,6 @@ func (t *profileInfoTool) listing(ctx context.Context, execution tools.Execution
 		}
 		var candidates []string
 		for _, name := range names {
-			if !t.settings.AllowOtherProfiles && name != callerProfile {
-				continue
-			}
 			if matchesFilters(filters, strings.ToLower(name), "") {
 				candidates = append(candidates, name)
 			}

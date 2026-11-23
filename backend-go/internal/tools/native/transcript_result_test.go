@@ -391,7 +391,7 @@ func TestTranscriptResultV1AndV2(t *testing.T) {
 	}
 	remoteAgentTool, err := NewAgentTranscriptTool(sessionfs.NativeTranscriptSettings{
 		LineMaxBytes: 4096, ScanMaxBytes: 1 << 20, MaxDetailBytes: 4096, ResponseMaxBytes: 8192, TimeoutMs: 5000,
-		AllowRemote: true, Remotes: []string{"peer"},
+		Remotes: []string{"peer"},
 	}, TranscriptFiles{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +420,8 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.settings.AllowOtherSessions = false
+	// The run another session's profile started is hidden: that profile's access refuses the caller.
+	f.profiles.denied = map[string]bool{"other|dev/x": true}
 	f.settings.MaxEntries = 2
 	f.target.PersistRuns = false
 	f.set()
@@ -444,13 +445,11 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	execCtx := tools.ExecutionContext{CallID: "call_ts", SessionKey: runOwn, WorkspaceRoot: f.dir}
 
 	// 1. Sessions listing under v1 and v2.
-	allowSessSettings := f.settings
-	allowSessSettings.AllowOtherSessions = true
-	sessNative, err := NewTranscriptsTool(allowSessSettings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
+	sessNative, err := NewTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessAgent, err := NewAgentTranscriptsTool(allowSessSettings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
+	sessAgent, err := NewAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +502,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 		t.Fatalf("runs v2 should drop legend and summary: head=%s body=%q", hlV2, bodyV2)
 	}
 
-	// 3. Errors: invalid_path, too_many, transcripts_session_denied.
+	// 3. Errors: invalid_path, too_many, profile_denied.
 	smallScan := f.settings
 	smallScan.ScanMaxEntries = 1
 	smallScanNative, err := NewTranscriptsTool(smallScan, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
@@ -520,7 +519,7 @@ func TestTranscriptsResultV1AndV2(t *testing.T) {
 	}{
 		{"invalid_path", nativeTool, map[string]any{"path": "bad:path"}, "invalid_path", tools.StatusInvalidInput},
 		{"too_many", smallScanNative, map[string]any{"path": "profile:dev/coder"}, "too_many", tools.StatusInvalidInput},
-		{"transcripts_session_denied", nativeTool, map[string]any{"path": "session:other"}, "transcripts_session_denied", tools.StatusForbidden},
+		{"profile_denied", nativeTool, map[string]any{"path": "profile:other/dev/x"}, "profile_denied", tools.StatusForbidden},
 	}
 	for _, tc := range errCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -674,7 +673,6 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	t.Cleanup(hub.Close)
 
 	reader := remoteReader{
-		allow:     true,
 		names:     []string{"peer"},
 		directory: hub.Directory(dir).Scoped(remote.Scope{Keys: map[string]remote.Key{"peer": {Name: "k", File: keyPath}}}),
 	}
@@ -687,7 +685,6 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	}
 
 	txSettings := transcriptTestSettings()
-	txSettings.AllowRemote = true
 	txSettings.Remotes = []string{"peer"}
 	txSettings.ResponseMaxBytes = 4096
 	txTool, err := newTranscriptTool(txSettings, TranscriptFiles{}, nil, nil, reader, nativeTranscriptOutput{responseMaxBytes: txSettings.ResponseMaxBytes})
@@ -696,7 +693,6 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	}
 
 	tsSettings := transcriptsTestSettings()
-	tsSettings.AllowRemote = true
 	tsSettings.Remotes = []string{"peer"}
 	tsTool, err := newTranscriptsTool(tsSettings, TranscriptFiles{}, nil, nil, nil, reader, nativeTranscriptsOutput{})
 	if err != nil {
@@ -793,7 +789,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 
 	// Remote refusal and HTTP/transport error cases under both v1 and v2.
 	disabledReader := reader
-	disabledReader.allow = false
+	disabledReader.names = nil
 	disabledTool, err := newTranscriptTool(txSettings, TranscriptFiles{}, nil, nil, disabledReader, nativeTranscriptOutput{responseMaxBytes: txSettings.ResponseMaxBytes})
 	if err != nil {
 		t.Fatal(err)

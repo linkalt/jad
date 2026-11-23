@@ -162,15 +162,15 @@ func TestCheckWarnsOfABindingThatPointsAtTheServerItself(t *testing.T) {
 	}
 }
 
-// jad check prints the unkeyed bindings as notes, and they do not make it fail.
-func TestCheckFilesPrintsUnkeyedBindingsAsNotes(t *testing.T) {
-	w := startRemoteWorkspacesWith(t, loopRows(), &remoteLoop{noKeys: true})
+// jad check prints a keyed binding that remote.access closes as a note, and it does not make it fail.
+func TestCheckFilesPrintsClosedBindingsAsNotes(t *testing.T) {
+	w := startRemoteWorkspacesWith(t, loopRows(), &remoteLoop{bindingAccess: `,"access":"none"`})
 	var out strings.Builder
 	valid, err := CheckFiles(w.config.Roots, &out)
 	if err != nil || !valid {
 		t.Fatalf("%v %v\n%s", valid, err, out.String())
 	}
-	if !strings.Contains(out.String(), "note: ") || !strings.Contains(out.String(), "lists binding self-a, but no key in remote_keys reaches it") {
+	if !strings.Contains(out.String(), "note: ") || !strings.Contains(out.String(), `key for binding self-a, but its remote.access is "none"`) {
 		t.Fatalf("no note:\n%s", out.String())
 	}
 }

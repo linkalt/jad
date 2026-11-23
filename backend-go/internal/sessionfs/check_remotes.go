@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,38 +50,15 @@ func (r *CheckReport) checkRemoteFiles(layout Layout) {
 }
 
 // checkRemoteKeysOf reports a session or profile whose remote_keys cannot be used, and notes each
-// binding a tool lists that no key of the session reaches: the tool leaves it out and answers
-// unknown_remote for it. A note never fails the check.
+// keyed binding that remote.access closes: no tool of this server uses it. A note never fails the check.
 func (r *CheckReport) checkRemoteKeysOf(id string, config SessionConfig) {
 	if config.RemoteKeyFault != nil {
 		r.add("session", id, config.RemoteKeyFault)
 		return
 	}
-	type remoteList struct {
-		tool  string // namespace and name: "native.subagent", "extension.transcript"
-		names []string
-	}
-	var lists []remoteList
-	if s := config.NativeProfileMessage; s != nil {
-		lists = append(lists, remoteList{"native.profile_message", s.Remotes})
-	}
-	if s := config.NativeSubagent; s != nil {
-		lists = append(lists, remoteList{"native.subagent", s.Remotes})
-	}
-	if s := config.ExtensionProfileInfo; s != nil {
-		lists = append(lists, remoteList{"extension.profile_info", s.Remotes})
-	}
-	if s := config.ExtensionTranscript; s != nil {
-		lists = append(lists, remoteList{"extension.transcript", s.Remotes})
-	}
-	if s := config.ExtensionTranscripts; s != nil {
-		lists = append(lists, remoteList{"extension.transcripts", s.Remotes})
-	}
-	for _, list := range lists {
-		for _, name := range list.names {
-			if _, keyed := config.RemoteKeys[name]; !keyed {
-				r.note(fmt.Sprintf("%s: tools.%s.remotes lists binding %s, but no key in remote_keys reaches it: the tool leaves it out and answers unknown_remote", id, list.tool, name))
-			}
+	for _, binding := range slices.Sorted(maps.Keys(config.RemoteKeys)) {
+		if entry, err := remote.LoadBinding(config.RemotesDir, binding); err == nil && !entry.AllowsLocalAccess() {
+			r.note(fmt.Sprintf("%s: remote_keys has a key for binding %s, but its remote.access is %q: no tool of this server uses the binding", id, binding, remote.AccessNone))
 		}
 	}
 }

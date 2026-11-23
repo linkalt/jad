@@ -395,10 +395,9 @@ func TestAgentTranscriptRejectsRemoteBeforeExecuteRemote(t *testing.T) {
 	defer hub.Close()
 
 	settings := transcriptTestSettings()
-	settings.AllowRemote = true
 	settings.Remotes = []string{"peer"}
 	tool, err := newTranscriptTool(settings, TranscriptFiles{}, nil, nil,
-		remoteReader{allow: true, names: []string{"peer"}, directory: hub.Directory(dir)},
+		remoteReader{names: []string{"peer"}, directory: hub.Directory(dir)},
 		agentTranscriptOutput{responseMaxBytes: settings.ResponseMaxBytes})
 	if err != nil {
 		t.Fatal(err)

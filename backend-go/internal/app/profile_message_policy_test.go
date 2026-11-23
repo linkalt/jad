@@ -153,12 +153,10 @@ func TestProfileMessageGlobalDeny(t *testing.T) {
 	}
 }
 
-// Through the tool: the caller's own toolset deny answers before anything is looked up, so a
-// profile that does not exist is refused the same way as one that does; the target is never
-// touched. A workspace rule gives the same answer from the messenger.
+// Through the tool: a workspace or global rule gives the answer from the messenger, and the target
+// is never touched.
 func TestProfileMessageToolAnswersProfileDenied(t *testing.T) {
 	for name, options := range map[string]messageWorkspaceOptions{
-		"toolset deny":   {aToolset: "coding/talk", talk: `{"timeout_ms":60000,"deny":[{"to":"local:b/*/review/*"}]}`},
 		"workspace deny": {aToolset: "coding/talk", aWorkspace: `{"profile_message":{"deny":[{"to":"local:b/*/review/*"}]}}`},
 		"global deny":    {aToolset: "coding/talk", global: `{"deny":[{"to":"local:b/*/review/*"}]}`},
 	} {
@@ -168,7 +166,7 @@ func TestProfileMessageToolAnswersProfileDenied(t *testing.T) {
 			if !strings.Contains(reply, "profile_denied") || !strings.Contains(reply, "local:b/s1/review/reviewer") {
 				t.Fatalf("a's transcript lacks the refusal:\n%s", reply)
 			}
-			by := map[string]string{"toolset deny": "caller", "workspace deny": "workspace:a", "global deny": "global"}[name]
+			by := map[string]string{"workspace deny": "workspace:a", "global deny": "global"}[name]
 			if !strings.Contains(reply, `\"by\":\"`+by+`\"`) {
 				t.Errorf("the refusal does not say %q:\n%s", by, reply)
 			}
@@ -179,11 +177,6 @@ func TestProfileMessageToolAnswersProfileDenied(t *testing.T) {
 				t.Fatalf("the refusal shows a path:\n%s", reply)
 			}
 		})
-	}
-	// A toolset deny answers before the lookup: a profile that does not exist reads the same.
-	w := startMessageWorkspaces(t, messageWorkspaceOptions{aToolset: "coding/talk", talk: `{"timeout_ms":60000,"deny":[{"to":"local:b/*/review/*"}]}`})
-	if reply := w.runAsk(t, "local:b/nope/review/ghost"); !strings.Contains(reply, "profile_denied") {
-		t.Fatalf("a missing target of a denied pattern:\n%s", reply)
 	}
 }
 

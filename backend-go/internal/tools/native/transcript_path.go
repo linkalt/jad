@@ -133,9 +133,6 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			}
 			otherSession, otherProfile := target.Session != callerSession, target.Profile != callerProfile
 			own = !otherSession && !otherProfile
-			if refusal := t.profileRefusal(otherSession, otherProfile); refusal != nil {
-				return forbid(refusal[0], refusal[1])
-			}
 			canonical = "subagent:" + target.Session + "/" + target.Profile + "/" + id
 		}
 		if own {
@@ -158,13 +155,17 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 		if !found {
 			return TranscriptFiles{}, "", t.notFound(execution, "no_such_run", "No sub-agent run "+rest, id, ids), false
 		}
-		ownerSession, _, _ := strings.Cut(owner, "\x00")
+		ownerSession, ownerProfile, _ := strings.Cut(owner, "\x00")
 		if owner != execution.SessionKey {
 			if !t.settings.AllowChildren {
 				return forbid("transcript_subagent_denied", "This run was not started by this session: tools.extension.transcript.allow_children is false")
 			}
-			if ownerSession != callerSession && !t.settings.AllowOtherSessions {
-				return forbid("transcript_session_denied", "This run belongs to another session: tools.extension.transcript.allow_other_sessions is false")
+			// A run is found by its id alone (subagent:<run id>), so the profile that started it is
+			// checked against its own access: a run id cannot read round the target's access.
+			if owner != "" && t.profiles != nil {
+				if _, err := t.profiles.Profile(ctx, execution.SessionKey, ownerSession, ownerProfile); profileDenied(err) != nil {
+					return forbid("profile_denied", profileAccessDeniedText(profileDenied(err)))
+				}
 			}
 		}
 		if dir == "" {
@@ -192,9 +193,6 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 			return TranscriptFiles{}, "", failure, false
 		}
 		otherSession, otherProfile := target.Session != callerSession, target.Profile != callerProfile
-		if refusal := t.profileRefusal(otherSession, otherProfile); refusal != nil {
-			return forbid(refusal[0], refusal[1])
-		}
 		if (otherSession || otherProfile) && t.deniedFile(target.Files.Messages, execution) {
 			return forbid("path_denied", "The transcript is denied by the read path rules")
 		}
@@ -206,34 +204,21 @@ func (t *transcriptTool) resolve(ctx context.Context, selector, source string, e
 }
 
 // lookupProfile finds a profile of a session, or fails with a not-found error that names the
-// nearest profiles or sessions. Without allow_other_sessions it names only the caller's profiles.
+// nearest profiles or sessions, or with profile_denied when the target's access refuses the caller.
 func (t *transcriptTool) lookupProfile(ctx context.Context, execution tools.ExecutionContext, session, profile string) (TranscriptTarget, tools.Result, bool) {
 	target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
 	if err == nil {
 		return target, tools.Result{}, true
 	}
-	callerSession, _, _ := strings.Cut(execution.SessionKey, "\x00")
+	if denied := profileDenied(err); denied != nil {
+		return TranscriptTarget{}, t.fail(execution, tools.StatusForbidden, "profile_denied", profileAccessDeniedText(denied)), false
+	}
 	profiles, sessions := t.profiles.Candidates(ctx, execution.SessionKey, session)
 	names, query := profiles, profile
 	if profiles == nil {
 		names, query = sessions, session
 	}
-	if !t.settings.AllowOtherSessions && (profiles == nil || session != "" && session != callerSession) {
-		names = nil
-	}
 	return TranscriptTarget{}, t.notFound(execution, "no_such_profile", err.Error(), query, names), false
-}
-
-// profileRefusal is the error code and text of the switch that forbids reading a profile of
-// another session or another profile, nil when both are allowed.
-func (t *transcriptTool) profileRefusal(otherSession, otherProfile bool) []string {
-	if otherSession && !t.settings.AllowOtherSessions {
-		return []string{"transcript_session_denied", "Another session's transcript: tools.extension.transcript.allow_other_sessions is false"}
-	}
-	if otherProfile && !t.settings.AllowOtherProfiles {
-		return []string{"transcript_profile_denied", "Another profile's transcript: tools.extension.transcript.allow_other_profiles is false"}
-	}
-	return nil
 }
 
 // runOfTarget finds a run in the sub-agent storage of another profile: the live manager when

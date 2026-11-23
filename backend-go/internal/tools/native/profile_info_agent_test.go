@@ -238,7 +238,7 @@ func remoteInfoTool(t *testing.T, p *peer, mutate func(*sessionfs.ExtensionProfi
 	})
 	t.Cleanup(hub.Close)
 	settings := profileInfoTestSettings()
-	settings.AllowRemote, settings.Remotes = true, []string{"peer"}
+	settings.Remotes = []string{"peer"}
 	if mutate != nil {
 		mutate(&settings)
 	}
@@ -295,7 +295,6 @@ func TestProfileInfoRemoteGates(t *testing.T) {
 		path   string
 		code   string
 	}{
-		{"allow_remote off", func(s *sessionfs.ExtensionProfileInfoSettings) { s.AllowRemote = false }, []string{"peer"}, "remote:peer/profile:main/review/reviewer", "remote_disabled"},
 		{"no usable remote", nil, nil, "remote:peer/profile:main/review/reviewer", "remote_disabled"},
 		{"unknown remote", nil, []string{"peer"}, "remote:other/profile:main/review/reviewer", "unknown_remote"},
 		{"not a profile", nil, []string{"peer"}, "remote:peer/agent:main/review/reviewer/x", "bad_remote_reference"},

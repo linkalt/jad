@@ -7,7 +7,7 @@ import (
 )
 
 // remoteDeadlockFixture is a client session with the budget at one, whose profile_message can
-// message the remote peer named by peer.json. The server is a second service with a token
+// message the remote peer its remote_keys name. The server is a second service with a token
 // table, the same scaffolding the remote end-to-end tests use. The parent's first response
 // calls profile_message on the remote profile, so the call runs in the parent's batch.
 func remoteDeadlockFixture(t *testing.T) *layoutFixture {
@@ -15,7 +15,7 @@ func remoteDeadlockFixture(t *testing.T) *layoutFixture {
 	server, _ := e2eServer(t)
 	f := newLayoutFixtureWithBudget(t, nil, tools.NewLeafBudget(1))
 	f.bindRemote(t, "peer", server.url)
-	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{"remotes":["peer"]}},"mcp":{}}`)
+	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{}},"mcp":{}}`)
 	f.captureBodies = true
 	f.script = scriptFunctionCall("profile_message", map[string]any{"profile": "remote:peer/demo/dev/coder", "message": "what is the answer", "wait_ms": 0})
 	return f

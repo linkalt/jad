@@ -130,9 +130,9 @@ func NewTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own Transc
 }
 
 // NewTranscriptsToolWithRemotes is NewTranscriptsTool plus the remotes folder; it lists a remote
-// only when settings.AllowRemote is on and the name is in settings.Remotes.
+// only when the name is in settings.Remotes (the session's remote bindings).
 func NewTranscriptsToolWithRemotes(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager, remotes *remote.Directory) (tools.Tool, error) {
-	return newTranscriptsTool(settings, own, profiles, sessions, runs, remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes},
+	return newTranscriptsTool(settings, own, profiles, sessions, runs, remoteReader{names: settings.Remotes, directory: remotes},
 		nativeTranscriptsOutput{})
 }
 
@@ -224,9 +224,6 @@ func (t *transcriptsTool) execute(ctx context.Context, arguments map[string]any,
 	if !ok {
 		return failure
 	}
-	if failure, ok = t.gate(request.level, execution); !ok {
-		return failure
-	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(t.settings.TimeoutMs)*time.Millisecond)
 	defer cancel()
 	return t.list(ctx, request, execution)
@@ -283,18 +280,4 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 	}
 	request.level, request.status = level, status
 	return request, tools.Result{}, true
-}
-
-// gate refuses a level the switches do not allow. A session other than the caller's is
-// judged by the name given, so an alias of the caller's own session is refused as well.
-func (t *transcriptsTool) gate(level transcriptsLevel, execution tools.ExecutionContext) (tools.Result, bool) {
-	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
-	otherSession := level.session != "" && level.session != callerSession
-	if otherSession && !t.settings.AllowOtherSessions {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_session_denied", "Another session: tools.extension.transcripts.allow_other_sessions is false"), false
-	}
-	if level.kind == "runs" && level.profile != callerProfile && !t.settings.AllowOtherProfiles {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_profile_denied", "Another profile: tools.extension.transcripts.allow_other_profiles is false"), false
-	}
-	return tools.Result{}, true
 }

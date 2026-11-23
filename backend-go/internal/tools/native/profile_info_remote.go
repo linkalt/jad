@@ -16,14 +16,15 @@ type profileInfoRemote struct {
 }
 
 // remoteSummary reads the summary of a profile on another JAD server: one request, and the peer's
-// text comes back verbatim. Only the summary is read remotely. The gates are the remote switches,
-// the names this tool may use, the shape of the reference and the token's reach on the peer.
+// text comes back verbatim. Only the summary is read remotely. The gates are the session's remotes
+// (its remote_keys), the shape of the reference, the binding's profiles globs and the token's reach
+// on the peer.
 func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.ExecutionContext, path, section string) tools.Result {
 	if section != "summary" {
 		return t.fail(tools.StatusInvalidInput, "unsupported_section", "A remote profile has a summary only: leave section out")
 	}
-	if !t.settings.AllowRemote || t.remotes.directory == nil || len(t.remotes.names) == 0 {
-		return t.failQuiet(tools.StatusForbidden, "remote_disabled", "Reading another JAD server is off: set allow_remote and remotes in tools.extension.profile_info")
+	if t.remotes.directory == nil || len(t.remotes.names) == 0 {
+		return t.failQuiet(tools.StatusForbidden, "remote_disabled", "This session has no remote server to read: "+noRemoteHint)
 	}
 	name, _, _ := remote.Split(path)
 	if !slices.Contains(t.remotes.names, name) {

@@ -293,16 +293,6 @@ func TestRemoteSubagentCloseLeavesNoGoroutines(t *testing.T) {
 	eventually(t, fmt.Sprintf("goroutines to drop back to %d (%d before)", before+4, before), func() bool { return runtime.NumGoroutine() <= before+4 })
 }
 
-func TestRemoteSubagentConfigNamesMustHaveAFile(t *testing.T) {
-	config := sessionfs.SessionConfig{SettingPath: "setting.json", RemotesDir: t.TempDir()}
-	hub := remote.NewHub(nil)
-	defer hub.Close()
-	_, _, err := remoteDirectory(config, "subagent", []string{"nowhere"}, remoteMessenger{controlMessenger: &controlMessenger{}, hub: hub})
-	if err == nil || !strings.Contains(err.Error(), "tools.native.subagent.remotes") {
-		t.Fatalf("%v", err)
-	}
-}
-
 func (f *fakeLauncher) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -295,14 +295,14 @@ func TestDescriptionParamsForTheOptionalTranscriptNotes(t *testing.T) {
 	if got := descriptionParamsFor(config, extensionTranscriptToolID); got["allow_path_note"] != "" || got["allow_remote_note"] != "" {
 		t.Fatalf("no transcript settings: %v", got)
 	}
-	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowRemote: true}
+	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowPath: true}
 	if got := descriptionParamsFor(config, extensionTranscriptToolID); got["allow_remote_note"] != "" {
-		t.Fatalf("allow_remote without remotes: %v", got)
+		t.Fatalf("no remote binding: %v", got)
 	}
-	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowPath: true, AllowRemote: true, Remotes: []string{"box"}}
+	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowPath: true, Remotes: []string{"box"}}
 	got := descriptionParamsFor(config, extensionTranscriptToolID)
 	if got["allow_path_note"] != "path:<file> allowed." || !strings.HasPrefix(got["allow_remote_note"], "remote:<name>/") || !strings.HasSuffix(got["allow_remote_note"], "another JAD server.") {
-		t.Fatalf("allow_path and allow_remote with a remote: %v", got)
+		t.Fatalf("allow_path and a remote binding: %v", got)
 	}
 	if descriptionParamsFor(config, readImageToolID) != nil || descriptionParamsFor(config, recordsToolID) != nil {
 		t.Fatal("a tool with no parameter got some")

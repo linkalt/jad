@@ -18,7 +18,7 @@ func TestRunBaselineMixedChainThroughARemoteSubagent(t *testing.T) {
 	server, serverFixture := e2eServer(t)
 	f := newLayoutFixture(t)
 	f.bindRemote(t, "peer", server.url)
-	f.overwrite(t, "tools/coding/none.json", `{"native":{"async":{},"subagent":{"agents":{"explore":{"description":"Finds facts.","tools":["subagent"]}},"remotes":["peer"]}},"mcp":{}}`)
+	f.overwrite(t, "tools/coding/none.json", `{"native":{"async":{},"subagent":{"agents":{"explore":{"description":"Finds facts.","tools":["subagent"]}}}},"mcp":{}}`)
 	f.captureBodies = true
 	f.script = func(_, body string) string {
 		switch {

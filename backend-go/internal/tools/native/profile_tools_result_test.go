@@ -232,23 +232,15 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 	})
 
 	t.Run("denials drop the config-key prose in v2", func(t *testing.T) {
-		for _, test := range []struct {
-			mutate    func(*sessionfs.ExtensionProfileInfoSettings)
-			arguments string
-			code      string
-		}{
-			{func(s *sessionfs.ExtensionProfileInfoSettings) { s.AllowOtherSessions = false }, `{"path":"profile:other/dev/x"}`, "profile_session_denied"},
-			{func(s *sessionfs.ExtensionProfileInfoSettings) { s.AllowOtherProfiles = false }, `{"path":"profile:dev/reviewer"}`, "profile_profile_denied"},
-			{func(s *sessionfs.ExtensionProfileInfoSettings) { s.AllowOtherSessions = false }, `{"path":"session:other"}`, "profile_session_denied"},
-		} {
-			settings := profileInfoTestSettings()
-			test.mutate(&settings)
-			v2, m2 := profileV2(t, f.build(t, settings), test.arguments, tools.ExecutionContext{})
-			head := requireProfileError(t, test.code, v2, m2, test.code)
+		f.list.profiles.denied = map[string]bool{"other|dev/x": true, "demo|dev/reviewer": true}
+		for _, arguments := range []string{`{"path":"profile:other/dev/x"}`, `{"path":"profile:dev/reviewer"}`} {
+			v2, m2 := profileV2(t, f.build(t, profileInfoTestSettings()), arguments, tools.ExecutionContext{})
+			head := requireProfileError(t, "target access", v2, m2, "profile_denied")
 			if head["msg"] != nil {
-				t.Fatalf("%s: head = %v", test.code, head)
+				t.Fatalf("%s: head = %v", arguments, head)
 			}
 		}
+		f.list.profiles.denied = nil
 		coder := f.list.profiles.targets["demo|dev/coder"].Files.Messages
 		settings := profileInfoTestSettings()
 		settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(coder)}}}
@@ -277,7 +269,7 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 		if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 1 || oneOf[0] != "peer" || head["msg"] != "unknown remote other" {
 			t.Fatalf("head = %v", head)
 		}
-		disabled := remoteInfoTool(t, p, func(s *sessionfs.ExtensionProfileInfoSettings) { s.AllowRemote = false }, []string{"peer"})
+		disabled := remoteInfoTool(t, p, nil, nil)
 		v2, m2 = profileV2(t, disabled, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{})
 		head = requireProfileError(t, "remote_disabled", v2, m2, "remote_disabled")
 		if head["msg"] != nil {
@@ -334,22 +326,15 @@ func TestProfileActionResultV1AndV2(t *testing.T) {
 		t.Fatalf("head = %v", head)
 	}
 
-	for _, test := range []struct {
-		mutate    func(*sessionfs.ExtensionProfileActionSettings)
-		arguments string
-		code      string
-	}{
-		{func(s *sessionfs.ExtensionProfileActionSettings) { s.AllowOtherSessions = false }, `{"action":"reset","path":"profile:other/dev/reviewer"}`, "profile_session_denied"},
-		{func(s *sessionfs.ExtensionProfileActionSettings) { s.AllowOtherProfiles = false }, `{"action":"reset","path":"profile:dev/reviewer"}`, "profile_profile_denied"},
-	} {
-		settings := profileActionTestSettings()
-		test.mutate(&settings)
-		v2, m2 := profileV2(t, f.build(t, settings, f.actions), test.arguments, tools.ExecutionContext{})
-		head := requireProfileError(t, test.code, v2, m2, test.code)
+	f.list.profiles.denied = map[string]bool{"other|dev/reviewer": true, "demo|dev/reviewer": true}
+	for _, arguments := range []string{`{"action":"reset","path":"profile:other/dev/reviewer"}`, `{"action":"reset","path":"profile:dev/reviewer"}`} {
+		v2, m2 := profileV2(t, f.build(t, profileActionTestSettings(), f.actions), arguments, tools.ExecutionContext{})
+		head := requireProfileError(t, "target access", v2, m2, "profile_denied")
 		if head["msg"] != nil {
-			t.Fatalf("%s: head = %v", test.code, head)
+			t.Fatalf("%s: head = %v", arguments, head)
 		}
 	}
+	f.list.profiles.denied = nil
 	coder := f.list.profiles.targets["demo|dev/reviewer"].Files.Messages
 	settings := profileActionTestSettings()
 	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(coder)}}}

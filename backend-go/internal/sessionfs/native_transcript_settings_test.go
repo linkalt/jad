@@ -29,8 +29,8 @@ func TestTranscriptSettingsDefaults(t *testing.T) {
 	if settings.PreviewBytes != 200 || settings.ValueBytes != 80 || settings.MaxListEntries != 100 || settings.MaxDetailBytes != 16384 {
 		t.Fatalf("list and detail limits = %+v", settings)
 	}
-	if !settings.AllowOtherSessions || !settings.AllowOtherProfiles || !settings.AllowChildren {
-		t.Fatalf("other sessions, profiles and children are readable by default: %+v", settings)
+	if !settings.AllowChildren {
+		t.Fatalf("children are readable by default: %+v", settings)
 	}
 	if settings.AllowPath {
 		t.Fatal("allow_path must be off by default")
@@ -73,25 +73,21 @@ func TestTranscriptSettingsCapTheListAndDetailLimits(t *testing.T) {
 	}
 }
 
+// The remote-reach keys of the transcript tools were removed: each is refused naming where it went,
+// and the settings keep no remote list of their own (the catalog derives it from remote_keys).
 func TestTranscriptRemoteSettings(t *testing.T) {
-	good, err := normalizeExtensionTranscriptSettings(transcriptSettingsFor(`{"allow_remote":true,"remotes":["peer"]}`), "s.json", NativePathPolicy{})
-	if err != nil || !good.AllowRemote || len(good.Remotes) != 1 {
-		t.Fatalf("%+v %v", good, err)
-	}
-	if def, _ := normalizeExtensionTranscriptSettings(transcriptSettingsFor(`{}`), "s.json", NativePathPolicy{}); def.AllowRemote || len(def.Remotes) != 0 {
-		t.Fatal("remote reading is off by default")
-	}
-	for _, body := range []string{`{"allow_remote":true}`, `{"remotes":["peer"]}`, `{"allow_remote":true,"remotes":["bad name"]}`} {
-		if _, err := normalizeExtensionTranscriptSettings(transcriptSettingsFor(body), "s.json", NativePathPolicy{}); err == nil {
-			t.Errorf("%s must be refused", body)
+	for _, body := range []string{`{"allow_remote":true}`, `{"remotes":["peer"]}`, `{"allow_other_sessions":true}`, `{"allow_other_profiles":false}`} {
+		_, err := normalizeExtensionTranscriptSettings(transcriptSettingsFor(body), "s.json", NativePathPolicy{})
+		if err == nil || !strings.Contains(err.Error(), "was removed") {
+			t.Errorf("transcript %s: %v", body, err)
+		}
+		_, err = normalizeExtensionTranscriptsSettings(transcriptsSettingsFor(body), "s.json", NativePathPolicy{})
+		if err == nil || !strings.Contains(err.Error(), "was removed") {
+			t.Errorf("transcripts %s: %v", body, err)
 		}
 	}
-	many, err := normalizeExtensionTranscriptsSettings(transcriptsSettingsFor(`{"allow_remote":true,"remotes":["peer"]}`), "s.json", NativePathPolicy{})
-	if err != nil || !many.AllowRemote {
-		t.Fatalf("%+v %v", many, err)
-	}
-	if _, err := normalizeExtensionTranscriptsSettings(transcriptsSettingsFor(`{"allow_remote":true}`), "s.json", NativePathPolicy{}); err == nil {
-		t.Error("allow_remote without remotes must be refused")
+	if def, _ := normalizeExtensionTranscriptSettings(transcriptSettingsFor(`{}`), "s.json", NativePathPolicy{}); len(def.Remotes) != 0 {
+		t.Fatal("no remote is listed by the settings")
 	}
 	one, all, err := RemoteAPITranscriptSettings()
 	if err != nil || !one.HidePaths || !all.HidePaths || one.AllowPath {
@@ -125,9 +121,9 @@ func TestRemoteAPITranscriptSettingsAreTheEmptySectionDefaults(t *testing.T) {
 	wantOne := NativeTranscriptSettings{
 		ResponseMaxBytes: 64 * 1024, LineMaxBytes: 16 * 1024 * 1024, ScanMaxBytes: 256 * 1024 * 1024, SuggestMax: 20, TimeoutMs: 30000,
 		PreviewBytes: 200, ValueBytes: 80, MaxListEntries: 100, MaxDetailBytes: 16 * 1024, IndexCacheEntries: 32,
-		AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true, HidePaths: true,
+		AllowChildren: true, HidePaths: true,
 	}
-	wantAll := NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 30000, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true, HidePaths: true}
+	wantAll := NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 30000, AllowChildren: true, HidePaths: true}
 	if !reflect.DeepEqual(one, wantOne) {
 		t.Errorf("transcript = %#v\nwant %#v", one, wantOne)
 	}

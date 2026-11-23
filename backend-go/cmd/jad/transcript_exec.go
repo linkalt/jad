@@ -228,7 +228,7 @@ func newExecTranscriptToolWithEnv(kind execTranscriptKind, getenv func(string) s
 
 // execTranscriptSettings are the settings of both tools, built in memory like the remote API's
 // and without a file. The access switches mean nothing here: the OS sandbox decides what this
-// process can read, so every reach switch is on, and a file named by path: is read wherever
+// process can read, so every remaining switch is on, and a file named by path: is read wherever
 // the sandbox lets it.
 func execTranscriptSettings() (sessionfs.NativeTranscriptSettings, sessionfs.NativeTranscriptsSettings, error) {
 	one, many, err := sessionfs.RemoteAPITranscriptSettings()
@@ -237,8 +237,8 @@ func execTranscriptSettings() (sessionfs.NativeTranscriptSettings, sessionfs.Nat
 	}
 	policy := sessionfs.NativePathPolicy{UnrestrictedPaths: true}
 	one.Policy, many.Policy = policy, policy
-	one.AllowPath, one.AllowChildren, one.AllowOtherSessions, one.AllowOtherProfiles, one.AllowOtherReasoning = true, true, true, true, true
-	many.AllowChildren, many.AllowOtherSessions, many.AllowOtherProfiles = true, true, true
+	one.AllowPath, one.AllowChildren, one.AllowOtherReasoning = true, true, true
+	many.AllowChildren = true
 	return one, many, nil
 }
 

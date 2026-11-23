@@ -86,11 +86,29 @@ func (e *ContextTriggerError) Unwrap() error { return e.Err }
 // ProfileDeniedError is returned by a ProfileMessenger when the profile_message policy refuses
 // the call (design §30.3): By is who refused (global, workspace:<id>) and Action what was refused
 // (message, reset, compact or model_choice). Nothing was sent, queued, reset or compacted. It
-// names no path and no rule.
+// names no path and no rule. The profile and action ports answer it too, for a read or an action
+// the target's access refuses (see profileDenied).
 type ProfileDeniedError struct{ By, Action string }
 
 func (e *ProfileDeniedError) Error() string {
 	return "profile_message to this profile is denied by " + e.By + " (" + e.Action + ")"
+}
+
+// profileDenied is the *ProfileDeniedError err is or wraps, nil for any other error (and for nil).
+// The profile and action ports answer it when the target's access refuses the caller; the read and
+// action tools answer it as a forbidden call and never show another error for it.
+func profileDenied(err error) *ProfileDeniedError {
+	var denied *ProfileDeniedError
+	if errors.As(err, &denied) {
+		return denied
+	}
+	return nil
+}
+
+// profileAccessDeniedText is the answer for a read or an action on a profile whose access does
+// not admit the caller. It names who refused, never a path or a rule.
+func profileAccessDeniedText(denied *ProfileDeniedError) string {
+	return "This profile does not admit this caller: its access refuses it (denied by " + denied.By + ")"
 }
 
 // ProfileTranscriptLabels is optionally implemented by a plan whose target transcript path must
@@ -396,8 +414,8 @@ func NewProfileMessageTool(settings sessionfs.NativeProfileMessageSettings, targ
 }
 
 // NewProfileMessageToolWithRemotes is NewProfileMessageTool plus the remotes folder the
-// session's tools.native.profile_message.remotes names are read from. A nil directory offers
-// no remote target.
+// session's remote bindings (settings.Remotes, from its remote_keys) are read from. A nil
+// directory offers no remote target.
 func NewProfileMessageToolWithRemotes(settings sessionfs.NativeProfileMessageSettings, targets []string, messenger ProfileMessenger, host *AsyncHost, remotes *remote.Directory) (tools.Tool, error) {
 	return newProfileMessageTool(settings, nil, targets, messenger, host, remotes)
 }
@@ -515,9 +533,6 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 		return p.unknownProfile(callID, profile), nil
 	}
 	session, target, label := address.session, address.target, address.label()
-	if refusal := p.settings.DeniedBy(label, p.requestedActions(model)); refusal != nil {
-		return p.deniedAnswer(callID, label, refusal), nil
-	}
 	owner, canHandle := handleOwner(execution)
 	handled := p.host != nil && canHandle
 	block := p.waitFor(arguments, execution)

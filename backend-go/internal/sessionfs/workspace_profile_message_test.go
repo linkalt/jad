@@ -57,7 +57,7 @@ func TestWorkspaceLayoutRefusesTheSessionsKeyOfProfileMessage(t *testing.T) {
 // The sessions key of the retired v1 layout is an error that says what replaces it.
 func TestTheV1SessionsKeyOfProfileMessageIsRemoved(t *testing.T) {
 	_, err := normalizeNativeProfileMessageSettings(decideSystemoneSettingsFor(`{"profile_message":{"sessions":["a-*"]}}`), "setting.json", MessageCaller{Workspace: "a"})
-	if err == nil || !strings.Contains(err.Error(), "sessions was removed") || !strings.Contains(err.Error(), "use deny") {
+	if err == nil || !strings.Contains(err.Error(), "sessions was removed") || !strings.Contains(err.Error(), "use profile_message.deny") {
 		t.Fatalf("sessions: %v", err)
 	}
 }

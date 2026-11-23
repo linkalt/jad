@@ -417,9 +417,7 @@ func TestProfileMessageResultErrorsAndRefusals(t *testing.T) {
 	})
 
 	t.Run("refusals_and_failures", func(t *testing.T) {
-		deniedSettings := settings
-		deniedSettings.Deny = []sessionfs.MessageRule{{To: "local:*/*/dev/reviewer"}}
-		toolDenied, err := NewProfileMessageTool(deniedSettings, profileMessageTargets, &fakeMessenger{}, nil)
+		toolDenied, err := NewProfileMessageTool(settings, profileMessageTargets, &fakeMessenger{deniedTargets: map[string]bool{"dev/reviewer": true}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

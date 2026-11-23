@@ -272,7 +272,8 @@ type SessionConfig struct {
 	// RemoteKeys are the session's effective remote keys by binding name (workspace layout):
 	// the key files remote_keys of the workspace, the session and the profile resolved to, the
 	// nearest level that sets any replacing the ones above. They give a binding its credential
-	// and nothing else: what a tool may reach is its own remotes list. nil without keys.
+	// and make the binding available to the session's remote tools (unless remote.access closes it);
+	// what they may reach there is the binding's profiles globs and the target's access. nil without keys.
 	RemoteKeys map[string]RemoteKey
 	// RemoteKeyFault is why the session's remote_keys cannot be used (a key file that is missing
 	// or invalid, a binding that does not exist, two keys for one binding): RemoteKeys is then

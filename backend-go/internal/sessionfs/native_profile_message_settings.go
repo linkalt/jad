@@ -2,8 +2,6 @@ package sessionfs
 
 import (
 	"encoding/json"
-	"regexp"
-	"strings"
 )
 
 const (
@@ -28,7 +26,7 @@ const DefaultProfileMessageMaxChain = 2
 // nativeProfileMessageKeys are the keys the section knows. deny_profiles and sessions (the
 // removed v1 keys) are refused before this list is looked at, so that they get their replacement
 // hint, not a generic unknown key.
-var nativeProfileMessageKeys = []string{"deny", "timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "remotes", "default_wait_ms", "model_choice", "sandbox_choice", "wait_controls"}
+var nativeProfileMessageKeys = []string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "default_wait_ms", "model_choice", "sandbox_choice", "wait_controls"}
 
 // NativeProfileMessageSettings holds the settings of native.profile_message. A nil
 // pointer in SessionConfig means the tool is not configured.
@@ -54,9 +52,10 @@ type NativeProfileMessageSettings struct {
 	// own beside tools.native.subagent.max_depth (NativeSubagentSettings.RunMaxDepth): a message
 	// must pass both, so a longer max_chain never lets a chain run deeper than max_depth.
 	MaxChain int
-	// Remotes are the names of the remote entries (the remotes folder) the model may message
-	// with remote:<name>/...; none by default, so a session reaches no other server unless it says so.
-	Remotes []string
+	// Remotes are the names of the remote bindings the model may message with remote:<name>/...:
+	// the session's remote_keys whose binding is not closed by remote.access. It is not a setting;
+	// the catalog sets it, so a session without a key reaches no other server.
+	Remotes []string `json:"-"`
 	// ContextTrigger (context_trigger) is what happens to the target's transcript before a
 	// message: nothing (default), a compaction before every message, or a reset of its whole
 	// history before every message.
@@ -84,25 +83,26 @@ type NativeProfileMessageSettings struct {
 	// the listed workspaces of this process, when the caller's own workspace is listed too. It
 	// only feeds the tool's description; the messenger decides.
 	Workspaces []string `json:"-"`
-	// Deny are the toolset's deny rules (workspace layout; tools.native.profile_message.deny):
-	// calls this toolset's profiles may not make. GlobalDeny and WorkspaceDeny are the rules of
-	// G/global.json and of the caller's workspace.json, set by the session loader; the messenger
-	// judges every call by all three again, this copy only keeps denied profiles out of the tool
-	// description.
-	Deny          []MessageRule `json:"-"`
+	// GlobalDeny and WorkspaceDeny are the rules of G/global.json and of the caller's
+	// workspace.json (profile_message.deny), set by the session loader; the messenger judges every
+	// call by them again, this copy only keeps denied profiles out of the tool description.
 	GlobalDeny    []MessageRule `json:"-"`
 	WorkspaceDeny []MessageRule `json:"-"`
+	// AccessDeniedTargets are the profiles of the caller's own session whose effective access
+	// refuses their peers (access none), set by the session loader. Like the deny rules it only
+	// keeps them out of the tool description; the messenger judges every call by the target's access.
+	AccessDeniedTargets map[string]bool `json:"-"`
 }
 
 // removedProfileMessageSessionsHint: the sessions globs of the retired v1 layout no longer gate
 // anything; a profile reaches any profile of a session of its workspace and of a listed
 // workspace, and what it may not reach is a deny rule (design §30).
-const removedProfileMessageSessionsHint = "other sessions and listed workspaces are reachable without it, written <session>/<category>/<profile> or local:<workspace>/<session>/<category>/<profile>; delete the key, and use deny to restrict what a profile may reach"
+const removedProfileMessageSessionsHint = "other sessions and listed workspaces are reachable without it, written <session>/<category>/<profile> or local:<workspace>/<session>/<category>/<profile>; delete the key, and use profile_message.deny in workspace.json or global.json, or the target's access, to restrict what a profile may reach"
 
 // removedProfileMessageDenyProfilesHint: deny_profiles named profiles by <category>/<profile> in
 // the caller's workspace; deny is the one general rule list. The replacement for each entry is
 // {"to": "local:*/*/<category>/<profile>"}, which refuses at least what the entry refused.
-const removedProfileMessageDenyProfilesHint = `replace each entry <category>/<profile> with a deny rule {"to": "local:*/*/<category>/<profile>"} in tools.native.profile_message.deny, and delete the key`
+const removedProfileMessageDenyProfilesHint = `replace each entry <category>/<profile> with a deny rule {"to": "local:*/*/<category>/<profile>"} in profile_message.deny of workspace.json or global.json, and delete the key`
 
 // normalizeNativeProfileMessageSettings reads tools.native.profile_message of the calling session
 // caller. The keys of the retired v1 layout (sessions, deny_profiles) are errors that say what
@@ -147,14 +147,11 @@ func normalizeNativeProfileMessageSettings(setting map[string]json.RawMessage, s
 		return nil, configError("%s: %s.deny_profiles was removed with workspace layout v1; %s", settingPath, section, removedProfileMessageDenyProfilesHint)
 	}
 	for _, key := range keys {
+		if err := rejectRemovedReachKey(settingPath, section, key); err != nil {
+			return nil, err
+		}
 		if !containsString(nativeProfileMessageKeys, key) {
 			return nil, unsupportedToolKey(settingPath+": "+section, key, nativeProfileMessageKeys, "")
-		}
-	}
-	var deny []MessageRule
-	if raw, present := fields["deny"]; present {
-		if deny, err = parseMessageRules(raw, settingPath+": "+section+".deny", false, true, ""); err != nil {
-			return nil, err
 		}
 	}
 	timeoutMS, err := configuredInteger(fields, "timeout_ms", defaultNativeProfileMessageTimeoutMS, 1, maxNativeProfileMessageTimeoutMS, settingPath, section)
@@ -188,10 +185,6 @@ func normalizeNativeProfileMessageSettings(setting map[string]json.RawMessage, s
 	if err != nil {
 		return nil, err
 	}
-	remotes, err := normalizeRemoteNames(fields["remotes"], settingPath, section)
-	if err != nil {
-		return nil, err
-	}
 	modelChoice, err := bashBool(fields, "model_choice", false, settingPath+": "+section)
 	if err != nil {
 		return nil, err
@@ -204,7 +197,7 @@ func normalizeNativeProfileMessageSettings(setting map[string]json.RawMessage, s
 	if err != nil {
 		return nil, err
 	}
-	return &NativeProfileMessageSettings{Caller: caller, Deny: deny, ModelChoice: modelChoice, WaitControls: waitControls, SandboxChoice: sandboxChoice, Remotes: remotes, TimeoutMs: int(timeoutMS), DefaultWaitMs: defaultWaitMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
+	return &NativeProfileMessageSettings{Caller: caller, ModelChoice: modelChoice, WaitControls: waitControls, SandboxChoice: sandboxChoice, TimeoutMs: int(timeoutMS), DefaultWaitMs: defaultWaitMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
 }
 
 // ProfileMessageTargets returns the session's profiles other than the caller's own, in session
@@ -217,28 +210,4 @@ func ProfileMessageTargets(sessionProfiles []string, caller string) []string {
 		}
 	}
 	return targets
-}
-
-var remoteNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-
-// normalizeRemoteNames reads a tool's remotes allow-list: distinct remote entry names.
-func normalizeRemoteNames(raw json.RawMessage, settingPath, section string) ([]string, error) {
-	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
-		return nil, nil
-	}
-	var names []string
-	if json.Unmarshal(raw, &names) != nil || names == nil {
-		return nil, configError("%s: %s.remotes must be an array of remote names", settingPath, section)
-	}
-	seen := map[string]struct{}{}
-	for _, name := range names {
-		if !remoteNamePattern.MatchString(name) {
-			return nil, configError("%s: %s.remotes entry %q is not a remote name (letters, digits, '_' and '-')", settingPath, section, name)
-		}
-		if _, dup := seen[name]; dup {
-			return nil, configError("%s: %s.remotes lists %q more than once", settingPath, section, name)
-		}
-		seen[name] = struct{}{}
-	}
-	return names, nil
 }

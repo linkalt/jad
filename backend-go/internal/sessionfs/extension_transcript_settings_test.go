@@ -21,14 +21,14 @@ func TestExtensionTranscriptSettingsDefaults(t *testing.T) {
 	if one.ResponseMaxBytes != 64*1024 || one.TimeoutMs != 30000 || one.PreviewBytes != 200 || one.MaxDetailBytes != 16384 || one.IndexCacheEntries != 32 {
 		t.Errorf("transcript limits = %+v", one)
 	}
-	if !one.AllowOtherSessions || !one.AllowOtherProfiles || !one.AllowChildren || one.AllowPath || one.AllowRemote || one.AllowOtherReasoning || one.HidePaths {
+	if !one.AllowChildren || one.AllowPath || len(one.Remotes) != 0 || one.AllowOtherReasoning || one.HidePaths {
 		t.Errorf("transcript switches = %+v", one)
 	}
 	many, err := normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{}`), "s.json", NativePathPolicy{})
 	if err != nil || many == nil {
 		t.Fatalf("transcripts: %+v, %v", many, err)
 	}
-	if many.MaxEntries != 50 || many.ScanMaxEntries != 2000 || many.TimeoutMs != 30000 || !many.AllowOtherSessions || !many.AllowChildren || many.AllowRemote || many.HidePaths {
+	if many.MaxEntries != 50 || many.ScanMaxEntries != 2000 || many.TimeoutMs != 30000 || !many.AllowChildren || len(many.Remotes) != 0 || many.HidePaths {
 		t.Errorf("transcripts = %+v", many)
 	}
 }
@@ -41,29 +41,6 @@ func TestExtensionTranscriptSettingsRefuseUnknownKeysNamingTheExtensionSection(t
 	_, err = normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{"nope":1}`), "s.json", NativePathPolicy{})
 	if err == nil || !strings.Contains(err.Error(), "tools.extension.transcripts.nope") || strings.Contains(err.Error(), "tools.native") {
 		t.Errorf("transcripts: %v", err)
-	}
-}
-
-func TestExtensionTranscriptRemoteSwitchesNameTheExtensionSection(t *testing.T) {
-	for tool, normalize := range map[string]func(map[string]json.RawMessage) error{
-		"transcript": func(s map[string]json.RawMessage) error {
-			_, err := normalizeExtensionTranscriptSettings(s, "s.json", NativePathPolicy{})
-			return err
-		},
-		"transcripts": func(s map[string]json.RawMessage) error {
-			_, err := normalizeExtensionTranscriptsSettings(s, "s.json", NativePathPolicy{})
-			return err
-		},
-	} {
-		if err := normalize(extensionTranscriptSection(tool, `{"allow_remote":true}`)); err == nil || !strings.Contains(err.Error(), "tools.extension."+tool+".allow_remote needs remotes") {
-			t.Errorf("%s allow_remote without remotes: %v", tool, err)
-		}
-		if err := normalize(extensionTranscriptSection(tool, `{"remotes":["boxa"]}`)); err == nil || !strings.Contains(err.Error(), "tools.extension."+tool+".remotes is set but allow_remote is not true") {
-			t.Errorf("%s remotes without allow_remote: %v", tool, err)
-		}
-		if err := normalize(extensionTranscriptSection(tool, `{"allow_remote":true,"remotes":["boxa"]}`)); err != nil {
-			t.Errorf("%s with both: %v", tool, err)
-		}
 	}
 }
 
@@ -193,26 +170,6 @@ func TestExtensionTranscriptReadersGetTheFixedHiddenPaths(t *testing.T) {
 	}
 }
 
-// A remote binding an extension transcript tool lists but no key reaches is a note naming the
-// extension section.
-func TestCheckNotesAListedBindingOfTheExtensionTranscriptForms(t *testing.T) {
-	for _, tc := range []struct{ toolset, want string }{
-		{`{"extension":{"transcript":{"allow_remote":true,"remotes":["boxa","boxb"]}}}`, "tools.extension.transcript.remotes lists binding boxb, but no key in remote_keys reaches it"},
-		{`{"extension":{"transcripts":{"allow_remote":true,"remotes":["boxa","boxb"]}}}`, "tools.extension.transcripts.remotes lists binding boxb, but no key in remote_keys reaches it"},
-	} {
-		k := newKeysFixture(t, `{"remote_keys":["ka"]}`, "", "")
-		wsPut(t, filepath.Join(k.f.global, "tools", "coding", "x.json"), tc.toolset)
-		wsPut(t, filepath.Join(k.w, ".jad", "profiles", "dev", "coder.json"), `{`+profileBase+`,"toolset":"coding/x"}`)
-		report := checkKeys(t, k)
-		if len(report.Problems) != 0 {
-			t.Fatalf("%s: problems: %s", tc.toolset, problemText(report))
-		}
-		if len(report.Notes) != 1 || !strings.Contains(report.Notes[0], tc.want) {
-			t.Errorf("%s: notes %q, want one holding %q", tc.toolset, report.Notes, tc.want)
-		}
-	}
-}
-
 // An own toolset can tune the extension transcript tools' own limits and can not change what they
 // reach.
 func TestOwnToolsetTunesTheExtensionTranscriptForms(t *testing.T) {
@@ -225,14 +182,10 @@ func TestOwnToolsetTunesTheExtensionTranscriptForms(t *testing.T) {
 		t.Fatalf("composed = %+v / %+v, %v", config.ExtensionTranscript, config.ExtensionTranscripts, err)
 	}
 	for _, tc := range []struct{ name, set, want string }{
-		{"transcript allow_other_sessions", `{"extension":{"transcript":{"allow_other_sessions":true}}}`, "set.extension.transcript.allow_other_sessions cannot be changed"},
 		{"transcript allow_other_reasoning", `{"extension":{"transcript":{"allow_other_reasoning":true}}}`, "set.extension.transcript.allow_other_reasoning cannot be changed"},
 		{"transcript allow_path", `{"extension":{"transcript":{"allow_path":true}}}`, "set.extension.transcript.allow_path cannot be changed"},
-		{"transcript allow_remote", `{"extension":{"transcript":{"allow_remote":true}}}`, "set.extension.transcript.allow_remote cannot be changed"},
-		{"transcript remotes", `{"extension":{"transcript":{"remotes":["boxa"]}}}`, "set.extension.transcript.remotes cannot be changed"},
 		{"transcript index cache", `{"extension":{"transcript":{"index_cache_entries":1}}}`, "tunes how the engine runs the tool"},
 		{"transcripts allow_children", `{"extension":{"transcripts":{"allow_children":false}}}`, "set.extension.transcripts.allow_children cannot be changed"},
-		{"transcripts remotes", `{"extension":{"transcripts":{"remotes":["boxa"]}}}`, "set.extension.transcripts.remotes cannot be changed"},
 		{"transcripts unknown", `{"extension":{"transcripts":{"later":1}}}`, "set.extension.transcripts.later is not one"},
 	} {
 		wsPut(t, o.own, `{"based_on":"global:coding/full","set":`+tc.set+`}`)
@@ -250,7 +203,10 @@ func TestExtensionTranscriptSchemasAgreeWithTheLoader(t *testing.T) {
 		name, tool, config string
 		ok                 bool
 	}{
-		{"transcript every key", "transcript", `{"response_max_bytes":100,"preview_bytes":10,"value_bytes":10,"max_list_entries":5,"max_detail_bytes":100,"line_max_bytes":1000,"scan_max_bytes":1000,"suggest_max":3,"timeout_ms":1000,"index_cache_entries":4,"allow_other_sessions":false,"allow_other_reasoning":true,"allow_other_profiles":false,"allow_children":false,"allow_path":true}`, true},
+		{"transcript every key", "transcript", `{"response_max_bytes":100,"preview_bytes":10,"value_bytes":10,"max_list_entries":5,"max_detail_bytes":100,"line_max_bytes":1000,"scan_max_bytes":1000,"suggest_max":3,"timeout_ms":1000,"index_cache_entries":4,"allow_other_reasoning":true,"allow_children":false,"allow_path":true}`, true},
+		{"transcript allow_other_sessions removed", "transcript", `{"allow_other_sessions":false}`, false},
+		{"transcript allow_remote removed", "transcript", `{"allow_remote":true}`, false},
+		{"transcript remotes removed", "transcript", `{"remotes":["boxa"]}`, false},
 		{"transcript no keys", "transcript", `{}`, true},
 		{"transcript unknown", "transcript", `{"nope":1}`, false},
 		{"transcript has no paths", "transcript", `{"paths":{"allow":["a"]}}`, false},
@@ -258,7 +214,9 @@ func TestExtensionTranscriptSchemasAgreeWithTheLoader(t *testing.T) {
 		{"transcript zero response max", "transcript", `{"response_max_bytes":0}`, false},
 		{"transcript bad allow_path", "transcript", `{"allow_path":"yes"}`, false},
 		{"transcript bad allow_other_reasoning", "transcript", `{"allow_other_reasoning":"yes"}`, false},
-		{"transcripts every key", "transcripts", `{"max_entries":5,"scan_max_entries":10,"timeout_ms":1000,"allow_other_sessions":false,"allow_other_profiles":false,"allow_children":false}`, true},
+		{"transcripts every key", "transcripts", `{"max_entries":5,"scan_max_entries":10,"timeout_ms":1000,"allow_children":false}`, true},
+		{"transcripts allow_other_profiles removed", "transcripts", `{"allow_other_profiles":false}`, false},
+		{"transcripts remotes removed", "transcripts", `{"remotes":["boxa"]}`, false},
 		{"transcripts no keys", "transcripts", `{}`, true},
 		{"transcripts unknown", "transcripts", `{"nope":1}`, false},
 		{"transcripts has no allow_path", "transcripts", `{"allow_path":true}`, false},

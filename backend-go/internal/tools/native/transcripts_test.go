@@ -13,7 +13,7 @@ import (
 )
 
 func transcriptsTestSettings() sessionfs.NativeTranscriptsSettings {
-	return sessionfs.NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 30000, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true}
+	return sessionfs.NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 30000, AllowChildren: true}
 }
 
 func callTranscripts(t *testing.T, tool tools.Tool, arguments string, execution tools.ExecutionContext) string {
@@ -104,24 +104,15 @@ func TestTranscriptsRejectsBadInputNamingTheCause(t *testing.T) {
 	}
 }
 
-func TestTranscriptsAccessSwitchesGateTheLevel(t *testing.T) {
+// allow_children keeps a sub-agent from the tool; there is no switch for another session or profile,
+// the target's access decides (the runs tests).
+func TestTranscriptsChildrenSwitchRefusesASubAgent(t *testing.T) {
 	settings := transcriptsTestSettings()
-	settings.AllowOtherSessions, settings.AllowOtherProfiles = false, false
-	tool, _ := NewTranscriptsTool(settings, TranscriptFiles{}, nil, nil, nil)
 	execution := tools.ExecutionContext{SessionKey: "demo\x00dev/coder"}
-	for arguments, want := range map[string]string{
-		`{"path":"session:elsewhere"}`:       "transcripts_session_denied",
-		`{"path":"profile:elsewhere/dev/x"}`: "transcripts_session_denied",
-		`{"path":"profile:dev/other"}`:       "transcripts_profile_denied",
-	} {
-		if out := callTranscripts(t, tool, arguments, execution); !strings.Contains(out, want) {
-			t.Errorf("%s: %s", arguments, out)
-		}
-	}
 	child := execution
 	child.AgentDepth = 1
 	settings.AllowChildren = false
-	tool, _ = NewTranscriptsTool(settings, TranscriptFiles{}, nil, nil, nil)
+	tool, _ := NewTranscriptsTool(settings, TranscriptFiles{}, nil, nil, nil)
 	if out := callTranscripts(t, tool, `{}`, child); !strings.Contains(out, "transcripts_children_denied") {
 		t.Errorf("child: %s", out)
 	}

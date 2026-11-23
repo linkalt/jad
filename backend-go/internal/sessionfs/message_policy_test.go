@@ -214,24 +214,20 @@ func TestWorkspaceAndGlobalMessageRuleErrors(t *testing.T) {
 	}
 }
 
-// The toolset's own deny, and the removed deny_profiles key of the retired v1 layout.
+// The toolset's deny and remotes keys, and the removed deny_profiles key of the retired v1 layout,
+// are refused with the place their rules went.
 func TestProfileMessageDenyKeys(t *testing.T) {
 	v2 := MessageCaller{Workspace: "app", Session: "release", Profile: "dev/coder"}
-	settings, err := normalizeNativeProfileMessageSettings(decideSystemoneSettingsFor(`{"profile_message":{"deny":[{"to":"local:*/*/ops/*"},{"actions":["reset"]}]}}`), "t.json", v2)
-	if err != nil || len(settings.Deny) != 2 {
-		t.Fatalf("v2 deny: %+v, %v", settings, err)
-	}
 	for name, test := range map[string]struct {
 		native string
-		caller MessageCaller
 		want   string
 	}{
-		"v2 deny_profiles":     {`{"profile_message":{"deny_profiles":["ops/root"]}}`, v2, `deny_profiles was removed with workspace layout v1; replace each entry <category>/<profile> with a deny rule {"to": "local:*/*/<category>/<profile>"}`},
-		"v2 from in a toolset": {`{"profile_message":{"deny":[{"from":"local:a/*/*/*"}]}}`, v2, "from is not a key of this rule; a toolset's rules are about the profiles that use it"},
-		"v2 bad rule":          {`{"profile_message":{"deny":[{"to":"ops/root"}]}}`, v2, "t.json: tools.native.profile_message.deny[0]: to must be"},
+		"v2 deny_profiles": {`{"profile_message":{"deny_profiles":["ops/root"]}}`, `deny_profiles was removed with workspace layout v1; replace each entry <category>/<profile> with a deny rule {"to": "local:*/*/<category>/<profile>"} in profile_message.deny of workspace.json or global.json`},
+		"toolset deny":     {`{"profile_message":{"deny":[{"to":"local:*/*/ops/*"}]}}`, "t.json: tools.native.profile_message.deny was removed; put the rule in profile_message.deny of global.json or workspace.json, and let the target decide with access"},
+		"toolset remotes":  {`{"profile_message":{"remotes":["box"]}}`, "t.json: tools.native.profile_message.remotes was removed; the remote servers a session uses are the bindings of its remote_keys"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := normalizeNativeProfileMessageSettings(decideSystemoneSettingsFor(test.native), "t.json", test.caller); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := normalizeNativeProfileMessageSettings(decideSystemoneSettingsFor(test.native), "t.json", v2); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("err = %v, want %q", err, test.want)
 			}
 		})
@@ -241,12 +237,12 @@ func TestProfileMessageDenyKeys(t *testing.T) {
 func TestShownTargetsLeavesOutWhatIsRefusedAsAWhole(t *testing.T) {
 	settings := NativeProfileMessageSettings{
 		Caller:        MessageCaller{Workspace: "app", Session: "release", Profile: "dev/coder"},
-		Deny:          rules(t, `[{"to":"local:*/*/ops/*"}]`),
-		GlobalDeny:    rules(t, `[{"from":"local:app/*/dev/*","to":"local:*/*/admin/*"}]`),
+		GlobalDeny:    rules(t, `[{"from":"local:app/*/dev/*","to":"local:*/*/admin/*"},{"to":"local:*/*/ops/*"}]`),
 		WorkspaceDeny: rules(t, `[{"to":"local:app/*/review/security","actions":["reset"]},{"to":"local:app/release/review/secret"}]`),
 	}
-	got := settings.ShownTargets([]string{"ops/root", "admin/x", "review/security", "review/secret", "review/ok"})
+	settings.AccessDeniedTargets = map[string]bool{"review/private": true}
+	got := settings.ShownTargets([]string{"ops/root", "admin/x", "review/security", "review/secret", "review/ok", "review/private"})
 	if strings.Join(got, ",") != "review/security,review/ok" {
-		t.Fatalf("shown = %q (a reset-only rule must not hide a profile)", got)
+		t.Fatalf("shown = %q (a reset-only rule must not hide a profile; a peer whose access is none is hidden)", got)
 	}
 }

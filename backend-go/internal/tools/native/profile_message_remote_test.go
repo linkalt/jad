@@ -592,16 +592,6 @@ func TestRemoteProfileMessageCloseEndsFollowersWithoutLeaks(t *testing.T) {
 	eventually(t, fmt.Sprintf("the goroutines to drop back to %d after closing the hub (%d before)", before+4, before), func() bool { return runtime.NumGoroutine() <= before+4 })
 }
 
-func TestRemoteConfigNamesMustHaveAFile(t *testing.T) {
-	config := sessionfs.SessionConfig{SettingPath: "setting.json", RemotesDir: t.TempDir(), NativeProfileMessage: &sessionfs.NativeProfileMessageSettings{Remotes: []string{"nowhere"}}}
-	hub := remote.NewHub(nil)
-	defer hub.Close()
-	_, _, err := remoteDirectory(config, "profile_message", config.NativeProfileMessage.Remotes, remoteMessenger{controlMessenger: &controlMessenger{}, hub: hub})
-	if err == nil || !strings.Contains(err.Error(), `names remote "nowhere"`) || !strings.Contains(err.Error(), "no file") {
-		t.Fatalf("a remote name without a file must be a configuration error: %v", err)
-	}
-}
-
 type remoteMessenger struct {
 	*controlMessenger
 	hub *remote.Hub

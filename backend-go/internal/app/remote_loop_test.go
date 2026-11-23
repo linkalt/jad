@@ -26,8 +26,11 @@ type remoteLoop struct {
 	// first request body, which holds the tool descriptions the model sees.
 	leaked bool
 	first  string
-	// noKeys leaves remote_keys out of workspace.json, so the bindings are listed but unkeyed.
+	// noKeys leaves remote_keys out of workspace.json, so the bindings are unkeyed.
 	noKeys bool
+	// bindingAccess is extra text for the remote object of each binding file (a leading comma
+	// included), such as the remote.access that closes it.
+	bindingAccess string
 	// workspaceB is the profile_message block (JSON object text) of workspace b's workspace.json.
 	workspaceB string
 	// global is extra text for global.json (a leading comma included).
@@ -109,9 +112,9 @@ func (l *remoteLoop) prepare(t *testing.T, put func(path, text string), global, 
 	}
 	libraries, _ := json.Marshal(definitions)
 	put(filepath.Join(global, "global.json"), `{"workspaces":[{"id":"a","path":"`+a+`"},{"id":"b","path":"`+b+`"}],"libraries":{"tool_definition_paths":`+string(libraries)+`}`+l.global+`}`)
-	put(filepath.Join(global, "tools", "coding", "loop.json"), `{"native":{"profile_message":{"remotes":["self-a","self-b"]}},"mcp":{}}`)
+	put(filepath.Join(global, "tools", "coding", "loop.json"), `{"native":{"profile_message":{}},"mcp":{}}`)
 	for _, binding := range []string{"a", "b"} {
-		put(filepath.Join(global, "remotes", "self-"+binding+".json"), `{"kind":"remote","remote":{"url":"http://`+listener.Addr().String()+`","workspace":"`+binding+`","timeout_ms":5000,"poll_ms":100,"lost_after_ms":3000,"retries":1}}`)
+		put(filepath.Join(global, "remotes", "self-"+binding+".json"), `{"kind":"remote","remote":{"url":"http://`+listener.Addr().String()+`","workspace":"`+binding+`","timeout_ms":5000,"poll_ms":100,"lost_after_ms":3000,"retries":1`+l.bindingAccess+`}}`)
 	}
 	// Key a holds its token; key b reads it from the environment (JAD_REMOTE_E2E).
 	put(filepath.Join(global, "auth", "keys", "key-a.json"), `{"kind":"remote_key","binding":"self-a","token":"`+loopTokenA+`"}`)

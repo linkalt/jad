@@ -35,7 +35,7 @@ func (m profileMessenger) ProfileInfo(ctx context.Context, ownerKey, session, pr
 }
 
 // CompactProfile implements native.ProfileActions through the same compaction the HTTP route
-// uses (Resolver.CompactProfile), not profile_message's allow_other_profiles gate.
+// uses (Resolver.CompactProfile).
 func (m profileMessenger) CompactProfile(ctx context.Context, ownerKey, session, profile string) error {
 	reference, name, err := m.profileTarget(ownerKey, session, profile)
 	if err != nil {

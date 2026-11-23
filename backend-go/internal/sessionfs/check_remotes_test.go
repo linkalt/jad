@@ -56,16 +56,16 @@ func TestCheckReportsBrokenBindingsAndKeys(t *testing.T) {
 	}
 }
 
-// A binding a tool lists but no key reaches is a note, not a problem: the tool leaves it out.
-func TestCheckNotesAListedBindingWithoutAKey(t *testing.T) {
-	k := newKeysFixture(t, `{"remote_keys":["ka"]}`, "", "")
-	wsPut(t, filepath.Join(k.f.global, "tools", "coding", "x.json"), `{"native":{"profile_message":{"remotes":["boxa","boxb"]}},"mcp":{}}`)
-	wsPut(t, filepath.Join(k.w, ".jad", "profiles", "dev", "coder.json"), `{`+profileBase+`,"toolset":"coding/x"}`)
+// A keyed binding that remote.access closes is a note, not a problem: no tool of this server uses
+// it. A keyed binding that stays open gets no note.
+func TestCheckNotesAKeyedBindingClosedByRemoteAccess(t *testing.T) {
+	k := newKeysFixture(t, `{"remote_keys":["ka","kb"]}`, "", "")
+	wsPut(t, filepath.Join(k.f.global, "remotes", "boxb.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","access":"none"}}`)
 	report := checkKeys(t, k)
 	if len(report.Problems) != 0 {
 		t.Fatalf("problems: %s", problemText(report))
 	}
-	if len(report.Notes) != 1 || !strings.Contains(report.Notes[0], "lists binding boxb, but no key in remote_keys reaches it") || strings.Contains(strings.Join(report.Notes, " "), "boxa,") {
+	if len(report.Notes) != 1 || !strings.Contains(report.Notes[0], "key for binding boxb, but its remote.access is \"none\"") || strings.Contains(report.Notes[0], "boxa") {
 		t.Fatalf("notes: %q", report.Notes)
 	}
 }

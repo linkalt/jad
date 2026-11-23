@@ -328,7 +328,7 @@
             },
             "profile_message": {
               "type": "object",
-              "description": "Tuning keys merged into the base's native.profile_message; every other key is refused. Refused by name: context_trigger, deny_profiles, model_choice, remotes, sandbox_choice, sessions, wait_controls: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_chain, max_queued_per_profile: it is a limit on what the tool may start, keep or store, which only the user changes.",
+              "description": "Tuning keys merged into the base's native.profile_message; every other key is refused. Refused by name: context_trigger, deny_profiles, model_choice, sandbox_choice, sessions, wait_controls: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_chain, max_queued_per_profile: it is a limit on what the tool may start, keep or store, which only the user changes.",
               "properties": {
                 "busy_wait_ms": {
                   "type": [
@@ -517,7 +517,7 @@
             },
             "subagent": {
               "type": "object",
-              "description": "Tuning keys merged into the base's native.subagent; every other key is refused. Refused by name: agents, background_writers, deny_agents, model_choice, remotes, sandbox_choice, statecontext: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). delete_transcripts, keep_finished, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, persist_runs: it is a limit on what the tool may start, keep or store, which only the user changes. agents_dir, agents_dir_missing_ok, agents_dir_override, storage_dir, worktree: it names a file or folder the tool reads or writes.",
+              "description": "Tuning keys merged into the base's native.subagent; every other key is refused. Refused by name: agents, background_writers, deny_agents, model_choice, sandbox_choice, statecontext: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). delete_transcripts, keep_finished, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, persist_runs: it is a limit on what the tool may start, keep or store, which only the user changes. agents_dir, agents_dir_missing_ok, agents_dir_override, storage_dir, worktree: it names a file or folder the tool reads or writes.",
               "properties": {
                 "changed_files_max": {
                   "type": [
@@ -888,7 +888,7 @@
             },
             "transcript": {
               "type": "object",
-              "description": "Tuning keys merged into the base's extension.transcript; every other key is refused. Refused by name: allow_children, allow_other_profiles, allow_other_reasoning, allow_other_sessions, allow_path, allow_remote, remotes: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). index_cache_entries: it tunes how the engine runs the tool, not what the profile's runs see.",
+              "description": "Tuning keys merged into the base's extension.transcript; every other key is refused. Refused by name: allow_children, allow_other_reasoning, allow_path: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). index_cache_entries: it tunes how the engine runs the tool, not what the profile's runs see.",
               "properties": {
                 "line_max_bytes": {
                   "type": [
@@ -958,7 +958,7 @@
             },
             "transcripts": {
               "type": "object",
-              "description": "Tuning keys merged into the base's extension.transcripts; every other key is refused. Refused by name: allow_children, allow_other_profiles, allow_other_sessions, allow_remote, remotes: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
+              "description": "Tuning keys merged into the base's extension.transcripts; every other key is refused. Refused by name: allow_children: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
               "properties": {
                 "max_entries": {
                   "type": [
@@ -986,7 +986,7 @@
             },
             "profile_info": {
               "type": "object",
-              "description": "Tuning keys merged into the base's extension.profile_info; every other key is refused. Refused by name: allow_children, allow_other_profiles, allow_other_sessions, allow_remote, remotes: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
+              "description": "Tuning keys merged into the base's extension.profile_info; every other key is refused. Refused by name: allow_children: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
               "properties": {
                 "max_entries": {
                   "type": [
@@ -1014,7 +1014,7 @@
             },
             "profile_action": {
               "type": "object",
-              "description": "Tuning keys merged into the base's extension.profile_action; every other key is refused (it has no tuning keys). Refused by name: allow_other_profiles, allow_other_sessions: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
+              "description": "Tuning keys merged into the base's extension.profile_action; every other key is refused (it has no tuning keys).",
               "properties": {},
               "additionalProperties": false
             },

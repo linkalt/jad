@@ -236,7 +236,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 	}
 }
 
-// The four (allow_path, allow_remote with a remote) combinations of the shipped transcript
+// The four (allow_path, a remote binding) combinations of the shipped transcript
 // definition read as single-spaced prose with no doubled period. A remote needs a hub to build a
 // catalog, so this runs the second phase on the shipped definition directly.
 func TestTranscriptOptionalNotesRenderCleanlyInEveryCombination(t *testing.T) {
@@ -259,7 +259,7 @@ func TestTranscriptOptionalNotesRenderCleanlyInEveryCombination(t *testing.T) {
 		{false, true, "another profile. remote:<name>/ before a profile: or subagent: path with session reads another JAD server. The header"},
 		{true, true, "another profile. path:<file> allowed. remote:<name>/ before a profile: or subagent: path with session reads another JAD server. The header"},
 	} {
-		config := sessionfs.SessionConfig{SettingPath: "setting.json", ExtensionTranscript: &sessionfs.NativeTranscriptSettings{AllowPath: tc.allowPath, AllowRemote: tc.allowRemote}}
+		config := sessionfs.SessionConfig{SettingPath: "setting.json", ExtensionTranscript: &sessionfs.NativeTranscriptSettings{AllowPath: tc.allowPath}}
 		if tc.allowRemote {
 			config.ExtensionTranscript.Remotes = []string{"peer"}
 		}
@@ -277,7 +277,7 @@ func TestTranscriptOptionalNotesRenderCleanlyInEveryCombination(t *testing.T) {
 		}
 		path := schema.Properties["path"].Description
 		if !strings.Contains(path, tc.want) || strings.Contains(path, "  ") || strings.Contains(path, "..") || strings.Contains(path, "{{") {
-			t.Errorf("allow_path %v, allow_remote %v: path description = %q, want it to hold %q", tc.allowPath, tc.allowRemote, path, tc.want)
+			t.Errorf("allow_path %v, remote %v: path description = %q, want it to hold %q", tc.allowPath, tc.allowRemote, path, tc.want)
 		}
 		if applied.Description != document.Tools[0].Description {
 			t.Errorf("the transcript description changed: %q", applied.Description)

@@ -32,7 +32,7 @@ func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[s
 		if err != nil {
 			return nil, err
 		}
-		remotes, remoteNames, err := remoteDirectoryIn(config, "extension", "transcript", config.ExtensionTranscript.Remotes, messenger)
+		remotes, remoteNames, err := remoteDirectory(config, messenger)
 		if err != nil {
 			return nil, err
 		}
@@ -55,7 +55,7 @@ func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[s
 			return nil, err
 		}
 		sessions, _ := messenger.(TranscriptSessions)
-		remotes, remoteNames, err := remoteDirectoryIn(config, "extension", "transcripts", config.ExtensionTranscripts.Remotes, messenger)
+		remotes, remoteNames, err := remoteDirectory(config, messenger)
 		if err != nil {
 			return nil, err
 		}

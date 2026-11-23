@@ -17,6 +17,9 @@ import (
 type fakeTranscriptProfiles struct {
 	targets map[string]TranscriptTarget
 	asked   []string
+	// denied are the "session|profile" targets whose access refuses the caller: Profile answers
+	// *ProfileDeniedError for them, as the host does.
+	denied map[string]bool
 }
 
 func (f *fakeTranscriptProfiles) Candidates(_ context.Context, _, session string) ([]string, []string) {
@@ -34,6 +37,10 @@ func (f *fakeTranscriptProfiles) Candidates(_ context.Context, _, session string
 
 func (f *fakeTranscriptProfiles) Profile(_ context.Context, _, session, profile string) (TranscriptTarget, error) {
 	f.asked = append(f.asked, session+"|"+profile)
+	// An empty session is the caller's own, "demo" in these fixtures.
+	if f.denied[session+"|"+profile] || session == "" && f.denied["demo|"+profile] {
+		return TranscriptTarget{}, &ProfileDeniedError{By: "profile", Action: "read"}
+	}
 	target, ok := f.targets[session+"|"+profile]
 	if !ok {
 		return TranscriptTarget{}, errors.New("no such profile")
@@ -196,20 +203,6 @@ func TestTranscriptNotFoundNamesTheNearestCandidatesUpToTheCap(t *testing.T) {
 	}
 }
 
-func TestTranscriptNotFoundHidesOtherSessionsWhenTheyAreOff(t *testing.T) {
-	f := newSelectFixture(t)
-	settings := transcriptTestSettings()
-	settings.AllowOtherSessions = false
-	for _, path := range []string{"profile:nosuch/review/reviewer", "profile:elsewhere/cat/nosuch"} {
-		if out := f.run(t, settings, map[string]any{"path": path}, tools.ExecutionContext{}); !strings.Contains(out, "no_such_profile") || strings.Contains(out, "available") || strings.Contains(out, "review/reviewer") {
-			t.Fatalf("%s names other sessions: %s", path, out)
-		}
-	}
-	if out := f.run(t, settings, map[string]any{"path": "profile:review/revewer"}, tools.ExecutionContext{}); !strings.Contains(out, "review/reviewer") {
-		t.Fatalf("the caller's own profiles stay suggested: %s", out)
-	}
-}
-
 func TestTranscriptSubagentFollowsTheProfileLayout(t *testing.T) {
 	f := newSelectFixture(t)
 	out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:review/reviewer/sub_00000004"}, tools.ExecutionContext{})
@@ -234,18 +227,18 @@ func TestTranscriptSubagentFollowsTheProfileLayout(t *testing.T) {
 	}
 }
 
-func TestTranscriptSubagentOfAnotherProfileKeepsTheAccessSwitches(t *testing.T) {
+func TestTranscriptSubagentOfAnotherProfileKeepsTheAccessRefusals(t *testing.T) {
 	f := newSelectFixture(t)
 	settings := transcriptTestSettings()
-	settings.AllowOtherProfiles = false
-	if out := f.run(t, settings, map[string]any{"path": "subagent:review/reviewer/sub_00000004"}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_profile_denied") {
-		t.Fatalf("other profiles off: %s", out)
+	f.profiles.denied = map[string]bool{"demo|review/reviewer": true}
+	if out := f.run(t, settings, map[string]any{"path": "subagent:review/reviewer/sub_00000004"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") {
+		t.Fatalf("the profile's access refuses: %s", out)
 	}
-	settings = transcriptTestSettings()
-	settings.AllowOtherSessions = false
-	if out := f.run(t, settings, map[string]any{"path": "subagent:elsewhere/dev/coder/sub_00000005"}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_session_denied") {
-		t.Fatalf("other sessions off: %s", out)
+	f.profiles.denied = map[string]bool{"elsewhere|dev/coder": true}
+	if out := f.run(t, settings, map[string]any{"path": "subagent:elsewhere/dev/coder/sub_00000005"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") {
+		t.Fatalf("the other session's profile refuses: %s", out)
 	}
+	f.profiles.denied = nil
 	settings = transcriptTestSettings()
 	settings.AllowChildren = false
 	if out := f.run(t, settings, map[string]any{"path": "subagent:review/reviewer/sub_00000004"}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_subagent_denied") {
@@ -322,23 +315,23 @@ func TestTranscriptReadsAnotherProfileAndSessionByDefault(t *testing.T) {
 	}
 }
 
-func TestTranscriptAccessSwitchesRefuseOtherProfilesAndSessions(t *testing.T) {
+// The tool has no switch for another profile or session: the target's access refuses through the
+// profile port (*ProfileDeniedError), answered profile_denied before anything is read.
+func TestTranscriptTargetAccessRefusesOtherProfilesAndSessions(t *testing.T) {
 	f := newSelectFixture(t)
-	settings := transcriptTestSettings()
-	settings.AllowOtherProfiles = false
-	if out := f.run(t, settings, map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_profile_denied") || !strings.Contains(out, "allow_other_profiles") {
-		t.Fatalf("other profiles off: %s", out)
+	f.profiles.denied = map[string]bool{"demo|review/reviewer": true}
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || !strings.Contains(out, "does not admit this caller") || strings.Contains(out, "other answer") {
+		t.Fatalf("a profile whose access refuses: %s", out)
 	}
-	if out := f.run(t, settings, map[string]any{"path": "profile:dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "own answer") {
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "own answer") {
 		t.Fatalf("the caller's own profile stays readable: %s", out)
 	}
-	settings = transcriptTestSettings()
-	settings.AllowOtherSessions = false
-	if out := f.run(t, settings, map[string]any{"path": "profile:elsewhere/dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_session_denied") || !strings.Contains(out, "allow_other_sessions") {
-		t.Fatalf("other sessions off: %s", out)
+	f.profiles.denied = map[string]bool{"elsewhere|dev/coder": true}
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:elsewhere/dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || strings.Contains(out, "foreign answer") {
+		t.Fatalf("another session's profile whose access refuses: %s", out)
 	}
-	if out := f.run(t, settings, map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "other answer") {
-		t.Fatalf("another profile of the same session stays readable: %s", out)
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "profile:review/reviewer"}, tools.ExecutionContext{}); !strings.Contains(out, "other answer") {
+		t.Fatalf("a profile nobody refuses stays readable: %s", out)
 	}
 }
 
@@ -365,11 +358,17 @@ func TestTranscriptSubagentByRunIdOwnedOrAllowed(t *testing.T) {
 	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:sub_00000002"}, tools.ExecutionContext{}); !strings.Contains(out, "child answer") {
 		t.Fatalf("a run of another session is readable by default: %s", out)
 	}
-	settings := transcriptTestSettings()
-	settings.AllowOtherSessions = false
-	if out := f.run(t, settings, map[string]any{"path": "subagent:sub_00000002"}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_session_denied") {
-		t.Fatalf("another session's run with allow_other_sessions off: %s", out)
+	// A run id alone finds the run of any session: the profile that started it is checked against its
+	// own access, so an id cannot read round the target's access (the caller's own runs need no check).
+	f.profiles.denied = map[string]bool{"elsewhere|dev/coder": true}
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:sub_00000002"}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || strings.Contains(out, "child answer") {
+		t.Fatalf("another session's run whose starter's access refuses: %s", out)
 	}
+	if out := f.run(t, transcriptTestSettings(), map[string]any{"path": "subagent:sub_00000001"}, tools.ExecutionContext{}); !strings.Contains(out, "child answer") {
+		t.Fatalf("the caller's own run is read without asking the profile port: %s", out)
+	}
+	f.profiles.denied = nil
+	settings := transcriptTestSettings()
 	settings = transcriptTestSettings()
 	settings.AllowChildren = false
 	if out := f.run(t, settings, map[string]any{"path": "subagent:sub_00000002"}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_subagent_denied") {
@@ -459,9 +458,9 @@ func TestTranscriptCursorKeepsItsSelectorAndRefusesANewOne(t *testing.T) {
 	if out := f.run(t, settings, map[string]any{"cursor": cursor, "path": "profile:dev/coder"}, tools.ExecutionContext{}); !strings.Contains(out, "conflicting_selectors") {
 		t.Fatalf("a cursor with a selector: %s", out)
 	}
-	settings.AllowOtherProfiles = false
-	if out := f.run(t, settings, map[string]any{"cursor": cursor}, tools.ExecutionContext{}); !strings.Contains(out, "transcript_profile_denied") {
-		t.Fatalf("a cursor must not outlive a switch turned off: %s", out)
+	f.profiles.denied = map[string]bool{"demo|review/reviewer": true}
+	if out := f.run(t, settings, map[string]any{"cursor": cursor}, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") {
+		t.Fatalf("a cursor must not outlive the target's access: %s", out)
 	}
 }
 
@@ -489,7 +488,7 @@ func TestBuildCatalogGivesTheTranscriptToolTheMessengerProfilesAndTheRunManager(
 		SettingPath:         filepath.Join(f.dir, "setting.json"),
 		ToolDefinitionPaths: []string{sampleExtensionTranscriptManifest},
 		StoragePaths:        sessionfs.SessionStoragePaths{Messages: f.own},
-		ExtensionTranscript: &sessionfs.NativeTranscriptSettings{ResponseMaxBytes: 1 << 16, PreviewBytes: 200, ValueBytes: 80, MaxListEntries: 100, MaxDetailBytes: 16384, LineMaxBytes: 1 << 20, ScanMaxBytes: 1 << 30, TimeoutMs: 30000, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true},
+		ExtensionTranscript: &sessionfs.NativeTranscriptSettings{ResponseMaxBytes: 1 << 16, PreviewBytes: 200, ValueBytes: 80, MaxListEntries: 100, MaxDetailBytes: 16384, LineMaxBytes: 1 << 20, ScanMaxBytes: 1 << 30, TimeoutMs: 30000, AllowChildren: true},
 	}, CatalogDeps{SubagentManager: f.manager, Messenger: messengerWithProfiles{f.profiles}})
 	if err != nil {
 		t.Fatal(err)

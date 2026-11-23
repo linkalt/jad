@@ -201,19 +201,8 @@ func TestAgentTranscriptsRunColumnsAndAllSizeKinds(t *testing.T) {
 
 func TestAgentTranscriptsSessionsLinesAndDroppedNotes(t *testing.T) {
 	f := newListFixture(t)
-	f.settings.AllowOtherSessions = false
-	tool, err := newAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, fakeSessions{"demo", "elsewhere"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	headLine, _, body := runAgentTranscripts(t, tool, `{"path":"sessions"}`, tools.ExecutionContext{CallID: "c", SessionKey: listCaller})
-	if headLine != "{}" || body != "demo" {
-		t.Fatalf("sessions allow_other_sessions=false: head=%s body=%q", headLine, body)
-	}
-
-	f.settings.AllowOtherSessions = true
 	f.settings.MaxEntries = 2
-	tool, err = newAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, fakeSessions{"alpha", "beta", "gamma"}, nil)
+	tool, err := newAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, fakeSessions{"alpha", "beta", "gamma"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +229,7 @@ func TestAgentTranscriptsHeadNextAndWarnCodes(t *testing.T) {
 	f.addRun(t, "sub_00000005", runOther, subagentRunDone, "alpha", "call_5", "x\n", 5*time.Minute)
 	f.addRun(t, "sub_00000006", runOwn, subagentRunFailed, "beta", "call_6", "x\n", 6*time.Minute)
 
-	f.settings.AllowOtherSessions = false
+	f.profiles.denied = map[string]bool{"other|dev/x": true}
 	f.settings.MaxEntries = 2
 	f.target.PersistRuns = false
 	f.set()
@@ -388,10 +377,9 @@ func TestAgentTranscriptsRejectsRemoteBeforeExecuteRemote(t *testing.T) {
 	defer hub.Close()
 
 	settings := transcriptsTestSettings()
-	settings.AllowRemote = true
 	settings.Remotes = []string{"peer"}
 	tool, err := newTranscriptsTool(settings, TranscriptFiles{}, nil, nil, nil,
-		remoteReader{allow: true, names: []string{"peer"}, directory: hub.Directory(dir)},
+		remoteReader{names: []string{"peer"}, directory: hub.Directory(dir)},
 		agentTranscriptsOutput{})
 	if err != nil {
 		t.Fatal(err)
@@ -473,7 +461,6 @@ func TestAgentTranscriptsErrorAllowlistAndStripsPaths(t *testing.T) {
 
 func TestAgentTranscriptsFailSitesParity(t *testing.T) {
 	settings := transcriptsTestSettings()
-	settings.AllowOtherSessions, settings.AllowOtherProfiles = false, false
 	nativeTool, err := NewTranscriptsTool(settings, TranscriptFiles{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)

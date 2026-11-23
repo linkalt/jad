@@ -16,11 +16,13 @@ type fakeProfileActions struct {
 	models    []sessionfs.ProfileDocumentChange
 	toolsets  []sessionfs.ProfileDocumentChange
 	failErr   error
+	// infoErr is what ProfileInfo answers (failErr is not used for it).
+	infoErr error
 }
 
 func (f *fakeProfileActions) ProfileInfo(_ context.Context, _, session, profile string) (*int64, error) {
 	f.calls = append(f.calls, "info "+session+" "+profile)
-	return f.tokens, nil
+	return f.tokens, f.infoErr
 }
 
 func (f *fakeProfileActions) CompactProfile(_ context.Context, _, session, profile string) error {

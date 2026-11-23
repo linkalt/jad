@@ -101,7 +101,7 @@ func TestNormalizeNativeProfileMessageSettingsRejectsInvalidSettings(t *testing.
 
 func TestLoadSessionConfigProfileMessage(t *testing.T) {
 	location, _ := layoutLocation(t, layouttest.Spec{Native: map[string]any{
-		"profile_message": map[string]any{"deny": []any{map[string]any{"to": "local:*/*/exec/fast"}}, "timeout_ms": 1000},
+		"profile_message": map[string]any{"timeout_ms": 1000},
 	}})
 	config, err := LoadSessionConfig(location, "", "")
 	if err != nil {
@@ -109,7 +109,7 @@ func TestLoadSessionConfigProfileMessage(t *testing.T) {
 	}
 	got := config.NativeProfileMessage
 	if got == nil || got.TimeoutMs != 1000 || got.DefaultWaitMs != DefaultNativeAgentWaitMs || got.ResultMaxBytes != 16384 || got.MaxChain != 2 || got.MaxQueued != 4 ||
-		got.ContextTrigger.Action != ProfileMessageContextOff || len(got.Deny) != 1 || got.Caller.Workspace != location.Root.ID || got.Caller.Session != location.SessionID {
+		got.ContextTrigger.Action != ProfileMessageContextOff || got.Caller.Workspace != location.Root.ID || got.Caller.Session != location.SessionID {
 		t.Fatalf("native.profile_message = %+v", got)
 	}
 
@@ -126,7 +126,7 @@ func TestLoadSessionConfigProfileMessage(t *testing.T) {
 	}
 
 	// The keys of the retired v1 layout are errors that name the replacement.
-	for key, want := range map[string]string{"deny_profiles": `"to": "local:*/*/<category>/<profile>"`, "sessions": "use deny"} {
+	for key, want := range map[string]string{"deny_profiles": `"to": "local:*/*/<category>/<profile>"`, "sessions": "use profile_message.deny"} {
 		location, _ = layoutLocation(t, layouttest.Spec{Native: map[string]any{"profile_message": map[string]any{key: []any{"a"}}}})
 		if _, err = LoadSessionConfig(location, "", ""); err == nil || !strings.Contains(err.Error(), "tools.native.profile_message."+key+" was removed") || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s error = %v", key, err)

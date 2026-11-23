@@ -25,8 +25,8 @@ func TestTranscriptsSettingsDefaults(t *testing.T) {
 	if settings.MaxEntries != 50 || settings.ScanMaxEntries != 2000 || settings.TimeoutMs != 30000 {
 		t.Fatalf("limits = %+v", settings)
 	}
-	if !settings.AllowOtherSessions || !settings.AllowOtherProfiles || !settings.AllowChildren {
-		t.Fatalf("switches default to allowed: %+v", settings)
+	if !settings.AllowChildren {
+		t.Fatalf("children default to allowed: %+v", settings)
 	}
 }
 
@@ -45,8 +45,8 @@ func TestTranscriptsSettingsCapsAndTypes(t *testing.T) {
 			t.Errorf("%s was accepted", body)
 		}
 	}
-	settings, err := normalizeExtensionTranscriptsSettings(transcriptsSettingsFor(`{"max_entries":500,"scan_max_entries":50000,"allow_other_sessions":false,"allow_other_profiles":false,"allow_children":false}`), "s.json", NativePathPolicy{})
-	if err != nil || settings.MaxEntries != 500 || settings.AllowOtherSessions || settings.AllowOtherProfiles || settings.AllowChildren {
+	settings, err := normalizeExtensionTranscriptsSettings(transcriptsSettingsFor(`{"max_entries":500,"scan_max_entries":50000,"allow_children":false}`), "s.json", NativePathPolicy{})
+	if err != nil || settings.MaxEntries != 500 || settings.AllowChildren {
 		t.Fatalf("settings = %+v, err = %v", settings, err)
 	}
 }

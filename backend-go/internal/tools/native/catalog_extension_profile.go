@@ -32,7 +32,7 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 		if err != nil {
 			return nil, err
 		}
-		remotes, remoteNames, err := remoteDirectoryIn(config, "extension", "profile_info", config.ExtensionProfileInfo.Remotes, messenger)
+		remotes, remoteNames, err := remoteDirectory(config, messenger)
 		if err != nil {
 			return nil, err
 		}

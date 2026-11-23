@@ -12,9 +12,10 @@ import (
 // (G/auth/keys/<key>.json) whose credentials the profiles of a workspace, a session or one profile
 // may use for the remote bindings the key files name. Levels, nearest wins: workspace.json, the
 // session file, the profile file; absent inherits, an empty list means none, a non-empty list
-// replaces the levels above it. A key gives a binding its credential and nothing else: what a tool
-// may reach is that tool's own remotes list. It is never a key of a toolset, and a profile cannot
-// change its own.
+// replaces the levels above it. A key gives a binding its credential and makes the binding available
+// to every remote tool of the session, unless the binding's remote.access closes it; what a tool may
+// reach on the server is the binding's profiles globs and the target's access there. It is never a
+// key of a toolset, and a profile cannot change its own.
 
 const remoteKeysKey = "remote_keys"
 

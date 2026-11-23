@@ -31,16 +31,24 @@ func remoteAnswer(turn int, text string) string {
 
 var remoteTranscriptJSONL = remoteUser("what is the secret question") + remoteAnswer(1, "the answer is forty-two")
 
+// transcriptSettings are the settings of the transcript tool for a session whose remote bindings are
+// names (none when allow is false: a session without a key reaches no remote).
 func transcriptSettings(allow bool, names ...string) sessionfs.NativeTranscriptSettings {
+	if !allow {
+		names = nil
+	}
 	return sessionfs.NativeTranscriptSettings{
 		ResponseMaxBytes: 64 << 10, LineMaxBytes: 1 << 20, ScanMaxBytes: 16 << 20, SuggestMax: 20, TimeoutMs: 10_000,
 		PreviewBytes: 200, ValueBytes: 80, MaxListEntries: 100, MaxDetailBytes: 16 << 10,
-		AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true, AllowRemote: allow, Remotes: names,
+		AllowChildren: true, Remotes: names,
 	}
 }
 
 func transcriptsSettings(allow bool, names ...string) sessionfs.NativeTranscriptsSettings {
-	return sessionfs.NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 10_000, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true, AllowRemote: allow, Remotes: names}
+	if !allow {
+		names = nil
+	}
+	return sessionfs.NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 10_000, AllowChildren: true, Remotes: names}
 }
 
 // writeRemoteTranscript puts a messages.jsonl into the server's profile and returns its path.

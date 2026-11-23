@@ -23,6 +23,9 @@ type fakeMessenger struct {
 	contextTrigger         sessionfs.ProfileMessageContextTrigger
 	request                ProfileMessageRequest
 	prepareErr             error
+	// deniedTargets are the targets whose access refuses the caller: Prepare answers
+	// *ProfileDeniedError for them, as the host does.
+	deniedTargets map[string]bool
 }
 
 func (f *fakeMessenger) Prepare(ctx context.Context, request ProfileMessageRequest) (ProfileMessagePlan, error) {
@@ -32,6 +35,9 @@ func (f *fakeMessenger) Prepare(ctx context.Context, request ProfileMessageReque
 		f.onCall(request)
 	}
 	f.owner, f.target, f.message = request.OwnerKey, request.Target, request.Message
+	if f.deniedTargets[request.Target] {
+		return nil, &ProfileDeniedError{By: "profile", Action: sessionfs.MessageActionMessage}
+	}
 	if f.prepareErr != nil {
 		return nil, f.prepareErr
 	}
@@ -298,11 +304,12 @@ func TestProfileMessageToolWithoutSessionTargetsIsBuilt(t *testing.T) {
 	}
 }
 
-// The tool lists the other profiles of the session that no rule refuses as a whole; a denied one
-// is still addressable and answered profile_denied, the caller itself is unknown.
+// The tool lists the other profiles of the session whose access admits a peer (the loader marks the
+// others in AccessDeniedTargets); a denied one is still addressable and answered profile_denied by
+// the messenger, the caller itself is unknown.
 func TestProfileMessageCatalogListsSessionProfilesExceptDeniedAndCaller(t *testing.T) {
 	settings := profileMessageSettings()
-	settings.Deny = []sessionfs.MessageRule{{To: "local:*/*/team/coder"}}
+	settings.AccessDeniedTargets = map[string]bool{"team/coder": true}
 	config := sessionfs.SessionConfig{
 		SettingPath:          filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json")},
@@ -310,7 +317,7 @@ func TestProfileMessageCatalogListsSessionProfilesExceptDeniedAndCaller(t *testi
 		Profile:              "dev/main",
 		Profiles:             []string{"dev/main", "dev/reviewer", "team/coder"},
 	}
-	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
+	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }, deniedTargets: map[string]bool{"team/coder": true}}
 	catalog, err := BuildCatalogWith(config, CatalogDeps{Messenger: messenger})
 	if err != nil {
 		t.Fatal(err)

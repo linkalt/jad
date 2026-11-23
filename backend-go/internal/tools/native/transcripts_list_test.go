@@ -121,9 +121,9 @@ func TestTranscriptsSessionsLevel(t *testing.T) {
 	if _, _, body := assertAgentEnvelopeValid(t, out); body != "demo\ndemo2" || strings.Contains(out, "elsewhere") {
 		t.Fatalf("sessions:\n%s", out)
 	}
-	f.settings.AllowOtherSessions = false
+	// The host lists the sessions the caller may see; the tool shows them all.
 	out = f.call(t, fakeSessions{"demo", "elsewhere"}, `{"path":"sessions"}`)
-	if _, _, body := assertAgentEnvelopeValid(t, out); body != "demo" || strings.Contains(out, "elsewhere") {
-		t.Fatalf("sessions switch off:\n%s", out)
+	if _, _, body := assertAgentEnvelopeValid(t, out); body != "demo\nelsewhere" {
+		t.Fatalf("sessions:\n%s", out)
 	}
 }

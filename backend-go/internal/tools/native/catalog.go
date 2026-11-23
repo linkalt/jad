@@ -94,7 +94,7 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 			return CatalogSections{}, err
 		}
 		targets := sessionfs.ProfileMessageTargets(config.Profiles, config.Profile)
-		remotes, remoteNames, err := remoteDirectory(config, "profile_message", config.NativeProfileMessage.Remotes, messenger)
+		remotes, remoteNames, err := remoteDirectory(config, messenger)
 		if err != nil {
 			return CatalogSections{}, err
 		}
@@ -131,7 +131,7 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		if profileMessageTool != nil {
 			childPool = append(append([]tools.Tool(nil), loaded...), *profileMessageTool)
 		}
-		subagentRemotes, subagentRemoteNames, err := remoteDirectory(config, "subagent", subagentSettings.Remotes, messenger)
+		subagentRemotes, subagentRemoteNames, err := remoteDirectory(config, messenger)
 		if err != nil {
 			return CatalogSections{}, err
 		}
@@ -416,47 +416,32 @@ type RemoteDirectories interface {
 	RemoteDirectory(dir string) *remote.Directory
 }
 
-// remoteDirectory resolves tools.native.profile_message.remotes: every name must have a valid
-// file in the session's remotes folder, so a typo is a configuration error, not a failed call.
-func remoteDirectory(config sessionfs.SessionConfig, tool string, names []string, messenger ProfileMessenger) (*remote.Directory, []string, error) {
-	return remoteDirectoryIn(config, "native", tool, names, messenger)
-}
-
-// remoteDirectoryIn is remoteDirectory for the tool's section of tools (native or extension), which
-// its errors name.
-func remoteDirectoryIn(config sessionfs.SessionConfig, section, tool string, names []string, messenger ProfileMessenger) (*remote.Directory, []string, error) {
-	if len(names) == 0 {
+// remoteDirectory is the remote bindings the session's tools may use and the directory that reads
+// them: the bindings of the session's effective remote_keys (workspace, session, profile; nearest
+// wins) that remote.access has not closed, in name order. No tool has a remote list of its own, so
+// a session without a key reaches no other server. A messenger that cannot reach other servers, or a
+// session without a remotes folder, has none; a binding whose file no longer reads is left out
+// (jad check reports it) and the tool answers unknown_remote for it.
+func remoteDirectory(config sessionfs.SessionConfig, messenger ProfileMessenger) (*remote.Directory, []string, error) {
+	if len(config.RemoteKeys) == 0 {
 		return nil, nil, nil
 	}
 	provider, ok := messenger.(RemoteDirectories)
 	if !ok || config.RemotesDir == "" {
-		return nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.%s.%s.remotes needs a catalog-layout session with a remotes folder", config.SettingPath, section, tool)}
+		return nil, nil, nil
 	}
-	directory := provider.RemoteDirectory(config.RemotesDir)
 	// The one place a credential is chosen: the session's effective keys, by binding. Every
 	// remote tool reads its entries and clients through this directory.
 	scope := remote.Scope{Keys: make(map[string]remote.Key, len(config.RemoteKeys))}
 	for binding, key := range config.RemoteKeys {
 		scope.Keys[binding] = remote.Key{Name: key.Name, File: key.File}
 	}
-	directory = directory.Scoped(scope)
-	available, _ := directory.List()
-	have := make([]string, 0, len(available))
-	for _, entry := range available {
-		have = append(have, entry.Name)
-	}
-	usable := make([]string, 0, len(names))
-	for _, name := range names {
-		entry, err := directory.Entry(name)
-		if err != nil {
-			return nil, nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.%s.%s.remotes names remote %q: %v (remotes in %s: %s)", config.SettingPath, section, tool, name, remoteProblem(name, err), config.RemotesDir, strings.Join(have, ", "))}
-		}
-		// A binding this session has no key for is listed but cannot be used: it is left out of
-		// the tool, which answers unknown_remote for it (jad check warns about it).
-		if entry.Keyed() {
+	directory := provider.RemoteDirectory(config.RemotesDir).Scoped(scope)
+	usable := make([]string, 0, len(config.RemoteKeys))
+	for _, name := range slices.Sorted(maps.Keys(config.RemoteKeys)) {
+		if entry, err := directory.Entry(name); err == nil && entry.Keyed() && entry.AllowsLocalAccess() {
 			usable = append(usable, name)
 		}
 	}
-	names = usable
-	return directory, names, nil
+	return directory, usable, nil
 }

@@ -45,7 +45,7 @@ func descriptionParamsFor(config sessionfs.SessionConfig, toolID string) map[str
 			if settings.AllowPath {
 				params["allow_path_note"] = transcriptAllowPathNote
 			}
-			if settings.AllowRemote && len(settings.Remotes) > 0 {
+			if len(settings.Remotes) > 0 {
 				params["allow_remote_note"] = transcriptAllowRemoteNote
 			}
 		}

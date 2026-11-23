@@ -41,7 +41,7 @@ func TestBuildCatalogNeedsTheTranscriptManifest(t *testing.T) {
 func transcriptTestSettings() sessionfs.NativeTranscriptSettings {
 	return sessionfs.NativeTranscriptSettings{
 		ResponseMaxBytes: 64 * 1024, PreviewBytes: 200, ValueBytes: 80, MaxListEntries: 100, MaxDetailBytes: 16384, LineMaxBytes: 1 << 20,
-		ScanMaxBytes: 1 << 30, SuggestMax: 20, TimeoutMs: 30000, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true,
+		ScanMaxBytes: 1 << 30, SuggestMax: 20, TimeoutMs: 30000, AllowChildren: true,
 	}
 }
 

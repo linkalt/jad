@@ -31,8 +31,12 @@ func (e *RemoteFailedError) Error() string { return "remote call failed: " + e.C
 // ErrRemoteLost is the outcome of a remote message that can no longer be followed.
 var ErrRemoteLost = remote.ErrLost
 
-// remoteSettings is what the profile_message tool knows about remotes: the names the session
-// allows and the folder they live in.
+// noRemoteHint says where a session's remote servers come from; the remote tools append it to the
+// answer a session without one gets.
+const noRemoteHint = "a remote is used through a key in remote_keys (workspace.json, the session or the profile) for a binding in G/remotes that remote.access leaves open"
+
+// remoteSettings is what the profile_message tool knows about remotes: the bindings the session
+// has a key for (and remote.access leaves open) and the folder they live in.
 type remoteSettings struct {
 	names     []string
 	directory *remote.Directory
@@ -46,8 +50,8 @@ func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[st
 	callID := execution.CallID
 	if p.remotes.directory == nil || len(p.remotes.names) == 0 {
 		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "remote_unavailable",
-			"This session does not enable remote profiles (tools.native.profile_message.remotes; in the workspace layout each binding also needs a key in remote_keys)")
-		res.Msg = "remote profiles are not enabled in this session"
+			"This session has no remote server to message: "+noRemoteHint)
+		res.Msg = "this session has no remote server"
 		return res, nil
 	}
 	name, _, _ := remote.Split(reference)

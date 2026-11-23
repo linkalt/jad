@@ -70,12 +70,12 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "subagent",
-		wantErr:   "tools.native.subagent.unknown_setting_key is not supported; supported keys are agents, agents_dir, agents_dir_missing_ok, agents_dir_override, background_writers, changed_files_max, default_wait_ms, delete_transcripts, deny_agents, keep_finished, list_max_bytes, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, max_tag_chars, max_tags, model_choice, persist_runs, remote_timeout_ms, remotes, result_max_bytes, sandbox_choice, statecontext, storage_dir, worktree",
+		wantErr:   "tools.native.subagent.unknown_setting_key is not supported; supported keys are agents, agents_dir, agents_dir_missing_ok, agents_dir_override, background_writers, changed_files_max, default_wait_ms, delete_transcripts, deny_agents, keep_finished, list_max_bytes, max_background_writers, max_concurrent, max_depth, max_queued, max_runs_per_root, max_runs_per_session, max_tag_chars, max_tags, model_choice, persist_runs, remote_timeout_ms, result_max_bytes, sandbox_choice, statecontext, storage_dir, worktree",
 	},
 	{
 		namespace: "native",
 		name:      "profile_message",
-		wantErr:   "tools.native.profile_message.unknown_setting_key is not supported; supported keys are busy_wait_ms, context_trigger, default_wait_ms, deny, max_chain, max_queued_per_profile, model_choice, remotes, result_max_bytes, sandbox_choice, timeout_ms, wait_controls",
+		wantErr:   "tools.native.profile_message.unknown_setting_key is not supported; supported keys are busy_wait_ms, context_trigger, default_wait_ms, max_chain, max_queued_per_profile, model_choice, result_max_bytes, sandbox_choice, timeout_ms, wait_controls",
 	},
 	{
 		namespace: "native",
@@ -85,12 +85,12 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "extension",
 		name:      "transcript",
-		wantErr:   "tools.extension.transcript.unknown_setting_key is not supported; supported keys are allow_children, allow_other_profiles, allow_other_reasoning, allow_other_sessions, allow_path, allow_remote, index_cache_entries, line_max_bytes, max_detail_bytes, max_list_entries, preview_bytes, remotes, response_max_bytes, scan_max_bytes, suggest_max, timeout_ms, value_bytes",
+		wantErr:   "tools.extension.transcript.unknown_setting_key is not supported; supported keys are allow_children, allow_other_reasoning, allow_path, index_cache_entries, line_max_bytes, max_detail_bytes, max_list_entries, preview_bytes, response_max_bytes, scan_max_bytes, suggest_max, timeout_ms, value_bytes",
 	},
 	{
 		namespace: "extension",
 		name:      "transcripts",
-		wantErr:   "tools.extension.transcripts.unknown_setting_key is not supported; supported keys are allow_children, allow_other_profiles, allow_other_sessions, allow_remote, max_entries, remotes, scan_max_entries, timeout_ms",
+		wantErr:   "tools.extension.transcripts.unknown_setting_key is not supported; supported keys are allow_children, max_entries, scan_max_entries, timeout_ms",
 	},
 	{
 		namespace: "native",

@@ -1823,7 +1823,6 @@
                 "delete_transcripts": {"type": "boolean", "default": false, "description": "Delete a child's transcript folder from storage_dir when keep_finished drops its run (also at startup), so the folders stop growing. Only a folder directly under storage_dir is deleted. false keeps every transcript. A deleted transcript can no longer give the answer or partial work of its run, but the run was already dropped by then."},
                 "background_writers": {"type": "boolean", "default": false, "description": "Let an agent that can change files (it lists write, edit, bash, exec or process) run as an async handle: the call honours wait_ms and returns a run id, and the run is collected with the async tool like any other. An agent that can change files is handed off only when background_writers is on. Other writers keep running to their end. A handed-off writer keeps changing files after the starting turn ends, so those changes are not in that turn's checkpoint, and a checkpoint restore is refused (409) while one runs. false keeps every writer running to its end."},
                 "max_background_writers": {"type": "integer", "minimum": 1, "maximum": 32, "default": 1, "description": "Most writer runs one session may have going as handles at once (queued ones count). A writer started beyond it is not handed off: the call runs to its end and its result carries a note saying why. Only used with background_writers."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) whose sub-agents the model may start with agent: \"remote:<name>/<session>/<category>/<profile>/<agent>\" (session may be left out when the entry has a default_session). The remote runs the agent as that profile's subagent tool would and returns only the final answer; the call is a handle of the async tool, and async wait/status/stop act on the remote run. Each name must have a valid file, checked when the session loads. Default none. The remote's token table decides what is allowed there. A remote agent that changes files changes them on the remote machine, never here, so this server's checkpoint does not cover it."},
                 "remote_timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 21600000, "default": 600000, "description": "Longest a remote sub-agent run may take, counted here: past it the run is stopped on the remote and ends as timed_out. The remote agent's own timeout_ms still applies there."},
                 "default_wait_ms": {"type": "integer", "minimum": 1, "maximum": 21600000, "default": 120000, "description": "How long a call without wait_ms waits for the agent's answer before it returns a run id to collect with async. Clamped to tools.native.async max_wait_ms. This is the sub-agent's own default; the other start tools use tools.native.async default_wait_ms. A call that other calls of the same response must wait for (the response runs its calls one at a time, as tool_call_scheduling ordered does when it has a call that may change files) waits the async default_wait_ms instead."},
                 "model_choice": {"type": "boolean", "default": false, "description": "Give subagent a model argument and list the calling profile's models in its description, so a call may run an agent on another model the profile lists (optionally @<effort>). false (default) offers no model argument and no model list: the tool's definition is the one it had before the argument existed, a call that names a model is refused, and an agent runs on its own model or the session's model default."},
@@ -1853,9 +1852,8 @@
             },
             "profile_message": {
               "type": "object",
-              "description": "Go backend only. Lets the model send a message to another profile of the same session and get its final answer, waiting up to wait_ms and then continuing as a handle of the async tool (a busy target queues the message, first come first served); that profile keeps its own conversation between calls. The targets are every profile of the caller's session except the caller's own and those in deny_profiles; in the workspace layout a profile is also written as an address (<name>, <category>/<name>, profile:<category>/<name>, <session>/<category>/<name>, local:<workspace>/<session>/<category>/<name>, remote:<binding>/<session>/<category>/<name>) and deny restricts what it reaches (docs/design_workspace_layout.md §30). Needs the tool definition sample/tools/native/profile_message.json. A sub-agent's toolset must not set tools.native.profile_message.",
+              "description": "Go backend only. Lets the model send a message to another profile of the same session and get its final answer, waiting up to wait_ms and then continuing as a handle of the async tool (a busy target queues the message, first come first served); that profile keeps its own conversation between calls. The targets are every profile of the caller's session except the caller's own and those in deny_profiles; in the workspace layout a profile is also written as an address (<name>, <category>/<name>, profile:<category>/<name>, <session>/<category>/<name>, local:<workspace>/<session>/<category>/<name>, remote:<binding>/<session>/<category>/<name>) and the target's access plus the profile_message.deny rules of workspace.json and global.json restrict what it reaches, remote:<binding> is a remote server of the session's remote_keys (docs/design_workspace_layout.md §30). Needs the tool definition sample/tools/native/profile_message.json. A sub-agent's toolset must not set tools.native.profile_message.",
               "properties": {
-                "deny": {"type": "array", "uniqueItems": true, "items": {"type": "object", "additionalProperties": false, "properties": {"to": {"type": "string", "pattern": "^(local|remote):[A-Za-z0-9._*?-]+/[A-Za-z0-9._*?-]+/[A-Za-z0-9._*?-]+/[A-Za-z0-9._*?-]+$"}, "actions": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["message", "reset", "compact", "model_choice"]}}}}, "description": "Workspace layout only (the v1 layout uses deny_profiles). Calls the profiles that use this toolset may not make: rules {to, actions} over canonical addresses (local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>, with '*' and '?'). A toolset's rules have no from: they are about what its profiles send. A refused call is answered profile_denied (by caller) before anything is looked up, and a profile refused as a whole is left out of the tool description. A profile cannot change this (it is not a key of an own toolset). The workspace.json and global.json deny rules apply as well."},
                 "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 21600000, "default": 600000, "description": "Time limit of one call, including the time it is queued behind a busy target."},
                 "busy_wait_ms": {"type": "integer", "minimum": 0, "maximum": 21600000, "default": 0, "description": "The longest a call may stay queued behind a target that is running before it fails with profile_busy. 0 sets no limit of its own: timeout_ms then bounds the wait. Must not exceed timeout_ms."},
                 "default_wait_ms": {"type": "integer", "minimum": 1, "maximum": 21600000, "default": 120000, "description": "How long a call without wait_ms waits for the profile's answer before it returns an id to collect with async. Clamped to tools.native.async max_wait_ms. A call that other calls of the same response must wait for (the response runs its calls one at a time, as tool_call_scheduling ordered does when it has a call that may change files) waits the async default_wait_ms instead."},
@@ -1865,7 +1863,6 @@
                 "max_queued_per_profile": {"type": "integer", "minimum": 0, "maximum": 256, "default": 4, "description": "Most calls that may wait for one target profile at once. A call to a busy target joins the queue (first come, first served) and is a queued async handle until the target is free; a call over this number fails at once with profile_busy. 0 queues nobody: a busy target fails at once."},
                 "result_max_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 16384, "description": "Most bytes of the target's answer one call returns."},
                 "max_chain": {"type": "integer", "minimum": 2, "maximum": 8, "default": 2, "description": "Longest chain of profiles one message may travel through, the first caller included. 2 lets a profile (or a sub-agent that lists profile_message) message another profile, and that profile's run message no further. A message to a profile already in the chain is refused as a cycle. A cap of its own beside tools.native.subagent.max_depth (default 2 when that section is absent): every message must pass both, so a longer max_chain never lets a chain run deeper than max_depth. Config only: the model never sees it."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) this profile may message with profile: \"remote:<name>/[<workspace>:]<session>/<category>/<profile>\" (session may be left out when the entry has a default_session; <workspace>: is for a remote that holds the session id in several workspaces). Each name must have a valid file, checked when the session loads. Default none: a session reaches no other JAD server unless it lists it. The remote's own token table decides what is allowed there; the call is a handle of the async tool like a local message, and a remote that stays unreachable for the entry's lost_after_ms ends it as lost (the remote run may still be going). A remote answer carries no file paths in the tool's information."},
                 "context_trigger": {"type": "object", "description": "Config only. What happens to the target profile's transcript (its messages.jsonl) before a profile_message call. compact is evaluated on EVERY call that starts a run of the target (a queued message when it starts, a sub-agent's call too): it keeps no per-run state, so a target that was empty, below after, or whose compaction failed at one call is looked at again at the next, and one that grows past after again is compacted again. Note that with the default compaction (keep 1 turn, no summary) a compact before every call leaves the target only its previous exchange plus the new message; raise after or the target's compaction keep_turns for a target that should remember more. reset is evaluated the same way, on EVERY call that starts a run of the target (a queued message when it starts, a sub-agent's call too), with no per-run state: it is destructive at every qualifying call, so each message resets the target and drops what the calls before it, including earlier calls of the same run, wrote and answered. A target that was empty at one call (nothing to reset) is reset at the next call once it has content, and a positive after is rechecked at every call. Nothing depends on the calling run: a call with no calling run, or from a run that has ended, is evaluated like any other. Use reset only for a target that should answer every call from a clean history. action: off (default) does nothing; compact compacts the transcript with the target's own compaction settings; reset DELETES the target's whole history and the data derived from it (messages.jsonl, the compaction cache and its backup, the transcript backup, the usage, cursor, run-error and state-context caches and the deleted-history archive) and stops the target's running async handles and sub-agents and drops their unread completion signals, exactly as resetting the profile by hand does. reset is destructive, cannot be undone, and is never on unless you set it here. after: input tokens, default 0. With 0 the target is compacted or reset whenever its messages.jsonl has content, with no token count; with a positive value the action runs only when the last completed response in messages.jsonl itself (never usage-cache.json) had strictly more input tokens, and a transcript with no completed response is left alone. after is accepted, and does nothing, while action is off. A target whose messages.jsonl is missing, empty or blank is left alone (both actions log the warning 'messages.jsonl is empty - nothing to compact' or '... nothing to reset', and the message is still sent; note a compaction leaves the transcript empty until the target answers again, so a reset does NOT clear the compacted history kept in the compaction cache until then). A failed compaction is logged and the message is sent anyway (the next call tries again). A reset that is due and fails (or cannot read the transcript or count tokens) fails closed: the message is NOT sent, the tool call returns context_trigger_failed, the reset is tried again by the next call, and the reset may need attention: it removes the caches, the transcript backup and the archive first and empties messages.jsonl last, so a failure usually leaves the history in place (those files may already be gone) and the next call tries the reset again; if the history was emptied but the directory sync failed, the target's running handles and sub-agents are stopped as for a clean reset, the message is still not sent, and a retry finds the empty transcript and does nothing. Another JAD server's profile (remote:<name>/...) is never compacted or reset: a remote server's profiles are not changed on a caller's behalf, so this setting does not apply to remote targets: with reset the call is refused (context_trigger_unsupported, nothing is sent), with compact the message is sent and the result says the compact was not applied. The legacy compact and compact_after keys were removed and are refused as a config error that names them (compact on is action compact, compact_after is after).", "properties": {"action": {"type": ["string", "null"], "enum": ["off", "compact", "reset", null], "default": "off", "description": "off, compact or reset, as the description of context_trigger says. reset deletes the target's history."}, "after": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991, "default": 0, "description": "Input tokens the target's last completed response in messages.jsonl must have exceeded (strictly more) for the action to run. 0 (default) acts on any target with a non-empty messages.jsonl without counting tokens."}}, "additionalProperties": false}
               },
               "additionalProperties": false
@@ -2063,7 +2060,7 @@
             },
             "transcript": {
               "type": "object",
-              "description": "Go backend only. Reads messages.jsonl transcripts as bounded text: the session's own, another profile's or session's, or a sub-agent run's. Read-only: the tool opens the file for reading and never repairs or writes it. It has no paths key; a path read follows session_files.paths. It can be lazy: list transcript in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcript in tool_definition_paths (sample/tools/extension/transcript.json).",
+              "description": "Go backend only. Reads messages.jsonl transcripts as bounded text: the session's own, another profile's or session's, or a sub-agent run's. Read-only: the tool opens the file for reading and never repairs or writes it. It has no paths key; a path read follows session_files.paths. It can be lazy: list transcript in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours allow_children, allow_other_reasoning and allow_path, the target's access and the session's remote_keys (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcript in tool_definition_paths (sample/tools/extension/transcript.json).",
               "properties": {
                 "response_max_bytes": {
                   "type": "integer",
@@ -2135,20 +2132,10 @@
                   "default": 30000,
                   "description": "Longest one call may run, at most 6 hours."
                 },
-                "allow_other_sessions": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the caller's own session."
-                },
                 "allow_other_reasoning": {
                   "type": "boolean",
                   "default": false,
                   "description": "true shows another session's reasoning in step detail; false refuses it with reasoning_denied. Reasoning is private planning."
-                },
-                "allow_other_profiles": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the caller's own profile."
                 },
                 "allow_children": {
                   "type": "boolean",
@@ -2159,15 +2146,13 @@
                   "type": "boolean",
                   "default": false,
                   "description": "true lets a call name a transcript file by path; the path must pass the read path rules."
-                },
-                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool read the transcripts of other JAD servers on the remotes named in remotes (remote:<name>/profile:<session>/<category>/<name>, remote:<name>/subagent:<run id>, remote:<name>/session:<id>). Off by default. The remote's own token must also allow transcripts there; the remote shortens the output itself and shows no file path."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
+                }
               },
               "additionalProperties": false
             },
             "transcripts": {
               "type": "object",
-              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by profile_info), each with the path to give transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. It can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours every allow_* switch and allow_remote/remotes (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json).",
+              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by profile_info), each with the path to give transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. It can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours allow_children, the target's access and the session's remote_keys (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json).",
               "properties": {
                 "max_entries": {
                   "type": "integer",
@@ -2190,29 +2175,17 @@
                   "default": 30000,
                   "description": "Time limit of one call, at most 6 hours."
                 },
-                "allow_other_sessions": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false lists only the calling session."
-                },
-                "allow_other_profiles": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false lists only the calling profile and its sub-agent runs."
-                },
                 "allow_children": {
                   "type": "boolean",
                   "default": true,
                   "description": "false refuses the tool to a sub-agent."
-                },
-                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool list the transcripts of other JAD servers on the remotes named in remotes (remote:<name>/profile:<session>/<category>/<name>, remote:<name>/subagent:<run id>, remote:<name>/session:<id>). Off by default. The remote's own token must also allow transcripts there; the remote shortens the output itself and shows no file path."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
+                }
               },
               "additionalProperties": false
             },
             "profile_info": {
               "type": "object",
-              "description": "Go backend only. Read-only inspection: your own profile's summary (context tokens), another profile's summary, the listing of a session's profiles, and, for your own profile, its configuration, the effective settings with the layer each value comes from, and its edit history. It never writes. It can be lazy: list profile_info in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. A result larger than response_max_bytes is refused with too_large and never cut. allow_other_sessions and allow_other_profiles limit what the tool reaches outside the caller. A sub-agent may use only summaries and listings, never the configuration, effective settings or history, and not the tool at all with allow_children false. Off unless this key is present. Needs extension.profile_info in tool_definition_paths (sample/tools/extension/profile_info.json).",
+              "description": "Go backend only. Read-only inspection: your own profile's summary (context tokens), another profile's summary, the listing of a session's profiles, and, for your own profile, its configuration, the effective settings with the layer each value comes from, and its edit history. It never writes. It can be lazy: list profile_info in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. A result larger than response_max_bytes is refused with too_large and never cut. The target's access limits what the tool reaches outside the caller. A sub-agent may use only summaries and listings, never the configuration, effective settings or history, and not the tool at all with allow_children false. Off unless this key is present. Needs extension.profile_info in tool_definition_paths (sample/tools/extension/profile_info.json).",
               "properties": {
                 "max_entries": {
                   "type": "integer",
@@ -2235,41 +2208,18 @@
                   "default": 16384,
                   "description": "Largest result in bytes; a larger one is refused with too_large and the call names the size and, for the configuration and the effective settings, the file to read instead."
                 },
-                "allow_other_sessions": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the calling session."
-                },
-                "allow_other_profiles": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the calling profile."
-                },
                 "allow_children": {
                   "type": "boolean",
                   "default": true,
                   "description": "false refuses the tool to a sub-agent."
-                },
-                "allow_remote": {"type": "boolean", "default": false, "description": "Go backend only. true lets the tool read the summary of a profile on the other JAD servers named in remotes (remote:<name>/profile:<session>/<category>/<name>). Off by default. The remote's own token must also allow the profile action there; the remote shows no file path."},
-                "remotes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}, "description": "Go backend only. Names of remote entries (files in the remotes folder, see remote.schema.json) the tool may use as remote:<name>/... . Needed with allow_remote, and only then. Each name must have a valid file, checked when the session loads."}
+                }
               },
               "additionalProperties": false
             },
             "profile_action": {
               "type": "object",
               "description": "Go backend only. Compacts or resets the conversation of another local profile: compact and reset go through the same maintenance the HTTP routes use; reset is refused while a run of the target is active, and compact waits for it to end. A sub-agent may not use it, a profile may not act on itself from inside its own run, and plan mode refuses it. It can be lazy: list profile_action in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool. The target's transcript must pass session_files.paths. Never sent to a remote. Off unless this key is present. Needs extension.profile_action in tool_definition_paths (sample/tools/extension/profile_action.json).",
-              "properties": {
-                "allow_other_sessions": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the calling session."
-                },
-                "allow_other_profiles": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false limits the tool to the calling profile (which it may not act on), so nothing can be acted on."
-                }
-              },
+              "properties": {},
               "additionalProperties": false
             },
             "profile_edit": {

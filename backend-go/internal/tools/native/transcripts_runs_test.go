@@ -212,10 +212,12 @@ func TestTranscriptsRunOwnerRules(t *testing.T) {
 	if !strings.Contains(out, "sub_aaaaaaaa") || strings.Contains(out, "sub_bbbbbbbb") || strings.Contains(out, "sub_cccccccc") || !strings.Contains(out, `"hidden:2"`) {
 		t.Fatalf("allow_children off: only the caller's own runs:\n%s", out)
 	}
-	f.settings.AllowChildren, f.settings.AllowOtherSessions = true, false
+	// A run is hidden when the profile that started it refuses the caller (its access).
+	f.settings.AllowChildren = true
+	f.profiles.denied = map[string]bool{"other|dev/x": true}
 	out = f.calls(t, nil, `{"path":"profile:dev/coder"}`)
 	if strings.Contains(out, "sub_bbbbbbbb") || !strings.Contains(out, "sub_cccccccc") {
-		t.Fatalf("allow_other_sessions off hides the other session's run only:\n%s", out)
+		t.Fatalf("a refusing starter hides its run only:\n%s", out)
 	}
 }
 
@@ -236,9 +238,9 @@ func TestTranscriptsOtherProfileRunsUseTheOtherProfilesStorage(t *testing.T) {
 	if out = f.calls(t, nil, `{"path":"profile:dev/nobody"}`); !strings.Contains(out, "no_such_profile") {
 		t.Fatalf("unknown profile:\n%s", out)
 	}
-	f.settings.AllowOtherProfiles = false
-	if out = f.calls(t, nil, `{"path":"profile:dev/reviewer"}`); !strings.Contains(out, "transcripts_profile_denied") {
-		t.Fatalf("switch off:\n%s", out)
+	f.profiles.denied = map[string]bool{"demo|dev/reviewer": true}
+	if out = f.calls(t, nil, `{"path":"profile:dev/reviewer"}`); !strings.Contains(out, "profile_denied") || strings.Contains(out, "sub_eeeeeeee") {
+		t.Fatalf("the target's access refuses:\n%s", out)
 	}
 }
 

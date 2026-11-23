@@ -104,9 +104,9 @@ func NewTranscriptTool(settings sessionfs.NativeTranscriptSettings, own Transcri
 }
 
 // NewTranscriptToolWithRemotes is NewTranscriptTool plus the remotes folder; it reads a remote
-// only when settings.AllowRemote is on and the name is in settings.Remotes.
+// only when the name is in settings.Remotes (the session's remote bindings).
 func NewTranscriptToolWithRemotes(settings sessionfs.NativeTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, runs *SubagentManager, remotes *remote.Directory) (tools.Tool, error) {
-	return newTranscriptTool(settings, own, profiles, runs, remoteReader{allow: settings.AllowRemote, names: settings.Remotes, directory: remotes},
+	return newTranscriptTool(settings, own, profiles, runs, remoteReader{names: settings.Remotes, directory: remotes},
 		nativeTranscriptOutput{responseMaxBytes: settings.ResponseMaxBytes})
 }
 

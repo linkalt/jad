@@ -48,7 +48,7 @@ const (
 )
 
 var (
-	nativeSubagentKeys = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "statecontext", "remotes", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
+	nativeSubagentKeys = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "statecontext", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
 	// defaultNativeSubagentStateNames are the runs a model may still be waiting for.
 	defaultNativeSubagentStateNames = []string{"queued", "running"}
 	allowedNativeSubagentStates     = map[string]struct{}{
@@ -359,15 +359,15 @@ func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMess
 		if key == "process_max_running" {
 			return nil, configError("%s: %s.process_max_running was removed; %s", settingPath, section, removedProcessMaxRunningHint)
 		}
+		if err := rejectRemovedReachKey(settingPath, section, key); err != nil {
+			return nil, err
+		}
 		if !containsString(nativeSubagentKeys, key) {
 			return nil, unsupportedToolKey(settingPath+": "+section, key, nativeSubagentKeys, "")
 		}
 	}
 	settings := &NativeSubagentSettings{}
 	if settings.ResultMaxBytes, err = configuredInteger(fields, "result_max_bytes", defaultNativeSubagentResultMaxBytes, 1, maxNativeToolBytes, settingPath, section); err != nil {
-		return nil, err
-	}
-	if settings.Remotes, err = normalizeRemoteNames(fields["remotes"], settingPath, section); err != nil {
 		return nil, err
 	}
 	if settings.RemoteTimeoutMs, err = configuredInteger(fields, "remote_timeout_ms", defaultNativeSubagentTimeoutMS, 1000, maxNativeSubagentTimeoutMS, settingPath, section); err != nil {

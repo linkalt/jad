@@ -93,13 +93,13 @@ func bashStyleRefused(paths ...string) []map[string]string {
 // (tools.extension.transcript, transcripts).
 func transcriptOwnRule() ownKeyRule {
 	return ownToolRule([]string{"response_max_bytes", "line_max_bytes", "scan_max_bytes", "suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes"},
-		refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_reasoning", "allow_other_profiles", "allow_children", "allow_path", "allow_remote", "remotes"),
+		refuseKeys(refusedToolReach, "allow_other_reasoning", "allow_children", "allow_path"),
 		refuseKeys(refusedToolEngine, "index_cache_entries"))
 }
 
 func transcriptsOwnRule() ownKeyRule {
 	return ownToolRule([]string{"max_entries", "scan_max_entries", "timeout_ms"},
-		refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes"))
+		refuseKeys(refusedToolReach, "allow_children"))
 }
 
 // ownToolsetTools is the classification of every key of every native and extension tool for
@@ -123,10 +123,10 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"skill":        ownToolRule([]string{"max_bytes"}),
 		"load_tool":    ownToolRule([]string{"lazy_summary_bytes", "lazy_load_max"}, refuseKeys(refusedToolLazy, "lazy"), refuseKeys(refusedToolLoadToolset, "toolset")),
 		"profile_message": ownToolRule([]string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "default_wait_ms"},
-			refuseKeys(refusedToolReach, "deny", "context_trigger", "remotes", "model_choice", "sandbox_choice", "wait_controls"),
+			refuseKeys(refusedToolReach, "context_trigger", "model_choice", "sandbox_choice", "wait_controls"),
 			refuseKeys(refusedToolLimit, "max_chain", "max_queued_per_profile")),
 		"subagent": ownToolRule([]string{"result_max_bytes", "list_max_bytes", "changed_files_max", "max_tags", "max_tag_chars", "default_wait_ms", "remote_timeout_ms"},
-			refuseKeys(refusedToolReach, "agents", "deny_agents", "background_writers", "statecontext", "remotes", "model_choice", "sandbox_choice"),
+			refuseKeys(refusedToolReach, "agents", "deny_agents", "background_writers", "statecontext", "model_choice", "sandbox_choice"),
 			refuseKeys(refusedToolPath, "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "storage_dir", "worktree"),
 			refuseKeys(refusedToolLimit, "max_concurrent", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session")),
 		"task": ownToolRule([]string{"list_limit", "max_list_limit", "max_list_bytes", "max_batch_ops", "max_title_chars", "max_tags", "max_tag_chars", "max_documents", "max_document_chars"},
@@ -143,12 +143,11 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"decide_systemone": ownToolRule([]string{"long_context", "timeout_ms", "max_questions", "max_input_bytes", "max_response_bytes"},
 			refuseKeys(refusedToolEndpoint, "base_url", "path", "api_key_env", "model")),
 		"profile_info": ownToolRule([]string{"max_entries", "scan_max_entries", "response_max_bytes"},
-			refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_profiles", "allow_children", "allow_remote", "remotes")),
-		"profile_action": ownToolRule(nil,
-			refuseKeys(refusedToolReach, "allow_other_sessions", "allow_other_profiles")),
-		"profile_edit": ownToolRule(nil),
-		"transcript":   transcriptOwnRule(),
-		"transcripts":  transcriptsOwnRule(),
+			refuseKeys(refusedToolReach, "allow_children")),
+		"profile_action": ownToolRule(nil),
+		"profile_edit":   ownToolRule(nil),
+		"transcript":     transcriptOwnRule(),
+		"transcripts":    transcriptsOwnRule(),
 		"web_search": ownToolRule([]string{"default_results", "max_results", "timeout_ms", "max_response_bytes", "max_snippet_chars", "max_query_chars"},
 			refuseKeys(refusedToolEndpoint, "provider", "base_url", "api_key_env", "user_agent"),
 			refuseKeys(refusedToolReach, "allowed_domains", "blocked_domains")),

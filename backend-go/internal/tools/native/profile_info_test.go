@@ -18,7 +18,7 @@ import (
 )
 
 func profileInfoTestSettings() sessionfs.ExtensionProfileInfoSettings {
-	return sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 16384, AllowOtherSessions: true, AllowOtherProfiles: true, AllowChildren: true}
+	return sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 16384, AllowChildren: true}
 }
 
 // profileInfoActions is the recording port with a configurable config and an own history that
@@ -161,29 +161,43 @@ func TestProfileInfoSummaryOfAnotherProfileAndSession(t *testing.T) {
 	}
 }
 
-func TestProfileInfoOtherSessionAndProfileSwitches(t *testing.T) {
-	settings := profileInfoTestSettings()
-	settings.AllowOtherSessions, settings.AllowOtherProfiles = false, false
-	f := newProfileInfoFixture(t, settings)
-	for arguments, code := range map[string]string{
-		`{"path":"profile:elsewhere/dev/coder"}`:    "profile_session_denied",
-		`{"path":"profile:dev/reviewer"}`:           "profile_profile_denied",
-		`{"path":"session:elsewhere"}`:              "profile_session_denied",
-		`{"path":"profile:elsewhere/dev/reviewer"}`: "profile_session_denied",
-	} {
-		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, `"error":"`+code+`"`) {
-			t.Fatalf("%s = %s, want %s", arguments, out, code)
+// The tool has no reach switch: another session's or profile's summary is read like the caller's,
+// and the target's access refuses through the ports (*ProfileDeniedError), answered profile_denied.
+func TestProfileInfoRendersTheTargetsAccessRefusal(t *testing.T) {
+	f := newProfileInfoFixture(t, profileInfoTestSettings())
+	f.list.profiles.denied = map[string]bool{"elsewhere|dev/coder": true, "demo|dev/reviewer": true}
+	for _, arguments := range []string{`{"path":"profile:elsewhere/dev/coder"}`, `{"path":"profile:dev/reviewer"}`} {
+		out := f.call(t, arguments, tools.ExecutionContext{})
+		if !strings.Contains(out, `"error":"profile_denied"`) {
+			t.Fatalf("%s = %s, want profile_denied", arguments, out)
 		}
 	}
 	if len(f.actions.calls) != 0 {
 		t.Fatalf("a refused call reached the port: %v", f.actions.calls)
 	}
-	// Self needs neither switch, nor does the own session listing.
+	// Self and a target nobody refuses are read, in another session too.
 	if out := f.call(t, `{}`, tools.ExecutionContext{}); !strings.Contains(out, "profile:demo/dev/coder") {
-		t.Fatalf("self with both switches off = %s", out)
+		t.Fatalf("self = %s", out)
 	}
-	if page := f.page(t, `{"path":"session"}`, tools.ExecutionContext{}); strings.Join(infoPaths(page), ",") != "profile:demo/dev/coder" {
-		t.Fatalf("own session listing with allow_other_profiles off = %v", infoPaths(page))
+	if out := f.call(t, `{"path":"profile:elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
+		t.Fatalf("another session's profile nobody refuses = %s", out)
+	}
+	// The action port may refuse as well (the host judges again at the read).
+	f = newProfileInfoFixture(t, profileInfoTestSettings())
+	f.actions.infoErr = &ProfileDeniedError{By: "workspace:other", Action: "read"}
+	if out := f.call(t, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"profile_denied"`) || strings.Contains(out, "profile_info_failed") {
+		t.Fatalf("refused by the action port = %s", out)
+	}
+}
+
+// A listing shows the profiles the host offers: the target's access hides the rest in the host's
+// candidates, and a profile whose summary the port refuses is left out of the page.
+func TestProfileInfoListingLeavesOutARefusedProfile(t *testing.T) {
+	f := newProfileInfoFixture(t, profileInfoTestSettings())
+	f.list.profiles.denied = map[string]bool{"demo|dev/reviewer": true}
+	got := infoPaths(f.page(t, `{"path":"session"}`, tools.ExecutionContext{}))
+	if strings.Contains(strings.Join(got, ","), "reviewer") || !strings.Contains(strings.Join(got, ","), "dev/coder") {
+		t.Fatalf("listing = %v", got)
 	}
 }
 
@@ -330,14 +344,8 @@ func TestProfileInfoListingHasNoAbsolutePathsOrTokens(t *testing.T) {
 	}
 }
 
-func TestProfileInfoListingHonoursAllowOtherProfilesAndFilters(t *testing.T) {
-	settings := profileInfoTestSettings()
-	settings.AllowOtherProfiles = false
-	f := newProfileInfoFixture(t, settings)
-	if got := infoPaths(f.page(t, `{"path":"session"}`, tools.ExecutionContext{})); strings.Join(got, ",") != "profile:demo/dev/coder" {
-		t.Fatalf("only the caller's profile may be listed: %v", got)
-	}
-	f = newProfileInfoFixture(t, profileInfoTestSettings())
+func TestProfileInfoListingHonoursFilters(t *testing.T) {
+	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	if got := infoPaths(f.page(t, `{"path":"session","filters":["dev/*"]}`, tools.ExecutionContext{})); len(got) != 2 || strings.Contains(strings.Join(got, ","), "ops") {
 		t.Fatalf("filter dev/*: %v", got)
 	}
@@ -374,23 +382,6 @@ func TestProfileInfoListingCursorKeepsTheFilters(t *testing.T) {
 	second := f.page(t, `{"cursor":"`+first.Cursor+`","limit":1}`, tools.ExecutionContext{})
 	if len(second.Items) != 1 || second.Items[0].Path != "profile:demo/dev/reviewer" || second.Cursor != "" {
 		t.Fatalf("the continuation dropped the filters: %+v", second)
-	}
-}
-
-// A cursor of another session is gated again by allow_other_sessions.
-func TestProfileInfoListingCursorIsGatedAgain(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.list.addProfile(t, "elsewhere", "dev/a", "x\n", time.Minute)
-	f.list.addProfile(t, "elsewhere", "dev/b", "x\n", time.Hour)
-	first := f.page(t, `{"path":"session:elsewhere","limit":1}`, tools.ExecutionContext{})
-	if first.Cursor == "" {
-		t.Fatalf("no cursor: %+v", first)
-	}
-	settings := profileInfoTestSettings()
-	settings.AllowOtherSessions = false
-	f.tool = f.build(t, settings)
-	if out := f.call(t, `{"cursor":"`+first.Cursor+`"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_session_denied") {
-		t.Fatalf("a cursor of another session = %s", out)
 	}
 }
 
