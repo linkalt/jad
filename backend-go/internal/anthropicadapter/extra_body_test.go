@@ -49,7 +49,7 @@ func checkExtraBody(t *testing.T, body string) {
 		t.Fatalf("outbound body is not JSON: %v: %s", err, body)
 	}
 	want := map[string]string{
-		"cache_control":  `{"type":"ephemeral","ttl":"1h"}`,
+		"cache_control":  `{"ttl":"1h","type":"ephemeral"}`, // object keys are sorted by the merge
 		"top_k":          `40`,
 		"metadata":       `{"user_id":"u1"}`,
 		"stop_sequences": `["END"]`,
@@ -218,4 +218,73 @@ func TestExtraBodyTopKDroppedUnderThinking(t *testing.T) {
 			t.Errorf("other extra_body keys must stay: %s", payload)
 		}
 	}
+}
+
+func TestExtraBodyMergesObjectsRecursively(t *testing.T) {
+	config := mustConfig(t, `{"default_profile":{"extra_body":{"metadata":{"user_id":null,"tag":"t","n":1.10},"gone":null,"cache_control":{"type":"ephemeral"}}}}`)
+	request := translateOK(t, config, `{"model":"m","input":"x","user":"u1"}`)
+	if request.Metadata == nil {
+		t.Fatal("the request user must set metadata for this test")
+	}
+	before := string(mustMarshal(t, config.DefaultProfile.ExtraBody))
+	payload, err := encodeRequestBody(config, &request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(sent["metadata"]); got != `{"n":1.10,"tag":"t"}` {
+		t.Errorf("metadata = %s (user_id null removes the adapter's key, the rest is added)", got)
+	}
+	if _, ok := sent["gone"]; ok {
+		t.Errorf("a top-level null must not be sent: %s", payload)
+	}
+	if got := string(sent["cache_control"]); got != `{"type":"ephemeral"}` {
+		t.Errorf("cache_control = %s", got)
+	}
+	if after := string(mustMarshal(t, config.DefaultProfile.ExtraBody)); after != before {
+		t.Errorf("extra_body was modified: %s -> %s", before, after)
+	}
+}
+
+func TestExtraBodyMetadataKeepsAdapterKeys(t *testing.T) {
+	config := mustConfig(t, `{"default_profile":{"extra_body":{"metadata":{"tag":"t"}}}}`)
+	request := translateOK(t, config, `{"model":"m","input":"x","user":"u1"}`)
+	payload, err := encodeRequestBody(config, &request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"metadata":{"tag":"t","user_id":"u1"}`) {
+		t.Errorf("adapter user_id must stay beside extra_body.metadata: %s", payload)
+	}
+}
+
+func TestExtraBodyOnlyTopKDroppedKeepsPayloadAndProfile(t *testing.T) {
+	config := mustConfig(t, `{"default_profile":{"fixed_sampling":true,"extra_body":{"top_k":5}}}`)
+	request := translateOK(t, config, `{"model":"m","input":"x"}`)
+	plain, err := json.Marshal(&request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := encodeRequestBody(config, &request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(payload) != string(plain) {
+		t.Errorf("payload = %s, want %s", payload, plain)
+	}
+	if _, ok := config.DefaultProfile.ExtraBody["top_k"]; !ok {
+		t.Error("the profile's extra_body lost top_k")
+	}
+}
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	out, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

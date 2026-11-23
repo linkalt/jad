@@ -103,7 +103,9 @@ type ModelProfile struct {
 	// structured outputs is not sent a field it refuses.
 	StructuredOutput string `json:"structured_output,omitempty"`
 	// ExtraBody holds top-level fields merged last into the /v1/messages body of requests
-	// this profile serves, as raw JSON. It cannot set a field the adapter builds from the client.
+	// this profile serves, as raw JSON. It cannot set a field the adapter builds from the client. An object value
+	// merges key by key into one the adapter sent under the same name (metadata, ...):
+	// extra_body wins, scalars and arrays replace, and null removes the key at any depth.
 	ExtraBody map[string]json.RawMessage `json:"extra_body"`
 
 	pattern *regexp.Regexp

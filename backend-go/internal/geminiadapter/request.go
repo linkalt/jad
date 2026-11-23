@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"jad/backend-go/internal/extrabody"
 )
 
 // Request is a Responses request translated to a stateless Interactions
@@ -101,15 +103,18 @@ func TranslateRequest(config *Config, body []byte) (*Request, error) {
 	setIfPresent(wire, "tools", tools)
 	setIfPresent(wire, "generation_config", generation)
 	setIfPresent(wire, "response_format", responseFormat)
+	// validateExtraBody refused the reserved names, so the adapter's own fields are never
+	// extra_body keys; MergeValue still merges objects key by key and null removes a key.
 	for _, name := range slices.Sorted(maps.Keys(config.ExtraBody)) {
-		if _, owned := wire[name]; owned {
-			return nil, fmt.Errorf("gemini_interactions settings: extra_body: %s is set by the adapter", name)
-		}
-		compact, err := compactJSON(config.ExtraBody[name])
+		merged, keep, err := extrabody.MergeValue(wire[name], config.ExtraBody[name])
 		if err != nil {
 			return nil, fmt.Errorf("gemini_interactions settings: extra_body: %s is not valid JSON", name)
 		}
-		wire[name] = compact
+		if keep {
+			wire[name] = merged
+		} else {
+			delete(wire, name)
+		}
 	}
 	return &Request{Model: model, Stream: stream, Steps: input.Steps, AllowedFunctions: allowed, Body: encodeObject(wire)}, nil
 }

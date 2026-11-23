@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+
+	"jad/backend-go/internal/extrabody"
 )
 
 // messagesPath is the Messages API route, resolved against upstream.base_url.
@@ -72,8 +75,9 @@ func messagesPayload(config *Config, request *anthropicRequest) ([]byte, *apiErr
 	return payload, nil
 }
 
-// encodeRequestBody marshals the request and merges the matched profile's extra_body into it. With no extra
-// body the bytes are exactly the marshalled request; raw values are kept as written.
+// encodeRequestBody marshals the request and merges the matched profile's extra_body into it (extrabody:
+// objects merge key by key, extra_body wins, null removes a key). With no extra body, or only a dropped
+// top_k, the bytes are exactly the marshalled request; raw values are kept as written.
 func encodeRequestBody(config *Config, request *anthropicRequest) ([]byte, error) {
 	payload, err := json.Marshal(request)
 	profile := config.ProfileFor(request.Model)
@@ -81,19 +85,19 @@ func encodeRequestBody(config *Config, request *anthropicRequest) ([]byte, error
 	if err != nil || len(extra) == 0 {
 		return payload, err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &fields); err != nil {
-		return nil, err
-	}
 	// Anthropic rejects top_k while thinking is on and on fixed-sampling models.
 	dropTopK := (request.Thinking != nil && request.Thinking.Type != "disabled") || profile.FixedSampling
-	for name, value := range extra {
-		if name == "top_k" && dropTopK {
-			continue
+	if dropTopK {
+		if _, has := extra["top_k"]; has {
+			// A copy: the profile's map is shared by every request.
+			extra = maps.Clone(extra)
+			delete(extra, "top_k")
+			if len(extra) == 0 {
+				return payload, nil
+			}
 		}
-		fields[name] = value
 	}
-	return json.Marshal(fields)
+	return extrabody.MergeJSON(payload, extra)
 }
 
 // upstreamFailed reports whether a response carries an HTTP error status.

@@ -74,7 +74,10 @@ type Config struct {
 	// ExtraHeaders are added to every upstream request.
 	ExtraHeaders map[string]string
 	// ExtraBody holds top-level fields added to every request body, each value as
-	// written (for example safety_settings, labels or service_tier).
+	// written (for example safety_settings, labels or service_tier). Reserved names (the
+	// fields the adapter builds or fixes) are refused. An object value merges key by key
+	// into an object the adapter sent under the same name (extra_body wins; scalars and
+	// arrays replace), and null removes the key at any depth.
 	ExtraBody map[string]json.RawMessage
 }
 

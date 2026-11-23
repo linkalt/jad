@@ -334,3 +334,22 @@ func TestTranslateRequestStepsMatchTheSentInput(t *testing.T) {
 		t.Errorf("Steps[1] = %+v", got.Steps[1])
 	}
 }
+
+func TestTranslateRequestExtrasNullRemovesAndNestedMerges(t *testing.T) {
+	config := defaultConfig()
+	config.ExtraBody = map[string]json.RawMessage{
+		"gone":   json.RawMessage(`null`),
+		"labels": json.RawMessage(`{"a":{"b":null,"c":1.50},"keep":[null]}`),
+	}
+	got := translate(t, config, `{"model":"m","input":"x"}`)
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal(got.Body, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wire["gone"]; ok {
+		t.Errorf("a top-level null must not be sent: %s", got.Body)
+	}
+	if string(wire["labels"]) != `{"a":{"c":1.50},"keep":[null]}` {
+		t.Errorf("labels = %s", wire["labels"])
+	}
+}
