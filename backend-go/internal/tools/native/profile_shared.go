@@ -36,26 +36,38 @@ type ProfileActions interface {
 // profileNoUsage is what info prints when no response has completed.
 const profileNoUsage = "no usage yet"
 
-// parseProfilePath reads a profile path of the profile tools. An empty path is the caller's own profile.
-func parseProfilePath(path string) (session, profile string, ok bool) {
-	if path == "" {
-		return "", "", true
+// profileLocalForms are the forms of a local profile path, as the errors of the profile tools list
+// them (sessionfs.LocalProfileForms).
+var profileLocalForms = []string{"<category>/<name>", "<session>/<category>/<name>", "<workspace>/<session>/<category>/<name>", "local:<workspace>/<session>/<category>/<name>"}
+
+// parseLocalPath reads a local address of the profile tools (sessionfs.ParseLocalAddress): a
+// profile, a session or a workspace. The remote and agent forms are routed before this.
+func parseLocalPath(path string) (sessionfs.LocalAddress, bool) {
+	address, err := sessionfs.ParseLocalAddress(path)
+	return address, err == nil
+}
+
+// sessionRefParts splits a session reference, a bare session or <workspace>:<session>.
+func sessionRefParts(reference string) (workspace, session string) {
+	if workspace, session, found := strings.Cut(reference, ":"); found {
+		return workspace, session
 	}
-	kind, rest, found := strings.Cut(path, ":")
-	if !found || rest == "" {
-		return "", "", false
-	}
-	parts, ok := splitTranscriptName(rest)
-	if !ok {
-		return "", "", false
-	}
-	switch {
-	case kind == "profile" && len(parts) == 2:
-		return "", strings.Join(parts, "/"), true
-	case kind == "profile" && len(parts) == 3:
-		return parts[0], parts[1] + "/" + parts[2], true
-	}
-	return "", "", false
+	return "", reference
+}
+
+// sameSessionRef tells whether two session references name one session. A reference without a
+// workspace (a single-workspace layout writes none) matches whichever workspace the other names.
+func sameSessionRef(a, b string) bool {
+	workspaceA, sessionA := sessionRefParts(a)
+	workspaceB, sessionB := sessionRefParts(b)
+	return sessionA == sessionB && (workspaceA == "" || workspaceB == "" || workspaceA == workspaceB)
+}
+
+// addressIsCaller tells whether the profile address names the caller's own profile: its profile is
+// the caller's, and its session is the caller's own (an address without one) or the same session.
+func addressIsCaller(address sessionfs.LocalAddress, callerSession, callerProfile string) bool {
+	session := address.SessionRef()
+	return address.Profile == callerProfile && (session == "" || sameSessionRef(session, callerSession))
 }
 
 // ProfileInfoText is the one line the remote API answers for a profile's context tokens; profile_info

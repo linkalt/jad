@@ -271,20 +271,22 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 			t.Errorf("%s is not refused by the profile's access:\n%s", what, out)
 		}
 	}
-	target := "profile:s1/review/reviewer"
+	// transcript and transcripts still read the profile: form; the profile tools read the local one.
+	target, localTarget := "profile:s1/review/reviewer", "s1/review/reviewer"
 	denied("transcript", run(transcript, accessNeighbour, map[string]any{"path": target}), false)
-	denied("profile_info", run(info, accessNeighbour, map[string]any{"path": target}), true)
-	denied("profile_action compact", run(action, accessNeighbour, map[string]any{"action": "compact", "path": target}), true)
-	denied("profile_action reset", run(action, accessNeighbour, map[string]any{"action": "reset", "path": target}), true)
+	denied("profile_info", run(info, accessNeighbour, map[string]any{"path": localTarget}), true)
+	denied("profile_info by its canonical path", run(info, accessNeighbour, map[string]any{"path": "local:b/s1/review/reviewer"}), true)
+	denied("profile_action compact", run(action, accessNeighbour, map[string]any{"action": "compact", "path": localTarget}), true)
+	denied("profile_action reset", run(action, accessNeighbour, map[string]any{"action": "reset", "path": localTarget}), true)
 	denied("transcripts", run(transcripts, accessNeighbour, map[string]any{"path": target}), false)
 	if out := run(transcript, accessPeer, map[string]any{"path": target}); strings.Contains(out, "profile_denied") {
 		t.Errorf("a peer is refused:\n%s", out)
 	}
 	// The profile listing of s1 offers dev/base, not the refused reviewer; the peer sees both.
-	if out := run(info, accessNeighbour, map[string]any{"path": "session:s1"}); strings.Contains(out, "review/reviewer") || !strings.Contains(out, "dev/base") {
+	if out := run(info, accessNeighbour, map[string]any{"path": "local:b/s1"}); strings.Contains(out, "review/reviewer") || !strings.Contains(out, "dev/base") {
 		t.Errorf("profile_info listing of s1 from another session:\n%s", out)
 	}
-	if out := run(info, accessPeer, map[string]any{"path": "session:s1"}); !strings.Contains(out, "review/reviewer") {
+	if out := run(info, accessPeer, map[string]any{"path": "local:b/s1"}); !strings.Contains(out, "review/reviewer") {
 		t.Errorf("profile_info listing of s1 from a peer:\n%s", out)
 	}
 	// A missing profile is not found and its answer names no profile the caller may not reach.

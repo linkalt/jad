@@ -330,9 +330,12 @@ func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 		}
 	}
 	runPath := pathOf(out, "sub_aaaaaaaa")
-	if runPath != "subagent:sub_aaaaaaaa" || profilePath != "profile:demo/dev/reviewer" {
+	if runPath != "subagent:sub_aaaaaaaa" || profilePath != "local:main/demo/dev/reviewer" {
 		t.Fatalf("paths = %q, %q", runPath, profilePath)
 	}
+	// The transcript tool still reads the profile: form until its own address redesign (T-073
+	// step 3): the listed profile path is read through it here.
+	profilePath = "profile:" + strings.TrimPrefix(profilePath, "local:main/")
 	reader, err := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{}, uniqueProfiles{f.profiles}, nil)
 	if err != nil {
 		t.Fatal(err)

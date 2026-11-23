@@ -62,16 +62,28 @@ func (m profileMessenger) ResetProfile(ctx context.Context, ownerKey, session, p
 	return otherProfileError(ownerKey, name, err)
 }
 
+// resolveTarget finds the session a profile action names: one of the caller's workspace or of
+// another workspace both are listed in (sessionfs.ResolveMessageTarget; the target's access
+// judges the call after). The remote API's profile info has no local caller (hasCaller false): its
+// session is the workspace's own, as ever.
+func (m profileMessenger) resolveTarget(callerSession, session string, hasCaller bool) (sessionfs.Location, error) {
+	if !hasCaller {
+		return sessionfs.ResolveFrom(m.resolver.roots, callerSession, session)
+	}
+	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.roots, callerSession, session)
+	return location, err
+}
+
 // profileTarget resolves the session and profile a request names: an empty session is the
 // caller's, which the messenger does not know here, so the session must be given. The session
-// is looked up as the caller (ownerKey) sees it: in the workspace layout, in its own workspace.
+// is looked up as the caller (ownerKey) sees it: in its own workspace, or in another listed one.
 // action is what a refusal of the target's access names; offered is checkTargetAccess's.
 func (m profileMessenger) profileTarget(ownerKey, session, profile, action string) (reference, name string, offered bool, err error) {
 	if session == "" || profile == "" {
 		return "", "", false, errors.New("profile actions need the session and the profile named")
 	}
 	callerSession, _, hasCaller := strings.Cut(ownerKey, "\x00")
-	location, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, session)
+	location, err := m.resolveTarget(callerSession, session, hasCaller)
 	if err != nil {
 		return "", "", false, mapSessionError(err)
 	}

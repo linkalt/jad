@@ -33,12 +33,8 @@ func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.Exe
 		res.Fix = map[string]any{"one_of": append([]string(nil), t.remotes.names...)}
 		return res
 	}
-	// The path is remote:<name>/profile:<session>/<category>/<name>: the kind is checked here and
-	// the rest is the reference remote.ParseProfile reads.
-	if !strings.HasPrefix(path, remote.Prefix+name+"/profile:") {
-		return t.fail(tools.StatusInvalidInput, "bad_remote_reference", "a remote path is remote:<name>/profile:<session>/<category>/<name>")
-	}
-	target, err := t.remotes.directory.ParseProfile(strings.Replace(path, "/profile:", "/", 1))
+	// The path is remote:<name>/<session>/<category>/<name>, which remote.ParseProfile reads.
+	target, err := t.remotes.directory.ParseProfile(path)
 	if err != nil {
 		return t.fail(tools.StatusInvalidInput, "bad_remote_reference", err.Error())
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -54,9 +55,10 @@ func (m profileMessenger) Profile(ctx context.Context, ownerKey, session, profil
 		return native.TranscriptTarget{}, mapSessionError(err)
 	}
 	target := native.TranscriptTarget{
-		Session: location.Reference,
-		Profile: config.Profile,
-		Files:   native.TranscriptFiles{Messages: messages, Backup: config.StoragePaths.MessagesBackup},
+		Session:   location.Reference,
+		Workspace: location.Root.ID,
+		Profile:   config.Profile,
+		Files:     native.TranscriptFiles{Messages: messages, Backup: config.StoragePaths.MessagesBackup},
 	}
 	if config.NativeSubagent != nil {
 		target.SubagentDir = config.NativeSubagent.StorageDir
@@ -67,7 +69,8 @@ func (m profileMessenger) Profile(ctx context.Context, ownerKey, session, profil
 }
 
 // resolveSession finds the session a transcript tool names as its caller sees it: a session
-// of the caller's workspace (sessionfs.ResolveFrom), or, for the remote API's reader, any
+// of the caller's workspace or of another workspace both are listed in (sessionfs.ResolveMessageTarget;
+// the target's access judges the call after), or, for the remote API's reader, any
 // workspace of the server, as the token's globs allow (a session that does not exist fails
 // where its file is read). The reader is told by its whole owner
 // key, which no session's key can equal (a profile id has a slash), not by a session id.
@@ -75,7 +78,8 @@ func (m profileMessenger) resolveSession(ownerKey, callerSession, session string
 	if ownerKey == remoteTranscriptCaller {
 		return sessionfs.Resolve(m.resolver.roots, session)
 	}
-	return sessionfs.ResolveFrom(m.resolver.roots, callerSession, session)
+	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.roots, callerSession, session)
+	return location, err
 }
 
 // Candidates implements native.TranscriptProfiles: the profiles of the session whose access
@@ -123,6 +127,51 @@ func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []strin
 	return kept
 }
 
+// errWorkspaceNotFound is what WorkspaceSessions answers for a workspace that does not exist and
+// for one the caller may not reach: the same, so the answer does not tell them apart.
+var errWorkspaceNotFound = errors.New("workspace not found")
+
+// WorkspaceSessions implements native.TranscriptWorkspaceSessions: the sessions of workspace the
+// caller may see, as local:<workspace>/<session>, sorted. The caller's own workspace is always
+// reachable; another is reachable when both are listed in global.json (the rule of
+// sessionfs.ResolveMessageTarget). A session none of whose profiles admits the caller is left out,
+// as in Sessions. The remote API's reader lists no workspace.
+func (m profileMessenger) WorkspaceSessions(ctx context.Context, ownerKey, workspace string) ([]string, error) {
+	caller, ok := m.accessCaller(ownerKey)
+	if !ok || caller.workspace == "" {
+		return nil, errWorkspaceNotFound
+	}
+	var from, target *sessionfs.Root
+	for i := range m.resolver.roots {
+		if m.resolver.roots[i].ID == caller.workspace {
+			from = &m.resolver.roots[i]
+		}
+		if m.resolver.roots[i].ID == workspace {
+			target = &m.resolver.roots[i]
+		}
+	}
+	if from == nil || target == nil {
+		return nil, errWorkspaceNotFound
+	}
+	if target.ID != from.ID && (from.Layout == nil || !from.Layout.Listed || target.Layout == nil || !target.Layout.Listed) {
+		return nil, errWorkspaceNotFound
+	}
+	files, _ := sessionfs.ListSessionFiles([]sessionfs.Root{*target})
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		location, err := sessionfs.Resolve(m.resolver.roots, target.ID+":"+file.ID)
+		if err != nil || !admitsSessionLocation(caller, location) {
+			continue
+		}
+		paths = append(paths, sessionfs.FormatLocalSessionPath(location.Root.ID, location.SessionID))
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
 // admitsSession tells whether a profile of the session reference admits the caller: a session
 // none of whose profiles does is not listed. The caller's own session always is.
 func (m profileMessenger) admitsSession(caller accessCaller, callerSession, reference string) bool {
@@ -130,6 +179,11 @@ func (m profileMessenger) admitsSession(caller accessCaller, callerSession, refe
 	if err != nil {
 		return false
 	}
+	return admitsSessionLocation(caller, location)
+}
+
+// admitsSessionLocation is admitsSession for a session already resolved.
+func admitsSessionLocation(caller accessCaller, location sessionfs.Location) bool {
 	if location.Root.ID == caller.workspace && location.SessionID == caller.session {
 		return true
 	}

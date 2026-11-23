@@ -122,13 +122,14 @@ func (t *profileEditTool) execute(ctx context.Context, arguments map[string]any,
 			res.Fix = map[string]any{"one_of": []string{"self"}}
 			return res
 		}
-		session, profile, ok := parseProfilePath(path)
-		if !ok {
-			res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path is not a form this tool accepts", tools.Information{Key: "valid", Value: "self"})
-			res.Fix = map[string]any{"one_of": []string{"self"}}
+		address, ok := parseLocalPath(path)
+		if !ok || address.Kind != sessionfs.LocalAddressProfile {
+			valid := append([]string{"self"}, profileLocalForms...)
+			res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path is not a form this tool accepts", tools.Information{Key: "valid", Value: strings.Join(valid, ", ")})
+			res.Fix = map[string]any{"one_of": valid}
 			return res
 		}
-		if profile != callerProfile || (session != "" && session != callerSession) {
+		if !addressIsCaller(address, callerSession, callerProfile) {
 			return t.fail(tools.StatusForbidden, "profile_self_only", "profile_edit acts only on your own profile: omit path, or give self")
 		}
 	}

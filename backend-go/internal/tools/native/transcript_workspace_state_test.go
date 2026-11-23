@@ -199,7 +199,7 @@ func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := callTranscripts(t, info, `{"path":"profile:dev/reviewer"}`, f.execution); strings.Contains(out, "profile_denied") || !strings.Contains(out, "profile:demo/dev/reviewer") {
+	if out := callTranscripts(t, info, `{"path":"dev/reviewer"}`, f.execution); strings.Contains(out, "profile_denied") || !strings.Contains(out, "local:main/demo/dev/reviewer") {
 		t.Fatalf("profile_info summary = %s", out)
 	}
 	infoFixture := &profileInfoFixture{list: &listFixture{dir: f.list.dir, profiles: f.list.profiles, settings: f.list.settings}, actions: actions, tool: info}
@@ -212,7 +212,7 @@ func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := callTranscripts(t, port, `{"action":"compact","path":"profile:dev/reviewer"}`, f.execution); strings.Contains(out, "profile_denied") || len(act.calls) != 1 {
+	if out := callTranscripts(t, port, `{"action":"compact","path":"dev/reviewer"}`, f.execution); strings.Contains(out, "profile_denied") || len(act.calls) != 1 {
 		t.Fatalf("profile_action = %s, calls %v", out, act.calls)
 	}
 
@@ -227,7 +227,7 @@ func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
 	if page := infoFixture.page(t, `{"path":"session"}`, execution); len(page.Items) != 1 || page.Hidden != 1 {
 		t.Fatalf("profile_info listing with a hidden transcript = %+v", page)
 	}
-	if out := callTranscripts(t, port, `{"action":"compact","path":"profile:dev/reviewer"}`, execution); !strings.Contains(out, "profile_denied") {
+	if out := callTranscripts(t, port, `{"action":"compact","path":"dev/reviewer"}`, execution); !strings.Contains(out, "profile_denied") {
 		t.Fatalf("profile_action on a hidden transcript = %s", out)
 	}
 }

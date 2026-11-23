@@ -16,14 +16,14 @@ import (
 
 // profileInfoDescription is the description of extension.profile_info; the sample manifest carries
 // the same text. Its first line is the lazy summary.
-const profileInfoDescription = "Inspect profiles and agent definitions; no arguments returns your summary.\nResults are compact JSON; one larger than {{response_max_bytes}} bytes fails with too_large, never cut."
+const profileInfoDescription = "Inspect profiles and agent definitions; no arguments returns your summary.\nPaths: <category>/<name> (your session), <session>/<category>/<name> (your workspace), <workspace>/<session>/<category>/<name> or local:<workspace>/<session>/<category>/<name>; session, local:<workspace>/<session> or local:<workspace> list profiles; remote:<binding>/<session>/<category>/<name>; agent:<name>.\nResults are compact JSON; one larger than {{response_max_bytes}} bytes fails with too_large, never cut."
 
 // profileInfoInputSchema is the input of extension.profile_info. The path follows the transcripts
 // tools; section picks what is shown of a profile.
 var profileInfoInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "path":{"type":"string","minLength":1,"description":"Omit: you. profile:[<session>/]<category>/<name>, remote:<binding>/profile:...: summary. session[:<id>]. agent:<name>."},
+    "path":{"type":"string","minLength":1,"description":"Omit: you. A profile or remote profile (summary), session or workspace (its profiles), agent:<name>."},
     "section":{"type":"string","enum":["summary","config","effective","history"],"description":"summary (default): context tokens. config: your file, revision, own files. effective: settings, source. history."},
     "filters":{"type":"array","items":{"type":"string"},"description":"Listing: names matching all (substring, or * ? wildcards)."},
     "limit":{"type":"integer","minimum":1,"description":"Listing, history: most items."},
@@ -131,24 +131,34 @@ func (t *profileInfoTool) execute(ctx context.Context, arguments map[string]any,
 	if input.cursor != "" {
 		return t.continuation(ctx, execution, input)
 	}
-	if input.path == "session" || strings.HasPrefix(input.path, "session:") {
+	// A path that is not self, an agent or a remote is a local address: a profile, or a session
+	// or a workspace to list.
+	var address sessionfs.LocalAddress
+	routed := input.path == "" || input.path == "self" || strings.HasPrefix(input.path, "agent:") || strings.HasPrefix(input.path, remote.Prefix)
+	listSession, listWorkspace, listing := "", "", input.path == "session"
+	if !routed && !listing {
+		var ok bool
+		if address, ok = parseLocalPath(input.path); !ok {
+			return profileInfoInvalidPath(t)
+		}
+		switch address.Kind {
+		case sessionfs.LocalAddressSession:
+			listing, listSession = true, address.SessionRef()
+		case sessionfs.LocalAddressWorkspace:
+			listing, listWorkspace = true, address.Workspace
+		}
+	}
+	if listing {
 		if input.hasSection {
-			return t.fail(tools.StatusInvalidInput, "invalid_input", "section does not apply to a session listing: leave it out")
+			return t.fail(tools.StatusInvalidInput, "invalid_input", "section does not apply to a listing: leave it out")
 		}
-		session := ""
-		if id, found := strings.CutPrefix(input.path, "session:"); found {
-			if id == "" {
-				return t.fail(tools.StatusInvalidInput, "invalid_path", "session: needs a session id; use session for your own session")
-			}
-			session = id
-		}
-		return t.listing(ctx, execution, session, input.filters, input.limit, nil)
+		return t.listing(ctx, execution, listWorkspace, listSession, input.filters, input.limit, nil)
 	}
 	if input.hasFilters {
-		return t.fail(tools.StatusInvalidInput, "invalid_input", "filters apply to a session listing only: path session or session:<id>")
+		return t.fail(tools.StatusInvalidInput, "invalid_input", "filters apply to a listing only: path session, local:<workspace>/<session> or local:<workspace>")
 	}
 	if input.hasLimit && input.section != "history" {
-		return t.fail(tools.StatusInvalidInput, "invalid_input", "limit applies to a session listing and to section history only")
+		return t.fail(tools.StatusInvalidInput, "invalid_input", "limit applies to a listing and to section history only")
 	}
 	if name, found := strings.CutPrefix(input.path, "agent:"); found {
 		return t.agent(execution, name, input.section)
@@ -160,12 +170,7 @@ func (t *profileInfoTool) execute(ctx context.Context, arguments map[string]any,
 	known := hasCaller && callerSession != "" && callerProfile != ""
 	session, profile := callerSession, callerProfile
 	if input.path != "" && input.path != "self" {
-		var ok bool
-		if session, profile, ok = parseProfilePath(input.path); !ok {
-			res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path is not a form this tool accepts", tools.Information{Key: "valid", Value: "self, profile:<category>/<name>, profile:<session>/<category>/<name>, session:<id>"})
-			res.Fix = map[string]any{"one_of": []string{"self", "profile:<category>/<name>", "profile:<session>/<category>/<name>", "session:<id>"}}
-			return res
-		}
+		session, profile = address.SessionRef(), address.Profile
 		if session == "" {
 			session = callerSession
 		}
@@ -178,7 +183,7 @@ func (t *profileInfoTool) execute(ctx context.Context, arguments map[string]any,
 	if denied, ok := t.childDenied(execution, input.section); ok {
 		return denied
 	}
-	if !known || session != callerSession || profile != callerProfile {
+	if !known || !sameSessionRef(session, callerSession) || profile != callerProfile {
 		return t.fail(tools.StatusForbidden, "profile_config_self_only", input.section+" shows only your own profile: omit path, or give self")
 	}
 	switch input.section {
@@ -212,7 +217,7 @@ func (t *profileInfoTool) continuation(ctx context.Context, execution tools.Exec
 	case ok && kind == "l":
 		cursor, ok := decodeProfileInfoCursor[profileInfoListCursor](input.cursor)
 		if ok {
-			return t.listing(ctx, execution, cursor.Session, cursor.Filters, input.limit, &cursor)
+			return t.listing(ctx, execution, cursor.Workspace, cursor.Session, cursor.Filters, input.limit, &cursor)
 		}
 	case ok && kind == "h":
 		cursor, ok := decodeProfileInfoCursor[profileInfoHistoryCursor](input.cursor)
@@ -233,6 +238,7 @@ func (t *profileInfoTool) summary(ctx context.Context, execution tools.Execution
 	if t.actions == nil {
 		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
 	}
+	path := sessionfs.FormatLocalProfilePath("", session, profile)
 	if t.profiles != nil {
 		target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
 		if denied := profileDenied(err); denied != nil {
@@ -240,6 +246,9 @@ func (t *profileInfoTool) summary(ctx context.Context, execution tools.Execution
 		}
 		if err == nil && logicalTranscriptDenied(t.settings.Policy, target.Files.Messages, execution) {
 			return t.failQuiet(tools.StatusForbidden, "profile_denied", "This profile's transcript is not readable by this tool: session_files.paths denies it")
+		}
+		if err == nil {
+			path = profileCanonicalPath(target)
 		}
 	}
 	tokens, err := t.actions.ProfileInfo(ctx, execution.SessionKey, session, profile)
@@ -249,7 +258,7 @@ func (t *profileInfoTool) summary(ctx context.Context, execution tools.Execution
 	if err != nil {
 		return t.fail(tools.StatusError, "profile_info_failed", err.Error())
 	}
-	return t.respond(profileInfoSummary{Path: profileInfoPath(session, profile), ContextTokens: tokens})
+	return t.respond(profileInfoSummary{Path: path, ContextTokens: tokens})
 }
 
 type profileInfoSummary struct {
@@ -257,12 +266,18 @@ type profileInfoSummary struct {
 	ContextTokens *int64 `json:"context_tokens"`
 }
 
-// profileInfoPath is the canonical path of a profile: profile:<session>/<category>/<name>.
-func profileInfoPath(session, profile string) string {
-	if session == "" {
-		return "profile:" + profile
-	}
-	return "profile:" + session + "/" + profile
+// profileInfoInvalidPath is the refusal of a path that is no form the tool accepts.
+func profileInfoInvalidPath(t *profileInfoTool) tools.Result {
+	valid := append([]string{"self", "session", "local:<workspace>/<session>", "local:<workspace>", "agent:<name>", "remote:<binding>/<session>/<category>/<name>"}, profileLocalForms...)
+	res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path is not a form this tool accepts", tools.Information{Key: "valid", Value: strings.Join(valid, ", ")})
+	res.Fix = map[string]any{"one_of": valid}
+	return res
+}
+
+// profileCanonicalPath is the canonical path of the profile target found, or of session and
+// profile as written when the source does not name the workspace.
+func profileCanonicalPath(target TranscriptTarget) string {
+	return sessionfs.FormatLocalProfilePath(target.Workspace, target.Session, target.Profile)
 }
 
 // profileInventory is the {path-or-id: revision} map of an own folder; a pointer keeps an empty
@@ -413,17 +428,22 @@ type profileInfoListing struct {
 	Hidden int               `json:"hidden,omitempty"`
 }
 
+// profileInfoEntry is a listed profile with its sort keys: the newest transcript first, then the
+// path, which is unique across the sessions of a workspace.
 type profileInfoEntry struct {
-	name     string
+	path     string
 	activity int64
 	item     profileInfoItem
 }
 
-// listing shows the profiles of a session, newest transcript first. A profile the caller may not
-// see is left out and counted (the read path rules; a profile whose access refuses the caller is
-// not offered by the port); the scan limit refuses a listing that would examine too many, and the
-// limit pages the result after the cursor.
-func (t *profileInfoTool) listing(ctx context.Context, execution tools.ExecutionContext, session string, filterTexts []string, limit int, after *profileInfoListCursor) tools.Result {
+// profileListCandidate is a profile a listing may show: its session as the port takes it and its name.
+type profileListCandidate struct{ session, name string }
+
+// listing shows the profiles of a session, or of the sessions of a workspace, newest transcript
+// first. A profile the caller may not see is left out and counted (the read path rules; a profile
+// whose access refuses the caller is not offered by the port); the scan limit refuses a listing
+// that would examine too many, and the limit pages the result after the cursor.
+func (t *profileInfoTool) listing(ctx context.Context, execution tools.ExecutionContext, workspace, session string, filterTexts []string, limit int, after *profileInfoListCursor) tools.Result {
 	callerSession, callerProfile, _ := strings.Cut(execution.SessionKey, "\x00")
 	if session == "" {
 		session = callerSession
@@ -435,15 +455,22 @@ func (t *profileInfoTool) listing(ctx context.Context, execution tools.Execution
 	var entries []profileInfoEntry
 	hidden := 0
 	if t.profiles != nil {
-		names, sessions := t.profiles.Candidates(ctx, execution.SessionKey, session)
-		if names == nil && session != callerSession && !containsName(sessions, session) {
-			return t.fail(tools.StatusNotFound, "no_such_session", "No session "+session)
-		}
-		var candidates []string
-		for _, name := range names {
-			if matchesFilters(filters, strings.ToLower(name), "") {
-				candidates = append(candidates, name)
+		var candidates []profileListCandidate
+		if workspace != "" {
+			sessions, ok := t.workspaceSessions(ctx, execution, workspace)
+			if !ok {
+				return t.fail(tools.StatusNotFound, "no_such_workspace", "No workspace "+workspace)
 			}
+			for _, reference := range sessions {
+				names, _ := t.profiles.Candidates(ctx, execution.SessionKey, reference)
+				candidates = appendProfileCandidates(candidates, filters, reference, names)
+			}
+		} else {
+			names, sessions := t.profiles.Candidates(ctx, execution.SessionKey, session)
+			if names == nil && !sameSessionRef(session, callerSession) && !containsSession(sessions, session) {
+				return t.fail(tools.StatusNotFound, "no_such_session", "No session "+session)
+			}
+			candidates = appendProfileCandidates(candidates, filters, session, names)
 		}
 		if len(candidates) > int(t.settings.ScanMaxEntries) {
 			res := t.fail(tools.StatusInvalidInput, "too_many", "More profiles match than tools.extension.profile_info.scan_max_entries allows: add filters",
@@ -452,11 +479,11 @@ func (t *profileInfoTool) listing(ctx context.Context, execution tools.Execution
 			res.Msg = "add filters"
 			return res
 		}
-		for _, name := range candidates {
+		for _, candidate := range candidates {
 			if err := ctx.Err(); err != nil {
 				return t.failQuiet(tools.StatusError, "profile_cancelled", "The call was cancelled")
 			}
-			target, err := t.profiles.Profile(ctx, execution.SessionKey, session, name)
+			target, err := t.profiles.Profile(ctx, execution.SessionKey, candidate.session, candidate.name)
 			if err != nil {
 				continue
 			}
@@ -472,14 +499,14 @@ func (t *profileInfoTool) listing(ctx context.Context, execution tools.Execution
 		if entries[i].activity != entries[j].activity {
 			return entries[i].activity > entries[j].activity
 		}
-		return entries[i].name < entries[j].name
+		return entries[i].path < entries[j].path
 	})
 	if after != nil {
 		start := sort.Search(len(entries), func(i int) bool {
 			if entries[i].activity != after.Activity {
 				return entries[i].activity < after.Activity
 			}
-			return entries[i].name > after.Name
+			return entries[i].path > after.Name
 		})
 		entries = entries[start:]
 	}
@@ -493,15 +520,60 @@ func (t *profileInfoTool) listing(ctx context.Context, execution tools.Execution
 	}
 	if more {
 		last := entries[len(entries)-1]
-		page.Cursor = encodeProfileInfoCursor(profileInfoListCursor{Kind: "l", Session: session, Filters: filterTexts, Activity: last.activity, Name: last.name})
+		if workspace != "" {
+			session = ""
+		}
+		page.Cursor = encodeProfileInfoCursor(profileInfoListCursor{Kind: "l", Workspace: workspace, Session: session, Filters: filterTexts, Activity: last.activity, Name: last.path})
 	}
 	return t.respond(page, tools.Information{Key: "hint", Value: "lower limit to shorten the page"})
+}
+
+// workspaceSessions is the session references of workspace the caller may see, as the port takes
+// them. ok is false when the source cannot list a workspace or refuses the one named.
+func (t *profileInfoTool) workspaceSessions(ctx context.Context, execution tools.ExecutionContext, workspace string) ([]string, bool) {
+	source, ok := t.profiles.(TranscriptWorkspaceSessions)
+	if !ok {
+		return nil, false
+	}
+	paths, err := source.WorkspaceSessions(ctx, execution.SessionKey, workspace)
+	if err != nil {
+		return nil, false
+	}
+	references := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if address, err := sessionfs.ParseLocalAddress(path); err == nil && address.Kind == sessionfs.LocalAddressSession {
+			references = append(references, address.SessionRef())
+		}
+	}
+	return references, true
+}
+
+// appendProfileCandidates adds the names that match every filter, with the session they are in.
+func appendProfileCandidates(candidates []profileListCandidate, filters []toolSmithFilter, session string, names []string) []profileListCandidate {
+	for _, name := range names {
+		if matchesFilters(filters, strings.ToLower(name), "") {
+			candidates = append(candidates, profileListCandidate{session: session, name: name})
+		}
+	}
+	return candidates
+}
+
+// containsSession tells whether sessions lists the session reference, whether or not either names
+// its workspace.
+func containsSession(sessions []string, reference string) bool {
+	for _, session := range sessions {
+		if sameSessionRef(session, reference) {
+			return true
+		}
+	}
+	return false
 }
 
 // profileInfoEntryOf describes one listed profile: when its transcript last changed, its size and
 // whether a compaction backup exists, or why there is no such figure.
 func profileInfoEntryOf(target TranscriptTarget, own bool) profileInfoEntry {
-	entry := profileInfoEntry{name: target.Profile, item: profileInfoItem{Path: profileInfoPath(target.Session, target.Profile), Own: own}}
+	path := profileCanonicalPath(target)
+	entry := profileInfoEntry{path: path, item: profileInfoItem{Path: path, Own: own}}
 	file := statTranscriptsFile(target.Files.Messages)
 	switch {
 	case file.unreadable:
@@ -562,14 +634,16 @@ func profileFilterTexts(arguments map[string]any) []string {
 	return texts
 }
 
-// profileInfoListCursor continues a listing after the item (Activity, Name) of Session, with the
-// filters of the call that gave it.
+// profileInfoListCursor continues a listing after the item (Activity, Name) of Session, or, with
+// a Workspace, of the sessions of that workspace, with the filters of the call that gave it. Name
+// is the item's canonical path.
 type profileInfoListCursor struct {
-	Kind     string   `json:"k"`
-	Session  string   `json:"s"`
-	Filters  []string `json:"f,omitempty"`
-	Activity int64    `json:"a"`
-	Name     string   `json:"n"`
+	Kind      string   `json:"k"`
+	Workspace string   `json:"w,omitempty"`
+	Session   string   `json:"s"`
+	Filters   []string `json:"f,omitempty"`
+	Activity  int64    `json:"a"`
+	Name      string   `json:"n"`
 }
 
 // profileInfoHistoryCursor continues a history with the entries older than Before.

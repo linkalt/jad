@@ -152,7 +152,7 @@ func TestARemoteStartFromAProfileTargetIsGatedOnItsChainDepth(t *testing.T) {
 func TestAProfileTargetDeepInAChainKeepsItsOwnRunActions(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	for _, action := range []string{"compact", "reset"} {
-		if out := f.call(t, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, ChainDepth: 3}); strings.Contains(out, "profile_children_denied") {
+		if out := f.call(t, `{"action":"`+action+`","path":"dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, ChainDepth: 3}); strings.Contains(out, "profile_children_denied") {
 			t.Fatalf("%s from a profile target at chain depth 3 = %s", action, out)
 		}
 	}

@@ -5,14 +5,14 @@
       "id": "extension.profile_info",
       "source": "extension",
       "name": "profile_info",
-      "description": "Inspect profiles and agent definitions; no arguments returns your summary.\nResults are compact JSON; one larger than {{response_max_bytes}} bytes fails with too_large, never cut.",
+      "description": "Inspect profiles and agent definitions; no arguments returns your summary.\nPaths: <category>/<name> (your session), <session>/<category>/<name> (your workspace), <workspace>/<session>/<category>/<name> or local:<workspace>/<session>/<category>/<name>; session, local:<workspace>/<session> or local:<workspace> list profiles; remote:<binding>/<session>/<category>/<name>; agent:<name>.\nResults are compact JSON; one larger than {{response_max_bytes}} bytes fails with too_large, never cut.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
             "minLength": 1,
-            "description": "Omit: you. profile:[<session>/]<category>/<name>, remote:<binding>/profile:...: summary. session[:<id>]. agent:<name>."
+            "description": "Omit: you. A profile or remote profile (summary), session or workspace (its profiles), agent:<name>."
           },
           "section": {
             "type": "string",

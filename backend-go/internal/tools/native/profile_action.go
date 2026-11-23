@@ -20,7 +20,7 @@ var profileActionInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "action":{"type":"string","enum":["compact","reset"],"description":"compact: compact its transcript now. reset: delete its transcript and history."},
-    "path":{"type":"string","minLength":1,"description":"profile:<category>/<name> or profile:<session>/<category>/<name>."}
+    "path":{"type":"string","minLength":1,"description":"[[<workspace>/]<session>/]<category>/<name> or local:<workspace>/<session>/<category>/<name>."}
   },
   "required":["action","path"],
   "additionalProperties":false
@@ -54,7 +54,7 @@ func NewProfileActionTool(settings sessionfs.ExtensionProfileActionSettings, pro
 		Validator:          validator,
 		ReadOnly:           false,
 		NormalizeArguments: normalizeProfileActionArguments,
-		ExampleOperation:   json.RawMessage(`{"action":"compact","path":"profile:dev/reviewer"}`),
+		ExampleOperation:   json.RawMessage(`{"action":"compact","path":"dev/reviewer"}`),
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return tool.execute(ctx, arguments, execution), nil
 		},
@@ -98,12 +98,13 @@ func (t *profileActionTool) execute(ctx context.Context, arguments map[string]an
 	if execution.PlanMode || execution.PlanGuarded {
 		return t.fail(tools.StatusForbidden, "profile_plan_mode_denied", "Plan mode changes nothing: "+action+" is refused in plan mode")
 	}
-	session, profile, ok := parseProfilePath(path)
-	if !ok || path == "" {
-		res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path names the profile to act on, and no other form", tools.Information{Key: "valid", Value: "profile:<category>/<name>, profile:<session>/<category>/<name>"})
-		res.Fix = map[string]any{"one_of": []string{"profile:<category>/<name>", "profile:<session>/<category>/<name>"}}
+	address, ok := parseLocalPath(path)
+	if !ok || address.Kind != sessionfs.LocalAddressProfile {
+		res := t.failQuiet(tools.StatusInvalidInput, "invalid_path", "path names the profile to act on, and no other form", tools.Information{Key: "valid", Value: strings.Join(profileLocalForms, ", ")})
+		res.Fix = map[string]any{"one_of": append([]string(nil), profileLocalForms...)}
 		return res
 	}
+	session, profile := address.SessionRef(), address.Profile
 	callerSession, callerProfile, hasCaller := strings.Cut(execution.SessionKey, "\x00")
 	if !hasCaller || callerSession == "" || callerProfile == "" {
 		return t.fail(tools.StatusForbidden, "profile_caller_unknown", "The caller's own profile is not known here: "+action+" needs a session and a profile")
@@ -111,9 +112,10 @@ func (t *profileActionTool) execute(ctx context.Context, arguments map[string]an
 	if session == "" {
 		session = callerSession
 	}
-	if session == callerSession && profile == callerProfile {
+	if addressIsCaller(address, callerSession, callerProfile) {
 		return t.fail(tools.StatusInvalidInput, "profile_self", "A profile may not "+action+" itself from inside its own run: name another profile, or call "+action+" outside a run")
 	}
+	canonical := sessionfs.FormatLocalProfilePath("", session, profile)
 	if t.profiles != nil {
 		target, err := t.profiles.Profile(ctx, execution.SessionKey, session, profile)
 		if denied := profileDenied(err); denied != nil {
@@ -122,11 +124,13 @@ func (t *profileActionTool) execute(ctx context.Context, arguments map[string]an
 		if err == nil && logicalTranscriptDenied(t.settings.Policy, target.Files.Messages, execution) {
 			return t.failQuiet(tools.StatusForbidden, "profile_denied", "This profile's transcript is not readable by this tool: session_files.paths denies it")
 		}
+		if err == nil {
+			canonical = profileCanonicalPath(target)
+		}
 	}
 	if t.actions == nil {
 		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
 	}
-	canonical := profileInfoPath(session, profile)
 	switch action {
 	case "compact":
 		if err := t.actions.CompactProfile(ctx, execution.SessionKey, session, profile); err != nil {

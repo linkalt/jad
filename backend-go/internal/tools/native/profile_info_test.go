@@ -57,6 +57,8 @@ type profileInfoFixture struct {
 	list    *listFixture
 	actions *profileInfoActions
 	tool    tools.Tool
+	// profiles is the source the tool reads; the list fixture's by default.
+	profiles TranscriptProfiles
 }
 
 func newProfileInfoFixture(t *testing.T, settings sessionfs.ExtensionProfileInfoSettings) *profileInfoFixture {
@@ -68,7 +70,11 @@ func newProfileInfoFixture(t *testing.T, settings sessionfs.ExtensionProfileInfo
 
 func (f *profileInfoFixture) build(t *testing.T, settings sessionfs.ExtensionProfileInfoSettings) tools.Tool {
 	t.Helper()
-	tool, err := NewProfileInfoTool(settings, uniqueProfiles{f.list.profiles}, f.actions, nil, nil, nil, nil)
+	var profiles TranscriptProfiles = uniqueProfiles{f.list.profiles}
+	if f.profiles != nil {
+		profiles = f.profiles
+	}
+	tool, err := NewProfileInfoTool(settings, profiles, f.actions, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,10 +138,10 @@ func TestProfileInfoSummaryOfSelfIsCompactJSON(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	tokens := int64(7)
 	f.actions.tokens = &tokens
-	for _, arguments := range []string{`{}`, `{"path":"self"}`, `{"section":"summary"}`, `{"path":"profile:dev/coder"}`, `{"path":"profile:demo/dev/coder"}`} {
+	for _, arguments := range []string{`{}`, `{"path":"self"}`, `{"section":"summary"}`, `{"path":"dev/coder"}`, `{"path":"demo/dev/coder"}`} {
 		f.actions.calls = nil
 		out := f.call(t, arguments, tools.ExecutionContext{})
-		if out != "{}\n"+`{"path":"profile:demo/dev/coder","context_tokens":7}` || strings.Join(f.actions.calls, "|") != "info demo dev/coder" {
+		if out != "{}\n"+`{"path":"local:main/demo/dev/coder","context_tokens":7}` || strings.Join(f.actions.calls, "|") != "info demo dev/coder" {
 			t.Fatalf("%s = %s, calls %v", arguments, out, f.actions.calls)
 		}
 	}
@@ -143,7 +149,7 @@ func TestProfileInfoSummaryOfSelfIsCompactJSON(t *testing.T) {
 
 func TestProfileInfoSummaryWithNoUsageIsNullNotZero(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if out := f.call(t, `{}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"profile:demo/dev/coder","context_tokens":null}` {
+	if out := f.call(t, `{}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"local:main/demo/dev/coder","context_tokens":null}` {
 		t.Fatalf("no usage = %s", out)
 	}
 }
@@ -152,11 +158,11 @@ func TestProfileInfoSummaryOfAnotherProfileAndSession(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	tokens := int64(9)
 	f.actions.tokens = &tokens
-	if out := f.call(t, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"profile:demo/dev/reviewer","context_tokens":9}` {
+	if out := f.call(t, `{"path":"dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"local:main/demo/dev/reviewer","context_tokens":9}` {
 		t.Fatalf("other profile = %s", out)
 	}
 	f.actions.calls = nil
-	if out := f.call(t, `{"path":"profile:elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"profile:elsewhere/dev/reviewer","context_tokens":9}` || f.actions.calls[0] != "info elsewhere dev/reviewer" {
+	if out := f.call(t, `{"path":"elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"elsewhere/dev/reviewer","context_tokens":9}` || f.actions.calls[0] != "info elsewhere dev/reviewer" {
 		t.Fatalf("other session = %s, calls %v", out, f.actions.calls)
 	}
 }
@@ -166,7 +172,7 @@ func TestProfileInfoSummaryOfAnotherProfileAndSession(t *testing.T) {
 func TestProfileInfoRendersTheTargetsAccessRefusal(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	f.list.profiles.denied = map[string]bool{"elsewhere|dev/coder": true, "demo|dev/reviewer": true}
-	for _, arguments := range []string{`{"path":"profile:elsewhere/dev/coder"}`, `{"path":"profile:dev/reviewer"}`} {
+	for _, arguments := range []string{`{"path":"elsewhere/dev/coder"}`, `{"path":"dev/reviewer"}`} {
 		out := f.call(t, arguments, tools.ExecutionContext{})
 		if !strings.Contains(out, `"error":"profile_denied"`) {
 			t.Fatalf("%s = %s, want profile_denied", arguments, out)
@@ -176,16 +182,16 @@ func TestProfileInfoRendersTheTargetsAccessRefusal(t *testing.T) {
 		t.Fatalf("a refused call reached the port: %v", f.actions.calls)
 	}
 	// Self and a target nobody refuses are read, in another session too.
-	if out := f.call(t, `{}`, tools.ExecutionContext{}); !strings.Contains(out, "profile:demo/dev/coder") {
+	if out := f.call(t, `{}`, tools.ExecutionContext{}); !strings.Contains(out, "local:main/demo/dev/coder") {
 		t.Fatalf("self = %s", out)
 	}
-	if out := f.call(t, `{"path":"profile:elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
+	if out := f.call(t, `{"path":"elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
 		t.Fatalf("another session's profile nobody refuses = %s", out)
 	}
 	// The action port may refuse as well (the host judges again at the read).
 	f = newProfileInfoFixture(t, profileInfoTestSettings())
 	f.actions.infoErr = &ProfileDeniedError{By: "workspace:other", Action: "read"}
-	if out := f.call(t, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"profile_denied"`) || strings.Contains(out, "profile_info_failed") {
+	if out := f.call(t, `{"path":"dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"profile_denied"`) || strings.Contains(out, "profile_info_failed") {
 		t.Fatalf("refused by the action port = %s", out)
 	}
 }
@@ -207,10 +213,10 @@ func TestProfileInfoReadPolicyDeniesAnotherProfilesSummary(t *testing.T) {
 	reviewer := f.list.profiles.targets["demo|dev/reviewer"].Files.Messages
 	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(reviewer)}}}
 	f.tool = f.build(t, settings)
-	if out := f.call(t, `{"path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || len(f.actions.calls) != 0 {
+	if out := f.call(t, `{"path":"dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || len(f.actions.calls) != 0 {
 		t.Fatalf("denied transcript = %s, calls %v", out, f.actions.calls)
 	}
-	if out := f.call(t, `{"path":"profile:dev/coder"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
+	if out := f.call(t, `{"path":"dev/coder"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
 		t.Fatalf("an allowed transcript was refused: %s", out)
 	}
 }
@@ -226,7 +232,7 @@ func TestProfileInfoChildren(t *testing.T) {
 	}
 	f.actions.calls = nil
 	cursor := encodeProfileInfoCursor(profileInfoHistoryCursor{Kind: "h", Before: "000001-aaaaaaaaaaaa"})
-	for _, arguments := range []string{`{"section":"config"}`, `{"section":"effective"}`, `{"section":"history"}`, `{"path":"profile:dev/reviewer","section":"config"}`, `{"cursor":"` + cursor + `"}`} {
+	for _, arguments := range []string{`{"section":"config"}`, `{"section":"effective"}`, `{"section":"history"}`, `{"path":"dev/reviewer","section":"config"}`, `{"cursor":"` + cursor + `"}`} {
 		if out := f.call(t, arguments, child); !strings.Contains(out, "profile_children_denied") {
 			t.Fatalf("%s from a child = %s", arguments, out)
 		}
@@ -237,7 +243,7 @@ func TestProfileInfoChildren(t *testing.T) {
 	settings := profileInfoTestSettings()
 	settings.AllowChildren = false
 	f.tool = f.build(t, settings)
-	for _, arguments := range []string{`{}`, `{"path":"session"}`, `{"section":"config"}`, `{"path":"remote:peer/profile:a/b/c"}`, `{"path":"agent:x"}`} {
+	for _, arguments := range []string{`{}`, `{"path":"session"}`, `{"section":"config"}`, `{"path":"remote:peer/a/b/c"}`, `{"path":"agent:x"}`} {
 		if out := f.call(t, arguments, child); !strings.Contains(out, `"error":"profile_children_denied"`) {
 			t.Fatalf("%s from a child with allow_children off = %s", arguments, out)
 		}
@@ -256,7 +262,7 @@ func TestProfileInfoSelfWithoutACallerIsRefusedBeforeThePort(t *testing.T) {
 			}
 		}
 	}
-	if out := f.call(t, `{"path":"profile:dev/coder","section":"config"}`, tools.ExecutionContext{SessionKey: "test"}); !strings.Contains(out, "profile_config_self_only") {
+	if out := f.call(t, `{"path":"dev/coder","section":"config"}`, tools.ExecutionContext{SessionKey: "test"}); !strings.Contains(out, "profile_config_self_only") {
 		t.Fatalf("a profile path without a caller = %s", out)
 	}
 	if len(f.actions.calls) != 0 {
@@ -267,20 +273,20 @@ func TestProfileInfoSelfWithoutACallerIsRefusedBeforeThePort(t *testing.T) {
 func TestProfileInfoPathsAndSections(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	for arguments, code := range map[string]string{
-		`{"path":"bogus"}`:                                       "invalid_path",
-		`{"path":"profile:solo"}`:                                "invalid_path",
-		`{"path":"session:"}`:                                    "invalid_path",
-		`{"path":"transcript:a/b"}`:                              "invalid_path",
-		`{"path":"remote:peer/profile:a/b/c"}`:                   "remote_disabled",
-		`{"path":"session","section":"summary"}`:                 "invalid_input",
-		`{"path":"session:demo","section":"config"}`:             "invalid_input",
-		`{"filters":["a"]}`:                                      "invalid_input",
-		`{"path":"profile:dev/reviewer","filters":["a"]}`:        "invalid_input",
-		`{"limit":3}`:                                            "invalid_input",
-		`{"section":"config","limit":3}`:                         "invalid_input",
-		`{"path":"profile:dev/reviewer","section":"config"}`:     "profile_config_self_only",
-		`{"path":"profile:other/dev/coder","section":"history"}`: "profile_config_self_only",
-		`{"path":"profile:dev/reviewer","section":"effective"}`:  "profile_config_self_only",
+		`{"path":"bogus"}`:                               "invalid_path",
+		`{"path":"solo"}`:                                "invalid_path",
+		`{"path":"session:demo"}`:                        "invalid_path",
+		`{"path":"transcript:a/b"}`:                      "invalid_path",
+		`{"path":"remote:peer/a/b/c"}`:                   "remote_disabled",
+		`{"path":"session","section":"summary"}`:         "invalid_input",
+		`{"path":"local:main/demo","section":"config"}`:  "invalid_input",
+		`{"filters":["a"]}`:                              "invalid_input",
+		`{"path":"dev/reviewer","filters":["a"]}`:        "invalid_input",
+		`{"limit":3}`:                                    "invalid_input",
+		`{"section":"config","limit":3}`:                 "invalid_input",
+		`{"path":"dev/reviewer","section":"config"}`:     "profile_config_self_only",
+		`{"path":"other/dev/coder","section":"history"}`: "profile_config_self_only",
+		`{"path":"dev/reviewer","section":"effective"}`:  "profile_config_self_only",
 	} {
 		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, `"error":"`+code+`"`) {
 			t.Errorf("%s = %s, want %s", arguments, out, code)
@@ -313,9 +319,9 @@ func TestProfileInfoListingNewestFirstAndItemShape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.list.dir, "demo", "dev/reviewer", "messages.backup.jsonl"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, arguments := range []string{`{"path":"session"}`, `{"path":"session:demo"}`} {
+	for _, arguments := range []string{`{"path":"session"}`, `{"path":"local:main/demo"}`} {
 		page := f.page(t, arguments, tools.ExecutionContext{})
-		if got := strings.Join(infoPaths(page), ","); got != "profile:demo/dev/coder,profile:demo/dev/reviewer,profile:demo/ops/never" {
+		if got := strings.Join(infoPaths(page), ","); got != "local:main/demo/dev/coder,local:main/demo/dev/reviewer,local:main/demo/ops/never" {
 			t.Fatalf("%s order = %s", arguments, got)
 		}
 		coder, reviewer, never := page.Items[0], page.Items[1], page.Items[2]
@@ -349,7 +355,7 @@ func TestProfileInfoListingHonoursFilters(t *testing.T) {
 	if got := infoPaths(f.page(t, `{"path":"session","filters":["dev/*"]}`, tools.ExecutionContext{})); len(got) != 2 || strings.Contains(strings.Join(got, ","), "ops") {
 		t.Fatalf("filter dev/*: %v", got)
 	}
-	if got := infoPaths(f.page(t, `{"path":"session","filters":["REVIEW","dev*"]}`, tools.ExecutionContext{})); strings.Join(got, ",") != "profile:demo/dev/reviewer" {
+	if got := infoPaths(f.page(t, `{"path":"session","filters":["REVIEW","dev*"]}`, tools.ExecutionContext{})); strings.Join(got, ",") != "local:main/demo/dev/reviewer" {
 		t.Fatalf("filters REVIEW and dev* together: %v", got)
 	}
 }
@@ -357,15 +363,15 @@ func TestProfileInfoListingHonoursFilters(t *testing.T) {
 func TestProfileInfoListingPagesWithACursorThatStandsAlone(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	first := f.page(t, `{"path":"session","limit":1}`, tools.ExecutionContext{})
-	if len(first.Items) != 1 || first.Cursor == "" || first.Items[0].Path != "profile:demo/dev/coder" {
+	if len(first.Items) != 1 || first.Cursor == "" || first.Items[0].Path != "local:main/demo/dev/coder" {
 		t.Fatalf("first page = %+v", first)
 	}
 	second := f.page(t, `{"cursor":"`+first.Cursor+`","limit":1}`, tools.ExecutionContext{})
-	if len(second.Items) != 1 || second.Items[0].Path != "profile:demo/dev/reviewer" || second.Cursor == "" {
+	if len(second.Items) != 1 || second.Items[0].Path != "local:main/demo/dev/reviewer" || second.Cursor == "" {
 		t.Fatalf("second page = %+v", second)
 	}
 	third := f.page(t, `{"cursor":"`+second.Cursor+`"}`, tools.ExecutionContext{})
-	if len(third.Items) != 1 || third.Items[0].Path != "profile:demo/ops/never" || third.Cursor != "" {
+	if len(third.Items) != 1 || third.Items[0].Path != "local:main/demo/ops/never" || third.Cursor != "" {
 		t.Fatalf("last page = %+v", third)
 	}
 	for _, extra := range []string{`"path":"session"`, `"section":"summary"`, `"filters":["a"]`, `"path":"self"`} {
@@ -380,7 +386,7 @@ func TestProfileInfoListingCursorKeepsTheFilters(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	first := f.page(t, `{"path":"session","filters":["DEV/*"],"limit":1}`, tools.ExecutionContext{})
 	second := f.page(t, `{"cursor":"`+first.Cursor+`","limit":1}`, tools.ExecutionContext{})
-	if len(second.Items) != 1 || second.Items[0].Path != "profile:demo/dev/reviewer" || second.Cursor != "" {
+	if len(second.Items) != 1 || second.Items[0].Path != "local:main/demo/dev/reviewer" || second.Cursor != "" {
 		t.Fatalf("the continuation dropped the filters: %+v", second)
 	}
 }
@@ -409,7 +415,7 @@ func TestProfileInfoListingTooManyAsksForFilters(t *testing.T) {
 
 func TestProfileInfoListingUnknownSessionIsNotFound(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if out := f.call(t, `{"path":"session:unknown"}`, tools.ExecutionContext{}); !strings.Contains(out, "no_such_session") {
+	if out := f.call(t, `{"path":"local:main/unknown"}`, tools.ExecutionContext{}); !strings.Contains(out, "no_such_session") {
 		t.Fatalf("unknown session:\n%s", out)
 	}
 }
@@ -560,7 +566,7 @@ func TestProfileInfoConfigShape(t *testing.T) {
 	f := newProfileInfoFixture(t, profileInfoTestSettings())
 	f.actions.config = sampleProfileConfig()
 	want := "{}\n" + `{"revision":"r7","contents":{"description":"a <b> & c","models":["x"]},"documents":{"notes.md":"d3"},"models":{},"toolsets":{"dev/lean":"t1"},"self_edit":"on","editable":["description","models"]}`
-	for _, arguments := range []string{`{"section":"config"}`, `{"path":"self","section":"config"}`, `{"path":"profile:demo/dev/coder","section":"config"}`, `{"path":"profile:dev/coder","section":"config"}`} {
+	for _, arguments := range []string{`{"section":"config"}`, `{"path":"self","section":"config"}`, `{"path":"demo/dev/coder","section":"config"}`, `{"path":"dev/coder","section":"config"}`} {
 		if out := f.call(t, arguments, tools.ExecutionContext{}); out != want {
 			t.Fatalf("%s =\n%s\nwant\n%s", arguments, out, want)
 		}

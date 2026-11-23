@@ -252,21 +252,21 @@ func remoteInfoTool(t *testing.T, p *peer, mutate func(*sessionfs.ExtensionProfi
 func TestProfileInfoRemoteSummaryRelaysThePeerTextVerbatim(t *testing.T) {
 	p := startPeer(t, peerGrant)
 	tool := remoteInfoTool(t, p, nil, []string{"peer"})
-	out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, RemoteHops: 0})
+	out := callTranscripts(t, tool, `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, RemoteHops: 0})
 	var result struct {
 		Path    string `json:"path"`
 		Summary string `json:"summary"`
 	}
 	decodeInfo(t, out, &result)
 	tokens := int64(42)
-	if result.Path != "remote:peer/profile:main/review/reviewer" || result.Summary != ProfileInfoText("review/reviewer", &tokens) {
+	if result.Path != "remote:peer/main/review/reviewer" || result.Summary != ProfileInfoText("review/reviewer", &tokens) {
 		t.Fatalf("remote summary = %s", out)
 	}
 	if len(p.backend.infos) != 1 || p.backend.infos[0].Session != "main" || p.backend.infos[0].Profile != "review/reviewer" {
 		t.Fatalf("peer requests: %#v", p.backend.infos)
 	}
 	// An explicit summary section reads the same way.
-	callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer","section":"summary"}`, tools.ExecutionContext{SessionKey: listCaller})
+	callTranscripts(t, tool, `{"path":"remote:peer/main/review/reviewer","section":"summary"}`, tools.ExecutionContext{SessionKey: listCaller})
 	if len(p.backend.infos) != 2 {
 		t.Fatalf("peer requests: %#v", p.backend.infos)
 	}
@@ -276,7 +276,7 @@ func TestProfileInfoRemoteOtherSectionsAreRefusedBeforeAnyRequest(t *testing.T) 
 	p := startPeer(t, peerGrant)
 	tool := remoteInfoTool(t, p, nil, []string{"peer"})
 	for _, section := range []string{"config", "effective", "history"} {
-		out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer","section":"`+section+`"}`, tools.ExecutionContext{SessionKey: listCaller})
+		out := callTranscripts(t, tool, `{"path":"remote:peer/main/review/reviewer","section":"`+section+`"}`, tools.ExecutionContext{SessionKey: listCaller})
 		if !strings.Contains(out, `"error":"unsupported_section"`) {
 			t.Errorf("%s = %s", section, out)
 		}
@@ -295,10 +295,11 @@ func TestProfileInfoRemoteGates(t *testing.T) {
 		path   string
 		code   string
 	}{
-		{"no usable remote", nil, nil, "remote:peer/profile:main/review/reviewer", "remote_disabled"},
-		{"unknown remote", nil, []string{"peer"}, "remote:other/profile:main/review/reviewer", "unknown_remote"},
+		{"no usable remote", nil, nil, "remote:peer/main/review/reviewer", "remote_disabled"},
+		{"unknown remote", nil, []string{"peer"}, "remote:other/main/review/reviewer", "unknown_remote"},
 		{"not a profile", nil, []string{"peer"}, "remote:peer/agent:main/review/reviewer/x", "bad_remote_reference"},
-		{"malformed profile", nil, []string{"peer"}, "remote:peer/profile:main", "bad_remote_reference"},
+		{"malformed profile", nil, []string{"peer"}, "remote:peer/main", "bad_remote_reference"},
+		{"the profile: form is gone", nil, []string{"peer"}, "remote:peer/profile:main/review/reviewer", "bad_remote_reference"},
 	}
 	for _, c := range cases {
 		tool := remoteInfoTool(t, p, c.mutate, c.names)
@@ -325,7 +326,7 @@ func TestProfileInfoRemoteEntryNarrowsWhatIsReachable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.dir, "peer.json"), narrowed, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := callTranscripts(t, remoteInfoTool(t, p, nil, []string{"peer"}), `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller})
+	out := callTranscripts(t, remoteInfoTool(t, p, nil, []string{"peer"}), `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller})
 	if !strings.Contains(out, `"error":"remote_not_allowed"`) || len(p.backend.infos) != 0 {
 		t.Fatalf("remote_not_allowed expected:\n%s", out)
 	}
@@ -334,7 +335,7 @@ func TestProfileInfoRemoteEntryNarrowsWhatIsReachable(t *testing.T) {
 func TestProfileInfoRemoteChildWithAllowChildrenOffIsRefusedFirst(t *testing.T) {
 	p := startPeer(t, peerGrant)
 	tool := remoteInfoTool(t, p, func(s *sessionfs.ExtensionProfileInfoSettings) { s.AllowChildren = false }, []string{"peer"})
-	out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, AgentDepth: 1})
+	out := callTranscripts(t, tool, `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, AgentDepth: 1})
 	if !strings.Contains(out, `"error":"profile_children_denied"`) || len(p.backend.infos) != 0 {
 		t.Fatalf("%s", out)
 	}
@@ -344,10 +345,10 @@ func TestProfileInfoRemoteChildWithAllowChildrenOffIsRefusedFirst(t *testing.T) 
 func TestProfileInfoRemoteCountsTheHop(t *testing.T) {
 	p := startPeerWith(t, peerGrant, func(o *remoteapi.Options) { o.MaxHops = 1 }, 0)
 	tool := remoteInfoTool(t, p, nil, []string{"peer"})
-	if out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller}); strings.Contains(out, `"error":`) {
+	if out := callTranscripts(t, tool, `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller}); strings.Contains(out, `"error":`) {
 		t.Fatalf("a first hop = %s", out)
 	}
-	out := callTranscripts(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, RemoteHops: 1})
+	out := callTranscripts(t, tool, `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller, RemoteHops: 1})
 	if !strings.Contains(out, `"error":"remote_failed"`) || len(p.backend.infos) != 1 {
 		t.Fatalf("a second hop must be refused by the peer:\n%s", out)
 	}

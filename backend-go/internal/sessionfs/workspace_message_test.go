@@ -130,3 +130,15 @@ func TestListedWorkspacesTakePartInProfileMessage(t *testing.T) {
 		t.Fatalf("an unlisted start workspace counts as listed: %v %q", layout.Listed, layout.MessageWorkspaces)
 	}
 }
+
+// A caller whose workspace has no layout reaches no other workspace: the answer is the one of a
+// missing session, not a failure.
+func TestResolveMessageTargetFromARootWithoutALayout(t *testing.T) {
+	roots := []Root{
+		{ID: "a", Directory: t.TempDir()},
+		{ID: "b", Directory: t.TempDir(), Layout: &Layout{Listed: true}},
+	}
+	if _, _, err := ResolveMessageTarget(roots, "a:s1", "b:s1"); err == nil || err.Error() != errWorkspaceSessionNotFound.Error() {
+		t.Fatalf("err = %v, want the error of a missing session", err)
+	}
+}

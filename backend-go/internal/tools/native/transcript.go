@@ -62,9 +62,13 @@ type TranscriptFiles struct {
 // TranscriptTarget is a profile transcript the source found: the canonical session reference
 // and profile ID, and the files.
 type TranscriptTarget struct {
+	// Session is the session reference: a bare ID, or <workspace>:<ID> with several workspaces.
 	Session string
-	Profile string
-	Files   TranscriptFiles
+	// Workspace is the ID of the workspace the session is in; empty when the source does not
+	// know it (the canonical paths then carry no workspace).
+	Workspace string
+	Profile   string
+	Files     TranscriptFiles
 	// SubagentDir is the profile's sub-agent storage directory, empty when it has none; Runs is
 	// its live manager, nil when none is running.
 	SubagentDir string
@@ -85,6 +89,14 @@ type TranscriptProfiles interface {
 	// Candidates names what a failed Profile could have meant: the profiles of the session
 	// (an empty session is the caller's) or, when that session cannot be read, the sessions.
 	Candidates(ctx context.Context, ownerKey, session string) (profiles, sessions []string)
+}
+
+// TranscriptWorkspaceSessions is what a source that can list a workspace implements besides
+// TranscriptProfiles: the sessions of workspace the caller ownerKey may see, as
+// local:<workspace>/<session>, sorted. A workspace that does not exist and one the caller may not
+// reach give the same error, so the answer does not tell them apart.
+type TranscriptWorkspaceSessions interface {
+	WorkspaceSessions(ctx context.Context, ownerKey, workspace string) ([]string, error)
 }
 
 type transcriptTool struct {

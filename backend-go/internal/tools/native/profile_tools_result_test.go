@@ -154,7 +154,7 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 	t.Run("remote summary", func(t *testing.T) {
 		p := startPeer(t, peerGrant)
 		tool := remoteInfoTool(t, p, nil, []string{"peer"})
-		v2, m2 := profileV2(t, tool, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{})
+		v2, m2 := profileV2(t, tool, `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{})
 		requireProfileOK(t, "remote", v2, m2, "")
 		if !strings.Contains(v2, `"summary"`) {
 			t.Fatalf("v2 = %s", v2)
@@ -166,7 +166,7 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 		head := requireProfileError(t, "invalid_path", v2, m2, "invalid_path")
 		fix, _ := head["fix"].(map[string]any)
 		oneOf, _ := fix["one_of"].([]any)
-		if len(oneOf) != 4 || oneOf[0] != "self" || oneOf[3] != "session:<id>" || head["msg"] != nil {
+		if len(oneOf) != 10 || oneOf[0] != "self" || oneOf[1] != "session" || oneOf[9] != "local:<workspace>/<session>/<category>/<name>" || head["msg"] != nil {
 			t.Fatalf("head = %v", head)
 		}
 		v2, m2 = profileV2(t, f.tool, `{"cursor":"zzz"}`, tools.ExecutionContext{})
@@ -233,7 +233,7 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 
 	t.Run("denials drop the config-key prose in v2", func(t *testing.T) {
 		f.list.profiles.denied = map[string]bool{"other|dev/x": true, "demo|dev/reviewer": true}
-		for _, arguments := range []string{`{"path":"profile:other/dev/x"}`, `{"path":"profile:dev/reviewer"}`} {
+		for _, arguments := range []string{`{"path":"other/dev/x"}`, `{"path":"dev/reviewer"}`} {
 			v2, m2 := profileV2(t, f.build(t, profileInfoTestSettings()), arguments, tools.ExecutionContext{})
 			head := requireProfileError(t, "target access", v2, m2, "profile_denied")
 			if head["msg"] != nil {
@@ -263,14 +263,14 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 	t.Run("remote errors", func(t *testing.T) {
 		p := startPeerWith(t, peerGrant, nil, 0)
 		tool := remoteInfoTool(t, p, nil, []string{"peer"})
-		v2, m2 := profileV2(t, tool, `{"path":"remote:other/profile:main/review/reviewer"}`, tools.ExecutionContext{})
+		v2, m2 := profileV2(t, tool, `{"path":"remote:other/main/review/reviewer"}`, tools.ExecutionContext{})
 		head := requireProfileError(t, "unknown_remote", v2, m2, "unknown_remote")
 		fix, _ := head["fix"].(map[string]any)
 		if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 1 || oneOf[0] != "peer" || head["msg"] != "unknown remote other" {
 			t.Fatalf("head = %v", head)
 		}
 		disabled := remoteInfoTool(t, p, nil, nil)
-		v2, m2 = profileV2(t, disabled, `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{})
+		v2, m2 = profileV2(t, disabled, `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{})
 		head = requireProfileError(t, "remote_disabled", v2, m2, "remote_disabled")
 		if head["msg"] != nil {
 			t.Fatalf("head = %v", head)
@@ -280,7 +280,7 @@ func TestProfileInfoResultV1AndV2(t *testing.T) {
 			t.Fatalf("remote_unavailable = %+v", unavailable)
 		}
 		hop := startPeerWith(t, peerGrant, func(o *remoteapi.Options) { o.MaxHops = 1 }, 0)
-		v2, m2 = profileV2(t, remoteInfoTool(t, hop, nil, []string{"peer"}), `{"path":"remote:peer/profile:main/review/reviewer"}`, tools.ExecutionContext{RemoteHops: 1})
+		v2, m2 = profileV2(t, remoteInfoTool(t, hop, nil, []string{"peer"}), `{"path":"remote:peer/main/review/reviewer"}`, tools.ExecutionContext{RemoteHops: 1})
 		head = requireProfileError(t, "remote_failed", v2, m2, "remote_failed")
 		if head["retry"] != nil || head["msg"] == nil {
 			t.Fatalf("remote_failed head = %v", head)
@@ -312,8 +312,8 @@ func TestProfileActionResultV1AndV2(t *testing.T) {
 		t.Fatal("profile_action must use ExecuteResult only")
 	}
 	for _, test := range []struct{ arguments, canonical string }{
-		{`{"action":"compact","path":"profile:dev/reviewer"}`, "profile:demo/dev/reviewer"},
-		{`{"action":"reset","path":"profile:elsewhere/dev/reviewer"}`, "profile:elsewhere/dev/reviewer"},
+		{`{"action":"compact","path":"dev/reviewer"}`, "local:main/demo/dev/reviewer"},
+		{`{"action":"reset","path":"elsewhere/dev/reviewer"}`, "elsewhere/dev/reviewer"},
 	} {
 		v2, m2 := profileV2(t, f.tool, test.arguments, tools.ExecutionContext{})
 		requireProfileOK(t, test.arguments, v2, m2, test.canonical)
@@ -322,12 +322,12 @@ func TestProfileActionResultV1AndV2(t *testing.T) {
 	v2, m2 := profileV2(t, f.tool, `{"action":"compact","path":"self"}`, tools.ExecutionContext{})
 	head := requireProfileError(t, "invalid_path", v2, m2, "invalid_path")
 	fix, _ := head["fix"].(map[string]any)
-	if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 2 || head["msg"] != nil {
+	if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 4 || oneOf[0] != "<category>/<name>" || head["msg"] != nil {
 		t.Fatalf("head = %v", head)
 	}
 
 	f.list.profiles.denied = map[string]bool{"other|dev/reviewer": true, "demo|dev/reviewer": true}
-	for _, arguments := range []string{`{"action":"reset","path":"profile:other/dev/reviewer"}`, `{"action":"reset","path":"profile:dev/reviewer"}`} {
+	for _, arguments := range []string{`{"action":"reset","path":"other/dev/reviewer"}`, `{"action":"reset","path":"dev/reviewer"}`} {
 		v2, m2 := profileV2(t, f.build(t, profileActionTestSettings(), f.actions), arguments, tools.ExecutionContext{})
 		head := requireProfileError(t, "target access", v2, m2, "profile_denied")
 		if head["msg"] != nil {
@@ -338,27 +338,27 @@ func TestProfileActionResultV1AndV2(t *testing.T) {
 	coder := f.list.profiles.targets["demo|dev/reviewer"].Files.Messages
 	settings := profileActionTestSettings()
 	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(coder)}}}
-	v2, m2 = profileV2(t, f.build(t, settings, f.actions), `{"action":"reset","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+	v2, m2 = profileV2(t, f.build(t, settings, f.actions), `{"action":"reset","path":"dev/reviewer"}`, tools.ExecutionContext{})
 	if head := requireProfileError(t, "profile_denied", v2, m2, "profile_denied"); head["msg"] != nil {
 		t.Fatalf("head = %v", head)
 	}
-	v2, m2 = profileV2(t, f.build(t, profileActionTestSettings(), nil), `{"action":"reset","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+	v2, m2 = profileV2(t, f.build(t, profileActionTestSettings(), nil), `{"action":"reset","path":"dev/reviewer"}`, tools.ExecutionContext{})
 	if head := requireProfileError(t, "profile_unavailable", v2, m2, "profile_unavailable"); head["msg"] != nil {
 		t.Fatalf("head = %v", head)
 	}
 
 	// Errors that carry an actionable message keep it in v2.
-	v2, m2 = profileV2(t, f.tool, `{"action":"reset","path":"profile:dev/coder"}`, tools.ExecutionContext{})
+	v2, m2 = profileV2(t, f.tool, `{"action":"reset","path":"dev/coder"}`, tools.ExecutionContext{})
 	if head := requireProfileError(t, "profile_self", v2, m2, "profile_self"); head["msg"] == nil || head["retry"] != nil {
 		t.Fatalf("head = %v", head)
 	}
-	res, err := f.tool.ExecuteResult(context.Background(), map[string]any{"action": "reset", "path": "profile:dev/reviewer"}, tools.ExecutionContext{SessionKey: listCaller, PlanMode: true})
+	res, err := f.tool.ExecuteResult(context.Background(), map[string]any{"action": "reset", "path": "dev/reviewer"}, tools.ExecutionContext{SessionKey: listCaller, PlanMode: true})
 	if err != nil || res.Error != "profile_plan_mode_denied" || res.Msg == "" {
 		t.Fatalf("plan mode: %+v, %v", res, err)
 	}
 	failing := &fakeProfileActions{failErr: errors.New("it is running")}
 	for _, action := range []string{"compact", "reset"} {
-		v2, m2 = profileV2(t, f.build(t, profileActionTestSettings(), failing), `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+		v2, m2 = profileV2(t, f.build(t, profileActionTestSettings(), failing), `{"action":"`+action+`","path":"dev/reviewer"}`, tools.ExecutionContext{})
 		head := requireProfileError(t, action, v2, m2, "profile_"+action+"_failed")
 		if head["msg"] != "it is running" || head["retry"] != nil {
 			t.Fatalf("head = %v", head)
@@ -393,7 +393,7 @@ func TestProfileEditResultV1AndV2(t *testing.T) {
 	v2, m2 = profileV2(t, tool, `{"if_match":"r","path":"bogus"}`, tools.ExecutionContext{})
 	head = requireProfileError(t, "invalid_path", v2, m2, "invalid_path")
 	fix, _ = head["fix"].(map[string]any)
-	if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 1 || head["msg"] != nil {
+	if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 5 || oneOf[0] != "self" || head["msg"] != nil {
 		t.Fatalf("head = %v", head)
 	}
 	v2, m2 = profileV2(t, newProfileEditFixture(t, nil), `{"if_match":"r"}`, tools.ExecutionContext{})

@@ -20,7 +20,7 @@
           "path": {
             "type": "string",
             "minLength": 1,
-            "description": "profile:<category>/<name> or profile:<session>/<category>/<name>."
+            "description": "[[<workspace>/]<session>/]<category>/<name> or local:<workspace>/<session>/<category>/<name>."
           }
         },
         "required": [

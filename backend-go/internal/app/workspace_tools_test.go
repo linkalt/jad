@@ -45,28 +45,54 @@ func twoWorkspaces(t *testing.T) profileMessenger {
 	return profileMessenger{resolver: &Resolver{roots: loaded.Roots}}
 }
 
-// Design Q6: a tool of a session in workspace a reaches only a (profile_message alone reaches
-// another listed workspace, §30). A session of b, named with or
-// without its workspace, answers like a session that does not exist.
-func TestWorkspaceToolsReachOnlyTheirOwnWorkspace(t *testing.T) {
+// A tool of a session in workspace a reaches a and, by its workspace, another workspace both are
+// listed in (design §30, T-073), judged by the target's access. A bare id stays in a: a session
+// of b written without its workspace answers like a session that does not exist.
+func TestWorkspaceToolsReachOwnAndListedWorkspaces(t *testing.T) {
 	m := twoWorkspaces(t)
 	ctx := context.Background()
 	owner := "a:s1\x00dev/coder"
-	if own, err := m.Profile(ctx, owner, "", ""); err != nil || own.Session != "a:s1" {
+	own, err := m.Profile(ctx, owner, "", "")
+	if err != nil || own.Session != "a:s1" || own.Workspace != "a" {
 		t.Fatalf("own transcript: %+v, %v", own, err)
 	}
 	_, missing := m.Profile(ctx, owner, "a:nope", "dev/coder")
-	for _, foreign := range []string{"b:s1", "b:only-b", "only-b"} {
-		// transcript and transcripts (profile:<session>/... and subagent:<session>/...)
+	for _, listed := range []string{"b:s1", "b:only-b"} {
+		// transcript, transcripts and profile_info reach a listed workspace by its name
+		target, err := m.Profile(ctx, owner, listed, "dev/coder")
+		if err != nil || target.Session != listed || target.Workspace != "b" {
+			t.Errorf("transcript of %s: %+v, %v", listed, target, err)
+		}
+		if profiles, _ := m.Candidates(ctx, owner, listed); !slices.Equal(profiles, []string{"dev/coder"}) {
+			t.Errorf("candidates of %s: %q", listed, profiles)
+		}
+		// profile info, compact and reset
+		reference, name, _, err := m.profileTarget(owner, listed, "dev/coder", accessActionRead)
+		if err != nil || reference != listed || name != "dev/coder" {
+			t.Errorf("profile action on %s: %q %q %v", listed, reference, name, err)
+		}
+		// a session that does not exist in b is not found, as in a
+		_, err = m.Profile(ctx, owner, listed+"-nope", "dev/coder")
+		if err == nil || missing == nil || err.Error() != missing.Error() {
+			t.Errorf("transcript of %s-nope: %v, want %v", listed, err, missing)
+		}
+	}
+	for _, foreign := range []string{"only-b", "c:s1"} {
 		_, err := m.Profile(ctx, owner, foreign, "dev/coder")
 		if err == nil || missing == nil || err.Error() != missing.Error() {
 			t.Errorf("transcript of %s: %v, want the error of a missing session %v", foreign, err, missing)
 		}
-		// transcripts session:<id> and profile list
 		if profiles, sessions := m.Candidates(ctx, owner, foreign); profiles != nil || slices.ContainsFunc(sessions, func(s string) bool { return s[0] == 'b' }) {
 			t.Errorf("candidates of %s: %q %q", foreign, profiles, sessions)
 		}
-		// profile_message alone reaches another listed workspace, and only by its workspace
+		_, _, _, err = m.profileTarget(owner, foreign, "dev/coder", accessActionRead)
+		_, _, _, missingTarget := m.profileTarget(owner, "a:nope", "dev/coder", accessActionRead)
+		if err == nil || missingTarget == nil || err.Error() != missingTarget.Error() {
+			t.Errorf("profile action on %s: %v, want %v", foreign, err, missingTarget)
+		}
+	}
+	for _, foreign := range []string{"b:s1", "b:only-b", "only-b"} {
+		// profile_message reaches another listed workspace, and only by its workspace
 		// (design §30, profile_message_workspace_test.go): a bare id stays in a.
 		_, crossed, err := m.otherSession("a:s1", foreign, "dev/coder")
 		if foreign == "only-b" {
@@ -75,12 +101,6 @@ func TestWorkspaceToolsReachOnlyTheirOwnWorkspace(t *testing.T) {
 			}
 		} else if err != nil || !crossed {
 			t.Errorf("profile_message to %s: crossed %v, %v", foreign, crossed, err)
-		}
-		// profile info, compact and reset
-		_, _, _, err = m.profileTarget(owner, foreign, "dev/coder", accessActionRead)
-		_, _, _, missingTarget := m.profileTarget(owner, "a:nope", "dev/coder", accessActionRead)
-		if err == nil || missingTarget == nil || err.Error() != missingTarget.Error() {
-			t.Errorf("profile action on %s: %v, want %v", foreign, err, missingTarget)
 		}
 	}
 	if sessions := m.Sessions(ctx, owner); !slices.Equal(sessions, []string{"a:s1"}) {

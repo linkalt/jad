@@ -146,9 +146,15 @@ func FormatLocalSessionPath(workspace, session string) string {
 }
 
 // splitSessionRef gives the workspace and the bare session of a session written as
-// <workspace>:<session> or bare with the workspace beside it; ok is false when no workspace is
-// known.
+// local:<workspace>/<session> (already canonical), <workspace>:<session> or bare with the
+// workspace beside it; ok is false when no workspace is known. local:<session> with no slash is
+// the <workspace>:<session> form of a workspace named local.
 func splitSessionRef(workspace, session string) (string, string, bool) {
+	if body, found := strings.CutPrefix(session, LocalPrefix); found {
+		if ws, bare, ok := strings.Cut(body, "/"); ok && ws != "" && bare != "" && !strings.Contains(bare, "/") {
+			return ws, bare, true
+		}
+	}
 	if ws, bare, ok := strings.Cut(session, ":"); ok && ws != "" && bare != "" {
 		return ws, bare, true
 	}

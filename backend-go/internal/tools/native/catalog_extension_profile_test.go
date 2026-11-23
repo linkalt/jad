@@ -47,7 +47,7 @@ func buildExtensionProfileCatalog(t *testing.T, config sessionfs.SessionConfig, 
 	return catalog, actions
 }
 
-const profileInfoSummaryCall = `{"path":"profile:demo/dev/coder"}`
+const profileInfoSummaryCall = `{"path":"demo/dev/coder"}`
 
 // The sample manifest is the in-code definition: the schema equals, the description is the same text,
 // and the lazy summary is its first line. The schema and the description stay within their budget.
@@ -84,11 +84,11 @@ func TestBuildCatalogLoadsProfileInfoFromTheSampleManifest(t *testing.T) {
 	if !found || row.ID != extensionProfileInfoToolID || row.Source != "extension" || row.Lazy {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
-	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", profileInfoSummaryCall)); out != "{}\n"+`{"path":"profile:demo/dev/coder","context_tokens":7}` {
+	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", profileInfoSummaryCall)); out != "{}\n"+`{"path":"demo/dev/coder","context_tokens":7}` {
 		t.Fatalf("an eager call = %s", out)
 	}
 	// An argument the schema does not know is ignored and named; the tool still runs.
-	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", `{"path":"profile:demo/dev/coder","action":"info"}`)); out != `{"ignored":["action"]}`+"\n"+`{"path":"profile:demo/dev/coder","context_tokens":7}` {
+	if out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", `{"path":"demo/dev/coder","action":"info"}`)); out != `{"ignored":["action"]}`+"\n"+`{"path":"demo/dev/coder","context_tokens":7}` {
 		t.Fatalf("a call with an unknown argument = %s", out)
 	}
 }

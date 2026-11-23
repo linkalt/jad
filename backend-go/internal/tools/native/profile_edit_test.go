@@ -126,7 +126,7 @@ func TestProfileEditGateOrder(t *testing.T) {
 		{"profile_started_run_denied", func() { execution.RunNode = "" }},
 		{"profile_started_run_denied", func() { execution.RemoteHops = 0 }},
 		{"profile_caller_unknown", func() { execution.SessionKey = listCaller }},
-		{"unsupported_target", func() { arguments = `{"path":"profile:dev/other"}` }},
+		{"unsupported_target", func() { arguments = `{"path":"dev/other"}` }},
 		{"profile_self_only", func() { arguments = `{"path":"self"}` }},
 	}
 	for index, step := range steps {
@@ -159,21 +159,29 @@ func TestProfileEditPathForms(t *testing.T) {
 	port := newEditPort()
 	tool := newProfileEditFixture(t, port)
 	for path, want := range map[string]string{
-		"agent:reader":                    "unsupported_target",
-		"agent:":                          "unsupported_target",
-		"profile:dev/other":               "profile_self_only",
-		"profile:other/dev/coder":         "profile_self_only",
-		"profile:demo/dev/other":          "profile_self_only",
-		"session:demo":                    "invalid_path",
-		"session":                         "invalid_path",
-		"remote:r/profile:demo/dev/coder": "invalid_path",
-		"nonsense":                        "invalid_path",
-		"profile:":                        "invalid_path",
-		"profile:demo/dev/coder/extra":    "invalid_path",
-		"":                                "",
-		"self":                            "",
-		"profile:dev/coder":               "",
-		"profile:demo/dev/coder":          "",
+		"agent:reader":               "unsupported_target",
+		"agent:":                     "unsupported_target",
+		"dev/other":                  "profile_self_only",
+		"other/dev/coder":            "profile_self_only",
+		"demo/dev/other":             "profile_self_only",
+		"session:demo":               "invalid_path",
+		"profile:dev/coder":          "invalid_path",
+		"local:main/demo":            "invalid_path",
+		"local:main":                 "invalid_path",
+		"main/other/dev/coder":       "profile_self_only",
+		"local:main/other/dev/coder": "profile_self_only",
+		"local:main/demo/dev/other":  "profile_self_only",
+		"session":                    "invalid_path",
+		"remote:r/demo/dev/coder":    "invalid_path",
+		"nonsense":                   "invalid_path",
+		"profile:":                   "invalid_path",
+		"demo/dev/coder/x/y":         "invalid_path",
+		"":                           "",
+		"self":                       "",
+		"dev/coder":                  "",
+		"demo/dev/coder":             "",
+		"main/demo/dev/coder":        "",
+		"local:main/demo/dev/coder":  "",
 	} {
 		encoded, _ := json.Marshal(path)
 		before := len(port.requests)

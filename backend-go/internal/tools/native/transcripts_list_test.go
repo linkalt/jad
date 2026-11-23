@@ -24,14 +24,22 @@ type uniqueProfiles struct{ *fakeTranscriptProfiles }
 // fakeProfilesMu guards the fake's record of lookups, which concurrent calls append to.
 var fakeProfilesMu sync.Mutex
 
+// listFixtureWorkspace is the workspace of the fixture's sessions. The fake reads a session written
+// <workspace>:<session> of that workspace as the bare session, as a host of one workspace does.
+const listFixtureWorkspace = "main"
+
+func bareListSession(session string) string {
+	return strings.TrimPrefix(session, listFixtureWorkspace+":")
+}
+
 func (u uniqueProfiles) Profile(ctx context.Context, owner, session, profile string) (TranscriptTarget, error) {
 	fakeProfilesMu.Lock()
 	defer fakeProfilesMu.Unlock()
-	return u.fakeTranscriptProfiles.Profile(ctx, owner, session, profile)
+	return u.fakeTranscriptProfiles.Profile(ctx, owner, bareListSession(session), profile)
 }
 
 func (u uniqueProfiles) Candidates(ctx context.Context, owner, session string) ([]string, []string) {
-	profiles, sessions := u.fakeTranscriptProfiles.Candidates(ctx, owner, session)
+	profiles, sessions := u.fakeTranscriptProfiles.Candidates(ctx, owner, bareListSession(session))
 	seen := map[string]bool{}
 	var unique []string
 	for _, name := range profiles {
@@ -68,7 +76,7 @@ func (f *listFixture) addProfile(t *testing.T, session, profile, content string,
 			t.Fatal(err)
 		}
 	}
-	f.profiles.targets[session+"|"+profile] = TranscriptTarget{Session: session, Profile: profile, Files: TranscriptFiles{Messages: messages, Backup: filepath.Join(dir, "messages.backup.jsonl")}}
+	f.profiles.targets[session+"|"+profile] = TranscriptTarget{Session: session, Workspace: listFixtureWorkspace, Profile: profile, Files: TranscriptFiles{Messages: messages, Backup: filepath.Join(dir, "messages.backup.jsonl")}}
 	if session == "demo" {
 		f.profiles.targets["|"+profile] = f.profiles.targets[session+"|"+profile]
 	}

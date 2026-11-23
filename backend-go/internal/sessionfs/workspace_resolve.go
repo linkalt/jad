@@ -59,7 +59,7 @@ func VisibleFrom(roots []Root, caller string, references []string) []string {
 // <workspace>:<session> of another workspace is reached when both workspaces are listed in
 // global.json (design §30): listing is the only opt-in, and there is no consent of the target
 // beyond it. A workspace that is not listed, one that is not served and a session that does not
-// exist all give the same error, so the answer does not tell them apart. Only profile_message calls this: ResolveFrom still gates every other tool.
+// exist all give the same error, so the answer does not tell them apart. The profile tools (profile_message, profile_info, profile_action, transcript, transcripts) call this; ResolveFrom is what a tool resolves a session of its own workspace with.
 func ResolveMessageTarget(roots []Root, caller, reference string) (Location, bool, error) {
 	from, err := Resolve(roots, caller)
 	if err != nil {
@@ -77,7 +77,7 @@ func ResolveMessageTarget(roots []Root, caller, reference string) (Location, boo
 		if root.ID != rootID {
 			continue
 		}
-		if root.Layout == nil || !root.Layout.Listed || !from.Root.Layout.Listed {
+		if root.Layout == nil || !root.Layout.Listed || from.Root.Layout == nil || !from.Root.Layout.Listed {
 			break
 		}
 		location := makeLocation(root, sessionID, len(roots))

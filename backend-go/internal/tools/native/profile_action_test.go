@@ -77,15 +77,15 @@ func TestProfileActionToolDefinition(t *testing.T) {
 func TestProfileActionSchemaRequiresActionAndPath(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	for arguments, valid := range map[string]bool{
-		`{"action":"compact","path":"profile:dev/reviewer"}`:              true,
-		`{"action":"reset","path":"profile:demo/dev/reviewer"}`:           true,
-		`{"action":"compact"}`:                                            false,
-		`{"path":"profile:dev/reviewer"}`:                                 false,
-		`{}`:                                                              false,
-		`{"action":"info","path":"profile:dev/reviewer"}`:                 false,
-		`{"action":"compact","path":""}`:                                  false,
-		`{"action":"compact","path":"profile:dev/reviewer","limit":1}`:    false,
-		`{"action":"compact","path":"profile:dev/reviewer","filters":[]}`: false,
+		`{"action":"compact","path":"dev/reviewer"}`:              true,
+		`{"action":"reset","path":"demo/dev/reviewer"}`:           true,
+		`{"action":"compact"}`:                                    false,
+		`{"path":"dev/reviewer"}`:                                 false,
+		`{}`:                                                      false,
+		`{"action":"info","path":"dev/reviewer"}`:                 false,
+		`{"action":"compact","path":""}`:                          false,
+		`{"action":"compact","path":"dev/reviewer","limit":1}`:    false,
+		`{"action":"compact","path":"dev/reviewer","filters":[]}`: false,
 	} {
 		issues, err := f.tool.Validator.Validate([]byte(arguments))
 		if err != nil || (len(issues) == 0) != valid {
@@ -98,10 +98,10 @@ func TestProfileActionSchemaRequiresActionAndPath(t *testing.T) {
 func TestProfileActionChildrenAreAlwaysRefused(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	for _, arguments := range []string{
-		`{"action":"compact","path":"profile:dev/reviewer"}`,
-		`{"action":"reset","path":"profile:demo/dev/reviewer"}`,
+		`{"action":"compact","path":"dev/reviewer"}`,
+		`{"action":"reset","path":"demo/dev/reviewer"}`,
 		`{"action":"reset","path":"self"}`,
-		`{"action":"compact","path":"profile:dev/coder"}`,
+		`{"action":"compact","path":"dev/coder"}`,
 	} {
 		out := f.call(t, arguments, tools.ExecutionContext{AgentDepth: 1})
 		requireRefused(t, arguments, out, "profile_children_denied", f.actions.calls)
@@ -112,27 +112,27 @@ func TestProfileActionChildrenAreAlwaysRefused(t *testing.T) {
 func TestProfileActionPlanModeIsRefusedBeforeThePath(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	for _, execution := range []tools.ExecutionContext{{PlanMode: true}, {PlanGuarded: true}} {
-		for _, arguments := range []string{`{"action":"compact","path":"profile:dev/reviewer"}`, `{"action":"reset","path":"nonsense"}`} {
+		for _, arguments := range []string{`{"action":"compact","path":"dev/reviewer"}`, `{"action":"reset","path":"nonsense"}`} {
 			out := f.call(t, arguments, execution)
 			requireRefused(t, arguments, out, "profile_plan_mode_denied", f.actions.calls)
 		}
 	}
 	// A child is refused as a child first.
-	out := f.call(t, `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{AgentDepth: 1, PlanMode: true})
+	out := f.call(t, `{"action":"compact","path":"dev/reviewer"}`, tools.ExecutionContext{AgentDepth: 1, PlanMode: true})
 	requireRefused(t, "child in plan mode", out, "profile_children_denied", f.actions.calls)
 }
 
-// Only profile:<category>/<name> and profile:<session>/<category>/<name> are paths of this tool.
+// Only the four local profile forms are paths of this tool: no profile: prefix, bare name, session, workspace, remote or agent.
 func TestProfileActionRefusesEveryOtherPathForm(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
-	for _, path := range []string{"", "self", "session", "session:demo", "agent:reader", "remote:peer/profile:demo/dev/reviewer", "profile:", "profile:reviewer", "profile:a/b/c/d", "dev/reviewer", "profile:dev/../reviewer"} {
+	for _, path := range []string{"", "self", "session", "session:demo", "agent:reader", "remote:peer/demo/dev/reviewer", "profile:dev/reviewer", "profile:demo/dev/reviewer", "profile:", "reviewer", "a/b/c/d/e", "dev/../reviewer", "local:main", "local:main/demo", "local:a/b/c", "local:main/demo/dev/reviewer/extra"} {
 		encoded, _ := json.Marshal(path)
 		out := f.call(t, `{"action":"compact","path":`+string(encoded)+`}`, tools.ExecutionContext{})
 		requireRefused(t, "path "+path, out, "invalid_path", f.actions.calls)
 	}
 	// The path form is read before the target's access: an invalid path is not a denied one.
 	f.list.profiles.denied = map[string]bool{"demo|dev/reviewer": true}
-	out := f.call(t, `{"action":"compact","path":"session:other"}`, tools.ExecutionContext{})
+	out := f.call(t, `{"action":"compact","path":"local:main/other"}`, tools.ExecutionContext{})
 	requireRefused(t, "invalid path with a denied target", out, "invalid_path", f.actions.calls)
 }
 
@@ -142,7 +142,7 @@ func TestProfileActionNeedsAKnownCaller(t *testing.T) {
 	out := f.call(t, `{"action":"compact","path":"self"}`, tools.ExecutionContext{SessionKey: "demo"})
 	requireRefused(t, "invalid path without a caller", out, "invalid_path", f.actions.calls)
 	for _, key := range []string{"demo", "demo\x00", "\x00demo", "\x00"} {
-		out = f.call(t, `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: key})
+		out = f.call(t, `{"action":"compact","path":"dev/reviewer"}`, tools.ExecutionContext{SessionKey: key})
 		requireRefused(t, "session key "+key, out, "profile_caller_unknown", f.actions.calls)
 	}
 }
@@ -151,7 +151,7 @@ func TestProfileActionNeedsAKnownCaller(t *testing.T) {
 // like the caller's, and the target's access refuses through the ports (*ProfileDeniedError), which
 // the tool answers profile_denied (forbidden) before or instead of the action.
 func TestProfileActionRendersTheTargetsAccessRefusal(t *testing.T) {
-	for _, path := range []string{"profile:dev/reviewer", "profile:other/dev/reviewer", "profile:demo/dev/reviewer"} {
+	for _, path := range []string{"dev/reviewer", "other/dev/reviewer", "demo/dev/reviewer"} {
 		f := newProfileActionFixture(t, profileActionTestSettings())
 		for _, action := range []string{"compact", "reset"} {
 			f.actions.calls = nil
@@ -164,14 +164,14 @@ func TestProfileActionRendersTheTargetsAccessRefusal(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	f.list.profiles.denied = map[string]bool{"other|dev/reviewer": true}
 	for _, action := range []string{"compact", "reset"} {
-		out := f.call(t, `{"action":"`+action+`","path":"profile:other/dev/reviewer"}`, tools.ExecutionContext{})
+		out := f.call(t, `{"action":"`+action+`","path":"other/dev/reviewer"}`, tools.ExecutionContext{})
 		requireRefused(t, action+" refused by the profile port", out, "profile_denied", f.actions.calls)
 	}
 	// The action port refuses (the host checks again at the action): the same answer, not profile_*_failed.
 	f = newProfileActionFixture(t, profileActionTestSettings())
 	f.actions.failErr = &ProfileDeniedError{By: "session", Action: "reset"}
 	for _, action := range []string{"compact", "reset"} {
-		out := f.call(t, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+		out := f.call(t, `{"action":"`+action+`","path":"dev/reviewer"}`, tools.ExecutionContext{})
 		if !strings.Contains(out, `"error":"profile_denied"`) || strings.Contains(out, "_failed") {
 			t.Fatalf("%s refused by the action port = %s", action, out)
 		}
@@ -184,7 +184,7 @@ func TestProfileActionSelfIsRefused(t *testing.T) {
 	settings := profileActionTestSettings()
 	f := newProfileActionFixture(t, settings)
 	for _, action := range []string{"compact", "reset"} {
-		for _, path := range []string{"profile:dev/coder", "profile:demo/dev/coder"} {
+		for _, path := range []string{"dev/coder", "demo/dev/coder", "main/demo/dev/coder", "local:main/demo/dev/coder"} {
 			out := f.call(t, `{"action":"`+action+`","path":"`+path+`"}`, tools.ExecutionContext{})
 			if !strings.Contains(out, "profile_self") || !strings.Contains(out, "another profile") {
 				t.Fatalf("%s of self (%s) = %s", action, path, out)
@@ -194,7 +194,7 @@ func TestProfileActionSelfIsRefused(t *testing.T) {
 	coder := f.list.profiles.targets["demo|dev/coder"].Files.Messages
 	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(coder)}}}
 	f.tool = f.build(t, settings, f.actions)
-	out := f.call(t, `{"action":"reset","path":"profile:dev/coder"}`, tools.ExecutionContext{})
+	out := f.call(t, `{"action":"reset","path":"dev/coder"}`, tools.ExecutionContext{})
 	if !strings.Contains(out, "profile_self") {
 		t.Fatalf("self with a denying read policy = %s", out)
 	}
@@ -203,11 +203,26 @@ func TestProfileActionSelfIsRefused(t *testing.T) {
 	}
 }
 
+// The session of a path is asked of the source as <workspace>:<session> when the path names the
+// workspace, and the result is the canonical path whichever form named the profile.
+func TestProfileActionAddressesAnotherWorkspaceSession(t *testing.T) {
+	f := newProfileActionFixture(t, profileActionTestSettings())
+	for _, path := range []string{"main/demo/dev/reviewer", "local:main/demo/dev/reviewer"} {
+		f.actions.calls = nil
+		if out := f.call(t, `{"action":"compact","path":"`+path+`"}`, tools.ExecutionContext{}); out != "{}\nlocal:main/demo/dev/reviewer" {
+			t.Fatalf("%s = %q", path, out)
+		}
+		if strings.Join(f.actions.calls, "|") != "compact main:demo dev/reviewer" {
+			t.Fatalf("%s: port calls = %v", path, f.actions.calls)
+		}
+	}
+}
+
 // Self is the caller's session and profile together: the same profile name in another session is
 // another profile.
 func TestProfileActionSameProfileNameInAnotherSessionIsNotSelf(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
-	if out := f.call(t, `{"action":"reset","path":"profile:elsewhere/dev/coder"}`, tools.ExecutionContext{}); out != "{}\nprofile:elsewhere/dev/coder" {
+	if out := f.call(t, `{"action":"reset","path":"elsewhere/dev/coder"}`, tools.ExecutionContext{}); out != "{}\nelsewhere/dev/coder" {
 		t.Fatalf("reset of the same profile in another session = %s", out)
 	}
 	if strings.Join(f.actions.calls, "|") != "reset elsewhere dev/coder" {
@@ -223,7 +238,7 @@ func TestProfileActionReadPolicyDeniesTheTarget(t *testing.T) {
 	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(reviewer)}}}
 	f.tool = f.build(t, settings, f.actions)
 	for _, action := range []string{"compact", "reset"} {
-		out := f.call(t, `{"action":"`+action+`","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+		out := f.call(t, `{"action":"`+action+`","path":"dev/reviewer"}`, tools.ExecutionContext{})
 		if !strings.Contains(out, `"error":"profile_denied"`) {
 			t.Fatalf("%s of a denied transcript = %s", action, out)
 		}
@@ -232,7 +247,7 @@ func TestProfileActionReadPolicyDeniesTheTarget(t *testing.T) {
 		t.Fatalf("a denied action reached the port: %v", f.actions.calls)
 	}
 	// Another profile the policy does not deny is acted on.
-	if out := f.call(t, `{"action":"compact","path":"profile:ops/never"}`, tools.ExecutionContext{}); out != "{}\nprofile:demo/ops/never" {
+	if out := f.call(t, `{"action":"compact","path":"ops/never"}`, tools.ExecutionContext{}); out != "{}\nlocal:main/demo/ops/never" {
 		t.Fatalf("compact of an allowed profile = %s", out)
 	}
 }
@@ -242,7 +257,7 @@ func TestProfileActionReadPolicyDeniesTheTarget(t *testing.T) {
 func TestProfileActionWithoutAPortIsUnavailable(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	f.tool = f.build(t, profileActionTestSettings(), nil)
-	out := f.call(t, `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+	out := f.call(t, `{"action":"compact","path":"dev/reviewer"}`, tools.ExecutionContext{})
 	if !strings.Contains(out, "profile_unavailable") {
 		t.Fatalf("compact without a port = %s", out)
 	}
@@ -250,7 +265,7 @@ func TestProfileActionWithoutAPortIsUnavailable(t *testing.T) {
 	settings := profileActionTestSettings()
 	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(reviewer)}}}
 	f.tool = f.build(t, settings, nil)
-	if out := f.call(t, `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") {
+	if out := f.call(t, `{"action":"compact","path":"dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") {
 		t.Fatalf("a denied target without a port = %s", out)
 	}
 }
@@ -260,10 +275,10 @@ func TestProfileActionWithoutAPortIsUnavailable(t *testing.T) {
 func TestProfileActionResultsUseTheCanonicalPath(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	for _, test := range []struct{ arguments, want string }{
-		{`{"action":"compact","path":"profile:dev/reviewer"}`, "{}\nprofile:demo/dev/reviewer"},
-		{`{"action":"compact","path":"profile:demo/dev/reviewer"}`, "{}\nprofile:demo/dev/reviewer"},
-		{`{"action":"reset","path":"profile:dev/reviewer"}`, "{}\nprofile:demo/dev/reviewer"},
-		{`{"action":"reset","path":"profile:elsewhere/dev/reviewer"}`, "{}\nprofile:elsewhere/dev/reviewer"},
+		{`{"action":"compact","path":"dev/reviewer"}`, "{}\nlocal:main/demo/dev/reviewer"},
+		{`{"action":"compact","path":"demo/dev/reviewer"}`, "{}\nlocal:main/demo/dev/reviewer"},
+		{`{"action":"reset","path":"dev/reviewer"}`, "{}\nlocal:main/demo/dev/reviewer"},
+		{`{"action":"reset","path":"elsewhere/dev/reviewer"}`, "{}\nelsewhere/dev/reviewer"},
 	} {
 		if out := f.call(t, test.arguments, tools.ExecutionContext{}); out != test.want {
 			t.Fatalf("%s = %q, want %q", test.arguments, out, test.want)
@@ -279,12 +294,12 @@ func TestProfileActionResultsUseTheCanonicalPath(t *testing.T) {
 func TestProfileActionPortErrorsAreReported(t *testing.T) {
 	f := newProfileActionFixture(t, profileActionTestSettings())
 	f.actions.failErr = errors.New("cannot reset a profile while a run is active")
-	out := f.call(t, `{"action":"reset","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+	out := f.call(t, `{"action":"reset","path":"dev/reviewer"}`, tools.ExecutionContext{})
 	if !strings.Contains(out, "profile_reset_failed") || !strings.Contains(out, "while a run is active") {
 		t.Fatalf("reset while a run is active = %s", out)
 	}
 	f.actions.failErr = errors.New("compaction failed")
-	out = f.call(t, `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{})
+	out = f.call(t, `{"action":"compact","path":"dev/reviewer"}`, tools.ExecutionContext{})
 	if !strings.Contains(out, "profile_compact_failed") || !strings.Contains(out, "compaction failed") {
 		t.Fatalf("compact failure = %s", out)
 	}
@@ -350,8 +365,8 @@ func TestBuildCatalogLoadsProfileActionFromTheSampleManifest(t *testing.T) {
 	if !found || row.ID != extensionProfileActionToolID || row.Source != "extension" || row.Lazy {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
-	call := `{"action":"compact","path":"profile:dev/reviewer"}`
-	if out := executeAsV2(t, catalog, "profile_action", call, tools.ExecutionContext{SessionKey: listCaller}); out != "{}\nprofile:demo/dev/reviewer" {
+	call := `{"action":"compact","path":"dev/reviewer"}`
+	if out := executeAsV2(t, catalog, "profile_action", call, tools.ExecutionContext{SessionKey: listCaller}); out != "{}\ndemo/dev/reviewer" {
 		t.Fatalf("an eager call = %s", out)
 	}
 	if strings.Join(actions.calls, "|") != "compact demo dev/reviewer" {
@@ -362,7 +377,7 @@ func TestBuildCatalogLoadsProfileActionFromTheSampleManifest(t *testing.T) {
 		t.Fatalf("a call without path = %s, calls %v", out, actions.calls)
 	}
 	// An argument the schema does not know is ignored and named; the tool still runs.
-	extra := `{"action":"compact","path":"profile:dev/reviewer","extra":1}`
+	extra := `{"action":"compact","path":"dev/reviewer","extra":1}`
 	if out := executeAsV2(t, catalog, "profile_action", extra, tools.ExecutionContext{SessionKey: listCaller}); !strings.HasPrefix(out, `{"ignored":["extra"]}`+"\n") || len(actions.calls) != 2 {
 		t.Fatalf("%s = %s, calls %v", extra, out, actions.calls)
 	}
@@ -390,12 +405,12 @@ func TestLazyProfileActionRunsThroughLoadToolAndRefusesPlanMode(t *testing.T) {
 	if !found || !row.Lazy || row.ID != extensionProfileActionToolID {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
-	call := `{"action":"reset","path":"profile:dev/reviewer"}`
+	call := `{"action":"reset","path":"dev/reviewer"}`
 	if direct := executeAsV2(t, catalog, "profile_action", call, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(direct, "lazy_tool_not_loaded") || len(actions.calls) != 0 {
 		t.Fatalf("a direct call of the lazy tool ran: %s", direct)
 	}
 	encoded, _ := json.Marshal(map[string]any{"run": "profile_action", "arguments": json.RawMessage(call)})
-	if via := executeAsV2(t, catalog, "load_tool", string(encoded), tools.ExecutionContext{SessionKey: listCaller}); via != "{}\nprofile:demo/dev/reviewer" || strings.Join(actions.calls, "|") != "reset demo dev/reviewer" {
+	if via := executeAsV2(t, catalog, "load_tool", string(encoded), tools.ExecutionContext{SessionKey: listCaller}); via != "{}\ndemo/dev/reviewer" || strings.Join(actions.calls, "|") != "reset demo dev/reviewer" {
 		t.Fatalf("load_tool run = %s, calls %v", via, actions.calls)
 	}
 	actions.calls = nil
@@ -430,11 +445,11 @@ func TestBuildCatalogGivesProfileActionTheReadPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	denied := executeAsV2(t, catalog, "profile_action", `{"action":"compact","path":"profile:dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller})
+	denied := executeAsV2(t, catalog, "profile_action", `{"action":"compact","path":"dev/reviewer"}`, tools.ExecutionContext{SessionKey: listCaller})
 	if !strings.Contains(denied, "profile_denied") || len(actions.calls) != 0 {
 		t.Fatalf("a denied target = %s, calls %v", denied, actions.calls)
 	}
-	if out := executeAsV2(t, catalog, "profile_action", `{"action":"compact","path":"profile:ops/never"}`, tools.ExecutionContext{SessionKey: listCaller}); out != "{}\nprofile:demo/ops/never" {
+	if out := executeAsV2(t, catalog, "profile_action", `{"action":"compact","path":"ops/never"}`, tools.ExecutionContext{SessionKey: listCaller}); out != "{}\nlocal:main/demo/ops/never" {
 		t.Fatalf("an allowed target = %s", out)
 	}
 }
