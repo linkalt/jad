@@ -53,8 +53,8 @@ func runCommand(args []string, stdout io.Writer) error {
 	return dispatchCommand(args, commandStreams{stdin: os.Stdin, stdout: stdout, stderr: os.Stderr})
 }
 
-// dispatchCommand runs "jad check", "jad run", "jad eval", "jad mcp", "jad plugin" or
-// "jad transcript".
+// dispatchCommand runs "jad check", "jad run", "jad eval", "jad mcp", "jad plugin",
+// "jad transcript" or "jad output".
 func dispatchCommand(args []string, streams commandStreams) error {
 	switch args[0] {
 	case "run":
@@ -67,6 +67,8 @@ func dispatchCommand(args []string, streams commandStreams) error {
 		return runPluginCommand(args[1:], streams)
 	case "transcript":
 		return runTranscriptCommand(args[1:], streams)
+	case "output":
+		return runOutputCommand(args[1:], streams)
 	case "migrate":
 		return fmt.Errorf("jad migrate was removed with workspace layout v1; to migrate a v1 setting, use a jad built from commit %s or earlier (`jad migrate workspace` copies it into a workspace without moving or deleting anything)", sessionfs.LastMigrateCommit)
 	case "check":
@@ -74,7 +76,7 @@ func dispatchCommand(args []string, streams commandStreams) error {
 			return runCheckCommand(streams.stdout)
 		}
 	}
-	return fmt.Errorf("unknown arguments %q; the commands are \"check\", \"run\", \"eval\", \"mcp\", \"plugin\" and \"transcript\"", args)
+	return fmt.Errorf("unknown arguments %q; the commands are \"check\", \"run\", \"eval\", \"mcp\", \"plugin\", \"transcript\" and \"output\"", args)
 }
 
 // runCheckCommand runs "jad check": it reads the global and workspace settings and every catalog and session

@@ -46,6 +46,19 @@ jad eval --cases '^fix-' --repeat 5 --parallel 2 suite.json
 
 The case sessions are kept, so each transcript can be opened in the web UI. Keep `parallel` at or below `server.max_concurrent_runs`.
 
+## Provider requests: `jad output`
+
+`jad output <model-file>` shows the HTTP request jad would send to the provider for one model file, translated by the model's own `api` (`responses`, `chat_completions`, `anthropic_messages` or `gemini_interactions`) as a live run does: URL, headers, body, and the request fields the translator ignored (`X-Adapter-Ignored-Fields`). It runs the real prompt cache, Responses client and in-process translator against a transport that only records the request, so nothing is sent, no API key is read (`OPENAI_API_KEY` included) and no model file setting is bypassed: `extra_body`, `extra_headers`, `cache_profile`, `hosted_tools` and `efforts` all apply, and an adapter refusal exits 1 with its message. The credential header shows `<REDACTED:<api_key_env>>`. The request is a streaming one, as every jad run is.
+
+```sh
+jad output ../sample/model-chat-completions.json
+jad output --format text --canonical --prompt "Fix the bug" ../sample/jad/models/cheap/haiku.json
+jad output --effort high --system "Be brief." --tools @tools.json ~/.jad/models/openai/gpt-deep.json
+echo '{"input":"hi","top_logprobs":3}' | jad output --request - ../sample/jad/models/cheap/haiku.json
+```
+
+`--format json` (default) prints one object (`model`, `api`, `method`, `url`, `headers`, `body`, `ignored_fields`), `body` only the translated body, `text` a readable request; `--canonical` adds the Responses request before translation. The input is `--prompt`, text piped on standard input, `--input` (a run input as JSON, `@file` or `-`) or a complete `--request`; the default prompt is `Hello`. `--system`, `--system-role`, `--tools`, `--effort` and `--prompt-cache-key` shape the request. A named `cache_profile` is read from `--cache-dir`, else from the `cache` folder beside a `models/<category>/<file>.json` path, else from the global folder's `cache`. A model file that sets `based_on` (a profile's own model) is refused: `jad output` reads one whole model file. `\u003c`, `\u003e` and `\u0026` in the body are shown as `<`, `>` and `&`. Exit status: 0 shown, 1 refused, 2 usage error.
+
 ## Tracing
 
 Set `server.tracing.enabled` in `global.json` or `workspace.json` to export OpenTelemetry spans (one per run, model request and tool call, with GenAI attributes and token usage, never prompt or output text) over OTLP/HTTP with the JSON encoding to `server.tracing.endpoint` (`<endpoint>/v1/traces`), or to `OTEL_EXPORTER_OTLP_ENDPOINT`. Collector headers come from `OTEL_EXPORTER_OTLP_HEADERS`. See `DECISIONS.md` for the span shape.

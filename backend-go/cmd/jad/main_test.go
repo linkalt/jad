@@ -109,7 +109,7 @@ func TestUnknownCommandListsOnlyLiveCommands(t *testing.T) {
 	t.Setenv("JAD_GLOBAL_DIR", t.TempDir())
 	var out bytes.Buffer
 	err := runCommand([]string{"--help"}, &out)
-	if err == nil || !strings.Contains(err.Error(), `"transcript"`) || strings.Contains(err.Error(), "migrate") {
+	if err == nil || !strings.Contains(err.Error(), `"transcript"`) || !strings.Contains(err.Error(), `"output"`) || strings.Contains(err.Error(), "migrate") {
 		t.Fatalf("error = %v, want the live commands without migrate", err)
 	}
 	err = runCommand([]string{"migrate", "workspace"}, &out)
