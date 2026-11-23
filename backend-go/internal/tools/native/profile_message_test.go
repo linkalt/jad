@@ -125,7 +125,7 @@ func v2Error(t *testing.T, output string) (code, msg string) {
 
 func TestProfileMessageSuccessPassesOwnerTargetAndMessage(t *testing.T) {
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "  looks fine\n", nil }}
-	output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"reviewer","message":"check it"}`)
+	output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"dev/reviewer","message":"check it"}`)
 	if messenger.owner != "s1:main" || messenger.target != "dev/reviewer" || messenger.message != "check it" {
 		t.Fatalf("messenger got %q %q %q", messenger.owner, messenger.target, messenger.message)
 	}
@@ -136,7 +136,7 @@ func TestProfileMessageSuccessPassesOwnerTargetAndMessage(t *testing.T) {
 
 func TestProfileMessageUnknownProfile(t *testing.T) {
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { t.Fatal("messenger called"); return "", nil }}
-	output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"nobody","message":"hi"}`)
+	output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"dev/nobody","message":"hi"}`)
 	head := v2HeadOf(t, output)
 	fix, _ := head["fix"].(map[string]any)
 	if head["error"] != "unknown_profile" || fmt.Sprint(fix["one_of"]) != "[dev/reviewer team/coder]" {
@@ -159,7 +159,7 @@ func TestProfileMessageSentinelErrorsAndFailure(t *testing.T) {
 	}
 	for _, c := range cases {
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "", c.err }}
-		output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"reviewer","message":"hi"}`)
+		output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"dev/reviewer","message":"hi"}`)
 		code, msg := v2Error(t, output)
 		if code != c.code {
 			t.Errorf("%v: output = %s", c.err, output)
@@ -184,7 +184,7 @@ func TestProfileMessageCallerCancelReturnsACancelledResult(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	output, err := execToolText(tool, ctx, map[string]any{"profile": "reviewer", "message": "hi"}, tools.ExecutionContext{CallID: "call_1", SessionKey: "s1:main"})
+	output, err := execToolText(tool, ctx, map[string]any{"profile": "dev/reviewer", "message": "hi"}, tools.ExecutionContext{CallID: "call_1", SessionKey: "s1:main"})
 	if err != nil {
 		t.Fatalf("error = %v, want a rendered result", err)
 	}
@@ -204,7 +204,7 @@ func TestProfileMessageTimeoutCancelsTheMessenger(t *testing.T) {
 			return "late", nil
 		}
 	}}
-	output := callProfileMessageV2(t, settings, messenger, `{"profile":"reviewer","message":"hi"}`)
+	output := callProfileMessageV2(t, settings, messenger, `{"profile":"dev/reviewer","message":"hi"}`)
 	if code, msg := v2Error(t, output); code != "profile_timeout" || msg != "timed out after 20 ms" || v2HeadOf(t, output)["retry"] != true {
 		t.Fatalf("output = %s", output)
 	}
@@ -214,7 +214,7 @@ func TestProfileMessageBoundsTheReplyOnACharacterBoundary(t *testing.T) {
 	settings := profileMessageSettings()
 	settings.ResultMaxBytes = 11
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return strings.Repeat("é", 20), nil }}
-	output := callProfileMessageV2(t, settings, messenger, `{"profile":"reviewer","message":"hi"}`)
+	output := callProfileMessageV2(t, settings, messenger, `{"profile":"dev/reviewer","message":"hi"}`)
 	if output != "{\"cut\":true}\n"+strings.Repeat("é", 5) {
 		t.Fatalf("output = %s", output)
 	}
@@ -222,7 +222,7 @@ func TestProfileMessageBoundsTheReplyOnACharacterBoundary(t *testing.T) {
 
 func TestProfileMessageRejectsMissingOrBlankArguments(t *testing.T) {
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { t.Fatal("messenger called"); return "", nil }}
-	for _, arguments := range []string{`{}`, `{"profile":"reviewer"}`, `{"message":"hi"}`, `{"profile":"reviewer","message":"  "}`, `{"profile":"","message":"hi"}`} {
+	for _, arguments := range []string{`{}`, `{"profile":"dev/reviewer"}`, `{"message":"hi"}`, `{"profile":"dev/reviewer","message":"  "}`, `{"profile":"","message":"hi"}`} {
 		output := callProfileMessageV2(t, profileMessageSettings(), messenger, arguments)
 		if code, _ := v2Error(t, output); code != "validation_failed" {
 			t.Errorf("%s: output = %s", arguments, output)
@@ -339,13 +339,13 @@ func TestProfileMessageCatalogListsSessionProfilesExceptDeniedAndCaller(t *testi
 		}
 		return item.Output
 	}
-	if out := call("reviewer"); out != "{}\nok" {
+	if out := call("dev/reviewer"); out != "{}\nok" {
 		t.Fatalf("reviewer output = %q", out)
 	}
 	if out := call("team/coder"); v2HeadOf(t, out)["error"] != "profile_denied" {
 		t.Fatalf("team/coder output = %s", out)
 	}
-	if out := call("main"); v2HeadOf(t, out)["error"] != "unknown_profile" {
+	if out := call("dev/main"); v2HeadOf(t, out)["error"] != "unknown_profile" {
 		t.Fatalf("main output = %s", out)
 	}
 }
@@ -357,7 +357,7 @@ func TestProfileMessagePassesTheQueueSettingsAndNamesWhatHoldsTheTarget(t *testi
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) {
 		return "", &ProfileBusyError{HeldBy: "team/coder", Waited: 250 * time.Millisecond}
 	}}
-	output := callProfileMessageV2(t, settings, messenger, `{"profile":"reviewer","message":"hi"}`)
+	output := callProfileMessageV2(t, settings, messenger, `{"profile":"dev/reviewer","message":"hi"}`)
 	if messenger.request.QueueWait != 250*time.Millisecond || messenger.request.Timeout != 5*time.Second {
 		t.Fatalf("queue wait %v, timeout %v; want 250ms and 5s", messenger.request.QueueWait, messenger.request.Timeout)
 	}
@@ -365,7 +365,7 @@ func TestProfileMessagePassesTheQueueSettingsAndNamesWhatHoldsTheTarget(t *testi
 		t.Fatalf("max queued = %d, want 3: busy_wait_ms lets a call without an async host queue inline", messenger.request.MaxQueued)
 	}
 	noWait := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	callProfileMessageV2(t, profileMessageSettings(), noWait, `{"profile":"reviewer","message":"hi"}`)
+	callProfileMessageV2(t, profileMessageSettings(), noWait, `{"profile":"dev/reviewer","message":"hi"}`)
 	if noWait.request.MaxQueued != 0 {
 		t.Fatalf("max queued = %d, want 0: with no async host and no busy_wait_ms nobody can collect a queued message", noWait.request.MaxQueued)
 	}
@@ -373,11 +373,11 @@ func TestProfileMessagePassesTheQueueSettingsAndNamesWhatHoldsTheTarget(t *testi
 		t.Errorf("busy result wrong: %s", output)
 	}
 
-	plain := callProfileMessageV2(t, profileMessageSettings(), &fakeMessenger{reply: func(context.Context) (string, error) { return "", ErrProfileBusy }}, `{"profile":"reviewer","message":"hi"}`)
+	plain := callProfileMessageV2(t, profileMessageSettings(), &fakeMessenger{reply: func(context.Context) (string, error) { return "", ErrProfileBusy }}, `{"profile":"dev/reviewer","message":"hi"}`)
 	if code, msg := v2Error(t, plain); code != "profile_busy" || msg != "" {
 		t.Errorf("plain busy text wrong: %s", plain)
 	}
-	full := callProfileMessageV2(t, profileMessageSettings(), &fakeMessenger{reply: func(context.Context) (string, error) { return "", &ProfileBusyError{QueueFull: 4} }}, `{"profile":"reviewer","message":"hi"}`)
+	full := callProfileMessageV2(t, profileMessageSettings(), &fakeMessenger{reply: func(context.Context) (string, error) { return "", &ProfileBusyError{QueueFull: 4} }}, `{"profile":"dev/reviewer","message":"hi"}`)
 	if code, msg := v2Error(t, full); code != "profile_busy" || msg != "queue full (4)" {
 		t.Errorf("queue full text wrong: %s", full)
 	}
@@ -395,7 +395,7 @@ func TestProfileMessagePassesTheContextTriggerToTheMessenger(t *testing.T) {
 		settings := profileMessageSettings()
 		settings.ContextTrigger = want
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-		callProfileMessage(t, settings, messenger, `{"profile":"reviewer","message":"hi"}`)
+		callProfileMessage(t, settings, messenger, `{"profile":"dev/reviewer","message":"hi"}`)
 		if messenger.contextTrigger != want {
 			t.Fatalf("messenger got %+v, want %+v", messenger.contextTrigger, want)
 		}
@@ -406,12 +406,12 @@ func TestProfileMessageModelReachesTheMessengerAndARefusalIsInvalidInput(t *test
 	settings := profileMessageSettings()
 	settings.ModelChoice = true
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	callProfileMessageV2(t, settings, messenger, `{"profile":"reviewer","message":"check it","model":"  openai/large@high "}`)
+	callProfileMessageV2(t, settings, messenger, `{"profile":"dev/reviewer","message":"check it","model":"  openai/large@high "}`)
 	if messenger.request.Model != "openai/large@high" {
 		t.Fatalf("model = %q", messenger.request.Model)
 	}
 	messenger = &fakeMessenger{prepareErr: &ProfileModelError{Model: "openai/huge", Message: "not listed"}}
-	output := callProfileMessageV2(t, settings, messenger, `{"profile":"reviewer","message":"check it","model":"openai/huge"}`)
+	output := callProfileMessageV2(t, settings, messenger, `{"profile":"dev/reviewer","message":"check it","model":"openai/huge"}`)
 	if code, msg := v2Error(t, output); code != "model_unavailable" || msg != "not listed" {
 		t.Fatalf("output = %s", output)
 	}
@@ -429,7 +429,7 @@ func TestProfileMessageContextTriggerFailureIsItsOwnClientSafeFailure(t *testing
 	cause := errors.New("remove session cache \"/secret/path/usage-cache.json\": permission denied")
 	failing := &ContextTriggerError{Action: "reset", Reason: "the reset failed", Err: cause}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "", failing }}
-	output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"reviewer","message":"check it"}`)
+	output := callProfileMessageV2(t, profileMessageSettings(), messenger, `{"profile":"dev/reviewer","message":"check it"}`)
 	if code, msg := v2Error(t, output); code != "context_trigger_failed" || msg != "reset: the reset failed" {
 		t.Fatalf("output = %s", output)
 	}

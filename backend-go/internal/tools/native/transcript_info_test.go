@@ -84,7 +84,7 @@ func TestProfileMessageResultNamesOnlyTheTargetTranscript(t *testing.T) {
 	f := newProfileMessageHandleFixtureV2(t, nil, nil)
 	execution := sessionCaller
 	execution.CallID = "call"
-	out, meta := execToolTextMeta(t, f.message, context.Background(), map[string]any{"profile": "reviewer", "message": "check it", "wait_ms": json.Number("0")}, execution)
+	out, meta := execToolTextMeta(t, f.message, context.Background(), map[string]any{"profile": "dev/reviewer", "message": "check it", "wait_ms": json.Number("0")}, execution)
 	if strings.Contains(out, "/state/") || meta.CallerTranscript != "" {
 		t.Errorf("a running handle names a host path or the caller's transcript: %q, %+v", out, meta)
 	}

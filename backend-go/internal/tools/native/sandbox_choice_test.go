@@ -322,13 +322,13 @@ func TestProfileMessageSandboxChoice(t *testing.T) {
 	}
 
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	callProfileMessageV2(t, profileMessageChoiceSettings(), messenger, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
+	callProfileMessageV2(t, profileMessageChoiceSettings(), messenger, `{"profile":"dev/reviewer","message":"check","sandbox":"reader"}`)
 	if messenger.request.Sandbox == nil || messenger.request.Sandbox.Name != "reader" || messenger.request.Sandbox.Sandbox == nil {
 		t.Fatalf("request sandbox = %+v", messenger.request.Sandbox)
 	}
 
 	for name, check := range map[string]struct{ arguments, want string }{
-		"unknown": {`{"profile":"reviewer","message":"check","sandbox":"nope"}`, `"fix":{"one_of":["reader"]}`},
+		"unknown": {`{"profile":"dev/reviewer","message":"check","sandbox":"nope"}`, `"fix":{"one_of":["reader"]}`},
 		"remote":  {`{"profile":"remote:box/s/c/p","message":"check","sandbox":"reader"}`, "remote profile uses its own environment"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -343,18 +343,18 @@ func TestProfileMessageSandboxChoice(t *testing.T) {
 	// Without sandbox_choice the schema has no sandbox: the property is ignored and named, and the
 	// message goes with no choice.
 	plain := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	plainOut := callProfileMessageV2(t, profileMessageSettings(), plain, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
+	plainOut := callProfileMessageV2(t, profileMessageSettings(), plain, `{"profile":"dev/reviewer","message":"check","sandbox":"reader"}`)
 	if plain.request.Sandbox != nil || plain.request.Message != "check" || !strings.Contains(plainOut, `"ignored":["sandbox"]`) {
 		t.Fatalf("a sandbox without sandbox_choice (request %+v):\n%s", plain.request, plainOut)
 	}
 
 	refusing := &fakeMessenger{prepareErr: &ProfileSandboxError{Message: sessionfs.SandboxWidensPrefix + "network is on", Choice: "reader"}}
-	out := callProfileMessageV2(t, profileMessageChoiceSettings(), refusing, `{"profile":"reviewer","message":"check","sandbox":"reader"}`)
+	out := callProfileMessageV2(t, profileMessageChoiceSettings(), refusing, `{"profile":"dev/reviewer","message":"check","sandbox":"reader"}`)
 	if !strings.HasPrefix(out, `{"error":"sandbox_unavailable"`) || !strings.Contains(out, `"widens":"network is on"`) || !strings.Contains(out, "Sandbox reader reaches more") {
 		t.Fatalf("refused choice:\n%s", out)
 	}
 	widens := &fakeMessenger{prepareErr: &ProfileSandboxError{Message: "widens: network"}}
-	if out := callProfileMessageV2(t, profileMessageChoiceSettings(), widens, `{"profile":"reviewer","message":"check"}`); !strings.HasPrefix(out, `{"error":"sandbox_widens"`) {
+	if out := callProfileMessageV2(t, profileMessageChoiceSettings(), widens, `{"profile":"dev/reviewer","message":"check"}`); !strings.HasPrefix(out, `{"error":"sandbox_widens"`) {
 		t.Fatalf("the caller's own narrowing:\n%s", out)
 	}
 }

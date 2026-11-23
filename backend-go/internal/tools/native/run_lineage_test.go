@@ -241,7 +241,7 @@ func TestExecAndProfileMessageHandlesRecordTheCallsLineage(t *testing.T) {
 	p := newProfileMessageHandleFixture(t, nil, nil)
 	execution := sessionCaller
 	execution.CallID = "call"
-	out, err := execToolText(p.message, under, map[string]any{"profile": "reviewer", "message": "check it", "wait_ms": json.Number("0")}, execution)
+	out, err := execToolText(p.message, under, map[string]any{"profile": "dev/reviewer", "message": "check it", "wait_ms": json.Number("0")}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

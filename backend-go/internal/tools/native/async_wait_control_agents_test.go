@@ -150,7 +150,7 @@ func TestProfileMessageUserReleaseKeepsTheMessageGoing(t *testing.T) {
 	releaseFirstWait(t, wc)
 	execution := sessionCaller
 	execution.CallID, execution.WaitControl = "call", wc
-	res := callResult(t, f.message, map[string]any{"profile": "reviewer", "message": "check it", "wait_ms": json.Number("60000")}, execution)
+	res := callResult(t, f.message, map[string]any{"profile": "dev/reviewer", "message": "check it", "wait_ms": json.Number("60000")}, execution)
 	id := handleIDOf(t, res)
 	requireUserRelease(t, res, id, true)
 	if reg := wc.registration(0); reg.CallID != "call" || reg.EffectiveWaitMs != agentWaitMs {
@@ -206,7 +206,7 @@ func TestProfileMessageWithoutAHandleRegistersNoWait(t *testing.T) {
 		f.messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "inline answer"})
 	}()
 	// No session: no handle owner, so the message runs inline.
-	res := callResult(t, f.message, map[string]any{"profile": "reviewer", "message": "check it", "wait_ms": json.Number("60000")},
+	res := callResult(t, f.message, map[string]any{"profile": "dev/reviewer", "message": "check it", "wait_ms": json.Number("60000")},
 		tools.ExecutionContext{CallID: "call", WaitControl: wc})
 	if res.Body != "inline answer" || res.Meta.Conversation != nil {
 		t.Fatalf("result = %+v", res)

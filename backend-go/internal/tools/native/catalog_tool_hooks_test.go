@@ -90,7 +90,7 @@ func TestPreToolHookFiresForSubagentAndProfileMessageCalls(t *testing.T) {
 	launcher := &fakeLauncher{}
 	catalog := hookedCatalogFixture(t, launcher, marker, false)
 	executeNamedCall(t, catalog, "subagent", `{"task":"x"}`)
-	executeNamedCall(t, catalog, "profile_message", `{"profile":"reviewer","message":"hi"}`)
+	executeNamedCall(t, catalog, "profile_message", `{"profile":"dev/reviewer","message":"hi"}`)
 	if got := countLines(t, marker); got != 2 {
 		t.Fatalf("pre_tool fired %d times for a subagent and a profile_message call, want 2", got)
 	}
@@ -167,7 +167,7 @@ func TestPreToolHookFiresForACallMadeByAChild(t *testing.T) {
 		t.Fatalf("launcher ran %d times, want 1", len(launcher.requests))
 	}
 	childCatalog := launcher.requests[0].Tools
-	executeNamedCall(t, childCatalog, "profile_message", `{"profile":"reviewer","message":"hi"}`)
+	executeNamedCall(t, childCatalog, "profile_message", `{"profile":"dev/reviewer","message":"hi"}`)
 	if got := countLines(t, marker); got != 2 {
 		t.Fatalf("pre_tool fired %d times after the parent's subagent and the child's profile_message, want 2", got)
 	}

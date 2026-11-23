@@ -162,7 +162,7 @@ func TestProfileMessageRequestCarriesTheCallersContext(t *testing.T) {
 	execution.AgentName, execution.AgentDepth, execution.RootRun, execution.ProcessOwner = "asker", 1, "sub_00000001", "sub_00000002"
 	ctx := WithRemoteCaller(context.Background(), "remote:token-2")
 	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "m", "name": "profile_message",
-		"arguments": `{"profile":"reviewer","message":"hi","model":" openai/large@high ","sandbox":"reader"}`})
+		"arguments": `{"profile":"dev/reviewer","message":"hi","model":" openai/large@high ","sandbox":"reader"}`})
 	if _, err := catalog.ExecuteFunctionCall(ctx, call, execution); err != nil {
 		t.Fatal(err)
 	}

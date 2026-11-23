@@ -37,7 +37,7 @@ var profileMessageInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-var profileMessageExample = json.RawMessage(`{"profile":"reviewer","message":"Check the change in internal/app/resolver.go and list what is wrong."}`)
+var profileMessageExample = json.RawMessage(`{"profile":"dev/reviewer","message":"Check the change in internal/app/resolver.go and list what is wrong."}`)
 
 // ErrProfileBusy is returned by a ProfileMessenger when the target profile is running.
 var ErrProfileBusy = errors.New("profile is busy")
@@ -469,7 +469,7 @@ func profileMessageListText(settings sessionfs.NativeProfileMessageSettings, tar
 	if len(targets) > 0 {
 		text = " Profiles: " + strings.Join(targets, ", ") + "."
 	}
-	text += " Profiles are written " + sessionfs.MessageRefForms + ": a name alone is a profile of your own category, and each shorter form is a profile of your own session or workspace."
+	text += " Profiles are written " + sessionfs.MessageRefForms + ": category/name is a profile of your own session, session/category/name one of a session of your own workspace, and the forms that start with a workspace one of a listed workspace."
 	if len(settings.Workspaces) > 0 {
 		text += " Workspaces you can reach: " + strings.Join(settings.Workspaces, ", ") + "."
 	}

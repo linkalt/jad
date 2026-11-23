@@ -67,7 +67,7 @@ func TestProfileMessageWithModelChoiceOffHasNoModelArgument(t *testing.T) {
 		t.Fatalf("schema = %s", tool.Definition.InputSchema)
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-	output := callProfileMessage(t, profileMessageSettings(), messenger, `{"profile":"reviewer","message":"check it","model":"openai/large"}`)
+	output := callProfileMessage(t, profileMessageSettings(), messenger, `{"profile":"dev/reviewer","message":"check it","model":"openai/large"}`)
 	// model is not a property with model_choice off: it is ignored, so the message goes without one.
 	if messenger.request.Message != "check it" || messenger.request.Model != "" {
 		t.Fatalf("a call naming a model reached the messenger with model_choice off: %+v", messenger.request)

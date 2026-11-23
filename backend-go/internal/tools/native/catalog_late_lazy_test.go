@@ -51,7 +51,7 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 // included, even when the set is handed an entry that names one: it is listed, a direct call runs it, and
 // load_tool run answers that it is not a lazy tool of this profile.
 func TestLateNativeToolIsNeverLazy(t *testing.T) {
-	arguments := map[string]string{"profile_message": `{"profile":"reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
+	arguments := map[string]string{"profile_message": `{"profile":"dev/reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
 	for name, args := range arguments {
 		t.Run(name, func(t *testing.T) {
 			set := tools.NewLazySet([]string{name}, 256, nil)
@@ -79,7 +79,7 @@ func TestLateNativeToolIsNeverLazy(t *testing.T) {
 // A late tool's pre_tool hook fires once per direct call, and a load_tool run of a native tool is refused by the
 // runner before any dispatch, so it fires no hook of the target's.
 func TestLateNativeToolHookFiresOncePerDirectCall(t *testing.T) {
-	calls := map[string]string{"profile_message": `{"profile":"reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
+	calls := map[string]string{"profile_message": `{"profile":"dev/reviewer","message":"hi"}`, "subagent": `{"task":"x","agent":"explore"}`}
 	for name, args := range calls {
 		t.Run(name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "fires")
@@ -123,7 +123,7 @@ func TestChildOfAParentNamingProfileMessageLazyStillGetsItEager(t *testing.T) {
 	if len(launcher.requests) != 1 {
 		t.Fatalf("launcher ran %d times, want 1", len(launcher.requests))
 	}
-	childCall := executeNamedCall(t, launcher.requests[0].Tools, "profile_message", `{"profile":"reviewer","message":"hi"}`)
+	childCall := executeNamedCall(t, launcher.requests[0].Tools, "profile_message", `{"profile":"dev/reviewer","message":"hi"}`)
 	if strings.Contains(childCall, "lazy_tool_not_loaded") {
 		t.Fatalf("the child's call to profile_message was refused as lazy: %s", childCall)
 	}

@@ -67,11 +67,11 @@ func TestProfileMessageDepthIsTheToolsConfiguredMaxDepth(t *testing.T) {
 		}
 		messenger.run(t, 0).finish(ProfileMessageOutcome{Text: "deep answer"})
 	}()
-	out, _ := execToolText(tool, context.Background(), map[string]any{"profile": "reviewer", "message": "x"}, tools.ExecutionContext{CallID: "c", ChainDepth: 3})
+	out, _ := execToolText(tool, context.Background(), map[string]any{"profile": "dev/reviewer", "message": "x"}, tools.ExecutionContext{CallID: "c", ChainDepth: 3})
 	if !strings.Contains(out, "deep answer") {
 		t.Fatalf("max_depth 4 must admit a message from depth 3:\n%s", out)
 	}
-	out, _ = execToolText(tool, context.Background(), map[string]any{"profile": "reviewer", "message": "x"}, tools.ExecutionContext{CallID: "c", ChainDepth: 4})
+	out, _ = execToolText(tool, context.Background(), map[string]any{"profile": "dev/reviewer", "message": "x"}, tools.ExecutionContext{CallID: "c", ChainDepth: 4})
 	if !strings.Contains(out, "profile_depth_exceeded") || messenger.started() != 1 {
 		t.Fatalf("max_depth 4 must refuse a message from depth 4 (started %d):\n%s", messenger.started(), out)
 	}
@@ -103,7 +103,7 @@ func TestProfileMessagePrepareRefusalsComeBeforeTheDepth(t *testing.T) {
 	}
 	// An unknown profile is refused before Prepare, as before.
 	f := newProfileMessageHandleFixture(t, nil, nil)
-	out, _ := execToolText(f.message, context.Background(), map[string]any{"profile": "nobody", "message": "x"}, tools.ExecutionContext{CallID: "c", SessionKey: "s1:main", ChainDepth: 5})
+	out, _ := execToolText(f.message, context.Background(), map[string]any{"profile": "dev/nobody", "message": "x"}, tools.ExecutionContext{CallID: "c", SessionKey: "s1:main", ChainDepth: 5})
 	if !strings.Contains(out, "unknown_profile") || f.messenger.prepared != 0 {
 		t.Fatalf("unknown profile:\n%s", out)
 	}

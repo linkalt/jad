@@ -273,7 +273,7 @@ func TestProfileMessageCallerPlaceCarriesTheWorkspaceDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := tools.ExecutionContext{SessionKey: "s1:main", WorkspaceRoot: "/w/sub", SessionDir: "/w/.jad/state/s1", WorkspaceDir: "/w", ProfileStateDir: "/w/.jad/state/s1/dev/coder"}
-	callProfileMessageCatalog(t, tool, map[string]any{"profile": "reviewer", "message": "hi"}, execution)
+	callProfileMessageCatalog(t, tool, map[string]any{"profile": "dev/reviewer", "message": "hi"}, execution)
 	place := messenger.request.CallerPlace
 	if place.Workspace != "/w/sub" || place.WorkspaceDir != "/w" || place.ProfileState != "/w/.jad/state/s1/dev/coder" || place.SessionDir != "/w/.jad/state/s1" {
 		t.Fatalf("caller place = %+v", place)

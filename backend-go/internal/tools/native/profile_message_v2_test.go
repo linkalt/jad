@@ -65,9 +65,11 @@ func TestProfileMessageV2AddressForms(t *testing.T) {
 	for name, test := range map[string]struct {
 		profile, session, target, label string
 	}{
-		"name only":                  {"reviewer", "", "dev/reviewer", "local:app/release/dev/reviewer"},
+		"category and name, dev":     {"dev/reviewer", "", "dev/reviewer", "local:app/release/dev/reviewer"},
 		"category and name":          {"review/security", "", "review/security", "local:app/release/review/security"},
-		"profile prefix":             {"profile:review/security", "", "review/security", "local:app/release/review/security"},
+		"workspace led":              {"reports/daily/review/auditor", "reports:daily", "review/auditor", "local:reports/daily/review/auditor"},
+		"own workspace led":          {"app/release/review/security", "", "review/security", "local:app/release/review/security"},
+		"own workspace led, other":   {"app/nightly/review/security", "nightly", "review/security", "local:app/nightly/review/security"},
 		"own session spelled out":    {"release/review/security", "", "review/security", "local:app/release/review/security"},
 		"own workspace and session":  {"local:app/release/dev/reviewer", "", "dev/reviewer", "local:app/release/dev/reviewer"},
 		"another session":            {"nightly/review/security", "nightly", "review/security", "local:app/nightly/review/security"},
@@ -89,9 +91,9 @@ func TestProfileMessageV2AddressForms(t *testing.T) {
 	}
 }
 
-// An address that is none of the five forms or the profile: alias is invalid_profile_ref, whose
-// text lists the forms, the alias included; the messenger is never reached. This includes every
-// old colon form.
+// An address that is none of the forms (the bare name and the profile: prefix are none) is
+// invalid_profile_ref, whose text lists the forms; the messenger is never reached. This includes
+// every old colon form.
 func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 	for _, profile := range []string{
 		"reports:daily/review/auditor",
@@ -99,12 +101,17 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 		"local:remote:main/dev/x",
 		"local:reports/daily/auditor",
 		"local:reports/daily/review/auditor/x",
-		"a/b/c/d",
+		"reviewer",
+		"local:reports",
+		"local:reports/daily",
+		"local:a/b/c",
+		"a/b/c/d/e",
 		"../review/security",
 		"release/../security",
 		"dev/coder\x00",
 		"dev//coder",
 		"profile:security",
+		"profile:review/security",
 		"profile:release/review/security",
 		"profile:local:app/release/dev/reviewer",
 		"profile:dev//reviewer",
@@ -116,10 +123,13 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 		if code != "invalid_profile_ref" {
 			t.Errorf("%q: output = %s", profile, output)
 		}
-		for _, want := range []string{"profile:<category>/<name>", "local:<workspace>/<session>/<category>/<name>", "remote:<binding>/<session>/<category>/<name>"} {
+		for _, want := range []string{"<category>/<name>", "<workspace>/<session>/<category>/<name>", "local:<workspace>/<session>/<category>/<name>", "remote:<binding>/<session>/<category>/<name>"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("%q: message lacks %q: %s", profile, want, output)
 			}
+		}
+		if strings.Contains(msg, "profile:") {
+			t.Errorf("%q: message names the removed profile: prefix: %s", profile, output)
 		}
 	}
 }
@@ -127,14 +137,14 @@ func TestProfileMessageV2InvalidAddresses(t *testing.T) {
 // A profile of the calling session that the session does not hold, and the caller itself, read
 // like an unknown profile; any other session, workspace or profile is the messenger's to judge.
 func TestProfileMessageV2OwnSessionTargetsAreTheSessionsProfiles(t *testing.T) {
-	for _, profile := range []string{"ghost", "dev/ghost", "release/dev/ghost", "local:app/release/dev/ghost", "coder", "dev/coder", "local:app/release/dev/coder", "profile:dev/ghost", "profile:dev/coder"} {
+	for _, profile := range []string{"dev/ghost", "release/dev/ghost", "app/release/dev/ghost", "local:app/release/dev/ghost", "dev/coder", "local:app/release/dev/coder"} {
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { t.Fatal("messenger called"); return "", nil }}
 		if output := callV2(t, v2Settings(), messenger, profile); v2HeadOf(t, output)["error"] != "unknown_profile" {
 			t.Errorf("%s: %s", profile, output)
 		}
 	}
 	// Another session or workspace goes to the messenger, which says whether it exists.
-	for _, profile := range []string{"nightly/dev/ghost", "local:reports/daily/dev/ghost"} {
+	for _, profile := range []string{"nightly/dev/ghost", "local:reports/daily/dev/ghost", "reports/daily/dev/ghost"} {
 		messenger := &fakeMessenger{prepareErr: ErrProfileUnknown}
 		if output := callV2(t, v2Settings(), messenger, profile); v2HeadOf(t, output)["error"] != "unknown_profile" || messenger.target != "dev/ghost" {
 			t.Errorf("%s: target %q: %s", profile, messenger.target, output)
@@ -142,7 +152,7 @@ func TestProfileMessageV2OwnSessionTargetsAreTheSessionsProfiles(t *testing.T) {
 	}
 }
 
-// The description lists the five forms and the profile: alias, the profiles of the session and
+// The description lists the forms, the profiles of the session and
 // the reachable workspaces; a profile with no other profile still has a tool (it reaches by address).
 func TestProfileMessageV2Description(t *testing.T) {
 	tool, err := NewProfileMessageTool(v2Settings(), v2Targets, &fakeMessenger{}, nil)
@@ -150,12 +160,12 @@ func TestProfileMessageV2Description(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := tool.Definition.Description
-	for _, want := range []string{"Profiles: dev/reviewer, review/security.", sessionfs.MessageRefForms, "profile:<category>/<name>", "Workspaces you can reach: reports, remote."} {
+	for _, want := range []string{"Profiles: dev/reviewer, review/security.", sessionfs.MessageRefForms, "Workspaces you can reach: reports, remote."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("description lacks %q: %s", want, text)
 		}
 	}
-	if strings.Contains(text, "accept") || strings.Contains(text, "sessions:") {
+	if strings.Contains(text, "accept") || strings.Contains(text, "sessions:") || strings.Contains(text, "profile:") || strings.Contains(text, "a name alone") {
 		t.Errorf("description names the removed consent: %s", text)
 	}
 	if _, err := NewProfileMessageTool(v2Settings(), nil, &fakeMessenger{}, nil); err != nil {

@@ -69,7 +69,7 @@ func TestAChildListingProfileMessageGetsItAndOthersDoNot(t *testing.T) {
 			names := toolNames(request.Tools)
 			if request.Agent.Name == "asker" {
 				withTool = names
-				childCall(t, ctx, request, "profile_message", `{"profile":"reviewer","message":"hi"}`)
+				childCall(t, ctx, request, "profile_message", `{"profile":"dev/reviewer","message":"hi"}`)
 			} else {
 				without = names
 			}
@@ -118,7 +118,7 @@ func TestStoppingAChildCancelsItsProfileMessageAndLeavesNoGoroutines(t *testing.
 	messenger := &childMessenger{started: make(chan struct{})}
 	catalog := profileMessageChild(t, subagentSettings(nestingAgent("asker", "profile_message")), messenger,
 		func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-			childCall(t, ctx, request, "profile_message", `{"profile":"reviewer","message":"hi"}`)
+			childCall(t, ctx, request, "profile_message", `{"profile":"dev/reviewer","message":"hi"}`)
 			return SubagentResult{}, ctx.Err()
 		})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -153,7 +153,7 @@ func TestAChildsProfileMessageCarriesNoCallerRunValues(t *testing.T) {
 	messenger := &childMessenger{}
 	catalog := profileMessageChild(t, subagentSettings(nestingAgent("asker", "read", "profile_message")), messenger,
 		func(ctx context.Context, request SubagentRequest) (SubagentResult, error) {
-			childCall(t, ctx, request, "profile_message", `{"profile":"reviewer","message":"hi"}`)
+			childCall(t, ctx, request, "profile_message", `{"profile":"dev/reviewer","message":"hi"}`)
 			return SubagentResult{Text: "done"}, nil
 		})
 	ctx := context.WithValue(context.Background(), callerRunSentinel{}, uint64(7))

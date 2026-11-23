@@ -12,7 +12,7 @@ func TestProfileMessageHandsTheCallersWaitControlsToTheMessenger(t *testing.T) {
 		settings := profileMessageSettings()
 		settings.WaitControls = on
 		messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
-		callProfileMessage(t, settings, messenger, `{"profile":"reviewer","message":"hi"}`)
+		callProfileMessage(t, settings, messenger, `{"profile":"dev/reviewer","message":"hi"}`)
 		if messenger.request.WaitControls != on {
 			t.Fatalf("wait_controls %v: the messenger got WaitControls %v", on, messenger.request.WaitControls)
 		}
