@@ -496,7 +496,9 @@ func executeCodeContext(arguments map[string]any, execution tools.ExecutionConte
 	by := codeContextCaller(execution)
 	switch call.action {
 	case "":
-		return codeContextTasks(call, store, settings, execution)
+		if call.task == "" {
+			return codeContextTasks(call, store, settings, execution)
+		}
 	case "list":
 		return codeContextList(call, reader, store, by)
 	case "read", "update":

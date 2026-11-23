@@ -389,7 +389,7 @@ func TestNormalizeTaskArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"op":"list","task":"T-1"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"get","id":"1"}`, map[string]any{"action": "get", "operation": nil, "id": "T-001"})
 	// A conflicting alias is not merged; the catalog ignores it and the canonical key wins.
 	probe.accepted(t, `{"action":"list","op":"get"}`, map[string]any{"action": "list", "op": nil})
@@ -496,7 +496,7 @@ func TestNormalizeCodeContextArguments(t *testing.T) {
 func TestNormalizeAsyncArguments(t *testing.T) {
 	tool, host, _ := newAsyncToolFixture(t)
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"op":"list","task":"T-1"}`, map[string]any{"action": "list", "op": nil})
+	probe.accepted(t, `{"op":"list"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"operation":"Kill","id":"h1"}`, map[string]any{"action": "stop", "operation": nil, "ids": []any{"h1"}})
 	probe.accepted(t, `{"action":"list","op":"wait"}`, map[string]any{"action": "list", "op": nil})
 	probe.accepted(t, `{"action":"list","state":"timed-out"}`, map[string]any{"state": "timed_out"})

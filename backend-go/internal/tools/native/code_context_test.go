@@ -684,4 +684,11 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	if direct, err = tools.Render(directRes); err != nil || direct != "{}\n" {
 		t.Fatalf("direct task list = %q, %v; want {}", direct, err)
 	}
+	directRes, err = tool.ExecuteResult(context.Background(), map[string]any{"task": "T-1"}, f.execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if direct, err = tools.Render(directRes); err != nil || ccCode(t, direct) != "invalid_action" {
+		t.Fatalf("direct task without action = %q, %v; want invalid_action", direct, err)
+	}
 }
