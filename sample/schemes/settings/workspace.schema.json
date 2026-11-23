@@ -9,7 +9,7 @@
       "type": "array",
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
-      "description": "Names of the key files (G/auth/keys/<key>.json, kind remote_key, mode 0600) whose credentials the workspace may use for the remote bindings (G/remotes/<binding>.json) the key files name. Every profile of this workspace unless its session or the profile sets its own list. Absent inherits from the level above, [] means no keys, a non-empty list replaces the levels above. A key only supplies the bearer token of its binding and never widens what a tool may reach: that is the remotes list of each tool. A broken key (missing file, wrong permissions, a binding that does not exist, two keys for one binding) fails the runs that use it, naming the key. Workspace layout only; never a key of a toolset."
+      "description": "Names of the key files (G/auth/keys/<key>.json, kind remote_key, mode 0600) whose credentials the workspace may use for the remote bindings (G/remotes/<binding>.json) the key files name. Every profile of this workspace unless its session or the profile sets its own list. Absent inherits from the level above, [] means no keys, a non-empty list replaces the levels above. A key only supplies the bearer token of its binding: whether this server may reach the binding at all is the binding's remote.access (open by default, none closes it), and what the target allows is its own access (a remote caller needs open). A broken key (missing file, wrong permissions, a binding that does not exist, two keys for one binding) fails the runs that use it, naming the key. Workspace layout only; never a key of a toolset."
     },
     "schema_version": {
       "type": "integer",
@@ -58,7 +58,7 @@
     },
     "profile_message": {
       "type": "object",
-      "description": "The profile_message policy of this workspace (docs/design_workspace_layout.md §30.3). Workspaces listed in G/global.json workspaces trust each other: a profile reaches any profile of any listed workspace by local:<workspace>/<session>/<category>/<name>; the consent of the target (accept_from) no longer exists and is refused by name. deny rules only refuse; allow_reset is the one thing this workspace can allow. This file is read-only in every sandbox and a profile cannot change it.",
+      "description": "The profile_message policy of this workspace (docs/design_workspace_layout.md §30.3). Who may reach a target is decided first by the target's access (this file's access key, a session's or a profile's), never by a tool key; the tool-side keys remotes, accept_from and the like are refused by name. The rules here compose after access: deny rules only refuse; allow_reset is the one thing this workspace can allow. This file is read-only in every sandbox and a profile cannot change it.",
       "properties": {
         "deny": {
           "type": "array",

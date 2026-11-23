@@ -384,9 +384,10 @@ T-021 replaces the native `profile` tool with three independent extension sectio
 | `tools.extension.profile_edit` | `extension.profile_edit` | Patch/revert the caller's own profile for future runs |
 
 Each section enables only its own tool. Info and action settings do **not** inherit from one
-another. Info owns `max_entries`, `scan_max_entries`, `response_max_bytes`, `allow_children`,
-`allow_remote`, `remotes`, `allow_other_sessions` and `allow_other_profiles`; action owns its
-own `allow_other_sessions` and `allow_other_profiles`. An empty `{}` enables the P1 edit tool;
+another. Info owns `max_entries`, `scan_max_entries`, `response_max_bytes` and `allow_children`;
+action owns no reach key. Who may be reached is the target's `access` (§30.2, T-071); the former
+tool keys `allow_remote`, `remotes`, `allow_other_sessions` and `allow_other_profiles` are removed
+(load errors). An empty `{}` enables the P1 edit tool;
 it accepts **no settings keys**. `HidePaths` is an internal field, not a configurable
 `hide_paths` key. No remote-API setter was added: its summary formatter contains no paths.
 
@@ -1905,10 +1906,41 @@ miss with the same `unknown_profile`.
 
 ### 30.2 Local reach (stage A, built)
 
-- Listing a workspace in `G/global.json` is the only opt-in. A profile reaches any profile of any
-  listed workspace; the caller's own workspace must be listed too to cross (an unlisted start
-  directory takes its id from its own folder, which a cloned repository chooses). The consent of
-  the target (`workspace.json profile_message.accept_from`) no longer exists.
+- Listing a workspace in `G/global.json` makes it reachable at all; the caller's own workspace must
+  be listed too to cross (an unlisted start directory takes its id from its own folder, which a
+  cloned repository chooses). The consent of the target (`workspace.json
+  profile_message.accept_from`) no longer exists; T-071 replaced it by the target's `access` below.
+
+**Target `access` (T-071).** The target, not the tool, says who may reach it. One key, `access`,
+sits in `G/global.json`, `W/.jad/workspace.json`, a session file and a profile file:
+
+| Value | Who may reach the target |
+|---|---|
+| `none` | only the target itself |
+| `session` | the other profiles of the same session |
+| `workspace` | any session of the same workspace |
+| `local` (the default) | any listed workspace of this JAD process |
+| `open` | everyone, a remote caller (authenticated by `remote_api.tokens_file`) included |
+
+- *Precedence.* The nearest level wins: profile, then session, then workspace, then global, then
+  the default `local`. A profile's own access is always allowed (self-access); a caller outside the
+  boundary is refused whatever its tool config says.
+- *Who it governs.* Every tool that names another profile or session: `profile_message`,
+  `subagent` (a profile target), `profile_info`, `profile_action`, `transcript`, `transcripts` and
+  the sessions listing. The host enforces it, so no tool config can widen it.
+- *Hiding.* A refused profile or session is not suggested in a description, a candidate list or a
+  listing, and a profile or session out of reach is answered like one that does not exist, with no
+  path and no list of profiles. The refusal that is reported is `profile_denied` with `by`
+  `profile`, `session`, `workspace:<id>`, `global` or `default`, never a path.
+- *Not self-editable.* `access` is refused in a profile edit and by `profile_action`, like
+  `remote_keys`; `workspace.json` and `global.json` are read-only in every sandbox.
+- *Order.* `access` is judged first; the `profile_message.deny` and `allow_reset` rules (§30.3)
+  then apply on top and can only refuse more.
+- *Removed tool keys* (load errors naming the key and the replacement, never ignored):
+  `profile_message.{deny,remotes}` of a toolset, `subagent.remotes`,
+  `{profile_info,transcript,transcripts}.{allow_other_sessions,allow_other_profiles,allow_remote,remotes}`
+  and `profile_action.{allow_other_sessions,allow_other_profiles}`. `allow_children`, `allow_path`
+  and `allow_other_reasoning` stay as data-scope knobs of the tool, not reach policy.
 - v2 removed keys (load errors naming the key and the replacement, never ignored):
   `workspace.json profile_message.accept_from` and `tools.native.profile_message.sessions` of a
   toolset. v1 keeps `sessions` (its reach is unchanged).
@@ -1927,7 +1959,8 @@ miss with the same `unknown_profile`.
 
 ### 30.3 Policy: `deny` and the target's `allow_reset` (stage B, built)
 
-A call proceeds only if the address resolves, no applicable `deny` rule matches, a reset across
+A call proceeds only if the address resolves, the target's `access` (§30.2) admits the caller, no
+applicable `deny` rule matches, a reset across
 workspaces matches the target workspace's `allow_reset`, and the existing checks pass. There is no
 rule order and `allow_reset` cannot override a `deny`.
 
@@ -1987,9 +2020,9 @@ a session in the address: `remote:<binding>/<session>/<category>/<name>`.
 | key list | `remote_keys` in `workspace.json`, a session file or a profile file | key names; nearest level wins, `[]` is none, absent inherits |
 | token row | the server's `remote_api.tokens_file` | `workspace` (required), bare globs over `session/category/name` inside it, the existing `actions`, `max_hops`, `expires`, `revoked` |
 
-- *A key never grants reach.* A tool reaches a binding only if its own list names it
-  (`profile_message` `remotes`; `profile_info`, `transcript`, `transcripts` `remotes` and
-  `allow_remote`; `subagent` `remotes`) and the session has a key for it. A key works for the
+- *A key never grants reach.* An outbound call reaches a binding only if the session has a key for
+  it (`remote_keys`) and the binding's `remote.access` is `open` (the default; `none` closes the
+  binding on this server). No tool has a `remotes` list any more (T-071). A key works for the
   binding it names only, is read at each request (replace the file to rotate; delete it or revoke the
   row to revoke) and is never put in an error, a log, a description or a transcript.
 - *The server decides.* A row names one workspace and the server qualifies every route to it, so a
@@ -1997,6 +2030,11 @@ a session in the address: `remote:<binding>/<session>/<category>/<name>`.
   globs; a glob with a colon is a load error. Routes without a session argument (`/runs`,
   `result`, `stop`) are limited to the token that started the run. The `global.json` and target
   workspace `deny` rules without `from` apply to an incoming message; a reset cannot travel.
+- *Inbound needs `open`.* A token glob only narrows which targets a token may name; it composes with
+  the target's `access`. A remote caller reaches a profile only if its resolved `access` is `open`
+  (the default `local` fails closed). Profiles that are not `open` are left out of the remote
+  `Profiles` answer, and a session with none is `404 no_session`; messages, sub-agent starts
+  (resume included), `profile_info` and transcripts are refused the same way.
 - *A binding that points at this same server* is a remote message (credential, row and `max_hops`
   apply; the caller's `local:` rules and `allow_reset` do not). `jad check` warns of it; the loop
   it allows stops at `max_hops`.
