@@ -255,3 +255,24 @@ func TestGuardRefusalNeverReachesTheUpstream(t *testing.T) {
 		}
 	}
 }
+
+// A static response_format is merged into the translated text.format, so the guard
+// compares the merged result: repeating or adding nothing passes, changing, adding or
+// removing a key is refused.
+func TestStaticResponseFormatIsComparedAfterTheMerge(t *testing.T) {
+	withFormat := func(format string) string { return request(`,"text":{"format":` + format + `}`) }
+	strict := `{"type":"json_schema","name":"a","schema":{"type":"object"},"strict":true}`
+	plain := `{"type":"json_schema","name":"a","schema":{"type":"object"}}`
+	static := func(value string) string { return `{"extra_body":{"response_format":` + value + `}}` }
+	runGuardCases(t, []guardCase{
+		{"partial static type", "https://proxy.example/v1", static(`{"type":"json_schema"}`), withFormat(strict), ""},
+		{"partial static strict repeats", "https://proxy.example/v1", static(`{"json_schema":{"strict":true}}`), withFormat(strict), ""},
+		{"static adds strict", "https://proxy.example/v1", static(`{"json_schema":{"strict":true}}`), withFormat(plain), "text.format"},
+		{"static adds a vendor key", "https://proxy.example/v1", static(`{"vendor":1}`), withFormat(plain), "text.format"},
+		{"static removes strict", "https://proxy.example/v1", static(`{"json_schema":{"strict":null}}`), withFormat(strict), "text.format"},
+		{"static removes an unset key", "https://proxy.example/v1", static(`{"json_schema":{"description":null}}`), withFormat(plain), ""},
+		{"static null removes the format", "https://proxy.example/v1", static(`null`), withFormat(plain), "text.format"},
+		{"explicit text, static text with a null key", "https://proxy.example/v1", static(`{"type":"text","extra":null}`), withFormat(`{"type":"text"}`), ""},
+		{"explicit text, static adds a key", "https://proxy.example/v1", static(`{"type":"text","extra":1}`), withFormat(`{"type":"text"}`), "text.format"},
+	})
+}

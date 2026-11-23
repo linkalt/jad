@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"jad/backend-go/internal/extrabody"
 	"jad/backend-go/internal/promptcache"
 )
 
@@ -16,7 +17,8 @@ import (
 // wire body would silently drop or contradict what the Responses request asked for.
 // extra_body is merged last (translateRequest), so most checks compare the adapter's
 // value with the static extra_body value that would replace it:
-//   - every target: a static response_format that differs from an explicit text.format;
+//   - every target: a static response_format whose merge into the translated text.format
+//     (objects merge recursively, null removes a key) is not equal to that text.format;
 //   - DeepSeek's official API (IsDeepSeekOrigin): a user that is not a valid user_id or
 //     differs from a static user_id, json_schema, an explicit parallel_tool_calls with
 //     tools (whatever extra_body sets for that key), and a forced tool_choice while
@@ -27,7 +29,7 @@ import (
 // On DeepSeek the user goes out as user_id, so chat.User moves to chat.UserID.
 func checkEffectiveRequest(config *Config, chat *chatRequest, explicitFormat, deepSeek bool) *apiError {
 	extra := config.ExtraBody
-	if raw, ok := extra["response_format"]; ok && explicitFormat && !sameFormat(raw, chat.ResponseFormat) {
+	if raw, ok := extra["response_format"]; ok && explicitFormat && !mergedFormatMatches(raw, chat.ResponseFormat) {
 		return badRequest("text.format", "text.format conflicts with extra_body.response_format of the model file: drop one of them or make them equal")
 	}
 	if deepSeek {
@@ -39,6 +41,30 @@ func checkEffectiveRequest(config *Config, chat *chatRequest, explicitFormat, de
 		return checkOpenRouterReasoning(extra, chat)
 	}
 	return nil
+}
+
+// mergedFormatMatches reports whether the response_format that goes out, the static value
+// merged into the translated text.format the way translateRequest merges extra_body,
+// equals that text.format. A static value that only repeats, or adds nothing to, what the
+// request asked for passes; one that changes, adds or removes a key is a contradiction.
+// A static null removes the field, which matches only an explicit text (no response_format).
+func mergedFormatMatches(static json.RawMessage, dynamic map[string]any) bool {
+	var base json.RawMessage
+	if dynamic != nil {
+		encoded, err := json.Marshal(dynamic)
+		if err != nil {
+			return false
+		}
+		base = encoded
+	}
+	merged, keep, err := extrabody.MergeValue(base, static)
+	if err != nil {
+		return false
+	}
+	if !keep {
+		return dynamic == nil
+	}
+	return sameFormat(merged, dynamic)
 }
 
 // sameFormat reports whether a static response_format equals the translated text.format

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"jad/backend-go/internal/extrabody"
 )
 
 // responsesRequest holds the Responses request fields the adapter translates. Fields
@@ -147,14 +149,7 @@ func translateRequest(config *Config, body []byte) ([]byte, string, *apiError) {
 		return nil, "", &apiError{Status: 500, Type: "api_error", Code: "encode_failed", Message: err.Error()}
 	}
 	if len(config.ExtraBody) > 0 {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(payload, &fields); err != nil {
-			return nil, "", &apiError{Status: 500, Type: "api_error", Code: "encode_failed", Message: err.Error()}
-		}
-		for name, value := range config.ExtraBody {
-			fields[name] = value
-		}
-		if payload, err = json.Marshal(fields); err != nil {
+		if payload, err = extrabody.MergeJSON(payload, config.ExtraBody); err != nil {
 			return nil, "", &apiError{Status: 500, Type: "api_error", Code: "encode_failed", Message: err.Error()}
 		}
 	}

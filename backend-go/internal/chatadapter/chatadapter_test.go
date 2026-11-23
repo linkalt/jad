@@ -572,3 +572,21 @@ func TestDeepSeekOriginDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestExtraBodyMergesObjectsRecursivelyAndNullRemoves(t *testing.T) {
+	config := mustConfig(t, `{"extra_body":{"response_format":{"json_schema":{"name":"n","description":null,"schema":{"type":"object"}}},"reasoning_effort":null,"gone":null,"nested":{"x":{"y":null,"z":1}}}}`, "https://proxy.example/v1")
+	got := translate(t, config, `{"model":"m","stream":true,"input":"hi","reasoning":{"effort":"high"},
+		"text":{"format":{"type":"json_schema","name":"n","schema":{"type":"object"}}}}`)
+	if _, present := got["reasoning_effort"]; present {
+		t.Errorf("reasoning_effort null did not remove the field: %v", got)
+	}
+	if _, present := got["gone"]; present {
+		t.Errorf("gone present: %v", got)
+	}
+	if want := `{"json_schema":{"name":"n","schema":{"type":"object"}},"type":"json_schema"}`; compact(t, got["response_format"]) != want {
+		t.Errorf("response_format = %s, want %s", compact(t, got["response_format"]), want)
+	}
+	if compact(t, got["nested"]) != `{"x":{"z":1}}` {
+		t.Errorf("nested = %s", compact(t, got["nested"]))
+	}
+}
