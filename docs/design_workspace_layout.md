@@ -1691,7 +1691,7 @@ the same way.
   several workspaces every remote transcript read failed as "session not found". The reader now
   resolves with `sessionfs.Resolve` (any workspace, token globs decide), recognised by its whole
   owner key, which no session's key equals (a profile id has a slash).
-- Token globs (`profiles`, `agents`) are matched over `<session>/<category>/<name>` with the
+- Token globs (`profiles`; the per-agent `agents` policy was removed in T-081) are matched over `<session>/<category>/<name>` with the
   session as written. A qualified session contains a colon, which `*` would match: a glob written
   for bare ids (`s*/dev/*`, `*1/dev/*`) would have started to reach `staging:x`. So a qualified
   session is matched only by a glob whose session part is `*` or has a colon of its own

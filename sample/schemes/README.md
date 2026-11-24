@@ -26,6 +26,7 @@ and the catalog editor in `frontend_new` loads every `*.json` below this folder.
 | | `mcp-server.schema.json` | An MCP server entry |
 | | `plugin.schema.json` | A plugin's `plugin.json` |
 | `remotes/` | `remote.schema.json` | A remote entry, `<remotes folder>/<name>.json` |
+| `remotes/` | `tokens.schema.json` | The remote API token table, `server.remote_api.tokens_file` |
 | | `remote-key.schema.json` | A remote key, `G/auth/keys/<key>.json` |
 | `sandbox/` | `sandbox.schema.json` | A sandbox template, `<catalogs.sandbox>/<name>.json` |
 | `eval/` | `eval-suite.schema.json` | A `jad eval` suite |

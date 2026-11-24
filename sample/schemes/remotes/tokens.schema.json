@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tokens.schema.json",
+  "title": "JAD remote API token table",
+  "description": "The token table of the remote API (server.remote_api.tokens_file): the credentials other JAD servers and clients use against /api/remote/v1. The file must be mode 0600 (a file open to group or others is refused and the server does not start), at most 1 MiB. It is re-read when its content or mode changes, checked at most every 250 ms, so a revoked flag, a removed row or a new expiry applies to the next request; if the file becomes unreadable or invalid after it loaded, every request gets 503 until it is fixed. Only the SHA-256 of a token is stored, never the token. Every row names the one workspace it reaches (a token for two workspaces is two rows) and its profile globs are over session/category/profile INSIDE that workspace. Subagent access follows the row's \"profiles\" (the profile the subagent runs with must match a glob) and the \"subagent\" action; there is no per-agent policy (the retired \"agents\" key is refused at load). Unknown keys, a duplicate id or sha256 and an unknown action are errors, so a typo never widens a grant. The remote key a client uses for such a token is described in remote-key.schema.json.",
+  "type": "object",
+  "properties": {
+    "schema_version": { "const": 1 },
+    "tokens": {
+      "type": "array",
+      "description": "The token rows. ids and sha256 values must be unique across rows.",
+      "items": { "$ref": "#/$defs/token" }
+    }
+  },
+  "required": ["tokens"],
+  "additionalProperties": false,
+  "$defs": {
+    "token": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", "description": "Name of the token in logs and denials (never the token itself). Unique in the table." },
+        "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$", "description": "The 64 hex digits of the SHA-256 of the bearer token (upper case is accepted and lower-cased). Unique in the table." },
+        "workspace": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "description": "The id of the one workspace this token reaches. A request is limited to it, so a row cannot reach another workspace even for a session id both hold." },
+        "expires": { "type": "string", "format": "date-time", "description": "RFC 3339 time after which the token is refused. Empty or absent: no expiry." },
+        "revoked": { "type": "boolean", "default": false, "description": "true refuses the token at the next check without removing the row." },
+        "profiles": {
+          "type": "array",
+          "description": "Globs over session/category/profile inside the row's workspace ('*' does not cross '/'; [classes] and ':' are refused, so there is no <workspace>: part). They decide which profiles the token reaches for messages, subagents, profile info and transcripts. Empty or absent: the token reaches nothing.",
+          "items": { "type": "string", "pattern": "^[^\\[:]*[^\\[:\\s][^\\[:]*$" }
+        },
+        "actions": {
+          "type": "array",
+          "description": "What the token may do: message (start a run on a profile), subagent (start a subagent with a profile), status (poll a run), stop (stop a run), transcripts (read transcripts), profile (ask for a profile's info). Empty or absent: nothing.",
+          "items": { "enum": ["message", "subagent", "status", "stop", "transcripts", "profile"] }
+        },
+        "max_hops": { "type": "integer", "minimum": 0, "description": "Lowers the server's hop limit for this token; 0 keeps the server's." }
+      },
+      "required": ["id", "sha256", "workspace"],
+      "additionalProperties": false
+    }
+  }
+}

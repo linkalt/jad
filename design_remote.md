@@ -81,7 +81,6 @@ Server config gets `server.remote_api`: `enabled` (default false), the routes on
 "tokens": [
  { "id": "build-box", "hash_sha256": "…", "expires": "2026-12-31T00:00:00Z",
    "profiles": ["main/worker/coder"],      // session/category/name globs
-   "agents":   ["worker/*"],
    "actions":  ["message","subagent","status","stop","transcripts"],
    "max_hops": 3, "revoked": false } ]
 ```
@@ -94,7 +93,7 @@ Only a hash of the token is stored; reload on file change revokes immediately; e
 | `GET /runs/{id}?wait_ms=&text_max_bytes=` -> {state, final text, cut, failure, started}; the text is cut to the server's `result_max_bytes` and to `text_max_bytes` when the caller sends it (the hub sends what its `max_response_bytes` takes after JSON escaping, so a poll is never too large), and `cut` says it was cut | status |
 | `GET /runs/{id}/result?offset=&limit=` -> the run's whole final text as plain bytes (a part of at most `limit` bytes from `offset`, default `result_max_bytes`; header `X-Result-Bytes` is the whole size; 409 `not_finished` while the run goes). The hub reads it in parts of `max_response_bytes` into the async result file behind `ref` when the view was cut; the text of a run is not bounded by `result_max_bytes` here | status |
 | `POST /runs/{id}/stop` | stop |
-| `GET /transcripts?...` / `GET /transcript?...` -> rendered text (profiles by the token's `profiles` globs; sub-agent runs also by its `agents` globs, a run of an agent outside them answers like one that does not exist) | transcripts |
+| `GET /transcripts?...` / `GET /transcript?...` -> rendered text (profiles by the token's `profiles` globs; a sub-agent run by the profile it ran with, a run outside the globs answers like one that does not exist) | transcripts |
 | `GET /profiles?session=` | any |
 
 Run ids are scoped to the token (a token sees only runs it started). **Idempotency:** `request_id` (client UUID) is stored with the run; a repeat returns the same run id instead of a second message. Loop guard: client sends `Jad-Hops: n+1` and the chain; remote rejects when `hops > min(token.max_hops, server limit)` with 508-style error `remote_hop_limit`, and the existing `max_chain` check runs with the received chain.
