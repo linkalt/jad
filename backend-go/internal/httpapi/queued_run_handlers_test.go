@@ -31,8 +31,6 @@ func TestHandlersRefuseAtOnceWhileARunIsActiveAndAStartIsQueued(t *testing.T) {
 	}{
 		{"front compact", "/api/sessions/s/front-compact?profile=dev", `{"message_id":"session-user-o1"}`, "cannot front compact a profile while a run is active",
 			func(f *queuedRunFixture, _ *checkpointMutation) bool { return f.mutation.frontCompacted }},
-		{"state context", "/api/sessions/s/statecontext?profile=dev", `{"prompt":"p"}`, "cannot write state context while a run is active",
-			func(f *queuedRunFixture, _ *checkpointMutation) bool { return f.mutation.statePrompt != "" }},
 		{"checkpoint restore", "/api/sessions/s/checkpoints/c1/restore?profile=dev", `{"mode":"safe"}`, "cannot restore a checkpoint while a run is active",
 			func(_ *queuedRunFixture, restore *checkpointMutation) bool { return restore.restored }},
 	}

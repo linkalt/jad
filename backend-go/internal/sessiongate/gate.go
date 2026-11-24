@@ -1,7 +1,7 @@
 // Package sessiongate holds the per-session gate that serializes a mutation of a profile's
-// transcript (compaction, reset, checkpoint restore, state context) against the runs that
-// start on it, and the in-process lock of one session. The HTTP handler and the native tools
-// share one Gate, so a refusal is the same whichever path asks.
+// transcript (compaction, reset, checkpoint restore) against the runs that start on it,
+// and the in-process lock of one session. The HTTP handler and the native tools share one
+// Gate, so a refusal is the same whichever path asks.
 package sessiongate
 
 import "sync"

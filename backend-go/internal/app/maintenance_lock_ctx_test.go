@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"jad/backend-go/internal/httpapi"
-	"jad/backend-go/internal/sessionfs"
 )
 
 func TestMaintenanceWaitsOnTheRunLockEndWithTheContextError(t *testing.T) {
@@ -16,10 +15,6 @@ func TestMaintenanceWaitsOnTheRunLockEndWithTheContextError(t *testing.T) {
 	bound := boundRunnerOf(t, f, "review/reviewer")
 	mutation := boundMutation{shared: bound.shared, config: bound.config}
 	mutation.config.FrontCompactionConfig.Enabled = true
-	mutation.config.StateContext = sessionfs.StateContextSettings{
-		Enabled:  true,
-		Triggers: map[string]sessionfs.StateContextTrigger{sessionfs.StateContextTriggerUser: {MaxPromptBytes: 64}},
-	}
 
 	cases := []struct {
 		name string
@@ -28,7 +23,6 @@ func TestMaintenanceWaitsOnTheRunLockEndWithTheContextError(t *testing.T) {
 		{"Compact", func(ctx context.Context) error { _, err := mutation.Compact(ctx); return err }},
 		{"Reset", func(ctx context.Context) error { return mutation.Reset(ctx) }},
 		{"FrontCompact", func(ctx context.Context) error { _, err := mutation.FrontCompact(ctx, "m1"); return err }},
-		{"StateContext", func(ctx context.Context) error { _, err := mutation.StateContext(ctx, "hi", true); return err }},
 		{"RestoreCheckpoint", func(ctx context.Context) error {
 			_, err := mutation.RestoreCheckpoint(ctx, "c1", httpapi.CheckpointRestoreRequest{DryRun: true})
 			return err

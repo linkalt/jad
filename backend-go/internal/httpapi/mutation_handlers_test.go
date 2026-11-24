@@ -47,8 +47,6 @@ type fakeMutation struct {
 	reset          bool
 	frontCompacted bool
 	frontMessageID string
-	statePrompt    string
-	statePreview   bool
 }
 
 func (m *fakeMutation) Compact(context.Context) (CompactionResponse, error) {
@@ -65,12 +63,6 @@ func (m *fakeMutation) FrontCompact(_ context.Context, messageID string) (FrontC
 	m.frontCompacted = true
 	m.frontMessageID = messageID
 	return FrontCompactionResponse{DeleteMode: "recoverable", ArchiveName: "messages-test.jsonl"}, nil
-}
-
-func (m *fakeMutation) StateContext(_ context.Context, prompt string, preview bool) (StateContextResponse, error) {
-	m.statePrompt = prompt
-	m.statePreview = preview
-	return StateContextResponse{Written: !preview, Preview: preview, Role: "developer", Text: "block:" + prompt, Bytes: len(prompt)}, nil
 }
 
 func TestCompactAndResetRoutesUseResolvedProfileAndFrontendPayloads(t *testing.T) {
@@ -128,7 +120,9 @@ func TestCompactAndResetRoutesUseResolvedProfileAndFrontendPayloads(t *testing.T
 	}
 }
 
-func TestStateContextRoutePassesPromptAndPreviewAndIsRefusedDuringARun(t *testing.T) {
+// The retired statecontext route is an unknown route: it answers like any other unknown
+// session path and resolves or mutates nothing, while compact on the same session works.
+func TestRetiredStateContextRouteIsAnUnknownRoute(t *testing.T) {
 	mutation := &fakeMutation{}
 	resolver := &fakeMaintenanceResolver{
 		fakeResolver: &fakeResolver{resolved: ResolvedSession{Reference: "canonical", Profile: "dev"}},
@@ -136,27 +130,28 @@ func TestStateContextRoutePassesPromptAndPreviewAndIsRefusedDuringARun(t *testin
 	}
 	handler := testHandler(t, resolver, Config{APIToken: testAPIToken, MaxBodyBytes: 4096, SSEMaxBufferedBytes: 4096, RunStateRetention: time.Minute})
 	defer handler.Close()
-	post := func(body string) *httptest.ResponseRecorder {
-		request := httptest.NewRequest(http.MethodPost, "/api/sessions/session-1/statecontext?profile=dev", strings.NewReader(body))
+	post := func(path, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		request.Header.Set("Authorization", "Bearer "+testAPIToken)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
 		return response
 	}
-	response := post(`{"prompt":"hello","preview":true}`)
-	if response.Code != http.StatusOK || mutation.statePrompt != "hello" || !mutation.statePreview || !strings.Contains(response.Body.String(), `"statecontext"`) {
-		t.Fatalf("preview = %d %s prompt=%q preview=%t", response.Code, response.Body.String(), mutation.statePrompt, mutation.statePreview)
+	unknown := post("/api/sessions/session-1/no-such-route?profile=dev", `{"prompt":"p"}`)
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("unknown route status = %d %s, want 404", unknown.Code, unknown.Body.String())
 	}
-	if response := post(`{"prompt":1}`); response.Code != http.StatusBadRequest {
-		t.Fatalf("non-string prompt status = %d, want 400", response.Code)
+	retired := post("/api/sessions/session-1/statecontext?profile=dev", `{"prompt":"p","preview":true}`)
+	if retired.Code != unknown.Code || retired.Body.String() != unknown.Body.String() {
+		t.Fatalf("retired route = %d %s, want the unknown-route answer %d %s", retired.Code, retired.Body.String(), unknown.Code, unknown.Body.String())
 	}
-	if response := post(`{"preview":"yes"}`); response.Code != http.StatusBadRequest {
-		t.Fatalf("non-boolean preview status = %d, want 400", response.Code)
+	if len(resolver.calls) != 0 || mutation.compacted || mutation.reset || mutation.frontCompacted {
+		t.Fatalf("retired route resolved or mutated: calls=%v mutation=%+v", resolver.calls, *mutation)
 	}
-	if _, err := handler.runs.begin("canonical\x00dev", "web-active"); err != nil {
-		t.Fatal(err)
+	if control := post("/api/sessions/session-1/compact?profile=dev", `{}`); control.Code != http.StatusOK || !mutation.compacted {
+		t.Fatalf("compact control = %d %s compacted=%t", control.Code, control.Body.String(), mutation.compacted)
 	}
-	if response := post(`{}`); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "while a run is active") {
-		t.Fatalf("during a run = %d %s, want 409", response.Code, response.Body.String())
+	if len(resolver.calls) != 1 || resolver.calls[0] != [2]string{"session-1", "dev"} {
+		t.Fatalf("maintenance resolution calls = %#v", resolver.calls)
 	}
 }

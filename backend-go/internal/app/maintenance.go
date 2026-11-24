@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/httpapi"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools/native"
@@ -40,30 +39,20 @@ func (r *Resolver) ResolveMaintenance(ctx context.Context, reference, profile st
 		return httpapi.ResolvedMutation{}, err
 	}
 	release()
-	taskStore := r.sharedTaskStore(config)
-	recordsStore := r.sharedRecordsStore(config)
 	return httpapi.ResolvedMutation{
 		Reference: location.Reference,
 		Profile:   config.Profile,
 		Session: boundMutation{
-			resolver: r, shared: shared, config: config, taskStore: taskStore, recordsStore: recordsStore,
-			asyncManager: r.sessionAsyncManager(config), subagentManager: r.sharedSubagentManager(config), owner: sessionKey(location.Reference, config.Profile),
-			reference: location.Reference, logger: r.logger,
+			resolver: r, shared: shared, config: config, reference: location.Reference, logger: r.logger,
 		},
 	}, nil
 }
 
 type boundMutation struct {
 	// resolver hands out the cached store for each operation; see hold.
-	resolver        *Resolver
-	shared          *sharedSession
-	config          sessionfs.SessionConfig
-	taskStore       *native.TaskStore
-	recordsStore    *native.RecordsStore
-	subagentManager *native.SubagentManager
-	asyncManager    *asyncmgr.Manager
-	// owner is the session key of the sub-agent runs this session started.
-	owner     string
+	resolver  *Resolver
+	shared    *sharedSession
+	config    sessionfs.SessionConfig
 	reference string
 	logger    *slog.Logger
 }
@@ -126,20 +115,6 @@ func (m boundMutation) Compact(ctx context.Context) (httpapi.CompactionResponse,
 	})
 	if err != nil {
 		return result, fmt.Errorf("compact session transcript: %w", err)
-	}
-	if compacted.Compacted {
-		snapshot, include, err := collectStateContextSnapshot(m.config, stateContextSources{
-			task: m.taskStore, records: m.recordsStore,
-			subagent: m.subagentManager, owner: m.owner, async: m.asyncManager,
-		}, "compaction")
-		if err != nil {
-			return result, fmt.Errorf("collect state context after compaction: %w", err)
-		}
-		if include {
-			if _, err := m.shared.store.AppendStateContext(snapshot, m.config.StateContext.Role); err != nil {
-				return result, fmt.Errorf("persist state context after compaction: %w", err)
-			}
-		}
 	}
 	index, err := scanTranscriptIndex(m.shared, m.config)
 	if err != nil {

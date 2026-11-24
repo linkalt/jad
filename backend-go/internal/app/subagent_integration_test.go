@@ -1459,61 +1459,6 @@ func TestResettingTheSessionCancelsAChildHandedOffInAnEarlierRun(t *testing.T) {
 	f.expectChildCancelled(t, "the session was reset")
 }
 
-func TestSubagentRunsAreListedInTheStateContextAfterACompaction(t *testing.T) {
-	f := newSubagentFixture(t, map[string]any{"model": "child.json", "description": "Finds facts."})
-	settingPath := f.sessionFile
-	var session map[string]any
-	data, err := os.ReadFile(settingPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &session); err != nil {
-		t.Fatal(err)
-	}
-	setting := session["settings"].(map[string]any)
-	setting["compaction"] = map[string]any{"keepbatch": map[string]any{"turn": map[string]any{"type": "assistant_final", "keep": 1}}}
-	setting["statecontext"] = map[string]any{"enabled": true, "role": "developer", "triggers": map[string]any{"compaction": map[string]any{"tools": []string{"subagent"}, "max_bytes": 8192}}}
-	rewritten, _ := json.Marshal(session)
-	writeFile(t, settingPath, rewritten)
-	old := strings.Join([]string{
-		`{"type":"message","role":"user","content":[{"type":"input_text","text":"old context"}]}`,
-		`{"type":"response.completed","response":{"id":"resp_old","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"old answer"}]}]}}`,
-	}, "\n") + "\n"
-	writeFile(t, filepath.Join(f.stateDir, "messages.jsonl"), []byte(old))
-
-	id := handoffAndLeaveRunning(t, f)
-	if body := f.post(t, "/compact"); !strings.Contains(body, `"compacted":true`) {
-		t.Fatalf("compact answered %s", body)
-	}
-
-	location, err := sessionfs.Resolve(f.config.Roots, "demo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sessionConfig, err := sessionfs.LoadSessionConfig(location, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(sessionConfig.StoragePaths.StateContext)
-	if err != nil {
-		t.Fatalf("no state context snapshot after the compaction: %v", err)
-	}
-	var snapshot struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{`"subagent"`, id, `"state": "running"`, `"agent": "explore"`, `"task": "find the answer"`} {
-		if !strings.Contains(snapshot.Text, want) {
-			t.Errorf("the snapshot lacks %s:\n%s", want, snapshot.Text)
-		}
-	}
-	if strings.Contains(snapshot.Text, "the answer is 42") {
-		t.Errorf("an answer was copied into the snapshot:\n%s", snapshot.Text)
-	}
-}
-
 func TestSubagentTimeoutReachesTheParentWithPartialWorkAndTheTranscript(t *testing.T) {
 	f := newSubagentFixture(t, map[string]any{"model": "child.json", "timeout_ms": 1500})
 	f.provider.childPartial = true

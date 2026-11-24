@@ -81,7 +81,6 @@ func TestMaintenanceClearsItsMutationGateBeforeReleasingTheProcessLock(t *testin
 		body string
 	}{
 		{"front compact", "/api/sessions/session-1/front-compact?profile=dev", `{"message_id":"session-user-o0"}`},
-		{"state context", "/api/sessions/session-1/statecontext?profile=dev", `{"prompt":"p"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

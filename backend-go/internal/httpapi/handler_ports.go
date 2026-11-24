@@ -218,23 +218,10 @@ type FrontCompactionResponse struct {
 	ArchiveName string `json:"archive_name,omitempty"`
 }
 
-// StateContextResponse reports the block the user trigger wrote, or would write when
-// the request was a preview. Written is false when there was nothing to write.
-type StateContextResponse struct {
-	Written bool   `json:"written"`
-	Preview bool   `json:"preview,omitempty"`
-	Role    string `json:"role,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Bytes   int    `json:"bytes,omitempty"`
-}
-
 type SessionMutation interface {
 	Compact(context.Context) (CompactionResponse, error)
 	Reset(context.Context) error
 	FrontCompact(context.Context, string) (FrontCompactionResponse, error)
-	// StateContext fires the user trigger with the prompt the user typed; with preview
-	// it renders the block without storing it.
-	StateContext(ctx context.Context, prompt string, preview bool) (StateContextResponse, error)
 }
 
 type ResolvedMutation struct {

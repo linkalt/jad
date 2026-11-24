@@ -420,8 +420,6 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 		h.handleSessionFork(w, r, reference, profile)
 	case r.Method == http.MethodPost && len(segments) == 4 && segments[3] == "front-compact":
 		h.handleSessionFrontCompact(w, r, reference, profile)
-	case r.Method == http.MethodPost && len(segments) == 4 && segments[3] == "statecontext":
-		h.handleSessionStateContext(w, r, reference, profile)
 	case r.Method == http.MethodGet && len(segments) == 4 && segments[3] == "checkpoints":
 		h.handleCheckpointList(w, r, reference, profile)
 	case r.Method == http.MethodPost && len(segments) == 6 && segments[3] == "checkpoints" && segments[5] == "restore":
@@ -530,10 +528,10 @@ func (h *Handler) handleRunStart(w http.ResponseWriter, r *http.Request, referen
 	}
 
 	// The transcript lock is only tried while the session lock is held. When another run
-	// holds it, the wait happens outside the session lock, so settings, state context and
-	// the other profile's start are not blocked behind a queued start. Taking the lock and
+	// holds it, the wait happens outside the session lock, so settings and the other
+	// profile's start are not blocked behind a queued start. Taking the lock and
 	// registering the run stay in one session-lock section: that is what lets reset, front
-	// compact, state context and checkpoint restore trust runIsActive.
+	// compact and checkpoint restore trust runIsActive.
 	started, err := h.acquireRun(r.Context(), reference, profile, body.Model, "", "")
 	if err != nil {
 		writeJSONError(w, err)
