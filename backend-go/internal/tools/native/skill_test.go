@@ -395,3 +395,72 @@ func TestWorkspaceSkillToolRefusesANameInBothLibraries(t *testing.T) {
 		t.Fatalf("list:\n%s", output)
 	}
 }
+
+func TestSkillToolListFilter(t *testing.T) {
+	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
+	addSkill(t, f.first, "alpha-search", "Search the   Web.", "Body mentions zebra.")
+	addSkill(t, f.first, "alpha-write", "Write things.", "Body.")
+	addSkill(t, f.first, "beta", "Search notes.", "Body.")
+	all := f.run(t, `{}`)
+	cases := []struct {
+		name, args, want string
+	}{
+		{"empty equals omitted", `{"filter":[]}`, skillBody(all)},
+		{"plain case-insensitive", `{"filter":["ALPHA"]}`, "alpha-search: Search the Web.\nalpha-write: Write things."},
+		{"description match", `{"filter":["notes"]}`, "beta: Search notes."},
+		{"trimmed", `{"filter":["  notes\t"]}`, "beta: Search notes."},
+		{"anchored star", `{"filter":["alpha*"]}`, "alpha-search: Search the Web.\nalpha-write: Write things."},
+		{"star unanchored fails", `{"filter":["lpha*"]}`, ""},
+		{"question one rune", `{"filter":["bet?"]}`, "beta: Search notes."},
+		{"question too short", `{"filter":["bet??"]}`, ""},
+		{"AND on same skill", `{"filter":["alpha","web"]}`, "alpha-search: Search the Web."},
+		{"AND not across skills", `{"filter":["write","notes"]}`, ""},
+		{"one-line description", `{"filter":["the web"]}`, "alpha-search: Search the Web."},
+		{"body only is no match", `{"filter":["zebra"]}`, ""},
+		{"blank name lists", `{"name":"  ","filter":["beta"]}`, "beta: Search notes."},
+	}
+	for _, tc := range cases {
+		output := f.run(t, tc.args)
+		if tc.want == "" {
+			if output != "{}\n" {
+				t.Errorf("%s: output = %q", tc.name, output)
+			}
+			continue
+		}
+		if skillBody(output) != tc.want || len(skillHead(t, output)) != 0 {
+			t.Errorf("%s: output = %q, want body %q", tc.name, output, tc.want)
+		}
+	}
+}
+
+func TestSkillToolFilterRefusals(t *testing.T) {
+	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
+	addSkill(t, f.first, "alpha", "Alpha.", "Body.")
+	for _, args := range []string{`{"name":"alpha","filter":["a"]}`, `{"name":"alpha","filter":[]}`} {
+		output := f.run(t, args)
+		if !strings.Contains(output, "invalid_input") || !strings.Contains(output, "omit name to list") || !strings.Contains(output, "omit filter to load") || strings.Contains(output, "Body.") {
+			t.Errorf("%s: %s", args, output)
+		}
+	}
+	for _, args := range []string{`{"filter":[""]}`, `{"filter":["a"," \t"]}`} {
+		output := f.run(t, args)
+		if !strings.Contains(output, "invalid_input") || !strings.Contains(output, "must not be blank") || strings.Contains(output, "alpha:") {
+			t.Errorf("%s: %s", args, output)
+		}
+	}
+}
+
+func TestSkillToolFilterRunsBeforeTheByteCut(t *testing.T) {
+	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 60})
+	for _, name := range []string{"aa", "bb", "cc", "dd"} {
+		addSkill(t, f.first, name, "Padding padding padding.", "Body.")
+	}
+	addSkill(t, f.first, "zz-target", "Late.", "Body.")
+	if output := f.run(t, `{}`); strings.Contains(output, "zz-target") {
+		t.Fatalf("setup: unfiltered list should hide the late skill: %s", output)
+	}
+	output := f.run(t, `{"filter":["target"]}`)
+	if skillBody(output) != "zz-target: Late." || len(skillHead(t, output)) != 0 {
+		t.Fatalf("filtered output = %q", output)
+	}
+}
