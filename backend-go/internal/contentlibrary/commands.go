@@ -21,7 +21,7 @@ import (
 // quoted run is one word). A text with neither gets the arguments on a new paragraph.
 
 // reservedCommandWords are the built-in commands; a command file cannot take their word.
-var reservedCommandWords = []string{"compact", "state", "reset", "plan"}
+var reservedCommandWords = []string{"compact", "reset", "plan"}
 
 // reservedCommandPrefixes are the kinds of the other "/" words (/prompt:<name>, ...); a
 // command whose first part is one of them would read as that kind, so it is skipped.

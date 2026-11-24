@@ -15,6 +15,7 @@ func TestCommandWord(t *testing.T) {
 		"git/Commit All.md":  "git:commit-all",
 		"Deploy/Prod/Now.MD": "deploy:prod:now",
 		"compact.md":         "",
+		"state.md":           "state",
 		"plan.md":            "",
 		"prompt/x.md":        "",
 		"mcp/server/x.md":    "",
@@ -69,6 +70,7 @@ func TestLibraryListsCommandsFromEachFolderInOrder(t *testing.T) {
 	writeLibraryTestFile(t, filepath.Join(root, "second/review.md"), "Hidden by the first folder.\n")
 	writeLibraryTestFile(t, filepath.Join(root, "second/deploy.md"), "Deploy to $1.\n")
 	writeLibraryTestFile(t, filepath.Join(root, "second/reset.md"), "A built-in's word.\n")
+	writeLibraryTestFile(t, filepath.Join(root, "second/state.md"), "No built-in owns this word any more.\n")
 	writeLibraryTestFile(t, filepath.Join(root, "second/prompt/x.md"), "Another kind's word.\n")
 	writeLibraryTestFile(t, filepath.Join(root, "second/empty.md"), "---\ndescription: nothing\n---\n")
 
@@ -81,7 +83,7 @@ func TestLibraryListsCommandsFromEachFolderInOrder(t *testing.T) {
 	for _, command := range catalog.Commands {
 		words = append(words, command.Command)
 	}
-	if strings.Join(words, ",") != "deploy,git:commit,review" {
+	if strings.Join(words, ",") != "deploy,git:commit,review,state" {
 		t.Fatalf("commands = %v", words)
 	}
 	review := catalog.Commands[2]
@@ -90,6 +92,9 @@ func TestLibraryListsCommandsFromEachFolderInOrder(t *testing.T) {
 	}
 	if commit := catalog.Commands[1]; commit.Name != "Commit" || commit.TakesArguments || commit.Source != "git/commit.md" {
 		t.Fatalf("commit = %+v", commit)
+	}
+	if state := catalog.Commands[3]; state.Command != "state" || state.Source != "state.md" || state.TakesArguments {
+		t.Fatalf("state = %+v", state)
 	}
 	if len(catalog.Prompts) != 0 {
 		t.Fatalf("a command was listed as a prompt: %+v", catalog.Prompts)
