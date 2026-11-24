@@ -138,7 +138,7 @@ Single `task_not_found`:
 - **Apply.** Add `TaskStore.Apply(ops, policy)`. It takes the lock, loads once, runs each op against the in-memory document (reusing the `Create`, `Update` and `Delete` closure bodies), and writes once. An op error aborts before `write`. `Create`, `Update` and `Delete` become thin wrappers over it.
 - **No-op writes.** `mutate` takes a "no change" sentinel, so a miss or a `done` on an already-done task writes nothing and leaves `updated_at` alone.
 - **List.** `TaskListFilter` gains `Offset` and `Query`. `TaskListResult` gains `Total`. Filter and sort first, then clone only the returned page.
-- **Query matching.** `Query` matches every lowercased word as a substring of the title, a tag or a document path, the same rule as `recordsContainsTerms` (records_search.go).
+- **Query matching.** `Query` matches every lowercased word as a substring of the title, a tag or a document path, the same word-matching rule the records tool applied before its search was retired; `taskContainsTerms` (task_store.go) applies it, splitting words with `recordsSearchTerms`.
 - **Lock.** `sessionlock.Acquire(ctx, PathFor(tasks.json))` wraps `mutate`, `Get` and `List`. The `sync.Mutex` stays in front of it.
 - **Write.** Add `f.Sync()` before the rename. This is optional and cheap.
 

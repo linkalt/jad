@@ -1634,7 +1634,7 @@
                       "type": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
                       "filter": {"type": "object", "default": {}},
                       "limit": {"type": "integer", "minimum": 1, "default": 10},
-                      "group_by": {"type": "string", "description": "Dot-separated field path. Replaces the records with a count per value at that path; each group carries the filter of a records list call that fetches it. The scan is bounded by max_scan_records and max_scan_bytes, and at_least reports a truncated scan. Cannot be combined with limit, and the path cannot also be a filter key."}
+                      "group_by": {"type": "string", "description": "Dot-separated field path. Replaces the records with a count per value at that path; each group carries the selector filter plus the group value, describing which stored records the group counts (not arguments to send to the records tool). The scan is bounded by max_scan_records and max_scan_bytes, and at_least reports a truncated scan. Cannot be combined with limit, and the path cannot also be a filter key."}
                     },
                     "additionalProperties": false
                   },
@@ -1698,6 +1698,7 @@
                 },
                 "max_filter_fields": {
                   "type": "integer",
+                  "description": "Most filter patterns in one records tool call, and most keys in a statecontext selector filter or exclude_any clause.",
                   "minimum": 1,
                   "default": 8
                 },
@@ -1729,7 +1730,7 @@
                 },
                 "max_query_bytes": {
                   "type": "integer",
-                  "description": "Largest search query, in bytes, the records tool's search operation accepts.",
+                  "description": "Largest total size, in bytes, of the filter patterns in one records tool call.",
                   "minimum": 1,
                   "maximum": 65536,
                   "default": 1024

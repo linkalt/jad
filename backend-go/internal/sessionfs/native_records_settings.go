@@ -79,7 +79,9 @@ type NativeRecordsSettings struct {
 	MaxCursors        int64
 	CursorTTLMS       int64
 	MaxCursorBytes    int64
-	// MaxQueryBytes bounds the text of a search query.
+	// MaxQueryBytes bounds the total bytes of the raw filter patterns of one records
+	// tool call. MaxFilterFields bounds their count on that route; state-context
+	// selectors are exact object filters with their own field and depth guards.
 	MaxQueryBytes int64
 	AllowedTypes  []string
 }

@@ -517,7 +517,7 @@ func listTaskDocument(document *taskDocument, filter TaskListFilter) TaskListRes
 }
 
 // taskContainsTerms reports whether every term is a case-insensitive substring of the
-// title, a tag or a document path, the rule recordsContainsTerms applies to records.
+// title, a tag or a document path, the rule the task query uses on its own.
 func taskContainsTerms(task *TaskRecord, terms []string) bool {
 	if len(terms) == 0 {
 		return true

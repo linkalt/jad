@@ -113,7 +113,7 @@ Each agent rewrites only its own sections. Others add an `unknown` instead of ed
 Note: no tool or setting named `codemem` exists in the repo today. `native.memory` is defined in `sample/tools/native/memory.json` and `backend-go/internal/sessionfs/native_memory_settings.go`. `codemem` would be a new profile or toolset alias for it, or a rename. Confirm which.
 
 How the design maps onto it:
-- It stores bounded JSON-object records with `create`, `get`, `list`, `search`, `update` and `delete`, and returns an ETag. `if_match` gives safe concurrent updates.
+- It stores bounded JSON-object records with `create`, `get`, `list`, `update` and `delete` (`list` takes an optional array of patterns that must all match a key or value, and continues with `next` unchanged; there is no `search`), and returns an ETag. `if_match` gives safe concurrent updates.
 - Record type `codemem`. One record per `(task, section)`, with data `{task, section, owner, rev, text}`. `text` uses the line format from section 5. Agents load a task by `list` with `filter {task: "<id>"}`. This replaces the `.task/<id>/` files.
 - `max_record_bytes` is configurable per setting, so set it to 25,000 to enforce the per-record cap. The 25,000-byte total across sections is not enforced by the tool.
 - It keeps source snippets out only by convention. Nothing in the tool stops an agent storing them.

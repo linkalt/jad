@@ -420,7 +420,8 @@ type RecordsStateContext struct {
 
 // RecordsStateContextSummary replaces the records of a group_by selector with a
 // count per field value. Each group's Filter holds the selector filter plus the
-// group value, so it is also the filter of a records list call that fetches it.
+// group value; it describes which stored records the group counts and is not an
+// argument to send to the records tool, whose filter is an array of patterns.
 type RecordsStateContextSummary struct {
 	Type          string                     `json:"type"`
 	GroupBy       string                     `json:"group_by"`
