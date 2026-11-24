@@ -18,7 +18,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Omit name. Nonblank patterns, all matching one skill's name or description, any case: substring or whole-field * ? glob"
+            "description": "Omit name. Default []=all. AND nonblank patterns per skill name/description, any case: substring or whole-field */? glob"
           }
         },
         "additionalProperties": false
