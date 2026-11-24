@@ -5,22 +5,23 @@
       "id": "native.records",
       "source": "native",
       "name": "records",
-      "description": "Store and retrieve bounded JSON-object records. `create` returns the record's ref; never invent a ref or create a duplicate. Reuse refs with `get`/`update`/`delete`; `delete` removes a record no longer true or needed. `list` is the default: `{}` lists the newest records of every type; `type` scopes it. `filter` is an array of patterns that must all match a key or value of a record, ignoring case: plain text is a substring; `*` (any run) or `?` (one character) makes it match a whole key or value, e.g. [\"status\",\"open\"]. Continue a list by sending `next` unchanged. List before create.",
+      "description": "Store and retrieve bounded JSON-object records. `{}` returns a capped overview: the most recently updated records of each type. `list` requires `type`. `create` returns the ref; never invent a ref or duplicate. Reuse refs with `get`/`update`/`delete`; `delete` is permanent. `filter`: patterns that must all match a key or value, ignoring case; plain text is a substring, `*`/`?` match a whole key or value, e.g. [\"status\",\"open\"]. Send `next` unchanged to continue. List before create.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "action": {"type": "string", "enum": ["create", "get", "list", "update", "delete"], "description": "Default list. get/update/delete take that exact ref, never an invented one. delete is permanent."},
-          "type": {"type": "string", "minLength": 1, "description": "Record type. Required for create; get/update/delete take it from ref; list scans every type when omitted."},
+          "action": {"type": "string", "enum": ["create", "get", "list", "update", "delete"], "description": "Omit action (with at most cursor) for the overview. list needs type; get/update/delete need ref. delete is permanent."},
+          "type": {"type": "string", "minLength": 1, "description": "Record type. Required with action; get/update/delete may take it from ref."},
           "ref": {"type": "string", "minLength": 1, "description": "The exact ref from create or list, for get/update/delete; never invent one."},
           "data": {"type": "object"},
           "filter": {"type": "array", "items": {"type": "string"}, "description": "Patterns that must all match a key or value of the record. [] is no restriction; omitted keeps a cursor's filter."},
           "limit": {"type": "integer", "minimum": 1},
           "order": {"type": "string", "enum": ["newest", "oldest"], "description": "List order; when omitted while continuing, the cursor order is used."},
-          "cursor": {"type": "string", "minLength": 1, "description": "To continue a list, send the result's next object unchanged. Survives deletion of its last record."},
+          "cursor": {"type": "string", "minLength": 1, "description": "Continue the overview or a list: send the result's next object unchanged. Survives deletion of its last record."},
           "if_match": {"type": "string", "minLength": 1, "description": "Optional current ETag for update or delete; on mismatch the call is rejected with current_etag. Omit: unconditional."}
         },
         "allOf": [
+          {"if": {"required": ["action"], "properties": {"action": {"const": "list"}}}, "then": {"properties": {"type": {}}, "required": ["type"]}},
           {"if": {"required": ["action"], "properties": {"action": {"const": "create"}}}, "then": {"properties": {"data": {}}, "required": ["data"]}},
           {"if": {"required": ["action"], "properties": {"action": {"const": "get"}}}, "then": {"properties": {"ref": {}}, "required": ["ref"]}},
           {"if": {"required": ["action"], "properties": {"action": {"const": "update"}}}, "then": {"properties": {"ref": {}, "data": {}}, "required": ["ref", "data"]}},

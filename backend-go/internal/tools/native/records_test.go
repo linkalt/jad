@@ -20,7 +20,7 @@ import (
 
 func recordsTestSettings(root string) sessionfs.NativeRecordsSettings {
 	return sessionfs.NativeRecordsSettings{
-		StorageDir: root, MaxTypes: 4, MaxRecordsPerType: 4, MaxTotalRecords: 10,
+		StorageDir: root, MaxTypes: 4, MaxRecordsPerType: 4, MaxTotalRecords: 10, DefaultListPerType: 3,
 		MaxRecordBytes: 10_000, MaxTotalBytes: 50_000, ListLimit: 2, MaxListLimit: 4,
 		MaxListBytes: 10_000, MaxScanRecords: 20, MaxScanBytes: 50_000,
 		MaxFilterFields: 4, MaxFilterDepth: 4, MaxJSONDepth: 8,

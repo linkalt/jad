@@ -17,17 +17,18 @@ var recordsInputSchema = json.RawMessage(`{
   "type":"object",
   "additionalProperties":false,
   "properties":{
-    "action":{"type":"string","enum":["create","get","list","update","delete"],"description":"Default list. get/update/delete take that exact ref, never an invented one. delete is permanent."},
-    "type":{"type":"string","minLength":1,"description":"Record type. Required for create; get/update/delete take it from ref; list scans every type when omitted."},
+    "action":{"type":"string","enum":["create","get","list","update","delete"],"description":"Omit action (with at most cursor) for the overview. list needs type; get/update/delete need ref. delete is permanent."},
+    "type":{"type":"string","minLength":1,"description":"Record type. Required with action; get/update/delete may take it from ref."},
     "ref":{"type":"string","minLength":1,"description":"The exact ref from create or list, for get/update/delete; never invent one."},
     "data":{"type":"object"},
     "filter":{"type":"array","items":{"type":"string"},"description":"Patterns that must all match a key or value of the record. [] is no restriction; omitted keeps a cursor's filter."},
     "limit":{"type":"integer","minimum":1},
     "order":{"type":"string","enum":["newest","oldest"],"description":"List order; when omitted while continuing, the cursor order is used."},
-    "cursor":{"type":"string","minLength":1,"description":"To continue a list, send the result's next object unchanged. Survives deletion of its last record."},
+    "cursor":{"type":"string","minLength":1,"description":"Continue the overview or a list: send the result's next object unchanged. Survives deletion of its last record."},
     "if_match":{"type":"string","minLength":1,"description":"Optional current ETag for update or delete; on mismatch the call is rejected with current_etag. Omit: unconditional."}
   },
   "allOf":[
+    {"if":{"required":["action"],"properties":{"action":{"const":"list"}}},"then":{"properties":{"type":{}},"required":["type"]}},
     {"if":{"required":["action"],"properties":{"action":{"const":"create"}}},"then":{"properties":{"data":{}},"required":["data"]}},
     {"if":{"required":["action"],"properties":{"action":{"const":"get"}}},"then":{"properties":{"ref":{}},"required":["ref"]}},
     {"if":{"required":["action"],"properties":{"action":{"const":"update"}}},"then":{"properties":{"ref":{},"data":{}},"required":["ref","data"]}},
@@ -35,7 +36,7 @@ var recordsInputSchema = json.RawMessage(`{
   ]
 }`)
 
-const recordsToolDescription = "Store and retrieve bounded JSON-object records. `create` returns the record's ref; never invent a ref or create a duplicate. Reuse refs with `get`/`update`/`delete`; `delete` removes a record no longer true or needed. `list` is the default: `{}` lists the newest records of every type; `type` scopes it. `filter` is an array of patterns that must all match a key or value of a record, ignoring case: plain text is a substring; `*` (any run) or `?` (one character) makes it match a whole key or value, e.g. [\"status\",\"open\"]. Continue a list by sending `next` unchanged. List before create."
+const recordsToolDescription = "Store and retrieve bounded JSON-object records. `{}` returns a capped overview: the most recently updated records of each type. `list` requires `type`. `create` returns the ref; never invent a ref or duplicate. Reuse refs with `get`/`update`/`delete`; `delete` is permanent. `filter`: patterns that must all match a key or value, ignoring case; plain text is a substring, `*`/`?` match a whole key or value, e.g. [\"status\",\"open\"]. Send `next` unchanged to continue. List before create."
 
 type recordsOperation string
 
@@ -81,10 +82,8 @@ func NewRecordsTool(settings sessionfs.NativeRecordsSettings, store *RecordsStor
 func normalizeRecordsArguments(args map[string]any) map[string]any {
 	normalized := tools.CloneArguments(args)
 	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
-	// Only an absent action means list; an explicit one, valid or not, is never replaced.
-	if _, hasAction := normalized["action"]; !hasAction {
-		normalized["action"] = string(recordsList)
-	}
+	// An absent action is the all-types overview, not a list: it is never injected, and an
+	// explicit action, valid or not, is never replaced.
 	tools.NormalizeEnum(normalized, "action", "")
 	tools.NormalizeEnum(normalized, "order", "")
 	// I6: a ref names its type ("note/1" is of type "note"). A type the caller sent, even an
@@ -114,16 +113,17 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		return recordsInvalidInput(callID, "invalid_query", "query was removed; use filter, an array of patterns"), nil
 	}
 	actionValue, hasAction := args["action"]
-	if !hasAction {
-		actionValue = string(recordsList)
+	// No action is the all-types overview: it takes no argument but the cursor of its own next.
+	if !hasAction && !recordsOnlyKeys(args, "cursor") {
+		return recordsInvalidInput(callID, "invalid_operation", "Omit parameters (or send only cursor from next) for the all-types overview; otherwise pass action and type"), nil
 	}
 	operation, okOperation := actionValue.(string)
 	typeValue, hasType := args["type"]
 	recordType, okType := typeValue.(string)
-	// A type is needed by every action but list, where its absence means every type; one that
-	// was sent is a real type name, so an empty or non-string type is never "absent".
-	if !okOperation || !validRecordsOperation(recordsOperation(operation)) || (hasType && (!okType || recordType == "")) || (!hasType && recordsOperation(operation) != recordsList) {
-		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid action and a type; only list may omit the type"), nil
+	// Every action, list included, names its type; one that was sent is a real type name, so
+	// an empty or non-string type is never "absent".
+	if hasAction && (!okOperation || !validRecordsOperation(recordsOperation(operation)) || !hasType || !okType || recordType == "") {
+		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid action and a type"), nil
 	}
 	settings := toolContext.settings
 	store := toolContext.store
@@ -131,6 +131,18 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_storage_error", "records storage is not available")
 		res.Msg = "records storage is not available"
 		return res, nil
+	}
+	if !hasAction {
+		result, err := store.ListDefault(args["cursor"], settings)
+		if err != nil {
+			return recordsExecutionError(callID, recordsList, "", "", err, store, settings), nil
+		}
+		var next map[string]any
+		if result.NextCursor != "" {
+			// The overview continues in its own scope: the cursor alone, with no action.
+			next = map[string]any{"cursor": result.NextCursor}
+		}
+		return renderRecordsListResult(callID, result, next)
 	}
 	switch recordsOperation(operation) {
 	case recordsCreate:
@@ -213,50 +225,21 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		if err != nil {
 			return recordsExecutionError(callID, recordsList, recordType, "", err, store, settings), nil
 		}
-		var head []tools.Information
+		var next map[string]any
 		if result.NextCursor != "" {
-			// The cursor carries the scope, patterns and order, so next is sent back as it is;
-			// a list of every type has no type to name.
-			next := map[string]any{
+			// The cursor carries the scope, patterns and order, so next is sent back as it is.
+			next = map[string]any{
 				"action": string(recordsList),
+				"type":   recordType,
 				"cursor": result.NextCursor,
-			}
-			if hasType {
-				next["type"] = recordType
 			}
 			if args["limit"] != nil {
 				next["limit"] = requestedLimit
 			}
-			head = append(head, tools.Information{Key: "next", Value: next})
 		}
-		if len(result.Warnings) > 0 {
-			head = append(head, tools.Information{Key: "warn", Value: result.Warnings})
-		}
-		var body string
-		if len(result.Items) > 0 {
-			lines := make([]string, 0, len(result.Items))
-			for _, item := range result.Items {
-				val := item.value
-				if val == nil {
-					val = recordsValueFromGo(item.Data)
-				}
-				compact, err := recordsJSONCompact(val)
-				if err != nil {
-					res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_operation_failed", err.Error())
-					res.Msg = err.Error()
-					return res, nil
-				}
-				lines = append(lines, fmt.Sprintf("%s e:%s %s", item.Ref, shortETag(item.ETag), string(compact)))
-			}
-			body = strings.Join(lines, "\n")
-		}
-		return tools.Result{
-			Head: head,
-			Body: body,
-			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
-		}, nil
+		return renderRecordsListResult(callID, result, next)
 	default:
-		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid action and a type; only list may omit the type"), nil
+		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid action and a type"), nil
 	}
 }
 
@@ -280,6 +263,41 @@ func recordsArgumentData(raw json.RawMessage, fallback map[string]any) *recordsJ
 		}
 	}
 	return recordsValueFromGo(fallback)
+}
+
+// renderRecordsListResult renders a page of records as head (next, warn) and one row per
+// record. next is the continuation the caller sends back as it is, nil on the last page.
+func renderRecordsListResult(callID string, result RecordsListResult, next map[string]any) (tools.Result, error) {
+	var head []tools.Information
+	if next != nil {
+		head = append(head, tools.Information{Key: "next", Value: next})
+	}
+	if len(result.Warnings) > 0 {
+		head = append(head, tools.Information{Key: "warn", Value: result.Warnings})
+	}
+	var body string
+	if len(result.Items) > 0 {
+		lines := make([]string, 0, len(result.Items))
+		for _, item := range result.Items {
+			val := item.value
+			if val == nil {
+				val = recordsValueFromGo(item.Data)
+			}
+			compact, err := recordsJSONCompact(val)
+			if err != nil {
+				res := tools.ExecutionErrorResult(callID, tools.StatusError, "records_operation_failed", err.Error())
+				res.Msg = err.Error()
+				return res, nil
+			}
+			lines = append(lines, fmt.Sprintf("%s e:%s %s", item.Ref, shortETag(item.ETag), string(compact)))
+		}
+		body = strings.Join(lines, "\n")
+	}
+	return tools.Result{
+		Head: head,
+		Body: body,
+		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
+	}, nil
 }
 
 // recordsIgnoredValue skips a JSON value while decoding, so a key scan copies nothing.

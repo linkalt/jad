@@ -3,9 +3,11 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"jad/backend-go/internal/tools"
 )
@@ -73,12 +75,13 @@ func recordsTestLookup(t *testing.T, tool tools.Tool, args map[string]any) []str
 	return recordsTestRefs(body)
 }
 
-func TestRecordsSchemaAcceptsDefaultAndFilterCalls(t *testing.T) {
+func TestRecordsSchemaAcceptsOverviewAndTypedListCalls(t *testing.T) {
 	tool, _, _ := newRecordsResultTestTool(t, nil)
 	for _, raw := range []string{
-		`{}`, `{"filter":["open"]}`, `{"filter":[]}`, `{"action":"list"}`, `{"type":"note"}`,
-		`{"type":"note","filter":["a","b?"],"limit":3,"order":"oldest"}`,
-		`{"action":"list","cursor":"abc"}`,
+		`{}`, `{"cursor":"abc"}`,
+		`{"action":"list","type":"note"}`,
+		`{"action":"list","type":"note","filter":["a","b?"],"limit":3,"order":"oldest"}`,
+		`{"action":"list","type":"note","cursor":"abc"}`,
 		`{"action":"create","type":"note","data":{"query":"nested"}}`,
 		`{"action":"get","ref":"note/x"}`,
 	} {
@@ -87,6 +90,7 @@ func TestRecordsSchemaAcceptsDefaultAndFilterCalls(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
+		`{"action":"list"}`, `{"action":"list","cursor":"abc"}`, `{"action":"list","filter":["x"]}`, `{"operation":"list"}`,
 		`{"action":"search"}`, `{"action":"search","query":"x"}`, `{"query":"x"}`,
 		`{"filter":null}`, `{"filter":{"status":"open"}}`, `{"filter":"open"}`, `{"filter":["a",1]}`, `{"filter":["a",null]}`,
 		`{"action":null}`, `{"action":""}`, `{"action":5}`, `{"type":null}`, `{"type":""}`, `{"type":5}`,
@@ -116,13 +120,17 @@ func TestRecordsSchemaAcceptsDefaultAndFilterCalls(t *testing.T) {
 	}
 }
 
-func TestRecordsNormalizeDefaultsOnlyAnAbsentAction(t *testing.T) {
+func TestRecordsNormalizeNeverInjectsAnAction(t *testing.T) {
+	// No action stays no action: it is the all-types overview, not an implicit list.
+	for _, in := range []map[string]any{{}, {"cursor": "m_x"}, {"filter": []any{"x"}}, {"type": "note"}} {
+		if got, has := normalizeRecordsArguments(in)["action"]; has {
+			t.Errorf("normalize %v injected action %#v", in, got)
+		}
+	}
 	for _, tc := range []struct {
 		in   map[string]any
 		want any
 	}{
-		{map[string]any{}, "list"},
-		{map[string]any{"filter": []any{"x"}}, "list"},
 		{map[string]any{"op": "GET", "ref": "note/1"}, "get"},
 		{map[string]any{"operation": " List "}, "list"},
 		{map[string]any{"operation": "SEARCH"}, "search"},
@@ -130,14 +138,13 @@ func TestRecordsNormalizeDefaultsOnlyAnAbsentAction(t *testing.T) {
 		{map[string]any{"action": nil}, nil},
 		{map[string]any{"action": float64(3)}, float64(3)},
 	} {
-		got := normalizeRecordsArguments(tc.in)["action"]
-		if got != tc.want {
+		if got := normalizeRecordsArguments(tc.in)["action"]; got != tc.want {
 			t.Errorf("normalize %v: action = %#v, want %#v", tc.in, got, tc.want)
 		}
 	}
 }
 
-func TestRecordsDefaultListScansEveryAllowedType(t *testing.T) {
+func TestRecordsOverviewScansEveryAllowedType(t *testing.T) {
 	tool, store, _ := newRecordsResultTestTool(t, []string{"note", "plan"})
 	outside := recordsTestSettings(store.root)
 	noteRef := recordsTestCreate(t, tool, "note", map[string]any{"title": "alpha note"})
@@ -146,39 +153,130 @@ func TestRecordsDefaultListScansEveryAllowedType(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, raw := range []string{`{}`, `{"action":"list"}`, `{"operation":"list"}`, `{"op":"LIST"}`, `{"filter":[]}`, `{"limit":4}`} {
-		out, meta := callRecordsCatalogRaw(t, tool, raw)
-		if meta == nil || !meta.OK {
-			t.Fatalf("%s: out=%s meta=%+v", raw, out, meta)
-		}
-		_, body := parseRecordsV2Output(t, out)
-		refs := recordsTestRefs(body)
-		slices.Sort(refs)
-		if want := []string{noteRef, planRef}; !slices.Equal(refs, want) {
-			t.Fatalf("%s listed %v, want %v (the secret type is not allowed)\n%s", raw, refs, want, out)
+	// No argument, or only a cursor, is the overview of every allowed type.
+	out, meta := callRecordsCatalogRaw(t, tool, `{}`)
+	if meta == nil || !meta.OK {
+		t.Fatalf("{}: out=%s meta=%+v", out, meta)
+	}
+	_, body := parseRecordsV2Output(t, out)
+	if refs, want := recordsTestRefs(body), []string{noteRef, planRef}; !slices.Equal(refs, want) {
+		t.Fatalf("overview listed %v, want %v (type order, the secret type is not allowed)\n%s", refs, want, out)
+	}
+
+	// A list names its type; without one, or with arguments the overview does not take, it is refused.
+	for raw, code := range map[string]string{
+		`{"action":"list"}`: "validation_failed", `{"operation":"list"}`: "validation_failed", `{"op":"LIST"}`: "validation_failed",
+		`{"action":"list","filter":["alpha"]}`: "validation_failed", `{"action":"list","cursor":"abc"}`: "validation_failed",
+		`{"filter":[]}`: "invalid_operation", `{"filter":["alpha"]}`: "invalid_operation", `{"limit":4}`: "invalid_operation",
+		`{"type":"note"}`: "invalid_operation", `{"order":"oldest"}`: "invalid_operation", `{"cursor":"abc","limit":2}`: "invalid_operation",
+	} {
+		if out, meta := callRecordsCatalogRaw(t, tool, raw); meta == nil || meta.OK || meta.Code != code {
+			t.Errorf("%s: out=%s meta=%+v, want %s", raw, out, meta, code)
 		}
 	}
-	// Filter-only: no action, no type.
-	if refs := recordsTestLookup(t, tool, map[string]any{"filter": []any{"ALPHA"}}); !slices.Equal(refs, []string{noteRef}) {
-		t.Fatalf("filter-only listed %v, want [%s]", refs, noteRef)
+	// A cursor that no overview page issued is refused, never read as {}.
+	if out, meta := callRecordsCatalogRaw(t, tool, `{"cursor":"m_00000000-0000-4000-8000-000000000000"}`); meta == nil || meta.OK || meta.Code != "records_storage_error" {
+		t.Fatalf("unknown overview cursor: out=%s meta=%+v", out, meta)
 	}
+
 	// A typed list stays in its type and a no-match is a well formed empty result.
-	if refs := recordsTestLookup(t, tool, map[string]any{"type": "plan", "filter": []any{"alpha"}}); len(refs) != 0 {
+	if refs := recordsTestLookup(t, tool, map[string]any{"action": "list", "type": "plan", "filter": []any{"alpha"}}); len(refs) != 0 {
 		t.Fatalf("typed no-match listed %v", refs)
 	}
-	if out, _ := callRecordsCatalogRaw(t, tool, `{"filter":["zzz"]}`); out != "{}\n" {
+	if out, _ := callRecordsCatalogRaw(t, tool, `{"action":"list","type":"note","filter":["zzz"]}`); out != "{}\n" {
 		t.Fatalf("no-match output = %q, want an empty head", out)
 	}
-	if out, _ := callRecordsCatalogRaw(t, tool, `{"type":"plan"}`); !strings.Contains(out, planRef) || strings.Contains(out, noteRef) {
+	if out, _ := callRecordsCatalogRaw(t, tool, `{"action":"list","type":"plan"}`); !strings.Contains(out, planRef) || strings.Contains(out, noteRef) {
 		t.Fatalf("typed list output = %s", out)
 	}
 	// A type outside the policy is still refused, and so is the empty list of a fresh store.
-	if out, meta := callRecordsCatalog(t, tool, map[string]any{"type": "secret"}); meta == nil || meta.OK || meta.Code != "records_storage_error" {
+	if out, meta := callRecordsCatalog(t, tool, map[string]any{"action": "list", "type": "secret"}); meta == nil || meta.OK || meta.Code != "records_storage_error" {
 		t.Fatalf("disallowed type: out=%s meta=%+v", out, meta)
 	}
 	empty, _, _ := newRecordsResultTestTool(t, nil)
 	if out, meta := callRecordsCatalogRaw(t, empty, `{}`); meta == nil || !meta.OK || out != "{}\n" {
 		t.Fatalf("empty store {} = %q meta=%+v", out, meta)
+	}
+}
+
+// recordsOverviewTool is a records tool over a fresh store whose overview takes at most
+// perType records of each type and at most pageLimit rows a page.
+func recordsOverviewTool(t *testing.T, perType, pageLimit int64) tools.Tool {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "records")
+	store := NewRecordsStore(root)
+	store.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+	settings := recordsTestSettings(root)
+	settings.MaxRecordsPerType, settings.MaxTotalRecords = 10, 30
+	settings.DefaultListPerType, settings.ListLimit, settings.MaxListLimit = perType, pageLimit, 20
+	tool, err := NewRecordsTool(settings, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tool
+}
+
+func TestRecordsOverviewCapsEachTypeAtTheConfiguredCount(t *testing.T) {
+	for _, perType := range []int64{3, 1, 2, 5} {
+		tool := recordsOverviewTool(t, perType, 20)
+		var notes, plans []string
+		for index := 0; index < 4; index++ {
+			notes = append(notes, recordsTestCreate(t, tool, "note", map[string]any{"n": index}))
+		}
+		for index := 0; index < 6; index++ {
+			plans = append(plans, recordsTestCreate(t, tool, "plan", map[string]any{"n": index}))
+		}
+		tail := func(refs []string, count int) []string {
+			// Newest first: the last created are the most recently updated.
+			var out []string
+			for index := len(refs) - 1; index >= 0 && len(out) < count; index-- {
+				out = append(out, refs[index])
+			}
+			return out
+		}
+		want := append(tail(notes, int(perType)), tail(plans, int(perType))...)
+		got := recordsTestLookup(t, tool, map[string]any{})
+		if !slices.Equal(got, want) {
+			t.Errorf("cap %d: overview listed %v, want %v", perType, got, want)
+		}
+		if len(got) != min(int(perType), 4)+min(int(perType), 6) {
+			t.Errorf("cap %d: %d rows", perType, len(got))
+		}
+	}
+}
+
+func TestRecordsOverviewOrdersByLastUpdateAndPagesWithOnlyACursor(t *testing.T) {
+	tool := recordsOverviewTool(t, 3, 2)
+	var notes []string
+	for index := 0; index < 4; index++ {
+		notes = append(notes, recordsTestCreate(t, tool, "note", map[string]any{"n": index}))
+	}
+	var plans []string
+	for index := 0; index < 3; index++ {
+		plans = append(plans, recordsTestCreate(t, tool, "plan", map[string]any{"n": index}))
+	}
+	// The oldest note is updated last: it is now the most recently updated of its type.
+	if out, meta := callRecordsCatalog(t, tool, map[string]any{"action": "update", "ref": notes[0], "data": map[string]any{"n": "changed"}}); meta == nil || !meta.OK {
+		t.Fatalf("update: out=%s meta=%+v", out, meta)
+	}
+	want := []string{notes[0], notes[3], notes[2], plans[2], plans[1], plans[0]}
+
+	refs, nexts := recordsTestPages(t, tool, map[string]any{})
+	if !slices.Equal(refs, want) {
+		t.Fatalf("overview pages gave %v, want %v", refs, want)
+	}
+	if len(nexts) != 2 {
+		t.Fatalf("6 rows in pages of 2 gave %d nexts, want 2", len(nexts))
+	}
+	for _, next := range nexts {
+		cursor, _ := next["cursor"].(string)
+		if len(next) != 1 || cursor == "" {
+			t.Fatalf("overview next = %v, want only a cursor", next)
+		}
+	}
+	// A page of the overview is fixed by its first call: the same cursor pages the same rows.
+	if again := recordsTestLookup(t, tool, nexts[0]); !slices.Equal(again, want[2:4]) {
+		t.Fatalf("overview page 2 gave %v, want %v", again, want[2:4])
 	}
 }
 
@@ -212,7 +310,11 @@ func TestRecordsFilterPatterns(t *testing.T) {
 		{"no match", []any{"nothing-like-this"}, nil},
 		{"empty array is unrestricted", []any{}, []string{seventeen, seven, plan, closed}},
 	} {
-		got := recordsTestLookup(t, tool, map[string]any{"filter": tc.filter, "limit": 5})
+		// A list names its type: the cases span both, so the two typed lists are joined.
+		var got []string
+		for _, recordType := range []string{"note", "plan"} {
+			got = append(got, recordsTestLookup(t, tool, map[string]any{"action": "list", "type": recordType, "filter": tc.filter, "limit": 5})...)
+		}
 		want := slices.Clone(tc.want)
 		slices.Sort(got)
 		slices.Sort(want)
@@ -220,22 +322,20 @@ func TestRecordsFilterPatterns(t *testing.T) {
 			t.Errorf("%s %v: got %v, want %v", tc.name, tc.filter, got, want)
 		}
 	}
-	// The key example through an explicit list, a typed list and a filter-only call.
+	// The key example through typed lists, by action or by operation.
 	for _, args := range []map[string]any{
-		{"action": "list", "filter": []any{"status", "open"}},
 		{"action": "list", "type": "plan", "filter": []any{"status", "open"}},
-		{"filter": []any{"status", "open"}},
 		{"operation": "list", "type": "plan", "filter": []any{"STATUS", "OPEN"}},
 	} {
 		if got := recordsTestLookup(t, tool, args); !slices.Equal(got, []string{plan}) {
 			t.Errorf("key and value %v: got %v, want [%s]", args, got, plan)
 		}
 	}
-	if got := recordsTestLookup(t, tool, map[string]any{"type": "note", "filter": []any{"status", "open"}}); len(got) != 0 {
+	if got := recordsTestLookup(t, tool, map[string]any{"action": "list", "type": "note", "filter": []any{"status", "open"}}); len(got) != 0 {
 		t.Errorf("typed to note: got %v, want none", got)
 	}
 	// A blank element is an error, never an unrestricted list.
-	if out, meta := callRecordsCatalog(t, tool, map[string]any{"filter": []any{"  "}}); meta == nil || meta.OK || v2HeadOf(t, out)["error"] == nil {
+	if out, meta := callRecordsCatalog(t, tool, map[string]any{"action": "list", "type": "note", "filter": []any{"  "}}); meta == nil || meta.OK || v2HeadOf(t, out)["error"] == nil {
 		t.Fatalf("blank pattern: out=%s meta=%+v", out, meta)
 	}
 }
@@ -254,7 +354,7 @@ func TestRecordsFilterTypesAreStrict(t *testing.T) {
 	}
 	// A direct call, which bypasses the schema, is refused by the handler itself.
 	for _, filter := range []any{nil, map[string]any{}, "open", []any{"a", float64(1)}} {
-		res, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "list", "filter": filter}, tools.ExecutionContext{})
+		res, err := tool.ExecuteResult(context.Background(), map[string]any{"action": "list", "type": "note", "filter": filter}, tools.ExecutionContext{})
 		if err != nil || res.Meta.OK || res.Meta.Code != "invalid_list" {
 			t.Errorf("direct filter %#v: res=%+v err=%v", filter, res, err)
 		}
@@ -263,12 +363,10 @@ func TestRecordsFilterTypesAreStrict(t *testing.T) {
 
 func TestRecordsFilteredNextRoundTripsUnchanged(t *testing.T) {
 	tool, _, _ := newRecordsResultTestTool(t, nil)
-	var open, openNotes []string
+	var openNotes []string
 	for _, name := range []string{"one", "two", "three"} {
-		ref := recordsTestCreate(t, tool, "note", map[string]any{"name": name, "state": "open"})
-		open = append(open, ref)
-		openNotes = append(openNotes, ref)
-		open = append(open, recordsTestCreate(t, tool, "plan", map[string]any{"name": name, "state": "open"}))
+		openNotes = append(openNotes, recordsTestCreate(t, tool, "note", map[string]any{"name": name, "state": "open"}))
+		recordsTestCreate(t, tool, "plan", map[string]any{"name": name, "state": "open"})
 	}
 	// The filter below needs a key like stat* and the value open: this one has the value
 	// under another key, and these have the key without the value.
@@ -276,35 +374,11 @@ func TestRecordsFilteredNextRoundTripsUnchanged(t *testing.T) {
 	recordsTestCreate(t, tool, "note", map[string]any{"name": "closed", "state": "done"})
 	filter := []any{"stat*", "OPEN"}
 
-	// Every type: the nexts name no type, no filter and no query, and the scope and the
-	// pattern survive every page.
-	refs, nexts := recordsTestPages(t, tool, map[string]any{"filter": filter})
+	// A typed list: the next names the type and an explicit limit, and stays in the type.
+	refs, nexts := recordsTestPages(t, tool, map[string]any{"action": "list", "type": "note", "filter": filter, "limit": 2})
 	got := slices.Clone(refs)
 	slices.Sort(got)
-	want := slices.Clone(open)
-	slices.Sort(want)
-	if !slices.Equal(got, want) || len(slices.Compact(got)) != len(got) {
-		t.Fatalf("all-types pages gave %v, want %v", refs, want)
-	}
-	if len(nexts) < 2 {
-		t.Fatalf("expected several pages, got %d nexts", len(nexts))
-	}
-	for _, next := range nexts {
-		if next["action"] != "list" || next["cursor"] == "" {
-			t.Fatalf("next = %v", next)
-		}
-		for _, key := range []string{"type", "filter", "query", "operation", "limit"} {
-			if _, has := next[key]; has {
-				t.Fatalf("all-types next carries %q: %v", key, next)
-			}
-		}
-	}
-
-	// One type: the next names the type and an explicit limit, and stays in the type.
-	refs, nexts = recordsTestPages(t, tool, map[string]any{"type": "note", "filter": filter, "limit": 2})
-	got = slices.Clone(refs)
-	slices.Sort(got)
-	want = slices.Clone(openNotes)
+	want := slices.Clone(openNotes)
 	slices.Sort(want)
 	if !slices.Equal(got, want) || len(nexts) == 0 {
 		t.Fatalf("typed pages gave %v (nexts %v), want %v", refs, nexts, want)
@@ -318,27 +392,25 @@ func TestRecordsFilteredNextRoundTripsUnchanged(t *testing.T) {
 		}
 	}
 
-	// The retained scope cannot be changed by the next call.
-	_, allNexts := recordsTestPages(t, tool, map[string]any{"filter": filter})
-	scoped := map[string]any{"type": "note"}
-	for key, value := range allNexts[0] {
+	// The retained scope cannot be changed by the next call: an overview cursor does not
+	// continue a typed list, nor a typed cursor the overview.
+	_, overviewNexts := recordsTestPages(t, tool, map[string]any{})
+	if len(overviewNexts) == 0 {
+		t.Fatal("expected the overview to need several pages")
+	}
+	scoped := map[string]any{"action": "list", "type": "note"}
+	for key, value := range overviewNexts[0] {
 		scoped[key] = value
 	}
 	if out, meta := callRecordsCatalog(t, tool, scoped); meta == nil || meta.OK {
-		t.Fatalf("an all-types cursor continued a typed list: %s", out)
+		t.Fatalf("an overview cursor continued a typed list: %s", out)
 	}
-	untyped := map[string]any{}
-	for key, value := range nexts[0] {
-		if key != "type" {
-			untyped[key] = value
-		}
-	}
-	if out, meta := callRecordsCatalog(t, tool, untyped); meta == nil || meta.OK {
-		t.Fatalf("a typed cursor continued an all-types list: %s", out)
+	if out, meta := callRecordsCatalog(t, tool, map[string]any{"cursor": nexts[0]["cursor"]}); meta == nil || meta.OK {
+		t.Fatalf("a typed cursor continued the overview: %s", out)
 	}
 	// An explicit different filter cannot continue another filter's cursor, even an empty one.
 	changed := map[string]any{"filter": []any{}}
-	for key, value := range allNexts[0] {
+	for key, value := range nexts[0] {
 		changed[key] = value
 	}
 	if out, meta := callRecordsCatalog(t, tool, changed); meta == nil || meta.OK {
@@ -369,7 +441,7 @@ func TestRecordsRemovedSearchAndQueryAreRefused(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"query":"needle"}`, `{"query":null}`, `{"query":""}`, `{"type":"note","query":"x"}`,
-		`{"action":"list","type":"note","query":["x"]}`, `{"action":"list","filter":["needle"],"query":"needle"}`,
+		`{"action":"list","type":"note","query":["x"]}`, `{"action":"list","type":"note","filter":["needle"],"query":"needle"}`,
 		`{"action":"create","type":"note","data":{"title":"never written"},"query":"x"}`,
 		`{"action":"create","type":"note","data":{"title":"never written"},"query":null}`,
 		`{"operation":"create","type":"note","data":{"title":"never written"},"qu\u0065ry":1}`,
@@ -401,7 +473,7 @@ func TestRecordsRemovedSearchAndQueryAreRefused(t *testing.T) {
 
 	// A nested data.query is record content: it is stored, listed, matched and updated.
 	ref := recordsTestCreate(t, tool, "note", map[string]any{"query": "inside"})
-	if refs := recordsTestLookup(t, tool, map[string]any{"filter": []any{"inside"}}); !slices.Equal(refs, []string{ref}) {
+	if refs := recordsTestLookup(t, tool, map[string]any{"action": "list", "type": "note", "filter": []any{"inside"}}); !slices.Equal(refs, []string{ref}) {
 		t.Fatalf("nested query value listed %v, want [%s]", refs, ref)
 	}
 	if out, meta := callRecordsCatalog(t, tool, map[string]any{"action": "update", "ref": ref, "data": map[string]any{"query": "changed"}}); meta == nil || !meta.OK {
@@ -435,7 +507,7 @@ func TestRecordsOmittedAndInvalidActionOrType(t *testing.T) {
 			t.Errorf("%s: out=%s meta=%+v, want validation_failed", raw, out, meta)
 		}
 	}
-	// Only list may omit the type; no other action defaults it, and nothing is written.
+	// No action defaults its type, and nothing is written.
 	for _, raw := range []string{
 		`{"action":"create","data":{"title":"never"}}`,
 	} {
@@ -444,11 +516,28 @@ func TestRecordsOmittedAndInvalidActionOrType(t *testing.T) {
 			t.Errorf("%s: out=%s meta=%+v, want invalid_operation", raw, out, meta)
 		}
 	}
-	// An absent action is list: data or ref belong to other actions and are refused.
-	for _, raw := range []string{`{"data":{"title":"never"}}`, `{"type":"note","data":{"title":"never"}}`, `{"ref":"note/x"}`} {
+	// Only list needs no argument but a type; an absent action takes nothing but a cursor, so
+	// data, ref, filter, limit or a lone type are refused and nothing is written.
+	for _, raw := range []string{
+		`{"data":{"title":"never"}}`, `{"type":"note","data":{"title":"never"}}`, `{"ref":"note/x"}`,
+		`{"filter":["kept"]}`, `{"limit":4}`, `{"type":"note"}`, `{"cursor":"m_x","filter":[]}`,
+	} {
 		out, meta := callRecordsCatalogRaw(t, tool, raw)
-		if meta == nil || meta.OK || meta.Code != "invalid_list" {
-			t.Errorf("%s: out=%s meta=%+v, want invalid_list", raw, out, meta)
+		if meta == nil || meta.OK || meta.Code != "invalid_operation" {
+			t.Errorf("%s: out=%s meta=%+v, want invalid_operation", raw, out, meta)
+		}
+	}
+	// A list without a type is a schema refusal; a direct call, which skips the schema, is
+	// refused by the handler.
+	for _, raw := range []string{`{"action":"list"}`, `{"operation":"list"}`, `{"action":"list","cursor":"abc"}`} {
+		out, meta := callRecordsCatalogRaw(t, tool, raw)
+		if meta == nil || meta.OK || meta.Code != "validation_failed" {
+			t.Errorf("%s: out=%s meta=%+v, want validation_failed", raw, out, meta)
+		}
+	}
+	for _, args := range []map[string]any{{"action": "list"}, {"action": "list", "cursor": "abc"}, {"action": "list", "filter": []any{"x"}}} {
+		if res, err := tool.ExecuteResult(context.Background(), args, tools.ExecutionContext{}); err != nil || res.Meta.OK || res.Meta.Code != "invalid_operation" {
+			t.Errorf("direct %v: res=%+v err=%v", args, res, err)
 		}
 	}
 	// A direct call that carries an empty type is not an all-types list.
