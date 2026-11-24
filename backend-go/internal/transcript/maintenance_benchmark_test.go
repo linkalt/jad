@@ -20,7 +20,6 @@ func BenchmarkCompactHistory1000Turns(b *testing.B) {
 		CompactionCachePath: filepath.Join(staging, "compaction-cache.json"),
 		UsageCachePath:      filepath.Join(staging, "usage-cache.json"),
 		CursorCachePath:     filepath.Join(staging, "cursor-cache.json"),
-		StateContextPath:    filepath.Join(staging, "statecontext.json"),
 	})
 	if err != nil {
 		b.Fatal(err)

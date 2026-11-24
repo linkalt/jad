@@ -1092,7 +1092,6 @@ func (r *Resolver) sharedStore(config sessionfs.SessionConfig) (*sharedSession, 
 		CursorCachePath:            config.StoragePaths.CursorCache,
 		RunErrorCachePath:          config.StoragePaths.RunErrorCache,
 		CursorCacheCheckpointBytes: config.Persistence.CursorCacheCheckpointBytes,
-		StateContextPath:           config.StoragePaths.StateContext,
 		// No UserTimestamp or MetaMaxBytes: the store is metadata-neutral, so profiles that
 		// differ only in persistence.meta share it, and each run writes its user records with
 		// its own profile's choice (metadataPreferences).

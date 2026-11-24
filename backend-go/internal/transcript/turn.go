@@ -66,7 +66,6 @@ type TurnStoreOptions struct {
 	UsageBaselinePath string
 	CursorCachePath   string
 	RunErrorCachePath string
-	StateContextPath  string
 	// UserTimestamp writes MetaField with MetaStoredAt on every user message record
 	// (persistence.meta.user_timestamp). The zero value writes nothing, as before the field.
 	// It is the default of the legacy appends only (AppendInputItems, AppendInputItemsAt,

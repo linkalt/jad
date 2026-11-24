@@ -228,7 +228,7 @@ func (s *TurnStore) CompactHistory(options CompactionOptions) (CompactionResult,
 		}
 		return result, fmt.Errorf("replace transcript during compaction: %w", err)
 	}
-	if err := s.removeDerivedFiles(false, false); err != nil {
+	if err := s.removeDerivedFiles(false); err != nil {
 		return result, err
 	}
 	result.Compacted = true
@@ -877,7 +877,7 @@ func (s *TurnStore) Reset() error {
 	if err := s.removeCompactionCaches(); err != nil {
 		return err
 	}
-	if err := s.removeDerivedFiles(true, false); err != nil {
+	if err := s.removeDerivedFiles(true); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(s.journal.path + ".deleted-history"); err != nil {
@@ -893,7 +893,7 @@ func (s *TurnStore) Reset() error {
 	// matches the transcript and is never used; this only drops the file, so its failure is
 	// not the reset's.
 	s.invalidateCursorCache()
-	_ = s.removeDerivedFiles(true, false)
+	_ = s.removeDerivedFiles(true)
 	if published != nil {
 		// The transcript is replaced and everything derived from it is gone, but the directory
 		// sync failed, so a crash could bring the old file back. The error says so (it still
@@ -905,9 +905,7 @@ func (s *TurnStore) Reset() error {
 }
 
 // removeDerivedFiles deletes the caches a transcript rewrite invalidates.
-// keepStateContext leaves the state context snapshot alone: it holds application
-// state read at the last compaction, not anything anchored to message ids.
-func (s *TurnStore) removeDerivedFiles(reset, keepStateContext bool) error {
+func (s *TurnStore) removeDerivedFiles(reset bool) error {
 	s.invalidateCursorCache()
 	if reset {
 		defer s.compactionGeneration.Add(1)
@@ -919,9 +917,6 @@ func (s *TurnStore) removeDerivedFiles(reset, keepStateContext bool) error {
 		// The usage baseline is the only copy of the totals of history a compaction removed.
 		// A rewrite that keeps that history must leave it alone; only a reset ends it.
 		paths = append(paths, s.options.UsageBaselinePath)
-	}
-	if !keepStateContext {
-		paths = append(paths, s.options.StateContextPath)
 	}
 	if reset {
 		paths = append(paths, s.options.MessagesBackupPath, s.options.CompactionCachePath, s.options.CompactionCachePath+".backup")

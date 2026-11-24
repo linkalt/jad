@@ -48,7 +48,7 @@ func TestFrontCompactRecoverableArchivesWholeInputBatchAndInvalidatesCaches(t *t
 	if err := os.MkdirAll(filepath.Dir(paths.compactionCache), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{paths.compactionCache, paths.usageCache, paths.cursorCache, paths.stateContext} {
+	for _, path := range []string{paths.compactionCache, paths.usageCache, paths.cursorCache} {
 		if err := os.WriteFile(path, []byte("stale"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -80,9 +80,6 @@ func TestFrontCompactRecoverableArchivesWholeInputBatchAndInvalidatesCaches(t *t
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("front compaction left derived cache %s: %v", path, err)
 		}
-	}
-	if kept, err := os.ReadFile(paths.stateContext); err != nil || string(kept) != "stale" {
-		t.Errorf("front compaction changed the state context snapshot: %q, err=%v", kept, err)
 	}
 	if _, err := os.Stat(paths.compactionCache); err != nil {
 		t.Errorf("front compaction removed the compaction overlay: %v", err)
@@ -164,7 +161,6 @@ type frontCompactTestPaths struct {
 	compactionCache string
 	usageCache      string
 	cursorCache     string
-	stateContext    string
 }
 
 func newFrontCompactTestStore(t *testing.T) (*TurnStore, *Journal, frontCompactTestPaths) {
@@ -175,7 +171,6 @@ func newFrontCompactTestStore(t *testing.T) (*TurnStore, *Journal, frontCompactT
 		compactionCache: filepath.Join(dir, "staging", "compaction-cache.json"),
 		usageCache:      filepath.Join(dir, "staging", "usage-cache.json"),
 		cursorCache:     filepath.Join(dir, "staging", "cursor-cache.json"),
-		stateContext:    filepath.Join(dir, "staging", "statecontext.json"),
 	}
 	journal, err := NewJournal(paths.messages, DurabilityStrict)
 	if err != nil {
@@ -187,7 +182,6 @@ func newFrontCompactTestStore(t *testing.T) (*TurnStore, *Journal, frontCompactT
 		CompactionCachePath: paths.compactionCache,
 		UsageCachePath:      paths.usageCache,
 		CursorCachePath:     paths.cursorCache,
-		StateContextPath:    paths.stateContext,
 	})
 	if err != nil {
 		t.Fatal(err)

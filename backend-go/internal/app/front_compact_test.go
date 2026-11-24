@@ -28,7 +28,7 @@ func TestHTTPFrontCompactArchivesSelectedTailAndInvalidatesCaches(t *testing.T) 
 	if err := os.WriteFile(messagesPath, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"usage-cache.json", "cursor-cache.json", "statecontext.json"} {
+	for _, name := range []string{"usage-cache.json", "cursor-cache.json"} {
 		path := filepath.Join(sessionDir, "staging", name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -76,9 +76,6 @@ func TestHTTPFrontCompactArchivesSelectedTailAndInvalidatesCaches(t *testing.T) 
 	}
 	if kept, err := os.ReadFile(filepath.Join(sessionDir, "staging", "usage-cache.json")); err != nil || string(kept) == "stale" {
 		t.Errorf("front compaction left the stale usage cache: %q, err=%v", kept, err)
-	}
-	if kept, err := os.ReadFile(filepath.Join(sessionDir, "staging", "statecontext.json")); err != nil || string(kept) != "stale" {
-		t.Errorf("front compaction changed the state context snapshot: %q, err=%v", kept, err)
 	}
 }
 

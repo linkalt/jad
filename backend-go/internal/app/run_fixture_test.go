@@ -24,6 +24,8 @@ type runFixture struct {
 	failProvider atomic.Bool
 	// onProviderRequest, when set before a run, is called as each provider request arrives.
 	onProviderRequest func()
+	// onProviderBody, when set before a run, receives the body of each provider request.
+	onProviderBody func(body []byte)
 }
 
 // newRunFixture adds session settings and a server logger to the fixture.
@@ -33,6 +35,14 @@ func newRunFixture(t *testing.T, settings map[string]any, logger *slog.Logger) *
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if fixture.onProviderRequest != nil {
 			fixture.onProviderRequest()
+		}
+		if fixture.onProviderBody != nil {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			fixture.onProviderBody(body)
 		}
 		if fixture.failProvider.Load() {
 			http.Error(w, `{"error":{"message":"provider said no"}}`, http.StatusBadRequest)

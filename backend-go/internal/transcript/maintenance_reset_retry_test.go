@@ -17,7 +17,6 @@ func writeResetFiles(t *testing.T, f memoFixture) []string {
 		filepath.Join(staging, "compaction-cache.json"),
 		filepath.Join(staging, "compaction-cache.json.backup"),
 		filepath.Join(staging, "cursor-cache.json"),
-		filepath.Join(staging, "statecontext.json"),
 	}
 	if err := os.MkdirAll(staging, 0o755); err != nil {
 		t.Fatal(err)
@@ -106,7 +105,6 @@ func TestResetFailingToPublishKeepsTheHistoryAndRetries(t *testing.T) {
 		CompactionCachePath: filepath.Join(staging, "compaction-cache.json"),
 		UsageCachePath:      filepath.Join(staging, "usage-cache.json"),
 		CursorCachePath:     filepath.Join(staging, "cursor-cache.json"),
-		StateContextPath:    filepath.Join(staging, "statecontext.json"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +157,6 @@ func strictResetFixture(t *testing.T) (*TurnStore, *Journal, string) {
 		CompactionCachePath: filepath.Join(staging, "compaction-cache.json"),
 		UsageCachePath:      filepath.Join(staging, "usage-cache.json"),
 		CursorCachePath:     filepath.Join(staging, "cursor-cache.json"),
-		StateContextPath:    filepath.Join(staging, "statecontext.json"),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -307,7 +307,7 @@ func TestContextTriggerResetClearsTheTargetHistoryAndDerivedData(t *testing.T) {
 	messages := writeTargetTranscript(t, f, strings.ReplaceAll(profileUsageTranscript(5), "q", "old-secret-q"))
 	writeUsageCacheFor(t, f, 5)
 	config := targetConfig(t, f)
-	derived := []string{config.StoragePaths.MessagesBackup, config.StoragePaths.CompactionCache, config.StoragePaths.CompactionCache + ".backup", config.StoragePaths.StateContext, config.StoragePaths.CursorCache, config.StoragePaths.RunErrorCache}
+	derived := []string{config.StoragePaths.MessagesBackup, config.StoragePaths.CompactionCache, config.StoragePaths.CompactionCache + ".backup", config.StoragePaths.CursorCache, config.StoragePaths.RunErrorCache}
 	for _, path := range derived {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -571,7 +571,7 @@ func TestContextTriggerFailedResetIsRetriedWithTheHistoryIntactAndFinishesTheCle
 	f.captureBodies = true
 	messages := writeTargetTranscript(t, f, strings.ReplaceAll(profileUsageTranscript(5), "q", "old-secret-q"))
 	config := targetConfig(t, f)
-	stale := []string{config.StoragePaths.StateContext, config.StoragePaths.CursorCache, config.StoragePaths.RunErrorCache}
+	stale := []string{config.StoragePaths.CursorCache, config.StoragePaths.RunErrorCache}
 	for _, path := range stale {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

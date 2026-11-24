@@ -31,7 +31,6 @@ func newRunErrorTestStore(t *testing.T) (*TurnStore, *Journal, string, string) {
 		UsageCachePath:      filepath.Join(dir, "staging", "usage-cache.json"),
 		CursorCachePath:     filepath.Join(dir, "staging", "cursor-cache.json"),
 		RunErrorCachePath:   cache,
-		StateContextPath:    filepath.Join(dir, "staging", "statecontext.json"),
 	})
 	if err != nil {
 		t.Fatal(err)

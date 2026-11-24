@@ -22,7 +22,6 @@ func TestCompactHistoryPersistsCompactionOverlayAndResetInvalidatesFiles(t *test
 		CompactionCachePath: filepath.Join(staging, "compaction-cache.json"),
 		UsageCachePath:      filepath.Join(staging, "usage-cache.json"),
 		CursorCachePath:     filepath.Join(staging, "cursor-cache.json"),
-		StateContextPath:    filepath.Join(staging, "statecontext.json"),
 	})
 	if err != nil {
 		t.Fatal(err)
