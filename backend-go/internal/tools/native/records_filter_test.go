@@ -24,10 +24,10 @@ func TestRecordsValuePatternsMatching(t *testing.T) {
 		{"separate values AND", []string{"alpha", "8080", "ünï"}, true},
 		{"one fails", []string{"alpha", "missing"}, false},
 		{"numeric text", []string{"808"}, true},
-		{"key only", []string{"title"}, false},
-		{"key and value of other field", []string{"status", "open"}, false},
-		{"boolean text", []string{"true"}, false},
-		{"null text", []string{"null"}, false},
+		{"key only", []string{"title"}, true},
+		{"key and value of other members", []string{"status", "open"}, true},
+		{"boolean literal", []string{"true"}, true},
+		{"null literal", []string{"null"}, true},
 		{"glob any rune", []string{"release-??", "open"}, true},
 		{"glob too short", []string{"release-?"}, false},
 		{"glob anchored start", []string{"elease*"}, false},
@@ -37,12 +37,18 @@ func TestRecordsValuePatternsMatching(t *testing.T) {
 		{"star only", []string{"*"}, true},
 		{"star crosses slash", []string{"a*txt"}, true},
 		{"question one unicode rune", []string{"?n?"}, true},
-		{"question not two bytes", []string{"??n?"}, false},
+		{"question not two bytes", []string{"??n??"}, false},
 		{"literal bracket text", []string{"[a-z]*"}, false},
 		{"literal brace text", []string{"{alpha,beta}"}, false},
 		{"internal space not split", []string{"reopened release"}, false},
 		{"surrounding whitespace trimmed", []string{"  alpha\t"}, true},
-		{"key with space not matched", []string{"x y"}, false},
+		{"key with space matches whole", []string{"x y", "z"}, true},
+		{"nested key in array", []string{"DEEP", "ünï"}, true},
+		{"key glob whole key", []string{"t?tl*"}, true},
+		{"key glob anchored", []string{"itl*"}, false},
+		{"false literal absent", []string{"false"}, false},
+		{"punctuation is not a candidate", []string{"\":"}, false},
+		{"container is not a candidate", []string{"tags.deep"}, false},
 	}
 	for _, tc := range cases {
 		p, err := newRecordsValuePatterns(tc.patterns, policy)
@@ -127,6 +133,56 @@ func TestParseRecordsFilterPatterns(t *testing.T) {
 	for _, bad := range []any{nil, "open", map[string]any{"a": "b"}, 3.0, []any{"a", nil}, []any{1.0}, []any{map[string]any{}}, []string{"a"}} {
 		if _, err := parseRecordsFilterPatterns(bad); err == nil {
 			t.Errorf("accepted %#v", bad)
+		}
+	}
+}
+
+func TestRecordsValuePatternsMatchKeysAndValues(t *testing.T) {
+	policy := recordsTestSettings(t.TempDir())
+	policy.MaxFilterFields = 4
+	policy.MaxQueryBytes = 200
+	cases := []struct {
+		name     string
+		record   string
+		patterns []string
+		want     bool
+	}{
+		// "status" occurs only as the key of the first record, "open" only as its value.
+		{"key and value", `{"status":"open"}`, []string{"status", "open"}, true},
+		{"order is not a role", `{"status":"open"}`, []string{"open", "status"}, true},
+		{"value differs", `{"status":"closed"}`, []string{"status", "open"}, false},
+		{"key differs", `{"state":"open"}`, []string{"status", "open"}, false},
+		{"key only pattern", `{"status":"closed"}`, []string{"status"}, true},
+		{"nested key inside an array", `{"items":[{"id":1},{"owner":{"Priority":"high"}}]}`, []string{"priority", "high"}, true},
+		{"nested key alone", `{"items":[{"id":1},{"owner":{"Priority":"high"}}]}`, []string{"owner"}, true},
+		{"key glob ignoring case plus value", `{"Status-Code":"open"}`, []string{"STATUS-*", "open"}, true},
+		{"key glob must cover the key", `{"Status-Code":"open"}`, []string{"tatus*", "open"}, false},
+		{"separate branches", `{"a":{"status":"x"},"b":["y",{"k":"open"}]}`, []string{"status", "open"}, true},
+		{"one branch missing", `{"a":{"status":"x"},"b":["y"]}`, []string{"status", "open"}, false},
+		{"key never matches its value path", `{"a":{"b":"c"}}`, []string{"a.b"}, false},
+		{"true literal alone", `{"ok":true}`, []string{"true"}, true},
+		{"true is a value, ok is a key", `{"ok":true}`, []string{"ok", "true"}, true},
+		{"false literal alone", `{"x":[false]}`, []string{"false"}, true},
+		{"null literal alone", `{"x":null}`, []string{"null"}, true},
+		{"literal glob is whole candidate", `{"x":true}`, []string{"tr?e"}, true},
+		{"literal glob too short", `{"x":true}`, []string{"tr?"}, false},
+		{"no literal without decoys", `{"x":1,"y":"z"}`, []string{"true"}, false},
+		{"no false without decoys", `{"x":1,"y":"z"}`, []string{"false"}, false},
+		{"no null without decoys", `{"x":1,"y":"z"}`, []string{"null"}, false},
+		{"empty object has no candidate", `{}`, []string{"x"}, false},
+		{"empty patterns match anything", `{}`, nil, true},
+	}
+	for _, tc := range cases {
+		record, err := parseRecordsJSON([]byte(tc.record))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		p, err := newRecordsValuePatterns(tc.patterns, policy)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := p.matches(record); got != tc.want {
+			t.Errorf("%s: %s with %v = %v, want %v", tc.name, tc.record, tc.patterns, got, tc.want)
 		}
 	}
 }

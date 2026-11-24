@@ -109,7 +109,7 @@ func (s *RecordsStore) createPatternCursor(recordType, order string, patterns []
 }
 
 // ListPatterns is the records tool's list. recordType "" lists every type the policy allows,
-// and a type lists only that type; patterns are value patterns (see recordsValuePatterns),
+// and a type lists only that type; patterns match keys and values (see recordsValuePatterns),
 // where nil means "not given" (a cursor's patterns apply, else none) and an empty slice
 // means no restriction. It is one locked scan in creation order across the scope, with one
 // set of scan and page budgets, and its cursor records the scope, order, patterns and the

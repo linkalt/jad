@@ -1,16 +1,20 @@
 package native
 
 import (
+	"strconv"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
 )
 
-// recordsValuePatterns is a prepared list of value patterns for the records list tool.
-// A record matches when every pattern matches at least one string or number value of
-// the record (different patterns may match different values). Keys, booleans and null
-// never match. A pattern without * or ? is a substring test; with them it must match
-// the whole value (* any run of runes, ? exactly one rune). Matching is case-insensitive.
+// recordsValuePatterns is a prepared list of patterns for the records list tool. A record
+// matches when every pattern matches at least one candidate of the record's JSON data
+// (different patterns may match different candidates, anywhere in the record). The
+// candidates are every object member name and every scalar: string text, number text
+// and the literals true, false and null; objects and arrays are walked, never matched
+// as a whole. A pattern without * or ? is a substring test; with them it must match
+// the whole candidate (* any run of runes, ? exactly one rune). Matching is
+// case-insensitive and applies alike to member names and values.
 type recordsValuePatterns struct {
 	filters []toolSmithFilter
 }
@@ -59,25 +63,33 @@ func parseRecordsFilterPatterns(value any) ([]string, error) {
 }
 
 // matches reports whether value satisfies every pattern. No patterns match without
-// traversing value.
+// traversing value; the traversal is one pass and ends as soon as every pattern has matched.
 func (p recordsValuePatterns) matches(value *recordsJSONValue) bool {
 	if len(p.filters) == 0 {
 		return true
 	}
 	matched := make([]bool, len(p.filters))
 	remaining := len(p.filters)
+	// offer submits one candidate to every pattern that has not matched yet.
+	offer := func(candidate string) bool {
+		text := strings.ToLower(candidate)
+		for i, filter := range p.filters {
+			if !matched[i] && filter.matches(text) {
+				matched[i] = true
+				remaining--
+			}
+		}
+		return remaining == 0
+	}
 	var visit func(*recordsJSONValue) bool
 	visit = func(node *recordsJSONValue) bool {
 		switch node.kind {
 		case recordsString, recordsNumber:
-			text := strings.ToLower(node.text)
-			for i, filter := range p.filters {
-				if !matched[i] && filter.matches(text) {
-					matched[i] = true
-					remaining--
-				}
-			}
-			return remaining == 0
+			return offer(node.text)
+		case recordsBool:
+			return offer(strconv.FormatBool(node.bool))
+		case recordsNull:
+			return offer("null")
 		case recordsArray:
 			for _, entry := range node.array {
 				if visit(entry) {
@@ -86,7 +98,7 @@ func (p recordsValuePatterns) matches(value *recordsJSONValue) bool {
 			}
 		case recordsObject:
 			for _, pair := range node.object {
-				if visit(pair.value) {
+				if offer(pair.key) || visit(pair.value) {
 					return true
 				}
 			}

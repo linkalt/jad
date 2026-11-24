@@ -21,7 +21,7 @@ var recordsInputSchema = json.RawMessage(`{
     "type":{"type":"string","minLength":1,"description":"Record type. Required for create; get/update/delete take it from ref; list scans every type when omitted."},
     "ref":{"type":"string","minLength":1,"description":"The exact ref from create or list, for get/update/delete; never invent one."},
     "data":{"type":"object"},
-    "filter":{"type":"array","items":{"type":"string"},"description":"Patterns that must all match record values (not keys). [] is no restriction; omitted keeps a cursor's filter."},
+    "filter":{"type":"array","items":{"type":"string"},"description":"Patterns that must all match a key or value of the record. [] is no restriction; omitted keeps a cursor's filter."},
     "limit":{"type":"integer","minimum":1},
     "order":{"type":"string","enum":["newest","oldest"],"description":"List order; when omitted while continuing, the cursor order is used."},
     "cursor":{"type":"string","minLength":1,"description":"To continue a list, send the result's next object unchanged. Survives deletion of its last record."},
@@ -35,7 +35,7 @@ var recordsInputSchema = json.RawMessage(`{
   ]
 }`)
 
-const recordsToolDescription = "Store and retrieve bounded JSON-object records. `create` returns the record's ref; never invent a ref or create a duplicate. Reuse refs with `get`/`update`/`delete`; `delete` removes a record no longer true or needed. `list` is the default: `{}` lists the newest records of every type; `type` scopes it. `filter` is an array of patterns that must all match record values (not keys), ignoring case: plain text is a substring; `*` (any run) or `?` (one character) makes it match a whole value, e.g. [\"open\",\"release-??\"]. Continue a list by sending `next` unchanged. List before create."
+const recordsToolDescription = "Store and retrieve bounded JSON-object records. `create` returns the record's ref; never invent a ref or create a duplicate. Reuse refs with `get`/`update`/`delete`; `delete` removes a record no longer true or needed. `list` is the default: `{}` lists the newest records of every type; `type` scopes it. `filter` is an array of patterns that must all match a key or value of a record, ignoring case: plain text is a substring; `*` (any run) or `?` (one character) makes it match a whole key or value, e.g. [\"status\",\"open\"]. Continue a list by sending `next` unchanged. List before create."
 
 type recordsOperation string
 
@@ -111,7 +111,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 	// The catalog strips unknown keys, so the removed query argument is looked for in the
 	// call's own top-level keys, before anything is read or written.
 	if recordsQueryPresent(args, execution.RawArguments) {
-		return recordsInvalidInput(callID, "invalid_query", "query was removed; use filter, an array of value patterns"), nil
+		return recordsInvalidInput(callID, "invalid_query", "query was removed; use filter, an array of patterns"), nil
 	}
 	actionValue, hasAction := args["action"]
 	if !hasAction {
