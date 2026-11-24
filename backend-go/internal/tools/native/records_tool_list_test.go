@@ -351,9 +351,6 @@ func TestListPatternsCursorBindsScopeOrderAndPatterns(t *testing.T) {
 	if _, err := store.List("bug", nil, 1, nil, typed.NextCursor, settings); err == nil || !strings.Contains(err.Error(), "cursor is invalid") {
 		t.Fatalf("typed list accepted a v2 cursor: %v", err)
 	}
-	if _, err := store.Search("bug", "bug", nil, 1, nil, typed.NextCursor, settings); err == nil || !strings.Contains(err.Error(), "cursor is invalid") {
-		t.Fatalf("search accepted a v2 cursor: %v", err)
-	}
 	if _, err := store.List("", nil, 1, nil, nil, settings); err == nil || !strings.Contains(err.Error(), "type is invalid") {
 		t.Fatalf("the old list took an empty type: %v", err)
 	}
@@ -410,12 +407,23 @@ func TestListPatternsContinuesOldUnfilteredTypedCursorsOnly(t *testing.T) {
 	requireCursorInvalid(t, "object-filtered cursor", err)
 	_, err = store.ListPatterns("pagef", []string{}, 1, nil, filtered.NextCursor, settings)
 	requireCursorInvalid(t, "object-filtered cursor with an explicit empty array", err)
-	searched, err := store.Search("page", "page", nil, 1, "newest", nil, settings)
-	if err != nil || searched.NextCursor == "" {
-		t.Fatalf("search page = %+v, %v", searched, err)
+	// A historical search cursor binds its query into the fingerprint; one whose query was
+	// written next to the plain unfiltered fingerprint must be refused as well.
+	unfilteredFingerprint, err := recordsFilterFingerprint(map[string]any{}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = store.ListPatterns("page", nil, 1, nil, searched.NextCursor, settings)
-	requireCursorInvalid(t, "search cursor", err)
+	searchFingerprint, err := recordsFilterFingerprint(map[string]any{"filter": unfilteredFingerprint, "query": "page"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, fingerprint := range map[string]string{"search fingerprint": searchFingerprint, "unfiltered fingerprint": unfilteredFingerprint} {
+		token := writeRawCursor(t, root, recordsStoredCursor{V: 1, Type: "page", Order: "newest", Filter: map[string]any{}, FilterFingerprint: fingerprint, Last: created[2], Query: "page"})
+		_, err = store.ListPatterns("page", nil, 1, nil, token, settings)
+		requireCursorInvalid(t, "search cursor with the "+label, err)
+		_, err = store.List("page", nil, 1, nil, token, settings)
+		requireCursorInvalid(t, "typed list of a search cursor with the "+label, err)
+	}
 	excluding, err := store.list("page", nil, 1, "newest", nil, settings, recordsListOptions{CreateCursor: true, ExcludeAny: []map[string]any{{"n": 99}}})
 	if err != nil || excluding.NextCursor == "" {
 		t.Fatalf("excluding page = %+v, %v", excluding, err)
@@ -443,10 +451,6 @@ func TestListPatternsContinuesOldUnfilteredTypedCursorsOnly(t *testing.T) {
 	}
 	_, err = store.ListPatterns("page", nil, 4, nil, inline(2, filteredFingerprint, created[2]), settings)
 	requireCursorInvalid(t, "inline filtered cursor", err)
-	searchFingerprint, err := recordsCursorFingerprint(map[string]any{}, nil, "page")
-	if err != nil {
-		t.Fatal(err)
-	}
 	_, err = store.ListPatterns("page", nil, 4, nil, inline(2, searchFingerprint, created[2]), settings)
 	requireCursorInvalid(t, "inline search cursor", err)
 	_, err = store.ListPatterns("", nil, 4, nil, inline(2, empty, created[2]), settings)

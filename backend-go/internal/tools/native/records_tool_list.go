@@ -162,7 +162,7 @@ func (s *RecordsStore) ListPatterns(recordType string, patterns []string, limit 
 		switch {
 		case legacy != nil || stored != nil:
 			// Only an unfiltered typed list of the original format continues here.
-			unfiltered, err := recordsCursorFingerprint(map[string]any{}, nil, "")
+			unfiltered, err := recordsFilterFingerprint(map[string]any{}, nil)
 			if err != nil {
 				return err
 			}

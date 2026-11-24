@@ -126,15 +126,12 @@ type recordsStoredCursor struct {
 	ExcludeAny        []map[string]any `json:"excludeAny,omitempty"`
 	FilterFingerprint string           `json:"filterFingerprint"`
 	Last              string           `json:"last"`
-	// Query is the normalized query of a search cursor; empty for a list cursor.
+	// Query is only read, to refuse a cursor of the removed records search; never written.
 	Query string `json:"query,omitempty"`
 }
 type recordsListOptions struct {
 	CreateCursor bool
 	ExcludeAny   []map[string]any
-	// Query, when set, keeps only records whose string and number values contain every
-	// term (see recordsSearchTerms).
-	Query string
 }
 
 // RecordsStore stores one JSON file per record beneath a configured root.
@@ -343,20 +340,6 @@ func (s *RecordsStore) List(recordType string, requestedFilter map[string]any, l
 	return s.list(recordType, requestedFilter, limit, requestedOrder, token, policy, recordsListOptions{CreateCursor: true})
 }
 
-// Search is List that keeps only the records whose string and number values contain
-// every whitespace-separated term of query, compared case-insensitively. Its cursor
-// carries the query, so it continues only the same search.
-func (s *RecordsStore) Search(recordType, query string, requestedFilter map[string]any, limit int64, requestedOrder, token any, policy sessionfs.NativeRecordsSettings) (RecordsListResult, error) {
-	if int64(len(query)) > policy.MaxQueryBytes {
-		return RecordsListResult{}, &RecordsStoreError{Message: fmt.Sprintf("records search query exceeds the configured %d bytes", policy.MaxQueryBytes)}
-	}
-	terms := recordsSearchTerms(query)
-	if len(terms) == 0 {
-		return RecordsListResult{}, &RecordsStoreError{Message: "records search query has no words"}
-	}
-	return s.list(recordType, requestedFilter, limit, requestedOrder, token, policy, recordsListOptions{CreateCursor: true, Query: strings.Join(terms, " ")})
-}
-
 // Delete removes one record. With ifMatch set, the record must still have that ETag.
 // It returns the ref and the ETag the record had. A malformed record can be deleted too.
 // The type's directory is removed with its last record, so it no longer counts toward
@@ -474,7 +457,7 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		if err != nil {
 			return err
 		}
-		fp, err := recordsCursorFingerprint(filter, excludeAny, options.Query)
+		fp, err := recordsFilterFingerprint(filter, excludeAny)
 		if err != nil {
 			return err
 		}
@@ -508,12 +491,8 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		if legacy != nil && legacy.V == 1 && positionFound {
 			start--
 		}
-		var terms []string
-		if options.Query != "" {
-			terms = strings.Split(options.Query, " ")
-		}
-		scan, err := s.scanRecords(candidates[max(0, start+1):], limit, policy, func(data map[string]any, value *recordsJSONValue) bool {
-			return recordsMatches(data, filter, excludeAny) && recordsContainsTerms(value, terms)
+		scan, err := s.scanRecords(candidates[max(0, start+1):], limit, policy, func(data map[string]any, _ *recordsJSONValue) bool {
+			return recordsMatches(data, filter, excludeAny)
 		})
 		if err != nil {
 			return err
@@ -521,7 +500,7 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		items, warnings, position, stopped := scan.items, scan.warnings, scan.position, scan.stopped
 		nextCursor := ""
 		if stopped && position != "" && options.CreateCursor {
-			nextCursor, err = s.createCursor(recordType, order, filter, excludeAny, options.Query, fp, position, policy)
+			nextCursor, err = s.createCursor(recordType, order, filter, excludeAny, fp, position, policy)
 			if err != nil {
 				return err
 			}
@@ -1014,21 +993,25 @@ func (s *RecordsStore) readCursorFile(value any, policy sessionfs.NativeRecordsS
 }
 
 // parseStoredCursor decodes and checks a stored cursor of the original format (v 1): a typed
-// cursor that binds an object filter, its exclusions and an optional query.
+// cursor that binds an object filter and its exclusions.
 func parseStoredCursor(data []byte) (*recordsStoredCursor, error) {
 	var cursor recordsStoredCursor
 	if err := json.Unmarshal(data, &cursor); err != nil || cursor.V != 1 || cursor.Type == "" || (cursor.Order != "newest" && cursor.Order != "oldest") || cursor.Filter == nil || cursor.Last == "" || cursor.FilterFingerprint == "" {
 		return nil, &RecordsStoreError{Message: "record cursor is invalid"}
 	}
-	fingerprint, err := recordsCursorFingerprint(cursor.Filter, cursor.ExcludeAny, cursor.Query)
+	// A cursor of the removed records search is refused, whatever its fingerprint says.
+	if cursor.Query != "" {
+		return nil, &RecordsStoreError{Message: "record cursor is invalid"}
+	}
+	fingerprint, err := recordsFilterFingerprint(cursor.Filter, cursor.ExcludeAny)
 	if err != nil || fingerprint != cursor.FilterFingerprint {
 		return nil, &RecordsStoreError{Message: "record cursor is invalid"}
 	}
 	return &cursor, nil
 }
 
-func (s *RecordsStore) createCursor(recordType, order string, filter map[string]any, excludeAny []map[string]any, query, filterFingerprint, last string, policy sessionfs.NativeRecordsSettings) (string, error) {
-	cursor := recordsStoredCursor{V: 1, Type: recordType, Order: order, Filter: filter, FilterFingerprint: filterFingerprint, Last: last, Query: query}
+func (s *RecordsStore) createCursor(recordType, order string, filter map[string]any, excludeAny []map[string]any, filterFingerprint, last string, policy sessionfs.NativeRecordsSettings) (string, error) {
+	cursor := recordsStoredCursor{V: 1, Type: recordType, Order: order, Filter: filter, FilterFingerprint: filterFingerprint, Last: last}
 	if len(excludeAny) > 0 {
 		cursor.ExcludeAny = excludeAny
 	}
