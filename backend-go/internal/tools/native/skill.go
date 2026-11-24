@@ -19,7 +19,8 @@ const skillToolID = "native.skill"
 var skillInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "name":{"type":"string","description":"Skill name from the list."}
+    "name":{"type":"string","description":"Skill name from the list."},
+    "filter":{"type":"array","items":{"type":"string"},"description":"Omit name. Nonblank patterns, all matching one skill's name or description, any case: substring or whole-field * ? glob"}
   },
   "additionalProperties":false
 }`)

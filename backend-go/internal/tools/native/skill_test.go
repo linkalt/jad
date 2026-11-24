@@ -298,13 +298,28 @@ func TestSkillToolSkipsSkillsOverTheAssetSizeLimit(t *testing.T) {
 	}
 }
 
-func TestSkillToolSchemaTakesOneOptionalNameOnly(t *testing.T) {
+func TestSkillToolSchemaTakesOptionalNameAndFilterOnly(t *testing.T) {
 	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
 	var schema struct {
 		Required []string `json:"required"`
 	}
 	if err := json.Unmarshal(f.tool.Definition.InputSchema, &schema); err != nil || schema.Required != nil {
 		t.Fatalf("the schema requires %v (err %v)", schema.Required, err)
+	}
+	var properties struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(f.tool.Definition.InputSchema, &properties); err != nil || len(properties.Properties) != 2 {
+		t.Fatalf("the schema properties = %v (err %v), want name and filter", properties.Properties, err)
+	}
+	var filter struct {
+		Type  string `json:"type"`
+		Items struct {
+			Type string `json:"type"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(properties.Properties["filter"], &filter); err != nil || filter.Type != "array" || filter.Items.Type != "string" {
+		t.Fatalf("filter schema = %s (err %v), want an array of strings", properties.Properties["filter"], err)
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{f.tool})
 	if err != nil {
@@ -462,5 +477,57 @@ func TestSkillToolFilterRunsBeforeTheByteCut(t *testing.T) {
 	output := f.run(t, `{"filter":["target"]}`)
 	if skillBody(output) != "zz-target: Late." || len(skillHead(t, output)) != 0 {
 		t.Fatalf("filtered output = %q", output)
+	}
+}
+
+func TestSkillToolFilterThroughTheCatalogValidator(t *testing.T) {
+	f := newSkillFixture(t, sessionfs.NativeSkillSettings{MaxBytes: 131072})
+	addSkill(t, f.first, "alpha-search", "Search the web.", "Body one.")
+	addSkill(t, f.first, "beta", "Notes.", "Body two.")
+	catalog, err := tools.NewCatalog([]tools.Tool{f.tool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		both      = "alpha-search: Search the web.\nbeta: Notes."
+		alphaOnly = "alpha-search: Search the web."
+	)
+	listed := []struct{ name, args, want string }{
+		{"no arguments", `{}`, both},
+		{"empty filter", `{"filter":[]}`, both},
+		{"glob filter", `{"filter":["ALPHA*","web"]}`, alphaOnly},
+		{"no match", `{"filter":["nothing"]}`, "{}\n"},
+		{"blank name lists", `{"name":" \t","filter":["beta"]}`, "beta: Notes."},
+		{"unknown key stays ignored", `{"filter":["beta"],"extra":true}`, "beta: Notes."},
+	}
+	for _, tc := range listed {
+		output := executeCatalogCall(t, catalog, "skill", tc.args)
+		got := skillBody(output)
+		if tc.want == "{}\n" {
+			got = output
+		}
+		if got != tc.want || strings.Contains(output, "validation_failed") {
+			t.Errorf("%s: output = %q, want %q", tc.name, output, tc.want)
+		}
+	}
+	// Legacy shapes behave as before: an exact load, normalized.
+	if output := executeCatalogCall(t, catalog, "skill", `{"name":" Alpha_Search "}`); skillBody(output) != "Body one." {
+		t.Errorf("normalized load = %q", output)
+	}
+	for _, tc := range []struct{ name, args, want string }{
+		{"null filter", `{"filter":null}`, "validation_failed"},
+		{"string filter", `{"filter":"alpha"}`, "validation_failed"},
+		{"non-string item", `{"filter":["alpha",7]}`, "validation_failed"},
+		{"name with filter", `{"name":"alpha-search","filter":["a"]}`, "omit filter to load"},
+		{"normalized name with empty filter", `{"name":" Alpha_Search ","filter":[]}`, "omit filter to load"},
+		{"blank pattern", `{"filter":["alpha"," "]}`, "must not be blank"},
+	} {
+		output := executeCatalogCall(t, catalog, "skill", tc.args)
+		if !strings.Contains(output, tc.want) || strings.Contains(output, "Body one.") || strings.Contains(output, "alpha-search: ") {
+			t.Errorf("%s: output = %s, want it to contain %q", tc.name, output, tc.want)
+		}
+		if tc.want == "validation_failed" != strings.Contains(output, `"error":"validation_failed"`) {
+			t.Errorf("%s: wrong refusal path: %s", tc.name, output)
+		}
 	}
 }

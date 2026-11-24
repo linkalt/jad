@@ -6395,3 +6395,9 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **`response_format` guard (chat).** `checkEffectiveRequest` compares the merged effective `response_format` (adapter's translated `text.format` plus the static one) with the translated one, because the wire body is what the upstream sees; an equal result passes, a differing one is a 400 as before. A static `{"json_schema":{"schema":{}}}` merges into the adapter's schema as a no-op.
 - **Behaviour change.** `extra_body.reasoning_effort: null` now removes the field instead of sending `null`; Anthropic `extra_body.metadata` merges with the adapter's `metadata.user_id` instead of replacing it.
 - **Gaps.** None. `sessionfs/layout_merge.go` is unrelated and untouched.
+
+## `skill` `filter`: the 120-byte parameter budget leaves `[]` unpublished (T-078, Go, 2026-11-27)
+
+- Open: the `filter` property description of the `skill` tool does not say that `[]` (or omitting `filter`) lists every skill. `TestSampleToolDescriptionsMeetBudget` (§10.5) caps a parameter description at 120 bytes, and the planned text (omit `name`, nonblank patterns, all match one skill's name or description, case-insensitive substring or whole-field `*`/`?` glob, `[]` = all) needs about 290.
+- Why: the budget is a repository contract test and was not waived. The published text keeps the rules that change a call (omit `name`, nonblank, per-skill name or description, substring or glob). `[]` is accepted and equals no filter; the handler answers a `name` plus `filter`, a non-array filter and a blank pattern with a short corrective message.
+- Closes when: Decider orders either the sentence in the tool description (600-byte budget; it is 87 bytes now) or accepts the shorter property text. Disposition: pending Decider.
