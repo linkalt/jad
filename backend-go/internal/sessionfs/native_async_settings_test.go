@@ -192,18 +192,6 @@ func TestSubagentAndToolSmithNeedTheAsyncTool(t *testing.T) {
 	}
 }
 
-func TestStateContextAsyncProviderNeedsTheAsyncTool(t *testing.T) {
-	const settingPath = "/session/setting.json"
-	enabled := map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{"compaction":{"tools":["async"]}}}`)}
-	if _, err := normalizeStateContextSettings(enabled, settingPath, "", nil, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "requires tools.native.async") {
-		t.Fatalf("missing async provider error = %v", err)
-	}
-	configured, err := normalizeStateContextSettings(enabled, settingPath, "", nil, nil, nil, &NativeAsyncSettings{})
-	if err != nil || len(configured.Triggers["compaction"].Tools) != 1 || configured.Triggers["compaction"].Tools[0] != "async" {
-		t.Fatalf("configured async provider = %+v, error = %v", configured, err)
-	}
-}
-
 func TestNativeAsyncSettingsLatestKeysOverrideAndDefault(t *testing.T) {
 	settings, err := normalizeAsync(t, `{"native":{"async":{"latest_bytes":200,"latest_lines":5,"latest_total_bytes":900,"latest_value_bytes":40,"latest_scan_max_bytes":1000}}}`)
 	if err != nil {

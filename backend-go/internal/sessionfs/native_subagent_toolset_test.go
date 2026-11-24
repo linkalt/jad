@@ -97,20 +97,6 @@ func TestSubagentToolsetIsLoadedOncePerID(t *testing.T) {
 	}
 }
 
-// A statecontext that lists the subagent provider is the session's own; the toolset copy,
-// which has no subagent tool, must not fail on it.
-func TestSubagentToolsetDoesNotReadTheSessionStateContext(t *testing.T) {
-	spec := toolsetSpec(map[string]any{"toolset": "extra/search"})
-	spec.Settings = map[string]any{"statecontext": map[string]any{"enabled": true, "triggers": map[string]any{"compaction": map[string]any{"tools": []string{"subagent"}}}}}
-	config, err := loadToolsetSession(t, spec, map[string]string{"extra/search": `{"native":{"read_image":{}}}`})
-	if err != nil {
-		t.Fatalf("LoadSessionSettings: %v", err)
-	}
-	if tools := config.StateContext.Triggers["compaction"].Tools; !config.StateContext.Enabled || len(tools) != 1 || tools[0] != "subagent" {
-		t.Errorf("session state context = %+v, want subagent enabled", config.StateContext)
-	}
-}
-
 func TestSubagentWithoutToolsetLoadsNone(t *testing.T) {
 	config, err := loadToolsetSession(t, toolsetSpec(map[string]any{}), nil)
 	if err != nil {

@@ -9,7 +9,7 @@ import (
 // like, so a caller can tell later whether loading again would read the same.
 //
 // It covers the session file, the profile, model and toolset files, the catalog folders,
-// the prompt documents (the session's and the state-context triggers'), the env files,
+// the prompt documents, the env files,
 // the agents_dir folders with their agent.json and prompt.md, and that the session's
 // working directory is still a directory. The root setting is not stamped: it is read
 // once when the roots are loaded and a running server never reads it again, so a load

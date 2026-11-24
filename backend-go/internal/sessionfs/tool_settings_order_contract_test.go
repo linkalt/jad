@@ -225,14 +225,11 @@ func TestToolSettingsPeelOrderValidateLayoutToolset(t *testing.T) {
 }
 
 func TestToolSettingsStageOrderLayoutSession(t *testing.T) {
-	t.Run("subagent without async precedes statecontext error", func(t *testing.T) {
+	t.Run("subagent without async is refused", func(t *testing.T) {
 		native, extension := minimalValidEarlySections()
 		delete(native, "tool_smith")
 		raw := marshalToolsetSections(t, native, extension)
-		location, fixture := layoutLocation(t, layouttest.Spec{
-			ToolsetRaw:  raw,
-			RawSettings: map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{}}`)},
-		})
+		location, fixture := layoutLocation(t, layouttest.Spec{ToolsetRaw: raw})
 		_, err := LoadSessionSettings(location, "", "")
 		want := fixture.SessionFile + ": tools.native.subagent needs tools.native.async to collect, list and stop its handles"
 		if err == nil || err.Error() != want {
@@ -240,14 +237,11 @@ func TestToolSettingsStageOrderLayoutSession(t *testing.T) {
 		}
 	})
 
-	t.Run("tool_smith without async precedes statecontext error", func(t *testing.T) {
+	t.Run("tool_smith without async is refused", func(t *testing.T) {
 		native, extension := minimalValidEarlySections()
 		delete(native, "subagent")
 		raw := marshalToolsetSections(t, native, extension)
-		location, fixture := layoutLocation(t, layouttest.Spec{
-			ToolsetRaw:  raw,
-			RawSettings: map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{}}`)},
-		})
+		location, fixture := layoutLocation(t, layouttest.Spec{ToolsetRaw: raw})
 		_, err := LoadSessionSettings(location, "", "")
 		want := fixture.SessionFile + ": tools.native.tool_smith needs tools.native.async to collect, list and stop its handles"
 		if err == nil || err.Error() != want {
@@ -268,14 +262,11 @@ func TestToolSettingsStageOrderLayoutSession(t *testing.T) {
 		}
 	})
 
-	t.Run("async parse error precedes statecontext error", func(t *testing.T) {
+	t.Run("async parse error is reported", func(t *testing.T) {
 		native, extension := minimalValidEarlySections()
 		native["async"] = json.RawMessage(`{"unknown_setting_key":1}`)
 		raw := marshalToolsetSections(t, native, extension)
-		location, fixture := layoutLocation(t, layouttest.Spec{
-			ToolsetRaw:  raw,
-			RawSettings: map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{}}`)},
-		})
+		location, fixture := layoutLocation(t, layouttest.Spec{ToolsetRaw: raw})
 		_, err := LoadSessionSettings(location, "", "")
 		want := fixture.SessionFile + ": " + contractPeelOrder[len(contractPeelOrder)-1].wantErr
 		if err == nil || err.Error() != want {
@@ -283,45 +274,11 @@ func TestToolSettingsStageOrderLayoutSession(t *testing.T) {
 		}
 	})
 
-	t.Run("statecontext error runs after valid async", func(t *testing.T) {
+	t.Run("all 16 early sections plus async valid", func(t *testing.T) {
 		native, extension := minimalValidEarlySections()
 		native["async"] = json.RawMessage(`{}`)
 		raw := marshalToolsetSections(t, native, extension)
-		location, fixture := layoutLocation(t, layouttest.Spec{
-			ToolsetRaw:  raw,
-			RawSettings: map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{}}`)},
-		})
-		_, err := LoadSessionSettings(location, "", "")
-		want := fixture.SessionFile + ": statecontext.triggers must not be empty when statecontext is enabled"
-		if err == nil || err.Error() != want {
-			t.Fatalf("\n got: %v\nwant: %s", err, want)
-		}
-	})
-
-	t.Run("statecontext async provider check runs after async", func(t *testing.T) {
-		native, extension := minimalValidEarlySections()
-		delete(native, "subagent")
-		delete(native, "tool_smith")
-		raw := marshalToolsetSections(t, native, extension)
-		location, fixture := layoutLocation(t, layouttest.Spec{
-			ToolsetRaw:  raw,
-			RawSettings: map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{"compaction":{"tools":["async"]}}}`)},
-		})
-		_, err := LoadSessionSettings(location, "", "")
-		want := fixture.SessionFile + ": statecontext provider async (trigger compaction) requires tools.native.async"
-		if err == nil || err.Error() != want {
-			t.Fatalf("\n got: %v\nwant: %s", err, want)
-		}
-	})
-
-	t.Run("all 16 early sections plus async and statecontext valid", func(t *testing.T) {
-		native, extension := minimalValidEarlySections()
-		native["async"] = json.RawMessage(`{}`)
-		raw := marshalToolsetSections(t, native, extension)
-		location, _ := layoutLocation(t, layouttest.Spec{
-			ToolsetRaw:  raw,
-			RawSettings: map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{"compaction":{"tools":["async","task","subagent"]}}}`)},
-		})
+		location, _ := layoutLocation(t, layouttest.Spec{ToolsetRaw: raw})
 		if _, err := LoadSessionSettings(location, "", ""); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

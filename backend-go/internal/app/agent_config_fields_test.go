@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -76,9 +75,6 @@ var agentConfigFields = map[string]agentConfigField{
 	// Run: the caller's section, for the child's transcript folder (openEphemeralStore).
 	// Tools: none, so a toolset gives no subagent tool of its own (loadAgentToolsets drops it).
 	"NativeSubagent": fieldConflict,
-	// Run: the caller's state context (stateContextFor). Tools: none, because the providers
-	// read the session's own tools (compose deletes statecontext for a toolset).
-	"StateContext": fieldConflict,
 	// Run: the agent's own model, else the caller's selected one (childConfig). Tools: the
 	// caller's model, whose key env their shells hide (NewAgentToolConfigs sets it).
 	"Model": fieldConflict,
@@ -101,8 +97,8 @@ var agentConfigFields = map[string]agentConfigField{
 // The R3a evidence: every SessionConfig field is classified, the layer fields are equal in the
 // caller's, the run's and the tools' config, the run keeps every caller field but the model, and
 // each conflict field has a different value for the run and for the tools of a toolset agent
-// with its own model, a caller that selected a model and a profile toolset with hooks and a
-// state context. A shared config for both would change one side's behaviour.
+// with its own model, a caller that selected a model and a profile toolset with hooks.
+// A shared config for both would change one side's behaviour.
 func TestAgentConfigFieldsAreClassifiedForTheRunAndTheTools(t *testing.T) {
 	typ := reflect.TypeFor[sessionfs.SessionConfig]()
 	var names []string
@@ -125,7 +121,6 @@ func TestAgentConfigFieldsAreClassifiedForTheRunAndTheTools(t *testing.T) {
 			"openai/cheap":   {"provider": "openai", "model": "c", "efforts": []string{"low", "high"}, "api_key_env": "CALLER_KEY"},
 		},
 		ToolsetExtra: map[string]any{"hooks": map[string]any{"pre_tool": []any{map[string]any{"name": "a", "argv": []any{"true"}}}}},
-		RawSettings:  map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{"compaction":{"tools":["async"]}}}`)},
 		Native: map[string]any{"exec": map[string]any{}, "async": map[string]any{}, "subagent": map[string]any{"agents": map[string]any{
 			"scout": map[string]any{"toolset": "extra/search", "model": "openai/default"},
 		}}},
@@ -190,11 +185,11 @@ func TestAgentConfigFieldsAreClassifiedForTheRunAndTheTools(t *testing.T) {
 	if run.Model.Name != "d" || run.Model.APIKeyEnv != "AGENT_KEY" || tools.Model.APIKeyEnv != "CALLER_KEY" {
 		t.Fatalf("run model %q key %q, tools key %q", run.Model.Name, run.Model.APIKeyEnv, tools.Model.APIKeyEnv)
 	}
-	if !reflect.DeepEqual(run.Hooks, caller.Hooks) || run.NativeSubagent != caller.NativeSubagent || !reflect.DeepEqual(run.StateContext, caller.StateContext) {
-		t.Fatal("the run does not take the caller's hooks, subagent section and state context")
+	if !reflect.DeepEqual(run.Hooks, caller.Hooks) || run.NativeSubagent != caller.NativeSubagent {
+		t.Fatal("the run does not take the caller's hooks and subagent section")
 	}
-	if tools.NativeSubagent != nil || tools.StateContext.Enabled || len(tools.Hooks.PreTool) != 0 || len(caller.Hooks.PreTool) == 0 || !caller.StateContext.Enabled {
-		t.Fatalf("fixture: tools subagent %v, state context %v, hooks %d (caller %d, state context %v)",
-			tools.NativeSubagent, tools.StateContext.Enabled, len(tools.Hooks.PreTool), len(caller.Hooks.PreTool), caller.StateContext.Enabled)
+	if tools.NativeSubagent != nil || len(tools.Hooks.PreTool) != 0 || len(caller.Hooks.PreTool) == 0 {
+		t.Fatalf("fixture: tools subagent %v, hooks %d (caller %d)",
+			tools.NativeSubagent, len(tools.Hooks.PreTool), len(caller.Hooks.PreTool))
 	}
 }

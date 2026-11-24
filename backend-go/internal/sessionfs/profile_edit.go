@@ -315,7 +315,7 @@ func EditProfile(location Location, profile string, request ProfileEditRequest) 
 		return ProfileEditResult{}, &ClientError{Message: "the change does not load, so it was not made: " + err.Error()}
 	}
 	if document := overlay.readOutside(trial); document != "" {
-		return ProfileEditResult{}, &ClientError{Message: fmt.Sprintf("%s is also read by a statecontext trigger, a sub-agent or project_instructions, which the trial load does not judge with the change; it was not made (change that document by hand)", document)}
+		return ProfileEditResult{}, &ClientError{Message: fmt.Sprintf("%s is also read by a sub-agent or project_instructions, which the trial load does not judge with the change; it was not made (change that document by hand)", document)}
 	}
 	newRevision := CatalogETag(candidate)
 	entry := ProfileHistoryEntry{Version: profileHistoryVersion, Time: time.Now().UTC().Format(time.RFC3339Nano), Action: request.Action, Profile: loaded.Profile, Audit: request.Audit, SelfEdit: level,

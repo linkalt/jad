@@ -290,7 +290,6 @@ type SessionConfig struct {
 	// workspace.json), the folders the skill tool reads.
 	Libraries           *Libraries
 	MCPServers          []MCPServerReference
-	StateContext        StateContextSettings
 	HTTPDebug           HTTPDebugSettings
 	ToolDefinitionPaths []string
 	MaxToolRounds       int64
@@ -576,10 +575,6 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 			}
 		}
 	}
-	stateContext, err := normalizeStateContextSettings(setting, settingPath, cwd, early.NativeTask, early.NativeRecords, early.NativeSubagent, nativeAsync)
-	if err != nil {
-		return SessionConfig{}, err
-	}
 	httpDebug, err := normalizeHTTPDebugSettings(setting["http_debug"], settingPath)
 	if err != nil {
 		return SessionConfig{}, err
@@ -688,7 +683,6 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		FilePolicy:            filePolicy,
 		NativeAsync:           nativeAsync,
 		MCPServers:            mcpServers,
-		StateContext:          stateContext,
 		HTTPDebug:             httpDebug,
 		ToolDefinitionPaths:   toolDefinitionPaths,
 		MaxToolRounds:         maxToolRounds,

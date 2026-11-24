@@ -724,10 +724,6 @@ func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[
 		if !c.withoutToolsets {
 			toolsets, owner = profile.Toolset, selected.ID()
 		}
-	} else {
-		// Only the tools of this toolset are used. The state-context providers read the
-		// session's own tools, which this toolset may not have.
-		delete(setting, "statecontext")
 	}
 	if len(toolsets) > 0 {
 		if err := c.addToolsets(setting, toolsets, selected.Path, defaultEnvFile, owner, owner != ""); err != nil {

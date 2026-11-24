@@ -132,29 +132,6 @@ func TestSettingsStampSeesAnEnvFileEdit(t *testing.T) {
 	}
 }
 
-func TestSettingsStampSeesAStateContextDocumentEdit(t *testing.T) {
-	cwd := t.TempDir()
-	document := filepath.Join(cwd, "ctx.md")
-	writeFileT(t, document, "context")
-	fixture := layouttest.Write(t, layouttest.Spec{
-		CWD:    cwd,
-		Native: map[string]any{"task": map[string]any{}},
-		Settings: map[string]any{"statecontext": map[string]any{"enabled": true, "triggers": map[string]any{
-			"compaction": map[string]any{"tools": []string{"task"}, "prompt_documents": []string{document}},
-		}}},
-	})
-	backdateTree(t, fixture.Root, fixture.GlobalDir, cwd)
-
-	config, stamp := stampedLoad(t, fixture)
-	if got := config.StateContext.Triggers["compaction"].PromptDocuments; len(got) != 1 || got[0] != document {
-		t.Fatalf("trigger documents = %v, want %s", got, document)
-	}
-	writeFileT(t, document, "context, edited")
-	if stamp.Current() {
-		t.Error("stamp is current after a state-context prompt document was edited")
-	}
-}
-
 func TestSettingsStampSeesAnAgentFolderChange(t *testing.T) {
 	cwd := t.TempDir()
 	agents := filepath.Join(cwd, "agents")

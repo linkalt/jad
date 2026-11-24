@@ -433,9 +433,9 @@ func TestDocumentOverlayNamesOtherReaders(t *testing.T) {
 	if outside := overlay.readOutside(config); outside != "" {
 		t.Fatalf("the profile's own documents are answered by the overlay: %s", outside)
 	}
-	config.StateContext.Triggers = map[string]StateContextTrigger{"t": {PromptDocuments: []string{path}}}
+	config.NativeSubagent = &NativeSubagentSettings{Agents: []NativeSubagentAgent{{PromptDocuments: []string{path}}}}
 	if outside := overlay.readOutside(config); outside != path {
-		t.Fatalf("a trigger document: %q", outside)
+		t.Fatalf("an agent document: %q", outside)
 	}
 	nested := SessionConfig{AgentToolsets: map[string]SessionConfig{"x": {ProjectInstructionFiles: []string{path}}}}
 	if outside := overlay.readOutside(nested); outside != path {

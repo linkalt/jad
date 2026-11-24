@@ -1,7 +1,6 @@
 package sessionfs
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -62,29 +61,6 @@ func TestNormalizeNativeSubagentStateContextRejectsBadValues(t *testing.T) {
 		_, err := normalizeNativeSubagentSettings(subagentSettingsFor(`{"agents":{"a":{}},"statecontext":`+test.raw+`}`), "/s/setting.json", "/w", "")
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: error = %v, want mention of %q", name, err, test.want)
-		}
-	}
-}
-
-func TestStateContextSubagentProviderNeedsTheSubagentTool(t *testing.T) {
-	const settingPath = "/session/setting.json"
-	enabled := map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{"compaction":{"tools":["subagent"]}}}`)}
-	if _, err := normalizeStateContextSettings(enabled, settingPath, "", nil, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "requires tools.native.subagent") {
-		t.Fatalf("missing subagent provider error = %v", err)
-	}
-	configured, err := normalizeStateContextSettings(enabled, settingPath, "", nil, nil, &NativeSubagentSettings{}, nil)
-	if err != nil || !reflect.DeepEqual(configured.Triggers["compaction"].Tools, []string{"subagent"}) {
-		t.Fatalf("configured subagent provider = %+v, error = %v", configured, err)
-	}
-	// A disabled statecontext stays inert, as for the other providers.
-	inert := map[string]json.RawMessage{"statecontext": json.RawMessage(`{"triggers":{"compaction":{"tools":["subagent"]}}}`)}
-	if _, err := normalizeStateContextSettings(inert, settingPath, "", nil, nil, nil, nil); err != nil {
-		t.Fatalf("disabled subagent provider should remain inert, error = %v", err)
-	}
-	for _, raw := range []string{`{"enabled":true,"triggers":{"compaction":{"tools":["agent"]}}}`, `{"enabled":true,"triggers":{"compaction":{"tools":["request_draft"]}}}`, `{"enabled":true,"triggers":{"compaction":{"tools":["subagent",3]}}}`} {
-		_, err := normalizeStateContextSettings(map[string]json.RawMessage{"statecontext": json.RawMessage(raw)}, settingPath, "", nil, nil, &NativeSubagentSettings{}, nil)
-		if err == nil || !strings.Contains(err.Error(), "task, records, subagent, or async") {
-			t.Errorf("%s: error = %v, want the provider list", raw, err)
 		}
 	}
 }

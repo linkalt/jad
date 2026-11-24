@@ -345,16 +345,13 @@ func (o *documentOverlay) read(path string, limit int64) ([]byte, error) {
 }
 
 // readOutside names a document of the edit that the trial configuration read through a reader
-// the overlay does not answer for (statecontext triggers, sub-agents, project instructions):
+// the overlay does not answer for (sub-agents, project instructions):
 // for those the trial judged the disk, not the change, so the edit is refused (fail closed).
 func (o *documentOverlay) readOutside(config SessionConfig) string {
 	if o == nil {
 		return ""
 	}
 	documents := append([]string(nil), config.ProjectInstructionFiles...)
-	for _, trigger := range config.StateContext.Triggers {
-		documents = append(documents, trigger.PromptDocuments...)
-	}
 	if subagent := config.NativeSubagent; subagent != nil {
 		for _, agent := range subagent.Agents {
 			documents = append(documents, agent.PromptDocuments...)

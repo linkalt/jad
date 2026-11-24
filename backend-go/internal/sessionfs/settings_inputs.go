@@ -27,11 +27,6 @@ func (in *settingsInputs) collect(config SessionConfig) {
 	for _, document := range config.PromptDocuments {
 		in.addFile(document)
 	}
-	for _, trigger := range config.StateContext.Triggers {
-		for _, document := range trigger.PromptDocuments {
-			in.addFile(document)
-		}
-	}
 	in.addFile(config.Hooks.EnvFile)
 	if config.NativeExec != nil {
 		in.addFile(config.NativeExec.Child.EnvFile)

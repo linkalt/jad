@@ -1,7 +1,6 @@
 package sessionfs
 
 import (
-	"encoding/json"
 	"reflect"
 	"slices"
 	"testing"
@@ -12,7 +11,7 @@ import (
 // agentCompositionFixture is a layout session for the template characterization (DECISIONS,
 // unified agent runs, template T0): the caller profile dev/coder runs the toolset coding/default,
 // which carries the session's tools (exec, async, the subagent section), a hook and an MCP
-// server; the session has a state context and a sandbox; the profile denies skill; two models,
+// server; the session has a sandbox; the profile denies skill; two models,
 // one with efforts. The agent finder names its own toolset extra/search.
 func agentCompositionFixture(t *testing.T) Location {
 	t.Helper()
@@ -24,7 +23,6 @@ func agentCompositionFixture(t *testing.T) Location {
 		ProfileExtra: map[string]any{"tools": map[string]any{"deny": []string{"skill"}}},
 		ToolsetExtra: map[string]any{"hooks": map[string]any{"pre_tool": []any{map[string]any{"name": "a", "argv": []any{"true"}}}}},
 		MCP:          map[string]map[string]any{"srv/one": {}},
-		RawSettings:  map[string]json.RawMessage{"statecontext": json.RawMessage(`{"enabled":true,"triggers":{"compaction":{"tools":["async"]}}}`)},
 		Settings:     map[string]any{"sandbox": envSandbox(map[string]any{"write": map[string]any{"paths": []string{"{workspace}", "{tmp}"}}})},
 		Native: map[string]any{"exec": map[string]any{}, "async": map[string]any{},
 			"subagent": map[string]any{"agents": map[string]any{
@@ -49,12 +47,12 @@ func agentCompositionFixture(t *testing.T) Location {
 // session, caller profile settings) with the profile's toolset replaced by the agent's, and it is
 // not the caller's config with a different tool surface: it also lacks what loadLayoutSessionSettings
 // sets after the composition (the profile's identity and the selected model and effort), the
-// subagent section (dropped on purpose) and the state context (deleted on purpose). Everything
+// subagent section (dropped on purpose). Everything
 // else is equal, whichever model the caller selected. Its ModelPath is not the selected model (nor a catalog model file). This is the evidence for the template
 // decision: AgentToolsets cannot stand in for the run config of a toolset agent.
 func TestAgentToolsetConfigDiffersFromTheCallersOnlyInToolsSelectionAndIdentity(t *testing.T) {
 	location := agentCompositionFixture(t)
-	tools := []string{"NativeExec", "NativeReadImage", "NativeAsync", "NativeSkill", "MCPServers", "Hooks", "StateContext", "NativeSubagent", "AgentToolsets", "ToolsetFiles"}
+	tools := []string{"NativeExec", "NativeReadImage", "NativeAsync", "NativeSkill", "MCPServers", "Hooks", "NativeSubagent", "AgentToolsets", "ToolsetFiles"}
 	// The workspace layout sets the profile's private folders, its self-edit policy, the sandbox rules
 	// that hide the other profiles' folders, the layout marker and the catalog folders (remotes,
 	// cache profiles) after the composition too.
@@ -87,11 +85,11 @@ func TestAgentToolsetConfigDiffersFromTheCallersOnlyInToolsSelectionAndIdentity(
 		}
 		// The derived model fields are whatever the plain settings load left (not a catalog
 		// model file, and no effort); nothing reads them (buildAgentToolsets sets Model).
-		if derived.NativeSubagent != nil || derived.StateContext.Enabled || derived.ModelPath == caller.ModelPath || derived.ReasoningEffort != "" {
-			t.Fatalf("derived subagent %v, state context %v, model %q@%q", derived.NativeSubagent, derived.StateContext.Enabled, derived.ModelPath, derived.ReasoningEffort)
+		if derived.NativeSubagent != nil || derived.ModelPath == caller.ModelPath || derived.ReasoningEffort != "" {
+			t.Fatalf("derived subagent %v, model %q@%q", derived.NativeSubagent, derived.ModelPath, derived.ReasoningEffort)
 		}
-		if caller.NativeSubagent == nil || !caller.StateContext.Enabled || caller.ModelPath == "" {
-			t.Fatal("the caller lost its subagent section, state context or model")
+		if caller.NativeSubagent == nil || caller.ModelPath == "" {
+			t.Fatal("the caller lost its subagent section or model")
 		}
 		// The caller profile's tools.deny is part of the profile layer both share.
 		if !slices.Equal(derived.ProfileTools.Deny, []string{"skill"}) {

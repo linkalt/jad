@@ -105,20 +105,20 @@ func TestAnotherProfilesPrivateDocumentIsRefused(t *testing.T) {
 	}
 }
 
-// The check after the load also covers the documents of statecontext triggers and agents.
-func TestPrivateDocumentCheckCoversTriggersAndAgentToolsets(t *testing.T) {
+// The check after the load also covers the documents of agents and agent toolsets.
+func TestPrivateDocumentCheckCoversAgentsAndAgentToolsets(t *testing.T) {
 	w := t.TempDir()
 	layout := Layout{Workspace: w, ProfileOwnRoots: []string{filepath.Join(w, ".jad", profileOwnFolder)}}
 	secret := filepath.Join(w, ".jad", "profile-own", "dev", "coder", "secret.md")
 	wsPut(t, secret, "secret")
-	trigger := SessionConfig{StateContext: StateContextSettings{Triggers: map[string]StateContextTrigger{"compaction": {PromptDocuments: []string{secret}}}}}
-	if err := layout.checkPrivateDocuments("dev/coder", "p.json", trigger); err != nil {
+	agent := SessionConfig{NativeSubagent: &NativeSubagentSettings{Agents: []NativeSubagentAgent{{PromptDocuments: []string{secret}}}}}
+	if err := layout.checkPrivateDocuments("dev/coder", "p.json", agent); err != nil {
 		t.Fatalf("own document refused: %v", err)
 	}
-	if err := layout.checkPrivateDocuments("dev/other", "p.json", trigger); err == nil {
-		t.Fatal("a trigger's private document of another profile passes")
+	if err := layout.checkPrivateDocuments("dev/other", "p.json", agent); err == nil {
+		t.Fatal("an agent's private document of another profile passes")
 	}
-	nested := SessionConfig{AgentToolsets: map[string]SessionConfig{"x": trigger}}
+	nested := SessionConfig{AgentToolsets: map[string]SessionConfig{"x": agent}}
 	if err := layout.checkPrivateDocuments("dev/other", "p.json", nested); err == nil {
 		t.Fatal("an agent toolset's private document of another profile passes")
 	}
@@ -195,25 +195,6 @@ func TestSetByFollowsTheMergeRules(t *testing.T) {
 		if !slices.Equal(got[key], layers) {
 			t.Fatalf("set_by[%s] = %v, want %v", key, got[key], layers)
 		}
-	}
-}
-
-// The load checks the documents of statecontext triggers too, which judging does not see.
-func TestTriggerPrivateDocumentOfAnotherProfileFailsTheLoad(t *testing.T) {
-	f := newWSFixture(t)
-	w := f.workspace(t, "proj", `{}`)
-	secret := filepath.Join(w, ".jad", "profile-own", "dev", "coder", "secret.md")
-	wsPut(t, secret, "secret")
-	wsPut(t, filepath.Join(w, ".jad", "tools", "dev", "t.json"), `{"native":{"task":{}}}`)
-	trigger := `"settings":{"statecontext":{"triggers":{"compaction":{"tools":["task"],"prompt_documents":["` + secret + `"]}}}}`
-	wsPut(t, filepath.Join(w, ".jad", "profiles", "dev", "other.json"), `{"models":["openai/default"],"toolset":["dev/t"],`+trigger+`}`)
-	wsPut(t, filepath.Join(w, ".jad", "profiles", "dev", "coder.json"), `{"models":["openai/default"],"toolset":["dev/t"],`+trigger+`}`)
-	config := wsMustLoad(t, f, w)
-	if _, err := wsSession(t, config, "s1", "dev/coder"); err != nil {
-		t.Fatalf("own trigger document: %v", err)
-	}
-	if _, err := wsSession(t, config, "s1", "dev/other"); err == nil || !strings.Contains(err.Error(), "another profile's private folder") {
-		t.Fatalf("another profile's trigger document = %v", err)
 	}
 }
 

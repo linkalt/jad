@@ -118,16 +118,13 @@ func (l Layout) checkPrivateDocument(id, document string) error {
 }
 
 // checkPrivateDocuments applies checkPrivateDocument to every prompt document a loaded
-// configuration of the profile id read: its own, its statecontext triggers', its agents' and
+// configuration of the profile id read: its own, its agents' and
 // those of its agent toolsets.
 func (l Layout) checkPrivateDocuments(id, where string, config SessionConfig) error {
 	if len(l.ProfileOwnRoots) == 0 {
 		return nil
 	}
 	documents := append([]string(nil), config.PromptDocuments...)
-	for _, trigger := range config.StateContext.Triggers {
-		documents = append(documents, trigger.PromptDocuments...)
-	}
 	if subagent := config.NativeSubagent; subagent != nil {
 		for _, agent := range subagent.Agents {
 			documents = append(documents, agent.PromptDocuments...)
