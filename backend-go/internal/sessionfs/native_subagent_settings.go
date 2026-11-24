@@ -161,6 +161,10 @@ type NativeSubagentSettings struct {
 	// directory's folders in name order; a later directory's agent replaces an earlier
 	// one's of the same name where it stood (subagentMayBeReplaced).
 	Agents []NativeSubagentAgent
+	// Caller is the workspace, session and profile this section belongs to: the writer of a
+	// profile address given to the tool's profile argument. It is set from the layout, not read from
+	// the section; outside the workspace layout its Profile is empty, which has no address grammar.
+	Caller MessageCaller `json:"-"`
 }
 
 // NativeSubagentStateContextSettings selects which of the session's runs a

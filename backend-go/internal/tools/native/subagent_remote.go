@@ -109,16 +109,12 @@ func remoteListText(names, onThisHost []string) string {
 // is a variable so a test can place a loopback test server on another machine; production never sets it.
 var remoteOnThisHost = func(entry remote.Entry) bool { return entry.SameHost() }
 
-// startRemote starts a sub-agent on a remote server and follows it as a handle of the async
-// tool, or inline when the call cannot collect a handle later.
-func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task string, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
-	name, _, _ := remote.Split(reference)
-	if s.depthExceeded(execution.RunDepth()) {
-		return depthExceededError(callID), nil
-	}
+// remoteGate refuses a call that cannot name remote name: the session has no remote, or not this
+// one. ok is false then and the result is the answer.
+func (s *subagentTool) remoteGate(callID, name string) (tools.Result, bool) {
 	if len(s.remotes.names) == 0 || s.remotes.directory == nil {
 		return tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "remote_unavailable",
-			"This session has no remote server to start agents on: "+noRemoteHint), nil
+			"This session has no remote server to start agents on: "+noRemoteHint), false
 	}
 	if !s.remotes.allowed(name) {
 		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "unknown_remote",
@@ -127,6 +123,19 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 		if len(s.remotes.names) > 0 {
 			res.Fix = map[string]any{"one_of": boundedChoices(s.remotes.names, 20)}
 		}
+		return res, false
+	}
+	return tools.Result{}, true
+}
+
+// startRemote starts the sub-agent a remote agent reference (agent: remote:<binding>/<session>/
+// <category>/<profile>/<agent>) names.
+func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task string, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+	name, _, _ := remote.Split(reference)
+	if s.depthExceeded(execution.RunDepth()) {
+		return depthExceededError(callID), nil
+	}
+	if res, ok := s.remoteGate(callID, name); !ok {
 		return res, nil
 	}
 	target, err := s.remotes.directory.ParseSubagent(reference)
@@ -135,6 +144,14 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 		res.Msg = err.Error()
 		return res, nil
 	}
+	return s.startRemoteTarget(ctx, callID, target, task, arguments, execution)
+}
+
+// startRemoteTarget starts a sub-agent on a remote server and follows it as a handle of the async
+// tool, or inline when the call cannot collect a handle later. The caller has checked the depth, that
+// the remote is one of this session's and parsed the target.
+func (s *subagentTool) startRemoteTarget(ctx context.Context, callID string, target remote.Target, task string, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+	name := target.Remote
 	resume, hasResume := arguments["resume"].(string)
 	if hasResume && resume != "" {
 		remoteRun, problem := remoteResumeReference(resume, name)
@@ -162,9 +179,9 @@ func (s *subagentTool) startRemote(ctx context.Context, callID, reference, task 
 		return tools.ExecutionErrorResult(callID, tools.StatusError, "remote_changed",
 			fmt.Sprintf("The entry of remote %s now reaches another address than the one this run was prepared with, so the call was not started. Start a new run to use the edited entry", name)), nil
 	}
-	if !entry.Allows(target.Scope()) {
+	if !entry.Allows(target.Profile) {
 		return tools.ExecutionErrorResult(callID, tools.StatusForbidden, "remote_not_allowed",
-			fmt.Sprintf("Agent %s is not among the agents this session may reach on remote %s", target.Scope(), name)), nil
+			fmt.Sprintf("Profile %s is not among the profiles this session may reach on remote %s", target.Profile, name)), nil
 	}
 	owner, canHandle := handleOwner(execution)
 	// A server on this machine may change the files this call's checkpoint and ordered slot cover

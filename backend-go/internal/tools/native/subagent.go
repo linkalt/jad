@@ -32,7 +32,8 @@ var subagentInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "task":{"type":"string","minLength":1,"description":"Self-contained instructions. The agent sees nothing of this conversation. Omit to list the agents."},
-    "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},` + subagentModelProperty + subagentSandboxProperty + `
+    "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},
+    "profile":{"type":"string","description":"Profile whose agents and settings to use: an address form from this tool's description. Omit for yours."},` + subagentModelProperty + subagentSandboxProperty + `
     "tags":{"type":"array","items":{"type":"string"},"description":"Task labels, normalized (trimmed, lowercased, deduplicated). On resume: omit to inherit; an array replaces, [] clears."},
     "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue as a new run; the old run is unchanged."},
     "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block (at most {{max_wait_ms}} ms); 0 returns a run id at once. Agents marked [runs to its end] ignore it."}
@@ -381,6 +382,11 @@ type subagentTool struct {
 	async *AsyncHost
 	// remotes is the other JAD servers a call may start an agent on; empty offers none.
 	remotes remoteAgentSettings
+	// caller writes the addresses of a call's profile argument (settings.Caller); its Profile is empty
+	// outside the workspace layout, where no profile address is valid.
+	caller sessionfs.MessageCaller
+	// profiles serves a call that names another local profile; nil answers such a call as unavailable.
+	profiles SubagentProfiles
 	// lazy is the lazy set from the owner's load_tool config and loadTool its load_tool, both given by SubagentMCP.SetLazy;
 	// nil when the owner has no lazy list (tools.native.load_tool.lazy) or no load_tool.
 	lazy     *tools.LazySet
@@ -467,6 +473,12 @@ func newSubagentToolDescribed(settings sessionfs.NativeSubagentSettings, parentT
 // children are offered, so no child catalog sees a raw token. Nil schemaParams takes max_wait_ms
 // from the async host's configuration, or the async default without one.
 func newSubagentToolWithParams(settings sessionfs.NativeSubagentSettings, parentTools []tools.Tool, descriptions map[string]string, toolsets map[string]subagentToolset, launcher SubagentLauncher, mcp *SubagentMCP, manager *SubagentManager, host *AsyncHost, remotes *remote.Directory, schemaParams map[string]string) (tools.Tool, error) {
+	return newSubagentToolProfiles(settings, parentTools, descriptions, toolsets, launcher, mcp, manager, host, remotes, nil, schemaParams)
+}
+
+// newSubagentToolProfiles is newSubagentToolWithParams plus the service that lists and runs the agents
+// of another local profile (a call's profile argument); nil leaves such a call unavailable.
+func newSubagentToolProfiles(settings sessionfs.NativeSubagentSettings, parentTools []tools.Tool, descriptions map[string]string, toolsets map[string]subagentToolset, launcher SubagentLauncher, mcp *SubagentMCP, manager *SubagentManager, host *AsyncHost, remotes *remote.Directory, profiles SubagentProfiles, schemaParams map[string]string) (tools.Tool, error) {
 	rawSchema := optionalPropertiesSchema(subagentInputSchema, []optionalProperty{{subagentModelProperty, settings.ModelChoice}, {subagentSandboxProperty, settings.SandboxChoice != nil}})
 	if schemaParams == nil {
 		wait := asyncmgr.DefaultConfig().MaxWaitMs
@@ -494,7 +506,7 @@ func newSubagentToolWithParams(settings sessionfs.NativeSubagentSettings, parent
 		manager = NewSubagentManager()
 	}
 	pool := childNativePool(parentTools)
-	runtime := &subagentTool{settings: settings, launcher: launcher, manager: manager, async: host, mcp: mcp}
+	runtime := &subagentTool{settings: settings, launcher: launcher, manager: manager, async: host, mcp: mcp, caller: settings.Caller, profiles: profiles}
 	if remotes != nil && len(settings.Remotes) > 0 {
 		runtime.remotes = remoteAgentSettings{names: settings.Remotes, directory: remotes, timeout: time.Duration(settings.RemoteTimeoutMs) * time.Millisecond, snapshot: takeRemoteSnapshot(remotes, settings.Remotes)}
 	}
@@ -590,7 +602,7 @@ func (s *subagentTool) description() string {
 		lines[index] = agentLine{name: agent.config.Name, marker: s.agentMarker(agent), description: agent.config.Description}
 	}
 	list := subagentListText(s.settings, lines)
-	return subagentDescription + list + remoteListText(s.remotes.names, s.sameHostRemotes()) + subagentModelText(s.settings) + sandboxChoiceText(s.settings.SandboxChoices)
+	return subagentDescription + list + remoteListText(s.remotes.names, s.sameHostRemotes()) + s.profileText() + subagentModelText(s.settings) + sandboxChoiceText(s.settings.SandboxChoices)
 }
 
 // Redescribe is catalog with the subagent tool's description as it is now. The tool is built with the
@@ -723,6 +735,19 @@ func (s *subagentTool) callWrites(arguments map[string]any, below bool) bool {
 	if strings.TrimSpace(task) == "" {
 		return false
 	}
+	profile, _ := arguments["profile"].(string)
+	switch route, _ := s.routeProfile(profile); route {
+	case profileRemote:
+		// A remote profile's agent changes the files of that server (remoteSharesHost).
+		return below && s.remoteSharesHost(profile)
+	case profileLocal:
+		// Another profile's agents are not judged here: its run can change this host's files, so the
+		// call takes the checkpoint and its place in order as a writer does.
+		return true
+	case profileInvalid:
+		// The call fails before it starts anything.
+		return false
+	}
 	if reference, _ := arguments["agent"].(string); strings.HasPrefix(reference, remote.Prefix) {
 		// A remote agent changes the files of its own server, which is another machine unless the entry
 		// is a socket or a loopback address (remoteSharesHost).
@@ -821,13 +846,24 @@ func (s *subagentTool) withResumeAgent(arguments map[string]any) map[string]any 
 // from changing files: this refuses the start here and does not confine the remote host. The same
 // check runs for the calls of a nested child (ExecutionContext.PlanGuarded, execute), so no depth
 // widens what plan mode allows.
+const planModeRemoteRefusal = "Plan mode: a remote agent runs on another server that is not told this turn is plan mode, so it is not started in this turn. Use a local read-only agent, or put the remote work in the plan."
+
 func (s *subagentTool) planModeRefusal(arguments map[string]any, _ *tools.ExecutionContext) string {
 	task, _ := arguments["task"].(string)
 	if strings.TrimSpace(task) == "" {
 		return ""
 	}
+	profile, _ := arguments["profile"].(string)
+	switch route, _ := s.routeProfile(profile); route {
+	case profileRemote:
+		return planModeRemoteRefusal
+	case profileLocal:
+		return "Plan mode: another profile's agent is not confined by this turn's plan mode, so it is not started in this turn. List its agents, use one of this profile's read-only agents, or put the work in the plan."
+	case profileInvalid:
+		return ""
+	}
 	if agent, _ := arguments["agent"].(string); strings.HasPrefix(agent, remote.Prefix) {
-		return "Plan mode: a remote agent runs on another server that is not told this turn is plan mode, so it is not started in this turn. Use a local read-only agent, or put the remote work in the plan."
+		return planModeRemoteRefusal
 	}
 	if s.callWrites(arguments, false) {
 		return tools.PlanModeChangeRefusal
@@ -1173,7 +1209,7 @@ func expandMCPWildcard(agent, entry, serverPrefix string, byID map[string]tools.
 func normalizeSubagentArguments(arguments map[string]any) map[string]any {
 	arguments = tools.CloneArguments(arguments)
 	normalizeSubagentTags(arguments)
-	for _, key := range []string{"task", "agent", "resume", "model", "sandbox"} {
+	for _, key := range []string{"task", "agent", "profile", "resume", "model", "sandbox"} {
 		value, ok := arguments[key].(string)
 		if !ok {
 			continue

@@ -23,6 +23,9 @@ type CatalogDeps struct {
 	// that only carries the owner's hooks.
 	MCP             *SubagentMCP
 	SubagentManager *SubagentManager
+	// SubagentProfiles lists and runs the agents of another local profile for the subagent tool's
+	// profile argument. Nil answers a call that names another local profile as unavailable.
+	SubagentProfiles SubagentProfiles
 	// Toolsets gives the stores of the toolsets a sub-agent names. Nil makes each store private.
 	Toolsets ToolsetResources
 	// Messenger is behind the profile_message tool. Without it the tool is not offered.

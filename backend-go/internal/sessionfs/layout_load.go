@@ -164,6 +164,9 @@ func loadLayoutSessionOnce(location Location, layout Layout, requestedProfile, r
 	config.ProfileOwnDir, config.ProfileDataDir = layout.ProfileOwnDir(entry.ID()), layout.ProfileDataDir(entry.ID())
 	config.ProfileSelfEdit = effectiveSelfEdit(layout.ProfileSelfEdit, "")
 	config.SelfEditPaths = layout.selfEditPaths()
+	if settings := config.NativeSubagent; settings != nil {
+		settings.Caller = MessageCaller{Workspace: location.Root.ID, Session: location.SessionID, Profile: entry.ID()}
+	}
 	if settings := config.NativeProfileMessage; settings != nil {
 		settings.Caller.Profile = entry.ID()
 		settings.GlobalDeny, settings.WorkspaceDeny = layout.GlobalMessageDeny, layout.MessageDeny

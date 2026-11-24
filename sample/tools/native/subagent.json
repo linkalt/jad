@@ -18,6 +18,10 @@
             "type": "string",
             "description": "Agent name. Optional when only one is configured."
           },
+          "profile": {
+            "type": "string",
+            "description": "Profile whose agents and settings to use: an address form from this tool's description. Omit for yours."
+          },
           "model": {
             "type": "string",
             "description": "Model ID for this run, optionally @<effort>: one listed below. Omit for the agent's model, else the session default."

@@ -21,6 +21,13 @@ import (
 // to wait_ms for it; a call without a task lists the agents. Waiting for, inspecting and
 // stopping a run that outlived its call belong to the async tool.
 func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+	// A profile other than the caller's own takes its own path, ahead of the checks that use this
+	// tool's settings; the caller's own profile, named or not, is the ordinary call below.
+	if profile, _ := arguments["profile"].(string); profile != "" {
+		if res, handled, err := s.executeProfile(ctx, profile, arguments, execution); handled {
+			return res, err
+		}
+	}
 	if !s.normalizeAndValidateTags(arguments) {
 		return tools.ExecutionErrorResult(execution.CallID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
 	}
@@ -52,16 +59,7 @@ func (s *subagentTool) execute(ctx context.Context, arguments map[string]any, ex
 	}
 	agent, _ := arguments["agent"].(string)
 	if strings.HasPrefix(agent, remote.Prefix) {
-		if _, named := arguments["model"].(string); named {
-			msg := "A remote agent runs on its remote's own model; leave model out"
-			res := tools.ExecutionErrorResult(execution.CallID, tools.StatusInvalidInput, "model_unavailable", msg)
-			res.Msg = msg
-			return res, nil
-		}
-		if _, named := arguments["sandbox"].(string); named {
-			msg := "A remote agent runs in its remote's own environment; leave sandbox out"
-			res := tools.ExecutionErrorResult(execution.CallID, tools.StatusInvalidInput, sandboxUnavailableCode, msg)
-			res.Msg = msg
+		if res, refused := refuseRemoteChoices(execution.CallID, arguments); refused {
 			return res, nil
 		}
 		return s.startRemote(ctx, execution.CallID, agent, task, arguments, execution)

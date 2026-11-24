@@ -82,6 +82,7 @@ type peerBackend struct {
 	messages []remoteapi.MessageRequest
 	subs     []remoteapi.SubagentRequest
 	infos    []remoteapi.ProfileRequest
+	lists    []remoteapi.SubagentListRequest
 	runs     []*peerRun
 	err      error
 	// onSubagentStart runs after the peer accepted a sub-agent run, before it answers.

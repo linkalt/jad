@@ -1,15 +1,15 @@
 == agent=nester choice="" depth=0
-fingerprint=2e980beda9a60cc89684ebdce669867cc09c767e57ab6b4fc6b9480af945fa07 repeat_same_fingerprint=true
+fingerprint=c214af6f62ce608a0d11b103834999de32d64b0f8498796ae31da9f8b12dc57a repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=c1681f183e07
+routes=74b89c0a2b4e
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="" depth=2
-fingerprint=2e980beda9a60cc89684ebdce669867cc09c767e57ab6b4fc6b9480af945fa07 repeat_same_fingerprint=true
+fingerprint=c214af6f62ce608a0d11b103834999de32d64b0f8498796ae31da9f8b12dc57a repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=4d7968ffca3b
   read 39514eb40055 "read."
@@ -18,17 +18,17 @@ routes=4d7968ffca3b
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="reader" depth=0
-fingerprint=78e70cf22e82b6d1bb21856c3dde4eb2b1450e1fe515a93b351a340c58fd32eb repeat_same_fingerprint=true
+fingerprint=b79d42940253561281e2e22a1590a5e1e8a11d2227d1aa5f33de4eb231e26896 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=ab907741de07
+routes=8f7d30ce2382
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="reader" depth=2
-fingerprint=78e70cf22e82b6d1bb21856c3dde4eb2b1450e1fe515a93b351a340c58fd32eb repeat_same_fingerprint=true
+fingerprint=b79d42940253561281e2e22a1590a5e1e8a11d2227d1aa5f33de4eb231e26896 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=e31f7b1d40dd
   read 39514eb40055 "read."
@@ -37,17 +37,17 @@ routes=e31f7b1d40dd
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="online" depth=0
-fingerprint=1f4b10a5d627fcfe966a1be8a33d728198cb146bf609a9f82aa53c43dd238335 repeat_same_fingerprint=true
+fingerprint=cce878c7111e37b288ae340b74db962552943338a6ebb8cc62f64ef5daf531aa repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=eaa5161c1f0c
+routes=d75c417cc1a6
   read 39514eb40055 "read."
   exec b2a7947073bb "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: <workspace>, <repository git directory>, $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. In plan mode, writable: nothing. Network: on. Do not try to get around the sandbox; say what access a task needs instead."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="online" depth=2
-fingerprint=1f4b10a5d627fcfe966a1be8a33d728198cb146bf609a9f82aa53c43dd238335 repeat_same_fingerprint=true
+fingerprint=cce878c7111e37b288ae340b74db962552943338a6ebb8cc62f64ef5daf531aa repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=6fe410a470f5
   read 39514eb40055 "read."
@@ -56,17 +56,17 @@ routes=6fe410a470f5
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="isolate" depth=0
-fingerprint=281643a150caa7911f58df6c594dd0777b6986b84b75c65c7a59ed38363a49cc repeat_same_fingerprint=true
+fingerprint=a7f4a8683a26e7cfdab2646da3c17530169c4a4db9f284ffbb418b0b4d5f2e31 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=6b7680913bd3
+routes=ceb47680fb5e
   read 39514eb40055 "read."
   exec 0fae91b7f394 "exec. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="isolate" depth=2
-fingerprint=281643a150caa7911f58df6c594dd0777b6986b84b75c65c7a59ed38363a49cc repeat_same_fingerprint=true
+fingerprint=a7f4a8683a26e7cfdab2646da3c17530169c4a4db9f284ffbb418b0b4d5f2e31 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=b76b301f9672
   read 39514eb40055 "read."
@@ -75,17 +75,17 @@ routes=b76b301f9672
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="in-place" depth=0
-fingerprint=2e980beda9a60cc89684ebdce669867cc09c767e57ab6b4fc6b9480af945fa07 repeat_same_fingerprint=true
+fingerprint=c214af6f62ce608a0d11b103834999de32d64b0f8498796ae31da9f8b12dc57a repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=c1681f183e07
+routes=74b89c0a2b4e
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="in-place" depth=2
-fingerprint=2e980beda9a60cc89684ebdce669867cc09c767e57ab6b4fc6b9480af945fa07 repeat_same_fingerprint=true
+fingerprint=c214af6f62ce608a0d11b103834999de32d64b0f8498796ae31da9f8b12dc57a repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=4d7968ffca3b
   read 39514eb40055 "read."
@@ -144,27 +144,27 @@ repeat_same_catalog=true same_as_depth0=true
 routes=74bd61a2a6a3
   read 39514eb40055 "read."
 == agent=boxed choice="" depth=0
-fingerprint=c7f6a00467a684e0f438cbfd7b28abc675ef4f8fb0ca474f6d7250bcd81c9af5 repeat_same_fingerprint=true
+fingerprint=66ccdc93774e590a7a8ab2dfe7f3d4a1334dead86d8c0969b5a56fa363306934 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=a6828c58cb1a
+routes=7cf8e6540a78
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
 == agent=boxed choice="" depth=2
-fingerprint=c7f6a00467a684e0f438cbfd7b28abc675ef4f8fb0ca474f6d7250bcd81c9af5 repeat_same_fingerprint=true
+fingerprint=66ccdc93774e590a7a8ab2dfe7f3d4a1334dead86d8c0969b5a56fa363306934 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=86c7a2fbda0d
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
 == agent=boxed choice="reader" depth=0
-fingerprint=fbeddcee999a8089590d048909bd6c403f17cd489ce0441b81c2fd34946ef6be repeat_same_fingerprint=true
+fingerprint=2c1fdc979e2c608cf0d7f71eb8b4b11e8ae7b8bd78d95bdff6459797bae53b73 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=a6828c58cb1a
+routes=7cf8e6540a78
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
 == agent=boxed choice="reader" depth=2
-fingerprint=fbeddcee999a8089590d048909bd6c403f17cd489ce0441b81c2fd34946ef6be repeat_same_fingerprint=true
+fingerprint=2c1fdc979e2c608cf0d7f71eb8b4b11e8ae7b8bd78d95bdff6459797bae53b73 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=86c7a2fbda0d
   read 39514eb40055 "read."
@@ -180,27 +180,27 @@ no run: {"error":"sandbox_unavailable","msg":"Sandbox online reaches more than t
 pre-tool hooks for subagent
 [owner] passed (<n> ms, in .)
 == agent=boxed choice="isolate" depth=0
-fingerprint=cb17083991e64a08ddc91e22d152ec861882d7138c6199275e4272f7bcc9cd75 repeat_same_fingerprint=true
+fingerprint=26118f46eded214336e4894c7c18329ebab75e8f1a0b226b397f35336ecd90fd repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=6a2aaeeb2e30
+routes=e4bd37f373ce
   read 39514eb40055 "read."
   exec f9ecc664aac4 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
 == agent=boxed choice="isolate" depth=2
-fingerprint=cb17083991e64a08ddc91e22d152ec861882d7138c6199275e4272f7bcc9cd75 repeat_same_fingerprint=true
+fingerprint=26118f46eded214336e4894c7c18329ebab75e8f1a0b226b397f35336ecd90fd repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=33b74d6b6542
   read 39514eb40055 "read."
   exec f9ecc664aac4 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
 == agent=boxed choice="in-place" depth=0
-fingerprint=c7f6a00467a684e0f438cbfd7b28abc675ef4f8fb0ca474f6d7250bcd81c9af5 repeat_same_fingerprint=true
+fingerprint=66ccdc93774e590a7a8ab2dfe7f3d4a1334dead86d8c0969b5a56fa363306934 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=a6828c58cb1a
+routes=7cf8e6540a78
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
 == agent=boxed choice="in-place" depth=2
-fingerprint=c7f6a00467a684e0f438cbfd7b28abc675ef4f8fb0ca474f6d7250bcd81c9af5 repeat_same_fingerprint=true
+fingerprint=66ccdc93774e590a7a8ab2dfe7f3d4a1334dead86d8c0969b5a56fa363306934 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=86c7a2fbda0d
   read 39514eb40055 "read."
@@ -264,93 +264,93 @@ no run: {"error":"sandbox_unavailable","msg":"Sandbox in-place sets isolation.mo
 pre-tool hooks for subagent
 [owner] passed (<n> ms, in .)
 == agent=finder choice="" depth=0
-fingerprint=c717650b7d3e71fc5f8a0bd5972b40934b07bd7bf30f5d828fa0ea2b32d23200 repeat_same_fingerprint=true
+fingerprint=a820fac64bb6aec9ed81fdb502c9f7f793a26eb739dbfeba71e458eb86d6ae5a repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=c43a5b020e22
+routes=80f4382eed1f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="" depth=2
-fingerprint=c717650b7d3e71fc5f8a0bd5972b40934b07bd7bf30f5d828fa0ea2b32d23200 repeat_same_fingerprint=true
+fingerprint=a820fac64bb6aec9ed81fdb502c9f7f793a26eb739dbfeba71e458eb86d6ae5a repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=c04289a2270f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="reader" depth=0
-fingerprint=952bd62c833b12fbe9ebbab43457ea6a015aca07e98dbee925b9fcfd55cfba99 repeat_same_fingerprint=true
+fingerprint=bb90d27588111ad03f131a07c808f550494ae14b7e2711a460676b7ab0600f40 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=c43a5b020e22
+routes=80f4382eed1f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="reader" depth=2
-fingerprint=952bd62c833b12fbe9ebbab43457ea6a015aca07e98dbee925b9fcfd55cfba99 repeat_same_fingerprint=true
+fingerprint=bb90d27588111ad03f131a07c808f550494ae14b7e2711a460676b7ab0600f40 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=c04289a2270f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="online" depth=0
-fingerprint=e90c61de1508ce8c249d5d1d0f0f94af2b57caea5a732fa978701f396980fa71 repeat_same_fingerprint=true
+fingerprint=d6e01141e821c9bdb8aa28b1c06f20d12226ce148899e3b2f63edec6b49b0b80 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=c43a5b020e22
+routes=80f4382eed1f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="online" depth=2
-fingerprint=e90c61de1508ce8c249d5d1d0f0f94af2b57caea5a732fa978701f396980fa71 repeat_same_fingerprint=true
+fingerprint=d6e01141e821c9bdb8aa28b1c06f20d12226ce148899e3b2f63edec6b49b0b80 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=c04289a2270f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="isolate" depth=0
-fingerprint=169a39974cc1cd55a0212f6b5a0881bb9c9073f4b837154857ae36c3e91c62fe repeat_same_fingerprint=true
+fingerprint=094563816c4564f7ad56d0601ef3073cd37559434aeccc810d1e66c715934ce3 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=c43a5b020e22
+routes=80f4382eed1f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="isolate" depth=2
-fingerprint=169a39974cc1cd55a0212f6b5a0881bb9c9073f4b837154857ae36c3e91c62fe repeat_same_fingerprint=true
+fingerprint=094563816c4564f7ad56d0601ef3073cd37559434aeccc810d1e66c715934ce3 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=c04289a2270f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="in-place" depth=0
-fingerprint=c717650b7d3e71fc5f8a0bd5972b40934b07bd7bf30f5d828fa0ea2b32d23200 repeat_same_fingerprint=true
+fingerprint=a820fac64bb6aec9ed81fdb502c9f7f793a26eb739dbfeba71e458eb86d6ae5a repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=c43a5b020e22
+routes=80f4382eed1f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=finder choice="in-place" depth=2
-fingerprint=c717650b7d3e71fc5f8a0bd5972b40934b07bd7bf30f5d828fa0ea2b32d23200 repeat_same_fingerprint=true
+fingerprint=a820fac64bb6aec9ed81fdb502c9f7f793a26eb739dbfeba71e458eb86d6ae5a repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=c04289a2270f
   grep 292710296fe4 "grep."
   profile_message 9e8373cb7dad "profile_message."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=plain choice="" depth=0
-fingerprint=5bfd88cdbd87a225dfc3abe3ccd30ea48f118b6c38686f042d44420625a337e0 repeat_same_fingerprint=true
+fingerprint=c16e543d6de93565ea604172d483e1fb927032da8977a37824ea90745d3c84ec repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=de1be4c94ab1
+routes=85a4f322262b
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="" depth=2
-fingerprint=5bfd88cdbd87a225dfc3abe3ccd30ea48f118b6c38686f042d44420625a337e0 repeat_same_fingerprint=true
+fingerprint=c16e543d6de93565ea604172d483e1fb927032da8977a37824ea90745d3c84ec repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=8e5d7b1ee0b0
   read 39514eb40055 "read."
@@ -360,18 +360,18 @@ routes=8e5d7b1ee0b0
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="reader" depth=0
-fingerprint=0f8b9cde5e858591a94e4fb9533e6afeaade95a1369e7d91a3eb55f1204f399f repeat_same_fingerprint=true
+fingerprint=38c61a14c9c6bdd8934120e7e47530aa3caaf00051d686c23cd0b89b15c10b1f repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=e9db989e9021
+routes=c92755de6914
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="reader" depth=2
-fingerprint=0f8b9cde5e858591a94e4fb9533e6afeaade95a1369e7d91a3eb55f1204f399f repeat_same_fingerprint=true
+fingerprint=38c61a14c9c6bdd8934120e7e47530aa3caaf00051d686c23cd0b89b15c10b1f repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=5a701b1a01d6
   read 39514eb40055 "read."
@@ -381,18 +381,18 @@ routes=5a701b1a01d6
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="online" depth=0
-fingerprint=f6ca164c3eb4ba88a0456862230369740894daafd81e1b7931cd176257043159 repeat_same_fingerprint=true
+fingerprint=dc5ee54e80e77742664b2001c8ec9df58cd446afa19414fbdca1c7039b993311 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=0ef642640dc1
+routes=26f6c9e69b02
   read 39514eb40055 "read."
   exec b2a7947073bb "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: <workspace>, <repository git directory>, $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. In plan mode, writable: nothing. Network: on. Do not try to get around the sandbox; say what access a task needs instead."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="online" depth=2
-fingerprint=f6ca164c3eb4ba88a0456862230369740894daafd81e1b7931cd176257043159 repeat_same_fingerprint=true
+fingerprint=dc5ee54e80e77742664b2001c8ec9df58cd446afa19414fbdca1c7039b993311 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=6f4716859560
   read 39514eb40055 "read."
@@ -402,18 +402,18 @@ routes=6f4716859560
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="isolate" depth=0
-fingerprint=8682db73e4b8b44329ed21ef7bd8d3eb7dad9ee23b84b247db8937492e002810 repeat_same_fingerprint=true
+fingerprint=7e5709cd967e2875b6336a02a87d1f4c1990eb6a48ff4d58633e2c1861be391a repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=225ec245afb8
+routes=8b367df46630
   read 39514eb40055 "read."
   exec 0fae91b7f394 "exec. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="isolate" depth=2
-fingerprint=8682db73e4b8b44329ed21ef7bd8d3eb7dad9ee23b84b247db8937492e002810 repeat_same_fingerprint=true
+fingerprint=7e5709cd967e2875b6336a02a87d1f4c1990eb6a48ff4d58633e2c1861be391a repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=868cc121b3c1
   read 39514eb40055 "read."
@@ -423,18 +423,18 @@ routes=868cc121b3c1
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="in-place" depth=0
-fingerprint=5bfd88cdbd87a225dfc3abe3ccd30ea48f118b6c38686f042d44420625a337e0 repeat_same_fingerprint=true
+fingerprint=c16e543d6de93565ea604172d483e1fb927032da8977a37824ea90745d3c84ec repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=de1be4c94ab1
+routes=85a4f322262b
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   profile_message 9e8373cb7dad "profile_message."
-  subagent c4e056d62675 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
+  subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
   load_tool 53297e68ea2c "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to 16, run with arguments to run one, or items to run up to 16 in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="in-place" depth=2
-fingerprint=5bfd88cdbd87a225dfc3abe3ccd30ea48f118b6c38686f042d44420625a337e0 repeat_same_fingerprint=true
+fingerprint=c16e543d6de93565ea604172d483e1fb927032da8977a37824ea90745d3c84ec repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
 routes=8e5d7b1ee0b0
   read 39514eb40055 "read."

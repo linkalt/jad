@@ -140,7 +140,7 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		if mcp == nil {
 			mcp = NewSubagentMCP(config.Hooks, config.Model.APIKeyEnv)
 		}
-		tool, err := newSubagentToolWithParams(subagentSettings, childPool, sandboxBaseDescriptions(definitions), agentToolsets, launcher, mcp, subagentManager, asyncHost, subagentRemotes, descriptionParamsFor(config, definition.ID))
+		tool, err := newSubagentToolProfiles(subagentSettings, childPool, sandboxBaseDescriptions(definitions), agentToolsets, launcher, mcp, subagentManager, asyncHost, subagentRemotes, deps.SubagentProfiles, descriptionParamsFor(config, definition.ID))
 		if err != nil {
 			return CatalogSections{}, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: %v", config.SettingPath, err)}
 		}

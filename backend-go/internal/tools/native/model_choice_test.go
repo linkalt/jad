@@ -11,7 +11,7 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-// The schemas the two tools had before their model argument existed. With model_choice off
+// The schemas of the two tools without their model and sandbox arguments. With model_choice off
 // (the default) the tools must offer exactly these, so a provider's prompt cache and the
 // model's view of the tools are what they were.
 const (
@@ -20,6 +20,7 @@ const (
   "properties":{
     "task":{"type":"string","minLength":1,"description":"Self-contained instructions. The agent sees nothing of this conversation. Omit to list the agents."},
     "agent":{"type":"string","description":"Agent name. Optional when only one is configured."},
+    "profile":{"type":"string","description":"Profile whose agents and settings to use: an address form from this tool's description. Omit for yours."},
     "tags":{"type":"array","items":{"type":"string"},"description":"Task labels, normalized (trimmed, lowercased, deduplicated). On resume: omit to inherit; an array replaces, [] clears."},
     "resume":{"type":"string","description":"Run id (sub_...) of a finished run of this session to continue as a new run; the old run is unchanged."},
     "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block (at most {{max_wait_ms}} ms); 0 returns a run id at once. Agents marked [runs to its end] ignore it."}
