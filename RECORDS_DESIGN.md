@@ -95,7 +95,7 @@ Every request names its action. Dynamic fields are contained only in `data` and 
 }
 ```
 
-`action` may be omitted: the call is then a `list`, so `{}` is a valid request. `operation` and `op` are accepted as aliases of `action`. Only the fields applicable to the action may be used together: `create` takes `type` and `data`; `get` takes `ref` (and optionally `type`); `update` and `delete` take `ref`, optionally `type` and `if_match`, and `update` also `data`; `list` takes only `type`, `filter`, `limit`, `order`, and `cursor`. `type` may be left out of a `ref`-based call, because the ref names it, and of `list`, where it means every type. A field that does not apply to the action is refused, with one exception: a top-level key that is not part of the schema at all is dropped, the call goes on without it, and the result reports it as ignored. `data` is an object; `filter` is an array of strings (see 4.3). Neither is a fixed type-specific schema.
+`action` may be omitted only in the no-parameter overview, `{}` (or its `{"cursor": …}` continuation, see 4.3); every other call names its `action`. `operation` and `op` are accepted as aliases of `action`. Only the fields applicable to the action may be used together: `create` takes `type` and `data`; `get` takes `ref` (and optionally `type`); `update` and `delete` take `ref`, optionally `type` and `if_match`, and `update` also `data`; `list` requires `type` and takes `filter`, `limit`, `order`, and `cursor`. `type` may be left out of a `ref`-based call, because the ref names it. A field that does not apply to the action is refused, with one exception: a top-level key that is not part of the schema at all is dropped, the call goes on without it, and the result reports it as ignored. `data` is an object; `filter` is an array of strings (see 4.3). Neither is a fixed type-specific schema.
 
 ### 4.1 Create
 
@@ -137,11 +137,19 @@ The selected type must match the type component of the canonical ref. A successf
 
 ### 4.3 List
 
-`list` is the default action. Without any argument it lists the newest records of every type the policy allows, one bounded page at a time.
+`records` called with no parameters is the overview; `list` with a `type` lists one type.
+
+**Overview.** `{}` lists every type the policy allows, in ascending type order, with at most `default_list_per_type` records per type (default 3, 1 to 100), the most recently updated first. Recency is the moment of the last `update`, kept by ref in the index `.memory-updates.json` in the storage directory (millisecond UTC stamp and a global sequence); a record never updated uses the stamp and sequence in its file name, so it ranks by creation. A later stamp ranks first, then a higher sequence, then the reverse of the canonical filename order, so the order is total and deterministic. The cap applies to each type independently. The result has the same rows, budgets and warnings as any list, with no per-type totals or truncation marker. When a page budget ends the page early, `next` is only the cursor, sent back as `{"cursor": "…"}`; the cursor is of overview scope and is refused by a typed list (and the reverse).
 
 ```json
 {}
 ```
+
+```json
+{"cursor": "…"}
+```
+
+**Typed list.** `action: "list"` requires `type`; a list without `type` is refused with `validation_failed`.
 
 ```json
 {
@@ -153,21 +161,21 @@ The selected type must match the type component of the canonical ref. A successf
 }
 ```
 
-All fields are optional. `type` limits the list to one type; without it every allowed type is scanned in one newest-first (or oldest-first) order by canonical filename. `limit` defaults to `list_limit` and is capped at `max_list_limit`. `order` is `newest` (default) or `oldest`.
+`filter`, `limit`, `order` and `cursor` are optional. A typed list is ordered by canonical filename, not by update time: `newest` (default) or `oldest`. `limit` defaults to `list_limit` and is capped at `max_list_limit`.
 
 **`filter` is a strict array of strings.** A non-array, or an array holding anything but strings, is refused; an object filter is not accepted. Every pattern must match somewhere in the record (AND), and different patterns may match different places. A pattern is tested, ignoring case, against every object **key** and every scalar **value** (string, number, `true`, `false`, `null`) at any depth; objects and arrays themselves are only walked, never matched as a whole. A pattern without `*` or `?` is a plain substring test; a pattern with `*` (any run of characters) or `?` (exactly one character) must match the whole key or value. Each array element is one pattern and is never split on spaces; elements are trimmed, and a blank element is refused. `[]` means no restriction. So `{"filter": ["status", "open"]}` matches `{"status": "open"}` (the key `status` and the value `open`), and any record in which `status` and `open` each appear in some key or value; `["stat*", "open"]` also matches it, while `["stat*"]` alone matches a key or value that starts with `stat` and ends in anything. The number of patterns is limited by `max_filter_fields` and their total size by `max_query_bytes`.
 
 Results are bounded by item and byte budgets and are rendered as text: an optional `next` head line, then one line per record, `<ref> e:<short etag> <compact JSON>`. The ref names the record's type, so a list of every type needs no type field. The etag shown is the short form of the record's current `etag`; it is never part of the stored payload.
 
-To continue, send `next` back unchanged (it holds `action`, `cursor`, and `type` and `limit` when the call had them):
+To continue, send `next` back unchanged (the overview's holds only `cursor`; a typed list's holds `action`, `type`, `cursor`, and `limit` when the call had it):
 
 ```json
 {"action": "list", "type": "task", "cursor": "…"}
 ```
 
-The stored cursor records its scope (one type or every type), order, filter patterns, and the **last scanned** ref (not merely the last returned item), so filtered and corrupt-file scans advance correctly. It is opaque to callers, bounded in length, and refused with a different type (or with a type where it had none), a different order, or a different filter. When `order` or `filter` is omitted the cursor's own is used; an explicit `filter: []` is a request for no restriction, so it is refused against a filtered cursor. A cursor whose last record was deleted since still continues: names sort in creation order, so the next page starts after the deleted name's place. Cursors made by the earlier release for an unfiltered typed list still continue; every other earlier cursor (filtered, searched, or excluding) is refused rather than read as unfiltered. Pagination is not snapshot-isolated: records created before the cursor's position may appear on an earlier page, while records created after it appear on a later or fresh listing.
+The stored cursor records its scope (one type or the overview), order, filter patterns, and the **last scanned** ref (not merely the last returned item), so filtered and corrupt-file scans advance correctly. It is opaque to callers, bounded in length, and refused with a different type (or with a type where it had none), a different order, or a different filter. When `order` or `filter` is omitted the cursor's own is used; an explicit `filter: []` is a request for no restriction, so it is refused against a filtered cursor. A cursor whose last record was deleted since still continues: names sort in creation order, so the next page starts after the deleted name's place. Cursors made by the earlier release for an unfiltered typed list still continue; every other earlier cursor (filtered, searched, or excluding) is refused rather than read as unfiltered. Pagination is not snapshot-isolated: records created before the cursor's position may appear on an earlier page, while records created after it appear on a later or fresh listing.
 
-The scan reads the type directory (or every allowed type directory) under the `max_scan_records` and `max_scan_bytes` budgets; there is no index. When a budget is reached the page is partial and has a `next`.
+The scan reads the type directory (or every allowed type directory) under the `max_scan_records` and `max_scan_bytes` budgets; there is no content index (the overview also reads only `.memory-updates.json`). When a budget is reached the page is partial and has a `next`.
 
 ### 4.4 Update
 
@@ -246,6 +254,7 @@ interface NativeRecordsToolSettings {
   max_record_bytes: number;
   max_total_bytes: number;
   list_limit: number;
+  default_list_per_type: number; // records per type in the no-parameter overview; default 3, 1..100
   max_list_limit: number;
   max_list_bytes: number;
   max_scan_records: number;
@@ -258,6 +267,8 @@ interface NativeRecordsToolSettings {
 ```
 
 Without an index, the store establishes quota totals with a bounded scan before a mutation. If that scan cannot establish totals within its configured scan budget, the mutation fails conservatively rather than guessing that capacity remains. A create that would exceed record or byte quotas fails rather than silently pruning records. Updates account for the old and new file size. Automatic retention is out of scope, so capacity exhaustion is a visible result: the agent frees space only by an explicit `delete`, never by silent pruning.
+
+The `records` surface follows the agent-only tool design rule (T-079): the schema, descriptions and results are compact and written for the model, with no human-facing prose, hints, per-type counts or truncation metadata; only `next` is returned when more can be read.
 
 List responses obey item and byte budgets. The scan has independent record and byte budgets, so a sparse filter cannot force an unbounded directory walk. If a scan limit is reached, the result is partial with a cursor/hint rather than falsely complete. Corrupt or unreadable candidate files are skipped, reported as bounded warnings by canonical ref, and do not abort unrelated records.
 

@@ -163,7 +163,7 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 	root := filepath.Join(t.TempDir(), "records")
 	settings := sessionfs.NativeRecordsSettings{
 		StorageDir: root, MaxTypes: 4, MaxRecordsPerType: 10, MaxTotalRecords: 20,
-		MaxRecordBytes: 10_000, MaxTotalBytes: 50_000, ListLimit: 2, MaxListLimit: 4,
+		MaxRecordBytes: 10_000, MaxTotalBytes: 50_000, ListLimit: 2, MaxListLimit: 4, DefaultListPerType: 2,
 		MaxListBytes: 10_000, MaxScanRecords: 20, MaxScanBytes: 50_000,
 		MaxFilterFields: 4, MaxFilterDepth: 4, MaxJSONDepth: 8, MaxQueryBytes: 1024,
 		MaxCursors: 8, CursorTTLMS: 60_000, MaxCursorBytes: 10_000,
@@ -214,6 +214,9 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 		}
 		refs[i] = created.Ref
 	}
+	// Seed 0 is updated by the first call of the run, which makes it the most recently updated
+	// note although it was created first; the typed list keeps its creation order.
+	seeds[0].data = `{"status":"open","title":"first open note","rev":2}`
 
 	store, journal, _ := newTestStore(t, transcript.ResponseMetadataFull)
 	// continuation reads the actual persisted result of an earlier call and returns its next
@@ -249,12 +252,18 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 	}
 	literal := func(arguments string) func() string { return func() string { return arguments } }
 	streamer := &recordsRunStreamer{steps: []recordsRunStep{
+		{"call-update", func() string {
+			arguments, _ := json.Marshal(map[string]any{"action": "update", "ref": refs[0], "data": json.RawMessage(seeds[0].data)})
+			return string(arguments)
+		}},
 		{"call-default", literal(`{}`)},
-		{"call-filter-1", literal(`{"filter":["status","open"]}`)},
+		{"call-default-2", continuation("call-default")},
+		{"call-default-3", continuation("call-default-2")},
+		{"call-filter-1", literal(`{"action":"list","type":"note","filter":["status","open"]}`)},
 		{"call-filter-2", continuation("call-filter-1")},
-		{"call-filter-3", continuation("call-filter-2")},
 		{"call-removed-action", literal(`{"action":"search","filter":["status","open"]}`)},
-		{"call-removed-key", literal(`{"action":"list","query":"open"}`)},
+		{"call-removed-key", literal(`{"action":"list","type":"note","query":"open"}`)},
+		{"call-untyped-list", literal(`{"action":"list"}`)},
 	}}
 	runner, err := NewRunner(store, streamer, ModelSettings{Model: "gpt-test"})
 	if err != nil {
@@ -300,9 +309,9 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 			}
 		}
 	}
-	// wantNext requires the head to hold only next, a list continuation with a cursor and
-	// neither type nor limit (the call named neither).
-	wantNext := func(callID string, head map[string]json.RawMessage, wantPresent bool) {
+	// wantNext requires the head to hold only next, with a cursor and exactly the other keys
+	// named (none for the overview, whose next is only the cursor).
+	wantNext := func(callID string, head map[string]json.RawMessage, wantPresent bool, others map[string]string) {
 		t.Helper()
 		next, present := head["next"]
 		wantKeys := 0
@@ -320,51 +329,72 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 			t.Fatal(err)
 		}
 		cursor, _ := object["cursor"].(string)
-		if len(object) != 2 || object["action"] != "list" || cursor == "" {
-			t.Fatalf("%s next = %s, want {action:list,cursor}", callID, next)
+		if len(object) != len(others)+1 || cursor == "" {
+			t.Fatalf("%s next = %s, want the cursor and %v", callID, next, others)
+		}
+		for key, want := range others {
+			if object[key] != want {
+				t.Fatalf("%s next = %s, want %s %q", callID, next, key, want)
+			}
 		}
 	}
+	typedNote := map[string]string{"action": "list", "type": "note"}
 
-	// A bare {} is the default list: the newest page of every type, bounded by the page size
-	// (2 of 8 records), with the rest behind next.
+	arguments, updated := persistedRecordsOutput(t, lines, "call-update")
+	if strings.Contains(updated, `"error"`) || !strings.Contains(arguments, `"action":"update"`) {
+		t.Fatalf("update call arguments = %s", arguments)
+	}
+
+	// A bare {} is the overview: per type (ascending) the two most recently updated records,
+	// newest update first (note 0 was just updated), paged by the page size of 2 of 6 rows. Its
+	// next carries only the cursor and is sent back unchanged; the last page has none.
 	arguments, head, rows := decode("call-default")
 	if arguments != `{}` {
 		t.Fatalf("default call arguments = %s", arguments)
 	}
-	wantPage("call-default", rows, 7, 6)
-	wantNext("call-default", head, true)
+	wantPage("call-default", rows, 5, 2)
+	wantNext("call-default", head, true, nil)
 
-	// The filter-only call has no action and matches "status" as a key and "open" as a value.
-	// Its continuations are the previous next, unchanged, and keep the filter and the order.
+	firstNext := head["next"]
+	arguments, head, rows = decode("call-default-2")
+	if arguments != string(firstNext) {
+		t.Fatalf("second overview page was asked with %s, want the first page's next unchanged", arguments)
+	}
+	wantPage("call-default-2", rows, 0, 7)
+	wantNext("call-default-2", head, true, nil)
+
+	secondNext := head["next"]
+	arguments, head, rows = decode("call-default-3")
+	if arguments != string(secondNext) {
+		t.Fatalf("third overview page was asked with %s, want the second page's next unchanged", arguments)
+	}
+	wantPage("call-default-3", rows, 6, 3)
+	wantNext("call-default-3", head, false, nil)
+
+	// The typed filter call matches "status" as a key and "open" as a value among notes; its
+	// continuation is the previous next, unchanged, with action, type and cursor.
 	arguments, head1, rows1 := decode("call-filter-1")
-	if arguments != `{"filter":["status","open"]}` {
+	if arguments != `{"action":"list","type":"note","filter":["status","open"]}` {
 		t.Fatalf("filter call arguments = %s", arguments)
 	}
-	wantPage("call-filter-1", rows1, 7, 5)
-	wantNext("call-filter-1", head1, true)
+	wantPage("call-filter-1", rows1, 7, 4)
+	wantNext("call-filter-1", head1, true, typedNote)
 
 	arguments, head2, rows2 := decode("call-filter-2")
 	if arguments != string(head1["next"]) {
 		t.Fatalf("second page was asked with %s, want the first page's next %s unchanged", arguments, head1["next"])
 	}
-	wantPage("call-filter-2", rows2, 4, 3)
-	wantNext("call-filter-2", head2, true)
+	wantPage("call-filter-2", rows2, 0)
+	wantNext("call-filter-2", head2, false, nil)
 
-	arguments, head3, rows3 := decode("call-filter-3")
-	if arguments != string(head2["next"]) {
-		t.Fatalf("third page was asked with %s, want the second page's next %s unchanged", arguments, head2["next"])
-	}
-	wantPage("call-filter-3", rows3, 0)
-	wantNext("call-filter-3", head3, false)
-
-	// Over the three pages every matching record appears once and no decoy does.
+	// Over the pages every matching note appears once and nothing else does.
 	seen := map[string]int{}
-	for _, row := range append(append(append([]recordsRow{}, rows1...), rows2...), rows3...) {
+	for _, row := range append(append([]recordsRow{}, rows1...), rows2...) {
 		seen[row.ref]++
 	}
 	for index, seed := range seeds {
 		want := 0
-		if seed.match {
+		if seed.match && seed.recordType == "note" {
 			want = 1
 		}
 		if seen[refs[index]] != want {
@@ -376,6 +406,7 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 	for callID, want := range map[string]string{
 		"call-removed-action": `"error":"validation_failed"`,
 		"call-removed-key":    `"error":"invalid_query"`,
+		"call-untyped-list":   `"error":"validation_failed"`,
 	} {
 		_, output := persistedRecordsOutput(t, lines, callID)
 		var refusal map[string]any

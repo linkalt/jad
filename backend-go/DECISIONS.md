@@ -6401,3 +6401,11 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - Closed. The `filter` property description of the `skill` tool states the whole rule within the 120-byte parameter cap of `TestSampleToolDescriptionsMeetBudget` (§10.5): `Omit name. Default []=all. AND nonblank patterns per skill name/description, any case: substring or whole-field */? glob` (120 bytes). `Default []=all` means an omitted or empty `filter` lists every skill; it is not a schema default and does not permit a filter together with `name`.
 - Resolution: Decider chose the wording (review 4); the tool description, `name` property and load example are unchanged. Only that description string changed, in `skill.go`, `sample/tools/native/skill.json`, the four run-baseline `*_tools.txt` definition lines and the four catalog hash pins.
 - Gaps. None.
+
+## `records` `{}` lists a per-type capped overview; `list` requires `type` (T-079, Go, 2026-11-27)
+
+- **Rule.** `records` with no parameters lists every permitted type (ascending) with at most `tools.native.records.default_list_per_type` records each (default 3, range 1 to 100), most recently updated first; the cap applies to each type on its own. The continuation is `{"cursor": "…"}` only. `action: "list"` now requires `type` (schema `allOf` and dispatch: `validation_failed` otherwise); a typed list keeps its T-077 semantics and canonical-filename order, and its `next` keeps `action`, `type`, `cursor`.
+- **Recency.** Record files carry no update time, so `update` records its stamp and a global sequence in `.memory-updates.json` in the storage directory; a never-updated record ranks by the stamp and sequence of its file name. Ties end in the reverse canonical filename order. `delete` removes the entry.
+- **Agent-only surface.** The description, parameter text and result of `records` are compact and written for the model (the tool-design rule of T-033, restated): no per-type counts, truncation metadata or human prose; `sample/tools/native/records.json` and the four pinned catalog hashes follow the Go definition.
+- **Breaking.** An untyped `action: "list"` and a bare `{"filter": …}` (no `action`) are refused; callers name the `type`.
+- **Gaps.** None.
