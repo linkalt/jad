@@ -191,7 +191,7 @@ func TestNativeRecordsToolCreateGetAndSchemaValidation(t *testing.T) {
 	}
 	listCall, _ := json.Marshal(map[string]any{
 		"type": "function_call", "call_id": "call-records-list", "name": "records",
-		"arguments": `{"operation":"list","type":"note","filter":{},"limit":2}`,
+		"arguments": `{"operation":"list","type":"note","filter":[],"limit":2}`,
 	})
 	listOutput, err := catalog.ExecuteFunctionCall(context.Background(), listCall, tools.ExecutionContext{})
 	if err != nil {

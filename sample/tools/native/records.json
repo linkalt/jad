@@ -5,29 +5,26 @@
       "id": "native.records",
       "source": "native",
       "name": "records",
-      "description": "Store and retrieve bounded JSON-object records. `create` assigns and returns the record's ref; never invent one or create a duplicate just to obtain a ref. Reuse returned refs with `get`/`update`/`delete`, and list or search first when checking for an existing record. `search` finds records whose values contain all the words of `query`; `delete` removes a record that is no longer true or needed.",
+      "description": "Store and retrieve bounded JSON-object records. `create` returns the record's ref; never invent a ref or create a duplicate. Reuse refs with `get`/`update`/`delete`; `delete` removes a record no longer true or needed. `list` is the default: `{}` lists the newest records of every type; `type` scopes it. `filter` is an array of patterns that must all match record values (not keys), ignoring case: plain text is a substring; `*` (any run) or `?` (one character) makes it match a whole value, e.g. [\"open\",\"release-??\"]. Continue a list by sending `next` unchanged. List before create.",
       "inputSchema": {
         "type": "object",
-        "required": ["action"],
         "additionalProperties": false,
         "properties": {
-          "action": {"type": "string", "enum": ["create", "get", "list", "search", "update", "delete"], "description": "create returns a new record's ref; get/update/delete take that exact ref, never an invented one. delete is permanent."},
-          "type": {"type": "string", "minLength": 1},
-          "ref": {"type": "string", "minLength": 1, "description": "The exact ref from create, list or search, for get/update/delete; never invent one."},
+          "action": {"type": "string", "enum": ["create", "get", "list", "update", "delete"], "description": "Default list. get/update/delete take that exact ref, never an invented one. delete is permanent."},
+          "type": {"type": "string", "minLength": 1, "description": "Record type. Required for create; get/update/delete take it from ref; list scans every type when omitted."},
+          "ref": {"type": "string", "minLength": 1, "description": "The exact ref from create or list, for get/update/delete; never invent one."},
           "data": {"type": "object"},
-          "query": {"type": "string", "minLength": 1, "description": "For search: words that must all appear, ignoring case, in the record's string or number values; keys are not searched."},
-          "filter": {"type": "object", "description": "Top-level or dotted-path exact-match filter for list and search; omitted values inherit from a persistent cursor."},
+          "filter": {"type": "array", "items": {"type": "string"}, "description": "Patterns that must all match record values (not keys). [] is no restriction; omitted keeps a cursor's filter."},
           "limit": {"type": "integer", "minimum": 1},
-          "order": {"type": "string", "enum": ["newest", "oldest"], "description": "List and search order; when omitted while continuing, the cursor order is used."},
-          "cursor": {"type": "string", "minLength": 1, "description": "From list or search; give it back with the same operation, type, query and filter. Survives deletion of its last record."},
+          "order": {"type": "string", "enum": ["newest", "oldest"], "description": "List order; when omitted while continuing, the cursor order is used."},
+          "cursor": {"type": "string", "minLength": 1, "description": "To continue a list, send the result's next object unchanged. Survives deletion of its last record."},
           "if_match": {"type": "string", "minLength": 1, "description": "Optional current ETag for update or delete; on mismatch the call is rejected with current_etag. Omit: unconditional."}
         },
         "allOf": [
-          {"if": {"properties": {"action": {"const": "create"}}}, "then": {"properties": {"data": {}}, "required": ["data"]}},
-          {"if": {"properties": {"action": {"const": "get"}}}, "then": {"properties": {"ref": {}}, "required": ["ref"]}},
-          {"if": {"properties": {"action": {"const": "search"}}}, "then": {"properties": {"query": {}}, "required": ["query"]}},
-          {"if": {"properties": {"action": {"const": "update"}}}, "then": {"properties": {"ref": {}, "data": {}}, "required": ["ref", "data"]}},
-          {"if": {"properties": {"action": {"const": "delete"}}}, "then": {"properties": {"ref": {}}, "required": ["ref"]}}
+          {"if": {"required": ["action"], "properties": {"action": {"const": "create"}}}, "then": {"properties": {"data": {}}, "required": ["data"]}},
+          {"if": {"required": ["action"], "properties": {"action": {"const": "get"}}}, "then": {"properties": {"ref": {}}, "required": ["ref"]}},
+          {"if": {"required": ["action"], "properties": {"action": {"const": "update"}}}, "then": {"properties": {"ref": {}, "data": {}}, "required": ["ref", "data"]}},
+          {"if": {"required": ["action"], "properties": {"action": {"const": "delete"}}}, "then": {"properties": {"ref": {}}, "required": ["ref"]}}
         ]
       }
     }

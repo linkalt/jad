@@ -157,7 +157,7 @@ func TestRecordsResultCRUD(t *testing.T) {
 	})
 }
 
-func TestRecordsResultListAndSearch(t *testing.T) {
+func TestRecordsResultListAndFilter(t *testing.T) {
 	tool, _, root := newRecordsResultTestTool(t, nil)
 
 	for _, payload := range []string{
@@ -188,7 +188,7 @@ func TestRecordsResultListAndSearch(t *testing.T) {
 	outList1, metaList1 := callRecordsCatalog(t, tool, map[string]any{
 		"operation": "list",
 		"type":      "item",
-		"filter":    map[string]any{"tag": "alpha"},
+		"filter":    []any{"alpha"},
 		"limit":     2,
 		"order":     "newest",
 	})
@@ -240,36 +240,37 @@ func TestRecordsResultListAndSearch(t *testing.T) {
 		t.Fatalf("v2 list2 body = %q", bodyList2)
 	}
 
-	// v2 search pagination with live next round-trip
-	outSearch1, metaSearch1 := callRecordsCatalog(t, tool, map[string]any{
-		"operation": "search",
-		"type":      "item",
-		"query":     "needle",
-		"filter":    map[string]any{"tag": "alpha"},
-		"limit":     2,
-		"order":     "oldest",
+	// A filter of two patterns (values only, both must match) pages the same way, oldest first.
+	outFilter1, metaFilter1 := callRecordsCatalog(t, tool, map[string]any{
+		"action": "list",
+		"type":   "item",
+		"filter": []any{"NEEDLE", "alpha"},
+		"limit":  2,
+		"order":  "oldest",
 	})
-	if metaSearch1 == nil || !metaSearch1.OK {
-		t.Fatalf("v2 search1 meta = %+v", metaSearch1)
+	if metaFilter1 == nil || !metaFilter1.OK {
+		t.Fatalf("v2 filter1 meta = %+v", metaFilter1)
 	}
-	headSearch1, bodySearch1 := parseRecordsV2Output(t, outSearch1)
-	nextSearch, ok := headSearch1["next"].(map[string]any)
-	if !ok || nextSearch["action"] != "search" || nextSearch["query"] != "needle" || nextSearch["limit"] != float64(2) {
-		t.Fatalf("v2 search1 next = %+v", headSearch1)
+	headFilter1, bodyFilter1 := parseRecordsV2Output(t, outFilter1)
+	nextFilter, ok := headFilter1["next"].(map[string]any)
+	if !ok || nextFilter["action"] != "list" || nextFilter["type"] != "item" || nextFilter["limit"] != float64(2) || nextFilter["cursor"] == "" {
+		t.Fatalf("v2 filter1 next = %+v", headFilter1)
 	}
-	if _, hasOperation := nextSearch["operation"]; hasOperation {
-		t.Fatalf("v2 search1 next must name action, not operation: %+v", nextSearch)
+	for _, key := range []string{"operation", "query", "filter"} {
+		if _, has := nextFilter[key]; has {
+			t.Fatalf("v2 filter1 next must not carry %q: %+v", key, nextFilter)
+		}
 	}
-	if len(strings.Split(bodySearch1, "\n")) != 2 {
-		t.Fatalf("v2 search1 body = %q", bodySearch1)
+	if lines := strings.Split(bodyFilter1, "\n"); len(lines) != 2 || !strings.Contains(lines[0], "needle one") || !strings.Contains(lines[1], "needle two") {
+		t.Fatalf("v2 filter1 body = %q", bodyFilter1)
 	}
-	outSearch2, metaSearch2 := callRecordsCatalog(t, tool, nextSearch)
-	if metaSearch2 == nil || !metaSearch2.OK {
-		t.Fatalf("v2 search2 meta = %+v, out=%s", metaSearch2, outSearch2)
+	outFilter2, metaFilter2 := callRecordsCatalog(t, tool, nextFilter)
+	if metaFilter2 == nil || !metaFilter2.OK {
+		t.Fatalf("v2 filter2 meta = %+v, out=%s", metaFilter2, outFilter2)
 	}
-	headSearch2, bodySearch2 := parseRecordsV2Output(t, outSearch2)
-	if _, hasNext := headSearch2["next"]; hasNext || len(strings.Split(bodySearch2, "\n")) != 1 {
-		t.Fatalf("v2 search2 head=%+v body=%q", headSearch2, bodySearch2)
+	headFilter2, bodyFilter2 := parseRecordsV2Output(t, outFilter2)
+	if _, hasNext := headFilter2["next"]; hasNext || !strings.Contains(bodyFilter2, "needle three") || len(strings.Split(bodyFilter2, "\n")) != 1 {
+		t.Fatalf("v2 filter2 head=%+v body=%q", headFilter2, bodyFilter2)
 	}
 
 	// Malformed record file on disk -> warn in v2, warnings in v1
@@ -425,7 +426,7 @@ func TestRecordsResultErrorsAndHooks(t *testing.T) {
 	}{
 		{map[string]any{"operation": "create", "type": "task", "ref": "task/1", "data": map[string]any{"a": 1}}, "invalid_create"},
 		{map[string]any{"operation": "get", "type": "task", "ref": created.Ref, "data": map[string]any{"a": 1}}, "invalid_get"},
-		{map[string]any{"operation": "list", "type": "task", "query": "x"}, "invalid_list"},
+		{map[string]any{"operation": "list", "type": "task", "ref": created.Ref}, "invalid_list"},
 		{map[string]any{"operation": "delete", "type": "task", "ref": created.Ref, "data": map[string]any{"a": 1}}, "invalid_delete"},
 	} {
 		out, meta := callRecordsCatalog(t, tool, tc.args)

@@ -15,30 +15,27 @@ const recordsToolID = "native.records"
 
 var recordsInputSchema = json.RawMessage(`{
   "type":"object",
-  "required":["action"],
   "additionalProperties":false,
   "properties":{
-    "action":{"type":"string","enum":["create","get","list","search","update","delete"],"description":"create returns a new record's ref; get/update/delete take that exact ref, never an invented one. delete is permanent."},
-    "type":{"type":"string","minLength":1},
-    "ref":{"type":"string","minLength":1,"description":"The exact ref from create, list or search, for get/update/delete; never invent one."},
+    "action":{"type":"string","enum":["create","get","list","update","delete"],"description":"Default list. get/update/delete take that exact ref, never an invented one. delete is permanent."},
+    "type":{"type":"string","minLength":1,"description":"Record type. Required for create; get/update/delete take it from ref; list scans every type when omitted."},
+    "ref":{"type":"string","minLength":1,"description":"The exact ref from create or list, for get/update/delete; never invent one."},
     "data":{"type":"object"},
-    "query":{"type":"string","minLength":1,"description":"For search: words that must all appear, ignoring case, in the record's string or number values; keys are not searched."},
-    "filter":{"type":"object","description":"Top-level or dotted-path exact-match filter for list and search; omitted values inherit from a persistent cursor."},
+    "filter":{"type":"array","items":{"type":"string"},"description":"Patterns that must all match record values (not keys). [] is no restriction; omitted keeps a cursor's filter."},
     "limit":{"type":"integer","minimum":1},
-    "order":{"type":"string","enum":["newest","oldest"],"description":"List and search order; when omitted while continuing, the cursor order is used."},
-    "cursor":{"type":"string","minLength":1,"description":"From list or search; give it back with the same operation, type, query and filter. Survives deletion of its last record."},
+    "order":{"type":"string","enum":["newest","oldest"],"description":"List order; when omitted while continuing, the cursor order is used."},
+    "cursor":{"type":"string","minLength":1,"description":"To continue a list, send the result's next object unchanged. Survives deletion of its last record."},
     "if_match":{"type":"string","minLength":1,"description":"Optional current ETag for update or delete; on mismatch the call is rejected with current_etag. Omit: unconditional."}
   },
   "allOf":[
-    {"if":{"properties":{"action":{"const":"create"}}},"then":{"properties":{"data":{}},"required":["data"]}},
-    {"if":{"properties":{"action":{"const":"get"}}},"then":{"properties":{"ref":{}},"required":["ref"]}},
-    {"if":{"properties":{"action":{"const":"search"}}},"then":{"properties":{"query":{}},"required":["query"]}},
-    {"if":{"properties":{"action":{"const":"update"}}},"then":{"properties":{"ref":{},"data":{}},"required":["ref","data"]}},
-    {"if":{"properties":{"action":{"const":"delete"}}},"then":{"properties":{"ref":{}},"required":["ref"]}}
+    {"if":{"required":["action"],"properties":{"action":{"const":"create"}}},"then":{"properties":{"data":{}},"required":["data"]}},
+    {"if":{"required":["action"],"properties":{"action":{"const":"get"}}},"then":{"properties":{"ref":{}},"required":["ref"]}},
+    {"if":{"required":["action"],"properties":{"action":{"const":"update"}}},"then":{"properties":{"ref":{},"data":{}},"required":["ref","data"]}},
+    {"if":{"required":["action"],"properties":{"action":{"const":"delete"}}},"then":{"properties":{"ref":{}},"required":["ref"]}}
   ]
 }`)
 
-const recordsToolDescription = "Store and retrieve bounded JSON-object records. `create` assigns and returns the record's ref; never invent one or create a duplicate just to obtain a ref. Reuse returned refs with `get`/`update`/`delete`, and list or search first when checking for an existing record. `search` finds records whose values contain all the words of `query`; `delete` removes a record that is no longer true or needed."
+const recordsToolDescription = "Store and retrieve bounded JSON-object records. `create` returns the record's ref; never invent a ref or create a duplicate. Reuse refs with `get`/`update`/`delete`; `delete` removes a record no longer true or needed. `list` is the default: `{}` lists the newest records of every type; `type` scopes it. `filter` is an array of patterns that must all match record values (not keys), ignoring case: plain text is a substring; `*` (any run) or `?` (one character) makes it match a whole value, e.g. [\"open\",\"release-??\"]. Continue a list by sending `next` unchanged. List before create."
 
 type recordsOperation string
 
@@ -47,7 +44,6 @@ const (
 	recordsGet    recordsOperation = "get"
 	recordsList   recordsOperation = "list"
 	recordsUpdate recordsOperation = "update"
-	recordsSearch recordsOperation = "search"
 	recordsDelete recordsOperation = "delete"
 )
 
@@ -74,7 +70,7 @@ func NewRecordsTool(settings sessionfs.NativeRecordsSettings, store *RecordsStor
 			InputSchema: append(json.RawMessage(nil), recordsInputSchema...),
 		},
 		Validator:          validator,
-		ExampleOperation:   json.RawMessage(`{"operation":"list","type":"workspace"}`),
+		ExampleOperation:   json.RawMessage(`{"action":"list","type":"workspace"}`),
 		NormalizeArguments: normalizeRecordsArguments,
 		ExecuteResult: func(_ context.Context, args map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeNativeRecords(args, execution, recordsToolContext{settings: settings, store: store})
@@ -85,6 +81,10 @@ func NewRecordsTool(settings sessionfs.NativeRecordsSettings, store *RecordsStor
 func normalizeRecordsArguments(args map[string]any) map[string]any {
 	normalized := tools.CloneArguments(args)
 	tools.NormalizeAliasKey(normalized, "action", "operation", "op")
+	// Only an absent action means list; an explicit one, valid or not, is never replaced.
+	if _, hasAction := normalized["action"]; !hasAction {
+		normalized["action"] = string(recordsList)
+	}
 	tools.NormalizeEnum(normalized, "action", "")
 	tools.NormalizeEnum(normalized, "order", "")
 	// I6: a ref names its type ("note/1" is of type "note"). A type the caller sent, even an
@@ -108,10 +108,22 @@ func recordsInvalidInput(callID, code, msg string) tools.Result {
 
 func executeNativeRecords(args map[string]any, execution tools.ExecutionContext, toolContext recordsToolContext) (tools.Result, error) {
 	callID := execution.CallID
-	operation, okOperation := args["action"].(string)
-	recordType, okType := args["type"].(string)
-	if !okOperation || !okType || !validRecordsOperation(recordsOperation(operation)) {
-		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid operation and type"), nil
+	// The catalog strips unknown keys, so the removed query argument is looked for in the
+	// call's own top-level keys, before anything is read or written.
+	if recordsQueryPresent(args, execution.RawArguments) {
+		return recordsInvalidInput(callID, "invalid_query", "query was removed; use filter, an array of value patterns"), nil
+	}
+	actionValue, hasAction := args["action"]
+	if !hasAction {
+		actionValue = string(recordsList)
+	}
+	operation, okOperation := actionValue.(string)
+	typeValue, hasType := args["type"]
+	recordType, okType := typeValue.(string)
+	// A type is needed by every action but list, where its absence means every type; one that
+	// was sent is a real type name, so an empty or non-string type is never "absent".
+	if !okOperation || !validRecordsOperation(recordsOperation(operation)) || (hasType && (!okType || recordType == "")) || (!hasType && recordsOperation(operation) != recordsList) {
+		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid action and a type; only list may omit the type"), nil
 	}
 	settings := toolContext.settings
 	store := toolContext.store
@@ -168,18 +180,19 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 			return recordsExecutionError(callID, recordsDelete, recordType, ref, err, store, settings), nil
 		}
 		return renderRecordsItem(recordsDelete, item)
-	case recordsList, recordsSearch:
-		filter, okFilter := args["filter"].(map[string]any)
-		if filter == nil && args["filter"] == nil {
-			okFilter = true
+	case recordsList:
+		if !recordsOnlyKeys(args, "action", "type", "filter", "limit", "order", "cursor") {
+			return recordsInvalidInput(callID, "invalid_list", "List accepts type, filter (an array of strings), limit, order, and cursor"), nil
 		}
-		query, okQuery := args["query"].(string)
-		if recordsOperation(operation) == recordsList {
-			if !okFilter || !recordsOnlyKeys(args, "action", "type", "filter", "limit", "order", "cursor") {
-				return recordsInvalidInput(callID, "invalid_list", "List accepts type, filter, limit, order, and cursor"), nil
+		// An absent filter stays nil so a cursor's own patterns apply; a present one, even
+		// an empty array, is the request's.
+		var patterns []string
+		if rawFilter, exists := args["filter"]; exists {
+			parsed, err := parseRecordsFilterPatterns(rawFilter)
+			if err != nil {
+				return recordsInvalidInput(callID, "invalid_list", "filter must be an array of strings"), nil
 			}
-		} else if !okFilter || !okQuery || !recordsOnlyKeys(args, "action", "type", "query", "filter", "limit", "order", "cursor") {
-			return recordsInvalidInput(callID, "invalid_search", "Search requires type and query; it accepts filter, limit, order, and cursor"), nil
+			patterns = parsed
 		}
 		var requestedLimit int64
 		if args["limit"] != nil {
@@ -196,29 +209,20 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 		if requestedLimit > settings.MaxListLimit {
 			requestedLimit = settings.MaxListLimit
 		}
-		var requestedFilter map[string]any
-		if _, exists := args["filter"]; exists {
-			requestedFilter = filter
-		}
-		var result RecordsListResult
-		var err error
-		if recordsOperation(operation) == recordsList {
-			result, err = store.List(recordType, requestedFilter, requestedLimit, args["order"], args["cursor"], settings)
-		} else {
-			result, err = store.Search(recordType, query, requestedFilter, requestedLimit, args["order"], args["cursor"], settings)
-		}
+		result, err := store.ListPatterns(recordType, patterns, requestedLimit, args["order"], args["cursor"], settings)
 		if err != nil {
-			return recordsExecutionError(callID, recordsOperation(operation), recordType, "", err, store, settings), nil
+			return recordsExecutionError(callID, recordsList, recordType, "", err, store, settings), nil
 		}
 		var head []tools.Information
 		if result.NextCursor != "" {
+			// The cursor carries the scope, patterns and order, so next is sent back as it is;
+			// a list of every type has no type to name.
 			next := map[string]any{
-				"action": operation,
-				"type":   recordType,
+				"action": string(recordsList),
 				"cursor": result.NextCursor,
 			}
-			if recordsOperation(operation) == recordsSearch {
-				next["query"] = query
+			if hasType {
+				next["type"] = recordType
 			}
 			if args["limit"] != nil {
 				next["limit"] = requestedLimit
@@ -252,13 +256,13 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 		}, nil
 	default:
-		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid operation and type"), nil
+		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid action and a type; only list may omit the type"), nil
 	}
 }
 
 func validRecordsOperation(operation recordsOperation) bool {
 	switch operation {
-	case recordsCreate, recordsGet, recordsList, recordsSearch, recordsUpdate, recordsDelete:
+	case recordsCreate, recordsGet, recordsList, recordsUpdate, recordsDelete:
 		return true
 	}
 	return false
@@ -276,6 +280,30 @@ func recordsArgumentData(raw json.RawMessage, fallback map[string]any) *recordsJ
 		}
 	}
 	return recordsValueFromGo(fallback)
+}
+
+// recordsIgnoredValue skips a JSON value while decoding, so a key scan copies nothing.
+type recordsIgnoredValue struct{}
+
+func (*recordsIgnoredValue) UnmarshalJSON([]byte) error { return nil }
+
+// recordsQueryPresent reports whether the call names the removed top-level query argument,
+// even with a null value. It looks at the decoded arguments (a direct call) and at the top
+// level keys of the argument text the catalog or a rewrite hook handed over; a nested
+// data.query is record content and never counts.
+func recordsQueryPresent(args map[string]any, raw json.RawMessage) bool {
+	if _, exists := args["query"]; exists {
+		return true
+	}
+	if len(raw) == 0 {
+		return false
+	}
+	var keys map[string]recordsIgnoredValue
+	if json.Unmarshal(raw, &keys) != nil {
+		return false
+	}
+	_, exists := keys["query"]
+	return exists
 }
 
 func recordsOnlyKeys(args map[string]any, allowed ...string) bool {

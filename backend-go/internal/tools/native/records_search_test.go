@@ -201,7 +201,7 @@ func TestListCursorFingerprintIsUnchangedWithoutAQuery(t *testing.T) {
 	}
 }
 
-func TestNativeRecordsToolDeleteAndSearch(t *testing.T) {
+func TestNativeRecordsToolDeleteAndFilter(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "records")
 	settings := recordsTestSettings(root)
 	settings.MaxQueryBytes = 64
@@ -238,11 +238,11 @@ func TestNativeRecordsToolDeleteAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// v2 search: an empty head and one line per record, "<ref> e:<short etag> <data>".
-	output := call("search", `{"operation":"search","type":"note","query":"release"}`)
+	// v2 list with a filter: an empty head and one line per record, "<ref> e:<short etag> <data>".
+	output := call("filter", `{"operation":"list","type":"note","filter":["release"]}`)
 	if head, body, _ := strings.Cut(output, "\n"); head != "{}" || len(strings.Split(body, "\n")) != 2 ||
 		!strings.Contains(body, kept.Ref+" e:"+shortETag(kept.ETag)+` {"title":"Release checklist"}`) || !strings.Contains(body, gone.Ref+" e:"+shortETag(gone.ETag)+` {"title":"Old release plan"}`) {
-		t.Fatalf("search output = %s", output)
+		t.Fatalf("filtered list output = %s", output)
 	}
 	// A stale if_match is records_conflict and names the current etag.
 	output = call("stale", `{"operation":"delete","type":"note","ref":"`+gone.Ref+`","if_match":"`+kept.ETag+`"}`)
@@ -259,12 +259,12 @@ func TestNativeRecordsToolDeleteAndSearch(t *testing.T) {
 	if head["error"] != "records_storage_error" || !strings.Contains(fmt.Sprint(head["msg"]), "not found") || !strings.Contains(fmt.Sprint(fix["one_of"]), kept.Ref) {
 		t.Fatalf("delete of a deleted record should list the refs left: %s", output)
 	}
-	output = call("one", `{"operation":"search","type":"note","query":"RELEASE plan"}`)
+	output = call("one", `{"operation":"list","type":"note","filter":["RELEASE","plan"]}`)
 	if output != "{}\n" {
-		t.Fatalf("search after delete = %s", output)
+		t.Fatalf("filtered list after delete = %s", output)
 	}
 	for name, arguments := range map[string]string{
-		"no query":       `{"operation":"search","type":"note"}`,
+		"search action":  `{"operation":"search","type":"note","filter":["x"]}`,
 		"no ref":         `{"operation":"delete","type":"note"}`,
 		"data on delete": `{"operation":"delete","type":"note","ref":"` + kept.Ref + `","data":{}}`,
 		"query on list":  `{"operation":"list","type":"note","query":"x"}`,
