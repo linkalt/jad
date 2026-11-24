@@ -12,25 +12,32 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-func TestNativeRecordsDefinitionMatchesTypeScriptFixture(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "native-records-definition.json"))
+func TestNativeRecordsDefinitionMatchesShippedManifest(t *testing.T) {
+	data, err := os.ReadFile(sampleManifestPath("native", "records"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected tools.Definition
-	if err := json.Unmarshal(data, &expected); err != nil {
-		t.Fatal(err)
+	var document struct {
+		SchemaVersion int                `json:"schema_version"`
+		Tools         []tools.Definition `json:"tools"`
 	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("shipped records manifest: %v", err)
+	}
+	if document.SchemaVersion != 1 || len(document.Tools) != 1 {
+		t.Fatalf("shipped records manifest has schema_version %d and %d tools, want version 1 with one tool", document.SchemaVersion, len(document.Tools))
+	}
+	expected := document.Tools[0]
 	tool, err := NewRecordsTool(recordsTestSettings(t.TempDir()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tool.Definition.ID != expected.ID || tool.Definition.Source != expected.Source || tool.Definition.Name != expected.Name || tool.Definition.Description != expected.Description {
-		t.Fatalf("Go native.records definition = %+v, TypeScript fixture = %+v", tool.Definition, expected)
+		t.Fatalf("Go native.records definition = %+v, shipped manifest = %+v", tool.Definition, expected)
 	}
 	matches, err := sameJSON(tool.Definition.InputSchema, expected.InputSchema)
 	if err != nil || !matches {
-		t.Fatalf("Go native.records inputSchema matches TypeScript = %v, error = %v", matches, err)
+		t.Fatalf("Go native.records inputSchema matches shipped manifest = %v, error = %v", matches, err)
 	}
 }
 
@@ -91,19 +98,12 @@ func TestBuildCatalogRequiresExactNativeRecordsManifest(t *testing.T) {
 
 func writeNativeRecordsManifest(t *testing.T, directory string) string {
 	t.Helper()
-	definition, err := os.ReadFile(filepath.Join("testdata", "native-records-definition.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(struct {
-		SchemaVersion int               `json:"schema_version"`
-		Tools         []json.RawMessage `json:"tools"`
-	}{SchemaVersion: 1, Tools: []json.RawMessage{definition}})
+	manifest, err := os.ReadFile(sampleManifestPath("native", "records"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(directory, "records-manifest.json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+	if err := os.WriteFile(path, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
