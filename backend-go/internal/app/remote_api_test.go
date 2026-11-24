@@ -136,7 +136,7 @@ func (s *remoteServer) waitDoneAs(t *testing.T, secret, id string) map[string]an
 	return nil
 }
 
-const fullGrant = `"profiles":["*/*/*"],"agents":["*/*/*/*"],"actions":["message","subagent","status","stop","transcripts","profile"]`
+const fullGrant = `"profiles":["*/*/*"],"actions":["message","subagent","status","stop","transcripts","profile"]`
 
 func TestRemoteAPIMessageRunsTheTargetProfileAndReturnsItsAnswer(t *testing.T) {
 	f := newSubagentFixture(t, map[string]any{"model": "child.json", "description": "Finds facts."})

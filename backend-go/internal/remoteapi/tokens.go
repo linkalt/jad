@@ -53,10 +53,8 @@ type Token struct {
 	hash    [sha256.Size]byte
 	Expires time.Time
 	Revoked bool
-	// Profiles are globs over "session/category/profile", Agents over
-	// "session/category/profile/agent"; '*' does not cross '/'.
+	// Profiles are globs over "session/category/profile"; '*' does not cross '/'.
 	Profiles []string
-	Agents   []string
 	Actions  map[string]bool
 	// MaxHops lowers the server's hop limit for this token; zero keeps the server's.
 	MaxHops int
@@ -76,7 +74,6 @@ type tokenRow struct {
 	Expires  string   `json:"expires"`
 	Revoked  bool     `json:"revoked"`
 	Profiles []string `json:"profiles"`
-	Agents   []string `json:"agents"`
 	Actions  []string `json:"actions"`
 	MaxHops  int      `json:"max_hops"`
 	// Workspace is required: the one workspace the row reaches.
@@ -95,6 +92,9 @@ func ParseTokens(data []byte) ([]Token, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&file); err != nil {
+		if strings.Contains(err.Error(), `unknown field "agents"`) {
+			return nil, errors.New(`token table: "agents" was removed: subagent access now follows "profiles" and the "subagent" action; delete "agents" from every token row`)
+		}
 		return nil, fmt.Errorf("token table: %v", err)
 	}
 	if file.SchemaVersion != 0 && file.SchemaVersion != 1 {
@@ -118,7 +118,7 @@ func ParseTokens(data []byte) ([]Token, error) {
 		if !workspaceRowPattern.MatchString(row.Workspace) {
 			return nil, fmt.Errorf("%s (%s): workspace is required: the id of the one workspace this token reaches (1 to 64 letters, digits, '.', '_' or '-'); a token for two workspaces is two rows (a token table of the retired layout v1 has no workspace: add it to every row)", where, row.ID)
 		}
-		token := Token{ID: row.ID, Revoked: row.Revoked, Profiles: row.Profiles, Agents: row.Agents, Actions: map[string]bool{}, MaxHops: row.MaxHops, Workspace: row.Workspace}
+		token := Token{ID: row.ID, Revoked: row.Revoked, Profiles: row.Profiles, Actions: map[string]bool{}, MaxHops: row.MaxHops, Workspace: row.Workspace}
 		raw, _ := hex.DecodeString(hash)
 		copy(token.hash[:], raw)
 		if row.Expires != "" {
@@ -131,7 +131,7 @@ func ParseTokens(data []byte) ([]Token, error) {
 		if row.MaxHops < 0 {
 			return nil, fmt.Errorf("%s (%s): max_hops must not be negative", where, row.ID)
 		}
-		for _, glob := range append(append([]string(nil), row.Profiles...), row.Agents...) {
+		for _, glob := range row.Profiles {
 			if _, err := path.Match(glob, "a/b/c/d"); err != nil || strings.TrimSpace(glob) == "" || strings.Contains(glob, "[") {
 				return nil, fmt.Errorf("%s (%s): %q is not a valid glob over session/category/name (no [classes])", where, row.ID, glob)
 			}
@@ -162,10 +162,9 @@ func contains(list []string, value string) bool {
 // Allows reports whether the token may do action.
 func (t *Token) Allows(action string) bool { return t.Actions[action] }
 
-// MayProfile and MayAgent check "session/category/name" against the token's globs. A token
-// with no globs reaches nothing.
+// MayProfile checks "session/category/name" against the token's globs. A token with no globs
+// reaches nothing.
 func (t *Token) MayProfile(target string) bool { return matchAny(t.Profiles, target) }
-func (t *Token) MayAgent(target string) bool   { return matchAny(t.Agents, target) }
 
 func matchAny(globs []string, target string) bool {
 	for _, segment := range strings.Split(target, "/") {

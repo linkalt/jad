@@ -197,12 +197,12 @@ func TestRemoteSubagentLocalTimeoutStopsTheRemoteRun(t *testing.T) {
 
 func TestRemoteSubagentRefusals(t *testing.T) {
 	cases := map[string]struct{ grant, agent, want string }{
-		"remote not listed for agents":  {peerGrant, "remote:ghost/main/review/reviewer/explore", "unknown_remote"},
-		"token may not reach the agent": {`"profiles":["*/*/*"],"agents":["main/dev/*/*"],"actions":["subagent","status","stop"]`, remoteAgent, "remote_forbidden"},
-		"token may not start agents":    {`"profiles":["*/*/*"],"agents":["*/*/*/*"],"actions":["message","status"]`, remoteAgent, "remote_forbidden"},
-		"profile reference only":        {peerGrant, "remote:peer/main/review", "bad_remote_reference"},
-		"path in the reference":         {peerGrant, "remote:peer/main/review/reviewer/..", "bad_remote_reference"},
-		"unknown agent on the remote":   {peerGrant, "remote:peer/main/review/reviewer/ghost", "remote_unknown_target"},
+		"remote not listed for agents":    {peerGrant, "remote:ghost/main/review/reviewer/explore", "unknown_remote"},
+		"token may not reach the profile": {`"profiles":["main/dev/*"],"actions":["subagent","status","stop"]`, remoteAgent, "remote_forbidden"},
+		"token may not start agents":      {`"profiles":["*/*/*"],"actions":["message","status"]`, remoteAgent, "remote_forbidden"},
+		"profile reference only":          {peerGrant, "remote:peer/main/review", "bad_remote_reference"},
+		"path in the reference":           {peerGrant, "remote:peer/main/review/reviewer/..", "bad_remote_reference"},
+		"unknown agent on the remote":     {peerGrant, "remote:peer/main/review/reviewer/ghost", "remote_unknown_target"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

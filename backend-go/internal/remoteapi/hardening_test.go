@@ -9,7 +9,7 @@ import (
 )
 
 func TestInjectedNamesNeverReachTheBackend(t *testing.T) {
-	f := newFixture(t, tokens(t, fmt.Sprintf(`{"tokens":[{"id":"wide","sha256":%q,"profiles":["*/*/*"],"agents":["*/*/*/*"],"actions":["message","subagent","status","stop","transcripts","profile"]}]}`, hashOf(secretA))), nil)
+	f := newFixture(t, tokens(t, fmt.Sprintf(`{"tokens":[{"id":"wide","sha256":%q,"profiles":["*/*/*"],"actions":["message","subagent","status","stop","transcripts","profile"]}]}`, hashOf(secretA))), nil)
 	bad := []struct{ session, profile string }{
 		{"..", "review/a"}, {"main/../x", "review/a"}, {"main", "../review"}, {"main", "review/../a"}, {"main", "review//a"},
 		{"main", "review/a/extra"}, {"main", "Review/a\n"}, {"main", "review/a\x00"}, {"main", "review/ä"}, {"main", "/review/a"},
@@ -27,7 +27,7 @@ func TestInjectedNamesNeverReachTheBackend(t *testing.T) {
 }
 
 func TestGlobStarNeverCrossesASlashOrWidensByCase(t *testing.T) {
-	token := &Token{Profiles: []string{"main/review/*"}, Agents: []string{"main/review/a/*"}}
+	token := &Token{Profiles: []string{"main/review/*"}}
 	for target, want := range map[string]bool{
 		"main/review/a": true, "main/review/a/b": false, "main/review/": false, "main/review": false,
 		"Main/review/a": false, "main/REVIEW/a": false, "main/review/ä": true, "main//review/a": false, "main/review/a\n": true,
@@ -35,9 +35,6 @@ func TestGlobStarNeverCrossesASlashOrWidensByCase(t *testing.T) {
 		if got := token.MayProfile(target); got != want && target != "main/review/ä" && target != "main/review/a\n" {
 			t.Errorf("profile %q: %v", target, got)
 		}
-	}
-	if token.MayAgent("main/review/a/b/c") || token.MayAgent("main/review/b/x") || !token.MayAgent("main/review/a/x") {
-		t.Error("agent glob")
 	}
 	if (&Token{}).MayProfile("a/b/c") {
 		t.Error("a token without globs reaches nothing")

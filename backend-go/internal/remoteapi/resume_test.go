@@ -52,10 +52,10 @@ func TestSubagentResumeMustBeARemoteRunID(t *testing.T) {
 }
 
 // A token without the subagent action is refused before the backend, resume or not. The token
-// matches the profile and the agent, so only the action check can refuse the start.
+// matches the profile, so only the action check can refuse the start.
 func TestResumeWithoutTheSubagentActionIsRefusedBeforeTheBackend(t *testing.T) {
 	table := tokens(t, fmt.Sprintf(`{"tokens":[
- {"id":"messenger","sha256":%q,"profiles":["main/review/*"],"agents":["main/review/*/explore"],"actions":["message","status"]}]}`, hashOf(secretA)))
+ {"id":"messenger","sha256":%q,"profiles":["main/review/*"],"actions":["message","status"]}]}`, hashOf(secretA)))
 	f := newFixture(t, table, nil)
 	status, _ := f.do("POST", Prefix+"/subagents", secretA, map[string]any{
 		"session": "main", "profile": "review/a", "agent": "explore", "task": "more",

@@ -232,7 +232,7 @@ func startPeerWith(t *testing.T, grant string, mutate func(*remoteapi.Options), 
 	return &peer{backend: backend, server: server, api: api, handler: handler, dir: dir, keyDir: t.TempDir()}
 }
 
-const peerGrant = `"profiles":["*/*/*"],"agents":["*/*/*/*"],"actions":["message","subagent","status","stop","transcripts","profile"]`
+const peerGrant = `"profiles":["*/*/*"],"actions":["message","subagent","status","stop","transcripts","profile"]`
 
 type remoteMessageFixture struct {
 	peer    *peer

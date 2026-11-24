@@ -341,32 +341,37 @@ func writeRemoteSubagentRun(t *testing.T, storage, id, agent, transcript string)
 	}
 }
 
-func TestRemoteSubagentTranscriptsFollowTheTokensAgentGlobs(t *testing.T) {
+func TestRemoteSubagentTranscriptsFollowTheTokensProfileGlobs(t *testing.T) {
+	const remoteTestSecret2 = "remote_OTHER_0123456789abcdef0123456789"
 	f := newSubagentFixture(t, map[string]any{"model": "child.json", "description": "Finds facts."})
-	server := startRemoteServer(t, f, tokenTable(tokenRow("scoped", remoteTestSecret, `"profiles":["demo/dev/*"],"agents":["demo/dev/coder/explore"],"actions":["transcripts"]`)))
+	table := tokenTable(
+		tokenRow("scoped", remoteTestSecret, `"profiles":["demo/dev/*"],"actions":["transcripts"]`),
+		tokenRow("other", remoteTestSecret2, `"profiles":["demo/dev/elsewhere"],"actions":["transcripts"]`),
+	)
+	server := startRemoteServer(t, f, table)
 	target, err := profileMessenger{resolver: server.service.resolver}.Profile(context.Background(), profileMessageOwner, "demo", "dev/coder")
 	if err != nil || target.SubagentDir == "" {
 		t.Fatalf("the fixture's profile needs a sub-agent storage: %v %q", err, target.SubagentDir)
 	}
 	writeRemoteSubagentRun(t, target.SubagentDir, "sub_00000001", "explore", remoteTranscriptJSONL)
-	writeRemoteSubagentRun(t, target.SubagentDir, "sub_00000002", "secretagent", remoteUser("hidden agent question")+remoteAnswer(1, "hidden agent answer"))
-	read := func(tool, path string) string {
-		_, body := server.call(t, "GET", remoteapi.Prefix+"/"+tool+"?path="+url.QueryEscape(path), remoteTestSecret, nil)
+	writeRemoteSubagentRun(t, target.SubagentDir, "sub_00000002", "other", remoteUser("second question")+remoteAnswer(1, "second answer"))
+	read := func(secret, tool, path string) string {
+		_, body := server.call(t, "GET", remoteapi.Prefix+"/"+tool+"?path="+url.QueryEscape(path), secret, nil)
 		return fmt.Sprint(body["output"])
 	}
-	if out := read("transcript", "subagent:demo/dev/coder/sub_00000001"); !strings.Contains(out, "forty-two") {
-		t.Fatalf("an agent the token reaches must be readable:\n%s", out)
+	if out := read(remoteTestSecret, "transcript", "subagent:demo/dev/coder/sub_00000001"); !strings.Contains(out, "forty-two") {
+		t.Fatalf("a run of a reachable profile must be readable whatever its agent:\n%s", out)
 	}
-	hidden := read("transcript", "subagent:demo/dev/coder/sub_00000002")
-	missing := read("transcript", "subagent:demo/dev/coder/sub_0000ffff")
-	if strings.Contains(hidden, "hidden agent") || strings.Contains(hidden, "secretagent") {
-		t.Fatalf("an agent outside the token's agent globs leaks:\n%s", hidden)
+	if out := read(remoteTestSecret, "transcript", "subagent:demo/dev/coder/sub_00000002"); !strings.Contains(out, "second answer") {
+		t.Fatalf("no per-agent filter remains:\n%s", out)
 	}
-	if strings.ReplaceAll(hidden, "sub_00000002", "sub_0000ffff") != missing {
-		t.Fatalf("out of scope must answer exactly like not found:\n%s\nvs\n%s", hidden, missing)
+	listing := read(remoteTestSecret, "transcripts", "demo/dev/coder")
+	if !strings.Contains(listing, "sub_00000001") || !strings.Contains(listing, "sub_00000002") {
+		t.Fatalf("the run listing shows every run of a reachable profile:\n%s", listing)
 	}
-	listing := read("transcripts", "demo/dev/coder")
-	if !strings.Contains(listing, "sub_00000001") || strings.Contains(listing, "sub_00000002") || strings.Contains(listing, "secretagent") {
-		t.Fatalf("the run listing must show only the reachable agent:\n%s", listing)
+	hidden := read(remoteTestSecret2, "transcript", "subagent:demo/dev/coder/sub_00000001")
+	missing := read(remoteTestSecret2, "transcript", "subagent:demo/dev/coder/sub_0000ffff")
+	if strings.Contains(hidden, "forty-two") || strings.ReplaceAll(hidden, "sub_00000001", "sub_0000ffff") != missing {
+		t.Fatalf("a profile outside the token's globs must answer like one that does not exist:\n%s\nvs\n%s", hidden, missing)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -19,7 +21,7 @@ func TestWorkspaceTokenTableNeedsAWorkspaceAndBareGlobs(t *testing.T) {
 		"bad workspace":   {row(`,"workspace":"a b"`), "workspace is required"},
 		"colon workspace": {row(`,"workspace":"a:b"`), "workspace is required"},
 		"colon glob":      {row(`,"workspace":"a","profiles":["a:*/c/*"]`), "has a colon"},
-		"colon in agent":  {row(`,"workspace":"a","agents":["a:s/c/n/x"]`), "has a colon"},
+		"removed agents":  {row(`,"workspace":"a","agents":["s/c/n/x"]`), `"agents" was removed`},
 	} {
 		if _, err := ParseTokens([]byte(c.body)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: want %q got %v", name, c.want, err)
@@ -64,7 +66,7 @@ func scopeFixture(t *testing.T, workspaces ...string) (*fixture, *scopeBackend) 
  {"id":"ra","sha256":%q,"workspace":"a","profiles":["s1/dev/*"],"actions":["message","status","transcripts","profile"]},
  {"id":"rb","sha256":%q,"workspace":"b","profiles":["*/dev/*"],"actions":["message","status","transcripts","profile"]},
  {"id":"rc","sha256":%q,"workspace":"c","profiles":["*/*/*"],"actions":["message","status","transcripts","profile"]},
- {"id":"rd","sha256":%q,"workspace":"a","profiles":["s1/dev/*"],"agents":["s1/dev/*/explore"],"actions":["subagent","status"]}]}`,
+ {"id":"rd","sha256":%q,"workspace":"a","profiles":["s1/dev/*"],"actions":["subagent","status"]}]}`,
 		hashOf(secretA), hashOf(secretB), hashOf("tokenC_0123456789abcdef0123456789abcdef"), hashOf(subSecret))
 	parsed, err := ParseTokens([]byte(rows))
 	if err != nil {
@@ -107,7 +109,7 @@ func TestWorkspaceRowQualifiesEverySessionOfItsRequests(t *testing.T) {
 		t.Fatal("a request outside the row's workspace reached the backend")
 	}
 
-	// A sub-agent start is limited the same way, with the agents glob over the bare session.
+	// A sub-agent start is limited the same way, with the profile glob over the bare session.
 	sub := func(secret, session, id string) int {
 		status, _ := f.do("POST", Prefix+"/subagents", secret, map[string]any{"session": session, "profile": "dev/base", "agent": "explore", "task": "t", "request_id": id})
 		return status
@@ -236,5 +238,37 @@ func TestQualifyPathKeepsTheTokensWorkspace(t *testing.T) {
 	}
 	if _, ok := f.server.qualifyPath(Token{Workspace: "c"}, "s1/dev/base"); ok {
 		t.Error("a token of a workspace the server does not serve was let through")
+	}
+}
+
+// A table that still carries the removed per-agent policy fails at startup with the removal
+// message, and a hot reload that brings it in marks the table unusable (503) until it is fixed.
+func TestStaleAgentsKeyFailsStartupAndReload(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tokens.json")
+	row := func(extra string) string {
+		return fmt.Sprintf(`{"tokens":[{"workspace":"w","id":"a","sha256":%q,"profiles":["*/*/*"],"actions":["subagent"]%s}]}`, hashOf(secretA), extra)
+	}
+	write := func(body string) {
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(row(`,"agents":["*/*/*/*"]`))
+	if _, err := NewTokenTable(file, nil, nil); err == nil || !strings.Contains(err.Error(), `"agents" was removed`) || !strings.Contains(err.Error(), `"profiles"`) {
+		t.Fatalf("startup with a stale agents key: %v", err)
+	}
+	write(row(""))
+	table, err := NewTokenTable(file, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table.interval = 0
+	f := newFixture(t, table, nil)
+	write(row(`,"agents":["*/*/*/*"]`))
+	if status, _, body := f.raw("POST", Prefix+"/subagents", secretA); status != http.StatusServiceUnavailable || body["code"] != "token_table_unusable" {
+		t.Fatalf("reload with a stale agents key: %d %v", status, body)
+	}
+	if _, err := ParseTokens([]byte(row(`,"agnets":[]`))); err == nil || strings.Contains(err.Error(), "was removed") {
+		t.Fatalf("other unknown keys keep the plain error: %v", err)
 	}
 }

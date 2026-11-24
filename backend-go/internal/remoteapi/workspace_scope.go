@@ -33,29 +33,26 @@ func (s *Server) qualify(token Token, session string) (bare, reference string, o
 	return session, token.Workspace + ":" + session, true
 }
 
-// may returns the token's profile and agent checks over the names the backend uses for a session,
+// may returns the token's profile check over the names the backend uses for a session,
 // which are canonical references: <workspace>:<session> on a server of several workspaces and the
 // bare id on one workspace alone. A row reaches a name only inside its workspace, and matches its globs on the bare session; a bare name is the row's only when the
 // server has no other workspace.
-func (s *Server) may(token Token) (profile, agent func(string) bool) {
-	inside := func(match func(string) bool) func(string) bool {
-		return func(target string) bool {
-			session, rest, found := strings.Cut(target, "/")
-			if !found {
-				return false
-			}
-			if workspace, bare, qualified := strings.Cut(session, ":"); qualified {
-				if workspace != token.Workspace {
-					return false
-				}
-				session = bare
-			} else if len(s.opts.Workspaces) != 1 || s.opts.Workspaces[0] != token.Workspace {
-				return false
-			}
-			return match(session + "/" + rest)
+func (s *Server) may(token Token) func(string) bool {
+	return func(target string) bool {
+		session, rest, found := strings.Cut(target, "/")
+		if !found {
+			return false
 		}
+		if workspace, bare, qualified := strings.Cut(session, ":"); qualified {
+			if workspace != token.Workspace {
+				return false
+			}
+			session = bare
+		} else if len(s.opts.Workspaces) != 1 || s.opts.Workspaces[0] != token.Workspace {
+			return false
+		}
+		return token.MayProfile(session + "/" + rest)
 	}
-	return inside(token.MayProfile), inside(token.MayAgent)
 }
 
 // qualifyPath makes the workspace of a transcript path the token's and checks that the session is

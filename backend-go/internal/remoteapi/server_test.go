@@ -113,7 +113,7 @@ func tokens(t *testing.T, rows string) *TokenTable {
 
 func defaultTable(t *testing.T) *TokenTable {
 	return tokens(t, fmt.Sprintf(`{"tokens":[
- {"id":"build","sha256":%q,"profiles":["main/review/*"],"agents":["main/review/*/explore"],"actions":["message","subagent","status","stop","transcripts","profile"]},
+ {"id":"build","sha256":%q,"profiles":["main/review/*"],"actions":["message","subagent","status","stop","transcripts","profile"]},
  {"id":"readonly","sha256":%q,"profiles":["main/*/*"],"actions":["status"]}]}`, hashOf(secretA), hashOf(secretB)))
 }
 
@@ -231,8 +231,8 @@ func TestActionAndGlobScope(t *testing.T) {
 		{"session outside glob", "POST", "/messages", secretA, message("other", "review/a", "req-scope-3"), 403},
 		{"action not granted", "POST", "/messages", secretB, message("main", "review/a", "req-scope-4"), 403},
 		{"agent in scope", "POST", "/subagents", secretA, map[string]any{"session": "main", "profile": "review/a", "agent": "explore", "task": "t", "request_id": "req-scope-5"}, 202},
-		{"agent outside glob", "POST", "/subagents", secretA, map[string]any{"session": "main", "profile": "review/a", "agent": "other", "task": "t", "request_id": "req-scope-6"}, 403},
-		{"agent uses profile glob?", "POST", "/subagents", secretB, map[string]any{"session": "main", "profile": "dev/coder", "agent": "explore", "task": "t", "request_id": "req-scope-7"}, 403},
+		{"any agent of a reachable profile", "POST", "/subagents", secretA, map[string]any{"session": "main", "profile": "review/a", "agent": "other", "task": "t", "request_id": "req-scope-6"}, 202},
+		{"profile outside glob", "POST", "/subagents", secretB, map[string]any{"session": "main", "profile": "dev/coder", "agent": "explore", "task": "t", "request_id": "req-scope-7"}, 403},
 		{"glob star does not cross slash", "POST", "/messages", secretA, message("main", "review/a/deep", "req-scope-8"), 400},
 	}
 	for _, c := range cases {
@@ -245,7 +245,7 @@ func TestActionAndGlobScope(t *testing.T) {
 			t.Fatalf("backend saw %+v", request)
 		}
 	}
-	if len(f.backend.subs) != 1 || f.backend.subs[0].Profile != "review/a" || f.backend.subs[0].Agent != "explore" {
+	if len(f.backend.subs) != 2 || f.backend.subs[0].Profile != "review/a" || f.backend.subs[0].Agent != "explore" || f.backend.subs[1].Agent != "other" {
 		t.Fatalf("subagent request: %+v", f.backend.subs)
 	}
 }
