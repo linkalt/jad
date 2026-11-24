@@ -336,15 +336,21 @@ func executeCatalogCall(t *testing.T, catalog *tools.Catalog, name, arguments st
 	return item.Output
 }
 
-func TestSkillToolDefinitionMatchesTypeScriptFixture(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("testdata", "native-skill-definition.json"))
+func TestSkillToolDefinitionMatchesShippedManifest(t *testing.T) {
+	data, err := os.ReadFile(sampleManifestPath("native", "skill"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected tools.Definition
-	if err := json.Unmarshal(data, &expected); err != nil {
+	var manifest struct {
+		Tools []tools.Definition `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
+	if len(manifest.Tools) != 1 {
+		t.Fatalf("shipped skill manifest defines %d tools, want 1", len(manifest.Tools))
+	}
+	expected := manifest.Tools[0]
 	tool, err := NewSkillTool(sessionfs.NativeSkillSettings{MaxBytes: 131072}, &sessionfs.Libraries{GlobalDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)

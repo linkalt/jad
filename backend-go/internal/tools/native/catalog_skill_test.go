@@ -9,25 +9,12 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-func writeSkillManifest(t *testing.T, directory string) string {
-	t.Helper()
-	definition, err := os.ReadFile(filepath.Join("testdata", "native-skill-definition.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(directory, "skill-tools.json")
-	if err := os.WriteFile(path, []byte(`{"schema_version":1,"tools":[`+string(definition)+`]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 func TestBuildCatalogLoadsConfiguredSkillAndServesIt(t *testing.T) {
 	directory := t.TempDir()
 	addSkill(t, filepath.Join(directory, ".agent", "skills"), "demo", "A demo skill.", "Demo body.")
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(directory, "setting.json"),
-		ToolDefinitionPaths: []string{writeSkillManifest(t, directory)},
+		ToolDefinitionPaths: []string{sampleManifestPath("native", "skill")},
 		NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		Libraries:           &sessionfs.Libraries{GlobalDir: directory},
 	})
