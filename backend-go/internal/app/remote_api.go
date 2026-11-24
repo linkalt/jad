@@ -612,17 +612,18 @@ func (b remoteBackend) ListSubagents(ctx context.Context, request remoteapi.Suba
 	if !ok {
 		return "", errors.New("remote sub-agent list needs a bound session")
 	}
-	text, meta, err := b.resolver.listProfileSubagents(ctx, bound)
-	if errors.Is(err, errNoSubagentTool) {
+	res, err := b.resolver.listProfileSubagents(ctx, bound)
+	if errors.Is(err, native.ErrNoSubagentTool) {
 		return "", &remoteapi.Refusal{Code: "subagent_unavailable", Message: "that profile has no subagent tool"}
 	}
 	if err != nil {
 		return "", err
 	}
-	if meta != nil && !meta.OK {
-		return "", &remoteapi.Refusal{Code: "subagent_unavailable", Message: text}
+	if res.Error != "" {
+		return "", &remoteapi.Refusal{Code: "subagent_unavailable", Message: res.Msg}
 	}
-	return text, nil
+	// The body alone: the caller's tool gives it a head of its own.
+	return res.Body, nil
 }
 
 // remoteSubagentBase is the configuration of a remote sub-agent run, which starts here: the

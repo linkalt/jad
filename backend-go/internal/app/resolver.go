@@ -743,15 +743,20 @@ func (r *Resolver) buildRegisteredCatalog(ctx context.Context, config sessionfs.
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	registered, err := assembleRegisteredCatalog(config, parts, func(message string) {
-		if r.logger != nil {
-			r.logger.Warn(message, "profile", config.Profile)
-		}
-	})
+	registered, err := assembleRegisteredCatalog(config, parts, r.catalogWarn(config))
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return registered, taskStore, recordsStore, nil
+}
+
+// catalogWarn logs a warning of a catalog build of config's profile.
+func (r *Resolver) catalogWarn(config sessionfs.SessionConfig) func(string) {
+	return func(message string) {
+		if r.logger != nil {
+			r.logger.Warn(message, "profile", config.Profile)
+		}
+	}
 }
 
 // acquireCatalogParts takes from the resolver and the outside world what the registered catalog
@@ -768,7 +773,7 @@ func (r *Resolver) acquireCatalogParts(ctx context.Context, config sessionfs.Ses
 	// One lazy set per prepare, passed to both the native pass (extension tools) and the MCP pass
 	// below. Nil when the profile's load_tool has no lazy list.
 	lazy := openLazySet(config)
-	sections, err := native.BuildCatalogSections(config, native.CatalogDeps{Locks: r.mutationLock, TaskStore: taskStore, RecordsStore: recordsStore, Launcher: r.subagentLauncherFor(config), MCP: subagentMCP, SubagentManager: r.sharedSubagentManager(config), Toolsets: r, Messenger: profileMessenger{resolver: r}, AsyncResources: r, Lazy: lazy})
+	sections, err := native.BuildCatalogSections(config, native.CatalogDeps{Locks: r.mutationLock, TaskStore: taskStore, RecordsStore: recordsStore, Launcher: r.subagentLauncherFor(config), MCP: subagentMCP, SubagentManager: r.sharedSubagentManager(config), Toolsets: r, Messenger: profileMessenger{resolver: r}, SubagentProfiles: profileMessenger{resolver: r}, AsyncResources: r, Lazy: lazy})
 	if err != nil {
 		return catalogParts{}, nil, nil, mapSessionError(err)
 	}

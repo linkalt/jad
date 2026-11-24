@@ -110,6 +110,8 @@ func (s *subagentTool) startRun(ctx context.Context, callID, task string, argume
 
 // startRunFrom starts a run; a resume passes the run it continues in from.
 func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, arguments map[string]any, execution tools.ExecutionContext, from resumeStart) (tools.Result, error) {
+	// The handle's host: another profile's caller collects a run it started here on its own.
+	host, ctx := s.callHost(ctx)
 	if !s.normalizeAndValidateTags(arguments) {
 		return tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "invalid_tags", "Sub-agent tags must be a string array within the configured limits"), nil
 	}
@@ -219,7 +221,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// session has a place left; otherwise it runs to its end inside this call, where the
 	// checkpoint belongs.
 	background, note := false, ""
-	if externalObserver(ctx) == nil && touches && agent.background && s.async != nil && execution.SessionKey != "" && depth == 0 {
+	if externalObserver(ctx) == nil && touches && agent.background && host != nil && execution.SessionKey != "" && depth == 0 {
 		if background = s.manager.reserveWriter(execution.SessionKey, int(s.settings.MaxBackgroundWriters)); !background {
 			note = fmt.Sprintf("Not handed off: the session already has %d background writer(s) going (tools.native.subagent.max_background_writers), so this call ran to its end", s.settings.MaxBackgroundWriters)
 		}
@@ -229,8 +231,8 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	asyncOwner, canHandle := handleOwner(execution)
 	var handle *subagentAsyncHandle
 	observe := externalObserver(ctx)
-	if observe == nil && s.async != nil && (!touches || background) && canHandle {
-		handle = newSubagentAsyncHandle(s.async, asyncOwner, agent.config.Name, subagentTaskPreview(task), RunLineageOf(ctx), tags)
+	if observe == nil && host != nil && (!touches || background) && canHandle {
+		handle = newSubagentAsyncHandle(host, asyncOwner, agent.config.Name, subagentTaskPreview(task), RunLineageOf(ctx), tags)
 	}
 	// The question channel is the caller's only while the call is open: a run that outlives it
 	// (a handle, a background writer) fails a question closed instead of asking nobody.
@@ -327,7 +329,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// end stops the wait, never the run.
 	wait := -time.Millisecond
 	if handle != nil {
-		wait = s.waitFor(arguments, execution)
+		wait = agentWait(host.Config(), arguments, s.settings.DefaultWaitMs, execution.BatchWaiting)
 	}
 	return s.await(ctx, execution, callID, run, wait, handle == nil)
 }
@@ -454,14 +456,15 @@ func (s *subagentTool) await(ctx context.Context, execution tools.ExecutionConte
 		}
 	} else {
 		var err error
-		if _, settlement, err = s.async.blockWaitControl(ctx, execution, callID, wait, run.done); err != nil {
+		// Not owned: the run has a handle, on the host the run's caller collects it from.
+		if _, settlement, err = run.async.host.blockWaitControl(ctx, execution, callID, wait, run.done); err != nil {
 			return tools.Result{}, err
 		}
 	}
 	view := run.view()
 	var latestText string
 	if run.async != nil && (view.state == subagentRunQueued || view.state == subagentRunRunning) {
-		latestText = s.async.latestText(run.handleOwner, run.id)
+		latestText = run.async.host.latestText(run.handleOwner, run.id)
 		// The latest block leaves the transcript path to the transcript item. The folder is set
 		// once and never cleared, so a view taken after the block names it whenever the block saw it.
 		view = run.view()

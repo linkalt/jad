@@ -19,9 +19,46 @@ import (
 // (ExecutionContext.SessionKey) and session the target's session: empty for the caller's own, a
 // bare id of the caller's workspace, or <workspace>:<session>. The arguments of RunSubagent are the
 // call's, without profile.
+//
+// Both answer ErrProfileUnknown for a profile the caller cannot see, a *ProfileDeniedError when
+// the target's access refuses the caller, a *ProfileSandboxError when the target's sandbox reaches
+// more than the caller's, and ErrNoSubagentTool when the target has no subagent tool; the tool
+// renders each. A run call carries the caller's async host on ctx (withProfileCallHost), so the
+// handle of the run is the caller's to collect.
 type SubagentProfiles interface {
 	ListSubagents(ctx context.Context, ownerKey, session, profile string) (tools.Result, error)
 	RunSubagent(ctx context.Context, ownerKey, session, profile string, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error)
+}
+
+// ErrNoSubagentTool means a profile's settings have no tools.native.subagent section.
+var ErrNoSubagentTool = errors.New("that profile has no subagent tool")
+
+// profileCallHostKey marks a run call another profile's subagent tool hands over
+// (SubagentProfiles.RunSubagent); its value is a profileCallHost.
+type profileCallHostKey struct{}
+
+// profileCallHost is the async host of the calling profile's tool: the handle of the run lives
+// there, owned as the caller's own calls' are, so the caller's async tool waits for, reads and
+// stops it. A nil host means the caller has no async tool, and the run is no handle.
+type profileCallHost struct{ host *AsyncHost }
+
+func withProfileCallHost(ctx context.Context, host *AsyncHost) context.Context {
+	return context.WithValue(ctx, profileCallHostKey{}, profileCallHost{host: host})
+}
+
+// callHost is the async host the handle of a run this call starts lives on: the calling
+// profile's for a call another profile handed over, else this tool's own. The context returned
+// no longer carries the mark, so the runs this one starts in turn use their own tool's host.
+func (s *subagentTool) callHost(ctx context.Context) (*AsyncHost, context.Context) {
+	mark, ok := ctx.Value(profileCallHostKey{}).(profileCallHost)
+	if !ok {
+		return s.async, ctx
+	}
+	if mark.host != nil && mark.host != s.async {
+		// The caller's host finds the run in this tool's manager.
+		mark.host.attachSubagent(s.manager)
+	}
+	return mark.host, context.WithValue(ctx, profileCallHostKey{}, nil)
 }
 
 // profileRoute is where a call's profile argument sends the call.
@@ -77,17 +114,21 @@ func (s *subagentTool) executeProfile(ctx context.Context, profile string, argum
 		res, err = s.executeRemoteProfile(ctx, profile, arguments, execution)
 		return res, true, err
 	}
-	res, err = s.executeLocalProfile(ctx, ref, arguments, execution)
+	res, err = s.executeLocalProfile(ctx, profile, ref, arguments, execution)
 	return res, true, err
 }
 
 // executeLocalProfile hands a call for another local profile to SubagentProfiles. It runs before the
 // call's tags are checked, so the target's own tag limits apply, and the call goes on without profile,
 // so the target's tool does not read it as a call for yet another profile.
-func (s *subagentTool) executeLocalProfile(ctx context.Context, ref sessionfs.MessageRef, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+func (s *subagentTool) executeLocalProfile(ctx context.Context, profile string, ref sessionfs.MessageRef, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
+	callID := execution.CallID
 	if s.profiles == nil {
-		return tools.ExecutionErrorResult(execution.CallID, tools.StatusError, "profile_unavailable",
+		return tools.ExecutionErrorResult(callID, tools.StatusError, "profile_unavailable",
 			"This session cannot reach another profile's agents here"), nil
+	}
+	if agent, _ := arguments["agent"].(string); strings.HasPrefix(agent, remote.Prefix) {
+		return remoteReferenceError(callID, "With profile set, agent is the agent's plain name, not a remote reference"), nil
 	}
 	session := ""
 	if !ref.Own(s.caller) {
@@ -95,14 +136,46 @@ func (s *subagentTool) executeLocalProfile(ctx context.Context, ref sessionfs.Me
 	}
 	task, _ := arguments["task"].(string)
 	if strings.TrimSpace(task) == "" {
-		return s.profiles.ListSubagents(ctx, execution.SessionKey, session, ref.Profile)
+		res, err := s.profiles.ListSubagents(ctx, execution.SessionKey, session, ref.Profile)
+		return profileSubagentAnswer(callID, profile, res, err)
 	}
 	if res, refused := s.profileRunRefusal(arguments, execution); refused {
 		return res, nil
 	}
 	delegated := tools.CloneArguments(arguments)
 	delete(delegated, "profile")
-	return s.profiles.RunSubagent(ctx, execution.SessionKey, session, ref.Profile, delegated, execution)
+	res, err := s.profiles.RunSubagent(withProfileCallHost(ctx, s.async), execution.SessionKey, session, ref.Profile, delegated, execution)
+	return profileSubagentAnswer(callID, profile, res, err)
+}
+
+// profileSubagentAnswer renders the refusals SubagentProfiles answers with as errors; any other
+// error is the call's failure.
+func profileSubagentAnswer(callID, profile string, res tools.Result, err error) (tools.Result, error) {
+	if err == nil {
+		return res, nil
+	}
+	var denied *ProfileDeniedError
+	var sandboxErr *ProfileSandboxError
+	var msg string
+	switch {
+	case errors.Is(err, ErrProfileUnknown):
+		msg = fmt.Sprintf("Profile %s is not available to this session", profile)
+		res = tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "unknown_profile", msg)
+	case errors.As(err, &denied):
+		msg = profileAccessDeniedText(denied)
+		res = tools.ExecutionErrorResult(callID, tools.StatusForbidden, "profile_denied", msg)
+		res.Head = []tools.Information{{Key: "by", Value: denied.By}, {Key: "action", Value: denied.Action}}
+	case errors.As(err, &sandboxErr):
+		msg = fmt.Sprintf("Profile %s cannot run agents for this run: its sandbox reaches more than this run's (%s)", profile, sandboxErr.Message)
+		res = tools.ExecutionErrorResult(callID, tools.StatusForbidden, "sandbox_widens", msg)
+	case errors.Is(err, ErrNoSubagentTool):
+		msg = fmt.Sprintf("Profile %s has no subagent tool", profile)
+		res = tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_unavailable", msg)
+	default:
+		return tools.Result{}, err
+	}
+	res.Msg = msg
+	return res, nil
 }
 
 // profileRunRefusal is the refusal of a run for another profile that plan mode or a child's resume
