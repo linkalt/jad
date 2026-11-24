@@ -156,6 +156,19 @@ type ProfileBackend interface {
 	ProfileInfo(ctx context.Context, request ProfileRequest) (string, error)
 }
 
+// SubagentListRequest asks for the sub-agent list of a profile: Session is the reference the
+// backend uses and Profile is "category/name".
+type SubagentListRequest struct {
+	Session string
+	Profile string
+}
+
+// SubagentListBackend is the optional part of a Backend that lists the sub-agents a profile
+// offers, rendered as the profile's own subagent tool lists them.
+type SubagentListBackend interface {
+	ListSubagents(ctx context.Context, request SubagentListRequest) (string, error)
+}
+
 // Options configure a Server.
 type Options struct {
 	Tokens  *TokenTable
@@ -301,6 +314,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleTranscript(w, r, token, segments[0])
 	case r.Method == http.MethodGet && len(segments) == 1 && segments[0] == "profile":
 		s.handleProfile(w, r, token)
+	case r.Method == http.MethodGet && len(segments) == 1 && segments[0] == "subagents":
+		s.handleSubagentList(w, r, token)
 	case r.Method == http.MethodGet && len(segments) == 2 && segments[0] == "runs":
 		s.handleRun(w, r, token, segments[1])
 	case r.Method == http.MethodGet && len(segments) == 3 && segments[0] == "runs" && segments[2] == "result":
@@ -898,6 +913,48 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, token Tok
 	}
 	mayProfile := s.may(token)
 	output, err := backend.ProfileInfo(r.Context(), ProfileRequest{Session: reference, Profile: profile, MayProfile: mayProfile})
+	if err != nil {
+		var refusal *Refusal
+		if errors.As(err, &refusal) {
+			writeError(w, http.StatusBadRequest, refusal.Code, refusal.Message)
+			return
+		}
+		s.backendError(w, token, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"output": output})
+}
+
+// handleSubagentList answers the sub-agent list of a profile. Only session and profile are read;
+// a profile the token's globs do not reach is refused like a start on it.
+func (s *Server) handleSubagentList(w http.ResponseWriter, r *http.Request, token Token) {
+	backend, ok := s.opts.Backend.(SubagentListBackend)
+	if !ok || !token.Allows(ActionSubagent) {
+		s.deny(w, token, ActionSubagent, "subagents")
+		return
+	}
+	for key := range r.URL.Query() {
+		if key != "session" && key != "profile" {
+			writeError(w, http.StatusBadRequest, "bad_request", key+" is not a subagents key")
+			return
+		}
+	}
+	session, profile := r.URL.Query().Get("session"), r.URL.Query().Get("profile")
+	if !sessionPattern.MatchString(session) || !validTarget(profile) {
+		writeError(w, http.StatusBadRequest, "bad_request", "session and a category/name profile are required")
+		return
+	}
+	bare, reference, inside := s.qualify(token, session)
+	if !inside {
+		writeError(w, http.StatusNotFound, "no_session", "that session does not exist on this server")
+		return
+	}
+	scope := bare + "/" + profile
+	if !token.MayProfile(scope) {
+		s.deny(w, token, ActionSubagent, scope)
+		return
+	}
+	output, err := backend.ListSubagents(r.Context(), SubagentListRequest{Session: reference, Profile: profile})
 	if err != nil {
 		var refusal *Refusal
 		if errors.As(err, &refusal) {

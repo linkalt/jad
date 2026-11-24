@@ -287,6 +287,20 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// ListSubagents asks the remote for the sub-agents a profile offers and returns the text the
+// profile's own subagent tool renders. The read is retried.
+func (c *Client) ListSubagents(ctx context.Context, session, profile string, hops int) (string, error) {
+	var answer struct {
+		Output string `json:"output"`
+	}
+	query := url.Values{"session": {session}, "profile": {profile}}
+	path := apiPrefix + "subagents?" + query.Encode()
+	if err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Hops: hops, Retry: true}, &answer); err != nil {
+		return "", err
+	}
+	return answer.Output, nil
+}
+
 // ProfileInfo asks the remote for a profile's info (its context tokens) and returns the rendered
 // text. It is the only profile action a remote takes: compaction and reset are not sent, so a
 // remote can never change a profile. The read is retried.

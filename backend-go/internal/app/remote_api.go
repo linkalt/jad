@@ -600,6 +600,31 @@ func (i *remoteRunIndex) entry(remoteID string) (remoteRunRef, bool) {
 	return ref, ok
 }
 
+// ListSubagents answers the sub-agent list of a profile of this server's session: the target's own
+// subagent tool, under the same policy as a start (an unknown profile is unknown, one whose
+// access is not open is forbidden).
+func (b remoteBackend) ListSubagents(ctx context.Context, request remoteapi.SubagentListRequest) (string, error) {
+	resolved, err := b.resolveProfile(ctx, request.Session, request.Profile)
+	if err != nil {
+		return "", err
+	}
+	bound, ok := resolved.Runner.(boundRunner)
+	if !ok {
+		return "", errors.New("remote sub-agent list needs a bound session")
+	}
+	text, meta, err := b.resolver.listProfileSubagents(ctx, bound)
+	if errors.Is(err, errNoSubagentTool) {
+		return "", &remoteapi.Refusal{Code: "subagent_unavailable", Message: "that profile has no subagent tool"}
+	}
+	if err != nil {
+		return "", err
+	}
+	if meta != nil && !meta.OK {
+		return "", &remoteapi.Refusal{Code: "subagent_unavailable", Message: text}
+	}
+	return text, nil
+}
+
 // remoteSubagentBase is the configuration of a remote sub-agent run, which starts here: the
 // profile's own models are read once, as for a run (decider 3c.2b), and the child's model loads
 // from that copy (childConfig).
