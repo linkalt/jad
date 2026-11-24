@@ -17,7 +17,6 @@ func TestParseCommand(t *testing.T) {
 	cases := map[string]*Command{
 		"/compact":                    {Kind: CommandCompact, Word: "compact"},
 		"  /reset  ":                  {Kind: CommandReset, Word: "reset"},
-		"/state keep the plan\n":      {Kind: CommandState, Word: "state", Text: "keep the plan"},
 		"/prompt:bug-finding fix it":  {Kind: CommandPrompt, Word: "prompt:bug-finding", Item: "bug-finding", Text: "fix it"},
 		"/template:t\n\nmore\nlines":  {Kind: CommandTemplate, Word: "template:t", Item: "t", Text: "more\nlines"},
 		"/skill:review":               {Kind: CommandSkill, Word: "skill:review", Item: "review"},
@@ -59,15 +58,15 @@ func TestCommandCheck(t *testing.T) {
 	if err := compact.Check("", false, false); err == nil {
 		t.Fatal("/compact with text was accepted")
 	}
-	state, _ := ParseCommand("/state text")
-	if err := state.Check("", false, false); err != nil {
-		t.Fatalf("/state with text: %v", err)
+	reset, _ := ParseCommand("/reset")
+	if err := reset.Check("", false, false); err != nil {
+		t.Fatalf("/reset: %v", err)
 	}
-	if err := state.Check("openai/m", false, false); err == nil {
-		t.Fatal("/state with a model was accepted")
+	if err := reset.Check("openai/m", false, false); err == nil {
+		t.Fatal("/reset with a model was accepted")
 	}
-	if err := state.Check("", true, false); err == nil {
-		t.Fatal("/state with an output schema was accepted")
+	if err := reset.Check("", true, false); err == nil {
+		t.Fatal("/reset with an output schema was accepted")
 	}
 	prompt, _ := ParseCommand("/prompt:x text")
 	if err := prompt.Check("openai/m", true, false); err != nil {
@@ -170,7 +169,6 @@ func TestActionsCallTheirRoutesAndRunNoTurn(t *testing.T) {
 	stub := newRouteStub(map[string]routeAnswer{
 		"POST /api/sessions/demo/compact?profile=dev%2Fcoder": {200, `{"compaction":{"compacted":true,"compacted_items":12,"retained_items":4},"usage":{"input_tokens":9}}`},
 		"POST /api/sessions/demo/reset":                       {200, `{"reset":true}`},
-		"POST /api/sessions/demo/statecontext":                {200, `{"statecontext":{"written":true,"preview":false,"role":"user","text":"x","bytes":120}}`},
 	})
 	runner := NewRunner(stub, "t")
 
@@ -181,13 +179,6 @@ func TestActionsCallTheirRoutesAndRunNoTurn(t *testing.T) {
 	result, err = runner.Run(context.Background(), Request{Session: "demo", Input: "/reset", Commands: true})
 	if err != nil || result.Text != "The session was reset." {
 		t.Fatalf("reset: %+v %v", result, err)
-	}
-	result, err = runner.Run(context.Background(), Request{Session: "demo", Input: "/state remember the plan", Commands: true})
-	if err != nil || result.Text != "Wrote a user state-context block (120 bytes)." {
-		t.Fatalf("state: %+v %v", result, err)
-	}
-	if body := stub.bodies["POST /api/sessions/demo/statecontext"]; body != `{"preview":false,"prompt":"remember the plan"}` {
-		t.Fatalf("state body = %s", body)
 	}
 	for key := range stub.bodies {
 		if strings.HasSuffix(key, "/run") {
@@ -335,9 +326,9 @@ func TestPlanCommandCheck(t *testing.T) {
 			t.Errorf("%q: %v, want %q", input, err, want)
 		}
 	}
-	state, _ := ParseCommand("/state text")
-	if err := state.Check("", false, true); err == nil || !strings.Contains(err.Error(), "cannot run in plan mode") {
-		t.Fatalf("/state in plan mode: %v", err)
+	reset, _ := ParseCommand("/reset")
+	if err := reset.Check("", false, true); err == nil || !strings.Contains(err.Error(), "cannot run in plan mode") {
+		t.Fatalf("/reset in plan mode: %v", err)
 	}
 	inner, _ := ParseCommand("/plan /mcp:s:p x")
 	if err := inner.Check("openai/m", true, false); err != nil {

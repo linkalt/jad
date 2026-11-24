@@ -51,7 +51,6 @@ func TestSuiteRefusesActionPromptsUnlessCommandsAreOff(t *testing.T) {
 	for prompt, want := range map[string]string{
 		"/reset":         "starts with /reset, which runs no turn",
 		"/compact":       "starts with /compact, which runs no turn",
-		"/state x":       "starts with /state, which runs no turn",
 		"/plan":          "/plan needs a prompt after it",
 		"/plan /compact": "/plan cannot be followed by /compact",
 	} {

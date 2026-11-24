@@ -21,7 +21,7 @@ import (
 // Slash commands of a headless prompt. They are the web client's "/" menu, reached through
 // the same routes the web client calls:
 //
-//   - /compact, /reset and /state [text] run the session action and end without a turn.
+//   - /compact and /reset run the session action and end without a turn.
 //   - /plan <prompt> runs the prompt in plan mode; the prompt may start with a command
 //     of the kinds below.
 //   - /prompt:<name>, /template:<name> and /skill:<name> put the library item's text in
@@ -41,7 +41,6 @@ import (
 const (
 	CommandCompact  = "compact"
 	CommandReset    = "reset"
-	CommandState    = "state"
 	CommandPlan     = "plan"
 	CommandPrompt   = "prompt"
 	CommandTemplate = "template"
@@ -85,7 +84,7 @@ func ParseCommand(input string) (Command, bool) {
 	}
 	command := Command{Word: word[1:], Text: strings.TrimSpace(rest)}
 	switch command.Word {
-	case CommandCompact, CommandReset, CommandState, CommandPlan:
+	case CommandCompact, CommandReset, CommandPlan:
 		command.Kind = command.Word
 		return command, true
 	}
@@ -125,7 +124,7 @@ func customCommand(command Command) (Command, bool) {
 
 // IsAction reports whether the command is a session action, which ends without a turn.
 func (c Command) IsAction() bool {
-	return c.Kind == CommandCompact || c.Kind == CommandReset || c.Kind == CommandState
+	return c.Kind == CommandCompact || c.Kind == CommandReset
 }
 
 // Check refuses what the command cannot take: text after /compact or /reset, a model, an
@@ -159,19 +158,16 @@ func (c Command) Check(model string, output, plan bool) error {
 	return nil
 }
 
-// runAction runs /compact, /reset or /state and returns its result.
+// runAction runs /compact or /reset and returns its result.
 func (r *Runner) runAction(ctx context.Context, request Request, command Command) (Result, error) {
 	var path string
-	var body any
 	switch command.Kind {
 	case CommandCompact:
 		path = "compact"
 	case CommandReset:
 		path = "reset"
-	case CommandState:
-		path, body = "statecontext", map[string]any{"prompt": command.Text, "preview": false}
 	}
-	raw, err := r.call(ctx, http.MethodPost, r.sessionPath(request.Session, path, request.Profile), body)
+	raw, err := r.call(ctx, http.MethodPost, r.sessionPath(request.Session, path, request.Profile), nil)
 	if err != nil {
 		return Result{}, err
 	}
@@ -199,22 +195,6 @@ func (r *Runner) runAction(ctx context.Context, request Request, command Command
 		}
 	case CommandReset:
 		result.Text = "The session was reset."
-	case CommandState:
-		var answer struct {
-			State struct {
-				Written bool   `json:"written"`
-				Role    string `json:"role"`
-				Bytes   int    `json:"bytes"`
-			} `json:"statecontext"`
-		}
-		if err := json.Unmarshal(raw, &answer); err != nil {
-			return Result{}, fmt.Errorf("read the state-context result: %w", err)
-		}
-		if answer.State.Written {
-			result.Text = fmt.Sprintf("Wrote a %s state-context block (%d bytes).", answer.State.Role, answer.State.Bytes)
-		} else {
-			result.Text = "No state-context block was written."
-		}
 	}
 	return result, nil
 }
@@ -380,7 +360,7 @@ type libraryKey struct {
 
 // libraryKeys gives each item its menu key, kind:slug, in the order the web client does.
 func libraryKeys(groups [][]librarySummary) []libraryKey {
-	taken := map[string]bool{CommandCompact: true, CommandState: true, CommandReset: true, CommandPlan: true}
+	taken := map[string]bool{CommandCompact: true, CommandReset: true, CommandPlan: true}
 	var keys []libraryKey
 	for _, group := range groups {
 		for _, summary := range group {

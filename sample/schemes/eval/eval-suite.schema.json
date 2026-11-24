@@ -98,7 +98,7 @@
     "commands": {
       "type": "boolean",
       "default": true,
-      "description": "Read a case prompt that starts with a slash command as jad run does: /prompt:, /template:, /skill:, /mcp:<server>:<prompt> and a custom command send their text, and /plan runs the case in plan mode. A prompt may not be /compact, /reset or /state, which run no turn (the loader refuses the suite). false sends prompts as written; a case's own commands replaces this, and jad eval --no-commands turns it off for every case."
+      "description": "Read a case prompt that starts with a slash command as jad run does: /prompt:, /template:, /skill:, /mcp:<server>:<prompt> and a custom command send their text, and /plan runs the case in plan mode. A prompt may not be /compact or /reset, which run no turn (the loader refuses the suite). false sends prompts as written; a case's own commands replaces this, and jad eval --no-commands turns it off for every case."
     },
     "plan": {
       "type": "boolean",

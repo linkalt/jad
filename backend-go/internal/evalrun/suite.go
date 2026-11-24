@@ -74,7 +74,7 @@ type Suite struct {
 	Shell []string `json:"shell,omitempty"`
 	// Commands reads a prompt that starts with a slash command as jad run does (a library,
 	// custom or MCP command is replaced by its text, /plan runs in plan mode); nil is true.
-	// An action (/compact, /reset, /state) runs no turn, so a case prompt may not be one.
+	// An action (/compact, /reset) runs no turn, so a case prompt may not be one.
 	Commands *bool `json:"commands,omitempty"`
 	// Plan runs every case in plan mode unless the case says otherwise.
 	Plan  bool   `json:"plan,omitempty"`

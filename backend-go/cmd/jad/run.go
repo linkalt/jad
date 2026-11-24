@@ -75,7 +75,6 @@ A prompt that starts with a slash command runs it, as the web client's "/" menu 
   /compact, /reset         compact or reset the session; no turn is run
   /plan <prompt>           run the prompt in plan mode, as --plan does; the prompt may
                            start with one of the commands below
-  /state [text]            write a state-context block, with text as its prompt; no turn
   /prompt:<name> [text]    send the library prompt, template or skill named <name> (its
   /template:<name> [text]  name in lower case with dashes, as the "/" menu lists it),
   /skill:<name> [text]     followed by text on a new paragraph
