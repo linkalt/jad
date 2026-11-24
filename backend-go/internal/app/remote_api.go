@@ -410,7 +410,7 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 	if err != nil {
 		return nil, mapSessionError(err)
 	}
-	catalog, _, _, err := b.resolver.buildRegisteredCatalog(ctx, config, nil)
+	catalog, err := b.resolver.buildRegisteredCatalog(ctx, config, nil)
 	if err != nil {
 		return nil, err
 	}

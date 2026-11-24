@@ -29,8 +29,6 @@ type boundRunner struct {
 	reference      string
 	layout         *sessionfs.Layout
 	requestedModel string
-	taskStore      *native.TaskStore
-	recordsStore   *native.RecordsStore
 	// delegation is set for a run a profile_message started (targetRunner); nil for a
 	// user's run.
 	delegation *profileDelegation
@@ -175,7 +173,6 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	}
 	// From here on the configuration includes the model.
 	r.config = prepared.config
-	r.taskStore, r.recordsStore = prepared.taskStore, prepared.recordsStore
 	options.ToolExecution.Run = buildProfileRunInfo(r.config, r.layout, r.requestedModel)
 	if options.OnModelSelected != nil {
 		model := options.ToolExecution.Run.Model
@@ -276,28 +273,6 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 		}
 		return r.shared.compactPreservingUsage(r.config, compaction)
 	}
-	options.RefreshStateContext = func(context.Context) ([]session.StateContextPrompt, error) {
-		snapshot, include, err := collectStateContextSnapshot(r.config, stateContextSources{
-			task: r.taskStore, records: r.recordsStore,
-			subagent: r.resolver.sharedSubagentManager(r.config), owner: sessionKey(r.reference, r.config.Profile),
-			async: r.resolver.sessionAsyncManager(r.config),
-		}, "compaction")
-		if err != nil {
-			return nil, fmt.Errorf("collect state context after automatic compaction: %w", err)
-		}
-		if include {
-			if _, err := r.shared.store.AppendStateContext(snapshot, r.config.StateContext.Role); err != nil {
-				return nil, fmt.Errorf("persist state context after automatic compaction: %w", err)
-			}
-		}
-		return r.stateContextBlocks()
-	}
-	options.StateContext = nil
-	stateContext, err := r.currentStateContext()
-	if err != nil {
-		return session.RunResult{}, err
-	}
-	options.StateContext = stateContext
 	r.fireRunHook(ctx, native.RunEvent{Event: native.HookEventRunStart, TurnID: options.TurnID}, options.OnHookReport)
 	r.applyStopHooks(&options)
 	r.applyNotificationHooks(ctx, &options)
@@ -318,100 +293,6 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	}
 	finish(result.TurnID, err)
 	return result, err
-}
-
-// currentStateContext returns the stored blocks whose trigger is still configured. With
-// none, the session_start trigger writes one, so the model sees the stores from the
-// first run on and again after a compaction that found nothing to report. Then the
-// run_start trigger writes a block if the stores differ from the latest one.
-func (r boundRunner) currentStateContext() ([]session.StateContextPrompt, error) {
-	settings := r.config.StateContext
-	if !settings.Enabled {
-		return nil, nil
-	}
-	entries, err := r.stateContextEntries()
-	if err != nil {
-		return nil, err
-	}
-	sources := stateContextSources{
-		task: r.taskStore, records: r.recordsStore,
-		subagent: r.resolver.sharedSubagentManager(r.config), owner: sessionKey(r.reference, r.config.Profile),
-		async: r.resolver.sessionAsyncManager(r.config),
-	}
-	changed := false
-	if _, configured := settings.Triggers[sessionfs.StateContextTriggerSessionStart]; configured && len(entries) == 0 {
-		started, include, err := collectStateContextSnapshot(r.config, sources, sessionfs.StateContextTriggerSessionStart)
-		if err != nil {
-			return nil, fmt.Errorf("collect state context at session start: %w", err)
-		}
-		if include {
-			if _, err := r.shared.store.AppendStateContext(started, settings.Role); err != nil {
-				return nil, fmt.Errorf("persist state context at session start: %w", err)
-			}
-			changed = true
-		}
-	}
-	if _, configured := settings.Triggers[sessionfs.StateContextTriggerRunStart]; configured {
-		if changed {
-			if entries, err = r.stateContextEntries(); err != nil {
-				return nil, err
-			}
-		}
-		var latest *transcript.StateContextEntry
-		if len(entries) > 0 {
-			latest = &entries[len(entries)-1]
-		}
-		snapshot, write, err := collectRunStartStateContext(r.config, sources, latest)
-		if err != nil {
-			return nil, fmt.Errorf("collect state context at run start: %w", err)
-		}
-		if write {
-			if _, err := r.shared.store.AppendStateContext(snapshot, settings.Role); err != nil {
-				return nil, fmt.Errorf("persist state context at run start: %w", err)
-			}
-			changed = true
-		}
-	}
-	if !changed {
-		return promptsFromStateContextEntries(entries), nil
-	}
-	return r.stateContextBlocks()
-}
-
-// stateContextEntries reads the stored blocks in write order and drops those of a trigger
-// that is no longer configured.
-func (r boundRunner) stateContextEntries() ([]transcript.StateContextEntry, error) {
-	settings := r.config.StateContext
-	if !settings.Enabled {
-		return nil, nil
-	}
-	stored, err := r.shared.store.ReadStateContextEntries()
-	if err != nil {
-		return nil, fmt.Errorf("read state context: %w", err)
-	}
-	var entries []transcript.StateContextEntry
-	for _, entry := range stored {
-		if _, configured := settings.Triggers[entry.Trigger]; configured {
-			entries = append(entries, entry)
-		}
-	}
-	return entries, nil
-}
-
-func (r boundRunner) stateContextBlocks() ([]session.StateContextPrompt, error) {
-	entries, err := r.stateContextEntries()
-	if err != nil {
-		return nil, err
-	}
-	return promptsFromStateContextEntries(entries), nil
-}
-
-func promptsFromStateContextEntries(entries []transcript.StateContextEntry) []session.StateContextPrompt {
-	var blocks []session.StateContextPrompt
-	for _, entry := range entries {
-		blocks = append(blocks, session.StateContextPrompt{Role: entry.Role, Text: entry.Text, After: entry.After})
-	}
-	return blocks
 }
 
 // ReadRunUsageSummary reads the session's usage from inside a run, where the

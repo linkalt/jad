@@ -19,7 +19,7 @@ func TestReportRegisteredCatalogBuildCost(t *testing.T) {
 	resolver := f.service.resolver
 	ctx := context.Background()
 	build := func() {
-		if _, _, _, err := resolver.buildRegisteredCatalog(ctx, config, nil); err != nil {
+		if _, err := resolver.buildRegisteredCatalog(ctx, config, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

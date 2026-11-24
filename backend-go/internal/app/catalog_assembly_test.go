@@ -139,7 +139,7 @@ func TestCatalogAssemblyStartsNothingAndLeavesItsAcquiredPartsAlone(t *testing.T
 	f, config, starts := assemblyFixture(t)
 	resolver := f.service.resolver
 	ctx := context.Background()
-	parts, _, _, err := resolver.acquireCatalogParts(ctx, config, nil)
+	parts, err := resolver.acquireCatalogParts(ctx, config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestCatalogAssemblyStartsNothingAndLeavesItsAcquiredPartsAlone(t *testing.T
 		t.Errorf("warned %q", warned)
 	}
 
-	whole, _, _, err := resolver.buildRegisteredCatalog(ctx, config, nil)
+	whole, err := resolver.buildRegisteredCatalog(ctx, config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestCatalogAssemblyChecksTheHooksMatches(t *testing.T) {
 	f, config, _ := assemblyFixture(t)
 	assemble := func(change func(*sessionfs.SessionConfig)) ([]string, error) {
 		t.Helper()
-		parts, _, _, err := f.service.resolver.acquireCatalogParts(context.Background(), config, nil)
+		parts, err := f.service.resolver.acquireCatalogParts(context.Background(), config, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -256,7 +256,7 @@ func TestCatalogAssemblyChecksTheHooksMatches(t *testing.T) {
 func TestCatalogAssemblyRendersV2Results(t *testing.T) {
 	f, config, _ := assemblyFixture(t)
 	ctx := context.Background()
-	parts, _, _, err := f.service.resolver.acquireCatalogParts(ctx, config, nil)
+	parts, err := f.service.resolver.acquireCatalogParts(ctx, config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

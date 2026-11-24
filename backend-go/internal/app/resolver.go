@@ -572,11 +572,9 @@ func (r *Resolver) recoverDelegatedWorktrees(ctx context.Context, config session
 
 // preparedRun is everything a run needs beyond the session settings.
 type preparedRun struct {
-	config       sessionfs.SessionConfig
-	runner       *session.Runner
-	toolCatalog  *tools.Catalog
-	taskStore    *native.TaskStore
-	recordsStore *native.RecordsStore
+	config      sessionfs.SessionConfig
+	runner      *session.Runner
+	toolCatalog *tools.Catalog
 }
 
 // prepareRun builds the tool catalog (connecting MCP servers), resolves the credential and
@@ -586,7 +584,7 @@ type preparedRun struct {
 // and dispatches the run with that same value, so prepareRun never reads the model file again.
 // The caller holds shared.runMu, which also guards shared.runners.
 func (r *Resolver) prepareRun(ctx context.Context, shared *sharedSession, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (preparedRun, error) {
-	toolCatalog, taskStore, recordsStore, err := r.buildToolCatalog(ctx, config, mcpScope)
+	toolCatalog, err := r.buildToolCatalog(ctx, config, mcpScope)
 	if err != nil {
 		return preparedRun{}, err
 	}
@@ -617,7 +615,7 @@ func (r *Resolver) prepareRun(ctx context.Context, shared *sharedSession, config
 		}
 		shared.runners[runnerKey] = runner
 	}
-	return preparedRun{config: config, runner: runner, toolCatalog: toolCatalog, taskStore: taskStore, recordsStore: recordsStore}, nil
+	return preparedRun{config: config, runner: runner, toolCatalog: toolCatalog}, nil
 }
 
 // providerAPIKey returns the key handed to the provider client for a loaded model, and
@@ -708,7 +706,7 @@ func (r *Resolver) ListTools(ctx context.Context, reference, profile string) (ht
 	if err != nil {
 		return httpapi.SessionTools{}, mapSessionError(err)
 	}
-	registered, _, _, err := r.buildRegisteredCatalog(ctx, config, nil)
+	registered, err := r.buildRegisteredCatalog(ctx, config, nil)
 	if err != nil {
 		return httpapi.SessionTools{}, err
 	}
@@ -721,33 +719,33 @@ func (r *Resolver) ListTools(ctx context.Context, reference, profile string) (ht
 
 // buildToolCatalog is the catalog the profile's model sees: every registered tool, narrowed
 // by the profile's tools.allow when it has one.
-func (r *Resolver) buildToolCatalog(ctx context.Context, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (*tools.Catalog, *native.TaskStore, *native.RecordsStore, error) {
-	registered, taskStore, recordsStore, err := r.buildRegisteredCatalog(ctx, config, mcpScope)
+func (r *Resolver) buildToolCatalog(ctx context.Context, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (*tools.Catalog, error) {
+	registered, err := r.buildRegisteredCatalog(ctx, config, mcpScope)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	// The profile narrows what its own model sees, not what a child may use: the
 	// sub-agent tool built its agents' catalogs from the registered tools already.
 	toolCatalog, _, err := applyProfileTools(config, registered)
 	if err != nil {
-		return nil, nil, nil, mapSessionError(err)
+		return nil, mapSessionError(err)
 	}
-	return toolCatalog, taskStore, recordsStore, nil
+	return toolCatalog, nil
 }
 
 // buildRegisteredCatalog builds every tool the session registers (native, then MCP). mcpScope is
 // nil for a run in the profile's own sandbox, else the run's hold of the manager of its narrowed
 // MCP sandbox (runMCPManager).
-func (r *Resolver) buildRegisteredCatalog(ctx context.Context, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (*tools.Catalog, *native.TaskStore, *native.RecordsStore, error) {
-	parts, taskStore, recordsStore, err := r.acquireCatalogParts(ctx, config, mcpScope)
+func (r *Resolver) buildRegisteredCatalog(ctx context.Context, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (*tools.Catalog, error) {
+	parts, err := r.acquireCatalogParts(ctx, config, mcpScope)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	registered, err := assembleRegisteredCatalog(config, parts, r.catalogWarn(config))
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	return registered, taskStore, recordsStore, nil
+	return registered, nil
 }
 
 // catalogWarn logs a warning of a catalog build of config's profile.
@@ -765,7 +763,7 @@ func (r *Resolver) catalogWarn(config sessionfs.SessionConfig) func(string) {
 // shared one, or the narrowing's for mcpScope) with its wrapper and route key set and its servers
 // started and listed, then each agent toolset's manager and servers. Every side effect of a
 // catalog build is here; assembleRegisteredCatalog has none.
-func (r *Resolver) acquireCatalogParts(ctx context.Context, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (catalogParts, *native.TaskStore, *native.RecordsStore, error) {
+func (r *Resolver) acquireCatalogParts(ctx context.Context, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (catalogParts, error) {
 	taskStore := r.sharedTaskStore(config)
 	recordsStore := r.sharedRecordsStore(config)
 	// Its children's catalogs are built by assembleRegisteredCatalog, once, from every part.
@@ -775,11 +773,11 @@ func (r *Resolver) acquireCatalogParts(ctx context.Context, config sessionfs.Ses
 	lazy := openLazySet(config)
 	sections, err := native.BuildCatalogSections(config, native.CatalogDeps{Locks: r.mutationLock, TaskStore: taskStore, RecordsStore: recordsStore, Launcher: r.subagentLauncherFor(config), MCP: subagentMCP, SubagentManager: r.sharedSubagentManager(config), Toolsets: r, Messenger: profileMessenger{resolver: r}, SubagentProfiles: profileMessenger{resolver: r}, AsyncResources: r, Lazy: lazy})
 	if err != nil {
-		return catalogParts{}, nil, nil, mapSessionError(err)
+		return catalogParts{}, mapSessionError(err)
 	}
 	mcpManager, err := r.runMCPManager(config, mcpScope)
 	if err != nil {
-		return catalogParts{}, nil, nil, err
+		return catalogParts{}, err
 	}
 	mcpManager.SetCommandWrapper(mcpSandboxWrapper(config))
 	// A run in a worktree of its own calls these servers' tools on servers of its own.
@@ -791,16 +789,16 @@ func (r *Resolver) acquireCatalogParts(ctx context.Context, config sessionfs.Ses
 	// run, a model choice, a tool listing, a remote start) would answer for every run.
 	mcpTools, err := mcpManager.LoadToolsSampled(ctx, config.MCPServers, config.WorkingDir, r.mcpSampler(config))
 	if err != nil {
-		return catalogParts{}, nil, nil, mapSessionError(err)
+		return catalogParts{}, mapSessionError(err)
 	}
 	toolsetMCP, err := r.loadAgentToolsetMCP(ctx, config)
 	if err != nil {
-		return catalogParts{}, nil, nil, err
+		return catalogParts{}, err
 	}
 	return catalogParts{
 		sections: sections, subagentMCP: subagentMCP, lazy: lazy,
 		mcpTools: mcpTools, toolsetMCP: toolsetMCP, runMCP: r.runMCPLoader(config),
-	}, taskStore, recordsStore, nil
+	}, nil
 }
 
 // AsyncHost implements native.AsyncResources: one async manager per tool storage folder,

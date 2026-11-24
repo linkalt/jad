@@ -2,7 +2,6 @@ package app
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,40 +12,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/sessionfs/layouttest"
-	"jad/backend-go/internal/tools/native"
-	"jad/backend-go/internal/transcript"
 )
 
-func TestHTTPRunAutomaticallyCompactsAndPersistsStateContext(t *testing.T) {
+func TestHTTPRunAutomaticallyCompacts(t *testing.T) {
 	workspace := t.TempDir()
-	taskStorage := filepath.Join(workspace, "tasks")
-	taskSettings := sessionfs.NativeTaskSettings{
-		MaxTasks: 10, MaxStorageBytes: 64 * 1024,
-		StateContext: sessionfs.NativeTaskStateContextSettings{Statuses: []string{"in-progress"}, Limit: 5},
-	}
-	taskStore := native.NewTaskStore(taskStorage)
-	taskTool, err := native.NewTaskTool(taskSettings, taskStore)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest, err := json.Marshal(struct {
-		SchemaVersion int   `json:"schema_version"`
-		Tools         []any `json:"tools"`
-	}{SchemaVersion: 1, Tools: []any{taskTool.Definition}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workspace, "task.json"), manifest, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := taskStore.Create(native.TaskInput{
-		Title: savedStateMarker, Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{},
-	}, taskSettings); err != nil {
-		t.Fatal(err)
-	}
 
 	var providerCalls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,13 +46,12 @@ func TestHTTPRunAutomaticallyCompactsAndPersistsStateContext(t *testing.T) {
 	config, fixture := layoutConfig(t, layouttest.Spec{
 		SessionID:           "one",
 		CWD:                 workspace,
-		ToolDefinitionPaths: []string{filepath.Join(workspace, "task.json"), asyncSampleToolPath(t)},
+		ToolDefinitionPaths: []string{asyncSampleToolPath(t)},
 		Settings: map[string]any{
 			"max_tool_rounds": 1,
 			"compaction":      map[string]any{"auto_enabled": true, "trigger_tokens": 1, "keepbatch": map[string]any{"turn": map[string]any{"type": "assistant_final", "keep": 1}}},
-			"statecontext":    map[string]any{"enabled": true, "role": "developer", "triggers": map[string]any{"compaction": map[string]any{"tools": []string{"task"}, "max_bytes": 4096}}},
 		},
-		Native: map[string]any{"async": map[string]any{}, "task": map[string]any{"storage_dir": taskStorage, "statecontext": map[string]any{"statuses": []string{"in-progress"}, "limit": 5}}},
+		Native: map[string]any{"async": map[string]any{}},
 		Models: map[string]map[string]any{"openai/default": {"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_OPENAI_KEY", "base_url": provider.URL + "/v1"}},
 	}, map[string]string{"JAD_API_TOKEN": integrationAPIToken, "FIXTURE_OPENAI_KEY": "local-provider-key"})
 	messages := strings.Join([]string{
@@ -131,31 +100,12 @@ func TestHTTPRunAutomaticallyCompactsAndPersistsStateContext(t *testing.T) {
 		t.Fatalf("provider calls=%d, want 1", providerCalls.Load())
 	}
 
-	location, err := sessionfs.Resolve(config.Roots, "local:one")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sessionConfig, err := sessionfs.LoadSessionConfig(location, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshotBytes, err := os.ReadFile(sessionConfig.StoragePaths.StateContext)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var snapshot transcript.StateContextSnapshot
-	if err := json.Unmarshal(snapshotBytes, &snapshot); err != nil {
-		t.Fatal(err)
-	}
-	if snapshot.SchemaVersion != 1 || snapshot.Trigger != "compaction" || !strings.Contains(snapshot.Text, "STATE CONTEXT SNAPSHOT") {
-		t.Fatalf("persisted state context snapshot = %#v", snapshot)
-	}
 	transcriptBytes, err := os.ReadFile(messagesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(transcriptBytes), "STATE CONTEXT SNAPSHOT") || strings.Contains(string(transcriptBytes), "old context") {
-		t.Fatalf("automatic compaction left old or derived state in messages.jsonl: %s", transcriptBytes)
+	if strings.Contains(string(transcriptBytes), "old context") {
+		t.Fatalf("automatic compaction left old context in messages.jsonl: %s", transcriptBytes)
 	}
 	scanner := bufio.NewScanner(strings.NewReader(string(transcriptBytes)))
 	if scanner.Scan() {

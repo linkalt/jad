@@ -117,7 +117,7 @@ func profileRun(t *testing.T, service *Service, profile string) (*tools.Catalog,
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, _, _, err := service.resolver.buildRegisteredCatalog(ctx, config, nil)
+	catalog, err := service.resolver.buildRegisteredCatalog(ctx, config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -149,8 +149,7 @@ func (r *Resolver) StartRun(ctx context.Context, spec RunSpec) (*RunHandle, erro
 // checkpoint of its own: the calling run's checkpoint is taken before a call that may change files
 // and covers what the child writes, and at every depth: the tool judges a child that may nest by
 // the agents it can reach, so the call at the top takes it for a grandchild's writes too. It
-// compacts its own transcript when the agent's trigger is reached, and sees the session's newest
-// state-context block when the agent asks for it.
+// compacts its own transcript when the agent's trigger is reached.
 func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, error) {
 	base, agent := spec.Template.Base, spec.Template.Agent
 	config, err := childConfig(spec.Template)
@@ -189,10 +188,6 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		return RunResult{}, fmt.Errorf("create sub-agent runner: %w", err)
 	}
 
-	stateContext, err := r.stateContextFor(base, agent)
-	if err != nil {
-		return RunResult{}, err
-	}
 	// The child's spend adds into the calling run's meter, so the caller's max_run_cost_usd
 	// and budget count it (the child's own context hangs off the sub-agent manager).
 	// Its subagent_stop reports, and those of its own children, go to the calling run's
@@ -233,7 +228,6 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		MaxParallelToolCalls: int(base.MaxParallelToolCalls),
 		ToolCallScheduling:   base.ToolCallScheduling,
 		LeafBudget:           r.leafBudget,
-		StateContext:         stateContext,
 		AutomaticCompaction:  compactionFor(base, agent),
 		CompactHistory:       compactWhileWorking(store),
 		OnResponseCommitted: func(event json.RawMessage, _ transcript.CommitResult) {

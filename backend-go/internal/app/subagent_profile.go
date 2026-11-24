@@ -175,7 +175,7 @@ func (m profileMessenger) RunSubagent(ctx context.Context, ownerKey, session, pr
 // profileSubagentTool builds config's registered tools, as buildRegisteredCatalog does, and returns
 // its subagent tool with its children's catalogs assembled. mcpScope is as for buildRegisteredCatalog.
 func (r *Resolver) profileSubagentTool(ctx context.Context, config sessionfs.SessionConfig, mcpScope *mcpScopeHold) (tools.Tool, error) {
-	parts, _, _, err := r.acquireCatalogParts(ctx, config, mcpScope)
+	parts, err := r.acquireCatalogParts(ctx, config, mcpScope)
 	if err != nil {
 		return tools.Tool{}, err
 	}

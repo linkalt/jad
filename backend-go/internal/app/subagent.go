@@ -145,29 +145,6 @@ func compactWhileWorking(store *transcript.TurnStore) func(transcript.Compaction
 	}
 }
 
-// stateContextFor returns the session's newest stored state-context block for an agent
-// that asks for it, placed before the child's history so it is sent in every request,
-// compaction or not. A child has no stores of its own, so it never collects a block.
-func (r *Resolver) stateContextFor(base sessionfs.SessionConfig, agent sessionfs.NativeSubagentAgent) ([]session.StateContextPrompt, error) {
-	if !agent.StateContext {
-		return nil, nil
-	}
-	shared, release, err := r.sharedStore(base)
-	if err != nil {
-		return nil, fmt.Errorf("read the session state context: %w", err)
-	}
-	defer release()
-	entries, err := boundRunner{resolver: r, shared: shared, config: base}.stateContextEntries()
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, nil
-	}
-	newest := entries[len(entries)-1]
-	return []session.StateContextPrompt{{Role: newest.Role, Text: newest.Text}}, nil
-}
-
 // childConfig is the template's base (the calling session's configuration) with the agent's
 // model and instructions. It stays the run's configuration: the design's section 3.2 order is
 // not built, because a toolset agent's run and its tools read four fields with different values
