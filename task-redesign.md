@@ -17,7 +17,7 @@ Verdicts: **REAL** means worth fixing, **MINOR** means small but cheap, **OK** m
 | 5 | A miss rewrites the file. `Update` and `Delete` return nil when the id is not found. `mutate` then calls `write` unconditionally, so a typo'd id rewrites `tasks.json`, bumps nothing, and can fail on the size cap with a misleading storage error. `done` on an already-done task refreshes `updated_at` and reorders it. | task_store.go:303-364 | **REAL**, and a cheap correctness fix. |
 | 6 | Persistence. Every mutation does load, validate all records, mutate, marshal and rename. The lock is one in-process `sync.Mutex`. There is no cross-process lock. `sessionlock.Acquire` exists (sessionlock/lock.go:103) and is unused here. There is no fsync. Rename is atomic, so reads are never torn, but two processes sharing a directory can lose updates. A power cut could leave an empty file, which `load` refuses as "not valid JSON", so the store is blocked until someone fixes it by hand. Cost is bounded by the caps (1000 tasks, 1 MiB). In my benchmark run, `List100` took 0.63 ms and 146 KB/op. `ListManyMatches` (3000 tasks, limit 10) took 18.3 ms, 5.0 MB/op and 54k allocs/op. The waste is that `List` clones every match before sorting and truncating (task_store.go:~270). | task_store.go:153-205, 303-444 | Speed is **OK**. Cloning all matches is **MINOR** and an easy fix. The cross-process lock is **MINOR**, needed only if two backends share a directory (assumed, not verified). |
 | 7 | Ids and ownership. `T-%03d` from a monotonic `next_id` is fine (task_store.go:207-247). The shape is `T-[0-9]{3,}` (task.go:74). An id like `1` or `t-1` fails with `invalid_task_id`. `normalizeTaskArguments` only uppercases and trims (task.go:102-193). One `TaskStore` is cached per storage directory and shared by every session, profile and sub-agent (app/resolver.go:841-862). Records carry no owner. `ExecutionContext.SessionKey` exists for scoping (tools/catalog.go:40-43), but the task tool does not use it. | | Ids are **OK**. Lenient id parsing is **MINOR**. Missing ownership is **a deliberate feature** (a parent sees child progress), not a bug. See open question Q2. |
-| 8 | Statecontext and checkpoint coupling. The only link is `TaskStateSource.List(TaskListFilter{Statuses, Limit})` (task.go:566-703). The summary mode makes one unbounded `List`. Any additive field on `TaskListFilter` is invisible to it. The task storage directory is in `checkpoint.HarnessPaths` (checkpoint/service.go:268-282), so `tasks.json` and any file beside it is already excluded from snapshots. | | **OK.** Keep the sort and the `Statuses` and `Limit` semantics and nothing moves. |
+| 8 | Checkpoint coupling. The task storage directory is in `checkpoint.HarnessPaths` (checkpoint/service.go:268-282), so `tasks.json` and any file beside it is already excluded from snapshots. | | **OK.** Nothing moves. |
 | 9 | `ReadOnly` is not a free fix. Setting it also changes sub-agent pools (`childToolPools`, native/subagent.go:249-250) and plan mode (tools/plan_mode.go:29-30). | | Don't. Batch removes the need. |
 | 10 | Output verbosity. Single-task results echo the whole record: `action`, `task_id`, `title`, `status`, `priority`, `tags` and `documents` (task.go:566-585). The add golden is 256 B. List lines are already compact. | | **OK for single calls.** Echoes inside a batch should be leaner. |
 
@@ -37,7 +37,7 @@ Verdicts: **REAL** means worth fixing, **MINOR** means small but cheap, **OK** m
 
 **C. Owner-scoped store with per-owner ids, an append-only log, and document sidecars.**
 - Effect: the best isolation.
-- Cost: about 2000 LOC. It breaks `tasks.json`, the id shape, statecontext semantics and sharing, and nothing in the evidence shows a problem it solves.
+- Cost: about 2000 LOC. It breaks `tasks.json`, the id shape and sharing, and nothing in the evidence shows a problem it solves.
 
 **Recommendation: B.** Round trips are the real cost (finding 2). The definition size is a small cost, and the store is fast enough at its caps. A fixes only the small items and leaves the round-trip cost. C pays migration risk for isolation nobody has asked for, and it removes the parent's view of child progress.
 
@@ -156,7 +156,6 @@ Single `task_not_found`:
 | `testdata/native-task-definition.json` | The TypeScript parity fixture (catalog_task_test.go:1-111) changes. | Regenerate it, under Q1. |
 | `TestTaskStoreListPinsOrderAndWindow` (task_store_list_test.go:1-94) | Sort and window are unchanged, so it passes as is. | Add `offset`, `total` and `q` cases in a new test. |
 | `TestTaskNotFoundListsTheTaskIDs` (valid_values_errors_test.go:87-114) | Pins the `available_ids` line. | Update it to `open_ids`, with a done task excluded. |
-| Statecontext (task.go:566-703, app/state_context.go) | No change. | None. |
 | Rename | Not recommended. If wanted later, follow the memory→records convention in `removedNativeTools` (sessionfs/tool_shape.go:~20): add the old name with a hint, so settings that still use it fail loudly. | None now. |
 | Docs | | Update `design_task.md`, add a DECISIONS entry, and mark the task redesign done in the "Not done" list (DECISIONS.md:1978). |
 
@@ -178,7 +177,7 @@ Single `task_not_found`:
 
 **Needs your decision:**
 - **Q1. Drop `allOf` and break Node golden parity?** I recommend yes. It saves 627 B on providers that receive it, `Execute` already enforces the rules with better errors, and Anthropic strips them anyway. The cost is regenerating goldens 2 and 3 and the TypeScript definition fixture. On Anthropic the definition grows by about 120 B because of `ops`, `q`, `offset` and `detail`.
-- **Q2. Add owner scoping or an `owner` stamp?** I recommend no. Shared tasks are how a parent sees a sub-agent's progress, and statecontext relies on seeing everything. If you want one, stamp `owner` from `SessionKey` on add, informational only, and add a list filter later.
+- **Q2. Add owner scoping or an `owner` stamp?** I recommend no. Shared tasks are how a parent sees a sub-agent's progress. If you want one, stamp `owner` from `SessionKey` on add, informational only, and add a list filter later.
 - **Q3. Batch failure semantics.** I recommend all or nothing, because a corrected retry is safe and duplicate adds are not. The alternative is partial apply with per-op error lines.
 - **Q4. Whether to add the cross-process lock now.** I recommend yes. It is cheap, but it matters only if two backends really share a directory.
 - **Q5. Accept the old manifest schema through `taskInputSchemaV1`.** I recommend yes. The cost is about 1.7 KB of source and it avoids breaking deployed sessions.

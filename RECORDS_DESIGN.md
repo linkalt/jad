@@ -227,7 +227,7 @@ Application definitions may describe a type's purpose, payload fields, save crit
 
 The `records` tool's own `filter` is the pattern array of 4.3: substring or whole-value `*`/`?` patterns over keys and scalar values, case-insensitive, all of which must match. It has no field paths, no operators, no numeric or date comparison, and no type-specific meaning.
 
-Application selectors (for example the state-context selectors that the backend runs itself, not the agent) use a separate, internal exact-match form, and these are not tool arguments:
+Application selectors (internal exact-match lookups that application code runs itself, not the agent) use a separate, internal exact-match form, and these are not tool arguments:
 
 - A selector filter contains at most `max_filter_fields` fields and `max_filter_depth` nesting depth.
 - Each key is a dot path through JSON objects only, for example `project.name`.
@@ -236,8 +236,6 @@ Application selectors (for example the state-context selectors that the backend 
 - Every filter field must match (AND semantics).
 - Unknown/missing paths simply do not match; malformed filters are rejected.
 - `$in`, containment, substring, numeric, and date operators are out of scope.
-
-The `filter` objects that appear in state-context results describe such a selector, and are not a request for the tool. They do not work as the `filter` argument of `list`.
 
 ## 6. Limits and storage policy
 

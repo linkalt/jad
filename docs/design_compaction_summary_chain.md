@@ -327,8 +327,6 @@ When a compaction would leave more than `max_summaries`, it merges before it app
 To trace in R0, because they read the items or the turn split:
 
 - `transcript/input_history.go` and `transcript/compaction_memo.go` (history reads and the memo).
-- `transcript/state_context.go`: `After` is an item count. With several summary items at the
-  start, state-context blocks must still land after them. **[inferred]**
 - `app/session_fork.go` / `httpapi/session_fork.go`: a fork copies or replays the compacted
   history and uses `keep`. Under `window`, a fork must carry the `summaries` field across.
 - `app/subagent.go`: it names the cache path. Sub-agents have no summary, so there should be no

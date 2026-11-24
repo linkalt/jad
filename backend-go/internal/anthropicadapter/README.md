@@ -78,7 +78,7 @@ The adapter has no cache keys of its own. Since T-041 the markers come from the 
 
 A cache write costs 1.25x (5 minutes) or 2x (1 hour) the input price, so caching pays only when the same prefix is reused within the TTL. Anthropic allows four breakpoints per request.
 
-- **`standard`** sends the top-level `cache_control`, which marks the last cacheable block of the request. The agent backends append changing state context at the end of every request, so that breakpoint can land on text that differs on every request and never hit. Use an `advanced` profile for these backends.
+- **`standard`** sends the top-level `cache_control`, which marks the last cacheable block of the request. The agent backends append changing notes and plan prompts after the history, so that breakpoint can land on text that differs on every request and never hit. Use an `advanced` profile for these backends.
 - **`advanced`** (`provider: anthropic`) places up to four breakpoints, each with its own TTL (`5m` or `1h`): `system` marks the last system block (the cached prefix then covers the tools too; the last tool when there is no system block), `compaction_cache` the end of the compacted history, `last_turn` the end of the newest finished turn and `last_step` the newest finished step of the running turn. Only blocks that come from a real conversation item carry a marker, so system or developer text that follows the conversation is skipped. Two breakpoints that land on one block share one marker with the longer TTL. `sample/jad/cache/anthropic-5m.json` is a profile for `sample/jad/models/cheap/haiku.json`.
 - **`disabled`** sends no marker.
 

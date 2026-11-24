@@ -21,7 +21,7 @@ func (k ItemKind) inputKind() bool { return k == ItemUserMessage || k == ItemToo
 // TurnSpan is one post-compaction turn of a request's input[].
 type TurnSpan struct {
 	StartInputIndex int // input[] index of the opening non-steered user message (or the first post-compaction item for a headless first turn)
-	EndInputIndex   int // input[] index of the last *history* item of the turn (inline state-context blocks are not history items)
+	EndInputIndex   int // input[] index of the last *history* item of the turn (trailing notes and plan prompts are not history items)
 }
 
 // RequestLayout is a passive description of a Responses request's input[]: where the system
@@ -30,7 +30,7 @@ type TurnSpan struct {
 type RequestLayout struct {
 	SystemInputIndex        int        // 0 if PromptText is present, else -1
 	CompactionEndInputIndex int        // input[] index of the last compaction-cache item, else -1
-	HistoryEndInputIndex    int        // input[] index of the last history item (before trailing Notes/PlanPrompt/trailing StateContext), else -1
+	HistoryEndInputIndex    int        // input[] index of the last history item (before trailing Notes/PlanPrompt), else -1
 	Turns                   []TurnSpan // post-compaction turns, each opened by a non-steered user message
 	ActiveTurnStepEnds      []int      // input[] index ending each step of the last turn (BP4's `every` counts these when BP3 is enabled)
 	AllStepEnds             []int      // input[] index ending every post-compaction step across turns, including turn openers (used by BP4 when BP3 is disabled)

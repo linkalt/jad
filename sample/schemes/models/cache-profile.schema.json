@@ -10,7 +10,7 @@
     "description": {"type": "string", "description": "What the profile is for; never sent to the provider."},
     "mode": {
       "enum": ["disabled", "standard", "advanced"],
-      "description": "disabled: no cache setting is sent (provider, ttl and breakpoints are refused). standard: the provider's automatic caching, with the optional provider and ttl (breakpoints is refused). advanced: explicit breakpoints; provider is required. Caveat for api anthropic_messages: standard is a top-level automatic cache_control, which marks the last cacheable block, and the state context jad appends after the conversation (task list, records, processes, notes) changes every round, so the entry written at round n is not read at round n+1. A multi-turn agent run with state context should use an advanced profile (for example anthropic-5m or anthropic-1h) that places the breakpoints on the stable prefix and on the conversation."
+      "description": "disabled: no cache setting is sent (provider, ttl and breakpoints are refused). standard: the provider's automatic caching, with the optional provider and ttl (breakpoints is refused). advanced: explicit breakpoints; provider is required. Caveat for api anthropic_messages: standard is a top-level automatic cache_control, which marks the last cacheable block, and the notes and plan prompt jad appends after the conversation can change every round, so the entry written at round n is not read at round n+1. A multi-turn agent run should use an advanced profile (for example anthropic-5m or anthropic-1h) that places the breakpoints on the stable prefix and on the conversation."
     },
     "provider": {
       "enum": ["openai", "anthropic"],

@@ -205,7 +205,7 @@ queued -> running -> done | failed | stopped | timed_out
 running -> lost     (only via restart recovery)
 ```
 
-Mapping to existing states: process `running, exited->done (ok = exit 0), stopped, failed, lost`; subagent `queued, running, done, failed, timed_out, stopped, lost` (`subagent_manager.go:23-33`). Kind-specific names stay in the driver manifests (goldens and state-context stay readable); the unified set is what the `async` tool shows. A non-zero process exit is `done` with `ok:false` and `code`. Terminal states are final; exactly one terminal transition per handle under the handle lock, and the signal is enqueued after the result file is durable. *(decided Q5)* Every terminal state, including `stopped`, `lost` and `failed`, produces a queued signal.
+Mapping to existing states: process `running, exited->done (ok = exit 0), stopped, failed, lost`; subagent `queued, running, done, failed, timed_out, stopped, lost` (`subagent_manager.go:23-33`). Kind-specific names stay in the driver manifests (goldens stay readable); the unified set is what the `async` tool shows. A non-zero process exit is `done` with `ok:false` and `code`. Terminal states are final; exactly one terminal transition per handle under the handle lock, and the signal is enqueued after the result file is durable. *(decided Q5)* Every terminal state, including `stopped`, `lost` and `failed`, produces a queued signal.
 
 ## 8. Ownership, scoping and cancellation
 
@@ -261,7 +261,6 @@ The process row is a behaviour change: the current stop/reset code path only cal
 | In-memory index | live handles in full + terminal records as compact index rows (id, kind, owner, state, ended, flags; < 200 bytes each); at most `keep_finished` terminal rows. 200 rows ~ tens of KB. Detail (summary, paths) is read from the record file on demand |
 | One response | `async_response_max_bytes` (8 KB); `limit` hard max 50 (default 10) |
 | Record file | one small JSON per handle (< 2 KB: no command, no env, no answer, label cut to 80 bytes) |
-| Prompt text embedding the list (state-context) | pending/unread only, at most `statecontext.limit` entries (existing process default 20, `native_process_settings.go:21`), counts for the rest |
 | SSE / UI payloads | counts + at most N active ids (section 12), never summaries |
 | Logs | one line per transition, no result text |
 
@@ -344,7 +343,6 @@ The cap counts **live handles only**; terminal and unread handles never block a 
 Compaction:
 
 - The transcript holds start/wait results: id, small entries, `ref` paths. Never output beyond `summary_max_bytes`.
-- State-context: replace the process and subagent providers (`process_statecontext.go`, `subagent_statecontext.go`) with one `async` provider listing the caller's **live and unread** handles only (id, kind, state, label), capped like today's `limit`, plus counts for the rest (summary mode exists, `process_statecontext.go:20-24`). Terminal read handles are never embedded in prompts.
 - Unread signals stay queued across compaction; the model collects them with `async wait`.
 
 HTTP/SSE and frontend:
@@ -365,7 +363,7 @@ HTTP/SSE and frontend:
 
 - Structured log lines (slog, existing logger) on start, complete, stop, lost, cap refusal, with id, kind, owner, duration, state; no command text.
 - Counters exposed in the same place as other manager stats if any exist (none found for process/subagent; keep to logs in phase 1).
-- Each result carries `id` and `kind`; state-context carries pending count.
+- Each result carries `id` and `kind`.
 - `/api` diagnostics endpoint is not proposed.
 
 ## 15. Testing strategy
@@ -383,18 +381,18 @@ HTTP/SSE and frontend:
 
 Everything the migration touches, by area. Section 20 assigns each item to a work package.
 
-- **Go tools** (`internal/tools/native`): new `async_*.go`; `process.go`, `process_manager.go`, `process_owner.go`, `process_statecontext.go`; `subagent.go`, `subagent_call.go`, `subagent_manager.go`, `subagent_statecontext.go`; `sessionfs/native_tool_smith_settings.go` (exclusion list).
+- **Go tools** (`internal/tools/native`): new `async_*.go`; `process.go`, `process_manager.go`, `process_owner.go`; `subagent.go`, `subagent_call.go`, `subagent_manager.go`; `sessionfs/native_tool_smith_settings.go` (exclusion list).
 - **Go app/httpapi**: `app/resolver.go`, `app/session_catalog_files.go`, `httpapi/{handler.go,mutation_handlers.go,handler_ports.go,catalog_sessions_handler.go}`, an SSE state file like `provider_retry_state.go`, `registry.go`.
 - **Config** (`internal/sessionfs`): new `native_async_settings.go`; remove process `wait_timeout_ms`/`max_wait_timeout_ms` and subagent `wait_ms`/`max_wait_ms`; `roots.go` references; validator for Q7.
 - **Schemas/samples/docs**: `sample/tools/native/{process,subagent}.json`, new `async.json`, `sample/schemes/setting.schema.json`, `sample/jad/tools/coding/full.json`, `sample/jad/state/default/coder/README.md`, `backend-go/DECISIONS.md`, `design_process.md`/`design_tool_smith.md` notes, `CLAUDE.md` (master guidance that uses `subagent` with ids), `backend-go/README.md` if it lists tools.
 - **Frontend** (`frontend_new`): `composer-triggers.ts:51` and its test (add this design doc); SSE handling of `async_state` (counts only; verify unknown-event tolerance).
-- **Tests**: 14 files reference `wait_ms`/`wait_timeout_ms` (`app/{subagent_integration,subagent_write_integration,native_process_integration,http_server}_test.go`, `tools/native/{subagent_manager,subagent_partial,subagent_persist,subagent_write,server_identity_lifecycle,statecontext_summary,valid_values_errors}_test.go`, `sessionfs/native_{process,subagent}_settings_test.go`), `process_golden_test.go`; `messages.jsonl` golden impact (`messages-golden-diff`) because tool schemas change.
+- **Tests**: 14 files reference `wait_ms`/`wait_timeout_ms` (`app/{subagent_integration,subagent_write_integration,native_process_integration,http_server}_test.go`, `tools/native/{subagent_manager,subagent_partial,subagent_persist,subagent_write,server_identity_lifecycle,valid_values_errors}_test.go`, `sessionfs/native_{process,subagent}_settings_test.go`), `process_golden_test.go`; `messages.jsonl` golden impact (`messages-golden-diff`) because tool schemas change.
 
 ## 17. Risks
 
 - Hidden spend: handles outlive turns. User stop/reset is the kill switch and is extended to processes (section 8.1); it must be tested per kind.
 - Writers remain blocking (Q6), so the "survive the run" promise is partial for them. Stated, not hidden.
-- A model that never calls `async wait` leaves signals unread; bounded by `unread_max`/TTL, visible in state-context counts.
+- A model that never calls `async wait` leaves signals unread; bounded by `unread_max`/TTL.
 - Cap pressure: only live handles count, so finished work never blocks a start; a forgotten long-running handle does, and `async stop`/list make it findable.
 - Clean break: prompts, skills or scripts calling `process({action:"wait"})`, `process({id})`, `subagent({id})` or `wait_ms` fail validation; a resumed model may repeat old calls. `CLAUDE.md` guidance for the master must be updated.
 - Process owner stamping changes sharing semantics on shared storage dirs.
@@ -445,13 +443,13 @@ Each work package (WP) is one reviewable change that can be approved and impleme
 - Gate: common gate plus a benchmark of startup from index vs rebuild. No driver is wired yet, so no user-visible change.
 
 **WP2. Process migration** (risk: high, behaviour change)
-- Files: `process.go`, `process_manager.go` (driver adapter, exported owner stop, non-blocking TERM), `process_owner.go`, `process_statecontext.go`, `sample/tools/native/process.json`, process tests incl. `process_golden_test.go`, `sessionfs/native_process_settings*.go` (remove wait keys), `app/native_process_integration_test.go`.
+- Files: `process.go`, `process_manager.go` (driver adapter, exported owner stop, non-blocking TERM), `process_owner.go`, `sample/tools/native/process.json`, process tests incl. `process_golden_test.go`, `sessionfs/native_process_settings*.go` (remove wait keys), `app/native_process_integration_test.go`.
 - Content: start takes `block_ms` and returns the result or a handle; remove `wait`/`status`/`list`/`stop` actions; stamp the session owner; map states and `ok`/`code`/`summary`/`ref`; keep P-037 group-kill, owner/orphan files and recovery; completion → manager.
 - Tests: finishes within block, exceeds block (handle), `block_ms:0`, start-call cancel leaves the process running, survives run end, owner isolation on shared storage, descendant pid check, lost after restart, no leftover `sleep`, goroutine test, existing suite adapted.
 - Gate: common gate; no stray processes (check by recorded pids); golden diff reviewed.
 
 **WP3. Subagent migration** (risk: high)
-- Files: `subagent.go`, `subagent_call.go`, `subagent_manager.go`, `subagent_statecontext.go`, `sample/tools/native/subagent.json`, `sessionfs/native_subagent_settings*.go` (remove `wait_ms`/`max_wait_ms`), the subagent test files listed in section 16, `app/subagent_integration_test.go`, `app/subagent_write_integration_test.go`.
+- Files: `subagent.go`, `subagent_call.go`, `subagent_manager.go`, `sample/tools/native/subagent.json`, `sessionfs/native_subagent_settings*.go` (remove `wait_ms`/`max_wait_ms`), the subagent test files listed in section 16, `app/subagent_integration_test.go`, `app/subagent_write_integration_test.go`.
 - Content: `block_ms`; remove `id`/`wait_ms`/`stop`; run ctx cancel no longer cancels the run (reverses `subagent_call.go:255-261`); writer agents stay blocking and never enter the index; child's processes stopped at child end (kept); state and `ok` mapping (Q14); manager adapter over `SubagentManager`.
 - Tests: slow child → handle → `async wait` → answer; stop via `async`; writer stays blocking; partial work through `ref`; restart → lost; owner isolation; `allow_detached_writers` path unchanged.
 - Gate: common gate; golden diff.

@@ -128,7 +128,7 @@ What `native.memory` does not give us, and what to do about it:
 | Format validation | `mem validate` |
 | Phase snapshots | Copy records with a `phase` field, or snapshot via the helper. |
 
-So the helper shrinks to `rehash`, `validate` and `snapshot`. Storage and access stay in the native tool. Open point to verify before building: whether the existing state-context feature (`tools.native.memory.statecontext` selectors) can inject a task's records into context automatically. That would give the "load the full file" behavior without each agent calling `list`.
+So the helper shrinks to `rehash`, `validate` and `snapshot`. Storage and access stay in the native tool.
 
 ## 11. Problem / issue document
 
@@ -157,7 +157,6 @@ Rules:
 ## 12. Open decisions
 - Where `decisions` live long-term (per task, or promoted to a project file).
 - Whether `codemem` is an alias for `native.memory` or a rename.
-- Whether state-context selectors can auto-load a task's records.
 - Whether symbol extraction is wired into the helper (calls gonav and writes `files` records) or agents write records themselves. Recommend the former in v2.
 - Whether "25K" means 25,000 or 25,600 bytes. This doc uses 25,000 as the safe value.
 

@@ -60,8 +60,8 @@ Both kinds end in the same `session.Runner`:
   - `app.boundRunner.Run` (`app/bound_runner.go:53`) takes the transcript's run lock (`runMu`),
     applies `max_run_duration_ms`, and then runs `runLocked`.
   - `runLocked` checks the budget, runs the `session_start` and `prompt_submit` hooks, persists the
-    input, and calls `prepareRun` (`app/resolver.go:487`), which builds the catalog, MCP servers
-    and state context from the profile's `SessionConfig`.
+    input, and calls `prepareRun` (`app/resolver.go:487`), which builds the catalog and MCP servers
+    from the profile's `SessionConfig`.
   - It is started by the HTTP run API (`httpapi` `activeRun`, which the UI streams over SSE), or by
     `profile_message` through `ProfileRunStarter` (`httpapi/profile_run.go:47`).
 - **Sub-agent run:**
@@ -130,7 +130,6 @@ What these files do:
 | Model | `model` | `models`, `model_default` |
 | Tools | `tools`, `toolset` | `tools`, `toolset` (one or several) |
 | Limits | `max_tool_rounds`, `max_run_tokens`, `timeout_ms`, `auto_compaction`, `compaction_trigger_tokens` | `settings` (the full session settings, including compaction and run limits) |
-| Context | `state_context` | `settings` |
 | Environment | `sandbox`, `isolation` | `settings.sandbox` (isolation inside it) |
 
 ### 2.5 Why nesting is hard today
@@ -189,7 +188,7 @@ changes:
 `childConfig` (the caller's `SessionConfig` with the agent's model, effort and instructions), and
 its tools come from a second derivation, `native.NewAgentToolConfigs` (the agent's toolset
 composition, with the owner's model). One composed config cannot serve both: `Hooks`,
-`NativeSubagent`, `StateContext` and `Model` are read by both sides with different values
+`NativeSubagent` and `Model` are read by both sides with different values
 (`agent_config_fields_test.go`), and the run config takes a per-call `model` argument the tools
 config is built before. The two configs also keep each refusal at the time it is raised today
 (load for a toolset, call for a model).

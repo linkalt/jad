@@ -181,7 +181,6 @@ The no-op path already exists (`transcript/compaction_summary.go:111-113`). It i
   4. Subtract 1 from every `continued_items` index, dropping any that become negative.
   5. Write the same content to both files. The reader tries the primary first, then the backup (`transcript/maintenance.go:780`).
   - `assistant_final_items` holds item strings, not indexes, and needs no change.
-  - State-context entries store `After` as an item count (`transcript/state_context.go:59`), so a block lands one item later. That should be harmless. **[inferred]**
   - The history memo notices the changed file stamps (`transcript/compaction_memo.go:53`). **[inferred]**
 - A cleanup endpoint is not proposed (see Q5).
 

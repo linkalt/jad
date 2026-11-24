@@ -56,8 +56,7 @@ section 3):
   (`contentlibrary.findLibrarySettingPath`); its roots (`libraries`) are relative to that
   setting. This repository keeps its prompt templates and skills there
   (`.jad/prompts/{prompts,templates,skills}`).
-- **Prompt documents** are file paths in `prompt_documents` (session, profile, sub-agent,
-  statecontext), relative to the session cwd, `~` expanded, read when settings load.
+- **Prompt documents** are file paths in `prompt_documents` (session, profile, sub-agent), relative to the session cwd, `~` expanded, read when settings load.
   `defaults.prompt_documents` is refused. `project_instructions` (off by default) finds
   `AGENTS.md`/`CLAUDE.md`.
 - **Sandbox.** `sandbox.enabled` defaults to **false**. When enabled (bwrap or seatbelt), the
@@ -271,7 +270,7 @@ command can come later).
 **D2. Loading does not change.** Order stays `instructions`, `prompt_documents` in order, then
 project instructions. Paths are not resolved through scopes (4.4 does not apply). Relative
 paths stay relative to the session cwd, so a worktree session reads them from its worktree,
-while `{workspace}` still means `W`. Agent folders, statecontext prompts and
+while `{workspace}` still means `W`. Agent folders and
 `project_instructions` are unchanged. The placeholders exist only in v2, so no v1 golden file
 changes. A missing file keeps today's error; an unselected profile with a missing document is
 hidden with a warning (T-018).
@@ -704,7 +703,7 @@ writes into b), `plugins_test.go` (`TestInstallRefusesProfilesWhereThereAreNoGlo
   profile's does not make that one "own"; the same ID in another workspace is another profile.
   `judgeScope` checks every profile's documents (a relative one from the cwd its layers give), so
   an unselected profile is left out with a warning; the selected profile's load checks the
-  documents it actually read (its own, statecontext triggers', agents' and agent toolsets') and
+  documents it actually read (its own, agents' and agent toolsets') and
   fails naming the profile file. A missing file keeps today's error.
 - `profile config` (P3): new action of the native `profile` tool. The session and profile come
   from the execution context's owner key only (`ProfileActions.ProfileConfig(ctx, ownerKey)`);
@@ -810,7 +809,7 @@ Decider phase 3 decisions S1 to S7; 3b (own documents) and 3c (own models and to
   `front_compaction`, `max_parallel_tool_calls`, `tool_call_scheduling`, `max_tool_rounds`,
   `provider_retry`, `provider_stream`, `provider_network`, `image_resize`, `model_fallback`;
   every other setting (ceilings, `sandbox`, `budget`, `hooks`, `env_file`, `cwd`,
-  `tool_storage_dir`, `plan_mode`, `session_files`, `statecontext`, `checkpoint`,
+  `tool_storage_dir`, `plan_mode`, `session_files`, `checkpoint`,
   `persistence`, `image_store`, `http_debug`, `project_instructions`) needs `full`, and under
   `full` the trial load still refuses passing a ceiling. A new prompt document passes D3 after
   links (documents the file already names are left as the user wrote them); an `env_file` in
@@ -867,7 +866,7 @@ Decider phase 3b D1 to D7: a profile writes its own documents through the `profi
   with an overlay: the candidate profile file (3a) and every changed document, deleted ones
   missing (`Location.documents`, read by `readPromptDocument` for the profile's and session's
   prompt documents, agent toolsets included). Deleting a document still named fails the trial.
-  The other document readers (statecontext triggers, sub-agent prompt files, project
+  The other document readers (sub-agent prompt files, project
   instructions) are not routed through the overlay; if the trial configuration shows one of
   them read a document of the change, the edit is refused (fail closed). A failure writes
   nothing and keeps no history.
