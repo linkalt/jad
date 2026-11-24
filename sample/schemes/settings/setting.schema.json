@@ -1676,6 +1676,11 @@
                   "minimum": 1,
                   "default": 20
                 },
+                "default_list_per_type": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 3
+                },
                 "max_list_limit": {
                   "type": "integer",
                   "minimum": 1,

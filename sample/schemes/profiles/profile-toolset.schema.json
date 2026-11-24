@@ -386,6 +386,13 @@
                     "boolean"
                   ]
                 },
+                "default_list_per_type": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
                 "list_limit": {
                   "type": [
                     "string",

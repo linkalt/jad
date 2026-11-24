@@ -16,17 +16,17 @@ func TestNormalizeNativeRecordsSettingsDefaultsAndSelectors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normalize default records settings: %v", err)
 	}
-	if defaults.StorageDir != filepath.Join(cwd, ".records") || defaults.MaxTypes != 64 || defaults.MaxRecordsPerType != 1_000 || defaults.MaxTotalRecords != 10_000 || defaults.ListLimit != 20 || defaults.MaxListLimit != 100 || defaults.MaxCursors != 1_000 || defaults.CursorTTLMS != 86_400_000 || defaults.MaxQueryBytes != 1024 {
+	if defaults.StorageDir != filepath.Join(cwd, ".records") || defaults.MaxTypes != 64 || defaults.MaxRecordsPerType != 1_000 || defaults.MaxTotalRecords != 10_000 || defaults.ListLimit != 20 || defaults.MaxListLimit != 100 || defaults.DefaultListPerType != 3 || defaults.MaxCursors != 1_000 || defaults.CursorTTLMS != 86_400_000 || defaults.MaxQueryBytes != 1024 {
 		t.Fatalf("records defaults = %+v", defaults)
 	}
 
 	settings, err := normalizeNativeRecordsSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"records":{"storage_dir":"state/records","allowed_types":["task","task","note"],"list_limit":2,"max_list_limit":3,"max_query_bytes":65536,"statecontext":[{"type":"task","filter":{"status":"open","project.name":"core"},"exclude_any":[{"archived":true}],"limit":2}]}}}`),
+		"tools": json.RawMessage(`{"native":{"records":{"storage_dir":"state/records","allowed_types":["task","task","note"],"list_limit":2,"default_list_per_type":5,"max_list_limit":3,"max_query_bytes":65536,"statecontext":[{"type":"task","filter":{"status":"open","project.name":"core"},"exclude_any":[{"archived":true}],"limit":2}]}}}`),
 	}, "/session/setting.json", cwd, "")
 	if err != nil {
 		t.Fatalf("normalize configured records settings: %v", err)
 	}
-	if settings.StorageDir != filepath.Join(cwd, "state", "records") || settings.ListLimit != 2 || settings.MaxListLimit != 3 || settings.MaxQueryBytes != 65536 || !reflect.DeepEqual(settings.AllowedTypes, []string{"task", "note"}) {
+	if settings.StorageDir != filepath.Join(cwd, "state", "records") || settings.ListLimit != 2 || settings.MaxListLimit != 3 || settings.DefaultListPerType != 5 || settings.MaxQueryBytes != 65536 || !reflect.DeepEqual(settings.AllowedTypes, []string{"task", "note"}) {
 		t.Fatalf("configured records settings = %+v", settings)
 	}
 	if len(settings.StateContext) != 1 || settings.StateContext[0].Type != "task" || settings.StateContext[0].Limit != 2 || len(settings.StateContext[0].ExcludeAny) != 1 || settings.StateContext[0].Filter["status"] != "open" {
@@ -53,6 +53,11 @@ func TestNormalizeNativeRecordsSettingsRejectsInvalidPolicies(t *testing.T) {
 		`{"storage_path":"records"}`,
 		`{"list_limit":4,"max_list_limit":3}`,
 		`{"max_record_bytes":100,"max_total_bytes":10}`,
+		`{"default_list_per_type":0}`,
+		`{"default_list_per_type":-1}`,
+		`{"default_list_per_type":"3"}`,
+		`{"default_list_per_type":1.5}`,
+		`{"default_list_per_type":101}`,
 		`{"max_query_bytes":0}`,
 		`{"max_query_bytes":65537}`,
 		`{"allowed_types":["../escape"]}`,
@@ -85,5 +90,17 @@ func TestNormalizeNativeRecordsSettingsAcceptsGroupBy(t *testing.T) {
 	}
 	if len(settings.StateContext) != 2 || settings.StateContext[0].GroupBy != "meta.status" || settings.StateContext[1].GroupBy != "" {
 		t.Fatalf("group_by selectors = %+v", settings.StateContext)
+	}
+}
+
+func TestNormalizeNativeRecordsSettingsDefaultListPerType(t *testing.T) {
+	cwd := t.TempDir()
+	for raw, want := range map[string]int64{`{"default_list_per_type":null}`: 3, `{"default_list_per_type":1}`: 1, `{"default_list_per_type":100}`: 100} {
+		settings, err := normalizeNativeRecordsSettings(map[string]json.RawMessage{
+			"tools": json.RawMessage(`{"native":{"records":` + raw + `}}`),
+		}, "/session/setting.json", cwd, "")
+		if err != nil || settings.DefaultListPerType != want {
+			t.Errorf("%s: got %+v, %v; want %d", raw, settings, err, want)
+		}
 	}
 }

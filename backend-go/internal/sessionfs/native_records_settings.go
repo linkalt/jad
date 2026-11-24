@@ -9,34 +9,35 @@ import (
 )
 
 const (
-	defaultNativeRecordsStorageDir         = ".records"
-	defaultNativeRecordsMaxTypes     int64 = 64
-	defaultNativeRecordsMaxRecords   int64 = 1_000
-	defaultNativeRecordsMaxTotal     int64 = 10_000
-	defaultNativeRecordsRecordBytes  int64 = 256 * 1024
-	defaultNativeRecordsTotalBytes   int64 = 64 * 1024 * 1024
-	defaultNativeRecordsListLimit    int64 = 20
-	defaultNativeRecordsMaxListLimit int64 = 100
-	defaultNativeRecordsListBytes    int64 = 64 * 1024
-	defaultNativeRecordsScanRecords  int64 = 2_000
-	defaultNativeRecordsScanBytes    int64 = 8 * 1024 * 1024
-	defaultNativeRecordsFilterFields int64 = 8
-	defaultNativeRecordsFilterDepth  int64 = 8
-	defaultNativeRecordsJSONDepth    int64 = 32
-	defaultNativeRecordsMaxCursors   int64 = 1_000
-	defaultNativeRecordsCursorTTL    int64 = 24 * 60 * 60 * 1000
-	defaultNativeRecordsCursorBytes  int64 = 64 * 1024
-	defaultNativeRecordsStateLimit   int64 = 10
-	defaultNativeRecordsQueryBytes   int64 = 1024
-	maxNativeRecordsQueryBytes       int64 = 64 * 1024
-	maxNativeRecordsCount            int64 = 100_000
-	maxNativeRecordsTotalRecords     int64 = 10_000_000
-	maxNativeRecordsBytes            int64 = 10 * 1024 * 1024
-	maxNativeRecordsTotalBytes       int64 = maxNativeRecordsBytes * 100
-	maxNativeRecordsFilterFields     int64 = 64
-	maxNativeRecordsFilterDepth      int64 = 32
-	maxNativeRecordsJSONDepth        int64 = 128
-	maxNativeRecordsCursorTTL        int64 = 30 * 24 * 60 * 60 * 1000
+	defaultNativeRecordsStorageDir               = ".records"
+	defaultNativeRecordsMaxTypes           int64 = 64
+	defaultNativeRecordsMaxRecords         int64 = 1_000
+	defaultNativeRecordsMaxTotal           int64 = 10_000
+	defaultNativeRecordsRecordBytes        int64 = 256 * 1024
+	defaultNativeRecordsTotalBytes         int64 = 64 * 1024 * 1024
+	defaultNativeRecordsListLimit          int64 = 20
+	defaultNativeRecordsMaxListLimit       int64 = 100
+	defaultNativeRecordsDefaultListPerType int64 = 3
+	defaultNativeRecordsListBytes          int64 = 64 * 1024
+	defaultNativeRecordsScanRecords        int64 = 2_000
+	defaultNativeRecordsScanBytes          int64 = 8 * 1024 * 1024
+	defaultNativeRecordsFilterFields       int64 = 8
+	defaultNativeRecordsFilterDepth        int64 = 8
+	defaultNativeRecordsJSONDepth          int64 = 32
+	defaultNativeRecordsMaxCursors         int64 = 1_000
+	defaultNativeRecordsCursorTTL          int64 = 24 * 60 * 60 * 1000
+	defaultNativeRecordsCursorBytes        int64 = 64 * 1024
+	defaultNativeRecordsStateLimit         int64 = 10
+	defaultNativeRecordsQueryBytes         int64 = 1024
+	maxNativeRecordsQueryBytes             int64 = 64 * 1024
+	maxNativeRecordsCount                  int64 = 100_000
+	maxNativeRecordsTotalRecords           int64 = 10_000_000
+	maxNativeRecordsBytes                  int64 = 10 * 1024 * 1024
+	maxNativeRecordsTotalBytes             int64 = maxNativeRecordsBytes * 100
+	maxNativeRecordsFilterFields           int64 = 64
+	maxNativeRecordsFilterDepth            int64 = 32
+	maxNativeRecordsJSONDepth              int64 = 128
+	maxNativeRecordsCursorTTL              int64 = 30 * 24 * 60 * 60 * 1000
 )
 
 var (
@@ -70,15 +71,17 @@ type NativeRecordsSettings struct {
 	MaxTotalBytes     int64
 	ListLimit         int64
 	MaxListLimit      int64
-	MaxListBytes      int64
-	MaxScanRecords    int64
-	MaxScanBytes      int64
-	MaxFilterFields   int64
-	MaxFilterDepth    int64
-	MaxJSONDepth      int64
-	MaxCursors        int64
-	CursorTTLMS       int64
-	MaxCursorBytes    int64
+	// DefaultListPerType caps the records per type of the no-parameter overview.
+	DefaultListPerType int64
+	MaxListBytes       int64
+	MaxScanRecords     int64
+	MaxScanBytes       int64
+	MaxFilterFields    int64
+	MaxFilterDepth     int64
+	MaxJSONDepth       int64
+	MaxCursors         int64
+	CursorTTLMS        int64
+	MaxCursorBytes     int64
 	// MaxQueryBytes bounds the total bytes of the raw filter patterns of one records
 	// tool call. MaxFilterFields bounds their count on that route; state-context
 	// selectors are exact object filters with their own field and depth guards.
@@ -87,7 +90,7 @@ type NativeRecordsSettings struct {
 }
 
 // nativeRecordsKeys are the keys of tools.native.records.
-var nativeRecordsKeys = []string{"storage_dir", "statecontext", "max_types", "max_records_per_type", "max_total_records", "max_record_bytes", "max_total_bytes", "list_limit", "max_list_limit", "max_list_bytes", "max_scan_records", "max_scan_bytes", "max_filter_fields", "max_filter_depth", "max_json_depth", "max_cursors", "cursor_ttl_ms", "max_cursor_bytes", "max_query_bytes", "allowed_types"}
+var nativeRecordsKeys = []string{"storage_dir", "statecontext", "max_types", "max_records_per_type", "max_total_records", "max_record_bytes", "max_total_bytes", "list_limit", "default_list_per_type", "max_list_limit", "max_list_bytes", "max_scan_records", "max_scan_bytes", "max_filter_fields", "max_filter_depth", "max_json_depth", "max_cursors", "cursor_ttl_ms", "max_cursor_bytes", "max_query_bytes", "allowed_types"}
 
 func normalizeNativeRecordsSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeRecordsSettings, error) {
 	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
@@ -138,6 +141,9 @@ func normalizeNativeRecordsSettings(setting map[string]json.RawMessage, settingP
 		return nil, err
 	}
 	if settings.ListLimit, err = configuredInteger(fields, "list_limit", defaultNativeRecordsListLimit, 1, defaultNativeRecordsMaxListLimit, settingPath, "tools.native.records"); err != nil {
+		return nil, err
+	}
+	if settings.DefaultListPerType, err = configuredInteger(fields, "default_list_per_type", defaultNativeRecordsDefaultListPerType, 1, defaultNativeRecordsMaxListLimit, settingPath, "tools.native.records"); err != nil {
 		return nil, err
 	}
 	if settings.MaxListBytes, err = configuredInteger(fields, "max_list_bytes", defaultNativeRecordsListBytes, 1, maxNativeRecordsBytes, settingPath, "tools.native.records"); err != nil {
