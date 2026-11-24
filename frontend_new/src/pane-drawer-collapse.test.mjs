@@ -41,13 +41,8 @@ test('a press in one pane leaves the other panes\' drawers alone', () => {
 
 test('the decision is taken before the pane\'s drawers are cleared', () => {
   const open = app.slice(
-    app.indexOf('const pressStateContextDrawer = ('),
+    app.indexOf('const pressResetDrawer = ('),
     app.indexOf('const pressConversationActionsDrawer = ('),
-  );
-  assert.match(
-    open,
-    /const shouldOpen = paneDrawerPressOpens\(stateContextDrawers, viewKey\);\s*closeDestructiveDrawersFor\(viewKey\);\s*if \(shouldOpen\) \{\s*setStateContextDrawers\(current => openPaneDrawer\(current, viewKey\)\);/,
-    'state context decides first, clears, then opens only when it decided to open',
   );
   assert.match(
     open,
@@ -86,12 +81,11 @@ test('the actions trigger collapses whatever destructive drawer the pane shows',
 
 test('the triggers and the slash commands reach the same rule', () => {
   const run = app.slice(app.indexOf('const runPaneCommand = ('), app.indexOf('const requestPaneCommand = ('));
-  assert.match(run, /case 'stateContext':\s*pressStateContextDrawer\(viewKey\);/);
   assert.match(run, /case 'conversationActions':\s*pressConversationActionsDrawer\(viewKey\);/);
 
   const slash = app.slice(app.indexOf('const runSlashCommand = ('), app.indexOf('const reportSlashError = ('));
   assert.match(slash, /const runSlashCommand = \(viewKey: string, name: SlashCommandName\) =>/);
-  assert.match(slash, /if \(name === 'state'\) \{\s*pressStateContextDrawer\(viewKey\);\s*\} else \{\s*pressResetDrawer\(viewKey\);/);
+  assert.match(slash, /pressResetDrawer\(viewKey\);/);
   assert.equal(slash.includes('activeViewKey'), false, 'a command acts on the pane it was typed in');
 
   // The reset confirmation is reachable only from the actions row: opening it

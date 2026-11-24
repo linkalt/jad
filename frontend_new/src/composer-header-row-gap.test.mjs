@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
 // The composer's header row is one run of icons: the prompt-library toggle,
-// the toolbar actions (model picker, usage details, state context) and then
+// the toolbar actions (model picker, usage details) and then
 // the attach and preview buttons. It used to be two clusters — gap={4} outside,
 // gap={1} inside each — which left a 16px space between the last toolbar action
 // and the attach-image button that only made sense while those two buttons sat

@@ -26,7 +26,7 @@ import type {
   RootLibraryKind,
 } from './api';
 
-export type SlashCommandName = 'compact' | 'state' | 'reset' | 'plan';
+export type SlashCommandName = 'compact' | 'reset' | 'plan';
 
 export type SlashCommand = {
   name: SlashCommandName;
@@ -53,11 +53,6 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     name: 'compact',
     description: 'Compact the conversation history',
     keywords: ['shrink', 'summarise', 'summarize'],
-  },
-  {
-    name: 'state',
-    description: 'Write a state-context block',
-    keywords: ['context'],
   },
   {
     name: 'reset',

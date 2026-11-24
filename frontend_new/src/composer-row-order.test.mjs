@@ -55,7 +55,6 @@ test('the left cluster no longer carries either control', () => {
     'the compaction control is still in toolbarActions',
   );
   assert.match(toolbar, /label=\{isUsageOpenHere \? 'Hide usage details'/, 'the usage control stays');
-  assert.match(toolbar, /label="State context"/, 'the state-context control stays');
 });
 
 test('the composer header renders the slot in its right-aligned area, before the run inspector', () => {

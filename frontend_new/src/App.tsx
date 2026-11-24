@@ -8,11 +8,11 @@ import {colorVars, spacingVars} from '@astryxdesign/core/theme/tokens.stylex';
 import * as stylex from '@stylexjs/stylex';
 import {Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {type ActivityNotification, type NewActivityNotification, hasUnreadActivityError, isRunOutcomeUnknown, markActivityNotificationsRead, prependActivityNotification, runOutcomeUnknownNotification, unreadActivityNotificationCount} from './activity-notifications';
-import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, runStreamFailureTerminal, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault, writeSessionStateContext} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
+import {type RootLibraryAsset, type RunStreamReconnectState, type SessionPage, type SessionRunFailure, type SessionSnapshot, type WaitControlsState, type WebUiInteraction, type WebUiMessage, RunStartRejectedError, WaitRequestError, answerSessionRunInteraction, attachSessionRun, compactSession, extendSessionRunInteraction, fetchSession, fetchSessionHistory, fetchSessionMessage, fetchSessions, type ForkTarget, fetchServerInfo, fetchWorkspaces, type Workspace, forkSession, frontCompactSessionFromMessage, releaseSessionRunWait, resetSession, runStreamFailureTerminal, SettingsRequestError, steerSessionRun, stopSessionRun, streamSessionRun, updateSessionProfileModelDefault} from './api';import {type InteractionUiState, type MessageRecord, type RunInteractionState, type RunRetryState, type Session} from './app-types';
 import {withCurrentDelivery} from './message-annotations';
 import {createCoalescedRefresh} from './coalesced-refresh';
 import {type ColorScheme} from './color-scheme';
-import {FrontCompactionIcon, ResetChatIcon, StateContextIcon} from './components/AppIcons';
+import {FrontCompactionIcon, ResetChatIcon} from './components/AppIcons';
 import {CheckpointPanel} from './components/CheckpointPanel';
 import {type ComposerInsertActions} from './components/ComposerPane';
 import {DraftRequestDrawer} from './components/DraftRequestDrawer';
@@ -27,7 +27,6 @@ import {RunSettingsPanel} from './components/RunSettingsPanel';
 import {type QuoteAnchor, SelectionMenu} from './components/SelectionMenu';
 import {SessionNavigation} from './components/SessionNavigation';
 import {ProfileSearchPanel} from './components/ProfileSearchPanel';
-import {StateContextDrawer} from './components/StateContextDrawer';
 import {TokenRequestDialog} from './components/TokenRequestDialog';
 import {isActiveTranscriptUserMessage} from './components/TranscriptRow';
 import {ViewPane} from './components/ViewPane';
@@ -206,7 +205,6 @@ type PaneCommandKind =
   | 'profile'
   | 'model'
   | 'usage'
-  | 'stateContext'
   | 'conversationActions'
   | 'compact';
 
@@ -480,7 +478,6 @@ function App({
   const [usageDrawers, setUsageDrawers] = useState<PaneDrawerSet>(NO_PANE_DRAWERS);
   const [modelDrawers, setModelDrawers] = useState<PaneDrawerSet>(NO_PANE_DRAWERS);
   const [profileDrawers, setProfileDrawers] = useState<PaneDrawerSet>(NO_PANE_DRAWERS);
-  const [stateContextDrawers, setStateContextDrawers] = useState<PaneDrawerSet>(NO_PANE_DRAWERS);
   const [actionsDrawers, setActionsDrawers] = useState<PaneDrawerSet>(NO_PANE_DRAWERS);
   const [resetDrawers, setResetDrawers] = useState<PaneDrawerSet>(NO_PANE_DRAWERS);
   /** Closes every drawer one pane opened, leaving the other panes' drawers alone. */
@@ -488,7 +485,6 @@ function App({
     setUsageDrawers(current => closePaneDrawer(current, viewKey));
     setModelDrawers(current => closePaneDrawer(current, viewKey));
     setProfileDrawers(current => closePaneDrawer(current, viewKey));
-    setStateContextDrawers(current => closePaneDrawer(current, viewKey));
     setActionsDrawers(current => closePaneDrawer(current, viewKey));
     setResetDrawers(current => closePaneDrawer(current, viewKey));
   }, []);
@@ -512,17 +508,6 @@ function App({
     setFrontCompactionTarget(null);
     setFrontCompactionError(null);
   }, [closePaneDrawersFor]);
-  /**
-   * The state-context trigger: shows its drawer, or collapses it on a second
-   * press. Either way this pane's other drawers close, and no other pane's do.
-   */
-  const pressStateContextDrawer = (viewKey: string): void => {
-    const shouldOpen = paneDrawerPressOpens(stateContextDrawers, viewKey);
-    closeDestructiveDrawersFor(viewKey);
-    if (shouldOpen) {
-      setStateContextDrawers(current => openPaneDrawer(current, viewKey));
-    }
-  };
   /**
    * The reset trigger: shows the confirmation, or collapses it on a second press.
    * It is reached from the actions row and from `/reset`.
@@ -1937,32 +1922,6 @@ function App({
     frontCompactingViewKey,
     updateViewSessionRecord,
   ]);
-
-  /** Writes a state-context block for one pane's profile. */
-  const requestStateContext = useCallback(
-    async (prompt: string, preview: boolean, target: PaneActionTarget) => {
-      const sessionRef = target.sessionRef;
-      if (!sessionRef) {
-        throw new Error('no live session is selected');
-      }
-      const result = await writeSessionStateContext(
-        sessionRef,
-        {prompt, preview},
-        target.profile,
-      );
-      if (!preview && result.written) {
-        recordNotification({
-          sessionId: sessionRefOfViewKey(target.viewKey),
-          sessionTitle: target.title,
-          kind: 'info',
-          title: 'State context written',
-          message: `A ${result.bytes ?? 0}-byte block will be sent with the next request.`,
-        });
-      }
-      return result;
-    },
-    [recordNotification],
-  );
 
   /**
    * Clears one pane's conversation.
@@ -3818,11 +3777,7 @@ function App({
       }
       return;
     }
-    if (name === 'state') {
-      pressStateContextDrawer(viewKey);
-    } else {
-      pressResetDrawer(viewKey);
-    }
+    pressResetDrawer(viewKey);
   };
   const reportSlashError = (viewKey: string, message: string) => {
     const pane = paneView(viewKey);
@@ -3870,7 +3825,7 @@ function App({
     return <DraftRequestDrawer {...shared} />;
   };
   /**
-   * The drawers a pane's destructive controls open: state context, the two
+   * The drawers a pane's destructive controls open: the two
    * conversation actions, the reset confirmation and the delete-run workflow.
    *
    * Each is built from its own pane and gated on that pane's view key, so a
@@ -3931,22 +3886,7 @@ function App({
       resettingViewKey !== null ||
       frontCompactingViewKey !== null;
     return (
-        hasPaneDrawer(stateContextDrawers, pane.viewKey) ? (
-          <StateContextDrawer
-            isDisabled={isDestructiveDisabled}
-            previewMaxHeightPx={appConfig.state_context_preview_max_height_px}
-            onPreview={prompt => requestStateContext(prompt, true, target)}
-            onWrite={prompt => requestStateContext(prompt, false, target)}
-            onClose={() => setStateContextDrawers(current => closePaneDrawer(current, pane.viewKey))}
-            onLateError={message => recordNotification({
-              sessionId: sessionRefOfViewKey(pane.viewKey),
-              sessionTitle: pane.label,
-              kind: 'error',
-              title: 'State context failed',
-              message,
-            })}
-          />
-        ) : hasPaneDrawer(actionsDrawers, pane.viewKey) ? (
+        hasPaneDrawer(actionsDrawers, pane.viewKey) ? (
           <ChatComposerDrawer>
             <VStack gap={1} width="100%">
               <Text type="supporting" color="secondary">
@@ -4263,9 +4203,6 @@ function App({
         setProfileDrawers(current => closePaneDrawer(current, viewKey));
         setUsageDrawers(current => togglePaneDrawer(current, viewKey));
         return;
-      case 'stateContext':
-        pressStateContextDrawer(viewKey);
-        return;
       case 'conversationActions':
         pressConversationActionsDrawer(viewKey);
         return;
@@ -4340,17 +4277,10 @@ function App({
     }
     const options = pane.session === undefined ? [] : modelOptionsForSession(pane.session);
     const choice = pane.modelChoice;
-    const isBlocked =
-      pane.isRunning ||
-      isCompactionInProgress ||
-      isModelDefaultUpdating ||
-      resettingViewKey !== null ||
-      frontCompactingViewKey !== null;
     // Each icon shows its own pane's drawer, whatever pane holds focus.
     const isProfileOpenHere = hasPaneDrawer(profileDrawers, pane.viewKey);
     const isModelOpenHere = hasPaneDrawer(modelDrawers, pane.viewKey);
     const isUsageOpenHere = hasPaneDrawer(usageDrawers, pane.viewKey);
-    const isStateContextOpenHere = hasPaneDrawer(stateContextDrawers, pane.viewKey);
     return (
         <HStack align="center" gap={1}>
           {hasProfileToSwitchTo(profileDrawerRows, pane.viewKey) ? (
@@ -4390,17 +4320,6 @@ function App({
             size="sm"
             onClick={() => requestPaneCommand(pane.viewKey, 'usage')}
           />
-          {pane.isLive && pane.sessionRef !== undefined && (
-            <IconButton
-              label="State context"
-              tooltip="Write a state-context block with your own prompt"
-              icon={<Icon icon={StateContextIcon} size="sm" />}
-              variant={isStateContextOpenHere ? 'secondary' : 'ghost'}
-              size="sm"
-              isDisabled={isBlocked}
-              onClick={() => requestPaneCommand(pane.viewKey, 'stateContext')}
-            />
-          )}
         </HStack>
       );
   };

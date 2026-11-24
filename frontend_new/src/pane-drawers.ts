@@ -39,7 +39,7 @@ export function togglePaneDrawer(keys: PaneDrawerSet, viewKey: string): PaneDraw
 /**
  * Whether pressing a pane's exclusive trigger opens its drawer.
  *
- * The state-context and conversation-actions triggers clear their pane's other
+ * The conversation-actions and reset triggers clear their pane's other
  * drawers before showing their own, so the decision has to be taken from the set
  * as it stood *before* that clear. Reading `togglePaneDrawer` afterwards would
  * always answer "open" — the clear had already removed the key — and a second

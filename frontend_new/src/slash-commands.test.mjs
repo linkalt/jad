@@ -34,7 +34,6 @@ test('a name becomes a typeable slug, and a name with no letters still gets one'
 test('commands come first, then prompts, templates and skills, each prefixed by its kind', () => {
   assert.deepEqual(ids(slashEntries(SLASH_COMMANDS, CATALOG).map(entry => entry.item)), [
     'compact',
-    'state',
     'reset',
     'plan',
     'prompt:software-engineering',
@@ -94,7 +93,7 @@ test('the first search loads the library, and a bare search lists everything in 
       return CATALOG;
     },
   });
-  assert.equal(ids(await menu.search('')).length, 8);
+  assert.equal(ids(await menu.search('')).length, 7);
   assert.deepEqual(ids(await menu.search('skill:')), ['skill:review']);
   assert.equal(loads, 1, 'typing filters the loaded catalog');
 });
@@ -122,10 +121,10 @@ test('a catalog older than refreshMs is fetched again, so a new prompt appears',
       return catalog;
     },
   });
-  assert.equal(ids(await menu.search('')).length, 8);
+  assert.equal(ids(await menu.search('')).length, 7);
   catalog = {...CATALOG, prompts: [...CATALOG.prompts, summary('prompt', 'p3', 'Fresh')]};
   clock = 999;
-  assert.equal(ids(await menu.search('')).length, 8);
+  assert.equal(ids(await menu.search('')).length, 7);
   clock = 1000;
   assert.ok(ids(await menu.search('')).includes('prompt:fresh'));
   assert.equal(loads, 2);
@@ -139,10 +138,10 @@ test('a failing library load leaves the built-in commands usable and is retried'
       return CATALOG;
     },
   });
-  assert.deepEqual(ids(await menu.search('')), ['compact', 'state', 'reset', 'plan']);
+  assert.deepEqual(ids(await menu.search('')), ['compact', 'reset', 'plan']);
   assert.deepEqual(ids(await menu.search('res')), ['reset']);
   offline = false;
-  assert.equal(ids(await menu.search('')).length, 8);
+  assert.equal(ids(await menu.search('')).length, 7);
 });
 
 test('the source answers a promise, so Astryx takes its async path and waits for the load', () => {
@@ -181,11 +180,11 @@ test('the library and the MCP prompts load side by side, and either may fail alo
       return MCP_PROMPTS;
     },
   });
-  assert.equal(ids(await menu.search('')).length, 8, 'the library is listed while MCP fails');
+  assert.equal(ids(await menu.search('')).length, 7, 'the library is listed while MCP fails');
   mcpOffline = false;
-  assert.equal(ids(await menu.search('')).length, 11, 'a failed load is retried next search');
+  assert.equal(ids(await menu.search('')).length, 10, 'a failed load is retried next search');
   assert.equal(mcpLoads, 2);
-  assert.equal(ids(await menu.search('')).length, 11);
+  assert.equal(ids(await menu.search('')).length, 10);
   assert.equal(mcpLoads, 2, 'a full load answers until refreshMs');
 });
 
@@ -196,7 +195,7 @@ test('a failing library still shows the MCP prompts', async () => {
     },
     loadMCPPrompts: async () => MCP_PROMPTS,
   });
-  assert.deepEqual(ids(await menu.search('')), ['compact', 'state', 'reset', 'plan', 'mcp:gh:review-pr', 'mcp:gh:review-pr-2', 'mcp:docs:standup']);
+  assert.deepEqual(ids(await menu.search('')), ['compact', 'reset', 'plan', 'mcp:gh:review-pr', 'mcp:gh:review-pr-2', 'mcp:docs:standup']);
 });
 
 test('an MCP prompt is ready when its required arguments have text; empty optional ones are left out', () => {
@@ -209,8 +208,8 @@ test('an MCP prompt is ready when its required arguments have text; empty option
 });
 
 test('/plan is listed only while the composer has plan mode', () => {
-  assert.deepEqual(builtInSlashCommands(true).map(command => command.name), ['compact', 'state', 'reset', 'plan']);
-  assert.deepEqual(builtInSlashCommands(false).map(command => command.name), ['compact', 'state', 'reset']);
+  assert.deepEqual(builtInSlashCommands(true).map(command => command.name), ['compact', 'reset', 'plan']);
+  assert.deepEqual(builtInSlashCommands(false).map(command => command.name), ['compact', 'reset']);
   const entries = slashEntries(builtInSlashCommands(true), CATALOG);
   assert.deepEqual(ids(rankSlashEntries(entries, 'read-only', 50)), ['plan']);
   // A library item named Plan does not take the command's word.
@@ -295,7 +294,7 @@ test('a source that stays down is tried again alone: the others keep their own r
 
 test('a library that could not list its commands shows why where the commands would be', () => {
   const entries = slashEntries(SLASH_COMMANDS, {...CATALOG, commands: [], commandsError: 'folder is a file'}).map(entry => entry.item);
-  assert.deepEqual(ids(entries).slice(0, 6), ['compact', 'state', 'reset', 'plan', 'commands-unavailable', 'prompt:software-engineering']);
+  assert.deepEqual(ids(entries).slice(0, 5), ['compact', 'reset', 'plan', 'commands-unavailable', 'prompt:software-engineering']);
   const notice = entries.find(item => item.id === 'commands-unavailable');
   assert.deepEqual(notice.auxiliaryData, {type: 'notice', message: 'Custom commands are unavailable: folder is a file'});
   assert.equal(ids(slashEntries(SLASH_COMMANDS, {...CATALOG, commands: []}).map(entry => entry.item)).includes('commands-unavailable'), false);
@@ -327,7 +326,7 @@ test('a failed source is tried again retryMs after it failed, not on every keyst
   assert.equal(libraryLoads, 1, 'no keystroke before retryMs fetches the failed library again');
   clock = 500;
   offline = false;
-  assert.equal(ids(await menu.search('')).length, 11, 'the library is tried again after retryMs and listed');
+  assert.equal(ids(await menu.search('')).length, 10, 'the library is tried again after retryMs and listed');
   assert.equal(libraryLoads, 2);
   clock = 1499;
   await menu.search('a');

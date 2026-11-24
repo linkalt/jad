@@ -18,22 +18,6 @@ export function ResetChatIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function StateContextIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="M5 6h14M5 12h14M5 18h8" />
-    </svg>
-  );
-}
-
 export function FrontCompactionIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg

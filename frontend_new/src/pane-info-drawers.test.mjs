@@ -22,7 +22,6 @@ test('every drawer is a set of the views showing it', () => {
     ['model', 'modelDrawers'],
     ['profile', 'profileDrawers'],
     ['usage', 'usageDrawers'],
-    ['state context', 'stateContextDrawers'],
     ['conversation actions', 'actionsDrawers'],
     ['reset', 'resetDrawers'],
   ]) {
@@ -35,7 +34,6 @@ test('every drawer is a set of the views showing it', () => {
   for (const gone of [
     'isModelDrawerOpen',
     'isUsageDrawerCollapsed',
-    'stateContextViewKey',
     'composerActionsViewKey',
     'resetDrawerViewKey',
     'pendingPaneCommand',
@@ -62,7 +60,6 @@ test('the destructive drawers are built from their own pane too', () => {
   assert.ok(commandOpen > -1, 'App.tsx must build a per-pane command drawer');
   const block = app.slice(commandOpen, infoOpen);
   for (const gate of [
-    'hasPaneDrawer(stateContextDrawers, pane.viewKey)',
     'hasPaneDrawer(actionsDrawers, pane.viewKey)',
     'hasPaneDrawer(resetDrawers, pane.viewKey)',
     'frontCompactionInfoViewKey === pane.viewKey',
@@ -103,7 +100,6 @@ test('a pane command carries the view it belongs to and runs at once', () => {
   assert.match(run, /setUsageDrawers\(current => togglePaneDrawer\(current, viewKey\)\)/);
   // The exclusive drawers clear their pane first, so they decide before the
   // clear and collapse on a second press (see pane-drawer-collapse.test.mjs).
-  assert.match(run, /case 'stateContext':\s*pressStateContextDrawer\(viewKey\);/);
   assert.match(run, /case 'conversationActions':\s*pressConversationActionsDrawer\(viewKey\);/);
   assert.match(run, /compactSessionFor\(actionTargetOf\(pane, pane\.session\)\)/, 'compaction takes its own target');
 
@@ -116,7 +112,6 @@ test('the toolbar and the actions trigger reflect their own pane', () => {
   assert.match(toolbar, /const isProfileOpenHere = hasPaneDrawer\(profileDrawers, pane\.viewKey\);/, 'its own drawer');
   assert.match(toolbar, /const isModelOpenHere = hasPaneDrawer\(modelDrawers, pane\.viewKey\);/, 'no focus gating');
   assert.match(toolbar, /const isUsageOpenHere = hasPaneDrawer\(usageDrawers, pane\.viewKey\);/);
-  assert.match(toolbar, /const isStateContextOpenHere = hasPaneDrawer\(stateContextDrawers, pane\.viewKey\);/);
 
   const header = app.slice(headerActionsOpen, toolbarOpen);
   assert.match(

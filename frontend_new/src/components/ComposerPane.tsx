@@ -167,7 +167,7 @@ type ComposerPaneProps = {
   /** Reports a `/` library item that could not be loaded. */
   onSlashError?: (message: string) => void;
   drawer?: ReactNode;
-  /** Content actions (model, usage, state context), placed at the start of the header row. */
+  /** Content actions (model, usage), placed at the start of the header row. */
   toolbarActions?: ReactNode;
   /**
    * Row controls placed with the run inspector at the end of the header row, where
