@@ -167,7 +167,6 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 		MaxListBytes: 10_000, MaxScanRecords: 20, MaxScanBytes: 50_000,
 		MaxFilterFields: 4, MaxFilterDepth: 4, MaxJSONDepth: 8, MaxQueryBytes: 1024,
 		MaxCursors: 8, CursorTTLMS: 60_000, MaxCursorBytes: 10_000,
-		StateContext: []sessionfs.NativeRecordsStateContextSelector{},
 	}
 	tool, err := native.NewRecordsTool(settings, native.NewRecordsStore(root))
 	if err != nil {

@@ -658,7 +658,7 @@ func listTaskDocument(document *taskDocument, filter TaskListFilter) TaskListRes
 // another process that shares the directory cannot load or write in between. A read
 // while tasks.json does not exist yet takes no lock file: there is nothing to protect
 // (a writer publishes the file by an atomic rename) and a read must not create the
-// directory or the lock file, which statecontext reads on every run would otherwise do.
+// directory or the lock file, which a read on every run would otherwise do.
 func (s *TaskStore) locked(read bool, operation func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -837,8 +837,3 @@ func containsString(values []string, value string) bool {
 }
 
 func taskTimestamp() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
-
-// TaskStateSource is the smallest interface needed to collect task state.
-type TaskStateSource interface {
-	List(TaskListFilter) (TaskListResult, error)
-}

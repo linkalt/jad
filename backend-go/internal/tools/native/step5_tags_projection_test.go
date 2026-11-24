@@ -1,7 +1,6 @@
 package native
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,82 +9,8 @@ import (
 	"time"
 
 	"jad/backend-go/internal/asyncmgr"
-	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
-
-func TestSubagentStateContextTags(t *testing.T) {
-	release := make(chan struct{})
-	defer close(release)
-	f := newSubagentAsyncFixture(t, asyncmgr.DefaultConfig(), localTagsSettings(agentNamed("explore")), blockedLauncher(release, nil))
-	tagged := runIDOf(t, f.start(t, "s1", map[string]any{"task": "go", "tags": []any{"alpha", "b c"}, "wait_ms": int64(0)}))
-	plain := runIDOf(t, f.start(t, "s1", map[string]any{"task": "plain", "wait_ms": int64(0)}))
-	section, err := CollectSubagentStateContext(f.manager, "s1", sessionfs.NativeSubagentStateContextSettings{States: []string{"queued", "running"}, Limit: 5})
-	if err != nil || len(section.Items) != 2 {
-		t.Fatalf("section = %+v %v", section, err)
-	}
-	for _, item := range section.Items {
-		raw, _ := json.Marshal(item)
-		switch item.ID {
-		case tagged:
-			if strings.Join(item.Tags, ",") != "alpha,b c" || !strings.Contains(string(raw), `"tags":["alpha","b c"]`) {
-				t.Fatalf("tagged item = %s", raw)
-			}
-			item.Tags[0] = "changed"
-		case plain:
-			if item.Tags != nil || strings.Contains(string(raw), "tags") {
-				t.Fatalf("untagged item = %s", raw)
-			}
-		}
-	}
-	if got := f.manager.byID(tagged).view().tags[0]; got != "alpha" {
-		t.Fatalf("state-context copy aliases run tags: %q", got)
-	}
-}
-
-func TestAsyncStateContextTagsAndCut(t *testing.T) {
-	config := asyncmgr.DefaultConfig()
-	config.ResponseMaxBytes = config.SummaryMaxBytes + asyncmgr.EntryOverheadBytes
-	settings := localTagsSettings(agentNamed("explore"))
-	settings.MaxTagChars = 200
-	release := make(chan struct{})
-	defer close(release)
-	f := newSubagentAsyncFixture(t, config, settings, blockedLauncher(release, nil))
-	small := runIDOf(t, f.start(t, "s1", map[string]any{"task": "small", "tags": []any{"x"}, "wait_ms": int64(0)}))
-	plain := runIDOf(t, f.start(t, "s1", map[string]any{"task": "plain", "wait_ms": int64(0)}))
-	big := runIDOf(t, f.start(t, "s1", map[string]any{"task": "big", "wait_ms": int64(0), "tags": []any{"a" + strings.Repeat("\x00", 199), "b" + strings.Repeat("\x00", 199), "c" + strings.Repeat("\x00", 199)}}))
-	section, err := CollectAsyncStateContext(f.host.Manager(), "s1")
-	if err != nil || len(section.Items) != 3 {
-		t.Fatalf("section = %+v %v", section, err)
-	}
-	for _, item := range section.Items {
-		raw, _ := json.Marshal(item)
-		switch item.ID {
-		case small:
-			if len(item.Tags) != 1 || item.Cut || !strings.Contains(string(raw), `"tags":["x"]`) || strings.Contains(string(raw), "cut") {
-				t.Fatalf("small = %s", raw)
-			}
-			item.Tags[0] = "changed"
-		case plain:
-			if strings.Contains(string(raw), "tags") || strings.Contains(string(raw), "cut") {
-				t.Fatalf("plain = %s", raw)
-			}
-		case big:
-			if len(item.Tags) != 0 || !item.Cut || !strings.Contains(string(raw), `"cut":true`) || strings.Contains(string(raw), "tags") {
-				t.Fatalf("big = %s", raw)
-			}
-		}
-	}
-	list, err := f.host.Manager().List(asyncmgr.ListQuery{Owner: "s1", State: "active"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range list.Items {
-		if item.ID == small && item.Tags[0] != "x" {
-			t.Fatal("state-context copy aliases manager tags")
-		}
-	}
-}
 
 func setManifestTags(t *testing.T, f *runsFixture, id string, tags []string) {
 	t.Helper()

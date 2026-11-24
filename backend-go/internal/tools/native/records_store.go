@@ -129,10 +129,6 @@ type recordsStoredCursor struct {
 	// Query is only read, to refuse a cursor of the removed records search; never written.
 	Query string `json:"query,omitempty"`
 }
-type recordsListOptions struct {
-	CreateCursor bool
-	ExcludeAny   []map[string]any
-}
 
 // RecordsStore stores one JSON file per record beneath a configured root.
 // Resolver-owned PathLocks serialize operations across catalogs sharing a root.
@@ -351,7 +347,7 @@ func (s *RecordsStore) updateValue(recordType, ref, ifMatch string, value *recor
 
 // List returns a bounded page, preserving TypeScript cursor and ordering rules.
 func (s *RecordsStore) List(recordType string, requestedFilter map[string]any, limit int64, requestedOrder, token any, policy sessionfs.NativeRecordsSettings) (RecordsListResult, error) {
-	return s.list(recordType, requestedFilter, limit, requestedOrder, token, policy, recordsListOptions{CreateCursor: true})
+	return s.list(recordType, requestedFilter, limit, requestedOrder, token, policy)
 }
 
 // Delete removes one record. With ifMatch set, the record must still have that ETag.
@@ -411,7 +407,7 @@ func (s *RecordsStore) delete(recordType, ref, ifMatch string, policy sessionfs.
 	return item, err
 }
 
-func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, limit int64, requestedOrder, token any, policy sessionfs.NativeRecordsSettings, options recordsListOptions) (RecordsListResult, error) {
+func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, limit int64, requestedOrder, token any, policy sessionfs.NativeRecordsSettings) (RecordsListResult, error) {
 	var result RecordsListResult
 	err := s.withLock(func() error {
 		if err := s.checkType(recordType, policy); err != nil {
@@ -440,12 +436,11 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 				filter = map[string]any{}
 			}
 		}
-		excludeAny := options.ExcludeAny
-		if excludeAny == nil && stored != nil {
+		// The exclusions of a typed cursor are not an input of the list; a stored cursor that
+		// carries them keeps them while it continues.
+		excludeAny := []map[string]any{}
+		if stored != nil && stored.ExcludeAny != nil {
 			excludeAny = stored.ExcludeAny
-		}
-		if excludeAny == nil {
-			excludeAny = []map[string]any{}
 		}
 		if int64(len(excludeAny)) > policy.MaxFilterFields {
 			return &RecordsStoreError{Message: "records filter exceeds configured limits (exclude_any)"}
@@ -524,7 +519,7 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		}
 		items, warnings, position, stopped := scan.items, scan.warnings, scan.position, scan.stopped
 		nextCursor := ""
-		if stopped && position != "" && options.CreateCursor {
+		if stopped && position != "" {
 			nextCursor, err = s.createCursor(recordType, order, filter, excludeAny, fp, position, policy)
 			if err != nil {
 				return err

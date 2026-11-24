@@ -216,18 +216,6 @@ func TestSubagentRestoredRunsKeepTheirOwner(t *testing.T) {
 	}
 }
 
-func TestSubagentRestoredRunsAreListedAndCountedByTheStateContext(t *testing.T) {
-	root := t.TempDir()
-	first, firstManager := persistedCatalog(t, root, &fakeLauncher{}, 10)
-	id := startedRunID(t, first, firstManager, "", `{"task":"find it"}`)
-
-	_, second := persistedCatalog(t, root, &fakeLauncher{}, 10)
-	views := second.list("")
-	if len(views) != 1 || views[0].id != id || views[0].state != subagentRunDone {
-		t.Fatalf("restored views = %+v", views)
-	}
-}
-
 func TestSubagentKeepFinishedAlsoPrunesTheManifests(t *testing.T) {
 	root := t.TempDir()
 	first, firstManager := persistedCatalog(t, root, &fakeLauncher{}, 2)

@@ -305,47 +305,6 @@ func TestWatchSessionAsyncReportsCountsAndBoundedIDsOfOneSession(t *testing.T) {
 	}
 }
 
-func TestSessionAsyncStateContextListsPendingHandlesAndCountsTheRest(t *testing.T) {
-	f := newLayoutFixture(t)
-	p := newProcessHandleFixture(t, f, "notice-processes")
-	owner := p.key(t)
-	for i := 0; i < 3; i++ {
-		p.start(t, owner, "sleep 60")
-	}
-	other := p.start(t, "another|session", "sleep 60")
-	defer p.stop(other)
-
-	section, err := native.CollectAsyncStateContext(p.host.Manager(), owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if section.Active != 3 || len(section.Items) != 3 || section.HasMore {
-		t.Fatalf("section = %+v", section)
-	}
-	for _, item := range section.Items {
-		if item.Kind != "exec" || item.State == "" || item.ID == other.id {
-			t.Fatalf("item = %+v", item)
-		}
-	}
-	encoded, _ := json.Marshal(section)
-	if strings.Contains(string(encoded), "summary") || strings.Contains(string(encoded), "exit_code") {
-		t.Fatalf("the notice carries a summary or a result: %s", encoded)
-	}
-
-	for section.StateContextItemCount() > 0 {
-		before := section.StateContextItemCount()
-		if !section.TrimStateContextItem() || section.StateContextItemCount() != before-1 {
-			t.Fatal("trimming does not drop one item at a time")
-		}
-	}
-	if section.OmittedBySnapshot != 3 || section.TrimStateContextItem() {
-		t.Fatalf("after trimming: %+v", section)
-	}
-	if _, err := native.CollectAsyncStateContext(nil, owner); err == nil {
-		t.Fatal("a missing manager must be an error, not an empty notice")
-	}
-}
-
 // Several storages feed one run stream: the id list is newest first across managers and the
 // cap is the smallest sse_max_ids, whatever order the managers are visited in.
 func TestWatchSessionAsyncMergesManagersNewestFirstWithTheSmallestCap(t *testing.T) {

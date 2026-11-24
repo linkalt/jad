@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
 
@@ -141,90 +140,6 @@ func TestSubagentCancelOwnerReachesAQueuedRun(t *testing.T) {
 	eventually(t, "the queued run to end as stopped", func() bool {
 		return strings.Contains(asyncCallAs(t, catalog, "alpha", `{"action":"status","id":"`+queued+`"}`), "stopped")
 	})
-}
-
-func stateContextSettings(states ...string) sessionfs.NativeSubagentStateContextSettings {
-	return sessionfs.NativeSubagentStateContextSettings{States: states, Limit: 20}
-}
-
-func TestSubagentStateContextListsOnlyTheSessionsRunsInTheAllowedStates(t *testing.T) {
-	release := make(chan struct{})
-	first, _, manager := sharedManagerCatalogs(t, blockedLauncher(release, nil))
-
-	running := runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"still going","wait_ms":5}`))
-	subagentCallAs(t, first, "beta", `{"task":"belongs to beta","wait_ms":5}`)
-	close(release)
-	// Both are done now.
-	eventually(t, "the running run to finish", func() bool {
-		return strings.Contains(asyncCallAs(t, first, "alpha", `{"action":"status","id":"`+running+`"}`), "late answer")
-	})
-
-	section, err := CollectSubagentStateContext(manager, "alpha", stateContextSettings("done"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(section.Items) != 1 || section.Items[0].ID != running || section.Items[0].State != "done" || section.Items[0].Agent != "explore" {
-		t.Fatalf("items = %#v; want only alpha's done run %s", section.Items, running)
-	}
-	item := section.Items[0]
-	if item.Task != "still going" || item.Rounds != 4 || item.Tokens != 900 || item.StartedAt == "" || item.EndedAt == "" {
-		t.Errorf("item = %#v", item)
-	}
-	encoded, _ := json.Marshal(section)
-	if strings.Contains(string(encoded), "late answer") {
-		t.Errorf("the answer was copied into the snapshot: %s", encoded)
-	}
-	none, err := CollectSubagentStateContext(manager, "alpha", stateContextSettings("running", "queued"))
-	if err != nil || len(none.Items) != 0 || none.HasMore {
-		t.Fatalf("running states = %#v, err %v; want none", none, err)
-	}
-}
-
-func TestSubagentStateContextSortsNewestFirstAndLimits(t *testing.T) {
-	release := make(chan struct{})
-	defer close(release)
-	first, _, manager := sharedManagerCatalogs(t, blockedLauncher(release, nil))
-	manager.now = newSteppedClock().now
-	var ids []string
-	for _, task := range []string{"one", "two", "three"} {
-		ids = append(ids, runIDOf(t, subagentCallAs(t, first, "alpha", `{"task":"`+task+`","wait_ms":2}`)))
-	}
-	// Max concurrent is 2, so the third is queued; both states are listed.
-	settings := sessionfs.NativeSubagentStateContextSettings{States: []string{"queued", "running"}, Limit: 2}
-	section, err := CollectSubagentStateContext(manager, "alpha", settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(section.Items) != 2 || section.Items[0].ID != ids[2] || section.Items[1].ID != ids[1] || !section.HasMore {
-		t.Fatalf("items = %#v, has_more = %v; want %s then %s, more", section.Items, section.HasMore, ids[2], ids[1])
-	}
-	if section.Items[0].State != "queued" || section.Items[1].State != "running" {
-		t.Errorf("states = %s, %s", section.Items[0].State, section.Items[1].State)
-	}
-}
-
-func TestSubagentStateContextTrimsItsOldestItemFirst(t *testing.T) {
-	section := &SubagentStateContext{Items: []SubagentStateContextItem{{ID: "sub_new"}, {ID: "sub_old"}}}
-	if section.StateContextItemCount() != 2 {
-		t.Fatalf("count = %d", section.StateContextItemCount())
-	}
-	if !section.TrimStateContextItem() || len(section.Items) != 1 || section.Items[0].ID != "sub_new" || section.OmittedBySnapshot != 1 {
-		t.Fatalf("after trim: %#v", section)
-	}
-	section.TrimStateContextItem()
-	if section.TrimStateContextItem() {
-		t.Error("trimming an empty section reported progress")
-	}
-	var empty *SubagentStateContext
-	if empty.StateContextItemCount() != 0 || empty.TrimStateContextItem() {
-		t.Error("a nil section is not empty")
-	}
-}
-
-func TestSubagentStateContextNeedsAManager(t *testing.T) {
-	if _, err := CollectSubagentStateContext(nil, "alpha", stateContextSettings("running")); err == nil {
-		t.Fatal("a missing manager was accepted")
-	}
 }
 
 // A run that ends because an earlier cancel in the same CancelOwner call reached it is still

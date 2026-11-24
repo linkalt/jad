@@ -1390,22 +1390,6 @@ func stopRuns(runs []*subagentRun, reason string) int {
 	return len(runs)
 }
 
-// list returns the retained runs of one session, newest first.
-func (m *SubagentManager) list(owner string) []subagentRunView {
-	runs := m.ownedRuns(owner)
-	views := make([]subagentRunView, 0, len(runs))
-	for _, run := range runs {
-		views = append(views, run.view())
-	}
-	sort.Slice(views, func(i, j int) bool {
-		if !views[i].startedAt.Equal(views[j].startedAt) {
-			return views[i].startedAt.After(views[j].startedAt)
-		}
-		return views[i].id < views[j].id
-	})
-	return views
-}
-
 // Close stops every run and waits up to closeGrace for the children to return. A child
 // still going after that is logged and left behind. Starting a run after Close fails.
 func (m *SubagentManager) Close() error {

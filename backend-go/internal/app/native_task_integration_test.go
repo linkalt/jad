@@ -25,7 +25,6 @@ func TestHTTPRunExecutesNativeTaskAndPersistsOutputAcrossProviderRounds(t *testi
 		MaxTasks: 20, ListLimit: 10, MaxListLimit: 20, MaxTitleChars: 100,
 		MaxTags: 4, MaxTagChars: 20,
 		MaxStorageBytes: 10_000, MaxListBytes: 1_000, StorageDir: taskStorage,
-		StateContext: sessionfs.NativeTaskStateContextSettings{Statuses: []string{"in-progress", "done"}, Limit: 25},
 	}
 	taskTool, err := native.NewTaskTool(taskSettings, native.NewTaskStore(taskStorage))
 	if err != nil {

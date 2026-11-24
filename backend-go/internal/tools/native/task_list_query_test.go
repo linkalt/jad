@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"jad/backend-go/internal/sessionfs"
 )
 
 func TestNativeTaskListOffsetTotalAndNextOffset(t *testing.T) {
@@ -248,35 +246,5 @@ func TestTaskStoreReadOfMissingDirectoryCreatesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(directory); !os.IsNotExist(err) {
 		t.Fatalf("a read created the storage directory: %v", err)
-	}
-}
-
-func TestTaskStateContextItemsModeOutputIsUnchanged(t *testing.T) {
-	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
-	store := NewTaskStore(settings.StorageDir)
-	if err := os.MkdirAll(settings.StorageDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	document := `{"schema_version":1,"next_id":5,"tasks":[` +
-		`{"id":"T-001","title":"not listed","status":"todo","priority":"urgent","tags":[],"documents":[],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z"},` +
-		`{"id":"T-002","title":"first","status":"in-progress","priority":"high","tags":["x"],"documents":["d.md"],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-02T00:00:00.000Z"},` +
-		`{"id":"T-003","title":"finished","status":"done","priority":"normal","tags":[],"documents":[],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-03T00:00:00.000Z"},` +
-		`{"id":"T-004","title":"second","status":"in-progress","priority":"normal","tags":[],"documents":[],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-04T00:00:00.000Z"}]}`
-	if err := os.WriteFile(filepath.Join(settings.StorageDir, taskStorageFileName), []byte(document), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state, err := CollectTaskStateContext(store, sessionfs.NativeTaskStateContextSettings{Statuses: []string{"in-progress", "done"}, Limit: 2})
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"items":[` +
-		`{"id":"T-004","title":"second","status":"in-progress","priority":"normal","tags":[],"updated_at":"2026-01-04T00:00:00.000Z"},` +
-		`{"id":"T-003","title":"finished","status":"done","priority":"normal","tags":[],"updated_at":"2026-01-03T00:00:00.000Z"}],"has_more":true}`
-	if string(encoded) != want {
-		t.Fatalf("items-mode statecontext changed:\n got: %s\nwant: %s", encoded, want)
 	}
 }

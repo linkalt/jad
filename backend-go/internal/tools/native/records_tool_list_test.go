@@ -424,12 +424,17 @@ func TestListPatternsContinuesOldUnfilteredTypedCursorsOnly(t *testing.T) {
 		_, err = store.List("page", nil, 1, nil, token, settings)
 		requireCursorInvalid(t, "typed list of a search cursor with the "+label, err)
 	}
-	excluding, err := store.list("page", nil, 1, "newest", nil, settings, recordsListOptions{CreateCursor: true, ExcludeAny: []map[string]any{{"n": 99}}})
-	if err != nil || excluding.NextCursor == "" {
-		t.Fatalf("excluding page = %+v, %v", excluding, err)
+	exclusions := []map[string]any{{"n": 99}}
+	exclusionFingerprint, err := recordsFilterFingerprint(map[string]any{}, exclusions)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = store.ListPatterns("page", nil, 1, nil, excluding.NextCursor, settings)
+	excluding := writeRawCursor(t, root, recordsStoredCursor{V: 1, Type: "page", Order: "newest", Filter: map[string]any{}, ExcludeAny: exclusions, FilterFingerprint: exclusionFingerprint, Last: created[2]})
+	_, err = store.ListPatterns("page", nil, 1, nil, excluding, settings)
 	requireCursorInvalid(t, "exclusion cursor", err)
+	if continued, err := store.List("page", nil, 1, nil, excluding, settings); err != nil || len(continued.Items) != 1 || continued.NextCursor == "" {
+		t.Fatalf("typed list of an exclusion cursor = %+v, %v; want it to continue", continued, err)
+	}
 	// Inline (legacy) cursors: unfiltered typed continue, and the v1 exact hit is included.
 	empty, err := recordsFilterFingerprint(map[string]any{}, nil)
 	if err != nil {

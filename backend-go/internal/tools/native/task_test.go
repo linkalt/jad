@@ -21,7 +21,6 @@ func taskTestSettings(directory string) sessionfs.NativeTaskSettings {
 		MaxTasks: 20, ListLimit: 10, MaxListLimit: 20, MaxTitleChars: 100,
 		MaxTags: 4, MaxTagChars: 20,
 		MaxStorageBytes: 10_000, MaxListBytes: 1_000, MaxBatchOps: 20, StorageDir: directory,
-		StateContext: sessionfs.NativeTaskStateContextSettings{Statuses: []string{"in-progress", "done"}, Limit: 25},
 	}
 }
 
@@ -218,7 +217,7 @@ func TestNativeTaskSchemaAndArgumentAliases(t *testing.T) {
 	}
 }
 
-func TestNativeTaskStoreStateContextAndConcurrentIDs(t *testing.T) {
+func TestNativeTaskStoreConcurrentIDs(t *testing.T) {
 	settings := taskTestSettings(t.TempDir())
 	store := NewTaskStore(settings.StorageDir)
 	for index, status := range []TaskStatus{TaskTodo, TaskInProgress, TaskDone, TaskBlocked} {
@@ -227,14 +226,6 @@ func TestNativeTaskStoreStateContextAndConcurrentIDs(t *testing.T) {
 			t.Fatalf("create task %d: %v", index, err)
 		}
 	}
-	state, err := CollectTaskStateContext(store, sessionfs.NativeTaskStateContextSettings{Statuses: []string{"in-progress", "done"}, Limit: 1})
-	if err != nil || len(state.Items) != 1 || !state.HasMore || (state.Items[0].Status != TaskDone && state.Items[0].Status != TaskInProgress) {
-		t.Fatalf("task statecontext = %+v, error = %v", state, err)
-	}
-	if !state.TrimStateContextItem() || len(state.Items) != 0 || !state.HasMore {
-		t.Fatalf("trimmed task statecontext = %+v", state)
-	}
-
 	settings.MaxTasks = 100
 	var wait sync.WaitGroup
 	ids := make(chan string, 20)
