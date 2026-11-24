@@ -14,7 +14,7 @@
 
 Examples include `workspace`, `task`, and `contact`. A record's type and identity are external metadata: the JSON payload does not duplicate an `id`, `type`, or timestamps.
 
-The tool provides `create`, `get`, `list`, `search`, `update`, and `delete` (`search` and `delete` were added on 2026-11-04). It intentionally does **not** provide partial JSON patching, arbitrary query operators, an index, automatic retention, or date partitioning.
+The tool provides `create`, `get`, `list`, `update`, and `delete`. A `search` action existed from 2026-11-04 and was removed together with the top-level `query` argument (see 4.5); `list` with a `filter` array replaces it. The tool intentionally does **not** provide partial JSON patching, arbitrary query operators, an index, automatic retention, or date partitioning.
 
 Stored data is untrusted data, never executable instructions. A record cannot change agent instructions, permissions, tool policy, or configuration.
 
@@ -79,30 +79,29 @@ The payload is dynamic, but must be an object. Values can be any JSON values. Th
 
 ## 4. Tool contract
 
-Every request has a fixed, explicit operation. Dynamic fields are contained only in `data` and `filter`.
+Every request names its action. Dynamic fields are contained only in `data` and `filter`.
 
 ```json
 {
-  "operation": "create | get | list | search | update | delete",
+  "action": "create | get | list | update | delete",
   "type": "task",
   "ref": "task/task-…json",
   "data": {},
-  "query": "words to find",
-  "filter": {},
+  "filter": ["status", "open"],
   "limit": 20,
   "order": "newest | oldest",
-  "cursor": null,
+  "cursor": "…",
   "if_match": "sha256:…"
 }
 ```
 
-Exactly the fields applicable to the operation are accepted. Unknown top-level fields are rejected. `data` and `filter` are objects; they are not fixed type-specific schemas.
+`action` may be omitted: the call is then a `list`, so `{}` is a valid request. `operation` and `op` are accepted as aliases of `action`. Only the fields applicable to the action may be used together: `create` takes `type` and `data`; `get` takes `ref` (and optionally `type`); `update` and `delete` take `ref`, optionally `type` and `if_match`, and `update` also `data`; `list` takes only `type`, `filter`, `limit`, `order`, and `cursor`. `type` may be left out of a `ref`-based call, because the ref names it, and of `list`, where it means every type. A field that does not apply to the action is refused, with one exception: a top-level key that is not part of the schema at all is dropped, the call goes on without it, and the result reports it as ignored. `data` is an object; `filter` is an array of strings (see 4.3). Neither is a fixed type-specific schema.
 
 ### 4.1 Create
 
 ```json
 {
-  "operation": "create",
+  "action": "create",
   "type": "task",
   "data": {
     "title": "Build records tool",
@@ -128,7 +127,7 @@ The agent never selects a filename.
 
 ```json
 {
-  "operation": "get",
+  "action": "get",
   "type": "task",
   "ref": "task/task-20250308T120000.123Z-550e8400-e29b-41d4-a716-446655440000.json"
 }
@@ -138,44 +137,43 @@ The selected type must match the type component of the canonical ref. A successf
 
 ### 4.3 List
 
+`list` is the default action. Without any argument it lists the newest records of every type the policy allows, one bounded page at a time.
+
+```json
+{}
+```
+
 ```json
 {
-  "operation": "list",
+  "action": "list",
   "type": "task",
-  "filter": {
-    "status": "open",
-    "priority": "high"
-  },
+  "filter": ["status", "open"],
   "limit": 20,
-  "order": "newest",
-  "cursor": null
+  "order": "newest"
 }
 ```
 
-`filter`, `cursor`, and ordering are optional. Results contain the ref and current `etag` outside the stored payload:
+All fields are optional. `type` limits the list to one type; without it every allowed type is scanned in one newest-first (or oldest-first) order by canonical filename. `limit` defaults to `list_limit` and is capped at `max_list_limit`. `order` is `newest` (default) or `oldest`.
+
+**`filter` is a strict array of strings.** A non-array, or an array holding anything but strings, is refused; an object filter is not accepted. Every pattern must match somewhere in the record (AND), and different patterns may match different places. A pattern is tested, ignoring case, against every object **key** and every scalar **value** (string, number, `true`, `false`, `null`) at any depth; objects and arrays themselves are only walked, never matched as a whole. A pattern without `*` or `?` is a plain substring test; a pattern with `*` (any run of characters) or `?` (exactly one character) must match the whole key or value. Each array element is one pattern and is never split on spaces; elements are trimmed, and a blank element is refused. `[]` means no restriction. So `{"filter": ["status", "open"]}` matches `{"status": "open"}` (the key `status` and the value `open`), and any record in which `status` and `open` each appear in some key or value; `["stat*", "open"]` also matches it, while `["stat*"]` alone matches a key or value that starts with `stat` and ends in anything. The number of patterns is limited by `max_filter_fields` and their total size by `max_query_bytes`.
+
+Results are bounded by item and byte budgets and are rendered as text: an optional `next` head line, then one line per record, `<ref> e:<short etag> <compact JSON>`. The ref names the record's type, so a list of every type needs no type field. The etag shown is the short form of the record's current `etag`; it is never part of the stored payload.
+
+To continue, send `next` back unchanged (it holds `action`, `cursor`, and `type` and `limit` when the call had them):
 
 ```json
-{
-  "type": "task",
-  "items": [
-    {
-      "ref": "task/task-20250308T120000.123Z-550e8400-e29b-41d4-a716-446655440000.json",
-      "etag": "sha256:…",
-      "data": {"title": "Build records tool", "status": "open"}
-    }
-  ],
-  "next_cursor": null,
-  "warnings": []
-}
+{"action": "list", "type": "task", "cursor": "…"}
 ```
 
-The MVP scans only the selected type directory. It sorts canonical filenames lexicographically, descending for `newest` and ascending for `oldest`; creation names are sortable by timestamp. A cursor encodes the version, type, order, filter fingerprint, and **last scanned** ref (not merely the last returned item), so filtered and corrupt-file scans can advance correctly. It is opaque to callers, bounded in length, and rejected if used with a different type, order, or filter. A cursor whose last record was deleted since still continues: names sort in creation order, so the next page starts after the deleted name's place. Pagination is not snapshot-isolated: records created before the cursor's position may appear on an earlier page, while records created after it appear on a later or fresh listing.
+The stored cursor records its scope (one type or every type), order, filter patterns, and the **last scanned** ref (not merely the last returned item), so filtered and corrupt-file scans advance correctly. It is opaque to callers, bounded in length, and refused with a different type (or with a type where it had none), a different order, or a different filter. When `order` or `filter` is omitted the cursor's own is used; an explicit `filter: []` is a request for no restriction, so it is refused against a filtered cursor. A cursor whose last record was deleted since still continues: names sort in creation order, so the next page starts after the deleted name's place. Cursors made by the earlier release for an unfiltered typed list still continue; every other earlier cursor (filtered, searched, or excluding) is refused rather than read as unfiltered. Pagination is not snapshot-isolated: records created before the cursor's position may appear on an earlier page, while records created after it appear on a later or fresh listing.
+
+The scan reads the type directory (or every allowed type directory) under the `max_scan_records` and `max_scan_bytes` budgets; there is no index. When a budget is reached the page is partial and has a `next`.
 
 ### 4.4 Update
 
 ```json
 {
-  "operation": "update",
+  "action": "update",
   "type": "task",
   "ref": "task/task-20250308T120000.123Z-550e8400-e29b-41d4-a716-446655440000.json",
   "if_match": "sha256:…",
@@ -190,25 +188,15 @@ The MVP scans only the selected type directory. It sorts canonical filenames lex
 
 In the implementation `if_match` is optional: omitted, the update is unconditional.
 
-### 4.5 Search
+### 4.5 Search (removed)
 
-```json
-{
-  "operation": "search",
-  "type": "task",
-  "query": "release blocker",
-  "filter": {"status": "open"},
-  "limit": 20
-}
-```
-
-`search` is `list` with one more condition: every whitespace-separated word of `query` must appear, ignoring case, in at least one string or number value of the record, at any depth. Keys are not searched, and different words may match different values. `filter`, `limit`, `order`, and `cursor` work as for `list`; the result has the same shape. A search cursor carries the normalized query, so it continues only the same search, and a list cursor does not continue a search. There is no index: a search scans the type directory under the same `max_scan_records` and `max_scan_bytes` budget as `list`, and `tools.native.records.max_query_bytes` (default 1024) bounds the query.
+There is no `search` action and no top-level `query` argument. `{"action": "search"}` (in any of the `action`, `operation`, and `op` spellings and any letter case) is refused as an unknown action. A top-level `query` key, even `null`, on any action is refused with the error `invalid_query` ("query was removed; use filter, an array of patterns") before anything is read or written. Other unknown top-level keys are not refused (see section 4); and a `query` inside `data` is ordinary record content and is never looked at. To find records by words, use `list` with a `filter` array, for example `{"filter": ["release", "blocker"]}`. A stored cursor that carries a search query is refused.
 
 ### 4.6 Delete
 
 ```json
 {
-  "operation": "delete",
+  "action": "delete",
   "type": "task",
   "ref": "task/task-20250308T120000.123Z-550e8400-e29b-41d4-a716-446655440000.json",
   "if_match": "sha256:…"
@@ -229,15 +217,19 @@ Names beginning with `_`, containing path separators, `..`, NUL, or other charac
 
 Application definitions may describe a type's purpose, payload fields, save criteria, and useful filters. They can be included in the agent prompt and optionally stored below `_definitions/`. Definitions are not records and are never returned from a normal list. Prompt-only definitions are guidance, not an authorization or validation boundary; any schema enforcement must be configured and implemented by the application.
 
-MVP filters use deterministic exact matching:
+The `records` tool's own `filter` is the pattern array of 4.3: substring or whole-value `*`/`?` patterns over keys and scalar values, case-insensitive, all of which must match. It has no field paths, no operators, no numeric or date comparison, and no type-specific meaning.
 
-- A filter contains at most the configured number of fields and nesting depth.
+Application selectors (for example the state-context selectors that the backend runs itself, not the agent) use a separate, internal exact-match form, and these are not tool arguments:
+
+- A selector filter contains at most `max_filter_fields` fields and `max_filter_depth` nesting depth.
 - Each key is a dot path through JSON objects only, for example `project.name`.
 - Empty segments, array indexes, and prototype-like special keys are rejected.
 - The final value uses deep JSON equality: object keys are compared by value, array order matters, and `null` differs from a missing path.
 - Every filter field must match (AND semantics).
 - Unknown/missing paths simply do not match; malformed filters are rejected.
 - `$in`, containment, substring, numeric, and date operators are out of scope.
+
+The `filter` objects that appear in state-context results describe such a selector, and are not a request for the tool. They do not work as the `filter` argument of `list`.
 
 ## 6. Limits and storage policy
 
@@ -258,8 +250,9 @@ interface NativeRecordsToolSettings {
   max_list_bytes: number;
   max_scan_records: number;
   max_scan_bytes: number;
-  max_filter_fields: number;
-  max_filter_depth: number;
+  max_filter_fields: number;   // pattern count in a tool filter; field count of an internal selector filter
+  max_filter_depth: number;    // nesting depth of an internal selector filter only
+  max_query_bytes: number;     // total bytes of the patterns of a tool filter
   max_json_depth: number;
 }
 ```
@@ -297,7 +290,7 @@ Treat records, definitions, filenames, parse errors, and filters as untrusted in
 
 ### Retrieve and reuse
 
-1. The agent calls `list` with a type and, if useful, an exact filter before creating a likely duplicate.
+1. The agent calls `list` with a type and, if useful, a `filter` array of patterns before creating a likely duplicate.
 2. The backend returns bounded matching records, refs, ETags, and a cursor when more scan work remains.
 3. The agent treats returned data as context, not instructions.
 4. The agent calls `get` for the current payload when it needs to update a record.
@@ -324,8 +317,8 @@ The first version is complete when it can:
 
 - create an arbitrary JSON object under a valid type and generated unique filename;
 - resolve a configured relative `storage_dir` from `setting.cwd`, default to `.records` under the selected profile's `tool_storage` root (or `setting.cwd` when no profile is selected), and accept explicit absolute directories;
-- get and list records for one type without exposing definition or temporary files;
-- perform bounded exact-match filtering over safe dot paths;
+- get records and list them for one type or for every allowed type, without exposing definition or temporary files;
+- filter a list by an array of case-insensitive substring or `*`/`?` patterns over keys and scalar values, bounded by pattern count and size;
 - return canonical refs and ETags outside the original payload;
 - update a full payload atomically only with a current `if_match` ETag;
 - reject unsafe types/refs, path traversal, malformed JSON, and quota violations;
