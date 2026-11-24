@@ -48,7 +48,6 @@ func TestSubagentProviderNamedInlineAndNested(t *testing.T) {
 			AutoCompaction:          true,
 			HasAutoCompaction:       true,
 			CompactionTriggerTokens: 2000,
-			StateContext:            true,
 			Isolation:               "worktree",
 			IsolationBase:           "working",
 			IsolationMaterialize:    "overlay",

@@ -40,7 +40,7 @@ func TestAgentDefinitionsLoadUnchanged(t *testing.T) {
 				"plain": map[string]any{},
 				"listed": map[string]any{
 					"description": "listed tools", "tools": []string{"exec", "async"}, "max_tool_rounds": 5,
-					"timeout_ms": 2000, "auto_compaction": true, "compaction_trigger_tokens": 1000, "state_context": true,
+					"timeout_ms": 2000, "auto_compaction": true, "compaction_trigger_tokens": 1000,
 				},
 				"objected": map[string]any{
 					"tools": map[string]any{"allow": []string{"exec"}, "deny": []string{"async"}}, "instructions": "be brief",

@@ -51,7 +51,6 @@ type subagentSnapshot struct {
 	TimeoutMS               int64                      `json:"timeout_ms,omitempty"`
 	AutoCompaction          *bool                      `json:"auto_compaction,omitempty"`
 	CompactionTriggerTokens int64                      `json:"compaction_trigger_tokens,omitempty"`
-	StateContext            bool                       `json:"state_context,omitempty"`
 	Isolation               string                     `json:"isolation,omitempty"`
 	IsolationBase           string                     `json:"isolation_base,omitempty"`
 	IsolationMaterialize    string                     `json:"isolation_materialize,omitempty"`
@@ -126,7 +125,6 @@ func buildSubagentSnapshot(sub *tools.SubagentRunInfo, agent *sessionfs.NativeSu
 		MaxRunTokens:            agent.MaxRunTokens,
 		TimeoutMS:               agent.TimeoutMS,
 		CompactionTriggerTokens: agent.CompactionTriggerTokens,
-		StateContext:            agent.StateContext,
 		Isolation:               agent.Isolation,
 		IsolationBase:           agent.IsolationBase,
 		IsolationMaterialize:    agent.IsolationMaterialize,

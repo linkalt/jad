@@ -5,13 +5,13 @@ import (
 	"testing"
 )
 
-func TestSubagentAgentCompactionAndStateContextKeys(t *testing.T) {
+func TestSubagentAgentCompactionKeys(t *testing.T) {
 	got, err := normalizeNativeSubagentSettings(subagentSettingsFor(`{"agents":{
 		"plain":{},
-		"cheap":{"compaction_trigger_tokens":32000,"state_context":true},
+		"cheap":{"compaction_trigger_tokens":32000},
 		"off":{"auto_compaction":false},
 		"on":{"auto_compaction":true},
-		"nulls":{"auto_compaction":null,"compaction_trigger_tokens":null,"state_context":null}}}`), "/s/setting.json", "/w", "")
+		"nulls":{"auto_compaction":null,"compaction_trigger_tokens":null}}}`), "/s/setting.json", "/w", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,11 +23,11 @@ func TestSubagentAgentCompactionAndStateContextKeys(t *testing.T) {
 		return found
 	}
 	for _, name := range []string{"plain", "nulls"} {
-		if a := agent(name); a.HasAutoCompaction || a.AutoCompaction || a.CompactionTriggerTokens != 0 || a.StateContext {
+		if a := agent(name); a.HasAutoCompaction || a.AutoCompaction || a.CompactionTriggerTokens != 0 {
 			t.Errorf("%s = %+v, want every new key unset", name, a)
 		}
 	}
-	if a := agent("cheap"); a.CompactionTriggerTokens != 32000 || !a.StateContext || a.HasAutoCompaction {
+	if a := agent("cheap"); a.CompactionTriggerTokens != 32000 || a.HasAutoCompaction {
 		t.Errorf("cheap = %+v", a)
 	}
 	if a := agent("off"); !a.HasAutoCompaction || a.AutoCompaction {
@@ -38,10 +38,9 @@ func TestSubagentAgentCompactionAndStateContextKeys(t *testing.T) {
 	}
 }
 
-func TestSubagentAgentCompactionAndStateContextKeysAreChecked(t *testing.T) {
+func TestSubagentAgentCompactionKeysAreChecked(t *testing.T) {
 	for name, tc := range map[string]struct{ setting, want string }{
 		"auto not a bool":     {`{"agents":{"a":{"auto_compaction":"yes"}}}`, "agents.a.auto_compaction must be a boolean"},
-		"state not a bool":    {`{"agents":{"a":{"state_context":1}}}`, "agents.a.state_context must be a boolean"},
 		"trigger zero":        {`{"agents":{"a":{"compaction_trigger_tokens":0}}}`, "agents.a.compaction_trigger_tokens must be a safe integer between 1 and 10000000"},
 		"trigger too big":     {`{"agents":{"a":{"compaction_trigger_tokens":10000001}}}`, "agents.a.compaction_trigger_tokens must be a safe integer between 1 and 10000000"},
 		"trigger not integer": {`{"agents":{"a":{"compaction_trigger_tokens":"big"}}}`, "agents.a.compaction_trigger_tokens must be a safe integer"},

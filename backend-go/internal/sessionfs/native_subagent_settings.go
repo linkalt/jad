@@ -45,7 +45,7 @@ const (
 
 var (
 	nativeSubagentKeys      = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
-	nativeSubagentAgentKeys = []string{"description", "model", "tools", "toolset", "instructions", "prompt_documents", "max_tool_rounds", "max_run_tokens", "timeout_ms", "auto_compaction", "compaction_trigger_tokens", "state_context", "isolation", "sandbox"}
+	nativeSubagentAgentKeys = []string{"description", "model", "tools", "toolset", "instructions", "prompt_documents", "max_tool_rounds", "max_run_tokens", "timeout_ms", "auto_compaction", "compaction_trigger_tokens", "isolation", "sandbox"}
 	subagentNamePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
@@ -227,8 +227,6 @@ type NativeSubagentAgent struct {
 	// CompactionTriggerTokens is the input size, in tokens, at which this agent's child
 	// compacts its own transcript. Zero means the session's compaction.trigger_tokens.
 	CompactionTriggerTokens int64
-	// StateContext sends the session's newest stored state-context block to the child.
-	StateContext bool
 	// Isolation is SubagentIsolationWorktree for an agent whose runs work in a git worktree
 	// of their own, and empty otherwise. It is left out of JSON when empty, so the
 	// fingerprint of an agent without it is what it was before the key existed.
@@ -579,9 +577,6 @@ func buildNativeSubagentAgent(name string, fields map[string]json.RawMessage, so
 	}
 	if agent.HasAutoCompaction && !agent.AutoCompaction && agent.CompactionTriggerTokens > 0 {
 		return NativeSubagentAgent{}, configError("%s: %s.compaction_trigger_tokens has no effect when auto_compaction is false", settingPath, section)
-	}
-	if agent.StateContext, _, err = optionalSubagentBool(fields, "state_context", settingPath, section); err != nil {
-		return NativeSubagentAgent{}, err
 	}
 	if agent.Isolation, err = subagentIsolation(fields, agent, settingPath, section); err != nil {
 		return NativeSubagentAgent{}, err

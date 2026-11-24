@@ -21,7 +21,6 @@
   "AutoCompaction": false,
   "HasAutoCompaction": false,
   "CompactionTriggerTokens": 0,
-  "StateContext": false,
   "Sandbox": {
     "Template": "reader",
     "Tools": [
@@ -122,7 +121,6 @@
   "AutoCompaction": false,
   "HasAutoCompaction": false,
   "CompactionTriggerTokens": 0,
-  "StateContext": false,
   "Isolation": "worktree",
   "IsolationBase": "working",
   "IsolationMaterialize": "overlay",
@@ -233,8 +231,7 @@
   "TimeoutMS": 600000,
   "AutoCompaction": false,
   "HasAutoCompaction": false,
-  "CompactionTriggerTokens": 0,
-  "StateContext": false
+  "CompactionTriggerTokens": 0
 }
 == listed
 {
@@ -258,8 +255,7 @@
   "TimeoutMS": 2000,
   "AutoCompaction": true,
   "HasAutoCompaction": true,
-  "CompactionTriggerTokens": 1000,
-  "StateContext": true
+  "CompactionTriggerTokens": 1000
 }
 == objected
 {
@@ -287,7 +283,6 @@
   "AutoCompaction": false,
   "HasAutoCompaction": false,
   "CompactionTriggerTokens": 0,
-  "StateContext": false,
   "Isolation": "worktree"
 }
 == plain
@@ -309,8 +304,7 @@
   "TimeoutMS": 600000,
   "AutoCompaction": false,
   "HasAutoCompaction": false,
-  "CompactionTriggerTokens": 0,
-  "StateContext": false
+  "CompactionTriggerTokens": 0
 }
 == unboxed_worktree
 {
@@ -334,7 +328,6 @@
   "AutoCompaction": false,
   "HasAutoCompaction": false,
   "CompactionTriggerTokens": 0,
-  "StateContext": false,
   "Isolation": "worktree"
 }
 == folded
@@ -362,8 +355,7 @@
   "TimeoutMS": 600000,
   "AutoCompaction": false,
   "HasAutoCompaction": true,
-  "CompactionTriggerTokens": 0,
-  "StateContext": false
+  "CompactionTriggerTokens": 0
 }
 == folded_box
 {
@@ -389,7 +381,6 @@
   "AutoCompaction": false,
   "HasAutoCompaction": false,
   "CompactionTriggerTokens": 0,
-  "StateContext": false,
   "Isolation": "worktree",
   "IsolationBase": "working",
   "Sandbox": {
@@ -490,8 +481,7 @@
   "TimeoutMS": 600000,
   "AutoCompaction": false,
   "HasAutoCompaction": false,
-  "CompactionTriggerTokens": 0,
-  "StateContext": false
+  "CompactionTriggerTokens": 0
 }
 == explore
 {
@@ -514,8 +504,7 @@
   "TimeoutMS": 600000,
   "AutoCompaction": false,
   "HasAutoCompaction": false,
-  "CompactionTriggerTokens": 0,
-  "StateContext": false
+  "CompactionTriggerTokens": 0
 }
 == triager
 {
@@ -540,8 +529,7 @@
   "TimeoutMS": 120000,
   "AutoCompaction": false,
   "HasAutoCompaction": false,
-  "CompactionTriggerTokens": 0,
-  "StateContext": false
+  "CompactionTriggerTokens": 0
 }
 == agent toolsets
 extra/search
