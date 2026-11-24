@@ -322,7 +322,7 @@ func HarnessPaths(config sessionfs.SessionConfig) []string {
 	candidates := []string{
 		config.StagingDir, config.MessagesPath, config.MessagesBackupPath, config.SettingPath, config.ModelPath,
 		storage.Messages, storage.MessagesBackup, storage.CompactionCache, storage.UsageCache,
-		storage.CursorCache, storage.RunErrorCache, storage.StateContext, storage.Staging, storage.HTTPDebug, storage.ToolStorage,
+		storage.CursorCache, storage.RunErrorCache, storage.Staging, storage.HTTPDebug, storage.ToolStorage,
 		config.UsageCachePath, sessionfs.UsageBaselinePath(config.UsageCachePath),
 	}
 	// A profile's own model is read with its base: the base is the model file like ModelPath.

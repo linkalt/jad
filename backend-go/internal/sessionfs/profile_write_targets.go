@@ -22,7 +22,7 @@ func (c SessionConfig) writeTargets() []writeTarget {
 	targets := []writeTarget{
 		{"messages", c.MessagesPath}, {"messages", storage.Messages}, {"messages_backup", c.MessagesBackupPath}, {"messages_backup", storage.MessagesBackup},
 		{"usage_cache", c.UsageCachePath}, {"usage_cache", storage.UsageCache}, {"compaction_cache", storage.CompactionCache}, {"cursor_cache", storage.CursorCache},
-		{"run_error_cache", storage.RunErrorCache}, {"statecontext", storage.StateContext}, {"staging", c.StagingDir}, {"staging", storage.Staging},
+		{"run_error_cache", storage.RunErrorCache}, {"staging", c.StagingDir}, {"staging", storage.Staging},
 		{"http_debug", storage.HTTPDebug}, {"tool_storage_dir", storage.ToolStorage}, {"image_store.dir", c.ImageStore.Dir},
 	}
 	if c.NativeTask != nil {

@@ -10,7 +10,7 @@ import (
 // besides its model and prompt settings.
 var sessionPathFields = map[string]struct{}{
 	"messages": {}, "messages_backup": {}, "compaction_cache": {},
-	"usage_cache": {}, "cursor_cache": {}, "run_error_cache": {}, "statecontext": {}, "staging": {},
+	"usage_cache": {}, "cursor_cache": {}, "run_error_cache": {}, "staging": {},
 	"http_debug": {}, "tool_storage": {},
 }
 

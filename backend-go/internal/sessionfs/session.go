@@ -158,7 +158,6 @@ type SessionStoragePaths struct {
 	UsageCache      string
 	CursorCache     string
 	RunErrorCache   string
-	StateContext    string
 	Staging         string
 	HTTPDebug       string
 	ToolStorage     string

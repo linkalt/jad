@@ -18,7 +18,6 @@ func (p SessionStoragePaths) pathEntries() []storagePathEntry {
 		{Field: "usage_cache", Path: p.UsageCache},
 		{Field: "cursor_cache", Path: p.CursorCache},
 		{Field: "run_error_cache", Path: p.RunErrorCache},
-		{Field: "statecontext", Path: p.StateContext},
 		{Field: "staging", Path: p.Staging},
 		{Field: "http_debug", Path: p.HTTPDebug},
 	}
@@ -74,10 +73,6 @@ func resolveStoragePaths(fields map[string]json.RawMessage, profileStorageDir, s
 	if err != nil {
 		return SessionStoragePaths{}, err
 	}
-	stateContext, err := resolveConfiguredPath(fields, "statecontext", filepath.Join(staging, "statecontext.jsonl"), settingDir)
-	if err != nil {
-		return SessionStoragePaths{}, err
-	}
 	httpDebug, err := resolveConfiguredPath(fields, "http_debug", filepath.Join(profileStorageDir, "debug", "http"), settingDir)
 	if err != nil {
 		return SessionStoragePaths{}, err
@@ -89,17 +84,16 @@ func resolveStoragePaths(fields map[string]json.RawMessage, profileStorageDir, s
 		UsageCache:      usageCache,
 		CursorCache:     cursorCache,
 		RunErrorCache:   runErrorCache,
-		StateContext:    stateContext,
 		Staging:         staging,
 		HTTPDebug:       httpDebug,
 	}, nil
 }
 
 func validateProfileStoragePaths(settingPath string, storage SessionStoragePaths) error {
-	const duplicateFilesMessage = "paths.messages, paths.messages_backup, paths.compaction_cache, paths.usage_cache, paths.cursor_cache, paths.run_error_cache, paths.statecontext, and the compaction-cache backup must be different files"
+	const duplicateFilesMessage = "paths.messages, paths.messages_backup, paths.compaction_cache, paths.usage_cache, paths.cursor_cache, paths.run_error_cache, and the compaction-cache backup must be different files"
 	fileFields := map[string]struct{}{
 		"messages": {}, "messages_backup": {}, "compaction_cache": {},
-		"usage_cache": {}, "cursor_cache": {}, "run_error_cache": {}, "statecontext": {},
+		"usage_cache": {}, "cursor_cache": {}, "run_error_cache": {},
 	}
 	seen := make(map[string]struct{}, len(fileFields)+1)
 	for _, entry := range storage.pathEntries() {
@@ -132,7 +126,7 @@ func validateAllStoragePaths(location Location, settingPath string, paths map[st
 		profile string
 		field   string
 	}
-	owners := make(map[string]owner, len(pathProfiles)*9)
+	owners := make(map[string]owner, len(pathProfiles)*8)
 	for _, profile := range pathProfiles {
 		profileSettings, err := rawObject(profiles[profile], settingPath+": paths.profiles."+profile)
 		if err != nil {
