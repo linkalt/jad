@@ -18,7 +18,7 @@ func TestNormalizeNativeTaskSettingsDefaultsAndOverrides(t *testing.T) {
 	}
 
 	settings, err := normalizeNativeTaskSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"task":{"max_tasks":12,"list_limit":2,"max_list_limit":3,"storage_dir":"plans","statecontext":{"statuses":["done","in-progress","done"],"limit":2}}}}`),
+		"tools": json.RawMessage(`{"native":{"task":{"max_tasks":12,"list_limit":2,"max_list_limit":3,"storage_dir":"plans"}}}`),
 	}, "/session/setting.json", cwd, filepath.Join(cwd, "tool-data"))
 	if err != nil {
 		t.Fatalf("normalize configured task settings: %v", err)
@@ -35,9 +35,6 @@ func TestNormalizeNativeTaskSettingsDefaultsAndOverrides(t *testing.T) {
 	}
 	if settings.StorageDir != filepath.Join(cwd, "plans") {
 		t.Fatalf("task storage dir = %q", settings.StorageDir)
-	}
-	if len(settings.StateContext.Statuses) != 2 || settings.StateContext.Statuses[0] != "done" || settings.StateContext.Statuses[1] != "in-progress" || settings.StateContext.Limit != 2 {
-		t.Fatalf("task statecontext settings = %+v", settings.StateContext)
 	}
 
 	for raw, want := range map[string]int64{`{"max_batch_ops":1}`: 1, `{"max_batch_ops":50}`: 50, `{"max_batch_ops":200}`: 200} {
@@ -68,9 +65,6 @@ func TestNormalizeNativeTaskSettingsRejectsInvalidPolicies(t *testing.T) {
 		`{"max_tasks":0}`,
 		`{"list_limit":501}`,
 		`{"list_limit":3,"max_list_limit":2}`,
-		`{"statecontext":null}`,
-		`{"statecontext":{"statuses":["unknown"]}}`,
-		`{"statecontext":{"limit":0}}`,
 		`{"storage_dir":"  "}`,
 		`{"max_batch_ops":0}`,
 		`{"max_batch_ops":201}`,

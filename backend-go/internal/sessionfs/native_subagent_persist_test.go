@@ -32,13 +32,6 @@ func TestSubagentPersistRunsRejectsANonBoolean(t *testing.T) {
 	}
 }
 
-func TestSubagentStateContextAcceptsTheLostState(t *testing.T) {
-	got, err := normalizeNativeSubagentSettings(subagentSettingsFor(`{"statecontext":{"states":["running","lost"]},"agents":{"a":{}}}`), "/s/setting.json", "/w", "")
-	if err != nil || strings.Join(got.StateContext.States, ",") != "running,lost" {
-		t.Fatalf("states = %+v, %v", got, err)
-	}
-}
-
 func TestSubagentDeleteTranscriptsDefaultsToOffAndCanBeTurnedOn(t *testing.T) {
 	off, err := normalizeNativeSubagentSettings(subagentSettingsFor(`{"agents":{"a":{}}}`), "/s/setting.json", "/w", "")
 	if err != nil || off.DeleteTranscripts {

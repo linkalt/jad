@@ -2,7 +2,6 @@ package sessionfs
 
 import (
 	"encoding/json"
-	"strings"
 )
 
 const (
@@ -21,8 +20,6 @@ const (
 	maxNativeTaskMaxTags          int64 = 1_000
 	maxNativeTaskMaxTagChars      int64 = 1_000
 	maxNativeTaskBytes            int64 = 10 * 1024 * 1024
-	defaultNativeTaskStateLimit   int64 = 25
-	maxNativeTaskStateContext     int64 = 100_000
 )
 
 // DefaultNativeTaskMaxBatchOps is how many operations one task call may batch when
@@ -47,24 +44,7 @@ const (
 )
 
 // nativeTaskKeys are the keys of tools.native.task.
-var nativeTaskKeys = []string{"max_tasks", "list_limit", "max_list_limit", "max_title_chars", "max_tags", "max_tag_chars", "max_storage_bytes", "max_list_bytes", "max_batch_ops", "max_data_ext_bytes", "max_data_ext_depth", "max_filter_patterns", "max_filter_bytes", "storage_dir", "statecontext"}
-
-var defaultNativeTaskStateStatuses = []string{"in-progress", "done"}
-var defaultNativeTaskDetailStatuses = []string{"in-progress"}
-var allowedNativeTaskStatuses = map[string]struct{}{
-	"todo": {}, "in-progress": {}, "blocked": {}, "done": {},
-}
-
-// NativeTaskStateContextSettings bounds task records copied into a compaction
-// state-context snapshot.
-type NativeTaskStateContextSettings struct {
-	Statuses []string
-	Limit    int64
-	// Mode is "items" (default) or "summary": a count per status, with the tasks of
-	// DetailStatuses still listed in full (at most Limit of them).
-	Mode           string
-	DetailStatuses []string
-}
+var nativeTaskKeys = []string{"max_tasks", "list_limit", "max_list_limit", "max_title_chars", "max_tags", "max_tag_chars", "max_storage_bytes", "max_list_bytes", "max_batch_ops", "max_data_ext_bytes", "max_data_ext_depth", "max_filter_patterns", "max_filter_bytes", "storage_dir"}
 
 // NativeTaskSettings contains persistent task storage and output limits for
 // native.task.
@@ -85,7 +65,6 @@ type NativeTaskSettings struct {
 	MaxFilterPatterns int64
 	MaxFilterBytes    int64
 	StorageDir        string
-	StateContext      NativeTaskStateContextSettings
 }
 
 func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeTaskSettings, error) {
@@ -167,57 +146,9 @@ func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath
 	if err != nil {
 		return nil, err
 	}
-	settings.StateContext, err = normalizeNativeTaskStateContext(fields["statecontext"], settingPath, settings.MaxListLimit)
-	if err != nil {
-		return nil, err
-	}
 	return settings, nil
 }
 
 func normalizeNativeTaskStorageDir(fields map[string]json.RawMessage, cwd, toolStorageDir, settingPath string) (string, error) {
 	return normalizeToolStorageSubdir(fields, defaultNativeTaskStorageDir, cwd, toolStorageDir, "tools.native.task.storage_dir", settingPath)
-}
-
-func normalizeNativeTaskStateContext(raw json.RawMessage, settingPath string, maxLimit int64) (NativeTaskStateContextSettings, error) {
-	settings := NativeTaskStateContextSettings{Statuses: append([]string(nil), defaultNativeTaskStateStatuses...), Limit: min(defaultNativeTaskStateLimit, maxLimit), Mode: NativeStateContextModeItems}
-	if len(raw) == 0 {
-		return settings, nil
-	}
-	section := settingPath + ": tools.native.task.statecontext"
-	fields, err := decodeConfigObject(raw, section)
-	if err != nil {
-		return NativeTaskStateContextSettings{}, configError("%s must be an object", section)
-	}
-	if value, exists := fields["statuses"]; exists && strings.TrimSpace(string(value)) != "null" {
-		var rawStatuses []json.RawMessage
-		if err := json.Unmarshal(value, &rawStatuses); err != nil || rawStatuses == nil {
-			return NativeTaskStateContextSettings{}, configError("%s.statuses must contain task statuses", section)
-		}
-		statuses := make([]string, 0, len(rawStatuses))
-		seen := make(map[string]struct{}, len(rawStatuses))
-		for _, rawStatus := range rawStatuses {
-			var status string
-			if err := json.Unmarshal(rawStatus, &status); err != nil {
-				return NativeTaskStateContextSettings{}, configError("%s.statuses must contain task statuses", section)
-			}
-			if _, ok := allowedNativeTaskStatuses[status]; !ok {
-				return NativeTaskStateContextSettings{}, configError("%s.statuses must contain task statuses", section)
-			}
-			if _, exists := seen[status]; !exists {
-				statuses = append(statuses, status)
-				seen[status] = struct{}{}
-			}
-		}
-		settings.Statuses = statuses
-	}
-	if settings.Limit, err = configuredInteger(fields, "limit", min(defaultNativeTaskStateLimit, maxLimit), 1, maxLimit, settingPath, "tools.native.task.statecontext"); err != nil {
-		return NativeTaskStateContextSettings{}, err
-	}
-	if settings.Mode, err = normalizeNativeStateContextMode(fields, section); err != nil {
-		return NativeTaskStateContextSettings{}, err
-	}
-	if settings.DetailStatuses, err = normalizeNativeStateContextDetail(fields, "detail_statuses", section, settings.Mode, settings.Statuses, defaultNativeTaskDetailStatuses); err != nil {
-		return NativeTaskStateContextSettings{}, err
-	}
-	return settings, nil
 }

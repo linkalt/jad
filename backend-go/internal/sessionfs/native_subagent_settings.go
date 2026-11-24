@@ -38,22 +38,13 @@ const (
 	defaultNativeSubagentMaxRunsPerRoot    int64 = 16
 	defaultNativeSubagentMaxRunsPerSession int64 = 32
 	maxNativeSubagentMaxRuns               int64 = 1024
-	// The state-context section lists the session's runs after a compaction, so the
-	// model still knows the ids it was given.
-	defaultNativeSubagentStateLimit int64 = 20
-	maxNativeSubagentStateLimit     int64 = 100_000
 	// maxNativeSubagentDescriptionChars bounds the text each agent adds to the tool
 	// description, which is sent to the model on every request.
 	maxNativeSubagentDescriptionChars = 500
 )
 
 var (
-	nativeSubagentKeys = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "statecontext", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
-	// defaultNativeSubagentStateNames are the runs a model may still be waiting for.
-	defaultNativeSubagentStateNames = []string{"queued", "running"}
-	allowedNativeSubagentStates     = map[string]struct{}{
-		"queued": {}, "running": {}, "done": {}, "failed": {}, "timed_out": {}, "stopped": {}, "lost": {},
-	}
+	nativeSubagentKeys      = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
 	nativeSubagentAgentKeys = []string{"description", "model", "tools", "toolset", "instructions", "prompt_documents", "max_tool_rounds", "max_run_tokens", "timeout_ms", "auto_compaction", "compaction_trigger_tokens", "state_context", "isolation", "sandbox"}
 	subagentNamePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
@@ -148,9 +139,6 @@ type NativeSubagentSettings struct {
 	StorageDir string
 	// Worktree configures the git worktrees of the agents with isolation worktree.
 	Worktree NativeSubagentWorktreeSettings
-	// StateContext bounds the run records copied into a compaction state-context
-	// snapshot when statecontext.tools lists subagent.
-	StateContext NativeSubagentStateContextSettings
 	// AgentDirs are the absolute agent directories that exist, in load order: the default
 	// <global>/subagents and <workspace>/.jad/subagents, then agents_dir.
 	AgentDirs []string
@@ -165,17 +153,6 @@ type NativeSubagentSettings struct {
 	// profile address given to the tool's profile argument. It is set from the layout, not read from
 	// the section; outside the workspace layout its Profile is empty, which has no address grammar.
 	Caller MessageCaller `json:"-"`
-}
-
-// NativeSubagentStateContextSettings selects which of the session's runs a
-// state-context snapshot lists, and how many.
-type NativeSubagentStateContextSettings struct {
-	States []string
-	Limit  int64
-	// Mode is "items" (default) or "summary": a count per state, with the runs of
-	// DetailStates still listed in full (at most Limit of them).
-	Mode         string
-	DetailStates []string
 }
 
 // agentChangeTools are the native tools that let a child change files or run code: exec and
@@ -434,9 +411,6 @@ func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMess
 	if settings.StorageDir, err = normalizeNativeSubagentStorageDir(fields, cwd, toolStorageDir, settingPath); err != nil {
 		return nil, err
 	}
-	if settings.StateContext, err = normalizeNativeSubagentStateContext(fields["statecontext"], settingPath); err != nil {
-		return nil, err
-	}
 	if settings.Worktree, err = normalizeNativeSubagentWorktree(fields["worktree"], cwd, settingPath); err != nil {
 		return nil, err
 	}
@@ -491,52 +465,6 @@ func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMess
 		settings.Agents = withSubagentOverrides(settings.Agents, agents, inline)
 	}
 	settings.Agents = withoutDeniedSubagents(settings.Agents, settings.DenyAgents)
-	return settings, nil
-}
-
-func normalizeNativeSubagentStateContext(raw json.RawMessage, settingPath string) (NativeSubagentStateContextSettings, error) {
-	settings := NativeSubagentStateContextSettings{States: append([]string(nil), defaultNativeSubagentStateNames...), Limit: defaultNativeSubagentStateLimit, Mode: NativeStateContextModeItems}
-	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
-		return settings, nil
-	}
-	const section = "tools.native.subagent.statecontext"
-	fields, err := decodeConfigObject(raw, settingPath+": "+section)
-	if err != nil {
-		return NativeSubagentStateContextSettings{}, configError("%s: %s must be an object", settingPath, section)
-	}
-	for key := range fields {
-		if key != "states" && key != "limit" && key != "mode" && key != "detail_states" {
-			return NativeSubagentStateContextSettings{}, unsupportedToolKey(settingPath+": "+section, key, []string{"states", "limit", "mode", "detail_states"}, "")
-		}
-	}
-	if value, exists := fields["states"]; exists && strings.TrimSpace(string(value)) != "null" {
-		var names []string
-		if err := json.Unmarshal(value, &names); err != nil || names == nil {
-			return NativeSubagentStateContextSettings{}, configError("%s: %s.states must contain run states", settingPath, section)
-		}
-		states := make([]string, 0, len(names))
-		seen := make(map[string]struct{}, len(names))
-		for _, name := range names {
-			if _, ok := allowedNativeSubagentStates[name]; !ok {
-				return NativeSubagentStateContextSettings{}, configError("%s: %s.states must contain run states (queued, running, done, failed, timed_out, stopped)", settingPath, section)
-			}
-			if _, duplicate := seen[name]; !duplicate {
-				states = append(states, name)
-				seen[name] = struct{}{}
-			}
-		}
-		settings.States = states
-	}
-	if settings.Limit, err = configuredInteger(fields, "limit", defaultNativeSubagentStateLimit, 1, maxNativeSubagentStateLimit, settingPath, section); err != nil {
-		return NativeSubagentStateContextSettings{}, err
-	}
-	where := settingPath + ": " + section
-	if settings.Mode, err = normalizeNativeStateContextMode(fields, where); err != nil {
-		return NativeSubagentStateContextSettings{}, err
-	}
-	if settings.DetailStates, err = normalizeNativeStateContextDetail(fields, "detail_states", where, settings.Mode, settings.States, defaultNativeSubagentStateNames); err != nil {
-		return NativeSubagentStateContextSettings{}, err
-	}
 	return settings, nil
 }
 
