@@ -215,7 +215,7 @@ func TestTaskResultListPagination(t *testing.T) {
 		}
 
 		// Default (non-detail) formatting
-		v2Compact, _ := callTaskCatalog(t, tool, map[string]any{"action": "list", "limit": 1})
+		v2Compact, _ := callTaskCatalog(t, tool, map[string]any{"action": "list", "status": "in-progress", "priority": "high", "limit": 1})
 		_, bodyCompact := parseTaskV2Output(t, v2Compact)
 		if !strings.Contains(bodyCompact, "docs:2") || strings.Contains(bodyCompact, "updated:") {
 			t.Fatalf("v2 non-detail line unexpected: %q", bodyCompact)

@@ -244,19 +244,19 @@ func TestNativeTaskNotFoundOpenIDsAreCappedAndMarked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(settings.StorageDir, taskStorageFileName), []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Open tasks in list order: blocked T-003, in-progress T-004, then todo T-002, T-006.
+	// Open tasks in list order (all updated at once, so the highest id first): T-006, T-004, T-003, T-002.
 	output := runTaskToolV2(t, store, settings, 1, map[string]any{"id": "T-099"})
 	// v2 names the open ids as fix.one_of, capped to the list limit; it has no "+N more" marker.
 	openIDs := func(output string) string {
 		fix, _ := v2HeadOf(t, output)["fix"].(map[string]any)
 		return fmt.Sprint(fix["one_of"])
 	}
-	if got := openIDs(output); v2HeadOf(t, output)["error"] != "task_not_found" || got != "[T-003 T-004]" {
+	if got := openIDs(output); v2HeadOf(t, output)["error"] != "task_not_found" || got != "[T-006 T-004]" {
 		t.Errorf("one_of = %q:\n%s", got, output)
 	}
 	settings.ListLimit = 10
 	output = runTaskToolV2(t, store, settings, 2, map[string]any{"id": "T-099"})
-	if got := openIDs(output); got != "[T-003 T-004 T-002 T-006]" {
+	if got := openIDs(output); got != "[T-006 T-004 T-003 T-002]" {
 		t.Errorf("one_of = %q:\n%s", got, output)
 	}
 }
@@ -354,8 +354,8 @@ func TestTaskStateContextItemsModeOutputIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"items":[` +
-		`{"id":"T-002","title":"first","status":"in-progress","priority":"high","tags":["x"],"updated_at":"2026-01-02T00:00:00.000Z"},` +
-		`{"id":"T-004","title":"second","status":"in-progress","priority":"normal","tags":[],"updated_at":"2026-01-04T00:00:00.000Z"}],"has_more":true}`
+		`{"id":"T-004","title":"second","status":"in-progress","priority":"normal","tags":[],"updated_at":"2026-01-04T00:00:00.000Z"},` +
+		`{"id":"T-003","title":"finished","status":"done","priority":"normal","tags":[],"updated_at":"2026-01-03T00:00:00.000Z"}],"has_more":true}`
 	if string(encoded) != want {
 		t.Fatalf("items-mode statecontext changed:\n got: %s\nwant: %s", encoded, want)
 	}

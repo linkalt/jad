@@ -31,8 +31,8 @@ func TestTaskStoreListPinsOrderAndWindow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(settings.StorageDir, taskStorageFileName), []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The intended order, written from the sort rule and not from List: status rank, then
-	// priority rank, then updated_at newest first, then ID ascending.
+	// The intended order, written from the sort rule and not from List: updated_at newest
+	// first, then ID descending (three-digit ids here, so text order is numeric order).
 	independent := make([]TaskRecord, 0, len(tasks))
 	for index := 0; index < 40; index++ {
 		independent = append(independent, TaskRecord{
@@ -42,16 +42,10 @@ func TestTaskStoreListPinsOrderAndWindow(t *testing.T) {
 	}
 	sort.SliceStable(independent, func(i, j int) bool {
 		left, right := independent[i], independent[j]
-		if statusRank(left.Status) != statusRank(right.Status) {
-			return statusRank(left.Status) < statusRank(right.Status)
-		}
-		if priorityRank(left.Priority) != priorityRank(right.Priority) {
-			return priorityRank(left.Priority) < priorityRank(right.Priority)
-		}
 		if left.UpdatedAt != right.UpdatedAt {
 			return left.UpdatedAt > right.UpdatedAt
 		}
-		return left.ID < right.ID
+		return left.ID > right.ID
 	})
 	all, err := store.List(TaskListFilter{Status: "all", Limit: 1000})
 	if err != nil {

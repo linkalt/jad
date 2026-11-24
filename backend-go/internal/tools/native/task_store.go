@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,14 +46,17 @@ const (
 
 // TaskRecord is a session task persisted in tasks.json.
 type TaskRecord struct {
-	ID           string       `json:"id"`
-	Title        string       `json:"title"`
-	Status       TaskStatus   `json:"status"`
-	Priority     TaskPriority `json:"priority"`
-	Tags         []string     `json:"tags"`
-	Documents    []string     `json:"documents"`
-	CreatedAt    string       `json:"created_at"`
-	UpdatedAt    string       `json:"updated_at"`
+	ID        string       `json:"id"`
+	Title     string       `json:"title"`
+	Status    TaskStatus   `json:"status"`
+	Priority  TaskPriority `json:"priority"`
+	Tags      []string     `json:"tags"`
+	Documents []string     `json:"documents"`
+	// DataExt is the free-form JSON object an agent keeps beside the native fields; nil
+	// when empty. Numbers are json.Number so they keep their exact text.
+	DataExt      map[string]any `json:"data_ext,omitempty"`
+	CreatedAt    string         `json:"created_at"`
+	UpdatedAt    string         `json:"updated_at"`
 	hasCreatedAt bool
 	hasUpdatedAt bool
 	extra        map[string]json.RawMessage
@@ -87,10 +91,21 @@ func (task *TaskRecord) UnmarshalJSON(data []byte) error {
 	if !hasTags || len(rawTags) == 0 || rawTags[0] != '[' || json.Unmarshal(rawTags, &task.Tags) != nil || task.Tags == nil {
 		return errors.New("task tags are invalid")
 	}
-	rawDocuments, hasDocuments := fields["documents"]
-	rawDocuments = bytes.TrimSpace(rawDocuments)
-	if !hasDocuments || len(rawDocuments) == 0 || rawDocuments[0] != '[' || json.Unmarshal(rawDocuments, &task.Documents) != nil || task.Documents == nil {
-		return errors.New("task documents are invalid")
+	// documents is optional on load; a record stored without it reads as having none.
+	task.Documents = []string{}
+	if rawDocuments, hasDocuments := fields["documents"]; hasDocuments {
+		rawDocuments = bytes.TrimSpace(rawDocuments)
+		if len(rawDocuments) == 0 || rawDocuments[0] != '[' || json.Unmarshal(rawDocuments, &task.Documents) != nil || task.Documents == nil {
+			return errors.New("task documents are invalid")
+		}
+	}
+	task.DataExt = nil
+	if rawDataExt, hasDataExt := fields["data_ext"]; hasDataExt {
+		dataExt, err := decodeTaskDataExt(rawDataExt)
+		if err != nil {
+			return err
+		}
+		task.DataExt = dataExt
 	}
 	if err := decodeTaskStringField(fields, "created_at", &task.CreatedAt); err != nil {
 		return err
@@ -101,7 +116,7 @@ func (task *TaskRecord) UnmarshalJSON(data []byte) error {
 	}
 	task.hasUpdatedAt = true
 	known := map[string]struct{}{
-		"id": {}, "title": {}, "status": {}, "priority": {}, "tags": {}, "documents": {}, "created_at": {}, "updated_at": {},
+		"id": {}, "title": {}, "status": {}, "priority": {}, "tags": {}, "documents": {}, "data_ext": {}, "created_at": {}, "updated_at": {},
 	}
 	for key, raw := range fields {
 		if _, exists := known[key]; !exists {
@@ -116,18 +131,19 @@ func (task *TaskRecord) UnmarshalJSON(data []byte) error {
 
 func (task TaskRecord) MarshalJSON() ([]byte, error) {
 	type taskRecordJSON struct {
-		ID        string       `json:"id"`
-		Title     string       `json:"title"`
-		Status    TaskStatus   `json:"status"`
-		Priority  TaskPriority `json:"priority"`
-		Tags      []string     `json:"tags"`
-		Documents []string     `json:"documents"`
-		CreatedAt string       `json:"created_at"`
-		UpdatedAt string       `json:"updated_at"`
+		ID        string         `json:"id"`
+		Title     string         `json:"title"`
+		Status    TaskStatus     `json:"status"`
+		Priority  TaskPriority   `json:"priority"`
+		Tags      []string       `json:"tags"`
+		Documents []string       `json:"documents"`
+		DataExt   map[string]any `json:"data_ext,omitempty"`
+		CreatedAt string         `json:"created_at"`
+		UpdatedAt string         `json:"updated_at"`
 	}
 	encoded, err := json.Marshal(taskRecordJSON{
 		ID: task.ID, Title: task.Title, Status: task.Status, Priority: task.Priority,
-		Tags: task.Tags, Documents: task.Documents, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
+		Tags: task.Tags, Documents: task.Documents, DataExt: task.DataExt, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
 	})
 	if err != nil || len(task.extra) == 0 {
 		return encoded, err
@@ -153,12 +169,64 @@ func decodeTaskStringField(fields map[string]json.RawMessage, key string, target
 	return json.Unmarshal(raw, target)
 }
 
+// decodeTaskDataExt reads a stored data_ext: a JSON object, decoded with exact numbers.
+// An empty object reads as nil.
+func decodeTaskDataExt(raw json.RawMessage) (map[string]any, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil, errors.New("task data_ext is invalid")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var dataExt map[string]any
+	if err := decoder.Decode(&dataExt); err != nil || dataExt == nil {
+		return nil, errors.New("task data_ext is invalid")
+	}
+	if len(dataExt) == 0 {
+		return nil, nil
+	}
+	return dataExt, nil
+}
+
+// cloneTaskDataExt deep-copies a data_ext so a caller can never change store state
+// through it. An empty object becomes nil.
+func cloneTaskDataExt(dataExt map[string]any) map[string]any {
+	if len(dataExt) == 0 {
+		return nil
+	}
+	return cloneTaskDataMap(dataExt)
+}
+
+func cloneTaskDataMap(source map[string]any) map[string]any {
+	copied := make(map[string]any, len(source))
+	for key, value := range source {
+		copied[key] = cloneTaskDataValue(value)
+	}
+	return copied
+}
+
+func cloneTaskDataValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		return cloneTaskDataMap(typed)
+	case []any:
+		copied := make([]any, len(typed))
+		for index, entry := range typed {
+			copied[index] = cloneTaskDataValue(entry)
+		}
+		return copied
+	default:
+		return value
+	}
+}
+
 type TaskInput struct {
 	Title     string
 	Status    TaskStatus
 	Priority  TaskPriority
 	Tags      []string
 	Documents []string
+	DataExt   map[string]any
 }
 
 type TaskListFilter struct {
@@ -169,6 +237,10 @@ type TaskListFilter struct {
 	// Query keeps the tasks in which every word of it is a case-insensitive substring of
 	// the title, a tag or a document path.
 	Query string
+	// Filter keeps the tasks in which every pattern matches the id, the title, a tag, or
+	// a key or scalar value anywhere in data_ext: case-insensitive, * and ? match the
+	// whole candidate, any other pattern is a substring.
+	Filter []string
 	// Offset skips that many matches in list order before Limit counts.
 	Offset int
 	Limit  int
@@ -188,6 +260,8 @@ type TaskPatch struct {
 	Priority  *TaskPriority
 	Tags      *[]string
 	Documents *[]string
+	// DataExt, when non-nil, replaces the whole data_ext; an empty map clears it.
+	DataExt map[string]any
 }
 
 type taskDocument struct {
@@ -341,6 +415,7 @@ func applyTaskOp(document *taskDocument, op TaskOp, policy sessionfs.NativeTaskS
 			Priority:  op.Input.Priority,
 			Tags:      append([]string{}, op.Input.Tags...),
 			Documents: append([]string{}, op.Input.Documents...),
+			DataExt:   cloneTaskDataExt(op.Input.DataExt),
 			CreatedAt: timestamp,
 			UpdatedAt: timestamp,
 		}
@@ -381,6 +456,9 @@ func applyTaskOp(document *taskDocument, op TaskOp, policy sessionfs.NativeTaskS
 			}
 			if patch.Documents != nil {
 				task.Documents = append([]string{}, (*patch.Documents)...)
+			}
+			if patch.DataExt != nil {
+				task.DataExt = cloneTaskDataExt(patch.DataExt)
 			}
 		}
 		task.UpdatedAt = taskTimestamp()
@@ -455,9 +533,10 @@ func (s *TaskStore) Delete(id string, policy sessionfs.NativeTaskSettings) (bool
 }
 
 // sortedTasks returns pointers into document of the tasks that match filter, in list
-// order: status rank, priority rank, updated_at newest first, then id. Nothing is cloned.
+// order: updated_at newest first, then the numeric id, highest first. Nothing is cloned.
 func sortedTasks(document *taskDocument, filter TaskListFilter) []*TaskRecord {
 	terms := recordsSearchTerms(filter.Query)
+	patterns := newTaskFilterPatterns(filter.Filter)
 	matching := make([]*TaskRecord, 0, len(document.Tasks))
 	for index := range document.Tasks {
 		task := &document.Tasks[index]
@@ -483,22 +562,108 @@ func sortedTasks(document *taskDocument, filter TaskListFilter) []*TaskRecord {
 		if !taskContainsTerms(task, terms) {
 			continue
 		}
+		if !patterns.matches(task) {
+			continue
+		}
 		matching = append(matching, task)
 	}
 	sort.Slice(matching, func(i, j int) bool {
 		left, right := matching[i], matching[j]
-		if statusRank(left.Status) != statusRank(right.Status) {
-			return statusRank(left.Status) < statusRank(right.Status)
-		}
-		if priorityRank(left.Priority) != priorityRank(right.Priority) {
-			return priorityRank(left.Priority) < priorityRank(right.Priority)
-		}
 		if left.UpdatedAt != right.UpdatedAt {
 			return left.UpdatedAt > right.UpdatedAt
 		}
-		return left.ID < right.ID
+		return taskIDNewer(left.ID, right.ID)
 	})
 	return matching
+}
+
+// taskIDNewer reports whether id a sorts before b when the higher id comes first. Ids
+// compare by their number (T-1000 before T-999); an id without one compares as text.
+func taskIDNewer(a, b string) bool {
+	left, leftOK := taskIDNumber(a)
+	right, rightOK := taskIDNumber(b)
+	if leftOK && rightOK && left != right {
+		return left > right
+	}
+	return a > b
+}
+
+func taskIDNumber(id string) (int64, bool) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(id, "T-"), 10, 64)
+	return number, err == nil && number >= 0
+}
+
+// taskFilterPatterns are the lower-cased patterns of a TaskListFilter.Filter.
+type taskFilterPatterns []toolSmithFilter
+
+func newTaskFilterPatterns(raw []string) taskFilterPatterns {
+	if len(raw) == 0 {
+		return nil
+	}
+	patterns := make(taskFilterPatterns, 0, len(raw))
+	for _, text := range raw {
+		patterns = append(patterns, newToolSmithFilter(strings.ToLower(strings.TrimSpace(text))))
+	}
+	return patterns
+}
+
+// matches reports whether every pattern matches at least one candidate of task: its id,
+// its title, a tag, or a key or scalar value anywhere in data_ext. Containers are walked,
+// never matched whole. The walk ends once every pattern has matched.
+func (p taskFilterPatterns) matches(task *TaskRecord) bool {
+	if len(p) == 0 {
+		return true
+	}
+	matched := make([]bool, len(p))
+	remaining := len(p)
+	offer := func(candidate string) bool {
+		text := strings.ToLower(candidate)
+		for index, pattern := range p {
+			if !matched[index] && pattern.matches(text) {
+				matched[index] = true
+				remaining--
+			}
+		}
+		return remaining == 0
+	}
+	if offer(task.ID) || offer(task.Title) {
+		return true
+	}
+	for _, tag := range task.Tags {
+		if offer(tag) {
+			return true
+		}
+	}
+	var visit func(any) bool
+	visit = func(value any) bool {
+		switch typed := value.(type) {
+		case map[string]any:
+			for key, entry := range typed {
+				if offer(key) || visit(entry) {
+					return true
+				}
+			}
+			return false
+		case []any:
+			for _, entry := range typed {
+				if visit(entry) {
+					return true
+				}
+			}
+			return false
+		case string:
+			return offer(typed)
+		case json.Number:
+			return offer(typed.String())
+		case bool:
+			return offer(strconv.FormatBool(typed))
+		case nil:
+			return offer("null")
+		default:
+			return offer(fmt.Sprint(typed))
+		}
+	}
+	return visit(task.DataExt)
 }
 
 // listTaskDocument filters and sorts first and clones only the returned page.
@@ -699,6 +864,7 @@ func validStoredTask(task TaskRecord) bool {
 func cloneTaskRecord(task TaskRecord) TaskRecord {
 	task.Tags = append([]string{}, task.Tags...)
 	task.Documents = append([]string{}, task.Documents...)
+	task.DataExt = cloneTaskDataExt(task.DataExt)
 	if len(task.extra) > 0 {
 		extra := make(map[string]json.RawMessage, len(task.extra))
 		for key, value := range task.extra {
@@ -725,32 +891,6 @@ func containsString(values []string, value string) bool {
 		}
 	}
 	return false
-}
-
-func statusRank(status TaskStatus) int {
-	switch status {
-	case TaskBlocked:
-		return 0
-	case TaskInProgress:
-		return 1
-	case TaskTodo:
-		return 2
-	default:
-		return 3
-	}
-}
-
-func priorityRank(priority TaskPriority) int {
-	switch priority {
-	case TaskPriorityUrgent:
-		return 0
-	case TaskPriorityHigh:
-		return 1
-	case TaskPriorityNormal:
-		return 2
-	default:
-		return 3
-	}
 }
 
 func taskTimestamp() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
