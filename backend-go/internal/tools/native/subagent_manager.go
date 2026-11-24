@@ -496,17 +496,23 @@ func (r *subagentRun) view() subagentRunView {
 // land after the launcher returned, even after the run ended done or failed. The work the run
 // started meanwhile carries its lineage key: once the run starts nothing more, a stop that reached
 // it hands that key to the stop cascade, here when it came after that point (endLineage when before).
+// A stop that names no reason (an unnamed cancel) still cancels the run, but it is not an ask the
+// cascade is told of: it uses up neither the run's one ask nor its one cascade, so the named stop
+// that follows is still heard.
 func (r *subagentRun) stopWith(reason string) {
 	r.mu.Lock()
 	if r.stopReason == "" && r.ctx.Err() == nil {
 		r.stopReason = reason
 	}
-	if !r.stopAsked {
-		r.stopAsked, r.askedReason = true, reason
-	}
-	late := r.lineageEnded && !r.lineageCascaded
-	if late {
-		r.lineageCascaded = true
+	late := false
+	if reason != "" {
+		if !r.stopAsked {
+			r.stopAsked, r.askedReason = true, reason
+		}
+		late = r.lineageEnded && !r.lineageCascaded
+		if late {
+			r.lineageCascaded = true
+		}
 	}
 	r.mu.Unlock()
 	r.cancel()
@@ -517,19 +523,24 @@ func (r *subagentRun) stopWith(reason string) {
 
 // endLineage marks that the run starts nothing more, and reports whether its lineage key goes to the stop
 // cascade now and with which reason: a run that ended stopped (reason), or one a stop reached
-// before this point whatever its end (that stop's reason). A stop that comes later cascades from
-// stopWith. A run that ended on its own or timed out, unasked, cascades nothing.
+// before this point whatever its end (that stop's reason). A run that ended stopped with no reason of its
+// own (cancelled by its caller) takes the reason of the stop that reached it; with none to tell it
+// cascades nothing and keeps its cascade for a stop that comes later. A stop that comes later cascades
+// from stopWith. A run that ended on its own or timed out, unasked, cascades nothing.
 func (r *subagentRun) endLineage(stopped bool, reason string) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lineageEnded = true
-	if r.lineageCascaded || (!stopped && !r.stopAsked) {
+	if r.lineageCascaded {
+		return "", false
+	}
+	if !stopped || reason == "" {
+		reason = r.askedReason
+	}
+	if reason == "" {
 		return "", false
 	}
 	r.lineageCascaded = true
-	if !stopped {
-		reason = r.askedReason
-	}
 	return reason, true
 }
 
@@ -1318,9 +1329,10 @@ func (m *SubagentManager) SetStopCascade(cascade func(key, reason string)) {
 }
 
 // cascadeStop hands key and reason to the stop cascade, outside every lock, and reports whether
-// there was one to hand them to. An empty key (a run loaded from disk) has nothing under it.
+// there was one to hand them to. An empty key (a run loaded from disk) has nothing under it, and
+// an empty reason is no stop to tell: the cascade is only ever told a named stop.
 func (m *SubagentManager) cascadeStop(key, reason string) bool {
-	if m == nil || key == "" {
+	if m == nil || key == "" || reason == "" {
 		return false
 	}
 	cascade := m.stopCascade.Load()

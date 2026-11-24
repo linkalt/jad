@@ -261,3 +261,102 @@ func TestRunEndTellsTheEndOfARunUnderALineage(t *testing.T) {
 		t.Fatal("the run's end was not told")
 	}
 }
+
+// startUnmanagedRunUnder starts a run under lineage key k1 with no async host (its call owns it),
+// whose launcher blocks until the run's context ends, and returns the run with a wait for the call.
+func startUnmanagedRunUnder(t *testing.T, manager *SubagentManager) (*subagentRun, func()) {
+	t.Helper()
+	parent := withExecutors(t, readOnlyTool("read"))
+	tool, err := newSubagentToolAsync(subagentSettings(agentNamed("explore")), parent, nil, blockedLauncher(make(chan struct{}), nil), nil, manager, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := tools.NewCatalog(append(parent, tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan struct{})
+	go func() {
+		defer close(called)
+		subagentCallWith(t, WithRunLineage(context.Background(), []string{"k1"}), catalog, `{"task":"t"}`)
+	}()
+	var run *subagentRun
+	eventually(t, "the run to start", func() bool {
+		runs := manager.liveRuns(func(*subagentRun) bool { return true })
+		if len(runs) != 1 {
+			return false
+		}
+		run = runs[0]
+		return true
+	})
+	return run, func() { <-called }
+}
+
+func requireStoppedWithoutReason(t *testing.T, run *subagentRun) {
+	t.Helper()
+	if view := run.view(); view.state != subagentRunStopped || view.reason != "" {
+		t.Fatalf("run = %+v, want stopped with no reason", view)
+	}
+}
+
+// A run its waiting call cancels (manager.stop) ends stopped with no reason: no stop named one, so
+// the cascade is told nothing, and the user stop that comes after still reaches what the run started.
+func TestAnUnnamedStopCascadesNothingAndLeavesALaterNamedStopItsCascade(t *testing.T) {
+	manager := NewSubagentManager()
+	t.Cleanup(func() { _ = manager.Close() })
+	log := &cascadeLog{}
+	manager.SetStopCascade(log.note)
+	run, called := startUnmanagedRunUnder(t, manager)
+	manager.stop(run)
+	<-run.done
+	called()
+	requireStoppedWithoutReason(t, run)
+	if got := log.list(); len(got) != 0 {
+		t.Fatalf("cascade told %q for a stop that named no reason, want nothing", got)
+	}
+	run.stopWith("user_stop")
+	if got := log.list(); !slices.Equal(got, []string{run.lineageKey + " user_stop"}) {
+		t.Fatalf("cascade told %q, want only %s with the later stop's reason", got, run.lineageKey)
+	}
+}
+
+// A user stop that lands on a run its caller already cancelled, before the run ends, is the reason
+// the run's work is told: the cancelled run has no reason of its own to cascade in its place.
+func TestANamedStopAfterAnUnnamedCancelBeforeTheRunEndsCascadesItsReason(t *testing.T) {
+	manager := NewSubagentManager()
+	t.Cleanup(func() { _ = manager.Close() })
+	log := &cascadeLog{}
+	manager.SetStopCascade(log.note)
+	manager.afterLaunch = func() { manager.CancelUnmanagedLineage(keyIs("k1"), "user_stop") }
+	run, called := startUnmanagedRunUnder(t, manager)
+	manager.stop(run)
+	<-run.done
+	called()
+	requireStoppedWithoutReason(t, run)
+	if got := log.list(); !slices.Equal(got, []string{run.lineageKey + " user_stop"}) {
+		t.Fatalf("cascade told %q, want only %s with the user stop's reason", got, run.lineageKey)
+	}
+}
+
+// A stop that names no reason (CancelOwner) still cancels the run, but tells the cascade nothing and
+// does not use up the run's one cascade: the named stop that comes after is told.
+func TestAStopWithoutAReasonCancelsTheRunAndKeepsTheCascadeForANamedStop(t *testing.T) {
+	manager := NewSubagentManager()
+	t.Cleanup(func() { _ = manager.Close() })
+	log := &cascadeLog{}
+	manager.SetStopCascade(log.note)
+	run, called := startUnmanagedRunUnder(t, manager)
+	if n := manager.CancelOwner(run.owner); n != 1 {
+		t.Fatalf("CancelOwner stopped %d runs, want 1", n)
+	}
+	<-run.done
+	called()
+	requireStoppedWithoutReason(t, run)
+	if got := log.list(); len(got) != 0 {
+		t.Fatalf("cascade told %q for a stop that named no reason, want nothing", got)
+	}
+	run.stopWith("user_stop")
+	if got := log.list(); !slices.Equal(got, []string{run.lineageKey + " user_stop"}) {
+		t.Fatalf("cascade told %q, want only %s with the later stop's reason", got, run.lineageKey)
+	}
+}
