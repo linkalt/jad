@@ -496,35 +496,14 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		if limit > policy.MaxListLimit {
 			limit = policy.MaxListLimit
 		}
-		names, err := s.files(recordType)
+		candidates, err := s.orderedRecordCandidates(recordType, order, policy)
 		if err != nil {
 			return err
 		}
-		sort.Slice(names, func(i, j int) bool {
-			if order == "newest" {
-				return names[i] > names[j]
-			}
-			return names[i] < names[j]
-		})
 		// The cursor position is the last record of the previous page. Record names sort in
 		// creation order, so a position that was deleted since still has its place: the page
-		// goes on after the last name that sorts before it.
-		positionIndex := -1
-		positionFound := false
-		if last != "" {
-			base := strings.TrimPrefix(last, recordType+"/")
-			for index, name := range names {
-				if name == base {
-					positionIndex = index
-					positionFound = true
-					break
-				}
-				if (order == "newest" && name < base) || (order == "oldest" && name > base) {
-					break
-				}
-				positionIndex = index
-			}
-		}
+		// goes on after the last candidate that sorts before it.
+		positionIndex, positionFound := recordsPosition(candidates, recordType, last, order)
 		start := positionIndex
 		if legacy != nil && legacy.V == 1 && positionFound {
 			start--
@@ -539,14 +518,14 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		var scanned, scannedBytes int64
 		position := ""
 		stopped := false
-		for _, name := range names[max(0, start+1):] {
+		for _, candidate := range candidates[max(0, start+1):] {
 			if scanned >= policy.MaxScanRecords {
 				stopped = true
 				break
 			}
-			ref := recordType + "/" + name
+			ref := candidate.ref()
 			scanned++
-			text, readErr := s.readRecordText(recordType, name)
+			text, readErr := s.readRecordText(candidate.Type, candidate.Name)
 			if readErr != nil {
 				position = ref
 				if len(warnings) < 8 {
