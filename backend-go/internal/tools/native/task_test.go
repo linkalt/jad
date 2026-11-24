@@ -19,7 +19,7 @@ import (
 func taskTestSettings(directory string) sessionfs.NativeTaskSettings {
 	return sessionfs.NativeTaskSettings{
 		MaxTasks: 20, ListLimit: 10, MaxListLimit: 20, MaxTitleChars: 100,
-		MaxTags: 4, MaxTagChars: 20, MaxDocuments: 4, MaxDocumentChars: 100,
+		MaxTags: 4, MaxTagChars: 20,
 		MaxStorageBytes: 10_000, MaxListBytes: 1_000, MaxBatchOps: 20, StorageDir: directory,
 		StateContext: sessionfs.NativeTaskStateContextSettings{Statuses: []string{"in-progress", "done"}, Limit: 25},
 	}

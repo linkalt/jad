@@ -6409,3 +6409,11 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **Agent-only surface.** The description, parameter text and result of `records` are compact and written for the model (the tool-design rule of T-033, restated): no per-type counts, truncation metadata or human prose; `sample/tools/native/records.json` and the four pinned catalog hashes follow the Go definition.
 - **Breaking.** An untyped `action: "list"` and a bare `{"filter": …}` (no `action`) are refused; callers name the `type`.
 - **Gaps.** None.
+
+## `task`: `data_ext` and `filter` replace `detail`, `documents`, `tag`, `q` (T-080, Go, 2026-11-27)
+
+- **Rule.** `task` takes `data_ext` (JSON object, exact numbers, `{}` clears on update) and `filter` (patterns that must all match id, title, tags or `data_ext` keys/values; `*`/`?` glob, else substring), plus `cursor` paging and `items` for batches (`ops` stays an alias). `detail`, `documents`, `tag` and `q` are removed. Lists are newest `updated_at` first, then the higher numeric id; lines and `get` show the update time. `task({})` is an alias of `list`.
+- **Limits.** `tools.native.task.max_data_ext_bytes`, `max_data_ext_depth`, `max_filter_patterns`, `max_filter_bytes` (profile toolset rule and both schemas updated). `max_documents` and `max_document_chars` are removed and refused at load.
+- **Compat.** A legacy `tasks.json` still loads and keeps unknown per-task fields (including `documents`) on rewrite. Tool definition files with the pre-T-080 schema and description (`taskInputSchemaPreT080`) are accepted and the current definition is served. Frozen goldens and `task-redesign.md` are unchanged.
+- **Breaking.** The removed parameters are refused; the invalid-update message now names `data_ext`.
+- **Gaps.** None.

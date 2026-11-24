@@ -1557,18 +1557,6 @@
                   "maximum": 1000,
                   "default": 50
                 },
-                "max_documents": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 1000,
-                  "default": 32
-                },
-                "max_document_chars": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 16384,
-                  "default": 1024
-                },
                 "max_storage_bytes": {
                   "type": "integer",
                   "minimum": 1,
@@ -1586,7 +1574,7 @@
                   "minimum": 1,
                   "maximum": 200,
                   "default": 20,
-                  "description": "Most operations one task call may pass in ops."
+                  "description": "Most operations one task call may pass in items."
                 },
                 "max_data_ext_bytes": {
                   "type": "integer",

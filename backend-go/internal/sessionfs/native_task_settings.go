@@ -13,8 +13,6 @@ const (
 	defaultNativeTaskMaxTitle     int64 = 500
 	defaultNativeTaskMaxTags      int64 = 32
 	defaultNativeTaskMaxTagChars  int64 = 50
-	defaultNativeTaskMaxDocuments int64 = 32
-	defaultNativeTaskMaxDocChars  int64 = 1_024
 	defaultNativeTaskStorageBytes int64 = 1 * 1024 * 1024
 	defaultNativeTaskListBytes    int64 = 64 * 1024
 	maxNativeTaskMaxTasks         int64 = 100_000
@@ -22,8 +20,6 @@ const (
 	maxNativeTaskMaxTitleChars    int64 = 10_000
 	maxNativeTaskMaxTags          int64 = 1_000
 	maxNativeTaskMaxTagChars      int64 = 1_000
-	maxNativeTaskMaxDocuments     int64 = 1_000
-	maxNativeTaskMaxDocChars      int64 = 16_384
 	maxNativeTaskBytes            int64 = 10 * 1024 * 1024
 	defaultNativeTaskStateLimit   int64 = 25
 	maxNativeTaskStateContext     int64 = 100_000
@@ -51,7 +47,7 @@ const (
 )
 
 // nativeTaskKeys are the keys of tools.native.task.
-var nativeTaskKeys = []string{"max_tasks", "list_limit", "max_list_limit", "max_title_chars", "max_tags", "max_tag_chars", "max_documents", "max_document_chars", "max_storage_bytes", "max_list_bytes", "max_batch_ops", "max_data_ext_bytes", "max_data_ext_depth", "max_filter_patterns", "max_filter_bytes", "storage_dir", "statecontext"}
+var nativeTaskKeys = []string{"max_tasks", "list_limit", "max_list_limit", "max_title_chars", "max_tags", "max_tag_chars", "max_storage_bytes", "max_list_bytes", "max_batch_ops", "max_data_ext_bytes", "max_data_ext_depth", "max_filter_patterns", "max_filter_bytes", "storage_dir", "statecontext"}
 
 var defaultNativeTaskStateStatuses = []string{"in-progress", "done"}
 var defaultNativeTaskDetailStatuses = []string{"in-progress"}
@@ -73,17 +69,15 @@ type NativeTaskStateContextSettings struct {
 // NativeTaskSettings contains persistent task storage and output limits for
 // native.task.
 type NativeTaskSettings struct {
-	MaxTasks         int64
-	ListLimit        int64
-	MaxListLimit     int64
-	MaxTitleChars    int64
-	MaxTags          int64
-	MaxTagChars      int64
-	MaxDocuments     int64
-	MaxDocumentChars int64
-	MaxStorageBytes  int64
-	MaxListBytes     int64
-	MaxBatchOps      int64 // most operations one call may pass in ops
+	MaxTasks        int64
+	ListLimit       int64
+	MaxListLimit    int64
+	MaxTitleChars   int64
+	MaxTags         int64
+	MaxTagChars     int64
+	MaxStorageBytes int64
+	MaxListBytes    int64
+	MaxBatchOps     int64 // most operations one call may pass in ops
 	// MaxDataExtBytes and MaxDataExtDepth bound a task data_ext object.
 	MaxDataExtBytes int64
 	MaxDataExtDepth int64
@@ -118,6 +112,9 @@ func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath
 		if key == "storage_path" {
 			return nil, configError("%s: tools.native.task.storage_path was removed; use storage_dir", settingPath)
 		}
+		if key == "max_documents" || key == "max_document_chars" {
+			return nil, configError("%s: tools.native.task.%s was removed with the task documents field", settingPath, key)
+		}
 		if !containsString(nativeTaskKeys, key) {
 			return nil, configError("%s: tools.native.task.%s is not supported", settingPath, key)
 		}
@@ -143,12 +140,6 @@ func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath
 		return nil, err
 	}
 	if settings.MaxTagChars, err = configuredInteger(fields, "max_tag_chars", defaultNativeTaskMaxTagChars, 1, maxNativeTaskMaxTagChars, settingPath, "tools.native.task"); err != nil {
-		return nil, err
-	}
-	if settings.MaxDocuments, err = configuredInteger(fields, "max_documents", defaultNativeTaskMaxDocuments, 1, maxNativeTaskMaxDocuments, settingPath, "tools.native.task"); err != nil {
-		return nil, err
-	}
-	if settings.MaxDocumentChars, err = configuredInteger(fields, "max_document_chars", defaultNativeTaskMaxDocChars, 1, maxNativeTaskMaxDocChars, settingPath, "tools.native.task"); err != nil {
 		return nil, err
 	}
 	if settings.MaxStorageBytes, err = configuredInteger(fields, "max_storage_bytes", defaultNativeTaskStorageBytes, 1, maxNativeTaskBytes, settingPath, "tools.native.task"); err != nil {

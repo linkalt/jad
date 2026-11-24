@@ -4,37 +4,33 @@
 
 ## Goal
 
-`task` is a persistent, session-owned task plan for an agent. It records small operational tasks and links them to planning documents without reading or writing those documents.
+`task` is a persistent, session-owned task plan for an agent. It records small operational tasks with optional extra JSON (`data_ext`). It is an agent-only tool: description, parameters and results are compact and written for the model.
 
 ## Minimal calls
 
 ```ts
-task({})                              // list active tasks
+task({})                              // alias of list: open tasks, newest updated first
 task({title: "Plan task storage"})  // add as todo
 task({title: "Implement now", status: "in-progress"})
 task({id: "T-001"})                 // get
 task({id: "T-001", status: "blocked"})
 task({action: "done", id: "T-001"})
 task({action: "delete", id: "T-001"})
-task({ops: [                         // several actions, one call, all or nothing
+task({filter: ["storage", "T-0*"], limit: 10})
+task({items: [                       // several actions, one call, all or nothing
   {title: "Write tests"}, {id: "T-001", status: "done"}, {action: "delete", id: "T-002"}
 ]})
 ```
+
+Parameters: `action`, `id`, `title`, `status`, `priority`, `tags`, `data_ext`, `filter`, `limit`, `cursor`, `items`. The former `detail`, `documents`, `tag`, `q` and `ops` are removed (T-080); `documents` links in a stored legacy `tasks.json` are preserved on disk but not exposed.
 
 Creation permits only `todo` (the default) and `in-progress`. Existing tasks may transition to `blocked` or `done`.
 
 ## Metadata
 
-Each task stores an opaque, monotonic ID, title, status, priority, tags, and optional planning-document references:
+Each task stores an opaque, monotonic ID, title, status, priority, tags, `data_ext`, and creation and update times.
 
-```ts
-task({
-  title: "Implement task tool",
-  documents: ["design_task.md", "docs/planning.md"]
-})
-```
-
-`documents` is metadata only. Paths are trimmed and deduplicated, but not read or validated as files, which allows a task to reference a document before it exists. On update, omission preserves document links and `documents: []` clears them.
+`data_ext` is a JSON object. Numbers keep their exact text, values are deep-copied, and size and nesting are bounded by `max_data_ext_bytes` and `max_data_ext_depth`. On update, omission preserves it, a new object replaces it and `{}` clears it.
 
 ## Lifecycle and normalization
 
@@ -44,13 +40,17 @@ The canonical actions are `list`, `get`, `add`, `update`, `done`, and `delete`. 
 
 Ids may be written `1`, `T-1`, `t1` or `T-001`; all mean `T-001`. Anything that is not a positive integer after that is `invalid_task_id`.
 
-`task({})` returns active work (`todo`, `in-progress`, `blocked`). Use a status filter for one state or `status: "all"` for every task. Lists can also filter by priority, by tag and by `q` (every word is a case-insensitive substring of the title, a tag or a document path), and are bounded by session policy. A list reports `count`, `total` (matches before the window) and, only when more remain, `has_more` and `next_offset`; `offset` skips that many matches (stateless paging). An `offset` past the total lists nothing and shows `total`. `detail: true` names the document paths and adds ` | updated: <ts>` to each line. The byte budget `max_list_bytes` can cut a page; `next_offset` is then `offset + count`. The first line of a page is always shown, even when it alone exceeds the budget, so `next_offset` always moves forward.
+## List
+
+`task({})` returns active work (`todo`, `in-progress`, `blocked`). Use `status` for one state or `status: "all"` for every task. Lists can also filter by `priority` and by `filter`: an array of patterns that must ALL match (AND) against the id, title, tags, or `data_ext` keys and values. A pattern with `*` or `?` is a case-insensitive glob over the whole text; any other pattern is a case-insensitive substring. The count and total bytes of patterns are bounded by `max_filter_patterns` and `max_filter_bytes`.
+
+Order is newest `updated_at` first, ties broken by the higher numeric ID. Each line shows id, status, priority, title, `#tags`, `updated:<time>` and, when present, the compact `data_ext`. `get` shows the same update time. The page is cut by `limit` and by `max_list_bytes`; when matches remain the result carries `next`, the arguments for the following call including a `cursor` (the first line is always shown, so paging always moves forward).
 
 ## Batch
 
-`ops` holds 1 to `max_batch_ops` (default 20, hard max 200) objects with the same fields as a flat call. It cannot be combined with another top-level field (`invalid_batch`), and a longer list is `batch_too_large`. Each op is normalized and validated like a flat call, then all run in order against one loaded document and are written once. The batch is all or nothing: the first op that breaks a rule, names a task that does not exist or hits a store limit stops it before the write. The result is `batch_failed` with `failed_op` (1-based), `op_error_code`, `op_error`, `task_id`/`open_ids` for a missing task, and `applied: 0`, in the status of the failing op.
+`items` holds 1 to `max_batch_ops` (default 20, hard max 200) objects with the same fields as a flat call. It cannot be combined with another top-level field (`invalid_batch`), and a longer list is `batch_too_large`. Each item is normalized and validated like a flat call, then all run in order against one loaded document and are written once. The batch is all or nothing: the first item that breaks a rule, names a task that does not exist or hits a store limit stops it before the write. The result is `batch_failed` with `failed_op` (1-based), `op_error_code`, `op_error`, `task_id`/`open_ids` for a missing task, and `applied: 0`. The `ops` spelling is still accepted as an alias of `items`.
 
-A successful batch answers `action: batch`, `count: N` and one line per op: `1 add T-004 | todo | normal`, `2 update T-001 | in-progress | high`, `3 done T-002`, `4 delete T-003`, `5 get <list line>`, and for a list `6 list 2 of 7, next_offset 2` followed by its lines indented by two spaces. Mutation lines omit the title and tags and are never cut; list sections share `max_list_bytes` (the first list line of the call is shown even when it alone exceeds it; a later section that gets no line ends its header with `, over budget, ask again alone` and prints no `next_offset`, because that would equal its own offset; ask for it in a call of its own, where it is the first list and shows a line). The summary is `N ops applied` when the file was written and `N ops run` when no op changed anything. Ops cannot refer to ids created earlier in the same batch.
+A successful batch answers one line per item (mutation lines omit the title and tags and are never cut). List sections share `max_list_bytes`; a later section that gets no line ends its header with `, over budget, ask again alone` and prints no cursor. Items cannot refer to ids created earlier in the same batch.
 
 `task_not_found` carries `open_ids`: the ids of tasks that are not done, in list order, at most `list_limit`, then `(+N more)`. A miss, or `done` on a task that is already done, writes nothing.
 
@@ -58,8 +58,8 @@ A successful batch answers `action: batch`, `count: N` and one line per op: `1 a
 
 State is stored as `tasks.json` inside `tools.native.task.storage_dir` (default `.tasks` beneath the selected profile's `paths.profiles.<name>.tool_storage` root, or `setting.cwd` when no profile is selected; a configured relative directory resolves from the session cwd; absolute directories are used as configured) as an atomic JSON document (the temporary file is synced before the rename), guarded by a process-local mutex and a cross-process lock file `.tasks.json.jad-lock` beside it (`sessionlock`), held from the load to the write, so separate processes sharing a storage directory do not lose updates. The lock file is persistent. Reading while `tasks.json` does not exist yet takes no lock and creates nothing (no directory, no lock file). IDs are never reused after deletion. A malformed task file is never overwritten: reads and mutations return an operational storage error.
 
-`tools.native.task` configures `storage_dir`, capacity, and output limits: task count, list count/bytes, batch size (`max_batch_ops`), title length, tag/document counts and lengths, and storage bytes. A configured relative storage directory resolves from the session cwd; only the default sits under the selected profile's `tool_storage` root; absolute directories are accepted as explicit harness configuration and bypass the profile root. These settings remain backend policy rather than routine model arguments.
+`tools.native.task` configures `storage_dir`, capacity, and output limits: task count, list count/bytes, batch size (`max_batch_ops`), title length, tag counts and lengths, `data_ext` size/depth, filter pattern count/bytes, and storage bytes. The former `max_documents` and `max_document_chars` are removed and refused at load. A configured relative storage directory resolves from the session cwd; only the default sits under the selected profile's `tool_storage` root; absolute directories are accepted as explicit harness configuration and bypass the profile root. These settings remain backend policy rather than routine model arguments.
 
-The definition is opt-in through `sample/tools/native/task.json` and must exactly match the in-code schema. The schema has no top-level `allOf`; `Execute` enforces the per-action rules (`missing_title`, `missing_task_id`, `missing_update`, and the rest) for flat calls and for every op of a batch. A definition file with the schema from before `ops` (`taskInputSchemaV1`) is still accepted and the current schema is served.
+The definition is opt-in through `sample/tools/native/task.json` and must exactly match the in-code schema. The schema has no top-level `allOf`; `Execute` enforces the per-action rules (`missing_title`, `missing_task_id`, `missing_update`, and the rest) for flat calls and for every op of a batch. Definition files with earlier schemas (`taskInputSchemaV1`, the pre-P3 and the pre-T-080 schema) are still accepted and the current schema is served.
 
 Decision record: `backend-go/DECISIONS.md`, "Native `task` redesign"; proposal: `task-redesign.md`.

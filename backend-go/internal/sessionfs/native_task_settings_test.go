@@ -62,6 +62,8 @@ func TestNormalizeNativeTaskSettingsRejectsInvalidPolicies(t *testing.T) {
 	cwd := t.TempDir()
 	for _, raw := range []string{
 		`{"storage_path":"tasks.json"}`,
+		`{"max_documents":4}`,
+		`{"max_document_chars":100}`,
 		`{"unknown":1}`,
 		`{"max_tasks":0}`,
 		`{"list_limit":501}`,
