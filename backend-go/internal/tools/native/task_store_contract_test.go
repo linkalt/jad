@@ -45,7 +45,7 @@ func TestTaskStoreProcessHelper(t *testing.T) {
 	settings.MaxStorageBytes = 1 << 20
 	store := NewTaskStore(directory)
 	for index := 0; index < adds; index++ {
-		input := TaskInput{Title: fmt.Sprintf("pid-%d-%d", os.Getpid(), index), Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}
+		input := TaskInput{Title: fmt.Sprintf("pid-%d-%d", os.Getpid(), index), Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}}
 		if _, err := store.Create(input, settings); err != nil {
 			t.Fatalf("create %d: %v", index, err)
 		}
@@ -194,7 +194,7 @@ func TestTaskStoreApplyOutcomeContract(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	add := func(title string) TaskOp {
-		return TaskOp{Action: taskActionAdd, Input: TaskInput{Title: title, Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}}
+		return TaskOp{Action: taskActionAdd, Input: TaskInput{Title: title, Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}}}
 	}
 
 	empty, err := store.Apply(nil, settings)
@@ -263,7 +263,7 @@ func TestNativeTaskListNeverStalls(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	seedTaskFile(t, settings.StorageDir, 5)
-	// A line is 24 bytes: no line fits 10, so each page shows its first line anyway.
+	// A line is 57 bytes: no line fits 10, so each page shows its first line anyway.
 	settings.MaxListBytes = 10
 	seen := []string{}
 	offset := 0
@@ -296,7 +296,7 @@ func TestNativeTaskListNeverStalls(t *testing.T) {
 	}})
 	want := strings.Join([]string{
 		"1 list 1 of 5, cursor 4",
-		"  T-004 todo normal task-3",
+		"  " + seedTaskLine(3),
 		"2 list 0 of 5" + taskBatchOverBudget,
 	}, "\n")
 	if got := output; got != "{}\n"+want {

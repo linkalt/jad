@@ -23,7 +23,7 @@ func summaryTaskConfig(t *testing.T, mode string, maxBytes int64) (sessionfs.Ses
 		statuses = append(statuses, native.TaskDone)
 	}
 	for _, status := range statuses {
-		if _, err := store.Create(native.TaskInput{Title: strings.Repeat("finished work ", 8), Status: status, Priority: native.TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, taskSettings); err != nil {
+		if _, err := store.Create(native.TaskInput{Title: strings.Repeat("finished work ", 8), Status: status, Priority: native.TaskPriorityNormal, Tags: []string{}}, taskSettings); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -15,7 +15,7 @@ func BenchmarkTaskStoreListManyMatches(b *testing.B) {
 	for index := 0; index < 3000; index++ {
 		_, err := store.Create(TaskInput{
 			Title: fmt.Sprintf("task-%05d", index), Status: TaskTodo, Priority: TaskPriorityNormal,
-			Tags: []string{}, Documents: []string{},
+			Tags: []string{},
 		}, settings)
 		if err != nil {
 			b.Fatal(err)

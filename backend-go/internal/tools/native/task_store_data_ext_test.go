@@ -40,7 +40,7 @@ func TestTaskStoreDataExtRoundTripKeepsNumbersAndNesting(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	dataExt := decodeDataExt(t, `{"big":12345678901234567890,"price":1.50,"exp":1e3,"nested":{"list":[1,"two",true,null,{"deep":"value"}]},"flag":false}`)
-	created, err := store.Create(TaskInput{Title: "with data", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}, DataExt: dataExt}, settings)
+	created, err := store.Create(TaskInput{Title: "with data", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, DataExt: dataExt}, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestTaskStoreDataExtRoundTripKeepsNumbersAndNesting(t *testing.T) {
 func TestTaskStoreDataExtUpdateReplacesAndEmptyClears(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
-	created, err := store.Create(TaskInput{Title: "t", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}, DataExt: map[string]any{"a": "1", "b": "2"}}, settings)
+	created, err := store.Create(TaskInput{Title: "t", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, DataExt: map[string]any{"a": "1", "b": "2"}}, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestTaskStoreDataExtUpdateReplacesAndEmptyClears(t *testing.T) {
 	if strings.Contains(string(taskFileBytes(t, settings.StorageDir)), "data_ext") {
 		t.Fatalf("a cleared data_ext stays in the file:\n%s", taskFileBytes(t, settings.StorageDir))
 	}
-	empty, err := store.Create(TaskInput{Title: "e", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}, DataExt: map[string]any{}}, settings)
+	empty, err := store.Create(TaskInput{Title: "e", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, DataExt: map[string]any{}}, settings)
 	if err != nil || empty.DataExt != nil {
 		t.Fatalf("empty add = %#v error %v", empty.DataExt, err)
 	}
@@ -100,7 +100,7 @@ func TestTaskStoreDataExtIsDeepCopied(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	input := map[string]any{"obj": map[string]any{"k": "v"}, "list": []any{"x", map[string]any{"n": "1"}}}
-	created, err := store.Create(TaskInput{Title: "t", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}, DataExt: input}, settings)
+	created, err := store.Create(TaskInput{Title: "t", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, DataExt: input}, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,30 +152,35 @@ func TestTaskStoreLegacyRecordsLoadWithoutDataExt(t *testing.T) {
 	store := NewTaskStore(directory)
 	for _, id := range []string{"T-001", "T-002", "T-003", "T-004"} {
 		task, found, err := store.Get(id)
-		if err != nil || !found || task.DataExt != nil || task.Documents == nil {
+		if err != nil || !found || task.DataExt != nil {
 			t.Fatalf("%s = %+v found %v error %v", id, task, found, err)
 		}
 		if _, known := task.extra["data_ext"]; known {
 			t.Fatalf("%s kept data_ext as an unknown field", id)
 		}
 	}
+	// documents is no longer a native field: a legacy value stays an unknown field, verbatim.
 	first, _, _ := store.Get("T-001")
-	if !reflect.DeepEqual(first.Documents, []string{"a.md"}) {
-		t.Fatalf("documents = %v", first.Documents)
+	if string(first.extra["documents"]) != `["a.md"]` {
+		t.Fatalf("legacy documents = %s", first.extra["documents"])
 	}
-	// A write keeps loading and keeps the unknown field of a legacy record.
+	if second, _, _ := store.Get("T-002"); len(second.extra) != 0 {
+		t.Fatalf("a record without documents gained fields: %v", second.extra)
+	}
+	// A write keeps loading, keeps the unknown fields of legacy records and does not move
+	// documents into data_ext.
 	title := "renamed"
-	if _, found, err := store.Update("T-004", TaskPatch{Title: &title}, settings); err != nil || !found {
-		t.Fatalf("update = found %v error %v", found, err)
+	for _, id := range []string{"T-001", "T-004"} {
+		if _, found, err := store.Update(id, TaskPatch{Title: &title}, settings); err != nil || !found {
+			t.Fatalf("update %s = found %v error %v", id, found, err)
+		}
 	}
-	if !strings.Contains(string(taskFileBytes(t, directory)), `"x_extension":{"keep":1}`) {
-		t.Fatalf("unknown field lost:\n%s", taskFileBytes(t, directory))
+	written := string(taskFileBytes(t, directory))
+	if !strings.Contains(written, `"x_extension":{"keep":1}`) || !strings.Contains(written, `"documents":["a.md"]`) {
+		t.Fatalf("unknown field lost:\n%s", written)
 	}
-	// A document with a malformed documents field is still refused.
-	bad := filepath.Join(t.TempDir(), "tasks")
-	writeRawTaskRecords(t, bad, rawTask("T-001", "bad", "2026-01-01T00:00:00.000Z", `,"documents":"x"`))
-	if _, _, err := NewTaskStore(bad).Get("T-001"); err == nil {
-		t.Fatal("a non-array documents field was accepted")
+	if updated, _, _ := store.Get("T-001"); updated.DataExt != nil || updated.Title != "renamed" {
+		t.Fatalf("legacy documents moved into data_ext: %+v", updated)
 	}
 }
 

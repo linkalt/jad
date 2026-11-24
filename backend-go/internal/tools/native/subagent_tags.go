@@ -4,7 +4,7 @@ package native
 // keeps invalid members for validation rather than silently turning them into tags.
 func normalizeSubagentTags(arguments map[string]any) {
 	if tags, present := arguments["tags"]; present {
-		arguments["tags"] = normalizeTaskArray(tags, true)
+		arguments["tags"] = normalizeTaskArray(tags)
 	}
 }
 

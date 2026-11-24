@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -27,17 +26,17 @@ func TestNativeTaskListOffsetTotalAndNextOffset(t *testing.T) {
 	if len(head) != 1 || next["action"] != "list" || next["cursor"] != "3" || next["limit"] != float64(3) || len(next) != 3 {
 		t.Errorf("first page head = %#v:\n%s", head, first)
 	}
-	if body != "T-001 todo normal task-0\nT-002 todo normal task-1\nT-003 todo normal task-2" {
+	if body != strings.Join([]string{seedTaskLine(0), seedTaskLine(1), seedTaskLine(2)}, "\n") {
 		t.Errorf("first page body:\n%s", first)
 	}
 	second := runTaskToolV2(t, store, settings, 2, map[string]any{"limit": 3, "offset": 3})
 	head, body = parseTaskV2Output(t, second)
 	next, _ = head["next"].(map[string]any)
-	if body != "T-004 todo normal task-3\nT-005 todo normal task-4\nT-006 todo normal task-5" || next["cursor"] != "6" {
+	if body != strings.Join([]string{seedTaskLine(3), seedTaskLine(4), seedTaskLine(5)}, "\n") || next["cursor"] != "6" {
 		t.Errorf("second page:\n%s", second)
 	}
 	last := runTaskToolV2(t, store, settings, 3, map[string]any{"limit": 3, "offset": 6})
-	if last != "{}\nT-007 todo normal task-6" {
+	if last != "{}\n"+seedTaskLine(6) {
 		t.Errorf("last page:\n%s", last)
 	}
 	past := runTaskToolV2(t, store, settings, 4, map[string]any{"offset": 9})
@@ -49,7 +48,7 @@ func TestNativeTaskListOffsetTotalAndNextOffset(t *testing.T) {
 		t.Errorf("negative offset is clamped to 0:\n%s", output)
 	}
 	// Execute itself refuses what normalization did not fix, such as an op of a batch the schema leaves loose.
-	for _, bad := range []map[string]any{{"action": "list", "offset": "x"}, {"action": "list", "q": 4}, {"action": "list", "detail": "yes"}, {"action": "list", "offset": 1.5}} {
+	for _, bad := range []map[string]any{{"action": "list", "offset": "x"}, {"action": "list", "offset": 1.5}} {
 		output := runTaskToolV2(t, store, settings, 6, map[string]any{"ops": []any{bad}})
 		if head := v2HeadOf(t, output); head["error"] != "batch_failed" || head["op_code"] != "invalid_list" || head["op"] != float64(1) {
 			t.Errorf("list op %v:\n%s", bad, output)
@@ -61,11 +60,11 @@ func TestNativeTaskListByteBudgetSetsNextOffset(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	seedTaskFile(t, settings.StorageDir, 7)
-	// A line is 24 bytes: two lines and the newline between them fit 49, a third (74) does not.
-	settings.MaxListBytes = 70
+	// A line is 57 bytes: two lines and the newline between them fit 115, a third (173) does not.
+	settings.MaxListBytes = 120
 	output := runTaskToolV2(t, store, settings, 1, map[string]any{"limit": 5, "offset": 1})
 	head, body := parseTaskV2Output(t, output)
-	if next, _ := head["next"].(map[string]any); next["cursor"] != "3" || body != "T-002 todo normal task-1\nT-003 todo normal task-2" {
+	if next, _ := head["next"].(map[string]any); next["cursor"] != "3" || body != seedTaskLine(1)+"\n"+seedTaskLine(2) {
 		t.Errorf("byte-truncated page:\n%s", output)
 	}
 	// The window ends at the end of the matches, but the bytes cut the page: more remain.
@@ -73,85 +72,6 @@ func TestNativeTaskListByteBudgetSetsNextOffset(t *testing.T) {
 	head, body = parseTaskV2Output(t, output)
 	if next, _ := head["next"].(map[string]any); next["cursor"] != "6" || strings.Count(body, "\n") != 1 {
 		t.Errorf("byte cut inside the window:\n%s", output)
-	}
-}
-
-func TestNativeTaskListQueryMatchesTitleTagsAndDocuments(t *testing.T) {
-	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
-	store := NewTaskStore(settings.StorageDir)
-	for _, input := range []TaskInput{
-		{Title: "Design the Store", Tags: []string{"backend"}, Documents: []string{"design_task.md"}},
-		{Title: "Write tests", Tags: []string{"backend", "Alpha"}, Documents: []string{"docs/Plan.md"}},
-		{Title: "Polish UI", Tags: []string{"frontend"}, Documents: []string{}},
-	} {
-		input.Status, input.Priority = TaskTodo, TaskPriorityNormal
-		if _, err := store.Create(input, settings); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ids := func(arguments map[string]any) string {
-		output := runTaskToolV2(t, store, settings, 1, arguments)
-		_, body := parseTaskV2Output(t, output)
-		var found []string
-		for _, line := range strings.Split(body, "\n") {
-			if line != "" {
-				found = append(found, strings.SplitN(line, " ", 2)[0])
-			}
-		}
-		sort.Strings(found)
-		return strings.Join(found, ",")
-	}
-	for _, test := range []struct {
-		query string
-		want  string
-	}{
-		{"design", "T-001"},           // title, any case
-		{"STORE", "T-001"},            // upper-case query
-		{"frontend", "T-003"},         // tag
-		{"alpha", "T-002"},            // tag, stored lower-case
-		{"plan.md", "T-002"},          // document path, any case
-		{"design_task", "T-001"},      // document path
-		{"backend plan", "T-002"},     // every word, in different fields
-		{"design plan", ""},           // words found in different tasks do not combine
-		{"  Tests   WRITE ", "T-002"}, // whitespace and case
-		{"nothing-matches-this", ""},  // no match
-		{"", "T-001,T-002,T-003"},     // empty query is no filter
-	} {
-		if got := ids(map[string]any{"q": test.query}); got != test.want {
-			t.Errorf("q %q = %q, want %q", test.query, got, test.want)
-		}
-	}
-	listed, err := store.List(TaskListFilter{Status: "all", Query: "backend", Limit: 1, Offset: 1})
-	if err != nil || listed.Total != 2 || len(listed.Tasks) != 1 || listed.HasMore {
-		t.Fatalf("query with offset: %+v, error %v", listed, err)
-	}
-}
-
-func TestNativeTaskListDetailNamesDocumentsAndUpdateTime(t *testing.T) {
-	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
-	store := NewTaskStore(settings.StorageDir)
-	if err := os.MkdirAll(settings.StorageDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	document := `{"schema_version":1,"next_id":3,"tasks":[` +
-		`{"id":"T-001","title":"linked","status":"todo","priority":"normal","tags":["t"],"documents":["a.md","docs/b.md"],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-05-01T10:00:00.000Z"},` +
-		`{"id":"T-002","title":"plain","status":"todo","priority":"low","tags":[],"documents":[],"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-05-01T09:00:00.000Z"}]}`
-	if err := os.WriteFile(filepath.Join(settings.StorageDir, taskStorageFileName), []byte(document), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	plain := runTaskToolV2(t, store, settings, 1, map[string]any{})
-	if want := "{}\nT-001 todo normal linked #t docs:2\nT-002 todo low plain"; plain != want {
-		t.Errorf("plain list:\n%s", plain)
-	}
-	detailed := runTaskToolV2(t, store, settings, 2, map[string]any{"detail": true})
-	want := "{}\nT-001 todo normal linked #t docs:a.md,docs/b.md updated:2026-05-01T10:00:00.000Z\n" +
-		"T-002 todo low plain updated:2026-05-01T09:00:00.000Z"
-	if detailed != want {
-		t.Errorf("detailed list:\n%s\nwant:\n%s", detailed, want)
-	}
-	batch := runTaskToolV2(t, store, settings, 3, map[string]any{"ops": []any{map[string]any{"action": "list", "detail": true, "limit": 1}}})
-	if !strings.Contains(batch, "T-001 todo normal linked #t docs:a.md,docs/b.md updated:2026-05-01T10:00:00.000Z") {
-		t.Errorf("detailed batch list:\n%s", batch)
 	}
 }
 
@@ -198,7 +118,7 @@ func TestTaskStoreMissAndDoneOnDoneWriteNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(settings.StorageDir, taskStorageFileName)); !os.IsNotExist(err) {
 		t.Fatalf("a miss created the task file: %v", err)
 	}
-	if _, err := store.Create(TaskInput{Title: "finish me", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, settings); err != nil {
+	if _, err := store.Create(TaskInput{Title: "finish me", Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}}, settings); err != nil {
 		t.Fatal(err)
 	}
 	if output := runTaskToolV2(t, store, settings, 1, map[string]any{"action": "done", "id": "T-001"}); output != "{\"id\":\"T-001\"}\n" {
@@ -279,7 +199,7 @@ func TestTaskStoreConcurrentApplyAcrossStores(t *testing.T) {
 			for batch := 0; batch < batches; batch++ {
 				ops := make([]TaskOp, perBatch)
 				for index := range ops {
-					ops[index] = TaskOp{Action: taskActionAdd, Input: TaskInput{Title: fmt.Sprintf("w%d-b%d-%d", worker, batch, index), Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}}
+					ops[index] = TaskOp{Action: taskActionAdd, Input: TaskInput{Title: fmt.Sprintf("w%d-b%d-%d", worker, batch, index), Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}}}
 				}
 				outcome, err := store.Apply(ops, settings)
 				if err != nil {

@@ -79,7 +79,7 @@ func newStateContextFixtureWith(t *testing.T, seed bool, triggers, extraSettings
 	}
 	if seed {
 		if _, err := fixture.taskStore.Create(native.TaskInput{
-			Title: savedStateMarker, Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{}, Documents: []string{},
+			Title: savedStateMarker, Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{},
 		}, fixture.taskSettings); err != nil {
 			t.Fatal(err)
 		}

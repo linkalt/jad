@@ -33,7 +33,7 @@ func TestHTTPCompactPersistsTaskStateContextAndInjectsItIntoNextRequest(t *testi
 	}
 	if _, err := taskStore.Create(native.TaskInput{
 		Title: "remember the active task", Status: native.TaskInProgress, Priority: native.TaskPriorityHigh,
-		Tags: []string{"porting"}, Documents: []string{"plan.md"},
+		Tags: []string{"porting"},
 	}, taskSettings); err != nil {
 		t.Fatal(err)
 	}

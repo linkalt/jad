@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -80,11 +81,11 @@ func TestTaskResultCRUD(t *testing.T) {
 		toolV2, _, _ := newTaskResultTestTool(t, 0)
 
 		outAdd, metaAdd := callTaskCatalog(t, toolV2, map[string]any{
-			"action":    "add",
-			"title":     "Ship <v2> & verify",
-			"priority":  "urgent",
-			"tags":      []string{"v2", "task"},
-			"documents": []string{"design.md"},
+			"action":   "add",
+			"title":    "Ship <v2> & verify",
+			"priority": "urgent",
+			"tags":     []string{"v2", "task"},
+			"data_ext": map[string]any{"design": "design.md"},
 		})
 		if metaAdd == nil || !metaAdd.OK || metaAdd.Status != tools.StatusOK || metaAdd.V != 1 {
 			t.Fatalf("v2 add meta = %+v", metaAdd)
@@ -96,7 +97,7 @@ func TestTaskResultCRUD(t *testing.T) {
 		if len(headAdd) != 1 || headAdd["id"] != "T-001" {
 			t.Fatalf("v2 add head = %#v", headAdd)
 		}
-		for _, leak := range []string{"action", "title", "status", "priority", "tags", "documents", "Task added"} {
+		for _, leak := range []string{"action", "title", "status", "priority", "tags", "data_ext", "Task added"} {
 			if strings.Contains(outAdd, leak) {
 				t.Fatalf("v2 add leaked %q in %q", leak, outAdd)
 			}
@@ -120,8 +121,11 @@ func TestTaskResultCRUD(t *testing.T) {
 		if got.ID != "T-001" || got.Status != TaskTodo || got.Priority != TaskPriorityUrgent || got.Title != "Ship <v2> & verify" || got.Updated == "" {
 			t.Fatalf("v2 get decoded = %+v", got)
 		}
-		if len(got.Tags) != 2 || len(got.Documents) != 1 || got.Documents[0] != "design.md" {
-			t.Fatalf("v2 get tags/docs = %+v", got)
+		if len(got.Tags) != 2 || len(got.DataExt) != 1 || got.DataExt["design"] != "design.md" {
+			t.Fatalf("v2 get tags/data_ext = %+v", got)
+		}
+		if !strings.Contains(bodyGet, `"data_ext":{"design":"design.md"}`) || !strings.Contains(bodyGet, `"updated":"`) {
+			t.Fatalf("v2 get body lacks data_ext or update time: %q", bodyGet)
 		}
 
 		outUpdate, _ := callTaskCatalog(t, toolV2, map[string]any{"action": "update", "id": "T-001", "status": "in-progress"})
@@ -157,48 +161,47 @@ func TestTaskResultListPagination(t *testing.T) {
 		}
 	})
 
-	t.Run("v1_vs_v2_and_live_next_roundtrip_with_filters", func(t *testing.T) {
+	t.Run("live_next_roundtrip_with_filters", func(t *testing.T) {
 		tool, _, _ := newTaskResultTestTool(t, 1024)
+		docs := map[string]any{"docs": []string{"a.md", "b.md"}}
 		for _, spec := range []map[string]any{
-			{"title": "Alpha match one", "status": "in-progress", "priority": "high", "tags": []string{"api"}, "documents": []string{"a.md", "b.md"}},
-			{"title": "Alpha match two", "status": "in-progress", "priority": "high", "tags": []string{"api"}, "documents": []string{"a.md", "b.md"}},
-			{"title": "Alpha match three", "status": "in-progress", "priority": "high", "tags": []string{"api"}, "documents": []string{"a.md", "b.md"}},
-			{"title": "Other status", "status": "todo", "priority": "high", "tags": []string{"api"}},
-			{"title": "Other priority", "status": "in-progress", "priority": "low", "tags": []string{"api"}},
+			{"title": "Alpha match one", "status": "in-progress", "priority": "high", "tags": []string{"api"}, "data_ext": docs},
+			{"title": "Alpha match two", "status": "in-progress", "priority": "high", "tags": []string{"api"}, "data_ext": docs},
+			{"title": "Alpha match three", "status": "in-progress", "priority": "high", "tags": []string{"api"}, "data_ext": docs},
+			{"title": "Alpha other status", "status": "todo", "priority": "high", "tags": []string{"api"}, "data_ext": docs},
+			{"title": "Alpha other priority", "status": "in-progress", "priority": "low", "tags": []string{"api"}, "data_ext": docs},
+			{"title": "Beta no filter match", "status": "in-progress", "priority": "high", "tags": []string{"api"}},
 		} {
 			callTaskCatalog(t, tool, spec)
 		}
 
-		// v2 page 1 with all filters + detail: true
-		v2Page1, _ := callTaskCatalog(t, tool, map[string]any{
+		page1Args := map[string]any{
 			"action":   "list",
 			"status":   "in-progress",
 			"priority": "high",
-			"tag":      "api",
-			"q":        "Alpha",
+			"filter":   []string{"alpha", "a.md"},
 			"limit":    2,
-			"detail":   true,
-		})
+		}
+		v2Page1, _ := callTaskCatalog(t, tool, page1Args)
 		head1, body1 := parseTaskV2Output(t, v2Page1)
-		for _, forbidden := range []string{"action", "count", "total", "has_more", "next_offset", "listed"} {
+		for _, forbidden := range []string{"action", "count", "total", "has_more", "next_offset", "listed", "ignored"} {
 			if _, exists := head1[forbidden]; exists {
 				t.Fatalf("v2 list top-level head leaked %q: %#v", forbidden, head1)
 			}
 		}
-		if !strings.Contains(body1, "in-progress high Alpha match") || !strings.Contains(body1, "#api docs:a.md,b.md updated:") {
-			t.Fatalf("v2 detail line unexpected:\n%s", body1)
+		if strings.Count(body1, "\n") != 1 || !strings.Contains(body1, "in-progress high Alpha match") ||
+			!strings.Contains(body1, ` #api updated:`) || !strings.Contains(body1, ` data_ext:{"docs":["a.md","b.md"]}`) {
+			t.Fatalf("v2 list line unexpected:\n%s", body1)
 		}
 		nextArgs, ok := head1["next"].(map[string]any)
 		if !ok {
 			t.Fatalf("v2 page 1 missing next: %#v", head1)
 		}
-		if nextArgs["action"] != "list" || nextArgs["cursor"] != "2" || nextArgs["status"] != "in-progress" ||
-			nextArgs["priority"] != "high" || nextArgs["tag"] != "api" || nextArgs["q"] != "Alpha" ||
-			nextArgs["limit"] != float64(2) || nextArgs["detail"] != true {
+		if !reflect.DeepEqual(nextArgs, map[string]any{
+			"action": "list", "cursor": "2", "status": "in-progress", "priority": "high",
+			"filter": []any{"alpha", "a.md"}, "limit": float64(2),
+		}) {
 			t.Fatalf("v2 next object mismatch: %#v", nextArgs)
-		}
-		if _, hasOffset := nextArgs["offset"]; hasOffset {
-			t.Fatalf("v2 next must carry cursor, not offset: %#v", nextArgs)
 		}
 
 		// Live round-trip: pass next directly back to task
@@ -210,15 +213,14 @@ func TestTaskResultListPagination(t *testing.T) {
 		if len(head2) != 0 {
 			t.Fatalf("v2 page 2 head = %#v, want {}", head2)
 		}
-		if !strings.Contains(body2, "in-progress high Alpha match") || strings.Contains(body1, body2) {
+		if strings.Count(body2, "\n") != 0 || !strings.Contains(body2, "in-progress high Alpha match") || strings.Contains(body1, body2) {
 			t.Fatalf("v2 page 2 body = %q (page1=%q)", body2, body1)
 		}
 
-		// Default (non-detail) formatting
-		v2Compact, _ := callTaskCatalog(t, tool, map[string]any{"action": "list", "status": "in-progress", "priority": "high", "limit": 1})
-		_, bodyCompact := parseTaskV2Output(t, v2Compact)
-		if !strings.Contains(bodyCompact, "docs:2") || strings.Contains(bodyCompact, "updated:") {
-			t.Fatalf("v2 non-detail line unexpected: %q", bodyCompact)
+		// A filter that matches nothing is an empty list.
+		noMatch, _ := callTaskCatalog(t, tool, map[string]any{"action": "list", "filter": []string{"alpha", "zzz"}})
+		if headNone, bodyNone := parseTaskV2Output(t, noMatch); len(headNone) != 0 || bodyNone != "" {
+			t.Fatalf("no-match list head=%#v body=%q", headNone, bodyNone)
 		}
 	})
 

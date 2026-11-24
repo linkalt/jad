@@ -36,7 +36,7 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 	}
 	items, isList := arguments[key].([]any)
 	if !taskNoExtra(arguments, key) || !isList || len(items) == 0 {
-		return taskBatchRefusal(execution.CallID, "invalid_batch", fmt.Sprintf("ops must be a list of 1 to %d task objects and cannot be combined with other fields", limit)), nil
+		return taskBatchRefusal(execution.CallID, "invalid_batch", fmt.Sprintf("items must be a list of 1 to %d task objects and cannot be combined with other fields", limit)), nil
 	}
 	if len(items) > limit {
 		return taskBatchRefusal(execution.CallID, "batch_too_large", fmt.Sprintf("A batch holds at most %d ops", limit)), nil
@@ -46,7 +46,7 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 	for index, item := range items {
 		fields, isObject := item.(map[string]any)
 		if !isObject {
-			return taskBatchRefusal(execution.CallID, "invalid_batch", fmt.Sprintf("ops must be a list of 1 to %d task objects and cannot be combined with other fields", limit)), nil
+			return taskBatchRefusal(execution.CallID, "invalid_batch", fmt.Sprintf("items must be a list of 1 to %d task objects and cannot be combined with other fields", limit)), nil
 		}
 		call, failure := parseTaskCall(fields, settings)
 		if failure != nil {
@@ -95,7 +95,7 @@ func executeTaskBatch(arguments map[string]any, execution tools.ExecutionContext
 		case taskActionList:
 			v2Shown := make([]string, 0, len(result.List.Tasks))
 			for _, listed := range result.List.Tasks {
-				line := "  " + taskListLineV2(listed, call.detail)
+				line := "  " + taskListLineV2(listed)
 				size := int64(len(line) + 1)
 				if size > v2Remaining && v2ListShown {
 					break

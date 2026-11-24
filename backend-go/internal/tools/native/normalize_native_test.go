@@ -403,6 +403,14 @@ func TestNormalizeTaskArguments(t *testing.T) {
 	probe.accepted(t, `{"items":[{"action":"list"}],"ops":[{"action":"list"}]}`, map[string]any{"ops": nil, "items": []any{map[string]any{"action": "list"}}})
 	probe.accepted(t, `{"items":[{"action":"list"}],"ops":[{"action":"get","id":"1"}]}`, map[string]any{"ops": nil})
 	probe.refused(t, `{"items":"x"}`)
+	// data_ext is a patch field: with an id the call is an update; filter is left as sent for
+	// the list to judge; a removed key is dropped by the catalog and a call that had only it is a get.
+	probe.accepted(t, `{"id":"1","data_ext":{"a":1}}`, map[string]any{"action": "update", "id": "T-001"})
+	probe.accepted(t, `{"id":"1","data_ext":{}}`, map[string]any{"action": "update", "id": "T-001"})
+	probe.accepted(t, `{"title":"x","data_ext":{"a":1}}`, map[string]any{"action": "add"})
+	probe.accepted(t, `{"filter":[" A ",""]}`, map[string]any{"action": "list", "filter": []any{" A ", ""}})
+	probe.accepted(t, `{"action":"list","q":" A ","tag":" B "}`, map[string]any{"q": nil, "tag": nil})
+	probe.accepted(t, `{"id":"1","documents":["a"]}`, map[string]any{"action": "get", "documents": nil})
 	// I2: offset becomes the page cursor.
 	probe.accepted(t, `{"action":"list","offset":5}`, map[string]any{"cursor": "5", "offset": nil})
 	probe.accepted(t, `{"action":"list","offset":"5"}`, map[string]any{"cursor": "5", "offset": nil})

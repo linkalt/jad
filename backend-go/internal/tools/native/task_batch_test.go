@@ -52,6 +52,14 @@ func seedTaskFile(t *testing.T, directory string, count int) {
 	}
 }
 
+// seedTaskLine is the list line of task index (0-based) written by seedTaskFile.
+func seedTaskLine(index int) string {
+	return fmt.Sprintf("T-%03d todo normal task-%d updated:2026-01-01T00:00:%02d.000Z", index+1, index, 59-index)
+}
+
+// taskUpdatedStamp matches the update time of a list line, which the clock sets.
+var taskUpdatedStamp = regexp.MustCompile(`updated:\S+`)
+
 func taskFileBytes(t *testing.T, directory string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(directory, taskStorageFileName))
@@ -65,7 +73,7 @@ func TestNativeTaskBatchAppliesOpsInOrderAgainstOneDocument(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	for _, title := range []string{"one", "two", "three"} {
-		if _, err := store.Create(TaskInput{Title: title, Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{"x"}, Documents: []string{}}, settings); err != nil {
+		if _, err := store.Create(TaskInput{Title: title, Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{"x"}}, settings); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,9 +107,10 @@ func TestNativeTaskBatchAppliesOpsInOrderAgainstOneDocument(t *testing.T) {
 	slices.Sort(listed[1:])
 	want := strings.Join([]string{
 		"6 list 2 of 2",
-		"  T-001 in-progress high one #x",
-		"  T-004 todo normal four #y",
+		"  T-001 in-progress high one #x updated:",
+		"  T-004 todo normal four #y updated:",
 	}, "\n")
+	listed = strings.Split(taskUpdatedStamp.ReplaceAllString(strings.Join(listed, "\n"), "updated:"), "\n")
 	if strings.Join(listed, "\n") != want {
 		t.Fatalf("batch lines:\n%s\nwant:\n%s", strings.Join(lines[1:], "\n"), want)
 	}
@@ -127,7 +136,7 @@ func TestNativeTaskBatchAppliesOpsInOrderAgainstOneDocument(t *testing.T) {
 func TestNativeTaskBatchOfReadsIsRunNotApplied(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
-	if _, err := store.Create(TaskInput{Title: "done already", Status: TaskDone, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, settings); err != nil {
+	if _, err := store.Create(TaskInput{Title: "done already", Status: TaskDone, Priority: TaskPriorityNormal, Tags: []string{}}, settings); err != nil {
 		t.Fatal(err)
 	}
 	before := taskFileBytes(t, settings.StorageDir)
@@ -219,7 +228,7 @@ func TestNativeTaskBatchRefusals(t *testing.T) {
 			arguments[key] = value
 		}
 		output = runTaskToolV2(t, store, settings, 2+index, arguments)
-		if head := v2HeadOf(t, output); head["error"] != "invalid_batch" || head["msg"] != "ops must be a list of 1 to 2 task objects and cannot be combined with other fields" || head["op"] != nil {
+		if head := v2HeadOf(t, output); head["error"] != "invalid_batch" || head["msg"] != "items must be a list of 1 to 2 task objects and cannot be combined with other fields" || head["op"] != nil {
 			t.Errorf("ops with %v:\n%s", extra, output)
 		}
 	}
@@ -247,10 +256,10 @@ func TestNativeTaskBatchListSectionsShareTheByteBudget(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(t.TempDir(), "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	seedTaskFile(t, settings.StorageDir, 6)
-	// The added task is the newest and is listed first: "  T-007 todo low added before the
-	// lists is not cut" is 50 bytes, "  T-006 todo normal task-5" 26 and a newline each: the
-	// first section takes 77 of 130 and the second fits one more line, not two.
-	settings.MaxListBytes = 130
+	// The added task is the newest and is listed first: its line "  T-007 todo low added before
+	// the lists is not cut updated:<24 bytes>" is 83 bytes and a seeded one is 59, a newline each:
+	// the first section takes 144 of 210 and the second fits one more line, not two.
+	settings.MaxListBytes = 210
 	output := runTaskToolV2(t, store, settings, 1, map[string]any{"ops": []any{
 		map[string]any{"title": "added before the lists is not cut", "priority": "low"},
 		map[string]any{"action": "list", "limit": 2},
@@ -259,13 +268,16 @@ func TestNativeTaskBatchListSectionsShareTheByteBudget(t *testing.T) {
 	}})
 	want := strings.Join([]string{
 		"2 list 2 of 7, cursor 2",
-		"  T-007 todo low added before the lists is not cut",
-		"  T-001 todo normal task-0",
+		"  T-007 todo low added before the lists is not cut updated:",
+		"  " + seedTaskLine(0),
 		"3 list 1 of 7, cursor 3",
-		"  T-002 todo normal task-1",
+		"  " + seedTaskLine(1),
 		"4 list 0 of 7",
 	}, "\n")
-	if head, body := parseTaskV2Output(t, output); body != want || head["applied"] != float64(4) || fmt.Sprint(head["ids"]) != "[T-007]" {
+	head, body := parseTaskV2Output(t, output)
+	// The clock sets the update time of the added task only.
+	body = regexp.MustCompile(`(not cut updated:)\S+`).ReplaceAllString(body, "$1")
+	if body != want || head["applied"] != float64(4) || fmt.Sprint(head["ids"]) != "[T-007]" {
 		t.Fatalf("batch lists:\n%s\nwant:\n%s", output, want)
 	}
 }

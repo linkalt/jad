@@ -68,7 +68,7 @@ func TestHTTPRunExecutesNativeTaskAndPersistsOutputAcrossProviderRounds(t *testi
 				http.Error(w, "native task definition missing", http.StatusBadRequest)
 				return
 			}
-			item := `{"type":"function_call","call_id":"call-task-add","name":"task","arguments":"{\"title\":\"Port the native task tool\",\"status\":\"in-progress\",\"priority\":\"high\",\"tags\":[\"Go\",\"go\"],\"documents\":[\"design_task.md\"]}"}`
+			item := `{"type":"function_call","call_id":"call-task-add","name":"task","arguments":"{\"title\":\"Port the native task tool\",\"status\":\"in-progress\",\"priority\":\"high\",\"tags\":[\"Go\",\"go\"],\"data_ext\":{\"plan\":\"design_task.md\"}}"}`
 			events = []string{
 				`{"type":"response.output_item.done","output_index":0,"item":` + item + `}`,
 				`{"type":"response.completed","response":{"id":"resp-task-add","status":"completed","model":"gpt-test","output":[]}}`,
@@ -136,7 +136,7 @@ func TestHTTPRunExecutesNativeTaskAndPersistsOutputAcrossProviderRounds(t *testi
 		t.Fatalf("provider calls=%d, second request had task output=%v", providerCalls.Load(), secondRequestHadTaskOutput.Load())
 	}
 	stored, err := os.ReadFile(filepath.Join(taskStorage, "tasks.json"))
-	if err != nil || !strings.Contains(string(stored), `"id":"T-001"`) || !strings.Contains(string(stored), `"status":"in-progress"`) || !strings.Contains(string(stored), `"tags":["go"]`) {
+	if err != nil || !strings.Contains(string(stored), `"id":"T-001"`) || !strings.Contains(string(stored), `"status":"in-progress"`) || !strings.Contains(string(stored), `"tags":["go"]`) || !strings.Contains(string(stored), `"data_ext":{"plan":"design_task.md"}`) {
 		t.Fatalf("persisted task storage=%s, error=%v", stored, err)
 	}
 	transcriptFile, err := os.Open(filepath.Join(profileState(fixture), "messages.jsonl"))

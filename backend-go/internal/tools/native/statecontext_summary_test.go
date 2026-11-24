@@ -15,7 +15,7 @@ func TestTaskStateContextSummaryCountsEveryStatusAndListsOnlyDetailStatuses(t *t
 	store := NewTaskStore(settings.StorageDir)
 	settings.MaxTasks = 100
 	for index, status := range []TaskStatus{TaskInProgress, TaskInProgress, TaskInProgress, TaskDone, TaskDone, TaskBlocked} {
-		if _, err := store.Create(TaskInput{Title: fmt.Sprintf("task-%d", index), Status: status, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, settings); err != nil {
+		if _, err := store.Create(TaskInput{Title: fmt.Sprintf("task-%d", index), Status: status, Priority: TaskPriorityNormal, Tags: []string{}}, settings); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -55,7 +55,7 @@ func TestTaskStateContextSummaryCountsEveryStatusAndListsOnlyDetailStatuses(t *t
 func TestTaskStateContextItemsModeHasNoCounts(t *testing.T) {
 	settings := taskTestSettings(t.TempDir())
 	store := NewTaskStore(settings.StorageDir)
-	if _, err := store.Create(TaskInput{Title: "a", Status: TaskDone, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, settings); err != nil {
+	if _, err := store.Create(TaskInput{Title: "a", Status: TaskDone, Priority: TaskPriorityNormal, Tags: []string{}}, settings); err != nil {
 		t.Fatal(err)
 	}
 	state, err := CollectTaskStateContext(store, sessionfs.NativeTaskStateContextSettings{Statuses: []string{"done"}, Limit: 5, Mode: sessionfs.NativeStateContextModeItems})

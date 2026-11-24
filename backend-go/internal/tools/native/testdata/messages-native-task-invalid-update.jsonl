@@ -1,1 +1,1 @@
-{"type":"function_call_output","call_id":"call-task-update-invalid","output":"{\"error\":\"missing_update\",\"msg\":\"Update needs a title, status, priority, tags, or documents\"}\n"}
+{"type":"function_call_output","call_id":"call-task-update-invalid","output":"{\"error\":\"missing_update\",\"msg\":\"Update needs a title, status, priority, tags, or data_ext\"}\n"}

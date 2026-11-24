@@ -46,12 +46,11 @@ const (
 
 // TaskRecord is a session task persisted in tasks.json.
 type TaskRecord struct {
-	ID        string       `json:"id"`
-	Title     string       `json:"title"`
-	Status    TaskStatus   `json:"status"`
-	Priority  TaskPriority `json:"priority"`
-	Tags      []string     `json:"tags"`
-	Documents []string     `json:"documents"`
+	ID       string       `json:"id"`
+	Title    string       `json:"title"`
+	Status   TaskStatus   `json:"status"`
+	Priority TaskPriority `json:"priority"`
+	Tags     []string     `json:"tags"`
 	// DataExt is the free-form JSON object an agent keeps beside the native fields; nil
 	// when empty. Numbers are json.Number so they keep their exact text.
 	DataExt      map[string]any `json:"data_ext,omitempty"`
@@ -91,14 +90,6 @@ func (task *TaskRecord) UnmarshalJSON(data []byte) error {
 	if !hasTags || len(rawTags) == 0 || rawTags[0] != '[' || json.Unmarshal(rawTags, &task.Tags) != nil || task.Tags == nil {
 		return errors.New("task tags are invalid")
 	}
-	// documents is optional on load; a record stored without it reads as having none.
-	task.Documents = []string{}
-	if rawDocuments, hasDocuments := fields["documents"]; hasDocuments {
-		rawDocuments = bytes.TrimSpace(rawDocuments)
-		if len(rawDocuments) == 0 || rawDocuments[0] != '[' || json.Unmarshal(rawDocuments, &task.Documents) != nil || task.Documents == nil {
-			return errors.New("task documents are invalid")
-		}
-	}
 	task.DataExt = nil
 	if rawDataExt, hasDataExt := fields["data_ext"]; hasDataExt {
 		dataExt, err := decodeTaskDataExt(rawDataExt)
@@ -116,7 +107,7 @@ func (task *TaskRecord) UnmarshalJSON(data []byte) error {
 	}
 	task.hasUpdatedAt = true
 	known := map[string]struct{}{
-		"id": {}, "title": {}, "status": {}, "priority": {}, "tags": {}, "documents": {}, "data_ext": {}, "created_at": {}, "updated_at": {},
+		"id": {}, "title": {}, "status": {}, "priority": {}, "tags": {}, "data_ext": {}, "created_at": {}, "updated_at": {},
 	}
 	for key, raw := range fields {
 		if _, exists := known[key]; !exists {
@@ -136,14 +127,13 @@ func (task TaskRecord) MarshalJSON() ([]byte, error) {
 		Status    TaskStatus     `json:"status"`
 		Priority  TaskPriority   `json:"priority"`
 		Tags      []string       `json:"tags"`
-		Documents []string       `json:"documents"`
 		DataExt   map[string]any `json:"data_ext,omitempty"`
 		CreatedAt string         `json:"created_at"`
 		UpdatedAt string         `json:"updated_at"`
 	}
 	encoded, err := json.Marshal(taskRecordJSON{
 		ID: task.ID, Title: task.Title, Status: task.Status, Priority: task.Priority,
-		Tags: task.Tags, Documents: task.Documents, DataExt: task.DataExt, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
+		Tags: task.Tags, DataExt: task.DataExt, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
 	})
 	if err != nil || len(task.extra) == 0 {
 		return encoded, err
@@ -221,22 +211,17 @@ func cloneTaskDataValue(value any) any {
 }
 
 type TaskInput struct {
-	Title     string
-	Status    TaskStatus
-	Priority  TaskPriority
-	Tags      []string
-	Documents []string
-	DataExt   map[string]any
+	Title    string
+	Status   TaskStatus
+	Priority TaskPriority
+	Tags     []string
+	DataExt  map[string]any
 }
 
 type TaskListFilter struct {
 	Status   string
 	Statuses []TaskStatus
 	Priority TaskPriority
-	Tag      string
-	// Query keeps the tasks in which every word of it is a case-insensitive substring of
-	// the title, a tag or a document path.
-	Query string
 	// Filter keeps the tasks in which every pattern matches the id, the title, a tag, or
 	// a key or scalar value anywhere in data_ext: case-insensitive, * and ? match the
 	// whole candidate, any other pattern is a substring.
@@ -255,11 +240,10 @@ type TaskListResult struct {
 }
 
 type TaskPatch struct {
-	Title     *string
-	Status    *TaskStatus
-	Priority  *TaskPriority
-	Tags      *[]string
-	Documents *[]string
+	Title    *string
+	Status   *TaskStatus
+	Priority *TaskPriority
+	Tags     *[]string
 	// DataExt, when non-nil, replaces the whole data_ext; an empty map clears it.
 	DataExt map[string]any
 }
@@ -414,7 +398,6 @@ func applyTaskOp(document *taskDocument, op TaskOp, policy sessionfs.NativeTaskS
 			Status:    op.Input.Status,
 			Priority:  op.Input.Priority,
 			Tags:      append([]string{}, op.Input.Tags...),
-			Documents: append([]string{}, op.Input.Documents...),
 			DataExt:   cloneTaskDataExt(op.Input.DataExt),
 			CreatedAt: timestamp,
 			UpdatedAt: timestamp,
@@ -453,9 +436,6 @@ func applyTaskOp(document *taskDocument, op TaskOp, policy sessionfs.NativeTaskS
 			}
 			if patch.Tags != nil {
 				task.Tags = append([]string{}, (*patch.Tags)...)
-			}
-			if patch.Documents != nil {
-				task.Documents = append([]string{}, (*patch.Documents)...)
 			}
 			if patch.DataExt != nil {
 				task.DataExt = cloneTaskDataExt(patch.DataExt)
@@ -535,7 +515,6 @@ func (s *TaskStore) Delete(id string, policy sessionfs.NativeTaskSettings) (bool
 // sortedTasks returns pointers into document of the tasks that match filter, in list
 // order: updated_at newest first, then the numeric id, highest first. Nothing is cloned.
 func sortedTasks(document *taskDocument, filter TaskListFilter) []*TaskRecord {
-	terms := recordsSearchTerms(filter.Query)
 	patterns := newTaskFilterPatterns(filter.Filter)
 	matching := make([]*TaskRecord, 0, len(document.Tasks))
 	for index := range document.Tasks {
@@ -554,12 +533,6 @@ func sortedTasks(document *taskDocument, filter TaskListFilter) []*TaskRecord {
 			continue
 		}
 		if filter.Priority != "" && task.Priority != filter.Priority {
-			continue
-		}
-		if filter.Tag != "" && !containsString(task.Tags, filter.Tag) {
-			continue
-		}
-		if !taskContainsTerms(task, terms) {
 			continue
 		}
 		if !patterns.matches(task) {
@@ -679,35 +652,6 @@ func listTaskDocument(document *taskDocument, filter TaskListFilter) TaskListRes
 		page = append(page, cloneTaskRecord(*task))
 	}
 	return TaskListResult{Tasks: page, HasMore: end < total, Total: total}
-}
-
-// taskContainsTerms reports whether every term is a case-insensitive substring of the
-// title, a tag or a document path, the rule the task query uses on its own.
-func taskContainsTerms(task *TaskRecord, terms []string) bool {
-	if len(terms) == 0 {
-		return true
-	}
-	texts := make([]string, 0, 1+len(task.Tags)+len(task.Documents))
-	texts = append(texts, strings.ToLower(task.Title))
-	for _, tag := range task.Tags {
-		texts = append(texts, strings.ToLower(tag))
-	}
-	for _, path := range task.Documents {
-		texts = append(texts, strings.ToLower(path))
-	}
-	for _, term := range terms {
-		found := false
-		for _, text := range texts {
-			if strings.Contains(text, term) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
 }
 
 // locked holds the store's in-process mutex and the lock file beside tasks.json, so
@@ -858,12 +802,11 @@ func validStoredTask(task TaskRecord) bool {
 	if task.Priority != TaskPriorityLow && task.Priority != TaskPriorityNormal && task.Priority != TaskPriorityHigh && task.Priority != TaskPriorityUrgent {
 		return false
 	}
-	return task.Tags != nil && task.Documents != nil
+	return task.Tags != nil
 }
 
 func cloneTaskRecord(task TaskRecord) TaskRecord {
 	task.Tags = append([]string{}, task.Tags...)
-	task.Documents = append([]string{}, task.Documents...)
 	task.DataExt = cloneTaskDataExt(task.DataExt)
 	if len(task.extra) > 0 {
 		extra := make(map[string]json.RawMessage, len(task.extra))

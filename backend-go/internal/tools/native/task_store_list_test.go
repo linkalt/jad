@@ -60,10 +60,10 @@ func TestTaskStoreListPinsOrderAndWindow(t *testing.T) {
 		{Status: "all"},
 		{Statuses: []TaskStatus{TaskTodo, TaskInProgress, TaskBlocked}},
 		{Status: "all", Priority: TaskPriorityHigh},
-		{Status: "all", Tag: "group-1"},
+		{Status: "all", Filter: []string{"group-1"}},
 	}
 	for _, filter := range filters {
-		full, err := store.List(TaskListFilter{Status: filter.Status, Statuses: filter.Statuses, Priority: filter.Priority, Tag: filter.Tag, Limit: 1000})
+		full, err := store.List(TaskListFilter{Status: filter.Status, Statuses: filter.Statuses, Priority: filter.Priority, Filter: filter.Filter, Limit: 1000})
 		if err != nil {
 			t.Fatal(err)
 		}

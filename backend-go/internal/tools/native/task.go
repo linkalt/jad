@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,24 +19,22 @@ import (
 
 const taskToolID = "native.task"
 
-const taskDescription = "Create and maintain session tasks. Pass items to run several actions in one call."
+const taskDescription = "Manage session tasks. {} lists open tasks (newest updated first). Pass items to batch actions atomically."
 
 var taskInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "action":{"type":"string","enum":["list","get","add","update","done","delete"],"description":"Inferred when omitted."},
+    "action":{"type":"string","enum":["list","get","add","update","done","delete"],"description":"Inferred when omitted; {} aliases list."},
     "id":{"type":"string","description":"Task id, e.g. T-001."},
     "title":{"type":"string","minLength":1},
-    "status":{"type":"string","enum":["todo","in-progress","blocked","done","all"],"description":"all is a list filter. List default: not done."},
-    "priority":{"type":"string","enum":["low","normal","high","urgent"],"description":"Default normal on add."},
+    "status":{"type":"string","enum":["todo","in-progress","blocked","done","all"],"description":"all is list-only. List default: not done."},
+    "priority":{"type":"string","enum":["low","normal","high","urgent"],"description":"Add default: normal."},
     "tags":{"type":"array","items":{"type":"string"},"description":"[] clears on update."},
-    "documents":{"type":"array","items":{"type":"string"},"description":"Planning-document paths; [] clears."},
-    "tag":{"type":"string","description":"List filter."},
-    "q":{"type":"string","description":"List: words found in title, tags or document paths."},
+    "data_ext":{"type":"object","description":"Extra JSON object; {} clears on update."},
+    "filter":{"type":"array","items":{"type":"string"},"description":"List: patterns that must all match id, title, tags, or data_ext keys/values (* and ? glob, else substring)."},
     "limit":{"type":"integer","minimum":1},
-    "cursor":{"type":"string","minLength":1,"description":"List: page cursor from next."},
-    "detail":{"type":"boolean","description":"List: add document paths and update time."},
-    "items":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
+    "cursor":{"type":"string","minLength":1,"description":"List: cursor from next."},
+    "items":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of top-level fields: action objects run in order, all or nothing."}
   },
   "additionalProperties":false
 }`)
@@ -61,6 +60,32 @@ var taskInputSchemaPreP3 = json.RawMessage(`{
     "offset":{"type":"integer","minimum":0,"description":"List: skip this many."},
     "detail":{"type":"boolean","description":"List: add document paths and update time."},
     "ops":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
+  },
+  "additionalProperties":false
+}`)
+
+// taskDescriptionPreT080 and taskInputSchemaPreT080 are the description and schema task had before
+// T-080 (detail, documents, tag and q; no data_ext or filter): verbatim, frozen copies. A tool
+// definition file copied from that version still loads (see requireTaskDefinition); the model is
+// shown the current ones.
+const taskDescriptionPreT080 = "Create and maintain session tasks. Pass items to run several actions in one call."
+
+var taskInputSchemaPreT080 = json.RawMessage(`{
+  "type":"object",
+  "properties":{
+    "action":{"type":"string","enum":["list","get","add","update","done","delete"],"description":"Inferred when omitted."},
+    "id":{"type":"string","description":"Task id, e.g. T-001."},
+    "title":{"type":"string","minLength":1},
+    "status":{"type":"string","enum":["todo","in-progress","blocked","done","all"],"description":"all is a list filter. List default: not done."},
+    "priority":{"type":"string","enum":["low","normal","high","urgent"],"description":"Default normal on add."},
+    "tags":{"type":"array","items":{"type":"string"},"description":"[] clears on update."},
+    "documents":{"type":"array","items":{"type":"string"},"description":"Planning-document paths; [] clears."},
+    "tag":{"type":"string","description":"List filter."},
+    "q":{"type":"string","description":"List: words found in title, tags or document paths."},
+    "limit":{"type":"integer","minimum":1},
+    "cursor":{"type":"string","minLength":1,"description":"List: page cursor from next."},
+    "detail":{"type":"boolean","description":"List: add document paths and update time."},
+    "items":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of the fields above: objects with the same fields, run in order, all or nothing."}
   },
   "additionalProperties":false
 }`)
@@ -94,6 +119,15 @@ var taskActionAliases = map[string]taskAction{
 var taskStatusSeparator = regexp.MustCompile(`[ _]+`)
 var taskIDTextPattern = regexp.MustCompile(`^T-[0-9]{3,}$`)
 
+// taskRejectedProperties names what replaced a parameter task no longer has, for a validator run
+// outside the catalog (the catalog ignores an unknown property and names it in ignored).
+var taskRejectedProperties = map[string]string{
+	"detail":    "detail was removed; list always shows the update time and data_ext",
+	"documents": "documents was removed; keep such data in data_ext",
+	"tag":       "tag was removed; use filter",
+	"q":         "q was removed; use filter",
+}
+
 // NewTaskTool binds task policy to a persistent task store.
 func NewTaskTool(settings sessionfs.NativeTaskSettings, store *TaskStore) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(taskInputSchema)
@@ -114,6 +148,7 @@ func NewTaskTool(settings sessionfs.NativeTaskSettings, store *TaskStore) (tools
 		Validator:          validator,
 		ExampleOperation:   json.RawMessage(`{"title":"Plan the next change"}`),
 		NormalizeArguments: normalizeTaskArguments,
+		RejectedProperties: taskRejectedProperties,
 		ExecuteResult: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 			return executeNativeTask(ctx, arguments, execution, settings, store)
 		},
@@ -200,9 +235,6 @@ func normalizeTaskFields(arguments map[string]any, inferAction bool) map[string]
 	if id, ok := normalized["id"].(string); ok {
 		normalized["id"] = normalizeTaskID(id)
 	}
-	if query, ok := normalized["q"].(string); ok {
-		normalized["q"] = strings.TrimSpace(query)
-	}
 	if title, ok := normalized["title"].(string); ok {
 		normalized["title"] = strings.TrimSpace(title)
 	}
@@ -220,14 +252,8 @@ func normalizeTaskFields(arguments map[string]any, inferAction bool) map[string]
 	if priority, ok := normalized["priority"].(string); ok {
 		normalized["priority"] = strings.ToLower(strings.TrimSpace(priority))
 	}
-	if tag, ok := normalized["tag"].(string); ok {
-		normalized["tag"] = strings.ToLower(strings.TrimSpace(tag))
-	}
 	if tags, exists := normalized["tags"]; exists {
-		normalized["tags"] = normalizeTaskArray(tags, true)
-	}
-	if documents, exists := normalized["documents"]; exists {
-		normalized["documents"] = normalizeTaskArray(documents, false)
+		normalized["tags"] = normalizeTaskArray(tags)
 	}
 	tools.NormalizeIntMin(normalized, "limit", 1)
 	normalizeTaskOffset(normalized)
@@ -239,7 +265,7 @@ func normalizeTaskFields(arguments map[string]any, inferAction bool) map[string]
 		hasID := isString && len(id) > 0
 		_, hasTitle := normalized["title"]
 		hasPatch := false
-		for _, key := range []string{"title", "status", "priority", "tags", "documents"} {
+		for _, key := range []string{"title", "status", "priority", "tags", "data_ext"} {
 			if _, exists := normalized[key]; exists {
 				hasPatch = true
 				break
@@ -311,7 +337,7 @@ func decodeTaskOffsetCursor(raw any) (int64, bool) {
 	return offset, true
 }
 
-func normalizeTaskArray(value any, lower bool) any {
+func normalizeTaskArray(value any) any {
 	items, ok := value.([]any)
 	if !ok {
 		return value
@@ -328,9 +354,7 @@ func normalizeTaskArray(value any, lower bool) any {
 		if text == "" {
 			continue
 		}
-		if lower {
-			text = strings.ToLower(text)
-		}
+		text = strings.ToLower(text)
 		if _, exists := seen[text]; exists {
 			continue
 		}
@@ -373,7 +397,7 @@ func executeNativeTask(
 	}
 	switch op.Action {
 	case taskActionList:
-		return renderTaskList(result.List, op.Filter, call.detail, arguments["limit"] != nil, settings), nil
+		return renderTaskList(result.List, op.Filter, arguments["limit"] != nil, settings), nil
 	case taskActionDelete:
 		return tools.Result{
 			Head: []tools.Information{{Key: "id", Value: op.ID}},
@@ -387,8 +411,6 @@ func executeNativeTask(
 // taskCall is one validated call of the task tool, a flat call or one op of a batch.
 type taskCall struct {
 	op TaskOp
-	// detail asks a list for document paths and update times.
-	detail bool
 }
 
 // taskCallFailure is a rule a call breaks, as the error code and summary the model reads.
@@ -419,7 +441,6 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 		title = strings.TrimSpace(title)
 	}
 	tags, hasTags := taskStringArray(arguments["tags"], settings.MaxTags, settings.MaxTagChars)
-	documents, hasDocuments := taskStringArray(arguments["documents"], settings.MaxDocuments, settings.MaxDocumentChars)
 
 	if hasTitle && !validTaskText(title, settings.MaxTitleChars) {
 		return fail("invalid_title", "Task title is empty or exceeds the configured length")
@@ -427,14 +448,11 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 	if _, exists := arguments["tags"]; exists && !hasTags {
 		return fail("invalid_tags", "Task tags exceed the configured limits or contain empty values")
 	}
-	if _, exists := arguments["documents"]; exists && !hasDocuments {
-		return fail("invalid_documents", "Task documents exceed the configured limits or contain empty values")
-	}
 
 	switch action {
 	case taskActionList:
-		if !taskNoExtra(arguments, "action", "status", "priority", "tag", "q", "limit", "cursor", "detail") {
-			return fail("invalid_list", "List accepts only status, priority, tag, q, limit, cursor, and detail")
+		if !taskNoExtra(arguments, "action", "status", "priority", "filter", "limit", "cursor") {
+			return fail("invalid_list", "List accepts only status, priority, filter, limit, and cursor")
 		}
 		if _, exists := arguments["status"]; exists && arguments["status"] != "all" && !hasTaskStatus {
 			return fail("invalid_status", "Task status is invalid")
@@ -442,13 +460,9 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 		if _, exists := arguments["priority"]; exists && !hasTaskPriority {
 			return fail("invalid_priority", "Task priority is invalid")
 		}
-		query, hasQuery := arguments["q"]
-		if _, isText := query.(string); hasQuery && !isText {
-			return fail("invalid_list", "List q must be a string")
-		}
-		detail, hasDetail := arguments["detail"]
-		if _, isBool := detail.(bool); hasDetail && !isBool {
-			return fail("invalid_list", "List detail must be true or false")
+		patterns, refusal := taskFilterArgument(arguments, settings)
+		if refusal != "" {
+			return fail("invalid_list", refusal)
 		}
 		offset := int64(0)
 		if raw, exists := arguments["cursor"]; exists {
@@ -477,17 +491,12 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 		if hasTaskPriority {
 			filter.Priority = taskPriority
 		}
-		if tag, ok := arguments["tag"].(string); ok {
-			filter.Tag = tag
-		}
-		if text, ok := query.(string); ok {
-			filter.Query = text
-		}
-		return taskCall{op: TaskOp{Action: action, Filter: filter}, detail: detail == true}, nil
+		filter.Filter = patterns
+		return taskCall{op: TaskOp{Action: action, Filter: filter}}, nil
 
 	case taskActionAdd:
-		if !taskNoExtra(arguments, "action", "title", "status", "priority", "tags", "documents") {
-			return fail("invalid_add", "Add accepts title, todo or in-progress status, priority, tags, and documents")
+		if !taskNoExtra(arguments, "action", "title", "status", "priority", "tags", "data_ext") {
+			return fail("invalid_add", "Add accepts title, todo or in-progress status, priority, tags, and data_ext")
 		}
 		if !hasTitle || title == "" {
 			return fail("missing_title", "Add requires a title")
@@ -507,10 +516,15 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 		if !hasTags {
 			tags = []string{}
 		}
-		if !hasDocuments {
-			documents = []string{}
+		dataExt, hasDataExt, refusal := taskDataExtArgument(arguments, settings)
+		if refusal != "" {
+			return fail("invalid_data_ext", refusal)
 		}
-		return taskCall{op: TaskOp{Action: action, Input: TaskInput{Title: title, Status: taskStatus, Priority: taskPriority, Tags: tags, Documents: documents}}}, nil
+		input := TaskInput{Title: title, Status: taskStatus, Priority: taskPriority, Tags: tags}
+		if hasDataExt {
+			input.DataExt = dataExt
+		}
+		return taskCall{op: TaskOp{Action: action, Input: input}}, nil
 
 	default:
 		if id == "" {
@@ -539,14 +553,18 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 			return taskCall{op: TaskOp{Action: action, ID: id}}, nil
 
 		case taskActionUpdate:
-			if !taskNoExtra(arguments, "action", "id", "title", "status", "priority", "tags", "documents") {
-				return fail("invalid_update", "Update accepts title, status, priority, tags, and documents")
+			if !taskNoExtra(arguments, "action", "id", "title", "status", "priority", "tags", "data_ext") {
+				return fail("invalid_update", "Update accepts title, status, priority, tags, and data_ext")
 			}
 			if _, exists := arguments["status"]; exists && !hasTaskStatus {
 				return fail("invalid_status", "Task status is invalid")
 			}
 			if _, exists := arguments["priority"]; exists && !hasTaskPriority {
 				return fail("invalid_priority", "Task priority is invalid")
+			}
+			dataExt, hasDataExt, refusal := taskDataExtArgument(arguments, settings)
+			if refusal != "" {
+				return fail("invalid_data_ext", refusal)
 			}
 			patch := TaskPatch{}
 			if hasTitle {
@@ -561,11 +579,13 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 			if hasTags {
 				patch.Tags = &tags
 			}
-			if hasDocuments {
-				patch.Documents = &documents
+			if hasDataExt {
+				// An empty object stays a non-nil map: it clears data_ext, while an omitted
+				// data_ext leaves the patch nil and keeps it.
+				patch.DataExt = dataExt
 			}
-			if !hasTitle && !hasTaskStatus && !hasTaskPriority && !hasTags && !hasDocuments {
-				return fail("missing_update", "Update needs a title, status, priority, tags, or documents")
+			if !hasTitle && !hasTaskStatus && !hasTaskPriority && !hasTags && !hasDataExt {
+				return fail("missing_update", "Update needs a title, status, priority, tags, or data_ext")
 			}
 			return taskCall{op: TaskOp{Action: action, ID: id, Patch: patch}}, nil
 		}
@@ -573,25 +593,25 @@ func parseTaskCall(arguments map[string]any, settings sessionfs.NativeTaskSettin
 	return fail("invalid_action", "Task action is invalid")
 }
 
-// taskListLineV2 formats one task line for v2 list output.
-func taskListLineV2(task TaskRecord, detail bool) string {
+// taskListLineV2 formats one task line for v2 list output: the native fields, the update
+// time, and the compact data_ext when the task has one.
+func taskListLineV2(task TaskRecord) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s %s %s", task.ID, task.Status, task.Priority, task.Title)
 	for _, tag := range task.Tags {
 		b.WriteString(" #")
 		b.WriteString(tag)
 	}
-	if len(task.Documents) > 0 {
-		if detail {
-			b.WriteString(" docs:")
-			b.WriteString(strings.Join(task.Documents, ","))
-		} else {
-			fmt.Fprintf(&b, " docs:%d", len(task.Documents))
-		}
-	}
-	if detail && task.UpdatedAt != "" {
+	if task.UpdatedAt != "" {
 		b.WriteString(" updated:")
 		b.WriteString(task.UpdatedAt)
+	}
+	if len(task.DataExt) > 0 {
+		// A stored data_ext holds only decoded JSON values, so it always encodes.
+		if raw, err := tools.MarshalJSON(task.DataExt); err == nil {
+			b.WriteString(" data_ext:")
+			b.Write(raw)
+		}
 	}
 	return b.String()
 }
@@ -601,12 +621,12 @@ func taskListLineV2(task TaskRecord, detail bool) string {
 // offset of the next page (v2: as a page cursor). The first line is always shown, even when it
 // alone is over the budget, so next_offset / next.cursor always moves past it and paging cannot
 // stall.
-func renderTaskList(listed TaskListResult, filter TaskListFilter, detail, hasLimit bool, settings sessionfs.NativeTaskSettings) tools.Result {
+func renderTaskList(listed TaskListResult, filter TaskListFilter, hasLimit bool, settings sessionfs.NativeTaskSettings) tools.Result {
 	offset := filter.Offset
 	v2Lines := make([]string, 0, len(listed.Tasks))
 	v2Bytes := 0
 	for _, task := range listed.Tasks {
-		line := taskListLineV2(task, detail)
+		line := taskListLineV2(task)
 		nextBytes := v2Bytes + len(line)
 		if len(v2Lines) > 0 {
 			nextBytes++
@@ -629,17 +649,11 @@ func renderTaskList(listed TaskListResult, filter TaskListFilter, detail, hasLim
 		if filter.Priority != "" {
 			next["priority"] = string(filter.Priority)
 		}
-		if filter.Tag != "" {
-			next["tag"] = filter.Tag
-		}
-		if filter.Query != "" {
-			next["q"] = filter.Query
+		if len(filter.Filter) > 0 {
+			next["filter"] = filter.Filter
 		}
 		if hasLimit {
 			next["limit"] = filter.Limit
-		}
-		if detail {
-			next["detail"] = true
 		}
 		head = []tools.Information{{Key: "next", Value: next}}
 	}
@@ -724,6 +738,106 @@ func taskStringArray(value any, maximumItems, maximumChars int64) ([]string, boo
 	return values, true
 }
 
+// taskMaxDataExtBytes and the three limits after it are the settings, or their defaults for
+// settings built by hand without them.
+func taskMaxDataExtBytes(settings sessionfs.NativeTaskSettings) int64 {
+	if settings.MaxDataExtBytes <= 0 {
+		return sessionfs.DefaultNativeTaskMaxDataExtBytes
+	}
+	return settings.MaxDataExtBytes
+}
+
+func taskMaxDataExtDepth(settings sessionfs.NativeTaskSettings) int64 {
+	if settings.MaxDataExtDepth <= 0 {
+		return sessionfs.DefaultNativeTaskMaxDataExtDepth
+	}
+	return settings.MaxDataExtDepth
+}
+
+func taskMaxFilterPatterns(settings sessionfs.NativeTaskSettings) int64 {
+	if settings.MaxFilterPatterns <= 0 {
+		return sessionfs.DefaultNativeTaskMaxFilterPatterns
+	}
+	return settings.MaxFilterPatterns
+}
+
+func taskMaxFilterBytes(settings sessionfs.NativeTaskSettings) int64 {
+	if settings.MaxFilterBytes <= 0 {
+		return sessionfs.DefaultNativeTaskMaxFilterBytes
+	}
+	return settings.MaxFilterBytes
+}
+
+// taskDataExtArgument reads data_ext of an add or update call. present is false when the key is
+// absent. The value must be a JSON object within the configured bytes and depth; it is
+// re-decoded with exact numbers, so what is stored is the single-line JSON the model sent. An
+// empty object is returned as a non-nil empty map. refusal is the message of the refusal.
+func taskDataExtArgument(arguments map[string]any, settings sessionfs.NativeTaskSettings) (dataExt map[string]any, present bool, refusal string) {
+	value, present := arguments["data_ext"]
+	if !present {
+		return nil, false, ""
+	}
+	maxBytes, maxDepth := taskMaxDataExtBytes(settings), taskMaxDataExtDepth(settings)
+	refusal = fmt.Sprintf("Task data_ext must be a JSON object of at most %d bytes and depth %d", maxBytes, maxDepth)
+	object, isObject := value.(map[string]any)
+	if !isObject {
+		return nil, true, refusal
+	}
+	raw, err := tools.MarshalJSON(object)
+	if err != nil {
+		return nil, true, refusal
+	}
+	size, err := tools.DraftJSONBytes(raw)
+	if err != nil || size > maxBytes {
+		return nil, true, refusal
+	}
+	depth, err := tools.DraftJSONDepth(raw)
+	if err != nil || depth > maxDepth {
+		return nil, true, refusal
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	decoded := map[string]any{}
+	if err := decoder.Decode(&decoded); err != nil || decoded == nil {
+		return nil, true, refusal
+	}
+	return decoded, true, ""
+}
+
+// taskFilterArgument reads the filter of a list call: an array of non-blank strings, trimmed,
+// within the configured count and total bytes. An empty array restricts nothing and is
+// returned as nil. refusal is the message of the refusal.
+func taskFilterArgument(arguments map[string]any, settings sessionfs.NativeTaskSettings) (patterns []string, refusal string) {
+	value, present := arguments["filter"]
+	if !present {
+		return nil, ""
+	}
+	items, isList := value.([]any)
+	if !isList {
+		return nil, "List filter must be an array of strings"
+	}
+	if int64(len(items)) > taskMaxFilterPatterns(settings) {
+		return nil, fmt.Sprintf("List filter holds at most %d patterns", taskMaxFilterPatterns(settings))
+	}
+	total := int64(0)
+	for _, item := range items {
+		text, isText := item.(string)
+		if !isText {
+			return nil, "List filter must be an array of strings"
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return nil, "List filter patterns must not be blank"
+		}
+		total += int64(len(text))
+		patterns = append(patterns, text)
+	}
+	if total > taskMaxFilterBytes(settings) {
+		return nil, fmt.Sprintf("List filter patterns total at most %d bytes", taskMaxFilterBytes(settings))
+	}
+	return patterns, ""
+}
+
 func taskNoExtra(arguments map[string]any, allowed ...string) bool {
 	for key := range arguments {
 		found := false
@@ -784,24 +898,24 @@ func taskStorageError(callID string, err error) tools.Result {
 }
 
 type taskGetV2 struct {
-	ID        string       `json:"id"`
-	Status    TaskStatus   `json:"status"`
-	Priority  TaskPriority `json:"priority"`
-	Title     string       `json:"title"`
-	Tags      []string     `json:"tags,omitempty"`
-	Documents []string     `json:"documents,omitempty"`
-	Updated   string       `json:"updated,omitempty"`
+	ID       string         `json:"id"`
+	Status   TaskStatus     `json:"status"`
+	Priority TaskPriority   `json:"priority"`
+	Title    string         `json:"title"`
+	Tags     []string       `json:"tags,omitempty"`
+	DataExt  map[string]any `json:"data_ext,omitempty"`
+	Updated  string         `json:"updated,omitempty"`
 }
 
 func marshalTaskGetV2(task TaskRecord) (string, error) {
 	raw, err := tools.MarshalJSON(taskGetV2{
-		ID:        task.ID,
-		Status:    task.Status,
-		Priority:  task.Priority,
-		Title:     task.Title,
-		Tags:      task.Tags,
-		Documents: task.Documents,
-		Updated:   task.UpdatedAt,
+		ID:       task.ID,
+		Status:   task.Status,
+		Priority: task.Priority,
+		Title:    task.Title,
+		Tags:     task.Tags,
+		DataExt:  task.DataExt,
+		Updated:  task.UpdatedAt,
 	})
 	if err != nil {
 		return "", err

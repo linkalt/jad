@@ -21,7 +21,7 @@ func taskStateContext(t *testing.T, maxBytes int64, titles ...string) (sessionfs
 	}
 	store := native.NewTaskStore(t.TempDir())
 	for index, title := range titles {
-		if _, err := store.Create(native.TaskInput{Title: title, Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, settings); err != nil {
+		if _, err := store.Create(native.TaskInput{Title: title, Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{}}, settings); err != nil {
 			t.Fatalf("create task %d: %v", index, err)
 		}
 	}
@@ -76,7 +76,7 @@ func TestCollectStateContextSnapshotIncludesAndTrimsTaskItems(t *testing.T) {
 		}
 		_, err := store.Create(native.TaskInput{
 			Title: strings.Repeat("task-", 100), Status: status, Priority: native.TaskPriorityNormal,
-			Tags: []string{}, Documents: []string{},
+			Tags: []string{},
 		}, taskSettings)
 		if err != nil {
 			t.Fatalf("create task %d: %v", index, err)
@@ -123,7 +123,7 @@ func TestCollectStateContextSnapshotSkipsBlockWithNoProviderData(t *testing.T) {
 		t.Fatalf("empty task provider = include %v, text %q, err %v; want no block", include, snapshot.Text, err)
 	}
 
-	if _, err := store.Create(native.TaskInput{Title: "a task", Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, *config.NativeTask); err != nil {
+	if _, err := store.Create(native.TaskInput{Title: "a task", Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{}}, *config.NativeTask); err != nil {
 		t.Fatal(err)
 	}
 	if _, include, err := collectStateContextSnapshot(config, stateContextSources{task: store}, "compaction"); err != nil || !include {

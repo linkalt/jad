@@ -43,7 +43,7 @@ func TestHTTPRunAutomaticallyCompactsAndPersistsStateContext(t *testing.T) {
 	}
 
 	if _, err := taskStore.Create(native.TaskInput{
-		Title: savedStateMarker, Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{}, Documents: []string{},
+		Title: savedStateMarker, Status: native.TaskInProgress, Priority: native.TaskPriorityNormal, Tags: []string{},
 	}, taskSettings); err != nil {
 		t.Fatal(err)
 	}

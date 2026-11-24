@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -86,14 +87,14 @@ func TestNativeTaskCRUDNormalizationAndPersistence(t *testing.T) {
 	settings := taskTestSettings(filepath.Join(directory, "tasks"))
 	store := NewTaskStore(settings.StorageDir)
 	firstOutput := runTaskToolV2(t, store, settings, 1, map[string]any{
-		"title": "  Draft task design  ", "tags": []any{"Tools", "tools"}, "documents": []any{"design_task.md", "design_task.md"},
+		"title": "  Draft task design  ", "tags": []any{"Tools", "tools"}, "data_ext": map[string]any{"doc": "design_task.md"},
 	})
 	firstID := taskV2ID(t, firstOutput)
 	if firstID != "T-001" || firstOutput != "{\"id\":\"T-001\"}\n" {
 		t.Fatalf("task add output:\n%s", firstOutput)
 	}
 	first := taskGetV2Of(t, runTaskToolV2(t, store, settings, 11, map[string]any{"id": firstID}))
-	if first.Title != "Draft task design" || first.Status != TaskTodo || !slices.Equal(first.Tags, []string{"tools"}) || !slices.Equal(first.Documents, []string{"design_task.md"}) {
+	if first.Title != "Draft task design" || first.Status != TaskTodo || !slices.Equal(first.Tags, []string{"tools"}) || !reflect.DeepEqual(first.DataExt, map[string]any{"doc": "design_task.md"}) {
 		t.Fatalf("normalized task = %+v", first)
 	}
 
@@ -103,15 +104,16 @@ func TestNativeTaskCRUDNormalizationAndPersistence(t *testing.T) {
 	if active.Status != TaskInProgress || active.Priority != TaskPriorityHigh {
 		t.Fatalf("normalized status and priority = %+v", active)
 	}
-	changed := runTaskToolV2(t, store, settings, 3, map[string]any{"id": activeID, "status": "blocked", "documents": []any{"design_task.md", "docs/plan.md"}})
+	changed := runTaskToolV2(t, store, settings, 3, map[string]any{"id": activeID, "status": "blocked", "data_ext": map[string]any{"docs": []any{"design_task.md", "docs/plan.md"}}})
 	if changed != "{\"id\":\""+activeID+"\"}\n" {
 		t.Fatalf("task update output:\n%s", changed)
 	}
-	if got := taskGetV2Of(t, runTaskToolV2(t, store, settings, 13, map[string]any{"id": activeID})); got.Status != TaskBlocked || !slices.Equal(got.Documents, []string{"design_task.md", "docs/plan.md"}) {
+	if got := taskGetV2Of(t, runTaskToolV2(t, store, settings, 13, map[string]any{"id": activeID})); got.Status != TaskBlocked || !reflect.DeepEqual(got.DataExt, map[string]any{"docs": []any{"design_task.md", "docs/plan.md"}}) {
 		t.Fatalf("updated task = %+v", got)
 	}
 	listed := runTaskToolV2(t, store, settings, 4, map[string]any{})
-	if !strings.Contains(listed, firstID+" todo normal Draft task design #tools docs:1") || !strings.Contains(listed, activeID+" blocked high Implement it docs:2") {
+	if !strings.Contains(listed, firstID+" todo normal Draft task design #tools updated:") || !strings.Contains(listed, ` data_ext:{"doc":"design_task.md"}`) ||
+		!strings.Contains(listed, activeID+" blocked high Implement it updated:") || !strings.Contains(listed, ` data_ext:{"docs":["design_task.md","docs/plan.md"]}`) {
 		t.Fatalf("task list output:\n%s", listed)
 	}
 	completed := runTaskToolV2(t, store, settings, 5, map[string]any{"action": "COMPLETE", "taskId": " " + firstID + " "})
@@ -148,7 +150,7 @@ func TestNativeTaskActionErrorsLimitsAndCorruptStorage(t *testing.T) {
 	if output := runTaskToolV2(t, store, settings, 1, map[string]any{"title": "Cannot start blocked", "status": "blocked"}); v2HeadOf(t, output)["error"] != "invalid_creation_status" {
 		t.Fatalf("blocked creation output:\n%s", output)
 	}
-	added := runTaskToolV2(t, store, settings, 2, map[string]any{"title": "One task", "documents": []any{"a.md"}})
+	added := runTaskToolV2(t, store, settings, 2, map[string]any{"title": "One task", "data_ext": map[string]any{"k": "a.md"}})
 	id := taskV2ID(t, added)
 	if output := runTaskToolV2(t, store, settings, 3, map[string]any{"title": "Too many"}); v2HeadOf(t, output)["error"] != "task_storage_error" {
 		t.Fatalf("capacity error output:\n%s", output)
@@ -159,8 +161,10 @@ func TestNativeTaskActionErrorsLimitsAndCorruptStorage(t *testing.T) {
 	if head, body, _ := strings.Cut(list, "\n"); head != "{}" || strings.Count(body, "\n") != 0 || !strings.HasPrefix(body, id+" ") {
 		t.Fatalf("bounded task list output:\n%s", list)
 	}
-	if output := runTaskToolV2(t, store, settings, 5, map[string]any{"id": id, "documents": []any{"a.md", "b.md", "c.md", "d.md", "e.md"}}); v2HeadOf(t, output)["error"] != "invalid_documents" {
-		t.Fatalf("document limit output:\n%s", output)
+	limited := settings
+	limited.MaxDataExtBytes = 20
+	if output := runTaskToolV2(t, store, limited, 5, map[string]any{"id": id, "data_ext": map[string]any{"k": "0123456789012345678901234"}}); v2HeadOf(t, output)["error"] != "invalid_data_ext" {
+		t.Fatalf("data_ext limit output:\n%s", output)
 	}
 	missingIDRes, err := executeNativeTask(context.Background(), map[string]any{"action": "delete"}, tools.ExecutionContext{CallID: "direct-missing-id"}, settings, store)
 	if err != nil {
@@ -218,7 +222,7 @@ func TestNativeTaskStoreStateContextAndConcurrentIDs(t *testing.T) {
 	settings := taskTestSettings(t.TempDir())
 	store := NewTaskStore(settings.StorageDir)
 	for index, status := range []TaskStatus{TaskTodo, TaskInProgress, TaskDone, TaskBlocked} {
-		_, err := store.Create(TaskInput{Title: fmt.Sprintf("task-%d", index), Status: status, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, settings)
+		_, err := store.Create(TaskInput{Title: fmt.Sprintf("task-%d", index), Status: status, Priority: TaskPriorityNormal, Tags: []string{}}, settings)
 		if err != nil {
 			t.Fatalf("create task %d: %v", index, err)
 		}
@@ -238,7 +242,7 @@ func TestNativeTaskStoreStateContextAndConcurrentIDs(t *testing.T) {
 		wait.Add(1)
 		go func(index int) {
 			defer wait.Done()
-			task, err := store.Create(TaskInput{Title: fmt.Sprintf("parallel-%d", index), Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}, Documents: []string{}}, settings)
+			task, err := store.Create(TaskInput{Title: fmt.Sprintf("parallel-%d", index), Status: TaskTodo, Priority: TaskPriorityNormal, Tags: []string{}}, settings)
 			if err != nil {
 				t.Errorf("parallel create: %v", err)
 				return
@@ -268,7 +272,7 @@ func BenchmarkTaskStoreList100(b *testing.B) {
 	for index := 0; index < 100; index++ {
 		_, err := store.Create(TaskInput{
 			Title: fmt.Sprintf("task-%03d", index), Status: TaskTodo, Priority: TaskPriorityNormal,
-			Tags: []string{}, Documents: []string{},
+			Tags: []string{},
 		}, settings)
 		if err != nil {
 			b.Fatal(err)
