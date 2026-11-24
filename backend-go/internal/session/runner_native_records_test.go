@@ -36,6 +36,7 @@ type recordsRunStep struct {
 type recordsRunStreamer struct {
 	steps    []recordsRunStep
 	requests int
+	tool     string // function name of every scripted call; empty means records
 }
 
 func (s *recordsRunStreamer) Stream(_ context.Context, request json.RawMessage, handle responses.EventHandler) error {
@@ -45,7 +46,11 @@ func (s *recordsRunStreamer) Stream(_ context.Context, request json.RawMessage, 
 	switch {
 	case round < len(s.steps):
 		step := s.steps[round]
-		item, _ = json.Marshal(map[string]any{"type": "function_call", "call_id": step.callID, "name": "records", "arguments": step.arguments()})
+		name := s.tool
+		if name == "" {
+			name = "records"
+		}
+		item, _ = json.Marshal(map[string]any{"type": "function_call", "call_id": step.callID, "name": name, "arguments": step.arguments()})
 	case round == len(s.steps):
 		item = json.RawMessage(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}`)
 	default:
