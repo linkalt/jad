@@ -42,13 +42,11 @@ func layoutHistory(continued bool) ([][]byte, transcript.HistoryLayout) {
 	}
 }
 
-// Blocks inline in the compaction prefix and before the steering message, and two trailing
-// blocks (as Notes and the plan prompt are sent).
-var layoutBlocks = []StateContextPrompt{
-	{Role: "developer", Text: "A", After: 1},
-	{Role: "user", Text: "B", After: 5},
-	{Role: "developer", Text: "N", After: 7},
-	{Role: "system", Text: "P", After: 7},
+// Trailing blocks as a run sends them: a note, an empty note (not sent) and the plan prompt.
+var layoutBlocks = []PromptBlock{
+	{Role: "developer", Text: "N"},
+	{Role: "developer"},
+	{Role: "system", Text: "P"},
 }
 
 func TestBuildRequestWithLayoutKeepsTheRequestBytes(t *testing.T) {
@@ -57,11 +55,23 @@ func TestBuildRequestWithLayoutKeepsTheRequestBytes(t *testing.T) {
 		{Model: "gpt-test"},
 		{Model: "gpt-test", Request: json.RawMessage(`{"store":false,"prompt_cache_options":{"mode":"implicit"}}`), PromptRole: "developer", PromptText: "sys", PromptCacheKey: "k", HostedTools: []json.RawMessage{json.RawMessage(`{"type":"web_search"}`)}},
 	} {
-		for _, blocks := range [][]StateContextPrompt{nil, layoutBlocks} {
-			tools := []json.RawMessage{json.RawMessage(`{"type":"function","name":"lookup"}`)}
-			want, err := BuildRequestWithStateContext(settings, history, tools, blocks)
+		tools := []json.RawMessage{json.RawMessage(`{"type":"function","name":"lookup"}`)}
+		withoutBlocks, err := BuildRequestWithTools(settings, history, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			blocks []PromptBlock
+			sent   bool
+		}{{nil, false}, {[]PromptBlock{}, false}, {[]PromptBlock{{Role: "developer"}}, false}, {layoutBlocks, true}} {
+			blocks := test.blocks
+			want, _, err := BuildRequestWithLayout(settings, history, transcript.HistoryLayout{}, tools, blocks)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// Without a block to send, the request is the one BuildRequestWithTools builds.
+			if test.sent == bytes.Equal(want, withoutBlocks) {
+				t.Fatalf("blocks %+v: request\n%s\nwithout blocks\n%s", blocks, want, withoutBlocks)
 			}
 			for _, given := range []transcript.HistoryLayout{historyLayout, {}} {
 				got, layout, err := BuildRequestWithLayout(settings, history, given, tools, blocks)
@@ -79,25 +89,25 @@ func TestBuildRequestWithLayoutKeepsTheRequestBytes(t *testing.T) {
 	}
 }
 
-func TestBuildRequestWithLayoutPlacesTheTurnsAroundStateBlocks(t *testing.T) {
+func TestBuildRequestWithLayoutPlacesTheTurnsBeforeTheTrailingBlocks(t *testing.T) {
 	settings := ModelSettings{Model: "gpt-test", PromptRole: "developer", PromptText: "sys"}
-	// input[]: 0 sys | 1 c0 | 2 A | 3 c1 | 4 q | 5 call | 6 output | 7 B | 8 steer | 9 done | 10 N | 11 P
+	// input[]: 0 sys | 1 c0 | 2 c1 | 3 q | 4 call | 5 output | 6 steer | 7 done | 8 N | 9 P
 	for _, test := range []struct {
 		name      string
 		continued bool
 		want      promptcache.RequestLayout
 	}{
 		{"steering message", true, promptcache.RequestLayout{
-			SystemInputIndex: 0, CompactionEndInputIndex: 3, HistoryEndInputIndex: 9,
-			Turns:              []promptcache.TurnSpan{{StartInputIndex: 4, EndInputIndex: 9}},
-			ActiveTurnStepEnds: []int{8, 9},
-			AllStepEnds:        []int{4, 8, 9},
+			SystemInputIndex: 0, CompactionEndInputIndex: 2, HistoryEndInputIndex: 7,
+			Turns:              []promptcache.TurnSpan{{StartInputIndex: 3, EndInputIndex: 7}},
+			ActiveTurnStepEnds: []int{6, 7},
+			AllStepEnds:        []int{3, 6, 7},
 		}},
 		{"new turn", false, promptcache.RequestLayout{
-			SystemInputIndex: 0, CompactionEndInputIndex: 3, HistoryEndInputIndex: 9,
-			Turns:              []promptcache.TurnSpan{{StartInputIndex: 4, EndInputIndex: 6}, {StartInputIndex: 8, EndInputIndex: 9}},
-			ActiveTurnStepEnds: []int{9},
-			AllStepEnds:        []int{4, 6, 8, 9},
+			SystemInputIndex: 0, CompactionEndInputIndex: 2, HistoryEndInputIndex: 7,
+			Turns:              []promptcache.TurnSpan{{StartInputIndex: 3, EndInputIndex: 5}, {StartInputIndex: 6, EndInputIndex: 7}},
+			ActiveTurnStepEnds: []int{7},
+			AllStepEnds:        []int{3, 5, 6, 7},
 		}},
 	} {
 		history, historyLayout := layoutHistory(test.continued)
@@ -105,7 +115,7 @@ func TestBuildRequestWithLayoutPlacesTheTurnsAroundStateBlocks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := strings.Join(inputRoles(t, request), " | "), "developer:sys | user:c0 | developer:A | assistant:c1 | user:q |  |  | user:B | user:steer | assistant:done | developer:N | system:P"; got != want {
+		if got, want := strings.Join(inputRoles(t, request), " | "), "developer:sys | user:c0 | assistant:c1 | user:q |  |  | user:steer | assistant:done | developer:N | system:P"; got != want {
 			t.Fatalf("%s: input order\n got: %s\nwant: %s", test.name, got, want)
 		}
 		if !reflect.DeepEqual(layout, test.want) {
@@ -133,7 +143,7 @@ func TestBuildRequestWithLayoutOfAHeadlessTurnAndOfACompactedHistory(t *testing.
 	}
 
 	// Everything compacted: the compaction prefix ends where the history does, with no turn.
-	_, layout, err = BuildRequestWithLayout(settings, history, transcript.HistoryLayout{CompactionItemCount: 3, Continued: make([]bool, 3), Kinds: kinds}, nil, []StateContextPrompt{{Role: "developer", Text: "N", After: 3}})
+	_, layout, err = BuildRequestWithLayout(settings, history, transcript.HistoryLayout{CompactionItemCount: 3, Continued: make([]bool, 3), Kinds: kinds}, nil, []PromptBlock{{Role: "developer", Text: "N"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +160,74 @@ func TestBuildRequestWithLayoutOfAHeadlessTurnAndOfACompactedHistory(t *testing.
 	if !reflect.DeepEqual(layout, unknownRequestLayout) {
 		t.Fatalf("mismatched layout = %+v", layout)
 	}
+}
+
+// Trailing blocks follow the history in order, one input_text message each (an empty one is
+// skipped), with or without a history; the history items are sent as they are.
+func TestBuildRequestWithLayoutSendsTrailingBlocksAfterTheHistory(t *testing.T) {
+	settings := ModelSettings{Model: "gpt-test", PromptRole: "developer", PromptText: "sys"}
+	blocks := []PromptBlock{{Role: "developer", Text: "N"}, {Role: "user"}, {Role: "system", Text: "P\nplan"}}
+	const sys = `{"role":"developer","content":[{"type":"input_text","text":"sys"}]}`
+	const trailing = `{"role":"developer","content":[{"type":"input_text","text":"N"}]},{"role":"system","content":[{"type":"input_text","text":"P\nplan"}]}`
+	item := userItem("q")
+	for _, test := range []struct {
+		name    string
+		history [][]byte
+		input   string
+		layout  promptcache.RequestLayout
+	}{
+		{"no history", nil, "[" + sys + "," + trailing + "]", promptcache.RequestLayout{SystemInputIndex: 0, CompactionEndInputIndex: -1, HistoryEndInputIndex: -1}},
+		{"one turn", [][]byte{item}, "[" + sys + "," + string(item) + "," + trailing + "]", promptcache.RequestLayout{
+			SystemInputIndex: 0, CompactionEndInputIndex: -1, HistoryEndInputIndex: 1,
+			Turns:       []promptcache.TurnSpan{{StartInputIndex: 1, EndInputIndex: 1}},
+			AllStepEnds: []int{1},
+		}},
+	} {
+		historyLayout := transcript.HistoryLayout{Continued: make([]bool, len(test.history)), Kinds: make([]promptcache.ItemKind, len(test.history))}
+		for index := range historyLayout.Kinds {
+			historyLayout.Kinds[index] = layoutUser
+		}
+		request, layout, err := BuildRequestWithLayout(settings, test.history, historyLayout, nil, blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Input json.RawMessage `json:"input"`
+		}
+		if err := json.Unmarshal(request, &body); err != nil {
+			t.Fatal(err)
+		}
+		if string(body.Input) != test.input {
+			t.Fatalf("%s: input\n got %s\nwant %s", test.name, body.Input, test.input)
+		}
+		if !reflect.DeepEqual(layout, test.layout) {
+			t.Fatalf("%s: layout = %+v, want %+v", test.name, layout, test.layout)
+		}
+	}
+}
+
+func inputRoles(t *testing.T, requestBytes []byte) []string {
+	t.Helper()
+	var request struct {
+		Input []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(requestBytes, &request); err != nil {
+		t.Fatal(err)
+	}
+	labels := make([]string, 0, len(request.Input))
+	for _, item := range request.Input {
+		label := item.Role
+		if len(item.Content) > 0 {
+			label += ":" + item.Content[0].Text
+		}
+		labels = append(labels, label)
+	}
+	return labels
 }
 
 // layoutRecorder records the layout each provider request's context carries.
@@ -169,9 +247,9 @@ func (r *layoutRecorder) Stream(ctx context.Context, request json.RawMessage, ha
 }
 
 // checkRoundLayout fails unless layout describes request as a Runner round: the last
-// history item is the last input item that is not a state block (stateTexts), every turn
-// opens at a user message, and the last step ends the history.
-func checkRoundLayout(t *testing.T, request string, layout promptcache.RequestLayout, stateTexts ...string) {
+// history item is the last input item that is not a trailing block (trailingTexts), every
+// turn opens at a user message, and the last step ends the history.
+func checkRoundLayout(t *testing.T, request string, layout promptcache.RequestLayout, trailingTexts ...string) {
 	t.Helper()
 	var body struct {
 		Input []json.RawMessage `json:"input"`
@@ -180,7 +258,7 @@ func checkRoundLayout(t *testing.T, request string, layout promptcache.RequestLa
 		t.Fatal(err)
 	}
 	historyEnd := len(body.Input) - 1
-	for historyEnd >= 0 && isStateBlock(body.Input[historyEnd], stateTexts) {
+	for historyEnd >= 0 && isTrailingBlock(body.Input[historyEnd], trailingTexts) {
 		historyEnd--
 	}
 	if !layout.ActiveRun || layout.HistoryEndInputIndex != historyEnd {
@@ -204,7 +282,7 @@ func checkRoundLayout(t *testing.T, request string, layout promptcache.RequestLa
 	lastTurn := layout.Turns[len(layout.Turns)-1]
 	onlyOpener := true
 	for i := lastTurn.StartInputIndex; i <= historyEnd; i++ {
-		if isStateBlock(body.Input[i], stateTexts) {
+		if isTrailingBlock(body.Input[i], trailingTexts) {
 			continue
 		}
 		if !strings.HasPrefix(string(body.Input[i]), userItemJSON) {
@@ -223,7 +301,7 @@ func checkRoundLayout(t *testing.T, request string, layout promptcache.RequestLa
 	}
 }
 
-func isStateBlock(item json.RawMessage, texts []string) bool {
+func isTrailingBlock(item json.RawMessage, texts []string) bool {
 	for _, text := range texts {
 		if strings.Contains(string(item), `"text":"`+text+`"`) {
 			return true
@@ -242,9 +320,8 @@ func TestRunAttachesTheLayoutOfEachRoundRequest(t *testing.T) {
 	}
 	if _, err := runner.Run(context.Background(), json.RawMessage(`"new request"`), RunOptions{
 		ToolCatalog: newLookupCatalog(t), MaxToolRounds: 8,
-		StateContext: []StateContextPrompt{{Role: "developer", Text: "STATE", After: 1}},
-		Notes:        []StateContextPrompt{{Role: "developer", Text: "NOTE"}},
-		PlanPrompt:   StateContextPrompt{Role: "system", Text: "PLAN"},
+		Notes:      []PromptBlock{{Role: "developer", Text: "NOTE"}},
+		PlanPrompt: PromptBlock{Role: "system", Text: "PLAN"},
 	}); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -256,15 +333,15 @@ func TestRunAttachesTheLayoutOfEachRoundRequest(t *testing.T) {
 		checkRoundLayout(t, request, recorder.layouts[index], "NOTE", "PLAN")
 	}
 	// Round 1 has only the opening user message of turn 2: ActiveTurnStepEnds is empty, while AllStepEnds includes both turn openers.
-	if len(recorder.layouts[0].ActiveTurnStepEnds) != 0 || !reflect.DeepEqual(recorder.layouts[0].AllStepEnds, []int{1, 4}) {
+	if len(recorder.layouts[0].ActiveTurnStepEnds) != 0 || !reflect.DeepEqual(recorder.layouts[0].AllStepEnds, []int{1, 3}) {
 		t.Fatalf("first round step ends = %v / all = %v", recorder.layouts[0].ActiveTurnStepEnds, recorder.layouts[0].AllStepEnds)
 	}
-	// input[]: 0 sys | 1 older | 2 STATE | 3 older answer | 4 new request | 5 call | 6 output | 7 NOTE | 8 PLAN
+	// input[]: 0 sys | 1 older | 2 older answer | 3 new request | 4 call | 5 output | 6 NOTE | 7 PLAN
 	want := promptcache.RequestLayout{
-		SystemInputIndex: 0, CompactionEndInputIndex: -1, HistoryEndInputIndex: 6,
-		Turns:              []promptcache.TurnSpan{{StartInputIndex: 1, EndInputIndex: 3}, {StartInputIndex: 4, EndInputIndex: 6}},
-		ActiveTurnStepEnds: []int{6},
-		AllStepEnds:        []int{1, 4, 6},
+		SystemInputIndex: 0, CompactionEndInputIndex: -1, HistoryEndInputIndex: 5,
+		Turns:              []promptcache.TurnSpan{{StartInputIndex: 1, EndInputIndex: 2}, {StartInputIndex: 3, EndInputIndex: 5}},
+		ActiveTurnStepEnds: []int{5},
+		AllStepEnds:        []int{1, 3, 5},
 		ActiveRun:          true,
 	}
 	if !reflect.DeepEqual(recorder.layouts[1], want) {
@@ -346,7 +423,7 @@ func BenchmarkBuildRequestWithLayout(b *testing.B) {
 		}
 	}
 	settings := ModelSettings{Model: "gpt-test", PromptRole: "developer", PromptText: "benchmark prompt"}
-	for _, mode := range []string{"state-context", "layout"} {
+	for _, mode := range []string{"no-layout", "layout"} {
 		b.Run(mode, func(b *testing.B) {
 			b.ReportAllocs()
 			for range b.N {
@@ -354,7 +431,7 @@ func BenchmarkBuildRequestWithLayout(b *testing.B) {
 				if mode == "layout" {
 					_, _, err = BuildRequestWithLayout(settings, history, historyLayout, nil, nil)
 				} else {
-					_, err = BuildRequestWithStateContext(settings, history, nil, nil)
+					_, err = BuildRequestWithTools(settings, history, nil)
 				}
 				if err != nil {
 					b.Fatal(err)

@@ -14,7 +14,7 @@ import (
 	"jad/backend-go/internal/transcript"
 )
 
-func TestRunnerAutomaticallyCompactsBeforeToolRoundAndRefreshesStateContext(t *testing.T) {
+func TestRunnerAutomaticallyCompactsBeforeToolRound(t *testing.T) {
 	store, journal, root := newAutomaticCompactionStore(t, "")
 	appendOlderCompactionTurn(t, store, journal)
 
@@ -28,8 +28,6 @@ func TestRunnerAutomaticallyCompactsBeforeToolRoundAndRefreshesStateContext(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	refreshCount := 0
-	refreshSawToolOutput := false
 	result, err := runner.Run(context.Background(), json.RawMessage(`"new request"`), RunOptions{
 		TurnID:        "auto-compact",
 		ToolCatalog:   newLookupCatalog(t),
@@ -38,28 +36,12 @@ func TestRunnerAutomaticallyCompactsBeforeToolRoundAndRefreshesStateContext(t *t
 			Enabled: true, TriggerTokens: 100, TurnType: "assistant_final", KeepTurns: 1,
 			BackupMode: "append",
 		},
-		RefreshStateContext: func(context.Context) ([]StateContextPrompt, error) {
-			refreshCount++
-			history, err := store.ReadInputItems()
-			if err != nil {
-				return nil, err
-			}
-			for _, item := range history {
-				if strings.Contains(string(item), `"type":"function_call_output"`) {
-					refreshSawToolOutput = true
-				}
-			}
-			return []StateContextPrompt{{Role: "developer", Text: "fresh state after compaction"}}, nil
-		},
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if result.TurnID != "auto-compact" || len(streamer.requests) != 2 {
 		t.Fatalf("turn=%q provider requests=%d", result.TurnID, len(streamer.requests))
-	}
-	if refreshCount != 1 || !refreshSawToolOutput {
-		t.Fatalf("statecontext refresh count=%d, saw persisted tool output=%t", refreshCount, refreshSawToolOutput)
 	}
 	var request struct {
 		Input []json.RawMessage `json:"input"`
@@ -68,7 +50,7 @@ func TestRunnerAutomaticallyCompactsBeforeToolRoundAndRefreshesStateContext(t *t
 		t.Fatal(err)
 	}
 	requestText := string(streamer.requests[1])
-	for _, expected := range []string{"new request", "function_call", "function_call_output", "fresh state after compaction"} {
+	for _, expected := range []string{"new request", "function_call", "function_call_output"} {
 		if !strings.Contains(requestText, expected) {
 			t.Errorf("second provider request missing %q: %s", expected, requestText)
 		}
@@ -76,8 +58,22 @@ func TestRunnerAutomaticallyCompactsBeforeToolRoundAndRefreshesStateContext(t *t
 	if strings.Contains(requestText, "older context") {
 		t.Errorf("second provider request retained compacted history: %s", requestText)
 	}
-	if len(request.Input) < 4 {
-		t.Fatalf("second provider input has %d items, want user, call, tool output, and refreshed context", len(request.Input))
+	// The compaction kept the run's turn: its call and the output paired with it follow the
+	// request, in that order.
+	var kinds []string
+	for _, item := range request.Input {
+		var fields struct {
+			Type   string `json:"type"`
+			Role   string `json:"role"`
+			CallID string `json:"call_id"`
+		}
+		if err := json.Unmarshal(item, &fields); err != nil {
+			t.Fatal(err)
+		}
+		kinds = append(kinds, fields.Type+":"+fields.Role+fields.CallID)
+	}
+	if got, want := strings.Join(kinds, " "), "message:user function_call:call-1 function_call_output:call-1"; !strings.HasSuffix(got, want) {
+		t.Fatalf("second provider input = %s, want it to end with %s", got, want)
 	}
 	if _, err := os.Stat(filepath.Join(root, "messages.backup.jsonl")); err != nil {
 		t.Fatalf("automatic compaction backup: %v", err)

@@ -66,12 +66,11 @@ type promptMessage struct {
 	Content []inputTextContent `json:"content"`
 }
 
-// StateContextPrompt is one derived-state block supplied to a request without
-// rewriting transcript history. It is sent after the first After history items.
-type StateContextPrompt struct {
-	Role  string
-	Text  string
-	After int
+// PromptBlock is one message sent after the history of a request, in its Role, without
+// being stored in the transcript. A block with an empty Text is not sent.
+type PromptBlock struct {
+	Role string
+	Text string
 }
 
 // RunOptions provides per-run identifiers and an optional raw-event observer.
@@ -182,8 +181,6 @@ type RunOptions struct {
 	// the run ends. Nil, or a service whose setting is off, means no checkpoint.
 	// A snapshot that fails is a recorded warning and never stops the call it precedes.
 	Checkpoint          *checkpoint.Service
-	StateContext        []StateContextPrompt
-	RefreshStateContext func(context.Context) ([]StateContextPrompt, error)
 	AutomaticCompaction *AutomaticCompactionSettings
 	// CompactHistory replaces the store's compaction when the caller must keep
 	// derived data (such as cumulative usage) consistent across the rewrite.
@@ -233,8 +230,8 @@ type RunOptions struct {
 	// the input applies it.
 	ExecutePlan bool
 	// PlanPrompt, when its Text is set, is sent after the history in every request of the
-	// run, with its Role; its After is ignored. It never reaches the transcript.
-	PlanPrompt StateContextPrompt
+	// run, with its Role. It never reaches the transcript.
+	PlanPrompt PromptBlock
 	// Steer holds the user messages sent while the run works. They are stored as user
 	// input before each provider round, and a message that waits when the run would end
 	// makes it take one more round. The run closes it when it returns. Nil takes none.
@@ -265,9 +262,9 @@ type RunOptions struct {
 	StopMaxContinues int
 	StopMessageRole  string
 	// Notes are sent after the history (and before PlanPrompt) in every request of the run,
-	// each with its Role; their After is ignored. They never reach the transcript. The
-	// MCP resource changes since the profile's last run are one.
-	Notes []StateContextPrompt
+	// each with its Role. They never reach the transcript. The MCP resource changes since
+	// the profile's last run are one.
+	Notes []PromptBlock
 }
 
 // PersistedInput records a user input that PersistInput already stored.
@@ -484,14 +481,7 @@ func BuildRequest(settings ModelSettings, history [][]byte) (json.RawMessage, er
 // BuildRequestWithTools adds the enabled native tool definitions when present.
 // When no native tools are exposed, arbitrary model.request tools are retained.
 func BuildRequestWithTools(settings ModelSettings, history [][]byte, responseTools []json.RawMessage) (json.RawMessage, error) {
-	return BuildRequestWithStateContext(settings, history, responseTools, nil)
-}
-
-// BuildRequestWithStateContext inserts each derived-state block after the history item
-// it follows, without persisting it into messages.jsonl. Blocks are in write order. A
-// block that follows more items than the history holds is not sent.
-func BuildRequestWithStateContext(settings ModelSettings, history [][]byte, responseTools []json.RawMessage, stateContext []StateContextPrompt) (json.RawMessage, error) {
-	request, _, err := BuildRequestWithLayout(settings, history, transcript.HistoryLayout{}, responseTools, stateContext)
+	request, _, err := BuildRequestWithLayout(settings, history, transcript.HistoryLayout{}, responseTools, nil)
 	return request, err
 }
 
@@ -499,19 +489,20 @@ func BuildRequestWithStateContext(settings ModelSettings, history [][]byte, resp
 // places nothing.
 var unknownRequestLayout = promptcache.RequestLayout{SystemInputIndex: -1, CompactionEndInputIndex: -1, HistoryEndInputIndex: -1}
 
-// BuildRequestWithLayout is BuildRequestWithStateContext that also describes where the
-// configured prompt, the compaction prefix, the turns and the steps of the last turn sit
-// in the request's input[]. historyLayout describes history index for index; one that does
-// not (a zero HistoryLayout) gives an unknown layout that places nothing. State-context
-// blocks are never history items: they open no turn, and the trailing ones sit after
+// BuildRequestWithLayout builds the request of BuildRequestWithTools with trailing sent
+// after the history, in order and in their roles (a block with an empty Text is skipped),
+// and also describes where the configured prompt, the compaction prefix, the turns and the
+// steps of the last turn sit in the request's input[]. historyLayout describes history
+// index for index; one that does not (a zero HistoryLayout) gives an unknown layout that
+// places nothing. Trailing blocks are never history items: they open no turn and sit after
 // HistoryEndInputIndex. The request bytes do not depend on historyLayout.
-func BuildRequestWithLayout(settings ModelSettings, history [][]byte, historyLayout transcript.HistoryLayout, responseTools []json.RawMessage, stateContext []StateContextPrompt) (json.RawMessage, promptcache.RequestLayout, error) {
+func BuildRequestWithLayout(settings ModelSettings, history [][]byte, historyLayout transcript.HistoryLayout, responseTools []json.RawMessage, trailing []PromptBlock) (json.RawMessage, promptcache.RequestLayout, error) {
 	layout := unknownRequestLayout
 	if err := validateModelSettings(settings); err != nil {
 		return nil, layout, err
 	}
 
-	input := make([]json.RawMessage, 0, len(history)+len(stateContext)+1)
+	input := make([]json.RawMessage, 0, len(history)+len(trailing)+1)
 	if settings.PromptText != "" {
 		prompt, err := json.Marshal(promptMessage{
 			Role:    settings.PromptRole,
@@ -530,40 +521,28 @@ func BuildRequestWithLayout(settings ModelSettings, history [][]byte, historyLay
 		}
 		builder = promptcache.NewLayoutBuilder(systemInputIndex)
 	}
-	nextBlock := 0
-	appendBlocks := func(after int) error {
-		for ; nextBlock < len(stateContext) && stateContext[nextBlock].After <= after; nextBlock++ {
-			block := stateContext[nextBlock]
-			if block.Text == "" {
-				continue
-			}
-			statePrompt, err := json.Marshal(promptMessage{
-				Role:    block.Role,
-				Content: []inputTextContent{{Type: "input_text", Text: block.Text}},
-			})
-			if err != nil {
-				return fmt.Errorf("serialize state context prompt: %w", err)
-			}
-			input = append(input, statePrompt)
-		}
-		return nil
-	}
 	for index, item := range history {
-		if err := appendBlocks(index); err != nil {
-			return nil, layout, err
-		}
 		if !isJSONObject(item) {
 			return nil, layout, fmt.Errorf("history item %d must be a JSON object", index)
 		}
 		if builder != nil {
-			// Blocks inserted before the item have moved it: its index is where it lands.
 			builder.Add(len(input), historyLayout.Kinds[index], historyLayout.Continued[index], index >= historyLayout.CompactionItemCount)
 		}
 		// Not copied: json.Marshal below only reads the item.
 		input = append(input, item)
 	}
-	if err := appendBlocks(len(history)); err != nil {
-		return nil, layout, err
+	for _, block := range trailing {
+		if block.Text == "" {
+			continue
+		}
+		prompt, err := json.Marshal(promptMessage{
+			Role:    block.Role,
+			Content: []inputTextContent{{Type: "input_text", Text: block.Text}},
+		})
+		if err != nil {
+			return nil, layout, fmt.Errorf("serialize trailing prompt: %w", err)
+		}
+		input = append(input, prompt)
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
@@ -826,8 +805,7 @@ type runRounds struct {
 	trace        memorytrace.Handle
 	checkpoint   *checkpoint.Run
 	inputHistory *transcript.InputHistory
-	// options is the run's own copy: a refresh after automatic compaction replaces its
-	// state context for the rounds that follow.
+	// options is the run's own copy of the caller's options.
 	options     RunOptions
 	meter       *CostMeter
 	sessionTurn int64
@@ -888,7 +866,7 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 	for err != nil && r.overflowRetryAllowed(ctx, err, *options, run.overflowAttempts) {
 		run.overflowAttempts++
 		overflow := options.AutomaticCompaction.Overflow
-		compacted, compactErr := r.compactForOverflow(ctx, run)
+		compacted, compactErr := r.compactForOverflow(run)
 		if overflow.OnCompacted != nil {
 			overflow.OnCompacted(run.overflowAttempts, compacted, err)
 		}
@@ -935,29 +913,17 @@ func (r *Runner) runRound(run *runRounds, round int) (done bool, err error) {
 	if err := r.recordBudget(run, tokens); err != nil {
 		return false, err
 	}
-	refreshStateContext, err := r.compactAfterResponse(ctx, run.result.Event, calls, *options)
-	if err != nil {
+	if err := r.compactAfterResponse(run.result.Event, calls, *options); err != nil {
 		return false, err
 	}
-	refreshAfterCompaction := func() error {
-		if !refreshStateContext || options.RefreshStateContext == nil {
-			return nil
-		}
-		stateContext, err := options.RefreshStateContext(ctx)
-		if err != nil {
-			return fmt.Errorf("refresh state context after automatic compaction: %w", err)
-		}
-		options.StateContext = stateContext
-		return nil
-	}
 	if len(calls) == 0 || options.ToolCatalog == nil {
-		return true, refreshAfterCompaction()
+		return true, nil
 	}
-	if err := r.enforceToolLimits(calls, round, run.usedTokens, run.meter, *options, refreshAfterCompaction); err != nil {
+	if err := r.enforceToolLimits(calls, round, run.usedTokens, run.meter, *options); err != nil {
 		return false, err
 	}
 	roundInfo := r.buildRoundInfo(answering.Fallback(), responseTools, options.ToolCatalog)
-	declined, err := r.executeToolCalls(ctx, run.trace, run.checkpoint, calls, round, *options, roundInfo, refreshAfterCompaction)
+	declined, err := r.executeToolCalls(ctx, run.trace, run.checkpoint, calls, round, *options, roundInfo)
 	if err != nil {
 		return false, err
 	}
@@ -1090,22 +1056,14 @@ func IsContextOverflow(err error, patterns []string) bool {
 
 // compactForOverflow compacts the history with the automatic compaction settings, keeping
 // the latest turn whole (the run's own calls and results stay, so the model does not lose
-// the work it is doing), and refreshes the state context when the transcript was
-// rewritten. When only that turn is left, nothing is compacted and the provider's error
-// stands.
-func (r *Runner) compactForOverflow(ctx context.Context, run *runRounds) (bool, error) {
+// the work it is doing), and reports whether the transcript was rewritten. When only that
+// turn is left, nothing is compacted and the provider's error stands.
+func (r *Runner) compactForOverflow(run *runRounds) (bool, error) {
 	compactionOptions := r.automaticCompactionOptions(run.options)
 	compactionOptions.KeepLatestTurn = true
 	compacted, err := r.compactAutomatically(compactionOptions, run.options)
 	if err != nil || !compacted {
 		return false, err
-	}
-	if run.options.RefreshStateContext != nil {
-		stateContext, err := run.options.RefreshStateContext(ctx)
-		if err != nil {
-			return true, fmt.Errorf("refresh state context after overflow compaction: %w", err)
-		}
-		run.options.StateContext = stateContext
 	}
 	return true, nil
 }
@@ -1184,30 +1142,18 @@ func (r *Runner) buildRoundRequest(ctx context.Context, trace memorytrace.Handle
 	if len(options.OutputFormat) > 0 {
 		settings.TextFormat = options.OutputFormat
 	}
-	stateContext := options.StateContext
-	for _, note := range options.Notes {
-		if note.Text == "" {
-			continue
-		}
-		// The copy keeps the caller's slice as it is for the next round.
-		note.After = len(sentHistory)
-		stateContext = append(stateContext[:len(stateContext):len(stateContext)], note)
-	}
-	if options.PlanPrompt.Text != "" {
-		// Last, after the history and every state-context block: the copy keeps the
-		// caller's slice as it is for the next round.
-		plan := options.PlanPrompt
-		plan.After = len(sentHistory)
-		stateContext = append(stateContext[:len(stateContext):len(stateContext)], plan)
-	}
-	request, layout, err := BuildRequestWithLayout(settings, sentHistory, historyLayout, responseTools, stateContext)
+	// The notes, then the plan prompt last. A new slice: the caller's Notes stay as they are
+	// for the next round.
+	trailing := make([]PromptBlock, 0, len(options.Notes)+1)
+	trailing = append(trailing, options.Notes...)
+	trailing = append(trailing, options.PlanPrompt)
+	request, layout, err := BuildRequestWithLayout(settings, sentHistory, historyLayout, responseTools, trailing)
 	if err != nil {
 		return nil, unknownRequestLayout, 0, fmt.Errorf("build Responses request: %w", err)
 	}
 	layout.ActiveRun = true
 	trace.Mark("request-built", map[string]any{
 		"history_items":     len(history),
-		"has_state_context": len(options.StateContext) > 0,
 		"plan":              options.PlanPrompt.Text != "",
 		"notes":             len(options.Notes),
 		"tool_count":        len(responseTools),
@@ -1224,17 +1170,18 @@ func (r *Runner) buildRoundRequest(ctx context.Context, trace memorytrace.Handle
 }
 
 // compactAfterResponse compacts the transcript when the automatic compaction trigger
-// fires for the response. It reports whether the state context must be refreshed.
-func (r *Runner) compactAfterResponse(ctx context.Context, event json.RawMessage, calls []json.RawMessage, options RunOptions) (bool, error) {
+// fires for the response.
+func (r *Runner) compactAfterResponse(event json.RawMessage, calls []json.RawMessage, options RunOptions) error {
 	responseID, shouldCompact := automaticCompactionTrigger(event, options.AutomaticCompaction)
 	if !shouldCompact {
-		return false, nil
+		return nil
 	}
 	compactionOptions := r.automaticCompactionOptions(options)
 	if len(calls) > 0 && responseID != "" {
 		compactionOptions.PreserveResponseID = responseID
 	}
-	return r.compactAutomatically(compactionOptions, options)
+	_, err := r.compactAutomatically(compactionOptions, options)
+	return err
 }
 
 // automaticCompactionOptions returns the compaction options of the run's automatic
@@ -1269,13 +1216,10 @@ func (r *Runner) compactAutomatically(compactionOptions transcript.CompactionOpt
 
 // enforceToolLimits refuses to start the calls of a round when the tool-round limit or
 // the run token cap is reached. The calls get a result so the transcript stays valid.
-func (r *Runner) enforceToolLimits(calls []json.RawMessage, round int, usedTokens int64, meter *CostMeter, options RunOptions, refreshAfterCompaction func() error) error {
+func (r *Runner) enforceToolLimits(calls []json.RawMessage, round int, usedTokens int64, meter *CostMeter, options RunOptions) error {
 	if round >= options.MaxToolRounds {
 		summary := fmt.Sprintf("Tool execution was not started because the %d-round limit was reached.", options.MaxToolRounds)
 		if _, _, err := appendToolOutputs(r.store, calls, nil, nil, options.Metadata, "tool_round_limit", summary); err != nil {
-			return err
-		}
-		if err := refreshAfterCompaction(); err != nil {
 			return err
 		}
 		return fmt.Errorf("tool execution exceeded %d tool rounds", options.MaxToolRounds)
@@ -1291,9 +1235,6 @@ func (r *Runner) enforceToolLimits(calls []json.RawMessage, round int, usedToken
 		return limit
 	}
 	if _, _, err := appendToolOutputs(r.store, calls, nil, nil, options.Metadata, code, "Tool execution was not started. "+limit.Error()); err != nil {
-		return err
-	}
-	if err := refreshAfterCompaction(); err != nil {
 		return err
 	}
 	return limit
@@ -1334,7 +1275,7 @@ func (r *Runner) recordBudget(run *runRounds, tokens int64) error {
 
 // executeToolCalls runs the calls of one round, persists their outputs and reports
 // whether the user declined a draft, which ends the run.
-func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle, checkpointRun *checkpoint.Run, calls []json.RawMessage, round int, options RunOptions, roundInfo *tools.RoundInfo, refreshAfterCompaction func() error) (bool, error) {
+func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle, checkpointRun *checkpoint.Run, calls []json.RawMessage, round int, options RunOptions, roundInfo *tools.RoundInfo) (bool, error) {
 	// Takes the checkpoint once, just before the first call that can change
 	// files. A user-decision tool runs alone, so only its call counts then.
 	checkpointRun.BeforeCalls(ctx, roundChangesWorkspace(options.ToolCatalog, calls, checkpointRun))
@@ -1390,9 +1331,6 @@ func (r *Runner) executeToolCalls(ctx context.Context, trace memorytrace.Handle,
 				options.OnToolResult(cloneRaw(output))
 			}
 		}
-	}
-	if err := refreshAfterCompaction(); err != nil {
-		return false, err
 	}
 	if executionErr != nil {
 		return false, executionErr

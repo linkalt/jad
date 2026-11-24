@@ -67,13 +67,9 @@ func TestOverflowCompactsAndSendsTheRoundAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls []overflowCall
-	refreshed := 0
 	_, err = runner.Run(context.Background(), json.RawMessage(`"new request"`), RunOptions{
 		AutomaticCompaction: overflowCompaction(true, 1, &calls),
-		RefreshStateContext: func(context.Context) ([]StateContextPrompt, error) {
-			refreshed++
-			return []StateContextPrompt{{Role: "developer", Text: "STATE AFTER OVERFLOW"}}, nil
-		},
+		Notes:               []PromptBlock{{Role: "developer", Text: "NOTE"}},
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -84,11 +80,14 @@ func TestOverflowCompactsAndSendsTheRoundAgain(t *testing.T) {
 	if !strings.Contains(streamer.requests[0], "older context") || strings.Contains(streamer.requests[1], "older context") {
 		t.Fatalf("the retry still sent the dropped turn: %s", streamer.requests[1])
 	}
-	if !strings.Contains(streamer.requests[1], "new request") || !strings.Contains(streamer.requests[1], "STATE AFTER OVERFLOW") {
-		t.Fatalf("retry request = %s", streamer.requests[1])
+	// The retry is built again from the compacted history, with the run's notes after it.
+	for _, request := range streamer.requests {
+		if roles := inputRoles(t, []byte(request)); !strings.Contains(request, "new request") || roles[len(roles)-1] != "developer:NOTE" {
+			t.Fatalf("request = %s", request)
+		}
 	}
-	if len(calls) != 1 || calls[0] != (overflowCall{1, true}) || refreshed != 1 {
-		t.Fatalf("overflow calls = %+v, refreshed = %d", calls, refreshed)
+	if len(calls) != 1 || calls[0] != (overflowCall{1, true}) {
+		t.Fatalf("overflow calls = %+v", calls)
 	}
 	history, err := store.ReadInputItems()
 	if err != nil {

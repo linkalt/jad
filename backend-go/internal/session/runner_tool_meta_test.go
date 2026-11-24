@@ -305,7 +305,7 @@ func TestMissingToolOutputMetaAndRefusalPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := RunOptions{ToolCatalog: newMetaSleepCatalog(t), MaxToolRounds: 1, Metadata: prefs}
-	if err := runner.enforceToolLimits(calls, 1, 0, nil, options, func() error { return nil }); err == nil {
+	if err := runner.enforceToolLimits(calls, 1, 0, nil, options); err == nil {
 		t.Fatal("enforceToolLimits() error = nil, want the round limit")
 	}
 	lines := functionCallOutputLines(t, journal)

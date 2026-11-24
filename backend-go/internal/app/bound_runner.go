@@ -392,9 +392,9 @@ func executePlanInput(input json.RawMessage, settings sessionfs.PlanModeSettings
 
 // planModePrompt is the message a plan-mode run sends after the history. A configuration
 // built without the loader (zero settings) gets the defaults.
-func planModePrompt(settings sessionfs.PlanModeSettings) session.StateContextPrompt {
+func planModePrompt(settings sessionfs.PlanModeSettings) session.PromptBlock {
 	defaults := sessionfs.DefaultPlanModeSettings()
-	prompt := session.StateContextPrompt{Role: settings.Role, Text: settings.Instructions}
+	prompt := session.PromptBlock{Role: settings.Role, Text: settings.Instructions}
 	if prompt.Text == "" {
 		prompt.Text = defaults.Instructions
 	}
@@ -409,23 +409,23 @@ func planModePrompt(settings sessionfs.PlanModeSettings) session.StateContextPro
 // the profile's shared servers, or for a run narrowed by its caller (scope) the servers of that
 // narrowing, so a narrowed run does not take the changes the profile's own next run is to hear.
 // It is sent in the model's prompt role and is not stored.
-func (r boundRunner) resourceChangesNote(scope *mcpScopeHold) session.StateContextPrompt {
+func (r boundRunner) resourceChangesNote(scope *mcpScopeHold) session.PromptBlock {
 	if len(r.config.MCPServers) == 0 {
-		return session.StateContextPrompt{}
+		return session.PromptBlock{}
 	}
 	manager, err := r.resolver.runMCPManager(r.config, scope)
 	if err != nil {
-		return session.StateContextPrompt{}
+		return session.PromptBlock{}
 	}
 	text := mcpclient.ResourceChangesNote(manager.TakeResourceChanges())
 	if text == "" {
-		return session.StateContextPrompt{}
+		return session.PromptBlock{}
 	}
 	role := r.config.Model.PromptRole
 	if role == "" {
 		role = "developer"
 	}
-	return session.StateContextPrompt{Role: role, Text: text}
+	return session.PromptBlock{Role: role, Text: text}
 }
 
 // runEnvironment is the environment a run of config starts its calls in: the session's sandbox

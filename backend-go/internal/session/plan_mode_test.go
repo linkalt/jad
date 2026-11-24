@@ -40,10 +40,9 @@ func TestPlanPromptIsSentLastAndNeverStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := RunOptions{
-		TurnID:       "turn-plan",
-		Plan:         true,
-		PlanPrompt:   StateContextPrompt{Role: "system", Text: "Plan only.", After: 99},
-		StateContext: []StateContextPrompt{{Role: "user", Text: "state block", After: 0}},
+		TurnID:     "turn-plan",
+		Plan:       true,
+		PlanPrompt: PromptBlock{Role: "system", Text: "Plan only."},
 	}
 	if _, err := runner.Run(context.Background(), json.RawMessage(`"add a cache"`), options); err != nil {
 		t.Fatal(err)
@@ -66,12 +65,9 @@ func TestPlanPromptIsSentLastAndNeverStored(t *testing.T) {
 	for _, item := range request.Input {
 		got = append(got, item.Role+":"+item.Content[0].Text)
 	}
-	want := "developer:base prompt|user:state block|user:add a cache|system:Plan only."
+	want := "developer:base prompt|user:add a cache|system:Plan only."
 	if strings.Join(got, "|") != want {
 		t.Fatalf("input = %v, want %s", got, want)
-	}
-	if len(options.StateContext) != 1 {
-		t.Fatal("the caller's state context was changed")
 	}
 
 	var records []string
