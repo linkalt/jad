@@ -129,7 +129,7 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			refuseKeys(refusedToolReach, "agents", "deny_agents", "background_writers", "statecontext", "model_choice", "sandbox_choice"),
 			refuseKeys(refusedToolPath, "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "storage_dir", "worktree"),
 			refuseKeys(refusedToolLimit, "max_concurrent", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session")),
-		"task": ownToolRule([]string{"list_limit", "max_list_limit", "max_list_bytes", "max_batch_ops", "max_title_chars", "max_tags", "max_tag_chars", "max_documents", "max_document_chars"},
+		"task": ownToolRule([]string{"list_limit", "max_list_limit", "max_list_bytes", "max_batch_ops", "max_title_chars", "max_tags", "max_tag_chars", "max_documents", "max_document_chars", "max_data_ext_bytes", "max_data_ext_depth", "max_filter_patterns", "max_filter_bytes"},
 			refuseKeys(refusedToolPath, "storage_dir"), refuseKeys(refusedToolReach, "statecontext"), refuseKeys(refusedToolLimit, "max_tasks", "max_storage_bytes")),
 		"records": ownToolRule([]string{"list_limit", "default_list_per_type", "max_list_limit", "max_list_bytes", "max_scan_records", "max_scan_bytes", "max_filter_fields", "max_filter_depth", "max_json_depth", "cursor_ttl_ms", "max_cursor_bytes", "max_query_bytes"},
 			refuseKeys(refusedToolPath, "storage_dir"), refuseKeys(refusedToolReach, "statecontext", "allowed_types"),

@@ -596,6 +596,20 @@
                     "boolean"
                   ]
                 },
+                "max_data_ext_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_data_ext_depth": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
                 "max_document_chars": {
                   "type": [
                     "string",
@@ -604,6 +618,20 @@
                   ]
                 },
                 "max_documents": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_filter_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_filter_patterns": {
                   "type": [
                     "string",
                     "number",

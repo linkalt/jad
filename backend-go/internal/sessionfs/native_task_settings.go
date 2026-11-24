@@ -34,10 +34,24 @@ const (
 const (
 	DefaultNativeTaskMaxBatchOps int64 = 20
 	maxNativeTaskMaxBatchOps     int64 = 200
+
+	// DefaultNativeTaskMaxDataExtBytes and DefaultNativeTaskMaxDataExtDepth bound a
+	// task data_ext object when tools.native.task leaves them unset.
+	DefaultNativeTaskMaxDataExtBytes int64 = 16 * 1024
+	DefaultNativeTaskMaxDataExtDepth int64 = 16
+	maxNativeTaskMaxDataExtBytes     int64 = 1024 * 1024
+	maxNativeTaskMaxDataExtDepth     int64 = 64
+
+	// DefaultNativeTaskMaxFilterPatterns and DefaultNativeTaskMaxFilterBytes bound
+	// the list filter array when tools.native.task leaves them unset.
+	DefaultNativeTaskMaxFilterPatterns int64 = 16
+	DefaultNativeTaskMaxFilterBytes    int64 = 512
+	maxNativeTaskMaxFilterPatterns     int64 = 128
+	maxNativeTaskMaxFilterBytes        int64 = 16 * 1024
 )
 
 // nativeTaskKeys are the keys of tools.native.task.
-var nativeTaskKeys = []string{"max_tasks", "list_limit", "max_list_limit", "max_title_chars", "max_tags", "max_tag_chars", "max_documents", "max_document_chars", "max_storage_bytes", "max_list_bytes", "max_batch_ops", "storage_dir", "statecontext"}
+var nativeTaskKeys = []string{"max_tasks", "list_limit", "max_list_limit", "max_title_chars", "max_tags", "max_tag_chars", "max_documents", "max_document_chars", "max_storage_bytes", "max_list_bytes", "max_batch_ops", "max_data_ext_bytes", "max_data_ext_depth", "max_filter_patterns", "max_filter_bytes", "storage_dir", "statecontext"}
 
 var defaultNativeTaskStateStatuses = []string{"in-progress", "done"}
 var defaultNativeTaskDetailStatuses = []string{"in-progress"}
@@ -70,8 +84,14 @@ type NativeTaskSettings struct {
 	MaxStorageBytes  int64
 	MaxListBytes     int64
 	MaxBatchOps      int64 // most operations one call may pass in ops
-	StorageDir       string
-	StateContext     NativeTaskStateContextSettings
+	// MaxDataExtBytes and MaxDataExtDepth bound a task data_ext object.
+	MaxDataExtBytes int64
+	MaxDataExtDepth int64
+	// MaxFilterPatterns and MaxFilterBytes bound the list filter array.
+	MaxFilterPatterns int64
+	MaxFilterBytes    int64
+	StorageDir        string
+	StateContext      NativeTaskStateContextSettings
 }
 
 func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeTaskSettings, error) {
@@ -138,6 +158,18 @@ func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath
 		return nil, err
 	}
 	if settings.MaxBatchOps, err = configuredInteger(fields, "max_batch_ops", DefaultNativeTaskMaxBatchOps, 1, maxNativeTaskMaxBatchOps, settingPath, "tools.native.task"); err != nil {
+		return nil, err
+	}
+	if settings.MaxDataExtBytes, err = configuredInteger(fields, "max_data_ext_bytes", DefaultNativeTaskMaxDataExtBytes, 1, maxNativeTaskMaxDataExtBytes, settingPath, "tools.native.task"); err != nil {
+		return nil, err
+	}
+	if settings.MaxDataExtDepth, err = configuredInteger(fields, "max_data_ext_depth", DefaultNativeTaskMaxDataExtDepth, 1, maxNativeTaskMaxDataExtDepth, settingPath, "tools.native.task"); err != nil {
+		return nil, err
+	}
+	if settings.MaxFilterPatterns, err = configuredInteger(fields, "max_filter_patterns", DefaultNativeTaskMaxFilterPatterns, 1, maxNativeTaskMaxFilterPatterns, settingPath, "tools.native.task"); err != nil {
+		return nil, err
+	}
+	if settings.MaxFilterBytes, err = configuredInteger(fields, "max_filter_bytes", DefaultNativeTaskMaxFilterBytes, 1, maxNativeTaskMaxFilterBytes, settingPath, "tools.native.task"); err != nil {
 		return nil, err
 	}
 	settings.StorageDir, err = normalizeNativeTaskStorageDir(fields, cwd, toolStorageDir, settingPath)
