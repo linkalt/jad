@@ -512,67 +512,13 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		if options.Query != "" {
 			terms = strings.Split(options.Query, " ")
 		}
-		items := make([]RecordsItem, 0)
-		itemsJSONBytes := int64(2)
-		warnings := make([]string, 0)
-		var scanned, scannedBytes int64
-		position := ""
-		stopped := false
-		for _, candidate := range candidates[max(0, start+1):] {
-			if scanned >= policy.MaxScanRecords {
-				stopped = true
-				break
-			}
-			ref := candidate.ref()
-			scanned++
-			text, readErr := s.readRecordText(candidate.Type, candidate.Name)
-			if readErr != nil {
-				position = ref
-				if len(warnings) < 8 {
-					warnings = append(warnings, "unreadable record: "+ref)
-				}
-				continue
-			}
-			if scannedBytes+int64(len(text)) > policy.MaxScanBytes {
-				stopped = true
-				break
-			}
-			scannedBytes += int64(len(text))
-			value, parseErr := parseStoredRecordsJSON(text)
-			if parseErr != nil || value.kind != recordsObject {
-				position = ref
-				if len(warnings) < 8 {
-					warnings = append(warnings, "unreadable record: "+ref)
-				}
-				continue
-			}
-			data := recordsGoMap(value)
-			if !recordsMatches(data, filter, excludeAny) || !recordsContainsTerms(value, terms) {
-				position = ref
-				continue
-			}
-			// text is this record's own buffer and nothing writes to it, so the item keeps it.
-			candidate := RecordsItem{Ref: ref, ETag: recordsETag(text), Data: data, value: value, rawText: text}
-			if int64(len(items)) >= limit {
-				stopped = true
-				break
-			}
-			candidateJSON, err := recordsJSONCompact(recordsValueFromGo(candidate))
-			if err != nil {
-				return err
-			}
-			nextItemsJSONBytes := itemsJSONBytes + int64(len(candidateJSON))
-			if len(items) > 0 {
-				nextItemsJSONBytes++
-			}
-			if nextItemsJSONBytes > policy.MaxListBytes {
-				stopped = true
-				break
-			}
-			items = append(items, candidate)
-			itemsJSONBytes = nextItemsJSONBytes
-			position = ref
+		scan, err := s.scanRecords(candidates[max(0, start+1):], limit, policy, func(data map[string]any, value *recordsJSONValue) bool {
+			return recordsMatches(data, filter, excludeAny) && recordsContainsTerms(value, terms)
+		})
+		if err != nil {
+			return err
 		}
+		items, warnings, position, stopped := scan.items, scan.warnings, scan.position, scan.stopped
 		nextCursor := ""
 		if stopped && position != "" && options.CreateCursor {
 			nextCursor, err = s.createCursor(recordType, order, filter, excludeAny, options.Query, fp, position, policy)
@@ -584,6 +530,84 @@ func (s *RecordsStore) list(recordType string, requestedFilter map[string]any, l
 		return nil
 	})
 	return result, err
+}
+
+// recordsScan is the outcome of one pass over ordered candidates: the matching items, the
+// warnings, the last position that was fully handled, and whether a limit stopped the pass.
+type recordsScan struct {
+	items    []RecordsItem
+	warnings []string
+	position string
+	stopped  bool
+}
+
+// scanRecords reads candidates in order until a scan or page limit stops it. It is the one
+// scan behind every list, whatever the scope: the record and byte budgets, the unreadable
+// warnings and the position count across all candidates together. match decides whether a
+// parsed record belongs on the page. The caller holds the store lock.
+func (s *RecordsStore) scanRecords(candidates []recordsCandidate, limit int64, policy sessionfs.NativeRecordsSettings, match func(data map[string]any, value *recordsJSONValue) bool) (recordsScan, error) {
+	items := make([]RecordsItem, 0)
+	itemsJSONBytes := int64(2)
+	warnings := make([]string, 0)
+	var scanned, scannedBytes int64
+	position := ""
+	stopped := false
+	for _, candidate := range candidates {
+		if scanned >= policy.MaxScanRecords {
+			stopped = true
+			break
+		}
+		ref := candidate.ref()
+		scanned++
+		text, readErr := s.readRecordText(candidate.Type, candidate.Name)
+		if readErr != nil {
+			position = ref
+			if len(warnings) < 8 {
+				warnings = append(warnings, "unreadable record: "+ref)
+			}
+			continue
+		}
+		if scannedBytes+int64(len(text)) > policy.MaxScanBytes {
+			stopped = true
+			break
+		}
+		scannedBytes += int64(len(text))
+		value, parseErr := parseStoredRecordsJSON(text)
+		if parseErr != nil || value.kind != recordsObject {
+			position = ref
+			if len(warnings) < 8 {
+				warnings = append(warnings, "unreadable record: "+ref)
+			}
+			continue
+		}
+		data := recordsGoMap(value)
+		if !match(data, value) {
+			position = ref
+			continue
+		}
+		// text is this record's own buffer and nothing writes to it, so the item keeps it.
+		candidate := RecordsItem{Ref: ref, ETag: recordsETag(text), Data: data, value: value, rawText: text}
+		if int64(len(items)) >= limit {
+			stopped = true
+			break
+		}
+		candidateJSON, err := recordsJSONCompact(recordsValueFromGo(candidate))
+		if err != nil {
+			return recordsScan{}, err
+		}
+		nextItemsJSONBytes := itemsJSONBytes + int64(len(candidateJSON))
+		if len(items) > 0 {
+			nextItemsJSONBytes++
+		}
+		if nextItemsJSONBytes > policy.MaxListBytes {
+			stopped = true
+			break
+		}
+		items = append(items, candidate)
+		itemsJSONBytes = nextItemsJSONBytes
+		position = ref
+	}
+	return recordsScan{items: items, warnings: warnings, position: position, stopped: stopped}, nil
 }
 
 func (s *RecordsStore) withLock(operation func() error) error {
@@ -949,6 +973,16 @@ func (s *RecordsStore) pruneCursors(directory string, policy sessionfs.NativeRec
 }
 
 func (s *RecordsStore) readStoredCursor(value any, policy sessionfs.NativeRecordsSettings) (*recordsStoredCursor, error) {
+	data, err := s.readCursorFile(value, policy)
+	if err != nil {
+		return nil, err
+	}
+	return parseStoredCursor(data)
+}
+
+// readCursorFile checks a stored cursor token and returns the bytes of its file. It does not
+// look at the cursor's format, so every stored format shares the token, path and expiry rules.
+func (s *RecordsStore) readCursorFile(value any, policy sessionfs.NativeRecordsSettings) ([]byte, error) {
 	token, ok := value.(string)
 	if !ok || len(token) > 64 || !recordsCursorIDPattern.MatchString(token) {
 		return nil, &RecordsStoreError{Message: "record cursor is invalid"}
@@ -976,10 +1010,12 @@ func (s *RecordsStore) readStoredCursor(value any, policy sessionfs.NativeRecord
 		_ = os.Remove(path)
 		return nil, &RecordsStoreError{Message: "record cursor expired"}
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
+	return os.ReadFile(path)
+}
+
+// parseStoredCursor decodes and checks a stored cursor of the original format (v 1): a typed
+// cursor that binds an object filter, its exclusions and an optional query.
+func parseStoredCursor(data []byte) (*recordsStoredCursor, error) {
 	var cursor recordsStoredCursor
 	if err := json.Unmarshal(data, &cursor); err != nil || cursor.V != 1 || cursor.Type == "" || (cursor.Order != "newest" && cursor.Order != "oldest") || cursor.Filter == nil || cursor.Last == "" || cursor.FilterFingerprint == "" {
 		return nil, &RecordsStoreError{Message: "record cursor is invalid"}
@@ -1000,6 +1036,12 @@ func (s *RecordsStore) createCursor(recordType, order string, filter map[string]
 	if err != nil {
 		return "", err
 	}
+	return s.writeCursor(data, policy)
+}
+
+// writeCursor stores an encoded cursor under a new token, within the size cap, after pruning
+// expired and surplus cursors. It is the one place a cursor file is written.
+func (s *RecordsStore) writeCursor(data []byte, policy sessionfs.NativeRecordsSettings) (string, error) {
 	if int64(len(data)) > policy.MaxCursorBytes {
 		return "", &RecordsStoreError{Message: "record cursor exceeds configured size"}
 	}
