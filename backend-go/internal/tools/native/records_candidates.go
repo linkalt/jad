@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -139,4 +140,122 @@ func recordsPosition(candidates []recordsCandidate, scopeType, last, order strin
 		return first, true
 	}
 	return first - 1, false
+}
+
+// recordsOverviewCandidate is a candidate with the moment it was last updated: the stamp and
+// global sequence of its update entry, else those of its own file name. HasStamp and HasSeq
+// are false for what a name does not carry (a legacy name has no sequence).
+type recordsOverviewCandidate struct {
+	recordsCandidate
+	HasStamp bool
+	Stamp    string
+	HasSeq   bool
+	Seq      uint64
+}
+
+// recordsNameStampAndSequence reads the creation stamp and global sequence out of a record
+// file name "<type>-<stamp>-[<sequence>-]<uuid>.json". A part the name does not carry, or a
+// name of another shape, gives false for it.
+func recordsNameStampAndSequence(c recordsCandidate) (stamp string, hasStamp bool, sequence uint64, hasSequence bool) {
+	prefix := c.Type + "-"
+	if !strings.HasPrefix(c.Name, prefix) || !recordsFilenamePattern.MatchString(c.Name) {
+		return "", false, 0, false
+	}
+	key := c.Name[len(prefix):]
+	// A name of a longer, hyphenated type that merely starts with this type has no stamp here.
+	if len(key) <= len(recordsStampLayout) || key[len(recordsStampLayout)] != '-' || !recordsStampPattern.MatchString(key[:len(recordsStampLayout)]) {
+		return "", false, 0, false
+	}
+	stamp, rest := key[:len(recordsStampLayout)], key[len(recordsStampLayout)+1:]
+	// A uuid and ".json" take 41 bytes; a sequence group "<16 digits>-" in front makes 58.
+	if len(rest) == 41+17 {
+		if value, err := strconv.ParseUint(rest[:16], 10, 64); err == nil {
+			return stamp, true, value, true
+		}
+	}
+	return stamp, true, 0, false
+}
+
+// newOverviewCandidate gives a candidate its update moment: the entry of its ref when it was
+// updated, else what its file name says.
+func newOverviewCandidate(c recordsCandidate, updates map[string]recordsUpdateEntry) recordsOverviewCandidate {
+	if entry, updated := updates[c.ref()]; updated {
+		return recordsOverviewCandidate{recordsCandidate: c, HasStamp: true, Stamp: entry.Stamp, HasSeq: true, Seq: entry.Seq}
+	}
+	stamp, hasStamp, sequence, hasSequence := recordsNameStampAndSequence(c)
+	return recordsOverviewCandidate{recordsCandidate: c, HasStamp: hasStamp, Stamp: stamp, HasSeq: hasSequence, Seq: sequence}
+}
+
+// compareRecordsByUpdatedDesc orders the most recently updated first: a known stamp before
+// none, a later stamp first, then a known sequence before none and a higher one first, and
+// finally the reverse of compareRecordsCandidates, so it is a strict total order.
+func compareRecordsByUpdatedDesc(a, b recordsOverviewCandidate) int {
+	if a.HasStamp != b.HasStamp {
+		if a.HasStamp {
+			return -1
+		}
+		return 1
+	}
+	if c := strings.Compare(b.Stamp, a.Stamp); c != 0 {
+		return c
+	}
+	if a.HasSeq != b.HasSeq {
+		if a.HasSeq {
+			return -1
+		}
+		return 1
+	}
+	if a.Seq != b.Seq {
+		if a.Seq > b.Seq {
+			return -1
+		}
+		return 1
+	}
+	return -compareRecordsCandidates(a.recordsCandidate, b.recordsCandidate)
+}
+
+// compareOverviewCandidates is the order of the overview: type ascending, then most recently
+// updated first. It is a strict total order over distinct records.
+func compareOverviewCandidates(a, b recordsOverviewCandidate) int {
+	if c := strings.Compare(a.Type, b.Type); c != 0 {
+		return c
+	}
+	return compareRecordsByUpdatedDesc(a, b)
+}
+
+// overviewRecordCandidates returns, for every policy-permitted type in ascending order, at
+// most perTypeCap of its most recently updated records, each type capped on its own. It
+// reads directory listings and the update index only. The caller holds the store lock.
+func (s *RecordsStore) overviewRecordCandidates(perTypeCap int64, policy sessionfs.NativeRecordsSettings) ([]recordsOverviewCandidate, error) {
+	types, err := s.permittedRecordTypes(policy)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(types)
+	updates, err := s.readUpdateIndex()
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]recordsOverviewCandidate, 0)
+	for _, recordType := range types {
+		names, err := s.files(recordType)
+		if err != nil {
+			return nil, err
+		}
+		typed := make([]recordsOverviewCandidate, 0, len(names))
+		for _, name := range names {
+			typed = append(typed, newOverviewCandidate(recordsCandidate{Type: recordType, Name: name}, updates))
+		}
+		sort.Slice(typed, func(i, j int) bool { return compareRecordsByUpdatedDesc(typed[i], typed[j]) < 0 })
+		candidates = append(candidates, typed[:min(int64(len(typed)), perTypeCap)]...)
+	}
+	return candidates, nil
+}
+
+// recordsOverviewPosition returns the index of the first candidate after boundary in the
+// overview order. The boundary is only compared, never opened, so it may be gone or moved.
+func recordsOverviewPosition(candidates []recordsOverviewCandidate, boundary recordsOverviewCandidate) int {
+	return sort.Search(len(candidates), func(i int) bool {
+		return compareOverviewCandidates(candidates[i], boundary) > 0
+	})
 }

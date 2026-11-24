@@ -325,10 +325,24 @@ func (s *RecordsStore) updateValue(recordType, ref, ifMatch string, value *recor
 		if err != nil {
 			return err
 		}
+		// The update index and the sequence are checked and taken before the record is
+		// replaced, so a malformed index or an exhausted sequence leaves the record as it was.
+		updates, err := s.readUpdateIndex()
+		if err != nil {
+			return err
+		}
+		sequence, err := s.nextSequence()
+		if err != nil {
+			return err
+		}
 		if err := s.atomicWrite(path, []byte(next)); err != nil {
 			return err
 		}
 		s.rememberSize(recordType, strings.TrimPrefix(ref, recordType+"/"), int64(len(next)))
+		updates[ref] = recordsUpdateEntry{Stamp: s.now().UTC().Format(recordsStampLayout), Seq: sequence}
+		if err := s.writeUpdateIndex(updates); err != nil {
+			return err
+		}
 		item = RecordsItem{Ref: ref, ETag: recordsETag([]byte(next)), Data: data, value: value, rawText: []byte(next)}
 		return nil
 	})
@@ -371,6 +385,11 @@ func (s *RecordsStore) delete(recordType, ref, ifMatch string, policy sessionfs.
 		if err := matchRecordsETag(etag, ifMatch, prefixMatch); err != nil {
 			return err
 		}
+		// A malformed or unsafe update index is found before the record is removed.
+		updates, err := s.readUpdateIndex()
+		if err != nil {
+			return err
+		}
 		if err := os.Remove(path); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return &RecordsStoreError{Message: "record was not found", Kind: recordsErrorRef}
@@ -378,6 +397,12 @@ func (s *RecordsStore) delete(recordType, ref, ifMatch string, policy sessionfs.
 			return err
 		}
 		delete(s.sizes[recordType], filepath.Base(path))
+		if _, updated := updates[ref]; updated {
+			delete(updates, ref)
+			if err := s.writeUpdateIndex(updates); err != nil {
+				return err
+			}
+		}
 		// Fails, harmlessly, while the directory still holds anything.
 		_ = os.Remove(filepath.Dir(path))
 		item = RecordsItem{Ref: ref, ETag: etag}
@@ -872,7 +897,7 @@ func (s *RecordsStore) nextSequence() (uint64, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
-	if current >= 9_007_199_254_740_991 {
+	if current >= recordsMaxSequence {
 		return 0, &RecordsStoreError{Message: "record sequence is exhausted"}
 	}
 	next := current + 1
@@ -880,6 +905,78 @@ func (s *RecordsStore) nextSequence() (uint64, error) {
 		return 0, err
 	}
 	return next, nil
+}
+
+// recordsStampLayout is the millisecond UTC stamp in record file names and update entries.
+const recordsStampLayout = "20060102T150405.000Z"
+
+// recordsUpdatesFile is the update-recency index kept beside the record types. Record files
+// are rewritten in place and carry no timestamp, so the moment of each update is kept here,
+// by ref, with the global sequence taken for it.
+const recordsUpdatesFile = ".memory-updates.json"
+
+var recordsStampPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}\.[0-9]{3}Z$`)
+
+// recordsMaxSequence is the highest sequence number the store hands out.
+const recordsMaxSequence = 9_007_199_254_740_991
+
+type recordsUpdateEntry struct {
+	Stamp string `json:"stamp"`
+	Seq   uint64 `json:"seq"`
+}
+
+type recordsUpdateIndex struct {
+	V       int                           `json:"v"`
+	Updates map[string]recordsUpdateEntry `json:"updates"`
+}
+
+// readUpdateIndex returns the update entries by ref; a missing index is empty. A symlink, a
+// non-regular file or a malformed index is refused rather than guessed at. The caller holds
+// the store lock.
+func (s *RecordsStore) readUpdateIndex() (map[string]recordsUpdateEntry, error) {
+	path := filepath.Join(s.root, recordsUpdatesFile)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]recordsUpdateEntry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, &RecordsStoreError{Message: "record update index is not a safe file"}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	malformed := &RecordsStoreError{Message: "record update index is malformed"}
+	var index recordsUpdateIndex
+	if err := json.Unmarshal(data, &index); err != nil || index.V != 1 || index.Updates == nil {
+		return nil, malformed
+	}
+	for ref, entry := range index.Updates {
+		if !recordsPositionIsWellFormed("", ref) || !recordsStampPattern.MatchString(entry.Stamp) || entry.Seq < 1 || entry.Seq > recordsMaxSequence {
+			return nil, malformed
+		}
+	}
+	return index.Updates, nil
+}
+
+// writeUpdateIndex stores the update entries atomically; an empty set removes the index.
+// The caller holds the store lock.
+func (s *RecordsStore) writeUpdateIndex(updates map[string]recordsUpdateEntry) error {
+	path := filepath.Join(s.root, recordsUpdatesFile)
+	if len(updates) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.Marshal(recordsUpdateIndex{V: 1, Updates: updates})
+	if err != nil {
+		return err
+	}
+	return s.atomicWrite(path, data)
 }
 
 func (s *RecordsStore) cursorDirectory(create bool) (string, error) {
@@ -1083,7 +1180,7 @@ func recordsFilename(recordType string, sequence uint64, now time.Time) (string,
 	if err != nil {
 		return "", err
 	}
-	stamp := now.UTC().Format("20060102T150405.000Z")
+	stamp := now.UTC().Format(recordsStampLayout)
 	return fmt.Sprintf("%s-%s-%016d-%s.json", recordType, stamp, sequence, id), nil
 }
 

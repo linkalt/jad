@@ -9,10 +9,19 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-// Scopes of a pattern-list cursor: one record type, or every type the policy allows.
+// Scopes of a pattern-list cursor: one record type, or every type the policy allows. The
+// overview scope belongs to the no-parameter listing only and is never read by ListPatterns.
 const (
-	recordsScopeType = "type"
-	recordsScopeAll  = "all"
+	recordsScopeType     = "type"
+	recordsScopeAll      = "all"
+	recordsScopeOverview = "overview"
+)
+
+// What ListDefault uses when a caller builds settings without the matching limits; settings
+// from configuration always carry them (see sessionfs.NativeRecordsSettings).
+const (
+	recordsFallbackListPerType int64 = 3
+	recordsFallbackListLimit   int64 = 20
 )
 
 // recordsPatternCursor is the stored cursor (v 2) of the records tool list. Unlike the typed
@@ -27,6 +36,12 @@ type recordsPatternCursor struct {
 	Patterns          []string `json:"patterns"`
 	FilterFingerprint string   `json:"filterFingerprint"`
 	Last              string   `json:"last"`
+	// The overview orders by update moment, not by name, so its cursor also keeps the update
+	// stamp and sequence of Last, which lets it resume when that record is gone or has moved.
+	LastHasStamp bool   `json:"lastHasStamp,omitempty"`
+	LastStamp    string `json:"lastStamp,omitempty"`
+	LastHasSeq   bool   `json:"lastHasSeq,omitempty"`
+	LastSeq      uint64 `json:"lastSeq,omitempty"`
 }
 
 // recordsPatternsFingerprint hashes the JSON form of a pattern array, which keeps element
@@ -66,6 +81,12 @@ func parsePatternCursor(data []byte) (*recordsPatternCursor, error) {
 		}
 	case recordsScopeAll:
 		if cursor.Type != "" || !recordsPositionIsWellFormed("", cursor.Last) {
+			return nil, invalid
+		}
+	case recordsScopeOverview:
+		if cursor.Type != "" || cursor.Order != "newest" || len(cursor.Patterns) != 0 || !recordsPositionIsWellFormed("", cursor.Last) ||
+			(cursor.LastHasStamp != recordsStampPattern.MatchString(cursor.LastStamp)) ||
+			(cursor.LastHasSeq != (cursor.LastSeq >= 1 && cursor.LastSeq <= recordsMaxSequence)) || (!cursor.LastHasSeq && cursor.LastSeq != 0) {
 			return nil, invalid
 		}
 	default:
@@ -132,6 +153,10 @@ func (s *RecordsStore) ListPatterns(recordType string, patterns []string, limit 
 			var err error
 			if stored, tool, err = s.readToolCursor(token, policy); err != nil {
 				return err
+			}
+			// An overview cursor orders by update moment and is not a position in this list.
+			if tool != nil && tool.Scope == recordsScopeOverview {
+				return invalid
 			}
 		}
 		effective := patterns
@@ -213,4 +238,90 @@ func (s *RecordsStore) ListPatterns(recordType string, patterns []string, limit 
 		return nil
 	})
 	return result, err
+}
+
+// ListDefault is the records tool's no-parameter listing: every policy-permitted type in
+// ascending order, each with at most policy.DefaultListPerType of its most recently updated
+// records, most recently updated first. It is one locked scan with the page, scan and byte
+// budgets of every list; when they end the page early, the cursor continues in the same
+// order. token is nil or the cursor of an earlier ListDefault page: any other cursor, of the
+// typed or all-types lists, is refused.
+func (s *RecordsStore) ListDefault(token any, policy sessionfs.NativeRecordsSettings) (RecordsListResult, error) {
+	var result RecordsListResult
+	err := s.withLock(func() error {
+		var boundary *recordsPatternCursor
+		if token != nil {
+			stored, tool, err := s.readToolCursor(token, policy)
+			if err != nil {
+				return err
+			}
+			if stored != nil || tool == nil || tool.Scope != recordsScopeOverview {
+				return &RecordsStoreError{Message: "record cursor is invalid"}
+			}
+			boundary = tool
+		}
+		perTypeCap := policy.DefaultListPerType
+		if perTypeCap < 1 {
+			perTypeCap = recordsFallbackListPerType
+		}
+		limit := policy.ListLimit
+		if limit < 1 {
+			limit = recordsFallbackListLimit
+		}
+		if policy.MaxListLimit > 0 && limit > policy.MaxListLimit {
+			limit = policy.MaxListLimit
+		}
+		overview, err := s.overviewRecordCandidates(perTypeCap, policy)
+		if err != nil {
+			return err
+		}
+		if boundary != nil {
+			recordType, name, _ := strings.Cut(boundary.Last, "/")
+			overview = overview[recordsOverviewPosition(overview, recordsOverviewCandidate{
+				recordsCandidate: recordsCandidate{Type: recordType, Name: name},
+				HasStamp:         boundary.LastHasStamp, Stamp: boundary.LastStamp,
+				HasSeq: boundary.LastHasSeq, Seq: boundary.LastSeq,
+			}):]
+		}
+		candidates := make([]recordsCandidate, len(overview))
+		for index, candidate := range overview {
+			candidates[index] = candidate.recordsCandidate
+		}
+		scan, err := s.scanRecords(candidates, limit, policy, func(map[string]any, *recordsJSONValue) bool { return true })
+		if err != nil {
+			return err
+		}
+		nextCursor := ""
+		if scan.stopped && scan.position != "" {
+			for _, candidate := range overview {
+				if candidate.ref() == scan.position {
+					if nextCursor, err = s.createOverviewCursor(candidate, policy); err != nil {
+						return err
+					}
+					break
+				}
+			}
+		}
+		result = RecordsListResult{Items: scan.items, NextCursor: nextCursor, Warnings: scan.warnings, HasMore: scan.stopped}
+		return nil
+	})
+	return result, err
+}
+
+// createOverviewCursor stores the position of the last record handled by an overview page,
+// with its update moment, as an unrestricted cursor of the overview scope.
+func (s *RecordsStore) createOverviewCursor(last recordsOverviewCandidate, policy sessionfs.NativeRecordsSettings) (string, error) {
+	patterns := []string{}
+	fingerprint, err := recordsPatternsFingerprint(patterns)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(recordsPatternCursor{
+		V: 2, Scope: recordsScopeOverview, Order: "newest", Patterns: patterns, FilterFingerprint: fingerprint, Last: last.ref(),
+		LastHasStamp: last.HasStamp, LastStamp: last.Stamp, LastHasSeq: last.HasSeq, LastSeq: last.Seq,
+	})
+	if err != nil {
+		return "", err
+	}
+	return s.writeCursor(data, policy)
 }
