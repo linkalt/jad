@@ -19,9 +19,9 @@ const (
 	loadToolFilter
 	// loadToolNames describes the lazy tools names selects (the backend-only old selector).
 	loadToolNames
-	// loadToolSingle runs one target and returns its own output.
+	// loadToolSingle runs one target, named by run outside items, and returns its own output.
 	loadToolSingle
-	// loadToolBatch runs several targets, or the targets of an old items/runs batch of any length,
+	// loadToolBatch runs the targets of an items (or old runs) batch of any length, one included,
 	// and returns every output under its heading.
 	loadToolBatch
 )
@@ -56,25 +56,25 @@ func parseLoadToolCall(arguments map[string]any) loadToolCall {
 	case hasFilter && hasNames:
 		return invalidLoadToolCall("filter and names cannot be combined: describe with filter")
 	case hasNames && (hasRun || hasInputs || hasBatch):
-		return invalidLoadToolCall("names cannot be combined with run, argument or items: describe with filter, then run with run")
+		return invalidLoadToolCall("names cannot be combined with run, argument or items: describe with filter in one call; " + loadToolItemsRecovery + ", in another")
 	case hasFilter && (hasRun || hasInputs || hasBatch):
-		return invalidLoadToolCall("filter cannot be combined with run, argument or items: describe with filter, then run with run")
+		return invalidLoadToolCall("filter cannot be combined with run, argument or items: describe with filter in one call; " + loadToolItemsRecovery + ", in another")
 	case hasFilter:
 		return parseLoadToolFilter(filter)
 	case hasNames:
 		return parseLoadToolNames(names)
 	case hasBatch && (hasRun || hasInputs):
-		return invalidLoadToolCall("items cannot be combined with run, argument or arguments: put each tool's arguments inside its item")
+		return invalidLoadToolCall("items cannot be combined with run, argument or arguments outside items: put each tool's run and argument in its own item")
 	case hasBatch:
 		return parseLoadToolBatch(items, hasItems, runs, hasRuns)
 	case hasArgument && hasLegacyArguments:
-		return invalidLoadToolCall("argument and arguments cannot be combined: send the inputs once, in argument")
+		return invalidLoadToolCall("argument and arguments cannot be combined: " + loadToolItemsRecovery)
 	case hasRun && hasArgument:
 		return parseLoadToolRun(run, argument, true)
 	case hasRun:
 		return parseLoadToolRun(run, legacyArguments, hasLegacyArguments)
 	case hasInputs:
-		return invalidLoadToolCall("argument is only used with run")
+		return invalidLoadToolCall("argument outside items has no tool to run: " + loadToolItemsRecovery + ", each input in the same item as its tool")
 	}
 	return loadToolCall{mode: loadToolList}
 }
@@ -125,67 +125,29 @@ func parseLoadToolNames(value any) loadToolCall {
 	return loadToolCall{mode: loadToolNames, patterns: patterns}
 }
 
-// parseLoadToolRun reads run (one target, or a non-empty list of them) and its inputs (one object,
-// or a list holding one object per target, by position). Without inputs each target gets {}.
-// One target is a single run; several are a batch.
-func parseLoadToolRun(run, inputs any, hasInputs bool) loadToolCall {
-	var targets []string
-	switch value := run.(type) {
-	case string:
-		if value == "" {
-			return invalidLoadToolCall("run must name a tool")
-		}
-		targets = []string{value}
-	case []any:
-		if len(value) == 0 {
-			return invalidLoadToolCall("run must be a non-empty list of tool names")
-		}
-		targets = make([]string, 0, len(value))
-		for _, element := range value {
-			target, isText := element.(string)
-			if !isText || target == "" {
-				return invalidLoadToolCall("run must be a non-empty list of tool names")
-			}
-			targets = append(targets, target)
-		}
-	default:
-		return invalidLoadToolCall("run must be a non-empty list of tool names")
+// parseLoadToolRun reads a run outside items, the form the backend still takes: run, one tool
+// name, and optionally its input, one object (under argument or, its older name, arguments; the
+// caller has refused both). Without an input the target gets {}. It is a single run, never a
+// batch: run is not a list, and a list is refused whole, not run in part or one by one.
+func parseLoadToolRun(run, input any, hasInput bool) loadToolCall {
+	target, isText := run.(string)
+	if !isText || target == "" {
+		return invalidLoadToolCall("run outside items must be one tool name: " + loadToolItemsRecovery)
 	}
-	var objects []map[string]any
-	if hasInputs {
-		switch value := inputs.(type) {
-		case map[string]any:
-			objects = []map[string]any{value}
-		case []any:
-			objects = make([]map[string]any, 0, len(value))
-			for _, element := range value {
-				object, isObject := element.(map[string]any)
-				if !isObject {
-					return invalidLoadToolCall("argument must be a list of objects, one per tool in run")
-				}
-				objects = append(objects, object)
-			}
-		default:
-			return invalidLoadToolCall("argument must be a list of objects, one per tool in run")
+	targetArguments := map[string]any{}
+	if hasInput {
+		object, isObject := input.(map[string]any)
+		if !isObject {
+			return invalidLoadToolCall("argument outside items must be one object, the input of the tool in run: " + loadToolItemsRecovery)
 		}
-		if len(objects) != len(targets) {
-			return invalidLoadToolCall("argument must hold one object per tool in run, in the same order")
-		}
+		targetArguments = object
 	}
-	parsed := make([]tools.DelegateTarget, len(targets))
-	for index, target := range targets {
-		targetArguments := map[string]any{}
-		if hasInputs {
-			targetArguments = objects[index]
-		}
-		parsed[index] = tools.DelegateTarget{Target: target, Arguments: targetArguments}
-	}
-	mode := loadToolSingle
-	if len(parsed) > 1 {
-		mode = loadToolBatch
-	}
-	return loadToolCall{mode: mode, targets: parsed}
+	return loadToolCall{mode: loadToolSingle, targets: []tools.DelegateTarget{{Target: target, Arguments: targetArguments}}}
 }
+
+// loadToolItemsRecovery is how a refused call is told to run tools: the declared form, each tool
+// in its own item with its own input.
+const loadToolItemsRecovery = "to run tools, send items, one object per tool with run and optionally argument"
 
 // parseLoadToolBatch reads a batch: items, or runs, its older name. Each item is an object with
 // run (a tool name) and optionally its input, one object under argument or arguments (the older

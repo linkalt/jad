@@ -165,9 +165,6 @@ func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T)
 		"scalar run":                `{"run":"read"}`,
 		"scalar run with argument":  `{"run":"read","argument":{"path":"a"}}`,
 		"scalar run with arguments": `{"run":"read","arguments":{}}`,
-		"parallel run":              `{"run":["read"]}`,
-		"parallel run and argument": `{"run":["read","read"],"argument":[{"path":"a"},{}]}`,
-		"run list, one argument":    `{"run":["read"],"argument":{"path":"a"}}`,
 		"names":                     `{"names":["read"]}`,
 		"runs":                      `{"runs":[{"run":"read"}]}`,
 		"item arguments":            `{"items":[{"run":"read","arguments":{"path":"a"}}]}`,
@@ -199,6 +196,22 @@ func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T)
 	} {
 		if issues, _ := published.Validate([]byte(arguments)); len(issues) == 0 {
 			t.Errorf("%s: %s passed the published schema", name, arguments)
+		}
+	}
+	// The parallel lists of the interim declaration are refused by both: the backend takes run
+	// outside items only as one tool name with one input object.
+	for name, arguments := range map[string]string{
+		"parallel run":              `{"run":["read"]}`,
+		"parallel run and argument": `{"run":["read","read"],"argument":[{"path":"a"},{}]}`,
+		"run list, one argument":    `{"run":["read"],"argument":{"path":"a"}}`,
+		"run, argument list":        `{"run":"read","argument":[{"path":"a"}]}`,
+		"run, arguments list":       `{"run":"read","arguments":[{"path":"a"}]}`,
+	} {
+		if issues, _ := published.Validate([]byte(arguments)); len(issues) == 0 {
+			t.Errorf("%s: %s passed the published schema", name, arguments)
+		}
+		if issues, _ := tool.Validator.Validate([]byte(arguments)); len(issues) == 0 {
+			t.Errorf("%s: %s passed the runtime schema", name, arguments)
 		}
 	}
 	// The example shown with a refusal is a canonical call.
@@ -329,24 +342,31 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 	// The runtime validator checks the type of every key a call may still send; which keys go
 	// together is the call parser's rule, so a combination passes here.
 	for name, arguments := range map[string]string{
-		"old name key":            `{"name":"read"}`,
-		"arguments a string":      `{"run":"read","arguments":"x"}`,
-		"argument a string":       `{"run":"read","argument":"x"}`,
-		"argument holds a string": `{"run":["read"],"argument":["x"]}`,
-		"run not a string":        `{"run":1}`,
-		"empty run":               `{"run":""}`,
-		"empty run list":          `{"run":[]}`,
-		"empty run in a list":     `{"run":["read",""]}`,
-		"unknown key":             `{"run":"read","extra":1}`,
-		"empty names":             `{"names":[]}`,
-		"names not an array":      `{"names":"read"}`,
-		"filter not an array":     `{"filter":"read"}`,
-		"filter holds a number":   `{"filter":[1]}`,
-		"an item without run":     `{"items":[{"arguments":{}}]}`,
-		"runs not an array":       `{"runs":{"run":"read"}}`,
-		"empty items":             `{"items":[]}`,
-		"item argument a list":    `{"items":[{"run":"read","argument":[{}]}]}`,
-		"item argument null":      `{"runs":[{"run":"read"},{"run":"read","argument":null}]}`,
+		"old name key":             `{"name":"read"}`,
+		"arguments a string":       `{"run":"read","arguments":"x"}`,
+		"argument a string":        `{"run":"read","argument":"x"}`,
+		"argument holds a string":  `{"run":["read"],"argument":["x"]}`,
+		"run not a string":         `{"run":1}`,
+		"empty run":                `{"run":""}`,
+		"empty run list":           `{"run":[]}`,
+		"empty run in a list":      `{"run":["read",""]}`,
+		"run list":                 `{"run":["read","read"],"argument":[{"path":"a"},{}]}`,
+		"run list of one":          `{"run":["read"]}`,
+		"run list, one object":     `{"run":["read"],"argument":{"path":"a"}}`,
+		"argument a list":          `{"run":"read","argument":[{"path":"a"}]}`,
+		"argument an empty list":   `{"run":"read","argument":[]}`,
+		"arguments a list":         `{"run":"read","arguments":[{}]}`,
+		"arguments list, run list": `{"run":["read"],"arguments":[{}]}`,
+		"unknown key":              `{"run":"read","extra":1}`,
+		"empty names":              `{"names":[]}`,
+		"names not an array":       `{"names":"read"}`,
+		"filter not an array":      `{"filter":"read"}`,
+		"filter holds a number":    `{"filter":[1]}`,
+		"an item without run":      `{"items":[{"arguments":{}}]}`,
+		"runs not an array":        `{"runs":{"run":"read"}}`,
+		"empty items":              `{"items":[]}`,
+		"item argument a list":     `{"items":[{"run":"read","argument":[{}]}]}`,
+		"item argument null":       `{"runs":[{"run":"read"},{"run":"read","argument":null}]}`,
 	} {
 		issues, err := tool.Validator.Validate([]byte(arguments))
 		if err != nil {
@@ -363,9 +383,8 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 		"empty filter":                `{"filter":[]}`,
 		"run":                         `{"run":"read"}`,
 		"run with arguments":          `{"run":"read","arguments":{"path":"a"}}`,
-		"run list":                    `{"run":["read","read"],"argument":[{"path":"a"},{}]}`,
 		"one argument object":         `{"run":"read","argument":{"path":"a","extra":{"deep":1}}}`,
-		"arguments list":              `{"run":["read"],"arguments":[{}]}`,
+		"argument object":             `{"run":"read","argument":{}}`,
 		"items":                       `{"items":[{"run":"read","arguments":{"path":"a"}}]}`,
 		"runs":                        `{"runs":[{"run":"read"}]}`,
 		"items with argument":         `{"items":[{"run":"read","argument":{"path":"a","extra":{"deep":1}}},{"run":"read","arguments":{}}]}`,
@@ -455,7 +474,11 @@ func TestLoadToolDelegateParsesOnlyARun(t *testing.T) {
 		"arguments alone":         {map[string]any{"arguments": map[string]any{}}, "", false},
 		"run and runs":            {map[string]any{"run": "read", "runs": []any{map[string]any{"run": "read"}}}, "", false},
 		"runs":                    {map[string]any{"runs": []any{map[string]any{"run": "read"}}}, "", false},
-		"run in a list":           {map[string]any{"run": []any{"read"}, "argument": []any{map[string]any{"a": 1}}}, "read", true},
+		"run in a list":           {map[string]any{"run": []any{"read"}, "argument": []any{map[string]any{"a": 1}}}, "", false},
+		"run in a list, no input": {map[string]any{"run": []any{"read"}}, "", false},
+		"argument in a list":      {map[string]any{"run": "read", "argument": []any{map[string]any{"a": 1}}}, "", false},
+		"arguments in a list":     {map[string]any{"run": "read", "arguments": []any{map[string]any{"a": 1}}}, "", false},
+		"items of one":            {map[string]any{"items": []any{map[string]any{"run": "read"}}}, "", false},
 		"one argument object":     {map[string]any{"run": "read", "argument": map[string]any{"a": 1}}, "read", true},
 		"several runs":            {map[string]any{"run": []any{"read", "read"}}, "", false},
 		"argument and arguments":  {map[string]any{"run": "read", "argument": map[string]any{}, "arguments": map[string]any{}}, "", false},

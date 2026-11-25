@@ -58,23 +58,27 @@ func TestParseLoadToolCall(t *testing.T) {
 
 		// run, one target.
 		{"run text", `{"run":"a"}`, loadToolSingle, nil, []string{"a {}"}},
-		{"run list of one", `{"run":["mcp:docs:read"]}`, loadToolSingle, nil, []string{"mcp:docs:read {}"}},
 		{"run text argument object", `{"run":"a","argument":{"x":1}}`, loadToolSingle, nil, []string{`a {"x":1}`}},
-		{"run text argument list", `{"run":"a","argument":[{"x":1}]}`, loadToolSingle, nil, []string{`a {"x":1}`}},
-		{"run list argument object", `{"run":["a"],"argument":{"x":1}}`, loadToolSingle, nil, []string{`a {"x":1}`}},
-		{"run list argument list", `{"run":["a"],"argument":[{"x":1}]}`, loadToolSingle, nil, []string{`a {"x":1}`}},
 		{"old arguments object", `{"run":"a","arguments":{"x":1}}`, loadToolSingle, nil, []string{`a {"x":1}`}},
-		{"old arguments list", `{"run":["a"],"arguments":[{"x":1}]}`, loadToolSingle, nil, []string{`a {"x":1}`}},
 		{"empty input", `{"run":"a","argument":{}}`, loadToolSingle, nil, []string{"a {}"}},
 		{"unknown keys stay out of the input", `{"run":"a","other":1,"argument":{"path":"p","other":2}}`, loadToolSingle, nil, []string{`a {"other":2,"path":"p"}`}},
 		{"nested input kept", `{"run":"a","argument":{"n":{"m":[1,{"k":null}]}}}`, loadToolSingle, nil, []string{`a {"n":{"m":[1,{"k":null}]}}`}},
 		{"target not trimmed", `{"run":" a "}`, loadToolSingle, nil, []string{" a  {}"}},
 		{"pattern target is parsed, refused later", `{"run":"*"}`, loadToolSingle, nil, []string{"* {}"}},
 
-		// run, several targets.
-		{"run two", `{"run":["a","b"]}`, loadToolBatch, nil, []string{"a {}", "b {}"}},
-		{"run the same target twice", `{"run":["a","a"],"argument":[{"x":1},{"x":2}]}`, loadToolBatch, nil, []string{`a {"x":1}`, `a {"x":2}`}},
-		{"run two old arguments", `{"run":["b","a"],"arguments":[{},{"y":2}]}`, loadToolBatch, nil, []string{"b {}", `a {"y":2}`}},
+		// run outside items is one tool name with one input object: a list at run, argument or
+		// arguments is refused whole, never run in part, one by one or with a default input.
+		{"run list of one", `{"run":["mcp:docs:read"]}`, loadToolInvalid, nil, nil},
+		{"run two", `{"run":["a","b"]}`, loadToolInvalid, nil, nil},
+		{"run the same target twice", `{"run":["a","a"],"argument":[{"x":1},{"x":2}]}`, loadToolInvalid, nil, nil},
+		{"run two old arguments", `{"run":["b","a"],"arguments":[{},{"y":2}]}`, loadToolInvalid, nil, nil},
+		{"run text argument list", `{"run":"a","argument":[{"x":1}]}`, loadToolInvalid, nil, nil},
+		{"run text old arguments list", `{"run":"a","arguments":[{"x":1}]}`, loadToolInvalid, nil, nil},
+		{"run list argument object", `{"run":["a"],"argument":{"x":1}}`, loadToolInvalid, nil, nil},
+		{"run list argument list", `{"run":["a"],"argument":[{"x":1}]}`, loadToolInvalid, nil, nil},
+		{"old arguments list", `{"run":["a"],"arguments":[{"x":1}]}`, loadToolInvalid, nil, nil},
+		{"run text empty old arguments list", `{"run":"a","arguments":[]}`, loadToolInvalid, nil, nil},
+		{"run list beside an unknown key", `{"run":["a"],"other":{"run":"a"}}`, loadToolInvalid, nil, nil},
 
 		// run refused.
 		{"run empty text", `{"run":""}`, loadToolInvalid, nil, nil},
@@ -187,10 +191,10 @@ func TestParseLoadToolCall(t *testing.T) {
 }
 
 // A target sent without an input gets an empty object of its own: one target's input never
-// becomes another's, in a run list or in an old batch.
+// becomes another's, in an items batch or in an old runs batch.
 func TestParseLoadToolCallGivesEachTargetItsOwnDefaultInput(t *testing.T) {
 	for _, arguments := range []map[string]any{
-		{"run": []any{"a", "b"}},
+		{"runs": []any{map[string]any{"run": "a"}, map[string]any{"run": "b"}}},
 		{"items": []any{map[string]any{"run": "a"}, map[string]any{"run": "b"}}},
 	} {
 		call := parseLoadToolCall(arguments)
@@ -204,6 +208,37 @@ func TestParseLoadToolCallGivesEachTargetItsOwnDefaultInput(t *testing.T) {
 		again := parseLoadToolCall(arguments)
 		if len(again.targets[0].Arguments) != 0 {
 			t.Fatalf("a later parse shares an input object: %v", again.targets[0].Arguments)
+		}
+	}
+}
+
+// A refused call that asks to run something, or that holds an input with no tool, is told the
+// declared way to run tools, each tool in its own item with its own input, and never to run with
+// run outside items or with a list of inputs beside a list of tools.
+func TestParseLoadToolCallPointsARefusedRunToItems(t *testing.T) {
+	for _, arguments := range []string{
+		`{"run":["a","b"]}`,
+		`{"run":["a"],"argument":{}}`,
+		`{"run":"a","argument":[{}]}`,
+		`{"run":"a","arguments":[{}]}`,
+		`{"run":""}`,
+		`{"argument":{"x":1}}`,
+		`{"arguments":{}}`,
+		`{"run":"a","argument":{},"arguments":{}}`,
+		`{"names":["a"],"run":"a"}`,
+		`{"filter":["a"],"items":[{"run":"a"}]}`,
+		`{"filter":[],"argument":{}}`,
+	} {
+		decoded, err := tools.DecodeArguments([]byte(arguments))
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := parseLoadToolCall(decoded)
+		if call.mode != loadToolInvalid || !strings.Contains(call.reason, loadToolItemsRecovery) {
+			t.Errorf("%s: mode %d, reason %q; want a refusal pointing to items", arguments, call.mode, call.reason)
+		}
+		if strings.Contains(call.reason, "run with run") || strings.Contains(call.reason, "one per tool in run") {
+			t.Errorf("%s: reason %q still teaches run outside items", arguments, call.reason)
 		}
 	}
 }

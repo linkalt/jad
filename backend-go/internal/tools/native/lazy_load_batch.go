@@ -31,10 +31,10 @@ type lazyRunJudge interface {
 	IsLeafCall(call json.RawMessage) bool
 }
 
-// runLazyTools is load_tool with an items batch (or the old runs batch, or several names in run):
-// it runs each target, in the order parseLoadToolCall read them, through the dispatching catalog,
-// one dispatch per item with the outer call_id and ViaRunner set, so every item takes the same path
-// as a single run: the lazy gate, the schema check, plan mode, the sandbox, the target's own hooks.
+// runLazyTools is load_tool with an items batch (or the old runs batch): it runs each target, in
+// the order parseLoadToolCall read them, through the dispatching catalog, one dispatch per item
+// with the outer call_id and ViaRunner set, so every item takes the same path as a single run: the
+// lazy gate, the schema check, plan mode, the sandbox, the target's own hooks.
 // The items run under the rules a round applies to the calls of one response: with ordered
 // scheduling a batch holding an item that can change state runs one item at a time in the order
 // sent, and otherwise up to the call's share of max_parallel_tool_calls run together; a leaf item

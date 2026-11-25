@@ -170,14 +170,19 @@ func TestLoadToolLocalErrorsV2(t *testing.T) {
 		code      string
 		v2        string
 	}{
-		"combined":       {`{"run":"alpha","names":["beta"]}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"names cannot be combined with run, argument or items: describe with filter, then run with run\"}\n"},
-		"pattern":        {`{"run":"*"}`, "invalid_input", ""},
-		"unknown":        {`{"run":"zzz"}`, "unknown_lazy_tool", "{\"error\":\"unknown_lazy_tool\"}\n"},
-		"not in catalog": {`{"run":"hidden"}`, "unknown_tool", "{\"error\":\"unknown_tool\"}\n"},
-		"names too big":  {`{"names":["*"]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"matched 6, limit 5\"}\n"},
-		"runs too big":   {`{"runs":[{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"}]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"requested 6, limit 5\"}\n"},
-		"filter too big": {`{"filter":["*"]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"matched 6, limit 5\"}\n"},
-		"items too big":  {`{"items":[{"run":"alpha","argument":{}},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"}]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"requested 6, limit 5\"}\n"},
+		"combined":         {`{"run":"alpha","names":["beta"]}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"names cannot be combined with run, argument or items: describe with filter in one call; to run tools, send items, one object per tool with run and optionally argument, in another\"}\n"},
+		"filter and items": {`{"filter":["alpha"],"items":[{"run":"alpha"}]}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"filter cannot be combined with run, argument or items: describe with filter in one call; to run tools, send items, one object per tool with run and optionally argument, in another\"}\n"},
+		"input, no tool":   {`{"argument":{"x":1}}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"argument outside items has no tool to run: to run tools, send items, one object per tool with run and optionally argument, each input in the same item as its tool\"}\n"},
+		"two inputs":       {`{"run":"alpha","argument":{},"arguments":{}}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"argument and arguments cannot be combined: to run tools, send items, one object per tool with run and optionally argument\"}\n"},
+		"items and run":    {`{"items":[{"run":"alpha"}],"run":"alpha"}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"items cannot be combined with run, argument or arguments outside items: put each tool's run and argument in its own item\"}\n"},
+		"run list":         {`{"run":["alpha","alpha"]}`, "validation_failed", "{\"error\":\"validation_failed\",\"msg\":\"run: got [\\\"alpha\\\",\\\"alpha\\\"]; want string\"}\n"},
+		"pattern":          {`{"run":"*"}`, "invalid_input", ""},
+		"unknown":          {`{"run":"zzz"}`, "unknown_lazy_tool", "{\"error\":\"unknown_lazy_tool\"}\n"},
+		"not in catalog":   {`{"run":"hidden"}`, "unknown_tool", "{\"error\":\"unknown_tool\"}\n"},
+		"names too big":    {`{"names":["*"]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"matched 6, limit 5\"}\n"},
+		"runs too big":     {`{"runs":[{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"}]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"requested 6, limit 5\"}\n"},
+		"filter too big":   {`{"filter":["*"]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"matched 6, limit 5\"}\n"},
+		"items too big":    {`{"items":[{"run":"alpha","argument":{}},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"}]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"requested 6, limit 5\"}\n"},
 	} {
 		v2, meta := f.text(t, test.arguments)
 		if (test.v2 != "" && v2 != test.v2) || !strings.Contains(v2, `"error":"`+test.code+`"`) {

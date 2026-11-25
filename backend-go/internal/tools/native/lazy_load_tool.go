@@ -51,20 +51,21 @@ var loadToolInputSchema = json.RawMessage(`{
 
 // loadToolRuntimeSchema is the schema the catalog checks a load_tool call against before it runs.
 // It is not the definition the model sees (loadToolInputSchema): it also takes every form the
-// backend still runs, run with argument or arguments outside items, names, and the runs batch,
-// whose items, like those of items, take their input under argument or arguments, so that
-// validation never strips a key the call parser reads (two batches or two inputs that conflict are
-// refused by the parser, not hidden). The input objects of a run are free-form: the target checks
-// them. Which keys may go together is the parser's rule (parseLoadToolCall), the same for the
-// judgments and for execution.
+// backend still runs: run outside items, one tool name (never a list) with one input object under
+// argument or arguments; names; and the runs batch, whose items, like those of items, take their
+// input under argument or arguments. A wrong type at one of these keys fails validation; it is not
+// stripped, so validation never removes a key the call parser reads (two batches or two inputs
+// that conflict are refused by the parser, not hidden). The input objects of a run are free-form:
+// the target checks them. Which keys may go together is the parser's rule (parseLoadToolCall), the
+// same for the judgments and for execution.
 var loadToolRuntimeSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "filter":{"type":"array","items":{"type":"string"}},
     "names":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},
-    "run":{"type":["string","array"],"minLength":1,"minItems":1,"items":{"type":"string","minLength":1}},
-    "argument":{"type":["object","array"],"items":{"type":"object"}},
-    "arguments":{"type":["object","array"],"items":{"type":"object"}},
+    "run":{"type":"string","minLength":1},
+    "argument":{"type":"object"},
+    "arguments":{"type":"object"},
     "items":{"$ref":"#/$defs/batch"},
     "runs":{"$ref":"#/$defs/batch"}
   },
@@ -149,8 +150,8 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. items runs up to {{lazy_load_max}} of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
 
 // loadToolDelegateRuns is Tool.DelegateRuns of load_tool: the targets of a call that
-// parseLoadToolCall reads as a batch (an items or old runs batch of any length, or several targets
-// in run), in the order sent. Any other call, a refused one included, is no batch.
+// parseLoadToolCall reads as a batch (an items or old runs batch of any length), in the order
+// sent. Any other call, a refused one included, is no batch.
 func loadToolDelegateRuns(arguments map[string]any) ([]tools.DelegateTarget, bool) {
 	call := parseLoadToolCall(arguments)
 	if call.mode != loadToolBatch {

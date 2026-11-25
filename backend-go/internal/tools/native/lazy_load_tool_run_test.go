@@ -180,7 +180,7 @@ func TestLoadToolRunRefusesWhatIsNotOneExactLazyTool(t *testing.T) {
 		"load_tool itself": {`{"run":"load_tool"}`, "unknown_lazy_tool"},
 		"an unknown tool":  {`{"run":"nothing"}`, "unknown_lazy_tool"},
 		"run and names":    {`{"run":"peek","names":["peek"]}`, "cannot be combined"},
-		"arguments alone":  {`{"arguments":{}}`, "only used with run"},
+		"arguments alone":  {`{"arguments":{}}`, "argument outside items has no tool to run: to run tools, send items"},
 	} {
 		_, output := callEnvelope(t, f.catalog, "load_tool", tc.arguments, tools.ExecutionContext{})
 		if text := outputText(t, output); !strings.Contains(text, tc.want) {
