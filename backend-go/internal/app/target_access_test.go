@@ -241,7 +241,7 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20}, m, m, nil, nil, nil, nil)
+	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20}, m, m, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,8 +274,8 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	target := "s1/review/reviewer"
 	denied("transcript", run(transcript, accessNeighbour, map[string]any{"path": target}), false)
 	denied("transcript by its canonical path", run(transcript, accessNeighbour, map[string]any{"path": "local:b/s1/review/reviewer"}), false)
-	denied("profile_info", run(info, accessNeighbour, map[string]any{"path": target}), true)
-	denied("profile_info by its canonical path", run(info, accessNeighbour, map[string]any{"path": "local:b/s1/review/reviewer"}), true)
+	denied("profile_info", run(info, accessNeighbour, map[string]any{"profile": target}), true)
+	denied("profile_info by its canonical path", run(info, accessNeighbour, map[string]any{"profile": "local:b/s1/review/reviewer"}), true)
 	denied("profile_action compact", run(action, accessNeighbour, map[string]any{"action": "compact", "path": target}), true)
 	denied("profile_action reset", run(action, accessNeighbour, map[string]any{"action": "reset", "path": target}), true)
 	denied("transcripts", run(transcripts, accessNeighbour, map[string]any{"path": target}), false)
@@ -283,12 +283,9 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	if out := run(transcript, accessPeer, map[string]any{"path": target}); strings.Contains(out, "profile_denied") {
 		t.Errorf("a peer is refused:\n%s", out)
 	}
-	// The profile listing of s1 offers dev/base, not the refused reviewer; the peer sees both.
-	if out := run(info, accessNeighbour, map[string]any{"path": "local:b/s1"}); strings.Contains(out, "review/reviewer") || !strings.Contains(out, "dev/base") {
-		t.Errorf("profile_info listing of s1 from another session:\n%s", out)
-	}
-	if out := run(info, accessPeer, map[string]any{"path": "local:b/s1"}); !strings.Contains(out, "review/reviewer") {
-		t.Errorf("profile_info listing of s1 from a peer:\n%s", out)
+	// A caller the access admits reads the restricted summary of the reviewer, never its paths.
+	if out := run(info, accessPeer, map[string]any{"profile": target}); !strings.Contains(out, `"error":"profile_detail_unavailable"`) || !strings.Contains(out, `profile: "review/reviewer"`) {
+		t.Errorf("profile_info of the reviewer from a peer:\n%s", out)
 	}
 	// A missing profile is not found and its answer names no profile the caller may not reach.
 	if out := run(transcript, accessNeighbour, map[string]any{"path": "s1/review/ghost"}); strings.Contains(out, "profile_denied") || strings.Contains(out, "review/reviewer") {

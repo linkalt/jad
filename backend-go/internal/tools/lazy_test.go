@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -393,5 +394,65 @@ func TestGateForGatesTheGivenCopyNotTheBoundOne(t *testing.T) {
 	}
 	if entries := set.Entries(); len(entries) != 1 || entries[0].Tool.Definition.Description == "the other copy" {
 		t.Errorf("the set's own entry changed: %v", entries)
+	}
+}
+
+// The outer pass of a gated call classifies its arguments once, and the inner replay keeps what
+// it found: a key the schema strips and a key the tool's classifier names both reach the real
+// tool's execution, as for an eager call, and the classifier runs once.
+func TestLazyGateKeepsTheOuterPassesIgnoredKeys(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"mode":{"type":"string"}},"additionalProperties":false}`)
+	build := func(classified *int, seen *[]string) Tool {
+		real := lazyTool(t, "mcp:docs:read", "mcp", "read")
+		real.Definition.InputSchema = schema
+		validator, err := CompileSchema(schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		real.Validator = validator
+		real.IgnoredArguments = func(object map[string]any) []string {
+			*classified++
+			if _, given := object["mode"]; given {
+				return []string{"mode"}
+			}
+			return nil
+		}
+		real.ExecuteResult = func(_ context.Context, _ map[string]any, execution ExecutionContext) (Result, error) {
+			*seen = append([]string(nil), execution.IgnoredKeys...)
+			return Result{Body: "read it", Meta: ToolMeta{OK: true, Status: StatusOK}}, nil
+		}
+		return real
+	}
+	call := runnerCall("read", `{"path":"a","mode":"fast","extra":1}`)
+
+	eagerClassified, lazyClassified := 0, 0
+	var eagerSeen, lazySeen []string
+	eager, err := NewCatalog([]Tool{build(&eagerClassified, &eagerSeen)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eager.ExecuteFunctionCall(context.Background(), call, ExecutionContext{}); err != nil {
+		t.Fatal(err)
+	}
+	set := openSet(t, []string{"mcp:docs:read"}, 256)
+	real := build(&lazyClassified, &lazySeen)
+	set.Bind([]Tool{real})
+	gated, ok := set.Gate(real)
+	if !ok {
+		t.Fatal("the set did not gate the lazy tool")
+	}
+	lazy, err := NewCatalog([]Tool{gated})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lazy.ExecuteFunctionCall(context.Background(), call, ExecutionContext{ViaRunner: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"extra", "mode"}
+	if !slices.Equal(eagerSeen, want) || !slices.Equal(lazySeen, want) {
+		t.Fatalf("ignored keys at execution: eager %v, lazy %v, want %v", eagerSeen, lazySeen, want)
+	}
+	if eagerClassified != 1 || lazyClassified != 1 {
+		t.Fatalf("classifier calls: eager %d, lazy %d, want 1 each", eagerClassified, lazyClassified)
 	}
 }

@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,9 +28,51 @@ func TestSameSessionRefReadsTheSessionPath(t *testing.T) {
 			t.Errorf("%s and %s are not one session", pair[0], pair[1])
 		}
 	}
-	if !containsSession([]string{"local:main/other", "local:main/demo"}, "demo") || containsSession([]string{"local:main/other"}, "demo") {
-		t.Error("containsSession does not read the session paths")
+}
+
+// workspaceProfiles is a source of one workspace "main" with several sessions that lists a
+// workspace, as the host does: a session is asked as <workspace>:<session>, and a workspace
+// other than "main" is not found (the one error for a missing and an unlisted workspace).
+type workspaceProfiles struct {
+	targets  map[string]TranscriptTarget // "<session>|<profile>"
+	sessions []string
+	// asked records the session of every Profile and Candidates call.
+	asked []string
+}
+
+func (w *workspaceProfiles) Candidates(_ context.Context, _, session string) ([]string, []string) {
+	w.asked = append(w.asked, "candidates "+session)
+	bare := strings.TrimPrefix(session, "main:")
+	var names []string
+	for key := range w.targets {
+		if name, found := strings.CutPrefix(key, bare+"|"); found {
+			names = append(names, name)
+		}
 	}
+	if names == nil {
+		return nil, w.sessions
+	}
+	return names, nil
+}
+
+func (w *workspaceProfiles) Profile(_ context.Context, _, session, profile string) (TranscriptTarget, error) {
+	w.asked = append(w.asked, "profile "+session+" "+profile)
+	target, ok := w.targets[strings.TrimPrefix(session, "main:")+"|"+profile]
+	if !ok {
+		return TranscriptTarget{}, errors.New("no such profile")
+	}
+	return target, nil
+}
+
+func (w *workspaceProfiles) WorkspaceSessions(_ context.Context, _, workspace string) ([]string, error) {
+	if workspace != "main" {
+		return nil, errors.New("workspace not found")
+	}
+	paths := make([]string, 0, len(w.sessions))
+	for _, session := range w.sessions {
+		paths = append(paths, "local:main/"+session)
+	}
+	return paths, nil
 }
 
 // addressFixture is the workspace main with the sessions demo (the caller's, dev/coder) and other

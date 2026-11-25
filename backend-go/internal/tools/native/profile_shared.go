@@ -85,3 +85,9 @@ func ProfileInfoText(profile string, tokens *int64) string {
 	}
 	return fmt.Sprintf("profile %s | context tokens: %d", profile, *tokens)
 }
+
+// profileCanonicalPath is the canonical path of the profile target found, or of session and
+// profile as written when the source does not name the workspace.
+func profileCanonicalPath(target TranscriptTarget) string {
+	return sessionfs.FormatLocalProfilePath(target.Workspace, target.Session, target.Profile)
+}

@@ -317,21 +317,10 @@ func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
 		path, _, _ := strings.Cut(line, " ")
 		return path
 	}
-	infoTool, err := NewProfileInfoTool(profileInfoTestSettings(), uniqueProfiles{f.profiles}, nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var listing infoPage
-	decodeInfo(t, callTranscripts(t, infoTool, `{"path":"session"}`, tools.ExecutionContext{SessionKey: runOwn}), &listing)
-	profilePath := ""
-	for _, path := range infoPaths(listing) {
-		if strings.HasSuffix(path, "/dev/reviewer") {
-			profilePath = path
-		}
-	}
+	profilePath := "local:main/demo/dev/reviewer"
 	runPath := pathOf(out, "sub_aaaaaaaa")
-	if runPath != "subagent:sub_aaaaaaaa" || profilePath != "local:main/demo/dev/reviewer" {
-		t.Fatalf("paths = %q, %q", runPath, profilePath)
+	if runPath != "subagent:sub_aaaaaaaa" {
+		t.Fatalf("run path = %q", runPath)
 	}
 	reader, err := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{}, uniqueProfiles{f.profiles}, nil)
 	if err != nil {

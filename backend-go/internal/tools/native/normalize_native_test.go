@@ -164,19 +164,15 @@ func TestNormalizeTranscriptArguments(t *testing.T) {
 }
 
 func TestNormalizeProfileInfoArguments(t *testing.T) {
-	tool, err := NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{}, nil, nil, nil, nil, nil, nil)
+	tool, err := NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"section":"SUMMARY"}`, map[string]any{"section": "summary"})
-	probe.accepted(t, `{"section":" History "}`, map[string]any{"section": "history"})
-	probe.accepted(t, `{"limit":"3"}`, map[string]any{"limit": 3})
-	probe.accepted(t, `{"limit":"0"}`, map[string]any{"limit": 1})
-	probe.accepted(t, `{"limit":0}`, map[string]any{"limit": 1})
-	probe.refused(t, `{"limit":"abc"}`)
-	probe.refused(t, `{"limit":"1.5"}`)
-	probe.refused(t, `{"section":"nope"}`)
+	probe.accepted(t, `{"profile":" dev/coder "}`, map[string]any{"profile": "dev/coder"})
+	probe.accepted(t, `{"profile":"   "}`, map[string]any{"profile": ""})
+	probe.refused(t, `{"profile":3}`)
+	probe.refused(t, `{"profile":null}`)
 }
 
 // waitMsProbes runs the shared wait_ms rules against one tool: a decimal string is read as an
@@ -256,7 +252,7 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 			return map[string]any{"source": "BACKUP", "context": "-1"}
 		}},
 		"profile_info": {normalizeProfileInfoArguments, func() map[string]any {
-			return map[string]any{"section": "SUMMARY", "limit": "0"}
+			return map[string]any{"profile": " dev/coder "}
 		}},
 		"exec": {func(a map[string]any) map[string]any { return normalizeExecArguments(a, "bash") }, func() map[string]any {
 			return map[string]any{"command": "ls", "wait_ms": "-5"}

@@ -184,7 +184,13 @@ func WithLazyGate(entry LazyEntry, _ *LazySet) Tool {
 	gated.Refused = func(execution ExecutionContext) bool { return !execution.ViaRunner }
 	// The real tool runs through a catalog of its own, so its validation against the real
 	// schema, its bound on the report and its output match what an eager tool would give.
-	inner, err := NewCatalog([]Tool{real})
+	// IgnoredArguments belongs to the outer pass, the one that strips this call's arguments: it
+	// classified them there, so the inner pass, a replay of the same call with nothing left to
+	// strip, keeps that pass's IgnoredKeys instead of classifying again (which would drop the
+	// stripped keys).
+	innerTool := real
+	innerTool.IgnoredArguments = nil
+	inner, err := NewCatalog([]Tool{innerTool})
 	if err != nil {
 		panic(fmt.Sprintf("lazy tool %s: %v", real.Definition.Name, err))
 	}

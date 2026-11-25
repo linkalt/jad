@@ -45,7 +45,7 @@ func newProfileToolFixture(t *testing.T, profileText string) *profileToolFixture
 		t.Fatal(err)
 	}
 	actions := profileMessenger{resolver: resolver}
-	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20, AllowChildren: true}, nil, actions, nil, nil, nil, nil)
+	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20, AllowChildren: true}, actions, actions, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,19 +78,34 @@ func (f *profileToolFixture) call(tool tools.Tool, arguments string) string {
 	return out
 }
 
-// config is the revision and the file revisions profile_info config shows (one call).
+// config is the config revision, the own documents' revisions and the stored profile that one
+// profile_info call of the caller's own profile shows.
 func (f *profileToolFixture) config() (revision string, documents map[string]string, contents map[string]any) {
 	f.t.Helper()
-	var view struct {
-		Revision  string            `json:"revision"`
-		Contents  map[string]any    `json:"contents"`
+	out := f.call(f.info, `{}`)
+	body := v2ResultBody(out)
+	lines := map[string]string{}
+	head, block, found := strings.Cut(body, "```json\n")
+	for _, line := range strings.Split(head, "\n") {
+		if label, value, ok := strings.Cut(line, ": "); ok {
+			lines[label] = value
+		}
+	}
+	var files struct {
 		Documents map[string]string `json:"documents"`
 	}
-	out := f.call(f.info, `{"section":"config"}`)
-	if err := json.Unmarshal([]byte(v2ResultBody(out)), &view); err != nil || view.Revision == "" {
-		f.t.Fatalf("config = %s (%v)", out, err)
+	if text, ok := lines["file revisions"]; ok {
+		if err := json.Unmarshal([]byte(text), &files); err != nil {
+			f.t.Fatalf("file revisions = %s (%v)", text, err)
+		}
 	}
-	return view.Revision, view.Documents, view.Contents
+	if err := json.Unmarshal([]byte(lines["config revision"]), &revision); !found || err != nil || revision == "" || !strings.HasSuffix(block, "\n```") {
+		f.t.Fatalf("own profile = %s (%v)", out, err)
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(block, "\n```")), &contents); err != nil {
+		f.t.Fatalf("config block = %s (%v)", block, err)
+	}
+	return revision, files.Documents, contents
 }
 
 func (f *profileToolFixture) read(path string) string {
@@ -128,7 +143,7 @@ func jsonString(text string) string {
 	return string(encoded)
 }
 
-// "Change the description" is two calls: profile_info config, then profile_edit with the revision
+// "Change the description" is two calls: profile_info, then profile_edit with the revision
 // it showed. The answer's revision is the next if_match, with no config call between.
 func TestProfileEditRoundTripChangeADescription(t *testing.T) {
 	f := newProfileToolFixture(t, "{\n  \"description\": \"old\",\n  \"models\": [\"openai/default\"]\n}\n")

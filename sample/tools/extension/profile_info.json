@@ -5,41 +5,13 @@
       "id": "extension.profile_info",
       "source": "extension",
       "name": "profile_info",
-      "description": "Inspect profiles and agent definitions; no arguments returns your summary.\nPaths: <category>/<name> (your session), <session>/<category>/<name> (your workspace), <workspace>/<session>/<category>/<name> or local:<workspace>/<session>/<category>/<name>; session, local:<workspace>/<session> or local:<workspace> list profiles; remote:<binding>/<session>/<category>/<name>; agent:<name>.\nResults are compact JSON; one larger than {{response_max_bytes}} bytes fails with too_large, never cut.",
+      "description": "Inspect one profile: yours in full, another as a summary.\nprofile: omit for yours; <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>. No other argument; top-level runs only.\nYours: labeled lines (paths, usage, config revision, file revisions: profile_edit if_match), then your profile file as a json block. Another: profile_detail_unavailable with its input tokens.\nResults: one larger than {{response_max_bytes}} bytes fails with too_large, never cut.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "path": {
+          "profile": {
             "type": "string",
-            "minLength": 1,
-            "description": "Omit: you. A profile or remote profile (summary), session or workspace (its profiles), agent:<name>."
-          },
-          "section": {
-            "type": "string",
-            "enum": [
-              "summary",
-              "config",
-              "effective",
-              "history"
-            ],
-            "description": "summary (default): context tokens. config: your file, revision, own files. effective: settings, source. history."
-          },
-          "filters": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Listing: names matching all (substring, or * ? wildcards)."
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Listing, history: most items."
-          },
-          "cursor": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Continue a listing or history; give only this (and limit)."
+            "description": "Omit or blank: your own profile. Otherwise a profile address in a form the description lists."
           }
         },
         "additionalProperties": false

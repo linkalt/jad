@@ -22,6 +22,8 @@ const (
 func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[string]tools.Definition, messenger ProfileMessenger, lazy *tools.LazySet) ([]tools.Tool, error) {
 	profiles, _ := messenger.(TranscriptProfiles)
 	actions, _ := messenger.(ProfileActions)
+	inspector, _ := messenger.(ProfileInspector)
+	callers, _ := messenger.(ProfileCallerChecker)
 	var built []tools.Tool
 	if config.ExtensionProfileInfo != nil {
 		definition, err := requireDefinition(config, definitions, "extension", "profile_info", extensionProfileInfoToolID, profileInfoInputSchema)
@@ -38,7 +40,7 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 		}
 		settings := *config.ExtensionProfileInfo
 		settings.Remotes = remoteNames
-		tool, err := NewProfileInfoTool(settings, profiles, actions, remoteNames, remotes, config.NativeSubagent, config.ProfileTools.Deny)
+		tool, err := NewProfileInfoTool(settings, inspector, callers, remoteNames, remotes)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_info: %v", config.SettingPath, err)}
 		}

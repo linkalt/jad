@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/tools/native"
 )
 
@@ -162,5 +164,31 @@ func TestProfileInfoTargetShortensAnotherProfilesLoadError(t *testing.T) {
 	}
 	if _, err := m.profileInfoTarget("s1\x00dev/coder", ""); err == nil || !strings.Contains(err.Error(), "lean.json") {
 		t.Errorf("the own profile's toolset error: %v, want the full error", err)
+	}
+}
+
+// CheckProfileCaller admits exactly the callers profileInfoTarget binds for: a top-level run of an
+// existing session's <category>/<name>. A child and every key that names no caller are refused by
+// class, with nothing of a target looked up.
+func TestCheckProfileCallerAdmitsOnlyALocalTopLevelCaller(t *testing.T) {
+	w := startMessageWorkspaces(t, messageWorkspaceOptions{})
+	m := w.messenger()
+	ctx := context.Background()
+	for _, owner := range []string{ownerA, "b:s1\x00dev/base"} {
+		if err := m.CheckProfileCaller(ctx, tools.ExecutionContext{SessionKey: owner}); err != nil {
+			t.Errorf("caller %q: %v", owner, err)
+		}
+	}
+	for _, depth := range []int{1, -1} {
+		err := m.CheckProfileCaller(ctx, tools.ExecutionContext{SessionKey: ownerA, AgentDepth: depth})
+		if class, reason, ok := inspectionClass(err); !ok || class != native.ProfileInspectionChildDenied || reason != "" {
+			t.Errorf("depth %d: %v, want child denied", depth, err)
+		}
+	}
+	for _, owner := range []string{"", "a:s1", "\x00dev/base", "a:s1\x00", remoteTranscriptCaller, "s1\x00dev/base", "c:s1\x00dev/base", "a:s1\x00base", "a:s1\x00dev/base/x", "a:s1\x00s1/dev/base", "a:s1\x00local:dev/base", "a:ghost\x00dev/base", "b:ghost\x00dev/base"} {
+		err := m.CheckProfileCaller(ctx, tools.ExecutionContext{SessionKey: owner})
+		if class, reason, ok := inspectionClass(err); !ok || class != native.ProfileInspectionNoCaller || reason != "" {
+			t.Errorf("owner %q: %v, want no caller", owner, err)
+		}
 	}
 }

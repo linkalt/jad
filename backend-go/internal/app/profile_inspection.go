@@ -7,11 +7,28 @@ import (
 
 	"jad/backend-go/internal/httpapi"
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/tools/native"
 	"jad/backend-go/internal/webui"
 )
 
-var _ native.ProfileInspector = profileMessenger{}
+var (
+	_ native.ProfileInspector     = profileMessenger{}
+	_ native.ProfileCallerChecker = profileMessenger{}
+)
+
+// CheckProfileCaller implements native.ProfileCallerChecker: the execution's run must be a
+// top-level run of a local caller (profileInfoCaller). Nothing of any target is looked up, and a
+// failure is its class only.
+func (m profileMessenger) CheckProfileCaller(_ context.Context, execution tools.ExecutionContext) error {
+	if execution.AgentDepth != 0 {
+		return inspectionFailure(native.ProfileInspectionChildDenied, "")
+	}
+	if _, _, _, err := m.profileInfoCaller(execution.SessionKey); err != nil {
+		return inspectionFailure(native.ProfileInspectionNoCaller, "")
+	}
+	return nil
+}
 
 // InspectProfile implements native.ProfileInspector. The caller is the execution's top-level run:
 // a child, a request without its transcript rules and a key that names no caller fail before any

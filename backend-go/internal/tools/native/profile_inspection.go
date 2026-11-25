@@ -15,6 +15,15 @@ type ProfileInspector interface {
 	InspectProfile(ctx context.Context, request ProfileInspectionRequest) (ProfileInspection, error)
 }
 
+// ProfileCallerChecker is the port profile_info admits the caller of a remote read through,
+// before any remote binding is consulted or request made. The resolver implements it, by the same
+// rule InspectProfile establishes the caller with: the execution's top-level run of a local
+// profile of an existing session. It answers nil or a *ProfileInspectionError of the class
+// ProfileInspectionChildDenied or ProfileInspectionNoCaller, and looks up nothing of a target.
+type ProfileCallerChecker interface {
+	CheckProfileCaller(ctx context.Context, execution tools.ExecutionContext) error
+}
+
 // ProfileInspectionRequest is one inspection. Execution is the calling run's, the authority of the
 // call. Address is the trimmed local profile address; empty names the caller's own profile.
 // TranscriptDenied is the caller's read path rules, bound to its execution: it judges the loaded

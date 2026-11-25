@@ -2,749 +2,261 @@ package native
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"os"
+	"errors"
 	"path/filepath"
-	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
+	"jad/backend-go/internal/webui"
 )
 
 func profileInfoTestSettings() sessionfs.ExtensionProfileInfoSettings {
 	return sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 16384, AllowChildren: true}
 }
 
-// profileInfoActions is the recording port with a configurable config and an own history that
-// pages like sessionfs.ReadProfileHistory: newest first, entries strictly older than before.
-type profileInfoActions struct {
-	*fakeProfileActions
-	config  sessionfs.ProfileConfig
-	entries []sessionfs.ProfileHistoryEntry
+// fakeProfileInspector records every inspection and answers the configured one. judge, when set,
+// is called with the request before it answers. As the caller checker, it records every check and
+// answers callerErr.
+type fakeProfileInspector struct {
+	mu         sync.Mutex
+	requests   []ProfileInspectionRequest
+	inspection ProfileInspection
+	err        error
+	judge      func(ProfileInspectionRequest)
+	checks     []tools.ExecutionContext
+	callerErr  error
 }
 
-func (a *profileInfoActions) ProfileConfig(ctx context.Context, ownerKey string, run sessionfs.ProfileRun) (sessionfs.ProfileConfig, error) {
-	_, err := a.fakeProfileActions.ProfileConfig(ctx, ownerKey, run)
-	return a.config, err
+func (f *fakeProfileInspector) CheckProfileCaller(_ context.Context, execution tools.ExecutionContext) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checks = append(f.checks, execution)
+	return f.callerErr
 }
 
-func (a *profileInfoActions) ProfileHistory(_ context.Context, ownerKey string, limit int, before string) (sessionfs.ProfileHistory, error) {
-	a.calls = append(a.calls, "history "+strings.ReplaceAll(ownerKey, "\x00", " ")+" "+strconv.Itoa(limit)+" "+before)
-	start := 0
-	if before != "" {
-		for index, entry := range a.entries {
-			if entry.ID == before {
-				start = index + 1
-			}
-		}
+func (f *fakeProfileInspector) callerChecks() []tools.ExecutionContext {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.checks)
+}
+
+func (f *fakeProfileInspector) InspectProfile(_ context.Context, request ProfileInspectionRequest) (ProfileInspection, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests = append(f.requests, request)
+	if f.judge != nil {
+		f.judge(request)
 	}
-	rest := a.entries[start:]
-	page := sessionfs.ProfileHistory{Profile: "own", Entries: []sessionfs.ProfileHistoryEntry{}}
-	if limit > 0 && len(rest) > limit {
-		rest, page.More = rest[:limit], true
-	}
-	page.Entries = append(page.Entries, rest...)
-	return page, a.failErr
+	return f.inspection, f.err
 }
 
-type profileInfoFixture struct {
-	list    *listFixture
-	actions *profileInfoActions
-	tool    tools.Tool
-	// profiles is the source the tool reads; the list fixture's by default.
-	profiles TranscriptProfiles
+func (f *fakeProfileInspector) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.requests)
 }
 
-func newProfileInfoFixture(t *testing.T, settings sessionfs.ExtensionProfileInfoSettings) *profileInfoFixture {
+func newProfileInfoTestTool(t *testing.T, settings sessionfs.ExtensionProfileInfoSettings, inspector ProfileInspector) tools.Tool {
 	t.Helper()
-	f := &profileInfoFixture{list: newListFixture(t), actions: &profileInfoActions{fakeProfileActions: &fakeProfileActions{}}}
-	f.tool = f.build(t, settings)
-	return f
-}
-
-func (f *profileInfoFixture) build(t *testing.T, settings sessionfs.ExtensionProfileInfoSettings) tools.Tool {
-	t.Helper()
-	var profiles TranscriptProfiles = uniqueProfiles{f.list.profiles}
-	if f.profiles != nil {
-		profiles = f.profiles
-	}
-	tool, err := NewProfileInfoTool(settings, profiles, f.actions, nil, nil, nil, nil)
+	tool, err := NewProfileInfoTool(settings, inspector, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return tool
 }
 
-func (f *profileInfoFixture) call(t *testing.T, arguments string, execution tools.ExecutionContext) string {
-	t.Helper()
-	if execution.SessionKey == "" {
-		execution.SessionKey = listCaller
-	}
-	return callTranscripts(t, f.tool, arguments, execution)
+// ownProfileInspection is an own profile's inspection with every detail field set.
+func ownProfileInspection() ProfileInspection {
+	input, output, zero := int64(1200), int64(30), int64(0)
+	return ProfileInspection{Workspace: "main", Session: "demo", Profile: "dev/coder", Detail: &ProfileDetail{
+		StateDir:       "/state/demo/dev/coder",
+		Messages:       "/state/demo/dev/coder/messages.jsonl",
+		MessagesBackup: "/state/demo/dev/coder/messages.backup.jsonl",
+		ProfilePath:    "/work/.jad/profiles/dev/coder.json",
+		CurrentUsage:   &webui.TokenUsage{InputTokens: &input, CachedInputTokens: &zero},
+		TotalUsage:     &webui.TokenUsage{InputTokens: &input, OutputTokens: &output},
+		ConfigRevision: `"rev-1"`,
+		Config:         json.RawMessage("{\n  \"description\": \"Codes\",\n  \"limit\": 1.50\n}\n"),
+		Documents:      &ProfileFileRevisions{Revisions: map[string]string{"notes.md": `"doc-1"`}},
+	}}
 }
 
-// decodeInfo reads a v2 compact JSON success result after the {}\n header.
-func decodeInfo(t *testing.T, out string, into any) {
-	t.Helper()
-	body, ok := strings.CutPrefix(out, "{}\n")
-	if !ok || strings.Contains(body, "\n") {
-		t.Fatalf("not a v2 compact JSON success result:\n%s", out)
-	}
-	if err := json.Unmarshal([]byte(body), into); err != nil {
-		t.Fatalf("%v:\n%s", err, out)
-	}
-}
-
-type infoPage struct {
-	Items []struct {
-		Path    string   `json:"path"`
-		Own     bool     `json:"own"`
-		Active  string   `json:"active"`
-		Bytes   *int64   `json:"bytes"`
-		Backup  bool     `json:"backup"`
-		State   string   `json:"state"`
-		ID      string   `json:"id"`
-		At      string   `json:"at"`
-		Action  string   `json:"action"`
-		Changed []string `json:"changed"`
-		Revert  string   `json:"reverted_to"`
-	} `json:"items"`
-	Cursor string `json:"cursor"`
-	Hidden int    `json:"hidden"`
-}
-
-func (f *profileInfoFixture) page(t *testing.T, arguments string, execution tools.ExecutionContext) infoPage {
-	t.Helper()
-	var page infoPage
-	decodeInfo(t, f.call(t, arguments, execution), &page)
-	return page
-}
-
-func infoPaths(page infoPage) []string {
-	var paths []string
-	for _, item := range page.Items {
-		paths = append(paths, item.Path)
-	}
-	return paths
-}
-
-func TestProfileInfoSummaryOfSelfIsCompactJSON(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	tokens := int64(7)
-	f.actions.tokens = &tokens
-	for _, arguments := range []string{`{}`, `{"path":"self"}`, `{"section":"summary"}`, `{"path":"dev/coder"}`, `{"path":"demo/dev/coder"}`} {
-		f.actions.calls = nil
-		out := f.call(t, arguments, tools.ExecutionContext{})
-		if out != "{}\n"+`{"path":"local:main/demo/dev/coder","context_tokens":7}` || strings.Join(f.actions.calls, "|") != "info demo dev/coder" {
-			t.Fatalf("%s = %s, calls %v", arguments, out, f.actions.calls)
-		}
-	}
-}
-
-func TestProfileInfoSummaryWithNoUsageIsNullNotZero(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if out := f.call(t, `{}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"local:main/demo/dev/coder","context_tokens":null}` {
-		t.Fatalf("no usage = %s", out)
-	}
-}
-
-func TestProfileInfoSummaryOfAnotherProfileAndSession(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	tokens := int64(9)
-	f.actions.tokens = &tokens
-	if out := f.call(t, `{"path":"dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"local:main/demo/dev/reviewer","context_tokens":9}` {
-		t.Fatalf("other profile = %s", out)
-	}
-	f.actions.calls = nil
-	if out := f.call(t, `{"path":"elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); out != "{}\n"+`{"path":"elsewhere/dev/reviewer","context_tokens":9}` || f.actions.calls[0] != "info elsewhere dev/reviewer" {
-		t.Fatalf("other session = %s, calls %v", out, f.actions.calls)
-	}
-}
-
-// The tool has no reach switch: another session's or profile's summary is read like the caller's,
-// and the target's access refuses through the ports (*ProfileDeniedError), answered profile_denied.
-func TestProfileInfoRendersTheTargetsAccessRefusal(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.list.profiles.denied = map[string]bool{"elsewhere|dev/coder": true, "demo|dev/reviewer": true}
-	for _, arguments := range []string{`{"path":"elsewhere/dev/coder"}`, `{"path":"dev/reviewer"}`} {
-		out := f.call(t, arguments, tools.ExecutionContext{})
-		if !strings.Contains(out, `"error":"profile_denied"`) {
-			t.Fatalf("%s = %s, want profile_denied", arguments, out)
-		}
-	}
-	if len(f.actions.calls) != 0 {
-		t.Fatalf("a refused call reached the port: %v", f.actions.calls)
-	}
-	// Self and a target nobody refuses are read, in another session too.
-	if out := f.call(t, `{}`, tools.ExecutionContext{}); !strings.Contains(out, "local:main/demo/dev/coder") {
-		t.Fatalf("self = %s", out)
-	}
-	if out := f.call(t, `{"path":"elsewhere/dev/reviewer"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
-		t.Fatalf("another session's profile nobody refuses = %s", out)
-	}
-	// The action port may refuse as well (the host judges again at the read).
-	f = newProfileInfoFixture(t, profileInfoTestSettings())
-	f.actions.infoErr = &ProfileDeniedError{By: "workspace:other", Action: "read"}
-	if out := f.call(t, `{"path":"dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"profile_denied"`) || strings.Contains(out, "profile_info_failed") {
-		t.Fatalf("refused by the action port = %s", out)
-	}
-}
-
-// A listing shows the profiles the host offers: the target's access hides the rest in the host's
-// candidates, and a profile whose summary the port refuses is left out of the page.
-func TestProfileInfoListingLeavesOutARefusedProfile(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.list.profiles.denied = map[string]bool{"demo|dev/reviewer": true}
-	got := infoPaths(f.page(t, `{"path":"session"}`, tools.ExecutionContext{}))
-	if strings.Contains(strings.Join(got, ","), "reviewer") || !strings.Contains(strings.Join(got, ","), "dev/coder") {
-		t.Fatalf("listing = %v", got)
-	}
-}
-
-func TestProfileInfoReadPolicyDeniesAnotherProfilesSummary(t *testing.T) {
+// The address reaches the inspector trimmed, omitted and blank as the caller's own (empty), with
+// the call's execution, the hide-paths setting and a transcript guard.
+func TestProfileInfoPassesTheAddressAndTheCallersAuthority(t *testing.T) {
+	inspector := &fakeProfileInspector{inspection: ownProfileInspection()}
 	settings := profileInfoTestSettings()
-	f := newProfileInfoFixture(t, settings)
-	reviewer := f.list.profiles.targets["demo|dev/reviewer"].Files.Messages
-	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(reviewer)}}}
-	f.tool = f.build(t, settings)
-	if out := f.call(t, `{"path":"dev/reviewer"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_denied") || len(f.actions.calls) != 0 {
-		t.Fatalf("denied transcript = %s, calls %v", out, f.actions.calls)
-	}
-	if out := f.call(t, `{"path":"dev/coder"}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
-		t.Fatalf("an allowed transcript was refused: %s", out)
-	}
-}
-
-func TestProfileInfoChildren(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	child := tools.ExecutionContext{AgentDepth: 1}
-	if out := f.call(t, `{}`, child); !strings.Contains(out, `"context_tokens"`) {
-		t.Fatalf("a child's summary with allow_children on = %s", out)
-	}
-	if out := f.call(t, `{"path":"session"}`, child); !strings.Contains(out, `"items"`) {
-		t.Fatalf("a child's listing with allow_children on = %s", out)
-	}
-	f.actions.calls = nil
-	cursor := encodeProfileInfoCursor(profileInfoHistoryCursor{Kind: "h", Before: "000001-aaaaaaaaaaaa"})
-	for _, arguments := range []string{`{"section":"config"}`, `{"section":"effective"}`, `{"section":"history"}`, `{"path":"dev/reviewer","section":"config"}`, `{"cursor":"` + cursor + `"}`} {
-		if out := f.call(t, arguments, child); !strings.Contains(out, "profile_children_denied") {
-			t.Fatalf("%s from a child = %s", arguments, out)
-		}
-	}
-	if len(f.actions.calls) != 0 {
-		t.Fatalf("a refused child call reached the port: %v", f.actions.calls)
-	}
-	settings := profileInfoTestSettings()
-	settings.AllowChildren = false
-	f.tool = f.build(t, settings)
-	for _, arguments := range []string{`{}`, `{"path":"session"}`, `{"section":"config"}`, `{"path":"remote:peer/a/b/c"}`, `{"path":"agent:x"}`} {
-		if out := f.call(t, arguments, child); !strings.Contains(out, `"error":"profile_children_denied"`) {
-			t.Fatalf("%s from a child with allow_children off = %s", arguments, out)
-		}
-	}
-	if out := f.call(t, `{}`, tools.ExecutionContext{}); strings.Contains(out, `"error":`) {
-		t.Fatalf("the top-level run was refused by allow_children: %s", out)
-	}
-}
-
-func TestProfileInfoSelfWithoutACallerIsRefusedBeforeThePort(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	for _, key := range []string{"test", "demo\x00", "\x00dev/coder"} {
-		for _, arguments := range []string{`{}`, `{"path":"self"}`, `{"section":"config"}`, `{"section":"history"}`} {
-			if out := f.call(t, arguments, tools.ExecutionContext{SessionKey: key}); !strings.Contains(out, "profile_caller_unknown") {
-				t.Fatalf("%s with key %q = %s", arguments, key, out)
-			}
-		}
-	}
-	if out := f.call(t, `{"path":"dev/coder","section":"config"}`, tools.ExecutionContext{SessionKey: "test"}); !strings.Contains(out, "profile_config_self_only") {
-		t.Fatalf("a profile path without a caller = %s", out)
-	}
-	if len(f.actions.calls) != 0 {
-		t.Fatalf("a refused call reached the port: %v", f.actions.calls)
-	}
-}
-
-func TestProfileInfoPathsAndSections(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	for arguments, code := range map[string]string{
-		`{"path":"bogus"}`:                               "invalid_path",
-		`{"path":"solo"}`:                                "invalid_path",
-		`{"path":"session:demo"}`:                        "invalid_path",
-		`{"path":"transcript:a/b"}`:                      "invalid_path",
-		`{"path":"remote:peer/a/b/c"}`:                   "remote_disabled",
-		`{"path":"session","section":"summary"}`:         "invalid_input",
-		`{"path":"local:main/demo","section":"config"}`:  "invalid_input",
-		`{"filters":["a"]}`:                              "invalid_input",
-		`{"path":"dev/reviewer","filters":["a"]}`:        "invalid_input",
-		`{"limit":3}`:                                    "invalid_input",
-		`{"section":"config","limit":3}`:                 "invalid_input",
-		`{"path":"dev/reviewer","section":"config"}`:     "profile_config_self_only",
-		`{"path":"other/dev/coder","section":"history"}`: "profile_config_self_only",
-		`{"path":"dev/reviewer","section":"effective"}`:  "profile_config_self_only",
+	settings.HidePaths = true
+	tool := newProfileInfoTestTool(t, settings, inspector)
+	for arguments, want := range map[string]string{
+		`{}`:                                  "",
+		`{"profile":""}`:                      "",
+		`{"profile":"   "}`:                   "",
+		`{"profile":" dev/coder "}`:           "dev/coder",
+		`{"profile":"other/dev/reviewer"}`:    "other/dev/reviewer",
+		`{"profile":"local:main/demo/dev/x"}`: "local:main/demo/dev/x",
+		`{"profile":"self"}`:                  "self",
+		`{"profile":"agent:reader"}`:          "agent:reader",
 	} {
-		if out := f.call(t, arguments, tools.ExecutionContext{}); !strings.Contains(out, `"error":"`+code+`"`) {
-			t.Errorf("%s = %s, want %s", arguments, out, code)
+		inspector.requests = nil
+		v2, meta := profileV2(t, tool, arguments, tools.ExecutionContext{PlanMode: true})
+		if !meta.OK || len(inspector.requests) != 1 {
+			t.Fatalf("%s: %s (%d inspections)", arguments, v2, len(inspector.requests))
 		}
-	}
-	if len(f.actions.calls) != 0 {
-		t.Fatalf("a refused call reached the port: %v", f.actions.calls)
-	}
-}
-
-func TestProfileInfoWithoutPortsAnswersUnavailable(t *testing.T) {
-	tool, err := NewProfileInfoTool(profileInfoTestSettings(), nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, arguments := range []string{`{}`, `{"section":"config"}`, `{"section":"effective"}`, `{"section":"history"}`} {
-		if out := callTranscripts(t, tool, arguments, tools.ExecutionContext{SessionKey: listCaller}); !strings.Contains(out, "profile_unavailable") {
-			t.Fatalf("%s without a port = %s", arguments, out)
-		}
-	}
-	var listing infoPage
-	decodeInfo(t, callTranscripts(t, tool, `{"path":"session"}`, tools.ExecutionContext{SessionKey: listCaller}), &listing)
-	if len(listing.Items) != 0 {
-		t.Fatalf("a listing without profiles shows %v", listing.Items)
-	}
-}
-
-func TestProfileInfoListingNewestFirstAndItemShape(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if err := os.WriteFile(filepath.Join(f.list.dir, "demo", "dev/reviewer", "messages.backup.jsonl"), []byte("x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, arguments := range []string{`{"path":"session"}`, `{"path":"local:main/demo"}`} {
-		page := f.page(t, arguments, tools.ExecutionContext{})
-		if got := strings.Join(infoPaths(page), ","); got != "local:main/demo/dev/coder,local:main/demo/dev/reviewer,local:main/demo/ops/never" {
-			t.Fatalf("%s order = %s", arguments, got)
-		}
-		coder, reviewer, never := page.Items[0], page.Items[1], page.Items[2]
-		if !coder.Own || coder.Active == "" || coder.Bytes == nil || *coder.Bytes != 19 || coder.Backup || coder.State != "" {
-			t.Errorf("own profile item = %+v", coder)
-		}
-		if reviewer.Own || !reviewer.Backup {
-			t.Errorf("reviewer item = %+v", reviewer)
-		}
-		if never.State != "no_transcript" || never.Active != "" || never.Bytes != nil {
-			t.Errorf("never item = %+v", never)
+		request := inspector.requests[0]
+		if request.Address != want || request.Execution.SessionKey != listCaller || !request.Execution.PlanMode || !request.HidePaths || request.TranscriptDenied == nil {
+			t.Fatalf("%s: request = %+v", arguments, request)
 		}
 	}
 }
 
-// A listing item carries neither an absolute path nor context tokens, whatever hide_paths says.
-func TestProfileInfoListingHasNoAbsolutePathsOrTokens(t *testing.T) {
-	for _, hide := range []bool{false, true} {
-		settings := profileInfoTestSettings()
-		settings.HidePaths = hide
-		f := newProfileInfoFixture(t, settings)
-		out := f.call(t, `{"path":"session"}`, tools.ExecutionContext{})
-		if strings.Contains(out, f.list.dir) || strings.Contains(out, "context_tokens") || strings.Contains(out, `"file"`) || strings.Contains(out, "messages.jsonl") {
-			t.Fatalf("listing (hide_paths %v) shows a path or tokens:\n%s", hide, out)
-		}
-	}
-}
-
-func TestProfileInfoListingHonoursFilters(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if got := infoPaths(f.page(t, `{"path":"session","filters":["dev/*"]}`, tools.ExecutionContext{})); len(got) != 2 || strings.Contains(strings.Join(got, ","), "ops") {
-		t.Fatalf("filter dev/*: %v", got)
-	}
-	if got := infoPaths(f.page(t, `{"path":"session","filters":["REVIEW","dev*"]}`, tools.ExecutionContext{})); strings.Join(got, ",") != "local:main/demo/dev/reviewer" {
-		t.Fatalf("filters REVIEW and dev* together: %v", got)
-	}
-}
-
-func TestProfileInfoListingPagesWithACursorThatStandsAlone(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	first := f.page(t, `{"path":"session","limit":1}`, tools.ExecutionContext{})
-	if len(first.Items) != 1 || first.Cursor == "" || first.Items[0].Path != "local:main/demo/dev/coder" {
-		t.Fatalf("first page = %+v", first)
-	}
-	second := f.page(t, `{"cursor":"`+first.Cursor+`","limit":1}`, tools.ExecutionContext{})
-	if len(second.Items) != 1 || second.Items[0].Path != "local:main/demo/dev/reviewer" || second.Cursor == "" {
-		t.Fatalf("second page = %+v", second)
-	}
-	third := f.page(t, `{"cursor":"`+second.Cursor+`"}`, tools.ExecutionContext{})
-	if len(third.Items) != 1 || third.Items[0].Path != "local:main/demo/ops/never" || third.Cursor != "" {
-		t.Fatalf("last page = %+v", third)
-	}
-	for _, extra := range []string{`"path":"session"`, `"section":"summary"`, `"filters":["a"]`, `"path":"self"`} {
-		if out := f.call(t, `{"cursor":"`+first.Cursor+`",`+extra+`}`, tools.ExecutionContext{}); !strings.Contains(out, "invalid_input") {
-			t.Fatalf("a cursor with %s = %s", extra, out)
-		}
-	}
-}
-
-// The cursor holds the filters of the call that gave it.
-func TestProfileInfoListingCursorKeepsTheFilters(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	first := f.page(t, `{"path":"session","filters":["DEV/*"],"limit":1}`, tools.ExecutionContext{})
-	second := f.page(t, `{"cursor":"`+first.Cursor+`","limit":1}`, tools.ExecutionContext{})
-	if len(second.Items) != 1 || second.Items[0].Path != "local:main/demo/dev/reviewer" || second.Cursor != "" {
-		t.Fatalf("the continuation dropped the filters: %+v", second)
-	}
-}
-
-func TestProfileInfoInvalidCursors(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	encode := func(text string) string { return base64.RawURLEncoding.EncodeToString([]byte(text)) }
-	for _, cursor := range []string{"!!!", encode("not json"), encode(`{"k":"x"}`), encode(`{}`), encode(`{"k":"h","b":""}`), encode(`{"k":"h","b":5}`), encode(`{"k":"l","s":5}`)} {
-		if out := f.call(t, `{"cursor":"`+cursor+`"}`, tools.ExecutionContext{}); !strings.Contains(out, "invalid_cursor") {
-			t.Errorf("cursor %q = %s", cursor, out)
-		}
-	}
-	if len(f.actions.calls) != 0 {
-		t.Fatalf("an invalid cursor reached the port: %v", f.actions.calls)
-	}
-}
-
-func TestProfileInfoListingTooManyAsksForFilters(t *testing.T) {
-	settings := profileInfoTestSettings()
-	settings.ScanMaxEntries = 1
-	f := newProfileInfoFixture(t, settings)
-	if out := f.call(t, `{"path":"session"}`, tools.ExecutionContext{}); !strings.Contains(out, `"error":"too_many"`) {
-		t.Fatalf("too many:\n%s", out)
-	}
-}
-
-func TestProfileInfoListingUnknownSessionIsNotFound(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	if out := f.call(t, `{"path":"local:main/unknown"}`, tools.ExecutionContext{}); !strings.Contains(out, "no_such_session") {
-		t.Fatalf("unknown session:\n%s", out)
-	}
-}
-
-func TestProfileInfoListingHidesADeniedTranscriptAndCountsIt(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	secret := f.list.addProfile(t, "demo", "dev/spy", "x\n", time.Minute)
-	settings := profileInfoTestSettings()
-	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(secret)}}}
-	f.tool = f.build(t, settings)
-	page := f.page(t, `{"path":"session"}`, tools.ExecutionContext{})
-	if strings.Contains(strings.Join(infoPaths(page), ","), "dev/spy") || page.Hidden != 1 {
-		t.Fatalf("a denied profile must be hidden and counted: %+v", page)
-	}
-}
-
-func TestProfileInfoListingLimitIsCappedByTheConfiguration(t *testing.T) {
-	settings := profileInfoTestSettings()
-	settings.MaxEntries = 1
-	f := newProfileInfoFixture(t, settings)
-	page := f.page(t, `{"path":"session","limit":50}`, tools.ExecutionContext{})
-	if len(page.Items) != 1 || page.Cursor == "" {
-		t.Fatalf("cap: %+v", page)
-	}
-}
-
-// A limit below one (the schema refuses it, a direct call may give it) still gives a page of one.
-func TestProfileInfoLimitBelowOneIsOne(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.actions.entries = historyEntries()
-	for _, limit := range []string{"0", "-3"} {
-		if page := f.page(t, `{"path":"session","limit":`+limit+`}`, tools.ExecutionContext{}); len(page.Items) != 1 || page.Cursor == "" {
-			t.Fatalf("listing limit %s = %+v", limit, page)
-		}
-		if page := f.page(t, `{"section":"history","limit":`+limit+`}`, tools.ExecutionContext{}); len(page.Items) != 1 || page.Cursor == "" {
-			t.Fatalf("history limit %s = %+v", limit, page)
-		}
-	}
-}
-
-func TestProfileInfoListingSymlinkedTranscriptIsNotFollowedOutsideItsFolder(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlinks need privileges on Windows")
-	}
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	outside := filepath.Join(t.TempDir(), "secret.jsonl")
-	if err := os.WriteFile(outside, []byte(strings.Repeat("s", 4096)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	messages := filepath.Join(f.list.dir, "demo", "dev/reviewer", "messages.jsonl")
-	_ = os.Remove(messages)
-	if err := os.Symlink(outside, messages); err != nil {
-		t.Fatal(err)
-	}
-	out := f.call(t, `{"path":"session"}`, tools.ExecutionContext{})
-	if !strings.Contains(out, `"state":"unreadable"`) || strings.Contains(out, "4096") {
-		t.Fatalf("symlink out of the folder:\n%s", out)
-	}
-}
-
-func TestProfileInfoListingNeverWritesATranscript(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	messages := f.list.addProfile(t, "demo", "dev/partial", "{\"type\":\"message\"}\n{\"type\":\"mess", time.Minute)
-	before, _ := os.ReadFile(messages)
-	info, _ := os.Stat(messages)
-	f.call(t, `{"path":"session"}`, tools.ExecutionContext{})
-	after, _ := os.ReadFile(messages)
-	later, _ := os.Stat(messages)
-	if string(before) != string(after) || !info.ModTime().Equal(later.ModTime()) {
-		t.Fatal("listing changed a transcript with a partial last line")
-	}
-}
-
-func TestProfileInfoListingConcurrentCallsLeaveNoGoroutines(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	before := runtime.NumGoroutine()
-	var wg sync.WaitGroup
-	stop := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			default:
+// A call with another argument, a profile that is not text or a sub-agent caller is refused
+// before anything is inspected, on the catalog route and on a direct call.
+func TestProfileInfoRefusesBeforeInspecting(t *testing.T) {
+	inspector := &fakeProfileInspector{inspection: ownProfileInspection()}
+	tool := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
+	for arguments, code := range map[string]string{
+		`{"profile":5}`:                        "validation_failed",
+		`{"profile":null}`:                     "validation_failed",
+		`{"profile":["dev/coder"]}`:            "validation_failed",
+		`{"path":"dev/coder"}`:                 "unknown_argument",
+		`{"section":"config"}`:                 "unknown_argument",
+		`{"cursor":"abc"}`:                     "unknown_argument",
+		`{"filters":["dev"],"limit":2}`:        "unknown_argument",
+		`{"profile":"dev/coder","action":"x"}`: "unknown_argument",
+	} {
+		v2, meta := profileV2(t, tool, arguments, tools.ExecutionContext{})
+		head := requireProfileError(t, arguments, v2, meta, code)
+		if code == "unknown_argument" {
+			keys, _ := head["keys"].([]any)
+			if len(keys) == 0 || keys[0] == "profile" || !strings.Contains(v2, "takes only profile") {
+				t.Fatalf("%s: %s", arguments, v2)
 			}
-			messages := filepath.Join(f.list.dir, "demo", "dev/coder", "messages.jsonl")
-			_ = os.WriteFile(messages+".tmp", []byte("x\n"), 0o644)
-			_ = os.Rename(messages+".tmp", messages)
 		}
-	}()
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 20; j++ {
-				if out := callTranscripts(t, f.tool, `{"path":"session"}`, tools.ExecutionContext{SessionKey: listCaller}); !strings.HasPrefix(out, "{}\n"+`{"items":[`) {
-					t.Errorf("call failed:\n%s", out)
-					return
-				}
+	}
+	if v2, meta := profileV2(t, tool, `{"filters":["dev"],"limit":2}`, tools.ExecutionContext{}); meta.OK || !strings.Contains(v2, `"keys":["filters","limit"]`) {
+		t.Fatalf("keys = %s", v2)
+	}
+	for _, direct := range []map[string]any{{"profile": 5}, {"profile": nil}, {"path": "dev/coder"}, {"profile": "", "section": "config"}} {
+		res, err := tool.ExecuteResult(context.Background(), direct, tools.ExecutionContext{SessionKey: listCaller})
+		if err != nil || res.Meta.OK || (res.Error != "invalid_input" && res.Error != "unknown_argument") {
+			t.Fatalf("direct %v: %+v, %v", direct, res, err)
+		}
+	}
+	for _, settings := range []bool{true, false} {
+		s := profileInfoTestSettings()
+		s.AllowChildren = settings
+		child := newProfileInfoTestTool(t, s, inspector)
+		for _, arguments := range []string{`{}`, `{"profile":"dev/coder"}`, `{"profile":"other/dev/reviewer"}`, `{"profile":"remote:peer/main/dev/coder"}`} {
+			for _, depth := range []int{1, -1} {
+				v2, meta := profileV2(t, child, arguments, tools.ExecutionContext{AgentDepth: depth})
+				requireProfileError(t, "child "+arguments, v2, meta, "profile_children_denied")
 			}
-		}()
-	}
-	wg.Wait()
-	close(stop)
-	deadline := time.Now().Add(2 * time.Second)
-	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if after := runtime.NumGoroutine(); after > before {
-		t.Fatalf("goroutines: %d before, %d after", before, after)
-	}
-}
-
-func TestProfileInfoListingCancelledCallStops(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	result, err := f.tool.ExecuteResult(ctx, map[string]any{"path": "session"}, tools.ExecutionContext{CallID: "c", SessionKey: listCaller})
-	out := ""
-	if err == nil {
-		out, err = tools.Render(result)
-	}
-	if err != nil || !strings.Contains(out, "profile_cancelled") {
-		t.Fatalf("out = %s, err = %v", out, err)
-	}
-}
-
-func sampleProfileConfig() sessionfs.ProfileConfig {
-	return sessionfs.ProfileConfig{
-		Profile:      "dev/coder",
-		File:         "/work/profiles/dev/coder/profile.json",
-		Revision:     "r7",
-		Contents:     json.RawMessage("{\n  \"description\": \"a <b> & c\",\n  \"models\": [\"x\"]\n}"),
-		Effective:    map[string]json.RawMessage{"model": json.RawMessage(`"global:fast"`), "max_tool_rounds": json.RawMessage(`40`), "sandbox": json.RawMessage(`{"mode":"x"}`)},
-		SetBy:        map[string][]string{"model": {"profile"}, "max_tool_rounds": {"built-in"}, "sandbox.mode": {"global", "profile"}, "name": {"built-in", "workspace"}, "empty": {}},
-		OwnDir:       "/work/own/coder",
-		DataDir:      "/work/data/coder",
-		DataWritable: true,
-		DataAccess:   "writable in this run's sandbox",
-		SelfEdit:     "on",
-		Editable:     []string{"description", "models"},
-		Documents:    []sessionfs.ProfileDocument{{Path: "notes.md", Size: 3, Revision: "d3"}},
-		Toolsets:     []sessionfs.ProfileDocument{{Path: "dev/lean", Size: 9, Revision: "t1"}},
-	}
-}
-
-func TestProfileInfoConfigShape(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.actions.config = sampleProfileConfig()
-	want := "{}\n" + `{"revision":"r7","contents":{"description":"a <b> & c","models":["x"]},"documents":{"notes.md":"d3"},"models":{},"toolsets":{"dev/lean":"t1"},"self_edit":"on","editable":["description","models"]}`
-	for _, arguments := range []string{`{"section":"config"}`, `{"path":"self","section":"config"}`, `{"path":"demo/dev/coder","section":"config"}`, `{"path":"dev/coder","section":"config"}`} {
-		if out := f.call(t, arguments, tools.ExecutionContext{}); out != want {
-			t.Fatalf("%s =\n%s\nwant\n%s", arguments, out, want)
 		}
 	}
-	if f.actions.calls[0] != "config demo dev/coder" {
-		t.Fatalf("calls = %v", f.actions.calls)
-	}
-	// Plan mode reads it too, and the run's facts reach the port unchanged.
-	if out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{PlanMode: true}); out != want {
-		t.Fatalf("config in plan mode = %s", out)
+	if inspector.calls() != 0 || len(inspector.callerChecks()) != 0 {
+		t.Fatalf("a refused call was inspected %d times, its caller checked %d", inspector.calls(), len(inspector.callerChecks()))
 	}
 }
 
-func TestProfileInfoConfigWithoutAnOwnFolderHasNoInventories(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	config := sampleProfileConfig()
-	config.OwnDir, config.Documents, config.Toolsets, config.Editable = "", nil, nil, nil
-	f.actions.config = config
-	if out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{}); strings.Contains(out, "documents") || strings.Contains(out, "models\":{") || !strings.Contains(out, `"editable":[]`) {
-		t.Fatalf("config without an own folder = %s", out)
+// Every failed inspection answers its class, never the reason text, a path or a loader diagnostic.
+func TestProfileInfoAnswersEachInspectionFailure(t *testing.T) {
+	secret := "/host/secret/profiles/dev/coder.json: invalid character"
+	cases := []struct {
+		err    error
+		code   string
+		status tools.Status
+	}{
+		{&ProfileInspectionError{Class: ProfileInspectionInvalidAddress}, "invalid_profile_ref", tools.StatusInvalidInput},
+		{&ProfileInspectionError{Class: ProfileInspectionNoCaller}, "profile_caller_unknown", tools.StatusForbidden},
+		{&ProfileInspectionError{Class: ProfileInspectionChildDenied}, "profile_children_denied", tools.StatusForbidden},
+		{&ProfileInspectionError{Class: ProfileInspectionUnknown}, "unknown_profile", tools.StatusNotFound},
+		{&ProfileInspectionError{Class: ProfileInspectionTranscriptDenied}, "profile_denied", tools.StatusForbidden},
+		{&ProfileInspectionError{Class: ProfileInspectionPathsHidden}, "profile_paths_hidden", tools.StatusForbidden},
+		{&ProfileInspectionError{Class: ProfileInspectionUnavailable, Reason: secret}, "profile_unavailable", tools.StatusError},
+		{errors.New(secret), "profile_unavailable", tools.StatusError},
+		{&ProfileDeniedError{By: "session", Action: "read"}, "profile_denied", tools.StatusForbidden},
 	}
+	for _, c := range cases {
+		tool := newProfileInfoTestTool(t, profileInfoTestSettings(), &fakeProfileInspector{err: c.err})
+		v2, meta := profileV2(t, tool, `{"profile":"other/dev/reviewer"}`, tools.ExecutionContext{})
+		requireProfileError(t, c.code, v2, meta, c.code)
+		if meta.Status != c.status {
+			t.Errorf("%s: status %s, want %s", c.code, meta.Status, c.status)
+		}
+		requireNoText(t, c.code, v2, "/host", "invalid character", "other/dev/reviewer")
+		res, _ := tool.ExecuteResult(context.Background(), map[string]any{"profile": "other/dev/reviewer"}, tools.ExecutionContext{SessionKey: listCaller})
+		requireNoText(t, c.code+" v1", res.Msg+res.Body, "/host", "invalid character")
+	}
+	v2, meta := profileV2(t, newProfileInfoTestTool(t, profileInfoTestSettings(), nil), `{}`, tools.ExecutionContext{})
+	requireProfileError(t, "no inspector", v2, meta, "profile_unavailable")
 }
 
-func TestProfileInfoConfigReportsInventoryErrors(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	config := sampleProfileConfig()
-	config.Documents, config.DocumentsError, config.ModelsError, config.ToolsetsError = nil, "no read", "no models", "no toolsets"
-	f.actions.config = config
-	out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{})
-	for _, want := range []string{`"documents":{}`, `"documents_error":"no read"`, `"models_error":"no models"`, `"toolsets_error":"no toolsets"`} {
-		if !strings.Contains(out, want) {
-			t.Errorf("config misses %s:\n%s", want, out)
+// The caller's own profile shows the full body; another profile the restricted non-success
+// result, with no path; both are bounded by response_max_bytes.
+func TestProfileInfoRendersTheInspection(t *testing.T) {
+	own := ownProfileInspection()
+	tool := newProfileInfoTestTool(t, profileInfoTestSettings(), &fakeProfileInspector{inspection: own})
+	v2, meta := profileV2(t, tool, `{}`, tools.ExecutionContext{})
+	want := renderProfileInspection(own, 16384).Body
+	requireProfileOK(t, "own", v2, meta, want)
+	for _, part := range []string{"profile: \"dev/coder\"\n", "profile config path: \"/work/.jad/profiles/dev/coder.json\"\n", "config revision: ", "file revisions: ", "```json\n{\"description\":\"Codes\",\"limit\":1.50}\n```"} {
+		if !strings.Contains(v2, part) {
+			t.Fatalf("own body lacks %q:\n%s", part, v2)
 		}
 	}
-}
-
-func TestProfileInfoConfigShowsNoAbsolutePath(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.actions.config = sampleProfileConfig()
-	out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{})
-	if strings.Contains(out, "/work") || strings.Contains(out, "profile.json") || strings.Contains(out, "own_dir") {
-		t.Fatalf("config shows a path:\n%s", out)
+	tokens := int64(77)
+	foreign := ProfileInspection{Workspace: "main", Session: "other", Profile: "dev/reviewer", ContextTokens: &tokens}
+	tool = newProfileInfoTestTool(t, profileInfoTestSettings(), &fakeProfileInspector{inspection: foreign})
+	v2, meta = profileV2(t, tool, `{"profile":"other/dev/reviewer"}`, tools.ExecutionContext{})
+	requireProfileError(t, "foreign", v2, meta, profileDetailUnavailableCode)
+	if !strings.Contains(v2, "current input tokens: 77") {
+		t.Fatalf("foreign = %s", v2)
 	}
-}
-
-func TestProfileInfoEffectiveHasASparseFrom(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.actions.config = sampleProfileConfig()
-	want := "{}\n" + `{"settings":{"max_tool_rounds":40,"model":"global:fast","sandbox":{"mode":"x"}},"from":{"model":"profile","name":["built-in","workspace"],"sandbox.mode":["global","profile"]},"data_writable":true,"data_access":"writable in this run's sandbox"}`
-	if out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{}); out != want {
-		t.Fatalf("effective =\n%s\nwant\n%s", out, want)
-	}
-	config := sampleProfileConfig()
-	config.Effective, config.SetBy, config.DataAccess = nil, nil, ""
-	f.actions.config = config
-	if out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{}); out != "{}\n"+`{"settings":{},"from":{},"data_writable":true}` {
-		t.Fatalf("empty effective = %s", out)
-	}
-}
-
-func TestProfileInfoConfigFailureIsReported(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.actions.failErr = os.ErrPermission
-	for _, section := range []string{"config", "effective"} {
-		if out := f.call(t, `{"section":"`+section+`"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_config_failed") {
-			t.Fatalf("%s failure = %s", section, out)
-		}
-	}
-	if out := f.call(t, `{"section":"history"}`, tools.ExecutionContext{}); !strings.Contains(out, "profile_history_failed") {
-		t.Fatalf("history failure = %s", out)
-	}
-}
-
-func TestProfileInfoTooLargeIsRefusedNotCut(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	config := sampleProfileConfig()
-	config.Contents = json.RawMessage(`{"instructions":"` + strings.Repeat("x", 3000) + `"}`)
-	f.actions.config = config
-	full := f.call(t, `{"section":"config"}`, tools.ExecutionContext{})
-	fullBody := strings.TrimPrefix(full, "{}\n")
-	if !strings.Contains(fullBody, strings.Repeat("x", 3000)) {
-		t.Fatalf("the config is cut: %d bytes", len(fullBody))
-	}
-	exact := profileInfoTestSettings()
-	exact.ResponseMaxBytes = int64(len(fullBody))
-	f.tool = f.build(t, exact)
-	if out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{}); out != full {
-		t.Fatalf("a result of exactly response_max_bytes was refused: %.200s", out)
-	}
-	exact.ResponseMaxBytes = int64(len(fullBody)) - 1
-	f.tool = f.build(t, exact)
-	out := f.call(t, `{"section":"config"}`, tools.ExecutionContext{})
-	for _, want := range []string{`"error":"too_large"`, `"bytes":` + strconv.Itoa(len(fullBody)), `"max_bytes":` + strconv.Itoa(len(fullBody)-1)} {
-		if !strings.Contains(out, want) {
-			t.Errorf("too_large misses %q:\n%s", want, out)
-		}
-	}
-	if strings.Contains(out, "xxxx") || strings.Contains(out, "/work") {
-		t.Fatalf("too_large carries content or host path:\n%s", out)
-	}
-	if out := f.call(t, `{"section":"effective"}`, tools.ExecutionContext{}); strings.Contains(out, "too_large") {
-		t.Fatalf("a small effective is refused: %s", out)
-	}
-}
-
-func TestProfileInfoTooLargePageSaysToLowerTheLimit(t *testing.T) {
+	requireNoText(t, "foreign", v2, "/state", "/work", "```")
 	settings := profileInfoTestSettings()
-	settings.ResponseMaxBytes = 100
-	f := newProfileInfoFixture(t, settings)
-	if out := f.call(t, `{"path":"session"}`, tools.ExecutionContext{}); !strings.Contains(out, "too_large") || !strings.Contains(out, "lower limit") {
-		t.Fatalf("too_large page = %s", out)
+	settings.ResponseMaxBytes = int64(len(want)) - 1
+	tool = newProfileInfoTestTool(t, settings, &fakeProfileInspector{inspection: own})
+	v2, meta = profileV2(t, tool, `{}`, tools.ExecutionContext{})
+	head := requireProfileError(t, "too_large", v2, meta, "too_large")
+	if head["bytes"] != float64(len(want)) {
+		t.Fatalf("too_large head = %v", head)
 	}
+	requireNoText(t, "too_large", v2, "/state", "Codes")
 }
 
-func historyEntries() []sessionfs.ProfileHistoryEntry {
-	return []sessionfs.ProfileHistoryEntry{
-		{ID: "000003-cccccccccccc", Time: "2026-07-03T00:00:00Z", Action: "revert", RevertedTo: "000001-aaaaaaaaaaaa", ChangedKeys: []string{"description"}},
-		{ID: "000002-bbbbbbbbbbbb", Time: "2026-07-02T00:00:00Z", Action: "edit", ChangedKeys: []string{"settings.max_tool_rounds"},
-			Documents: []sessionfs.ProfileDocumentRecord{{Path: "notes.md", Change: "update"}}, Models: []sessionfs.ProfileDocumentRecord{{Path: "dev/m"}}, Toolsets: []sessionfs.ProfileDocumentRecord{{Path: "dev/lean"}}},
-		{ID: "000001-aaaaaaaaaaaa", Time: "2026-07-01T00:00:00Z", Action: "edit", Documents: []sessionfs.ProfileDocumentRecord{{Path: "a/b.md"}}},
-	}
-}
-
-func TestProfileInfoHistoryPagesWithACursor(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	f.actions.entries = historyEntries()
-	first := f.page(t, `{"section":"history","limit":2}`, tools.ExecutionContext{})
-	if len(first.Items) != 2 || first.Cursor == "" {
-		t.Fatalf("first page = %+v", first)
-	}
-	if item := first.Items[0]; item.ID != "000003-cccccccccccc" || item.At != "2026-07-03T00:00:00Z" || item.Action != "revert" || item.Revert != "000001-aaaaaaaaaaaa" || strings.Join(item.Changed, ",") != "description" {
-		t.Fatalf("first item = %+v", item)
-	}
-	if got := strings.Join(first.Items[1].Changed, ","); got != "settings.max_tool_rounds,documents/notes.md,models/dev/m,toolsets/dev/lean" {
-		t.Fatalf("changed = %s", got)
-	}
-	second := f.page(t, `{"cursor":"`+first.Cursor+`","limit":2}`, tools.ExecutionContext{})
-	if len(second.Items) != 1 || second.Items[0].ID != "000001-aaaaaaaaaaaa" || second.Cursor != "" || strings.Join(second.Items[0].Changed, ",") != "documents/a/b.md" {
-		t.Fatalf("second page = %+v", second)
-	}
-	if got := strings.Join(f.actions.calls, "|"); got != "history demo dev/coder 2 |history demo dev/coder 2 000002-bbbbbbbbbbbb" {
-		t.Fatalf("port calls = %s", got)
-	}
-}
-
-func TestProfileInfoHistoryLimitIsCappedAndEmptyIsAnEmptyList(t *testing.T) {
+// The transcript guard is the caller's read path rules bound to its execution: it denies a
+// transcript under a denied folder and admits another.
+func TestProfileInfoTranscriptGuardIsTheCallersReadPolicy(t *testing.T) {
+	dir := t.TempDir()
+	denied, admitted := filepath.Join(dir, "denied", "messages.jsonl"), filepath.Join(dir, "open", "messages.jsonl")
 	settings := profileInfoTestSettings()
-	settings.MaxEntries = 1
-	f := newProfileInfoFixture(t, settings)
-	if out := f.call(t, `{"section":"history"}`, tools.ExecutionContext{}); out != "{}\n"+`{"items":[]}` {
-		t.Fatalf("empty history = %s", out)
-	}
-	f.actions.entries = historyEntries()
-	f.actions.calls = nil
-	if page := f.page(t, `{"section":"history","limit":9}`, tools.ExecutionContext{}); len(page.Items) != 1 || page.Cursor == "" || f.actions.calls[0] != "history demo dev/coder 1 " {
-		t.Fatalf("capped history = %+v, calls %v", page, f.actions.calls)
-	}
-	f.actions.entries = []sessionfs.ProfileHistoryEntry{{ID: "000001-aaaaaaaaaaaa", Time: "t", Action: "edit"}}
-	if out := f.call(t, `{"section":"history"}`, tools.ExecutionContext{}); !strings.Contains(out, `"changed":[]`) {
-		t.Fatalf("an entry without changes = %s", out)
+	settings.Policy = sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{{Action: "deny", Path: filepath.Dir(denied)}}}
+	var judged []bool
+	inspector := &fakeProfileInspector{inspection: ownProfileInspection(), judge: func(request ProfileInspectionRequest) {
+		judged = append(judged, request.TranscriptDenied(denied), request.TranscriptDenied(admitted))
+	}}
+	profileV2(t, newProfileInfoTestTool(t, settings, inspector), `{}`, tools.ExecutionContext{})
+	if len(judged) != 2 || !judged[0] || judged[1] {
+		t.Fatalf("guard = %v", judged)
 	}
 }
 
 func TestProfileInfoSchemaValidates(t *testing.T) {
-	f := newProfileInfoFixture(t, profileInfoTestSettings())
-	valid := []string{`{}`, `{"path":"self"}`, `{"path":"session","filters":["a"],"limit":2}`, `{"section":"history","limit":1}`, `{"cursor":"abc"}`, `{"path":"agent:x","section":"effective"}`}
-	invalid := []string{`{"path":""}`, `{"section":"all"}`, `{"limit":0}`, `{"cursor":""}`, `{"action":"info"}`, `{"filters":"a"}`}
-	for _, arguments := range valid {
-		if issues, err := f.tool.Validator.Validate([]byte(arguments)); err != nil || len(issues) != 0 {
-			t.Errorf("%s refused: %v %v", arguments, issues, err)
+	tool := newProfileInfoTestTool(t, profileInfoTestSettings(), nil)
+	for _, valid := range []string{`{}`, `{"profile":""}`, `{"profile":"dev/coder"}`} {
+		if issues, err := tool.Validator.Validate([]byte(valid)); err != nil || len(issues) != 0 {
+			t.Errorf("%s: %v %v", valid, issues, err)
 		}
 	}
-	for _, arguments := range invalid {
-		if issues, err := f.tool.Validator.Validate([]byte(arguments)); err == nil && len(issues) == 0 {
-			t.Errorf("%s accepted", arguments)
+	for _, invalid := range []string{`{"profile":1}`, `{"profile":null}`, `{"path":"x"}`} {
+		if issues, err := tool.Validator.Validate([]byte(invalid)); err != nil || len(issues) == 0 {
+			t.Errorf("%s validated", invalid)
 		}
-	}
-	if !f.tool.ReadOnly || f.tool.Definition.ID != "extension.profile_info" || f.tool.Definition.Source != "extension" || f.tool.Definition.Name != "profile_info" || string(f.tool.ExampleOperation) != `{}` {
-		t.Fatalf("tool = %+v", f.tool)
 	}
 }

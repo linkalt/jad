@@ -76,18 +76,18 @@ func TestWorkspaceSessionsHonourTheTargetsAccessAndListing(t *testing.T) {
 	}
 }
 
-// profile_info over the real source: local:<workspace> lists the reachable profiles of another
-// listed workspace by canonical path, a workspace that admits no one lists nothing, and an
-// unlisted workspace answers as one that does not exist.
-func TestProfileInfoListsAnotherWorkspace(t *testing.T) {
-	run := func(w *messageWorkspaces, path string) string {
+// profile_info over the real source: a profile of another listed workspace is its restricted
+// summary under its canonical identity; a session or workspace form is no profile address; and a
+// profile of an unlisted workspace answers as one that does not exist.
+func TestProfileInfoReadsAProfileOfAnotherWorkspace(t *testing.T) {
+	run := func(w *messageWorkspaces, profile string) string {
 		t.Helper()
 		m := w.messenger()
-		info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20}, m, m, nil, nil, nil, nil)
+		info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20}, m, m, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := info.ExecuteResult(context.Background(), map[string]any{"path": path}, tools.ExecutionContext{CallID: "c1", SessionKey: ownerA})
+		res, err := info.ExecuteResult(context.Background(), map[string]any{"profile": profile}, tools.ExecutionContext{CallID: "c1", SessionKey: ownerA})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,25 +98,20 @@ func TestProfileInfoListsAnotherWorkspace(t *testing.T) {
 		return out
 	}
 	open := startMessageWorkspaces(t, messageWorkspaceOptions{})
-	out := run(open, "local:b")
-	for _, want := range []string{"local:b/s1/dev/base", "local:b/s1/review/reviewer", "local:b/only-b/dev/base"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("workspace listing lacks %s:\n%s", want, out)
+	for _, address := range []string{"b/s1/review/reviewer", "local:b/s1/review/reviewer"} {
+		out := run(open, address)
+		if !strings.Contains(out, `"error":"profile_detail_unavailable"`) || !strings.Contains(out, "profile: \"review/reviewer\"\nsession: \"s1\"\nworkspace: \"b\"\n") || strings.Contains(out, open.b) {
+			t.Errorf("%s:\n%s", address, out)
 		}
 	}
-	if single := run(open, "local:b/only-b"); strings.Contains(single, "local:b/s1/") || !strings.Contains(single, "local:b/only-b/review/reviewer") {
-		t.Errorf("session listing:\n%s", single)
-	}
-	if summary := run(open, "b/s1/review/reviewer"); !strings.Contains(summary, `"path":"local:b/s1/review/reviewer"`) {
-		t.Errorf("summary of a profile of b:\n%s", summary)
-	}
-	closed := startMessageWorkspaces(t, messageWorkspaceOptions{bWorkspace: `{"access":"workspace"}`})
-	if out := run(closed, "local:b"); strings.Contains(out, "local:b/") {
-		t.Errorf("a workspace that admits no one lists:\n%s", out)
+	for _, listing := range []string{"local:b", "local:b/s1", "session"} {
+		if out := run(open, listing); !strings.Contains(out, `"error":"invalid_profile_ref"`) {
+			t.Errorf("%s is no profile address:\n%s", listing, out)
+		}
 	}
 	unlisted := startMessageWorkspaces(t, messageWorkspaceOptions{unlistedB: true})
-	refused, missing := run(unlisted, "local:b"), run(unlisted, "local:zz")
-	if !strings.Contains(refused, "no_such_workspace") || !strings.Contains(missing, "no_such_workspace") {
+	refused, missing := run(unlisted, "b/s1/review/reviewer"), run(unlisted, "zz/s1/review/reviewer")
+	if !strings.Contains(refused, `"error":"unknown_profile"`) || refused != missing {
 		t.Errorf("unlisted: %s\nmissing: %s", refused, missing)
 	}
 }

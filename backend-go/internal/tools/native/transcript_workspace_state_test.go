@@ -194,18 +194,13 @@ func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
 		t.Fatalf("transcripts listing = %s", out)
 	}
 
-	actions := &profileInfoActions{fakeProfileActions: &fakeProfileActions{}}
-	info, err := NewProfileInfoTool(profileInfoTestSettings(), uniqueProfiles{f.list.profiles}, actions, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out := callTranscripts(t, info, `{"path":"dev/reviewer"}`, f.execution); strings.Contains(out, "profile_denied") || !strings.Contains(out, "local:main/demo/dev/reviewer") {
-		t.Fatalf("profile_info summary = %s", out)
-	}
-	infoFixture := &profileInfoFixture{list: &listFixture{dir: f.list.dir, profiles: f.list.profiles, settings: f.list.settings}, actions: actions, tool: info}
-	if page := infoFixture.page(t, `{"path":"session"}`, f.execution); len(page.Items) != 2 || page.Hidden != 0 {
-		t.Fatalf("profile_info listing = %+v", page)
-	}
+	// profile_info judges the target's transcript by the same read rules, bound to the run.
+	var guarded []bool
+	inspector := &fakeProfileInspector{inspection: ProfileInspection{Workspace: "main", Session: "demo", Profile: "dev/reviewer"}, judge: func(request ProfileInspectionRequest) {
+		guarded = append(guarded, request.TranscriptDenied(f.reviewer()))
+	}}
+	info := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
+	callTranscripts(t, info, `{"profile":"dev/reviewer"}`, f.execution)
 
 	act := &fakeProfileActions{}
 	port, err := NewProfileActionTool(profileActionTestSettings(), uniqueProfiles{f.list.profiles}, act)
@@ -224,8 +219,9 @@ func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
 	if out := callTranscripts(t, listing, `{"path":"dev/coder"}`, execution); strings.Contains(out, "sub_00000001") || !strings.Contains(out, "hidden") {
 		t.Fatalf("transcripts listing with a hidden run = %s", out)
 	}
-	if page := infoFixture.page(t, `{"path":"session"}`, execution); len(page.Items) != 1 || page.Hidden != 1 {
-		t.Fatalf("profile_info listing with a hidden transcript = %+v", page)
+	callTranscripts(t, info, `{"profile":"dev/reviewer"}`, execution)
+	if len(guarded) != 2 || guarded[0] || !guarded[1] {
+		t.Fatalf("profile_info transcript guard = %v, want open then hidden", guarded)
 	}
 	if out := callTranscripts(t, port, `{"action":"compact","path":"dev/reviewer"}`, execution); !strings.Contains(out, "profile_denied") {
 		t.Fatalf("profile_action on a hidden transcript = %s", out)
