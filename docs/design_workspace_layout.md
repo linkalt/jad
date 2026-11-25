@@ -394,42 +394,52 @@ example `"toolset": ["coding/full", "coding/profiles"]`. The sample enables `loa
 all three extension tools with default settings and puts the three names in
 `tools.native.load_tool.lazy`. Include the three `sample/tools/extension/profile_*.json`
 manifests in `tool_definition_paths`. `load_tool` is provider-visible; its directory lists the
-three tools, `filter` describes their full definitions, and `items` executes them (see
+three tools, `filter` lists the matching ones, `name` describes their full definitions, and `items` executes them (see
 *`load_tool` calls*). The three full schemas are absent from the initial eager tools array. Existing samples
 without `load_tool` remain unchanged; this does not decide their eager/lazy presentation.
 Enable only the tools actually needed; do not blindly allow edit to preserve an old grant.
 
-**`load_tool` calls (T-085).** Discovery and execution are two calls. `{}` or `{"filter":[]}`
-lists the lazy tools the model may use. `{"filter":["*lookup*"]}` describes (name, id,
-description, `inputSchema`) the visible tools that every pattern matches, and runs nothing, even
-for an exact name. Patterns are trimmed; each must match the tool's name or its whole
-description, case-insensitively, as a substring or, with `*` or `?`, as a glob of the whole
-field. A filter that matches nothing is a successful empty result. Execution is
-`{"items":[{"run":"lookup","argument":{"key":"a"}}]}`: each item is one exact tool name (or
-`mcp:<server>:<tool>`, never a pattern) with its own input object, `{}` when `argument` is
-omitted; repeats are allowed. Results come back in the order sent, each under a `== n name`
-heading, a batch of one included. Items may overlap: neither running them one at a time nor
-together is promised, and the item order fixes only the order of results. One item's failure
-does not stop the rest. When one operation depends on another, wait for its result before
-sending the next call. A filter that matches, or items that list, more than
+**`load_tool` calls (T-085, T-087).** Discovery and execution are separate calls, and one call
+uses one of `filter`, `name` or `items`. `{}` or `{"filter":[]}` lists the lazy tools the model
+may use (name and one-line summary). `{"filter":["*lookup*"]}` lists, in the same form, only the
+visible tools that every pattern matches; it gives no definitions and is not capped. Each
+pattern is trimmed and must match the tool's name or its whole description, case-insensitively,
+as a substring or, with `*` or `?`, as a glob of the whole field. `{"name":["lookup*"]}`
+describes (name, id, description, `inputSchema`) the visible tools that any pattern matches and
+runs nothing. Each pattern is trimmed and matched case-insensitively against the tool's name
+and, for an MCP tool, its id (`mcp:<server>:<tool>`) and the id without `mcp:`
+(`<server>:<tool>`); with `*` or `?` it is a glob of the whole field, otherwise an exact name.
+Definitions come ordered by name. A filter or name that matches nothing is a successful empty
+result. Execution is `{"items":[{"run":"lookup","argument":{"key":"a"}}]}`: each item is one
+exact tool name (or `mcp:<server>:<tool>`, never a pattern) with its own input object, `{}` when
+`argument` is omitted; repeats are allowed. Results come back in the order sent, each under a
+`== n name` heading, a batch of one included. Items may overlap: neither running them one at a
+time nor together is promised, and the item order fixes only the order of results. One item's
+failure does not stop the rest. When one operation depends on another, wait for its result
+before sending the next call. A `name` call that matches, or `items` that list, more than
 `tools.native.load_tool.lazy_load_max` (default 16) is refused whole: nothing is described or
 run. A batch does not change which tools exist or are visible.
 
-*Migration.* The model-facing declaration holds only `filter` and `items`. The backend still
-runs forms it no longer declares: `run` outside `items` as one tool name with an optional input
-object under `argument` or its older name `arguments` (the target's own output, no heading),
-`names` as the older describe selector, `runs` as the older name of `items`, and an `arguments`
-spelling inside an item. `load_tool` itself ignores unknown keys on the call and on an item
-(T-070) and does not pass them to the target. Keys inside `argument` are the target's input and
-follow the target's own rule: many tools ignore unknown ones, but not all (`profile_info`
-refuses them, T-084). Singular `name` selects nothing: the
-call lists. These are invalid, not ignored, and run nothing: top-level parallel arrays (`run` or
-`argument` as lists), `filter` or `names` beside `run` or `items`, `items` beside `run`,
-`argument` beside `arguments`, an item with both spellings, `items` and `runs` that differ (alike
-is one batch), and an `argument` without a tool. A configured copy of the `load_tool` definition
-must equal `sample/tools/native/load_tool.json` of the binary's version or the backend fails at
-startup; agent allow-lists need no migration. Deploying that file and restarting is the
-operator's step and is not part of the change.
+*Migration.* The model-facing declaration holds only `filter`, `name` and `items`. Callers
+written for T-085 that read definitions from `filter` must now send `name` (for example
+`{"name":["lookup"]}`); `filter` returns the list only. The backend still runs forms it no
+longer declares: a scalar string `name`, `names` as the older describe selector (exact names,
+`mcp:<server>:<tool>`, `mcp:<server>:*` or `*`), `run` outside `items` as one tool name with an
+optional input object under `argument` or its older name `arguments` (the target's own output,
+no heading), `runs` as the older name of `items`, and an `arguments` spelling inside an item.
+`load_tool` itself ignores unknown keys on the call and on an item (T-070) and does not pass
+them to the target. Keys inside `argument` are the target's input and follow the target's own
+rule: many tools ignore unknown ones, but not all (`profile_info` refuses them, T-084). These
+are invalid, not ignored, and run nothing: top-level parallel arrays (`run` or `argument` as
+lists), more than one of `filter`, `name`/`names` and `run`/`items`, `argument` beside
+`arguments`, an item with both spellings, `items` and `runs` that differ (alike is one batch),
+an empty or blank `name`, and an `argument` without a tool. A configured copy of the `load_tool` definition must equal
+`sample/tools/native/load_tool.json` of the binary's version or the backend fails at startup.
+The T-085 copy of that file is therefore refused by this build: a profile's own copy (for
+example `tools_definition/native/load_tool.json`) must be replaced with the new sample file when
+that build is deployed and the backend restarted; agent allow-lists need no migration. Replacing
+the file and restarting is the operator's step and is not part of the change; no live copy was
+touched.
 
 **Migration.** `tools.native.profile` is refused with the replacement settings placement.
 Move inspection settings to info, compact/reset reach switches separately to action, and
