@@ -408,8 +408,10 @@ field. A filter that matches nothing is a successful empty result. Execution is
 `{"items":[{"run":"lookup","argument":{"key":"a"}}]}`: each item is one exact tool name (or
 `mcp:<server>:<tool>`, never a pattern) with its own input object, `{}` when `argument` is
 omitted; repeats are allowed. Results come back in the order sent, each under a `== n name`
-heading, a batch of one included; read-only items may run together and others in order, and
-one item's failure does not stop the rest. A filter that matches, or items that list, more than
+heading, a batch of one included. Items may overlap: neither running them one at a time nor
+together is promised, and the item order fixes only the order of results. One item's failure
+does not stop the rest. When one operation depends on another, wait for its result before
+sending the next call. A filter that matches, or items that list, more than
 `tools.native.load_tool.lazy_load_max` (default 16) is refused whole: nothing is described or
 run. A batch does not change which tools exist or are visible.
 

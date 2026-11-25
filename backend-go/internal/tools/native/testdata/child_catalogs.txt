@@ -1,96 +1,96 @@
 == agent=nester choice="" depth=0
-fingerprint=e8c2f8eb1e7a4e0e27a38061dabd6b12f1a9d78aa7fe954444baaaf5ba5da309 repeat_same_fingerprint=true
+fingerprint=c3602c6af98775c57c0963c77344f5c3c77cb3b39bb4cd8d18954e55e4706fdc repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=8e1c7799b5e5
+routes=73c75234f411
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="" depth=2
-fingerprint=e8c2f8eb1e7a4e0e27a38061dabd6b12f1a9d78aa7fe954444baaaf5ba5da309 repeat_same_fingerprint=true
+fingerprint=c3602c6af98775c57c0963c77344f5c3c77cb3b39bb4cd8d18954e55e4706fdc repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=493a61a31eed
+routes=36694c36fe4e
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="reader" depth=0
-fingerprint=d06b6bd41f9252aa191f377482053528cd539bc4261b41cb2a7da2d2d6355e4e repeat_same_fingerprint=true
+fingerprint=0d3e0cad7a7142bcde79ee4a96c4a7babb8bc69af8e5c7eae9d72f3ed742685c repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=08d211816b50
+routes=8e5b91d1b31e
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="reader" depth=2
-fingerprint=d06b6bd41f9252aa191f377482053528cd539bc4261b41cb2a7da2d2d6355e4e repeat_same_fingerprint=true
+fingerprint=0d3e0cad7a7142bcde79ee4a96c4a7babb8bc69af8e5c7eae9d72f3ed742685c repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=3c0015341271
+routes=1c8c469581ab
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="online" depth=0
-fingerprint=4ed731cb0509ea276ed85d167b106e81fc8c244028ab7f1dfa693c07e238e9f7 repeat_same_fingerprint=true
+fingerprint=d2d39bda354f075f98008c2e89d17a6b04f8f1bca85f32095b5a380b7a04af26 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=93eb21862ec4
+routes=20afddf3df39
   read 39514eb40055 "read."
   exec b2a7947073bb "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: <workspace>, <repository git directory>, $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. In plan mode, writable: nothing. Network: on. Do not try to get around the sandbox; say what access a task needs instead."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="online" depth=2
-fingerprint=4ed731cb0509ea276ed85d167b106e81fc8c244028ab7f1dfa693c07e238e9f7 repeat_same_fingerprint=true
+fingerprint=d2d39bda354f075f98008c2e89d17a6b04f8f1bca85f32095b5a380b7a04af26 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=fd3e1090eb89
+routes=5640b80a892a
   read 39514eb40055 "read."
   exec b2a7947073bb "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: <workspace>, <repository git directory>, $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. In plan mode, writable: nothing. Network: on. Do not try to get around the sandbox; say what access a task needs instead."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="isolate" depth=0
-fingerprint=94b6212d4ee6505bcef7a3e88f7c05ec4b00f988e09b2193d3d5c5f3f5b4c11d repeat_same_fingerprint=true
+fingerprint=2cd0b3c4275ef30edd7645dfc3164758925707ff1364f2663dd300bfb3a8a4db repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=451884b5785c
+routes=cf78b17d2336
   read 39514eb40055 "read."
   exec 0fae91b7f394 "exec. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="isolate" depth=2
-fingerprint=94b6212d4ee6505bcef7a3e88f7c05ec4b00f988e09b2193d3d5c5f3f5b4c11d repeat_same_fingerprint=true
+fingerprint=2cd0b3c4275ef30edd7645dfc3164758925707ff1364f2663dd300bfb3a8a4db repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=8dd6ebb97549
+routes=608fb6dfab02
   read 39514eb40055 "read."
   exec 0fae91b7f394 "exec. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="in-place" depth=0
-fingerprint=e8c2f8eb1e7a4e0e27a38061dabd6b12f1a9d78aa7fe954444baaaf5ba5da309 repeat_same_fingerprint=true
+fingerprint=c3602c6af98775c57c0963c77344f5c3c77cb3b39bb4cd8d18954e55e4706fdc repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=8e1c7799b5e5
+routes=73c75234f411
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=nester choice="in-place" depth=2
-fingerprint=e8c2f8eb1e7a4e0e27a38061dabd6b12f1a9d78aa7fe954444baaaf5ba5da309 repeat_same_fingerprint=true
+fingerprint=c3602c6af98775c57c0963c77344f5c3c77cb3b39bb4cd8d18954e55e4706fdc repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=493a61a31eed
+routes=36694c36fe4e
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=reader choice="" depth=0
@@ -339,107 +339,107 @@ routes=c04289a2270f
   profile_message 9e8373cb7dad "profile_message."
   mcp_zvec_search_0123456789 09f8623a867e "search"
 == agent=plain choice="" depth=0
-fingerprint=de0c45555369538ae00ae3fa20aba5e5aec630fee0df64f73c1039901d220503 repeat_same_fingerprint=true
+fingerprint=5e5a3a3e42cf90612055f6511ecdb239cb6977ded9244bb19fdced085ea75e50 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=dcb47c7f2e8a
+routes=bc2155b1b6be
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   profile_message 9e8373cb7dad "profile_message."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="" depth=2
-fingerprint=de0c45555369538ae00ae3fa20aba5e5aec630fee0df64f73c1039901d220503 repeat_same_fingerprint=true
+fingerprint=5e5a3a3e42cf90612055f6511ecdb239cb6977ded9244bb19fdced085ea75e50 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=4c32eaa636e1
+routes=0eaf0f6cd112
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   profile_message 9e8373cb7dad "profile_message."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="reader" depth=0
-fingerprint=88a0744f2a9a53eeecc9c790ed0c1a4fe2efd41338e696f47521beea786f2b80 repeat_same_fingerprint=true
+fingerprint=91d1962093abd8554a3fb0e3218a3493e8d2997cc4b47f5dfec4a99f6adb48a6 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=666455f13c62
+routes=324d47545dda
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
   profile_message 9e8373cb7dad "profile_message."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="reader" depth=2
-fingerprint=88a0744f2a9a53eeecc9c790ed0c1a4fe2efd41338e696f47521beea786f2b80 repeat_same_fingerprint=true
+fingerprint=91d1962093abd8554a3fb0e3218a3493e8d2997cc4b47f5dfec4a99f6adb48a6 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=10e48b4d29ff
+routes=1285143037bd
   read 39514eb40055 "read."
   exec 32fafb9eae43 "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. Network: off, so downloads, package installs and git fetch or push fail. Do not try to get around the sandbox; say what access a task needs instead."
   profile_message 9e8373cb7dad "profile_message."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="online" depth=0
-fingerprint=932ba11a9c118cb3093bcb7e713114e0816a93bc2322b19f555cae9d652d7b89 repeat_same_fingerprint=true
+fingerprint=6fcc72d02417369d666a6a1e2c92875ba1a0f37f033b9bdc3100fb500156d26a repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=7dce5129c171
+routes=7086f63d3ff9
   read 39514eb40055 "read."
   exec b2a7947073bb "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: <workspace>, <repository git directory>, $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. In plan mode, writable: nothing. Network: on. Do not try to get around the sandbox; say what access a task needs instead."
   profile_message 9e8373cb7dad "profile_message."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="online" depth=2
-fingerprint=932ba11a9c118cb3093bcb7e713114e0816a93bc2322b19f555cae9d652d7b89 repeat_same_fingerprint=true
+fingerprint=6fcc72d02417369d666a6a1e2c92875ba1a0f37f033b9bdc3100fb500156d26a repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=09ff94ec9d92
+routes=39bce1a3e263
   read 39514eb40055 "read."
   exec b2a7947073bb "exec. Sandbox: every call runs in a bubblewrap sandbox. Writable: <workspace>, <repository git directory>, $TMPDIR (this session's own temp folder); everything else is read-only, so a write elsewhere fails with \"Read-only file system\". The repository's git hooks and config and jad's own settings, catalogs and transcripts stay read-only, and other runs' worktrees are hidden. In plan mode, writable: nothing. Network: on. Do not try to get around the sandbox; say what access a task needs instead."
   profile_message 9e8373cb7dad "profile_message."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="isolate" depth=0
-fingerprint=b10691d4499d326aa08a75d3895650080376462ca0124978401c2af595ff74de repeat_same_fingerprint=true
+fingerprint=e6e137783417305245d48fef40482a50bc7edb52d0117edfe4ace6d966b9cf61 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=8b974ae01dc3
+routes=d63d14b08714
   read 39514eb40055 "read."
   exec 0fae91b7f394 "exec. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
   profile_message 9e8373cb7dad "profile_message."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="isolate" depth=2
-fingerprint=b10691d4499d326aa08a75d3895650080376462ca0124978401c2af595ff74de repeat_same_fingerprint=true
+fingerprint=e6e137783417305245d48fef40482a50bc7edb52d0117edfe4ace6d966b9cf61 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=528622964032
+routes=8d85872cae47
   read 39514eb40055 "read."
   exec 0fae91b7f394 "exec. Git: this run works in a git worktree of its own on a detached HEAD. Commit as you like: what is committed or left in the worktree comes back as one branch when the run ends. Branches, tags and stashes are not taken back (in a sandbox they fail, as the repository's refs are read-only), and new git objects go to the run's own folder (GIT_OBJECT_DIRECTORY)."
   profile_message 9e8373cb7dad "profile_message."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="in-place" depth=0
-fingerprint=de0c45555369538ae00ae3fa20aba5e5aec630fee0df64f73c1039901d220503 repeat_same_fingerprint=true
+fingerprint=5e5a3a3e42cf90612055f6511ecdb239cb6977ded9244bb19fdced085ea75e50 repeat_same_fingerprint=true
 repeat_same_catalog=true
-routes=dcb47c7f2e8a
+routes=bc2155b1b6be
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   profile_message 9e8373cb7dad "profile_message."
   subagent 2d9af047e800 "Hand a task to an agent with its own fresh context and get back only its final answer. Agents only read unless marked [can change files]. Use it for searches or reading that would fill your context. A result with run is running; collect with async wait. Worktree changes come back as a branch; review (git diff), merge or drop. resume continues a finished run of this session as a new run. [can change files; runs to its end] is never handed off. [can change files; may run in the background] is handed off, keeps editing after your turn and cannot ask the user: leave its paths alone until it ends.\nAgents:\n- nester [can change files; runs to its end]\n- reader\n- boxed [can change files; runs to its end]\n- isolated [can change files in a git worktree of its own; its changes come back as a branch]\n- finder [can change files; runs to its end]\n- plain [can change files; runs to its end] Sandboxes for sandbox: reader (Reader: writes nothing but scratch); online; isolate; in-place."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"
 == agent=plain choice="in-place" depth=2
-fingerprint=de0c45555369538ae00ae3fa20aba5e5aec630fee0df64f73c1039901d220503 repeat_same_fingerprint=true
+fingerprint=5e5a3a3e42cf90612055f6511ecdb239cb6977ded9244bb19fdced085ea75e50 repeat_same_fingerprint=true
 repeat_same_catalog=true same_as_depth0=false
-routes=4c32eaa636e1
+routes=0eaf0f6cd112
   read 39514eb40055 "read."
   exec 6972ae577743 "exec."
   profile_message 9e8373cb7dad "profile_message."
-  load_tool aacca09d14cd "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+  load_tool e284f6977a11 "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to 16 matching tools with their inputSchema. items runs up to 16 of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
   mcp_srv_look_0123456789 a1fdfa029a0b "look"
   mcp_srv_slow_0123456789 2ada10b8e8be "slow"

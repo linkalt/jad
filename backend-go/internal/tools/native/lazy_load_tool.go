@@ -147,7 +147,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 	}, nil
 }
 
-const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. items runs up to {{lazy_load_max}} of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
+const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. items runs up to {{lazy_load_max}} of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
 
 // loadToolDelegateRuns is Tool.DelegateRuns of load_tool: the targets of a call that
 // parseLoadToolCall reads as a batch (an items or old runs batch of any length), in the order
