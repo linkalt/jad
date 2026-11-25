@@ -124,11 +124,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 			matches := visibleMatches(set.Match(patterns), execution.Dispatcher)
 			count := matchCount(matches)
 			if count > loadMax {
-				res := tools.ExecutionErrorResult("", tools.StatusError, "batch_too_large",
-					fmt.Sprintf("matched %d lazy tools, the limit is %d (tools.lazy_load_max)", count, loadMax),
-					tools.Information{Key: "limit", Value: loadMax},
-					tools.Information{Key: "matched", Value: count})
-				res.Msg = fmt.Sprintf("matched %d, limit %d", count, loadMax)
+				res := batchTooLargeResult(count, loadMax)
 				return refuseLoadTool(execution, res)
 			}
 			return renderLoadToolResult(execution, loadToolTextResult(describeLazyTools(patterns, matches)))
@@ -399,16 +395,22 @@ func describeLazyTools(patterns []string, matches [][]tools.LazyEntry) string {
 				continue
 			}
 			shown[definition.ID] = true
-			schema := string(definition.InputSchema)
-			var compact bytes.Buffer
-			if json.Compact(&compact, definition.InputSchema) == nil {
-				schema = compact.String()
-			}
-			blocks = append(blocks, "name: "+definition.Name+"\nid: "+definition.ID+"\ndescription: "+definition.Description+"\ninputSchema: "+schema)
+			blocks = append(blocks, describeLazyDefinition(definition))
 		}
 		sections = append(sections, strings.Join(blocks, "\n\n"))
 	}
 	return strings.Join(sections, "\n\n")
+}
+
+// describeLazyDefinition is the block that describes one lazy tool: name, id, full description and
+// the compact inputSchema.
+func describeLazyDefinition(definition tools.Definition) string {
+	schema := string(definition.InputSchema)
+	var compact bytes.Buffer
+	if json.Compact(&compact, definition.InputSchema) == nil {
+		schema = compact.String()
+	}
+	return "name: " + definition.Name + "\nid: " + definition.ID + "\ndescription: " + definition.Description + "\ninputSchema: " + schema
 }
 
 // noLazyToolLine is the line for a pattern or name that selects no lazy tool of the profile.
@@ -417,4 +419,14 @@ func noLazyToolLine(pattern string) string {
 		return fmt.Sprintf("no lazy tool matches %s", pattern)
 	}
 	return fmt.Sprintf("%s: not a lazy tool of this profile. Call load_tool with no arguments to list them.", pattern)
+}
+
+// batchTooLargeResult refuses a call that selects more lazy tools than tools.lazy_load_max allows.
+func batchTooLargeResult(count, loadMax int) tools.Result {
+	res := tools.ExecutionErrorResult("", tools.StatusError, "batch_too_large",
+		fmt.Sprintf("matched %d lazy tools, the limit is %d (tools.lazy_load_max)", count, loadMax),
+		tools.Information{Key: "limit", Value: loadMax},
+		tools.Information{Key: "matched", Value: count})
+	res.Msg = fmt.Sprintf("matched %d, limit %d", count, loadMax)
+	return res
 }
