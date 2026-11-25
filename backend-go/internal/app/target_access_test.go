@@ -229,7 +229,7 @@ func TestTargetAccessComposesWithTheProfileMessagePolicy(t *testing.T) {
 func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	w := startMessageWorkspaces(t, messageWorkspaceOptions{bReviewer: reviewerWith(`,"access":"session"`)})
 	m := w.messenger()
-	_, transcriptsSettings, err := sessionfs.RemoteAPITranscriptSettings()
+	transcriptsSettings, err := sessionfs.RemoteAPITranscriptsSettings()
 	if err != nil {
 		t.Fatal(err)
 	}

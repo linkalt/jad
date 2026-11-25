@@ -235,7 +235,7 @@ func execTranscriptSettings() (sessionfs.ExtensionProfileTranscriptSettings, ses
 	if err != nil {
 		return one, sessionfs.NativeTranscriptsSettings{}, fmt.Errorf("transcript settings: %w", err)
 	}
-	_, many, err := sessionfs.RemoteAPITranscriptSettings()
+	many, err := sessionfs.RemoteAPITranscriptsSettings()
 	if err != nil {
 		return one, many, fmt.Errorf("transcript settings: %w", err)
 	}

@@ -101,3 +101,16 @@ func normalizeTranscriptsSection(raw json.RawMessage, section, settingPath strin
 	}
 	return settings, nil
 }
+
+// RemoteAPITranscriptsSettings are the settings of the transcripts tool the remote API runs
+// for a token: every profile the token's globs reach is listable, no other remote, and no file
+// path in a result.
+func RemoteAPITranscriptsSettings() (NativeTranscriptsSettings, error) {
+	// The defaults of an empty section, the same as an empty tools.extension.transcripts.
+	transcripts, err := normalizeTranscriptsSection(json.RawMessage("{}"), "tools.extension.transcripts", "remote api", NativePathPolicy{})
+	if err != nil {
+		return NativeTranscriptsSettings{}, err
+	}
+	transcripts.HidePaths = true
+	return *transcripts, nil
+}

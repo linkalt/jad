@@ -248,9 +248,8 @@ type SessionConfig struct {
 	NativeToolSmith          *NativeToolSmithSettings
 	NativeLoadTool           *NativeLoadToolSettings
 	NativeTurnSummary        *NativeTurnSummarySettings
-	// ExtensionTranscript and ExtensionTranscripts are tools.extension.transcript and
-	// tools.extension.transcripts: the transcript tools, which can be lazy through load_tool.
-	ExtensionTranscript  *NativeTranscriptSettings
+	// ExtensionTranscripts is tools.extension.transcripts: the transcript listing tool, which can
+	// be lazy through load_tool.
 	ExtensionTranscripts *NativeTranscriptsSettings
 	// ExtensionProfileTranscript is tools.extension.profile_transcript, the part-addressed
 	// profile transcript reader, which can be lazy through load_tool.

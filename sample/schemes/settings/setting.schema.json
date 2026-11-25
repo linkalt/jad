@@ -650,7 +650,7 @@
       }
     },
     "sandbox": {
-      "description": "Sandbox for the child processes of exec and tool_smith, of the hooks commands when tools lists hooks, of the session's stdio MCP servers with mcp (a run in a git worktree of its own starts its stdio MCP servers in that worktree, in the sandbox of the agent that uses them (this one, narrowed by the agent's own; agents with different sandboxes do not share servers); a streamable HTTP server is a remote endpoint and stays the session's) and of the lsp tool's language servers with lsp. A value is an inline object, the name of a sandbox template (<catalogs.sandbox>/<name>.json, sandbox.schema.json), or an object with template and keys that override the template's. Root defaults, session and profile may each set it: each one is expanded first (a name into the template), then they are merged like other settings (objects key by key, arrays replace), except the add_ lists, which add up across the layers; a layer that sets a list clears the add_ lists below it. null drops the layers below. A sub-agent may name its own (the agent key sandbox), narrowed by the session's. Off by default; while disabled every child starts as before. With backend bwrap (Linux, bubblewrap installed) a child sees only read.paths (default the whole file system, read-only), write.paths read-write (every write path is readable too), a fresh /dev and /proc, hide_paths covered, every namespace new (user, pid, ipc, uts, cgroup) and no network unless network is true. With backend command, command is put in front of the program and its arguments (for example a sandbox-exec or firejail call). An enabled sandbox whose program cannot be run is refused at load, so a session never runs without the sandbox it asked for. Paths and command parts may use {workspace} (the call's workspace root: the session cwd, or a writer sub-agent's worktree), {workspace_dir} (the workspace folder W that holds .jad; a worktree never moves it), {cwd} (the call's working directory), {git_common_dir} (the git directory shared by the workspace's repository and its worktrees), {tmp} (the call's own temp folder, which is also its TMPDIR: one per session, workspace and plan-mode form, under the system temp folder's jad-sandbox; a process that belongs to no call, such as a stdio MCP server, gets the system temp folder), {home} and {session_dir} (the session's state folder, where its transcripts are), {profile_state} (workspace layout only: the running profile's state folder W/.jad/state/<session>/<category>/<name>, readable or hideable but refused in write.paths and plan_write.paths), {profile_data} (workspace layout only: the running profile's data folder W/.jad/data/profiles/<category>/<name>, which names nothing in plan mode, for a sub-agent and in a profile_message run confined by a sandboxed caller); read paths also {system} (the platform's runtime folders: on Linux /usr /bin /sbin /lib /lib32 /lib64 /libx32 /etc). A path whose placeholder names nothing, or that does not exist, is left out. Fixed rules apply under bwrap and seatbelt whatever the paths say: the repository's git directory cannot be moved away, its hooks folder and config files are read-only, other runs' worktrees and other sessions' temp folders are hidden, a writable path inside another writable path is not bound on its own (so a symlink a call put in its place cannot redirect it), and jad's own configuration under a writable path stays read-only: the root setting, the session file, the catalogs (profiles, models, toolsets, MCP servers, remotes, sandbox templates), the agent folders and the state folder with every transcript; a writable path inside one of them is writable again, but the session's own state folder never is. The in-process tools that read files (code_context, read_image, lsp, transcript) see what a sandboxed child would: hidden paths, the temp folders, other runs' worktrees and, with read.paths, everything outside them are refused. jad's own git commands for sub-agent worktrees ignore the repository's hooks (except the commit hooks with commit_hooks) and fsmonitor. With backend seatbelt (macOS, Go backend only) jad writes a sandbox-exec profile from the same settings (not run on macOS by the tests). Under bwrap, a command killed by a signal reports exit code 128+signal. jad's own git checkpoints are not sandboxed. The descriptions of the covered tools say that their calls run in the sandbox, what is readable, writable and hidden and whether the network is on. jad check starts each distinct enabled sandbox once (the program true inside it) and reports one that does not start, for example bwrap on a host that forbids unprivileged user namespaces.",
+      "description": "Sandbox for the child processes of exec and tool_smith, of the hooks commands when tools lists hooks, of the session's stdio MCP servers with mcp (a run in a git worktree of its own starts its stdio MCP servers in that worktree, in the sandbox of the agent that uses them (this one, narrowed by the agent's own; agents with different sandboxes do not share servers); a streamable HTTP server is a remote endpoint and stays the session's) and of the lsp tool's language servers with lsp. A value is an inline object, the name of a sandbox template (<catalogs.sandbox>/<name>.json, sandbox.schema.json), or an object with template and keys that override the template's. Root defaults, session and profile may each set it: each one is expanded first (a name into the template), then they are merged like other settings (objects key by key, arrays replace), except the add_ lists, which add up across the layers; a layer that sets a list clears the add_ lists below it. null drops the layers below. A sub-agent may name its own (the agent key sandbox), narrowed by the session's. Off by default; while disabled every child starts as before. With backend bwrap (Linux, bubblewrap installed) a child sees only read.paths (default the whole file system, read-only), write.paths read-write (every write path is readable too), a fresh /dev and /proc, hide_paths covered, every namespace new (user, pid, ipc, uts, cgroup) and no network unless network is true. With backend command, command is put in front of the program and its arguments (for example a sandbox-exec or firejail call). An enabled sandbox whose program cannot be run is refused at load, so a session never runs without the sandbox it asked for. Paths and command parts may use {workspace} (the call's workspace root: the session cwd, or a writer sub-agent's worktree), {workspace_dir} (the workspace folder W that holds .jad; a worktree never moves it), {cwd} (the call's working directory), {git_common_dir} (the git directory shared by the workspace's repository and its worktrees), {tmp} (the call's own temp folder, which is also its TMPDIR: one per session, workspace and plan-mode form, under the system temp folder's jad-sandbox; a process that belongs to no call, such as a stdio MCP server, gets the system temp folder), {home} and {session_dir} (the session's state folder, where its transcripts are), {profile_state} (workspace layout only: the running profile's state folder W/.jad/state/<session>/<category>/<name>, readable or hideable but refused in write.paths and plan_write.paths), {profile_data} (workspace layout only: the running profile's data folder W/.jad/data/profiles/<category>/<name>, which names nothing in plan mode, for a sub-agent and in a profile_message run confined by a sandboxed caller); read paths also {system} (the platform's runtime folders: on Linux /usr /bin /sbin /lib /lib32 /lib64 /libx32 /etc). A path whose placeholder names nothing, or that does not exist, is left out. Fixed rules apply under bwrap and seatbelt whatever the paths say: the repository's git directory cannot be moved away, its hooks folder and config files are read-only, other runs' worktrees and other sessions' temp folders are hidden, a writable path inside another writable path is not bound on its own (so a symlink a call put in its place cannot redirect it), and jad's own configuration under a writable path stays read-only: the root setting, the session file, the catalogs (profiles, models, toolsets, MCP servers, remotes, sandbox templates), the agent folders and the state folder with every transcript; a writable path inside one of them is writable again, but the session's own state folder never is. The in-process tools that read files (code_context, read_image, lsp, profile_transcript) see what a sandboxed child would: hidden paths, the temp folders, other runs' worktrees and, with read.paths, everything outside them are refused. jad's own git commands for sub-agent worktrees ignore the repository's hooks (except the commit hooks with commit_hooks) and fsmonitor. With backend seatbelt (macOS, Go backend only) jad writes a sandbox-exec profile from the same settings (not run on macOS by the tests). Under bwrap, a command killed by a signal reports exit code 128+signal. jad's own git checkpoints are not sandboxed. The descriptions of the covered tools say that their calls run in the sandbox, what is readable, writable and hidden and whether the network is on. jad check starts each distinct enabled sandbox once (the program true inside it) and reports one that does not start, for example bwrap on a host that forbids unprivileged user namespaces.",
       "oneOf": [
         {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "description": "Name of a sandbox template, <catalogs.sandbox>/<name>.json; a sub-folder is not allowed."},
         {"type": "null", "description": "No sandbox: drops what the layers below set."},
@@ -685,7 +685,7 @@
           "type": "array",
           "default": [],
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_transcript|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"},
+          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcripts|profile_transcript|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"},
           "description": "Tools kept in plan mode although they can change something, as tools.allow entries: a native tool name, mcp:<server>:<tool> or mcp:<server>:*. tools.allow and tools.deny still apply to them."
         }
       },
@@ -1423,10 +1423,10 @@
               "properties": {
                 "lazy": {
                   "type": "array",
-                  "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs them in one call with items (a list of {run, argument}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (lsp, decide_systemone, web_search, transcript, transcripts) can be lazy: the names transcript and transcripts mean the extension form (tools.extension.transcript, tools.extension.transcripts), since the native tools of those names are never lazy; every other native tool (skill, subagent, task, exec, read_image, records, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
+                  "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs them in one call with items (a list of {run, argument}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (lsp, decide_systemone, web_search, transcripts, profile_transcript, profile_info, profile_action, profile_edit) can be lazy: the names transcripts and profile_transcript mean the extension form (tools.extension.transcripts, tools.extension.profile_transcript), since the native tools of those names are never lazy; the retired transcript tool is refused (use profile_transcript); every other native tool (skill, subagent, task, exec, read_image, records, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
                   "items": {
                     "type": "string",
-                    "pattern": "^(lsp|web_search|decide_systemone|transcript|transcripts|profile_transcript|profile_info|profile_action|profile_edit|mcp:[A-Za-z0-9_-]+:\\S+)$"
+                    "pattern": "^(lsp|web_search|decide_systemone|transcripts|profile_transcript|profile_info|profile_action|profile_edit|mcp:[A-Za-z0-9_-]+:\\S+)$"
                   },
                   "uniqueItems": true
                 },
@@ -1856,7 +1856,7 @@
         },
         "extension": {
           "type": "object",
-          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, transcript, transcripts, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
+          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, transcripts, profile_transcript, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
           "properties": {
             "lsp": {
               "type": "object",
@@ -2002,101 +2002,9 @@
               },
               "unevaluatedProperties": false
             },
-            "transcript": {
-              "type": "object",
-              "description": "Go backend only. Reads messages.jsonl transcripts as bounded text: the session's own, another profile's or session's, or a sub-agent run's. Read-only: the tool opens the file for reading and never repairs or writes it. It has no paths key; a path read follows session_files.paths. It can be lazy: list transcript in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours allow_children, allow_other_reasoning and allow_path, the target's access and the session's remote_keys (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcript in tool_definition_paths (sample/tools/extension/transcript.json).",
-              "properties": {
-                "response_max_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10485760,
-                  "default": 65536,
-                  "description": "Largest response; a longer one is cut and the result says so."
-                },
-                "preview_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65536,
-                  "default": 200,
-                  "description": "List mode: most bytes of a user or assistant text shown on its line; a longer text is cut in the middle."
-                },
-                "value_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65536,
-                  "default": 80,
-                  "description": "List mode: most bytes of each argument value of a tool call shown on its line; a longer value is cut in the middle, the keys stay whole."
-                },
-                "max_list_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 5000,
-                  "default": 100,
-                  "description": "List mode: most steps one call lists."
-                },
-                "max_detail_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10485760,
-                  "default": 16384,
-                  "description": "Detail mode: most bytes of a step one call returns; the rest is paged with a cursor."
-                },
-                "index_cache_entries": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 4096,
-                  "default": 32,
-                  "description": "How many transcripts' turn tables the server keeps between calls (16 bytes per turn), so a call parses only what was appended since the last one. A table is dropped when the file's first line or the bytes before its end change (compaction, reset). 0 parses the whole file every call."
-                },
-                "line_max_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 268435456,
-                  "default": 16777216,
-                  "description": "Longest transcript line the reader accepts; a longer line is skipped and reported."
-                },
-                "scan_max_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 4294967296,
-                  "default": 268435456,
-                  "description": "Most bytes one call scans."
-                },
-                "suggest_max": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 500,
-                  "default": 20,
-                  "description": "Most names a not-found error lists as the nearest valid profiles, sessions or sub-agent runs."
-                },
-                "timeout_ms": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 21600000,
-                  "default": 30000,
-                  "description": "Longest one call may run, at most 6 hours."
-                },
-                "allow_other_reasoning": {
-                  "type": "boolean",
-                  "default": false,
-                  "description": "true shows another session's reasoning in step detail; false refuses it with reasoning_denied. Reasoning is private planning."
-                },
-                "allow_children": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false refuses the tool to a sub-agent."
-                },
-                "allow_path": {
-                  "type": "boolean",
-                  "default": false,
-                  "description": "true lets a call name a transcript file by path; the path must pass the read path rules."
-                }
-              },
-              "additionalProperties": false
-            },
             "transcripts": {
               "type": "object",
-              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by profile_info), each with the path to give transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. It can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours allow_children, the target's access and the session's remote_keys (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json).",
+              "description": "Go backend only. Lists what the transcript tool can read, newest first: the sessions, or the sub-agent runs of a profile (the profiles of a session are listed by profile_info), each with the source to give profile_transcript and the full messages.jsonl path, size and time of last activity. Read-only: it stats files and reads run manifests and never opens a transcript. It has no paths key; a listed file session_files.paths denies is left out. It can be lazy: list transcripts in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours allow_children, the target's access and the session's remote_keys (the exec helper `jad transcript` does not: it reads what the sandbox can read). Off unless this key is present. Needs extension.transcripts in tool_definition_paths (sample/tools/extension/transcripts.json).",
               "properties": {
                 "max_entries": {
                   "type": "integer",

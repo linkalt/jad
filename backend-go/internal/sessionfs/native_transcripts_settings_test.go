@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -48,5 +49,27 @@ func TestTranscriptsSettingsCapsAndTypes(t *testing.T) {
 	settings, err := normalizeExtensionTranscriptsSettings(transcriptsSettingsFor(`{"max_entries":500,"scan_max_entries":50000,"allow_children":false}`), "s.json", NativePathPolicy{})
 	if err != nil || settings.MaxEntries != 500 || settings.AllowChildren {
 		t.Fatalf("settings = %+v, err = %v", settings, err)
+	}
+}
+
+// The remote-reach keys of the transcripts tool were removed: each is refused naming where it went.
+func TestTranscriptsRemovedReachKeysAreRefused(t *testing.T) {
+	for _, body := range []string{`{"allow_remote":true}`, `{"remotes":["peer"]}`, `{"allow_other_sessions":true}`, `{"allow_other_profiles":false}`} {
+		_, err := normalizeExtensionTranscriptsSettings(transcriptsSettingsFor(body), "s.json", NativePathPolicy{})
+		if err == nil || !strings.Contains(err.Error(), "was removed") {
+			t.Errorf("transcripts %s: %v", body, err)
+		}
+	}
+}
+
+// The remote API and the exec helper get the defaults of an empty section with paths hidden.
+func TestRemoteAPITranscriptsSettingsAreTheEmptySectionDefaults(t *testing.T) {
+	got, err := RemoteAPITranscriptsSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 30000, AllowChildren: true, HidePaths: true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("transcripts = %#v\nwant %#v", got, want)
 	}
 }

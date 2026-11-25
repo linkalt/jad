@@ -30,7 +30,7 @@ func TestTranscriptToolsReadTheLocalAddressesOfListedWorkspaces(t *testing.T) {
 	if err := os.WriteFile(target.Files.Messages, []byte(remoteTranscriptJSONL), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, transcriptsSettings, err := sessionfs.RemoteAPITranscriptSettings()
+	transcriptsSettings, err := sessionfs.RemoteAPITranscriptsSettings()
 	if err != nil {
 		t.Fatal(err)
 	}

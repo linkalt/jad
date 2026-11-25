@@ -318,7 +318,7 @@ sandbox that hides other profiles' `profile-own/`, a profile can still read them
   other workspaces' project files. A profile can still enable a sandbox of its own where the
   defaults enable none; the fixed part applies to it too.
 - Own state and transcript readable; other profiles' state readable as today (the
-  `transcript` tool), never writable.
+  `profile_transcript` tool), never writable.
 - In-process readers follow the same hidden set (`environmentPolicy`) when a sandbox is on. In
   v2 they also answer the fixed hidden paths as not found without a sandbox (phase 1b, decider
   fix C): the loader puts them in `NativePathPolicy.Hidden` of code_context, lsp, read_image,
@@ -584,7 +584,7 @@ the audit record and `off` are the mitigations.
 | Claim | Enforced by | Holds without a sandbox |
 |---|---|---|
 | A session of Y keeps its state and catalogs apart from X's | the loader (separate roots and state) | yes |
-| A tool of Y (`transcript`, `transcripts`, `profile_info`, `profile_action`, `profile_message`) does not reach X's sessions; X's session reads as not found | `sessionfs.ResolveFrom` (Q6) | yes, but `exec` and the in-process readers can still read X's files by path |
+| A tool of Y (`profile_transcript`, `transcripts`, `profile_info`, `profile_action`, `profile_message`) does not reach X's sessions; X's session reads as not found | `sessionfs.ResolveFrom` (Q6) | yes, but `exec` and the in-process readers can still read X's files by path |
 | Same ids in two workspaces share no cache, lock or state | keys (4.3) | yes |
 | An ambiguous name never resolves silently | the loader | yes |
 | A profile cannot raise a ceiling key through `profile_edit` under `on` (`full` is an explicit opt-in) | `profile_edit` | yes, but without a sandbox `exec` can still rewrite the profile file |
@@ -602,8 +602,8 @@ the audit record and `off` are the mitigations.
 Not covered at all: other processes of the same OS user; children that the sandbox does not
 cover (by default it covers only `exec` and `tool_smith`: hooks, MCP stdio servers and the
 `lsp` servers run unsandboxed unless `sandbox.tools` lists them; HTTP MCP servers, plugins and
-extension tools are outside any sandbox); the transcript tool's `path:` form when
-`allow_path` is on and no sandbox hides the path; and the local admin HTTP API and UI, which
+extension tools are outside any sandbox); the `profile_transcript` tool's `file://` source when
+`allow_file` is on and no sandbox hides the path; and the local admin HTTP API and UI, which
 see every workspace by design and which an agent with network access can call to change
 config (a separate hardening task; the phase 5 UI and the docs must say so).
 
@@ -1976,7 +1976,7 @@ refused by the target by default; credentials exist only for remote servers.
 
 A local address has one of six forms with fixed segment counts; `/` separates segments and a
 colon appears only after the `local:` or `remote:` prefix. The same grammar serves
-`profile_message`, `profile_info`, `profile_action`, `profile_edit`, `transcript` and `transcripts`
+`profile_message`, `profile_info`, `profile_action`, `profile_edit`, `profile_transcript` and `transcripts`
 (their `path`); the tools differ only in which kinds they accept.
 
 | Written | Means |
@@ -2029,7 +2029,7 @@ sits in `G/global.json`, `W/.jad/workspace.json`, a session file and a profile f
   the default `local`. A profile's own access is always allowed (self-access); a caller outside the
   boundary is refused whatever its tool config says.
 - *Who it governs.* Every tool that names another profile or session: `profile_message`,
-  `subagent` (a profile target), `profile_info`, `profile_action`, `transcript`, `transcripts` and
+  `subagent` (a profile target), `profile_info`, `profile_action`, `profile_transcript`, `transcripts` and
   the sessions listing. The host enforces it, so no tool config can widen it.
 - *Hiding.* A refused profile or session is not suggested in a description, a candidate list or a
   listing, and a profile or session out of reach is answered like one that does not exist, with no
@@ -2233,7 +2233,7 @@ isolated run). They were one folder in the first layout and are now separate.
 - **Spill folder (D5, D7).** A restricted sandbox (read paths other than `/`) mounts the call's own
   spill folder read-only without being listed, made on the host only where shown. The samples
   `reader.json` and `workspace-writer.json` stay tight and do not list `{profile_state}`.
-- **Logical selectors (D6).** `transcript` (profile addresses, `subagent:`), `transcripts`, `profile_info`
+- **Logical selectors (D6).** `profile_transcript` (profile addresses), `transcripts`, `profile_info`
   and `profile_action` read `W/.jad/state` even when the sandbox read paths do not cover it;
   hidden paths, temporary roots, other runs' worktrees and explicit deny rules still apply. A
   `path:` selector keeps the full policy. A symlink or missing file is not exempted.

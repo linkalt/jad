@@ -132,7 +132,7 @@ func (b remoteBackend) Transcript(ctx context.Context, request remoteapi.Transcr
 	if hasCursor && path != "" && !remoteTranscriptPath(request.Tool, path) {
 		return "", &remoteapi.Refusal{Code: "bad_path", Message: "a cursor already names its transcript; do not give " + pathKey + " with it"}
 	}
-	_, transcriptsSettings, err := sessionfs.RemoteAPITranscriptSettings()
+	transcriptsSettings, err := sessionfs.RemoteAPITranscriptsSettings()
 	if err != nil {
 		return "", err
 	}

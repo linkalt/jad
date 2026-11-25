@@ -20,8 +20,6 @@ func TestToolTimeoutSettingsAreCappedAtSixHours(t *testing.T) {
 			switch section {
 			case "transcripts":
 				_, err = normalizeExtensionTranscriptsSettings(extensionTranscriptSection(section, body), settingPath, NativePathPolicy{})
-			case "transcript":
-				_, err = normalizeExtensionTranscriptSettings(extensionTranscriptSection(section, body), settingPath, NativePathPolicy{})
 			case "exec":
 				_, err = normalizeNativeExecSettings(setting, dir, settingPath, dir, dir, "", dir)
 			default:
@@ -43,7 +41,6 @@ func TestToolTimeoutSettingsAreCappedAtSixHours(t *testing.T) {
 		{"tool_smith timeout_ms", bashStyle("tool_smith"), `{"timeout_ms":` + sixHours + `,"max_timeout_ms":` + sixHours + `}`, `{"timeout_ms":` + over + `}`, "timeout_ms"},
 		{"tool_smith max_timeout_ms", bashStyle("tool_smith"), `{"max_timeout_ms":` + sixHours + `}`, `{"max_timeout_ms":` + over + `}`, "max_timeout_ms"},
 		{"transcripts timeout_ms", bashStyle("transcripts"), `{"timeout_ms":` + sixHours + `}`, `{"timeout_ms":` + over + `}`, "timeout_ms"},
-		{"transcript timeout_ms", bashStyle("transcript"), `{"timeout_ms":` + sixHours + `}`, `{"timeout_ms":` + over + `}`, "timeout_ms"},
 		{"profile_message timeout_ms", func(body string) error {
 			_, err := normalizeNativeProfileMessageSettings(decideSystemoneSettingsFor(`{"profile_message":`+body+`}`), "setting.json", MessageCaller{})
 			return err

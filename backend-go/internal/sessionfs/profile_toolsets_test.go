@@ -127,7 +127,7 @@ func TestOwnToolsetRulesHoldForFilesWrittenByHand(t *testing.T) {
 		{"web search key", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"api_key_env":"GITHUB_TOKEN"}}}}`, "the endpoint, the credential"},
 		{"domains", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"allowed_domains":["x.org"]}}}}`, "what the tool can reach"},
 		{"sub-agent depth", `{"based_on":"global:coding/full","set":{"native":{"subagent":{"max_depth":9}}}}`, "a limit on what the tool may start"},
-		{"allow_path", `{"based_on":"global:coding/full","set":{"extension":{"transcript":{"allow_path":true}}}}`, "what the tool can reach"},
+		{"allow_file", `{"based_on":"global:coding/full","set":{"extension":{"profile_transcript":{"allow_file":true}}}}`, "what the tool can reach"},
 		{"tool rules", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":9000}}}}`, "timeout_ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,7 +232,7 @@ func TestOwnToolsetTableClassifiesEveryToolKey(t *testing.T) {
 		"async": nativeAsyncKeys, "exec": nativeExecKeys, "tool_smith": nativeToolSmithKeys, "code_context": nativeCodeContextKeys,
 		"lsp": nativeLSPKeys, "read_image": nativeReadImageKeys, "skill": nativeSkillKeys, "load_tool": nativeLoadToolKeys,
 		"profile_message": nativeProfileMessageKeys, "subagent": nativeSubagentKeys, "task": nativeTaskKeys, "records": nativeRecordsKeys, "turn_summary": nativeTurnSummaryKeys,
-		"request_draft": nativeRequestDraftKeys, "transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys, "profile_transcript": extensionProfileTranscriptKeys,
+		"request_draft": nativeRequestDraftKeys, "transcripts": nativeTranscriptsKeys, "profile_transcript": extensionProfileTranscriptKeys,
 		"decide_systemone": extensionDecideSystemoneKeys, "web_search": extensionWebSearchKeys,
 		"profile_info": slices.Concat(extensionProfileInfoKeys, extensionProfileInfoRetiredKeys), "profile_action": extensionProfileActionKeys, "profile_edit": extensionProfileEditKeys,
 	}

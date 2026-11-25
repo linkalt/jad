@@ -90,14 +90,6 @@ func bashStyleRefused(paths ...string) []map[string]string {
 	}
 }
 
-// transcriptOwnRule and transcriptsOwnRule are the own-toolset rules of the transcript tools
-// (tools.extension.transcript, transcripts).
-func transcriptOwnRule() ownKeyRule {
-	return ownToolRule([]string{"response_max_bytes", "line_max_bytes", "scan_max_bytes", "suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes"},
-		refuseKeys(refusedToolReach, "allow_other_reasoning", "allow_children", "allow_path"),
-		refuseKeys(refusedToolEngine, "index_cache_entries"))
-}
-
 // profileTranscriptOwnRule is the own-toolset rule of tools.extension.profile_transcript.
 func profileTranscriptOwnRule() ownKeyRule {
 	return ownToolRule([]string{"response_max_bytes", "line_max_bytes", "scan_max_bytes", "suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes"},
@@ -105,6 +97,7 @@ func profileTranscriptOwnRule() ownKeyRule {
 		refuseKeys(refusedToolEngine, "index_cache_entries"))
 }
 
+// transcriptsOwnRule is the own-toolset rule of tools.extension.transcripts.
 func transcriptsOwnRule() ownKeyRule {
 	return ownToolRule([]string{"max_entries", "scan_max_entries", "timeout_ms"},
 		refuseKeys(refusedToolReach, "allow_children"))
@@ -154,7 +147,6 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			refuseKeys(refusedProfileInfoRetired, extensionProfileInfoRetiredKeys...)),
 		"profile_action":     ownToolRule(nil),
 		"profile_edit":       ownToolRule(nil),
-		"transcript":         transcriptOwnRule(),
 		"transcripts":        transcriptsOwnRule(),
 		"profile_transcript": profileTranscriptOwnRule(),
 		"web_search": ownToolRule([]string{"default_results", "max_results", "timeout_ms", "max_response_bytes", "max_snippet_chars", "max_query_chars"},
@@ -226,6 +218,9 @@ func parseOwnToolsetOmit(path string, raw json.RawMessage) (map[string][]string,
 			if strings.TrimSpace(name) == "" || slices.Contains(names[:index], name) {
 				return nil, configError("%s: omit.%s[%d] must be a name, given once", path, part, index)
 			}
+			if hint, removed := removedExtensionTools[name]; removed && part == "extension" {
+				return nil, configError("%s: omit.extension[%d] %q was removed; %s", path, index, name, removedToolKeyHint(hint))
+			}
 			if split, found := splitNativeTools[name]; found && part == "native" {
 				return nil, configError("%s: omit.native[%d] %q was split into the extension tools %s; name the ones to leave out in omit.extension", path, index, name, strings.Join(split.names, ", "))
 			}
@@ -257,6 +252,9 @@ func parseOwnToolsetSet(path string, raw json.RawMessage) (map[string]map[string
 		}
 		set[part] = make(map[string]map[string]json.RawMessage, len(tools))
 		for _, tool := range slices.Sorted(maps.Keys(tools)) {
+			if hint, removed := removedExtensionTools[tool]; removed && part == "extension" {
+				return nil, configError("%s: set.extension.%s was removed; %s", path, tool, removedToolKeyHint(hint))
+			}
 			rule, known := rules[tool]
 			if !known {
 				return nil, configError("%s: set.%s.%s is not a %s tool (tools: %s)", path, part, tool, part, strings.Join(slices.Sorted(maps.Keys(rules)), ", "))

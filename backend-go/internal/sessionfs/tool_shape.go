@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// retiredTranscriptHint says what replaced the transcript tool (T-088).
+const retiredTranscriptHint = "replaced by tools.extension.profile_transcript (set its limits under tools.extension.profile_transcript)"
+
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
@@ -26,14 +29,17 @@ var (
 		"bash":        "exec runs shell commands (lang bash, its default); move the settings to tools.native.exec",
 		"process":     "exec runs long commands: a call that outlasts wait_ms becomes an async handle",
 		"fetch":       "fetch pages with exec (curl, or a helper)",
+		"transcript":  retiredTranscriptHint,
 		"memory":      "memory was renamed to records; move the settings to tools.native.records and use the name records in tool lists",
 	}
+	// removedExtensionTools are the tools.extension tools that were retired, each with what
+	// replaced it. Their keys, list entries and own-toolset names are refused by name.
+	removedExtensionTools = map[string]string{"transcript": retiredTranscriptHint}
 	// movedNativeTools are the tools that moved from tools.native to another section, each with
 	// its new section. Only their tools.native keys are refused: the names stay valid in tool lists,
 	// where they now mean the moved tool.
 	movedNativeTools = map[string]string{
 		"lsp":         "tools.extension.lsp",
-		"transcript":  "tools.extension.transcript",
 		"transcripts": "tools.extension.transcripts",
 	}
 	// splitNativeTools are the native tools that were split into several extension tools, each with
@@ -48,7 +54,7 @@ var (
 	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
 	// the LSP, transcript and profile tools (which can be lazy through tools.native.load_tool.lazy).
-	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcript", "transcripts", "profile_transcript", "profile_info", "profile_action", "profile_edit"}
+	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcripts", "profile_transcript", "profile_info", "profile_action", "profile_edit"}
 )
 
 // splitNativeTool is one entry of splitNativeTools.
@@ -158,6 +164,9 @@ func validateToolSettingsShape(setting map[string]json.RawMessage, settingPath s
 			return configError("%s: tools.extension must be an object", settingPath)
 		}
 		for _, key := range extensionKeys {
+			if hint, removed := removedExtensionTools[key]; removed {
+				return configError("%s: tools.extension.%s was removed; %s", settingPath, key, removedToolKeyHint(hint))
+			}
 			if !containsString(extensionToolNames, key) {
 				return unsupportedToolKey(settingPath+": tools.extension", key, extensionToolNames, "")
 			}

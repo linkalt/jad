@@ -14,16 +14,6 @@ func extensionTranscriptSection(tool, body string) map[string]json.RawMessage {
 
 // The extension defaults, spot-checked against the constants.
 func TestExtensionTranscriptSettingsDefaults(t *testing.T) {
-	one, err := normalizeExtensionTranscriptSettings(extensionTranscriptSection("transcript", `{}`), "s.json", NativePathPolicy{})
-	if err != nil || one == nil {
-		t.Fatalf("transcript: %+v, %v", one, err)
-	}
-	if one.ResponseMaxBytes != 64*1024 || one.TimeoutMs != 30000 || one.PreviewBytes != 200 || one.MaxDetailBytes != 16384 || one.IndexCacheEntries != 32 {
-		t.Errorf("transcript limits = %+v", one)
-	}
-	if !one.AllowChildren || one.AllowPath || len(one.Remotes) != 0 || one.AllowOtherReasoning || one.HidePaths {
-		t.Errorf("transcript switches = %+v", one)
-	}
 	many, err := normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{}`), "s.json", NativePathPolicy{})
 	if err != nil || many == nil {
 		t.Fatalf("transcripts: %+v, %v", many, err)
@@ -34,11 +24,7 @@ func TestExtensionTranscriptSettingsDefaults(t *testing.T) {
 }
 
 func TestExtensionTranscriptSettingsRefuseUnknownKeysNamingTheExtensionSection(t *testing.T) {
-	_, err := normalizeExtensionTranscriptSettings(extensionTranscriptSection("transcript", `{"nope":1}`), "s.json", NativePathPolicy{})
-	if err == nil || !strings.Contains(err.Error(), "tools.extension.transcript.nope") || strings.Contains(err.Error(), "tools.native") {
-		t.Errorf("transcript: %v", err)
-	}
-	_, err = normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{"nope":1}`), "s.json", NativePathPolicy{})
+	_, err := normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{"nope":1}`), "s.json", NativePathPolicy{})
 	if err == nil || !strings.Contains(err.Error(), "tools.extension.transcripts.nope") || strings.Contains(err.Error(), "tools.native") {
 		t.Errorf("transcripts: %v", err)
 	}
@@ -51,13 +37,9 @@ func TestExtensionTranscriptSettingsAreNilWhenAbsent(t *testing.T) {
 		"no extension":          {"tools": json.RawMessage(`{"native":{}}`)},
 		"null extension":        {"tools": json.RawMessage(`{"extension":null}`)},
 		"other extension":       {"tools": json.RawMessage(`{"extension":{"web_search":{"provider":"brave"}}}`)},
-		"native sections only":  {"tools": json.RawMessage(`{"native":{"transcript":{},"transcripts":{}}}`)},
-		"native next to others": {"tools": json.RawMessage(`{"native":{"transcript":{}},"extension":{"decide_systemone":{}}}`)},
+		"native sections only":  {"tools": json.RawMessage(`{"native":{"transcripts":{}}}`)},
+		"native next to others": {"tools": json.RawMessage(`{"native":{"exec":{}},"extension":{"decide_systemone":{}}}`)},
 	} {
-		one, err := normalizeExtensionTranscriptSettings(setting, "s.json", NativePathPolicy{})
-		if err != nil || one != nil {
-			t.Errorf("%s: transcript = %+v, %v", name, one, err)
-		}
 		many, err := normalizeExtensionTranscriptsSettings(setting, "s.json", NativePathPolicy{})
 		if err != nil || many != nil {
 			t.Errorf("%s: transcripts = %+v, %v", name, many, err)
@@ -67,10 +49,6 @@ func TestExtensionTranscriptSettingsAreNilWhenAbsent(t *testing.T) {
 
 func TestExtensionTranscriptSettingsKeepTheReadPolicy(t *testing.T) {
 	policy := NativePathPolicy{Paths: []NativePathRule{{Action: "deny", Path: "/x"}}}
-	one, err := normalizeExtensionTranscriptSettings(extensionTranscriptSection("transcript", `{}`), "s.json", policy)
-	if err != nil || len(one.Policy.Paths) != 1 {
-		t.Fatalf("transcript policy = %+v, %v", one, err)
-	}
 	many, err := normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{}`), "s.json", policy)
 	if err != nil || len(many.Policy.Paths) != 1 {
 		t.Fatalf("transcripts policy = %+v, %v", many, err)
@@ -80,7 +58,7 @@ func TestExtensionTranscriptSettingsKeepTheReadPolicy(t *testing.T) {
 // transcript and transcripts are accepted as lazy entries (extension tools); the native tools and
 // load_tool are still refused.
 func TestLazyEntryAcceptsTheExtensionTranscriptNamesOnly(t *testing.T) {
-	for _, entry := range []string{"transcript", "transcripts", "web_search", "decide_systemone", "mcp:docs:*"} {
+	for _, entry := range []string{"profile_transcript", "transcripts", "web_search", "decide_systemone", "mcp:docs:*"} {
 		if err := checkLazyEntry(entry); err != nil {
 			t.Errorf("checkLazyEntry(%q) = %v, want accepted", entry, err)
 		}
@@ -91,7 +69,7 @@ func TestLazyEntryAcceptsTheExtensionTranscriptNamesOnly(t *testing.T) {
 		}
 	}
 	err := checkLazyEntry("exec")
-	if err == nil || !strings.Contains(err.Error(), "native tool and cannot be lazy") || !strings.Contains(err.Error(), "decide_systemone, web_search, transcript, transcripts") {
+	if err == nil || !strings.Contains(err.Error(), "native tool and cannot be lazy") || !strings.Contains(err.Error(), "decide_systemone, web_search, transcripts, profile_transcript") {
 		t.Errorf("exec: %v", err)
 	}
 	if err := checkLazyEntry("load_tool"); err == nil || !strings.Contains(err.Error(), "cannot be lazy: it is the tool that loads the others") {
@@ -102,20 +80,20 @@ func TestLazyEntryAcceptsTheExtensionTranscriptNamesOnly(t *testing.T) {
 func TestExtensionTranscriptLoadsThroughTheSession(t *testing.T) {
 	config, err := loadSetting(t, map[string]any{"tools": map[string]any{
 		"native":    map[string]any{},
-		"extension": map[string]any{"transcript": map[string]any{"timeout_ms": 1234}, "transcripts": map[string]any{"max_entries": 7}},
+		"extension": map[string]any{"transcripts": map[string]any{"max_entries": 7}},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.ExtensionTranscript == nil || config.ExtensionTranscript.TimeoutMs != 1234 || config.ExtensionTranscripts == nil || config.ExtensionTranscripts.MaxEntries != 7 {
-		t.Fatalf("extension = %+v / %+v", config.ExtensionTranscript, config.ExtensionTranscripts)
+	if config.ExtensionTranscripts == nil || config.ExtensionTranscripts.MaxEntries != 7 {
+		t.Fatalf("extension = %+v", config.ExtensionTranscripts)
 	}
 }
 
-// tools.native.transcript and tools.native.transcripts moved to tools.extension: a setting or a
-// toolset that still names one is refused with where to move it, never ignored.
-func TestNativeTranscriptSectionsAreRefusedAsMoved(t *testing.T) {
-	for _, name := range []string{"transcript", "transcripts"} {
+// tools.native.transcripts moved to tools.extension: a setting or a toolset that still names it
+// is refused with where to move it, never ignored.
+func TestNativeTranscriptsSectionIsRefusedAsMoved(t *testing.T) {
+	for _, name := range []string{"transcripts"} {
 		want := "tools.native." + name + " moved to tools.extension." + name + "; move the settings there (add " + name + " to tools.native.load_tool.lazy to load it on demand)"
 		_, err := loadSetting(t, nativeTools(map[string]any{name: map[string]any{}}))
 		if err == nil || !strings.HasSuffix(err.Error(), ": "+want) {
@@ -131,21 +109,50 @@ func TestNativeTranscriptSectionsAreRefusedAsMoved(t *testing.T) {
 // The names stay valid where they name a tool: tools.allow, a lazy entry, and a tools.allow entry
 // check, all meaning the extension tools.
 func TestTranscriptNamesStayValidInToolLists(t *testing.T) {
-	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "transcript", "transcripts"}},
-		map[string]any{"lazy": []any{"transcript", "transcripts"}})
+	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "profile_transcript", "transcripts"}},
+		map[string]any{"lazy": []any{"profile_transcript", "transcripts"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(config.ProfileTools.Allow, []string{"read_image", "transcript", "transcripts"}) {
+	if !slices.Equal(config.ProfileTools.Allow, []string{"read_image", "profile_transcript", "transcripts"}) {
 		t.Errorf("allow = %v", config.ProfileTools.Allow)
 	}
-	if !slices.Equal(config.LazyTools(), []string{"transcript", "transcripts"}) {
+	if !slices.Equal(config.LazyTools(), []string{"profile_transcript", "transcripts"}) {
 		t.Errorf("lazy = %v", config.LazyTools())
 	}
-	for _, name := range []string{"transcript", "transcripts"} {
+	for _, name := range []string{"profile_transcript", "transcripts"} {
 		if err := CheckToolEntry(name); err != nil {
 			t.Errorf("CheckToolEntry(%q) = %v", name, err)
 		}
+	}
+}
+
+// The retired transcript tool is refused by name in every config layer, naming its replacement.
+func TestRetiredTranscriptToolIsRefusedEverywhere(t *testing.T) {
+	const replacement = "replaced by tools.extension.profile_transcript"
+	mustRefuse := func(where string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "transcript") || !strings.Contains(err.Error(), "was removed") || !strings.Contains(err.Error(), replacement) {
+			t.Errorf("%s: %v, want a removal naming %q", where, err, replacement)
+		}
+	}
+	_, err := loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"transcript": map[string]any{}}}})
+	mustRefuse("tools.extension.transcript", err)
+	_, err = loadSetting(t, nativeTools(map[string]any{"transcript": map[string]any{}}))
+	mustRefuse("tools.native.transcript", err)
+	_, err = loadToolsetSession(t, profileSpec([]string{"a/one"}), map[string]string{"a/one": `{"extension":{"transcript":{}}}`})
+	mustRefuse("toolset extension.transcript", err)
+	for name, list := range map[string]toolEntryList{"allow": toolEntryAllow, "deny": toolEntryDeny, "lazy": toolEntryLazy} {
+		_, err = normalizeToolEntries(json.RawMessage(`["transcript"]`), "tools."+name, list)
+		mustRefuse("tools list "+name, err)
+	}
+	mustRefuse("CheckToolEntry", CheckToolEntry("transcript"))
+	for name, body := range map[string]string{
+		"omit.extension": `{"based_on":"global:coding/full","omit":{"extension":["transcript"]}}`,
+		"set.extension":  `{"based_on":"global:coding/full","set":{"extension":{"transcript":{"timeout_ms":1}}}}`,
+	} {
+		_, err = parseOwnToolset("own.json", []byte(body))
+		mustRefuse("own toolset "+name, err)
 	}
 }
 
@@ -155,7 +162,7 @@ func TestExtensionTranscriptReadersGetTheFixedHiddenPaths(t *testing.T) {
 	a := f.workspace(t, "a", `{}`)
 	b := f.workspace(t, "b", `{}`)
 	f.globalJSON(t, `{"workspaces":[{"id":"a","path":"`+a+`"},{"id":"b","path":"`+b+`"}]}`)
-	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"extension":{"transcript":{"allow_path":true},"transcripts":{}}}`)
+	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"extension":{"transcripts":{}}}`)
 	wsPut(t, filepath.Join(a, ".jad", "profiles", "dev", "reader.json"), `{"models":["openai/default"],"toolset":["dev/read"]}`)
 	session, err := wsSession(t, wsMustLoad(t, f, a), "a:s1", "dev/reader")
 	if err != nil {
@@ -163,7 +170,7 @@ func TestExtensionTranscriptReadersGetTheFixedHiddenPaths(t *testing.T) {
 	}
 	want := []string{filepath.Join(f.global, "auth"), filepath.Join(b, ".jad"), filepath.Join(a, ".jad", "profile-own"), filepath.Join(a, ".jad", "data", "profiles")}
 	shown := []string{filepath.Join(a, ".jad", "profile-own", "dev", "reader"), filepath.Join(a, ".jad", "data", "profiles", "dev", "reader")}
-	for name, policy := range map[string]NativePathPolicy{"transcript": session.ExtensionTranscript.Policy, "transcripts": session.ExtensionTranscripts.Policy} {
+	for name, policy := range map[string]NativePathPolicy{"transcripts": session.ExtensionTranscripts.Policy} {
 		if !slices.Equal(policy.Hidden, want) || !slices.Equal(policy.HiddenExcept, shown) {
 			t.Errorf("%s hidden = %q except %q, want %q except %q", name, policy.Hidden, policy.HiddenExcept, want, shown)
 		}
@@ -174,17 +181,13 @@ func TestExtensionTranscriptReadersGetTheFixedHiddenPaths(t *testing.T) {
 // reach.
 func TestOwnToolsetTunesTheExtensionTranscriptForms(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
-	wsPut(t, o.base, `{"schema_version":1,"extension":{"transcript":{"timeout_ms":1000},"transcripts":{}}}`)
-	wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"extension":{"transcript":{"timeout_ms":2000,"response_max_bytes":4096},"transcripts":{"max_entries":9}}}}`)
+	wsPut(t, o.base, `{"schema_version":1,"extension":{"transcripts":{}}}`)
+	wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"extension":{"transcripts":{"max_entries":9}}}}`)
 	config, err := o.load(t, "dev/coder")
-	if err != nil || config.ExtensionTranscript == nil || config.ExtensionTranscript.TimeoutMs != 2000 || config.ExtensionTranscript.ResponseMaxBytes != 4096 ||
-		config.ExtensionTranscripts == nil || config.ExtensionTranscripts.MaxEntries != 9 {
-		t.Fatalf("composed = %+v / %+v, %v", config.ExtensionTranscript, config.ExtensionTranscripts, err)
+	if err != nil || config.ExtensionTranscripts == nil || config.ExtensionTranscripts.MaxEntries != 9 {
+		t.Fatalf("composed = %+v, %v", config.ExtensionTranscripts, err)
 	}
 	for _, tc := range []struct{ name, set, want string }{
-		{"transcript allow_other_reasoning", `{"extension":{"transcript":{"allow_other_reasoning":true}}}`, "set.extension.transcript.allow_other_reasoning cannot be changed"},
-		{"transcript allow_path", `{"extension":{"transcript":{"allow_path":true}}}`, "set.extension.transcript.allow_path cannot be changed"},
-		{"transcript index cache", `{"extension":{"transcript":{"index_cache_entries":1}}}`, "tunes how the engine runs the tool"},
 		{"transcripts allow_children", `{"extension":{"transcripts":{"allow_children":false}}}`, "set.extension.transcripts.allow_children cannot be changed"},
 		{"transcripts unknown", `{"extension":{"transcripts":{"later":1}}}`, "set.extension.transcripts.later is not one"},
 	} {
@@ -203,17 +206,6 @@ func TestExtensionTranscriptSchemasAgreeWithTheLoader(t *testing.T) {
 		name, tool, config string
 		ok                 bool
 	}{
-		{"transcript every key", "transcript", `{"response_max_bytes":100,"preview_bytes":10,"value_bytes":10,"max_list_entries":5,"max_detail_bytes":100,"line_max_bytes":1000,"scan_max_bytes":1000,"suggest_max":3,"timeout_ms":1000,"index_cache_entries":4,"allow_other_reasoning":true,"allow_children":false,"allow_path":true}`, true},
-		{"transcript allow_other_sessions removed", "transcript", `{"allow_other_sessions":false}`, false},
-		{"transcript allow_remote removed", "transcript", `{"allow_remote":true}`, false},
-		{"transcript remotes removed", "transcript", `{"remotes":["boxa"]}`, false},
-		{"transcript no keys", "transcript", `{}`, true},
-		{"transcript unknown", "transcript", `{"nope":1}`, false},
-		{"transcript has no paths", "transcript", `{"paths":{"allow":["a"]}}`, false},
-		{"transcript timeout over six hours", "transcript", `{"timeout_ms":21600001}`, false},
-		{"transcript zero response max", "transcript", `{"response_max_bytes":0}`, false},
-		{"transcript bad allow_path", "transcript", `{"allow_path":"yes"}`, false},
-		{"transcript bad allow_other_reasoning", "transcript", `{"allow_other_reasoning":"yes"}`, false},
 		{"transcripts every key", "transcripts", `{"max_entries":5,"scan_max_entries":10,"timeout_ms":1000,"allow_children":false}`, true},
 		{"transcripts allow_other_profiles removed", "transcripts", `{"allow_other_profiles":false}`, false},
 		{"transcripts remotes removed", "transcripts", `{"remotes":["boxa"]}`, false},
@@ -245,7 +237,7 @@ func TestExtensionTranscriptSchemasAgreeWithTheLoader(t *testing.T) {
 		})
 	}
 	// The lazy list takes the two names, and still not a native-only tool.
-	for entry, want := range map[string]bool{"transcript": true, "transcripts": true, "exec": false} {
+	for entry, want := range map[string]bool{"transcript": false, "profile_transcript": true, "transcripts": true, "exec": false} {
 		text := `{"tools":{"native":{"load_tool":{"lazy":["` + entry + `"]}}}}`
 		if got := schemaAccepts(t, setting, text); got != want {
 			t.Errorf("setting.schema.json lazy %q accepts = %v, want %v", entry, got, want)

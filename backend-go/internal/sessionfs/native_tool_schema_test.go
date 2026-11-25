@@ -231,7 +231,7 @@ func TestExecAndReadImageSchemaKeysMatchTheLoader(t *testing.T) {
 	}
 	// The transcript and transcripts keys are written in the extension block; the key lists
 	// are the ones the shared readers accept.
-	for tool, want := range map[string][]string{"transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys} {
+	for tool, want := range map[string][]string{"transcripts": nativeTranscriptsKeys} {
 		got := flattenSchemaKeys(extensionBlock[tool].(map[string]any), defs)
 		sort.Strings(got)
 		want = append([]string(nil), want...)
