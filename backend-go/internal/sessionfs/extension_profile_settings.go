@@ -6,37 +6,32 @@ import (
 )
 
 const (
-	defaultExtensionProfileInfoMaxEntries     int64 = 50
-	maxExtensionProfileInfoMaxEntries         int64 = 500
-	defaultExtensionProfileInfoScanMaxEntries int64 = 2000
-	maxExtensionProfileInfoScanMaxEntries     int64 = 50_000
-	defaultExtensionProfileInfoResponseBytes  int64 = 16_384
-	minExtensionProfileInfoResponseBytes      int64 = 1_024
-	maxExtensionProfileInfoResponseBytes      int64 = maxInternalJSONFileBytes
+	defaultExtensionProfileInfoResponseBytes int64 = 16_384
+	minExtensionProfileInfoResponseBytes     int64 = 1_024
+	maxExtensionProfileInfoResponseBytes     int64 = maxInternalJSONFileBytes
 )
 
 // The keys of the three profile tools under tools.extension. profile_action and profile_edit have
 // none: an empty section turns them on. Who may be reached is the target's access, not a tool key.
 var (
-	extensionProfileInfoKeys   = []string{"max_entries", "scan_max_entries", "response_max_bytes", "allow_children"}
-	extensionProfileActionKeys = []string{}
-	extensionProfileEditKeys   = []string{}
+	extensionProfileInfoKeys = []string{"response_max_bytes"}
+	// extensionProfileInfoRetiredKeys are the keys profile_info lost: the listings are gone and a
+	// sub-agent never uses the tool. A file that still sets one is refused by name (removedReachKeys,
+	// the own-toolset rule); none is ever read or ignored.
+	extensionProfileInfoRetiredKeys = []string{"max_entries", "scan_max_entries", "allow_children"}
+	extensionProfileActionKeys      = []string{}
+	extensionProfileEditKeys        = []string{}
 )
 
 // ExtensionProfileInfoSettings holds the settings of extension.profile_info, the read-only
-// inspection of profiles, sessions and agent definitions. The listing limits mean what they mean
-// for the transcripts tool, with the same defaults, but are their own keys.
+// inspection of one profile. Its one key is the response size limit.
 // A nil pointer in SessionConfig means the tool is not configured.
 type ExtensionProfileInfoSettings struct {
 	// Policy is the read path rules (session_files.paths): a listed transcript they deny is
 	// left out.
-	Policy         NativePathPolicy
-	MaxEntries     int64
-	ScanMaxEntries int64
+	Policy NativePathPolicy
 	// ResponseMaxBytes is the largest result: a larger one is refused with too_large and never cut.
 	ResponseMaxBytes int64
-	// AllowChildren lets a sub-agent use the tool; false refuses it to every sub-agent.
-	AllowChildren bool
 	// Remotes: see NativeTranscriptSettings. The summary of a remote profile is read through
 	// the remote API.
 	Remotes []string `json:"-"`
@@ -119,31 +114,16 @@ func normalizeExtensionProfileInfoSettings(setting map[string]json.RawMessage, s
 		return nil, err
 	}
 	const section = "tools.extension.profile_info"
+	if err := rejectRetiredProfileInfoKeys(raw, section, settingPath); err != nil {
+		return nil, err
+	}
 	fields, err := checkExtensionSectionKeys(raw, section, settingPath, extensionProfileInfoKeys)
 	if err != nil {
 		return nil, err
 	}
-	settings := &ExtensionProfileInfoSettings{Policy: readPolicy, AllowChildren: true}
-	for _, field := range []struct {
-		target             *int64
-		name               string
-		fallback, min, max int64
-	}{
-		{&settings.MaxEntries, "max_entries", defaultExtensionProfileInfoMaxEntries, 1, maxExtensionProfileInfoMaxEntries},
-		{&settings.ScanMaxEntries, "scan_max_entries", defaultExtensionProfileInfoScanMaxEntries, 1, maxExtensionProfileInfoScanMaxEntries},
-		{&settings.ResponseMaxBytes, "response_max_bytes", defaultExtensionProfileInfoResponseBytes, minExtensionProfileInfoResponseBytes, maxExtensionProfileInfoResponseBytes},
-	} {
-		if *field.target, err = configuredInteger(fields, field.name, field.fallback, field.min, field.max, settingPath, section); err != nil {
-			return nil, err
-		}
-	}
-	if err := configuredBooleans(fields, settingPath, section,
-		configuredBoolean{"allow_children", &settings.AllowChildren},
-	); err != nil {
+	settings := &ExtensionProfileInfoSettings{Policy: readPolicy}
+	if settings.ResponseMaxBytes, err = configuredInteger(fields, "response_max_bytes", defaultExtensionProfileInfoResponseBytes, minExtensionProfileInfoResponseBytes, maxExtensionProfileInfoResponseBytes, settingPath, section); err != nil {
 		return nil, err
-	}
-	if settings.MaxEntries > settings.ScanMaxEntries {
-		return nil, configError("%s: %s.max_entries must not exceed scan_max_entries", settingPath, section)
 	}
 	return settings, nil
 }

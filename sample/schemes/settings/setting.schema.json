@@ -2129,33 +2129,14 @@
             },
             "profile_info": {
               "type": "object",
-              "description": "Go backend only. Read-only inspection: your own profile's summary (context tokens), another profile's summary, the listing of the profiles of a session or of a workspace, and, for your own profile, its configuration, the effective settings with the layer each value comes from, and its edit history. It never writes. It can be lazy: list profile_info in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. A result larger than response_max_bytes is refused with too_large and never cut. The target's access limits what the tool reaches outside the caller. A sub-agent may use only summaries and listings, never the configuration, effective settings or history, and not the tool at all with allow_children false. Off unless this key is present. Needs extension.profile_info in tool_definition_paths (sample/tools/extension/profile_info.json).",
+              "description": "Go backend only. Read-only inspection of one profile: your own in full (paths, usage, config revision, file revisions and your profile file), another profile as a summary with its input tokens only. It never writes. It can be lazy: list profile_info in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. A result larger than response_max_bytes is refused with too_large and never cut. The target's access limits what the tool reaches outside the caller. A sub-agent may not use the tool. max_entries, scan_max_entries and allow_children were removed with the listings and are refused by name: delete them. Off unless this key is present. Needs extension.profile_info in tool_definition_paths (sample/tools/extension/profile_info.json).",
               "properties": {
-                "max_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 500,
-                  "default": 50,
-                  "description": "Most items in one listing or history page; a call's limit may only lower it."
-                },
-                "scan_max_entries": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 50000,
-                  "default": 2000,
-                  "description": "Most candidate profiles one listing examines; a listing with more fails and asks for filters. Not below max_entries."
-                },
                 "response_max_bytes": {
                   "type": "integer",
                   "minimum": 1024,
                   "maximum": 4194304,
                   "default": 16384,
-                  "description": "Largest result in bytes; a larger one is refused with too_large and the call names the size and, for the configuration and the effective settings, the file to read instead."
-                },
-                "allow_children": {
-                  "type": "boolean",
-                  "default": true,
-                  "description": "false refuses the tool to a sub-agent."
+                  "description": "Largest result in bytes; a larger one is refused with too_large and never cut."
                 }
               },
               "additionalProperties": false

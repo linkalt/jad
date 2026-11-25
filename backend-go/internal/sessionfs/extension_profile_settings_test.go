@@ -13,10 +13,10 @@ func TestExtensionProfileSettingsDefaults(t *testing.T) {
 	if err != nil || info == nil {
 		t.Fatalf("profile_info: %+v, %v", info, err)
 	}
-	if info.MaxEntries != 50 || info.ScanMaxEntries != 2000 || info.ResponseMaxBytes != 16384 {
+	if info.ResponseMaxBytes != 16384 {
 		t.Errorf("profile_info limits = %+v", info)
 	}
-	if !info.AllowChildren || len(info.Remotes) != 0 || info.HidePaths {
+	if len(info.Remotes) != 0 || info.HidePaths {
 		t.Errorf("profile_info switches = %+v", info)
 	}
 	action, err := normalizeExtensionProfileActionSettings(extensionTranscriptSection("profile_action", `{}`), "s.json", NativePathPolicy{})
@@ -34,21 +34,19 @@ func TestExtensionProfileInfoSettingsBounds(t *testing.T) {
 		name, body string
 		ok         bool
 	}{
-		{"every key", `{"max_entries":5,"scan_max_entries":10,"response_max_bytes":2048,"allow_children":false}`, true},
+		{"every key", `{"response_max_bytes":2048}`, true},
+		{"max_entries retired", `{"max_entries":5}`, false},
+		{"scan_max_entries retired", `{"scan_max_entries":10}`, false},
+		{"allow_children retired", `{"allow_children":true}`, false},
+		{"allow_children false retired", `{"allow_children":false}`, false},
+		{"retired null", `{"max_entries":null}`, false},
 		{"allow_other_sessions removed", `{"allow_other_sessions":false}`, false},
 		{"allow_remote removed", `{"allow_remote":true}`, false},
-		{"max_entries 500", `{"max_entries":500}`, true},
-		{"max_entries 501", `{"max_entries":501}`, false},
-		{"max_entries 0", `{"max_entries":0}`, false},
-		{"scan_max_entries 50000", `{"scan_max_entries":50000}`, true},
-		{"scan_max_entries 50001", `{"scan_max_entries":50001}`, false},
-		{"max_entries over scan", `{"max_entries":100,"scan_max_entries":10}`, false},
 		{"response_max_bytes min", `{"response_max_bytes":1024}`, true},
 		{"response_max_bytes below min", `{"response_max_bytes":1023}`, false},
 		{"response_max_bytes max", `{"response_max_bytes":4194304}`, true},
 		{"response_max_bytes over max", `{"response_max_bytes":4194305}`, false},
 		{"response_max_bytes string", `{"response_max_bytes":"big"}`, false},
-		{"bad switch", `{"allow_children":"yes"}`, false},
 		{"hide_paths is not a key", `{"hide_paths":true}`, false},
 		{"unknown", `{"nope":1}`, false},
 	} {
@@ -57,8 +55,8 @@ func TestExtensionProfileInfoSettingsBounds(t *testing.T) {
 			t.Errorf("%s: err = %v, want ok = %v", tc.name, err, tc.ok)
 		}
 	}
-	info, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", `{"max_entries":null,"response_max_bytes":null,"allow_children":null}`), "s.json", NativePathPolicy{})
-	if err != nil || info.MaxEntries != 50 || info.ResponseMaxBytes != 16384 || !info.AllowChildren {
+	info, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", `{"response_max_bytes":null}`), "s.json", NativePathPolicy{})
+	if err != nil || info.ResponseMaxBytes != 16384 {
 		t.Errorf("null keys keep the defaults: %+v, %v", info, err)
 	}
 }
@@ -135,7 +133,7 @@ func TestExtensionProfileLoadsThroughTheSession(t *testing.T) {
 	config, err := loadSetting(t, map[string]any{"tools": map[string]any{
 		"native": map[string]any{},
 		"extension": map[string]any{
-			"profile_info":   map[string]any{"max_entries": 7, "response_max_bytes": 4096},
+			"profile_info":   map[string]any{"response_max_bytes": 4096},
 			"profile_action": map[string]any{},
 			"profile_edit":   map[string]any{},
 		},
@@ -143,7 +141,7 @@ func TestExtensionProfileLoadsThroughTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.MaxEntries != 7 || config.ExtensionProfileInfo.ResponseMaxBytes != 4096 ||
+	if config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.ResponseMaxBytes != 4096 ||
 		config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
 		t.Fatalf("extension = %+v / %+v / %+v", config.ExtensionProfileInfo, config.ExtensionProfileAction, config.ExtensionProfileEdit)
 	}
@@ -202,19 +200,21 @@ func TestExtensionProfileReadersGetTheFixedHiddenPaths(t *testing.T) {
 	}
 }
 
-// An own toolset can tune profile_info's limits and the response budget, and can not change what
+// An own toolset can tune profile_info's response budget, and can not change what
 // the three tools reach.
 func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
-	wsPut(t, o.base, `{"schema_version":1,"extension":{"profile_info":{"max_entries":10},"profile_action":{},"profile_edit":{}}}`)
-	wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"extension":{"profile_info":{"max_entries":9,"scan_max_entries":99,"response_max_bytes":2048}}}}`)
+	wsPut(t, o.base, `{"schema_version":1,"extension":{"profile_info":{"response_max_bytes":4096},"profile_action":{},"profile_edit":{}}}`)
+	wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"extension":{"profile_info":{"response_max_bytes":2048}}}}`)
 	config, err := o.load(t, "dev/coder")
-	if err != nil || config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.MaxEntries != 9 || config.ExtensionProfileInfo.ScanMaxEntries != 99 ||
-		config.ExtensionProfileInfo.ResponseMaxBytes != 2048 || config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
+	if err != nil || config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.ResponseMaxBytes != 2048 || config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
 		t.Fatalf("composed = %+v, %v", config.ExtensionProfileInfo, err)
 	}
 	for _, tc := range []struct{ name, set, want string }{
-		{"info allow_children", `{"extension":{"profile_info":{"allow_children":false}}}`, "set.extension.profile_info.allow_children cannot be changed"},
+		{"info allow_children", `{"extension":{"profile_info":{"allow_children":false}}}`, "set.extension.profile_info.allow_children cannot be changed by a profile's own toolset: it was removed from profile_info"},
+		{"info allow_children true", `{"extension":{"profile_info":{"allow_children":true}}}`, "set.extension.profile_info.allow_children cannot be changed"},
+		{"info max_entries", `{"extension":{"profile_info":{"max_entries":9}}}`, "set.extension.profile_info.max_entries cannot be changed by a profile's own toolset: it was removed from profile_info"},
+		{"info scan_max_entries", `{"extension":{"profile_info":{"scan_max_entries":99}}}`, "set.extension.profile_info.scan_max_entries cannot be changed by a profile's own toolset: it was removed from profile_info"},
 		{"info unknown", `{"extension":{"profile_info":{"later":1}}}`, "set.extension.profile_info.later is not one"},
 		{"action unknown", `{"extension":{"profile_action":{"later":1}}}`, "set.extension.profile_action.later is not one"},
 		{"edit agent_paths", `{"extension":{"profile_edit":{"agent_paths":["x"]}}}`, "set.extension.profile_edit.agent_paths is not one"},
@@ -234,18 +234,19 @@ func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
 		name, tool, config string
 		ok                 bool
 	}{
-		{"info every key", "profile_info", `{"max_entries":5,"scan_max_entries":10,"response_max_bytes":2048,"allow_children":false}`, true},
+		{"info every key", "profile_info", `{"response_max_bytes":2048}`, true},
+		{"info max_entries retired", "profile_info", `{"max_entries":5}`, false},
+		{"info scan_max_entries retired", "profile_info", `{"scan_max_entries":10}`, false},
+		{"info allow_children retired", "profile_info", `{"allow_children":false}`, false},
 		{"info allow_remote removed", "profile_info", `{"allow_remote":true}`, false},
 		{"info no keys", "profile_info", `{}`, true},
 		{"info unknown", "profile_info", `{"nope":1}`, false},
 		{"info hide_paths", "profile_info", `{"hide_paths":true}`, false},
-		{"info max_entries over cap", "profile_info", `{"max_entries":501}`, false},
-		{"info zero max_entries", "profile_info", `{"max_entries":0}`, false},
-		{"info scan over cap", "profile_info", `{"scan_max_entries":50001}`, false},
 		{"info response below min", "profile_info", `{"response_max_bytes":1023}`, false},
 		{"info response min", "profile_info", `{"response_max_bytes":1024}`, true},
 		{"info response over max", "profile_info", `{"response_max_bytes":4194305}`, false},
-		{"info bad switch", "profile_info", `{"allow_children":"yes"}`, false},
+		{"info response max", "profile_info", `{"response_max_bytes":4194304}`, true},
+		{"info response string", "profile_info", `{"response_max_bytes":"big"}`, false},
 		{"action allow_other_sessions removed", "profile_action", `{"allow_other_sessions":false}`, false},
 		{"action no keys", "profile_action", `{}`, true},
 		{"action unknown", "profile_action", `{"nope":1}`, false},
@@ -282,6 +283,23 @@ func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
 			if !schemaAccepts(t, setting, text) {
 				t.Errorf("setting.schema.json %s %q refused", name, entry)
 			}
+		}
+	}
+}
+
+// The retired profile_info keys are refused by name with the hint, whatever their value, and are
+// never read: no accepted-but-ignored branch.
+func TestExtensionProfileInfoRetiredKeysAreNamed(t *testing.T) {
+	for _, key := range []string{"max_entries", "scan_max_entries", "allow_children"} {
+		for _, value := range []string{`1`, `true`, `false`, `null`, `"x"`} {
+			_, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", `{"response_max_bytes":2048,"`+key+`":`+value+`}`), "s.json", NativePathPolicy{})
+			if err == nil || !strings.Contains(err.Error(), "tools.extension.profile_info."+key+" was removed") || !strings.Contains(err.Error(), "remove the key") {
+				t.Errorf("%s=%s: %v", key, value, err)
+			}
+		}
+		config, err := loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_info": map[string]any{key: false}}}})
+		if err == nil || !strings.Contains(err.Error(), "profile_info."+key+" was removed") {
+			t.Errorf("loader %s: %v (%+v)", key, err, config.ExtensionProfileInfo)
 		}
 	}
 }

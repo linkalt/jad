@@ -39,16 +39,17 @@ var (
 // The reasons a key of an own toolset's tool settings is refused by name. 3c.3 refuses each of
 // them at every profile_self_edit level, also under full, and in files written by hand.
 const (
-	refusedToolReach       = "it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types)"
-	refusedToolPath        = "it names a file or folder the tool reads or writes"
-	refusedToolCommand     = "it names a command, interpreter, runner or server the tool starts"
-	refusedToolEnv         = "it changes the environment or the secrets a command gets"
-	refusedToolLimit       = "it is a limit on what the tool may start, keep or store, which only the user changes"
-	refusedToolEngine      = "it tunes how the engine runs the tool, not what the profile's runs see"
-	refusedToolEndpoint    = "the endpoint, the credential, the provider and the model come from the base toolset"
-	refusedToolAccept      = "it decides when a draft is accepted without the user"
-	refusedToolLazy        = "it changes what the tool can reach: a lazy entry names a tool the model may use through load_tool and counts as allowed; the list belongs to the shared toolset that carries load_tool"
-	refusedToolLoadToolset = "it changes what the tool can reach: its toolsets bring extension and MCP tools into the session as lazy tools; the list belongs to the shared toolset that carries load_tool"
+	refusedToolReach          = "it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types)"
+	refusedToolPath           = "it names a file or folder the tool reads or writes"
+	refusedToolCommand        = "it names a command, interpreter, runner or server the tool starts"
+	refusedToolEnv            = "it changes the environment or the secrets a command gets"
+	refusedToolLimit          = "it is a limit on what the tool may start, keep or store, which only the user changes"
+	refusedToolEngine         = "it tunes how the engine runs the tool, not what the profile's runs see"
+	refusedToolEndpoint       = "the endpoint, the credential, the provider and the model come from the base toolset"
+	refusedToolAccept         = "it decides when a draft is accepted without the user"
+	refusedProfileInfoRetired = "it was removed from profile_info: its listings are gone and a sub-agent may not use the tool; remove the key"
+	refusedToolLazy           = "it changes what the tool can reach: a lazy entry names a tool the model may use through load_tool and counts as allowed; the list belongs to the shared toolset that carries load_tool"
+	refusedToolLoadToolset    = "it changes what the tool can reach: its toolsets bring extension and MCP tools into the session as lazy tools; the list belongs to the shared toolset that carries load_tool"
 )
 
 // ownScalar is a tuning value: a string, a number or a boolean. The tool's own rules (its
@@ -142,8 +143,8 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			refuseKeys(refusedToolCommand, "servers"), refuseKeys(refusedToolPath, "paths"), refuseKeys(refusedToolEngine, "idle_shutdown_ms")),
 		"decide_systemone": ownToolRule([]string{"long_context", "timeout_ms", "max_questions", "max_input_bytes", "max_response_bytes"},
 			refuseKeys(refusedToolEndpoint, "base_url", "path", "api_key_env", "model")),
-		"profile_info": ownToolRule([]string{"max_entries", "scan_max_entries", "response_max_bytes"},
-			refuseKeys(refusedToolReach, "allow_children")),
+		"profile_info": ownToolRule([]string{"response_max_bytes"},
+			refuseKeys(refusedProfileInfoRetired, extensionProfileInfoRetiredKeys...)),
 		"profile_action": ownToolRule(nil),
 		"profile_edit":   ownToolRule(nil),
 		"transcript":     transcriptOwnRule(),

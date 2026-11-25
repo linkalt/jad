@@ -15,7 +15,7 @@ const splitProfileRefusal = `"profile" was split into profile_info, profile_acti
 // tools.native.profile is refused with where each of its settings went, alone and next to another
 // tool; the name is no native tool any more.
 func TestNativeProfileKeyIsRefusedWithWhereItsSettingsWent(t *testing.T) {
-	want := "tools.native.profile was split into tools.extension.profile_info (max_entries, scan_max_entries, allow_children), tools.extension.profile_action and tools.extension.profile_edit; move the settings there (add them to tools.native.load_tool.lazy to load them on demand)"
+	want := "tools.native.profile was split into tools.extension.profile_info (only response_max_bytes remains; its listing keys and allow_children are gone), tools.extension.profile_action and tools.extension.profile_edit; move the settings there (add them to tools.native.load_tool.lazy to load them on demand)"
 	for _, native := range []map[string]any{
 		{"profile": map[string]any{}},
 		{"exec": map[string]any{}, "profile": map[string]any{"max_entries": 5}},

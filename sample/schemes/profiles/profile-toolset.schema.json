@@ -1007,23 +1007,9 @@
             },
             "profile_info": {
               "type": "object",
-              "description": "Tuning keys merged into the base's extension.profile_info; every other key is refused. Refused by name: allow_children: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
+              "description": "Tuning keys merged into the base's extension.profile_info; every other key is refused. max_entries, scan_max_entries and allow_children were removed from profile_info and are refused by name: delete them.",
               "properties": {
-                "max_entries": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
                 "response_max_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "scan_max_entries": {
                   "type": [
                     "string",
                     "number",

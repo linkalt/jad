@@ -77,7 +77,7 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		ExtensionWebSearch:       &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderBrave, BaseURL: "https://api.example/search", APIKeyEnv: "SEARCH_KEY", DefaultResults: 3, MaxResults: 5, TimeoutMS: 1000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
 		ExtensionTranscript:      &sessionfs.NativeTranscriptSettings{},
 		ExtensionTranscripts:     &sessionfs.NativeTranscriptsSettings{},
-		ExtensionProfileInfo:     &sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 16384},
+		ExtensionProfileInfo:     &sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 16384},
 		ExtensionProfileAction:   &sessionfs.ExtensionProfileActionSettings{},
 		ExtensionProfileEdit:     &sessionfs.ExtensionProfileEditSettings{},
 		NativeProfileMessage:     &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},

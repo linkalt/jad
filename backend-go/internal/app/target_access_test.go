@@ -241,7 +241,7 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20}, m, m, nil, nil)
+	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 1 << 20}, m, m, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

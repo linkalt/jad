@@ -16,7 +16,7 @@ import (
 )
 
 func profileInfoTestSettings() sessionfs.ExtensionProfileInfoSettings {
-	return sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 16384, AllowChildren: true}
+	return sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 16384}
 }
 
 // fakeProfileInspector records every inspection and answers the configured one. judge, when set,
@@ -148,10 +148,8 @@ func TestProfileInfoRefusesBeforeInspecting(t *testing.T) {
 			t.Fatalf("direct %v: %+v, %v", direct, res, err)
 		}
 	}
-	for _, settings := range []bool{true, false} {
-		s := profileInfoTestSettings()
-		s.AllowChildren = settings
-		child := newProfileInfoTestTool(t, s, inspector)
+	{
+		child := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
 		for _, arguments := range []string{`{}`, `{"profile":"dev/coder"}`, `{"profile":"other/dev/reviewer"}`, `{"profile":"remote:peer/main/dev/coder"}`} {
 			for _, depth := range []int{1, -1} {
 				v2, meta := profileV2(t, child, arguments, tools.ExecutionContext{AgentDepth: depth})

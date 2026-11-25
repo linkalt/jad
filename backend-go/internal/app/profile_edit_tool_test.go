@@ -45,7 +45,7 @@ func newProfileToolFixture(t *testing.T, profileText string) *profileToolFixture
 		t.Fatal(err)
 	}
 	actions := profileMessenger{resolver: resolver}
-	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{MaxEntries: 50, ScanMaxEntries: 2000, ResponseMaxBytes: 1 << 20, AllowChildren: true}, actions, actions, nil, nil)
+	info, err := native.NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 1 << 20}, actions, actions, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

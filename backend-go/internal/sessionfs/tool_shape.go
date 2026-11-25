@@ -43,7 +43,7 @@ var (
 	splitNativeTools = map[string]splitNativeTool{
 		"profile": {
 			names:     []string{"profile_info", "profile_action", "profile_edit"},
-			placement: "tools.extension.profile_info (max_entries, scan_max_entries, allow_children), tools.extension.profile_action and tools.extension.profile_edit",
+			placement: "tools.extension.profile_info (only response_max_bytes remains; its listing keys and allow_children are gone), tools.extension.profile_action and tools.extension.profile_edit",
 		},
 	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
