@@ -394,10 +394,39 @@ example `"toolset": ["coding/full", "coding/profiles"]`. The sample enables `loa
 all three extension tools with default settings and puts the three names in
 `tools.native.load_tool.lazy`. Include the three `sample/tools/extension/profile_*.json`
 manifests in `tool_definition_paths`. `load_tool` is provider-visible; its directory lists the
-three tools, `names` describes their full definitions, and `run` plus `arguments` executes
-one. The three full schemas are absent from the initial eager tools array. Existing samples
+three tools, `filter` describes their full definitions, and `items` executes them (see
+*`load_tool` calls*). The three full schemas are absent from the initial eager tools array. Existing samples
 without `load_tool` remain unchanged; this does not decide their eager/lazy presentation.
 Enable only the tools actually needed; do not blindly allow edit to preserve an old grant.
+
+**`load_tool` calls (T-085).** Discovery and execution are two calls. `{}` or `{"filter":[]}`
+lists the lazy tools the model may use. `{"filter":["*lookup*"]}` describes (name, id,
+description, `inputSchema`) the visible tools that every pattern matches, and runs nothing, even
+for an exact name. Patterns are trimmed; each must match the tool's name or its whole
+description, case-insensitively, as a substring or, with `*` or `?`, as a glob of the whole
+field. A filter that matches nothing is a successful empty result. Execution is
+`{"items":[{"run":"lookup","argument":{"key":"a"}}]}`: each item is one exact tool name (or
+`mcp:<server>:<tool>`, never a pattern) with its own input object, `{}` when `argument` is
+omitted; repeats are allowed. Results come back in the order sent, each under a `== n name`
+heading, a batch of one included; read-only items may run together and others in order, and
+one item's failure does not stop the rest. A filter that matches, or items that list, more than
+`tools.native.load_tool.lazy_load_max` (default 16) is refused whole: nothing is described or
+run. A batch does not change which tools exist or are visible.
+
+*Migration.* The model-facing declaration holds only `filter` and `items`. The backend still
+runs forms it no longer declares: `run` outside `items` as one tool name with an optional input
+object under `argument` or its older name `arguments` (the target's own output, no heading),
+`names` as the older describe selector, `runs` as the older name of `items`, and an `arguments`
+spelling inside an item. Wrapper and item keys nothing reads are ignored, as for every tool
+(T-070); that never reaches the target, whose own `argument` keys keep the target's own rule
+(for example `profile_info` refuses unknown ones, T-084). Singular `name` selects nothing: the
+call lists. These are invalid, not ignored, and run nothing: top-level parallel arrays (`run` or
+`argument` as lists), `filter` or `names` beside `run` or `items`, `items` beside `run`,
+`argument` beside `arguments`, an item with both spellings, `items` and `runs` that differ (alike
+is one batch), and an `argument` without a tool. A configured copy of the `load_tool` definition
+must equal `sample/tools/native/load_tool.json` of the binary's version or the backend fails at
+startup; agent allow-lists need no migration. Deploying that file and restarting is the
+operator's step and is not part of the change.
 
 **Migration.** `tools.native.profile` is refused with the replacement settings placement.
 Move inspection settings to info, compact/reset reach switches separately to action, and
