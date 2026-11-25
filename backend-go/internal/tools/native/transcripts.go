@@ -27,7 +27,7 @@ var transcriptsInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
-const transcriptsDescription = "List the sub-agent runs of a profile, newest first, or the sessions. A profile path is " + sessionfs.LocalProfileForms + ". Each line gives the exact path to pass to transcript and the full messages.jsonl file path, with size and time of last activity."
+const transcriptsDescription = "List the sub-agent runs of a profile, newest first, or the sessions. A profile path is " + sessionfs.LocalProfileForms + ". Each line gives its path and the full messages.jsonl file path (profile_transcript reads it with source file://<file>), with size and time of last activity."
 
 // transcriptsKinds are the forms of path, as the error for a bad one lists them.
 const transcriptsKinds = "sessions, local:<workspace>, " + sessionfs.LocalProfileForms

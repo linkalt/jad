@@ -17,15 +17,12 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// remoteReader is what transcript and transcripts know about remotes: the bindings the session has
+// remoteReader is what profile_transcript and transcripts know about remotes: the bindings the session has
 // a key for (and remote.access leaves open) and the folder those live in. The zero value reads none.
 type remoteReader struct {
 	names     []string
 	directory *remote.Directory
 }
-
-// transcriptRemoteKeys are the inputs of transcript that are forwarded to the remote's own tool.
-var transcriptRemoteKeys = []string{"turns", "source", "role", "tool", "search", "context", "step", "part"}
 
 // transcriptsRemoteKeys are the same for transcripts.
 var transcriptsRemoteKeys = []string{"status", "limit"}
@@ -49,15 +46,14 @@ type remoteRead struct {
 // the workspace, so the session is always bare and always written. A path: is never read on a
 // remote.
 var remotePathForms = map[string]string{
-	"transcript":         "remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id>",
 	"transcripts":        "remote:<binding>/<session>/<category>/<name> or remote:<binding>/<session>",
 	"profile_transcript": "remote:<binding>/<session>/<category>/<name>",
 }
 
 // selector turns "remote:<name>/<rest>" into the remote's own path (the wire path), after the
 // switch, the allow-list of this tool and the entry's profile globs. The wire path names the
-// binding's workspace: local:<workspace>/<session>/<category>/<name>,
-// subagent:<workspace>/<session>/<category>/<name>/<run id> or local:<workspace>/<session>.
+// binding's workspace: local:<workspace>/<session>/<category>/<name> or
+// local:<workspace>/<session>.
 func (r remoteReader) selector(tool, reference string) (path string, failure *remoteFailure) {
 	invalid := func(text string) (string, *remoteFailure) {
 		return "", &remoteFailure{status: tools.StatusInvalidInput, code: "bad_remote_reference", text: text}
@@ -77,27 +73,19 @@ func (r remoteReader) selector(tool, reference string) (path string, failure *re
 	if rest == "" {
 		return invalid(fmt.Sprintf("name what to read on remote %s: %s", name, forms))
 	}
-	body, subagent := strings.CutPrefix(rest, "subagent:")
-	parts := strings.Split(body, "/")
-	var shapeOK bool
-	switch {
-	case subagent:
-		shapeOK = tool == "transcript" && len(parts) == 4
-	case tool == "transcripts" && len(parts) == 1:
-		shapeOK = true
-	default:
-		shapeOK = len(parts) == 3
+	// A run's transcript (subagent:) is not read on a remote.
+	parts := strings.Split(rest, "/")
+	shapeOK := len(parts) == 3 || tool == "transcripts" && len(parts) == 1
+	if strings.HasPrefix(rest, "subagent:") {
+		shapeOK = false
 	}
 	if !shapeOK {
 		return invalid("a remote path is " + forms + "; path: is never read on a remote")
 	}
 	for index, part := range parts {
 		valid := remote.NamePattern.MatchString(part)
-		switch {
-		case index == 0:
+		if index == 0 {
 			valid = remote.SessionPattern.MatchString(part)
-		case subagent && index == 3:
-			valid = transcriptRunID.MatchString(part)
 		}
 		if !valid {
 			return invalid("a remote path is " + forms + " with plain names")
@@ -108,15 +96,12 @@ func (r remoteReader) selector(tool, reference string) (path string, failure *re
 	}
 	// The binding is the workspace: the server is asked for <workspace>/<session>.
 	if entry.Workspace != "" {
-		body = entry.Workspace + "/" + body
-	}
-	if subagent {
-		return "subagent:" + body, nil
+		rest = entry.Workspace + "/" + rest
 	}
 	if entry.Workspace == "" {
-		return body, nil
+		return rest, nil
 	}
-	return sessionfs.LocalPrefix + body, nil
+	return sessionfs.LocalPrefix + rest, nil
 }
 
 // check refuses a remote the session has no key for (or remote.access closes).
@@ -232,7 +217,7 @@ func (r remoteReader) read(ctx context.Context, execution tools.ExecutionContext
 			v2Head = append(v2Head, tools.Information{Key: "next", Value: map[string]any{"cursor": parsed.cursor}})
 		}
 		body := parsed.body
-		if call.tool == "transcript" {
+		if call.tool == "profile_transcript" {
 			if parsed.truncated && (parsed.cursor == "" || strings.Contains(body, "…+")) {
 				v2Head = append(v2Head, tools.Information{Key: "cut", Value: true})
 			}
@@ -433,30 +418,6 @@ func remoteReadErrorResult(callID, name string, err error) tools.Result {
 	return execErr(tools.StatusError, "remote_unreachable", err.Error())
 }
 
-// rewriteRemoteOutput makes what the remote's tool printed usable here: the paths a line gives
-// and the cursor get the remote:<name>/ prefix, and the content is cut to contentMax bytes.
-// The text is the remote's and is only data; just these line shapes are touched.
-func rewriteRemoteOutput(output, name, workspace string, contentMax int) string {
-	return rewriteRemoteOutputForTool(output, name, workspace, "transcripts", contentMax)
-}
-
-func rewriteRemoteOutputForTool(output, name, workspace, tool string, contentMax int) string {
-	kind, head, rest := detectRemoteWireFormat(output)
-	switch kind {
-	case wireV1:
-		return rewriteRemoteV1(output, name, workspace, contentMax)
-	case wireV2:
-		rewrittenHead, rewrittenBody := rewriteRemoteV2(head, rest, name, workspace, tool, contentMax)
-		headBytes, err := tools.MarshalJSON(rewrittenHead)
-		if err != nil {
-			return output
-		}
-		return string(headBytes) + "\n" + rewrittenBody
-	default:
-		return output
-	}
-}
-
 // rewriteRemoteSelector turns a path the remote printed into the one that reads it again from
 // here: local:<workspace>/<rest> becomes remote:<name>/<rest> and subagent:<workspace>/<rest>
 // becomes remote:<name>/subagent:<rest> (prefix is remote:<name>/). The workspace must be the
@@ -505,6 +466,17 @@ func rewriteRemoteV2(head map[string]json.RawMessage, body, name, workspace, too
 							outHead["next"] = nextBytes
 						}
 					}
+				}
+			}
+		}
+	}
+	if rawProfile, ok := outHead["profile"]; ok && tool == "profile_transcript" {
+		// The canonical address of the profile read, as the remote wrote it.
+		var address string
+		if json.Unmarshal(rawProfile, &address) == nil {
+			if rewritten, found := rewriteRemoteSelector(address, prefix, workspace); found {
+				if encoded, err := tools.MarshalJSON(rewritten); err == nil {
+					outHead["profile"] = encoded
 				}
 			}
 		}
@@ -602,41 +574,6 @@ func forwardRemoteArguments(arguments map[string]any, keys []string, query url.V
 			query.Set(key, strconv.FormatInt(int64(value), 10))
 		}
 	}
-}
-
-// executeRemote reads a transcript of a remote: the remote runs its own transcript tool and the
-// answer comes back rendered, with the paths and the cursor prefixed remote:<name>/.
-func (t *transcriptTool) executeRemote(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, name string) tools.Result {
-	query := url.Values{}
-	if cursor, has := arguments["cursor"].(string); has {
-		wrapped, inner, ok := splitRemoteCursor(cursor)
-		if !ok || wrapped != name {
-			return t.fail(execution, tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave")
-		}
-		for _, key := range []string{"path", "turns", "step", "part"} {
-			if _, given := arguments[key]; given {
-				return t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "A cursor already names its transcript; give only the cursor")
-			}
-		}
-		if failure := t.remotes.check(name); failure != nil {
-			return failure.result(execution.CallID)
-		}
-		query.Set("cursor", inner)
-		if source, ok := arguments["source"].(string); ok {
-			query.Set("source", source)
-		}
-	} else {
-		selector, _ := arguments["path"].(string)
-		path, failure := t.remotes.selector("transcript", selector)
-		if failure != nil {
-			return failure.result(execution.CallID)
-		}
-		query.Set("path", path)
-		forwardRemoteArguments(arguments, transcriptRemoteKeys, query)
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(t.settings.TimeoutMs)*time.Millisecond)
-	defer cancel()
-	return t.remotes.read(ctx, execution, remoteRead{tool: "transcript", name: name, query: query}, execution.RemoteHops+1, int(t.settings.ResponseMaxBytes))
 }
 
 func stringArgument(arguments map[string]any, key string) string {

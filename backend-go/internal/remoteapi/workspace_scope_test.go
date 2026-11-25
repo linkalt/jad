@@ -156,7 +156,7 @@ func TestWorkspaceRowMayChecksUseCanonicalNamesInsideTheWorkspace(t *testing.T) 
 	} {
 		path := c.path
 		backend.got = nil
-		_, _ = f.do("GET", Prefix+"/transcript?path="+url.QueryEscape(path), secretA, nil)
+		_, _ = f.do("GET", Prefix+"/profile_transcript?profile="+url.QueryEscape(path), secretA, nil)
 		if c.given == "" {
 			if len(backend.got) != 0 {
 				t.Errorf("%s reached the backend", path)
@@ -167,8 +167,8 @@ func TestWorkspaceRowMayChecksUseCanonicalNamesInsideTheWorkspace(t *testing.T) 
 			t.Fatalf("%s: backend calls %d", path, len(backend.got))
 		}
 		got := backend.got[0]
-		if got.Arguments["path"] != c.given {
-			t.Errorf("%s was given as %v, want %s", path, got.Arguments["path"], c.given)
+		if got.Arguments["profile"] != c.given {
+			t.Errorf("%s was given as %v, want %s", path, got.Arguments["profile"], c.given)
 		}
 		if !got.MayProfile("a:s1/dev/base") || got.MayProfile("a:s2/dev/base") || got.MayProfile("b:s1/dev/base") || got.MayProfile("s1/dev/base") {
 			t.Errorf("%s: MayProfile a:s1 %v, a:s2 %v, b:s1 %v, bare s1 %v", path, got.MayProfile("a:s1/dev/base"), got.MayProfile("a:s2/dev/base"), got.MayProfile("b:s1/dev/base"), got.MayProfile("s1/dev/base"))
@@ -177,14 +177,14 @@ func TestWorkspaceRowMayChecksUseCanonicalNamesInsideTheWorkspace(t *testing.T) 
 	// A cursor carries no path: the backend's check is then what limits it, and it admits no
 	// other workspace's canonical name.
 	backend.got = nil
-	_, _ = f.do("GET", Prefix+"/transcript?cursor=abc", secretA, nil)
+	_, _ = f.do("GET", Prefix+"/profile_transcript?cursor=abc", secretA, nil)
 	if len(backend.got) != 1 || backend.got[0].MayProfile("b:s1/dev/base") || !backend.got[0].MayProfile("a:s1/dev/base") {
 		t.Fatalf("cursor request: %+v", backend.got)
 	}
 
 	// On a server of the row's workspace alone the backend names a session bare, and the row owns it.
 	single, singleBackend := scopeFixture(t, "a")
-	_, _ = single.do("GET", Prefix+"/transcript?cursor=abc", secretA, nil)
+	_, _ = single.do("GET", Prefix+"/profile_transcript?cursor=abc", secretA, nil)
 	if len(singleBackend.got) != 1 || !singleBackend.got[0].MayProfile("s1/dev/base") || singleBackend.got[0].MayProfile("s2/dev/base") {
 		t.Fatalf("single workspace server: %+v", singleBackend.got)
 	}

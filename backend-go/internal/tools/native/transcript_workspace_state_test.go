@@ -131,43 +131,30 @@ func TestLogicalTranscriptDeniedExemptsOnlyTheWorkspaceState(t *testing.T) {
 	}
 }
 
-// transcript: profile: and subagent: read the workspace state under a restricted sandbox with
-// the working directory below W; path: still follows the path rules and is refused there.
-func TestTranscriptLogicalSelectorsReadTheWorkspaceState(t *testing.T) {
+// profile_transcript reads the workspace state of a profile under a restricted sandbox with the
+// working directory below W; file:// still follows the path rules and is refused there.
+func TestProfileTranscriptReadsTheWorkspaceState(t *testing.T) {
 	f := newWorkspaceStateFixture(t)
-	runDir := filepath.Join(f.list.dir, "demo", "dev", "coder", "tools", ".subagents", "call-1")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestTranscript(t, filepath.Join(runDir, "messages.jsonl"), userLine("child task"), answerLine(1, 1, textItem("child answer")))
 	writeTestTranscript(t, f.reviewer(), userLine("other question"), answerLine(1, 1, textItem("other answer")))
-	runs := NewSubagentManager()
-	runs.runs["sub_00000001"] = &subagentRun{id: "sub_00000001", owner: listCaller, dir: runDir}
-	settings := transcriptTestSettings()
-	settings.AllowPath = true
-	tool, err := NewTranscriptTool(settings, TranscriptFiles{Messages: f.list.profiles.targets["demo|dev/coder"].Files.Messages}, uniqueProfiles{f.list.profiles}, runs)
+	settings := ptTestSettings()
+	settings.AllowFile = true
+	tool, err := NewProfileTranscriptTool(settings, TranscriptFiles{Messages: f.list.profiles.targets["demo|dev/coder"].Files.Messages}, uniqueProfiles{f.list.profiles})
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(path string) string {
-		return callTranscripts(t, tool, `{"path":"`+path+`"}`, f.execution)
+	if out := callTranscripts(t, tool, `{"profile":"dev/reviewer"}`, f.execution); !strings.Contains(out, "other answer") {
+		t.Fatalf("profile address = %s", out)
 	}
-	if out := call("dev/reviewer"); !strings.Contains(out, "other answer") {
-		t.Fatalf("profile path = %s", out)
-	}
-	if out := call("subagent:sub_00000001"); !strings.Contains(out, "child answer") {
-		t.Fatalf("subagent: = %s", out)
-	}
-	out := call("path:" + f.reviewer())
+	out := callTranscripts(t, tool, `{"source":"file://`+f.reviewer()+`"}`, f.execution)
 	if !strings.Contains(out, "path_outside_workspace") && !strings.Contains(out, "path_outside_agent_paths") {
-		t.Fatalf("path: reached the state folder: %s", out)
+		t.Fatalf("file:// reached the state folder: %s", out)
 	}
-	// A hidden transcript is still refused through the logical selector.
+	// A hidden transcript is still refused through the profile address.
 	hidden := *f.sandbox
 	hidden.HidePaths = []string{filepath.Dir(f.reviewer())}
 	execution := f.execution
 	execution.Environment = &tools.Environment{Sandbox: &hidden}
-	if out := callTranscripts(t, tool, `{"path":"dev/reviewer"}`, execution); !strings.Contains(out, "path_denied") {
+	if out := callTranscripts(t, tool, `{"profile":"dev/reviewer"}`, execution); !strings.Contains(out, "path_denied") {
 		t.Fatalf("a hidden transcript = %s", out)
 	}
 }

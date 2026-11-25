@@ -72,7 +72,7 @@ func BenchmarkTranscriptReadWarmNative(b *testing.B) {
 	for _, source := range e2eReadSources(b) {
 		name, path := source.name, source.path
 		b.Run(name, func(b *testing.B) {
-			tool, err := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: path}, nil, nil)
+			tool, err := NewProfileTranscriptTool(ptTestSettings(), TranscriptFiles{Messages: path}, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -98,11 +98,11 @@ func TestTranscriptOutputSizesReport(t *testing.T) {
 	for _, source := range e2eReadSources(t) {
 		name, path := source.name, source.path
 		files := TranscriptFiles{Messages: path}
-		native, err := NewTranscriptTool(transcriptTestSettings(), files, nil, nil)
+		native, err := NewProfileTranscriptTool(ptTestSettings(), files, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		agent, err := newAgentTranscriptTool(transcriptTestSettings(), files, nil, nil)
+		agent, err := NewAgentProfileTranscriptTool(ptTestSettings(), files, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +110,7 @@ func TestTranscriptOutputSizesReport(t *testing.T) {
 		for _, request := range []struct {
 			page      string
 			arguments map[string]any
-		}{{"index", map[string]any{}}, {"detail", map[string]any{"step": "1.1"}}} {
+		}{{"list", map[string]any{}}, {"get_part", map[string]any{"get_part": []any{"1.1"}}}} {
 			page, arguments := request.page, request.arguments
 			var sizes [2]int
 			for index, tool := range []tools.Tool{native, agent} {

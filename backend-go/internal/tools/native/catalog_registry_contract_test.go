@@ -40,7 +40,7 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("extension", "decide_systemone"),
 		sampleManifestPath("extension", "lsp"),
 		sampleManifestPath("extension", "web_search"),
-		sampleManifestPath("extension", "transcript"),
+		sampleManifestPath("extension", "profile_transcript"),
 		sampleManifestPath("extension", "transcripts"),
 		sampleManifestPath("extension", "profile_info"),
 		sampleManifestPath("extension", "profile_action"),
@@ -62,28 +62,28 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 			ToolStorage: filepath.Join(storageRoot, "tools"),
 			Messages:    filepath.Join(storageRoot, "messages.jsonl"),
 		},
-		Libraries:                &sessionfs.Libraries{GlobalDir: filepath.Join(storageRoot, "global")},
-		NativeExec:               &sessionfs.NativeExecSettings{},
-		ExtensionLSP:             &sessionfs.NativeLSPSettings{},
-		NativeReadImage:          &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
-		NativeAsync:              &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()},
-		NativeTask:               &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
-		NativeCodeContext:        &sessionfs.NativeCodeContextSettings{StorageDir: filepath.Join(storageRoot, "code_context")},
-		NativeRecords:            &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(storageRoot, "records")},
-		NativeRequestDraft:       &sessionfs.NativeRequestDraftSettings{},
-		NativeSkill:              &sessionfs.NativeSkillSettings{MaxBytes: 131072},
-		NativeToolSmith:          &sessionfs.NativeToolSmithSettings{},
-		ExtensionDecideSystemone: &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
-		ExtensionWebSearch:       &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderBrave, BaseURL: "https://api.example/search", APIKeyEnv: "SEARCH_KEY", DefaultResults: 3, MaxResults: 5, TimeoutMS: 1000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
-		ExtensionTranscript:      &sessionfs.NativeTranscriptSettings{},
-		ExtensionTranscripts:     &sessionfs.NativeTranscriptsSettings{},
-		ExtensionProfileInfo:     &sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 16384},
-		ExtensionProfileAction:   &sessionfs.ExtensionProfileActionSettings{},
-		ExtensionProfileEdit:     &sessionfs.ExtensionProfileEditSettings{},
-		NativeProfileMessage:     &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
-		NativeSubagent:           &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
-		NativeLoadTool:           &sessionfs.NativeLoadToolSettings{LoadMax: 16},
-		NativeTurnSummary:        &sessionfs.NativeTurnSummarySettings{DefaultTurns: 3, MaxTurns: 20, MaxOutputBytes: 65536},
+		Libraries:                  &sessionfs.Libraries{GlobalDir: filepath.Join(storageRoot, "global")},
+		NativeExec:                 &sessionfs.NativeExecSettings{},
+		ExtensionLSP:               &sessionfs.NativeLSPSettings{},
+		NativeReadImage:            &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
+		NativeAsync:                &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()},
+		NativeTask:                 &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
+		NativeCodeContext:          &sessionfs.NativeCodeContextSettings{StorageDir: filepath.Join(storageRoot, "code_context")},
+		NativeRecords:              &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(storageRoot, "records")},
+		NativeRequestDraft:         &sessionfs.NativeRequestDraftSettings{},
+		NativeSkill:                &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+		NativeToolSmith:            &sessionfs.NativeToolSmithSettings{},
+		ExtensionDecideSystemone:   &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
+		ExtensionWebSearch:         &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderBrave, BaseURL: "https://api.example/search", APIKeyEnv: "SEARCH_KEY", DefaultResults: 3, MaxResults: 5, TimeoutMS: 1000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
+		ExtensionProfileTranscript: &sessionfs.ExtensionProfileTranscriptSettings{},
+		ExtensionTranscripts:       &sessionfs.NativeTranscriptsSettings{},
+		ExtensionProfileInfo:       &sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 16384},
+		ExtensionProfileAction:     &sessionfs.ExtensionProfileActionSettings{},
+		ExtensionProfileEdit:       &sessionfs.ExtensionProfileEditSettings{},
+		NativeProfileMessage:       &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
+		NativeSubagent:             &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
+		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{LoadMax: 16},
+		NativeTurnSummary:          &sessionfs.NativeTurnSummarySettings{DefaultTurns: 3, MaxTurns: 20, MaxOutputBytes: 65536},
 	}
 }
 
@@ -120,14 +120,14 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "load_tool",
+		"profile_transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "21c1ea68136f80c81b78707672d7baa22b7e3cc77b0950e2082f9d2af837d9a2"
-		wantRouteHash    = "1dd8ce498a4ba1cdeb3247ef550b85a46017a66dc9ff304aef7473b10761fbf2"
+		wantResponseHash = "5d9697e8e975469794efc244dac6dc19e7b7cc3b66147072ebdba8f298ee707a"
+		wantRouteHash    = "1e9e71723ac5ea704a44cc4450d02a79251054a329d998f973ddaab24b8fff0b"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -147,14 +147,14 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "profile_message", "load_tool",
+		"profile_transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "profile_message", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "e896fd2aed165229c07ccbef7bd30e911ababd11ce1756f9950512ace99fdd87"
-		wantRouteHash    = "634da481dffeee8c02d608652883f68ecba1eb19a291e2016f0ef497c3d51ebd"
+		wantResponseHash = "15b78cc36c5aa1b20f11e430f3d92de4cde9c1cb249a2b393dee3e07a69ce094"
+		wantRouteHash    = "8679d738d3fa28819dc060eed8520608ce9045ff9765f508fd644cf6fc9685bc"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -183,7 +183,6 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 	config.ExtensionWebSearch.MaxResults = 9
 	config.ExtensionProfileInfo.ResponseMaxBytes = 4096
 	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
-	config.ExtensionTranscript.AllowPath = true
 	config.NativeExec.DefaultLang = "python"
 	config.NativeExec.Child.TimeoutMs = 5000
 	async := asyncmgr.DefaultConfig()
@@ -195,7 +194,6 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 	}
 	for name, wants := range map[string][]string{
 		"load_tool":       {"name describes up to 7 tools it matches", "items runs up to 7 of them in one call", "Describe up to 7 tools whose name", "Up to 7 lazy tool calls"},
-		"transcript":      {"for another. path:<file> allowed. The header"},
 		"turn_summary":    {"Defaults to 2 turns (max 9).", "(default 2, max 9)."},
 		"web_search":      {"(at most 9)."},
 		"profile_info":    {"one larger than 4096 bytes fails"},
@@ -222,65 +220,6 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 		}
 		if found := configPathPattern.FindAllString(text, -1); len(found) > 0 {
 			t.Errorf("%s names setting paths %v", definition.Name, found)
-		}
-	}
-
-	// Without allow_path the transcript path text drops the note and leaves clean prose.
-	config.ExtensionTranscript.AllowPath = false
-	catalog, err = BuildCatalogWith(config, CatalogDeps{Messenger: &fakeMessenger{}})
-	if err != nil {
-		t.Fatalf("BuildCatalogWith() without allow_path error = %v", err)
-	}
-	if text := shownDefinitionText(builtDefinition(t, catalog, "transcript")); !strings.Contains(text, "for another. The header") || strings.Contains(text, "path:<file> allowed") {
-		t.Errorf("transcript without allow_path:\n%s", text)
-	}
-}
-
-// The four (allow_path, a remote binding) combinations of the shipped transcript
-// definition read as single-spaced prose with no doubled period. A remote needs a hub to build a
-// catalog, so this runs the second phase on the shipped definition directly.
-func TestTranscriptOptionalNotesRenderCleanlyInEveryCombination(t *testing.T) {
-	data, err := os.ReadFile(sampleManifestPath("extension", "transcript"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document struct {
-		Tools []tools.Definition `json:"tools"`
-	}
-	if err := json.Unmarshal(data, &document); err != nil || len(document.Tools) != 1 {
-		t.Fatalf("manifest: %v", err)
-	}
-	for _, tc := range []struct {
-		allowPath, allowRemote bool
-		want                   string
-	}{
-		{false, false, "for another. The header"},
-		{true, false, "for another. path:<file> allowed. The header"},
-		{false, true, "for another. remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id> reads another JAD server. The header"},
-		{true, true, "for another. path:<file> allowed. remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id> reads another JAD server. The header"},
-	} {
-		config := sessionfs.SessionConfig{SettingPath: "setting.json", ExtensionTranscript: &sessionfs.NativeTranscriptSettings{AllowPath: tc.allowPath}}
-		if tc.allowRemote {
-			config.ExtensionTranscript.Remotes = []string{"peer"}
-		}
-		applied, err := applyToolDescriptionParams(config, document.Tools[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		var schema struct {
-			Properties map[string]struct {
-				Description string `json:"description"`
-			} `json:"properties"`
-		}
-		if err := json.Unmarshal(applied.InputSchema, &schema); err != nil {
-			t.Fatal(err)
-		}
-		path := schema.Properties["path"].Description
-		if !strings.Contains(path, tc.want) || strings.Contains(path, "  ") || strings.Contains(path, "..") || strings.Contains(path, "{{") {
-			t.Errorf("allow_path %v, remote %v: path description = %q, want it to hold %q", tc.allowPath, tc.allowRemote, path, tc.want)
-		}
-		if applied.Description != document.Tools[0].Description {
-			t.Errorf("the transcript description changed: %q", applied.Description)
 		}
 	}
 }

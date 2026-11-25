@@ -57,7 +57,7 @@ case "$2" in
 read)
   case "$body" in
   *c2*) printf '{}\n1.1 assistant: second page' ;;
-  *) printf '{"next":{"cursor":"c2"}}\n1.0 user: first page\n1.2 call read ok 9B {"path":"a"}' ;;
+  *) printf '{"next":{"cursor":"c2"}}\n1.1 user: first page\n1.2 tool_call read: {"path":"a"}\n1.3 tool_result read (ok): file text' ;;
   esac ;;
 list) printf '{}\nsubagent:sub_aaaaaaaa done 5B 2026-01-02T03:04:05Z call_1 my agent' ;;
 *) exit 9 ;;
@@ -80,8 +80,8 @@ func TestPythonTranscriptShimsAreReachableThroughTheExecLoader(t *testing.T) {
 	code := `
 import json, os
 os.environ["JAD_EXECUTABLE"] = ` + strconv.Quote(fake) + `
-first = fn.transcript({"turns": "-2"})
-pages = [str(p) for p in fn.transcript.pages({"turns": "-2"})]
+first = fn.transcript({"turn_part": ["1"]})
+pages = [str(p) for p in fn.transcript.pages({"turn_part": ["1"]})]
 runs = fn.transcripts({})
 modules = {name: sorted(k for k in dir(getattr(fn, name)) if not k.startswith("_")) for name in ("transcript", "transcripts")}
 print(json.dumps({
@@ -106,7 +106,8 @@ print(json.dumps({
 	if result.Next["cursor"] != "c2" || len(result.Pages) != 2 || result.Pages[1] != "{}\n1.1 assistant: second page" || result.Pages[0] != result.First {
 		t.Errorf("transcript: %+v", result)
 	}
-	if len(result.Rows) != 2 || result.Rows[0]["kind"] != "user" || result.Rows[1]["tool"] != "read" || result.Rows[1]["bytes"] != float64(9) {
+	if len(result.Rows) != 3 || result.Rows[0]["kind"] != "user" || result.Rows[0]["preview"] != "first page" || result.Rows[1]["kind"] != "tool_call" || result.Rows[1]["tool"] != "read" || result.Rows[1]["args"] != `{"path":"a"}` ||
+		result.Rows[2]["kind"] != "tool_result" || result.Rows[2]["status"] != "ok" || result.Rows[2]["text"] != "file text" {
 		t.Errorf("rows: %v", result.Rows)
 	}
 	if len(result.Runs) != 1 || result.Runs[0]["agent"] != "my agent" || result.Runs[0]["bytes"] != float64(5) || result.Again != "{}\nsubagent:sub_aaaaaaaa done 5B 2026-01-02T03:04:05Z call_1 my agent" {

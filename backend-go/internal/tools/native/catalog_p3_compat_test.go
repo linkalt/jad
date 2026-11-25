@@ -199,7 +199,6 @@ var templatedDescriptions = map[string]string{
 	extension.WebSearchToolID:    "returns up to {{max_results}} results",
 	extensionProfileInfoToolID:   "answers within {{response_max_bytes}} bytes",
 	requestDraftToolID:           "waits {{headless_timeout_ms}} ms headless",
-	extensionTranscriptToolID:    "Reads a transcript. {{allow_path_note}}",
 	subagentToolID:               "waits at most {{max_wait_ms}} ms",
 	profileMessageToolID:         "waits at most {{max_wait_ms}} ms",
 	toolSmithToolID:              "waits at most {{max_wait_ms}} ms",
@@ -228,7 +227,6 @@ func TestBuildCatalogSubstitutesTheEffectiveSettingsIntoDescriptions(t *testing.
 	config.ExtensionWebSearch.MaxResults = 9
 	config.ExtensionProfileInfo.ResponseMaxBytes = 4096
 	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
-	config.ExtensionTranscript.AllowPath = true
 	config.NativeExec.DefaultLang = "python"
 	config.NativeExec.Child.TimeoutMs = 5000
 	async := asyncmgr.DefaultConfig()
@@ -244,7 +242,6 @@ func TestBuildCatalogSubstitutesTheEffectiveSettingsIntoDescriptions(t *testing.
 		"web_search":      "returns up to 9 results",
 		"profile_info":    "answers within 4096 bytes",
 		"request_draft":   "waits 1234 ms headless",
-		"transcript":      "Reads a transcript. path:<file> allowed.",
 		"subagent":        "waits at most 60000 ms",
 		"profile_message": "waits at most 60000 ms",
 		"tool_smith":      "waits at most 60000 ms",
@@ -267,7 +264,6 @@ func TestBuildCatalogSubstitutesDefaultsWhenASettingIsUnset(t *testing.T) {
 	config.ExtensionWebSearch.MaxResults = 0
 	config.ExtensionProfileInfo.ResponseMaxBytes = 0
 	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 0
-	config.ExtensionTranscript.AllowPath = false
 	config.NativeExec.DefaultLang = ""
 	config.NativeExec.Child.TimeoutMs = 0
 	config.NativeAsync = &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()}
@@ -281,7 +277,6 @@ func TestBuildCatalogSubstitutesDefaultsWhenASettingIsUnset(t *testing.T) {
 		"web_search":    "returns up to 10 results",
 		"profile_info":  "answers within 16384 bytes",
 		"request_draft": "waits 600000 ms headless",
-		"transcript":    "Reads a transcript.",
 		"subagent":      "waits at most 120000 ms",
 	} {
 		if got := builtDefinition(t, catalog, name).Description; got != want && !strings.HasPrefix(got, want) {
@@ -290,22 +285,12 @@ func TestBuildCatalogSubstitutesDefaultsWhenASettingIsUnset(t *testing.T) {
 	}
 }
 
-func TestDescriptionParamsForTheOptionalTranscriptNotes(t *testing.T) {
+func TestDescriptionParamsForToolsWithoutParameters(t *testing.T) {
 	var config sessionfs.SessionConfig
-	if got := descriptionParamsFor(config, extensionTranscriptToolID); got["allow_path_note"] != "" || got["allow_remote_note"] != "" {
-		t.Fatalf("no transcript settings: %v", got)
-	}
-	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowPath: true}
-	if got := descriptionParamsFor(config, extensionTranscriptToolID); got["allow_remote_note"] != "" {
-		t.Fatalf("no remote binding: %v", got)
-	}
-	config.ExtensionTranscript = &sessionfs.NativeTranscriptSettings{AllowPath: true, Remotes: []string{"box"}}
-	got := descriptionParamsFor(config, extensionTranscriptToolID)
-	if got["allow_path_note"] != "path:<file> allowed." || !strings.HasPrefix(got["allow_remote_note"], "remote:<binding>/<session>/<category>/<name>") || !strings.HasSuffix(got["allow_remote_note"], "another JAD server.") {
-		t.Fatalf("allow_path and a remote binding: %v", got)
-	}
-	if descriptionParamsFor(config, readImageToolID) != nil || descriptionParamsFor(config, recordsToolID) != nil {
-		t.Fatal("a tool with no parameter got some")
+	for _, id := range []string{extensionProfileTranscriptToolID, extensionTranscriptsToolID, readImageToolID, recordsToolID} {
+		if descriptionParamsFor(config, id) != nil {
+			t.Fatalf("%s has no description parameter, got some", id)
+		}
 	}
 }
 

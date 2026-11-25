@@ -7,15 +7,12 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// The transcript and transcripts tools (tools.extension.transcript|transcripts): extension tools built
-// on the transcript implementation of this package (its settings, constructors and input schemas), so
-// a profile can make them lazy through load_tool.
-const (
-	extensionTranscriptToolID  = "extension.transcript"
-	extensionTranscriptsToolID = "extension.transcripts"
-)
+// The profile_transcript and transcripts tools (tools.extension.profile_transcript|transcripts):
+// extension tools built on the transcript implementation of this package (its settings, constructors
+// and input schemas), so a profile can make them lazy through load_tool.
+const extensionTranscriptsToolID = "extension.transcripts"
 
-// buildExtensionTranscripts builds the configured transcript and transcripts tools for the late
+// buildExtensionTranscripts builds the configured profile_transcript and transcripts tools for the late
 // section, with the messenger, sub-agent and own-transcript dependencies. Each tool is bound to the
 // lazy set, gated and then hooked, the order buildNativeTools gives the early tools, so the copy
 // appended to loaded (and from there to a child's pool) is already gated when the profile names it lazy.
@@ -23,8 +20,8 @@ func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[s
 	own := TranscriptFiles{Messages: config.StoragePaths.Messages, Backup: config.StoragePaths.MessagesBackup}
 	profiles, _ := messenger.(TranscriptProfiles)
 	var built []tools.Tool
-	if config.ExtensionTranscript != nil {
-		definition, err := requireDefinition(config, definitions, "extension", "transcript", extensionTranscriptToolID, transcriptInputSchema)
+	if config.ExtensionProfileTranscript != nil {
+		definition, err := requireDefinition(config, definitions, "extension", "profile_transcript", extensionProfileTranscriptToolID, profileTranscriptInputSchema)
 		if err != nil {
 			return nil, err
 		}
@@ -36,11 +33,11 @@ func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[s
 		if err != nil {
 			return nil, err
 		}
-		settings := *config.ExtensionTranscript
+		settings := *config.ExtensionProfileTranscript
 		settings.Remotes = remoteNames
-		tool, err := NewTranscriptToolWithRemotes(settings, own, profiles, runs, remotes)
+		tool, err := NewProfileTranscriptToolWithRemotes(settings, own, profiles, remotes)
 		if err != nil {
-			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.transcript: %v", config.SettingPath, err)}
+			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_transcript: %v", config.SettingPath, err)}
 		}
 		tool.Definition = definition
 		built = append(built, tool)

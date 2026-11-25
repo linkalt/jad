@@ -113,34 +113,48 @@ func newAddressFixture(t *testing.T) *addressFixture {
 	return f
 }
 
+// resolve reads selector as the profile of profile_transcript and returns the canonical address its
+// head gives (empty for the caller's own profile) or the error code.
 func (f *addressFixture) resolve(t *testing.T, selector string) (string, string) {
 	t.Helper()
-	tool := &transcriptTool{settings: transcriptTestSettings(), profiles: f.profiles, runs: NewSubagentManager()}
-	_, canonical, failure, ok := tool.resolve(context.Background(), selector, "messages", tools.ExecutionContext{CallID: "c", SessionKey: "demo\x00dev/coder"})
-	if !ok {
-		return "", failure.Error
+	tool, err := NewProfileTranscriptTool(ptTestSettings(), TranscriptFiles{}, f.profiles)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return canonical, ""
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{"profile": selector}, tools.ExecutionContext{CallID: "c", SessionKey: "demo\x00dev/coder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Error != "" {
+		return "", res.Error
+	}
+	for _, item := range res.Head {
+		if item.Key == "profile" {
+			canonical, _ := item.Value.(string)
+			return canonical, ""
+		}
+	}
+	return "", ""
 }
 
-// transcript reads a profile in each local form and a sub-agent run after the profile in each of
-// them (and after its local: form), and gives the canonical path back: local:<workspace>/... and
-// subagent:<workspace>/<session>/<category>/<name>/<run id>, which read the same again.
-func TestTranscriptReadsEveryLocalFormAndGivesTheCanonicalPath(t *testing.T) {
+// profile_transcript reads a profile in each local form and gives the canonical address of another
+// profile back: local:<workspace>/<session>/<category>/<name>, which reads the same again. The
+// caller's own profile has none. A sub-agent run is not a profile and the retired forms are refused.
+func TestProfileTranscriptReadsEveryLocalFormAndGivesTheCanonicalAddress(t *testing.T) {
 	f := newAddressFixture(t)
 	for selector, want := range map[string]string{
-		"dev/coder":                                            "local:main/demo/dev/coder",
-		"demo/dev/coder":                                       "local:main/demo/dev/coder",
-		"other/dev/reviewer":                                   "local:main/other/dev/reviewer",
-		"main/other/dev/reviewer":                              "local:main/other/dev/reviewer",
-		"local:main/other/dev/reviewer":                        "local:main/other/dev/reviewer",
-		"subagent:other/dev/reviewer/" + addressRun:            "subagent:main/other/dev/reviewer/" + addressRun,
-		"subagent:main/other/dev/reviewer/" + addressRun:       "subagent:main/other/dev/reviewer/" + addressRun,
-		"subagent:local:main/other/dev/reviewer/" + addressRun: "subagent:main/other/dev/reviewer/" + addressRun,
+		"dev/coder":                     "",
+		"demo/dev/coder":                "",
+		"other/dev/reviewer":            "local:main/other/dev/reviewer",
+		"main/other/dev/reviewer":       "local:main/other/dev/reviewer",
+		"local:main/other/dev/reviewer": "local:main/other/dev/reviewer",
 	} {
 		canonical, failure := f.resolve(t, selector)
 		if failure != "" || canonical != want {
 			t.Errorf("%s: %q %s, want %q", selector, canonical, failure, want)
+			continue
+		}
+		if canonical == "" {
 			continue
 		}
 		if again, failure := f.resolve(t, canonical); failure != "" || again != canonical {
@@ -153,19 +167,9 @@ func TestTranscriptReadsEveryLocalFormAndGivesTheCanonicalPath(t *testing.T) {
 	if len(f.profiles.asked) == 0 || f.profiles.asked[0] != "profile main:other dev/reviewer" {
 		t.Fatalf("asked %v", f.profiles.asked)
 	}
-	// A cursor carries the canonical path and continues with it.
-	settings := transcriptTestSettings()
-	tool, err := NewTranscriptTool(settings, TranscriptFiles{}, f.profiles, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cursor := encodeTranscriptCursor(transcriptCursor{Selector: "local:main/other/dev/reviewer", Source: "messages"})
-	if out := callTranscripts(t, tool, `{"cursor":"`+cursor+`"}`, tools.ExecutionContext{SessionKey: "demo\x00dev/coder"}); strings.Contains(out, "invalid_path") || strings.Contains(out, "no_such_profile") || strings.Contains(out, "invalid_cursor") {
-		t.Fatalf("a cursor with the canonical path: %s", out)
-	}
-	for _, retired := range []string{"profile:other/dev/reviewer", "session:other", "local:main", "local:main/other", "reviewer", "subagent:dev/" + addressRun} {
-		if _, failure := f.resolve(t, retired); failure != "invalid_path" {
-			t.Errorf("%s: %q, want invalid_path", retired, failure)
+	for _, retired := range []string{"profile:other/dev/reviewer", "session:other", "local:main", "local:main/other", "reviewer", "subagent:other/dev/reviewer/" + addressRun, "subagent:dev/" + addressRun} {
+		if _, failure := f.resolve(t, retired); failure != "invalid_profile" {
+			t.Errorf("%s: %q, want invalid_profile", retired, failure)
 		}
 	}
 }
@@ -222,8 +226,9 @@ func TestTranscriptsListsTheSessionsOfAWorkspace(t *testing.T) {
 	}
 }
 
-// The runs of another profile are listed under its canonical path, each with the subagent: path
-// transcript reads, and a cursor of the listing names the profile by its canonical path.
+// The runs of another profile are listed under its canonical path, each with its subagent: path
+// (a run is not a profile, so profile_transcript refuses it), and a cursor of the listing names the
+// profile by its canonical path.
 func TestTranscriptsRunsOfAProfileGiveCanonicalPaths(t *testing.T) {
 	f := newAddressFixture(t)
 	for _, path := range []string{"other/dev/reviewer", "main/other/dev/reviewer", "local:main/other/dev/reviewer"} {
@@ -235,8 +240,8 @@ func TestTranscriptsRunsOfAProfileGiveCanonicalPaths(t *testing.T) {
 		if selector != "subagent:main/other/dev/reviewer/"+addressRun {
 			t.Fatalf("%s: run path %q", path, selector)
 		}
-		if canonical, failure := f.resolve(t, selector); failure != "" || canonical != selector {
-			t.Fatalf("the listed run path does not read: %q %s", canonical, failure)
+		if _, failure := f.resolve(t, selector); failure != "invalid_profile" {
+			t.Fatalf("a run path is not a profile address: %q", failure)
 		}
 	}
 	level, ok := parseTranscriptsPath("main/other/dev/reviewer")

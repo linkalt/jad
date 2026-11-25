@@ -139,46 +139,55 @@ func (r execResult) wantOK(t *testing.T) {
 	}
 }
 
-func TestTranscriptExecReadsOwnBackupPathAndSubagent(t *testing.T) {
+func TestTranscriptExecReadsOwnBackupFileAndParts(t *testing.T) {
 	f := newExecFixture(t)
 
+	// No source: backup and default together; the backup turns the default file holds again are
+	// shown once, from the default file.
 	own := runExec(t, "", "read")
 	own.wantOK(t)
-	if !strings.Contains(own.body(), "hello one") || !strings.Contains(own.body(), "answer two") {
+	if !strings.Contains(own.body(), "1.1 user: hello one") || !strings.Contains(own.body(), "2.2 assistant: answer two") || strings.Contains(own.body(), "old question") {
 		t.Fatalf("own transcript:\n%s", own.stdout)
 	}
 	backup := runExec(t, "", "read", `{"source":"backup"}`)
 	backup.wantOK(t)
-	if !strings.Contains(backup.body(), "old question") {
+	if !strings.Contains(backup.body(), "1.1 user: old question") || strings.Contains(backup.body(), "hello one") {
 		t.Fatalf("backup:\n%s", backup.stdout)
 	}
-	byPath := runExec(t, "", "read", `{"path":"path:`+f.backup+`"}`)
-	byPath.wantOK(t)
-	if !strings.Contains(byPath.body(), "old answer") {
-		t.Fatalf("path:\n%s", byPath.stdout)
+	byFile := runExec(t, "", "read", `{"source":"file://`+f.backup+`"}`)
+	byFile.wantOK(t)
+	if !strings.Contains(byFile.body(), "old answer") {
+		t.Fatalf("file://:\n%s", byFile.stdout)
 	}
-	child := runExec(t, "", "read", `{"path":"subagent:sub_bbbbbbbb"}`)
+	// The messages file of a sub-agent run is a transcript like any other file.
+	child := runExec(t, "", "read", `{"source":"file://`+filepath.Join(f.storage, "call_1-0a1b2c3d", "messages.jsonl")+`"}`)
 	child.wantOK(t)
 	if !strings.Contains(child.body(), "task of sub_bbbbbbbb") {
-		t.Fatalf("own sub-agent:\n%s", child.stdout)
+		t.Fatalf("a run's file:\n%s", child.stdout)
 	}
-	// A detail read and a tool error: the exit code comes from the head's error key.
-	detail := runExec(t, "", "read", `{"step":"1.1"}`)
+	// Part reads and filters, and a tool error: the exit code comes from the head's error key.
+	detail := runExec(t, "", "read", `{"get_part":["1.2"]}`)
 	detail.wantOK(t)
-	missing := runExec(t, "", "read", `{"turns":"9"}`)
-	missing.wantError(t, 1, "no_such_turns")
+	if !strings.Contains(detail.body(), "answer one") {
+		t.Fatalf("get_part:\n%s", detail.stdout)
+	}
+	runExec(t, "", "read", `{"part":["user"],"turn_part":["1","2.1"]}`).wantOK(t)
+	runExec(t, "", "read", `{"search":["answer"]}`).wantOK(t)
+	missing := runExec(t, "", "read", `{"turn_part":["9"]}`)
+	missing.wantError(t, 1, "no_matching_parts")
 	if strings.Contains(missing.stdout, f.root) {
 		t.Fatalf("an error head names a path:\n%s", missing.stdout)
 	}
+	runExec(t, "", "read", `{"get_part":["3-4"]}`).wantError(t, 1, "invalid_get_part")
 }
 
-func TestTranscriptExecPathReadsOutsideTheWorkspace(t *testing.T) {
+func TestTranscriptExecFileReadsOutsideTheWorkspace(t *testing.T) {
 	f := newExecFixture(t)
 	elsewhere := filepath.Join(t.TempDir(), "other", "messages.jsonl")
 	execWriteFile(t, elsewhere, execUserLine("elsewhere question"), execAnswerLine(1, "elsewhere answer"))
 	f.env(t, map[string]string{"JAD_WORKSPACE_DIR": f.root})
-	// No JAD_MESSAGES_FILE is needed for path:, and the file is outside JAD_WORKSPACE_DIR.
-	result := runExec(t, "", "read", `{"path":"path:`+elsewhere+`"}`)
+	// No JAD_MESSAGES_FILE is needed for file://, and the file is outside JAD_WORKSPACE_DIR.
+	result := runExec(t, "", "read", `{"source":"file://`+elsewhere+`"}`)
 	result.wantOK(t)
 	if !strings.Contains(result.body(), "elsewhere question") {
 		t.Fatalf("outside path:\n%s", result.stdout)
@@ -186,33 +195,39 @@ func TestTranscriptExecPathReadsOutsideTheWorkspace(t *testing.T) {
 	if strings.Contains(result.stdout, elsewhere) {
 		t.Fatalf("the output names the path:\n%s", result.stdout)
 	}
+	// profile is ignored with file://, and the head says so.
+	ignored := runExec(t, "", "read", `{"profile":"cat/name","source":"file://`+elsewhere+`"}`)
+	ignored.wantOK(t)
+	if got := fmt.Sprint(ignored.head(t)["ignored"]); got != "[profile]" {
+		t.Fatalf("ignored = %s:\n%s", got, ignored.stdout)
+	}
 	// A relative path is taken from JAD_WORKSPACE_DIR.
-	relative := runExec(t, "", "read", `{"path":"path:state/messages.jsonl"}`)
+	relative := runExec(t, "", "read", `{"source":"file://state/messages.jsonl"}`)
 	relative.wantOK(t)
 	// Any file that is not a transcript is refused.
 	notes := filepath.Join(f.root, "notes.txt")
 	if err := os.WriteFile(notes, []byte("not a transcript\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runExec(t, "", "read", `{"path":"path:`+notes+`"}`).wantError(t, 1, "not_a_transcript")
+	runExec(t, "", "read", `{"source":"file://`+notes+`"}`).wantError(t, 1, "not_a_transcript")
 }
 
 func TestTranscriptExecInputComesFromOneArgumentOrStdin(t *testing.T) {
 	newExecFixture(t)
 
-	fromStdin := runExec(t, `{"turns":"1"}`, "read")
+	fromStdin := runExec(t, `{"turn_part":["1"]}`, "read")
 	fromStdin.wantOK(t)
-	fromArgument := runExec(t, "", "read", `{"turns":"1"}`)
+	fromArgument := runExec(t, "", "read", `{"turn_part":["1"]}`)
 	fromArgument.wantOK(t)
 	if fromStdin.stdout != fromArgument.stdout {
 		t.Fatalf("stdin and argument differ:\n%s\n%s", fromStdin.stdout, fromArgument.stdout)
 	}
 	// Blank input in one place does not count as input.
-	runExec(t, "  \n", "read", `{"turns":"1"}`).wantOK(t)
-	runExec(t, `{"turns":"1"}`, "read", " ").wantOK(t)
+	runExec(t, "  \n", "read", `{"turn_part":["1"]}`).wantOK(t)
+	runExec(t, `{"turn_part":["1"]}`, "read", " ").wantOK(t)
 	runExec(t, "", "read").wantOK(t)
 
-	both := runExec(t, `{"turns":"1"}`, "read", `{"turns":"2"}`)
+	both := runExec(t, `{"turn_part":["1"]}`, "read", `{"turn_part":["2"]}`)
 	both.wantError(t, exitUsage, "validation_failed")
 	if both.stderr != "" {
 		t.Fatalf("a usage error must be on stdout only, stderr: %q", both.stderr)
@@ -225,7 +240,7 @@ func TestTranscriptExecInputComesFromOneArgumentOrStdin(t *testing.T) {
 	}
 	defer null.Close()
 	var stdout bytes.Buffer
-	if err := dispatchCommand([]string{"transcript", "read", `{"turns":"1"}`}, commandStreams{stdin: null, stdout: &stdout, stderr: &bytes.Buffer{}}); err != nil {
+	if err := dispatchCommand([]string{"transcript", "read", `{"turn_part":["1"]}`}, commandStreams{stdin: null, stdout: &stdout, stderr: &bytes.Buffer{}}); err != nil {
 		t.Fatalf("a character device as stdin: %v", err)
 	}
 }
@@ -234,8 +249,9 @@ func TestTranscriptExecValidationIsExitTwoWithAHeadOnStdout(t *testing.T) {
 	newExecFixture(t)
 	cases := map[string][]string{
 		"unknown key":        {"read", `{"turn":"1"}`},
-		"wrong type":         {"read", `{"turns":1}`},
-		"rejected property":  {"read", `{"offset":1}`},
+		"wrong type":         {"read", `{"source":1}`},
+		"old tool property":  {"read", `{"path":"x"}`},
+		"bad part kind":      {"read", `{"part":["nope"]}`},
 		"not JSON":           {"read", `turns`},
 		"array":              {"read", `[1]`},
 		"string":             {"read", `"x"`},
@@ -254,23 +270,17 @@ func TestTranscriptExecValidationIsExitTwoWithAHeadOnStdout(t *testing.T) {
 			t.Errorf("%s: stderr %q body %q", name, result.stderr, result.body())
 		}
 	}
-	// The catalog's rejected-property hint takes precedence over closest-name/allowed hints.
-	hint := runExec(t, "", "read", `{"offset":1}`).head(t)["msg"].(string)
-	wantHint := "offset: unknown property; transcript has no offset; select by turns or cursor"
-	if hint != wantHint {
-		t.Fatalf("the rejected-property hint = %q, want %q", hint, wantHint)
-	}
 	unknown := runExec(t, "", "read", `{"turn":"1"}`).head(t)["msg"].(string)
-	wantUnknown := `turn: unknown property; did you mean "turns"?`
+	wantUnknown := `turn: unknown property; did you mean "turn_part"?`
 	if unknown != wantUnknown || strings.Contains(unknown, "unknown key:") {
 		t.Fatalf("the unknown property msg = %q, want %q", unknown, wantUnknown)
 	}
-	multi := runExec(t, "", "read", `{"turn":"1","turns":1}`)
+	multi := runExec(t, "", "read", `{"turn":"1","source":1}`)
 	multiHead := multi.wantError(t, exitUsage, "validation_failed")
 	if multi.stderr != "" || multi.body() != "" {
 		t.Fatalf("multi: stderr %q body %q", multi.stderr, multi.body())
 	}
-	wantMulti := `turn: unknown property; did you mean "turns"?; turns: got 1; want string`
+	wantMulti := `turn: unknown property; did you mean "turn_part"?; source: got 1; want string`
 	if gotMulti, _ := multiHead["msg"].(string); gotMulti != wantMulti {
 		t.Fatalf("multi msg = %q, want %q", gotMulti, wantMulti)
 	}
@@ -301,8 +311,8 @@ func TestTranscriptExecRefusesRemotesBeforeReading(t *testing.T) {
 		args []string
 		use  string
 	}{
-		{[]string{"read", `{"path":"remote:other/s/a/b"}`}, "extension.transcript"},
-		{[]string{"read", `{"cursor":"` + cursor + `"}`}, "extension.transcript"},
+		{[]string{"read", `{"profile":"remote:other/s/a/b"}`}, "extension.profile_transcript"},
+		{[]string{"read", `{"cursor":"` + cursor + `"}`}, "extension.profile_transcript"},
 		{[]string{"list", `{"path":"remote:other/sessions"}`}, "extension.transcripts"},
 		{[]string{"list", `{"cursor":"` + cursor + `"}`}, "extension.transcripts"},
 	} {
@@ -324,8 +334,8 @@ func encodedCursor(t *testing.T, value map[string]any) string {
 
 func TestTranscriptExecContextUnavailable(t *testing.T) {
 	f := newExecFixture(t)
-	otherProfile := encodedCursor(t, map[string]any{"x": "cat/name", "s": "messages", "i": "", "o": 0, "e": 0})
-	backupCursor := encodedCursor(t, map[string]any{"x": "", "s": "backup", "i": "", "o": 0, "e": 0})
+	otherProfile := encodedCursor(t, map[string]any{"v": 1, "m": "list", "i": "", "p": "local:w/s/cat/name", "bt": 1, "bp": 1})
+	backupCursor := encodedCursor(t, map[string]any{"v": 1, "m": "list", "i": "", "s": "backup", "bt": 1, "bp": 1})
 	sessionsCursor := encodedCursor(t, map[string]any{"l": "sessions", "a": 0, "k": ""})
 	cases := []struct {
 		name     string
@@ -335,20 +345,16 @@ func TestTranscriptExecContextUnavailable(t *testing.T) {
 		subject  string // what the message names
 		useQuery string
 	}{
-		{"own transcript", "read", `{}`, "JAD_MESSAGES_FILE", "JAD_MESSAGES_FILE is", "extension.transcript"},
-		{"backup", "read", `{"source":"backup"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.transcript"},
-		{"own sub-agent", "read", `{"path":"subagent:sub_aaaaaaaa"}`, "JAD_SUBAGENTS_DIR", "JAD_SUBAGENTS_DIR is", "extension.transcript"},
-		{"backup cursor", "read", `{"cursor":"` + backupCursor + `"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.transcript"},
+		{"own transcript", "read", `{}`, "JAD_MESSAGES_FILE", "JAD_MESSAGES_FILE is", "extension.profile_transcript"},
+		{"backup", "read", `{"source":"backup"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.profile_transcript"},
+		{"tag", "read", `{"source":"test"}`, "JAD_MESSAGES_FILE", "JAD_MESSAGES_FILE is", "extension.profile_transcript"},
+		{"backup cursor", "read", `{"cursor":"` + backupCursor + `"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.profile_transcript"},
 		{"own runs", "list", `{}`, "JAD_SUBAGENTS_DIR", "JAD_SUBAGENTS_DIR is", "extension.transcripts"},
-		{"profile", "read", `{"path":"cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"profile of a session", "read", `{"path":"s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"profile of a workspace", "read", `{"path":"w/s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"qualified profile", "read", `{"path":"local:w/s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"qualified sub-agent", "read", `{"path":"subagent:local:w/s/cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"workspace sub-agent", "read", `{"path":"subagent:w/s/cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"foreign sub-agent", "read", `{"path":"subagent:s/cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"other profile's sub-agent", "read", `{"path":"subagent:cat/name/sub_aaaaaaaa"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
-		{"profile cursor", "read", `{"cursor":"` + otherProfile + `"}`, "", "the transcripts of other profiles and sessions are", "extension.transcript"},
+		{"profile", "read", `{"profile":"cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
+		{"profile of a session", "read", `{"profile":"s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
+		{"profile of a workspace", "read", `{"profile":"w/s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
+		{"qualified profile", "read", `{"profile":"local:w/s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
+		{"profile cursor", "read", `{"cursor":"` + otherProfile + `"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
 		{"list sessions", "list", `{"path":"sessions"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
 		{"list a session", "list", `{"path":"local:w/s"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
 		{"list a workspace", "list", `{"path":"local:w"}`, "", "the transcripts of other profiles and sessions are", "extension.transcripts"},
@@ -384,10 +390,13 @@ func TestTranscriptExecContextUnavailable(t *testing.T) {
 	runExec(t, "", "list", `{"path":""}`).wantError(t, exitUsage, "validation_failed")
 	// The workspace is the working directory when JAD_WORKSPACE_DIR is not set.
 	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages})
-	runExec(t, "", "read", `{"path":"path:`+f.backup+`"}`).wantOK(t)
+	runExec(t, "", "read", `{"source":"file://`+f.backup+`"}`).wantOK(t)
+	// file:// needs no variable at all, and ignores the profile.
+	f.env(t, map[string]string{})
+	runExec(t, "", "read", `{"profile":"cat/name","source":"file://`+f.backup+`"}`).wantOK(t)
 }
 
-func TestTranscriptExecListsOwnRunsAndEveryPathReads(t *testing.T) {
+func TestTranscriptExecListsOwnRuns(t *testing.T) {
 	f := newExecFixture(t)
 
 	for _, input := range []string{`{}`, `{"status":"done"}`, `{"path":"` + execTranscriptProfile + `"}`} {
@@ -405,12 +414,8 @@ func TestTranscriptExecListsOwnRunsAndEveryPathReads(t *testing.T) {
 			if !strings.HasPrefix(selector, "subagent:sub_") || strings.Contains(line, f.root) {
 				t.Fatalf("%s: row %q", input, line)
 			}
-			// Every path a listing prints is read in the same environment.
-			read := runExec(t, "", "read", `{"path":"`+selector+`"}`)
-			read.wantOK(t)
-			if !strings.Contains(read.body(), "task of "+strings.TrimPrefix(selector, "subagent:")) {
-				t.Fatalf("%s: read of %s:\n%s", input, selector, read.stdout)
-			}
+			// A run is not a profile: profile_transcript does not read its selector.
+			runExec(t, "", "read", `{"profile":"`+selector+`"}`).wantError(t, exitFailed, "invalid_profile")
 		}
 	}
 	runExec(t, "", "list", `{"status":"running"}`).wantOK(t)
@@ -500,9 +505,9 @@ func TestTranscriptExecChangesNothingAndLeaksNoEnvironment(t *testing.T) {
 	before := execSnapshot(t, f.root)
 
 	calls := [][]string{
-		{"read"}, {"read", `{"source":"backup"}`}, {"read", `{"path":"subagent:sub_aaaaaaaa"}`}, {"read", `{"step":"1.1"}`},
-		{"read", `{"path":"path:` + filepath.Join(f.root, "marked", "messages.jsonl") + `"}`}, {"read", `{"turns":"9"}`}, {"read", `{"search":"answer","context":1}`},
-		{"read", `{"path":"a/b"}`}, {"read", `{"turn":1}`}, {"read", `{"path":"remote:x/y"}`}, {"read", `{"path":"path:/does/not/exist"}`},
+		{"read"}, {"read", `{"source":"backup"}`}, {"read", `{"profile":"subagent:sub_aaaaaaaa"}`}, {"read", `{"get_part":["1.1"]}`},
+		{"read", `{"source":"file://` + filepath.Join(f.root, "marked", "messages.jsonl") + `"}`}, {"read", `{"turn_part":["9"]}`}, {"read", `{"search":["answer"]}`},
+		{"read", `{"profile":"a/b"}`}, {"read", `{"turn":1}`}, {"read", `{"profile":"remote:x/y"}`}, {"read", `{"source":"file:///does/not/exist"}`},
 		{"list"}, {"list", `{"path":"sessions"}`}, {"list", `{"filters":["aaaa"]}`}, {"list", `{"limit":"x"}`},
 		{"read", "strip-local", f.messages}, {"read", "--dry-run", f.messages}, {"list", "strip-steer", f.root},
 	}
@@ -539,21 +544,6 @@ func TestTranscriptExecNeverDispatchesStrip(t *testing.T) {
 	stripped := runExec(t, "", "strip-steer", "--dry-run", marked)
 	if !strings.Contains(stripped.stdout, "would strip 1 records") {
 		t.Fatalf("strip-steer is changed:\n%s", stripped.stdout)
-	}
-}
-
-// A run in the sub-agent storage was started by the real session, which this process does not
-// know: its transcript is read like the own one, reasoning and all, as the sandbox allows.
-func TestTranscriptExecReadsARunOfTheRealSessionWhole(t *testing.T) {
-	newExecFixture(t)
-	result := runExec(t, "", "read", `{"path":"subagent:sub_aaaaaaaa","step":"1.1","part":"reasoning"}`)
-	if result.head(t)["error"] == "reasoning_denied" {
-		t.Fatalf("reasoning of a run is denied:\n%s", result.stdout)
-	}
-	for _, error := range []string{"transcript_subagent_denied", "transcript_session_denied", "transcript_profile_denied"} {
-		if result.head(t)["error"] == error {
-			t.Fatalf("a run is denied:\n%s", result.stdout)
-		}
 	}
 }
 
@@ -602,8 +592,8 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(readProps) != 10 {
-		t.Fatalf("expected 10 read schema properties, got %d", len(readProps))
+	if len(readProps) != 7 {
+		t.Fatalf("expected 7 read schema properties, got %d", len(readProps))
 	}
 	listProps, err := execSchemaProperties(listTool.Definition.InputSchema)
 	if err != nil {
@@ -623,17 +613,17 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 			props:      readProps,
 			want: []string{
 				"usage: jad transcript read",
-				`turns:"-N"`,
+				`{"turn_part":["3"]}`,
 				"allow_*",
-				"path:<file>",
+				"file://<path>",
 				"$JAD_WORKSPACE_DIR",
 				"context_unavailable",
-				"extension.transcript",
+				"extension.profile_transcript",
 				"remote_unavailable_in_exec",
 				"</dev/null",
 				"Line 1",
 				"next",
-				"<turn.step>",
+				"<turn.part>",
 				"Exit codes: 0",
 			},
 		},
@@ -691,7 +681,7 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 				}
 
 				// Also verify with buffered stdin data (must exit 0, not complain about input).
-				withInput := runExec(t, `{"turns":"1"}`, tc.subcommand, flag)
+				withInput := runExec(t, `{"turn_part":["1"]}`, tc.subcommand, flag)
 				if withInput.code != 0 || withInput.stdout != out {
 					t.Fatalf("with stdin: exit %d, differs=%v", withInput.code, withInput.stdout != out)
 				}
@@ -704,14 +694,14 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 }
 
 // The retired profile: and session: forms and addresses of the wrong kind are not context
-// problems: the tool refuses them as invalid_path.
+// problems: profile_transcript refuses them as invalid_profile and transcripts as invalid_path.
 func TestTranscriptExecRetiredAndMisshapenPathsAreInvalid(t *testing.T) {
 	f := newExecFixture(t)
 	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_SUBAGENTS_DIR": f.storage, "JAD_WORKSPACE_DIR": f.root})
-	for _, test := range []struct{ kind, path string }{
-		{"read", "profile:cat/name"}, {"read", "session:s"}, {"read", "local:w"}, {"read", "local:w/s"}, {"read", "subagent:local:w"},
-		{"list", "profile:cat/name"}, {"list", "session:s"},
-	} {
-		runExec(t, "", test.kind, `{"path":"`+test.path+`"}`).wantError(t, 1, "invalid_path")
+	for _, profile := range []string{"profile:cat/name", "session:s", "local:w", "local:w/s", "subagent:local:w", "subagent:sub_aaaaaaaa"} {
+		runExec(t, "", "read", `{"profile":"`+profile+`"}`).wantError(t, 1, "invalid_profile")
+	}
+	for _, path := range []string{"profile:cat/name", "session:s"} {
+		runExec(t, "", "list", `{"path":"`+path+`"}`).wantError(t, 1, "invalid_path")
 	}
 }

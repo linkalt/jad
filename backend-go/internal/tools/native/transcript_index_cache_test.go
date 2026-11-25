@@ -3,7 +3,10 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +14,63 @@ import (
 
 	"jad/backend-go/internal/tools"
 )
+
+// equivalenceTranscript writes a transcript that exercises what a backward read could get
+// wrong: results in another turn than their call (after the next user message, and before their
+// own call's turn ends), calls that never get a result, a result whose call is missing, reasoning
+// and unknown items, unreadable and over-long lines, a batch of user messages that opens one
+// turn, and session_turn numbers that start above 1 as after a compaction.
+func equivalenceTranscript(t *testing.T, seed uint64, turns int) string {
+	t.Helper()
+	random := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	tools := []string{"read", "grep", "exec", "edit", "bash"}
+	var lines []string
+	var carried []string
+	for turn := 1; turn <= turns; turn++ {
+		number := turn + 40
+		batch := func(text string, index int) string {
+			line := userLine(text)
+			return strings.Replace(line, `"__agent_session_input_batch_index":0`, fmt.Sprintf(`"__agent_session_input_batch_index":%d`, index), 1)
+		}
+		lines = append(lines, batch(fmt.Sprintf("question %d %s", number, strings.Repeat("word ", random.IntN(60))), 0))
+		if random.IntN(4) == 0 {
+			lines = append(lines, batch("and a second message of the same batch", 1))
+		}
+		for _, id := range carried {
+			lines = append(lines, resultLine(id, `{"status":"ok"}`+"\nlate result of "+id))
+		}
+		carried = nil
+		steps := 1 + random.IntN(7)
+		for step := 1; step <= steps; step++ {
+			id := fmt.Sprintf("c%d_%d", number, step)
+			switch random.IntN(9) {
+			case 0:
+				lines = append(lines, answerLine(number, step, map[string]any{"type": "reasoning", "summary": []any{map[string]any{"text": "thinking"}}}, callItem(id, tools[random.IntN(len(tools))], `{"path":"a.go"}`)))
+				lines = append(lines, resultLine(id, `{"status":"error"}`+"\nfailed"))
+			case 1:
+				lines = append(lines, answerLine(number, step, callItem(id, tools[random.IntN(len(tools))], `{"command":"sleep"}`)))
+				carried = append(carried, id) // its result comes in the next turn
+			case 2:
+				lines = append(lines, answerLine(number, step, callItem(id, "exec", `{"code":"x"}`))) // never answered
+			case 3:
+				lines = append(lines, resultLine("orphan_"+id, "a result without its call"))
+			case 4:
+				lines = append(lines, answerLine(number, step, map[string]any{"type": "web_search_call"}))
+			case 5:
+				lines = append(lines, "{not json")
+			case 6:
+				lines = append(lines, `{"type":"function_call_output","call_id":"long","output":"`+strings.Repeat("x", 3000)+`"}`)
+			default:
+				lines = append(lines, answerLine(number, step, callItem(id, tools[random.IntN(len(tools))], fmt.Sprintf(`{"path":"f%d.go"}`, step))))
+				lines = append(lines, resultLine(id, `{"status":"ok"}`+"\n"+strings.Repeat("out ", random.IntN(200))))
+			}
+		}
+		lines = append(lines, answerLine(number, steps+1, textItem(fmt.Sprintf("answer %d", number))))
+	}
+	path := filepath.Join(t.TempDir(), "messages.jsonl")
+	writeTestTranscript(t, path, lines...)
+	return path
+}
 
 // referenceTurns is the turn table every line decoded, as indexing did before the prefilter.
 func referenceTurns(t *testing.T, path string, maxLine int64) ([]transcriptTurn, int64) {
@@ -174,7 +234,7 @@ func TestTranscriptIndexCacheKeepsAtMostItsCapacity(t *testing.T) {
 // turn the file holds.
 func TestTranscriptIndexCacheUnderConcurrentReadsAndAppends(t *testing.T) {
 	path := equivalenceTranscript(t, 5, 5)
-	settings := transcriptTestSettings()
+	settings := ptTestSettings()
 	settings.IndexCacheEntries = 8
 	done := make(chan struct{})
 	go func() {
@@ -198,8 +258,8 @@ func TestTranscriptIndexCacheUnderConcurrentReadsAndAppends(t *testing.T) {
 		go func() {
 			defer readers.Done()
 			for range 30 {
-				for _, arguments := range []map[string]any{{}, {"turns": "-1"}, {"step": "100.1"}} {
-					tool, err := NewTranscriptTool(settings, TranscriptFiles{Messages: path}, nil, nil)
+				for _, arguments := range []map[string]any{{}, {"turn_part": []any{"100"}}, {"get_part": []any{"100.2"}}} {
+					tool, err := NewProfileTranscriptTool(settings, TranscriptFiles{Messages: path}, nil)
 					if err != nil {
 						t.Error(err)
 						return
@@ -213,8 +273,16 @@ func TestTranscriptIndexCacheUnderConcurrentReadsAndAppends(t *testing.T) {
 	}
 	readers.Wait()
 	<-done
-	if out := runTranscript(t, settings, path, map[string]any{"turns": "-1"}); !strings.Contains(out, "159.1 assistant: appended answer") {
-		t.Fatalf("the last read does not list the newest turn:\n%s", out)
+	tool, err := NewProfileTranscriptTool(settings, TranscriptFiles{Messages: path}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := tool.ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{CallID: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := tools.Render(res); err != nil || !strings.Contains(out, "159.2 assistant: appended answer") {
+		t.Fatalf("the last read does not list the newest turn (%v):\n%s", err, out)
 	}
 	requireTurns(t, "after the appends", transcriptIndexes, path, 8)
 }

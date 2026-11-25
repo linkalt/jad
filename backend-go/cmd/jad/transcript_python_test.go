@@ -263,7 +263,7 @@ func TestPythonShimsFailWithContextUnavailableWhenJadIsNotRunnable(t *testing.T)
 			result := runPython(t, dir, executable, nil, `
 print(json.dumps({"r": attempt(lambda: t.transcript()), "rp": attempt(lambda: list(t.pages())), "l": attempt(lambda: ts.transcripts()), "lp": attempt(lambda: list(ts.pages()))}))
 `)
-			for key, use := range map[string]string{"r": "extension.transcript", "rp": "extension.transcript", "l": "extension.transcripts", "lp": "extension.transcripts"} {
+			for key, use := range map[string]string{"r": "extension.profile_transcript", "rp": "extension.profile_transcript", "l": "extension.transcripts", "lp": "extension.transcripts"} {
 				if got := asMap(t, result[key]); got["ok"] != false || got["type"] != "RuntimeError" || got["msg"] != reason+use {
 					t.Errorf("%s: %v", key, got)
 				}
@@ -279,7 +279,7 @@ print(json.dumps({"r": attempt(lambda: t.transcript()), "rp": attempt(lambda: li
 	}
 	command.Env = append(command.Env, "PYTHONPATH="+dir, "PYTHONDONTWRITEBYTECODE=1")
 	out, err := command.Output()
-	if err != nil || !strings.Contains(string(out), reason+"extension.transcript") {
+	if err != nil || !strings.Contains(string(out), reason+"extension.profile_transcript") {
 		t.Fatalf("unset: %v %s", err, out)
 	}
 }
@@ -521,13 +521,13 @@ func TestPythonShimsMatchTheRealCLIByteForByteAndParseEveryLine(t *testing.T) {
 	asJad := []string{asJadEnv + "=1"}
 	requests := []struct{ sub, input string }{
 		{"read", `{}`},
-		{"read", `{"turns":"-1"}`},
-		{"read", `{"role":"tool"}`},
-		{"read", `{"tool":"my*"}`},
-		{"read", `{"search":"orphan"}`},
-		{"read", `{"step":"1.0"}`},
+		{"read", `{"turn_part":["1"]}`},
+		{"read", `{"part":["tool_call","tool_result"]}`},
+		{"read", `{"part":["tool_call"],"search":["my"]}`},
+		{"read", `{"search":["orphan"]}`},
+		{"read", `{"get_part":["1.3"]}`},
 		{"read", `{"source":"backup"}`},
-		{"read", `{"path":"subagent:sub_aaaaaaaa"}`},
+		{"read", `{"profile":"subagent:sub_aaaaaaaa"}`},
 		{"read", `{"nope":1}`},
 		{"list", `{}`},
 		{"list", `{"status":"done"}`},
@@ -558,7 +558,7 @@ print(json.dumps({"s": str(p), "lines": p.lines(), "rows": rows()}, ensure_ascii
 				if rows["type"] != "TranscriptError" {
 					t.Fatalf("%v", rows)
 				}
-			case request.sub == "read" && strings.Contains(request.input, "step"):
+			case request.sub == "read" && strings.Contains(request.input, "get_part"):
 				if rows["type"] != "ValueError" {
 					t.Fatalf("%v", rows)
 				}
@@ -609,23 +609,28 @@ func checkRowsRebuildLines(t *testing.T, sub, body string, rows []any) {
 
 func stepRowLine(t *testing.T, row map[string]any) string {
 	t.Helper()
-	id, kind := row["id"].(string), row["kind"].(string)
+	kind := row["kind"].(string)
 	switch kind {
-	case "call":
-		line := id + " call " + row["tool"].(string) + " " + row["status"].(string)
-		if row["bytes"] != nil {
-			line += " " + strconv.Itoa(int(row["bytes"].(float64))) + "B"
-		} else if row["status"] != "no-result" {
-			t.Errorf("a call with a result has no bytes: %v", row)
-		}
-		return line + " " + row["args"].(string)
-	case "result":
-		return fmt.Sprintf("%s result [%s] %s %dB without its call", id, row["call_id"], row["status"], int(row["bytes"].(float64)))
-	case "marker":
-		return id + " " + row["text"].(string)
+	case "notice":
+		return row["text"].(string)
+	case "source":
+		return "--- source: " + row["source"].(string) + " ---"
 	case "unknown":
 		t.Errorf("a line the parse does not know: %v", row)
 		return ""
+	}
+	id := row["id"].(string)
+	switch kind {
+	case "tool_call":
+		return id + " tool_call " + row["tool"].(string) + ": " + row["args"].(string)
+	case "tool_result":
+		name := ""
+		if row["tool"] != nil {
+			name = " " + row["tool"].(string)
+		}
+		return id + " tool_result" + name + " (" + row["status"].(string) + "): " + row["text"].(string)
+	case "marker":
+		return id + " marker: " + row["text"].(string)
 	}
 	return id + " " + kind + ": " + row["preview"].(string)
 }
@@ -642,34 +647,33 @@ func TestPythonShimsParseEveryLineAndSizeKindTheCLIEmits(t *testing.T) {
 print(json.dumps({"index": t.transcript({}).rows(), "runs": ts.transcripts({}).rows()}, ensure_ascii=False))
 `)
 	kinds, statuses := map[string]bool{}, map[string]bool{}
-	var called []map[string]any
+	tools := map[string]bool{}
+	var unnamed bool
 	for _, value := range result["index"].([]any) {
 		row := asMap(t, value)
 		kinds[row["kind"].(string)] = true
-		if row["kind"] == "call" {
+		switch row["kind"] {
+		case "tool_call":
+			tools[row["tool"].(string)] = true
+		case "tool_result":
 			statuses[row["status"].(string)] = true
-			called = append(called, row)
+			unnamed = unnamed || row["tool"] == nil
 		}
 	}
-	for _, kind := range []string{"user", "assistant", "developer", "call", "result", "marker"} {
+	for _, kind := range []string{"user", "assistant", "tool_call", "tool_result", "marker"} {
 		if !kinds[kind] {
 			t.Errorf("no %q row: %v", kind, kinds)
 		}
 	}
-	for _, status := range []string{"ok", "error", "no-result"} {
+	for _, status := range []string{"ok", "error"} {
 		if !statuses[status] {
-			t.Errorf("no %q call: %v", status, statuses)
+			t.Errorf("no %q result: %v", status, statuses)
 		}
 	}
-	tools := map[string]bool{}
-	for _, row := range called {
-		tools[row["tool"].(string)] = true
-		if (row["status"] == "no-result") != (row["bytes"] == nil) {
-			t.Errorf("%v", row)
-		}
+	if !unnamed {
+		t.Error("the orphan result has a tool name")
 	}
-	// A name with a space, and a bare string for the arguments, still parse (A3).
-	// (a tool name that holds a status word is cut at the arguments, which start with {).
+	// A name with a space, and a bare string for the arguments, still parse.
 	if !tools["my tool"] || !tools["web search"] || !tools["read"] || !tools["pending"] || !tools["a ok b"] {
 		t.Errorf("tools %v", tools)
 	}
@@ -710,7 +714,7 @@ func TestPythonShimsFollowTheRealCLIPagesLikeTheCommand(t *testing.T) {
 	}
 	for _, tc := range []struct{ sub, module, input string }{
 		{"list", "ts.pages", `{"limit":1}`},
-		{"read", "t.pages", `{"role":"tool","context":0}`},
+		{"read", "t.pages", `{"part":["tool_call","tool_result"]}`},
 	} {
 		// The command's own pages: each next is the next request.
 		var want []string

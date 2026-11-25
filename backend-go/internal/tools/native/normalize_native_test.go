@@ -148,22 +148,6 @@ func TestNormalizeTranscriptsArguments(t *testing.T) {
 	probe.refused(t, `{"status":"nope"}`)
 }
 
-func TestNormalizeTranscriptArguments(t *testing.T) {
-	tool, err := NewTranscriptTool(sessionfs.NativeTranscriptSettings{}, TranscriptFiles{}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"source":"BACKUP","role":"TOOL","part":"RESULT"}`, map[string]any{"source": "backup", "role": "tool", "part": "result"})
-	probe.accepted(t, `{"source":" Messages "}`, map[string]any{"source": "messages"})
-	probe.accepted(t, `{"context":"2"}`, map[string]any{"context": 2})
-	probe.accepted(t, `{"context":"-1"}`, map[string]any{"context": 0})
-	probe.accepted(t, `{"context":-3}`, map[string]any{"context": 0})
-	probe.refused(t, `{"context":"abc"}`)
-	probe.refused(t, `{"context":"1.5"}`)
-	probe.refused(t, `{"part":"nope"}`)
-}
-
 func TestNormalizeProfileInfoArguments(t *testing.T) {
 	tool, err := NewProfileInfoTool(sessionfs.ExtensionProfileInfoSettings{}, nil, nil, nil, nil)
 	if err != nil {
@@ -249,8 +233,8 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 		"transcripts": {normalizeTranscriptsArguments, func() map[string]any {
 			return map[string]any{"status": "TIMED OUT", "limit": "0"}
 		}},
-		"transcript": {normalizeTranscriptArguments, func() map[string]any {
-			return map[string]any{"source": "BACKUP", "context": "-1"}
+		"profile_transcript": {normalizeProfileTranscriptArguments, func() map[string]any {
+			return map[string]any{"source": " backup ", "part": "USER"}
 		}},
 		"profile_info": {normalizeProfileInfoArguments, func() map[string]any {
 			return map[string]any{"profile": " dev/coder "}

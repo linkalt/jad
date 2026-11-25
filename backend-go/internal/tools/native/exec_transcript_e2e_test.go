@@ -247,14 +247,14 @@ func e2eCall(name, command string) string {
 }
 
 // The bash shim reads the run's own transcript through the real jad: the head is JSON, the
-// body is the step lines of the fixture, and the output holds no path.
+// body is the part lines of the fixture, and the output holds no path.
 func TestExecE2EOwnTranscriptThroughTheBashShim(t *testing.T) {
 	requireBwrap(t)
 	requireInterpreters(t, "bash")
 	useJadExecutable(t, e2eJadBinary(t))
 	f := newE2EFixture(t)
 	f.library(t, false)
-	content := f.execute(t, e2eSandbox(nil), "bash", e2eCall("own", "transcript")+e2eCall("sized", `transcript '{"turns":"-1"}'`))
+	content := f.execute(t, e2eSandbox(nil), "bash", e2eCall("own", "transcript")+e2eCall("sized", `transcript '{"turn_part":["2"]}'`))
 	if !strings.Contains(content, "exit-own=0") || !strings.Contains(content, "exit-sized=0") {
 		t.Fatalf("the shim failed:\n%s", content)
 	}
@@ -262,14 +262,14 @@ func TestExecE2EOwnTranscriptThroughTheBashShim(t *testing.T) {
 	if _, failed := head["error"]; failed {
 		t.Fatalf("head: %v", head)
 	}
-	for _, want := range []string{"1.0 user: hello one", "1.1 assistant: answer one", "2.0 user: hello two", "2.1 assistant: answer two"} {
+	for _, want := range []string{"1.1 user: hello one", "1.2 assistant: answer one", "1.3 tool_call read: {\"path\":\"a.txt\"}", "1.4 tool_result read (ok): file text", "2.1 user: hello two", "2.2 assistant: answer two"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the body has no %q:\n%s", want, body)
 		}
 	}
 	_, sized := e2eHead(t, e2eSection(t, content, "sized"))
 	if strings.Contains(sized, "hello one") || !strings.Contains(sized, "hello two") {
-		t.Errorf("turns -1 body:\n%s", sized)
+		t.Errorf("turn_part 2 body:\n%s", sized)
 	}
 	if strings.Contains(content, f.root) {
 		t.Errorf("the output names the workspace:\n%s", content)
@@ -288,13 +288,13 @@ func TestExecE2EBackupThroughTheBashShim(t *testing.T) {
 		t.Fatalf("the shim failed:\n%s", content)
 	}
 	head, body := e2eHead(t, e2eSection(t, content, "backup"))
-	if _, failed := head["error"]; failed || !strings.Contains(body, "1.0 user: old question") || strings.Contains(body, "hello one") {
+	if _, failed := head["error"]; failed || !strings.Contains(body, "1.1 user: old question") || strings.Contains(body, "hello one") {
 		t.Fatalf("backup read: head %v\n%s", head, body)
 	}
 }
 
-// The run's own sub-agent runs are read by selector and listed by the transcripts shim; a
-// listed selector reads back; JAD_SUBAGENTS_DIR is how both find them.
+// The run's own sub-agent runs are listed by the transcripts shim (JAD_SUBAGENTS_DIR is how it
+// finds them); a run is not a profile, so profile_transcript reads its messages file by file://.
 func TestExecE2EOwnSubagentRunsThroughTheBashShims(t *testing.T) {
 	requireBwrap(t)
 	requireInterpreters(t, "bash")
@@ -302,12 +302,12 @@ func TestExecE2EOwnSubagentRunsThroughTheBashShims(t *testing.T) {
 	f := newE2EFixture(t)
 	f.library(t, false)
 	content := f.execute(t, e2eSandbox(nil), "bash",
-		e2eCall("read", `transcript '{"path":"subagent:sub_aaaaaaaa"}'`)+e2eCall("list", "transcripts"))
+		e2eCall("read", `transcript '{"source":"file://`+filepath.Join(f.storage, "call_0-0a1b2c3d", "messages.jsonl")+`"}'`)+e2eCall("list", "transcripts"))
 	if !strings.Contains(content, "exit-read=0") || !strings.Contains(content, "exit-list=0") {
 		t.Fatalf("a shim failed:\n%s", content)
 	}
 	head, body := e2eHead(t, e2eSection(t, content, "read"))
-	if _, failed := head["error"]; failed || !strings.Contains(body, "1.0 user: task of sub_aaaaaaaa") || !strings.Contains(body, "child answer of sub_aaaaaaaa") {
+	if _, failed := head["error"]; failed || !strings.Contains(body, "1.1 user: task of sub_aaaaaaaa") || !strings.Contains(body, "child answer of sub_aaaaaaaa") {
 		t.Fatalf("sub-agent read: head %v\n%s", head, body)
 	}
 	head, body = e2eHead(t, e2eSection(t, content, "list"))
@@ -406,7 +406,7 @@ func TestExecE2EWithoutTheBinaryTheShimSaysSo(t *testing.T) {
 			if !strings.Contains(content, "exe=unset\n") || !strings.Contains(content, "binary=absent\n") {
 				t.Fatalf("the binary is visible:\n%s", content)
 			}
-			for _, use := range []string{"read:extension.transcript", "list:extension.transcripts"} {
+			for _, use := range []string{"read:extension.profile_transcript", "list:extension.transcripts"} {
 				section, wantUse, _ := strings.Cut(use, ":")
 				head, body := e2eHead(t, e2eSection(t, content, section))
 				if head["error"] != "context_unavailable" || head["use"] != wantUse || body != "" || !strings.Contains(content, "exit-"+section+"=1") {
@@ -470,7 +470,7 @@ func TestExecE2EOwnTranscriptThroughThePythonShim(t *testing.T) {
 	f := newE2EFixture(t)
 	f.library(t, true)
 	code := `import json
-page = fn.transcript({"turns": "-1"})
+page = fn.transcript({"turn_part": ["2"]})
 runs = fn.transcripts({})
 print(json.dumps({"head": page.head, "body": page.body, "rows": page.rows(), "runs": runs.rows()}))
 `
@@ -489,7 +489,7 @@ print(json.dumps({"head": page.head, "body": page.body, "rows": page.rows(), "ru
 	if err := json.Unmarshal([]byte(strings.TrimSpace(content)), &got); err != nil {
 		t.Fatalf("the program printed %q: %v", content, err)
 	}
-	if _, failed := got.Head["error"]; failed || !strings.Contains(got.Body, "2.0 user: hello two") || strings.Contains(got.Body, "hello one") {
+	if _, failed := got.Head["error"]; failed || !strings.Contains(got.Body, "2.1 user: hello two") || strings.Contains(got.Body, "hello one") {
 		t.Errorf("head %v body:\n%s", got.Head, got.Body)
 	}
 	if len(got.Rows) == 0 || len(got.Runs) != 2 {

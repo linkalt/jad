@@ -34,377 +34,6 @@ func execResultAndRender(t *testing.T, tool tools.Tool, arguments map[string]any
 	return res, out
 }
 
-func TestTranscriptResultV1AndV2(t *testing.T) {
-	settings := transcriptTestSettings()
-	settings.AllowPath = true
-
-	dir := t.TempDir()
-	emptyPath := filepath.Join(dir, "empty.jsonl")
-	if err := os.WriteFile(emptyPath, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	popPath := filepath.Join(dir, "populated.jsonl")
-	writeTestTranscript(t, popPath,
-		userLine("first question"),
-		answerLine(1, 1, textItem("first answer")),
-		userLine("second question"),
-		answerLine(2, 1, callItem("c1", "read", `{"path":"a.txt"}`)),
-		resultLine("c1", "hello world"),
-		answerLine(2, 2, textItem("done")),
-	)
-
-	compactedPath := filepath.Join(dir, "compacted.jsonl")
-	backupPath := filepath.Join(dir, "backup.jsonl")
-	writeTestTranscript(t, compactedPath, userLine("kept"), answerLine(41, 1, textItem("kept answer")))
-	writeTestTranscript(t, backupPath, userLine("old"), answerLine(1, 1, textItem("old answer")))
-
-	otherPath := filepath.Join(dir, "other.jsonl")
-	writeTestTranscript(t, otherPath, userLine("other"), answerLine(1, 1, textItem("other answer")))
-	profiles := &fakeTranscriptProfiles{targets: map[string]TranscriptTarget{
-		"|review/reviewer": {Session: "demo", Profile: "review/reviewer", Files: TranscriptFiles{Messages: otherPath}},
-	}}
-
-	// 1. Both NewTranscriptTool and NewAgentTranscriptTool expose Execute == nil && ExecuteResult != nil.
-	nativeTool, err := NewTranscriptTool(settings, TranscriptFiles{Messages: popPath}, profiles, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	agentTool, err := NewAgentTranscriptTool(settings, TranscriptFiles{Messages: popPath}, profiles, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, tool := range map[string]tools.Tool{"NewTranscriptTool": nativeTool, "NewAgentTranscriptTool": agentTool} {
-		if tool.ExecuteResult == nil {
-			t.Fatalf("%s: ExecuteResult must be non-nil", name)
-		}
-	}
-
-	execCtx := tools.ExecutionContext{CallID: "call_tx", WorkspaceRoot: dir}
-
-	// 2. Index: empty transcript.
-	emptyNative, err := NewTranscriptTool(settings, TranscriptFiles{Messages: emptyPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	emptyAgent, err := NewAgentTranscriptTool(settings, TranscriptFiles{Messages: emptyPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resV2, outV2 := execResultAndRender(t, emptyNative, map[string]any{}, execCtx)
-	_, outAgent := execResultAndRender(t, emptyAgent, map[string]any{}, execCtx)
-
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
-		t.Fatalf("empty meta v2=%+v", resV2.Meta)
-	}
-	if outV2 != outAgent {
-		t.Fatalf("empty v2 vs agent mismatch:\nv2:\n%s\nagent:\n%s", outV2, outAgent)
-	}
-	_, headV2, bodyV2 := assertAgentEnvelopeValid(t, outV2)
-	if len(headV2) != 0 || bodyV2 != "" || strings.Contains(outV2, emptyPath) {
-		t.Fatalf("empty v2 expected {} and empty body without path, got %q", outV2)
-	}
-
-	// 3. Index: populated transcript.
-	resV2, outV2 = execResultAndRender(t, nativeTool, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, agentTool, map[string]any{}, execCtx)
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
-		t.Fatalf("populated v2 meta = %+v", resV2.Meta)
-	}
-	if outV2 != outAgent {
-		t.Fatalf("populated v2 vs agent mismatch:\nv2:\n%s\nagent:\n%s", outV2, outAgent)
-	}
-	hlV2, headV2, _ := assertAgentEnvelopeValid(t, outV2)
-	if headV2["holds"] != "1-2" || strings.Contains(hlV2, popPath) || strings.Contains(hlV2, "summary") {
-		t.Fatalf("populated v2 head = %s", hlV2)
-	}
-
-	// 4. Index: paginated with next & indexHeadReserve check.
-	manyPath := filepath.Join(dir, "many.jsonl")
-	var manyLines []string
-	for turn := 1; turn <= 8; turn++ {
-		manyLines = append(manyLines, userLine(fmt.Sprintf("turn %d question", turn)), answerLine(turn, 1, textItem(fmt.Sprintf("turn %d answer", turn))))
-	}
-	writeTestTranscript(t, manyPath, manyLines...)
-	smallPageSettings := settings
-	smallPageSettings.ResponseMaxBytes = 260
-	pagedNative, err := NewTranscriptTool(smallPageSettings, TranscriptFiles{Messages: manyPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pagedAgent, err := NewAgentTranscriptTool(smallPageSettings, TranscriptFiles{Messages: manyPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resV2, outV2 = execResultAndRender(t, pagedNative, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, pagedAgent, map[string]any{}, execCtx)
-
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
-		t.Fatalf("paginated index v2 mismatch/meta: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
-	}
-	hlV2, headV2, _ = assertAgentEnvelopeValid(t, outV2)
-	nextObj, ok := headV2["next"].(map[string]any)
-	if !ok || nextObj["cursor"] == "" {
-		t.Fatalf("paginated index v2 missing next.cursor: %s", hlV2)
-	}
-	reserveV2 := (nativeTranscriptOutput{responseMaxBytes: smallPageSettings.ResponseMaxBytes}).indexHeadReserve(
-		tools.ExecutionContext{}, transcriptIndexPage{source: "messages"}, "id", 0, 100,
-	)
-	if reserveV2 <= 0 {
-		t.Fatalf("indexHeadReserve v2=%d (want >0)", reserveV2)
-	}
-
-	// 5. Index: compacted transcript with older: {"source":"backup"}.
-	compactedNative, err := NewTranscriptTool(settings, TranscriptFiles{Messages: compactedPath, Backup: backupPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	compactedAgent, err := NewAgentTranscriptTool(settings, TranscriptFiles{Messages: compactedPath, Backup: backupPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resV2, outV2 = execResultAndRender(t, compactedNative, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, compactedAgent, map[string]any{}, execCtx)
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
-		t.Fatalf("compacted v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
-	}
-	hlV2, headV2, _ = assertAgentEnvelopeValid(t, outV2)
-	olderObj, ok := headV2["older"].(map[string]any)
-	if !ok || olderObj["source"] != "backup" {
-		t.Fatalf("compacted v2 missing older={source:backup}: %s", hlV2)
-	}
-
-	// 6. Index: budget-cut with cut: true.
-	longPreviewPath := filepath.Join(dir, "long_preview.jsonl")
-	writeTestTranscript(t, longPreviewPath, userLine(strings.Repeat("x", 180)), answerLine(1, 1, textItem(strings.Repeat("y", 180))))
-	cutIdxSettings := settings
-	cutIdxSettings.ResponseMaxBytes = 140
-	cutIdxNative, err := NewTranscriptTool(cutIdxSettings, TranscriptFiles{Messages: longPreviewPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cutIdxAgent, err := NewAgentTranscriptTool(cutIdxSettings, TranscriptFiles{Messages: longPreviewPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resV2, outV2 = execResultAndRender(t, cutIdxNative, map[string]any{}, execCtx)
-	_, outAgent = execResultAndRender(t, cutIdxAgent, map[string]any{}, execCtx)
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
-		t.Fatalf("cut index v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
-	}
-	hlV2, headV2, bodyV2 = assertAgentEnvelopeValid(t, outV2)
-	if headV2["cut"] != true || !strings.Contains(bodyV2, "…+") {
-		t.Fatalf("cut index v2 expected cut:true + midCut, got %s\n%s", hlV2, bodyV2)
-	}
-
-	// 7. Detail: single step.
-	resV2, outV2 = execResultAndRender(t, nativeTool, map[string]any{"step": "1.1"}, execCtx)
-	_, outAgent = execResultAndRender(t, agentTool, map[string]any{"step": "1.1"}, execCtx)
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
-		t.Fatalf("detail single v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
-	}
-	hlV2, headV2, bodyV2 = assertAgentEnvelopeValid(t, outV2)
-	if len(headV2) != 0 || bodyV2 != "== 1.1 assistant\nfirst answer" || strings.Contains(hlV2, popPath) {
-		t.Fatalf("detail single v2 head=%s body=%q", hlV2, bodyV2)
-	}
-
-	// 8. Detail: paginated with span/next + detailHeadReserve check.
-	bigDetailPath := filepath.Join(dir, "big_detail.jsonl")
-	writeTestTranscript(t, bigDetailPath, userLine("q"), answerLine(1, 1, textItem(strings.Repeat("A", 400))))
-	detailPageSettings := settings
-	detailPageSettings.MaxDetailBytes = 200
-	detailPageSettings.ResponseMaxBytes = 300
-	detailNative, err := NewTranscriptTool(detailPageSettings, TranscriptFiles{Messages: bigDetailPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	detailAgent, err := NewAgentTranscriptTool(detailPageSettings, TranscriptFiles{Messages: bigDetailPath}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resV2, outV2 = execResultAndRender(t, detailNative, map[string]any{"step": "1.1"}, execCtx)
-	_, outAgent = execResultAndRender(t, detailAgent, map[string]any{"step": "1.1"}, execCtx)
-
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
-		t.Fatalf("detail paginated v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
-	}
-	hlV2, headV2, _ = assertAgentEnvelopeValid(t, outV2)
-	if _, hasSpan := headV2["span"].(string); !hasSpan {
-		t.Fatalf("detail paginated v2 missing span: %s", hlV2)
-	}
-	if nextMap, ok := headV2["next"].(map[string]any); !ok || nextMap["cursor"] == "" {
-		t.Fatalf("detail paginated v2 missing next.cursor: %s", hlV2)
-	}
-	dReserveV2 := (nativeTranscriptOutput{responseMaxBytes: detailPageSettings.ResponseMaxBytes}).detailHeadReserve(
-		tools.ExecutionContext{}, "", "messages", "id", transcriptStepID{turn: 1, step: 1}, transcriptStepID{turn: 1, step: 1}, "text", 0, 400, detailPageSettings.MaxDetailBytes,
-	)
-	if dReserveV2 <= 0 {
-		t.Fatalf("detailHeadReserve v2=%d (want >0)", dReserveV2)
-	}
-
-	// 9. Detail: budget-cut with cut: true.
-	cutPage := transcriptDetailPage{
-		path:     bigDetailPath,
-		fromStep: transcriptStepID{turn: 1, step: 1},
-		toStep:   transcriptStepID{turn: 1, step: 1},
-		part:     "text",
-		from:     0,
-		to:       120,
-		total:    120,
-		text:     strings.Repeat("A", 120),
-	}
-	cutDetRes := (nativeTranscriptOutput{responseMaxBytes: 50}).renderDetail(execCtx, cutPage)
-	cutDetV2, err := tools.Render(cutDetRes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cutDetAgent, err := tools.Render((agentTranscriptOutput{responseMaxBytes: 50}).renderDetail(execCtx, cutPage))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(cutDetRes.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || cutDetV2 != cutDetAgent {
-		t.Fatalf("detail cut v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", cutDetRes.Meta, cutDetV2, cutDetAgent)
-	}
-	hlV2, headV2, bodyV2 = assertAgentEnvelopeValid(t, cutDetV2)
-	if headV2["cut"] != true || !strings.Contains(bodyV2, "…+") {
-		t.Fatalf("detail cut v2 expected cut:true + midCut, got %s\n%s", hlV2, bodyV2)
-	}
-
-	// 10. Errors: transcript_children_denied, invalid_turns, no_such_step, not_a_transcript, no_such_profile.
-	notesFile := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(notesFile, []byte("plain text\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	noChildSettings := settings
-	noChildSettings.AllowChildren = false
-	noChildNative, err := NewTranscriptTool(noChildSettings, TranscriptFiles{Messages: popPath}, profiles, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	errorCases := []struct {
-		name     string
-		tool     tools.Tool
-		args     map[string]any
-		exec     tools.ExecutionContext
-		wantCode string
-		wantStat tools.Status
-		v1Key    string
-		v2Key    string
-		dropKey  string
-	}{
-		{
-			name:     "transcript_children_denied",
-			tool:     noChildNative,
-			args:     map[string]any{},
-			exec:     tools.ExecutionContext{CallID: "e1", AgentDepth: 1, WorkspaceRoot: dir},
-			wantCode: "transcript_children_denied",
-			wantStat: tools.StatusForbidden,
-		},
-		{
-			name:     "invalid_turns",
-			tool:     nativeTool,
-			args:     map[string]any{"turns": "abc"},
-			exec:     execCtx,
-			wantCode: "invalid_turns",
-			wantStat: tools.StatusInvalidInput,
-		},
-		{
-			name:     "no_such_step",
-			tool:     nativeTool,
-			args:     map[string]any{"step": "99.1"},
-			exec:     execCtx,
-			wantCode: "no_such_step",
-			wantStat: tools.StatusNotFound,
-		},
-		{
-			name:     "not_a_transcript",
-			tool:     nativeTool,
-			args:     map[string]any{"path": "path:" + notesFile},
-			exec:     execCtx,
-			wantCode: "not_a_transcript",
-			wantStat: tools.StatusInvalidInput,
-			v1Key:    "path",
-			dropKey:  "path",
-		},
-		{
-			name:     "no_such_profile",
-			tool:     nativeTool,
-			args:     map[string]any{"path": "dev/nobody"},
-			exec:     execCtx,
-			wantCode: "no_such_profile",
-			wantStat: tools.StatusNotFound,
-			v1Key:    "available",
-			v2Key:    "available",
-		},
-	}
-	for _, tc := range errorCases {
-		t.Run(tc.name, func(t *testing.T) {
-			r2, o2 := execResultAndRender(t, tc.tool, tc.args, tc.exec)
-			wantMeta := tools.ToolMeta{V: 1, OK: false, Code: tc.wantCode, Status: tc.wantStat}
-			if !reflect.DeepEqual(r2.Meta, wantMeta) {
-				t.Fatalf("meta v2=%+v, want %+v", r2.Meta, wantMeta)
-			}
-			hl, h, b := assertAgentEnvelopeValid(t, o2)
-			if b != "" || h["error"] != tc.wantCode || h["msg"] == "" {
-				t.Fatalf("v2 = head %s body %q, want code=%s", hl, b, tc.wantCode)
-			}
-			if tc.dropKey != "" {
-				if _, exists := h[tc.dropKey]; exists || strings.Contains(hl, dir) {
-					t.Fatalf("v2 leaked %q or path in %s", tc.dropKey, hl)
-				}
-			}
-			if tc.v2Key != "" && h[tc.v2Key] == "" {
-				t.Fatalf("v2 missing allowlisted key %q: %s", tc.v2Key, hl)
-			}
-		})
-	}
-
-	// Verify "use" is placed first in filterAgentFailInfo.
-	failWithUse := buildTranscriptFailResult("c1", tools.StatusInvalidInput, "remote_unavailable_in_exec", "remote unavailable", agentTranscriptFailInfoAllowlist,
-		tools.Information{Key: "available", Value: "main"},
-		tools.Information{Key: "path", Value: "/abs/secret"},
-		tools.Information{Key: "use", Value: "extension.transcript"},
-	)
-	renderedUse, err := tools.Render(failWithUse)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(renderedUse, `{"error":"remote_unavailable_in_exec","msg":"remote unavailable","use":"extension.transcript","available":"main"}`) {
-		t.Fatalf("use must be first and path dropped, got %q", renderedUse)
-	}
-
-	// 11. NewAgentTranscriptTool v2 contract + rejects remote:.
-	agentRes, err := agentTool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "ca"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(agentRes.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) {
-		t.Fatalf("agent result = %+v", agentRes)
-	}
-	v2AgentOut, err := tools.Render(agentRes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hlA, hA, _ := assertAgentEnvelopeValid(t, v2AgentOut)
-	if hA["holds"] != "1-2" {
-		t.Fatalf("agent rendered v2: %s", hlA)
-	}
-	remoteAgentTool, err := NewAgentTranscriptTool(sessionfs.NativeTranscriptSettings{
-		LineMaxBytes: 4096, ScanMaxBytes: 1 << 20, MaxDetailBytes: 4096, ResponseMaxBytes: 8192, TimeoutMs: 5000,
-		Remotes: []string{"peer"},
-	}, TranscriptFiles{}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rRemote, err := remoteAgentTool.ExecuteResult(t.Context(), map[string]any{"path": "remote:peer/main/dev/coder"}, tools.ExecutionContext{CallID: "cr"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rRemote.Meta.OK || rRemote.Meta.Code != "remote_unavailable_in_exec" || rRemote.Meta.Status != tools.StatusInvalidInput {
-		t.Fatalf("agent remote refusal meta/prerendered = %+v", rRemote)
-	}
-}
-
 func TestTranscriptsResultV1AndV2(t *testing.T) {
 	f := newRunsFixture(t)
 	for i, id := range []string{"sub_00000001", "sub_00000002", "sub_00000003"} {
@@ -634,20 +263,24 @@ func TestDetectRemoteWireFormatAndRewriteRemoteV2(t *testing.T) {
 		t.Fatalf("transcripts v2 contentMax cut failed: head=%v body=%q", cutHeadTS, cutBodyTS)
 	}
 
-	// 3. rewriteRemoteOutputForTool / rewriteRemoteV2 for transcript v2 (body untouched!).
-	txV2 := `{"holds":"1-5","next":{"cursor":"cur_9","role":"assistant","tool":"exec","search":"foo","context":2}}` + "\n" +
+	// 3. rewriteRemoteOutputForTool / rewriteRemoteV2 for profile_transcript v2 (body untouched, the
+	// head's profile address and cursor are made usable here).
+	txV2 := `{"profile":"local:proj/main/dev/coder","holds":"1-5","next":{"cursor":"cur_9","role":"assistant","tool":"exec","search":"foo","context":2}}` + "\n" +
 		"local:proj/main/dev/coder should stay verbatim\n" +
 		"line | path local:proj/main/dev/coder | stay verbatim"
-	rewrittenTX := rewriteRemoteOutputForTool(txV2, "peer", "proj", "transcript", 0)
+	rewrittenTX := rewriteRemoteOutputForTool(txV2, "peer", "proj", "profile_transcript", 0)
 	hlTX, headTX, bodyTX := assertAgentEnvelopeValid(t, rewrittenTX)
 	nextTX := headTX["next"].(map[string]any)
 	if nextTX["cursor"] != "remote:peer/cur_9" || nextTX["role"] != "assistant" || nextTX["tool"] != "exec" || nextTX["search"] != "foo" || nextTX["context"] != float64(2) {
 		t.Fatalf("transcript v2 next = %s", hlTX)
 	}
+	if headTX["profile"] != "remote:peer/main/dev/coder" {
+		t.Fatalf("profile_transcript v2 profile = %s", hlTX)
+	}
 	if strings.Contains(bodyTX, "remote:peer/") {
 		t.Fatalf("transcript v2 body must stay untouched:\n%s", bodyTX)
 	}
-	cutTX := rewriteRemoteOutputForTool(txV2, "peer", "proj", "transcript", 35)
+	cutTX := rewriteRemoteOutputForTool(txV2, "peer", "proj", "profile_transcript", 35)
 	_, cutHeadTX, cutBodyTX := assertAgentEnvelopeValid(t, cutTX)
 	if cutHeadTX["cut"] != true || !strings.Contains(cutBodyTX, "…+") || len(cutBodyTX) > 35 {
 		t.Fatalf("transcript v2 contentMax cut failed: head=%v body=%q", cutHeadTX, cutBodyTX)
@@ -686,10 +319,10 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		}
 	}
 
-	txSettings := transcriptTestSettings()
+	txSettings := ptTestSettings()
 	txSettings.Remotes = []string{"peer"}
 	txSettings.ResponseMaxBytes = 4096
-	txTool, err := newTranscriptTool(txSettings, TranscriptFiles{}, nil, nil, reader, nativeTranscriptOutput{responseMaxBytes: txSettings.ResponseMaxBytes})
+	txTool, err := newProfileTranscriptTool(txSettings, TranscriptFiles{}, nil, reader, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,7 +334,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	txArgs := map[string]any{"path": "remote:peer/main/dev/coder"}
+	txArgs := map[string]any{"profile": "remote:peer/main/dev/coder"}
 	tsArgs := map[string]any{"path": "remote:peer/main"}
 
 	v1TSOK := "{\"id\":\"r2\",\"status\":\"ok\",\"summary\":\"1 run\"}\n\n--- INFORMATION ---\nhidden: 2 not readable\nskipped: 1 could not be read\ntruncated: true\ncursor: ts_v1\n\n--- CONTENT token=t2 encoding=utf8 ---\n" + transcriptsLegend + "\nrun sub_1 | done | path subagent:proj/main/dev/coder/sub_1\n--- END CONTENT token=t2 ---\n"
@@ -754,7 +387,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	// contentMax cut on v2+v2 transcript
 	tinyTXSettings := txSettings
 	tinyTXSettings.ResponseMaxBytes = 20
-	tinyTXTool, err := newTranscriptTool(tinyTXSettings, TranscriptFiles{}, nil, nil, reader, nativeTranscriptOutput{responseMaxBytes: 20})
+	tinyTXTool, err := newProfileTranscriptTool(tinyTXSettings, TranscriptFiles{}, nil, reader, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -792,13 +425,13 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	// Remote refusal and HTTP/transport error cases under both v1 and v2.
 	disabledReader := reader
 	disabledReader.names = nil
-	disabledTool, err := newTranscriptTool(txSettings, TranscriptFiles{}, nil, nil, disabledReader, nativeTranscriptOutput{responseMaxBytes: txSettings.ResponseMaxBytes})
+	disabledTool, err := newProfileTranscriptTool(txSettings, TranscriptFiles{}, nil, disabledReader, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	unknownReader := reader
 	unknownReader.names = []string{"other"}
-	unknownTool, err := newTranscriptTool(txSettings, TranscriptFiles{}, nil, nil, unknownReader, nativeTranscriptOutput{responseMaxBytes: txSettings.ResponseMaxBytes})
+	unknownTool, err := newProfileTranscriptTool(txSettings, TranscriptFiles{}, nil, unknownReader, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -843,7 +476,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	}
 	localPath := filepath.Join(dir, "local.jsonl")
 	writeTestTranscript(t, localPath, userLine("hello"), answerLine(1, 1, textItem("world")))
-	localTX, err := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{Messages: localPath}, nil, nil)
+	localTX, err := NewProfileTranscriptTool(ptTestSettings(), TranscriptFiles{Messages: localPath}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -857,7 +490,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		tool tools.Tool
 		args string
 	}{
-		{"transcript", localTX, `{}`},
+		{"profile_transcript", localTX, `{}`},
 		{"transcripts", localTS, `{"path":"sessions"}`},
 	} {
 		wrapped := WithToolEventHooks(tc.tool, hookSettings, dir)

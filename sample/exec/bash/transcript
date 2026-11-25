@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Read a transcript (keys: path,turns,source,role,tool,search,context,step,part,cursor; use turns:"-N"); line 1 = JSON head; see $JAD_EXECUTABLE transcript read --help
+# Read a profile transcript as turn.part parts (keys: profile,source,part,search,turn_part,get_part,cursor); line 1 = JSON head; see $JAD_EXECUTABLE transcript read --help
 # input: transcript ['<json>'] (or exec input:{...} on stdin) | transcript --help
 if [ -n "${JAD_EXECUTABLE:-}" ] && [ -f "$JAD_EXECUTABLE" ] && [ -x "$JAD_EXECUTABLE" ]; then
   exec "$JAD_EXECUTABLE" transcript read "$@"
 fi
-printf '%s\n' '{"error":"context_unavailable","msg":"JAD_EXECUTABLE is not visible in this exec run (not configured or hidden by the sandbox)","use":"extension.transcript"}'
+printf '%s\n' '{"error":"context_unavailable","msg":"JAD_EXECUTABLE is not visible in this exec run (not configured or hidden by the sandbox)","use":"extension.profile_transcript"}'
 exit 1

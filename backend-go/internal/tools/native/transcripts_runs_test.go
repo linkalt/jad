@@ -308,35 +308,24 @@ func TestTranscriptsRunListingNeverWritesAnything(t *testing.T) {
 	}
 }
 
-func TestTranscriptsListedPathsResolveInTheTranscriptTool(t *testing.T) {
+func TestTranscriptsListedProfilePathsResolveInProfileTranscript(t *testing.T) {
 	f := newRunsFixture(t)
 	f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "a", "call_1", userLine("hello")+"\n", time.Hour)
 	out := f.calls(t, nil, `{"path":"dev/coder"}`)
-	pathOf := func(out, kind string) string {
-		line := lineOf(out, kind)
-		path, _, _ := strings.Cut(line, " ")
-		return path
-	}
-	profilePath := "local:main/demo/dev/reviewer"
-	runPath := pathOf(out, "sub_aaaaaaaa")
+	runPath, _, _ := strings.Cut(lineOf(out, "sub_aaaaaaaa"), " ")
 	if runPath != "subagent:sub_aaaaaaaa" {
 		t.Fatalf("run path = %q", runPath)
 	}
-	reader, err := NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{}, uniqueProfiles{f.profiles}, nil)
+	// A profile path of a listing is a profile address; a run is not read by profile_transcript.
+	reader, err := NewProfileTranscriptTool(ptTestSettings(), TranscriptFiles{}, uniqueProfiles{f.profiles})
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewSubagentManager()
-	manager.runs["sub_aaaaaaaa"] = &subagentRun{id: "sub_aaaaaaaa", owner: runOwn, dir: filepath.Join(f.storage, "call_1-0a1b2c3d"), done: make(chan struct{})}
-	reader, err = NewTranscriptTool(transcriptTestSettings(), TranscriptFiles{}, uniqueProfiles{f.profiles}, manager)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{runPath, profilePath} {
-		res, err := reader.ExecuteResult(context.Background(), map[string]any{"path": path}, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
+	for _, profile := range []string{"local:main/demo/dev/reviewer"} {
+		res, err := reader.ExecuteResult(context.Background(), map[string]any{"profile": profile}, tools.ExecutionContext{CallID: "c", SessionKey: runOwn})
 		result, _ := tools.Render(res)
-		if err != nil || strings.Contains(result, "invalid_path") || strings.Contains(result, "no_such") {
-			t.Errorf("transcript refused %q: %s (%v)", path, result, err)
+		if err != nil || strings.Contains(result, "invalid_profile") || strings.Contains(result, "no_such_profile") {
+			t.Errorf("profile_transcript refused %q: %s (%v)", profile, result, err)
 		}
 	}
 }

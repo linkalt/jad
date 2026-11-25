@@ -30,12 +30,16 @@ func TestTranscriptToolsReadTheLocalAddressesOfListedWorkspaces(t *testing.T) {
 	if err := os.WriteFile(target.Files.Messages, []byte(remoteTranscriptJSONL), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	transcriptSettings, transcriptsSettings, err := sessionfs.RemoteAPITranscriptSettings()
+	_, transcriptsSettings, err := sessionfs.RemoteAPITranscriptSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileSettings, err := sessionfs.RemoteAPIProfileTranscriptSettings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	build := func(m profileMessenger) (tools.Tool, tools.Tool) {
-		transcript, err := native.NewTranscriptTool(transcriptSettings, native.TranscriptFiles{}, m, nil)
+		transcript, err := native.NewProfileTranscriptTool(profileSettings, native.TranscriptFiles{}, m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,8 +63,8 @@ func TestTranscriptToolsReadTheLocalAddressesOfListedWorkspaces(t *testing.T) {
 	}
 	transcript, transcripts := build(m)
 	for _, path := range []string{"b/s1/review/reviewer", "local:b/s1/review/reviewer"} {
-		if out := run(transcript, map[string]any{"path": path}); !strings.Contains(out, "forty-two") {
-			t.Errorf("transcript %s:\n%s", path, out)
+		if out := run(transcript, map[string]any{"profile": path}); !strings.Contains(out, "forty-two") {
+			t.Errorf("profile_transcript %s:\n%s", path, out)
 		}
 	}
 	listed := run(transcripts, map[string]any{"path": "local:b"})
@@ -74,12 +78,12 @@ func TestTranscriptToolsReadTheLocalAddressesOfListedWorkspaces(t *testing.T) {
 		t.Fatalf("a session path:\n%s", moved)
 	}
 	// A bare session is one of the caller's workspace: s1 of a has no review/reviewer.
-	if out := run(transcript, map[string]any{"path": "s1/review/reviewer"}); strings.Contains(out, "forty-two") {
+	if out := run(transcript, map[string]any{"profile": "s1/review/reviewer"}); strings.Contains(out, "forty-two") {
 		t.Fatalf("a bare session crossed into b:\n%s", out)
 	}
 	for _, retired := range []string{"profile:b:s1/review/reviewer", "profile:s1/review/reviewer", "session:b:s1"} {
-		if out := run(transcript, map[string]any{"path": retired}); !strings.Contains(out, "invalid_path") {
-			t.Errorf("transcript %s:\n%s", retired, out)
+		if out := run(transcript, map[string]any{"profile": retired}); !strings.Contains(out, "invalid_profile") {
+			t.Errorf("profile_transcript %s:\n%s", retired, out)
 		}
 		if out := run(transcripts, map[string]any{"path": retired}); !strings.Contains(out, "invalid_path") {
 			t.Errorf("transcripts %s:\n%s", retired, out)
@@ -91,7 +95,7 @@ func TestTranscriptToolsReadTheLocalAddressesOfListedWorkspaces(t *testing.T) {
 	if !strings.Contains(refused, "no_such_workspace") || strings.ReplaceAll(refused, "No workspace b", "No workspace nowhere") != missing {
 		t.Fatalf("an unlisted workspace:\n%s\na missing one:\n%s", refused, missing)
 	}
-	if out := run(transcript, map[string]any{"path": "local:b/s1/review/reviewer"}); strings.Contains(out, "forty-two") || !strings.Contains(out, "no_such_profile") {
+	if out := run(transcript, map[string]any{"profile": "local:b/s1/review/reviewer"}); strings.Contains(out, "forty-two") || !strings.Contains(out, "no_such_profile") {
 		t.Fatalf("a profile of an unlisted workspace:\n%s", out)
 	}
 }
@@ -103,25 +107,23 @@ func TestRemoteTranscriptPathAcceptsOnlyTheWireForms(t *testing.T) {
 		tool, path string
 		ok         bool
 	}{
-		{"transcript", "local:a/s1/dev/base", true},
+		{"profile_transcript", "local:a/s1/dev/base", true},
 		{"transcripts", "local:a/s1/dev/base", true},
-		{"transcript", "subagent:a/s1/dev/base/sub_00000001", true},
 		{"transcripts", "local:a/s1", true},
-		{"transcript", "local:a/s1", false},
+		{"profile_transcript", "local:a/s1", false},
+		{"profile_transcript", "subagent:a/s1/dev/base/sub_00000001", false},
 		{"transcripts", "subagent:a/s1/dev/base/sub_00000001", false},
-		{"transcript", "local:a", false},
+		{"profile_transcript", "local:a", false},
 		{"transcripts", "local:a", false},
-		{"transcript", "s1/dev/base", false},
-		{"transcript", "a/s1/dev/base", false},
-		{"transcript", "subagent:s1/dev/base/sub_00000001", false},
-		{"transcript", "subagent:a/s1/dev/base/", false},
-		{"transcript", "subagent:local:a/s1/dev/base/sub_00000001", false},
-		{"transcript", "local:a/s1/../base", false},
-		{"transcript", "profile:a:s1/dev/base", false},
-		{"transcript", "profile:s1/dev/base", false},
+		{"profile_transcript", "s1/dev/base", false},
+		{"profile_transcript", "a/s1/dev/base", false},
+		{"profile_transcript", "local:a/s1/../base", false},
+		{"profile_transcript", "profile:a:s1/dev/base", false},
+		{"profile_transcript", "profile:s1/dev/base", false},
 		{"transcripts", "session:a:s1", false},
-		{"transcript", "path:/etc/passwd", false},
-		{"transcript", "", false},
+		{"profile_transcript", "path:/etc/passwd", false},
+		{"profile_transcript", "file:///etc/passwd", false},
+		{"profile_transcript", "", false},
 	} {
 		if got := remoteTranscriptPath(c.tool, c.path); got != c.ok {
 			t.Errorf("%s %q: %v, want %v", c.tool, c.path, got, c.ok)

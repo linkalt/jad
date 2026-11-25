@@ -183,7 +183,7 @@ func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
 // run reaches them. The run executes the catalog's copy (hooks around the gate), so the tool's pre_tool
 // hook fires once per run and once per refused direct call, never twice.
 func TestLateExtensionTranscriptIsLazyAndHookedOnce(t *testing.T) {
-	for _, name := range []string{"transcript", "transcripts"} {
+	for _, name := range []string{"profile_transcript", "transcripts"} {
 		t.Run(name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "fires")
 			config := extensionTranscriptFixture(t, []string{name})

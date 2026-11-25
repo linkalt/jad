@@ -15,7 +15,7 @@ import (
 )
 
 // "jad transcript read" and "jad transcript list" are the exec helper's way to read
-// transcripts: the shared transcript and transcripts tools with the agent output (a JSON head
+// transcripts: the shared profile_transcript and transcripts tools with the agent output (a JSON head
 // line, then the raw body), run in this process for what the JAD_* variables name. They read
 // no settings, session, profile or credential file, and never fall back to the host: what the
 // sandbox hides is "not visible in this exec run".
@@ -42,7 +42,7 @@ type execTranscriptKind struct {
 }
 
 var (
-	execRead = execTranscriptKind{name: "read", use: "extension.transcript"}
+	execRead = execTranscriptKind{name: "read", use: "extension.profile_transcript"}
 	execList = execTranscriptKind{name: "list", use: "extension.transcripts"}
 )
 
@@ -223,21 +223,25 @@ func newExecTranscriptToolWithEnv(kind execTranscriptKind, getenv func(string) s
 	if kind == execList {
 		return native.NewAgentTranscriptsTool(many, files, port, nil, nil)
 	}
-	return native.NewAgentTranscriptTool(one, files, port, native.NewManifestSubagentManager(subagents))
+	return native.NewAgentProfileTranscriptTool(one, files, port)
 }
 
 // execTranscriptSettings are the settings of both tools, built in memory like the remote API's
 // and without a file. The access switches mean nothing here: the OS sandbox decides what this
-// process can read, so every remaining switch is on, and a file named by path: is read wherever
+// process can read, so every remaining switch is on, and a file named by file:// is read wherever
 // the sandbox lets it.
-func execTranscriptSettings() (sessionfs.NativeTranscriptSettings, sessionfs.NativeTranscriptsSettings, error) {
-	one, many, err := sessionfs.RemoteAPITranscriptSettings()
+func execTranscriptSettings() (sessionfs.ExtensionProfileTranscriptSettings, sessionfs.NativeTranscriptsSettings, error) {
+	one, err := sessionfs.RemoteAPIProfileTranscriptSettings()
+	if err != nil {
+		return one, sessionfs.NativeTranscriptsSettings{}, fmt.Errorf("transcript settings: %w", err)
+	}
+	_, many, err := sessionfs.RemoteAPITranscriptSettings()
 	if err != nil {
 		return one, many, fmt.Errorf("transcript settings: %w", err)
 	}
 	policy := sessionfs.NativePathPolicy{UnrestrictedPaths: true}
 	one.Policy, many.Policy = policy, policy
-	one.AllowPath, one.AllowChildren, one.AllowOtherReasoning = true, true, true
+	one.AllowFile, one.AllowChildren, one.AllowOtherReasoning = true, true, true
 	many.AllowChildren = true
 	return one, many, nil
 }
@@ -292,28 +296,22 @@ func (k execTranscriptKind) unavailable(arguments map[string]any, getenv func(st
 		}
 		return ""
 	}
-	selector, source := text("path"), text("source")
+	profile, source := text("profile"), strings.ToLower(strings.TrimSpace(text("source")))
 	if cursor != "" {
-		if cursorSelector, cursorSource, ok := native.TranscriptCursorTarget(cursor); ok {
-			selector, source = cursorSelector, cursorSource
+		if cursorProfile, cursorSource, ok := native.ProfileTranscriptCursorTarget(cursor); ok {
+			profile, source = cursorProfile, strings.ToLower(strings.TrimSpace(cursorSource))
 		}
 	}
 	switch {
-	case selector == "":
-		if source == "backup" {
+	case strings.HasPrefix(source, "file://"):
+		// A file path needs no variable, and profile is ignored with it.
+		return ""
+	case strings.TrimSpace(profile) == "":
+		if source == "backup" || source == "messages.backup.jsonl" {
 			return needs("JAD_MESSAGES_BACKUP_FILE")
 		}
 		return needs("JAD_MESSAGES_FILE")
-	case strings.HasPrefix(selector, "subagent:"):
-		rest := strings.TrimPrefix(selector, "subagent:")
-		cut := strings.LastIndex(rest, "/")
-		if cut < 0 {
-			return needs("JAD_SUBAGENTS_DIR")
-		}
-		if address, err := sessionfs.ParseLocalAddress(rest[:cut]); err == nil && address.Kind == sessionfs.LocalAddressProfile {
-			return others
-		}
-	case isLocalAddress(selector, false):
+	case isLocalAddress(strings.TrimSpace(profile), false):
 		return others
 	}
 	return ""

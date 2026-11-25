@@ -39,7 +39,7 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	var definitionPaths []string
-	for _, name := range []string{"extension/transcript.json", "extension/transcripts.json", "native/load_tool.json"} {
+	for _, name := range []string{"extension/profile_transcript.json", "extension/transcripts.json", "native/load_tool.json"} {
 		path, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatal(err)
@@ -48,15 +48,15 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 	}
 	transcript, transcripts := transcriptSettings(true, "peer"), transcriptsSettings(true, "peer")
 	config := sessionfs.SessionConfig{
-		SettingPath:          filepath.Join(t.TempDir(), "setting.json"),
-		Profile:              "dev/coder",
-		Profiles:             []string{"dev/coder"},
-		ToolDefinitionPaths:  definitionPaths,
-		ExtensionTranscript:  &transcript,
-		ExtensionTranscripts: &transcripts,
-		NativeLoadTool:       &sessionfs.NativeLoadToolSettings{Lazy: []string{"transcript", "transcripts"}, SummaryBytes: 256, LoadMax: 16},
-		RemotesDir:           dir,
-		RemoteKeys:           map[string]sessionfs.RemoteKey{"peer": {Name: "peer-key", File: keyFile}},
+		SettingPath:                filepath.Join(t.TempDir(), "setting.json"),
+		Profile:                    "dev/coder",
+		Profiles:                   []string{"dev/coder"},
+		ToolDefinitionPaths:        definitionPaths,
+		ExtensionProfileTranscript: &transcript,
+		ExtensionTranscripts:       &transcripts,
+		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{Lazy: []string{"profile_transcript", "transcripts"}, SummaryBytes: 256, LoadMax: 16},
+		RemotesDir:                 dir,
+		RemoteKeys:                 map[string]sessionfs.RemoteKey{"peer": {Name: "peer-key", File: keyFile}},
 	}
 	set := tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil)
 	catalog, err := native.BuildCatalogWith(config, native.CatalogDeps{Messenger: remoteClientMessenger{profileMessenger: profileMessenger{resolver: local.service.resolver}, hub: hub}, Lazy: set})
@@ -88,11 +88,11 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 	if !strings.HasPrefix(listed, "{}\n") || strings.Contains(listed, `"error"`) {
 		t.Fatalf("remote listing:\n%s", listed)
 	}
-	read := run("transcript", map[string]any{"path": "remote:peer/demo/dev/coder"})
+	read := run("profile_transcript", map[string]any{"profile": "remote:peer/demo/dev/coder"})
 	if !strings.Contains(read, "forty-two") {
 		t.Fatalf("remote read:\n%s", read)
 	}
-	if detail := run("transcript", map[string]any{"path": "remote:peer/demo/dev/coder", "step": "1.1"}); !strings.Contains(detail, "the answer is forty-two") {
+	if detail := run("profile_transcript", map[string]any{"profile": "remote:peer/demo/dev/coder", "get_part": []any{"1.2"}}); !strings.Contains(detail, "the answer is forty-two") {
 		t.Fatalf("remote detail:\n%s", detail)
 	}
 }

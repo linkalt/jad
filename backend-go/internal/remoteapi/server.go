@@ -127,7 +127,7 @@ type Backend interface {
 	StartSubagent(ctx context.Context, request SubagentRequest) (Run, error)
 }
 
-// TranscriptRequest is a read of transcripts for a token: Tool is "transcript" or "transcripts",
+// TranscriptRequest is a read of transcripts for a token: Tool is "profile_transcript" or "transcripts",
 // Arguments the tool's input (already checked for keys and types), MayProfile whether the
 // token's globs reach "session/category/profile".
 type TranscriptRequest struct {
@@ -310,7 +310,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleStart(w, r, token, hops, "message")
 	case r.Method == http.MethodPost && len(segments) == 1 && segments[0] == "subagents":
 		s.handleStart(w, r, token, hops, "subagent")
-	case r.Method == http.MethodGet && len(segments) == 1 && (segments[0] == "transcript" || segments[0] == "transcripts"):
+	case r.Method == http.MethodGet && len(segments) == 1 && (segments[0] == "profile_transcript" || segments[0] == "transcripts"):
 		s.handleTranscript(w, r, token, segments[0])
 	case r.Method == http.MethodGet && len(segments) == 1 && segments[0] == "profile":
 		s.handleProfile(w, r, token)
@@ -881,8 +881,17 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 // transcriptKeys are the query keys of each route; "int" keys are numbers, "list" repeats.
 var transcriptKeys = map[string]map[string]string{
-	"transcript":  {"path": "", "turns": "", "source": "", "role": "", "tool": "", "search": "", "context": "int", "step": "", "part": "", "cursor": ""},
-	"transcripts": {"path": "", "filters": "list", "status": "", "limit": "int", "cursor": ""},
+	"profile_transcript": {"profile": "", "source": "", "part": "list", "search": "list", "turn_part": "list", "get_part": "list", "cursor": ""},
+	"transcripts":        {"path": "", "filters": "list", "status": "", "limit": "int", "cursor": ""},
+}
+
+// transcriptPathKey is the query key that holds the profile or session address of a route, the one
+// qualifyPath gives the token's workspace.
+func transcriptPathKey(tool string) string {
+	if tool == "profile_transcript" {
+		return "profile"
+	}
+	return "path"
 }
 
 const transcriptValueMax = 2048
@@ -1009,13 +1018,14 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request, token 
 			arguments[key] = values[0]
 		}
 	}
-	if path, ok := arguments["path"].(string); ok {
+	pathKey := transcriptPathKey(tool)
+	if path, ok := arguments[pathKey].(string); ok {
 		qualified, inside := s.qualifyPath(token, path)
 		if !inside {
 			writeError(w, http.StatusNotFound, "no_session", "that session does not exist on this server")
 			return
 		}
-		arguments["path"] = qualified
+		arguments[pathKey] = qualified
 	}
 	mayProfile := s.may(token)
 	output, err := backend.Transcript(r.Context(), TranscriptRequest{Tool: tool, Arguments: arguments, MayProfile: mayProfile})

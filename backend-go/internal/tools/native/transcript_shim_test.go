@@ -29,7 +29,7 @@ func TestBashTranscriptShimsHeadersAndPermissions(t *testing.T) {
 		{
 			name:     "transcript",
 			helpCmd:  "$JAD_EXECUTABLE transcript read --help",
-			wantKeys: []string{"path", "turns", "source", "role", "tool", "search", "context", "step", "part", "cursor"},
+			wantKeys: []string{"profile", "source", "part", "search", "turn_part", "get_part", "cursor"},
 		},
 		{
 			name:     "transcripts",
@@ -124,7 +124,7 @@ exit "${FAKE_EXIT_CODE:-0}"
 		subcommand string
 		wantUse    string
 	}{
-		{"transcript", "read", "extension.transcript"},
+		{"transcript", "read", "extension.profile_transcript"},
 		{"transcripts", "list", "extension.transcripts"},
 	}
 
@@ -135,7 +135,7 @@ exit "${FAKE_EXIT_CODE:-0}"
 			// 1. Pass-through with argv, stdin, and exit codes 0, 1, 2.
 			for _, code := range []string{"0", "1", "2"} {
 				t.Run("exit_"+code, func(t *testing.T) {
-					payload := `{"turns":"-2","search":"with spaces"}`
+					payload := `{"turn_part":["3"],"search":["with spaces"]}`
 					cmd := exec.Command(bashPath, shimPath, payload)
 					cmd.Stdin = strings.NewReader("stdin line 1\nstdin line 2\n")
 					cmd.Env = []string{

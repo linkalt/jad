@@ -23,11 +23,6 @@ const (
 	descriptionExecLangDefault          = "bash"
 )
 
-const (
-	transcriptAllowPathNote   = "path:<file> allowed."
-	transcriptAllowRemoteNote = "remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id> reads another JAD server."
-)
-
 // descriptionParamsFor returns the values of the {{key}} tokens a tool's definition may use, from
 // the session settings in effect. A tool with no parameter gets nil: its definition still goes
 // through tools.ApplyDescriptionParams, so a stray token fails the catalog build.
@@ -39,17 +34,6 @@ func descriptionParamsFor(config sessionfs.SessionConfig, toolID string) map[str
 			limit = config.NativeLoadTool.LoadMax
 		}
 		return map[string]string{"lazy_load_max": formatInt(limit)}
-	case extensionTranscriptToolID:
-		params := map[string]string{"allow_path_note": "", "allow_remote_note": ""}
-		if settings := config.ExtensionTranscript; settings != nil {
-			if settings.AllowPath {
-				params["allow_path_note"] = transcriptAllowPathNote
-			}
-			if len(settings.Remotes) > 0 {
-				params["allow_remote_note"] = transcriptAllowRemoteNote
-			}
-		}
-		return params
 	case extension.WebSearchToolID:
 		limit := int64(descriptionWebSearchMaxDefault)
 		if config.ExtensionWebSearch != nil && config.ExtensionWebSearch.MaxResults > 0 {

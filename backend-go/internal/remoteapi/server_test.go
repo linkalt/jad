@@ -698,7 +698,25 @@ func TestTranscriptRouteNeedsTheActionAndABackendThatServesIt(t *testing.T) {
 	if got.Tool != "transcripts" || got.Arguments["limit"] != json.Number("3") || len(got.Arguments["filters"].([]any)) != 2 || !got.MayProfile("main/review/a") || got.MayProfile("main/dev/coder") {
 		t.Fatalf("%+v", got)
 	}
-	for _, query := range []string{"/transcript?bogus=1", "/transcripts?limit=-1", "/transcripts?path=", "/transcripts?path=a&path=b", "/transcript?search=%00"} {
+	// profile_transcript takes profile, source and cursor once, and part, search, turn_part and
+	// get_part as repeated lists; the profile is the address a qualified wire path names.
+	backend.got = nil
+	status, body = f.do("GET", Prefix+"/profile_transcript?profile=main/review/a&source=backup&part=user&part=assistant&search=x&search=y&turn_part=3&turn_part=3.1-3.9", secretA, nil)
+	if status != 200 || body["output"] != "rendered" || len(backend.got) != 1 {
+		t.Fatalf("profile_transcript: %d %v", status, body)
+	}
+	got = backend.got[0]
+	if got.Tool != "profile_transcript" || got.Arguments["source"] != "backup" || len(got.Arguments["part"].([]any)) != 2 || len(got.Arguments["search"].([]any)) != 2 || len(got.Arguments["turn_part"].([]any)) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	backend.got = nil
+	if status, _ = f.do("GET", Prefix+"/profile_transcript?get_part=3.2&cursor=abc", secretA, nil); status != 200 || len(backend.got) != 1 || backend.got[0].Arguments["cursor"] != "abc" || len(backend.got[0].Arguments["get_part"].([]any)) != 1 {
+		t.Fatalf("get_part and cursor: %d %+v", status, backend.got)
+	}
+	if status, _ = f.do("GET", Prefix+"/transcript?path=main/review/a", secretA, nil); status == 200 {
+		t.Fatalf("the retired transcript route answered: %d", status)
+	}
+	for _, query := range []string{"/profile_transcript?bogus=1", "/profile_transcript?path=a", "/profile_transcript?profile=a&profile=b", "/profile_transcript?profile=", "/transcripts?limit=-1", "/transcripts?path=", "/transcripts?path=a&path=b", "/profile_transcript?search=%00"} {
 		if status, _ := f.do("GET", Prefix+query, secretA, nil); status != http.StatusBadRequest {
 			t.Errorf("%s: %d", query, status)
 		}

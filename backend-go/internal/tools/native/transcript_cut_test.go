@@ -74,32 +74,3 @@ func TestMidCutBoundaryJustOverTheBudget(t *testing.T) {
 		t.Fatal("exact fit must be untouched")
 	}
 }
-
-func TestParseTranscriptSteps(t *testing.T) {
-	for _, tc := range []struct {
-		in       string
-		from, to string
-		ok       bool
-	}{
-		{"3.2", "3.2", "3.2", true},
-		{"3.0", "3.0", "3.0", true},
-		{"3.1-3.4", "3.1", "3.4", true},
-		{"3.4-4.1", "3.4", "4.1", true},
-		{" 12.30 ", "12.30", "12.30", true},
-		{"3", "", "", false},
-		{"3.", "", "", false},
-		{".2", "", "", false},
-		{"0.1", "", "", false},
-		{"3.-1", "", "", false},
-		{"a.b", "", "", false},
-		{"3.4-3.1", "", "", false},
-		{"3.1-4", "", "", false},
-		{"", "", "", false},
-		{"3.1-3.2-3.3", "", "", false},
-	} {
-		from, to, ok := parseTranscriptSteps(tc.in)
-		if ok != tc.ok || ok && (from.String() != tc.from || to.String() != tc.to) {
-			t.Errorf("%q: %v %v %v", tc.in, from, to, ok)
-		}
-	}
-}

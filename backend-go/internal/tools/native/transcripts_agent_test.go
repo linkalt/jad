@@ -323,10 +323,6 @@ func TestAgentTranscriptsDefaultOwnRunsAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readTool, err := newAgentTranscriptTool(transcriptTestSettings(), TranscriptFiles{}, profilesPort, manager)
-	if err != nil {
-		t.Fatal(err)
-	}
 	execCtx := tools.ExecutionContext{CallID: "c", SessionKey: runOwn}
 
 	// DD21: {} and {"path":""} list own runs; {"status":"done"} filters own runs.
@@ -344,19 +340,6 @@ func TestAgentTranscriptsDefaultOwnRunsAndRoundTrip(t *testing.T) {
 	_, headMoved, bodyMoved := runAgentTranscripts(t, listTool, `{"path":"local:main/demo"}`, execCtx)
 	if bodyMoved != "" || headMoved["error"] != "profiles_moved" {
 		t.Fatalf("session:demo expected profiles_moved, got %#v body=%q", headMoved, bodyMoved)
-	}
-
-	// N22 round-trip: every selector listed by agent transcripts (own runs AND another profile target)
-	// is accepted and read by agent transcript over the same ports.
-	_, _, bodyOther := runAgentTranscripts(t, listTool, `{"path":"dev/reviewer"}`, execCtx)
-	for _, listBody := range []string{bodyEmpty, bodyOther} {
-		for _, line := range strings.Split(listBody, "\n") {
-			selector, _, _ := strings.Cut(line, " ")
-			hl, h, readBody := runAgentTranscript(t, readTool, map[string]any{"path": selector}, execCtx)
-			if _, hasErr := h["error"]; hasErr || readBody == "" {
-				t.Fatalf("round-trip read failed for %q: head=%s body=%q", selector, hl, readBody)
-			}
-		}
 	}
 }
 

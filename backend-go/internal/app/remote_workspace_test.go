@@ -259,7 +259,7 @@ func TestRemoteAPIRowGlobsAreOverTheBareSession(t *testing.T) {
 	}
 }
 
-// The remote reads (transcript, transcripts) of a row see its workspace only, with the session
+// The remote reads (profile_transcript, transcripts) of a row see its workspace only, with the session
 // written bare or qualified, and a cursor of one row's read does not continue for another.
 func TestRemoteTranscriptsOfARowAreOfItsWorkspace(t *testing.T) {
 	w := startRowWorkspaces(t)
@@ -286,7 +286,7 @@ func TestRemoteTranscriptsOfARowAreOfItsWorkspace(t *testing.T) {
 	}
 	read := func(secret, path string) (bool, string) {
 		t.Helper()
-		status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?path="+url.QueryEscape(path), secret, nil)
+		status, body := w.call(t, "GET", remoteapi.Prefix+"/profile_transcript?profile="+url.QueryEscape(path), secret, nil)
 		out, _ := body["output"].(string)
 		return status == 200 && v2ResultError(out) == "", out
 	}
@@ -318,13 +318,13 @@ func TestRemoteTranscriptsOfARowAreOfItsWorkspace(t *testing.T) {
 	_, first := read(rowBSecret, "only-b/dev/base")
 	match := remoteCursorLine.FindStringSubmatch(first)
 	if match == nil {
-		t.Fatalf("140 steps exceed one page, so a cursor is expected:\n%s", first)
+		t.Fatalf("140 parts exceed one page, so a cursor is expected:\n%s", first)
 	}
 	cursor := url.QueryEscape(match[1])
-	if status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?cursor="+cursor, rowBSecret, nil); status != 200 || v2ResultError(fmt.Sprint(body["output"])) != "" {
+	if status, body := w.call(t, "GET", remoteapi.Prefix+"/profile_transcript?cursor="+cursor, rowBSecret, nil); status != 200 || v2ResultError(fmt.Sprint(body["output"])) != "" {
 		t.Fatalf("the cursor did not continue for its own row: %d %v", status, body)
 	}
-	if status, body := w.call(t, "GET", remoteapi.Prefix+"/transcript?cursor="+cursor, remoteTestSecret, nil); status == 200 && v2ResultError(fmt.Sprint(body["output"])) == "" {
+	if status, body := w.call(t, "GET", remoteapi.Prefix+"/profile_transcript?cursor="+cursor, remoteTestSecret, nil); status == 200 && v2ResultError(fmt.Sprint(body["output"])) == "" {
 		t.Fatalf("another row continued a cursor of a session outside its workspace: %v", body)
 	}
 }

@@ -5,15 +5,10 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// NewAgentTranscriptTool constructs the shared transcript tool (the extension tool's implementation) with the agent output (a JSON head line
-// and a raw body, see agentTranscriptOutput) for the exec helper CLI. It never reads a remote
-// and ignores the host's output rules: the caller supplies the files it may read. profiles and
-// runs may be nil.
-func NewAgentTranscriptTool(settings sessionfs.NativeTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, runs *SubagentManager) (tools.Tool, error) {
-	return newAgentTranscriptTool(settings, own, profiles, runs)
-}
-
-// NewAgentTranscriptsTool is NewAgentTranscriptTool for the transcripts tool. An empty path lists
+// NewAgentTranscriptsTool constructs the transcripts tool with the agent output (a JSON head line
+// and a raw body, see agentTranscriptsOutput) for the exec helper CLI. It never reads a remote and
+// ignores the host's output rules: the caller supplies the files it may read. profiles and runs may
+// be nil. An empty path lists
 // the caller's own sub-agent runs instead of the profiles (see agentTranscriptsOutput).
 func NewAgentTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager) (tools.Tool, error) {
 	return newAgentTranscriptsTool(settings, own, profiles, sessions, runs)
@@ -33,13 +28,6 @@ func NewManifestSubagentManager(storageDir string) *SubagentManager {
 		manager.runs[manifest.ID] = restoredSubagentRun(manifest, nil)
 	}
 	return manager
-}
-
-// TranscriptCursorTarget is the transcript selector (the path input) and the source a
-// transcript cursor was made for; ok is false when text is not a cursor of this tool.
-func TranscriptCursorTarget(text string) (selector, source string, ok bool) {
-	cursor, ok := decodeTranscriptCursor(text)
-	return cursor.Selector, cursor.Source, ok
 }
 
 // TranscriptsCursorPath is the path input a transcripts cursor continues; ok is false when text

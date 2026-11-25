@@ -1,5 +1,5 @@
-# Read a transcript through the jad CLI; returns Page(str) with .head/.body/.error/.next/.rows(); pages() follows next; see $JAD_EXECUTABLE transcript read --help
-# input: fn.transcript({path,turns,source,role,tool,search,context,step,part,cursor}) | fn.transcript.pages({...}, max_pages=20) yields Pages
+# Read a profile transcript (turn.part parts) through the jad CLI; returns Page(str) with .head/.body/.error/.next/.rows(); pages() follows next; see $JAD_EXECUTABLE transcript read --help
+# input: fn.transcript({profile,source,part,search,turn_part,get_part,cursor}) | fn.transcript.pages({...}, max_pages=20) yields Pages
 import json as _json
 import os as _os
 import re as _re
@@ -10,10 +10,11 @@ import subprocess as _subprocess
 
 _STDERR_TAIL = 2000
 _STEP_LINE = _re.compile(r"^([0-9]+\.[0-9]+) (.*)$", _re.DOTALL)
-_CALL_ARGS = _re.compile(r"^call (.+?) (ok|error|no-result)(?: ([0-9]+)B)? (\{.*)$", _re.DOTALL)
-_CALL_ANY = _re.compile(r"^call (.+?) (ok|error|no-result)(?: ([0-9]+)B)?(?: (.*))?$", _re.DOTALL)
-_RESULT = _re.compile(r"^result \[(.*)\] (ok|error) ([0-9]+)B without its call$", _re.DOTALL)
-_MESSAGE = _re.compile(r"^([^\s:]+):(?: (.*))?$", _re.DOTALL)
+_NOTICE = _re.compile(r"^\[truncated at head: ")
+_SOURCE = _re.compile(r"^--- source: (.*) ---$")
+_TOOL_CALL = _re.compile(r"^tool_call (.+?): (.*)$", _re.DOTALL)
+_TOOL_RESULT = _re.compile(r"^tool_result(?: (.+?))? \((ok|error)\): (.*)$", _re.DOTALL)
+_MESSAGE = _re.compile(r"^(user|assistant|reasoning|marker):(?: (.*))?$", _re.DOTALL)
 
 
 class TranscriptError(Exception):
@@ -71,10 +72,10 @@ class Page(str):
         lines = self.lines()
         kind = self._kind
         if kind is None:
-            kind = "read" if lines and _STEP_LINE.match(lines[0]) else "list"
+            kind = "read" if lines and (_STEP_LINE.match(lines[0]) or _NOTICE.match(lines[0]) or _SOURCE.match(lines[0])) else "list"
         if kind == "read":
             if "span" in head or (lines and lines[0].startswith("== ")):
-                raise ValueError("a step read in detail is text, not rows: use .body")
+                raise ValueError("a part read in detail is text, not rows: use .body")
             return [_step_row(line) for line in lines]
         return [_run_row(line) for line in lines]
 
@@ -88,29 +89,35 @@ def _head_of(text):
 
 
 def _step_row(line):
+    notice = _NOTICE.match(line)
+    if notice is not None:
+        return {"id": None, "kind": "notice", "text": line}
+    source = _SOURCE.match(line)
+    if source is not None:
+        return {"id": None, "kind": "source", "source": source.group(1)}
     found = _STEP_LINE.match(line)
     if found is None:
         return {"id": None, "kind": "unknown", "rest": line}
-    step, rest = found.groups()
-    if rest.startswith("call "):
-        parsed = _CALL_ARGS.match(rest) or _CALL_ANY.match(rest)
+    part, rest = found.groups()
+    if rest.startswith("tool_call "):
+        parsed = _TOOL_CALL.match(rest)
         if parsed is None:
-            return {"id": step, "kind": "call", "rest": rest[len("call "):]}
-        tool, status, size, args = parsed.groups()
-        return {"id": step, "kind": "call", "tool": tool, "status": status, "bytes": int(size) if size is not None else None, "args": args or ""}
-    if rest.startswith("result ["):
-        parsed = _RESULT.match(rest)
+            return {"id": part, "kind": "tool_call", "rest": rest[len("tool_call "):]}
+        tool, args = parsed.groups()
+        return {"id": part, "kind": "tool_call", "tool": tool, "args": args}
+    if rest.startswith("tool_result"):
+        parsed = _TOOL_RESULT.match(rest)
         if parsed is None:
-            return {"id": step, "kind": "result", "rest": rest[len("result "):]}
-        call_id, status, size = parsed.groups()
-        return {"id": step, "kind": "result", "call_id": call_id, "status": status, "bytes": int(size)}
-    if rest.startswith("["):
-        return {"id": step, "kind": "marker", "text": rest}
+            return {"id": part, "kind": "tool_result", "rest": rest[len("tool_result"):].lstrip()}
+        tool, status, text = parsed.groups()
+        return {"id": part, "kind": "tool_result", "tool": tool, "status": status, "text": text}
     parsed = _MESSAGE.match(rest)
     if parsed is None:
-        return {"id": step, "kind": "unknown", "rest": rest}
-    role, preview = parsed.groups()
-    return {"id": step, "kind": role, "preview": preview or ""}
+        return {"id": part, "kind": "unknown", "rest": rest}
+    kind, text = parsed.groups()
+    if kind == "marker":
+        return {"id": part, "kind": "marker", "text": text or ""}
+    return {"id": part, "kind": kind, "preview": text or ""}
 
 
 def _run_row(line):
@@ -133,7 +140,7 @@ def _check_args(args):
 def _call(sub, args):
     # Runs "jad transcript <sub>" with the JSON on stdin (never in argv, never through a shell).
     args = _check_args(args)
-    use = "extension.transcript" if sub == "read" else "extension.transcripts"
+    use = "extension.profile_transcript" if sub == "read" else "extension.transcripts"
     exe = _os.environ.get("JAD_EXECUTABLE", "")
     if not exe or not _os.path.isfile(exe) or not _os.access(exe, _os.X_OK):
         raise RuntimeError("context_unavailable: JAD_EXECUTABLE is not visible in this exec run (not configured or hidden by the sandbox); use " + use)

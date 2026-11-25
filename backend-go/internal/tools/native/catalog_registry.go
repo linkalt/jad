@@ -220,8 +220,8 @@ var lateTools = []configuredTool{
 	},
 	{
 		source:     "extension",
-		name:       "transcript",
-		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTranscript != nil },
+		name:       "profile_transcript",
+		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileTranscript != nil },
 	},
 	{
 		source:     "extension",

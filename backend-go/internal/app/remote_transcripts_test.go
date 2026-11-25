@@ -31,15 +31,15 @@ func remoteAnswer(turn int, text string) string {
 
 var remoteTranscriptJSONL = remoteUser("what is the secret question") + remoteAnswer(1, "the answer is forty-two")
 
-// transcriptSettings are the settings of the transcript tool for a session whose remote bindings are
-// names (none when allow is false: a session without a key reaches no remote).
-func transcriptSettings(allow bool, names ...string) sessionfs.NativeTranscriptSettings {
+// transcriptSettings are the settings of the profile_transcript tool for a session whose remote
+// bindings are names (none when allow is false: a session without a key reaches no remote).
+func transcriptSettings(allow bool, names ...string) sessionfs.ExtensionProfileTranscriptSettings {
 	if !allow {
 		names = nil
 	}
-	return sessionfs.NativeTranscriptSettings{
+	return sessionfs.ExtensionProfileTranscriptSettings{
 		ResponseMaxBytes: 64 << 10, LineMaxBytes: 1 << 20, ScanMaxBytes: 16 << 20, SuggestMax: 20, TimeoutMs: 10_000,
-		PreviewBytes: 200, ValueBytes: 80, MaxListEntries: 100, MaxDetailBytes: 16 << 10,
+		PreviewBytes: 200, ValueBytes: 80, MaxListEntries: 100, MaxDetailBytes: 16 << 10, IndexCacheEntries: 8,
 		AllowChildren: true, Remotes: names,
 	}
 }
@@ -76,7 +76,7 @@ func startRemoteReaders(t *testing.T, server *remoteServer, allow bool, names ..
 	t.Helper()
 	client := startRemoteClient(t, server.url, "")
 	directory := client.directory
-	transcript, err := native.NewTranscriptToolWithRemotes(transcriptSettings(allow, names...), native.TranscriptFiles{}, nil, nil, directory)
+	transcript, err := native.NewProfileTranscriptToolWithRemotes(transcriptSettings(allow, names...), native.TranscriptFiles{}, nil, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,20 +117,36 @@ func TestRemoteTranscriptsListAndReadWithoutPathsOrTokens(t *testing.T) {
 		t.Fatalf("remote:<name> leaks:\n%s", again)
 	}
 
-	read := readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/demo/dev/coder"})
-	if !strings.Contains(read, "forty-two") || v2ResultError(read) != "" {
+	read := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder"})
+	if !strings.Contains(read, "1.2 assistant: the answer is forty-two") || v2ResultError(read) != "" {
 		t.Fatalf("list:\n%s", read)
 	}
-	if strings.Contains(read, "transcript: ") || strings.Contains(read, file) || strings.Contains(read, "messages.jsonl") {
+	if strings.Contains(read, file) || strings.Contains(read, "messages.jsonl") {
 		t.Fatalf("a remote read must show no file:\n%s", read)
 	}
+	if head, _, _ := strings.Cut(read, "\n"); !strings.Contains(head, `"profile":"remote:peer/demo/dev/coder"`) {
+		t.Fatalf("the head names the profile as remote:<binding>/...:\n%s", read)
+	}
 
-	detail := readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/demo/dev/coder", "step": "1.1"})
-	if !strings.Contains(detail, "the answer is forty-two") {
-		t.Fatalf("detail:\n%s", detail)
+	search := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder", "search": []any{"FORTY", "two"}})
+	if !strings.Contains(search, "1.2 assistant: the answer is forty-two") || strings.Contains(search, "1.1 user") {
+		t.Fatalf("search:\n%s", search)
+	}
+	part := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder", "part": []any{"user"}, "turn_part": []any{"1"}})
+	if !strings.Contains(part, "1.1 user: what is the secret question") || strings.Contains(part, "forty-two") {
+		t.Fatalf("part and turn_part:\n%s", part)
+	}
+	detail := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder", "get_part": []any{"1.2", "9.9"}})
+	if !strings.Contains(detail, "the answer is forty-two") || !strings.Contains(detail, `"missing":["9.9"]`) {
+		t.Fatalf("get_part:\n%s", detail)
+	}
+	// file:// ignores profile and is a local read, which allow_file leaves off here.
+	file2 := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder", "source": "file://" + file})
+	if !strings.Contains(file2, "transcript_file_disabled") || strings.Contains(file2, "forty-two") || strings.Contains(file2, "secret question") {
+		t.Fatalf("file:// must not read through the remote profile:\n%s", file2)
 	}
 	// A binding has no default session: the session is always written.
-	short := readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/dev/coder"})
+	short := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/dev/coder"})
 	if strings.Contains(short, "forty-two") {
 		t.Fatalf("a binding must not fill in a session:\n%s", short)
 	}
@@ -145,19 +161,19 @@ func TestRemoteTranscriptCursorIsWrappedAndContinues(t *testing.T) {
 	}
 	writeRemoteTranscript(t, server, "dev/coder", lines.String())
 	readers := startRemoteReaders(t, server, true, "peer")
-	first := readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/demo/dev/coder"})
+	first := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder"})
 	match := remoteCursorLine.FindStringSubmatch(first)
 	if match == nil || !strings.HasPrefix(match[1], "remote:peer/") {
-		t.Fatalf("140 steps exceed one page, so a cursor with the remote prefix is expected:\n%s", first)
+		t.Fatalf("140 parts exceed one page, so a cursor with the remote prefix is expected:\n%s", first)
 	}
-	if !strings.Contains(first, "70.1 ") || !strings.Contains(first, "21.0 ") || strings.Contains(first, "20.1 ") {
-		t.Fatalf("first page is the newest steps:\n%s", first)
+	if !strings.Contains(first, "70.2 ") || !strings.Contains(first, "21.1 ") || strings.Contains(first, "20.2 ") {
+		t.Fatalf("first page is the newest parts:\n%s", first)
 	}
 	next := readers.run(t, readers.transcript, map[string]any{"cursor": match[1]})
-	if v2ResultError(next) != "" || !strings.Contains(next, "20.1 ") || !strings.Contains(next, "1.0 ") || strings.Contains(next, "21.0 ") {
-		t.Fatalf("the cursor continues toward older steps:\n%s", next)
+	if v2ResultError(next) != "" || !strings.Contains(next, "20.2 ") || !strings.Contains(next, "1.1 ") || strings.Contains(next, "21.1 ") {
+		t.Fatalf("the cursor continues toward older parts:\n%s", next)
 	}
-	if out := readers.run(t, readers.transcript, map[string]any{"cursor": match[1], "path": "remote:peer/demo/dev/coder"}); !strings.Contains(out, "conflicting_selectors") {
+	if out := readers.run(t, readers.transcript, map[string]any{"cursor": match[1], "profile": "remote:peer/demo/dev/coder"}); !strings.Contains(out, "conflicting_selectors") {
 		t.Fatalf("cursor with path:\n%s", out)
 	}
 	if out := readers.run(t, readers.transcript, map[string]any{"cursor": "remote:peer/@@@"}); v2ResultError(out) == "" {
@@ -176,7 +192,7 @@ func TestRemoteTranscriptSwitchOffTokenDeniedAndScope(t *testing.T) {
 	writeRemoteTranscript(t, server, "dev/coder", remoteTranscriptJSONL)
 
 	off := startRemoteReaders(t, server, false)
-	out := off.run(t, off.transcript, map[string]any{"path": "remote:peer/demo/dev/coder"})
+	out := off.run(t, off.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder"})
 	if !strings.Contains(out, "remote_disabled") {
 		t.Fatalf("the local switch is off by default:\n%s", out)
 	}
@@ -185,15 +201,15 @@ func TestRemoteTranscriptSwitchOffTokenDeniedAndScope(t *testing.T) {
 	}
 
 	on := startRemoteReaders(t, server, true, "peer")
-	out = on.run(t, on.transcript, map[string]any{"path": "remote:other/demo/dev/coder"})
+	out = on.run(t, on.transcript, map[string]any{"profile": "remote:other/demo/dev/coder"})
 	if !strings.Contains(out, "unknown_remote") {
 		t.Fatalf("a remote not in the tool's list:\n%s", out)
 	}
-	out = on.run(t, on.transcript, map[string]any{"path": "remote:peer/path:/etc/passwd"})
+	out = on.run(t, on.transcript, map[string]any{"profile": "remote:peer/path:/etc/passwd"})
 	if !strings.Contains(out, "bad_remote_reference") || strings.Contains(out, "root:") {
 		t.Fatalf("path: is never read on a remote:\n%s", out)
 	}
-	out = on.run(t, on.transcript, map[string]any{"path": "remote:peer/demo/dev/coder"})
+	out = on.run(t, on.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder"})
 	if v2ResultError(out) == "" || strings.Contains(out, "forty-two") || strings.Contains(out, "demo.json") {
 		t.Fatalf("a profile outside the token's globs must not be readable:\n%s", out)
 	}
@@ -204,7 +220,7 @@ func TestRemoteTranscriptSwitchOffTokenDeniedAndScope(t *testing.T) {
 
 	noTranscripts := startRemoteServer(t, f, grant(`"profiles":["*/*/*"],"actions":["message","status","stop"]`))
 	denied := startRemoteReaders(t, noTranscripts, true, "peer")
-	out = denied.run(t, denied.transcript, map[string]any{"path": "remote:peer/demo/dev/coder"})
+	out = denied.run(t, denied.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder"})
 	if !strings.Contains(out, "remote_forbidden") || strings.Contains(out, e2eToken) {
 		t.Fatalf("a token without the transcripts action:\n%s", out)
 	}
@@ -212,45 +228,96 @@ func TestRemoteTranscriptSwitchOffTokenDeniedAndScope(t *testing.T) {
 
 func TestRemoteTranscriptAPIRejectsUnknownKeysAndPaths(t *testing.T) {
 	server, _ := e2eServer(t)
-	writeRemoteTranscript(t, server, "dev/coder", remoteTranscriptJSONL)
+	file := writeRemoteTranscript(t, server, "dev/coder", remoteTranscriptJSONL)
 	get := func(query string) (int, map[string]any) {
-		return server.call(t, "GET", remoteapi.Prefix+"/transcript?"+query, e2eToken, nil)
+		return server.call(t, "GET", remoteapi.Prefix+"/profile_transcript?"+query, e2eToken, nil)
 	}
 	cases := map[string]string{
-		"unknown key":     "path=" + url.QueryEscape("demo/dev/coder") + "&bogus=1",
-		"path: forbidden": "path=" + url.QueryEscape("path:/etc/passwd"),
-		"own transcript":  "turns=1",
-		"no session":      "path=" + url.QueryEscape("dev/coder"),
-		"traversal":       "path=" + url.QueryEscape("local:local/demo/../coder"),
-		"number expected": "path=" + url.QueryEscape("demo/dev/coder") + "&context=x",
-		"repeated key":    "path=a&path=b",
+		"unknown key":     "profile=" + url.QueryEscape("demo/dev/coder") + "&bogus=1",
+		"old tool key":    "profile=" + url.QueryEscape("demo/dev/coder") + "&turns=1",
+		"path: forbidden": "profile=" + url.QueryEscape("path:/etc/passwd"),
+		"subagent run":    "profile=" + url.QueryEscape("subagent:demo/dev/coder/sub_00000001"),
+		"own transcript":  "source=backup",
+		"no session":      "profile=" + url.QueryEscape("dev/coder"),
+		"traversal":       "profile=" + url.QueryEscape("local:local/demo/../coder"),
+		"repeated key":    "profile=a&profile=b",
+		"empty value":     "profile=" + url.QueryEscape("demo/dev/coder") + "&source=",
 	}
 	for name, query := range cases {
 		if status, body := get(query); status != 400 {
 			t.Errorf("%s: %d %v", name, status, body)
 		}
 	}
-	if status, body := get("path=" + url.QueryEscape("demo/dev/coder")); status != 200 || !strings.Contains(fmt.Sprint(body["output"]), "forty-two") {
+	address := url.QueryEscape("demo/dev/coder")
+	if status, body := get("profile=" + address); status != 200 || !strings.Contains(fmt.Sprint(body["output"]), "forty-two") {
 		t.Fatalf("a valid read: %d %v", status, body)
 	}
-	if status, _ := server.call(t, "GET", remoteapi.Prefix+"/transcript?path=x", "", nil); status != 401 {
+	// The list keys repeat; the profile address is qualified with the token's workspace.
+	if status, body := get("profile=" + address + "&search=forty&search=two&part=assistant"); status != 200 || !strings.Contains(fmt.Sprint(body["output"]), "1.2 assistant: the answer is forty-two") {
+		t.Fatalf("a search read: %d %v", status, body)
+	}
+	if status, body := get("profile=" + address + "&get_part=1.2"); status != 200 || !strings.Contains(fmt.Sprint(body["output"]), "the answer is forty-two") {
+		t.Fatalf("a get_part read: %d %v", status, body)
+	}
+	// The server never reads a file: the tool answers transcript_file_disabled, whatever profile says.
+	if status, body := get("profile=" + address + "&source=" + url.QueryEscape("file://"+file)); status != 200 || !strings.Contains(fmt.Sprint(body["output"]), "transcript_file_disabled") || strings.Contains(fmt.Sprint(body["output"]), "forty-two") {
+		t.Fatalf("a file:// read: %d %v", status, body)
+	}
+	if status, _ := server.call(t, "GET", remoteapi.Prefix+"/profile_transcript?profile=x", "", nil); status != 401 {
 		t.Fatalf("no token: %d", status)
+	}
+	// The retired route is gone.
+	if status, _ := server.call(t, "GET", remoteapi.Prefix+"/transcript?path="+address, e2eToken, nil); status == 200 {
+		t.Fatalf("the transcript route still answers: %d", status)
 	}
 }
 
 var _ = remote.Prefix
+
+// A reader of the remote API sees another profile's reasoning as hidden: the part keeps its number,
+// its text is neither listed, searched nor read, and no result names a file.
+func TestRemoteProfileTranscriptHidesReasoningAndPaths(t *testing.T) {
+	server, _ := e2eServer(t)
+	reasoning, _ := json.Marshal(map[string]any{"type": "response.completed", "session_turn": 1, "session_step": 1, "response": map[string]any{"id": "r", "output": []any{
+		map[string]any{"type": "reasoning", "id": "rs", "summary": []any{}, "content": []any{map[string]any{"type": "reasoning_text", "text": "private thoughts about plums"}}},
+		map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "the visible answer"}}},
+	}}})
+	file := writeRemoteTranscript(t, server, "dev/coder", remoteUser("a question")+string(reasoning)+"\n")
+	get := func(query string) string {
+		status, body := server.call(t, "GET", remoteapi.Prefix+"/profile_transcript?profile="+url.QueryEscape("demo/dev/coder")+query, e2eToken, nil)
+		if status != 200 {
+			t.Fatalf("%s: %d %v", query, status, body)
+		}
+		return fmt.Sprint(body["output"])
+	}
+	listed := get("")
+	if !strings.Contains(listed, "1.2 reasoning: [reasoning hidden]") || !strings.Contains(listed, "1.3 assistant: the visible answer") || strings.Contains(listed, "plums") {
+		t.Fatalf("list:\n%s", listed)
+	}
+	if found := get("&search=plums"); strings.Contains(found, "plums") || !strings.Contains(found, "no_matching_parts") {
+		t.Fatalf("search must not match hidden reasoning:\n%s", found)
+	}
+	if read := get("&get_part=1.2"); strings.Contains(read, "plums") || !strings.Contains(read, "reasoning_denied") {
+		t.Fatalf("get_part of hidden reasoning:\n%s", read)
+	}
+	for _, out := range []string{listed, get("&get_part=1.3"), get("&part=reasoning")} {
+		if strings.Contains(out, file) || strings.Contains(out, "messages.jsonl") {
+			t.Fatalf("a result names a file:\n%s", out)
+		}
+	}
+}
 
 func TestRemoteTranscriptOutageAndRedirectGiveCleanErrors(t *testing.T) {
 	server, _ := e2eServer(t)
 	writeRemoteTranscript(t, server, "dev/coder", remoteTranscriptJSONL)
 	readers := startRemoteReaders(t, server, true, "peer")
 	server.gate.cut.Store(true)
-	out := readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/demo/dev/coder"})
+	out := readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder"})
 	if !strings.Contains(out, "remote_unreachable") || strings.Contains(out, e2eToken) || strings.Contains(out, "127.0.0.1") || strings.Contains(out, "/api/remote") {
 		t.Fatalf("a cut connection:\n%s", out)
 	}
 	server.gate.cut.Store(false)
-	if out = readers.run(t, readers.transcript, map[string]any{"path": "remote:peer/demo/dev/coder"}); !strings.Contains(out, "forty-two") {
+	if out = readers.run(t, readers.transcript, map[string]any{"profile": "remote:peer/demo/dev/coder"}); !strings.Contains(out, "forty-two") {
 		t.Fatalf("the next call works again:\n%s", out)
 	}
 }
@@ -260,10 +327,14 @@ func TestRemoteTranscriptErrorsLeakNoPathNorOutOfScopeName(t *testing.T) {
 	server := startRemoteServer(t, f, tokenTable(tokenRow("narrow", remoteTestSecret, `"profiles":["demo/review/*"],"actions":["transcripts"]`)))
 	writeRemoteTranscript(t, server, "dev/coder", remoteTranscriptJSONL)
 	read := func(tool, path string) string {
-		_, body := server.call(t, "GET", remoteapi.Prefix+"/"+tool+"?path="+url.QueryEscape(path), remoteTestSecret, nil)
+		key := "path"
+		if tool == "profile_transcript" {
+			key = "profile"
+		}
+		_, body := server.call(t, "GET", remoteapi.Prefix+"/"+tool+"?"+key+"="+url.QueryEscape(path), remoteTestSecret, nil)
 		return fmt.Sprint(body["output"])
 	}
-	for _, tool := range []string{"transcript", "transcripts"} {
+	for _, tool := range []string{"profile_transcript", "transcripts"} {
 		hidden := read(tool, "demo/dev/coder")
 		for _, path := range []string{"demo/dev/nothere", "demo/review/nothere", "nosuch/dev/coder", "local:local/demo/dev/nothere"} {
 			out := read(tool, path)
@@ -295,13 +366,13 @@ func TestRemoteTranscriptForgedCursorsCannotLeaveTheTokenScope(t *testing.T) {
 		return base64.RawURLEncoding.EncodeToString(raw)
 	}
 	cursors := map[string][]string{
-		"transcript": {
-			forge(map[string]any{"x": "path:" + secret, "s": "messages", "i": "", "o": 0, "e": 0}),
-			forge(map[string]any{"x": "local:local/demo/dev/coder", "s": "messages", "i": "", "o": 0, "e": 0}),
-			forge(map[string]any{"x": "demo/dev/coder", "s": "messages", "i": "", "o": 0, "e": 0}),
-			forge(map[string]any{"x": "subagent:local/demo/dev/coder/sub_00000001", "s": "messages", "i": "", "o": 0, "e": 0}),
-			forge(map[string]any{"x": "subagent:sub_00000000", "s": "messages", "i": "", "o": 0, "e": 0}),
-			forge(map[string]any{"x": "", "s": "messages", "i": "", "o": 0, "e": 0}),
+		"profile_transcript": {
+			forge(map[string]any{"v": 1, "m": "list", "i": "", "s": "file://" + secret, "bt": 9, "bp": 9}),
+			forge(map[string]any{"v": 1, "m": "list", "i": "", "p": "local:local/demo/dev/coder", "bt": 9, "bp": 9}),
+			forge(map[string]any{"v": 1, "m": "list", "i": "", "p": "demo/dev/coder", "bt": 9, "bp": 9}),
+			forge(map[string]any{"v": 1, "m": "get", "i": "", "p": "local:local/demo/dev/coder", "gp": []string{"1.1"}}),
+			forge(map[string]any{"v": 1, "m": "list", "i": "", "p": "subagent:local/demo/dev/coder/sub_00000001", "bt": 9, "bp": 9}),
+			forge(map[string]any{"v": 1, "m": "list", "i": "", "bt": 9, "bp": 9}),
 		},
 		"transcripts": {
 			forge(map[string]any{"l": "local:local/demo/dev/coder", "a": 0, "k": ""}),
@@ -341,7 +412,7 @@ func writeRemoteSubagentRun(t *testing.T, storage, id, agent, transcript string)
 	}
 }
 
-func TestRemoteSubagentTranscriptsFollowTheTokensProfileGlobs(t *testing.T) {
+func TestRemoteSubagentRunListingsFollowTheTokensProfileGlobs(t *testing.T) {
 	const remoteTestSecret2 = "remote_OTHER_0123456789abcdef0123456789"
 	f := newSubagentFixture(t, map[string]any{"model": "child.json", "description": "Finds facts."})
 	table := tokenTable(
@@ -359,19 +430,17 @@ func TestRemoteSubagentTranscriptsFollowTheTokensProfileGlobs(t *testing.T) {
 		_, body := server.call(t, "GET", remoteapi.Prefix+"/"+tool+"?path="+url.QueryEscape(path), secret, nil)
 		return fmt.Sprint(body["output"])
 	}
-	if out := read(remoteTestSecret, "transcript", "subagent:demo/dev/coder/sub_00000001"); !strings.Contains(out, "forty-two") {
-		t.Fatalf("a run of a reachable profile must be readable whatever its agent:\n%s", out)
-	}
-	if out := read(remoteTestSecret, "transcript", "subagent:demo/dev/coder/sub_00000002"); !strings.Contains(out, "second answer") {
-		t.Fatalf("no per-agent filter remains:\n%s", out)
-	}
 	listing := read(remoteTestSecret, "transcripts", "demo/dev/coder")
 	if !strings.Contains(listing, "sub_00000001") || !strings.Contains(listing, "sub_00000002") {
 		t.Fatalf("the run listing shows every run of a reachable profile:\n%s", listing)
 	}
-	hidden := read(remoteTestSecret2, "transcript", "subagent:demo/dev/coder/sub_00000001")
-	missing := read(remoteTestSecret2, "transcript", "subagent:demo/dev/coder/sub_0000ffff")
-	if strings.Contains(hidden, "forty-two") || strings.ReplaceAll(hidden, "sub_00000001", "sub_0000ffff") != missing {
+	// A run's transcript is not a profile transcript: the retired route reads nothing.
+	if status, _ := server.call(t, "GET", remoteapi.Prefix+"/transcript?path="+url.QueryEscape("subagent:demo/dev/coder/sub_00000001"), remoteTestSecret, nil); status == 200 {
+		t.Fatalf("the transcript route still answers: %d", status)
+	}
+	hidden := read(remoteTestSecret2, "transcripts", "demo/dev/coder")
+	missing := read(remoteTestSecret2, "transcripts", "demo/dev/nobody")
+	if strings.Contains(hidden, "sub_00000001") || hidden != missing {
 		t.Fatalf("a profile outside the token's globs must answer like one that does not exist:\n%s\nvs\n%s", hidden, missing)
 	}
 }
