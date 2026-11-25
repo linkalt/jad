@@ -11,26 +11,22 @@ import (
 )
 
 // ProfileInfo implements native.ProfileActions: the input tokens of the profile's last completed
-// response, or nil when no response has completed (or none carried usage). It reads the same
-// transcript index the catalog reads, so it never builds a second store.
+// response, or nil when no response has completed (or none carried usage). It reads the usage the
+// catalog reads without opening the profile's store, so an inspection never recovers or repairs
+// the transcript, cleans staging or writes the usage cache.
 func (m profileMessenger) ProfileInfo(ctx context.Context, ownerKey, session, profile string) (*int64, error) {
 	config, err := m.profileConfig(ownerKey, session, profile)
 	if err != nil {
 		return nil, otherProfileError(ownerKey, strings.TrimSpace(profile), err)
 	}
-	shared, release, err := m.resolver.sharedStore(config)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	index, err := scanTranscriptIndex(shared, config)
+	usage, err := readTranscriptUsage(config)
 	if err != nil {
 		return nil, fmt.Errorf("read usage of profile %q: %w", profile, err)
 	}
-	if index.usage.Current == nil || index.usage.Current.InputTokens == nil {
+	if usage.Current == nil || usage.Current.InputTokens == nil {
 		return nil, nil
 	}
-	tokens := *index.usage.Current.InputTokens
+	tokens := *usage.Current.InputTokens
 	return &tokens, nil
 }
 

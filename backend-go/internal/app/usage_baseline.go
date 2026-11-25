@@ -121,14 +121,26 @@ func (s *sharedSession) matchUsageBaseline(config sessionfs.SessionConfig, stat 
 // matchingUsageBaselines returns the baseline entries that match the transcript, newest first:
 // all of them, or the first limit when limit is positive.
 func (s *sharedSession) matchingUsageBaselines(config sessionfs.SessionConfig, stat fileStat, limit int) []usageBaselineEntry {
-	path := sessionfs.UsageBaselinePath(config.UsageCachePath)
-	file, err := readUsageBaselineFile(path)
+	matching, err := matchUsageBaselineEntries(config, stat, limit)
 	if err != nil {
 		// Without the baseline the totals of removed history are unknown; say so once.
 		if !s.usageBaselineFailed.Swap(true) {
-			logging.Or(s.logger).Warn("usage baseline unreadable; usage totals may be incomplete", "path", path, "error", err)
+			logging.Or(s.logger).Warn("usage baseline unreadable; usage totals may be incomplete", "path", sessionfs.UsageBaselinePath(config.UsageCachePath), "error", err)
 		}
 		return nil
+	}
+	if len(matching) > 0 {
+		s.usageBaselineFailed.Store(false)
+	}
+	return matching
+}
+
+// matchUsageBaselineEntries reads the baseline and returns the entries that match the transcript,
+// newest first: all of them, or the first limit when limit is positive. It only reads files.
+func matchUsageBaselineEntries(config sessionfs.SessionConfig, stat fileStat, limit int) ([]usageBaselineEntry, error) {
+	file, err := readUsageBaselineFile(sessionfs.UsageBaselinePath(config.UsageCachePath))
+	if err != nil {
+		return nil, err
 	}
 	var matching []usageBaselineEntry
 	for _, entry := range file.Entries {
@@ -139,10 +151,7 @@ func (s *sharedSession) matchingUsageBaselines(config sessionfs.SessionConfig, s
 			}
 		}
 	}
-	if len(matching) > 0 {
-		s.usageBaselineFailed.Store(false)
-	}
-	return matching
+	return matching, nil
 }
 
 // storeUsageBaseline durably records entry, keeping the newest existing entry that matches the

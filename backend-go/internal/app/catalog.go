@@ -545,174 +545,241 @@ func scanTranscriptIndexOnce(shared *sharedSession, config sessionfs.SessionConf
 	store := shared.store
 	// Everything this scan trusts (the cache or baseline it starts from, the file it reads and
 	// the file it stamps a new cache on) is tied to this one stat of the transcript.
-	generation := "0:0:0"
-	var stat0 fileStat
-	existed := false
-	if stat, err := statFile(config.MessagesPath); err == nil {
-		stat0, generation, existed = stat, stat.generation(), true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return transcriptIndex{}, fmt.Errorf("stat transcript: %w", err)
-	}
-	// replaced says whether the transcript is no longer the file stat0 describes. A read that
-	// failed because it used that file's offsets on another one is a race with a rewrite, not a
-	// corrupt transcript, and is repeated.
-	replaced := func(cause error) error {
-		now, statErr := statFile(config.MessagesPath)
-		if (statErr == nil && now.generation() != generation) || (statErr != nil && existed) {
-			return fmt.Errorf("transcript replaced during the usage scan (%v): %w", cause, transcript.ErrTranscriptChanged)
-		}
-		return nil
-	}
-	starts, err := shared.readTurnStarts(generation)
+	observed, err := observeTranscript(config.MessagesPath)
 	if err != nil {
-		if raced := replaced(err); raced != nil {
+		return transcriptIndex{}, err
+	}
+	starts, err := shared.readTurnStarts(observed.generation)
+	if err != nil {
+		if raced := observed.replaced(err); raced != nil {
 			return transcriptIndex{}, raced
 		}
 		return transcriptIndex{}, fmt.Errorf("build transcript turn index: %w", err)
 	}
-	index := transcriptIndex{starts: starts}
-	usageCache, cacheValid := readUsageCacheStateAt(config, stat0)
-	fromBaseline := false
-	if !cacheValid && existed {
-		if entry, ok := shared.matchUsageBaseline(config, stat0); ok {
-			usageCache = usageCacheFile{
-				Transcript:      usageCheckpoint{Offset: entry.Offset},
-				Summary:         entry.Summary,
-				LastResponseKey: entry.LastResponseKey,
-			}
-			cacheValid, fromBaseline = true, true
-		}
-	}
-	usageOffset := int64(0)
-	if cacheValid {
-		usageOffset = usageCache.Transcript.Offset
-	}
-	// The usage visitor accumulates into index, so a retry after a changed snapshot starts
-	// from the cached summary again.
-	var lastResponseKey string
-	var turnCount, maxTurn int64
-	var scanThrough int64
-	scanAttempt := func() error {
-		index.usage = webui.UsageSummary{}
-		lastResponseKey = ""
-		turnCount, maxTurn = 0, 0
-		if cacheValid {
-			index.usage = usageCache.Summary
-			lastResponseKey = usageCache.LastResponseKey
-			turnCount = index.usage.TurnCount
-			maxTurn = turnCount
-		}
-		seenBatches := make(map[string]struct{})
-		seenResponses := make(map[string]struct{})
-		seenUsageKeys := make(map[string]struct{})
-		scanThrough = usageOffset
-		return scanSnapshotRead(store, usageOffset, 1<<63-1, func(offset int64, line []byte) error {
-			scanThrough = offset + int64(len(line)) + 1
-			var fields map[string]json.RawMessage
-			if err := json.Unmarshal(line, &fields); err != nil || fields == nil {
-				return fmt.Errorf("transcript record at byte %d is not a JSON object", offset)
-			}
-			var role string
-			_ = json.Unmarshal(fields["role"], &role)
-			if role == "user" {
-				var batchID string
-				if raw, ok := fields[transcript.SessionInputBatchIDField]; ok && json.Unmarshal(raw, &batchID) == nil && batchID != "" {
-					if _, seen := seenBatches[batchID]; !seen {
-						seenBatches[batchID] = struct{}{}
-						turnCount++
-					}
-				} else {
-					turnCount++
-				}
-			}
-			var recordType string
-			_ = json.Unmarshal(fields["type"], &recordType)
-			if recordType != "response.completed" {
-				return nil
-			}
-			var response map[string]json.RawMessage
-			if json.Unmarshal(fields["response"], &response) != nil {
-				response = nil
-			}
-			responseKey := usageCacheResponseKey(line, response)
-			if responseKey != "" {
-				if responseKey == lastResponseKey {
-					return nil
-				}
-				if _, seen := seenUsageKeys[responseKey]; seen {
-					return nil
-				}
-				seenUsageKeys[responseKey] = struct{}{}
-				lastResponseKey = responseKey
-			}
-			var sessionTurn int64
-			hasTurn := false
-			if raw, ok := fields["session_turn"]; ok {
-				if err := json.Unmarshal(raw, &sessionTurn); err != nil || sessionTurn < 1 {
-					return fmt.Errorf("session_turn at byte %d must be a positive integer", offset)
-				}
-				hasTurn = true
-				if sessionTurn > maxTurn {
-					maxTurn = sessionTurn
-				}
-			}
-			if !hasTurn && turnCount == 0 {
-				turnCount = 1
-			}
-			if turnCount > index.usage.TurnCount {
-				index.usage.TurnCount = turnCount
-			}
-			if err := webui.AddCompletedRecord(&index.usage, line, fields, response, seenResponses); err != nil {
-				return fmt.Errorf("accumulate usage at byte %d: %w", offset, err)
-			}
-			return nil
-		})
-	}
-	if err = scanAttempt(); err != nil {
-		if raced := replaced(err); raced != nil && !errors.Is(err, transcript.ErrTranscriptChanged) {
+	start := loadUsageStart(config, observed, shared.matchUsageBaseline)
+	account, err := accountUsage(config, start, func(from int64, visit func(int64, []byte) error) error {
+		return scanSnapshotRead(store, from, 1<<63-1, visit)
+	})
+	if err != nil {
+		if raced := observed.replaced(err); raced != nil && !errors.Is(err, transcript.ErrTranscriptChanged) {
 			return transcriptIndex{}, raced
 		}
 		return transcriptIndex{}, err
 	}
+	index := transcriptIndex{starts: starts, turns: account.turns, usage: account.usage, lastResponseKey: account.lastResponseKey, through: account.through}
+	stat, present, err := observed.unchanged()
+	if err != nil {
+		return transcriptIndex{}, err
+	}
+	if !present {
+		return index, nil
+	}
+	index.size = stat.Size
+	index.generation = stat.generation()
+	if (!start.cacheValid || start.fromBaseline || account.through > start.offset()) && account.through <= index.size {
+		index.wroteUsageCache = shared.writeUsageCache(config, index.usage, account.through, account.lastResponseKey, observed.generation)
+	}
+	return index, nil
+}
+
+// observedTranscript is one stat of the transcript, which a usage read ties everything it
+// trusts to: the cache or baseline it starts from, the bytes it reads and the file it reports.
+type observedTranscript struct {
+	path       string
+	stat       fileStat
+	generation string
+	existed    bool
+}
+
+// observeTranscript stats the transcript at path; a missing one is observed as absent.
+func observeTranscript(path string) (observedTranscript, error) {
+	observed := observedTranscript{path: path, generation: "0:0:0"}
+	stat, err := statFile(path)
+	if err == nil {
+		observed.stat, observed.generation, observed.existed = stat, stat.generation(), true
+		return observed, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return observedTranscript{}, fmt.Errorf("stat transcript: %w", err)
+	}
+	return observed, nil
+}
+
+// replaced says whether the transcript is no longer the file observed. A read that failed
+// because it used that file's offsets on another one is a race with a rewrite, not a corrupt
+// transcript, and is repeated.
+func (o observedTranscript) replaced(cause error) error {
+	now, statErr := statFile(o.path)
+	if (statErr == nil && now.generation() != o.generation) || (statErr != nil && o.existed) {
+		return fmt.Errorf("transcript replaced during the usage scan (%v): %w", cause, transcript.ErrTranscriptChanged)
+	}
+	return nil
+}
+
+// unchanged stats the transcript again after a read: present is false when it is still absent,
+// as it was observed. A file that was removed or replaced since is ErrTranscriptChanged.
+func (o observedTranscript) unchanged() (stat fileStat, present bool, err error) {
+	stat, err = statFile(o.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !o.existed {
+			return fileStat{}, false, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return fileStat{}, false, fmt.Errorf("transcript removed during the usage scan: %w", transcript.ErrTranscriptChanged)
+		}
+		return fileStat{}, false, fmt.Errorf("stat transcript: %w", err)
+	}
+	if stat.generation() != o.generation {
+		// The file the cache or baseline was checked against is not the file that is there now,
+		// so the scan may have read a mix of the two.
+		return fileStat{}, false, fmt.Errorf("transcript replaced during the usage scan: %w", transcript.ErrTranscriptChanged)
+	}
+	return stat, true, nil
+}
+
+// usageStart is what a usage read starts from: the usage cache when it is valid for the
+// observed transcript, else the newest matching baseline, else nothing.
+type usageStart struct {
+	cache        usageCacheFile
+	cacheValid   bool
+	fromBaseline bool
+}
+
+// offset is the first transcript byte the start does not account for.
+func (s usageStart) offset() int64 {
+	if !s.cacheValid {
+		return 0
+	}
+	return s.cache.Transcript.Offset
+}
+
+// loadUsageStart validates the usage cache, then the baseline, against the observed transcript.
+// It only reads them.
+func loadUsageStart(config sessionfs.SessionConfig, observed observedTranscript, matchBaseline func(sessionfs.SessionConfig, fileStat) (usageBaselineEntry, bool)) usageStart {
+	cache, valid := readUsageCacheStateAt(config, observed.stat)
+	start := usageStart{cache: cache, cacheValid: valid}
+	if !valid && observed.existed {
+		if entry, ok := matchBaseline(config, observed.stat); ok {
+			start.cache = usageCacheFile{
+				Transcript:      usageCheckpoint{Offset: entry.Offset},
+				Summary:         entry.Summary,
+				LastResponseKey: entry.LastResponseKey,
+			}
+			start.cacheValid, start.fromBaseline = true, true
+		}
+	}
+	return start
+}
+
+// usageAccount is the usage of a transcript, from a start and the records read after it.
+type usageAccount struct {
+	usage webui.UsageSummary
+	// lastResponseKey identifies the newest response counted in usage.
+	lastResponseKey string
+	turns           int64
+	// through is the end of the last record the usage accounts for.
+	through int64
+}
+
+// accountUsage adds the records read from the start's offset to the start's usage. read visits
+// the records from an offset; its error is returned as it is, so the caller can tell a race
+// with a rewrite from a corrupt transcript.
+func accountUsage(config sessionfs.SessionConfig, start usageStart, read func(from int64, visit func(int64, []byte) error) error) (usageAccount, error) {
+	var account usageAccount
+	usageOffset := start.offset()
+	var turnCount, maxTurn int64
+	if start.cacheValid {
+		account.usage = start.cache.Summary
+		account.lastResponseKey = start.cache.LastResponseKey
+		turnCount = account.usage.TurnCount
+		maxTurn = turnCount
+	}
+	seenBatches := make(map[string]struct{})
+	seenResponses := make(map[string]struct{})
+	seenUsageKeys := make(map[string]struct{})
+	scanThrough := usageOffset
+	err := read(usageOffset, func(offset int64, line []byte) error {
+		scanThrough = offset + int64(len(line)) + 1
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(line, &fields); err != nil || fields == nil {
+			return fmt.Errorf("transcript record at byte %d is not a JSON object", offset)
+		}
+		var role string
+		_ = json.Unmarshal(fields["role"], &role)
+		if role == "user" {
+			var batchID string
+			if raw, ok := fields[transcript.SessionInputBatchIDField]; ok && json.Unmarshal(raw, &batchID) == nil && batchID != "" {
+				if _, seen := seenBatches[batchID]; !seen {
+					seenBatches[batchID] = struct{}{}
+					turnCount++
+				}
+			} else {
+				turnCount++
+			}
+		}
+		var recordType string
+		_ = json.Unmarshal(fields["type"], &recordType)
+		if recordType != "response.completed" {
+			return nil
+		}
+		var response map[string]json.RawMessage
+		if json.Unmarshal(fields["response"], &response) != nil {
+			response = nil
+		}
+		responseKey := usageCacheResponseKey(line, response)
+		if responseKey != "" {
+			if responseKey == account.lastResponseKey {
+				return nil
+			}
+			if _, seen := seenUsageKeys[responseKey]; seen {
+				return nil
+			}
+			seenUsageKeys[responseKey] = struct{}{}
+			account.lastResponseKey = responseKey
+		}
+		var sessionTurn int64
+		hasTurn := false
+		if raw, ok := fields["session_turn"]; ok {
+			if err := json.Unmarshal(raw, &sessionTurn); err != nil || sessionTurn < 1 {
+				return fmt.Errorf("session_turn at byte %d must be a positive integer", offset)
+			}
+			hasTurn = true
+			if sessionTurn > maxTurn {
+				maxTurn = sessionTurn
+			}
+		}
+		if !hasTurn && turnCount == 0 {
+			turnCount = 1
+		}
+		if turnCount > account.usage.TurnCount {
+			account.usage.TurnCount = turnCount
+		}
+		if err := webui.AddCompletedRecord(&account.usage, line, fields, response, seenResponses); err != nil {
+			return fmt.Errorf("accumulate usage at byte %d: %w", offset, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return usageAccount{}, err
+	}
 	if maxTurn > turnCount {
 		turnCount = maxTurn
 	}
-	index.turns = turnCount
-	index.lastResponseKey = lastResponseKey
-	if turnCount > index.usage.TurnCount {
-		index.usage.TurnCount = turnCount
+	account.turns = turnCount
+	if turnCount > account.usage.TurnCount {
+		account.usage.TurnCount = turnCount
 	}
-	if !cacheValid {
+	if !start.cacheValid {
 		// Not a baseline either, so the totals of history a compaction removed are unknown.
 		if backupInfo, backupErr := os.Stat(config.MessagesBackupPath); backupErr == nil && backupInfo.Size() > 0 {
-			index.usage.HistoryPartial = true
+			account.usage.HistoryPartial = true
 		}
 	}
 	if scanThrough < usageOffset {
 		scanThrough = usageOffset
 	}
-	index.through = scanThrough
-	stat, err := statFile(config.MessagesPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) && !existed {
-			return index, nil
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			return transcriptIndex{}, fmt.Errorf("transcript removed during the usage scan: %w", transcript.ErrTranscriptChanged)
-		}
-		return transcriptIndex{}, fmt.Errorf("stat transcript: %w", err)
-	}
-	if stat.generation() != generation {
-		// The file the cache or baseline was checked against is not the file that is there now,
-		// so the scan may have read a mix of the two.
-		return transcriptIndex{}, fmt.Errorf("transcript replaced during the usage scan: %w", transcript.ErrTranscriptChanged)
-	}
-	index.size = stat.Size
-	index.generation = stat.generation()
-	if (!cacheValid || fromBaseline || scanThrough > usageOffset) && scanThrough <= index.size {
-		index.wroteUsageCache = shared.writeUsageCache(config, index.usage, scanThrough, lastResponseKey, generation)
-	}
-	return index, nil
+	account.through = scanThrough
+	return account, nil
 }
 
 func makeSessionListRecord(location sessionfs.Location, config sessionfs.SessionConfig, turns int64, usage webui.UsageSummary, runs httpapi.SessionRunSummaries) sessionListRecord {
