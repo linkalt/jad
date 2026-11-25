@@ -222,9 +222,10 @@ type TaskListFilter struct {
 	Status   string
 	Statuses []TaskStatus
 	Priority TaskPriority
-	// Filter keeps the tasks in which every pattern matches the id, the title, a tag, or
-	// a key or scalar value anywhere in data_ext: case-insensitive, * and ? match the
-	// whole candidate, any other pattern is a substring.
+	// Filter keeps the tasks that satisfy it (filter_expr.go): elements are OR, "&" inside an
+	// element is AND, a leading "!" is NOT. A pattern matches the id, the title, a tag, or a
+	// key or scalar value anywhere in data_ext: case-insensitive, * and ? match the whole
+	// candidate, any other pattern is a substring.
 	Filter []string
 	// Offset skips that many matches in list order before Limit counts.
 	Offset int
@@ -382,7 +383,8 @@ func (s *TaskStore) Apply(ops []TaskOp, policy sessionfs.NativeTaskSettings) (Ta
 // operation names an id that does not exist.
 func applyTaskOp(document *taskDocument, op TaskOp, policy sessionfs.NativeTaskSettings) (TaskOpResult, bool, error) {
 	if op.Action == taskActionList {
-		return TaskOpResult{List: listTaskDocument(document, op.Filter)}, true, nil
+		listed, err := listTaskDocument(document, op.Filter)
+		return TaskOpResult{List: listed}, err == nil, err
 	}
 	if op.Action == taskActionAdd {
 		if int64(len(document.Tasks)) >= policy.MaxTasks {
@@ -449,7 +451,8 @@ func applyTaskOp(document *taskDocument, op TaskOp, policy sessionfs.NativeTaskS
 
 // taskMiss lists the ids of the tasks that are not done, in list order.
 func taskMiss(document *taskDocument, limit int64) *TaskMiss {
-	open := sortedTasks(document, TaskListFilter{Statuses: []TaskStatus{TaskTodo, TaskInProgress, TaskBlocked}})
+	// The filter has no patterns, so sorting cannot fail.
+	open, _ := sortedTasks(document, TaskListFilter{Statuses: []TaskStatus{TaskTodo, TaskInProgress, TaskBlocked}})
 	miss := &TaskMiss{OpenTotal: len(open)}
 	for index, task := range open {
 		if int64(index) >= limit {
@@ -513,9 +516,13 @@ func (s *TaskStore) Delete(id string, policy sessionfs.NativeTaskSettings) (bool
 }
 
 // sortedTasks returns pointers into document of the tasks that match filter, in list
-// order: updated_at newest first, then the numeric id, highest first. Nothing is cloned.
-func sortedTasks(document *taskDocument, filter TaskListFilter) []*TaskRecord {
-	patterns := newTaskFilterPatterns(filter.Filter)
+// order: updated_at newest first, then the numeric id, highest first. Nothing is cloned. A
+// filter with a blank element or a syntax error is an error.
+func sortedTasks(document *taskDocument, filter TaskListFilter) ([]*TaskRecord, error) {
+	patterns, err := newTaskFilterPatterns(filter.Filter)
+	if err != nil {
+		return nil, &TaskStoreError{Message: "the task filter is invalid: " + err.Error()}
+	}
 	matching := make([]*TaskRecord, 0, len(document.Tasks))
 	for index := range document.Tasks {
 		task := &document.Tasks[index]
@@ -547,7 +554,7 @@ func sortedTasks(document *taskDocument, filter TaskListFilter) []*TaskRecord {
 		}
 		return taskIDNewer(left.ID, right.ID)
 	})
-	return matching
+	return matching, nil
 }
 
 // taskIDNewer reports whether id a sorts before b when the higher id comes first. Ids
@@ -566,38 +573,30 @@ func taskIDNumber(id string) (int64, bool) {
 	return number, err == nil && number >= 0
 }
 
-// taskFilterPatterns are the lower-cased patterns of a TaskListFilter.Filter.
-type taskFilterPatterns []toolSmithFilter
-
-func newTaskFilterPatterns(raw []string) taskFilterPatterns {
-	if len(raw) == 0 {
-		return nil
-	}
-	patterns := make(taskFilterPatterns, 0, len(raw))
-	for _, text := range raw {
-		patterns = append(patterns, newToolSmithFilter(strings.ToLower(strings.TrimSpace(text))))
-	}
-	return patterns
+// taskFilterPatterns is the compiled TaskListFilter.Filter (see filter_expr.go).
+type taskFilterPatterns struct {
+	expr filterExpr
 }
 
-// matches reports whether every pattern matches at least one candidate of task: its id,
-// its title, a tag, or a key or scalar value anywhere in data_ext. Containers are walked,
-// never matched whole. The walk ends once every pattern has matched.
+// newTaskFilterPatterns compiles raw: elements combine with OR, "&" separates AND terms in an
+// element and a leading "!" negates a term. An empty list restricts nothing; a blank element
+// or a syntax error is an error.
+func newTaskFilterPatterns(raw []string) (taskFilterPatterns, error) {
+	expr, err := compileFilterExpr(raw)
+	return taskFilterPatterns{expr: expr}, err
+}
+
+// matches reports whether task satisfies the filter. A term holds when its pattern matches at
+// least one candidate of task: its id, its title, a tag, or a key or scalar value anywhere in
+// data_ext (containers are walked, never matched whole); a negated term holds when no candidate
+// matches. The walk ends once an element without negated terms has all its terms matched.
 func (p taskFilterPatterns) matches(task *TaskRecord) bool {
-	if len(p) == 0 {
+	if p.expr.Empty() {
 		return true
 	}
-	matched := make([]bool, len(p))
-	remaining := len(p)
+	state := p.expr.newMatchState()
 	offer := func(candidate string) bool {
-		text := strings.ToLower(candidate)
-		for index, pattern := range p {
-			if !matched[index] && pattern.matches(text) {
-				matched[index] = true
-				remaining--
-			}
-		}
-		return remaining == 0
+		return state.observe(strings.ToLower(candidate))
 	}
 	if offer(task.ID) || offer(task.Title) {
 		return true
@@ -636,12 +635,16 @@ func (p taskFilterPatterns) matches(task *TaskRecord) bool {
 			return offer(fmt.Sprint(typed))
 		}
 	}
-	return visit(task.DataExt)
+	visit(task.DataExt)
+	return state.matched()
 }
 
 // listTaskDocument filters and sorts first and clones only the returned page.
-func listTaskDocument(document *taskDocument, filter TaskListFilter) TaskListResult {
-	matching := sortedTasks(document, filter)
+func listTaskDocument(document *taskDocument, filter TaskListFilter) (TaskListResult, error) {
+	matching, err := sortedTasks(document, filter)
+	if err != nil {
+		return TaskListResult{}, err
+	}
 	total := len(matching)
 	offset := max(filter.Offset, 0)
 	limit := max(filter.Limit, 0)
@@ -651,7 +654,7 @@ func listTaskDocument(document *taskDocument, filter TaskListFilter) TaskListRes
 	for _, task := range matching[start:end] {
 		page = append(page, cloneTaskRecord(*task))
 	}
-	return TaskListResult{Tasks: page, HasMore: end < total, Total: total}
+	return TaskListResult{Tasks: page, HasMore: end < total, Total: total}, nil
 }
 
 // locked holds the store's in-process mutex and the lock file beside tasks.json, so

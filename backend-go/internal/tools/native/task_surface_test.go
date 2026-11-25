@@ -317,8 +317,8 @@ func TestTaskListFilterCombinesWithStatusPriorityAndCursor(t *testing.T) {
 		{"data_ext key", map[string]any{"filter": []string{"owner"}}, []string{"T-003", "T-001"}},
 		{"data_ext value", map[string]any{"filter": []string{"alice"}}, []string{"T-001"}},
 		{"nested value glob", map[string]any{"filter": []string{"jira-*"}}, []string{"T-003"}},
-		{"AND of fields", map[string]any{"filter": []string{"parser", "alice"}}, []string{"T-001"}},
-		{"AND finds nothing", map[string]any{"filter": []string{"parser", "bob"}}, nil},
+		{"AND of fields", map[string]any{"filter": []string{"parser&alice"}}, []string{"T-001"}},
+		{"AND finds nothing", map[string]any{"filter": []string{"parser&bob"}}, nil},
 		{"status", map[string]any{"status": "in-progress"}, []string{"T-003"}},
 		{"all statuses with filter", map[string]any{"status": "all", "filter": []string{"release"}}, []string{"T-004"}},
 		{"priority", map[string]any{"priority": "low"}, []string{"T-002"}},
@@ -330,11 +330,11 @@ func TestTaskListFilterCombinesWithStatusPriorityAndCursor(t *testing.T) {
 		}
 	}
 	// next echoes the filter with the status and priority, and the empty filter is not echoed.
-	output, _ := callTaskCatalog(t, tool, map[string]any{"filter": []string{" rewrite ", "*"}, "priority": "high", "limit": 1, "status": "all"})
+	output, _ := callTaskCatalog(t, tool, map[string]any{"filter": []string{" rewrite&* "}, "priority": "high", "limit": 1, "status": "all"})
 	head, body := parseTaskV2Output(t, output)
 	next, _ := head["next"].(map[string]any)
 	if !reflect.DeepEqual(taskIDsOf(body), []string{"T-003"}) || !reflect.DeepEqual(next, map[string]any{
-		"action": "list", "cursor": "1", "status": "all", "priority": "high", "filter": []any{"rewrite", "*"}, "limit": float64(1),
+		"action": "list", "cursor": "1", "status": "all", "priority": "high", "filter": []any{"rewrite&*"}, "limit": float64(1),
 	}) {
 		t.Errorf("next = %#v\n%s", next, output)
 	}
@@ -434,5 +434,50 @@ func TestBuildCatalogAcceptsThePreT080TaskManifest(t *testing.T) {
 				t.Errorf("the model is not shown the current schema:\n%s", shown.InputSchema)
 			}
 		})
+	}
+}
+
+func TestTaskListFilterOperatorsAndSyntaxErrors(t *testing.T) {
+	tool, _, _ := newTaskResultTestTool(t, 0)
+	for _, spec := range []map[string]any{
+		{"title": "Parser rewrite", "tags": []string{"core"}, "data_ext": map[string]any{"owner": "alice"}},
+		{"title": "Parser docs", "tags": []string{"docs"}},
+		{"title": "Lexer rewrite", "data_ext": map[string]any{"Owner": "bob", "refs": []any{"JIRA-7"}}},
+	} {
+		callTaskCatalog(t, tool, spec)
+		time.Sleep(3 * time.Millisecond)
+	}
+	ids := func(filter ...string) []string {
+		t.Helper()
+		output, meta := callTaskCatalog(t, tool, map[string]any{"filter": filter})
+		if meta == nil || !meta.OK {
+			t.Fatalf("%q: meta %+v\n%s", filter, meta, output)
+		}
+		_, body := parseTaskV2Output(t, output)
+		return taskIDsOf(body)
+	}
+	for _, test := range []struct {
+		name   string
+		filter []string
+		want   []string
+	}{
+		{"OR", []string{"docs", "lexer"}, []string{"T-003", "T-002"}},
+		{"AND", []string{"parser&core"}, []string{"T-001"}},
+		{"NOT", []string{"!parser"}, []string{"T-003"}},
+		{"NOT a data_ext key", []string{"!owner"}, []string{"T-002"}},
+		{"NOT a tag with AND", []string{"parser&!core"}, []string{"T-002"}},
+		{"AND binds tighter than OR", []string{"parser&!core", "jira-*&!alice"}, []string{"T-003", "T-002"}},
+		{"escaped ampersand", []string{`a\&b`}, nil},
+	} {
+		if got := ids(test.filter...); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s %q: %v, want %v", test.name, test.filter, got, test.want)
+		}
+	}
+	for _, filter := range [][]string{{"&"}, {"a&"}, {"a&&b"}, {"!"}, {"ok", "x&!"}} {
+		output, meta := callTaskCatalog(t, tool, map[string]any{"filter": filter})
+		head, _ := parseTaskV2Output(t, output)
+		if meta == nil || meta.OK || head["error"] != "invalid_list" || !strings.Contains(fmt.Sprint(head["msg"]), "List filter is invalid") {
+			t.Errorf("filter %q: head=%v meta=%+v", filter, head, meta)
+		}
 	}
 }

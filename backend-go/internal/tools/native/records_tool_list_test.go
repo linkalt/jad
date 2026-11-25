@@ -191,7 +191,7 @@ func TestListPatternsGlobAndWordsAcrossTypesWithSparseMatches(t *testing.T) {
 		created = append(created, item.Ref)
 	}
 	// Whole-value glob and a plain word, across types; Release-7 has no "open" in any value.
-	patterns := []string{"release-??", "open"}
+	patterns := []string{"release-??&open"}
 	got := flatten(pageThrough(t, store, "", patterns, 4, "oldest", settings))
 	if want := []string{created[4], created[10]}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("glob and word = %v, want %v", got, want)

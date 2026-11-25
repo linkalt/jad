@@ -1,6 +1,7 @@
 package native
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -20,15 +21,15 @@ func TestRecordsValuePatternsMatching(t *testing.T) {
 	}{
 		{"empty matches", nil, true},
 		{"plain substring", []string{"lease"}, true},
-		{"mixed case", []string{"RELEASE-17", "Open"}, true},
-		{"separate values AND", []string{"alpha", "8080", "ünï"}, true},
-		{"one fails", []string{"alpha", "missing"}, false},
+		{"mixed case", []string{"RELEASE-17&Open"}, true},
+		{"separate values AND", []string{"alpha&8080&ünï"}, true},
+		{"one fails", []string{"alpha&missing"}, false},
 		{"numeric text", []string{"808"}, true},
 		{"key only", []string{"title"}, true},
-		{"key and value of other members", []string{"status", "open"}, true},
+		{"key and value of other members", []string{"status&open"}, true},
 		{"boolean literal", []string{"true"}, true},
 		{"null literal", []string{"null"}, true},
-		{"glob any rune", []string{"release-??", "open"}, true},
+		{"glob any rune", []string{"release-??&open"}, true},
 		{"glob too short", []string{"release-?"}, false},
 		{"glob anchored start", []string{"elease*"}, false},
 		{"glob anchored end", []string{"release*7"}, true},
@@ -42,8 +43,8 @@ func TestRecordsValuePatternsMatching(t *testing.T) {
 		{"literal brace text", []string{"{alpha,beta}"}, false},
 		{"internal space not split", []string{"reopened release"}, false},
 		{"surrounding whitespace trimmed", []string{"  alpha\t"}, true},
-		{"key with space matches whole", []string{"x y", "z"}, true},
-		{"nested key in array", []string{"DEEP", "ünï"}, true},
+		{"key with space matches whole", []string{"x y&z"}, true},
+		{"nested key in array", []string{"DEEP&ünï"}, true},
 		{"key glob whole key", []string{"t?tl*"}, true},
 		{"key glob anchored", []string{"itl*"}, false},
 		{"false literal absent", []string{"false"}, false},
@@ -64,7 +65,7 @@ func TestRecordsValuePatternsMatching(t *testing.T) {
 func TestRecordsValuePatternsRelease7DoesNotMatchGlob(t *testing.T) {
 	policy := recordsTestSettings(t.TempDir())
 	policy.MaxQueryBytes = 100
-	p, err := newRecordsValuePatterns([]string{"release-??", "open"}, policy)
+	p, err := newRecordsValuePatterns([]string{"release-??&open"}, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,20 +149,20 @@ func TestRecordsValuePatternsMatchKeysAndValues(t *testing.T) {
 		want     bool
 	}{
 		// "status" occurs only as the key of the first record, "open" only as its value.
-		{"key and value", `{"status":"open"}`, []string{"status", "open"}, true},
-		{"order is not a role", `{"status":"open"}`, []string{"open", "status"}, true},
-		{"value differs", `{"status":"closed"}`, []string{"status", "open"}, false},
-		{"key differs", `{"state":"open"}`, []string{"status", "open"}, false},
+		{"key and value", `{"status":"open"}`, []string{"status&open"}, true},
+		{"order is not a role", `{"status":"open"}`, []string{"open&status"}, true},
+		{"value differs", `{"status":"closed"}`, []string{"status&open"}, false},
+		{"key differs", `{"state":"open"}`, []string{"status&open"}, false},
 		{"key only pattern", `{"status":"closed"}`, []string{"status"}, true},
-		{"nested key inside an array", `{"items":[{"id":1},{"owner":{"Priority":"high"}}]}`, []string{"priority", "high"}, true},
+		{"nested key inside an array", `{"items":[{"id":1},{"owner":{"Priority":"high"}}]}`, []string{"priority&high"}, true},
 		{"nested key alone", `{"items":[{"id":1},{"owner":{"Priority":"high"}}]}`, []string{"owner"}, true},
-		{"key glob ignoring case plus value", `{"Status-Code":"open"}`, []string{"STATUS-*", "open"}, true},
-		{"key glob must cover the key", `{"Status-Code":"open"}`, []string{"tatus*", "open"}, false},
-		{"separate branches", `{"a":{"status":"x"},"b":["y",{"k":"open"}]}`, []string{"status", "open"}, true},
-		{"one branch missing", `{"a":{"status":"x"},"b":["y"]}`, []string{"status", "open"}, false},
+		{"key glob ignoring case plus value", `{"Status-Code":"open"}`, []string{"STATUS-*&open"}, true},
+		{"key glob must cover the key", `{"Status-Code":"open"}`, []string{"tatus*&open"}, false},
+		{"separate branches", `{"a":{"status":"x"},"b":["y",{"k":"open"}]}`, []string{"status&open"}, true},
+		{"one branch missing", `{"a":{"status":"x"},"b":["y"]}`, []string{"status&open"}, false},
 		{"key never matches its value path", `{"a":{"b":"c"}}`, []string{"a.b"}, false},
 		{"true literal alone", `{"ok":true}`, []string{"true"}, true},
-		{"true is a value, ok is a key", `{"ok":true}`, []string{"ok", "true"}, true},
+		{"true is a value, ok is a key", `{"ok":true}`, []string{"ok&true"}, true},
 		{"false literal alone", `{"x":[false]}`, []string{"false"}, true},
 		{"null literal alone", `{"x":null}`, []string{"null"}, true},
 		{"literal glob is whole candidate", `{"x":true}`, []string{"tr?e"}, true},
@@ -184,5 +185,77 @@ func TestRecordsValuePatternsMatchKeysAndValues(t *testing.T) {
 		if got := p.matches(record); got != tc.want {
 			t.Errorf("%s: %s with %v = %v, want %v", tc.name, tc.record, tc.patterns, got, tc.want)
 		}
+	}
+}
+
+func TestRecordsValuePatternsOperators(t *testing.T) {
+	policy := recordsTestSettings(t.TempDir())
+	policy.MaxFilterFields = 4
+	policy.MaxQueryBytes = 200
+	cases := []struct {
+		name     string
+		record   string
+		patterns []string
+		want     bool
+	}{
+		{"elements are OR first", `{"status":"open"}`, []string{"closed", "open"}, true},
+		{"elements are OR neither", `{"status":"open"}`, []string{"closed", "done"}, false},
+		{"AND key and value", `{"status":"open"}`, []string{"status&open"}, true},
+		{"AND value differs", `{"status":"closed"}`, []string{"status&open"}, false},
+		{"AND with spaces around", `{"status":"open"}`, []string{"status & open"}, true},
+		{"NOT present", `{"status":"open"}`, []string{"!open"}, false},
+		{"NOT absent", `{"status":"closed"}`, []string{"!open"}, true},
+		{"NOT matches a key", `{"debug":1}`, []string{"!debug"}, false},
+		{"NOT nested key in array", `{"a":{"b":[{"debug":1}]}}`, []string{"!debug"}, false},
+		{"NOT nested key absent", `{"a":{"b":[{"debug":1}]}}`, []string{"!nodebug"}, true},
+		{"NOT sees a late candidate", `{"a":"x","z":{"y":"open"}}`, []string{"a&!open"}, false},
+		{"NOT sees a late candidate absent", `{"a":"x","z":{"y":"done"}}`, []string{"a&!open"}, true},
+		{"NOT on an empty object", `{}`, []string{"!x"}, true},
+		{"positive on an empty object", `{}`, []string{"x"}, false},
+		{"NOT on a null literal", `{"x":null}`, []string{"!null"}, false},
+		{"NOT glob is whole candidate", `{"file":"a.log"}`, []string{"!*.log"}, false},
+		{"NOT glob other candidate", `{"file":"a.txt"}`, []string{"!*.log"}, true},
+		{"doc example matches", `{"n":"foobar"}`, []string{"foo*&!*test*"}, true},
+		{"doc example excluded", `{"n":"foo-test"}`, []string{"foo*&!*test*"}, false},
+		{"doc example both globs", `{"a":"foo1","b":"bar2"}`, []string{"*foo*&*bar*"}, true},
+		{"AND binds tighter than OR miss", `{"status":"open","owner":"bob"}`, []string{"owner&!open", "status&!closed&!bob"}, false},
+		{"AND binds tighter than OR hit", `{"status":"open","owner":"bob"}`, []string{"owner&!open", "status&!closed"}, true},
+		{"double NOT cancels", `{"status":"open"}`, []string{"!!open"}, true},
+		{"escaped ampersand is literal", `{"q":"a&b"}`, []string{`a\&b`}, true},
+		{"escaped ampersand is not AND", `{"q":"a"}`, []string{`a\&b`}, false},
+		{"escaped star is literal substring", `{"q":"x*y"}`, []string{`x\*y`}, true},
+		{"escaped star is not a glob", `{"q":"xzzy"}`, []string{`x\*y`}, false},
+		{"escaped bang is literal", `{"q":"!hot"}`, []string{`\!hot`}, true},
+		{"NOT of an escaped bang", `{"q":"!hot"}`, []string{`!\!hot`}, false},
+		{"mid bang is literal", `{"q":"boom!"}`, []string{"boom!"}, true},
+	}
+	for _, tc := range cases {
+		record, err := parseRecordsJSON([]byte(tc.record))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		p, err := newRecordsValuePatterns(tc.patterns, policy)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := p.matches(record); got != tc.want {
+			t.Errorf("%s: %s with %q = %v, want %v", tc.name, tc.record, tc.patterns, got, tc.want)
+		}
+	}
+}
+
+func TestRecordsValuePatternsRefuseSyntaxErrors(t *testing.T) {
+	policy := recordsTestSettings(t.TempDir())
+	policy.MaxFilterFields = 4
+	policy.MaxQueryBytes = 200
+	for _, pattern := range []string{"&", "&a", "a&", "a&&b", "a & ", "!", "!!", "! ", "a&!"} {
+		_, err := newRecordsValuePatterns([]string{pattern}, policy)
+		var storeError *RecordsStoreError
+		if !errors.As(err, &storeError) || !strings.Contains(storeError.Message, "records filter is invalid") {
+			t.Errorf("pattern %q: error = %v", pattern, err)
+		}
+	}
+	if _, err := newRecordsValuePatterns([]string{"ok", "  "}, policy); err == nil || !strings.Contains(err.Error(), "must not be blank") {
+		t.Errorf("blank element error = %v", err)
 	}
 }

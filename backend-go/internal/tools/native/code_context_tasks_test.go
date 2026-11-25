@@ -137,16 +137,16 @@ func TestCodeContextTaskListTakesFilters(t *testing.T) {
 		return names
 	}
 	for arguments, want := range map[string][]string{
-		`{"filters":["glob"]}`:               {"T-1"},
-		`{"filters":"LOADER"}`:               {"T-2"},
-		`{"filters":["t-","the"]}`:           {"T-1", "T-2"},
-		`{"filters":["t-","glob","loader"]}`: nil,
-		`{"filters":["other"]}`:              {"Other"},
-		`{"filters":["t-?"]}`:                {"T-1", "T-2", "T-9"},
-		`{"filters":["fix *"]}`:              {"T-2"},
-		`{"filters":["nothing"]}`:            nil,
-		`{"filters":["t-9"]}`:                {"T-9"},
-		`{"ids":[1],"filters":["fix"]}`:      {"T-2"},
+		`{"filters":["glob"]}`:           {"T-1"},
+		`{"filters":"LOADER"}`:           {"T-2"},
+		`{"filters":["t-&the"]}`:         {"T-1", "T-2"},
+		`{"filters":["t-&glob&loader"]}`: nil,
+		`{"filters":["other"]}`:          {"Other"},
+		`{"filters":["t-?"]}`:            {"T-1", "T-2", "T-9"},
+		`{"filters":["fix *"]}`:          {"T-2"},
+		`{"filters":["nothing"]}`:        nil,
+		`{"filters":["t-9"]}`:            {"T-9"},
+		`{"ids":[1],"filters":["fix"]}`:  {"T-2"},
 	} {
 		if got := tasks(arguments); !slices.Equal(got, want) {
 			t.Errorf("%s listed %q, want %q", arguments, got, want)

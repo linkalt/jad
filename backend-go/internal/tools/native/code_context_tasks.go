@@ -11,7 +11,7 @@ import (
 
 // codeContextTasks answers a call without action and task: the tasks of the storage, most recently
 // written first, with their descriptions and entry counts, those whose name or description
-// holds every filter. It reads only the task files, never the code, so it says nothing of
+// satisfies the filters (filter_expr.go). It reads only the task files, never the code, so it says nothing of
 // staleness; list does.
 func codeContextTasks(call codeContextCall, store codeContextStore, settings sessionfs.NativeCodeContextSettings, execution tools.ExecutionContext) tools.Result {
 	files, total, err := store.tasks(settings.MaxScanTasks)
@@ -24,7 +24,7 @@ func codeContextTasks(call codeContextCall, store codeContextStore, settings ses
 	var v2Out strings.Builder
 	if total > len(files) {
 		// Filters search the tasks listed, not all of them.
-		if len(call.filters) > 0 {
+		if !call.filters.Empty() {
 			fmt.Fprintf(&v2Out, "(%d of %d tasks searched)\n", len(files), total)
 		} else {
 			fmt.Fprintf(&v2Out, "(%d of %d tasks shown)\n", len(files), total)
@@ -33,12 +33,12 @@ func codeContextTasks(call codeContextCall, store codeContextStore, settings ses
 	for _, file := range files {
 		document, err := store.load(file.task)
 		if err != nil {
-			if toolSmithMatchesFilters(toolSmithListEntry{name: file.task}, call.filters) {
+			if call.filters.MatchesFields(file.task) {
 				fmt.Fprintf(&v2Out, "%s: error: %s\n", file.task, oneLine(err.Error()))
 			}
 			continue
 		}
-		if !toolSmithMatchesFilters(toolSmithListEntry{name: file.task, description: document.Description}, call.filters) {
+		if !call.filters.MatchesFields(file.task, document.Description) {
 			continue
 		}
 		fmt.Fprintf(&v2Out, "%s: %d entries, generation %d", file.task, len(document.Entries), document.Generation)

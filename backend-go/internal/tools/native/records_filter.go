@@ -7,21 +7,23 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-// recordsValuePatterns is a prepared list of patterns for the records list tool. A record
-// matches when every pattern matches at least one candidate of the record's JSON data
-// (different patterns may match different candidates, anywhere in the record). The
-// candidates are every object member name and every scalar: string text, number text
-// and the literals true, false and null; objects and arrays are walked, never matched
-// as a whole. A pattern without * or ? is a substring test; with them it must match
-// the whole candidate (* any run of runes, ? exactly one rune). Matching is
-// case-insensitive and applies alike to member names and values.
+// recordsValuePatterns is a prepared filter for the records list tool. It is a filterExpr (see
+// filter_expr.go): array elements combine with OR, "&" separates AND terms inside an element
+// and a leading "!" negates a term. A term holds for a record when its pattern matches at
+// least one candidate of the record's JSON data, anywhere in the record (a negated term holds
+// when no candidate matches), so different terms may be settled by different candidates. The
+// candidates are every object member name and every scalar: string text, number text and the
+// literals true, false and null; objects and arrays are walked, never matched as a whole. A
+// pattern without * or ? is a substring test; with them it must match the whole candidate
+// (* any run of runes, ? exactly one rune). Matching is case-insensitive and applies alike to
+// member names and values.
 type recordsValuePatterns struct {
-	filters []toolSmithFilter
+	expr filterExpr
 }
 
 // newRecordsValuePatterns validates raw against the configured filter limits and
-// prepares it once for many records. Each element is one pattern (never split on
-// spaces); elements are trimmed and lower-cased. A blank element is an error, so an
+// prepares it once for many records. Each element is one expression (never split on
+// spaces). A blank element or an element with a syntax error is an error, so an
 // empty array is the only way to ask for no restriction. Limits are applied to the raw
 // input: MaxFilterFields to the element count and MaxQueryBytes to the total bytes.
 func newRecordsValuePatterns(raw []string, policy sessionfs.NativeRecordsSettings) (recordsValuePatterns, error) {
@@ -29,19 +31,20 @@ func newRecordsValuePatterns(raw []string, policy sessionfs.NativeRecordsSetting
 		return recordsValuePatterns{}, &RecordsStoreError{Message: "records filter exceeds configured limits (filter patterns)"}
 	}
 	var total int64
-	filters := make([]toolSmithFilter, 0, len(raw))
 	for _, item := range raw {
 		total += int64(len(item))
 		if total > policy.MaxQueryBytes {
 			return recordsValuePatterns{}, &RecordsStoreError{Message: "records filter exceeds configured limits (filter bytes)"}
 		}
-		text := strings.ToLower(strings.TrimSpace(item))
-		if text == "" {
+		if strings.TrimSpace(item) == "" {
 			return recordsValuePatterns{}, &RecordsStoreError{Message: "records filter patterns must not be blank"}
 		}
-		filters = append(filters, newToolSmithFilter(text))
 	}
-	return recordsValuePatterns{filters: filters}, nil
+	expr, err := compileFilterExpr(raw)
+	if err != nil {
+		return recordsValuePatterns{}, &RecordsStoreError{Message: "records filter is invalid: " + err.Error()}
+	}
+	return recordsValuePatterns{expr: expr}, nil
 }
 
 // parseRecordsFilterPatterns converts a decoded tool argument into a string list: it
@@ -62,24 +65,17 @@ func parseRecordsFilterPatterns(value any) ([]string, error) {
 	return out, nil
 }
 
-// matches reports whether value satisfies every pattern. No patterns match without
-// traversing value; the traversal is one pass and ends as soon as every pattern has matched.
+// matches reports whether value satisfies the filter. No patterns match without traversing
+// value; the traversal is one pass and ends as soon as an element without negated terms has
+// all its terms matched.
 func (p recordsValuePatterns) matches(value *recordsJSONValue) bool {
-	if len(p.filters) == 0 {
+	if p.expr.Empty() {
 		return true
 	}
-	matched := make([]bool, len(p.filters))
-	remaining := len(p.filters)
-	// offer submits one candidate to every pattern that has not matched yet.
+	state := p.expr.newMatchState()
+	// offer submits one candidate to every term that has not matched yet.
 	offer := func(candidate string) bool {
-		text := strings.ToLower(candidate)
-		for i, filter := range p.filters {
-			if !matched[i] && filter.matches(text) {
-				matched[i] = true
-				remaining--
-			}
-		}
-		return remaining == 0
+		return state.observe(strings.ToLower(candidate))
 	}
 	var visit func(*recordsJSONValue) bool
 	visit = func(node *recordsJSONValue) bool {
@@ -105,5 +101,6 @@ func (p recordsValuePatterns) matches(value *recordsJSONValue) bool {
 		}
 		return false
 	}
-	return visit(value)
+	visit(value)
+	return state.matched()
 }

@@ -159,14 +159,14 @@ func TestCodeContextListTakesIDsAndFilters(t *testing.T) {
 
 	for arguments, want := range map[string]string{
 		// Every filter must hold, each on the path or the description.
-		`{"action":"list","task":"T-20","filters":["glob","cap"]}`: first,
+		`{"action":"list","task":"T-20","filters":["glob&cap"]}`: first,
 		// A single filter may be a string, in any case; entries stay in priority order.
 		`{"action":"list","task":"T-20","filters":" WALKER "}`: third + second,
 		// A wildcard must match the whole path or the whole description.
-		`{"action":"list","task":"T-20","filters":["glob_*.go"]}`:         first,
-		`{"action":"list","task":"T-20","filters":["other.go","?lob"]}`:   "",
-		`{"action":"list","task":"T-20","filters":["other.go","glob *"]}`: third + second,
-		`{"action":"list","task":"T-20","filters":["nothing"]}`:           "",
+		`{"action":"list","task":"T-20","filters":["glob_*.go"]}`:       first,
+		`{"action":"list","task":"T-20","filters":["other.go&?lob"]}`:   "",
+		`{"action":"list","task":"T-20","filters":["other.go&glob *"]}`: third + second,
+		`{"action":"list","task":"T-20","filters":["nothing"]}`:         "",
 		// Empty filters are no filters.
 		`{"action":"list","task":"T-20","filters":["  ",""]}`: first + third + second,
 		// ids select entries and ranges, as get does; ids naming no entry are reported.
@@ -274,9 +274,9 @@ func TestCodeContextListFiltersByPriority(t *testing.T) {
 		`{"action":"list","task":"T-PF","filters":[" P2 "]}`:           p2,
 		`{"action":"list","task":"T-PF","filters":["p1000"]}`:          p1000,
 		`{"action":"list","task":"T-PF","filters":["p6"]}`:             p6,
-		`{"action":"list","task":"T-PF","filters":["p1","glob"]}`:      p1,
-		`{"action":"list","task":"T-PF","filters":["p1","http1"]}`:     "",
-		`{"action":"list","task":"T-PF","filters":["p1","p2"]}`:        "",
+		`{"action":"list","task":"T-PF","filters":["p1&glob"]}`:        p1,
+		`{"action":"list","task":"T-PF","filters":["p1&http1"]}`:       "",
+		`{"action":"list","task":"T-PF","filters":["p1&p2"]}`:          "",
 		`{"action":"list","task":"T-PF","filters":["p01"]}`:            "",
 		`{"action":"list","task":"T-PF","filters":["p?"]}`:             p1 + p2 + p6,
 		`{"action":"list","task":"T-PF","filters":["p1*"]}`:            p1 + p10 + p1000,
@@ -290,5 +290,79 @@ func TestCodeContextListFiltersByPriority(t *testing.T) {
 		if got != ccV2(1, want) {
 			t.Errorf("%s answered:\n%s\nwant body:\n%s", arguments, got, want)
 		}
+	}
+}
+
+func TestCodeContextListFilterOperators(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+	f.write("http1.go", numbered("h", 10))
+	f.write("glob.go", numbered("g", 10))
+	f.call(`{"action":"read","task":"T-PF","items":[
+		{"path":"glob.go","start":1,"end":2,"priority":1,"description":"one"},
+		{"path":"glob.go","start":3,"end":4,"priority":2,"description":"two"},
+		{"path":"glob.go","start":5,"end":6,"priority":10,"description":"ten"},
+		{"path":"glob.go","start":7,"end":8,"priority":1000,"description":"thousand"},
+		{"path":"http1.go","start":1,"end":2,"description":"step1 default"}]}`)
+	const (
+		p1    = "#1 p1 glob.go:1-2  one\n"
+		p2    = "#2 p2 glob.go:3-4  two\n"
+		p10   = "#3 p10 glob.go:5-6  ten\n"
+		p1000 = "#4 p1000 glob.go:7-8  thousand\n"
+		p6    = "#5 p6 http1.go:1-2  step1 default\n"
+	)
+	for arguments, want := range map[string]string{
+		// Elements are OR.
+		`{"action":"list","task":"T-PF","filters":["p1","p2"]}`:     p1 + p2,
+		`{"action":"list","task":"T-PF","filters":["one","step1"]}`: p1 + p6,
+		`{"action":"list","task":"T-PF","filters":["p1","!p1"]}`:    p1 + p2 + p6 + p10 + p1000,
+		// NOT on a priority token is exact; on other patterns it looks at path and description.
+		`{"action":"list","task":"T-PF","filters":["!p1"]}`:    p2 + p6 + p10 + p1000,
+		`{"action":"list","task":"T-PF","filters":["!http1"]}`: p1 + p2 + p10 + p1000,
+		`{"action":"list","task":"T-PF","filters":["!one"]}`:   p2 + p6 + p10 + p1000,
+		// AND with a priority token, a wildcard tag and NOT.
+		`{"action":"list","task":"T-PF","filters":["p1&*glob*"]}`:    p1,
+		`{"action":"list","task":"T-PF","filters":["p1*&!p10"]}`:     p1 + p1000,
+		`{"action":"list","task":"T-PF","filters":["glob&!p1&!p2"]}`: p10 + p1000,
+		`{"action":"list","task":"T-PF","filters":["p1&p2"]}`:        "",
+		// AND binds tighter than OR.
+		`{"action":"list","task":"T-PF","filters":["p1*&!p1","p6"]}`: p6 + p10 + p1000,
+		// An escaped operator is literal text.
+		`{"action":"list","task":"T-PF","filters":["step1\\&x"]}`:       "",
+		`{"action":"list","task":"T-PF","ids":[1,2],"filters":["!p1"]}`: p2,
+	} {
+		if got := f.call(arguments); got != ccV2(1, want) {
+			t.Errorf("%s answered:\n%s\nwant body:\n%s", arguments, got, want)
+		}
+	}
+}
+
+func TestCodeContextBadFilterRefusesListOnly(t *testing.T) {
+	f := newCodeContextFixture(t, nil)
+	f.write("a.go", numbered("a", 6))
+	f.call(`{"action":"read","task":"T-BF","items":[{"path":"a.go","start":1,"end":2,"description":"one"}]}`)
+	for _, filters := range []string{`["&"]`, `["a&"]`, `["a&&b"]`, `["!"]`, `["ok","x&!"]`} {
+		for _, arguments := range []string{
+			`{"action":"list","task":"T-BF","filters":` + filters + `}`,
+			`{"filters":` + filters + `}`,
+		} {
+			if got := f.call(arguments); ccCode(t, got) != "invalid_filter" {
+				t.Errorf("%s answered %s, want invalid_filter", arguments, got)
+			}
+		}
+	}
+	// Where filters are ignored a bad one changes nothing.
+	for _, arguments := range []string{
+		`{"action":"get","task":"T-BF","ids":[1],"filters":["&"]}`,
+		`{"action":"read","task":"T-BF","items":[{"path":"a.go","start":3,"end":4}],"filters":["a&"]}`,
+		`{"action":"update","task":"T-BF","id":1,"items":[{"description":"uno"}],"filters":["!"]}`,
+		`{"action":"drop","task":"T-BF","ids":[2],"filters":["&"]}`,
+	} {
+		if got := f.call(arguments); ccCode(t, got) != "" {
+			t.Errorf("%s answered %s, want success", arguments, got)
+		}
+	}
+	// Blank elements are still dropped, not an error.
+	if got := f.call(`{"action":"list","task":"T-BF","filters":["  ",""]}`); ccCode(t, got) != "" {
+		t.Errorf("blank filters answered %s", got)
 	}
 }

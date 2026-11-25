@@ -86,14 +86,15 @@ func codeContextIDSpans(ids []int64) string {
 
 // codeContextList answers list with a task: one line per entry, by priority, checked
 // against its file, and its description. The entries are those ids name (all without) whose
-// path or description holds every filter; ids that name no entry are reported.
+// path or description satisfies the filters (OR between elements, & AND, ! NOT); ids that name no
+// entry are reported.
 func codeContextList(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	document, err := store.load(call.task)
 	if err != nil {
 		return codeContextStoreFailure(reader.execution.CallID, err)
 	}
 	selected, missing := selectCodeContextEntries(document, call)
-	if len(call.filters) > 0 {
+	if !call.filters.Empty() {
 		selected = slices.DeleteFunc(selected, func(entry codeContextEntry) bool {
 			return !codeContextMatchesFilters(entry, call.filters)
 		})
@@ -382,24 +383,19 @@ func parseCodeContextPriorityFilter(text string) (int64, bool) {
 	return number, err == nil
 }
 
-// codeContextMatchesFilters is true when every filter holds. A priority token (p1) matches only
-// that priority; a wildcard also matches the priority tag; any other filter matches the path or
-// the description.
-func codeContextMatchesFilters(entry codeContextEntry, filters []toolSmithFilter) bool {
+// codeContextMatchesFilters is true when the filters hold (filter_expr.go): elements are OR, "&"
+// inside an element is AND, a leading "!" is NOT. A priority token (p1) matches only that
+// priority; a wildcard also matches the priority tag; any other pattern matches the path or the
+// description.
+func codeContextMatchesFilters(entry codeContextEntry, filters filterExpr) bool {
 	path, description := strings.ToLower(entry.Path), strings.ToLower(entry.Description)
 	tag := "p" + strconv.FormatInt(entry.Priority, 10)
-	for _, filter := range filters {
-		if !filter.wildcard {
-			if number, ok := parseCodeContextPriorityFilter(filter.text); ok {
-				if entry.Priority != number {
-					return false
-				}
-				continue
+	return filters.Match(func(term filterTerm) bool {
+		if !term.wildcard {
+			if number, ok := parseCodeContextPriorityFilter(term.literal); ok {
+				return entry.Priority == number
 			}
 		}
-		if !filter.matches(path) && !filter.matches(description) && !(filter.wildcard && filter.matches(tag)) {
-			return false
-		}
-	}
-	return true
+		return term.matches(path) || term.matches(description) || (term.wildcard && term.matches(tag))
+	})
 }

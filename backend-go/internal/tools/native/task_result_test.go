@@ -179,7 +179,7 @@ func TestTaskResultListPagination(t *testing.T) {
 			"action":   "list",
 			"status":   "in-progress",
 			"priority": "high",
-			"filter":   []string{"alpha", "a.md"},
+			"filter":   []string{"alpha&a.md"},
 			"limit":    2,
 		}
 		v2Page1, _ := callTaskCatalog(t, tool, page1Args)
@@ -199,7 +199,7 @@ func TestTaskResultListPagination(t *testing.T) {
 		}
 		if !reflect.DeepEqual(nextArgs, map[string]any{
 			"action": "list", "cursor": "2", "status": "in-progress", "priority": "high",
-			"filter": []any{"alpha", "a.md"}, "limit": float64(2),
+			"filter": []any{"alpha&a.md"}, "limit": float64(2),
 		}) {
 			t.Fatalf("v2 next object mismatch: %#v", nextArgs)
 		}
@@ -218,7 +218,7 @@ func TestTaskResultListPagination(t *testing.T) {
 		}
 
 		// A filter that matches nothing is an empty list.
-		noMatch, _ := callTaskCatalog(t, tool, map[string]any{"action": "list", "filter": []string{"alpha", "zzz"}})
+		noMatch, _ := callTaskCatalog(t, tool, map[string]any{"action": "list", "filter": []string{"alpha&zzz"}})
 		if headNone, bodyNone := parseTaskV2Output(t, noMatch); len(headNone) != 0 || bodyNone != "" {
 			t.Fatalf("no-match list head=%#v body=%q", headNone, bodyNone)
 		}

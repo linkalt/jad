@@ -173,7 +173,7 @@ func TestNativeRecordsToolDeleteAndFilter(t *testing.T) {
 	if head["error"] != "records_storage_error" || !strings.Contains(fmt.Sprint(head["msg"]), "not found") || !strings.Contains(fmt.Sprint(fix["one_of"]), kept.Ref) {
 		t.Fatalf("delete of a deleted record should list the refs left: %s", output)
 	}
-	output = call("one", `{"operation":"list","type":"note","filter":["RELEASE","plan"]}`)
+	output = call("one", `{"operation":"list","type":"note","filter":["RELEASE&plan"]}`)
 	if output != "{}\n" {
 		t.Fatalf("filtered list after delete = %s", output)
 	}

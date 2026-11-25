@@ -804,8 +804,8 @@ func taskDataExtArgument(arguments map[string]any, settings sessionfs.NativeTask
 }
 
 // taskFilterArgument reads the filter of a list call: an array of non-blank strings, trimmed,
-// within the configured count and total bytes. An empty array restricts nothing and is
-// returned as nil. refusal is the message of the refusal.
+// within the configured count and total bytes, each a valid filter expression (filter_expr.go).
+// An empty array restricts nothing and is returned as nil. refusal is the message of the refusal.
 func taskFilterArgument(arguments map[string]any, settings sessionfs.NativeTaskSettings) (patterns []string, refusal string) {
 	value, present := arguments["filter"]
 	if !present {
@@ -833,6 +833,9 @@ func taskFilterArgument(arguments map[string]any, settings sessionfs.NativeTaskS
 	}
 	if total > taskMaxFilterBytes(settings) {
 		return nil, fmt.Sprintf("List filter patterns total at most %d bytes", taskMaxFilterBytes(settings))
+	}
+	if _, err := compileFilterExpr(patterns); err != nil {
+		return nil, "List filter is invalid: " + err.Error()
 	}
 	return patterns, ""
 }

@@ -312,8 +312,11 @@ type codeContextCall struct {
 	priority    int64
 	// taskDescription describes the task itself, not an entry.
 	taskDescription string
-	// filters are the lower-case filters of list.
-	filters []toolSmithFilter
+	// filters is the compiled filters of list and of the task listing (filter_expr.go).
+	filters filterExpr
+	// badFilter is why filters did not compile; list and the task listing refuse it, the
+	// other actions ignore filters.
+	badFilter string
 	// items are the item calls of a read or update, nil without items.
 	items []codeContextCall
 	// err is why an item cannot be done, found when it was read; the other items go on.
@@ -329,11 +332,16 @@ func parseCodeContextCall(arguments map[string]any) codeContextCall {
 		call.taskDescription, call.has["task_description"] = normalizeCodeContextDescription(text), true
 	}
 	if given, ok := arguments["filters"].([]any); ok {
+		var elements []string
 		for _, item := range given {
 			text, _ := item.(string)
-			if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
-				call.filters = append(call.filters, newToolSmithFilter(text))
+			if text = strings.TrimSpace(text); text != "" {
+				elements = append(elements, text)
 			}
+		}
+		var err error
+		if call.filters, err = compileFilterExpr(elements); err != nil {
+			call.badFilter = err.Error()
 		}
 	}
 	if items, ok := arguments["ids"].([]any); ok {
@@ -543,6 +551,9 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 	}
 	if int64(len(call.items)) > settings.MaxBatchItems {
 		return invalid("too_many_items", fmt.Sprintf("the call has %d items; max_batch_items is %d", len(call.items), settings.MaxBatchItems))
+	}
+	if call.badFilter != "" && (call.action == "list" || (call.action == "" && call.task == "")) {
+		return invalid("invalid_filter", "filters is not a valid filter: "+call.badFilter)
 	}
 	if len(call.badIDs) > 0 {
 		return invalid("invalid_id", fmt.Sprintf("ids holds %s, which is not an entry id; ids are whole numbers from 1, or ranges such as \"1-20\"", call.badIDs[0]))

@@ -234,9 +234,9 @@ func TestTaskStoreFilterMatchesIDTitleTagsAndDataExt(t *testing.T) {
 		{"data_ext array element", []string{"green"}, "T-003"},
 		{"containers are not matched whole", []string{"red,green"}, ""},
 		{"no match", []string{"nothing-here"}, ""},
-		{"AND across patterns on different fields", []string{"parser", "alice", "13"}, "T-001"},
-		{"AND where one pattern fails", []string{"parser", "bob"}, ""},
-		{"AND across tasks", []string{"fix", "backend"}, "T-002"},
+		{"AND across patterns on different fields", []string{"parser&alice&13"}, "T-001"},
+		{"AND where one pattern fails", []string{"parser&bob"}, ""},
+		{"AND across tasks", []string{"fix&backend"}, "T-002"},
 		{"blank pattern is trimmed", []string{" parser "}, "T-001"},
 	}
 	for _, test := range cases {
@@ -261,16 +261,80 @@ func TestTaskStoreFilterMatchesIDTitleTagsAndDataExt(t *testing.T) {
 
 func TestTaskStoreFilterReadsDataExtNumbersAndTypedValues(t *testing.T) {
 	task := &TaskRecord{ID: "T-001", Title: "x", Tags: []string{}, DataExt: map[string]any{"n": json.Number("1.50"), "f": 2.5, "i": 7, "ok": true, "none": nil}}
+	matches := func(task *TaskRecord, patterns ...string) bool {
+		t.Helper()
+		compiled, err := newTaskFilterPatterns(patterns)
+		if err != nil {
+			t.Fatalf("patterns %q: %v", patterns, err)
+		}
+		return compiled.matches(task)
+	}
 	for _, pattern := range []string{"1.50", "2.5", "7", "true", "null", "none"} {
-		if !newTaskFilterPatterns([]string{pattern}).matches(task) {
+		if !matches(task, pattern) {
 			t.Errorf("pattern %q did not match %v", pattern, task.DataExt)
 		}
 	}
-	if newTaskFilterPatterns([]string{"1.5"}).matches(&TaskRecord{ID: "T-001", DataExt: map[string]any{"n": json.Number("2")}}) {
+	if matches(&TaskRecord{ID: "T-001", DataExt: map[string]any{"n": json.Number("2")}}, "1.5") {
 		t.Error("a number matched by mistake")
 	}
-	if !newTaskFilterPatterns(nil).matches(task) {
+	if !matches(task) {
 		t.Error("no pattern must match")
+	}
+}
+
+func TestTaskStoreFilterOperators(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "tasks")
+	writeRawTaskRecords(t, directory,
+		rawTask("T-001", "Write Parser", "2026-01-01T00:00:01.000Z", `,"documents":[],"data_ext":{"owner":"alice","meta":{"state":"open","note":"a&b"}}`),
+		strings.Replace(rawTask("T-002", "Fix login", "2026-01-01T00:00:02.000Z", `,"documents":[],"data_ext":{"meta":{"state":"stale"}}`), `"tags":[]`, `"tags":["backend"]`, 1),
+		rawTask("T-003", "Plain", "2026-01-01T00:00:03.000Z", `,"documents":[]`),
+	)
+	store := NewTaskStore(directory)
+	ids := func(patterns ...string) string {
+		t.Helper()
+		listed, err := store.List(TaskListFilter{Status: "all", Filter: patterns, Limit: 50})
+		if err != nil {
+			t.Fatalf("filter %q: %v", patterns, err)
+		}
+		out := make([]string, 0, len(listed.Tasks))
+		for _, task := range listed.Tasks {
+			out = append(out, task.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	for _, test := range []struct {
+		name     string
+		patterns []string
+		want     string
+	}{
+		{"elements are OR", []string{"parser", "login"}, "T-002,T-001"},
+		{"OR with a miss", []string{"parser", "nothing"}, "T-001"},
+		{"AND inside an element", []string{"parser&alice"}, "T-001"},
+		{"AND across different fields", []string{"parser&open&owner"}, "T-001"},
+		{"AND one term fails", []string{"parser&bob"}, ""},
+		{"spaces around & are trimmed", []string{"parser & alice"}, "T-001"},
+		{"NOT alone", []string{"!parser"}, "T-003,T-002"},
+		{"NOT a data_ext value excludes", []string{"!open"}, "T-003,T-002"},
+		{"NOT a data_ext key excludes", []string{"!owner"}, "T-003,T-002"},
+		{"NOT a tag excludes", []string{"!backend"}, "T-003,T-001"},
+		{"NOT glob on id", []string{"!t-00?"}, ""},
+		{"positive and NOT", []string{"meta&!open"}, "T-002"},
+		{"NOT binds tighter than AND", []string{"!stale&!open"}, "T-003"},
+		{"AND binds tighter than OR", []string{"parser&!alice", "login&backend"}, "T-002"},
+		{"double NOT cancels", []string{"!!parser"}, "T-001"},
+		{"escaped ampersand is literal", []string{`a\&b`}, "T-001"},
+		{"escaped bang is literal", []string{`\!parser`}, ""},
+		{"escaped star is a literal substring", []string{`\*parser`}, ""},
+		{"empty list restricts nothing", nil, "T-003,T-002,T-001"},
+	} {
+		if got := ids(test.patterns...); got != test.want {
+			t.Errorf("%s: filter %q = %q, want %q", test.name, test.patterns, got, test.want)
+		}
+	}
+	for _, patterns := range [][]string{{"foo&"}, {"&foo"}, {"foo&&bar"}, {"!"}, {"foo&!"}, {"  "}} {
+		if _, err := store.List(TaskListFilter{Status: "all", Filter: patterns, Limit: 5}); err == nil {
+			t.Errorf("filter %q was accepted", patterns)
+		}
 	}
 }
 

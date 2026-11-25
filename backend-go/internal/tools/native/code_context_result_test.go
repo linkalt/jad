@@ -363,7 +363,7 @@ func TestCodeContextResultGetAndFind(t *testing.T) {
 
 		// Every filter must hold; no hint text about other actions is printed.
 		outBoth, _ := callCodeContextCatalog(t, tool, root, map[string]any{
-			"action": "list", "task": "T-FIND", "filters": []any{"ALPHA", "validator"},
+			"action": "list", "task": "T-FIND", "filters": []any{"ALPHA&validator"},
 		})
 		headBoth, bodyBoth := parseCodeContextV2Output(t, outBoth)
 		if headBoth["gen"] != float64(1) || bodyBoth != "#1 p6 auth.go:1-2  alpha token validator\n" {

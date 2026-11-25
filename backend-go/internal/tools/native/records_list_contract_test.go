@@ -297,18 +297,18 @@ func TestRecordsFilterPatterns(t *testing.T) {
 		want   []string
 	}{
 		{"substring ignores case", []any{"RELEASE"}, []string{seventeen, seven}},
-		{"and across elements", []any{"release", "open"}, []string{seventeen, seven}},
-		{"whole value glob", []any{"release-??", "open"}, []string{seventeen}},
+		{"and across elements", []any{"release&open"}, []string{seventeen, seven}},
+		{"whole value glob", []any{"release-??&open"}, []string{seventeen}},
 		{"glob must match a whole value", []any{"lease*"}, nil},
 		{"star spans the value", []any{"*lease-1*"}, []string{seventeen}},
 		{"numbers match as text", []any{"17"}, []string{seventeen, plan}},
 		{"a key alone matches", []any{"status"}, []string{plan, closed}},
-		{"key and value", []any{"status", "open"}, []string{plan}},
-		{"value order is not a role", []any{"open", "status"}, []string{plan}},
-		{"same key with another value", []any{"status", "closed"}, []string{closed}},
-		{"same value under another key", []any{"state", "open"}, []string{seventeen, seven}},
-		{"key glob ignoring case and a value", []any{"STATU*", "open"}, []string{plan}},
-		{"key glob must cover the whole key", []any{"tat*", "open"}, nil},
+		{"key and value", []any{"status&open"}, []string{plan}},
+		{"value order is not a role", []any{"open&status"}, []string{plan}},
+		{"same key with another value", []any{"status&closed"}, []string{closed}},
+		{"same value under another key", []any{"state&open"}, []string{seventeen, seven}},
+		{"key glob ignoring case and a value", []any{"STATU*&open"}, []string{plan}},
+		{"key glob must cover the whole key", []any{"tat*&open"}, nil},
 		{"a key every record has", []any{"title"}, []string{seventeen, seven, plan, closed}},
 		{"values of any type in the scope", []any{"open"}, []string{seventeen, seven, plan}},
 		{"no match", []any{"nothing-like-this"}, nil},
@@ -328,14 +328,14 @@ func TestRecordsFilterPatterns(t *testing.T) {
 	}
 	// The key example through typed lists, by action or by operation.
 	for _, args := range []map[string]any{
-		{"action": "list", "type": "plan", "filter": []any{"status", "open"}},
-		{"operation": "list", "type": "plan", "filter": []any{"STATUS", "OPEN"}},
+		{"action": "list", "type": "plan", "filter": []any{"status&open"}},
+		{"operation": "list", "type": "plan", "filter": []any{"STATUS&OPEN"}},
 	} {
 		if got := recordsTestLookup(t, tool, args); !slices.Equal(got, []string{plan}) {
 			t.Errorf("key and value %v: got %v, want [%s]", args, got, plan)
 		}
 	}
-	if got := recordsTestLookup(t, tool, map[string]any{"action": "list", "type": "note", "filter": []any{"status", "open"}}); len(got) != 0 {
+	if got := recordsTestLookup(t, tool, map[string]any{"action": "list", "type": "note", "filter": []any{"status&open"}}); len(got) != 0 {
 		t.Errorf("typed to note: got %v, want none", got)
 	}
 	// A blank element is an error, never an unrestricted list.
@@ -376,7 +376,7 @@ func TestRecordsFilteredNextRoundTripsUnchanged(t *testing.T) {
 	// under another key, and these have the key without the value.
 	recordsTestCreate(t, tool, "note", map[string]any{"name": "nostate", "mode": "open"})
 	recordsTestCreate(t, tool, "note", map[string]any{"name": "closed", "state": "done"})
-	filter := []any{"stat*", "OPEN"}
+	filter := []any{"stat*&OPEN"}
 
 	// A typed list: the next names the type and an explicit limit, and stays in the type.
 	refs, nexts := recordsTestPages(t, tool, map[string]any{"action": "list", "type": "note", "filter": filter, "limit": 2})
@@ -742,5 +742,41 @@ func TestRecordsOverviewTotalsOverTheByteBudget(t *testing.T) {
 				t.Fatalf("head = %s rows = %v, want %s and %v", headLine, recordsTestRefs(body), tc.want, refs)
 			}
 		})
+	}
+}
+
+func TestRecordsFilterOperators(t *testing.T) {
+	tool, _, _ := newRecordsResultTestTool(t, nil)
+	open := recordsTestCreate(t, tool, "note", map[string]any{"title": "Release", "state": "open"})
+	stale := recordsTestCreate(t, tool, "note", map[string]any{"title": "Release old", "state": "stale"})
+	closed := recordsTestCreate(t, tool, "note", map[string]any{"title": "Ship", "state": "closed", "tags": []any{"log"}})
+	for _, tc := range []struct {
+		name   string
+		filter []any
+		want   []string
+	}{
+		{"OR", []any{"stale", "closed"}, []string{stale, closed}},
+		{"AND", []any{"release&open"}, []string{open}},
+		{"NOT", []any{"!open"}, []string{stale, closed}},
+		{"AND NOT", []any{"release&!stale"}, []string{open}},
+		{"AND binds tighter than OR", []any{"release&!stale", "ship&closed"}, []string{open, closed}},
+		{"NOT glob", []any{"!rel*"}, []string{closed}},
+		{"escaped ampersand matches nothing here", []any{`release\&open`}, nil},
+	} {
+		got := recordsTestLookup(t, tool, map[string]any{"action": "list", "type": "note", "filter": tc.filter})
+		want := slices.Clone(tc.want)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s %v: got %v, want %v", tc.name, tc.filter, got, want)
+		}
+	}
+	// A syntax error is refused like a blank element, never read as unrestricted.
+	for _, filter := range []any{"&", "a&", "!", "a&&b"} {
+		out, meta := callRecordsCatalog(t, tool, map[string]any{"action": "list", "type": "note", "filter": []any{filter}})
+		head := v2HeadOf(t, out)
+		if meta == nil || meta.OK || head["error"] != "records_storage_error" || !strings.Contains(fmt.Sprint(head["msg"]), "records filter is invalid") {
+			t.Errorf("filter %v: out=%s meta=%+v", filter, out, meta)
+		}
 	}
 }
