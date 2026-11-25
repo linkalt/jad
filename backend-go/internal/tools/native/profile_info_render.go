@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/webui"
@@ -163,12 +164,25 @@ func profileInfoFileRevisions(detail *ProfileDetail) string {
 	return profileInfoJSON(kinds)
 }
 
-// compactProfileConfig is the stored profile object as compact JSON, numbers and strings as
-// written. It fails for bytes that are not one JSON object, so a config never shapes the body.
+// profileConfigSeparators are the line separators a valid JSON string may hold raw (U+0085,
+// U+2028, U+2029), each with the JSON escape that stands for the same character.
+var profileConfigSeparators = [][2]string{{"\u0085", `\u0085`}, {"\u2028", `\u2028`}, {"\u2029", `\u2029`}}
+
+// compactProfileConfig is the stored profile object as compact JSON on one line, numbers and
+// strings as written. It fails for bytes that are not valid UTF-8 or not one JSON object, so a
+// config never shapes the body. A raw separator inside a string becomes its JSON escape: the
+// string keeps its value and the object its stored form, but no line break can split the block.
 func compactProfileConfig(config json.RawMessage) ([]byte, bool) {
+	if !utf8.Valid(config) {
+		return nil, false
+	}
 	var buffer bytes.Buffer
 	if err := json.Compact(&buffer, config); err != nil || buffer.Len() == 0 || buffer.Bytes()[0] != '{' {
 		return nil, false
 	}
-	return buffer.Bytes(), true
+	compact := buffer.Bytes()
+	for _, separator := range profileConfigSeparators {
+		compact = bytes.ReplaceAll(compact, []byte(separator[0]), []byte(separator[1]))
+	}
+	return compact, true
 }

@@ -1,6 +1,7 @@
 package native
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -93,7 +94,7 @@ func TestRenderProfileInfoHostileValuesStayOnOneLine(t *testing.T) {
 }
 
 func TestRenderProfileInfoInvalidConfigIsQuiet(t *testing.T) {
-	for _, config := range []string{``, `[1]`, `{"a":`, `{"a":1} {"b":2}`, `"x"`} {
+	for _, config := range []string{``, `[1]`, `{"a":`, `{"a":1} {"b":2}`, `"x"`, "{\"a\":\"\xff\"}", "{\"a\":\"\xe2\x80\"}", "{\"a\":\"x\xc0\xaf\"}"} {
 		in := fullInspection()
 		in.Detail.Config = []byte(config)
 		res := renderProfileInspection(in, 10000)
@@ -175,5 +176,49 @@ func TestRenderProfileInfoKeepsHTMLCharactersAsWritten(t *testing.T) {
 	in.Detail.StateDir = "/w/<a&b>"
 	if got := mustOK(t, renderProfileInspection(in, 10000)); !strings.Contains(got, `state dir: "/w/<a&b>"`) {
 		t.Fatalf("body:\n%s", got)
+	}
+}
+
+func TestRenderProfileInfoConfigSeparatorsAreEscapedNotChanged(t *testing.T) {
+	const value = "a\u0085b\u2028c\u2029d é" + ` \\u2028 \u0041 \"`
+	stored := `{"s":"` + value + `","n":1.50}`
+	in := fullInspection()
+	in.Detail.Config = []byte(stored)
+	got := mustOK(t, renderProfileInspection(in, 10000))
+	for _, r := range []string{"\u0085", "\u2028", "\u2029"} {
+		if strings.Contains(got, r) {
+			t.Fatalf("raw %U in body:\n%q", []rune(r)[0], got)
+		}
+	}
+	const open, closing = "```json\n", "\n```"
+	start := strings.Index(got, open)
+	if strings.Count(got, open) != 1 || !strings.HasSuffix(got, closing) || start < 0 {
+		t.Fatalf("fence:\n%s", got)
+	}
+	block := strings.TrimSuffix(got[start+len(open):], closing)
+	if strings.ContainsAny(block, "\n\r") {
+		t.Fatalf("config block spans lines: %q", block)
+	}
+	var back, want struct {
+		S string          `json:"s"`
+		N json.RawMessage `json:"n"`
+	}
+	if err := json.Unmarshal([]byte(block), &back); err != nil || json.Unmarshal([]byte(stored), &want) != nil || back.S != want.S || string(back.N) != "1.50" {
+		t.Fatalf("decoded %+v (%v) want %+v from %q", back, err, want, block)
+	}
+	if !strings.Contains(block, `\\u2028 \u0041 \"`) {
+		t.Fatalf("existing escape text changed: %q", block)
+	}
+}
+
+func TestRenderProfileInfoCapUsesTheExpandedConfig(t *testing.T) {
+	in := fullInspection()
+	in.Detail.Config = []byte("{\"s\":\"\u0085\u2028\u2029\"}")
+	size := int64(len(renderProfileInspection(in, 1<<20).Body))
+	if !strings.Contains(renderProfileInspection(in, size).Body, `\u0085\u2028\u2029`) {
+		t.Fatalf("exact size refused")
+	}
+	if res := renderProfileInspection(in, size-1); res.Error != "too_large" || res.Body != "" || res.Head[0].Value != int(size) {
+		t.Fatalf("one byte less: %+v", res)
 	}
 }
