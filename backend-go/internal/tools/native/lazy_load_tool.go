@@ -17,11 +17,11 @@ const loadToolID = "native.load_tool"
 
 // loadToolInputSchema is the schema of sample/tools/native/load_tool.json, the definition the
 // model sees. It is flat: no oneOf or anyOf, which the Anthropic adapter strips from the top
-// level. It declares one form of each key: filter, a list of patterns; run, a list of tool names;
-// argument, a list of input objects, one per name in run. The forms the backend still runs (a run
-// that is one name, an argument that is one object, arguments, names, the old items and runs
-// batch) are only in loadToolRuntimeSchema. Which use a call is (list, describe, run) follows
-// from the keys it sends (parseLoadToolCall). The limit
+// level. It declares one form of each key: filter, a list of patterns; items, a list of calls,
+// each pairing run, one tool name, with argument, that tool's own input object. The forms the
+// backend still runs (run and argument or arguments outside items, names, the old runs batch, an
+// item's arguments) are only in loadToolRuntimeSchema. Which use a call is (list, describe, run)
+// follows from the keys it sends (parseLoadToolCall). The limit
 // (tools.native.load_tool.lazy_load_max) is enforced when the call runs, so it is not in the schema.
 var loadToolInputSchema = json.RawMessage(`{
   "type":"object",
@@ -31,17 +31,19 @@ var loadToolInputSchema = json.RawMessage(`{
       "description":"Describe lazy tools every pattern matches by name or description (any case); * ? glob the whole field, else substring.",
       "items":{"type":"string"}
     },
-    "run":{
+    "items":{
       "type":"array",
       "minItems":1,
-      "description":"Up to {{lazy_load_max}} lazy tools to run, in order: exact names or mcp:<server>:<tool>, no patterns. Repeats allowed.",
-      "items":{"type":"string","minLength":1}
-    },
-    "argument":{
-      "type":"array",
-      "minItems":1,
-      "description":"Input objects for run by position: argument[i] goes to run[i]. Omit to send {} to each.",
-      "items":{"type":"object"}
+      "description":"Up to {{lazy_load_max}} lazy tool calls, results in this order; repeats allowed. Each pairs one tool with its own input.",
+      "items":{
+        "type":"object",
+        "properties":{
+          "run":{"type":"string","minLength":1,"description":"Exact lazy tool name or mcp:<server>:<tool>, no patterns."},
+          "argument":{"type":"object","description":"This tool's input, as its inputSchema says. Omit to send {}."}
+        },
+        "required":["run"],
+        "additionalProperties":false
+      }
     }
   },
   "additionalProperties":false
@@ -49,8 +51,8 @@ var loadToolInputSchema = json.RawMessage(`{
 
 // loadToolRuntimeSchema is the schema the catalog checks a load_tool call against before it runs.
 // It is not the definition the model sees (loadToolInputSchema): it also takes every form the
-// backend still runs, a run that is one name, an argument that is one object, arguments, names and
-// the items and runs batch, whose items take their input under argument or arguments, so that
+// backend still runs, run with argument or arguments outside items, names, and the runs batch,
+// whose items, like those of items, take their input under argument or arguments, so that
 // validation never strips a key the call parser reads (two batches or two inputs that conflict are
 // refused by the parser, not hidden). The input objects of a run are free-form: the target checks
 // them. Which keys may go together is the parser's rule (parseLoadToolCall), the same for the
@@ -84,15 +86,15 @@ var loadToolRuntimeSchema = json.RawMessage(`{
 // NewLoadToolTool builds load_tool, the runner for a session's lazy tools. A lazy tool is not in
 // the model's tools array, so the array never changes with its use. What a call asks for is read
 // once, by parseLoadToolCall, for the judgments (Delegate, DelegateRuns) and for execution alike.
-// With no selector and no run it lists the lazy tools as "name — summary" lines. With filter it
+// With nothing to describe or run it lists the lazy tools as "name — summary" lines. With filter it
 // describes the lazy tools every pattern matches by name or description; with names, the old
-// selector, the tools a name selects (a tool name, mcp:<server>:<tool>, mcp:<server>:* or *).
-// With run it runs one lazy tool, named exactly, through the catalog that runs load_tool
-// (ExecutionContext.Dispatcher), and returns the tool's own output; with several targets, or an
-// old items batch, it runs each like a single run and returns every output in the order sent
-// (runLazyTools). Only the lazy tools the dispatching catalog holds are listed, described or run,
-// so a plan-mode or narrowed catalog does not show what it cannot call. Nothing is written to the
-// lazy set.
+// selector, the tools a name selects (a tool name, mcp:<server>:<tool>, mcp:<server>:* or *). With
+// items it runs each item's lazy tool, named exactly, with the item's own input, through the
+// catalog that runs load_tool (ExecutionContext.Dispatcher), like a single run, and returns every
+// output in the order sent (runLazyTools). A run outside items, the form the backend still takes,
+// runs one lazy tool and returns the tool's own output. Only the lazy tools the dispatching catalog
+// holds are listed, described or run, so a plan-mode or narrowed catalog does not show what it
+// cannot call. Nothing is written to the lazy set.
 func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(loadToolRuntimeSchema)
 	if err != nil {
@@ -118,7 +120,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 		Definition:       definition,
 		Validator:        validator,
 		ReadOnly:         true,
-		ExampleOperation: json.RawMessage(`{"run":["example_tool"],"argument":[{}]}`),
+		ExampleOperation: json.RawMessage(`{"items":[{"run":"example_tool","argument":{}}]}`),
 		Delegate:         loadToolDelegate,
 		DelegateRuns:     loadToolDelegateRuns,
 		ExecuteOutput: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
@@ -144,11 +146,11 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 	}, nil
 }
 
-const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. run runs up to {{lazy_load_max}} of them in one call, each with its input from argument (read-only ones together, others in order; one failure does not stop the rest). filter and run cannot be combined."
+const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. items runs up to {{lazy_load_max}} of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both."
 
 // loadToolDelegateRuns is Tool.DelegateRuns of load_tool: the targets of a call that
-// parseLoadToolCall reads as a batch (several targets in run, or an old items/runs batch of any
-// length), in the order sent. Any other call, a refused one included, is no batch.
+// parseLoadToolCall reads as a batch (an items or old runs batch of any length, or several targets
+// in run), in the order sent. Any other call, a refused one included, is no batch.
 func loadToolDelegateRuns(arguments map[string]any) ([]tools.DelegateTarget, bool) {
 	call := parseLoadToolCall(arguments)
 	if call.mode != loadToolBatch {

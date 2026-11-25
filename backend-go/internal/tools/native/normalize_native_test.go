@@ -572,10 +572,8 @@ func TestNormalizeLoadToolArguments(t *testing.T) {
 	if err := json.Unmarshal(loadTool.Definition.InputSchema, &published); err != nil {
 		t.Fatal(err)
 	}
-	_, items := published.Properties["items"]
-	_, runs := published.Properties["runs"]
-	if items || runs {
-		t.Fatalf("the published load_tool schema declares an old batch key: %s", loadTool.Definition.InputSchema)
+	if _, runs := published.Properties["runs"]; runs {
+		t.Fatalf("the published load_tool schema declares the old batch key runs: %s", loadTool.Definition.InputSchema)
 	}
 
 	f := newBatchFixture(t, 0, 16, sessionfs.HooksSettings{})

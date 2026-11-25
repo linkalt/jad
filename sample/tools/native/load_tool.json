@@ -5,7 +5,7 @@
       "id": "native.load_tool",
       "source": "native",
       "name": "load_tool",
-      "description": "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. run runs up to {{lazy_load_max}} of them in one call, each with its input from argument (read-only ones together, others in order; one failure does not stop the rest). filter and run cannot be combined.",
+      "description": "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. items runs up to {{lazy_load_max}} of them in one call, each item a tool name in run with its own input in argument (read-only ones together, others in order; one failure does not stop the rest). Send filter or items, not both.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -16,21 +16,27 @@
               "type": "string"
             }
           },
-          "run": {
+          "items": {
             "type": "array",
             "minItems": 1,
-            "description": "Up to {{lazy_load_max}} lazy tools to run, in order: exact names or mcp:<server>:<tool>, no patterns. Repeats allowed.",
+            "description": "Up to {{lazy_load_max}} lazy tool calls, results in this order; repeats allowed. Each pairs one tool with its own input.",
             "items": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "argument": {
-            "type": "array",
-            "minItems": 1,
-            "description": "Input objects for run by position: argument[i] goes to run[i]. Omit to send {} to each.",
-            "items": {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "run": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Exact lazy tool name or mcp:<server>:<tool>, no patterns."
+                },
+                "argument": {
+                  "type": "object",
+                  "description": "This tool's input, as its inputSchema says. Omit to send {}."
+                }
+              },
+              "required": [
+                "run"
+              ],
+              "additionalProperties": false
             }
           }
         },

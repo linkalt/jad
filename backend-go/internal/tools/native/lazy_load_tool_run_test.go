@@ -206,6 +206,10 @@ func TestLazyToolDirectCallIsRefusedWithAPointerToLoadToolRun(t *testing.T) {
 	if fix, _ := head["fix"].(map[string]any); head["error"] != "lazy_tool_not_loaded" || fix["use"] != "load_tool" {
 		t.Fatalf("a direct call = %s, want lazy_tool_not_loaded with fix.use load_tool", text)
 	}
+	// The model sees only the error and the fix, nothing of how load_tool is called.
+	if text != "{\"error\":\"lazy_tool_not_loaded\",\"fix\":{\"use\":\"load_tool\"}}\n" {
+		t.Fatalf("a direct call = %q", text)
+	}
 	_, output = callEnvelope(t, f.catalog, lookupName, `{"word":"x"}`, tools.ExecutionContext{})
 	if text := outputText(t, output); !strings.Contains(text, "lazy_tool_not_loaded") || f.lookup.count != 0 {
 		t.Fatalf("a direct call of the MCP tool = %s (ran %d)", text, f.lookup.count)

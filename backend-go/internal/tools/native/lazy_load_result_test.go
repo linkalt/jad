@@ -176,6 +176,8 @@ func TestLoadToolLocalErrorsV2(t *testing.T) {
 		"not in catalog": {`{"run":"hidden"}`, "unknown_tool", "{\"error\":\"unknown_tool\"}\n"},
 		"names too big":  {`{"names":["*"]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"matched 6, limit 5\"}\n"},
 		"runs too big":   {`{"runs":[{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"}]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"requested 6, limit 5\"}\n"},
+		"filter too big": {`{"filter":["*"]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"matched 6, limit 5\"}\n"},
+		"items too big":  {`{"items":[{"run":"alpha","argument":{}},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"},{"run":"alpha"}]}`, "batch_too_large", "{\"error\":\"batch_too_large\",\"msg\":\"requested 6, limit 5\"}\n"},
 	} {
 		v2, meta := f.text(t, test.arguments)
 		if (test.v2 != "" && v2 != test.v2) || !strings.Contains(v2, `"error":"`+test.code+`"`) {
