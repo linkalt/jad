@@ -150,35 +150,41 @@ func TestLoadToolJudgesExactlyWhatItRuns(t *testing.T) {
 		want  []string
 		batch bool
 	}{
-		"one name and one object":           {`{"run":"wr","argument":{"a":1}}`, []string{`wr {"a":1}`}, false},
-		"one name and the old arguments":    {`{"run":"wr","arguments":{"a":1}}`, []string{`wr {"a":1}`}, false},
-		"a list of one":                     {`{"run":["wr"],"argument":[{"b":[1,{"c":null}]}]}`, []string{`wr {"b":[1,{"c":null}]}`}, false},
-		"a list of one without inputs":      {`{"run":["rd"]}`, []string{`rd {}`}, false},
-		"several, repeated, by position":    {`{"run":["rd","wr","rd"],"argument":[{"n":1},{"n":2},{"n":3}]}`, []string{`rd {"n":1}`, `wr {"n":2}`, `rd {"n":3}`}, true},
-		"several with the old arguments":    {`{"run":["wr","rd"],"arguments":[{"n":1},{}]}`, []string{`wr {"n":1}`, `rd {}`}, true},
-		"several without inputs":            {`{"run":["wr","rd"]}`, []string{`wr {}`, `rd {}`}, true},
-		"an old batch of one":               {`{"items":[{"run":"wr","arguments":{"c":3}}]}`, []string{`wr {"c":3}`}, true},
-		"an old runs batch":                 {`{"runs":[{"run":"rd"},{"run":"wr","arguments":{"d":4}}]}`, []string{`rd {}`, `wr {"d":4}`}, true},
-		"an unknown top-level key":          {`{"run":"wr","argument":{"a":1},"bogus":1}`, []string{`wr {"a":1}`}, false},
-		"an unknown key beside several":     {`{"run":["wr","rd"],"bogus":{"run":"rd"}}`, []string{`wr {}`, `rd {}`}, true},
-		"unknown item keys and argument":    {`{"items":[{"run":"wr","argument":{"lost":true},"note":"x"}],"bogus":1}`, []string{`wr {}`}, true},
-		"items and runs alike":              {`{"items":[{"run":"wr","arguments":{"a":1}},{"run":"rd"}],"runs":[{"run":"wr","arguments":{"a":1},"note":1},{"run":"rd"}]}`, []string{`wr {"a":1}`, `rd {}`}, true},
-		"items and runs differ":             {`{"items":[{"run":"rd"}],"runs":[{"run":"wr"}]}`, nil, false},
-		"items and runs differ in an input": {`{"items":[{"run":"wr","arguments":{"a":1}}],"runs":[{"run":"wr","arguments":{"a":2}}]}`, nil, false},
-		"inputs of another length":          {`{"run":["rd","wr"],"argument":[{}]}`, nil, false},
-		"one object for several":            {`{"run":["rd","wr"],"argument":{}}`, nil, false},
-		"argument and arguments":            {`{"run":"wr","argument":{"a":1},"arguments":{"a":1}}`, nil, false},
-		"empty filter with run":             {`{"filter":[],"run":"wr"}`, nil, false},
-		"names with run":                    {`{"names":["wr"],"run":"wr"}`, nil, false},
-		"items with run":                    {`{"items":[{"run":"wr"}],"run":"wr"}`, nil, false},
-		"argument alone":                    {`{"argument":{"a":1}}`, nil, false},
-		"a blank name late in the list":     {`{"run":["wr",""]}`, nil, false},
-		"an input that is no object":        {`{"run":["wr","rd"],"argument":[{},1]}`, nil, false},
-		"a malformed item late in a batch":  {`{"items":[{"run":"wr"},{"arguments":{}}]}`, nil, false},
-		"filter":                            {`{"filter":["wr"]}`, nil, false},
-		"names":                             {`{"names":["wr"]}`, nil, false},
-		"list":                              {`{}`, nil, false},
-		"the old name key":                  {`{"name":"wr"}`, nil, false},
+		"one name and one object":             {`{"run":"wr","argument":{"a":1}}`, []string{`wr {"a":1}`}, false},
+		"one name and the old arguments":      {`{"run":"wr","arguments":{"a":1}}`, []string{`wr {"a":1}`}, false},
+		"a list of one":                       {`{"run":["wr"],"argument":[{"b":[1,{"c":null}]}]}`, []string{`wr {"b":[1,{"c":null}]}`}, false},
+		"a list of one without inputs":        {`{"run":["rd"]}`, []string{`rd {}`}, false},
+		"several, repeated, by position":      {`{"run":["rd","wr","rd"],"argument":[{"n":1},{"n":2},{"n":3}]}`, []string{`rd {"n":1}`, `wr {"n":2}`, `rd {"n":3}`}, true},
+		"several with the old arguments":      {`{"run":["wr","rd"],"arguments":[{"n":1},{}]}`, []string{`wr {"n":1}`, `rd {}`}, true},
+		"several without inputs":              {`{"run":["wr","rd"]}`, []string{`wr {}`, `rd {}`}, true},
+		"an old batch of one":                 {`{"items":[{"run":"wr","arguments":{"c":3}}]}`, []string{`wr {"c":3}`}, true},
+		"an old runs batch":                   {`{"runs":[{"run":"rd"},{"run":"wr","arguments":{"d":4}}]}`, []string{`rd {}`, `wr {"d":4}`}, true},
+		"an unknown top-level key":            {`{"run":"wr","argument":{"a":1},"bogus":1}`, []string{`wr {"a":1}`}, false},
+		"an unknown key beside several":       {`{"run":["wr","rd"],"bogus":{"run":"rd"}}`, []string{`wr {}`, `rd {}`}, true},
+		"unknown item keys beside argument":   {`{"items":[{"run":"wr","argument":{"kept":true,"note":"in"},"note":"x"}],"bogus":1}`, []string{`wr {"kept":true,"note":"in"}`}, true},
+		"items repeating a target":            {`{"items":[{"run":"wr","argument":{"k":{"n":[1,"a"]}}},{"run":"rd","argument":{"q":"x"}},{"run":"wr","argument":{"k":{"n":[2]}}}]}`, []string{`wr {"k":{"n":[1,"a"]}}`, `rd {"q":"x"}`, `wr {"k":{"n":[2]}}`}, true},
+		"items mixing argument spellings":     {`{"items":[{"run":"wr","argument":{"a":1}},{"run":"rd","arguments":{"b":2}},{"run":"wr"}]}`, []string{`wr {"a":1}`, `rd {"b":2}`, `wr {}`}, true},
+		"items and runs in other spellings":   {`{"items":[{"run":"wr","argument":{"a":1}}],"runs":[{"run":"wr","arguments":{"a":1}}]}`, []string{`wr {"a":1}`}, true},
+		"items and runs differ in argument":   {`{"items":[{"run":"wr","argument":{"a":1}}],"runs":[{"run":"wr","argument":{"a":2}}]}`, nil, false},
+		"an item with argument and arguments": {`{"items":[{"run":"rd"},{"run":"wr","argument":{"a":1},"arguments":{"a":1}}]}`, nil, false},
+		"an item argument that is no object":  {`{"items":[{"run":"rd","argument":{}},{"run":"wr","argument":[{"a":1}]}]}`, nil, false},
+		"items and runs alike":                {`{"items":[{"run":"wr","arguments":{"a":1}},{"run":"rd"}],"runs":[{"run":"wr","arguments":{"a":1},"note":1},{"run":"rd"}]}`, []string{`wr {"a":1}`, `rd {}`}, true},
+		"items and runs differ":               {`{"items":[{"run":"rd"}],"runs":[{"run":"wr"}]}`, nil, false},
+		"items and runs differ in an input":   {`{"items":[{"run":"wr","arguments":{"a":1}}],"runs":[{"run":"wr","arguments":{"a":2}}]}`, nil, false},
+		"inputs of another length":            {`{"run":["rd","wr"],"argument":[{}]}`, nil, false},
+		"one object for several":              {`{"run":["rd","wr"],"argument":{}}`, nil, false},
+		"argument and arguments":              {`{"run":"wr","argument":{"a":1},"arguments":{"a":1}}`, nil, false},
+		"empty filter with run":               {`{"filter":[],"run":"wr"}`, nil, false},
+		"names with run":                      {`{"names":["wr"],"run":"wr"}`, nil, false},
+		"items with run":                      {`{"items":[{"run":"wr"}],"run":"wr"}`, nil, false},
+		"argument alone":                      {`{"argument":{"a":1}}`, nil, false},
+		"a blank name late in the list":       {`{"run":["wr",""]}`, nil, false},
+		"an input that is no object":          {`{"run":["wr","rd"],"argument":[{},1]}`, nil, false},
+		"a malformed item late in a batch":    {`{"items":[{"run":"wr"},{"arguments":{}}]}`, nil, false},
+		"filter":                              {`{"filter":["wr"]}`, nil, false},
+		"names":                               {`{"names":["wr"]}`, nil, false},
+		"list":                                {`{}`, nil, false},
+		"the old name key":                    {`{"name":"wr"}`, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDispatchFixture(t, 16, sessionfs.HooksSettings{})
@@ -212,16 +218,18 @@ func TestLoadToolJudgesExactlyWhatItRuns(t *testing.T) {
 func TestLoadToolRefusesAMalformedCallAsAWhole(t *testing.T) {
 	f := newDispatchFixture(t, 16, sessionfs.HooksSettings{})
 	for arguments, want := range map[string]string{
-		`{"items":[{"run":"rd"}],"runs":[{"run":"wr"}]}`: "items and runs list different tools",
-		`{"run":["rd","wr"],"argument":[{}]}`:            "one object per tool in run",
-		`{"run":"wr","argument":{},"arguments":{}}`:      "argument and arguments cannot be combined",
-		`{"filter":[],"run":"wr"}`:                       "filter cannot be combined",
-		`{"argument":{}}`:                                "only used with run",
-		`{"run":["wr",""]}`:                              "validation_failed",
-		`{"items":[{"run":"wr"},{"arguments":{}}]}`:      "validation_failed",
-		`{"run":"wr","argument":"x"}`:                    "validation_failed",
-		`{"filter":"wr"}`:                                "validation_failed",
-		`{"filter":["  "]}`:                              "non-blank patterns",
+		`{"items":[{"run":"rd"}],"runs":[{"run":"wr"}]}`:                     "items and runs list different tools",
+		`{"run":["rd","wr"],"argument":[{}]}`:                                "one object per tool in run",
+		`{"run":"wr","argument":{},"arguments":{}}`:                          "argument and arguments cannot be combined",
+		`{"filter":[],"run":"wr"}`:                                           "filter cannot be combined",
+		`{"argument":{}}`:                                                    "only used with run",
+		`{"run":["wr",""]}`:                                                  "validation_failed",
+		`{"items":[{"run":"wr"},{"arguments":{}}]}`:                          "validation_failed",
+		`{"items":[{"run":"rd"},{"run":"wr","argument":{},"arguments":{}}]}`: "not both argument and arguments",
+		`{"items":[{"run":"rd"},{"run":"wr","argument":null}]}`:              "validation_failed",
+		`{"run":"wr","argument":"x"}`:                                        "validation_failed",
+		`{"filter":"wr"}`:                                                    "validation_failed",
+		`{"filter":["  "]}`:                                                  "non-blank patterns",
 	} {
 		_, output := callEnvelope(t, f.catalog, "load_tool", arguments, tools.ExecutionContext{})
 		if text := outputText(t, output); !strings.Contains(text, want) {
@@ -275,10 +283,11 @@ func TestLoadToolSeveralTargetsAreBoundedByLazyLoadMax(t *testing.T) {
 // holds for a single run and for each item of a batch.
 func TestLoadToolKeepsItsIgnoredKeysFromTheTargets(t *testing.T) {
 	for name, arguments := range map[string]string{
-		"single":       `{"run":"strict","argument":{"x":1,"y":2},"bogus":1}`,
-		"single list":  `{"run":["strict"],"argument":[{"x":1,"y":2}],"bogus":1}`,
-		"several":      `{"run":["strict","rd"],"argument":[{"x":1,"y":2},{}],"bogus":1}`,
-		"an old batch": `{"items":[{"run":"strict","arguments":{"x":1,"y":2},"note":1},{"run":"rd"}],"bogus":1}`,
+		"single":              `{"run":"strict","argument":{"x":1,"y":2},"bogus":1}`,
+		"single list":         `{"run":["strict"],"argument":[{"x":1,"y":2}],"bogus":1}`,
+		"several":             `{"run":["strict","rd"],"argument":[{"x":1,"y":2},{}],"bogus":1}`,
+		"an old batch":        `{"items":[{"run":"strict","arguments":{"x":1,"y":2},"note":1},{"run":"rd"}],"bogus":1}`,
+		"items with argument": `{"items":[{"run":"strict","argument":{"x":1,"y":2},"note":1},{"run":"rd","argument":{}}],"bogus":1}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDispatchFixture(t, 16, sessionfs.HooksSettings{})
@@ -325,11 +334,16 @@ func TestLoadToolSeveralTargetsFireTheTargetsHooks(t *testing.T) {
 	if got := countLines(t, loadMarker); got != 0 {
 		t.Errorf("load_tool hooks fired %d times for delegated runs, want 0", got)
 	}
-	if got := countLines(t, rdMarker); got != 3 {
+	callEnvelope(t, f.catalog, "load_tool", `{"items":[{"run":"rd","argument":{"a":1}}]}`, tools.ExecutionContext{})
+	if got := countLines(t, rdMarker); got != 4 {
 		t.Errorf("rd hooks fired %d times, want once per run", got)
 	}
 	callEnvelope(t, f.catalog, "load_tool", `{"run":["rd","rd"],"argument":[{}]}`, tools.ExecutionContext{})
-	if got := countLines(t, loadMarker); got != 1 {
-		t.Errorf("load_tool hooks fired %d times for a refused call, want its own pre_tool once", got)
+	callEnvelope(t, f.catalog, "load_tool", `{"items":[{"run":"rd","argument":{},"arguments":{}}]}`, tools.ExecutionContext{})
+	if got := countLines(t, loadMarker); got != 2 {
+		t.Errorf("load_tool hooks fired %d times for two refused calls, want its own pre_tool once each", got)
+	}
+	if got := countLines(t, rdMarker); got != 4 {
+		t.Errorf("rd hooks fired %d times in all, want none for the refused calls", got)
 	}
 }

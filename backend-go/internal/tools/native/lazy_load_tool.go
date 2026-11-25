@@ -50,10 +50,11 @@ var loadToolInputSchema = json.RawMessage(`{
 // loadToolRuntimeSchema is the schema the catalog checks a load_tool call against before it runs.
 // It is not the definition the model sees (loadToolInputSchema): it also takes every form the
 // backend still runs, a run that is one name, an argument that is one object, arguments, names and
-// the old items and runs batch, so that validation never strips a key the call parser reads (two
-// batches or two inputs that conflict are refused by the parser, not hidden). The input objects of
-// a run are free-form: the target checks them. Which keys may go together is the parser's rule
-// (parseLoadToolCall), the same for the judgments and for execution.
+// the items and runs batch, whose items take their input under argument or arguments, so that
+// validation never strips a key the call parser reads (two batches or two inputs that conflict are
+// refused by the parser, not hidden). The input objects of a run are free-form: the target checks
+// them. Which keys may go together is the parser's rule (parseLoadToolCall), the same for the
+// judgments and for execution.
 var loadToolRuntimeSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
@@ -72,7 +73,7 @@ var loadToolRuntimeSchema = json.RawMessage(`{
       "minItems":1,
       "items":{
         "type":"object",
-        "properties":{"run":{"type":"string","minLength":1},"arguments":{"type":"object"}},
+        "properties":{"run":{"type":"string","minLength":1},"argument":{"type":"object"},"arguments":{"type":"object"}},
         "required":["run"],
         "additionalProperties":false
       }

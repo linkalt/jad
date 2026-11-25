@@ -187,10 +187,11 @@ func parseLoadToolRun(run, inputs any, hasInputs bool) loadToolCall {
 	return loadToolCall{mode: mode, targets: parsed}
 }
 
-// parseLoadToolBatch reads an old batch: items, or runs, its older name. Each item is an object with
-// run (a tool name) and optionally arguments (an object); its other keys are ignored. Sent under
-// both names, the batch runs once when both hold the same targets and inputs, and is refused
-// otherwise. An old batch is a batch even with one item.
+// parseLoadToolBatch reads a batch: items, or runs, its older name. Each item is an object with
+// run (a tool name) and optionally its input, one object under argument or arguments (the older
+// name), never both; its other keys are ignored. Sent under both names, the batch runs once when
+// both hold the same targets and inputs, and is refused otherwise. A batch is a batch even with one
+// item.
 func parseLoadToolBatch(items any, hasItems bool, runs any, hasRuns bool) loadToolCall {
 	var targets []tools.DelegateTarget
 	if hasItems {
@@ -213,7 +214,7 @@ func parseLoadToolBatch(items any, hasItems bool, runs any, hasRuns bool) loadTo
 	return loadToolCall{mode: loadToolBatch, targets: targets}
 }
 
-const loadToolItemsReason = "items must be a non-empty list of objects with run (a tool name) and optionally arguments (an object)"
+const loadToolItemsReason = "items must be a non-empty list of objects with run (a tool name) and optionally argument (an object), not both argument and arguments"
 
 func parseLoadToolItems(value any) ([]tools.DelegateTarget, bool) {
 	list, isList := value.([]any)
@@ -230,9 +231,17 @@ func parseLoadToolItems(value any) ([]tools.DelegateTarget, bool) {
 		if target == "" {
 			return nil, false
 		}
+		argument, hasArgument := item["argument"]
+		legacyArguments, hasLegacyArguments := item["arguments"]
+		if hasArgument && hasLegacyArguments {
+			return nil, false
+		}
+		if hasLegacyArguments {
+			argument, hasArgument = legacyArguments, true
+		}
 		targetArguments := map[string]any{}
-		if value, has := item["arguments"]; has {
-			object, isObject := value.(map[string]any)
+		if hasArgument {
+			object, isObject := argument.(map[string]any)
 			if !isObject {
 				return nil, false
 			}

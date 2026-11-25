@@ -272,6 +272,8 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 		"an item without run":     `{"items":[{"arguments":{}}]}`,
 		"runs not an array":       `{"runs":{"run":"read"}}`,
 		"empty items":             `{"items":[]}`,
+		"item argument a list":    `{"items":[{"run":"read","argument":[{}]}]}`,
+		"item argument null":      `{"runs":[{"run":"read"},{"run":"read","argument":null}]}`,
 	} {
 		issues, err := tool.Validator.Validate([]byte(arguments))
 		if err != nil {
@@ -282,20 +284,22 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 		}
 	}
 	for name, arguments := range map[string]string{
-		"list":                   `{}`,
-		"describe":               `{"names":["read"]}`,
-		"filter":                 `{"filter":["re*"]}`,
-		"empty filter":           `{"filter":[]}`,
-		"run":                    `{"run":"read"}`,
-		"run with arguments":     `{"run":"read","arguments":{"path":"a"}}`,
-		"run list":               `{"run":["read","read"],"argument":[{"path":"a"},{}]}`,
-		"one argument object":    `{"run":"read","argument":{"path":"a","extra":{"deep":1}}}`,
-		"arguments list":         `{"run":["read"],"arguments":[{}]}`,
-		"items":                  `{"items":[{"run":"read","arguments":{"path":"a"}}]}`,
-		"runs":                   `{"runs":[{"run":"read"}]}`,
-		"items and runs":         `{"items":[{"run":"read"}],"runs":[{"run":"other"}]}`,
-		"argument and arguments": `{"run":"read","argument":{},"arguments":{}}`,
-		"filter with run":        `{"filter":[],"run":"read"}`,
+		"list":                        `{}`,
+		"describe":                    `{"names":["read"]}`,
+		"filter":                      `{"filter":["re*"]}`,
+		"empty filter":                `{"filter":[]}`,
+		"run":                         `{"run":"read"}`,
+		"run with arguments":          `{"run":"read","arguments":{"path":"a"}}`,
+		"run list":                    `{"run":["read","read"],"argument":[{"path":"a"},{}]}`,
+		"one argument object":         `{"run":"read","argument":{"path":"a","extra":{"deep":1}}}`,
+		"arguments list":              `{"run":["read"],"arguments":[{}]}`,
+		"items":                       `{"items":[{"run":"read","arguments":{"path":"a"}}]}`,
+		"runs":                        `{"runs":[{"run":"read"}]}`,
+		"items with argument":         `{"items":[{"run":"read","argument":{"path":"a","extra":{"deep":1}}},{"run":"read","arguments":{}}]}`,
+		"item argument and arguments": `{"runs":[{"run":"read","argument":{},"arguments":{}}]}`,
+		"items and runs":              `{"items":[{"run":"read"}],"runs":[{"run":"other"}]}`,
+		"argument and arguments":      `{"run":"read","argument":{},"arguments":{}}`,
+		"filter with run":             `{"filter":[],"run":"read"}`,
 	} {
 		if issues, _ := tool.Validator.Validate([]byte(arguments)); len(issues) != 0 {
 			t.Errorf("%s: %s was refused by the runtime validator: %v", name, arguments, issues)
