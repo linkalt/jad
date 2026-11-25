@@ -49,8 +49,9 @@ type remoteRead struct {
 // the workspace, so the session is always bare and always written. A path: is never read on a
 // remote.
 var remotePathForms = map[string]string{
-	"transcript":  "remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id>",
-	"transcripts": "remote:<binding>/<session>/<category>/<name> or remote:<binding>/<session>",
+	"transcript":         "remote:<binding>/<session>/<category>/<name> or remote:<binding>/subagent:<session>/<category>/<name>/<run id>",
+	"transcripts":        "remote:<binding>/<session>/<category>/<name> or remote:<binding>/<session>",
+	"profile_transcript": "remote:<binding>/<session>/<category>/<name>",
 }
 
 // selector turns "remote:<name>/<rest>" into the remote's own path (the wire path), after the
@@ -385,17 +386,19 @@ func parseV1RemoteOutput(raw string) parsedV1Remote {
 
 func remoteV2ErrorStatus(code string) tools.Status {
 	switch code {
-	case "no_transcript", "no_such_turns", "no_such_step", "no_such_run", "no_such_profile", "no_transcript_yet", "no_such_session", "not_found":
+	case "no_transcript", "no_matching_parts", "no_such_part", "no_such_turns", "no_such_step", "no_such_run", "no_such_profile", "no_transcript_yet", "no_such_session", "not_found":
 		return tools.StatusNotFound
 	case "transcript_children_denied", "transcripts_children_denied", "transcript_path_disabled",
 		"transcript_subagent_denied", "transcript_session_denied", "transcripts_session_denied",
 		"transcript_profile_denied", "transcripts_profile_denied", "reasoning_denied",
 		"path_denied", "path_forbidden", "path_outside_workspace", "path_outside_agent_paths", "symlink_outside_workspace",
-		"remote_not_allowed", "remote_disabled", "remote_forbidden", "remote_unauthorized", "forbidden":
+		"remote_not_allowed", "remote_disabled", "remote_forbidden", "remote_unauthorized", "forbidden",
+		"profile_transcript_children_denied", "transcript_file_disabled", "profile_denied":
 		return tools.StatusForbidden
 	case "remote_unavailable_in_exec", "conflicting_selectors", "invalid_step", "invalid_tool_pattern",
 		"invalid_cursor", "invalid_turns", "invalid_input", "invalid_path", "not_a_transcript",
-		"profiles_moved", "too_many", "bad_remote_reference", "unknown_remote", "validation_failed":
+		"profiles_moved", "too_many", "bad_remote_reference", "unknown_remote", "validation_failed",
+		"invalid_source", "invalid_profile", "invalid_part", "invalid_turn_part", "invalid_get_part", "too_many_parts":
 		return tools.StatusInvalidInput
 	default:
 		return tools.StatusError
