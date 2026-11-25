@@ -75,6 +75,16 @@ func TestProfileInfoTargetRefusesWhatItCannotBind(t *testing.T) {
 			t.Errorf("owner %q: %v, want no caller", owner, err)
 		}
 	}
+	// A named target that the caller would reach does not make a key usable whose session does
+	// not exist or whose profile is no <category>/<name>: it is no caller, and the target is not
+	// looked up.
+	for _, owner := range []string{"a:s1\x00base", "a:s1\x00dev/base/x", "a:s1\x00s1/dev/base", "a:s1\x00a/s1/dev/base", "a:s1\x00local:dev/base", "a:ghost\x00dev/base", "b:ghost\x00dev/base"} {
+		for _, address := range []string{"dev/base", "s1/dev/base", "local:b/s1/dev/base", "b/s1/review/reviewer"} {
+			if _, err := m.profileInfoTarget(owner, address); !errors.Is(err, errProfileInfoNoCaller) {
+				t.Errorf("owner %q, address %q: %v, want no caller", owner, address, err)
+			}
+		}
+	}
 	for _, address := range []string{"local:a/s1", "local:a", "remote:peer/s1/dev/base", "self", "dev", "dev/base/x/y/z", "a:s1/dev/base", "profile:dev/base", " dev/base", "local:a/s1/dev"} {
 		if _, err := m.profileInfoTarget(ownerA, address); !errors.Is(err, sessionfs.ErrInvalidMessageRef) {
 			t.Errorf("address %q: %v, want an invalid address", address, err)
@@ -125,7 +135,17 @@ func TestProfileInfoTargetBindsABareCallerOfOneRoot(t *testing.T) {
 		if !target.Own || target.Location.Root.ID != workspace || target.Location.SessionID != "session-1" || target.Config.Profile != "dev/coder" || target.Config.ProfileStateDir != profileState(fixture) {
 			t.Errorf("%q: bound to %+v (own %v)", address, target.Location, target.Own)
 		}
-	} // The remote API's reader is no local caller, even where its key resolves as a bare session.
+	}
+	// A bare or qualified key of one root resolves without its session being looked at: a
+	// session that does not exist is still no caller, whatever it names.
+	for _, owner := range []string{"ghost\x00dev/coder", workspace + ":ghost\x00dev/coder", "session-1\x00coder", workspace + ":session-1\x00session-1/dev/coder"} {
+		for _, address := range []string{"", "dev/coder", "session-1/dev/coder", "local:" + workspace + "/session-1/dev/coder"} {
+			if _, err := m.profileInfoTarget(owner, address); !errors.Is(err, errProfileInfoNoCaller) {
+				t.Errorf("owner %q, address %q: %v, want no caller", owner, address, err)
+			}
+		}
+	}
+	// The remote API's reader is no local caller, even where its key resolves as a bare session.
 	if _, err := m.profileInfoTarget(remoteTranscriptCaller, "session-1/dev/coder"); !errors.Is(err, errProfileInfoNoCaller) {
 		t.Errorf("the remote reader: %v, want no caller", err)
 	}

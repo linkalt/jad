@@ -9,7 +9,8 @@ import (
 )
 
 // errProfileInfoNoCaller is an inspection whose owner key names no local top-level caller: no
-// session or profile, or the remote API's reader. Nothing of any target is looked up for it.
+// session or profile, the remote API's reader, a session that does not exist or a profile that is
+// no <category>/<name>. Nothing of any target is looked up for it.
 var errProfileInfoNoCaller = errors.New("profile_info needs the calling profile's session and profile")
 
 // profileInfoTarget is the one local profile a profile_info inspection is bound to: the session it
@@ -22,50 +23,56 @@ type profileInfoTarget struct {
 }
 
 // profileInfoTarget binds a profile_info inspection to one local profile. ownerKey is the calling
-// run's session key, the only source of the caller; address is the trimmed local profile address
-// (sessionfs.ParseMessageRef, resolved against the caller's workspace and session), and empty
-// names the caller's own profile. A remote address is routed before this and is refused here like
-// any other address that is not a local profile. The target's access (checkTargetAccess) is judged
-// before its settings are loaded, and a load error of a profile the session does not offer, or of
-// another profile, is answered as the shared reads answer it. No transcript is read or opened.
+// run's session key, the only source of the caller: its session must exist and its profile be
+// exactly a <category>/<name>, whatever the address, before any target is looked up. address is
+// the trimmed local profile address (sessionfs.ParseMessageRef, resolved against the caller's
+// workspace and session), and empty names the caller's own profile. A remote address is routed
+// before this and is refused here like any other address that is not a local profile. The
+// target's access is judged before its settings are loaded, and a load error of a profile the
+// session does not offer, or of another profile, is answered as the shared reads answer it. No
+// transcript is read or opened.
 func (m profileMessenger) profileInfoTarget(ownerKey, address string) (profileInfoTarget, error) {
 	callerSession, callerProfile, found := strings.Cut(ownerKey, "\x00")
 	if !found || ownerKey == remoteTranscriptCaller || callerSession == "" || callerProfile == "" {
 		return profileInfoTarget{}, errProfileInfoNoCaller
 	}
-	from, err := sessionfs.Resolve(m.resolver.roots, callerSession)
+	// The caller's own session file, not only a reference that resolves (one root, or a
+	// qualified key, resolves without looking at the session).
+	from, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, callerSession)
 	if err != nil {
 		return profileInfoTarget{}, errProfileInfoNoCaller
 	}
 	caller := sessionfs.MessageCaller{Workspace: from.Root.ID, Session: from.SessionID, Profile: callerProfile}
-	if address == "" {
-		// The caller's own profile, by its <category>/<name> in its own workspace and session; a
-		// key whose profile is no such ID names no caller.
-		ref, err := sessionfs.ParseMessageRef(callerProfile, caller)
-		if err != nil || ref.Profile != callerProfile {
-			return profileInfoTarget{}, errProfileInfoNoCaller
+	// The caller's own profile, read as an address in its own workspace and session: a profile
+	// that is no <category>/<name> of its own (no ID, or one with a session) names no caller.
+	callerRef, err := sessionfs.ParseMessageRef(callerProfile, caller)
+	if err != nil || callerRef.Profile != callerProfile {
+		return profileInfoTarget{}, errProfileInfoNoCaller
+	}
+	ref := callerRef
+	if address != "" {
+		if ref, err = sessionfs.ParseMessageRef(address, caller); err != nil {
+			return profileInfoTarget{}, sessionfs.ErrInvalidMessageRef
 		}
-		return m.bindProfileInfoTarget(ownerKey, callerSession, caller, ref)
 	}
-	ref, err := sessionfs.ParseMessageRef(address, caller)
-	if err != nil {
-		return profileInfoTarget{}, sessionfs.ErrInvalidMessageRef
-	}
-	return m.bindProfileInfoTarget(ownerKey, callerSession, caller, ref)
+	return m.bindProfileInfoTarget(from, caller, ref)
 }
 
-// bindProfileInfoTarget is profileInfoTarget for the parsed ref: the session it names is resolved
-// as the caller sees it, its access judged, then its settings loaded.
-func (m profileMessenger) bindProfileInfoTarget(ownerKey, callerSession string, caller sessionfs.MessageCaller, ref sessionfs.MessageRef) (profileInfoTarget, error) {
-	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.roots, callerSession, ref.Reference(caller))
+// bindProfileInfoTarget is profileInfoTarget for the parsed ref and the caller resolved at from:
+// the session ref names is resolved as the caller sees it, its access judged, then its settings
+// loaded.
+func (m profileMessenger) bindProfileInfoTarget(from sessionfs.Location, caller sessionfs.MessageCaller, ref sessionfs.MessageRef) (profileInfoTarget, error) {
+	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.roots, from.Reference, ref.Reference(caller))
 	if err != nil {
 		return profileInfoTarget{}, mapSessionError(err)
 	}
 	if !location.UsesLayout() {
 		return profileInfoTarget{}, native.ErrProfileUnknown
 	}
+	// The caller already resolved, so it is judged as resolved, not looked up again by its key.
+	access := accessCaller{workspace: caller.Workspace, session: caller.Session, profile: caller.Profile}
 	own := location.Root.ID == caller.Workspace && location.SessionID == caller.Session && ref.Profile == caller.Profile
-	offered, err := m.checkTargetAccess(ownerKey, location, ref.Profile, accessActionRead)
+	offered, err := targetAccessRefusal(access.boundaryTo(location, ref.Profile), location, ref.Profile, accessActionRead)
 	if err != nil {
 		return profileInfoTarget{}, err
 	}
