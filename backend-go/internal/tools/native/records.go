@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -108,8 +109,9 @@ func recordsInvalidInput(callID, code, msg string) tools.Result {
 func executeNativeRecords(args map[string]any, execution tools.ExecutionContext, toolContext recordsToolContext) (tools.Result, error) {
 	callID := execution.CallID
 	// The catalog strips unknown keys, so the removed query argument is looked for in the
-	// call's own top-level keys, before anything is read or written.
-	if recordsQueryPresent(args, execution.RawArguments) {
+	// call's own top-level keys, before anything is read or written. A call left with no
+	// argument at all is the initial overview, which no ignored key may prevent.
+	if len(args) > 0 && recordsQueryPresent(args, execution.RawArguments) {
 		return recordsInvalidInput(callID, "invalid_query", "query was removed; use filter, an array of patterns"), nil
 	}
 	actionValue, hasAction := args["action"]
@@ -142,7 +144,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 			// The overview continues in its own scope: the cursor alone, with no action.
 			next = map[string]any{"cursor": result.NextCursor}
 		}
-		return renderRecordsListResult(callID, result, next)
+		return renderRecordsListResult(callID, result, next, recordsTotalsHead(result.Totals, result.Items, settings.MaxListBytes))
 	}
 	switch recordsOperation(operation) {
 	case recordsCreate:
@@ -237,7 +239,7 @@ func executeNativeRecords(args map[string]any, execution tools.ExecutionContext,
 				next["limit"] = requestedLimit
 			}
 		}
-		return renderRecordsListResult(callID, result, next)
+		return renderRecordsListResult(callID, result, next, nil)
 	default:
 		return recordsInvalidInput(callID, "invalid_operation", "Records require a valid action and a type"), nil
 	}
@@ -265,13 +267,15 @@ func recordsArgumentData(raw json.RawMessage, fallback map[string]any) *recordsJ
 	return recordsValueFromGo(fallback)
 }
 
-// renderRecordsListResult renders a page of records as head (next, warn) and one row per
-// record. next is the continuation the caller sends back as it is, nil on the last page.
-func renderRecordsListResult(callID string, result RecordsListResult, next map[string]any) (tools.Result, error) {
+// renderRecordsListResult renders a page of records as head (next, totals, warn) and one row
+// per record. next is the continuation the caller sends back as it is, nil on the last page;
+// totals is the head of recordsTotalsHead, nil on every page but the initial overview.
+func renderRecordsListResult(callID string, result RecordsListResult, next map[string]any, totals []tools.Information) (tools.Result, error) {
 	var head []tools.Information
 	if next != nil {
 		head = append(head, tools.Information{Key: "next", Value: next})
 	}
+	head = append(head, totals...)
 	if len(result.Warnings) > 0 {
 		head = append(head, tools.Information{Key: "warn", Value: result.Warnings})
 	}
@@ -304,6 +308,38 @@ func renderRecordsListResult(callID string, result RecordsListResult, next map[s
 type recordsIgnoredValue struct{}
 
 func (*recordsIgnoredValue) UnmarshalJSON([]byte) error { return nil }
+
+// recordsTotalsHead returns the head fields of the per-type record counts: totals holds every
+// count when its compact JSON fits maxBytes. Otherwise it holds the counts of the types the
+// page shows, and totals_omitted the number of other types left out (not records, and not
+// zero). Type names are safe, so the size is summed without encoding. No counts, no fields.
+func recordsTotalsHead(totals map[string]int64, items []RecordsItem, maxBytes int64) []tools.Information {
+	if len(totals) == 0 {
+		return nil
+	}
+	size := int64(1) // the opening brace; each entry adds its separator or the closing brace
+	for recordType, count := range totals {
+		size += int64(len(recordType)+len(`"":,`)) + int64(len(strconv.FormatInt(count, 10)))
+	}
+	if size <= maxBytes {
+		return []tools.Information{{Key: "totals", Value: totals}}
+	}
+	shown := make(map[string]int64)
+	for _, item := range items {
+		recordType, _, _ := strings.Cut(item.Ref, "/")
+		if count, exists := totals[recordType]; exists {
+			shown[recordType] = count
+		}
+	}
+	head := make([]tools.Information, 0, 2)
+	if len(shown) > 0 {
+		head = append(head, tools.Information{Key: "totals", Value: shown})
+	}
+	if omitted := len(totals) - len(shown); omitted > 0 {
+		head = append(head, tools.Information{Key: "totals_omitted", Value: omitted})
+	}
+	return head
+}
 
 // recordsQueryPresent reports whether the call names the removed top-level query argument,
 // even with a null value. It looks at the decoded arguments (a direct call) and at the top

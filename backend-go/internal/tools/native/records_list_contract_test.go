@@ -3,12 +3,16 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
 
@@ -440,7 +444,7 @@ func TestRecordsRemovedSearchAndQueryAreRefused(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
-		`{"query":"needle"}`, `{"query":null}`, `{"query":""}`, `{"type":"note","query":"x"}`,
+		`{"type":"note","query":"x"}`, `{"cursor":"m_x","query":null}`,
 		`{"action":"list","type":"note","query":["x"]}`, `{"action":"list","type":"note","filter":["needle"],"query":"needle"}`,
 		`{"action":"create","type":"note","data":{"title":"never written"},"query":"x"}`,
 		`{"action":"create","type":"note","data":{"title":"never written"},"query":null}`,
@@ -553,5 +557,190 @@ func TestRecordsOmittedAndInvalidActionOrType(t *testing.T) {
 	}
 	if after := count(); after != before {
 		t.Fatalf("a refused call wrote: %d records, want %d", after, before)
+	}
+}
+
+// recordsTotalsTool builds a records tool over a fresh store whose settings tune can adjust.
+func recordsTotalsTool(t *testing.T, tune func(*sessionfs.NativeRecordsSettings)) (tools.Tool, *RecordsStore, sessionfs.NativeRecordsSettings) {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "records")
+	store := NewRecordsStore(root)
+	store.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+	settings := recordsTestSettings(root)
+	settings.MaxRecordsPerType, settings.MaxTotalRecords, settings.ListLimit, settings.MaxListLimit = 10, 30, 20, 20
+	tune(&settings)
+	tool, err := NewRecordsTool(settings, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tool, store, settings
+}
+
+// The initial overview shows the same capped sample and, in its head, how many records each
+// type really has: ten bug reports under a cap of three are three rows and a total of 10.
+func TestRecordsOverviewTotalsCountEveryRecordOfTheType(t *testing.T) {
+	tool, _, _ := recordsTotalsTool(t, func(*sessionfs.NativeRecordsSettings) {})
+	var refs []string
+	for index := 0; index < 10; index++ {
+		refs = append(refs, recordsTestCreate(t, tool, "bug_report", map[string]any{"n": index}))
+	}
+	out, meta := callRecordsCatalogRaw(t, tool, `{}`)
+	if meta == nil || !meta.OK {
+		t.Fatalf("{}: out=%s meta=%+v", out, meta)
+	}
+	headLine, body, _ := strings.Cut(out, "\n")
+	if headLine != `{"totals":{"bug_report":10}}` {
+		t.Fatalf("overview head = %s, want only the total of 10", headLine)
+	}
+	if got, want := recordsTestRefs(body), []string{refs[9], refs[8], refs[7]}; !slices.Equal(got, want) {
+		t.Fatalf("overview rows = %v, want the three newest %v", got, want)
+	}
+}
+
+// Every permitted type is counted, a permitted type with no record is zero, and a type the
+// policy does not permit is neither counted nor named. Only the initial call reports them.
+func TestRecordsOverviewTotalsArePermittedAndInitialOnly(t *testing.T) {
+	tool, store, settings := recordsTotalsTool(t, func(settings *sessionfs.NativeRecordsSettings) {
+		settings.AllowedTypes = []string{"note", "plan", "absent"}
+		settings.DefaultListPerType, settings.ListLimit = 1, 1
+	})
+	for index := 0; index < 4; index++ {
+		recordsTestCreate(t, tool, "note", map[string]any{"n": index})
+	}
+	planRef := recordsTestCreate(t, tool, "plan", map[string]any{"n": 0})
+	recordsTestCreate(t, tool, "plan", map[string]any{"n": 1})
+	if out, meta := callRecordsCatalog(t, tool, map[string]any{"action": "delete", "ref": planRef}); meta == nil || !meta.OK {
+		t.Fatalf("delete: out=%s meta=%+v", out, meta)
+	}
+	outside := settings
+	outside.AllowedTypes = nil
+	if _, err := store.Create("secret", map[string]any{"n": 0}, outside); err != nil {
+		t.Fatal(err)
+	}
+
+	out, meta := callRecordsCatalogRaw(t, tool, `{}`)
+	if meta == nil || !meta.OK || strings.Contains(out, "secret") {
+		t.Fatalf("{}: out=%s meta=%+v", out, meta)
+	}
+	head, _ := parseRecordsV2Output(t, out)
+	totals, _ := json.Marshal(head["totals"])
+	if string(totals) != `{"absent":0,"note":4,"plan":1}` {
+		t.Fatalf("totals = %s, want absent 0, note 4, plan 1\n%s", totals, out)
+	}
+	if _, omitted := head["totals_omitted"]; omitted {
+		t.Fatalf("a fitting map omitted counts: %s", out)
+	}
+	next, _ := head["next"].(map[string]any)
+	if len(next) != 1 {
+		t.Fatalf("initial overview next = %v, want only its cursor", head["next"])
+	}
+	// A resumed page and a typed list keep their heads: no totals.
+	for _, args := range []map[string]any{next, {"action": "list", "type": "note"}} {
+		out, meta := callRecordsCatalog(t, tool, args)
+		if meta == nil || !meta.OK || strings.Contains(out, "totals") {
+			t.Fatalf("%v: out=%s meta=%+v, want no totals", args, out, meta)
+		}
+	}
+	// A permitted type whose directory is empty is zero, never omitted.
+	empty, emptyStore, _ := recordsTotalsTool(t, func(*sessionfs.NativeRecordsSettings) {})
+	if err := os.MkdirAll(filepath.Join(emptyStore.root, "plan"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := callRecordsCatalogRaw(t, empty, `{}`); out != "{\"totals\":{\"plan\":0}}\n" {
+		t.Fatalf("empty directory overview = %q, want plan 0", out)
+	}
+}
+
+// Unknown keys, the removed query included, never prevent the initial overview: a call left
+// with no argument gets the same rows and totals and names what it ignored. A call that keeps
+// an argument is still refused.
+func TestRecordsOverviewIgnoresUnknownOnlyArguments(t *testing.T) {
+	tool, store, settings := recordsTotalsTool(t, func(*sessionfs.NativeRecordsSettings) {})
+	recordsTestCreate(t, tool, "note", map[string]any{"title": "needle"})
+	plain, meta := callRecordsCatalogRaw(t, tool, `{}`)
+	if meta == nil || !meta.OK {
+		t.Fatalf("{}: out=%s meta=%+v", plain, meta)
+	}
+	plainHead, plainBody := parseRecordsV2Output(t, plain)
+	for raw, ignored := range map[string]string{
+		`{"query":"needle"}`: `["query"]`, `{"query":null}`: `["query"]`, `{"query":""}`: `["query"]`,
+		`{"bogus":1}`: `["bogus"]`, `{"query":["x"],"bogus":{}}`: `["bogus","query"]`,
+	} {
+		out, meta := callRecordsCatalogRaw(t, tool, raw)
+		if meta == nil || !meta.OK {
+			t.Errorf("%s: out=%s meta=%+v, want the overview", raw, out, meta)
+			continue
+		}
+		head, body := parseRecordsV2Output(t, out)
+		got, _ := json.Marshal(head["ignored"])
+		if body != plainBody || !reflect.DeepEqual(head["totals"], plainHead["totals"]) || string(got) != ignored {
+			t.Errorf("%s: out=%s, want the {} overview %s ignoring %s", raw, out, plain, ignored)
+		}
+	}
+	before, err := store.List("note", nil, 100, "newest", nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"cursor":"m_x","query":"x"}`, `{"type":"note","query":"x"}`, `{"action":"list","type":"note","query":"x"}`,
+		`{"action":"create","type":"note","data":{"title":"never written"},"query":"x"}`,
+	} {
+		if out, meta := callRecordsCatalogRaw(t, tool, raw); meta == nil || meta.OK || meta.Code != "invalid_query" {
+			t.Errorf("%s: out=%s meta=%+v, want invalid_query", raw, out, meta)
+		}
+	}
+	// A direct call that still holds query is refused as before.
+	if res, err := tool.ExecuteResult(context.Background(), map[string]any{"query": "x"}, tools.ExecutionContext{}); err != nil || res.Meta.Code != "invalid_query" {
+		t.Errorf("direct query: res=%+v err=%v", res, err)
+	}
+	if after, err := store.List("note", nil, 100, "newest", nil, settings); err != nil || len(after.Items) != len(before.Items) {
+		t.Fatalf("a refused call wrote: %v %v", after.Items, err)
+	}
+}
+
+// When the whole map would not fit the list byte budget, the head keeps the exact count of
+// every type the page shows and says how many other types were left out, never cutting rows.
+func TestRecordsOverviewTotalsOverTheByteBudget(t *testing.T) {
+	var many []string
+	for index := 0; index < 10; index++ {
+		many = append(many, fmt.Sprintf("t%02d_%s", index, strings.Repeat("x", 56)))
+	}
+	allowed := append([]string{"note"}, many...)
+	full := map[string]int64{"note": 1}
+	for _, name := range many {
+		full[name] = 0
+	}
+	fullJSON, err := json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		maxBytes int64
+		records  bool
+		want     string
+	}{
+		{"fits exactly", int64(len(fullJSON)), true, `{"totals":` + string(fullJSON) + `}`},
+		{"one byte over", int64(len(fullJSON)) - 1, true, `{"totals":{"note":1},"totals_omitted":10}`},
+		{"no row shown", int64(len(fullJSON)) - 1, false, `{"totals_omitted":11}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, _, _ := recordsTotalsTool(t, func(settings *sessionfs.NativeRecordsSettings) {
+				settings.AllowedTypes = allowed
+				settings.MaxListBytes = tc.maxBytes
+			})
+			var refs []string
+			if tc.records {
+				refs = append(refs, recordsTestCreate(t, tool, "note", map[string]any{"n": 1}))
+			}
+			out, meta := callRecordsCatalogRaw(t, tool, `{}`)
+			if meta == nil || !meta.OK {
+				t.Fatalf("{}: out=%s meta=%+v", out, meta)
+			}
+			headLine, body, _ := strings.Cut(out, "\n")
+			if headLine != tc.want || !slices.Equal(recordsTestRefs(body), refs) {
+				t.Fatalf("head = %s rows = %v, want %s and %v", headLine, recordsTestRefs(body), tc.want, refs)
+			}
+		})
 	}
 }

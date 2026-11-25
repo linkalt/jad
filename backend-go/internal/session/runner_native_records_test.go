@@ -352,6 +352,11 @@ func TestRunnerNativeRecordsPersistsBoundedDefaultFilterContinuationAndRefusal(t
 		t.Fatalf("default call arguments = %s", arguments)
 	}
 	wantPage("call-default", rows, 5, 2)
+	// Only the initial overview also counts every record of each type, beyond the cap of two.
+	if totals := string(head["totals"]); totals != `{"idea":2,"note":3,"task":3}` {
+		t.Fatalf("call-default totals = %s, want idea 2, note 3, task 3", totals)
+	}
+	delete(head, "totals")
 	wantNext("call-default", head, true, nil)
 
 	firstNext := head["next"]
