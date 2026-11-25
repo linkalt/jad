@@ -456,7 +456,10 @@ range 1024 to 4194304, the only setting) fails with `too_large` and its sizes, n
 
 *Read-only.* `profile_info` is plan-mode safe and, superseding T-021 **for this tool**, no longer
 updates a usage cache, repairs a log or opens a recovering store: it may consume validated cached
-or baseline usage and changes no file. `profile_action` and `profile_edit` are unchanged.
+or baseline usage, so inspecting the target changes none of its files (transcript, staging or
+recovery state, usage cache). The runtime still records the call and its result in the calling
+session's own transcript as for any tool call; that is not part of the inspection.
+`profile_action` and `profile_edit` are unchanged.
 
 *Migration.* Replace a copied `extension.profile_info` manifest with `sample/tools/extension/profile_info.json`
 of this version: its input schema must equal the tool's, so an older copy fails the load and names
