@@ -281,6 +281,11 @@ func TestLoadToolSeesOnlyWhatTheExecutingCatalogHolds(t *testing.T) {
 	} {
 		_, list := callEnvelope(t, tc.catalog, "load_tool", `{}`, tools.ExecutionContext{})
 		_, describe := callEnvelope(t, tc.catalog, "load_tool", `{"names":["*"]}`, tools.ExecutionContext{})
+		_, filtered := callEnvelope(t, tc.catalog, "load_tool", `{"filter":["*"]}`, tools.ExecutionContext{})
+		_, named := callEnvelope(t, tc.catalog, "load_tool", `{"name":["*"]}`, tools.ExecutionContext{})
+		if text := outputText(t, filtered); strings.Contains(text, "inputSchema") || strings.Contains(text, "name: ") {
+			t.Errorf("%s: filter described a tool:\n%s", name, text)
+		}
 		for _, tool := range []string{"peek", "writer", "leaf", lookupName} {
 			want := false
 			for _, listed := range tc.listed {
@@ -291,6 +296,12 @@ func TestLoadToolSeesOnlyWhatTheExecutingCatalogHolds(t *testing.T) {
 			}
 			if got := strings.Contains(outputText(t, describe), "name: "+tool+"\n"); got != want {
 				t.Errorf("%s: describe shows %s = %v, want %v", name, tool, got, want)
+			}
+			if got := strings.Contains(outputText(t, filtered), tool+" — "); got != want {
+				t.Errorf("%s: filter lists %s = %v, want %v", name, tool, got, want)
+			}
+			if got := strings.Contains(outputText(t, named), "name: "+tool+"\n"); got != want {
+				t.Errorf("%s: name describes %s = %v, want %v", name, tool, got, want)
 			}
 		}
 		if tc.missingTarget != "" {

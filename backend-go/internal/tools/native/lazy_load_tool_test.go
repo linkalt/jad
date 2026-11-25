@@ -342,7 +342,13 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 	// The runtime validator checks the type of every key a call may still send; which keys go
 	// together is the call parser's rule, so a combination passes here.
 	for name, arguments := range map[string]string{
-		"old name key":             `{"name":"read"}`,
+		"name empty":               `{"name":""}`,
+		"name an empty list":       `{"name":[]}`,
+		"name holds an empty text": `{"name":["read",""]}`,
+		"name holds a number":      `{"name":["read",1]}`,
+		"name a number":            `{"name":1}`,
+		"name null":                `{"name":null}`,
+		"name an object":           `{"name":{"read":true}}`,
 		"arguments a string":       `{"run":"read","arguments":"x"}`,
 		"argument a string":        `{"run":"read","argument":"x"}`,
 		"argument holds a string":  `{"run":["read"],"argument":["x"]}`,
@@ -392,6 +398,9 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 		"items and runs":              `{"items":[{"run":"read"}],"runs":[{"run":"other"}]}`,
 		"argument and arguments":      `{"run":"read","argument":{},"arguments":{}}`,
 		"filter with run":             `{"filter":[],"run":"read"}`,
+		"name":                        `{"name":["re*","re*"]}`,
+		"name text":                   `{"name":"read"}`,
+		"name with run":               `{"name":["read"],"run":"read"}`,
 	} {
 		if issues, _ := tool.Validator.Validate([]byte(arguments)); len(issues) != 0 {
 			t.Errorf("%s: %s was refused by the runtime validator: %v", name, arguments, issues)
@@ -485,6 +494,10 @@ func TestLoadToolDelegateParsesOnlyARun(t *testing.T) {
 		"filter":                  {map[string]any{"filter": []any{"read"}}, "", false},
 		"filter empty with run":   {map[string]any{"filter": []any{}, "run": "read"}, "", false},
 		"an unknown key":          {map[string]any{"run": "read", "bogus": 1}, "read", true},
+		"name":                    {map[string]any{"name": []any{"read"}}, "", false},
+		"name text":               {map[string]any{"name": "read"}, "", false},
+		"run and name":            {map[string]any{"run": "read", "name": "read"}, "", false},
+		"items and name":          {map[string]any{"items": []any{map[string]any{"run": "read"}}, "name": []any{"read"}}, "", false},
 	} {
 		target, arguments, ok := loadToolDelegate(tc.arguments)
 		if target != tc.target || ok != tc.ok || (ok && arguments == nil) {

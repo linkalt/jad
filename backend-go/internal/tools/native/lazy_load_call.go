@@ -15,8 +15,10 @@ const (
 	loadToolInvalid loadToolMode = iota
 	// loadToolList lists the lazy tools: no selector and no run, or filter: [].
 	loadToolList
-	// loadToolFilter describes the lazy tools every pattern of filter matches.
+	// loadToolFilter lists, without describing them, the lazy tools every pattern of filter matches.
 	loadToolFilter
+	// loadToolName describes the lazy tools any pattern of name matches by name.
+	loadToolName
 	// loadToolNames describes the lazy tools names selects (the backend-only old selector).
 	loadToolNames
 	// loadToolSingle runs one target, named by run outside items, and returns its own output.
@@ -27,7 +29,7 @@ const (
 )
 
 // loadToolCall is a parsed load_tool call. Only a valid run or batch has targets, and only a
-// filter or names call has patterns; an invalid call has a reason and nothing else.
+// filter, name or names call has patterns; an invalid call has a reason and nothing else.
 type loadToolCall struct {
 	mode     loadToolMode
 	patterns []string
@@ -36,14 +38,16 @@ type loadToolCall struct {
 }
 
 // parseLoadToolCall reads the decoded arguments of a load_tool call, the same way for the
-// judgments and for execution. The keys it knows are filter, names, run, argument, arguments,
-// items and runs; any other key is ignored. A selector (filter or names) and a run (run with its
-// inputs, or an old items/runs batch) are told apart by which keys are present, so a selector
-// sent with a run is refused, even filter: []. The whole call is checked before any target is
-// returned, so no part of a refused call runs. The arguments, and the input objects in them, are
-// never changed; a target sent without an input gets its own empty object.
+// judgments and for execution. The keys it knows are filter, name, names, run, argument,
+// arguments, items and runs; any other key is ignored. A selector (filter, name or names) and a
+// run (run with its inputs, or an old items/runs batch) are told apart by which keys are present:
+// two selectors, or a selector sent with a run, are refused, even filter: []. The whole call is
+// checked before any target is returned, so no part of a refused call runs. The arguments, and the
+// input objects in them, are never changed; a target sent without an input gets its own empty
+// object.
 func parseLoadToolCall(arguments map[string]any) loadToolCall {
 	filter, hasFilter := arguments["filter"]
+	name, hasName := arguments["name"]
 	names, hasNames := arguments["names"]
 	run, hasRun := arguments["run"]
 	argument, hasArgument := arguments["argument"]
@@ -53,14 +57,22 @@ func parseLoadToolCall(arguments map[string]any) loadToolCall {
 	hasInputs := hasArgument || hasLegacyArguments
 	hasBatch := hasItems || hasRuns
 	switch {
+	case hasFilter && hasName:
+		return invalidLoadToolCall("filter and name cannot be combined: " + loadToolSelectorRecovery)
 	case hasFilter && hasNames:
-		return invalidLoadToolCall("filter and names cannot be combined: describe with filter")
+		return invalidLoadToolCall("filter and names cannot be combined: " + loadToolSelectorRecovery)
+	case hasName && hasNames:
+		return invalidLoadToolCall("name and names cannot be combined: describe with name")
+	case hasName && (hasRun || hasInputs || hasBatch):
+		return invalidLoadToolCall("name cannot be combined with run, argument or items: describe with name in one call; " + loadToolItemsRecovery + ", in another")
 	case hasNames && (hasRun || hasInputs || hasBatch):
-		return invalidLoadToolCall("names cannot be combined with run, argument or items: describe with filter in one call; " + loadToolItemsRecovery + ", in another")
+		return invalidLoadToolCall("names cannot be combined with run, argument or items: describe with name in one call; " + loadToolItemsRecovery + ", in another")
 	case hasFilter && (hasRun || hasInputs || hasBatch):
-		return invalidLoadToolCall("filter cannot be combined with run, argument or items: describe with filter in one call; " + loadToolItemsRecovery + ", in another")
+		return invalidLoadToolCall("filter cannot be combined with run, argument or items: list with filter in one call; " + loadToolItemsRecovery + ", in another")
 	case hasFilter:
 		return parseLoadToolFilter(filter)
+	case hasName:
+		return parseLoadToolName(name)
 	case hasNames:
 		return parseLoadToolNames(names)
 	case hasBatch && (hasRun || hasInputs):
@@ -78,6 +90,9 @@ func parseLoadToolCall(arguments map[string]any) loadToolCall {
 	}
 	return loadToolCall{mode: loadToolList}
 }
+
+// loadToolSelectorRecovery is how a call that mixes selectors is told which one does what.
+const loadToolSelectorRecovery = "list with filter in one call; describe with name in another"
 
 func invalidLoadToolCall(reason string) loadToolCall {
 	return loadToolCall{mode: loadToolInvalid, reason: reason}
@@ -103,18 +118,43 @@ func parseLoadToolFilter(value any) loadToolCall {
 	return loadToolCall{mode: loadToolFilter, patterns: patterns}
 }
 
+// parseLoadToolName reads name: a non-empty list of non-blank glob patterns, or one non-blank
+// pattern, read as a list of one. A pattern may repeat; each tool is described once.
+func parseLoadToolName(value any) loadToolCall {
+	const reason = "name must be a non-empty list of non-blank tool name patterns"
+	if pattern, isText := value.(string); isText {
+		if strings.TrimSpace(pattern) == "" {
+			return invalidLoadToolCall(reason)
+		}
+		return loadToolCall{mode: loadToolName, patterns: []string{pattern}}
+	}
+	list, isList := value.([]any)
+	if !isList || len(list) == 0 {
+		return invalidLoadToolCall(reason)
+	}
+	patterns := make([]string, 0, len(list))
+	for _, element := range list {
+		pattern, isText := element.(string)
+		if !isText || strings.TrimSpace(pattern) == "" {
+			return invalidLoadToolCall(reason)
+		}
+		patterns = append(patterns, pattern)
+	}
+	return loadToolCall{mode: loadToolName, patterns: patterns}
+}
+
 // parseLoadToolNames reads names, the old selector: a non-empty list of distinct non-empty strings.
 func parseLoadToolNames(value any) loadToolCall {
 	list, isList := value.([]any)
 	if !isList || len(list) == 0 {
-		return invalidLoadToolCall("names must be a non-empty list of tool names or patterns; describe with filter")
+		return invalidLoadToolCall("names must be a non-empty list of tool names or patterns; describe with name")
 	}
 	patterns := make([]string, 0, len(list))
 	seen := make(map[string]struct{}, len(list))
 	for _, element := range list {
 		pattern, isText := element.(string)
 		if !isText || pattern == "" {
-			return invalidLoadToolCall("names must be a non-empty list of tool names or patterns; describe with filter")
+			return invalidLoadToolCall("names must be a non-empty list of tool names or patterns; describe with name")
 		}
 		if _, repeated := seen[pattern]; repeated {
 			return invalidLoadToolCall("names lists " + pattern + " twice")

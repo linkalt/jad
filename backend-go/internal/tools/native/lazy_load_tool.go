@@ -52,16 +52,17 @@ var loadToolInputSchema = json.RawMessage(`{
 // loadToolRuntimeSchema is the schema the catalog checks a load_tool call against before it runs.
 // It is not the definition the model sees (loadToolInputSchema): it also takes every form the
 // backend still runs: run outside items, one tool name (never a list) with one input object under
-// argument or arguments; names; and the runs batch, whose items, like those of items, take their
-// input under argument or arguments. A wrong type at one of these keys fails validation; it is not
-// stripped, so validation never removes a key the call parser reads (two batches or two inputs
-// that conflict are refused by the parser, not hidden). The input objects of a run are free-form:
-// the target checks them. Which keys may go together is the parser's rule (parseLoadToolCall), the
-// same for the judgments and for execution.
+// argument or arguments; name as one pattern as well as a list of them; names; and the runs batch,
+// whose items, like those of items, take their input under argument or arguments. A wrong type at
+// one of these keys fails validation; it is not stripped, so validation never removes a key the
+// call parser reads (two batches or two inputs that conflict are refused by the parser, not
+// hidden). The input objects of a run are free-form: the target checks them. Which keys may go
+// together is the parser's rule (parseLoadToolCall), the same for the judgments and for execution.
 var loadToolRuntimeSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "filter":{"type":"array","items":{"type":"string"}},
+    "name":{"anyOf":[{"type":"string","minLength":1},{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}]},
     "names":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},
     "run":{"type":"string","minLength":1},
     "argument":{"type":"object"},
@@ -87,15 +88,16 @@ var loadToolRuntimeSchema = json.RawMessage(`{
 // NewLoadToolTool builds load_tool, the runner for a session's lazy tools. A lazy tool is not in
 // the model's tools array, so the array never changes with its use. What a call asks for is read
 // once, by parseLoadToolCall, for the judgments (Delegate, DelegateRuns) and for execution alike.
-// With nothing to describe or run it lists the lazy tools as "name — summary" lines. With filter it
-// describes the lazy tools every pattern matches by name or description; with names, the old
-// selector, the tools a name selects (a tool name, mcp:<server>:<tool>, mcp:<server>:* or *). With
-// items it runs each item's lazy tool, named exactly, with the item's own input, through the
-// catalog that runs load_tool (ExecutionContext.Dispatcher), like a single run, and returns every
-// output in the order sent (runLazyTools). A run outside items, the form the backend still takes,
-// runs one lazy tool and returns the tool's own output. Only the lazy tools the dispatching catalog
-// holds are listed, described or run, so a plan-mode or narrowed catalog does not show what it
-// cannot call. Nothing is written to the lazy set.
+// With nothing to describe or run it lists the lazy tools as "name — summary" lines; with filter it
+// lists, the same way and without describing them, the lazy tools every pattern matches by name or
+// description. With name it describes the lazy tools any glob pattern matches by name (or MCP id);
+// with names, the old selector, the tools a name selects (a tool name, mcp:<server>:<tool>,
+// mcp:<server>:* or *). With items it runs each item's lazy tool, named exactly, with the item's own
+// input, through the catalog that runs load_tool (ExecutionContext.Dispatcher), like a single run,
+// and returns every output in the order sent (runLazyTools). A run outside items, the form the
+// backend still takes, runs one lazy tool and returns the tool's own output. Only the lazy tools the
+// dispatching catalog holds are listed, described or run, so a plan-mode or narrowed catalog does
+// not show what it cannot call. Nothing is written to the lazy set.
 func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(loadToolRuntimeSchema)
 	if err != nil {
@@ -134,7 +136,9 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 			case loadToolBatch:
 				return runLazyTools(ctx, set, loadMax, call.targets, execution)
 			case loadToolFilter:
-				return renderLoadToolResult(execution, describeFilteredLazyTools(set.Entries(), call.patterns, loadMax, execution.Dispatcher))
+				return renderLoadToolResult(execution, listFilteredLazyTools(set.Entries(), call.patterns, execution.Dispatcher))
+			case loadToolName:
+				return renderLoadToolResult(execution, describeNamedLazyTools(set.Entries(), call.patterns, loadMax, execution.Dispatcher))
 			case loadToolNames:
 				matches := visibleMatches(set.Match(call.patterns), execution.Dispatcher)
 				if count := matchCount(matches); count > loadMax {
@@ -365,7 +369,7 @@ func noLazyToolLine(pattern string) string {
 // tools.native.load_tool.lazy_load_max allows.
 func batchTooLargeResult(count, loadMax int) tools.Result {
 	res := tools.ExecutionErrorResult("", tools.StatusError, "batch_too_large",
-		fmt.Sprintf("matched %d lazy tools, the limit is %d (tools.native.load_tool.lazy_load_max); narrow the filter", count, loadMax),
+		fmt.Sprintf("matched %d lazy tools, the limit is %d (tools.native.load_tool.lazy_load_max); narrow the name patterns", count, loadMax),
 		tools.Information{Key: "limit", Value: loadMax},
 		tools.Information{Key: "matched", Value: count})
 	res.Msg = fmt.Sprintf("matched %d, limit %d", count, loadMax)

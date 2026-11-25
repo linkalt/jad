@@ -192,7 +192,15 @@ func TestLoadToolJudgesExactlyWhatItRuns(t *testing.T) {
 		"filter":                               {`{"filter":["wr"]}`, nil, false},
 		"names":                                {`{"names":["wr"]}`, nil, false},
 		"list":                                 {`{}`, nil, false},
-		"the old name key":                     {`{"name":"wr"}`, nil, false},
+		"name text":                            {`{"name":"wr"}`, nil, false},
+		"name list":                            {`{"name":["wr","r*"]}`, nil, false},
+		"name beside an unknown key":           {`{"name":["wr"],"bogus":{"run":"wr"}}`, nil, false},
+		"filter beside an unknown key":         {`{"filter":["wr"],"bogus":{"run":"wr"}}`, nil, false},
+		"filter with name":                     {`{"filter":["wr"],"name":["wr"]}`, nil, false},
+		"name with run":                        {`{"name":["wr"],"run":"wr"}`, nil, false},
+		"name text with run":                   {`{"name":"wr","run":"wr","argument":{"a":1}}`, nil, false},
+		"name with items":                      {`{"name":"wr","items":[{"run":"wr"}]}`, nil, false},
+		"name with names":                      {`{"name":["wr"],"names":["wr"]}`, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDispatchFixture(t, 16, sessionfs.HooksSettings{})
@@ -231,7 +239,7 @@ func TestLoadToolRefusesAMalformedCallAsAWhole(t *testing.T) {
 		`{"run":["wr"]}`:                                                     "validation_failed",
 		`{"run":"wr","argument":[{}]}`:                                       "validation_failed",
 		`{"run":"wr","arguments":[{}]}`:                                      "validation_failed",
-		`{"names":["wr"],"run":"wr"}`:                                        "describe with filter in one call; to run tools, send items",
+		`{"names":["wr"],"run":"wr"}`:                                        "describe with name in one call; to run tools, send items",
 		`{"run":"wr","argument":{},"arguments":{}}`:                          "argument and arguments cannot be combined",
 		`{"filter":[],"run":"wr"}`:                                           "filter cannot be combined",
 		`{"argument":{}}`:                                                    "argument outside items has no tool to run: to run tools, send items",
@@ -242,6 +250,15 @@ func TestLoadToolRefusesAMalformedCallAsAWhole(t *testing.T) {
 		`{"run":"wr","argument":"x"}`:                                        "validation_failed",
 		`{"filter":"wr"}`:                                                    "validation_failed",
 		`{"filter":["  "]}`:                                                  "non-blank patterns",
+		`{"name":["wr"],"run":"wr"}`:                                         "name cannot be combined with run, argument or items",
+		`{"filter":["wr"],"name":"wr"}`:                                      "filter and name cannot be combined",
+		`{"name":"  "}`:                                                      "name must be a non-empty list of non-blank tool name patterns",
+		`{"name":["wr"," "]}`:                                                "name must be a non-empty list of non-blank tool name patterns",
+		`{"name":""}`:                                                        "validation_failed",
+		`{"name":[]}`:                                                        "validation_failed",
+		`{"name":["wr",""]}`:                                                 "validation_failed",
+		`{"name":1}`:                                                         "validation_failed",
+		`{"name":null}`:                                                      "validation_failed",
 	} {
 		_, output := callEnvelope(t, f.catalog, "load_tool", arguments, tools.ExecutionContext{})
 		if text := outputText(t, output); !strings.Contains(text, want) {

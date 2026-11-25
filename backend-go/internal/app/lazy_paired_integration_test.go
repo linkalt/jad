@@ -15,6 +15,11 @@ func filterStep(patterns ...string) subagentStep {
 	return subagentStep{"load_tool", `{"filter":["` + strings.Join(patterns, `","`) + `"]}`}
 }
 
+// nameStep is the scripted load_tool call with name.
+func nameStep(patterns ...string) subagentStep {
+	return subagentStep{"load_tool", `{"name":["` + strings.Join(patterns, `","`) + `"]}`}
+}
+
 // callSegment is the part of the replayed history from the output of one scripted call to the next
 // call: what the model was told by that call, not the call it sent and nothing later calls returned.
 func callSegment(t *testing.T, history string, step int) string {
@@ -30,14 +35,16 @@ func callSegment(t *testing.T, history string, step int) string {
 	return history[start : start+end]
 }
 
-// A model finds a lazy tool with filter, then runs it in a separate call with items. Discovery
-// describes the tool and runs nothing, and the tools array is the same bytes in every request. The
-// items call runs each item with its own input, in the order sent, though an item and the call both
-// carry keys nobody reads; a second tool of another source runs in the same call.
+// A model finds a lazy tool with filter, reads its definition with name, then runs it in a separate
+// call with items. filter only lists the tool, name describes it, neither runs anything, and the
+// tools array is the same bytes in every request. The items call runs each item with its own
+// input, in the order sent, though an item and the call both carry keys nobody reads; a second tool
+// of another source runs in the same call.
 func TestLazyFilterDiscoversAndItemsRunWithEachItemsOwnInput(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	steps := []subagentStep{
 		filterStep("*lookup*"),
+		nameStep("fixture:look*"),
 		{"load_tool", `{"items":[` +
 			`{"run":"mcp:fixture:lookup","argument":{"word":"alpha"},"note":"ignored"},` +
 			`{"run":"mcp:fixture:lookup","argument":{"word":"beta"}},` +
@@ -48,20 +55,31 @@ func TestLazyFilterDiscoversAndItemsRunWithEachItemsOwnInput(t *testing.T) {
 	parent := parentRequests(f)
 	requireStableTools(t, parent, "web_search", name)
 	history := lastRequestText(t, parent)
-	discovery := callSegment(t, history, 1)
+	listing := callSegment(t, history, 1)
+	if !strings.Contains(listing, name+" — ") {
+		t.Errorf("the filter result does not list %s:\n%s", name, listing)
+	}
+	for _, unwanted := range []string{"name: ", "id: ", "inputSchema", "web_search", "MCP says", "Lazy search hit"} {
+		if strings.Contains(listing, unwanted) {
+			t.Errorf("the filter result holds %q: it described a tool, listed one it excludes, or ran one:\n%s", unwanted, listing)
+		}
+	}
+	discovery := callSegment(t, history, 2)
 	for _, want := range []string{"name: " + name, "id: mcp:fixture:lookup", "inputSchema: "} {
 		if !strings.Contains(discovery, want) {
-			t.Errorf("the discovery result lacks %q:\n%s", want, discovery)
+			t.Errorf("the name result lacks %q:\n%s", want, discovery)
 		}
 	}
 	if strings.Contains(discovery, "web_search") || strings.Contains(discovery, "MCP says") || strings.Contains(discovery, "Lazy search hit") {
-		t.Errorf("discovery listed a tool the filter excludes or ran a tool:\n%s", discovery)
+		t.Errorf("name described a tool it does not match or ran a tool:\n%s", discovery)
 	}
-	// The request after discovery already holds its result and nothing a tool returned.
-	if text := parent[1].Text; strings.Contains(text, "MCP says") || strings.Contains(text, "Lazy search hit") {
-		t.Errorf("a tool ran before the items call:\n%s", text)
+	// The requests after discovery already hold its results and nothing a tool returned.
+	for _, request := range parent[1:3] {
+		if text := request.Text; strings.Contains(text, "MCP says") || strings.Contains(text, "Lazy search hit") {
+			t.Errorf("a tool ran before the items call:\n%s", text)
+		}
 	}
-	run := callSegment(t, history, 2)
+	run := callSegment(t, history, 3)
 	at := 0
 	for _, want := range []string{"== 1 mcp:fixture:lookup", "MCP says alpha is 99", "== 2 mcp:fixture:lookup", "MCP says beta is 99", "== 3 web_search", "Lazy search hit"} {
 		found := strings.Index(run[at:], want)

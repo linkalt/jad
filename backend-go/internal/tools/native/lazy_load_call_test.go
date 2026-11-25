@@ -23,10 +23,10 @@ func TestParseLoadToolCall(t *testing.T) {
 		// Listing.
 		{"nothing", `{}`, loadToolList, nil, nil},
 		{"empty filter", `{"filter":[]}`, loadToolList, nil, nil},
-		{"name is no key", `{"name":"read"}`, loadToolList, nil, nil},
-		{"unknown keys beside an empty filter", `{"filter":[],"name":"read","other":{"run":"a"}}`, loadToolList, nil, nil},
+		{"unknown keys beside an empty filter", `{"filter":[],"other":{"run":"a"},"nam":"read"}`, loadToolList, nil, nil},
+		{"unknown key alone", `{"unknown":"x"}`, loadToolList, nil, nil},
 
-		// filter describes.
+		// filter lists the tools it matches.
 		{"filter", `{"filter":["read"," mcp:* "]}`, loadToolFilter, []string{"read", " mcp:* "}, nil},
 		{"filter repeats a pattern", `{"filter":["a","a"]}`, loadToolFilter, []string{"a", "a"}, nil},
 		{"filter text", `{"filter":"read"}`, loadToolInvalid, nil, nil},
@@ -45,6 +45,29 @@ func TestParseLoadToolCall(t *testing.T) {
 		{"filter and runs", `{"filter":[],"runs":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
 
 		// names, the old selector.
+		// name describes the tools any glob pattern matches by name.
+		{"name list", `{"name":["betterwright*"," read "]}`, loadToolName, []string{"betterwright*", " read "}, nil},
+		{"name text", `{"name":"read"}`, loadToolName, []string{"read"}, nil},
+		{"name repeats a pattern", `{"name":["a","a"]}`, loadToolName, []string{"a", "a"}, nil},
+		{"name beside an unknown key", `{"name":["a"],"other":{"run":"b"}}`, loadToolName, []string{"a"}, nil},
+		{"name empty text", `{"name":""}`, loadToolInvalid, nil, nil},
+		{"name blank text", `{"name":"  "}`, loadToolInvalid, nil, nil},
+		{"name empty list", `{"name":[]}`, loadToolInvalid, nil, nil},
+		{"name blank late", `{"name":["a"," "]}`, loadToolInvalid, nil, nil},
+		{"name empty pattern late", `{"name":["a",""]}`, loadToolInvalid, nil, nil},
+		{"name number late", `{"name":["a",1]}`, loadToolInvalid, nil, nil},
+		{"name number", `{"name":1}`, loadToolInvalid, nil, nil},
+		{"name null", `{"name":null}`, loadToolInvalid, nil, nil},
+		{"name object", `{"name":{"a":1}}`, loadToolInvalid, nil, nil},
+		{"filter and name", `{"filter":["a"],"name":["a"]}`, loadToolInvalid, nil, nil},
+		{"empty filter and name", `{"filter":[],"name":"a"}`, loadToolInvalid, nil, nil},
+		{"name and names", `{"name":["a"],"names":["a"]}`, loadToolInvalid, nil, nil},
+		{"name and run", `{"name":"other","run":"a"}`, loadToolInvalid, nil, nil},
+		{"name and argument", `{"name":["a"],"argument":{}}`, loadToolInvalid, nil, nil},
+		{"name and arguments", `{"name":["a"],"arguments":{}}`, loadToolInvalid, nil, nil},
+		{"name and items", `{"name":["a"],"items":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
+		{"name and runs", `{"name":["a"],"runs":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
+
 		{"names", `{"names":["read","mcp:docs:*"]}`, loadToolNames, []string{"read", "mcp:docs:*"}, nil},
 		{"names empty", `{"names":[]}`, loadToolInvalid, nil, nil},
 		{"names text", `{"names":"read"}`, loadToolInvalid, nil, nil},
@@ -54,7 +77,6 @@ func TestParseLoadToolCall(t *testing.T) {
 		{"names and run", `{"names":["a"],"run":"a"}`, loadToolInvalid, nil, nil},
 		{"names and arguments", `{"names":["a"],"arguments":{}}`, loadToolInvalid, nil, nil},
 		{"names and items", `{"names":["a"],"items":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
-		{"name beside run", `{"name":"other","run":"a"}`, loadToolSingle, nil, []string{"a {}"}},
 
 		// run, one target.
 		{"run text", `{"run":"a"}`, loadToolSingle, nil, []string{"a {}"}},
@@ -124,7 +146,7 @@ func TestParseLoadToolCall(t *testing.T) {
 		{"item argument null late", `{"items":[{"run":"a"},{"run":"b","argument":null}]}`, loadToolInvalid, nil, nil},
 		{"item argument text", `{"items":[{"run":"a","argument":"x"}]}`, loadToolInvalid, nil, nil},
 		{"item argument without run", `{"items":[{"run":"a"},{"argument":{}}]}`, loadToolInvalid, nil, nil},
-		{"unknown top key beside items", `{"items":[{"run":"a"}],"other":1,"name":"b"}`, loadToolBatch, nil, []string{"a {}"}},
+		{"unknown top key beside items", `{"items":[{"run":"a"}],"other":1,"nam":"b"}`, loadToolBatch, nil, []string{"a {}"}},
 		{"items and runs the same", `{"items":[{"run":"a","arguments":{}},{"run":"b","arguments":{"x":1}}],"runs":[{"run":"a","noise":1},{"run":"b","arguments":{"x":1}}]}`, loadToolBatch, nil, []string{"a {}", `b {"x":1}`}},
 		{"items and runs differ in target", `{"items":[{"run":"a"}],"runs":[{"run":"b"}]}`, loadToolInvalid, nil, nil},
 		{"items and runs differ in case", `{"items":[{"run":"a"}],"runs":[{"run":"A"}]}`, loadToolInvalid, nil, nil},
@@ -226,6 +248,8 @@ func TestParseLoadToolCallPointsARefusedRunToItems(t *testing.T) {
 		`{"arguments":{}}`,
 		`{"run":"a","argument":{},"arguments":{}}`,
 		`{"names":["a"],"run":"a"}`,
+		`{"name":["a"],"run":"a"}`,
+		`{"name":"a","items":[{"run":"a"}]}`,
 		`{"filter":["a"],"items":[{"run":"a"}]}`,
 		`{"filter":[],"argument":{}}`,
 	} {
@@ -239,6 +263,28 @@ func TestParseLoadToolCallPointsARefusedRunToItems(t *testing.T) {
 		}
 		if strings.Contains(call.reason, "run with run") || strings.Contains(call.reason, "one per tool in run") {
 			t.Errorf("%s: reason %q still teaches run outside items", arguments, call.reason)
+		}
+	}
+}
+
+// A call that mixes selectors is told which one lists (filter) and which one describes (name), and
+// a malformed name is told what name takes.
+func TestParseLoadToolCallTellsTheSelectorsApart(t *testing.T) {
+	for arguments, want := range map[string]string{
+		`{"filter":["a"],"name":["a"]}`:  "list with filter in one call; describe with name in another",
+		`{"filter":["a"],"names":["a"]}`: "list with filter in one call; describe with name in another",
+		`{"name":["a"],"names":["a"]}`:   "describe with name",
+		`{"names":[]}`:                   "describe with name",
+		`{"name":[]}`:                    "name must be a non-empty list of non-blank tool name patterns",
+		`{"filter":["a"],"run":"a"}`:     "list with filter in one call",
+	} {
+		decoded, err := tools.DecodeArguments([]byte(arguments))
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := parseLoadToolCall(decoded)
+		if call.mode != loadToolInvalid || !strings.Contains(call.reason, want) {
+			t.Errorf("%s: %+v, want a refusal saying %q", arguments, call, want)
 		}
 	}
 }

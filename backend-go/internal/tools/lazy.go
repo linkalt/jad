@@ -196,7 +196,7 @@ func WithLazyGate(entry LazyEntry, _ *LazySet) Tool {
 	}
 	refusedResult := func(execution ExecutionContext) Result {
 		res := ExecutionErrorResult(execution.CallID, StatusError, "lazy_tool_not_loaded",
-			fmt.Sprintf("Tool %s is lazy: it is not called directly. Call %s with items [{\"run\":%q,\"argument\":{...}}]; describe it first with %s filter [%q]", real.Definition.Name, sessionfs.LoadToolName, real.Definition.Name, sessionfs.LoadToolName, real.Definition.Name),
+			fmt.Sprintf("Tool %s is lazy: it is not called directly. Call %s with items [{\"run\":%q,\"argument\":{...}}]; describe it first with %s name [%q]", real.Definition.Name, sessionfs.LoadToolName, real.Definition.Name, sessionfs.LoadToolName, real.Definition.Name),
 			Information{Key: "tool", Value: real.Definition.Name},
 			Information{Key: "run", Value: sessionfs.LoadToolName})
 		res.Fix = map[string]any{"use": sessionfs.LoadToolName}
