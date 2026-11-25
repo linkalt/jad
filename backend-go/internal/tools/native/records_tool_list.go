@@ -271,7 +271,7 @@ func (s *RecordsStore) ListDefault(token any, policy sessionfs.NativeRecordsSett
 		if policy.MaxListLimit > 0 && limit > policy.MaxListLimit {
 			limit = policy.MaxListLimit
 		}
-		overview, totals, err := s.overviewRecordCandidates(perTypeCap, policy)
+		overview, totals, err := s.overviewRecordCandidates(perTypeCap, policy, boundary == nil)
 		if err != nil {
 			return err
 		}

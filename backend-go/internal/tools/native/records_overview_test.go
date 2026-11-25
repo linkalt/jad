@@ -738,3 +738,28 @@ func TestListDefaultResumedPageCarriesNoTotals(t *testing.T) {
 		t.Fatalf("resumed page totals = %v, %v", rest.Totals, err)
 	}
 }
+
+func TestOverviewRecordCandidatesCollectsTotalsOnlyWhenAsked(t *testing.T) {
+	store, root, _ := newOverviewStore(t, false)
+	settings := overviewSettings(root, 3, 50)
+	bug := overviewCreate(t, store, settings, "bug_report", 10)
+	settings.AllowedTypes = []string{"bug_report", "absent"}
+
+	with, totals, err := store.overviewRecordCandidates(3, settings, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]int64{"bug_report": 10, "absent": 0}; !reflect.DeepEqual(totals, want) {
+		t.Fatalf("enabled totals = %v, want %v", totals, want)
+	}
+	without, off, err := store.overviewRecordCandidates(3, settings, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off != nil {
+		t.Fatalf("disabled collection built totals %v, want nil", off)
+	}
+	if !reflect.DeepEqual(with, without) || len(without) != 3 || without[0].ref() != bug[9] {
+		t.Fatalf("candidates differ between modes: %v vs %v", with, without)
+	}
+}

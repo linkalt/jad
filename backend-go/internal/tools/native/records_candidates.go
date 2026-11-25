@@ -225,8 +225,10 @@ func compareOverviewCandidates(a, b recordsOverviewCandidate) int {
 
 // overviewRecordCandidates returns, for every policy-permitted type in ascending order, at
 // most perTypeCap of its most recently updated records, each type capped on its own. It
-// reads directory listings and the update index only. The caller holds the store lock.
-func (s *RecordsStore) overviewRecordCandidates(perTypeCap int64, policy sessionfs.NativeRecordsSettings) ([]recordsOverviewCandidate, map[string]int64, error) {
+// reads directory listings and the update index only. When collectTotals is set it also
+// returns the live record count of every permitted type; otherwise the counts are nil and
+// nothing is allocated for them. The caller holds the store lock.
+func (s *RecordsStore) overviewRecordCandidates(perTypeCap int64, policy sessionfs.NativeRecordsSettings, collectTotals bool) ([]recordsOverviewCandidate, map[string]int64, error) {
 	types, err := s.permittedRecordTypes(policy)
 	if err != nil {
 		return nil, nil, err
@@ -240,16 +242,21 @@ func (s *RecordsStore) overviewRecordCandidates(perTypeCap int64, policy session
 	// totals is the live record count of every permitted type, taken from the same
 	// directory listing the sample is cut from (no extra filesystem access). A type the
 	// policy names but that has no directory is zero; an unrestricted store invents none.
-	totals := make(map[string]int64, len(types))
-	for _, allowed := range policy.AllowedTypes {
-		totals[allowed] = 0
+	var totals map[string]int64
+	if collectTotals {
+		totals = make(map[string]int64, len(types))
+		for _, allowed := range policy.AllowedTypes {
+			totals[allowed] = 0
+		}
 	}
 	for _, recordType := range types {
 		names, err := s.files(recordType)
 		if err != nil {
 			return nil, nil, err
 		}
-		totals[recordType] = int64(len(names))
+		if collectTotals {
+			totals[recordType] = int64(len(names))
+		}
 		typed := make([]recordsOverviewCandidate, 0, len(names))
 		for _, name := range names {
 			typed = append(typed, newOverviewCandidate(recordsCandidate{Type: recordType, Name: name}, updates))
