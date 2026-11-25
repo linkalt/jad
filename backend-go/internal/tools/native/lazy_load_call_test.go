@@ -1,0 +1,195 @@
+package native
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"jad/backend-go/internal/tools"
+)
+
+// parseLoadToolCall decides alone what a load_tool call lists, describes or runs, so every call
+// shape is pinned here: the mode, the patterns, every target with its input object in order, and
+// for a refused call a reason with no target, so no valid part of a refused call can run.
+func TestParseLoadToolCall(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		arguments string
+		mode      loadToolMode
+		patterns  []string
+		targets   []string // "target input-json", in order
+	}{
+		// Listing.
+		{"nothing", `{}`, loadToolList, nil, nil},
+		{"empty filter", `{"filter":[]}`, loadToolList, nil, nil},
+		{"name is no key", `{"name":"read"}`, loadToolList, nil, nil},
+		{"unknown keys beside an empty filter", `{"filter":[],"name":"read","other":{"run":"a"}}`, loadToolList, nil, nil},
+
+		// filter describes.
+		{"filter", `{"filter":["read"," mcp:* "]}`, loadToolFilter, []string{"read", " mcp:* "}, nil},
+		{"filter repeats a pattern", `{"filter":["a","a"]}`, loadToolFilter, []string{"a", "a"}, nil},
+		{"filter text", `{"filter":"read"}`, loadToolInvalid, nil, nil},
+		{"filter null", `{"filter":null}`, loadToolInvalid, nil, nil},
+		{"filter object", `{"filter":{"a":1}}`, loadToolInvalid, nil, nil},
+		{"filter number late", `{"filter":["a",1]}`, loadToolInvalid, nil, nil},
+		{"filter blank late", `{"filter":["a","  "]}`, loadToolInvalid, nil, nil},
+		{"filter empty pattern", `{"filter":[""]}`, loadToolInvalid, nil, nil},
+		{"filter and names", `{"filter":["a"],"names":["a"]}`, loadToolInvalid, nil, nil},
+		{"empty filter and names", `{"filter":[],"names":["a"]}`, loadToolInvalid, nil, nil},
+		{"empty filter and run", `{"filter":[],"run":"a"}`, loadToolInvalid, nil, nil},
+		{"filter and run list", `{"filter":["a"],"run":["a"]}`, loadToolInvalid, nil, nil},
+		{"empty filter and argument", `{"filter":[],"argument":[{}]}`, loadToolInvalid, nil, nil},
+		{"filter and arguments", `{"filter":["a"],"arguments":{}}`, loadToolInvalid, nil, nil},
+		{"filter and items", `{"filter":["a"],"items":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
+		{"filter and runs", `{"filter":[],"runs":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
+
+		// names, the old selector.
+		{"names", `{"names":["read","mcp:docs:*"]}`, loadToolNames, []string{"read", "mcp:docs:*"}, nil},
+		{"names empty", `{"names":[]}`, loadToolInvalid, nil, nil},
+		{"names text", `{"names":"read"}`, loadToolInvalid, nil, nil},
+		{"names twice", `{"names":["a","b","a"]}`, loadToolInvalid, nil, nil},
+		{"names empty name late", `{"names":["a",""]}`, loadToolInvalid, nil, nil},
+		{"names number late", `{"names":["a",2]}`, loadToolInvalid, nil, nil},
+		{"names and run", `{"names":["a"],"run":"a"}`, loadToolInvalid, nil, nil},
+		{"names and arguments", `{"names":["a"],"arguments":{}}`, loadToolInvalid, nil, nil},
+		{"names and items", `{"names":["a"],"items":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
+		{"name beside run", `{"name":"other","run":"a"}`, loadToolSingle, nil, []string{"a {}"}},
+
+		// run, one target.
+		{"run text", `{"run":"a"}`, loadToolSingle, nil, []string{"a {}"}},
+		{"run list of one", `{"run":["mcp:docs:read"]}`, loadToolSingle, nil, []string{"mcp:docs:read {}"}},
+		{"run text argument object", `{"run":"a","argument":{"x":1}}`, loadToolSingle, nil, []string{`a {"x":1}`}},
+		{"run text argument list", `{"run":"a","argument":[{"x":1}]}`, loadToolSingle, nil, []string{`a {"x":1}`}},
+		{"run list argument object", `{"run":["a"],"argument":{"x":1}}`, loadToolSingle, nil, []string{`a {"x":1}`}},
+		{"run list argument list", `{"run":["a"],"argument":[{"x":1}]}`, loadToolSingle, nil, []string{`a {"x":1}`}},
+		{"old arguments object", `{"run":"a","arguments":{"x":1}}`, loadToolSingle, nil, []string{`a {"x":1}`}},
+		{"old arguments list", `{"run":["a"],"arguments":[{"x":1}]}`, loadToolSingle, nil, []string{`a {"x":1}`}},
+		{"empty input", `{"run":"a","argument":{}}`, loadToolSingle, nil, []string{"a {}"}},
+		{"unknown keys stay out of the input", `{"run":"a","other":1,"argument":{"path":"p","other":2}}`, loadToolSingle, nil, []string{`a {"other":2,"path":"p"}`}},
+		{"nested input kept", `{"run":"a","argument":{"n":{"m":[1,{"k":null}]}}}`, loadToolSingle, nil, []string{`a {"n":{"m":[1,{"k":null}]}}`}},
+		{"target not trimmed", `{"run":" a "}`, loadToolSingle, nil, []string{" a  {}"}},
+		{"pattern target is parsed, refused later", `{"run":"*"}`, loadToolSingle, nil, []string{"* {}"}},
+
+		// run, several targets.
+		{"run two", `{"run":["a","b"]}`, loadToolBatch, nil, []string{"a {}", "b {}"}},
+		{"run the same target twice", `{"run":["a","a"],"argument":[{"x":1},{"x":2}]}`, loadToolBatch, nil, []string{`a {"x":1}`, `a {"x":2}`}},
+		{"run two old arguments", `{"run":["b","a"],"arguments":[{},{"y":2}]}`, loadToolBatch, nil, []string{"b {}", `a {"y":2}`}},
+
+		// run refused.
+		{"run empty text", `{"run":""}`, loadToolInvalid, nil, nil},
+		{"run empty list", `{"run":[]}`, loadToolInvalid, nil, nil},
+		{"run null", `{"run":null}`, loadToolInvalid, nil, nil},
+		{"run object", `{"run":{"run":"a"}}`, loadToolInvalid, nil, nil},
+		{"run number", `{"run":1}`, loadToolInvalid, nil, nil},
+		{"run empty target late", `{"run":["a",""]}`, loadToolInvalid, nil, nil},
+		{"run number late", `{"run":["a",1]}`, loadToolInvalid, nil, nil},
+		{"run nested list", `{"run":[["a"]]}`, loadToolInvalid, nil, nil},
+		{"fewer inputs than targets", `{"run":["a","b"],"argument":[{}]}`, loadToolInvalid, nil, nil},
+		{"more inputs than targets", `{"run":["a"],"argument":[{},{}]}`, loadToolInvalid, nil, nil},
+		{"one object for two targets", `{"run":["a","b"],"argument":{"x":1}}`, loadToolInvalid, nil, nil},
+		{"empty input list", `{"run":"a","argument":[]}`, loadToolInvalid, nil, nil},
+		{"null input", `{"run":"a","argument":null}`, loadToolInvalid, nil, nil},
+		{"null input in list late", `{"run":["a","b"],"argument":[{},null]}`, loadToolInvalid, nil, nil},
+		{"text input", `{"run":"a","argument":"x"}`, loadToolInvalid, nil, nil},
+		{"list input in list", `{"run":"a","argument":[[]]}`, loadToolInvalid, nil, nil},
+		{"old arguments null", `{"run":"a","arguments":null}`, loadToolInvalid, nil, nil},
+		{"argument and arguments equal", `{"run":"a","argument":{},"arguments":{}}`, loadToolInvalid, nil, nil},
+		{"argument and arguments differ", `{"run":["a"],"argument":[{"x":1}],"arguments":[{"x":2}]}`, loadToolInvalid, nil, nil},
+		{"argument alone", `{"argument":[{}]}`, loadToolInvalid, nil, nil},
+		{"arguments alone", `{"arguments":{}}`, loadToolInvalid, nil, nil},
+		{"argument and arguments alone", `{"argument":[{}],"arguments":{}}`, loadToolInvalid, nil, nil},
+
+		// The old items/runs batch.
+		{"items of one is a batch", `{"items":[{"run":"a"}]}`, loadToolBatch, nil, []string{"a {}"}},
+		{"runs of one is a batch", `{"runs":[{"run":"a"}]}`, loadToolBatch, nil, []string{"a {}"}},
+		{"items", `{"items":[{"run":"a","arguments":{"x":1}},{"run":"b"},{"run":"a"}]}`, loadToolBatch, nil, []string{`a {"x":1}`, "b {}", "a {}"}},
+		{"runs", `{"runs":[{"run":"b"},{"run":"a","arguments":{"x":1}}]}`, loadToolBatch, nil, []string{"b {}", `a {"x":1}`}},
+		{"item keys other than run and arguments", `{"items":[{"run":"a","other":1,"argument":{"x":1}}]}`, loadToolBatch, nil, []string{"a {}"}},
+		{"unknown top key beside items", `{"items":[{"run":"a"}],"other":1,"name":"b"}`, loadToolBatch, nil, []string{"a {}"}},
+		{"items and runs the same", `{"items":[{"run":"a","arguments":{}},{"run":"b","arguments":{"x":1}}],"runs":[{"run":"a","noise":1},{"run":"b","arguments":{"x":1}}]}`, loadToolBatch, nil, []string{"a {}", `b {"x":1}`}},
+		{"items and runs differ in target", `{"items":[{"run":"a"}],"runs":[{"run":"b"}]}`, loadToolInvalid, nil, nil},
+		{"items and runs differ in case", `{"items":[{"run":"a"}],"runs":[{"run":"A"}]}`, loadToolInvalid, nil, nil},
+		{"items and runs differ in input", `{"items":[{"run":"a","arguments":{"x":1}}],"runs":[{"run":"a","arguments":{"x":2}}]}`, loadToolInvalid, nil, nil},
+		{"items and runs differ in input text case", `{"items":[{"run":"a","arguments":{"p":"A"}}],"runs":[{"run":"a","arguments":{"p":"a"}}]}`, loadToolInvalid, nil, nil},
+		{"items and runs differ in order", `{"items":[{"run":"a"},{"run":"b"}],"runs":[{"run":"b"},{"run":"a"}]}`, loadToolInvalid, nil, nil},
+		{"items and runs differ in length", `{"items":[{"run":"a"}],"runs":[{"run":"a"},{"run":"a"}]}`, loadToolInvalid, nil, nil},
+		{"runs malformed beside items", `{"items":[{"run":"a"}],"runs":[{"run":""}]}`, loadToolInvalid, nil, nil},
+		{"items malformed beside runs", `{"items":[],"runs":[{"run":"a"}]}`, loadToolInvalid, nil, nil},
+		{"items empty", `{"items":[]}`, loadToolInvalid, nil, nil},
+		{"items null", `{"items":null}`, loadToolInvalid, nil, nil},
+		{"items object", `{"items":{"run":"a"}}`, loadToolInvalid, nil, nil},
+		{"item text", `{"items":["a"]}`, loadToolInvalid, nil, nil},
+		{"item without run late", `{"items":[{"run":"a"},{"arguments":{}}]}`, loadToolInvalid, nil, nil},
+		{"item with only other keys", `{"items":[{"other":1}]}`, loadToolInvalid, nil, nil},
+		{"item run empty", `{"items":[{"run":""}]}`, loadToolInvalid, nil, nil},
+		{"item run number", `{"items":[{"run":1}]}`, loadToolInvalid, nil, nil},
+		{"item run list", `{"items":[{"run":["a"]}]}`, loadToolInvalid, nil, nil},
+		{"item arguments list", `{"items":[{"run":"a","arguments":[]}]}`, loadToolInvalid, nil, nil},
+		{"item arguments null late", `{"items":[{"run":"a"},{"run":"b","arguments":null}]}`, loadToolInvalid, nil, nil},
+		{"items and run", `{"items":[{"run":"a"}],"run":"a"}`, loadToolInvalid, nil, nil},
+		{"runs and run list", `{"runs":[{"run":"a"}],"run":["a"]}`, loadToolInvalid, nil, nil},
+		{"items and argument", `{"items":[{"run":"a"}],"argument":[{}]}`, loadToolInvalid, nil, nil},
+		{"items and arguments", `{"items":[{"run":"a"}],"arguments":{}}`, loadToolInvalid, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			arguments, err := tools.DecodeArguments([]byte(tc.arguments))
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := tools.DecodeArguments([]byte(tc.arguments))
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := parseLoadToolCall(arguments)
+			if !reflect.DeepEqual(arguments, before) {
+				t.Fatalf("the parse changed the arguments: %v, want %v", arguments, before)
+			}
+			if call.mode != tc.mode {
+				t.Fatalf("mode = %d, want %d (reason %q)", call.mode, tc.mode, call.reason)
+			}
+			if !reflect.DeepEqual(call.patterns, tc.patterns) {
+				t.Errorf("patterns = %q, want %q", call.patterns, tc.patterns)
+			}
+			var got []string
+			for _, target := range call.targets {
+				if target.Arguments == nil {
+					t.Fatalf("target %s has no input object", target.Target)
+				}
+				encoded, err := json.Marshal(target.Arguments)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, target.Target+" "+string(encoded))
+			}
+			if !reflect.DeepEqual(got, tc.targets) {
+				t.Errorf("targets = %q, want %q", got, tc.targets)
+			}
+			if (tc.mode == loadToolInvalid) != (strings.TrimSpace(call.reason) != "") {
+				t.Errorf("reason = %q for mode %d", call.reason, call.mode)
+			}
+		})
+	}
+}
+
+// A target sent without an input gets an empty object of its own: one target's input never
+// becomes another's, in a run list or in an old batch.
+func TestParseLoadToolCallGivesEachTargetItsOwnDefaultInput(t *testing.T) {
+	for _, arguments := range []map[string]any{
+		{"run": []any{"a", "b"}},
+		{"items": []any{map[string]any{"run": "a"}, map[string]any{"run": "b"}}},
+	} {
+		call := parseLoadToolCall(arguments)
+		if call.mode != loadToolBatch || len(call.targets) != 2 {
+			t.Fatalf("parse of %v = %+v", arguments, call)
+		}
+		call.targets[0].Arguments["k"] = 1
+		if len(call.targets[1].Arguments) != 0 {
+			t.Fatalf("the second target's input changed with the first: %v", call.targets[1].Arguments)
+		}
+		again := parseLoadToolCall(arguments)
+		if len(again.targets[0].Arguments) != 0 {
+			t.Fatalf("a later parse shares an input object: %v", again.targets[0].Arguments)
+		}
+	}
+}
