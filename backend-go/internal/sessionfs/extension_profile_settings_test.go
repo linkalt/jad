@@ -201,16 +201,15 @@ func TestExtensionProfileReadersGetTheFixedHiddenPaths(t *testing.T) {
 }
 
 // An own toolset can tune profile_info's response budget, and can not change what
-// the three tools reach.
+// the three tools reach. The own-toolset schema (profiles/profile-toolset.schema.json) and the
+// own loader take and refuse the same documents.
 func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
+	schema := compileSchema(t, "profiles/profile-toolset.schema.json")
 	wsPut(t, o.base, `{"schema_version":1,"extension":{"profile_info":{"response_max_bytes":4096},"profile_action":{},"profile_edit":{}}}`)
-	wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"extension":{"profile_info":{"response_max_bytes":2048}}}}`)
-	config, err := o.load(t, "dev/coder")
-	if err != nil || config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.ResponseMaxBytes != 2048 || config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
-		t.Fatalf("composed = %+v, %v", config.ExtensionProfileInfo, err)
-	}
 	for _, tc := range []struct{ name, set, want string }{
+		{"info empty", `{"extension":{"profile_info":{}}}`, ""},
+		{"info response_max_bytes", `{"extension":{"profile_info":{"response_max_bytes":2048}}}`, ""},
 		{"info allow_children", `{"extension":{"profile_info":{"allow_children":false}}}`, "set.extension.profile_info.allow_children cannot be changed by a profile's own toolset: it was removed from profile_info"},
 		{"info allow_children true", `{"extension":{"profile_info":{"allow_children":true}}}`, "set.extension.profile_info.allow_children cannot be changed"},
 		{"info max_entries", `{"extension":{"profile_info":{"max_entries":9}}}`, "set.extension.profile_info.max_entries cannot be changed by a profile's own toolset: it was removed from profile_info"},
@@ -219,8 +218,24 @@ func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 		{"action unknown", `{"extension":{"profile_action":{"later":1}}}`, "set.extension.profile_action.later is not one"},
 		{"edit agent_paths", `{"extension":{"profile_edit":{"agent_paths":["x"]}}}`, "set.extension.profile_edit.agent_paths is not one"},
 	} {
-		wsPut(t, o.own, `{"based_on":"global:coding/full","set":`+tc.set+`}`)
-		if _, err := o.load(t, "dev/coder"); err == nil || !strings.Contains(err.Error(), tc.want) {
+		raw := `{"schema_version":1,"based_on":"global:coding/full","set":` + tc.set + `}`
+		wsPut(t, o.own, raw)
+		config, err := o.load(t, "dev/coder")
+		ok := tc.want == ""
+		if got := schemaAccepts(t, schema, raw); got != ok {
+			t.Errorf("%s: profile-toolset.schema.json accepts = %v, want %v", tc.name, got, ok)
+		}
+		if ok {
+			want := int64(4096)
+			if tc.name == "info response_max_bytes" {
+				want = 2048
+			}
+			if err != nil || config.ExtensionProfileInfo == nil || int64(config.ExtensionProfileInfo.ResponseMaxBytes) != want || config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
+				t.Errorf("%s: composed = %+v, %v, want response_max_bytes %d", tc.name, config.ExtensionProfileInfo, err, want)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: load = %v, want %q", tc.name, err, tc.want)
 		}
 	}
