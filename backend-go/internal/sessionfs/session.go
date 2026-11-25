@@ -252,6 +252,9 @@ type SessionConfig struct {
 	// tools.extension.transcripts: the transcript tools, which can be lazy through load_tool.
 	ExtensionTranscript  *NativeTranscriptSettings
 	ExtensionTranscripts *NativeTranscriptsSettings
+	// ExtensionProfileTranscript is tools.extension.profile_transcript, the part-addressed
+	// profile transcript reader, which can be lazy through load_tool.
+	ExtensionProfileTranscript *ExtensionProfileTranscriptSettings
 	// ExtensionProfileInfo, ExtensionProfileAction and ExtensionProfileEdit are
 	// tools.extension.profile_info, profile_action and profile_edit: the profile tools, which can
 	// be lazy through load_tool.

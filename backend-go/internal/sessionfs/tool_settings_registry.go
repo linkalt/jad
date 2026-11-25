@@ -140,6 +140,12 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeExtensionTranscriptsSettings(in.setting, in.settingPath, in.filePolicy)
 		},
 	),
+	toolSection("extension", "profile_transcript",
+		func(c *SessionConfig) **ExtensionProfileTranscriptSettings { return &c.ExtensionProfileTranscript },
+		func(in toolSettingsInput) (*ExtensionProfileTranscriptSettings, error) {
+			return normalizeExtensionProfileTranscriptSettings(in.setting, in.settingPath, in.filePolicy)
+		},
+	),
 	toolSection("extension", "profile_info",
 		func(c *SessionConfig) **ExtensionProfileInfoSettings { return &c.ExtensionProfileInfo },
 		func(in toolSettingsInput) (*ExtensionProfileInfoSettings, error) {

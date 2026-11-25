@@ -139,11 +139,12 @@ func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.Ra
 		"turn_summary":    json.RawMessage(`{}`),
 	}
 	extension := map[string]json.RawMessage{
-		"lsp":              json.RawMessage(`{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`),
-		"web_search":       json.RawMessage(`{"provider":"brave"}`),
-		"decide_systemone": json.RawMessage(`{}`),
-		"transcript":       json.RawMessage(`{}`),
-		"transcripts":      json.RawMessage(`{}`),
+		"lsp":                json.RawMessage(`{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`),
+		"web_search":         json.RawMessage(`{"provider":"brave"}`),
+		"decide_systemone":   json.RawMessage(`{}`),
+		"transcript":         json.RawMessage(`{}`),
+		"transcripts":        json.RawMessage(`{}`),
+		"profile_transcript": json.RawMessage(`{}`),
 	}
 	return native, extension
 }
@@ -374,6 +375,7 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		{"NativeToolSmith", config.NativeToolSmith != nil},
 		{"ExtensionTranscript", config.ExtensionTranscript != nil},
 		{"ExtensionTranscripts", config.ExtensionTranscripts != nil},
+		{"ExtensionProfileTranscript", config.ExtensionProfileTranscript != nil},
 		{"NativeLoadTool", config.NativeLoadTool != nil},
 		{"NativeTurnSummary", config.NativeTurnSummary != nil},
 	}
@@ -462,6 +464,7 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			{"NativeToolSmith", derivedAll.NativeToolSmith != nil, true},
 			{"ExtensionTranscript", derivedAll.ExtensionTranscript != nil, true},
 			{"ExtensionTranscripts", derivedAll.ExtensionTranscripts != nil, true},
+			{"ExtensionProfileTranscript", derivedAll.ExtensionProfileTranscript != nil, true},
 			{"NativeLoadTool", derivedAll.NativeLoadTool != nil, true},
 			{"NativeTurnSummary", derivedAll.NativeTurnSummary != nil, true},
 			{"NativeAsync", derivedAll.NativeAsync != nil, true},

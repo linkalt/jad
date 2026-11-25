@@ -685,7 +685,7 @@
           "type": "array",
           "default": [],
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"},
+          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcript|transcripts|profile_transcript|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"},
           "description": "Tools kept in plan mode although they can change something, as tools.allow entries: a native tool name, mcp:<server>:<tool> or mcp:<server>:*. tools.allow and tools.deny still apply to them."
         }
       },
@@ -1426,7 +1426,7 @@
                   "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs them in one call with items (a list of {run, argument}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (lsp, decide_systemone, web_search, transcript, transcripts) can be lazy: the names transcript and transcripts mean the extension form (tools.extension.transcript, tools.extension.transcripts), since the native tools of those names are never lazy; every other native tool (skill, subagent, task, exec, read_image, records, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
                   "items": {
                     "type": "string",
-                    "pattern": "^(lsp|web_search|decide_systemone|transcript|transcripts|profile_info|profile_action|profile_edit|mcp:[A-Za-z0-9_-]+:\\S+)$"
+                    "pattern": "^(lsp|web_search|decide_systemone|transcript|transcripts|profile_transcript|profile_info|profile_action|profile_edit|mcp:[A-Za-z0-9_-]+:\\S+)$"
                   },
                   "uniqueItems": true
                 },
@@ -2123,6 +2123,98 @@
                   "type": "boolean",
                   "default": true,
                   "description": "false refuses the tool to a sub-agent."
+                }
+              },
+              "additionalProperties": false
+            },
+            "profile_transcript": {
+              "type": "object",
+              "description": "Go backend only. Reads a profile's messages files (messages.jsonl, messages.backup.jsonl, messages.<tag>.jsonl) as bounded, part-addressed text: a listing of the newest parts, search, and the full text of chosen parts, each part addressed turn.part. Read-only: the tool opens the file for reading and never repairs or writes it. Your own profile is always readable; another profile follows its access. It can be lazy: list profile_transcript in tools.native.load_tool.lazy and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. It honours allow_children, allow_other_reasoning and allow_file, the target's access and the session's remote_keys. Replaces tools.extension.transcript. Off unless this key is present. Needs extension.profile_transcript in tool_definition_paths (sample/tools/extension/profile_transcript.json).",
+              "properties": {
+                "response_max_bytes": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 10485760,
+                  "default": 65536,
+                  "description": "Largest response; a longer listing is cut at its head and paged with a cursor."
+                },
+                "preview_bytes": {
+                  "type": "integer",
+                  "minimum": 32,
+                  "maximum": 65536,
+                  "default": 200,
+                  "description": "Listing: most bytes of a user, assistant or reasoning text shown on its line; a longer text is cut at the tail."
+                },
+                "value_bytes": {
+                  "type": "integer",
+                  "minimum": 16,
+                  "maximum": 65536,
+                  "default": 80,
+                  "description": "Listing: most bytes of each argument value of a tool call shown on its line; a longer value is cut in the middle, the keys stay whole."
+                },
+                "max_list_entries": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5000,
+                  "default": 100,
+                  "description": "Listing and search: most parts one call lists."
+                },
+                "max_detail_bytes": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 10485760,
+                  "default": 16384,
+                  "description": "get_part: most bytes of part text one call returns; the rest is paged with a cursor."
+                },
+                "index_cache_entries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4096,
+                  "default": 32,
+                  "description": "How many transcripts' turn tables the server keeps between calls (16 bytes per turn), so a call parses only what was appended since the last one. A table is dropped when the file's first line or the bytes before its end change. 0 parses the whole file every call."
+                },
+                "line_max_bytes": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 268435456,
+                  "default": 16777216,
+                  "description": "Longest transcript line the reader accepts; a longer line is skipped and reported."
+                },
+                "scan_max_bytes": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 4294967296,
+                  "default": 268435456,
+                  "description": "Most bytes one call scans."
+                },
+                "suggest_max": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 500,
+                  "default": 20,
+                  "description": "Most names a not-found error lists as the nearest valid profiles."
+                },
+                "timeout_ms": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 21600000,
+                  "default": 30000,
+                  "description": "Longest one call may run, at most 6 hours."
+                },
+                "allow_other_reasoning": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "true shows another profile's reasoning; false hides it (reasoning_denied). Reasoning is private planning."
+                },
+                "allow_children": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "true lets a sub-agent use the tool; false refuses it."
+                },
+                "allow_file": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "true lets a call read a transcript by file:// path; the path must pass the read path rules."
                 }
               },
               "additionalProperties": false

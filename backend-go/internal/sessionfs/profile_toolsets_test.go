@@ -232,7 +232,7 @@ func TestOwnToolsetTableClassifiesEveryToolKey(t *testing.T) {
 		"async": nativeAsyncKeys, "exec": nativeExecKeys, "tool_smith": nativeToolSmithKeys, "code_context": nativeCodeContextKeys,
 		"lsp": nativeLSPKeys, "read_image": nativeReadImageKeys, "skill": nativeSkillKeys, "load_tool": nativeLoadToolKeys,
 		"profile_message": nativeProfileMessageKeys, "subagent": nativeSubagentKeys, "task": nativeTaskKeys, "records": nativeRecordsKeys, "turn_summary": nativeTurnSummaryKeys,
-		"request_draft": nativeRequestDraftKeys, "transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys,
+		"request_draft": nativeRequestDraftKeys, "transcript": nativeTranscriptKeys, "transcripts": nativeTranscriptsKeys, "profile_transcript": extensionProfileTranscriptKeys,
 		"decide_systemone": extensionDecideSystemoneKeys, "web_search": extensionWebSearchKeys,
 		"profile_info": slices.Concat(extensionProfileInfoKeys, extensionProfileInfoRetiredKeys), "profile_action": extensionProfileActionKeys, "profile_edit": extensionProfileEditKeys,
 	}

@@ -48,7 +48,7 @@ var (
 	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
 	// the LSP, transcript and profile tools (which can be lazy through tools.native.load_tool.lazy).
-	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcript", "transcripts", "profile_info", "profile_action", "profile_edit"}
+	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcript", "transcripts", "profile_transcript", "profile_info", "profile_action", "profile_edit"}
 )
 
 // splitNativeTool is one entry of splitNativeTools.

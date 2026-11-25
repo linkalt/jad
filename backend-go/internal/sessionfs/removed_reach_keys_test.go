@@ -30,6 +30,10 @@ func TestRemovedReachKeysAreRefusedWithAMigrationHint(t *testing.T) {
 			_, err := normalizeExtensionProfileActionSettings(extensionTranscriptSection("profile_action", body), "s.json", NativePathPolicy{})
 			return err
 		},
+		"tools.extension.profile_transcript": func(body string) error {
+			_, err := normalizeExtensionProfileTranscriptSettings(extensionTranscriptSection("profile_transcript", body), "s.json", NativePathPolicy{})
+			return err
+		},
 		"tools.extension.transcript": func(body string) error {
 			_, err := normalizeExtensionTranscriptSettings(extensionTranscriptSection("transcript", body), "s.json", NativePathPolicy{})
 			return err
@@ -54,7 +58,7 @@ func TestRemovedReachKeysAreRefusedWithAMigrationHint(t *testing.T) {
 		}
 	}
 	// The table is the whole list: nothing else was removed, nothing is missing.
-	counts := map[string]int{"tools.native.profile_message": 2, "tools.native.subagent": 1, "tools.extension.profile_info": 4, "tools.extension.profile_action": 2, "tools.extension.transcript": 4, "tools.extension.transcripts": 4}
+	counts := map[string]int{"tools.native.profile_message": 2, "tools.native.subagent": 1, "tools.extension.profile_info": 4, "tools.extension.profile_action": 2, "tools.extension.transcript": 4, "tools.extension.profile_transcript": 4, "tools.extension.transcripts": 4}
 	for section, n := range counts {
 		if len(want[section]) != n {
 			t.Errorf("%s removes %d keys, want %d", section, len(want[section]), n)

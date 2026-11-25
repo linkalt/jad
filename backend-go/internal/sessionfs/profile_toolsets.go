@@ -98,6 +98,13 @@ func transcriptOwnRule() ownKeyRule {
 		refuseKeys(refusedToolEngine, "index_cache_entries"))
 }
 
+// profileTranscriptOwnRule is the own-toolset rule of tools.extension.profile_transcript.
+func profileTranscriptOwnRule() ownKeyRule {
+	return ownToolRule([]string{"response_max_bytes", "line_max_bytes", "scan_max_bytes", "suggest_max", "timeout_ms", "preview_bytes", "value_bytes", "max_list_entries", "max_detail_bytes"},
+		refuseKeys(refusedToolReach, "allow_other_reasoning", "allow_children", "allow_file"),
+		refuseKeys(refusedToolEngine, "index_cache_entries"))
+}
+
 func transcriptsOwnRule() ownKeyRule {
 	return ownToolRule([]string{"max_entries", "scan_max_entries", "timeout_ms"},
 		refuseKeys(refusedToolReach, "allow_children"))
@@ -145,10 +152,11 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			refuseKeys(refusedToolEndpoint, "base_url", "path", "api_key_env", "model")),
 		"profile_info": ownToolRule([]string{"response_max_bytes"},
 			refuseKeys(refusedProfileInfoRetired, extensionProfileInfoRetiredKeys...)),
-		"profile_action": ownToolRule(nil),
-		"profile_edit":   ownToolRule(nil),
-		"transcript":     transcriptOwnRule(),
-		"transcripts":    transcriptsOwnRule(),
+		"profile_action":     ownToolRule(nil),
+		"profile_edit":       ownToolRule(nil),
+		"transcript":         transcriptOwnRule(),
+		"transcripts":        transcriptsOwnRule(),
+		"profile_transcript": profileTranscriptOwnRule(),
 		"web_search": ownToolRule([]string{"default_results", "max_results", "timeout_ms", "max_response_bytes", "max_snippet_chars", "max_query_chars"},
 			refuseKeys(refusedToolEndpoint, "provider", "base_url", "api_key_env", "user_agent"),
 			refuseKeys(refusedToolReach, "allowed_domains", "blocked_domains")),

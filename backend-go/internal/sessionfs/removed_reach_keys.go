@@ -15,12 +15,13 @@ const (
 )
 
 var removedReachKeys = map[string]map[string]string{
-	"tools.native.profile_message":   {"deny": removedReachDenyHint, "remotes": removedReachRemotesHint},
-	"tools.native.subagent":          {"remotes": removedReachRemotesHint},
-	"tools.extension.profile_info":   removedReachToolKeys(),
-	"tools.extension.transcript":     removedReachToolKeys(),
-	"tools.extension.transcripts":    removedReachToolKeys(),
-	"tools.extension.profile_action": {"allow_other_sessions": removedReachAccessHint, "allow_other_profiles": removedReachAccessHint},
+	"tools.native.profile_message":       {"deny": removedReachDenyHint, "remotes": removedReachRemotesHint},
+	"tools.native.subagent":              {"remotes": removedReachRemotesHint},
+	"tools.extension.profile_info":       removedReachToolKeys(),
+	"tools.extension.transcript":         removedReachToolKeys(),
+	"tools.extension.profile_transcript": removedReachToolKeys(),
+	"tools.extension.transcripts":        removedReachToolKeys(),
+	"tools.extension.profile_action":     {"allow_other_sessions": removedReachAccessHint, "allow_other_profiles": removedReachAccessHint},
 }
 
 // removedReachToolKeys are the keys the read tools (profile_info, transcript, transcripts) lost.
