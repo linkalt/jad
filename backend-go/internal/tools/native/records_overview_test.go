@@ -678,3 +678,63 @@ func TestUpdateValueExhaustedSequenceLeavesRecordUnchanged(t *testing.T) {
 		t.Fatalf("a failed update wrote an index: %v", err)
 	}
 }
+
+func TestListDefaultInitialTotalsCountEveryPermittedRecord(t *testing.T) {
+	store, root, _ := newOverviewStore(t, false)
+	settings := overviewSettings(root, 3, 50)
+	bug := overviewCreate(t, store, settings, "bug_report", 10)
+	overviewCreate(t, store, settings, "note", 2)
+	overviewCreate(t, store, settings, "secret", 4)
+	if err := os.MkdirAll(filepath.Join(root, "empty"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	settings.AllowedTypes = []string{"bug_report", "note", "empty", "absent"}
+	page, err := store.ListDefault(nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]int64{"bug_report": 10, "note": 2, "empty": 0, "absent": 0}; !reflect.DeepEqual(page.Totals, want) {
+		t.Fatalf("totals = %v, want %v", page.Totals, want)
+	}
+	if got, want := itemRefs(page)[:3], []string{bug[9], bug[8], bug[7]}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("sample = %v, want the same three newest %v", got, want)
+	}
+	if _, created := os.Stat(filepath.Join(root, "absent")); !os.IsNotExist(created) {
+		t.Fatalf("counting created the absent type directory: %v", created)
+	}
+
+	// Unrestricted: every existing valid directory, no invented type.
+	settings.AllowedTypes = nil
+	page, err = store.ListDefault(nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]int64{"bug_report": 10, "note": 2, "secret": 4, "empty": 0}; !reflect.DeepEqual(page.Totals, want) {
+		t.Fatalf("unrestricted totals = %v, want %v", page.Totals, want)
+	}
+
+	// An empty grant counts nothing; a hidden type never appears.
+	settings.AllowedTypes = []string{}
+	if page, err = store.ListDefault(nil, settings); err != nil || len(page.Totals) != 0 {
+		t.Fatalf("empty grant totals = %v, %v", page.Totals, err)
+	}
+	settings.AllowedTypes = []string{"note"}
+	if page, err = store.ListDefault(nil, settings); err != nil || !reflect.DeepEqual(page.Totals, map[string]int64{"note": 2}) {
+		t.Fatalf("restricted totals = %v, %v", page.Totals, err)
+	}
+}
+
+func TestListDefaultResumedPageCarriesNoTotals(t *testing.T) {
+	store, root, _ := newOverviewStore(t, false)
+	settings := overviewSettings(root, 3, 2)
+	overviewCreate(t, store, settings, "bug_report", 10)
+	first, err := store.ListDefault(nil, settings)
+	if err != nil || first.NextCursor == "" || first.Totals["bug_report"] != 10 {
+		t.Fatalf("first page = %+v, %v", first, err)
+	}
+	rest, err := store.ListDefault(first.NextCursor, settings)
+	if err != nil || rest.Totals != nil {
+		t.Fatalf("resumed page totals = %v, %v", rest.Totals, err)
+	}
+}

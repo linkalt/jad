@@ -271,7 +271,7 @@ func (s *RecordsStore) ListDefault(token any, policy sessionfs.NativeRecordsSett
 		if policy.MaxListLimit > 0 && limit > policy.MaxListLimit {
 			limit = policy.MaxListLimit
 		}
-		overview, err := s.overviewRecordCandidates(perTypeCap, policy)
+		overview, totals, err := s.overviewRecordCandidates(perTypeCap, policy)
 		if err != nil {
 			return err
 		}
@@ -303,6 +303,10 @@ func (s *RecordsStore) ListDefault(token any, policy sessionfs.NativeRecordsSett
 			}
 		}
 		result = RecordsListResult{Items: scan.items, NextCursor: nextCursor, Warnings: scan.warnings, HasMore: scan.stopped}
+		if boundary == nil {
+			// Only the initial overview reports the per-type totals; a resumed page is unchanged.
+			result.Totals = totals
+		}
 		return nil
 	})
 	return result, err

@@ -108,6 +108,8 @@ type RecordsListResult struct {
 	NextCursor string
 	Warnings   []string
 	HasMore    bool
+	// Totals is the per-type record count of the initial overview; nil on every other result.
+	Totals map[string]int64
 }
 
 type recordsTotals struct{ types, records, bytes, typeRecords int64 }

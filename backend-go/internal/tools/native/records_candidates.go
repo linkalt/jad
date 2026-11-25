@@ -226,22 +226,30 @@ func compareOverviewCandidates(a, b recordsOverviewCandidate) int {
 // overviewRecordCandidates returns, for every policy-permitted type in ascending order, at
 // most perTypeCap of its most recently updated records, each type capped on its own. It
 // reads directory listings and the update index only. The caller holds the store lock.
-func (s *RecordsStore) overviewRecordCandidates(perTypeCap int64, policy sessionfs.NativeRecordsSettings) ([]recordsOverviewCandidate, error) {
+func (s *RecordsStore) overviewRecordCandidates(perTypeCap int64, policy sessionfs.NativeRecordsSettings) ([]recordsOverviewCandidate, map[string]int64, error) {
 	types, err := s.permittedRecordTypes(policy)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sort.Strings(types)
 	updates, err := s.readUpdateIndex()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	candidates := make([]recordsOverviewCandidate, 0)
+	// totals is the live record count of every permitted type, taken from the same
+	// directory listing the sample is cut from (no extra filesystem access). A type the
+	// policy names but that has no directory is zero; an unrestricted store invents none.
+	totals := make(map[string]int64, len(types))
+	for _, allowed := range policy.AllowedTypes {
+		totals[allowed] = 0
+	}
 	for _, recordType := range types {
 		names, err := s.files(recordType)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		totals[recordType] = int64(len(names))
 		typed := make([]recordsOverviewCandidate, 0, len(names))
 		for _, name := range names {
 			typed = append(typed, newOverviewCandidate(recordsCandidate{Type: recordType, Name: name}, updates))
@@ -249,7 +257,7 @@ func (s *RecordsStore) overviewRecordCandidates(perTypeCap int64, policy session
 		sort.Slice(typed, func(i, j int) bool { return compareRecordsByUpdatedDesc(typed[i], typed[j]) < 0 })
 		candidates = append(candidates, typed[:min(int64(len(typed)), perTypeCap)]...)
 	}
-	return candidates, nil
+	return candidates, totals, nil
 }
 
 // recordsOverviewPosition returns the index of the first candidate after boundary in the
