@@ -31,20 +31,17 @@ type lazyRunJudge interface {
 	IsLeafCall(call json.RawMessage) bool
 }
 
-// runLazyTools is load_tool with runs: it runs each listed lazy tool through the dispatching
-// catalog, one dispatch per item with the outer call_id and ViaRunner set, so every item takes the
-// same path as a single run: the lazy gate, the schema check, plan mode, the sandbox, the target's
-// own hooks. The items run under the rules a round applies to the calls of one response: with
-// ordered scheduling a batch holding an item that can change state runs one item at a time in the
-// order sent, and otherwise up to the call's share of max_parallel_tool_calls run together; a
-// leaf item takes one token of the leaf budget. The output holds every item's output in the
-// order sent, each under a heading, so an item refused or failing does not hide the others.
-// Only a malformed batch or one over lazy_load_max runs nothing.
-func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, arguments map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
-	targets, ok := loadToolDelegateRuns(arguments)
-	if !ok {
-		return refuseLoadTool(execution, invalidLoadToolInputResult("runs must be a non-empty list of objects with run (a tool name) and optionally arguments (an object), and nothing else"))
-	}
+// runLazyTools is load_tool with several targets, or an old items batch: it runs each target, in
+// the order parseLoadToolCall read them, through the dispatching catalog, one dispatch per item
+// with the outer call_id and ViaRunner set, so every item takes the same path as a single run: the
+// lazy gate, the schema check, plan mode, the sandbox, the target's own hooks. The items run under
+// the rules a round applies to the calls of one response: with ordered scheduling a batch holding
+// an item that can change state runs one item at a time in the order sent, and otherwise up to the
+// call's share of max_parallel_tool_calls run together; a leaf item takes one token of the leaf
+// budget. The output holds every item's output in the order sent, each under a heading, so an item
+// refused or failing does not hide the others. Only a batch over lazy_load_max runs nothing (a
+// malformed call never reaches here).
+func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, targets []tools.DelegateTarget, execution tools.ExecutionContext) (json.RawMessage, error) {
 	if len(targets) > loadMax {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "batch_too_large",
 			fmt.Sprintf("runs lists %d tools, the limit is %d (tools.lazy_load_max); nothing was run", len(targets), loadMax),
@@ -156,6 +153,8 @@ func executeLazyRuns(ctx context.Context, runs []lazyRun, execution tools.Execut
 			nested := execution
 			nested.ViaRunner = true
 			nested.MetaSink = nil
+			// The keys the catalog stripped from the load_tool call are load_tool's, not the item's.
+			nested.IgnoredKeys = nil
 			nested.BatchWaiting = execution.BatchWaiting || held
 			var (
 				output json.RawMessage

@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"path/filepath"
@@ -278,9 +279,6 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 		"task items": {normalizeTaskArguments, func() map[string]any {
 			return map[string]any{"items": []any{map[string]any{"operation": "list"}}, "ops": []any{map[string]any{"operation": "list"}}}
 		}},
-		"load_tool": {normalizeLoadToolArguments, func() map[string]any {
-			return map[string]any{"runs": []any{map[string]any{"run": "peek"}}}
-		}},
 		"code_context": {normalizeCodeContextArguments, func() map[string]any {
 			return map[string]any{"op": "update", "task": "T-1", "id": 1, "start": "2"}
 		}},
@@ -556,18 +554,18 @@ func TestNormalizeAsyncArguments(t *testing.T) {
 	}
 }
 
-// I5: runs, the old name of a load_tool batch, is items. Both resolve and run the same batch.
+// I5: runs, the old name of a load_tool batch, is items. Both resolve and run the same batch. No
+// normalizer rewrites the call: the call parser reads both keys, for the judgments and for
+// execution alike, so a call sending both runs its batch once when they agree and nothing when they
+// differ, and is never judged as one batch and run as another.
 func TestNormalizeLoadToolArguments(t *testing.T) {
 	loadTool, err := NewLoadToolTool(newTestLazySet(t), 16)
 	if err != nil {
 		t.Fatal(err)
 	}
-	probe := newNormalizeProbe(t, loadTool)
-	for _, key := range []string{"items", "runs"} {
-		probe.accepted(t, `{"`+key+`":[{"run":"peek"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
+	if loadTool.NormalizeArguments != nil {
+		t.Fatal("load_tool rewrites its arguments before the call parser reads them")
 	}
-	probe.accepted(t, `{"items":[{"run":"peek"}],"runs":[{"run":"peek"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
-	probe.accepted(t, `{"items":[{"run":"peek"}],"runs":[{"run":"writer"}]}`, map[string]any{"runs": nil, "items": []any{map[string]any{"run": "peek"}}})
 	if schema := string(loadTool.Definition.InputSchema); !strings.Contains(schema, `"items"`) || strings.Contains(schema, `"runs"`) {
 		t.Fatalf("load_tool schema must take items only: %s", schema)
 	}
@@ -585,22 +583,28 @@ func TestNormalizeLoadToolArguments(t *testing.T) {
 	if !itemsBatch || !runsBatch || len(byItems) != 2 || canonicalJSON(t, byItems) != canonicalJSON(t, byRuns) {
 		t.Fatalf("ResolveCalls items = %s (%v), runs = %s (%v)", byItems, itemsBatch, byRuns, runsBatch)
 	}
-	if calls, batch := f.catalog.ResolveCalls(call(`{"items":[{"run":"writer"}],"runs":[{"run":"peek"}]}`)); batch || len(calls) != 1 {
-		t.Fatalf("a differing items and runs resolved as a batch: %s", calls)
+	alike := `{"items":[{"run":"writer"},{"run":"peek"}],"runs":[{"run":"writer","note":1},{"run":"peek"}]}`
+	if both, batch := f.catalog.ResolveCalls(call(alike)); !batch || canonicalJSON(t, both) != canonicalJSON(t, byItems) {
+		t.Fatalf("items and runs alike resolved as %s (%v), want the one batch", both, batch)
+	}
+	differ := `{"items":[{"run":"writer"}],"runs":[{"run":"peek"}]}`
+	if calls, batch := f.catalog.ResolveCalls(call(differ)); batch || len(calls) != 1 || !bytes.Equal(calls[0], call(differ)) {
+		t.Fatalf("a differing items and runs resolved as %s (%v), want the load_tool call itself", calls, batch)
 	}
 	for _, key := range []string{"items", "runs"} {
 		_, output := callEnvelope(t, f.catalog, "load_tool", `{"`+key+`":[{"run":"writer"},{"run":"peek"}]}`, tools.ExecutionContext{})
 		requireInOrder(t, outputText(t, output), "== 1 writer\nout-writer", "== 2 peek\nout-peek")
 	}
-	// A direct call that was not normalized still runs runs, and refuses both together.
-	if targets, ok := loadToolDelegateRuns(map[string]any{"runs": []any{map[string]any{"run": "peek"}}}); !ok || len(targets) != 1 {
-		t.Fatalf("DelegateRuns of runs = %v, %v", targets, ok)
+	f.probe.started = nil
+	_, output := callEnvelope(t, f.catalog, "load_tool", alike, tools.ExecutionContext{})
+	requireInOrder(t, outputText(t, output), "== 1 writer\nout-writer", "== 2 peek\nout-peek")
+	if got := strings.Join(f.probe.started, ","); got != "writer,peek" {
+		t.Fatalf("items and runs alike ran %s, want the batch once", got)
 	}
-	if _, ok := loadToolDelegateRuns(map[string]any{"items": []any{map[string]any{"run": "peek"}}, "runs": []any{map[string]any{"run": "peek"}}}); ok {
-		t.Fatal("DelegateRuns took items and runs together")
-	}
-	if _, _, ok := loadToolDelegate(map[string]any{"run": "peek", "items": []any{}}); ok {
-		t.Fatal("Delegate took a run beside items")
+	f.probe.started = nil
+	_, output = callEnvelope(t, f.catalog, "load_tool", differ, tools.ExecutionContext{})
+	if code, _ := v2Error(t, outputText(t, output)); code != "invalid_input" || len(f.probe.started) != 0 {
+		t.Fatalf("a differing items and runs = %s, ran %v", outputText(t, output), f.probe.started)
 	}
 }
 

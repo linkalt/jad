@@ -55,8 +55,8 @@ func TestLazyRunsRefusedBatchesRunNothing(t *testing.T) {
 		want string
 	}{
 		"over the limit": {runsStep(`{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}`, `{"run":"mcp:fixture:lookup","arguments":{"word":"b"}}`), `{\"error\":\"batch_too_large\",\"msg\":\"requested 2, limit 1\"}`},
-		"with names":     {subagentStep{"load_tool", `{"runs":[{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}],"names":["web_search"]}`}, "runs cannot be combined"},
-		"with run":       {subagentStep{"load_tool", `{"runs":[{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}],"run":"web_search"}`}, "runs cannot be combined"},
+		"with names":     {subagentStep{"load_tool", `{"runs":[{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}],"names":["web_search"]}`}, "names cannot be combined with run, argument or items"},
+		"with run":       {subagentStep{"load_tool", `{"runs":[{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}],"run":"web_search"}`}, "items cannot be combined with run, argument or arguments"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, calls := lazyFixtureWithMax(t, []string{"web_search", "mcp:fixture:lookup"}, 1, []subagentStep{tc.step})

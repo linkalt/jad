@@ -165,13 +165,19 @@ func TestLoadToolValidatorRefusesDuplicateNames(t *testing.T) {
 	}
 }
 
-// A call that still sends the old name key is refused by the validator, and so is arguments that is not
-// an object and a key the schema does not have.
+// The published definition refuses every form it does not declare. The runtime validator still takes
+// each form a call may send, and refuses only a wrong type of a key load_tool reads, or a key it does
+// not read (which the catalog then strips).
 func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 	tool, err := NewLoadToolTool(newTestLazySetWithTool(t), 16)
 	if err != nil {
 		t.Fatal(err)
 	}
+	published, err := tools.CompileSchema(tool.Definition.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The definition the model sees declares one form of each key.
 	for name, arguments := range map[string]string{
 		"old name key":       `{"name":"read"}`,
 		"arguments a string": `{"run":"read","arguments":"x"}`,
@@ -182,17 +188,60 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 		"arguments an array": `{"run":"read","arguments":[]}`,
 		"names not an array": `{"names":"read"}`,
 	} {
+		issues, err := published.Validate([]byte(arguments))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(issues) == 0 {
+			t.Errorf("%s: %s passed the published schema", name, arguments)
+		}
+	}
+	// The runtime validator checks the type of every key a call may still send; which keys go
+	// together is the call parser's rule, so a combination passes here.
+	for name, arguments := range map[string]string{
+		"old name key":            `{"name":"read"}`,
+		"arguments a string":      `{"run":"read","arguments":"x"}`,
+		"argument a string":       `{"run":"read","argument":"x"}`,
+		"argument holds a string": `{"run":["read"],"argument":["x"]}`,
+		"run not a string":        `{"run":1}`,
+		"empty run":               `{"run":""}`,
+		"empty run list":          `{"run":[]}`,
+		"empty run in a list":     `{"run":["read",""]}`,
+		"unknown key":             `{"run":"read","extra":1}`,
+		"empty names":             `{"names":[]}`,
+		"names not an array":      `{"names":"read"}`,
+		"filter not an array":     `{"filter":"read"}`,
+		"filter holds a number":   `{"filter":[1]}`,
+		"an item without run":     `{"items":[{"arguments":{}}]}`,
+		"runs not an array":       `{"runs":{"run":"read"}}`,
+		"empty items":             `{"items":[]}`,
+	} {
 		issues, err := tool.Validator.Validate([]byte(arguments))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(issues) == 0 {
-			t.Errorf("%s: %s passed the validator", name, arguments)
+			t.Errorf("%s: %s passed the runtime validator", name, arguments)
 		}
 	}
-	for name, arguments := range map[string]string{"list": `{}`, "describe": `{"names":["read"]}`, "run": `{"run":"read"}`, "run with arguments": `{"run":"read","arguments":{"path":"a"}}`} {
+	for name, arguments := range map[string]string{
+		"list":                   `{}`,
+		"describe":               `{"names":["read"]}`,
+		"filter":                 `{"filter":["re*"]}`,
+		"empty filter":           `{"filter":[]}`,
+		"run":                    `{"run":"read"}`,
+		"run with arguments":     `{"run":"read","arguments":{"path":"a"}}`,
+		"run list":               `{"run":["read","read"],"argument":[{"path":"a"},{}]}`,
+		"one argument object":    `{"run":"read","argument":{"path":"a","extra":{"deep":1}}}`,
+		"arguments list":         `{"run":["read"],"arguments":[{}]}`,
+		"items":                  `{"items":[{"run":"read","arguments":{"path":"a"}}]}`,
+		"runs":                   `{"runs":[{"run":"read"}]}`,
+		"items and runs":         `{"items":[{"run":"read"}],"runs":[{"run":"other"}]}`,
+		"argument and arguments": `{"run":"read","argument":{},"arguments":{}}`,
+		"filter with run":        `{"filter":[],"run":"read"}`,
+	} {
 		if issues, _ := tool.Validator.Validate([]byte(arguments)); len(issues) != 0 {
-			t.Errorf("%s: %s was refused: %v", name, arguments, issues)
+			t.Errorf("%s: %s was refused by the runtime validator: %v", name, arguments, issues)
 		}
 	}
 }
@@ -272,6 +321,13 @@ func TestLoadToolDelegateParsesOnlyARun(t *testing.T) {
 		"arguments alone":         {map[string]any{"arguments": map[string]any{}}, "", false},
 		"run and runs":            {map[string]any{"run": "read", "runs": []any{map[string]any{"run": "read"}}}, "", false},
 		"runs":                    {map[string]any{"runs": []any{map[string]any{"run": "read"}}}, "", false},
+		"run in a list":           {map[string]any{"run": []any{"read"}, "argument": []any{map[string]any{"a": 1}}}, "read", true},
+		"one argument object":     {map[string]any{"run": "read", "argument": map[string]any{"a": 1}}, "read", true},
+		"several runs":            {map[string]any{"run": []any{"read", "read"}}, "", false},
+		"argument and arguments":  {map[string]any{"run": "read", "argument": map[string]any{}, "arguments": map[string]any{}}, "", false},
+		"filter":                  {map[string]any{"filter": []any{"read"}}, "", false},
+		"filter empty with run":   {map[string]any{"filter": []any{}, "run": "read"}, "", false},
+		"an unknown key":          {map[string]any{"run": "read", "bogus": 1}, "read", true},
 	} {
 		target, arguments, ok := loadToolDelegate(tc.arguments)
 		if target != tc.target || ok != tc.ok || (ok && arguments == nil) {

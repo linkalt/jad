@@ -170,7 +170,7 @@ func TestLoadToolLocalErrorsV2(t *testing.T) {
 		code      string
 		v2        string
 	}{
-		"combined":       {`{"run":"alpha","names":["beta"]}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"names and run cannot be combined: describe with names, then run with run\"}\n"},
+		"combined":       {`{"run":"alpha","names":["beta"]}`, "invalid_input", "{\"error\":\"invalid_input\",\"msg\":\"names cannot be combined with run, argument or items: describe with filter, then run with run\"}\n"},
 		"pattern":        {`{"run":"*"}`, "invalid_input", ""},
 		"unknown":        {`{"run":"zzz"}`, "unknown_lazy_tool", "{\"error\":\"unknown_lazy_tool\"}\n"},
 		"not in catalog": {`{"run":"hidden"}`, "unknown_tool", "{\"error\":\"unknown_tool\"}\n"},

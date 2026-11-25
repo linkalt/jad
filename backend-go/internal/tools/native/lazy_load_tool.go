@@ -58,19 +58,55 @@ var loadToolInputSchema = json.RawMessage(`{
   "additionalProperties":false
 }`)
 
+// loadToolRuntimeSchema is the schema the catalog checks a load_tool call against before it runs.
+// It is not the definition the model sees (loadToolInputSchema): it also takes every form the
+// backend still runs, a run that is one name, an argument that is one object, arguments, names and
+// the old items and runs batch, so that validation never strips a key the call parser reads (two
+// batches or two inputs that conflict are refused by the parser, not hidden). The input objects of
+// a run are free-form: the target checks them. Which keys may go together is the parser's rule
+// (parseLoadToolCall), the same for the judgments and for execution.
+var loadToolRuntimeSchema = json.RawMessage(`{
+  "type":"object",
+  "properties":{
+    "filter":{"type":"array","items":{"type":"string"}},
+    "names":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},
+    "run":{"type":["string","array"],"minLength":1,"minItems":1,"items":{"type":"string","minLength":1}},
+    "argument":{"type":["object","array"],"items":{"type":"object"}},
+    "arguments":{"type":["object","array"],"items":{"type":"object"}},
+    "items":{"$ref":"#/$defs/batch"},
+    "runs":{"$ref":"#/$defs/batch"}
+  },
+  "additionalProperties":false,
+  "$defs":{
+    "batch":{
+      "type":"array",
+      "minItems":1,
+      "items":{
+        "type":"object",
+        "properties":{"run":{"type":"string","minLength":1},"arguments":{"type":"object"}},
+        "required":["run"],
+        "additionalProperties":false
+      }
+    }
+  }
+}`)
+
 // NewLoadToolTool builds load_tool, the runner for a session's lazy tools. A lazy tool is not in
-// the model's tools array, so the array never changes with its use. With no names and no run it
-// lists the lazy tools as "name — summary" lines. With names it describes the lazy tools they
-// select (a tool name, mcp:<server>:<tool>, mcp:<server>:* or *): name, id, description and
-// inputSchema. With run it runs one lazy tool, named exactly, through the catalog that runs
-// load_tool (ExecutionContext.Dispatcher), with the tool's arguments in arguments, and returns the
-// tool's own output. With items it runs several, each dispatched like a single run, and returns
-// every output in the order sent (runLazyTools). Only the lazy tools the dispatching catalog holds are listed, described or run,
-// so a plan-mode or narrowed catalog does not show what it cannot call. Nothing is written to the lazy set.
+// the model's tools array, so the array never changes with its use. What a call asks for is read
+// once, by parseLoadToolCall, for the judgments (Delegate, DelegateRuns) and for execution alike.
+// With no selector and no run it lists the lazy tools as "name — summary" lines. With filter it
+// describes the lazy tools every pattern matches by name or description; with names, the old
+// selector, the tools a name selects (a tool name, mcp:<server>:<tool>, mcp:<server>:* or *).
+// With run it runs one lazy tool, named exactly, through the catalog that runs load_tool
+// (ExecutionContext.Dispatcher), and returns the tool's own output; with several targets, or an
+// old items batch, it runs each like a single run and returns every output in the order sent
+// (runLazyTools). Only the lazy tools the dispatching catalog holds are listed, described or run,
+// so a plan-mode or narrowed catalog does not show what it cannot call. Nothing is written to the
+// lazy set.
 func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
-	validator, err := tools.CompileSchema(loadToolInputSchema)
+	validator, err := tools.CompileSchema(loadToolRuntimeSchema)
 	if err != nil {
-		return tools.Tool{}, fmt.Errorf("compile native load_tool schema: %w", err)
+		return tools.Tool{}, fmt.Errorf("compile native load_tool runtime schema: %w", err)
 	}
 	// The {{lazy_load_max}} tokens are filled here too, so a load_tool built without BuildCatalog
 	// (a sub-agent's catalog) never shows a raw token; BuildCatalog then replaces the definition.
@@ -89,144 +125,56 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 		return tools.Tool{}, fmt.Errorf("native load_tool description: %w", err)
 	}
 	return tools.Tool{
-		Definition:         definition,
-		Validator:          validator,
-		ReadOnly:           true,
-		ExampleOperation:   json.RawMessage(`{"run":"example_tool","arguments":{}}`),
-		Delegate:           loadToolDelegate,
-		DelegateRuns:       loadToolDelegateRuns,
-		NormalizeArguments: normalizeLoadToolArguments,
+		Definition:       definition,
+		Validator:        validator,
+		ReadOnly:         true,
+		ExampleOperation: json.RawMessage(`{"run":"example_tool","arguments":{}}`),
+		Delegate:         loadToolDelegate,
+		DelegateRuns:     loadToolDelegateRuns,
 		ExecuteOutput: func(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
-			_, hasRun := arguments["run"]
-			names, hasNames := arguments["names"].([]any)
-			_, hasArguments := arguments["arguments"]
-			_, hasRuns := arguments[loadToolBatchKey(arguments)]
-			_, hasNamesKey := arguments["names"]
-			switch {
-			case hasRuns && (hasRun || hasNamesKey || hasArguments):
-				return refuseLoadTool(execution, invalidLoadToolInputResult("runs cannot be combined with names, run or arguments: put each tool's arguments inside its item of runs"))
-			case hasRuns:
-				return runLazyTools(ctx, set, loadMax, arguments, execution)
-			case hasRun && hasNames:
-				return refuseLoadTool(execution, invalidLoadToolInputResult("names and run cannot be combined: describe with names, then run with run"))
-			case hasRun:
-				return runLazyTool(ctx, set, arguments, execution)
-			case hasArguments:
-				return refuseLoadTool(execution, invalidLoadToolInputResult("arguments is only used with run"))
-			case !hasNames:
-				return renderLoadToolResult(execution, loadToolTextResult(listLazyTools(visibleEntries(set.Entries(), execution.Dispatcher))))
+			call := parseLoadToolCall(arguments)
+			switch call.mode {
+			case loadToolInvalid:
+				return refuseLoadTool(execution, invalidLoadToolInputResult(call.reason))
+			case loadToolSingle:
+				return runLazyTool(ctx, set, call.targets[0], execution)
+			case loadToolBatch:
+				return runLazyTools(ctx, set, loadMax, call.targets, execution)
+			case loadToolFilter:
+				return renderLoadToolResult(execution, describeFilteredLazyTools(set.Entries(), call.patterns, loadMax, execution.Dispatcher))
+			case loadToolNames:
+				matches := visibleMatches(set.Match(call.patterns), execution.Dispatcher)
+				if count := matchCount(matches); count > loadMax {
+					return refuseLoadTool(execution, batchTooLargeResult(count, loadMax))
+				}
+				return renderLoadToolResult(execution, loadToolTextResult(describeLazyTools(call.patterns, matches)))
 			}
-			patterns := make([]string, 0, len(names))
-			for _, value := range names {
-				name, _ := value.(string)
-				patterns = append(patterns, name)
-			}
-			matches := visibleMatches(set.Match(patterns), execution.Dispatcher)
-			count := matchCount(matches)
-			if count > loadMax {
-				res := batchTooLargeResult(count, loadMax)
-				return refuseLoadTool(execution, res)
-			}
-			return renderLoadToolResult(execution, loadToolTextResult(describeLazyTools(patterns, matches)))
+			return renderLoadToolResult(execution, loadToolTextResult(listLazyTools(visibleEntries(set.Entries(), execution.Dispatcher))))
 		},
 	}, nil
 }
 
 const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list. Call with no arguments to list them, names to describe up to {{lazy_load_max}}, run with arguments to run one, or items to run up to {{lazy_load_max}} in one call (parallel when read-only, sequential otherwise; one failure does not stop the rest). A lazy tool is never called by its own name. names, run (with arguments) and items cannot be combined."
 
-// normalizeLoadToolArguments takes runs, the old name of a batch, as items (I5). A runs that
-// differs from items is kept for the schema to refuse.
-func normalizeLoadToolArguments(arguments map[string]any) map[string]any {
-	normalized := tools.CloneArguments(arguments)
-	tools.NormalizeAliasKey(normalized, "items", "runs")
-	return normalized
-}
-
-// loadToolBatchKey is the key of a call's batch: items, or runs for a call that was not
-// normalized and has no items.
-func loadToolBatchKey(arguments map[string]any) string {
-	if _, has := arguments["items"]; !has {
-		if _, hasRuns := arguments["runs"]; hasRuns {
-			return "runs"
-		}
-	}
-	return "items"
-}
-
-// loadToolDelegateRuns is Tool.DelegateRuns of load_tool: a call with items (or runs), a non-empty
-// list of {run, arguments} and none of names, run or arguments, runs those tools in the order
-// listed. Anything else, a malformed item or both items and runs included, is no batch and runs
-// nothing.
+// loadToolDelegateRuns is Tool.DelegateRuns of load_tool: the targets of a call that
+// parseLoadToolCall reads as a batch (several targets in run, or an old items/runs batch of any
+// length), in the order sent. Any other call, a refused one included, is no batch.
 func loadToolDelegateRuns(arguments map[string]any) ([]tools.DelegateTarget, bool) {
-	key := loadToolBatchKey(arguments)
-	raw, present := arguments[key]
-	if !present {
+	call := parseLoadToolCall(arguments)
+	if call.mode != loadToolBatch {
 		return nil, false
 	}
-	for _, other := range []string{"run", "names", "arguments", "runs"} {
-		if other == key {
-			continue
-		}
-		if _, has := arguments[other]; has {
-			return nil, false
-		}
-	}
-	items, isArray := raw.([]any)
-	if !isArray || len(items) == 0 {
-		return nil, false
-	}
-	targets := make([]tools.DelegateTarget, 0, len(items))
-	for _, item := range items {
-		object, isObject := item.(map[string]any)
-		if !isObject {
-			return nil, false
-		}
-		for key := range object {
-			if key != "run" && key != "arguments" {
-				return nil, false
-			}
-		}
-		target, _ := object["run"].(string)
-		if target == "" {
-			return nil, false
-		}
-		targetArguments := map[string]any{}
-		if value, has := object["arguments"]; has {
-			argumentsObject, isObject := value.(map[string]any)
-			if !isObject {
-				return nil, false
-			}
-			targetArguments = argumentsObject
-		}
-		targets = append(targets, tools.DelegateTarget{Target: target, Arguments: targetArguments})
-	}
-	return targets, true
+	return call.targets, true
 }
 
-// loadToolDelegate is Tool.Delegate of load_tool: a call with run (and no names, items or runs) runs the tool
-// run names with the arguments in arguments, none being {}. Anything else runs nothing.
+// loadToolDelegate is Tool.Delegate of load_tool: the one target, with its input, of a call that
+// parseLoadToolCall reads as a single run. Any other call runs no single target.
 func loadToolDelegate(arguments map[string]any) (string, map[string]any, bool) {
-	target, _ := arguments["run"].(string)
-	if target == "" {
+	call := parseLoadToolCall(arguments)
+	if call.mode != loadToolSingle {
 		return "", nil, false
 	}
-	if _, hasNames := arguments["names"]; hasNames {
-		return "", nil, false
-	}
-	for _, key := range []string{"items", "runs"} {
-		if _, has := arguments[key]; has {
-			return "", nil, false
-		}
-	}
-	targetArguments := map[string]any{}
-	if value, present := arguments["arguments"]; present {
-		object, isObject := value.(map[string]any)
-		if !isObject {
-			return "", nil, false
-		}
-		targetArguments = object
-	}
-	return target, targetArguments, true
+	return call.targets[0].Target, call.targets[0].Arguments, true
 }
 
 // loadToolTextResult is the result of a list or a describe: the head {} and the text as the body.
@@ -280,16 +228,13 @@ func visibleMatches(matches [][]tools.LazyEntry, dispatcher tools.Dispatcher) []
 	return kept
 }
 
-// runLazyTool runs the one lazy tool the run argument names through the dispatching catalog and
-// returns its output value. The call keeps the call ID, and the execution context passes through
-// as it is, with ViaRunner set: the tool answers as it does for an eager tool, with its own
-// schema check, its own hooks and its own output. A result it gives for invalid arguments is
-// the tool's own.
-func runLazyTool(ctx context.Context, set *tools.LazySet, arguments map[string]any, execution tools.ExecutionContext) (json.RawMessage, error) {
-	target, targetArguments, ok := loadToolDelegate(arguments)
-	if !ok {
-		return refuseLoadTool(execution, invalidLoadToolInputResult("arguments must be an object"))
-	}
+// runLazyTool runs the one lazy tool of a single run through the dispatching catalog and returns
+// its output value. The call keeps the call ID, and the execution context passes through as it
+// is, with ViaRunner set and without the keys ignored on the load_tool call itself: the tool
+// answers as it does for an eager tool, with its own schema check, its own hooks, its own ignored
+// keys and its own output. A result it gives for invalid arguments is the tool's own.
+func runLazyTool(ctx context.Context, set *tools.LazySet, run tools.DelegateTarget, execution tools.ExecutionContext) (json.RawMessage, error) {
+	target, targetArguments := run.Target, run.Arguments
 	name, refusal, resolved := resolveLazyTarget(set, target, execution)
 	if !resolved {
 		return refuseLoadTool(execution, refusal)
@@ -297,6 +242,8 @@ func runLazyTool(ctx context.Context, set *tools.LazySet, arguments map[string]a
 	nested := execution
 	nested.ViaRunner = true
 	nested.MetaSink = nil
+	// The keys the catalog stripped from the load_tool call are load_tool's, not the target's.
+	nested.IgnoredKeys = nil
 	metaDispatcher, hasMeta := nested.Dispatcher.(tools.MetaDispatcher)
 	if !hasMeta {
 		return tools.DispatchCall(ctx, nested.Dispatcher, name, targetArguments, nested)
