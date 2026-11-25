@@ -44,7 +44,7 @@ type lazyRunJudge interface {
 func runLazyTools(ctx context.Context, set *tools.LazySet, loadMax int, targets []tools.DelegateTarget, execution tools.ExecutionContext) (json.RawMessage, error) {
 	if len(targets) > loadMax {
 		res := tools.ExecutionErrorResult("", tools.StatusError, "batch_too_large",
-			fmt.Sprintf("runs lists %d tools, the limit is %d (tools.lazy_load_max); nothing was run", len(targets), loadMax),
+			fmt.Sprintf("run lists %d tools, the limit is %d (tools.native.load_tool.lazy_load_max); nothing was run", len(targets), loadMax),
 			tools.Information{Key: "limit", Value: loadMax},
 			tools.Information{Key: "requested", Value: len(targets)})
 		res.Msg = fmt.Sprintf("requested %d, limit %d", len(targets), loadMax)

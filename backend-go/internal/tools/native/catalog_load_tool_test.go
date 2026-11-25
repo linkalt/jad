@@ -1,6 +1,8 @@
 package native
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,5 +69,48 @@ func TestLoadToolNeedsItsDefinition(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "setting.json", NativeLoadTool: &sessionfs.NativeLoadToolSettings{}}
 	if _, err := BuildCatalog(config); err == nil || !strings.Contains(err.Error(), "native.load_tool is missing from tool_definition_paths") {
 		t.Fatalf("err = %v, want the missing-definition error", err)
+	}
+}
+
+// A configured load_tool definition must be the shipped one: a copy that is otherwise the same but
+// declares run as one name, or argument as one object (the forms of an older version, which the
+// backend still runs), fails at startup naming native.load_tool and the file to copy again. The
+// shipped copy builds.
+func TestLoadToolConfiguredDefinitionMustDeclareTheArrays(t *testing.T) {
+	data, err := os.ReadFile(sampleLoadToolManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := func(edit func(properties map[string]any)) error {
+		t.Helper()
+		var document map[string]any
+		if err := json.Unmarshal(data, &document); err != nil {
+			t.Fatal(err)
+		}
+		definition := document["tools"].([]any)[0].(map[string]any)
+		edit(definition["inputSchema"].(map[string]any)["properties"].(map[string]any))
+		encoded, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "load_tool.json")
+		if err := os.WriteFile(path, encoded, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err = BuildCatalog(sessionfs.SessionConfig{SettingPath: "setting.json", ToolDefinitionPaths: []string{path}, NativeLoadTool: &sessionfs.NativeLoadToolSettings{}})
+		return err
+	}
+	if err := build(func(map[string]any) {}); err != nil {
+		t.Fatalf("the shipped definition: %v", err)
+	}
+	for name, edit := range map[string]func(map[string]any){
+		"run one name":        func(p map[string]any) { p["run"] = map[string]any{"type": "string", "minLength": 1} },
+		"argument one object": func(p map[string]any) { p["argument"] = map[string]any{"type": "object"} },
+	} {
+		err := build(edit)
+		if err == nil || !strings.Contains(err.Error(), "native.load_tool inputSchema must exactly match the native tool schema") ||
+			!strings.Contains(err.Error(), "replaced with sample/tools/native/load_tool.json of this version") {
+			t.Errorf("%s: err = %v, want the definition mismatch naming native.load_tool and its file", name, err)
+		}
 	}
 }

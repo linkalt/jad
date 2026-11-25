@@ -126,8 +126,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "92be210f4e3206c6a8a0878899f8b280ea4982a8c0b33185025b807a8f0918b3"
-		wantRouteHash    = "f1b07d01bbf948e9be3f2455d9efabcb852a84a721a3b5ea7f5ad1bb130091f9"
+		wantResponseHash = "503054d80a014b0c03638e478d3fcc1bcc0a67161685396a0786605c07ddf55b"
+		wantRouteHash    = "1d15f46a5e44619fcf1e5fe2a2cbeea02390dd52b719ea5b8af74d11c91d03c9"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -153,8 +153,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "6487d0d00985bfb4a58d57262de282e6e717211b9f2942ca710343dd06092a82"
-		wantRouteHash    = "064520aa4a74bce3603ea96cee4830784d62fc74efb76966a73c1239bf764806"
+		wantResponseHash = "2dcc044562d82ddc8970789726be97871504361df0fd6e6bbfe606a824702bcb"
+		wantRouteHash    = "7f39a41a383e0809564ae7cbb96fd2928b70b5c398bfb79b81db612bee3c8a1c"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -194,7 +194,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 		t.Fatalf("BuildCatalogWith() error = %v", err)
 	}
 	for name, wants := range map[string][]string{
-		"load_tool":       {"describe up to 7,", "run up to 7 in one call", "At most 7 matched tools.", "At most 7 items."},
+		"load_tool":       {"filter describes up to 7 matching tools", "run runs up to 7 of them in one call", "Up to 7 lazy tools to run"},
 		"transcript":      {"for another. path:<file> allowed. The header"},
 		"turn_summary":    {"Defaults to 2 turns (max 9).", "(default 2, max 9)."},
 		"web_search":      {"(at most 9)."},

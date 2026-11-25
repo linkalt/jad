@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,10 +61,12 @@ func newTestLazySet(t *testing.T) *tools.LazySet {
 	return tools.NewLazySet([]string{"mcp:docs:read"}, 256, nil)
 }
 
-// The shipped schema is flat (no oneOf or anyOf: the Anthropic adapter strips them from the top level) and
-// takes names (describe), run (execute one tool) and arguments (for run), nothing else. No maxItems: the
-// batch limit is enforced at runtime from the profile.
-func TestLoadToolShippedSchemaTakesNamesRunAndArguments(t *testing.T) {
+// The shipped schema is flat (no oneOf or anyOf: the Anthropic adapter strips them from the top
+// level; no required key) and declares exactly filter (a list of patterns, empty allowed), run (a
+// non-empty list of non-empty names) and argument (a non-empty list of free-form input objects),
+// each an array only: no scalar alternative and no old key. No maxItems: the limit is enforced at
+// runtime from the profile.
+func TestLoadToolShippedSchemaTakesFilterRunAndArgument(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "load_tool.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,36 +80,90 @@ func TestLoadToolShippedSchemaTakesNamesRunAndArguments(t *testing.T) {
 		t.Fatalf("manifest: %v, %d tools", err, len(document.Tools))
 	}
 	schema := document.Tools[0].InputSchema
-	for _, keyword := range []string{"oneOf", "anyOf", "allOf", "not", "if", "required"} {
+	for _, keyword := range []string{"oneOf", "anyOf", "allOf", "not", "if", "required", "$defs", "definitions"} {
 		if _, ok := schema[keyword]; ok {
 			t.Errorf("the schema has a top-level %s, which a provider may strip or refuse", keyword)
 		}
 	}
+	if schema["type"] != "object" || schema["additionalProperties"] != false {
+		t.Errorf("schema = %v, want a flat object with additionalProperties false", schema)
+	}
 	properties, _ := schema["properties"].(map[string]any)
-	if len(properties) != 4 {
-		t.Errorf("properties = %v, want names, run, arguments and runs", properties)
+	if len(properties) != 3 {
+		t.Errorf("properties = %v, want only filter, run and argument", properties)
 	}
-	names, _ := properties["names"].(map[string]any)
-	if names["type"] != "array" || names["uniqueItems"] != true || names["minItems"] != float64(1) {
-		t.Errorf("names = %v, want an array with minItems 1 and uniqueItems", names)
+	property := func(name string, keys ...string) map[string]any {
+		value, _ := properties[name].(map[string]any)
+		got := make([]string, 0, len(value))
+		for key := range value {
+			got = append(got, key)
+		}
+		slices.Sort(got)
+		if want := slices.Sorted(slices.Values(keys)); !slices.Equal(got, want) {
+			t.Errorf("%s has keywords %v, want %v", name, got, want)
+		}
+		if value["type"] != "array" {
+			t.Errorf("%s type = %v, want array only", name, value["type"])
+		}
+		return value
 	}
-	description, _ := names["description"].(string)
-	for _, want := range []string{"mcp:<server>:*", "{{lazy_load_max}}", "Describe"} {
-		if !strings.Contains(description, want) {
-			t.Errorf("names description %q does not mention %q", description, want)
+	filter := property("filter", "type", "description", "items")
+	if items, _ := filter["items"].(map[string]any); len(items) != 1 || items["type"] != "string" {
+		t.Errorf("filter items = %v, want strings", filter["items"])
+	}
+	run := property("run", "type", "minItems", "description", "items")
+	if items, _ := run["items"].(map[string]any); run["minItems"] != float64(1) || len(items) != 2 || items["type"] != "string" || items["minLength"] != float64(1) {
+		t.Errorf("run = %v, want a non-empty list of non-empty strings", run)
+	}
+	argument := property("argument", "type", "minItems", "description", "items")
+	if items, _ := argument["items"].(map[string]any); argument["minItems"] != float64(1) || len(items) != 1 || items["type"] != "object" {
+		t.Errorf("argument = %v, want a non-empty list of free-form objects", argument)
+	}
+	if description, _ := run["description"].(string); !strings.Contains(description, "{{lazy_load_max}}") {
+		t.Errorf("run description %q does not show the limit", description)
+	}
+}
+
+// The published schema takes the canonical calls, at their boundaries, and refuses the forms the
+// backend still runs (a run that is one name, an argument that is one object, the old keys).
+// Those forms still run: the catalog checks a call against the private runtime schema.
+func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T) {
+	tool, err := NewLoadToolTool(newTestLazySetWithTool(t), 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := tools.CompileSchema(tool.Definition.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arguments := range []string{
+		`{}`, `{"filter":[]}`, `{"filter":["re*","file"]}`, `{"run":["read"]}`, `{"run":["read","read"]}`,
+		`{"run":["read"],"argument":[{}]}`, `{"run":["read","read"],"argument":[{"path":"a","deep":{"x":[1]}},{}]}`,
+	} {
+		if issues, _ := published.Validate([]byte(arguments)); len(issues) != 0 {
+			t.Errorf("%s was refused by the published schema: %v", arguments, issues)
 		}
 	}
-	if _, ok := names["maxItems"]; ok {
-		t.Error("the static schema carries maxItems; the limit belongs to tools.lazy_load_max")
+	backendOnly := []string{
+		`{"run":"read"}`, `{"run":"read","argument":{"path":"a"}}`, `{"run":["read"],"argument":{"path":"a"}}`,
+		`{"run":"read","arguments":{}}`, `{"names":["read"]}`, `{"items":[{"run":"read"}]}`, `{"runs":[{"run":"read"}]}`,
 	}
-	if run, _ := properties["run"].(map[string]any); run["type"] != "string" {
-		t.Errorf("run = %v, want a string", run)
+	for _, arguments := range backendOnly {
+		if issues, _ := published.Validate([]byte(arguments)); len(issues) == 0 {
+			t.Errorf("%s passed the published schema", arguments)
+		}
+		if issues, _ := tool.Validator.Validate([]byte(arguments)); len(issues) != 0 {
+			t.Errorf("%s was refused by the runtime schema: %v", arguments, issues)
+		}
 	}
-	if arguments, _ := properties["arguments"].(map[string]any); arguments["type"] != "object" {
-		t.Errorf("arguments = %v, want an object", arguments)
+	for _, arguments := range []string{`{"run":[]}`, `{"run":[""]}`, `{"argument":[]}`, `{"run":["read"],"argument":[1]}`, `{"filter":"read"}`, `{"filter":[1]}`} {
+		if issues, _ := published.Validate([]byte(arguments)); len(issues) == 0 {
+			t.Errorf("%s passed the published schema", arguments)
+		}
 	}
-	if schema["additionalProperties"] != false {
-		t.Errorf("additionalProperties = %v, want false", schema["additionalProperties"])
+	// The example shown with a refusal is a canonical call.
+	if issues, _ := published.Validate(tool.ExampleOperation); len(issues) != 0 {
+		t.Errorf("ExampleOperation %s is refused by the published schema: %v", tool.ExampleOperation, issues)
 	}
 }
 
