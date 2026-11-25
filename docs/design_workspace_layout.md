@@ -417,9 +417,10 @@ run. A batch does not change which tools exist or are visible.
 runs forms it no longer declares: `run` outside `items` as one tool name with an optional input
 object under `argument` or its older name `arguments` (the target's own output, no heading),
 `names` as the older describe selector, `runs` as the older name of `items`, and an `arguments`
-spelling inside an item. Wrapper and item keys nothing reads are ignored, as for every tool
-(T-070); that never reaches the target, whose own `argument` keys keep the target's own rule
-(for example `profile_info` refuses unknown ones, T-084). Singular `name` selects nothing: the
+spelling inside an item. `load_tool` itself ignores unknown keys on the call and on an item
+(T-070) and does not pass them to the target. Keys inside `argument` are the target's input and
+follow the target's own rule: many tools ignore unknown ones, but not all (`profile_info`
+refuses them, T-084). Singular `name` selects nothing: the
 call lists. These are invalid, not ignored, and run nothing: top-level parallel arrays (`run` or
 `argument` as lists), `filter` or `names` beside `run` or `items`, `items` beside `run`,
 `argument` beside `arguments`, an item with both spellings, `items` and `runs` that differ (alike
