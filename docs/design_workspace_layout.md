@@ -378,13 +378,12 @@ T-021 replaces the native `profile` tool with three independent extension sectio
 
 | Settings section | Manifest ID | Purpose |
 | --- | --- | --- |
-| `tools.extension.profile_info` | `extension.profile_info` | Read-only summary, config, effective settings and history |
+| `tools.extension.profile_info` | `extension.profile_info` | Read-only inspection of one profile: yours in full, another as a restricted summary |
 | `tools.extension.profile_action` | `extension.profile_action` | Compact/reset another local profile's conversation |
 | `tools.extension.profile_edit` | `extension.profile_edit` | Patch/revert the caller's own profile for future runs |
 
 Each section enables only its own tool. Info and action settings do **not** inherit from one
-another. Info owns `max_entries`, `scan_max_entries`, `response_max_bytes` and `allow_children`;
-action owns no reach key. Who may be reached is the target's `access` (§30.2, T-071); the former
+another. Info owns `response_max_bytes` only (T-084); action owns no reach key. Who may be reached is the target's `access` (§30.2, T-071); the former
 tool keys `allow_remote`, `remotes`, `allow_other_sessions` and `allow_other_profiles` are removed
 (load errors). An empty `{}` enables the P1 edit tool;
 it accepts **no settings keys**. `HidePaths` is an internal field, not a configurable
@@ -409,20 +408,80 @@ ceilings. Old hooks, `tool_smith`, `plan_mode.allow_tools`, lazy entries and `om
 references require explicit migration; they are not silently widened. For toolset omission,
 name the intended enabled tools under `omit.extension` instead.
 
-**Inspection.** `profile_info` defaults to the caller's `summary`, with `context_tokens`
-(null when there is no usage). `config` contains the complete stored profile object, its
-revision and compact own-document/model/toolset inventories with per-file revisions.
-`effective` is sparse: `settings` contains the effective values and `from` their non-default
-provenance. `history` lists changes newest first. These three sections for a profile are
-own-profile/top-level only; children retain the existing inspection denial (summary may be
-allowed by `allow_children`). `agent:<name>` is read-only detail: summary/config/effective,
-not history; it does not enable agent editing. Remote targets are summary-only and relay
-the peer text under the existing remote gates. Session listings omit absolute paths and
-per-item tokens; fetch a profile summary for its usage. Continue a listing/history with
-only `cursor` (optionally `limit`), not a repeated path/section/filters. Results are compact
-JSON locally; a result over `response_max_bytes` (default 16384) fails with `too_large`
-rather than truncating an edit-ready object. Real revisions are `CatalogETag` strings
-(quoted SHA-256), not illustrative short revision IDs.
+**Inspection (T-084).** `profile_info` takes one optional argument, `profile`, and no other.
+Omitted or blank is the caller's own profile; otherwise it is a standard profile address
+(`<category>/<name>`, `<session>/<category>/<name>`, `<workspace>/<session>/<category>/<name>`,
+`local:<workspace>/<session>/<category>/<name>` or `remote:<binding>/<session>/<category>/<name>`;
+§30.1). Nothing is searched or defaulted: a bare name, a `profile:` prefix, an `agent:` target, a
+session or workspace address is `invalid_profile_ref`, and a profile the caller may not reach is
+`unknown_profile`. Any other key (`path`, `section`, `cursor`, `limit`, `filter`, `agent`, ...) is
+`unknown_argument`, named, for a direct call and for a call through `load_tool` alike; nothing is
+looked up and nothing falls back. A non-string `profile` is `invalid_input`. A sub-agent is refused
+(`profile_children_denied`) for every target, and a run without a known profile of an existing
+session is `profile_caller_unknown`; both are decided before any target or remote is read.
+
+*Reachable is not authorized for full detail.* The address grammar and the target's `access`
+(§30.2) decide what the caller may reach; full detail is only for the caller's **own** profile of
+its own session. Any other reachable local profile answers the non-success
+`profile_detail_unavailable`, with only its profile, session, workspace and `current input tokens`
+(null when none is known). A remote profile answers the same code with the addressed profile and
+the peer's one-line text, quoted and labeled as untrusted peer text; the remote gates (the
+session's remotes, the binding's `profiles` globs, the token's reach, hop count) are unchanged and
+the caller is checked before the remotes are consulted. Neither result repeats a config, a path or
+a usage total of the target.
+
+*Own result.* Labeled lines, then one json block, in this order: `profile`, `session`,
+`workspace`, `state dir`, `messages.jsonl`, `messages.backup.jsonl`, `profile config path`,
+`current usage`, `total usage`, `history_partial` (only when true), `config revision`,
+`file revisions` (only when an own file exists or could not be listed), and the block holding the
+stored profile object. Values are JSON-quoted on one line. A configured path does not assert that
+the file exists, and an unconfigured one is `null`. Usage is read from the loaded transcript and
+its validated cache without opening the profile's store: `current usage` is the latest completed
+response and `total usage` the accumulated one; a group with no known count is `null`, a real zero
+is kept, a partly known group lists only the counts known, and `history_partial` marks totals that
+leave out history. Models, toolsets, settings and tools are not restated beside the block: the
+block is the stored profile file and shows them. It is not the effective composed settings and not
+a separate lookup of a sub-agent.
+
+*Revisions.* `config revision` is the CAS revision (`sessionfs.CatalogETag`, itself a quoted
+SHA-256) of the stored profile **file bytes**; the block shows the same object compacted on one
+line, numbers and strings as stored (a raw U+0085, U+2028 or U+2029 inside a string is shown as
+its JSON escape), so its bytes are not what the revision hashes: pass the revision as given, never
+one computed from the block. The `config revision` line is JSON-quoted for display, so its value is
+the string it decodes to, quotes included. `file revisions` maps `documents`, `models` and
+`toolsets` to each own file's revision (`null` for a kind that could not be listed): the `if_match`
+values `profile_edit` takes. A stored config that is not UTF-8 or not one JSON object is
+`profile_config_invalid`, without its text. A result over `response_max_bytes` (default 16384,
+range 1024 to 4194304, the only setting) fails with `too_large` and its sizes, never cut.
+
+*Read-only.* `profile_info` is plan-mode safe and, superseding T-021 **for this tool**, no longer
+updates a usage cache, repairs a log or opens a recovering store: it may consume validated cached
+or baseline usage and changes no file. `profile_action` and `profile_edit` are unchanged.
+
+*Migration.* Replace a copied `extension.profile_info` manifest with `sample/tools/extension/profile_info.json`
+of this version: its input schema must equal the tool's, so an older copy fails the load and names
+that file. Remove `max_entries`, `scan_max_entries` and `allow_children` from `tools.extension.profile_info`
+in settings, shared toolsets and own toolsets before the next load: each is refused by name,
+whatever its value; an own toolset may set `response_max_bytes` only. Call `{}` to read your own
+config and revisions instead of "profile_info config", and pass the returned revisions to
+`profile_edit`. "profile_info history" is gone: it cannot list IDs, and a revert needs an ID the
+caller already knows. A "path session" or listing call cannot list profiles. `profile_edit` and
+`transcripts` text that still points at `profile_info` sections, listings or history is stale and
+is not a valid call; those tools and their manifests are not changed here, and no replacement tool
+was added (a `subagent_info` tool is planned separately). Example, own profile:
+
+```json
+{}
+```
+
+and another reachable profile, restricted:
+
+```json
+{"profile":"review/reviewer"}
+```
+
+which answers `profile_detail_unavailable` with `current input tokens` and nothing else of the
+target.
 
 **Own-profile patch.** `profile_edit` accepts omitted path or `self`, not agent edits in P1.
 `set` replaces each named **top-level value whole**; `unset` removes top-level keys. There is
@@ -1881,8 +1940,8 @@ colon appears only after the `local:` or `remote:` prefix. The same grammar serv
 | `session/category/name` | a profile of the caller's workspace |
 | `workspace/session/category/name` | a profile of a workspace global.json lists, in this process (the same as the `local:` form) |
 | `local:<workspace>/<session>/<category>/<name>` | the same profile, explicit |
-| `local:<workspace>/<session>` | a session (`profile_info`, `transcripts`) |
-| `local:<workspace>` | a workspace (`profile_info`) |
+| `local:<workspace>/<session>` | a session (`transcripts`; `profile_info` takes profile addresses only, T-084) |
+| `local:<workspace>` | a workspace (not a `profile_info` target, T-084) |
 | `remote:<binding>/<session>/<category>/<name>` | a remote binding (stage C) |
 
 Nothing is searched, defaulted or guessed. The canonical form is
@@ -1938,8 +1997,9 @@ sits in `G/global.json`, `W/.jad/workspace.json`, a session file and a profile f
 - *Removed tool keys* (load errors naming the key and the replacement, never ignored):
   `profile_message.{deny,remotes}` of a toolset, `subagent.remotes`,
   `{profile_info,transcript,transcripts}.{allow_other_sessions,allow_other_profiles,allow_remote,remotes}`
-  and `profile_action.{allow_other_sessions,allow_other_profiles}`. `allow_children`, `allow_path`
-  and `allow_other_reasoning` stay as data-scope knobs of the tool, not reach policy.
+  and `profile_action.{allow_other_sessions,allow_other_profiles}`. `allow_path` and
+  `allow_other_reasoning` stay as data-scope knobs of the tool, not reach policy (`profile_info`
+  has no `allow_children`: T-084, §4.7).
 - v2 removed keys (load errors naming the key and the replacement, never ignored):
   `workspace.json profile_message.accept_from` and `tools.native.profile_message.sessions` of a
   toolset. v1 keeps `sessions` (its reach is unchanged).
