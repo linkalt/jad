@@ -17,19 +17,26 @@ const loadToolID = "native.load_tool"
 
 // loadToolInputSchema is the schema of sample/tools/native/load_tool.json, the definition the
 // model sees. It is flat: no oneOf or anyOf, which the Anthropic adapter strips from the top
-// level. It declares one form of each key: filter, a list of patterns; items, a list of calls,
+// level. It declares one form of each key: filter, a list of patterns that narrows the listing;
+// name, a non-empty list of tool name globs whose definitions to describe; items, a list of calls,
 // each pairing run, one tool name, with argument, that tool's own input object. The forms the
-// backend still runs (run and argument or arguments outside items, names, the old runs batch, an
-// item's arguments) are only in loadToolRuntimeSchema. Which use a call is (list, describe, run)
-// follows from the keys it sends (parseLoadToolCall). The limit
+// backend still runs (a name given as one text, run and argument or arguments outside items,
+// names, the old runs batch, an item's arguments) are only in loadToolRuntimeSchema. Which use a
+// call is (list, describe, run) follows from the keys it sends (parseLoadToolCall). The limit
 // (tools.native.load_tool.lazy_load_max) is enforced when the call runs, so it is not in the schema.
 var loadToolInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "filter":{
       "type":"array",
-      "description":"Describe lazy tools every pattern matches by name or description (any case); * ? glob the whole field, else substring.",
+      "description":"List lazy tools every pattern matches by name or description (any case); * ? glob the whole field, else substring.",
       "items":{"type":"string"}
+    },
+    "name":{
+      "type":"array",
+      "minItems":1,
+      "description":"Describe up to {{lazy_load_max}} tools whose name or MCP id matches any glob (* ?, any case; else exact).",
+      "items":{"type":"string","minLength":1}
     },
     "items":{
       "type":"array",
@@ -151,7 +158,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 	}, nil
 }
 
-const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter describes up to {{lazy_load_max}} matching tools with their inputSchema. items runs up to {{lazy_load_max}} of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send filter or items, not both."
+const loadToolDescription = "Lazy tools (MCP and extension tools only; native tools are always in your tool list) are not in your tool list and are never called by their own name. No arguments, or filter [], lists them. filter lists only the matching ones, without definitions. name describes up to {{lazy_load_max}} tools it matches, with their inputSchema. items runs up to {{lazy_load_max}} of them in one call, each item a tool name in run with its own input in argument (items may overlap; results follow item order; one failure does not stop the rest). Send one of filter, name or items."
 
 // loadToolDelegateRuns is Tool.DelegateRuns of load_tool: the targets of a call that
 // parseLoadToolCall reads as a batch (an items or old runs batch of any length), in the order

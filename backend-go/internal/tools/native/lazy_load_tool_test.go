@@ -64,11 +64,11 @@ func newTestLazySet(t *testing.T) *tools.LazySet {
 
 // The shipped schema is flat (no oneOf or anyOf: the Anthropic adapter strips them from the top
 // level; no required key at the top) and declares exactly filter (a list of patterns, empty
-// allowed) and items (a non-empty list of calls). Each item is closed and pairs run, one non-empty
-// tool name, required, with argument, that tool's own input, one free-form object, optional. No
-// scalar or parallel key at the top, no old key, no item arguments. No maxItems: the limit is
-// enforced at runtime from the profile.
-func TestLoadToolShippedSchemaTakesFilterAndItems(t *testing.T) {
+// allowed), name (a non-empty list of non-empty tool name globs) and items (a non-empty list of
+// calls). Each item is closed and pairs run, one non-empty tool name, required, with argument, that
+// tool's own input, one free-form object, optional. No scalar or parallel key at the top, no old
+// key, no item arguments. No maxItems: the limit is enforced at runtime from the profile.
+func TestLoadToolShippedSchemaTakesFilterNameAndItems(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "load_tool.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -103,13 +103,29 @@ func TestLoadToolShippedSchemaTakesFilterAndItems(t *testing.T) {
 		t.Errorf("schema = %v, want a flat object with additionalProperties false", schema)
 	}
 	properties, _ := schema["properties"].(map[string]any)
-	if len(properties) != 2 {
-		t.Errorf("properties = %v, want only filter and items", properties)
+	if len(properties) != 3 {
+		t.Errorf("properties = %v, want only filter, name and items", properties)
 	}
 	filter, _ := properties["filter"].(map[string]any)
 	keywords("filter", filter, "type", "description", "items")
 	if items, _ := filter["items"].(map[string]any); filter["type"] != "array" || len(items) != 1 || items["type"] != "string" {
 		t.Errorf("filter = %v, want a list of strings", filter)
+	}
+	if description, _ := filter["description"].(string); !strings.HasPrefix(description, "List ") {
+		t.Errorf("filter description %q does not say it lists", description)
+	}
+	name, _ := properties["name"].(map[string]any)
+	keywords("name", name, "type", "minItems", "description", "items")
+	if name["type"] != "array" || name["minItems"] != float64(1) {
+		t.Errorf("name = %v, want a non-empty list", name)
+	}
+	nameItem, _ := name["items"].(map[string]any)
+	keywords("a name pattern", nameItem, "type", "minLength")
+	if nameItem["type"] != "string" || nameItem["minLength"] != float64(1) {
+		t.Errorf("a name pattern = %v, want one non-empty string", nameItem)
+	}
+	if description, _ := name["description"].(string); !strings.Contains(description, "{{lazy_load_max}}") {
+		t.Errorf("name description %q does not show the limit", description)
 	}
 	items, _ := properties["items"].(map[string]any)
 	keywords("items", items, "type", "minItems", "description", "items")
@@ -141,9 +157,10 @@ func TestLoadToolShippedSchemaTakesFilterAndItems(t *testing.T) {
 }
 
 // The published schema takes the canonical calls, at their boundaries, and refuses the forms the
-// backend still runs (run and argument or arguments outside items, the parallel lists, names, runs,
-// an item's arguments). Those forms still pass the private runtime schema the catalog checks a call
-// against, and still run (TestLoadToolRunsThePublishedAndTheBackendForms).
+// backend still runs (a name given as one text, run and argument or arguments outside items, the
+// parallel lists, names, runs, an item's arguments). Those forms still pass the private runtime
+// schema the catalog checks a call against, and still run
+// (TestLoadToolRunsThePublishedAndTheBackendForms).
 func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T) {
 	tool, err := NewLoadToolTool(newTestLazySetWithTool(t), 16)
 	if err != nil {
@@ -154,7 +171,8 @@ func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, arguments := range []string{
-		`{}`, `{"filter":[]}`, `{"filter":["re*","file"]}`, `{"items":[{"run":"read"}]}`, `{"items":[{"run":"read","argument":{}}]}`,
+		`{}`, `{"filter":[]}`, `{"filter":["re*","file"]}`, `{"name":["read"]}`, `{"name":["re*","mcp:docs:*","re*"]}`,
+		`{"items":[{"run":"read"}]}`, `{"items":[{"run":"read","argument":{}}]}`,
 		`{"items":[{"run":"read","argument":{"path":"a","deep":{"x":[1]},"extra":null}},{"run":"read","argument":{"path":"b"}},{"run":"read"}]}`,
 	} {
 		if issues, _ := published.Validate([]byte(arguments)); len(issues) != 0 {
@@ -166,6 +184,7 @@ func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T)
 		"scalar run with argument":  `{"run":"read","argument":{"path":"a"}}`,
 		"scalar run with arguments": `{"run":"read","arguments":{}}`,
 		"names":                     `{"names":["read"]}`,
+		"name as one text":          `{"name":"read"}`,
 		"runs":                      `{"runs":[{"run":"read"}]}`,
 		"item arguments":            `{"items":[{"run":"read","arguments":{"path":"a"}}]}`,
 	} {
@@ -177,22 +196,25 @@ func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T)
 		}
 	}
 	for name, arguments := range map[string]string{
-		"empty items":             `{"items":[]}`,
-		"items not a list":        `{"items":{"run":"read"}}`,
-		"an item not an object":   `{"items":["read"]}`,
-		"an item without run":     `{"items":[{"argument":{}}]}`,
-		"empty run":               `{"items":[{"run":""}]}`,
-		"run a number":            `{"items":[{"run":1}]}`,
-		"run a list":              `{"items":[{"run":["read"]}]}`,
-		"argument a list":         `{"items":[{"run":"read","argument":[{}]}]}`,
-		"argument a string":       `{"items":[{"run":"read","argument":"x"}]}`,
-		"argument null":           `{"items":[{"run":"read","argument":null}]}`,
-		"an unknown item key":     `{"items":[{"run":"read","extra":1}]}`,
-		"an unknown key":          `{"extra":1}`,
-		"filter not a list":       `{"filter":"read"}`,
-		"filter holds a number":   `{"filter":[1]}`,
-		"top-level argument":      `{"argument":{}}`,
-		"top-level argument list": `{"argument":[{}]}`,
+		"empty items":              `{"items":[]}`,
+		"items not a list":         `{"items":{"run":"read"}}`,
+		"an item not an object":    `{"items":["read"]}`,
+		"an item without run":      `{"items":[{"argument":{}}]}`,
+		"empty run":                `{"items":[{"run":""}]}`,
+		"run a number":             `{"items":[{"run":1}]}`,
+		"run a list":               `{"items":[{"run":["read"]}]}`,
+		"argument a list":          `{"items":[{"run":"read","argument":[{}]}]}`,
+		"argument a string":        `{"items":[{"run":"read","argument":"x"}]}`,
+		"argument null":            `{"items":[{"run":"read","argument":null}]}`,
+		"an unknown item key":      `{"items":[{"run":"read","extra":1}]}`,
+		"an unknown key":           `{"extra":1}`,
+		"filter not a list":        `{"filter":"read"}`,
+		"filter holds a number":    `{"filter":[1]}`,
+		"empty name":               `{"name":[]}`,
+		"name holds an empty text": `{"name":["read",""]}`,
+		"name holds a number":      `{"name":[1]}`,
+		"top-level argument":       `{"argument":{}}`,
+		"top-level argument list":  `{"argument":[{}]}`,
 	} {
 		if issues, _ := published.Validate([]byte(arguments)); len(issues) == 0 {
 			t.Errorf("%s: %s passed the published schema", name, arguments)
@@ -223,20 +245,27 @@ func TestLoadToolPublishedSchemaRefusesTheFormsOnlyTheBackendTakes(t *testing.T)
 	}
 }
 
-// Through the catalog, the published call runs each item with its own input and returns every
-// output in the order sent, a batch of one included; a run outside items and the old runs batch
-// with arguments, which the published schema does not declare, still run as before.
+// Through the catalog, the published calls do what they say: filter lists the tools it matches
+// without describing them, name describes the tools its globs match, and items runs each item with
+// its own input and returns every output in the order sent, a batch of one included. A name given
+// as one text, the old names selector, a run outside items and the old runs batch with arguments,
+// which the published schema does not declare, still work as before.
 func TestLoadToolRunsThePublishedAndTheBackendForms(t *testing.T) {
 	f := newBatchFixture(t, 0, 16, sessionfs.HooksSettings{})
 	for name, tc := range map[string]struct {
 		arguments string
 		wants     []string
+		absent    []string
 	}{
-		"items":              {`{"items":[{"run":"mcp:docs:lookup","argument":{"word":"a"}},{"run":"mcp:docs:lookup","argument":{"word":"b"}},{"run":"peek"}]}`, []string{"== 1 mcp:docs:lookup", "found a", "== 2 mcp:docs:lookup", "found b", "== 3 peek", "out-peek"}},
-		"items of one":       {`{"items":[{"run":"mcp:docs:lookup","argument":{"word":"c"}}]}`, []string{"== 1 mcp:docs:lookup", "found c"}},
-		"scalar run":         {`{"run":"mcp:docs:lookup","argument":{"word":"d"}}`, []string{"found d"}},
-		"scalar arguments":   {`{"run":"mcp:docs:lookup","arguments":{"word":"e"}}`, []string{"found e"}},
-		"runs with argument": {`{"runs":[{"run":"mcp:docs:lookup","arguments":{"word":"f"}},{"run":"peek"}]}`, []string{"== 1 mcp:docs:lookup", "found f", "== 2 peek", "out-peek"}},
+		"filter":             {`{"filter":["peek*"]}`, []string{"peek — ", "peek2 — ", "peek3 — "}, []string{"name: ", "id: ", "inputSchema", "lookup", "writer"}},
+		"name":               {`{"name":["peek?","mcp:docs:look*"]}`, []string{"id: mcp:docs:lookup", "inputSchema: ", "name: peek2", "inputSchema: ", "name: peek3", "inputSchema: "}, []string{"name: peek\n", "writer"}},
+		"name as one text":   {`{"name":"mcp:docs:lookup"}`, []string{"id: mcp:docs:lookup", "inputSchema: "}, []string{"peek"}},
+		"names":              {`{"names":["peek"]}`, []string{"name: peek", "inputSchema: "}, []string{"peek2", "lookup"}},
+		"items":              {`{"items":[{"run":"mcp:docs:lookup","argument":{"word":"a"}},{"run":"mcp:docs:lookup","argument":{"word":"b"}},{"run":"peek"}]}`, []string{"== 1 mcp:docs:lookup", "found a", "== 2 mcp:docs:lookup", "found b", "== 3 peek", "out-peek"}, nil},
+		"items of one":       {`{"items":[{"run":"mcp:docs:lookup","argument":{"word":"c"}}]}`, []string{"== 1 mcp:docs:lookup", "found c"}, nil},
+		"scalar run":         {`{"run":"mcp:docs:lookup","argument":{"word":"d"}}`, []string{"found d"}, []string{"== 1"}},
+		"scalar arguments":   {`{"run":"mcp:docs:lookup","arguments":{"word":"e"}}`, []string{"found e"}, []string{"== 1"}},
+		"runs with argument": {`{"runs":[{"run":"mcp:docs:lookup","arguments":{"word":"f"}},{"run":"peek"}]}`, []string{"== 1 mcp:docs:lookup", "found f", "== 2 peek", "out-peek"}, nil},
 	} {
 		_, output := callEnvelope(t, f.catalog, "load_tool", tc.arguments, tools.ExecutionContext{})
 		text := outputText(t, output)
@@ -245,9 +274,9 @@ func TestLoadToolRunsThePublishedAndTheBackendForms(t *testing.T) {
 			continue
 		}
 		requireInOrder(t, text, tc.wants...)
-		if name == "scalar run" || name == "scalar arguments" {
-			if strings.Contains(text, "== 1") {
-				t.Errorf("%s ran as a batch: %s", name, text)
+		for _, absent := range tc.absent {
+			if strings.Contains(text, absent) {
+				t.Errorf("%s shows %q: %s", name, absent, text)
 			}
 		}
 	}
@@ -322,7 +351,7 @@ func TestLoadToolValidatorRefusesWhatTheSchemaDoesNotHave(t *testing.T) {
 	}
 	// The definition the model sees declares one form of each key.
 	for name, arguments := range map[string]string{
-		"old name key":       `{"name":"read"}`,
+		"name as one text":   `{"name":"read"}`,
 		"arguments a string": `{"run":"read","arguments":"x"}`,
 		"run not a string":   `{"run":1}`,
 		"empty run":          `{"run":""}`,

@@ -74,8 +74,9 @@ func TestLoadToolNeedsItsDefinition(t *testing.T) {
 
 // A configured load_tool definition must be the shipped one: a copy that is otherwise the same but
 // keeps the inputSchema of an older version, the scalar one from before items carried the paired
-// calls or the one with parallel run and argument lists (forms the backend may still run), fails
-// at startup naming native.load_tool and the file to copy again. The shipped copy builds.
+// calls, the one with parallel run and argument lists, or the filter and items one from before name
+// (forms the backend may still run), fails at startup naming native.load_tool and the file to copy
+// again. The shipped copy builds.
 func TestLoadToolConfiguredDefinitionMustDeclareThePairedItems(t *testing.T) {
 	data, err := os.ReadFile(sampleLoadToolManifest)
 	if err != nil {
@@ -111,6 +112,7 @@ func TestLoadToolConfiguredDefinitionMustDeclareThePairedItems(t *testing.T) {
 	for name, inputSchema := range map[string]string{
 		"scalar run and arguments":        `{"type":"object","properties":{"names":{"type":"array","minItems":1,"uniqueItems":true,"description":"Describe lazy tools: name or pattern (mcp:<server>:<tool>, mcp:<server>:*, *). At most {{lazy_load_max}} matched tools.","items":{"type":"string","minLength":1}},"run":{"type":"string","minLength":1,"description":"Run one lazy tool by exact name or mcp:<server>:<tool> (no pattern), with arguments as its inputSchema says."},"arguments":{"type":"object","description":"The arguments of the tool named in run. Defaults to {}. Used only with run.","default":{}},"items":{"type":"array","minItems":1,"description":"Run several: each {run, arguments}. At most {{lazy_load_max}} items. Read-only ones run together, else in order.","items":{"type":"object","properties":{"run":{"type":"string","minLength":1},"arguments":{"type":"object","default":{}}},"required":["run"],"additionalProperties":false}}},"additionalProperties":false}`,
 		"parallel run and argument lists": `{"type":"object","properties":{"filter":{"type":"array","description":"Describe lazy tools every pattern matches by name or description (any case); * ? glob the whole field, else substring.","items":{"type":"string"}},"run":{"type":"array","minItems":1,"description":"Up to {{lazy_load_max}} lazy tools to run, in order: exact names or mcp:<server>:<tool>, no patterns. Repeats allowed.","items":{"type":"string","minLength":1}},"argument":{"type":"array","minItems":1,"description":"Input objects for run by position: argument[i] goes to run[i]. Omit to send {} to each.","items":{"type":"object"}}},"additionalProperties":false}`,
+		"filter and items, no name":       `{"type":"object","properties":{"filter":{"type":"array","description":"Describe lazy tools every pattern matches by name or description (any case); * ? glob the whole field, else substring.","items":{"type":"string"}},"items":{"type":"array","minItems":1,"description":"Up to {{lazy_load_max}} lazy tool calls, results in this order; repeats allowed. Each pairs one tool with its own input.","items":{"type":"object","properties":{"run":{"type":"string","minLength":1,"description":"Exact lazy tool name or mcp:<server>:<tool>, no patterns."},"argument":{"type":"object","description":"This tool's input, as its inputSchema says. Omit to send {}."}},"required":["run"],"additionalProperties":false}}},"additionalProperties":false}`,
 	} {
 		err := build(inputSchema)
 		if err == nil || !strings.Contains(err.Error(), "native.load_tool inputSchema must exactly match the native tool schema") ||
