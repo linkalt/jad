@@ -37,7 +37,7 @@ var recordsInputSchema = json.RawMessage(`{
   ]
 }`)
 
-const recordsToolDescription = "Store and retrieve bounded JSON-object records. `{}` returns a capped overview: the most recently updated records of each type. `list` requires `type`. `create` returns the ref; never invent a ref or duplicate. Reuse refs with `get`/`update`/`delete`; `delete` is permanent. `filter`: patterns that must all match a key or value, ignoring case; plain text is a substring, `*`/`?` match a whole key or value, e.g. [\"status\",\"open\"]. Send `next` unchanged to continue. List before create."
+const recordsToolDescription = "Store and retrieve bounded JSON-object records. `{}` returns a capped overview: the most recently updated records of each type, plus `totals`, each type's full record count. `list` requires `type`. `create` returns the ref; never invent a ref or duplicate. Reuse refs with `get`/`update`/`delete`; `delete` is permanent. `filter`: patterns that must all match a key or value, ignoring case; plain text is a substring, `*`/`?` match a whole key or value, e.g. [\"status\",\"open\"]. Send `next` unchanged to continue. List before create."
 
 type recordsOperation string
 
