@@ -63,7 +63,7 @@ func formatExecHelp(kind execTranscriptKind, description string, props []execSch
 	b.WriteString("  Line 1 is always a compact JSON head object ({} when empty); lines 2+ are the raw, unescaped body (empty on errors or no matches).\n")
 	b.WriteString("  next holds the complete request object to continue paging.\n")
 	if kind == execRead {
-		b.WriteString("  Head keys: holds (\"N-M\" turn range of the files), profile (another profile's canonical address), span (\"from-to/total\" bytes of a multi-page get_part), missing (get_part addresses not found), next ({\"cursor\":...} when more remain; pass it alone), ignored (arguments without effect), cut (true when the body was cut to the response limit).\n")
+		b.WriteString("  Head keys: holds (\"N-M\" turn range of the files), profile (another profile's canonical address), subagent (the run id read), span (\"from-to/total\" bytes of a multi-page get_part), missing (get_part addresses not found), next ({\"cursor\":...} when more remain; pass it alone), ignored (arguments without effect), cut (true when the body was cut to the response limit).\n")
 		b.WriteString("\nBody grammar (v3):\n")
 		b.WriteString("  list: <turn.part> <kind>...: <text>; turn.part is 1-based (3.2 = part 2 of turn 3); a part is not a messages.jsonl step\n")
 		b.WriteString("    user|assistant|reasoning:  \"<id> user: <text cut at the tail>\"\n")
@@ -88,8 +88,8 @@ func formatExecHelp(kind execTranscriptKind, description string, props []execSch
 	b.WriteString("\nSandbox, selectors and exit codes:\n")
 	b.WriteString("  tools.extension.profile_transcript and tools.extension.transcripts allow_* switches do not apply here: the OS sandbox decides what files are readable.\n")
 	if kind == execRead {
-		b.WriteString("  source file://<path> is always allowed for any sandbox-readable transcript and ignores profile; relative paths resolve against $JAD_WORKSPACE_DIR (else cwd). Use an absolute path for files outside the workspace.\n")
-		b.WriteString("  context_unavailable (exit 1, use: extension.profile_transcript): emitted when JAD_MESSAGES_FILE (own read, default or a tag such as test) or JAD_MESSAGES_BACKUP_FILE (source:\"backup\") is unset/hidden, or for any other local profile address (<cat>/<name>, <session>/<cat>/<name>, <ws>/<session>/<cat>/<name>, local:...).\n")
+		b.WriteString("  source file://<path> is always allowed for any sandbox-readable transcript and ignores profile and subagent; relative paths resolve against $JAD_WORKSPACE_DIR (else cwd). Use an absolute path for files outside the workspace.\n")
+		b.WriteString("  context_unavailable (exit 1, use: extension.profile_transcript): emitted when JAD_MESSAGES_FILE (own read, default or a tag such as test) or JAD_MESSAGES_BACKUP_FILE (source:\"backup\") is unset/hidden, or JAD_SUBAGENTS_DIR (a subagent read: subagent:\"sub_...\", or a cursor of one) is unset/hidden, or for any other local profile address (<cat>/<name>, <session>/<cat>/<name>, <ws>/<session>/<cat>/<name>, local:...).\n")
 		b.WriteString("  remote_unavailable_in_exec (exit 1, use: extension.profile_transcript): emitted for remote: profiles and remote cursors.\n")
 	} else {
 		b.WriteString("  context_unavailable (exit 1, use: extension.transcripts): emitted when JAD_SUBAGENTS_DIR is unset/hidden (default {} or own runs), or for sessions and any local address (<cat>/<name>, <session>/<cat>/<name>, local:<ws>[/<session>], ...) other than your own.\n")

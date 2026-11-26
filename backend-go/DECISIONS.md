@@ -6496,3 +6496,13 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **Frozen fixtures.** `layout-settings.cases.json`, `native-task-definition.json` and runner goldens were not edited; Go delta assertions cover the change.
 - **Migration.** Live `~/.jad` / `.jad` configs naming `tools.native.<name>` or `native/<name>.json` manifests must be migrated manually before restart; hook consumers matching `tool_id` see `extension.<name>`. No live file was touched.
 - **Gaps.** None.
+
+## `profile_transcript` reads sub-agent runs (T-092, Go, 2026-11-26)
+
+- **`subagent` parameter.** Empty: the calling run for a sub-agent caller, no run (today's profile read) for a profile caller. A run id (`sub_...`): that run's transcript. Sources are default, `backup` and a tag (`messages.<tag>.jsonl`) of the run's folder; a missing file is `no_transcript`. `file://` ignores `subagent` (and `profile`), reported under `ignored`. The head carries `subagent` and the cursor carries it (`sa`); a cursor alone continues the read and conflicts with selectors (`conflicting_selectors`).
+- **Addressing.** `subagent` alone is a run of the caller's own profile; `profile` + `subagent` is a run on that profile, by the usual local address. Profile admission runs before any run lookup. A miss, a bad id or an unadmitted run is `no_such_run`, naming no path; a path outside the run storage is `path_denied`; a refused profile is `profile_denied`.
+- **Admission.** A sub-agent's own run is always admitted (`TranscriptSubagentSelf` and `RunInfo.SessionRef`), without `allow_children`. Any other read by a sub-agent needs `allow_children`, else `profile_transcript_children_denied`. A run another profile started needs that profile to admit the caller.
+- **Remote.** A remote `profile` with `subagent` is `transcript_subagent_denied` after remote admission, with no peer call; the peer API is unchanged.
+- **Exec helper.** `jad transcript read` reads a run of `$JAD_SUBAGENTS_DIR` by `subagent` (or a cursor carrying one); without the variable it is `context_unavailable`. Other profiles stay unavailable with `subagent` too, and `file://` needs no variable. The storage is the caller's own, so the run's recorded owner is taken as the caller's key for the call. Help and the bash/python shims name `subagent`.
+- **Contract.** Unknown JSON keys are ignored. The manifest and the four catalog hash pins are updated; the live manifest must be synced and the backend restarted for agents to see the parameter.
+- **Gaps.** None.

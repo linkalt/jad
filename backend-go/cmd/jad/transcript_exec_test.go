@@ -705,3 +705,77 @@ func TestTranscriptExecRetiredAndMisshapenPathsAreInvalid(t *testing.T) {
 		runExec(t, "", "list", `{"path":"`+path+`"}`).wantError(t, 1, "invalid_path")
 	}
 }
+
+func TestTranscriptExecReadsOwnSubagentRun(t *testing.T) {
+	f := newExecFixture(t)
+	run := filepath.Join(f.storage, "call_1-0a1b2c3d")
+	execWriteFile(t, filepath.Join(run, "messages.backup.jsonl"), execUserLine("backup of sub_bbbbbbbb"), execAnswerLine(1, "backup answer"))
+	execWriteFile(t, filepath.Join(run, "messages.test.jsonl"), execUserLine("tag of sub_bbbbbbbb"), execAnswerLine(1, "tag answer"))
+	cases := []struct{ name, input, want string }{
+		{"default", `{"subagent":"sub_bbbbbbbb"}`, "task of sub_bbbbbbbb"},
+		{"explicit default", `{"subagent":"sub_bbbbbbbb","source":"default"}`, "task of sub_bbbbbbbb"},
+		{"backup", `{"subagent":"sub_bbbbbbbb","source":"backup"}`, "backup of sub_bbbbbbbb"},
+		{"tag", `{"subagent":"sub_bbbbbbbb","source":"test"}`, "tag of sub_bbbbbbbb"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			// The own transcript variables are not needed for a sub-agent read.
+			f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+			out := runExec(t, "", "read", test.input)
+			out.wantOK(t)
+			if !strings.Contains(out.body(), test.want) || out.head(t)["subagent"] != "sub_bbbbbbbb" {
+				t.Fatalf("read %s:\n%s", test.input, out.stdout)
+			}
+		})
+	}
+	t.Run("cursor", func(t *testing.T) {
+		f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+		var long []string
+		for turn := 1; turn <= 300; turn++ {
+			long = append(long, execUserLine(fmt.Sprintf("long question %d", turn)), execAnswerLine(turn, fmt.Sprintf("long answer %d", turn)))
+		}
+		execWriteFile(t, filepath.Join(run, "messages.jsonl"), long...)
+		first := runExec(t, "", "read", `{"subagent":"sub_bbbbbbbb"}`)
+		first.wantOK(t)
+		next, _ := first.head(t)["next"].(map[string]any)
+		cursor, _ := next["cursor"].(string)
+		if cursor == "" {
+			t.Fatalf("no next cursor:\n%s", first.stdout)
+		}
+		if got, ok := native.ProfileTranscriptCursorSubagent(cursor); !ok || got != "sub_bbbbbbbb" {
+			t.Fatalf("cursor subagent %q %v", got, ok)
+		}
+		// The cursor alone continues the read, and needs the same variable.
+		runExec(t, "", "read", `{"cursor":"`+cursor+`"}`).wantOK(t)
+		f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages})
+		runExec(t, "", "read", `{"cursor":"`+cursor+`"}`).wantError(t, 1, "context_unavailable")
+	})
+	t.Run("unavailable without storage", func(t *testing.T) {
+		f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup})
+		head := runExec(t, "", "read", `{"subagent":"sub_bbbbbbbb"}`).wantError(t, 1, "context_unavailable")
+		if msg, _ := head["msg"].(string); !strings.HasPrefix(msg, "JAD_SUBAGENTS_DIR is ") {
+			t.Errorf("msg %q", msg)
+		}
+	})
+	t.Run("file ignores subagent", func(t *testing.T) {
+		f.env(t, map[string]string{})
+		out := runExec(t, "", "read", `{"subagent":"sub_bbbbbbbb","source":"file://`+f.backup+`"}`)
+		out.wantOK(t)
+		if !strings.Contains(out.body(), "old answer") {
+			t.Fatalf("file://:\n%s", out.stdout)
+		}
+	})
+	t.Run("other profile stays unavailable", func(t *testing.T) {
+		f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+		runExec(t, "", "read", `{"profile":"cat/name","subagent":"sub_bbbbbbbb"}`).wantError(t, 1, "context_unavailable")
+	})
+}
+
+func TestTranscriptExecHelpNamesSubagent(t *testing.T) {
+	help := runExec(t, "", "read", "--help")
+	for _, want := range []string{"subagent (the run id read)", "ignores profile and subagent", "JAD_SUBAGENTS_DIR (a subagent read"} {
+		if !strings.Contains(help.stdout, want) {
+			t.Errorf("help lacks %q", want)
+		}
+	}
+}

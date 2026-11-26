@@ -1,5 +1,5 @@
 # Read a profile transcript (turn.part parts) through the jad CLI; returns Page(str) with .head/.body/.error/.next/.rows(); pages() follows next; see $JAD_EXECUTABLE transcript read --help
-# input: fn.transcript({profile,source,part,search,turn_part,get_part,cursor}) | fn.transcript.pages({...}, max_pages=20) yields Pages
+# input: fn.transcript({profile,subagent,source,part,search,turn_part,get_part,cursor}) | fn.transcript.pages({...}, max_pages=20) yields Pages
 import json as _json
 import os as _os
 import re as _re

@@ -2283,7 +2283,7 @@ isolated run). They were one folder in the first layout and are now separate.
 - **Spill folder (D5, D7).** A restricted sandbox (read paths other than `/`) mounts the call's own
   spill folder read-only without being listed, made on the host only where shown. The samples
   `reader.json` and `workspace-writer.json` stay tight and do not list `{profile_state}`.
-- **Logical selectors (D6).** `profile_transcript` (profile addresses), `transcripts`, `profile_info`
+- **Logical selectors (D6).** `profile_transcript` (profile addresses and `subagent` runs), `transcripts`, `profile_info`
   and `profile_action` read `W/.jad/state` even when the sandbox read paths do not cover it;
   hidden paths, temporary roots, other runs' worktrees and explicit deny rules still apply. A
   `path:` selector keeps the full policy. A symlink or missing file is not exempted.

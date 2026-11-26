@@ -189,12 +189,29 @@ func executeExecTool(tool tools.Tool, arguments map[string]any) (output string, 
 		ToolName:      tool.Definition.Name,
 		WorkspaceRoot: workspace,
 		WorkspaceDir:  workspaceDir,
-		SessionKey:    execTranscriptSession + "\x00" + execTranscriptProfile,
+		SessionKey:    execCallerKey(arguments, os.Getenv("JAD_SUBAGENTS_DIR")),
 	})
 	if err != nil {
 		return "", err
 	}
 	return tools.Render(res)
+}
+
+// execCallerKey is the caller's key for this call. The sub-agent storage is the caller's own, so
+// a run in it was started by the caller whatever session key that run recorded: a sub-agent
+// read takes the run's recorded owner as the caller's key, which the tool admits as its own run.
+func execCallerKey(arguments map[string]any, storageDir string) string {
+	key := execTranscriptSession + "\x00" + execTranscriptProfile
+	subagent, _ := arguments["subagent"].(string)
+	if cursor, _ := arguments["cursor"].(string); cursor != "" {
+		if fromCursor, ok := native.ProfileTranscriptCursorSubagent(cursor); ok {
+			subagent = fromCursor
+		}
+	}
+	if run, ok := native.LoadSubagentManifest(storageDir, strings.TrimSpace(subagent)); ok && run.Owner != "" {
+		return run.Owner
+	}
+	return key
 }
 
 // newExecTranscriptTool builds the tool of kind from the variables the run was given. The files
@@ -297,15 +314,21 @@ func (k execTranscriptKind) unavailable(arguments map[string]any, getenv func(st
 		return ""
 	}
 	profile, source := text("profile"), strings.ToLower(strings.TrimSpace(text("source")))
+	subagent := strings.TrimSpace(text("subagent"))
 	if cursor != "" {
 		if cursorProfile, cursorSource, ok := native.ProfileTranscriptCursorTarget(cursor); ok {
 			profile, source = cursorProfile, strings.ToLower(strings.TrimSpace(cursorSource))
 		}
+		if cursorSubagent, ok := native.ProfileTranscriptCursorSubagent(cursor); ok {
+			subagent = strings.TrimSpace(cursorSubagent)
+		}
 	}
 	switch {
 	case strings.HasPrefix(source, "file://"):
-		// A file path needs no variable, and profile is ignored with it.
+		// A file path needs no variable, and profile and subagent are ignored with it.
 		return ""
+	case strings.TrimSpace(profile) == "" && subagent != "":
+		return needs("JAD_SUBAGENTS_DIR")
 	case strings.TrimSpace(profile) == "":
 		if source == "backup" || source == "messages.backup.jsonl" {
 			return needs("JAD_MESSAGES_BACKUP_FILE")
