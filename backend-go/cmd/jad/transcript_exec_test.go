@@ -592,8 +592,8 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(readProps) != 7 {
-		t.Fatalf("expected 7 read schema properties, got %d", len(readProps))
+	if len(readProps) != 8 {
+		t.Fatalf("expected 8 read schema properties, got %d", len(readProps))
 	}
 	listProps, err := execSchemaProperties(listTool.Definition.InputSchema)
 	if err != nil {

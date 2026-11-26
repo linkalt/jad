@@ -90,13 +90,24 @@ func TestProfileTranscriptOtherProfileReasoning(t *testing.T) {
 // A sub-agent reads nothing unless allow_children.
 func TestProfileTranscriptChildren(t *testing.T) {
 	f := newPTFixture(t)
+	f.addOther("dev/other", false)
 	f.exec.AgentDepth = 1
 	f.settings.AllowChildren = false
-	if out := f.call(map[string]any{}); out.errorCode() != "profile_transcript_children_denied" {
+	// Another profile's transcript is a child's read of someone else: refused without allow_children.
+	if out := f.call(map[string]any{"profile": "dev/other"}); out.errorCode() != "profile_transcript_children_denied" {
 		t.Fatalf("head = %v", out.head)
 	}
 	f.settings.AllowChildren = true
-	if out := f.call(map[string]any{}); out.errorCode() != "" {
+	if out := f.call(map[string]any{"profile": "dev/other"}); out.errorCode() != "" || out.head["profile"] == nil {
+		t.Fatalf("head = %v", out.head)
+	}
+	// With no profile and no run a sub-agent reads itself, never its starter's transcript: a call
+	// that knows no run of its own finds none.
+	if out := f.call(map[string]any{}); out.errorCode() != "no_such_run" {
+		t.Fatalf("head = %v", out.head)
+	}
+	f.settings.AllowChildren = false
+	if out := f.call(map[string]any{}); out.errorCode() != "profile_transcript_children_denied" {
 		t.Fatalf("head = %v", out.head)
 	}
 }

@@ -34,6 +34,11 @@ func (t *profileTranscriptTool) executeRemote(ctx context.Context, execution too
 		if failure != nil {
 			return failure.result(execution.CallID)
 		}
+		if request.subagent != "" {
+			// A run's transcript is not read on a remote; the binding was judged first, so a
+			// remote that is not reachable is told as before.
+			return t.fail(tools.StatusForbidden, "transcript_subagent_denied", "Sub-agent transcripts are not available over a remote binding")
+		}
 		query.Set("profile", path)
 		if request.source != "" {
 			query.Set("source", request.source)

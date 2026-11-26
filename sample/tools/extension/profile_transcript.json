@@ -5,13 +5,17 @@
       "id": "extension.profile_transcript",
       "source": "extension",
       "name": "profile_transcript",
-      "description": "Prefer the exec helper `transcript`; load this for remote: profiles or when exec is unavailable.\nRead a profile's transcript as parts addressed turn.part (3.2: turn 3, part 2). A part is one user or assistant message, reasoning, tool call or tool result; it is not a messages.jsonl step.\nNo filter: the newest parts of backup and default, one cut line each, oldest first; next.cursor pages to older ones.\npart and turn_part filter; search is a filter (items OR, a&b AND, !a NOT), over all of backup and default; get_part reads whole parts.",
+      "description": "Prefer the exec helper `transcript`; load this for remote: profiles or when exec is unavailable.\nRead a profile's or sub-agent run's transcript as parts addressed turn.part (3.2: turn 3, part 2). A part is one user or assistant message, reasoning, tool call or tool result; it is not a messages.jsonl step.\nNo filter: the newest parts of backup and default, one cut line each, oldest first; next.cursor pages to older ones.\npart and turn_part filter; search is a filter (items OR, a&b AND, !a NOT), over all of backup and default; get_part reads whole parts.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "profile": {
             "type": "string",
             "description": "Omit: yours. <category>/<name>, <session>/<category>/<name>, local:... or remote:<binding>/... Ignored with file://."
+          },
+          "subagent": {
+            "type": "string",
+            "description": "Run id (sub_...) on the profile. Omit: you in a sub-agent run, else none. Ignored with file://."
           },
           "source": {
             "type": "string",

@@ -35,6 +35,9 @@ func (r *ptRun) head() []tools.Information {
 	if r.canonical != "" {
 		head = append(head, tools.Information{Key: "profile", Value: r.canonical})
 	}
+	if r.subagent != "" {
+		head = append(head, tools.Information{Key: "subagent", Value: r.subagent})
+	}
 	return head
 }
 

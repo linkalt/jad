@@ -36,7 +36,7 @@ func TestProfileTranscriptSchemaAndDescription(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	if strings.Join(names, ",") != "cursor,get_part,part,profile,search,source,turn_part" || schema.AdditionalProperties || len(schema.Required) != 0 {
+	if strings.Join(names, ",") != "cursor,get_part,part,profile,search,source,subagent,turn_part" || schema.AdditionalProperties || len(schema.Required) != 0 {
 		t.Fatalf("properties = %v additional %v required %v", names, schema.AdditionalProperties, schema.Required)
 	}
 	if n := len(definition.Description); n > toolDescriptionMaxBytes {

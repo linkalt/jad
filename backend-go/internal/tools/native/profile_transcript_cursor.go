@@ -12,12 +12,13 @@ const (
 )
 
 // profileTranscriptCursor is the whole state of a next page, so the cursor is used alone: where
-// to read (profile, source), the filters, the position and what the files were (identity). A list
+// to read (profile, sub-agent run, source), the filters, the position and what the files were (identity). A list
 // continues with the parts before BeforeTurn.BeforePart; get_part continues Offset bytes into its
 // text. Parts, Search, TurnParts and GetParts are the arguments of the call that made it.
 type profileTranscriptCursor struct {
 	Version    int      `json:"v"`
 	Profile    string   `json:"p,omitempty"`
+	Subagent   string   `json:"sa,omitempty"`
 	Source     string   `json:"s,omitempty"`
 	Mode       string   `json:"m"`
 	Identity   string   `json:"i"`

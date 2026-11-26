@@ -111,6 +111,37 @@ func (m profileMessenger) InspectSubagent(_ context.Context, request native.Suba
 	return inspection, nil
 }
 
+var _ native.TranscriptSubagentSelf = profileMessenger{}
+
+// SelfSubagentTarget implements native.TranscriptSubagentSelf: the profile the calling sub-agent
+// run lives on, with that profile's sub-agent storage and live manager, bound exactly as
+// InspectSubagent binds a run for itself (profile_info): through the caller's run info, with no
+// access check, since a run reads itself. A key that names no caller, or a profile that does not
+// load, fails; the caller maps every failure to a run that is not found.
+func (m profileMessenger) SelfSubagentTarget(_ context.Context, execution tools.ExecutionContext) (native.TranscriptTarget, error) {
+	from, caller, _, err := m.profileInfoCaller(execution.SessionKey)
+	if err != nil {
+		return native.TranscriptTarget{}, err
+	}
+	bound, err := m.subagentSelfTarget(from, caller, execution)
+	if err != nil {
+		return native.TranscriptTarget{}, err
+	}
+	config := bound.Config
+	target := native.TranscriptTarget{
+		Session:   bound.Location.Reference,
+		Workspace: bound.Location.Root.ID,
+		Profile:   config.Profile,
+		Files:     native.TranscriptFiles{Messages: config.StoragePaths.Messages, Backup: config.StoragePaths.MessagesBackup},
+	}
+	if config.NativeSubagent != nil {
+		target.SubagentDir = config.NativeSubagent.StorageDir
+		target.PersistRuns = config.NativeSubagent.PersistRuns
+		target.Runs = m.resolver.existingSubagentManager(target.SubagentDir)
+	}
+	return target, nil
+}
+
 // subagentSelfTarget binds the profile a sub-agent run lives on for the run itself: the profile
 // its run info names (the caller's own when none), in the caller's session, with no access check,
 // since a run reads itself. The profile must be the <category>/<name> of a profile that loads.

@@ -35,7 +35,11 @@ func buildExtensionTranscripts(config sessionfs.SessionConfig, definitions map[s
 		}
 		settings := *config.ExtensionProfileTranscript
 		settings.Remotes = remoteNames
-		tool, err := NewProfileTranscriptToolWithRemotes(settings, own, profiles, remotes)
+		subagentDir := ""
+		if config.NativeSubagent != nil {
+			subagentDir = config.NativeSubagent.StorageDir
+		}
+		tool, err := newProfileTranscriptToolWithRuns(settings, own, profiles, remoteReader{names: settings.Remotes, directory: remotes}, false, subagentDir, runs)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_transcript: %v", config.SettingPath, err)}
 		}

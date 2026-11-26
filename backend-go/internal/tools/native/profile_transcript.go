@@ -28,7 +28,7 @@ import (
 // 1 in file order inside a turn, so an address depends on its own turn only.
 const extensionProfileTranscriptToolID = "extension.profile_transcript"
 
-const profileTranscriptDescription = "Read a profile's transcript as parts addressed turn.part (3.2: turn 3, part 2). A part is one user or assistant message, reasoning, tool call or tool result; it is not a messages.jsonl step.\n" +
+const profileTranscriptDescription = "Read a profile's or sub-agent run's transcript as parts addressed turn.part (3.2: turn 3, part 2). A part is one user or assistant message, reasoning, tool call or tool result; it is not a messages.jsonl step.\n" +
 	"No filter: the newest parts of backup and default, one cut line each, oldest first; next.cursor pages to older ones.\n" +
 	"part and turn_part filter; search is a filter (items OR, a&b AND, !a NOT), over all of backup and default; get_part reads whole parts."
 
@@ -36,6 +36,7 @@ var profileTranscriptInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "profile":{"type":"string","description":"Omit: yours. <category>/<name>, <session>/<category>/<name>, local:... or remote:<binding>/... Ignored with file://."},
+    "subagent":{"type":"string","description":"Run id (sub_...) on the profile. Omit: you in a sub-agent run, else none. Ignored with file://."},
     "source":{"type":"string","description":"Omit: backup and default. default, backup, a tag (test: messages.test.jsonl) or file://<path>."},
     "part":{"type":"array","items":{"type":"string","enum":["user","assistant","reasoning","tool_call","tool_result"]},"description":"Only parts of these kinds."},
     "search":{"type":"array","items":{"type":"string","minLength":1},"description":"On part text; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."},
@@ -55,6 +56,10 @@ type profileTranscriptTool struct {
 	remotes  remoteReader
 	// agent is the exec helper: it never reads a remote.
 	agent bool
+	// subagentDir and runs are where the caller's own profile keeps its sub-agent runs (the
+	// storage folder and the live manager); used when no profile port finds them.
+	subagentDir string
+	runs        *SubagentManager
 }
 
 // NewProfileTranscriptTool constructs the tool for the native catalog and the remote API. own is
@@ -70,11 +75,17 @@ func NewProfileTranscriptToolWithRemotes(settings sessionfs.ExtensionProfileTran
 }
 
 func newProfileTranscriptTool(settings sessionfs.ExtensionProfileTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, remotes remoteReader, agent bool) (tools.Tool, error) {
+	return newProfileTranscriptToolWithRuns(settings, own, profiles, remotes, agent, "", nil)
+}
+
+// newProfileTranscriptToolWithRuns is newProfileTranscriptTool for a tool that also knows where the
+// profile it is built for keeps its sub-agent runs: the storage folder and the live manager.
+func newProfileTranscriptToolWithRuns(settings sessionfs.ExtensionProfileTranscriptSettings, own TranscriptFiles, profiles TranscriptProfiles, remotes remoteReader, agent bool, subagentDir string, runs *SubagentManager) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(profileTranscriptInputSchema)
 	if err != nil {
 		return tools.Tool{}, fmt.Errorf("compile profile_transcript schema: %w", err)
 	}
-	tool := &profileTranscriptTool{settings: settings, own: own, profiles: profiles, remotes: remotes, agent: agent}
+	tool := &profileTranscriptTool{settings: settings, own: own, profiles: profiles, remotes: remotes, agent: agent, subagentDir: subagentDir, runs: runs}
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          extensionProfileTranscriptToolID,
@@ -105,7 +116,7 @@ var profileTranscriptKindAliases = map[string]string{
 // schema.
 func normalizeProfileTranscriptArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
-	for _, key := range []string{"profile", "source", "cursor"} {
+	for _, key := range []string{"profile", "subagent", "source", "cursor"} {
 		if text, ok := normalized[key].(string); ok {
 			normalized[key] = strings.TrimSpace(text)
 		}
@@ -147,14 +158,15 @@ func normalizeProfileTranscriptArguments(arguments map[string]any) map[string]an
 // ptRequest is the call's arguments, read once. A key of another type or unknown to the tool is
 // not here: the catalog has already refused or stripped it.
 type ptRequest struct {
-	profile, source, cursor string
-	parts, search           []string
-	turnParts, getParts     []string
+	profile, subagent, source, cursor string
+	parts, search                     []string
+	turnParts, getParts               []string
 }
 
 func readProfileTranscriptRequest(arguments map[string]any) ptRequest {
 	return ptRequest{
 		profile:   strings.TrimSpace(stringArgument(arguments, "profile")),
+		subagent:  strings.TrimSpace(stringArgument(arguments, "subagent")),
 		source:    strings.TrimSpace(stringArgument(arguments, "source")),
 		cursor:    strings.TrimSpace(stringArgument(arguments, "cursor")),
 		parts:     stringListArgument(arguments, "part"),
@@ -186,7 +198,7 @@ func stringListArgument(arguments map[string]any, key string) []string {
 }
 
 func (r ptRequest) selectors() bool {
-	return r.profile != "" || r.source != "" || len(r.parts) > 0 || len(r.search) > 0 || len(r.turnParts) > 0 || len(r.getParts) > 0
+	return r.profile != "" || r.subagent != "" || r.source != "" || len(r.parts) > 0 || len(r.search) > 0 || len(r.turnParts) > 0 || len(r.getParts) > 0
 }
 
 func (t *profileTranscriptTool) fail(status tools.Status, code, summary string, information ...tools.Information) tools.Result {
@@ -211,16 +223,43 @@ func (t *profileTranscriptTool) scanFailure(err error) tools.Result {
 	return t.fail(tools.StatusError, "transcript_unreadable", "The transcript could not be read")
 }
 
+// selfSubagentRead reports whether the call is a sub-agent reading its own run: no profile, no
+// file:// source and no run, or the run named by ProcessOwner, in a call or in the cursor that
+// continues it. A sub-agent may always read itself; any other read needs allow_children. A cursor
+// that is not valid, or is wrapped for a remote, is no self read.
+func selfSubagentRead(request ptRequest, execution tools.ExecutionContext) bool {
+	if execution.ProcessOwner == "" {
+		return false
+	}
+	profile, subagent, source := request.profile, request.subagent, request.source
+	if request.cursor != "" {
+		if _, _, wrapped := splitRemoteCursor(request.cursor); wrapped || request.selectors() {
+			return false
+		}
+		cursor, ok := decodeProfileTranscriptCursor(request.cursor)
+		if !ok {
+			return false
+		}
+		profile, subagent, source = cursor.Profile, cursor.Subagent, cursor.Source
+	}
+	if spec, ok := parseProfileTranscriptSource(source); ok && spec.kind == ptSourceFile {
+		return false
+	}
+	return profile == "" && (subagent == "" || subagent == execution.ProcessOwner)
+}
+
 // ptRun is what one call resolved to before it reads: the files, the filters and the cursor
 // fields every next page repeats.
 type ptRun struct {
 	srcs      []*ptSrc
 	combined  bool
 	canonical string
-	hide      bool
-	filter    ptFilter
-	gets      []ptAddr
-	cursor    profileTranscriptCursor
+	// subagent is the run the call reads, empty for a profile's own transcript.
+	subagent string
+	hide     bool
+	filter   ptFilter
+	gets     []ptAddr
+	cursor   profileTranscriptCursor
 	// bound: with hasBound, only parts before it are listed (a cursor's position).
 	bound    ptAddr
 	hasBound bool
@@ -229,10 +268,10 @@ type ptRun struct {
 }
 
 func (t *profileTranscriptTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
-	if execution.AgentDepth > 0 && !t.settings.AllowChildren {
+	request := readProfileTranscriptRequest(arguments)
+	if execution.AgentDepth > 0 && !t.settings.AllowChildren && !selfSubagentRead(request, execution) {
 		return t.fail(tools.StatusForbidden, "profile_transcript_children_denied", "A sub-agent may not read profile transcripts")
 	}
-	request := readProfileTranscriptRequest(arguments)
 	if name, _, wrapped := splitRemoteCursor(request.cursor); wrapped {
 		return t.executeRemote(ctx, execution, request, name)
 	}
@@ -252,7 +291,7 @@ func (t *profileTranscriptTool) execute(ctx context.Context, arguments map[strin
 		if cursor, ok = decodeProfileTranscriptCursor(request.cursor); !ok {
 			return t.fail(tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave")
 		}
-		request.profile, request.source = cursor.Profile, cursor.Source
+		request.profile, request.subagent, request.source = cursor.Profile, cursor.Subagent, cursor.Source
 		request.parts, request.search, request.turnParts, request.getParts = cursor.Parts, cursor.Search, cursor.TurnParts, cursor.GetParts
 		if spec, ok = parseProfileTranscriptSource(request.source); !ok {
 			return t.fail(tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave")
@@ -280,7 +319,7 @@ func (t *profileTranscriptTool) execute(ctx context.Context, arguments map[strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(t.settings.TimeoutMs)*time.Millisecond)
 	defer cancel()
-	resolved, failure, ok := t.resolve(ctx, execution, request.profile, spec)
+	resolved, failure, ok := t.resolve(ctx, execution, request.profile, request.subagent, spec)
 	if !ok {
 		return failure
 	}
@@ -291,9 +330,10 @@ func (t *profileTranscriptTool) execute(ctx context.Context, arguments map[strin
 	defer closeProfileTranscriptSources(srcs)
 	run.srcs, run.combined, run.canonical, run.ignored = srcs, spec.kind == ptSourceCombined, resolved.canonical, resolved.ignored
 	run.hide = resolved.other && !t.settings.AllowOtherReasoning
-	run.cursor.Profile = resolved.canonical
+	run.subagent = resolved.subagent
+	run.cursor.Profile, run.cursor.Subagent = resolved.canonical, resolved.subagent
 	if spec.kind == ptSourceFile {
-		run.cursor.Profile = ""
+		run.cursor.Profile, run.cursor.Subagent = "", ""
 	}
 	run.cursor.Identity = profileTranscriptIdentity(srcs, run.combined)
 	if request.cursor != "" && cursor.Identity != run.cursor.Identity {

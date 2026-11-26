@@ -17,3 +17,10 @@ func ProfileTranscriptCursorTarget(text string) (profile, source string, ok bool
 	cursor, ok := decodeProfileTranscriptCursor(text)
 	return cursor.Profile, cursor.Source, ok
 }
+
+// ProfileTranscriptCursorSubagent is the sub-agent run a profile_transcript cursor was made for
+// (empty for a profile's own transcript); ok is false when text is not a cursor of this tool.
+func ProfileTranscriptCursorSubagent(text string) (subagent string, ok bool) {
+	cursor, ok := decodeProfileTranscriptCursor(text)
+	return cursor.Subagent, ok
+}

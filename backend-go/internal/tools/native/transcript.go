@@ -46,6 +46,14 @@ type TranscriptProfiles interface {
 	Candidates(ctx context.Context, ownerKey, session string) (profiles, sessions []string)
 }
 
+// TranscriptSubagentSelf is what a source implements besides TranscriptProfiles to let a sub-agent
+// read its own run: the profile the run lives on, which a cross-profile run keeps apart from its
+// caller's, found without the read access a call for another profile needs (a run may always read
+// itself). execution.ProcessOwner is the run's id; its run info names the profile.
+type TranscriptSubagentSelf interface {
+	SelfSubagentTarget(ctx context.Context, execution tools.ExecutionContext) (TranscriptTarget, error)
+}
+
 // TranscriptWorkspaceSessions is what a source that can list a workspace implements besides
 // TranscriptProfiles: the sessions of workspace the caller ownerKey may see, as
 // local:<workspace>/<session>, sorted. A workspace that does not exist and one the caller may not
