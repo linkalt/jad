@@ -32,7 +32,7 @@ func (r *Resolver) listProfileSubagents(ctx context.Context, bound boundRunner) 
 		ProfileStateDir: config.ProfileStateDir,
 		SessionKey:      sessionKey(bound.reference, config.Profile),
 		Environment:     runEnvironment(config),
-		Run:             buildProfileRunInfo(config, bound.layout, bound.requestedModel),
+		Run:             buildProfileRunInfo(config, bound.layout, bound.requestedModel, bound.reference),
 	}
 	return tool.ExecuteResult(ctx, map[string]any{}, execution)
 }
@@ -161,7 +161,7 @@ func (m profileMessenger) RunSubagent(ctx context.Context, ownerKey, session, pr
 	target.WorkspaceDir = config.WorkspaceDir
 	target.ProfileStateDir = config.ProfileStateDir
 	target.Environment = runEnvironment(config)
-	target.Run = buildProfileRunInfo(config, bound.layout, bound.requestedModel)
+	target.Run = buildProfileRunInfo(config, bound.layout, bound.requestedModel, bound.reference)
 	target.Round = nil
 	target.MCPRoute = nil
 	target.RunTools = nil

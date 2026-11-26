@@ -122,14 +122,24 @@ func (m profileMessenger) subagentSelfTarget(from sessionfs.Location, caller ses
 	if ref, err := sessionfs.ParseMessageRef(profile, caller); err != nil || ref.Profile != profile {
 		return profileInfoTarget{}, native.ErrProfileUnknown
 	}
-	config, err := sessionfs.LoadSessionSettings(from, profile, "")
+	// A cross-profile run lives on a profile of another session or workspace: its run info names
+	// that session, while the caller's key names the one that started it.
+	location := from
+	if execution.Run != nil && execution.Run.SessionRef != "" {
+		var err error
+		if location, err = sessionfs.ResolveFrom(m.resolver.roots, execution.Run.SessionRef, execution.Run.SessionRef); err != nil {
+			return profileInfoTarget{}, mapSessionError(err)
+		}
+	}
+	config, err := sessionfs.LoadSessionSettings(location, profile, "")
 	if err != nil {
 		return profileInfoTarget{}, mapSessionError(err)
 	}
 	if config.Profile != profile {
 		return profileInfoTarget{}, native.ErrProfileUnknown
 	}
-	return profileInfoTarget{Location: from, Config: config, Own: profile == caller.Profile}, nil
+	own := location.Root.ID == from.Root.ID && location.SessionID == from.SessionID && profile == caller.Profile
+	return profileInfoTarget{Location: location, Config: config, Own: own}, nil
 }
 
 // subagentRun finds the run id in a sub-agent storage dir: the live run of the folder's manager,

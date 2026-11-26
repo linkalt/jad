@@ -21,6 +21,10 @@ type RunInfo struct {
 	// SessionName and ProfileKey name the session and the owning profile.
 	SessionName string
 	ProfileKey  string
+	// SessionRef is the canonical session reference (location.Reference) of the profile the run
+	// executes on; empty when unknown. A cross-profile run keeps the target profile's session here,
+	// which its SessionKey (the starting call's) does not name.
+	SessionRef string
 	// MessagesFile reports the run's messages.jsonl: the profile's storage path, or the
 	// sub-agent's own transcript, which exists only once its folder has been created. It
 	// returns "" while the file is not known. Read it through MessagesPath.

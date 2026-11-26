@@ -237,3 +237,32 @@ func TestProfileInfoRemoteReadIsAdmittedByTheMessengersCallerCheck(t *testing.T)
 		}
 	}
 }
+
+// A call with subagent runs the sub-agent inspection, eager and through load_tool: an unknown key
+// is ignored and named under ignored, the run's facts are returned, and no profile is inspected.
+func TestProfileInfoSubagentCallIgnoresUnknownKeys(t *testing.T) {
+	config := extensionProfileConfig(t, []string{"profile_info"})
+	catalog, _, inspector := buildExtensionProfileCatalogWith(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
+	inspector.subagent = ownSubagentInspection()
+	want := renderSubagentInspection(inspector.subagent, 16384).Body
+	const arguments = `{"profile":"demo/dev/coder","subagent":"sub_0123abcd","path":"x"}`
+	for name, out := range map[string]string{
+		"load_tool": functionCallOutput(t, executeThroughLoadTool(t, catalog, "profile_info", arguments)),
+		"eager":     functionCallOutput(t, executeNamedCall(t, buildEagerProfileInfo(t), "profile_info", arguments)),
+	} {
+		if !strings.Contains(out, `"ignored":["path"]`) || !strings.Contains(out, want) {
+			t.Errorf("%s = %s, want ignored path and the run's facts", name, out)
+		}
+	}
+	if len(inspector.requests) != 0 || len(inspector.subagentRequests) != 1 || inspector.subagentRequests[0].Subagent != "sub_0123abcd" || inspector.subagentRequests[0].Profile != "demo/dev/coder" {
+		t.Fatalf("inspections: %d profile, %+v", len(inspector.requests), inspector.subagentRequests)
+	}
+}
+
+// buildEagerProfileInfo is an eager catalog whose inspector answers a sub-agent run.
+func buildEagerProfileInfo(t *testing.T) *tools.Catalog {
+	t.Helper()
+	catalog, _, inspector := buildExtensionProfileCatalogWith(t, extensionProfileConfig(t, nil), nil)
+	inspector.subagent = ownSubagentInspection()
+	return catalog
+}

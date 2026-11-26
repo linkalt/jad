@@ -32,7 +32,7 @@ func newInspectSubagentFixture(t *testing.T, options messageWorkspaceOptions) *i
 	options.aReviewer = true
 	w := startMessageWorkspaces(t, options)
 	home := filepath.Join(filepath.Dir(w.a), "home", ".jad")
-	writeWorkspaceTestFile(t, filepath.Join(home, "tools", "coding", "none.json"), `{"native":{"async":{},"subagent":{"agents":{"explore":`+inspectAgentConfig+`}}},"mcp":{}}`)
+	writeWorkspaceTestFile(t, filepath.Join(home, "tools", "coding", "none.json"), `{"native":{"async":{},"subagent":{"agents":{"explore":`+inspectAgentConfig+`,"scout":{"description":"Scouts"}}}},"mcp":{}}`)
 	writeWorkspaceTestFile(t, filepath.Join(w.a, ".jad", "profiles", "review", "reviewer.json"), `{"models":["openai/default"],"model_default":"openai/default","toolset":"coding/none"}`)
 	writeWorkspaceTestFile(t, filepath.Join(w.a, ".jad", "subagents", "reader", "agent.json"), "{\n  \"description\": \"Reads\"\n}\n")
 	writeWorkspaceTestFile(t, filepath.Join(w.a, ".jad", "subagents", "notes", "prompt.md"), "Notes ```inline``` agent\n")

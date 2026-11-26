@@ -12,7 +12,7 @@ import (
 
 // buildProfileRunInfo constructs an immutable RunInfo for a profile run (or delegated
 // profile_message run) from a dedicated value copy of the resolved SessionConfig.
-func buildProfileRunInfo(config sessionfs.SessionConfig, layout *sessionfs.Layout, requestedModel string) *tools.RunInfo {
+func buildProfileRunInfo(config sessionfs.SessionConfig, layout *sessionfs.Layout, requestedModel, reference string) *tools.RunInfo {
 	configCopy := config
 	var layoutCopy *sessionfs.Layout
 	if layout != nil {
@@ -29,6 +29,7 @@ func buildProfileRunInfo(config sessionfs.SessionConfig, layout *sessionfs.Layou
 		Config:       &configCopy,
 		SessionName:  configCopy.SessionName,
 		ProfileKey:   configCopy.Profile,
+		SessionRef:   reference,
 		MessagesFile: messagesFile,
 		Model:        modelInfoForConfig(configCopy, modelAliasForConfig(configCopy, requestedModel)),
 		Toolsets:     toolsetRefs(configCopy.ToolsetFiles),
@@ -109,11 +110,16 @@ func buildChildRunInfo(config, base sessionfs.SessionConfig, agent sessionfs.Nat
 		}
 	}
 
+	sessionRef := ""
+	if parentRun != nil {
+		sessionRef = parentRun.SessionRef
+	}
 	return &tools.RunInfo{
 		Layout:       layoutCopy,
 		Config:       &configCopy,
 		SessionName:  configCopy.SessionName,
 		ProfileKey:   configCopy.Profile,
+		SessionRef:   sessionRef,
 		MessagesFile: messagesFile,
 		Model:        modelInfoForConfig(configCopy, modelAlias),
 		Toolsets:     toolsetRefs(toolsetFiles),

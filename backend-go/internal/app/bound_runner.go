@@ -173,7 +173,7 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	}
 	// From here on the configuration includes the model.
 	r.config = prepared.config
-	options.ToolExecution.Run = buildProfileRunInfo(r.config, r.layout, r.requestedModel)
+	options.ToolExecution.Run = buildProfileRunInfo(r.config, r.layout, r.requestedModel, r.reference)
 	if options.OnModelSelected != nil {
 		model := options.ToolExecution.Run.Model
 		options.OnModelSelected(session.ModelSelection{

@@ -290,7 +290,7 @@ func TestAppFallbackRunnerPopulatesRoundInfoAndPreservesRunInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runInfo := buildProfileRunInfo(pinnedCfg, bound.layout, "")
+	runInfo := buildProfileRunInfo(pinnedCfg, bound.layout, "", bound.reference)
 	opts := session.RunOptions{
 		ToolCatalog:   catalog,
 		MaxToolRounds: 2,

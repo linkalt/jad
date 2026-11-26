@@ -124,7 +124,7 @@ func profileRun(t *testing.T, service *Service, profile string) (*tools.Catalog,
 	return catalog, tools.ExecutionContext{
 		CallID: "call", WorkspaceRoot: config.WorkingDir, SessionDir: config.StateDir, WorkspaceDir: config.WorkspaceDir, ProfileStateDir: config.ProfileStateDir,
 		SessionKey: sessionKey(resolved.Reference, resolved.Profile), Environment: runEnvironment(config),
-		Run: buildProfileRunInfo(config, bound.layout, bound.requestedModel),
+		Run: buildProfileRunInfo(config, bound.layout, bound.requestedModel, bound.reference),
 	}
 }
 
