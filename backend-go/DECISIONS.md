@@ -6506,3 +6506,10 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **Exec helper.** `jad transcript read` reads a run of `$JAD_SUBAGENTS_DIR` by `subagent` (or a cursor carrying one); without the variable it is `context_unavailable`. Other profiles stay unavailable with `subagent` too, and `file://` needs no variable. The storage is the caller's own, so the run's recorded owner is taken as the caller's key for the call. Help and the bash/python shims name `subagent`.
 - **Contract.** Unknown JSON keys are ignored. The manifest and the four catalog hash pins are updated; the live manifest must be synced and the backend restarted for agents to see the parameter.
 - **Gaps.** None.
+
+## `profile_info` sub-agent profile names (T-093, Go, 2026-11-26)
+
+- **`subagent profile`.** Updates T-090 in part. It is the agent name from the run file `agent` (the sub-agent config directory name for a folder agent, e.g. `web`). A self call falls back to execution metadata (`AgentName`, run `Subagent.Name`, base of the agent directory) when the run file omits it. It renders `null` when unknown, in both the full and the restricted result.
+- **`caller profile`.** Plain `<category>/<name>` with no session or workspace prefix, or `null` when unknown, for every caller kind.
+- **Not touched.** The twelve-fact full and five-fact restricted layouts, admission rules, remote refusal (`profile_detail_unavailable`), `profile_transcript`, manifest, schema and catalog hash pins. Unknown JSON keys stay ignored; descriptions stay agent-only.
+- **Gaps.** None.

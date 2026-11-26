@@ -508,7 +508,11 @@ reports them in `ignored` on a successful result.
 (`null`), `subagent profile`, `subagent config path`, `usage` (one compact JSON object with
 `current`, `total` and `history_partial` when true, or `null`; a read-only scan that writes no
 cache) and `subagent config content` (the agent definition as a fenced json or markdown block, or
-`null`). Error codes of the tool: `invalid_input`, `validation_failed`, `invalid_profile_ref`,
+`null`). `subagent profile` is the sub-agent's own agent name from the run file (the sub-agent
+config directory name for a folder agent, e.g. `web`; a self call falls back to execution metadata
+when the run file omits it) and is `null` when unknown, in the full and the restricted result alike.
+`caller profile` is the plain `<category>/<name>` profile (no session or workspace prefix), or `null`
+when unknown. Error codes of the tool: `invalid_input`, `validation_failed`, `invalid_profile_ref`,
 `profile_caller_unknown`, `unknown_profile`, `unknown_subagent`, `profile_denied`,
 `profile_paths_hidden`, `profile_unavailable`, `profile_detail_unavailable`, `too_large`.
 
