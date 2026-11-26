@@ -147,9 +147,9 @@ func newE2EFixture(t testing.TB) *e2eFixture {
 // workspace's functions folder, as a user copies them.
 func (f *e2eFixture) library(t *testing.T, python bool) {
 	t.Helper()
-	names := map[string][]string{"bash": {"transcript", "transcripts"}}
+	names := map[string][]string{"bash": {"transcript"}}
 	if python {
-		names["python"] = []string{"transcript.py", "transcripts.py"}
+		names["python"] = []string{"transcript.py"}
 	}
 	for runner, files := range names {
 		dir := filepath.Join(f.root, ".jad", "exec", runner)
@@ -293,30 +293,21 @@ func TestExecE2EBackupThroughTheBashShim(t *testing.T) {
 	}
 }
 
-// The run's own sub-agent runs are listed by the transcripts shim (JAD_SUBAGENTS_STATE_DIR is how it
-// finds them); a run is not a profile, so profile_transcript reads its messages file by file://.
-func TestExecE2EOwnSubagentRunsThroughTheBashShims(t *testing.T) {
+// A run is not a profile, so profile_transcript reads a sub-agent run's messages file by file://.
+func TestExecE2EOwnSubagentRunTranscriptThroughTheBashShim(t *testing.T) {
 	requireBwrap(t)
 	requireInterpreters(t, "bash")
 	useJadExecutable(t, e2eJadBinary(t))
 	f := newE2EFixture(t)
 	f.library(t, false)
 	content := f.execute(t, e2eSandbox(nil), "bash",
-		e2eCall("read", `transcript '{"source":"file://`+filepath.Join(f.storage, "call_0-0a1b2c3d", "messages.jsonl")+`"}'`)+e2eCall("list", "transcripts"))
-	if !strings.Contains(content, "exit-read=0") || !strings.Contains(content, "exit-list=0") {
-		t.Fatalf("a shim failed:\n%s", content)
+		e2eCall("read", `transcript '{"source":"file://`+filepath.Join(f.storage, "call_0-0a1b2c3d", "messages.jsonl")+`"}'`))
+	if !strings.Contains(content, "exit-read=0") {
+		t.Fatalf("the shim failed:\n%s", content)
 	}
 	head, body := e2eHead(t, e2eSection(t, content, "read"))
 	if _, failed := head["error"]; failed || !strings.Contains(body, "1.1 user: task of sub_aaaaaaaa") || !strings.Contains(body, "child answer of sub_aaaaaaaa") {
 		t.Fatalf("sub-agent read: head %v\n%s", head, body)
-	}
-	head, body = e2eHead(t, e2eSection(t, content, "list"))
-	if _, failed := head["error"]; failed {
-		t.Fatalf("list head: %v", head)
-	}
-	lines := strings.Split(strings.TrimSpace(body), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "subagent:sub_bbbbbbbb done ") || !strings.HasPrefix(lines[1], "subagent:sub_aaaaaaaa done ") {
-		t.Fatalf("the listing is not the two own runs, newest first:\n%s", body)
 	}
 	if strings.Contains(content, f.root) {
 		t.Errorf("the output names the workspace:\n%s", content)
@@ -333,20 +324,18 @@ func TestExecE2EHiddenFilesFailClosedWithoutHostFallback(t *testing.T) {
 	f := newE2EFixture(t)
 	f.library(t, false)
 	probe := `echo "messages=${JAD_MESSAGES_FILE-unset} backup=${JAD_MESSAGES_BACKUP_FILE-unset} subagents=${JAD_SUBAGENTS_STATE_DIR-unset}"` + "\n" +
-		e2eCall("read", "transcript") + e2eCall("list", "transcripts") + e2eCall("backup", `transcript '{"source":"backup"}'`)
+		e2eCall("read", "transcript") + e2eCall("backup", `transcript '{"source":"backup"}'`)
 	cases := []struct {
-		name         string
-		hide         []string
-		wantVars     string
-		readFails    bool
-		listFails    bool
-		backupFails  bool
-		wantSubject  string
-		wantListSubj string
-		unreadable   []string
+		name        string
+		hide        []string
+		wantVars    string
+		readFails   bool
+		backupFails bool
+		wantSubject string
+		unreadable  []string
 	}{
 		{name: "the messages file", hide: []string{f.messages}, wantVars: "messages=unset backup=" + f.backup + " subagents=" + f.storage, readFails: true, wantSubject: "JAD_MESSAGES_FILE is", unreadable: []string{"hello one", "hello two"}},
-		{name: "the whole state folder", hide: []string{filepath.Dir(f.messages)}, wantVars: "messages=unset backup=unset subagents=unset", readFails: true, listFails: true, backupFails: true, wantSubject: "JAD_MESSAGES_FILE is", wantListSubj: "JAD_SUBAGENTS_STATE_DIR is", unreadable: []string{"hello one", "hello two", "old question", "task of sub_"}},
+		{name: "the whole state folder", hide: []string{filepath.Dir(f.messages)}, wantVars: "messages=unset backup=unset subagents=unset", readFails: true, backupFails: true, wantSubject: "JAD_MESSAGES_FILE is", unreadable: []string{"hello one", "hello two", "old question", "task of sub_"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -371,7 +360,6 @@ func TestExecE2EHiddenFilesFailClosedWithoutHostFallback(t *testing.T) {
 				}
 			}
 			check("read", tc.readFails, tc.wantSubject)
-			check("list", tc.listFails, tc.wantListSubj)
 			check("backup", tc.backupFails, "JAD_MESSAGES_BACKUP_FILE is")
 			for _, leaked := range tc.unreadable {
 				if strings.Contains(content, leaked) {
@@ -401,12 +389,12 @@ func TestExecE2EWithoutTheBinaryTheShimSaysSo(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			useJadExecutable(t, tc.visible)
-			probe := `echo "exe=${JAD_EXECUTABLE-unset}"; test -r '` + exe + `' && echo "binary=visible" || echo "binary=absent"` + "\n" + e2eCall("read", "transcript") + e2eCall("list", "transcripts")
+			probe := `echo "exe=${JAD_EXECUTABLE-unset}"; test -r '` + exe + `' && echo "binary=visible" || echo "binary=absent"` + "\n" + e2eCall("read", "transcript")
 			content := f.execute(t, e2eSandbox(tc.hide), "bash", probe)
 			if !strings.Contains(content, "exe=unset\n") || !strings.Contains(content, "binary=absent\n") {
 				t.Fatalf("the binary is visible:\n%s", content)
 			}
-			for _, use := range []string{"read:extension.profile_transcript", "list:extension.transcripts"} {
+			for _, use := range []string{"read:extension.profile_transcript"} {
 				section, wantUse, _ := strings.Cut(use, ":")
 				head, body := e2eHead(t, e2eSection(t, content, section))
 				if head["error"] != "context_unavailable" || head["use"] != wantUse || body != "" || !strings.Contains(content, "exit-"+section+"=1") {
@@ -471,8 +459,7 @@ func TestExecE2EOwnTranscriptThroughThePythonShim(t *testing.T) {
 	f.library(t, true)
 	code := `import json
 page = fn.transcript({"turn_part": ["2"]})
-runs = fn.transcripts({})
-print(json.dumps({"head": page.head, "body": page.body, "rows": page.rows(), "runs": runs.rows()}))
+print(json.dumps({"head": page.head, "body": page.body, "rows": page.rows()}))
 `
 	content := f.execute(t, e2eSandbox(nil, filepath.Dir(filepath.Dir(python))), "python", code, func(settings *sessionfs.NativeExecSettings) {
 		lang := settings.Langs["python"]
@@ -484,7 +471,6 @@ print(json.dumps({"head": page.head, "body": page.body, "rows": page.rows(), "ru
 		Head map[string]any   `json:"head"`
 		Body string           `json:"body"`
 		Rows []map[string]any `json:"rows"`
-		Runs []map[string]any `json:"runs"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(content)), &got); err != nil {
 		t.Fatalf("the program printed %q: %v", content, err)
@@ -492,7 +478,7 @@ print(json.dumps({"head": page.head, "body": page.body, "rows": page.rows(), "ru
 	if _, failed := got.Head["error"]; failed || !strings.Contains(got.Body, "2.1 user: hello two") || strings.Contains(got.Body, "hello one") {
 		t.Errorf("head %v body:\n%s", got.Head, got.Body)
 	}
-	if len(got.Rows) == 0 || len(got.Runs) != 2 {
-		t.Errorf("rows %v runs %v", got.Rows, got.Runs)
+	if len(got.Rows) == 0 {
+		t.Errorf("rows %v", got.Rows)
 	}
 }

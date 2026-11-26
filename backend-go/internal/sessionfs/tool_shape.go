@@ -10,6 +10,9 @@ import (
 // retiredTranscriptHint says what replaced the transcript tool (T-088).
 const retiredTranscriptHint = "replaced by tools.extension.profile_transcript (set its limits under tools.extension.profile_transcript)"
 
+// retiredTranscriptsHint says what replaced the transcripts tool (T-096).
+const retiredTranscriptsHint = "replaced by tools.extension.profile_list"
+
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
@@ -30,17 +33,17 @@ var (
 		"process":     "exec runs long commands: a call that outlasts wait_ms becomes an async handle",
 		"fetch":       "fetch pages with exec (curl, or a helper)",
 		"transcript":  retiredTranscriptHint,
+		"transcripts": retiredTranscriptsHint,
 		"memory":      "memory was renamed to records; move the settings to tools.extension.records and use the name records in tool lists",
 	}
 	// removedExtensionTools are the tools.extension tools that were retired, each with what
 	// replaced it. Their keys, list entries and own-toolset names are refused by name.
-	removedExtensionTools = map[string]string{"transcript": retiredTranscriptHint}
+	removedExtensionTools = map[string]string{"transcript": retiredTranscriptHint, "transcripts": retiredTranscriptsHint}
 	// movedNativeTools are the tools that moved from tools.native to another section, each with
 	// its new section. Only their tools.native keys are refused: the names stay valid in tool lists,
 	// where they now mean the moved tool.
 	movedNativeTools = map[string]string{
 		"lsp":           "tools.extension.lsp",
-		"transcripts":   "tools.extension.transcripts",
 		"read_image":    "tools.extension.read_image",
 		"code_context":  "tools.extension.code_context",
 		"skill":         "tools.extension.skill",
@@ -62,7 +65,7 @@ var (
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, the
 	// LSP, transcript and profile tools, and read_image, code_context, skill, task, records,
 	// request_draft and turn_summary (moved from tools.native by T-091). Every one can be lazy through tools.native.load_tool.lazy.
-	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcripts", "profile_transcript", "profile_info", "profile_action", "profile_edit", "read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}
+	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "profile_transcript", "profile_list", "profile_info", "profile_action", "profile_edit", "read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}
 )
 
 // splitNativeTool is one entry of splitNativeTools.

@@ -226,7 +226,7 @@ var executionContextPerCall = []string{"CallID", "ToolName", "RawArguments", "Ba
 
 // ForNested returns the context of a call made inside this one: a nested call of a
 // tool_smith script, or the tools of a sub-agent. The whole run scope carries over — above
-// all AgentDepth, RootRun and RemoteHops, which the guards of transcript, transcripts,
+// all AgentDepth, RootRun and RemoteHops, which the guards of profile_transcript,
 // profile_message and the remote calls read — so a nested call is not silently treated as
 // the session's own run. Only the per-call identity is cleared, because the catalog sets
 // it for each call it dispatches. A caller that must not pass a hook on clears it itself.

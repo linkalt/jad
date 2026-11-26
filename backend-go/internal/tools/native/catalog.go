@@ -69,8 +69,8 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 		return CatalogSections{}, err
 	}
 	var sections CatalogSections
-	// The extension forms of transcript and transcripts are read-only, so they are built (bound,
-	// gated and hooked) before the subagent tool's child pool is cut and an agent can list them.
+	// The extension profile_transcript is read-only, so it is built (bound, gated and hooked)
+	// before the subagent tool's child pool is cut and an agent can list it.
 	extensionTranscripts, err := buildExtensionTranscripts(config, definitions, messenger, subagentManager, lazy)
 	if err != nil {
 		return CatalogSections{}, err

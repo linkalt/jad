@@ -200,7 +200,7 @@ var earlyTools = []earlyTool{
 }
 
 // lateTools reserves the dependency-ordered tools constructed explicitly in buildCatalogSections,
-// the extension transcript forms included (buildExtensionTranscripts, before the profile tools).
+// the extension profile_transcript included (buildExtensionTranscripts, before the profile tools).
 // They participate in empty-config and configured-name queries only.
 var lateTools = []configuredTool{
 	{
@@ -223,13 +223,8 @@ var lateTools = []configuredTool{
 		name:       "profile_transcript",
 		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileTranscript != nil },
 	},
-	{
-		source:     "extension",
-		name:       "transcripts",
-		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTranscripts != nil },
-	},
 	// The extension profile tools are built by buildExtensionProfiles (profile_info, profile_action,
-	// profile_edit); the entries keep the name and field registries complete and tell the
+	// profile_edit, profile_list); the entries keep the name and field registries complete and tell the
 	// ToolDefinitionPaths guard that they are configured.
 	{
 		source:     "extension",
@@ -245,6 +240,11 @@ var lateTools = []configuredTool{
 		source:     "extension",
 		name:       "profile_edit",
 		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileEdit != nil },
+	},
+	{
+		source:     "extension",
+		name:       "profile_list",
+		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileList != nil },
 	},
 }
 

@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,13 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
-
-type fakeSessions []string
-
-func (f fakeSessions) Sessions(context.Context, string) []string { return f }
 
 // uniqueProfiles lists each profile once, as the real source does; the fake keys every
 // profile twice so that an empty session name resolves.
@@ -55,7 +51,6 @@ func (u uniqueProfiles) Candidates(ctx context.Context, owner, session string) (
 type listFixture struct {
 	dir      string
 	profiles *fakeTranscriptProfiles
-	settings sessionfs.NativeTranscriptsSettings
 }
 
 const listCaller = "demo\x00dev/coder"
@@ -85,53 +80,30 @@ func (f *listFixture) addProfile(t *testing.T, session, profile, content string,
 
 func newListFixture(t *testing.T) *listFixture {
 	t.Helper()
-	f := &listFixture{dir: t.TempDir(), profiles: &fakeTranscriptProfiles{targets: map[string]TranscriptTarget{}}, settings: transcriptsTestSettings()}
+	f := &listFixture{dir: t.TempDir(), profiles: &fakeTranscriptProfiles{targets: map[string]TranscriptTarget{}}}
 	f.addProfile(t, "demo", "dev/coder", "{\"type\":\"message\"}\n", time.Minute)
 	f.addProfile(t, "demo", "dev/reviewer", "{\"type\":\"message\"}\n{\"type\":\"message\"}\n", time.Hour)
 	f.addProfile(t, "demo", "ops/never", "", 0)
 	return f
 }
 
-func (f *listFixture) tool(t *testing.T, sessions TranscriptSessions) tools.Tool {
+// callToolArguments runs tool with the JSON object arguments and renders the result.
+func callToolArguments(t *testing.T, tool tools.Tool, arguments string, execution tools.ExecutionContext) string {
 	t.Helper()
-	tool, err := NewTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if execution.CallID == "" {
+		execution.CallID = "call_1"
+	}
+	res, err := tool.ExecuteResult(context.Background(), parsed, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tool
-}
-
-func (f *listFixture) call(t *testing.T, sessions TranscriptSessions, arguments string) string {
-	t.Helper()
-	execution := tools.ExecutionContext{CallID: "call_1", SessionKey: listCaller}
-	out := callTranscripts(t, f.tool(t, sessions), arguments, execution)
-	agentTool, err := newAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
+	out, err := tools.Render(res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentOut := callTranscripts(t, agentTool, arguments, execution)
-	assertAgentTranscriptsParityForArgs(t, arguments, execution, out, agentOut)
 	return out
-}
-
-func lineOf(out, needle string) string {
-	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, needle) {
-			return line
-		}
-	}
-	return ""
-}
-
-func TestTranscriptsSessionsLevel(t *testing.T) {
-	f := newListFixture(t)
-	out := f.call(t, fakeSessions{"demo", "elsewhere", "demo2"}, `{"path":"sessions","filters":["demo*"]}`)
-	if _, _, body := assertAgentEnvelopeValid(t, out); body != "demo\ndemo2" || strings.Contains(out, "elsewhere") {
-		t.Fatalf("sessions:\n%s", out)
-	}
-	// The host lists the sessions the caller may see; the tool shows them all.
-	out = f.call(t, fakeSessions{"demo", "elsewhere"}, `{"path":"sessions"}`)
-	if _, _, body := assertAgentEnvelopeValid(t, out); body != "demo\nelsewhere" {
-		t.Fatalf("sessions:\n%s", out)
-	}
 }

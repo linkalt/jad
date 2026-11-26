@@ -105,7 +105,7 @@ func TestTheSplitProfileNameCoversTheThreeProfileTools(t *testing.T) {
 		{ID: "extension.profile_edit", Source: "extension", Name: "profile_edit"},
 	}
 	others := []Definition{
-		{ID: "extension.transcripts", Source: "extension", Name: "transcripts"},
+		{ID: "extension.profile_list", Source: "extension", Name: "profile_list"},
 		{ID: "native.profile_message", Source: "native", Name: "profile_message"},
 		{ID: "native.profile_info", Source: "native", Name: "profile_info"},
 		{ID: "mcp:docs:profile_info", Source: "mcp", Name: "profile_info"},
@@ -160,7 +160,7 @@ func TestTheSplitProfileNameCoversTheThreeProfileTools(t *testing.T) {
 	for _, definition := range narrowed.Definitions() {
 		kept = append(kept, definition.Name)
 	}
-	if strings.Join(kept, ",") != "transcripts,profile_message" {
-		t.Fatalf("deny ceiling profile kept %v, want transcripts and profile_message", kept)
+	if strings.Join(kept, ",") != "profile_list,profile_message" {
+		t.Fatalf("deny ceiling profile kept %v, want profile_list and profile_message", kept)
 	}
 }

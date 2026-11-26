@@ -179,12 +179,12 @@ func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
 	}
 }
 
-// The late-built extension tools transcript and transcripts, unlike the late native tools, are lazy
-// when an entry names them: they are lazy rows, the set binds them, a direct call is refused and a load_tool
+// The late-built extension tool profile_transcript, unlike the late native tools, are lazy
+// when an entry names them: it is a lazy row, the set binds it, a direct call is refused and a load_tool
 // run reaches them. The run executes the catalog's copy (hooks around the gate), so the tool's pre_tool
 // hook fires once per run and once per refused direct call, never twice.
 func TestLateExtensionTranscriptIsLazyAndHookedOnce(t *testing.T) {
-	for _, name := range []string{"profile_transcript", "transcripts"} {
+	for _, name := range []string{"profile_transcript"} {
 		t.Run(name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "fires")
 			config := extensionTranscriptFixture(t, []string{name})

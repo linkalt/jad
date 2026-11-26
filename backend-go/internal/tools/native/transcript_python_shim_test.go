@@ -20,8 +20,7 @@ func samplePythonShim(t *testing.T, name string) string {
 
 func TestPythonTranscriptShimsHeaders(t *testing.T) {
 	for name, help := range map[string]string{
-		"transcript":  "see $JAD_EXECUTABLE transcript read --help",
-		"transcripts": "see $JAD_EXECUTABLE transcript list --help",
+		"transcript": "see $JAD_EXECUTABLE transcript read --help",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join("..", "..", "..", "..", "sample", "exec", "python", name+".py")
@@ -49,8 +48,8 @@ func TestPythonTranscriptShimsHeaders(t *testing.T) {
 	}
 }
 
-// fakeJadScript answers "transcript read" with two pages (the second for the cursor c2) and
-// "transcript list" with one run row.
+// fakeJadScript answers "transcript read" with two pages (the second for the cursor c2); read
+// is the only subcommand it knows.
 const fakeJadScript = `#!/bin/sh
 body="$(cat)"
 case "$2" in
@@ -59,7 +58,6 @@ read)
   *c2*) printf '{}\n1.1 assistant: second page' ;;
   *) printf '{"next":{"cursor":"c2"}}\n1.1 user: first page\n1.2 tool_call read: {"path":"a"}\n1.3 tool_result read (ok): file text' ;;
   esac ;;
-list) printf '{}\nsubagent:sub_aaaaaaaa done 5B 2026-01-02T03:04:05Z call_1 my agent' ;;
 *) exit 9 ;;
 esac
 `
@@ -69,8 +67,7 @@ esac
 func TestPythonTranscriptShimsAreReachableThroughTheExecLoader(t *testing.T) {
 	requireInterpreters(t, "python3", "sh")
 	root, settings := execHelpersFixture(t, map[string]string{
-		"python/transcript.py":  samplePythonShim(t, "transcript"),
-		"python/transcripts.py": samplePythonShim(t, "transcripts"),
+		"python/transcript.py": samplePythonShim(t, "transcript"),
 	})
 	fake := filepath.Join(t.TempDir(), "jad")
 	if err := os.WriteFile(fake, []byte(fakeJadScript), 0o755); err != nil {
@@ -82,11 +79,10 @@ import json, os
 os.environ["JAD_EXECUTABLE"] = ` + strconv.Quote(fake) + `
 first = fn.transcript({"turn_part": ["1"]})
 pages = [str(p) for p in fn.transcript.pages({"turn_part": ["1"]})]
-runs = fn.transcripts({})
-modules = {name: sorted(k for k in dir(getattr(fn, name)) if not k.startswith("_")) for name in ("transcript", "transcripts")}
+modules = {name: sorted(k for k in dir(getattr(fn, name)) if not k.startswith("_")) for name in ("transcript",)}
 print(json.dumps({
     "first": str(first), "next": first.next, "rows": first.rows(), "pages": pages,
-    "runs": runs.rows(), "again": str(fn.transcripts.pages({}).__next__()), "modules": modules,
+    "modules": modules,
 }))
 `
 	raw := runExec(t, root, settings, bashTestSettings(t, root), map[string]any{"lang": "python", "code": code})
@@ -96,8 +92,6 @@ print(json.dumps({
 		Next    map[string]string   `json:"next"`
 		Rows    []map[string]any    `json:"rows"`
 		Pages   []string            `json:"pages"`
-		Runs    []map[string]any    `json:"runs"`
-		Again   string              `json:"again"`
 		Modules map[string][]string `json:"modules"`
 	}
 	if err := json.Unmarshal([]byte(got), &result); err != nil {
@@ -110,11 +104,8 @@ print(json.dumps({
 		result.Rows[2]["kind"] != "tool_result" || result.Rows[2]["status"] != "ok" || result.Rows[2]["text"] != "file text" {
 		t.Errorf("rows: %v", result.Rows)
 	}
-	if len(result.Runs) != 1 || result.Runs[0]["agent"] != "my agent" || result.Runs[0]["bytes"] != float64(5) || result.Again != "{}\nsubagent:sub_aaaaaaaa done 5B 2026-01-02T03:04:05Z call_1 my agent" {
-		t.Errorf("transcripts: %v / %q", result.Runs, result.Again)
-	}
 	// Only the entry, pages and the two classes are public: no helper file, nothing else.
-	for name, want := range map[string]string{"transcript": "Page TranscriptError pages transcript", "transcripts": "Page TranscriptError pages transcripts"} {
+	for name, want := range map[string]string{"transcript": "Page TranscriptError pages transcript"} {
 		if joined := strings.Join(result.Modules[name], " "); joined != want {
 			t.Errorf("public names of %s = %q, want %q", name, joined, want)
 		}

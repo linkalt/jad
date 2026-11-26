@@ -7,8 +7,8 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// The profile tools (tools.extension.profile_info|profile_action|profile_edit): extension tools, so a
-// profile can make them lazy through load_tool.
+// The profile tools (tools.extension.profile_info|profile_action|profile_edit|profile_list): extension
+// tools, so a profile can make them lazy through load_tool.
 const (
 	extensionProfileInfoToolID   = "extension.profile_info"
 	extensionProfileActionToolID = "extension.profile_action"
@@ -24,6 +24,7 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 	actions, _ := messenger.(ProfileActions)
 	inspector, _ := messenger.(ProfileInspector)
 	callers, _ := messenger.(ProfileCallerChecker)
+	lister, _ := messenger.(ProfileLister)
 	var built []tools.Tool
 	if config.ExtensionProfileInfo != nil {
 		definition, err := requireDefinition(config, definitions, "extension", "profile_info", extensionProfileInfoToolID, profileInfoInputSchema)
@@ -75,6 +76,26 @@ func buildExtensionProfiles(config sessionfs.SessionConfig, definitions map[stri
 		tool, err := NewProfileEditTool(actions)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_edit: %v", config.SettingPath, err)}
+		}
+		tool.Definition = definition
+		built = append(built, tool)
+	}
+	if config.ExtensionProfileList != nil {
+		definition, err := requireDefinition(config, definitions, "extension", "profile_list", extensionProfileListToolID, profileListInputSchema)
+		if err != nil {
+			return nil, err
+		}
+		definition, err = applyToolDescriptionParams(config, definition)
+		if err != nil {
+			return nil, err
+		}
+		remotes, remoteNames, err := remoteDirectory(config, messenger)
+		if err != nil {
+			return nil, err
+		}
+		tool, err := NewProfileListTool(lister, callers, remoteNames, remotes)
+		if err != nil {
+			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("%s: tools.extension.profile_list: %v", config.SettingPath, err)}
 		}
 		tool.Definition = definition
 		built = append(built, tool)

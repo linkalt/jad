@@ -54,7 +54,7 @@ func callEdit(t *testing.T, tool tools.Tool, arguments string, execution tools.E
 	if execution.RawArguments == nil {
 		execution.RawArguments = []byte(arguments)
 	}
-	return callTranscripts(t, tool, arguments, execution)
+	return callToolArguments(t, tool, arguments, execution)
 }
 
 func TestProfileEditToolDefinition(t *testing.T) {

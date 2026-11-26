@@ -57,13 +57,6 @@ func filterAgentFailInfo(allowlist map[string]bool, information ...tools.Informa
 	return out
 }
 
-func buildTranscriptFailResult(callID string, status tools.Status, code, summary string, allowlist map[string]bool, information ...tools.Information) tools.Result {
-	res := tools.ExecutionErrorResult(callID, status, code, summary, information...)
-	res.Msg = summary
-	res.Head = filterAgentFailInfo(allowlist, information...)
-	return res
-}
-
 func flattenAgentInfoValue(value any) string {
 	if value == nil {
 		return ""

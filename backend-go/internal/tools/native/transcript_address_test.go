@@ -64,19 +64,8 @@ func (w *workspaceProfiles) Profile(_ context.Context, _, session, profile strin
 	return target, nil
 }
 
-func (w *workspaceProfiles) WorkspaceSessions(_ context.Context, _, workspace string) ([]string, error) {
-	if workspace != "main" {
-		return nil, errors.New("workspace not found")
-	}
-	paths := make([]string, 0, len(w.sessions))
-	for _, session := range w.sessions {
-		paths = append(paths, "local:main/"+session)
-	}
-	return paths, nil
-}
-
 // addressFixture is the workspace main with the sessions demo (the caller's, dev/coder) and other
-// (dev/reviewer, which has a sub-agent run), for the address forms of transcript and transcripts.
+// (dev/reviewer, which has a sub-agent run), for the address forms of profile_transcript.
 type addressFixture struct {
 	profiles *workspaceProfiles
 	runs     *SubagentManager
@@ -171,84 +160,5 @@ func TestProfileTranscriptReadsEveryLocalFormAndGivesTheCanonicalAddress(t *test
 		if _, failure := f.resolve(t, retired); failure != "invalid_profile" {
 			t.Errorf("%s: %q, want invalid_profile", retired, failure)
 		}
-	}
-}
-
-func (f *addressFixture) transcripts(t *testing.T, profiles TranscriptProfiles, arguments string) (*recordingTranscriptsOutput, string) {
-	t.Helper()
-	rec := &recordingTranscriptsOutput{}
-	tool, err := newTranscriptsTool(transcriptsTestSettings(), TranscriptFiles{}, profiles, fakeSessions{"local:main/demo", "local:main/other"}, nil, remoteReader{}, rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rec, callTranscripts(t, tool, arguments, tools.ExecutionContext{SessionKey: "demo\x00dev/coder"})
-}
-
-// transcripts lists the sessions of the own workspace (sessions) or of a workspace it names
-// (local:<workspace>), paged by a cursor that names the same listing; a workspace that does not
-// exist, one the caller may not reach and a source that lists no workspace answer alike.
-func TestTranscriptsListsTheSessionsOfAWorkspace(t *testing.T) {
-	f := newAddressFixture(t)
-	for _, path := range []string{"sessions", "local:main"} {
-		rec, out := f.transcripts(t, f.profiles, `{"path":"`+path+`"}`)
-		if len(rec.pages) != 1 || len(rec.pages[0].items) != 2 || rec.pages[0].items[0].selector != "local:main/demo" || rec.pages[0].items[1].selector != "local:main/other" {
-			t.Fatalf("%s: %s", path, out)
-		}
-		for _, item := range rec.pages[0].items {
-			if item.line != "session "+item.selector+" | path "+item.selector {
-				t.Errorf("%s item line %q", path, item.line)
-			}
-		}
-	}
-	rec, _ := f.transcripts(t, f.profiles, `{"path":"local:main","limit":1}`)
-	if len(rec.pages) != 1 || !rec.pages[0].more {
-		t.Fatalf("one of two: %+v", rec.pages)
-	}
-	if level, ok := TranscriptsCursorPath(rec.pages[0].cursor); !ok || level != "local:main" {
-		t.Fatalf("cursor level %q %v", level, ok)
-	}
-	next, out := f.transcripts(t, f.profiles, `{"cursor":"`+rec.pages[0].cursor+`"}`)
-	if len(next.pages) != 1 || len(next.pages[0].items) != 1 || next.pages[0].items[0].selector != "local:main/other" {
-		t.Fatalf("the next page: %s", out)
-	}
-	_, missing := f.transcripts(t, f.profiles, `{"path":"local:nowhere"}`)
-	_, unsupported := f.transcripts(t, uniqueProfiles{&fakeTranscriptProfiles{targets: map[string]TranscriptTarget{}}}, `{"path":"local:nowhere"}`)
-	if !strings.Contains(missing, "no_such_workspace") || missing != unsupported {
-		t.Fatalf("missing and unsupported differ:\n%s\n%s", missing, unsupported)
-	}
-	if _, moved := f.transcripts(t, f.profiles, `{"path":"local:main/other"}`); !strings.Contains(moved, "profiles_moved") || !strings.Contains(moved, "local:<workspace>/<session>") {
-		t.Fatalf("a session path: %s", moved)
-	}
-	for _, retired := range []string{"profile:dev/coder", "session:other", "local:main/other/dev", "coder"} {
-		if _, out := f.transcripts(t, f.profiles, `{"path":"`+retired+`"}`); !strings.Contains(out, "invalid_path") {
-			t.Errorf("%s: %s", retired, out)
-		}
-	}
-}
-
-// The runs of another profile are listed under its canonical path, each with its subagent: path
-// (a run is not a profile, so profile_transcript refuses it), and a cursor of the listing names the
-// profile by its canonical path.
-func TestTranscriptsRunsOfAProfileGiveCanonicalPaths(t *testing.T) {
-	f := newAddressFixture(t)
-	for _, path := range []string{"other/dev/reviewer", "main/other/dev/reviewer", "local:main/other/dev/reviewer"} {
-		rec, out := f.transcripts(t, f.profiles, `{"path":"`+path+`"}`)
-		if len(rec.pages) != 1 || rec.pages[0].what != "sub-agent runs of local:main/other/dev/reviewer" || len(rec.pages[0].items) != 1 {
-			t.Fatalf("%s: %+v\n%s", path, rec.pages, out)
-		}
-		selector := rec.pages[0].items[0].selector
-		if selector != "subagent:main/other/dev/reviewer/"+addressRun {
-			t.Fatalf("%s: run path %q", path, selector)
-		}
-		if _, failure := f.resolve(t, selector); failure != "invalid_profile" {
-			t.Fatalf("a run path is not a profile address: %q", failure)
-		}
-	}
-	level, ok := parseTranscriptsPath("main/other/dev/reviewer")
-	if !ok || level.text() != "local:main/other/dev/reviewer" || level.sessionRef() != "main:other" {
-		t.Fatalf("level %+v text %q", level, level.text())
-	}
-	if again, ok := parseTranscriptsPath(level.text()); !ok || again != level {
-		t.Fatalf("the cursor level does not read again: %+v", again)
 	}
 }

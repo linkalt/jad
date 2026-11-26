@@ -907,32 +907,10 @@
               },
               "additionalProperties": false
             },
-            "transcripts": {
+            "profile_list": {
               "type": "object",
-              "description": "Tuning keys merged into the base's extension.transcripts; every other key is refused. Refused by name: allow_children: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types).",
-              "properties": {
-                "max_entries": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "scan_max_entries": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "timeout_ms": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                }
-              },
+              "description": "Tuning keys merged into the base's extension.profile_list; it has no keys, so every key is refused.",
+              "properties": {},
               "additionalProperties": false
             },
             "profile_transcript": {

@@ -21,6 +21,7 @@ var removedToolHints = map[string]string{
 	"fetch":       "fetch pages with exec",
 	"memory":      "memory was renamed to records",
 	"transcript":  "replaced by tools.extension.profile_transcript",
+	"transcripts": "replaced by tools.extension.profile_list",
 }
 
 // The tools exec replaced are refused by name under tools.native, each with what to do

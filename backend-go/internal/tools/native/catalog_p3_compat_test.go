@@ -202,7 +202,7 @@ var templatedDescriptions = map[string]string{
 	subagentToolID:               "waits at most {{max_wait_ms}} ms",
 	profileMessageToolID:         "waits at most {{max_wait_ms}} ms",
 	toolSmithToolID:              "waits at most {{max_wait_ms}} ms",
-	extensionTranscriptsToolID:   "plain transcripts text",
+	extensionProfileListToolID:   "plain profile_list text",
 	extensionProfileActionToolID: "plain profile_action text",
 }
 
@@ -245,7 +245,7 @@ func TestBuildCatalogSubstitutesTheEffectiveSettingsIntoDescriptions(t *testing.
 		"subagent":        "waits at most 60000 ms",
 		"profile_message": "waits at most 60000 ms",
 		"tool_smith":      "waits at most 60000 ms",
-		"transcripts":     "plain transcripts text",
+		"profile_list":    "plain profile_list text",
 	} {
 		if got := builtDefinition(t, catalog, name).Description; !strings.HasPrefix(got, want) {
 			t.Errorf("%s description = %q, want it to start with %q", name, got, want)
@@ -287,7 +287,7 @@ func TestBuildCatalogSubstitutesDefaultsWhenASettingIsUnset(t *testing.T) {
 
 func TestDescriptionParamsForToolsWithoutParameters(t *testing.T) {
 	var config sessionfs.SessionConfig
-	for _, id := range []string{extensionProfileTranscriptToolID, extensionTranscriptsToolID, readImageToolID, recordsToolID} {
+	for _, id := range []string{extensionProfileTranscriptToolID, extensionProfileListToolID, readImageToolID, recordsToolID} {
 		if descriptionParamsFor(config, id) != nil {
 			t.Fatalf("%s has no description parameter, got some", id)
 		}
@@ -358,7 +358,7 @@ func tweakedManifestOf(t *testing.T, path string, tweak func(tool map[string]any
 }
 
 func TestBuildCatalogRejectsAnUnknownDescriptionToken(t *testing.T) {
-	for _, id := range []string{readImageToolID, loadToolID, execToolID, extensionTranscriptsToolID, subagentToolID, profileMessageToolID} {
+	for _, id := range []string{readImageToolID, loadToolID, execToolID, extensionProfileListToolID, subagentToolID, profileMessageToolID} {
 		t.Run(id, func(t *testing.T) {
 			paths := tweakedManifests(t, func(tool map[string]any) {
 				if tool["id"] == id {

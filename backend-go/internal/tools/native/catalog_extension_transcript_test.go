@@ -16,26 +16,24 @@ import (
 
 var (
 	sampleExtensionProfileTranscriptManifest = filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "profile_transcript.json")
-	sampleExtensionTranscriptsManifest       = filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "transcripts.json")
 )
 
 // extensionTranscriptFixture is a session whose own transcript holds two turns, and the config that
-// enables the extension forms of transcript and transcripts with load_tool and the given lazy entries.
+// enables the extension profile_transcript with load_tool and the given lazy entries.
 func extensionTranscriptFixture(t *testing.T, lazy []string) sessionfs.SessionConfig {
 	t.Helper()
 	messages := filepath.Join(t.TempDir(), "messages.jsonl")
 	writeTestTranscript(t, messages,
 		userLine("first question"), answerLine(1, 1, textItem("first answer")),
 		userLine("second question"), answerLine(2, 1, callItem("k1", "read", `{"path":"a.go"}`)), resultLine("k1", "package a"), answerLine(2, 2, textItem("second answer")))
-	transcript, transcripts := ptTestSettings(), transcriptsTestSettings()
+	transcript := ptTestSettings()
 	return sessionfs.SessionConfig{
 		SettingPath:                filepath.Join(t.TempDir(), "setting.json"),
 		Profile:                    "main",
 		Profiles:                   []string{"main"},
 		StoragePaths:               sessionfs.SessionStoragePaths{Messages: messages},
-		ToolDefinitionPaths:        []string{sampleExtensionProfileTranscriptManifest, sampleExtensionTranscriptsManifest, sampleLoadToolManifest},
+		ToolDefinitionPaths:        []string{sampleExtensionProfileTranscriptManifest, sampleLoadToolManifest},
 		ExtensionProfileTranscript: &transcript,
-		ExtensionTranscripts:       &transcripts,
 		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16},
 	}
 }
@@ -109,7 +107,7 @@ func schemaLazySummaryBytes(t *testing.T) int {
 // the inputSchema is the compiled Go schema, the description after the first line is the Go
 // description verbatim, and the pointer line is the lazy summary uncut at the default budget.
 func TestExtensionTranscriptDefinitionsMatchTheGoOnes(t *testing.T) {
-	definitions, err := loadDefinitions([]string{sampleExtensionProfileTranscriptManifest, sampleExtensionTranscriptsManifest})
+	definitions, err := loadDefinitions([]string{sampleExtensionProfileTranscriptManifest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +117,6 @@ func TestExtensionTranscriptDefinitionsMatchTheGoOnes(t *testing.T) {
 		schema                json.RawMessage
 	}{
 		{"profile_transcript", extensionProfileTranscriptToolID, profileTranscriptDescription, profileTranscriptInputSchema},
-		{"transcripts", extensionTranscriptsToolID, transcriptsDescription, transcriptsInputSchema},
 	} {
 		extension := definitions[form.id]
 		if extension.Name != form.name || extension.Source != "extension" {
@@ -144,15 +141,15 @@ func TestExtensionTranscriptDefinitionsMatchTheGoOnes(t *testing.T) {
 // Test 2: named lazy, the extension forms are not sent to the model, are lazy rows of the route, and
 // load_tool lists them with the pointer line as their summary.
 func TestLazyExtensionTranscriptsAreListedOnlyByLoadTool(t *testing.T) {
-	config := extensionTranscriptFixture(t, []string{"profile_transcript", "transcripts"})
+	config := extensionTranscriptFixture(t, []string{"profile_transcript"})
 	set := tools.NewLazySet(config.NativeLoadTool.Lazy, int(config.NativeLoadTool.SummaryBytes), nil)
 	catalog := buildExtensionTranscriptCatalog(t, config, set)
 	names := responseToolNames(t, catalog)
-	if slices.Contains(names, "profile_transcript") || slices.Contains(names, "transcripts") || !slices.Contains(names, "load_tool") {
-		t.Fatalf("response tools = %v, want load_tool and neither transcript form", names)
+	if slices.Contains(names, "profile_transcript") || !slices.Contains(names, "load_tool") {
+		t.Fatalf("response tools = %v, want load_tool and no profile_transcript", names)
 	}
 	listing := executeNamedCall(t, catalog, "load_tool", `{}`)
-	for _, form := range []struct{ name, id string }{{"profile_transcript", extensionProfileTranscriptToolID}, {"transcripts", extensionTranscriptsToolID}} {
+	for _, form := range []struct{ name, id string }{{"profile_transcript", extensionProfileTranscriptToolID}} {
 		row, found := routeRow(catalog, form.name)
 		if !found || !row.Lazy || row.ID != form.id || row.Source != "extension" {
 			t.Fatalf("route row of %s = %+v (found %v), want a lazy extension row", form.name, row, found)
@@ -162,8 +159,8 @@ func TestLazyExtensionTranscriptsAreListedOnlyByLoadTool(t *testing.T) {
 			t.Fatalf("load_tool does not list %s with its pointer summary:\n%s", form.name, listing)
 		}
 	}
-	if len(set.Entries()) != 2 {
-		t.Fatalf("the set bound %d tools, want 2", len(set.Entries()))
+	if len(set.Entries()) != 1 {
+		t.Fatalf("the set bound %d tools, want 1", len(set.Entries()))
 	}
 }
 
@@ -185,7 +182,7 @@ func functionCallOutput(t *testing.T, raw string) string {
 // Test 3: a direct call of a lazy extension form is refused; load_tool run answers byte for byte what
 // the eager form answers to the same call on the same transcript (the per-call content token aside).
 func TestLazyExtensionTranscriptRunsLikeTheEagerForm(t *testing.T) {
-	config := extensionTranscriptFixture(t, []string{"profile_transcript", "transcripts"})
+	config := extensionTranscriptFixture(t, []string{"profile_transcript"})
 	catalog := buildExtensionTranscriptCatalog(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
 	eager := buildExtensionTranscriptCatalog(t, eagerTwin(config), tools.NewLazySet(nil, 256, nil))
 	calls := []struct{ name, arguments string }{
@@ -193,8 +190,6 @@ func TestLazyExtensionTranscriptRunsLikeTheEagerForm(t *testing.T) {
 		{"profile_transcript", `{"get_part":["2.2"]}`},
 		{"profile_transcript", `{"turn_part":["1"]}`},
 		{"profile_transcript", `{"get_part":["bogus"]}`},
-		{"transcripts", `{}`},
-		{"transcripts", `{"path":"sessions"}`},
 	}
 	for _, call := range calls {
 		if direct := executeNamedCall(t, catalog, call.name, call.arguments); !strings.Contains(direct, "lazy_tool_not_loaded") {
@@ -258,7 +253,7 @@ func TestExtensionTranscriptWithoutALazyEntryIsEager(t *testing.T) {
 	set := tools.NewLazySet(nil, 256, nil)
 	catalog := buildExtensionTranscriptCatalog(t, config, set)
 	names := responseToolNames(t, catalog)
-	for _, form := range []struct{ name, id string }{{"profile_transcript", extensionProfileTranscriptToolID}, {"transcripts", extensionTranscriptsToolID}} {
+	for _, form := range []struct{ name, id string }{{"profile_transcript", extensionProfileTranscriptToolID}} {
 		row, found := routeRow(catalog, form.name)
 		if !found || row.Lazy || row.Source != "extension" || row.ID != form.id || !slices.Contains(names, form.name) {
 			t.Fatalf("%s: row %+v (found %v), response tools %v; want an eager extension tool", form.name, row, found, names)
@@ -275,26 +270,19 @@ func TestExtensionTranscriptWithoutALazyEntryIsEager(t *testing.T) {
 // N62: a configured extension form needs its definition: without tool_definition_paths, or with paths
 // that do not hold it, the catalog fails with the missing-definition error; with it the tool builds.
 func TestExtensionTranscriptNeedsItsDefinition(t *testing.T) {
-	for _, form := range []string{"profile_transcript", "transcripts"} {
-		for _, paths := range [][]string{nil, {sampleLoadToolManifest}} {
-			config := extensionTranscriptFixture(t, nil)
-			if form == "profile_transcript" {
-				config.ExtensionTranscripts = nil
-			} else {
-				config.ExtensionProfileTranscript = nil
-			}
-			config.ToolDefinitionPaths = paths
-			if paths == nil {
-				config.NativeLoadTool = nil
-			}
-			_, err := BuildCatalogWith(config, CatalogDeps{Launcher: &fakeLauncher{}})
-			want := "tools.extension." + form + " is configured but extension." + form + " is missing from tool_definition_paths"
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("%s with paths %v: err %v, want %q", form, paths, err, want)
-			}
+	for _, paths := range [][]string{nil, {sampleLoadToolManifest}} {
+		config := extensionTranscriptFixture(t, nil)
+		config.ToolDefinitionPaths = paths
+		if paths == nil {
+			config.NativeLoadTool = nil
+		}
+		_, err := BuildCatalogWith(config, CatalogDeps{Launcher: &fakeLauncher{}})
+		want := "tools.extension.profile_transcript is configured but extension.profile_transcript is missing from tool_definition_paths"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("profile_transcript with paths %v: err %v, want %q", paths, err, want)
 		}
 	}
-	if catalog := buildExtensionTranscriptCatalog(t, extensionTranscriptFixture(t, nil), nil); !catalog.Has("profile_transcript") || !catalog.Has("transcripts") {
-		t.Fatal("with the sample definitions the extension forms are not built")
+	if catalog := buildExtensionTranscriptCatalog(t, extensionTranscriptFixture(t, nil), nil); !catalog.Has("profile_transcript") {
+		t.Fatal("with the sample definitions the extension form is not built")
 	}
 }

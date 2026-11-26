@@ -124,7 +124,7 @@ func normalizeSessionFileListing(raw json.RawMessage, path string) (SessionFileL
 }
 
 // normalizeSessionFilesPolicy reads session_files.paths, the path rules of the UI file list
-// and of the transcript, transcripts and profile tools: allow rules add roots outside the
+// and of the profile_transcript and profile tools: allow rules add roots outside the
 // working directory, deny rules hide paths. Absent, only the working directory is listed.
 func normalizeSessionFilesPolicy(raw json.RawMessage, globalJadRoot, path string) (NativePathPolicy, error) {
 	policy := NativePathPolicy{Paths: []NativePathRule{}}

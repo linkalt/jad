@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -103,9 +102,10 @@ func (m profileMessenger) Candidates(ctx context.Context, ownerKey, session stri
 	return nil, m.Sessions(ctx, ownerKey)
 }
 
-// Sessions implements native.TranscriptSessions: the catalog sessions the caller may see (in the
-// workspace layout, those of its own workspace) where a profile's access admits the caller, as
-// their session paths local:<workspace>/<session> (the bare id outside the layout).
+// Sessions is what Candidates offers when the session cannot be read: the catalog sessions the
+// caller may see (in the workspace layout, those of its own workspace) where a profile's access
+// admits the caller, as their session paths local:<workspace>/<session> (the bare id outside the
+// layout).
 func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []string {
 	callerSession, _, _ := strings.Cut(ownerKey, "\x00")
 	files, _ := sessionfs.ListSessionFiles(m.resolver.roots)
@@ -126,51 +126,6 @@ func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []strin
 		}
 	}
 	return kept
-}
-
-// errWorkspaceNotFound is what WorkspaceSessions answers for a workspace that does not exist and
-// for one the caller may not reach: the same, so the answer does not tell them apart.
-var errWorkspaceNotFound = errors.New("workspace not found")
-
-// WorkspaceSessions implements native.TranscriptWorkspaceSessions: the sessions of workspace the
-// caller may see, as local:<workspace>/<session>, sorted. The caller's own workspace is always
-// reachable; another is reachable when both are listed in global.json (the rule of
-// sessionfs.ResolveMessageTarget). A session none of whose profiles admits the caller is left out,
-// as in Sessions. The remote API's reader lists no workspace.
-func (m profileMessenger) WorkspaceSessions(ctx context.Context, ownerKey, workspace string) ([]string, error) {
-	caller, ok := m.accessCaller(ownerKey)
-	if !ok || caller.workspace == "" {
-		return nil, errWorkspaceNotFound
-	}
-	var from, target *sessionfs.Root
-	for i := range m.resolver.roots {
-		if m.resolver.roots[i].ID == caller.workspace {
-			from = &m.resolver.roots[i]
-		}
-		if m.resolver.roots[i].ID == workspace {
-			target = &m.resolver.roots[i]
-		}
-	}
-	if from == nil || target == nil {
-		return nil, errWorkspaceNotFound
-	}
-	if target.ID != from.ID && (from.Layout == nil || !from.Layout.Listed || target.Layout == nil || !target.Layout.Listed) {
-		return nil, errWorkspaceNotFound
-	}
-	files, _ := sessionfs.ListSessionFiles([]sessionfs.Root{*target})
-	paths := make([]string, 0, len(files))
-	for _, file := range files {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		location, err := sessionfs.Resolve(m.resolver.roots, target.ID+":"+file.ID)
-		if err != nil || !admitsSessionLocation(caller, location) {
-			continue
-		}
-		paths = append(paths, sessionfs.FormatLocalSessionPath(location.Root.ID, location.SessionID))
-	}
-	sort.Strings(paths)
-	return paths, nil
 }
 
 // admitsSessionLocation tells whether a profile of the session admits the caller: a session none

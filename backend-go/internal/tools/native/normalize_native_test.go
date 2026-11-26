@@ -130,22 +130,16 @@ func TestNormalizeProfileActionArguments(t *testing.T) {
 	probe.refused(t, `{"action":"bogus","path":"dev/a"}`)
 }
 
-func TestNormalizeTranscriptsArguments(t *testing.T) {
-	tool, err := NewTranscriptsTool(sessionfs.NativeTranscriptsSettings{}, TranscriptFiles{}, nil, nil, nil)
+func TestNormalizeProfileListArguments(t *testing.T) {
+	tool, err := NewProfileListTool(nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	probe := newNormalizeProbe(t, tool)
-	probe.accepted(t, `{"status":"timed-out"}`, map[string]any{"status": "timed_out"})
-	probe.accepted(t, `{"status":"TIMED OUT"}`, map[string]any{"status": "timed_out"})
-	probe.accepted(t, `{"status":" Running "}`, map[string]any{"status": "running"})
-	probe.accepted(t, `{"limit":"2"}`, map[string]any{"limit": 2})
-	probe.accepted(t, `{"limit":"0"}`, map[string]any{"limit": 1})
-	probe.accepted(t, `{"limit":"-5"}`, map[string]any{"limit": 1})
-	probe.accepted(t, `{"limit":-5}`, map[string]any{"limit": 1})
-	probe.refused(t, `{"limit":"abc"}`)
-	probe.refused(t, `{"limit":"1.5"}`)
-	probe.refused(t, `{"status":"nope"}`)
+	probe.accepted(t, `{"session":" demo "}`, map[string]any{"session": "demo"})
+	probe.accepted(t, `{"session":"   "}`, map[string]any{"session": ""})
+	probe.refused(t, `{"session":3}`)
+	probe.refused(t, `{"filter":"coder"}`)
 }
 
 func TestNormalizeProfileInfoArguments(t *testing.T) {
@@ -230,8 +224,8 @@ func TestNormalizersDoNotMutateTheirInput(t *testing.T) {
 		"profile_action": {normalizeProfileActionArguments, func() map[string]any {
 			return map[string]any{"operation": "COMPACT", "path": "dev/a"}
 		}},
-		"transcripts": {normalizeTranscriptsArguments, func() map[string]any {
-			return map[string]any{"status": "TIMED OUT", "limit": "0"}
+		"profile_list": {normalizeProfileListArguments, func() map[string]any {
+			return map[string]any{"session": " demo ", "filter": []any{"a"}}
 		}},
 		"profile_transcript": {normalizeProfileTranscriptArguments, func() map[string]any {
 			return map[string]any{"source": " backup ", "part": "USER"}

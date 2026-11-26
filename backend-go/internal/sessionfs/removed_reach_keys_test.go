@@ -34,10 +34,6 @@ func TestRemovedReachKeysAreRefusedWithAMigrationHint(t *testing.T) {
 			_, err := normalizeExtensionProfileTranscriptSettings(extensionTranscriptSection("profile_transcript", body), "s.json", NativePathPolicy{})
 			return err
 		},
-		"tools.extension.transcripts": func(body string) error {
-			_, err := normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", body), "s.json", NativePathPolicy{})
-			return err
-		},
 	}
 	want := map[string]map[string]string{}
 	for section, keys := range removedReachKeys {
@@ -54,7 +50,7 @@ func TestRemovedReachKeysAreRefusedWithAMigrationHint(t *testing.T) {
 		}
 	}
 	// The table is the whole list: nothing else was removed, nothing is missing.
-	counts := map[string]int{"tools.native.profile_message": 2, "tools.native.subagent": 1, "tools.extension.profile_info": 4, "tools.extension.profile_action": 2, "tools.extension.profile_transcript": 4, "tools.extension.transcripts": 4}
+	counts := map[string]int{"tools.native.profile_message": 2, "tools.native.subagent": 1, "tools.extension.profile_info": 4, "tools.extension.profile_action": 2, "tools.extension.profile_transcript": 4}
 	for section, n := range counts {
 		if len(want[section]) != n {
 			t.Errorf("%s removes %d keys, want %d", section, len(want[section]), n)
@@ -81,11 +77,11 @@ func TestRemovedReachKeysAreRefusedWithAMigrationHint(t *testing.T) {
 // A removed key is reported before an unknown key that follows it, and an ordinary unknown key
 // is still the unsupported-key error.
 func TestRemovedReachKeyNamesWinOverUnknownKeys(t *testing.T) {
-	_, err := normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{"allow_remote":true,"nope":1}`), "s.json", NativePathPolicy{})
+	_, err := normalizeExtensionProfileTranscriptSettings(extensionTranscriptSection("profile_transcript", `{"allow_remote":true,"nope":1}`), "s.json", NativePathPolicy{})
 	if err == nil || !strings.Contains(err.Error(), "allow_remote was removed") {
 		t.Errorf("removed first: %v", err)
 	}
-	_, err = normalizeExtensionTranscriptsSettings(extensionTranscriptSection("transcripts", `{"nope":1}`), "s.json", NativePathPolicy{})
+	_, err = normalizeExtensionProfileTranscriptSettings(extensionTranscriptSection("profile_transcript", `{"nope":1}`), "s.json", NativePathPolicy{})
 	if err == nil || !strings.Contains(err.Error(), "nope is not supported") {
 		t.Errorf("unknown: %v", err)
 	}

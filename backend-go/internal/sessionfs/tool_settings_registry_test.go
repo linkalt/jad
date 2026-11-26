@@ -30,7 +30,7 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"native", "subagent", "NativeSubagent"},
 	{"native", "profile_message", "NativeProfileMessage"},
 	{"native", "tool_smith", "NativeToolSmith"},
-	{"extension", "transcripts", "ExtensionTranscripts"},
+	{"extension", "profile_list", "ExtensionProfileList"},
 	{"extension", "profile_transcript", "ExtensionProfileTranscript"},
 	{"extension", "profile_info", "ExtensionProfileInfo"},
 	{"extension", "profile_action", "ExtensionProfileAction"},
@@ -194,7 +194,7 @@ func TestEarlyToolSettingsLoadSetsExactlyOneField(t *testing.T) {
 	native, extension := minimalValidEarlySections()
 	// Each entry loads alone here, so the extension transcript forms can sit beside the native ones;
 	// minimalValidEarlySections leaves them out because a whole load refuses both forms of one tool.
-	extension["transcripts"] = json.RawMessage(`{}`)
+	extension["profile_list"] = json.RawMessage(`{}`)
 	extension["profile_info"] = json.RawMessage(`{}`)
 	extension["profile_action"] = json.RawMessage(`{}`)
 	extension["profile_edit"] = json.RawMessage(`{}`)

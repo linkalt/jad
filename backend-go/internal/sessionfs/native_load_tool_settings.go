@@ -29,7 +29,7 @@ const (
 // profile reaches it through the toolset it names.
 type NativeLoadToolSettings struct {
 	// Lazy lists the tools the model sees by name and summary only, through load_tool: MCP tools
-	// (mcp:<server>:<tool>, mcp:<server>:*) and extension tools (web_search, decide_systemone, transcript, transcripts).
+	// (mcp:<server>:<tool>, mcp:<server>:*) and extension tools (web_search, decide_systemone, profile_transcript, profile_list and the others of tools.extension).
 	// Owned by load_tool and read through LazyEntries / SessionConfig.LazyTools; nil when the
 	// key is absent.
 	Lazy []string

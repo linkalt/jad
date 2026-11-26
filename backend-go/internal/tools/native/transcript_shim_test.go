@@ -31,11 +31,6 @@ func TestBashTranscriptShimsHeadersAndPermissions(t *testing.T) {
 			helpCmd:  "$JAD_EXECUTABLE transcript read --help",
 			wantKeys: []string{"profile", "source", "part", "search", "turn_part", "get_part", "cursor"},
 		},
-		{
-			name:     "transcripts",
-			helpCmd:  "$JAD_EXECUTABLE transcript list --help",
-			wantKeys: []string{"path", "filters", "status", "limit", "cursor"},
-		},
 	}
 
 	for _, tc := range cases {
@@ -125,7 +120,6 @@ exit "${FAKE_EXIT_CODE:-0}"
 		wantUse    string
 	}{
 		{"transcript", "read", "extension.profile_transcript"},
-		{"transcripts", "list", "extension.transcripts"},
 	}
 
 	for _, shim := range shims {

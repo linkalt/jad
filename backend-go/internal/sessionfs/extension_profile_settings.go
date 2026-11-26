@@ -21,6 +21,7 @@ var (
 	extensionProfileInfoRetiredKeys = []string{"max_entries", "scan_max_entries", "allow_children"}
 	extensionProfileActionKeys      = []string{}
 	extensionProfileEditKeys        = []string{}
+	extensionProfileListKeys        = []string{}
 )
 
 // ExtensionProfileInfoSettings holds the settings of extension.profile_info, the read-only
@@ -49,6 +50,11 @@ type ExtensionProfileActionSettings struct {
 // ExtensionProfileEditSettings holds the settings of extension.profile_edit. It has no keys yet; a
 // non-nil pointer means the tool is on.
 type ExtensionProfileEditSettings struct{}
+
+// ExtensionProfileListSettings holds the settings of extension.profile_list, the status listing of
+// the profiles of a session. It has no keys: a non-nil pointer means the tool is on. Who may be
+// listed is each profile's access, not a tool key.
+type ExtensionProfileListSettings struct{}
 
 // extensionProfileSection returns the raw tools.extension.<name> value and whether it exists.
 func extensionProfileSection(setting map[string]json.RawMessage, settingPath, name string) (json.RawMessage, bool, error) {
@@ -152,4 +158,17 @@ func normalizeExtensionProfileEditSettings(setting map[string]json.RawMessage, s
 		return nil, err
 	}
 	return &ExtensionProfileEditSettings{}, nil
+}
+
+// normalizeExtensionProfileListSettings reads tools.extension.profile_list. It is nil when the key is
+// absent; the section takes no keys, so {} turns the tool on and any key is refused.
+func normalizeExtensionProfileListSettings(setting map[string]json.RawMessage, settingPath string) (*ExtensionProfileListSettings, error) {
+	raw, exists, err := extensionProfileSection(setting, settingPath, "profile_list")
+	if err != nil || !exists {
+		return nil, err
+	}
+	if _, err := checkExtensionSectionKeys(raw, "tools.extension.profile_list", settingPath, extensionProfileListKeys); err != nil {
+		return nil, err
+	}
+	return &ExtensionProfileListSettings{}, nil
 }

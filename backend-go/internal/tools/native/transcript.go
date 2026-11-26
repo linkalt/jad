@@ -54,14 +54,6 @@ type TranscriptSubagentSelf interface {
 	SelfSubagentTarget(ctx context.Context, execution tools.ExecutionContext) (TranscriptTarget, error)
 }
 
-// TranscriptWorkspaceSessions is what a source that can list a workspace implements besides
-// TranscriptProfiles: the sessions of workspace the caller ownerKey may see, as
-// local:<workspace>/<session>, sorted. A workspace that does not exist and one the caller may not
-// reach give the same error, so the answer does not tell them apart.
-type TranscriptWorkspaceSessions interface {
-	WorkspaceSessions(ctx context.Context, ownerKey, workspace string) ([]string, error)
-}
-
 // transcriptDenied reports whether the read path rules deny target: a deny rule covers it, or
 // the call's scope does not reach it. Unlike a read it does not require the workspace, because
 // the state of a session lives outside it.

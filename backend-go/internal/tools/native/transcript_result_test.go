@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/sessionfs"
@@ -32,169 +31,6 @@ func execResultAndRender(t *testing.T, tool tools.Tool, arguments map[string]any
 		t.Fatalf("Render: %v", err)
 	}
 	return res, out
-}
-
-func TestTranscriptsResultV1AndV2(t *testing.T) {
-	f := newRunsFixture(t)
-	for i, id := range []string{"sub_00000001", "sub_00000002", "sub_00000003"} {
-		f.addRun(t, id, runOwn, subagentRunDone, "alpha", "call_"+id, "x\n", time.Duration(i+1)*time.Minute)
-	}
-	f.addRun(t, "sub_00000004", runOther, subagentRunDone, "alpha", "call_4", "x\n", 4*time.Minute)
-	// Add a corrupt manifest directory to trigger skipped:1.
-	runsManifestDir := filepath.Join(f.storage, subagentManifestDir)
-	if err := os.MkdirAll(runsManifestDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(runsManifestDir, "sub_deadbeef.json"), []byte("{not json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// The run another session's profile started is hidden: that profile's access refuses the caller.
-	f.profiles.denied = map[string]bool{"other|dev/x": true}
-	f.settings.MaxEntries = 2
-	f.target.PersistRuns = false
-	f.set()
-
-	sessions := fakeSessions{"demo", "other"}
-
-	nativeTool, err := NewTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	agentTool, err := NewAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, tool := range map[string]tools.Tool{"NewTranscriptsTool": nativeTool, "NewAgentTranscriptsTool": agentTool} {
-		if tool.ExecuteResult == nil {
-			t.Fatalf("%s: ExecuteResult must be non-nil", name)
-		}
-	}
-
-	execCtx := tools.ExecutionContext{CallID: "call_ts", SessionKey: runOwn, WorkspaceRoot: f.dir}
-
-	// 1. Sessions listing under v1 and v2.
-	sessNative, err := NewTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sessAgent, err := NewAgentTranscriptsTool(f.settings, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resV2, outV2 := execResultAndRender(t, sessNative, map[string]any{"path": "sessions"}, execCtx)
-	_, outAgent := execResultAndRender(t, sessAgent, map[string]any{"path": "sessions"}, execCtx)
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
-		t.Fatalf("sessions v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
-	}
-	hlV2, _, bodyV2 := assertAgentEnvelopeValid(t, outV2)
-	if strings.Contains(hlV2, "summary") || strings.Contains(bodyV2, transcriptsLegendNoFile) || bodyV2 != "demo\nother" {
-		t.Fatalf("sessions v2 = head %s body %q", hlV2, bodyV2)
-	}
-
-	// 2. Sub-agent runs with pagination next.limit and warn (nonpersistent_runs, hidden:1, skipped:1, truncated).
-	args := map[string]any{"path": "dev/coder", "limit": float64(2)}
-	resV2, outV2 = execResultAndRender(t, nativeTool, args, execCtx)
-	_, outAgent = execResultAndRender(t, agentTool, args, execCtx)
-	if !reflect.DeepEqual(resV2.Meta, tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}) || outV2 != outAgent {
-		t.Fatalf("runs v2 mismatch: meta=%+v\nv2:\n%s\nagent:\n%s", resV2.Meta, outV2, outAgent)
-	}
-	hlV2, headV2, bodyV2 := assertAgentEnvelopeValid(t, outV2)
-	nextMap, ok := headV2["next"].(map[string]any)
-	if !ok || nextMap["cursor"] == "" || nextMap["limit"] != float64(2) {
-		t.Fatalf("runs v2 next = %#v", headV2["next"])
-	}
-	wantWarn := []any{"nonpersistent_runs", "hidden:1", "truncated"}
-	if fmt.Sprint(headV2["warn"]) != fmt.Sprint(wantWarn) {
-		t.Fatalf("runs v2 warn = %#v, want %#v (head=%s)", headV2["warn"], wantWarn, hlV2)
-	}
-
-	// skipped:1 rendering parity between nativeTranscriptsOutput and agentTranscriptsOutput.
-	skipPage := transcriptsPage{levelKind: "runs", skipped: 1, notes: []string{"this profile has no sub-agent storage"}}
-	skipRes := (nativeTranscriptsOutput{}).render(execCtx, skipPage)
-	skipV2Out, err := tools.Render(skipRes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	skipAgentOut, err := tools.Render((agentTranscriptsOutput{}).render(execCtx, skipPage))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if skipV2Out != skipAgentOut {
-		t.Fatalf("skipped v2 vs agent mismatch:\nv2:\n%s\nagent:\n%s", skipV2Out, skipAgentOut)
-	}
-	_, skipHeadV2, _ := assertAgentEnvelopeValid(t, skipV2Out)
-	if fmt.Sprint(skipHeadV2["warn"]) != "[skipped:1]" {
-		t.Fatalf("skipped v2 warn = %#v", skipHeadV2["warn"])
-	}
-	if strings.Contains(bodyV2, transcriptsLegendNoFile) || strings.Contains(hlV2, "summary") {
-		t.Fatalf("runs v2 should drop legend and summary: head=%s body=%q", hlV2, bodyV2)
-	}
-
-	// 3. Errors: invalid_path, too_many, profile_denied.
-	smallScan := f.settings
-	smallScan.ScanMaxEntries = 1
-	smallScanNative, err := NewTranscriptsTool(smallScan, TranscriptFiles{}, uniqueProfiles{f.profiles}, sessions, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	errCases := []struct {
-		name     string
-		tool     tools.Tool
-		args     map[string]any
-		wantCode string
-		wantStat tools.Status
-	}{
-		{"invalid_path", nativeTool, map[string]any{"path": "bad:path"}, "invalid_path", tools.StatusInvalidInput},
-		{"too_many", smallScanNative, map[string]any{"path": "dev/coder"}, "too_many", tools.StatusInvalidInput},
-		{"profile_denied", nativeTool, map[string]any{"path": "other/dev/x"}, "profile_denied", tools.StatusForbidden},
-	}
-	for _, tc := range errCases {
-		t.Run(tc.name, func(t *testing.T) {
-			r2, o2 := execResultAndRender(t, tc.tool, tc.args, execCtx)
-			wantMeta := tools.ToolMeta{V: 1, OK: false, Code: tc.wantCode, Status: tc.wantStat}
-			if !reflect.DeepEqual(r2.Meta, wantMeta) {
-				t.Fatalf("meta v2=%+v, want %+v", r2.Meta, wantMeta)
-			}
-			hl, h, b := assertAgentEnvelopeValid(t, o2)
-			if b != "" || h["error"] != tc.wantCode || h["msg"] == "" {
-				t.Fatalf("v2 = head %s body %q", hl, b)
-			}
-		})
-	}
-
-	// system_error path-leak exclusion on nativeTranscriptsOutput.fail under v2.
-	leakFail := (nativeTranscriptsOutput{}).fail(execCtx, tools.StatusError, "list_failed", "The result could not be rendered",
-		tools.Information{Key: "system_error", Value: filepath.Join(f.dir, "secret.json")},
-		tools.Information{Key: "valid", Value: "sessions"},
-	)
-	leakV2, err := tools.Render(leakFail)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hlLeak, hLeak, _ := assertAgentEnvelopeValid(t, leakV2)
-	if _, hasSys := hLeak["system_error"]; hasSys || strings.Contains(hlLeak, f.dir) || hLeak["valid"] != "sessions" {
-		t.Fatalf("system_error leaked or valid missing: %s", hlLeak)
-	}
-
-	// 4. NewAgentTranscriptsTool: defaultOwnRuns() == true, rejectRemote() == true, renders v2.
-	if !(agentTranscriptsOutput{}).defaultOwnRuns() || !(agentTranscriptsOutput{}).rejectRemote() {
-		t.Fatal("agentTranscriptsOutput must defaultOwnRuns and rejectRemote")
-	}
-	// Empty path on NewAgentTranscriptsTool lists caller's own runs instead of profiles_moved.
-	resOwn, err := agentTool.ExecuteResult(t.Context(), map[string]any{}, tools.ExecutionContext{CallID: "ca", SessionKey: runOwn})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !resOwn.Meta.OK || resOwn.Meta.Status != tools.StatusOK {
-		t.Fatalf("agent transcripts own runs = %+v", resOwn)
-	}
-	ownOut, err := tools.Render(resOwn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertAgentEnvelopeValid(t, ownOut)
 }
 
 func TestDetectRemoteWireFormatAndRewriteRemoteV2(t *testing.T) {
@@ -224,46 +60,7 @@ func TestDetectRemoteWireFormatAndRewriteRemoteV2(t *testing.T) {
 		t.Fatalf("plain text detected as %v, want wirePlain", k)
 	}
 
-	// 2. rewriteRemoteOutputForTool / rewriteRemoteV2 for transcripts v2.
-	tsV2 := `{"next":{"cursor":"abc123","limit":25},"warn":["hidden:1"]}` + "\n" +
-		"local:proj/main/dev/coder active - - - -\n" +
-		"subagent:proj/main/dev/coder/sub_12345678 done 10B - c1 coder\n" +
-		"local:proj/other\n" +
-		"local:elsewhere/other stays verbatim\n" +
-		"item | path local:proj/main/review/a | extra\n" +
-		"/etc/passwd untouched\n" +
-		"item | path /etc/passwd | ok"
-	rewrittenTS := rewriteRemoteOutputForTool(tsV2, "peer", "proj", "transcripts", 0)
-	hlTS, headTS, bodyTS := assertAgentEnvelopeValid(t, rewrittenTS)
-	nextTS := headTS["next"].(map[string]any)
-	if nextTS["cursor"] != "remote:peer/abc123" || nextTS["limit"] != float64(25) {
-		t.Fatalf("transcripts v2 next = %s", hlTS)
-	}
-	for _, want := range []string{
-		"remote:peer/main/dev/coder active",
-		"remote:peer/subagent:main/dev/coder/sub_12345678 done",
-		"remote:peer/other\n",
-		"local:elsewhere/other stays verbatim",
-		" | path remote:peer/main/review/a | extra",
-		"/etc/passwd untouched",
-		" | path /etc/passwd | ok",
-	} {
-		if !strings.Contains(bodyTS, want) {
-			t.Fatalf("transcripts v2 rewrite missing %q in:\n%s", want, bodyTS)
-		}
-	}
-	if strings.Contains(bodyTS, "remote:peer//etc") {
-		t.Fatalf("non-selector path must not be prefixed:\n%s", bodyTS)
-	}
-
-	// contentMax on transcripts v2 sets cut:true and midCuts body.
-	cutTS := rewriteRemoteOutputForTool(tsV2, "peer", "proj", "transcripts", 40)
-	_, cutHeadTS, cutBodyTS := assertAgentEnvelopeValid(t, cutTS)
-	if cutHeadTS["cut"] != true || !strings.Contains(cutBodyTS, "…+") || len(cutBodyTS) > 40 {
-		t.Fatalf("transcripts v2 contentMax cut failed: head=%v body=%q", cutHeadTS, cutBodyTS)
-	}
-
-	// 3. rewriteRemoteOutputForTool / rewriteRemoteV2 for profile_transcript v2 (body untouched, the
+	// 2. rewriteRemoteOutputForTool / rewriteRemoteV2 for profile_transcript v2 (body untouched, the
 	// head's profile address and cursor are made usable here).
 	txV2 := `{"profile":"local:proj/main/dev/coder","holds":"1-5","next":{"cursor":"cur_9","role":"assistant","tool":"exec","search":"foo","context":2}}` + "\n" +
 		"local:proj/main/dev/coder should stay verbatim\n" +
@@ -327,17 +124,8 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tsSettings := transcriptsTestSettings()
-	tsSettings.Remotes = []string{"peer"}
-	tsTool, err := newTranscriptsTool(tsSettings, TranscriptFiles{}, nil, nil, nil, reader, nativeTranscriptsOutput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	txArgs := map[string]any{"profile": "remote:peer/main/dev/coder"}
-	tsArgs := map[string]any{"path": "remote:peer/main"}
 
-	v1TSOK := "{\"id\":\"r2\",\"status\":\"ok\",\"summary\":\"1 run\"}\n\n--- INFORMATION ---\nhidden: 2 not readable\nskipped: 1 could not be read\ntruncated: true\ncursor: ts_v1\n\n--- CONTENT token=t2 encoding=utf8 ---\n" + transcriptsLegend + "\nrun sub_1 | done | path subagent:proj/main/dev/coder/sub_1\n--- END CONTENT token=t2 ---\n"
 	v1Err := "{\"id\":\"re\",\"status\":\"not_found\",\"summary\":\"no such profile\"}\n\n--- INFORMATION ---\nerror_type: execution\nerror_code: no_such_profile\navailable: main\npath: /secret/host/path\n"
 
 	// §8.3 fallback: Remote wireV1 -> Local v2
@@ -347,19 +135,6 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	hl, h, b := assertAgentEnvelopeValid(t, out)
 	if !res.Meta.OK || h["cut"] != true || b != "hello…+10B…world" {
 		t.Fatalf("v1->v2 tx cut: meta=%+v head=%s body=%q", res.Meta, hl, b)
-	}
-
-	serveOutput(v1TSOK)
-	res, out = execResultAndRender(t, tsTool, tsArgs, tools.ExecutionContext{CallID: "c5"})
-	hl, h, b = assertAgentEnvelopeValid(t, out)
-	if !res.Meta.OK || strings.Contains(b, transcriptsLegend) || !strings.Contains(b, "remote:peer/subagent:main/dev/coder/sub_1") {
-		t.Fatalf("v1->v2 ts: meta=%+v head=%s body=%q", res.Meta, hl, b)
-	}
-	if nextMap, ok := h["next"].(map[string]any); !ok || nextMap["cursor"] != "remote:peer/ts_v1" {
-		t.Fatalf("v1->v2 ts next = %s", hl)
-	}
-	if fmt.Sprint(h["warn"]) != "[hidden:2 skipped:1 truncated]" {
-		t.Fatalf("v1->v2 ts warn = %#v", h["warn"])
 	}
 
 	serveOutput(v1Err)
@@ -397,14 +172,6 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	hl, h, b = assertAgentEnvelopeValid(t, out)
 	if !res.Meta.OK || h["cut"] != true || !strings.Contains(b, "…+") || len(b) > 20 {
 		t.Fatalf("v2+v2 tx cut: meta=%+v head=%s body=%q", res.Meta, hl, b)
-	}
-
-	v2TSOK := "{\"next\":{\"cursor\":\"ts_v2\"}}\nlocal:proj/main/dev/coder done 5B - c1 coder"
-	serveOutput(v2TSOK)
-	res, out = execResultAndRender(t, tsTool, tsArgs, tools.ExecutionContext{CallID: "c8"})
-	hl, h, b = assertAgentEnvelopeValid(t, out)
-	if !res.Meta.OK || h["next"].(map[string]any)["cursor"] != "remote:peer/ts_v2" || !strings.HasPrefix(b, "remote:peer/main/dev/coder ") {
-		t.Fatalf("v2+v2 ts OK: meta=%+v head=%s body=%q", res.Meta, hl, b)
 	}
 
 	v2Err := `{"error":"no_such_session","msg":"Remote session missing"}` + "\n"
@@ -457,7 +224,7 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		t.Fatalf("remote_unreachable meta = %+v", rUnreach.Meta)
 	}
 
-	// Catalog.DispatchCallWithMeta + WithToolEventHooks on transcript and transcripts under v1 and v2.
+	// Catalog.DispatchCallWithMeta + WithToolEventHooks on profile_transcript under v1 and v2.
 	hookDir := t.TempDir()
 	hookScript := filepath.Join(hookDir, "post.sh")
 	hookLog := filepath.Join(hookDir, "payload.json")
@@ -480,10 +247,6 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	localTS, err := NewTranscriptsTool(transcriptsTestSettings(), TranscriptFiles{}, nil, fakeSessions{"demo"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	for _, tc := range []struct {
 		name string
@@ -491,7 +254,6 @@ func TestRemoteReaderCrossVersionMatrixAndHooks(t *testing.T) {
 		args string
 	}{
 		{"profile_transcript", localTX, `{}`},
-		{"transcripts", localTS, `{"path":"sessions"}`},
 	} {
 		wrapped := WithToolEventHooks(tc.tool, hookSettings, dir)
 		cat, err := tools.NewCatalog([]tools.Tool{wrapped})

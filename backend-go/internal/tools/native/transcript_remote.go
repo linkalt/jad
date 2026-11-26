@@ -8,24 +8,19 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
 
-// remoteReader is what profile_transcript and transcripts know about remotes: the bindings the session has
+// remoteReader is what profile_transcript knows about remotes: the bindings the session has
 // a key for (and remote.access leaves open) and the folder those live in. The zero value reads none.
 type remoteReader struct {
 	names     []string
 	directory *remote.Directory
 }
-
-// transcriptsRemoteKeys are the same for transcripts.
-var transcriptsRemoteKeys = []string{"status", "limit"}
 
 func (r remoteReader) permits(name string) bool {
 	for _, allowed := range r.names {
@@ -46,14 +41,12 @@ type remoteRead struct {
 // the workspace, so the session is always bare and always written. A path: is never read on a
 // remote.
 var remotePathForms = map[string]string{
-	"transcripts":        "remote:<binding>/<session>/<category>/<name> or remote:<binding>/<session>",
 	"profile_transcript": "remote:<binding>/<session>/<category>/<name>",
 }
 
 // selector turns "remote:<name>/<rest>" into the remote's own path (the wire path), after the
 // switch, the allow-list of this tool and the entry's profile globs. The wire path names the
-// binding's workspace: local:<workspace>/<session>/<category>/<name> or
-// local:<workspace>/<session>.
+// binding's workspace: local:<workspace>/<session>/<category>/<name>.
 func (r remoteReader) selector(tool, reference string) (path string, failure *remoteFailure) {
 	invalid := func(text string) (string, *remoteFailure) {
 		return "", &remoteFailure{status: tools.StatusInvalidInput, code: "bad_remote_reference", text: text}
@@ -75,7 +68,7 @@ func (r remoteReader) selector(tool, reference string) (path string, failure *re
 	}
 	// A run's transcript (subagent:) is not read on a remote.
 	parts := strings.Split(rest, "/")
-	shapeOK := len(parts) == 3 || tool == "transcripts" && len(parts) == 1
+	shapeOK := len(parts) == 3
 	if strings.HasPrefix(rest, "subagent:") {
 		shapeOK = false
 	}
@@ -201,14 +194,10 @@ func (r remoteReader) read(ctx context.Context, execution tools.ExecutionContext
 			if errCode == "" {
 				errCode = "remote_failed"
 			}
-			allowlist := agentTranscriptFailInfoAllowlist
-			if call.tool == "transcripts" {
-				allowlist = agentTranscriptsFailInfoAllowlist
-			}
 			return tools.Result{
 				Error: errCode,
 				Msg:   parsed.summary,
-				Head:  filterAgentFailInfo(allowlist, parsed.info...),
+				Head:  filterAgentFailInfo(agentTranscriptFailInfoAllowlist, parsed.info...),
 				Meta:  tools.ToolMeta{V: 1, OK: false, Code: errCode, Status: parsed.status},
 			}
 		}
@@ -216,34 +205,13 @@ func (r remoteReader) read(ctx context.Context, execution tools.ExecutionContext
 		if parsed.cursor != "" {
 			v2Head = append(v2Head, tools.Information{Key: "next", Value: map[string]any{"cursor": parsed.cursor}})
 		}
-		body := parsed.body
-		if call.tool == "profile_transcript" {
-			if parsed.truncated && (parsed.cursor == "" || strings.Contains(body, "…+")) {
-				v2Head = append(v2Head, tools.Information{Key: "cut", Value: true})
-			}
-		} else {
-			if firstBodyLine, restBody, hasNL := strings.Cut(body, "\n"); hasNL && (firstBodyLine == transcriptsLegend || firstBodyLine == transcriptsLegendNoFile) {
-				body = restBody
-			} else if body == transcriptsLegend || body == transcriptsLegendNoFile {
-				body = ""
-			}
-			var warn []string
-			if parsed.hidden != "" {
-				warn = append(warn, "hidden:"+parsed.hidden)
-			}
-			if parsed.skipped != "" {
-				warn = append(warn, "skipped:"+parsed.skipped)
-			}
-			if parsed.truncated {
-				warn = append(warn, "truncated")
-			}
-			if len(warn) > 0 {
-				v2Head = append(v2Head, tools.Information{Key: "warn", Value: warn})
-			}
+		// The remote cut the body: say so when no cursor continues it or the cut left a marker.
+		if parsed.truncated && (parsed.cursor == "" || strings.Contains(parsed.body, "…+")) {
+			v2Head = append(v2Head, tools.Information{Key: "cut", Value: true})
 		}
 		return tools.Result{
 			Head: v2Head,
-			Body: body,
+			Body: parsed.body,
 			Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK},
 		}
 
@@ -305,8 +273,6 @@ type parsedV1Remote struct {
 	errorCode string
 	cursor    string
 	truncated bool
-	hidden    string
-	skipped   string
 	info      []tools.Information
 	body      string
 }
@@ -353,16 +319,6 @@ func parseV1RemoteOutput(raw string) parsedV1Remote {
 				out.cursor = val
 			case "truncated":
 				out.truncated = val == "true"
-			case "hidden":
-				countStr, _, _ := strings.Cut(val, " ")
-				if _, err := strconv.Atoi(countStr); err == nil {
-					out.hidden = countStr
-				}
-			case "skipped":
-				countStr, _, _ := strings.Cut(val, " ")
-				if _, err := strconv.Atoi(countStr); err == nil {
-					out.skipped = countStr
-				}
 			}
 		}
 	}
@@ -373,16 +329,16 @@ func remoteV2ErrorStatus(code string) tools.Status {
 	switch code {
 	case "no_transcript", "no_matching_parts", "no_such_part", "no_such_turns", "no_such_step", "no_such_run", "no_such_profile", "no_transcript_yet", "no_such_session", "not_found":
 		return tools.StatusNotFound
-	case "transcript_children_denied", "transcripts_children_denied", "transcript_path_disabled",
-		"transcript_subagent_denied", "transcript_session_denied", "transcripts_session_denied",
-		"transcript_profile_denied", "transcripts_profile_denied", "reasoning_denied",
+	case "transcript_children_denied", "transcript_path_disabled",
+		"transcript_subagent_denied", "transcript_session_denied",
+		"transcript_profile_denied", "reasoning_denied",
 		"path_denied", "path_forbidden", "path_outside_workspace", "path_outside_agent_paths", "symlink_outside_workspace",
 		"remote_not_allowed", "remote_disabled", "remote_forbidden", "remote_unauthorized", "forbidden",
 		"profile_transcript_children_denied", "transcript_file_disabled", "profile_denied":
 		return tools.StatusForbidden
 	case "remote_unavailable_in_exec", "conflicting_selectors", "invalid_step", "invalid_tool_pattern",
 		"invalid_cursor", "invalid_turns", "invalid_input", "invalid_path", "not_a_transcript",
-		"profiles_moved", "too_many", "bad_remote_reference", "unknown_remote", "validation_failed",
+		"too_many", "bad_remote_reference", "unknown_remote", "validation_failed",
 		"invalid_source", "invalid_profile", "invalid_part", "invalid_turn_part", "invalid_get_part", "too_many_parts":
 		return tools.StatusInvalidInput
 	default:
@@ -481,31 +437,6 @@ func rewriteRemoteV2(head map[string]json.RawMessage, body, name, workspace, too
 			}
 		}
 	}
-	if tool == "transcripts" && body != "" {
-		rows := strings.Split(body, "\n")
-		for i, row := range rows {
-			firstTok, restTok, hasSpace := strings.Cut(row, " ")
-			if rewritten, ok := rewriteRemoteSelector(firstTok, prefix, workspace); ok {
-				if hasSpace {
-					rows[i] = rewritten + " " + restTok
-				} else {
-					rows[i] = rewritten
-				}
-				continue
-			}
-			if before, after, found := strings.Cut(row, " | path "); found {
-				path, rest, more := strings.Cut(after, " | ")
-				if rewritten, ok := rewriteRemoteSelector(path, prefix, workspace); ok {
-					newRow := before + " | path " + rewritten
-					if more {
-						newRow += " | " + rest
-					}
-					rows[i] = newRow
-				}
-			}
-		}
-		body = strings.Join(rows, "\n")
-	}
 	if contentMax > 0 && len(body) > contentMax {
 		body = midCut(body, contentMax)
 		outHead["cut"] = json.RawMessage("true")
@@ -541,86 +472,13 @@ func rewriteRemoteV1(output, name, workspace string, contentMax int) string {
 	}
 	body, tail := content[:end], content[end+len("\n--- END CONTENT "):]
 	label, text, _ := strings.Cut(body, "\n")
-	rows := strings.Split(text, "\n")
-	for i, row := range rows {
-		if before, after, found := strings.Cut(row, " | path "); found {
-			path, rest, more := strings.Cut(after, " | ")
-			if rewritten, ok := rewriteRemoteSelector(path, prefix, workspace); ok {
-				row = before + " | path " + rewritten
-				if more {
-					row += " | " + rest
-				}
-				rows[i] = row
-			}
-		}
-	}
-	text = strings.Join(rows, "\n")
 	if contentMax > 0 && len(text) > contentMax {
 		text = midCut(text, contentMax)
 	}
 	return head + "\n--- CONTENT " + label + "\n" + text + "\n--- END CONTENT " + tail
 }
 
-// forwardRemoteArguments copies the listed keys of arguments into a query. Values are strings
-// or integers by the tool's schema; anything else cannot get here.
-func forwardRemoteArguments(arguments map[string]any, keys []string, query url.Values) {
-	for _, key := range keys {
-		switch value := arguments[key].(type) {
-		case string:
-			query.Set(key, value)
-		case json.Number:
-			query.Set(key, value.String())
-		case float64:
-			query.Set(key, strconv.FormatInt(int64(value), 10))
-		}
-	}
-}
-
 func stringArgument(arguments map[string]any, key string) string {
 	text, _ := arguments[key].(string)
 	return text
-}
-
-// executeRemote lists on a remote: its own transcripts tool runs there, with the paths hidden,
-// and the answer comes back with every path and the cursor prefixed remote:<name>/.
-func (t *transcriptsTool) executeRemote(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext, name string) tools.Result {
-	if execution.AgentDepth > 0 && !t.settings.AllowChildren {
-		return t.fail(execution, tools.StatusForbidden, "transcripts_children_denied", "A sub-agent may not list transcripts: tools.extension.transcripts.allow_children is false")
-	}
-	query := url.Values{}
-	if cursor, has := arguments["cursor"].(string); has {
-		wrapped, inner, ok := splitRemoteCursor(cursor)
-		if !ok || wrapped != name {
-			return t.fail(execution, tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave")
-		}
-		for _, key := range []string{"path", "filters", "status"} {
-			if _, given := arguments[key]; given {
-				return t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "A cursor already names its listing, filters and status; give only the cursor (and limit)")
-			}
-		}
-		if failure := t.remotes.check(name); failure != nil {
-			return failure.result(execution.CallID)
-		}
-		query.Set("cursor", inner)
-	} else {
-		path, failure := t.remotes.selector("transcripts", stringArgument(arguments, "path"))
-		if failure != nil {
-			return failure.result(execution.CallID)
-		}
-		query.Set("path", path)
-		if filters, ok := arguments["filters"].([]any); ok {
-			for _, filter := range filters {
-				if text, ok := filter.(string); ok && strings.TrimSpace(text) != "" {
-					query.Add("filters", text)
-				}
-			}
-		}
-	}
-	forwardRemoteArguments(arguments, transcriptsRemoteKeys[:], query)
-	if _, has := arguments["cursor"]; has {
-		query.Del("status")
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(t.settings.TimeoutMs)*time.Millisecond)
-	defer cancel()
-	return t.remotes.read(ctx, execution, remoteRead{tool: "transcripts", name: name, query: query}, execution.RemoteHops+1, 0)
 }

@@ -102,7 +102,7 @@ func TestWorkspaceReadersGetTheFixedHiddenPaths(t *testing.T) {
 	a := f.workspace(t, "a", `{}`)
 	b := f.workspace(t, "b", `{}`)
 	f.globalJSON(t, `{"workspaces":[{"id":"a","path":"`+a+`"},{"id":"b","path":"`+b+`"}]}`)
-	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"native":{"exec":{}},"extension":{"code_context":{},"lsp":{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}},"paths":{"deny":["private"]}},"transcripts":{}}}`)
+	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"native":{"exec":{}},"extension":{"code_context":{},"lsp":{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}},"paths":{"deny":["private"]}}}}`)
 	wsPut(t, filepath.Join(a, ".jad", "profiles", "dev", "reader.json"), `{"models":["openai/default"],"toolset":["dev/read"]}`)
 	session, err := wsSession(t, wsMustLoad(t, f, a), "a:s1", "dev/reader")
 	if err != nil {
@@ -113,7 +113,7 @@ func TestWorkspaceReadersGetTheFixedHiddenPaths(t *testing.T) {
 	}
 	want := []string{filepath.Join(f.global, "auth"), filepath.Join(b, ".jad"), filepath.Join(a, ".jad", "profile-own"), filepath.Join(a, ".jad", "data", "profiles")}
 	shown := []string{filepath.Join(a, ".jad", "profile-own", "dev", "reader"), filepath.Join(a, ".jad", "data", "profiles", "dev", "reader")}
-	for name, policy := range map[string]NativePathPolicy{"transcripts": session.ExtensionTranscripts.Policy,
+	for name, policy := range map[string]NativePathPolicy{
 		"lsp": session.ExtensionLSP.Policy, "code_context": session.ExtensionCodeContext.Policy, "exec": session.NativeExec.Child.Policy, "files": session.FilePolicy} {
 		if !slices.Equal(policy.Hidden, want) || !slices.Equal(policy.HiddenExcept, shown) {
 			t.Errorf("%s hidden = %q except %q, want %q except %q", name, policy.Hidden, policy.HiddenExcept, want, shown)

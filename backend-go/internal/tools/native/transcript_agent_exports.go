@@ -1,19 +1,5 @@
 package native
 
-import (
-	"jad/backend-go/internal/sessionfs"
-	"jad/backend-go/internal/tools"
-)
-
-// NewAgentTranscriptsTool constructs the transcripts tool with the agent output (a JSON head line
-// and a raw body, see agentTranscriptsOutput) for the exec helper CLI. It never reads a remote and
-// ignores the host's output rules: the caller supplies the files it may read. profiles and runs may
-// be nil. An empty path lists
-// the caller's own sub-agent runs instead of the profiles (see agentTranscriptsOutput).
-func NewAgentTranscriptsTool(settings sessionfs.NativeTranscriptsSettings, own TranscriptFiles, profiles TranscriptProfiles, sessions TranscriptSessions, runs *SubagentManager) (tools.Tool, error) {
-	return newAgentTranscriptsTool(settings, own, profiles, sessions, runs)
-}
-
 // NewManifestSubagentManager returns a manager that holds the runs whose manifests are in the
 // sub-agent storage directory, as the manifests record them, and nothing else. It only reads:
 // it never writes or removes a manifest, marks a run lost or trims a run, so a process that
@@ -28,11 +14,4 @@ func NewManifestSubagentManager(storageDir string) *SubagentManager {
 		manager.runs[manifest.ID] = restoredSubagentRun(manifest, nil)
 	}
 	return manager
-}
-
-// TranscriptsCursorPath is the path input a transcripts cursor continues; ok is false when text
-// is not a cursor of this tool.
-func TranscriptsCursorPath(text string) (path string, ok bool) {
-	cursor, ok := decodeTranscriptsCursor(text)
-	return cursor.Level, ok
 }

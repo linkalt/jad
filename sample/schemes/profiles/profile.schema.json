@@ -76,7 +76,7 @@
           "description": "Tools the model sees, as the names of a tool or an mcp:<server>:<tool> entry. The entries of the lazy list (tools.native.load_tool.lazy, set in a toolset), the tools of the toolsets named by tools.native.load_tool.toolset, and load_tool while it has any lazy tool, count as allowed and need not be repeated here. A tool_smith script can call only the tools this shows.",
           "items": {
             "type": "string",
-            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcripts|profile_transcript|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
+            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
           },
           "uniqueItems": true
         },
@@ -85,7 +85,7 @@
           "description": "Tools the model does not see, as the names of a tool or an mcp:<server>:<tool> entry; wins over allow. A tool_smith script cannot call them either.",
           "items": {
             "type": "string",
-            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|transcripts|profile_transcript|profile_info|profile_action|profile_edit|profile|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
+            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|profile_edit|profile|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
           },
           "uniqueItems": true
         }

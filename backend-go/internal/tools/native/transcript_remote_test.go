@@ -45,30 +45,29 @@ func TestRemoteSelectorSwitchListAndEntryGlobs(t *testing.T) {
 	}
 }
 
-func TestRewriteRemoteOutputPrefixesPathsAndCursorsOnly(t *testing.T) {
-	in := `{"id":"remote","status":"ok","summary":"2 profiles of session demo"}
+func TestRewriteRemoteOutputPrefixesCursorsAndLeavesTheBodyAlone(t *testing.T) {
+	in := `{"id":"remote","status":"ok","summary":"2 parts of session demo"}
 
 --- INFORMATION ---
 truncated: true
 cursor: abc123
 
 --- CONTENT token=t1 encoding=utf8 ---
-each line: kind name
-profile dev/coder | active x | 5 bytes | backup no | path local:proj/demo/dev/coder
-run sub_0123abcd | done | agent a | path subagent:proj/demo/dev/coder/sub_0123abcd
-profile evil | path /etc/passwd
+each line: part | text
+1.1 user | local:proj/demo/dev/coder stays text
+1.2 assistant | path /etc/passwd
 --- END CONTENT token=t1 ---
 `
-	out := rewriteRemoteOutputForTool(in, "peer", "", "transcripts", 0)
-	for _, want := range []string{"cursor: remote:peer/abc123", "path remote:peer/demo/dev/coder", "path remote:peer/subagent:demo/dev/coder/sub_0123abcd", "path /etc/passwd\n"} {
+	out := rewriteRemoteOutputForTool(in, "peer", "", "profile_transcript", 0)
+	if !strings.Contains(out, "cursor: remote:peer/abc123") {
+		t.Errorf("the cursor is not wrapped in\n%s", out)
+	}
+	for _, want := range []string{"1.1 user | local:proj/demo/dev/coder stays text", "1.2 assistant | path /etc/passwd\n"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("missing %q in\n%s", want, out)
+			t.Errorf("the body changed, missing %q in\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "remote:peer//etc") {
-		t.Error("a path that is not a known kind must be left alone")
-	}
-	cut := rewriteRemoteOutputForTool(in, "peer", "", "transcripts", 40)
+	cut := rewriteRemoteOutputForTool(in, "peer", "", "profile_transcript", 40)
 	if !strings.Contains(cut, "--- END CONTENT token=t1 ---") || len(cut) >= len(out) {
 		t.Fatalf("content must be cut but stay well-formed:\n%s", cut)
 	}
@@ -78,7 +77,7 @@ profile evil | path /etc/passwd
 			t.Errorf("%q was rewritten to %q", text, got)
 		}
 	}
-	if got := rewriteRemoteOutputForTool("plain text", "peer", "", "transcripts", 5); got != "plain text" {
+	if got := rewriteRemoteOutputForTool("plain text", "peer", "", "profile_transcript", 5); got != "plain text" {
 		t.Fatalf("%q", got)
 	}
 }
@@ -110,8 +109,6 @@ func TestBindingReaderQualifiesTheSessionAndRewritesTheAnswer(t *testing.T) {
 		tool, reference, want string
 	}{
 		{"profile_transcript", "remote:peer/main/review/security", "local:proj/main/review/security"},
-		{"transcripts", "remote:peer/main", "local:proj/main"},
-		{"transcripts", "remote:peer/main/review/security", "local:proj/main/review/security"},
 	} {
 		got, failure := reader.selector(c.tool, c.reference)
 		if failure != nil || got != c.want {
@@ -131,10 +128,7 @@ func TestBindingReaderQualifiesTheSessionAndRewritesTheAnswer(t *testing.T) {
 		{"profile_transcript", "remote:peer/main/review/security/extra"},
 		{"profile_transcript", "remote:peer/subagent:review/security/sub_0123abcd"},
 		{"profile_transcript", "remote:peer/subagent:main/review/security/sub_0123abcd"},
-		{"transcripts", "remote:peer/session:main"},
-		{"transcripts", "remote:peer/profile:main/review/security"},
-		{"transcripts", "remote:peer/subagent:main/review/security/sub_0123abcd"},
-		{"transcripts", "remote:peer/main/review"},
+		{"profile_transcript", "remote:peer/main/review"},
 	} {
 		if got, failure := reader.selector(c.tool, c.bad); failure == nil {
 			t.Errorf("%s %s was accepted as %q", c.tool, c.bad, got)
@@ -142,48 +136,26 @@ func TestBindingReaderQualifiesTheSessionAndRewritesTheAnswer(t *testing.T) {
 			t.Errorf("%s %s: %+v", c.tool, c.bad, failure)
 		}
 	}
-	in := `{"id":"remote","status":"ok","summary":"1 profile"}
-
---- INFORMATION ---
-cursor: abc
-
---- CONTENT token=t1 encoding=utf8 ---
-profile review/security | active x | 5 bytes | backup no | path local:proj/main/review/security
-run sub_0123abcd | done | agent a | path subagent:proj/main/review/security/sub_0123abcd
-profile other | path local:other/main/review/security
-run other | path subagent:other/main/review/security/sub_0123abcd
---- END CONTENT token=t1 ---
-`
-	out := rewriteRemoteOutputForTool(in, "peer", "proj", "transcripts", 0)
-	for _, want := range []string{"path remote:peer/main/review/security", "path remote:peer/subagent:main/review/security/sub_0123abcd", "path local:other/main/review/security", "path subagent:other/main/review/security/sub_0123abcd"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q in\n%s", want, out)
-		}
-	}
 	// Each rewritten path reads again through the selector as the wire path the remote printed.
-	for _, c := range []struct{ tool, printed string }{
-		{"profile_transcript", "local:proj/main/review/security"},
-		{"transcripts", "local:proj/main"},
-	} {
-		local, ok := rewriteRemoteSelector(c.printed, "remote:peer/", "proj")
-		if !ok {
-			t.Fatalf("%s was not rewritten", c.printed)
-		}
-		if wire, failure := reader.selector(c.tool, local); failure != nil || wire != c.printed {
-			t.Errorf("%s -> %s -> %q %v", c.printed, local, wire, failure)
-		}
+	printed := "local:proj/main/review/security"
+	local, ok := rewriteRemoteSelector(printed, "remote:peer/", "proj")
+	if !ok {
+		t.Fatalf("%s was not rewritten", printed)
+	}
+	if wire, failure := reader.selector("profile_transcript", local); failure != nil || wire != printed {
+		t.Errorf("%s -> %s -> %q %v", printed, local, wire, failure)
 	}
 	// The summary of a V1 answer starts with the path the transcript was read by.
 	v1 := `{"id":"remote","status":"ok","summary":"local:proj/main/review/security: 3 steps"}` + "\n"
-	if got := rewriteRemoteOutputForTool(v1, "peer", "proj", "transcripts", 0); !strings.Contains(got, `"summary":"remote:peer/main/review/security: 3 steps"`) {
+	if got := rewriteRemoteOutputForTool(v1, "peer", "proj", "profile_transcript", 0); !strings.Contains(got, `"summary":"remote:peer/main/review/security: 3 steps"`) {
 		t.Errorf("v1 summary: %s", got)
 	}
 	v1Run := `{"id":"remote","status":"ok","summary":"subagent:proj/main/review/security/sub_0123abcd: 1 step"}` + "\n"
-	if got := rewriteRemoteOutputForTool(v1Run, "peer", "proj", "transcripts", 0); !strings.Contains(got, `"summary":"remote:peer/subagent:main/review/security/sub_0123abcd: 1 step"`) {
+	if got := rewriteRemoteOutputForTool(v1Run, "peer", "proj", "profile_transcript", 0); !strings.Contains(got, `"summary":"remote:peer/subagent:main/review/security/sub_0123abcd: 1 step"`) {
 		t.Errorf("v1 run summary: %s", got)
 	}
 	v1Other := `{"id":"remote","status":"ok","summary":"local:other/main/review/security: 3 steps"}` + "\n"
-	if got := rewriteRemoteOutputForTool(v1Other, "peer", "proj", "transcripts", 0); !strings.Contains(got, `"summary":"local:other/main/review/security: 3 steps"`) {
+	if got := rewriteRemoteOutputForTool(v1Other, "peer", "proj", "profile_transcript", 0); !strings.Contains(got, `"summary":"local:other/main/review/security: 3 steps"`) {
 		t.Errorf("v1 summary of another workspace: %s", got)
 	}
 }

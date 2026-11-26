@@ -97,12 +97,6 @@ func profileTranscriptOwnRule() ownKeyRule {
 		refuseKeys(refusedToolEngine, "index_cache_entries"))
 }
 
-// transcriptsOwnRule is the own-toolset rule of tools.extension.transcripts.
-func transcriptsOwnRule() ownKeyRule {
-	return ownToolRule([]string{"max_entries", "scan_max_entries", "timeout_ms"},
-		refuseKeys(refusedToolReach, "allow_children"))
-}
-
 // ownToolsetTools is the classification of every key of every native and extension tool for
 // an own toolset's set (decider 3c C1): tuning keys an own toolset may change, and every other
 // key refused with its reason. TestOwnToolsetTableClassifiesEveryToolKey keeps it complete
@@ -137,7 +131,7 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			refuseKeys(refusedProfileInfoRetired, extensionProfileInfoRetiredKeys...)),
 		"profile_action":     ownToolRule(nil),
 		"profile_edit":       ownToolRule(nil),
-		"transcripts":        transcriptsOwnRule(),
+		"profile_list":       ownToolRule(nil),
 		"profile_transcript": profileTranscriptOwnRule(),
 		"code_context": ownToolRule([]string{"max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_list_bytes", "default_priority", "max_batch_items", "relocate"},
 			refuseKeys(refusedToolPath, "storage_dir", "paths"),

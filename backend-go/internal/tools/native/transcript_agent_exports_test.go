@@ -81,23 +81,14 @@ func TestManifestSubagentManagerOnlyReads(t *testing.T) {
 	}
 }
 
-func TestCursorHelpersReadTheCursorsTheToolsMake(t *testing.T) {
+func TestCursorHelpersReadTheCursorTheToolMakes(t *testing.T) {
 	cursor := encodeProfileTranscriptCursor(profileTranscriptCursor{Version: 1, Profile: "local:main/demo/dev/coder", Source: "backup", Mode: ptModeList, BeforeTurn: 4, BeforePart: 2})
 	if profile, source, ok := ProfileTranscriptCursorTarget(cursor); !ok || profile != "local:main/demo/dev/coder" || source != "backup" {
 		t.Fatalf("profile_transcript cursor: %q %q %v", profile, source, ok)
 	}
-	listing := encodeTranscriptsCursor(transcriptsCursor{Level: "local:main/demo/cat/name", Key: "k"})
-	if path, ok := TranscriptsCursorPath(listing); !ok || path != "local:main/demo/cat/name" {
-		t.Fatalf("transcripts cursor: %q %v", path, ok)
-	}
-	for _, bad := range []string{"", "remote:other/abc", "not a cursor!", listing} {
+	for _, bad := range []string{"", "remote:other/abc", "not a cursor!"} {
 		if _, _, ok := ProfileTranscriptCursorTarget(bad); ok {
 			t.Errorf("profile_transcript cursor %q decoded", bad)
-		}
-	}
-	for _, bad := range []string{"", "remote:other/abc", "not a cursor!"} {
-		if _, ok := TranscriptsCursorPath(bad); ok {
-			t.Errorf("transcripts cursor %q decoded", bad)
 		}
 	}
 }

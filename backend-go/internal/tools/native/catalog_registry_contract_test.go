@@ -41,10 +41,10 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("extension", "lsp"),
 		sampleManifestPath("extension", "web_search"),
 		sampleManifestPath("extension", "profile_transcript"),
-		sampleManifestPath("extension", "transcripts"),
 		sampleManifestPath("extension", "profile_info"),
 		sampleManifestPath("extension", "profile_action"),
 		sampleManifestPath("extension", "profile_edit"),
+		sampleManifestPath("extension", "profile_list"),
 	}
 }
 
@@ -76,10 +76,10 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		ExtensionDecideSystemone:   &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
 		ExtensionWebSearch:         &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderBrave, BaseURL: "https://api.example/search", APIKeyEnv: "SEARCH_KEY", DefaultResults: 3, MaxResults: 5, TimeoutMS: 1000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
 		ExtensionProfileTranscript: &sessionfs.ExtensionProfileTranscriptSettings{},
-		ExtensionTranscripts:       &sessionfs.NativeTranscriptsSettings{},
 		ExtensionProfileInfo:       &sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 16384},
 		ExtensionProfileAction:     &sessionfs.ExtensionProfileActionSettings{},
 		ExtensionProfileEdit:       &sessionfs.ExtensionProfileEditSettings{},
+		ExtensionProfileList:       &sessionfs.ExtensionProfileListSettings{},
 		NativeProfileMessage:       &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		NativeSubagent:             &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
 		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{LoadMax: 16},
@@ -120,14 +120,14 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"profile_transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "load_tool",
+		"profile_transcript", "profile_info", "profile_action", "profile_edit", "profile_list", "subagent", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "2de742ac2b503322c6295c23a9af3a2d9d68bbef048954be5d1a0268ef0a6da1"
-		wantRouteHash    = "15e0753f693becb3f0495f55164b6f4fcf79709488961f84af1168876f7ae446"
+		wantResponseHash = "36cefe113ac244127124ef904f858dc65909281c6685042330aa16a3b2bac9b6"
+		wantRouteHash    = "854756ef443d3feb35648c694b5f46ec87e48e5c855e65c8a561d282833bfe32"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -147,14 +147,14 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"profile_transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "profile_message", "load_tool",
+		"profile_transcript", "profile_info", "profile_action", "profile_edit", "profile_list", "subagent", "profile_message", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "3f7b4eb22f1d23e4490f748ff7846f3d353e11351aeb16333c18004697b8e827"
-		wantRouteHash    = "6a6f85c978a68d22a496aec4f1d58a36d32a9f36ae6dd8bf6eebee7705583181"
+		wantResponseHash = "b103bb47402cafab77b0d6243ca4b8d73d875d167dafd77d9539ea55124551ba"
+		wantRouteHash    = "c06b7964a894701792ce4efcbd6f7e1c03f561eb71a1878f82d35418c5853be9"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)

@@ -230,7 +230,7 @@ type SessionConfig struct {
 	WorkingDir         string
 	SessionFiles       SessionFileListingSettings
 	// FilePolicy is session_files.paths: the path rules of the UI file list and of the
-	// transcript, transcripts and profile tools.
+	// profile_transcript and profile tools.
 	FilePolicy               NativePathPolicy
 	NativeExec               *NativeExecSettings
 	ExtensionReadImage       *NativeReadImageSettings
@@ -248,12 +248,12 @@ type SessionConfig struct {
 	NativeToolSmith          *NativeToolSmithSettings
 	NativeLoadTool           *NativeLoadToolSettings
 	ExtensionTurnSummary     *NativeTurnSummarySettings
-	// ExtensionTranscripts is tools.extension.transcripts: the transcript listing tool, which can
-	// be lazy through load_tool.
-	ExtensionTranscripts *NativeTranscriptsSettings
 	// ExtensionProfileTranscript is tools.extension.profile_transcript, the part-addressed
 	// profile transcript reader, which can be lazy through load_tool.
 	ExtensionProfileTranscript *ExtensionProfileTranscriptSettings
+	// ExtensionProfileList is tools.extension.profile_list: the profiles of a session with their
+	// status, which can be lazy through load_tool.
+	ExtensionProfileList *ExtensionProfileListSettings
 	// ExtensionProfileInfo, ExtensionProfileAction and ExtensionProfileEdit are
 	// tools.extension.profile_info, profile_action and profile_edit: the profile tools, which can
 	// be lazy through load_tool.

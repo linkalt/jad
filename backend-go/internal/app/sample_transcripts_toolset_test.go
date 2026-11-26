@@ -136,11 +136,11 @@ func sentRequestTools(t *testing.T, f *layoutFixture, n int) (names []string, co
 }
 
 // transcriptSchemaBytes are the compact input schemas of the extension definitions of profile_transcript and
-// transcripts: the bytes a tools array holds when it carries either tool.
+// profile_list: the bytes a tools array holds when it carries either tool.
 func transcriptSchemaBytes(t *testing.T) []string {
 	t.Helper()
 	var schemas []string
-	for _, name := range []string{"profile_transcript", "transcripts"} {
+	for _, name := range []string{"profile_transcript", "profile_list"} {
 		document := readSampleJSON(t, "tools", "extension", name+".json")
 		schema, err := json.Marshal(document["tools"].([]any)[0].(map[string]any)["inputSchema"])
 		if err != nil {
@@ -157,7 +157,7 @@ func transcriptSchemaBytes(t *testing.T) []string {
 func assertNoTranscriptInRequest(t *testing.T, names []string, compact string) {
 	t.Helper()
 	for _, name := range names {
-		if name == "profile_transcript" || name == "transcripts" {
+		if name == "profile_transcript" || name == "profile_list" {
 			t.Errorf("the request sends the tool %q (tools: %v)", name, names)
 		}
 	}
@@ -168,7 +168,7 @@ func assertNoTranscriptInRequest(t *testing.T, names []string, compact string) {
 	}
 }
 
-// (i) The default sample toolsets send no profile_transcript or transcripts tool and no byte of their
+// (i) The default sample toolsets send no profile_transcript or profile_list tool and no byte of their
 // schemas: coding/full as the sample profile dev/coder uses it, and coding/full and coding/readonly
 // with nothing narrowing them. A future change that adds either tool to a default toolset fails here.
 func TestDefaultSampleToolsetsSendNoTranscriptSchema(t *testing.T) {
@@ -200,7 +200,7 @@ func TestDefaultSampleToolsetsSendNoTranscriptSchema(t *testing.T) {
 }
 
 // (ii) The profile that lists the add-on after coding/full: load_tool is sent, profile_transcript and
-// transcripts are not (and none of their schema bytes), they are lazy rows of the tools route, and
+// profile_list are not (and none of their schema bytes), they are lazy rows of the tools route, and
 // load_tool lists both. The add-on composes next to coding/full (A4): the profile's toolset list
 // holds both and nothing else of the sample changes.
 func TestOptInTranscriptsToolsetKeepsTheSchemasOutOfTheRequestAndListsThemThroughLoadTool(t *testing.T) {
@@ -220,7 +220,7 @@ func TestOptInTranscriptsToolsetKeepsTheSchemasOutOfTheRequestAndListsThemThroug
 			t.Fatalf("request %d sent %v, want exec and load_tool", request, names)
 		}
 	}
-	// The listing load_tool returned names both tools, each as a pointer to the exec helper.
+	// The listing load_tool returned names both tools, each by its first description line.
 	var second struct {
 		Input []struct {
 			Type   string `json:"type"`
@@ -236,14 +236,14 @@ func TestOptInTranscriptsToolsetKeepsTheSchemasOutOfTheRequestAndListsThemThroug
 			listing = item.Output
 		}
 	}
-	for _, want := range []string{"profile_transcript \u2014 Prefer the exec helper `transcript`", "transcripts \u2014 Prefer the exec helper `transcripts`"} {
+	for _, want := range []string{"profile_transcript \u2014 Prefer the exec helper `transcript`", "profile_list \u2014 List a session's profiles and each one's status."} {
 		if !strings.Contains(listing, want) {
 			t.Errorf("the load_tool listing lacks %q:\n%s", want, listing)
 		}
 	}
 	// The route marks both as lazy rows; neither is an eager one.
 	tools := routeToolRows(t, f)
-	for _, name := range []string{"profile_transcript", "transcripts"} {
+	for _, name := range []string{"profile_transcript", "profile_list"} {
 		if lazy, found := tools[name]; !found || !lazy {
 			t.Errorf("tools route row %q: found=%v lazy=%v, want a lazy row", name, found, lazy)
 		}

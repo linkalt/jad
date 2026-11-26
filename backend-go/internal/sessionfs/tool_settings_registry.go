@@ -128,10 +128,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeToolSmithSettings(in.setting, in.pathBase, in.settingPath, in.workingDir, in.stateDir, in.toolStorageDir, in.envFileBase)
 		},
 	),
-	toolSection("extension", "transcripts",
-		func(c *SessionConfig) **NativeTranscriptsSettings { return &c.ExtensionTranscripts },
-		func(in toolSettingsInput) (*NativeTranscriptsSettings, error) {
-			return normalizeExtensionTranscriptsSettings(in.setting, in.settingPath, in.filePolicy)
+	toolSection("extension", "profile_list",
+		func(c *SessionConfig) **ExtensionProfileListSettings { return &c.ExtensionProfileList },
+		func(in toolSettingsInput) (*ExtensionProfileListSettings, error) {
+			return normalizeExtensionProfileListSettings(in.setting, in.settingPath)
 		},
 	),
 	toolSection("extension", "profile_transcript",

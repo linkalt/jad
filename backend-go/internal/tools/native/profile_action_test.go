@@ -47,7 +47,7 @@ func (f *profileActionFixture) call(t *testing.T, arguments string, execution to
 	if execution.SessionKey == "" {
 		execution.SessionKey = listCaller
 	}
-	return callTranscripts(t, f.tool, arguments, execution)
+	return callToolArguments(t, f.tool, arguments, execution)
 }
 
 // requireRefused fails unless out is the error result with the given code and the port was not

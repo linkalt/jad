@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
@@ -30,7 +29,7 @@ func newWorkspaceStateFixture(t *testing.T) *workspaceStateFixture {
 		t.Fatal(err)
 	}
 	f := &workspaceStateFixture{w: w, sub: sub}
-	f.list = &listFixture{dir: filepath.Join(w, ".jad", "state"), profiles: &fakeTranscriptProfiles{targets: map[string]TranscriptTarget{}}, settings: transcriptsTestSettings()}
+	f.list = &listFixture{dir: filepath.Join(w, ".jad", "state"), profiles: &fakeTranscriptProfiles{targets: map[string]TranscriptTarget{}}}
 	f.list.addProfile(t, "demo", "dev/coder", userLine("own question")+"\n", 0)
 	f.list.addProfile(t, "demo", "dev/reviewer", userLine("other question")+"\n", 0)
 	f.sandbox = bwrapSandbox()
@@ -142,10 +141,10 @@ func TestProfileTranscriptReadsTheWorkspaceState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := callTranscripts(t, tool, `{"profile":"dev/reviewer"}`, f.execution); !strings.Contains(out, "other answer") {
+	if out := callToolArguments(t, tool, `{"profile":"dev/reviewer"}`, f.execution); !strings.Contains(out, "other answer") {
 		t.Fatalf("profile address = %s", out)
 	}
-	out := callTranscripts(t, tool, `{"source":"file://`+f.reviewer()+`"}`, f.execution)
+	out := callToolArguments(t, tool, `{"source":"file://`+f.reviewer()+`"}`, f.execution)
 	if !strings.Contains(out, "path_outside_workspace") && !strings.Contains(out, "path_outside_agent_paths") {
 		t.Fatalf("file:// reached the state folder: %s", out)
 	}
@@ -154,63 +153,42 @@ func TestProfileTranscriptReadsTheWorkspaceState(t *testing.T) {
 	hidden.HidePaths = []string{filepath.Dir(f.reviewer())}
 	execution := f.execution
 	execution.Environment = &tools.Environment{Sandbox: &hidden}
-	if out := callTranscripts(t, tool, `{"profile":"dev/reviewer"}`, execution); !strings.Contains(out, "path_denied") {
+	if out := callToolArguments(t, tool, `{"profile":"dev/reviewer"}`, execution); !strings.Contains(out, "path_denied") {
 		t.Fatalf("a hidden transcript = %s", out)
 	}
 }
 
-// The transcripts listing, profile_info and profile_action answer for the profiles of the
-// session with the working directory below W and restricted reads.
-func TestProfileListingsReadTheWorkspaceState(t *testing.T) {
+// profile_info and profile_action answer for the profiles of the session with the working
+// directory below W and restricted reads.
+func TestProfileToolsReadTheWorkspaceState(t *testing.T) {
 	f := newWorkspaceStateFixture(t)
-	storage := filepath.Join(f.list.dir, "demo", "dev", "coder", "tools", ".subagents")
-	runDir := filepath.Join(storage, "call-1")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestTranscript(t, filepath.Join(runDir, "messages.jsonl"), userLine("child task"), answerLine(1, 1, textItem("child answer")))
-	if err := newSubagentStore(storage, nil).write(subagentManifest{Version: subagentManifestVersion, ID: "sub_00000001", Owner: listCaller, State: subagentRunDone, StartedAt: time.Now(), Dir: runDir}); err != nil {
-		t.Fatal(err)
-	}
-	coder := f.list.profiles.targets["demo|dev/coder"]
-	coder.SubagentDir = storage
-	f.list.profiles.targets["demo|dev/coder"], f.list.profiles.targets["|dev/coder"] = coder, coder
-	listing := f.list.tool(t, nil)
-	out := callTranscripts(t, listing, `{"path":"dev/coder"}`, f.execution)
-	if !strings.Contains(out, "sub_00000001") || strings.Contains(out, "hidden") {
-		t.Fatalf("transcripts listing = %s", out)
-	}
-
 	// profile_info judges the target's transcript by the same read rules, bound to the run.
 	var guarded []bool
 	inspector := &fakeProfileInspector{inspection: ProfileInspection{Workspace: "main", Session: "demo", Profile: "dev/reviewer"}, judge: func(request ProfileInspectionRequest) {
 		guarded = append(guarded, request.TranscriptDenied(f.reviewer()))
 	}}
 	info := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
-	callTranscripts(t, info, `{"profile":"dev/reviewer"}`, f.execution)
+	callToolArguments(t, info, `{"profile":"dev/reviewer"}`, f.execution)
 
 	act := &fakeProfileActions{}
 	port, err := NewProfileActionTool(profileActionTestSettings(), uniqueProfiles{f.list.profiles}, act)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := callTranscripts(t, port, `{"action":"compact","path":"dev/reviewer"}`, f.execution); strings.Contains(out, "profile_denied") || len(act.calls) != 1 {
+	if out := callToolArguments(t, port, `{"action":"compact","path":"dev/reviewer"}`, f.execution); strings.Contains(out, "profile_denied") || len(act.calls) != 1 {
 		t.Fatalf("profile_action = %s, calls %v", out, act.calls)
 	}
 
-	// The same listings with the transcripts hidden count them out.
+	// The same calls with the transcript hidden are refused.
 	hidden := *f.sandbox
-	hidden.HidePaths = []string{filepath.Dir(f.reviewer()), runDir}
+	hidden.HidePaths = []string{filepath.Dir(f.reviewer())}
 	execution := f.execution
 	execution.Environment = &tools.Environment{Sandbox: &hidden}
-	if out := callTranscripts(t, listing, `{"path":"dev/coder"}`, execution); strings.Contains(out, "sub_00000001") || !strings.Contains(out, "hidden") {
-		t.Fatalf("transcripts listing with a hidden run = %s", out)
-	}
-	callTranscripts(t, info, `{"profile":"dev/reviewer"}`, execution)
+	callToolArguments(t, info, `{"profile":"dev/reviewer"}`, execution)
 	if len(guarded) != 2 || guarded[0] || !guarded[1] {
 		t.Fatalf("profile_info transcript guard = %v, want open then hidden", guarded)
 	}
-	if out := callTranscripts(t, port, `{"action":"compact","path":"dev/reviewer"}`, execution); !strings.Contains(out, "profile_denied") {
+	if out := callToolArguments(t, port, `{"action":"compact","path":"dev/reviewer"}`, execution); !strings.Contains(out, "profile_denied") {
 		t.Fatalf("profile_action on a hidden transcript = %s", out)
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"jad/backend-go/internal/tools/extension"
 )
 
-// The sample manifests of the profile_info, profile_message, transcripts and exec tools carry the same input schema
+// The sample manifests of the profile_info, profile_list, profile_message and exec tools carry the same input schema
 // as the Go code (the catalog refuses a mismatch; for exec it also accepts older schemas, so
 // only this catches a stale sample); this pins them so an edit to one shows up here.
 func TestProfileTranscriptsAndExecManifestsMatchTheGoSchemas(t *testing.T) {
@@ -19,7 +19,7 @@ func TestProfileTranscriptsAndExecManifestsMatchTheGoSchemas(t *testing.T) {
 		dir, file string
 		schema    json.RawMessage
 	}{
-		{"extension", "transcripts.json", transcriptsInputSchema},
+		{"extension", "profile_list.json", profileListInputSchema},
 		{"extension", "profile_info.json", profileInfoInputSchema},
 		{"native", "exec.json", execInputSchema},
 		{"native", "profile_message.json", profileMessageInputSchema},
@@ -61,10 +61,10 @@ func sampleManifestSchemas() map[string]json.RawMessage {
 		sampleManifestPath("extension", "lsp"):                lspInputSchema,
 		sampleManifestPath("extension", "web_search"):         extension.WebSearchInputSchema,
 		sampleManifestPath("extension", "profile_transcript"): profileTranscriptInputSchema,
-		sampleManifestPath("extension", "transcripts"):        transcriptsInputSchema,
 		sampleManifestPath("extension", "profile_info"):       profileInfoInputSchema,
 		sampleManifestPath("extension", "profile_action"):     profileActionInputSchema,
 		sampleManifestPath("extension", "profile_edit"):       profileEditInputSchema,
+		sampleManifestPath("extension", "profile_list"):       profileListInputSchema,
 	}
 }
 

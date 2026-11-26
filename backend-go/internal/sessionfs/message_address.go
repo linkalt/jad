@@ -7,7 +7,7 @@ import (
 )
 
 // The local address grammar of the workspace layout (v2; docs/design_workspace_layout.md §30),
-// shared by profile_message, the profile_* tools, transcript and transcripts. An address has a
+// shared by profile_message, the profile_* tools. An address has a
 // fixed number of '/' separated segments; a colon appears only after the local: or remote:
 // prefix.
 //

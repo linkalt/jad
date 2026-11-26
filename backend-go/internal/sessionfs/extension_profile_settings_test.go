@@ -100,7 +100,7 @@ func TestExtensionProfileSettingsAreNilWhenAbsent(t *testing.T) {
 		"no tools":        {},
 		"no extension":    {"tools": json.RawMessage(`{"native":{}}`)},
 		"null extension":  {"tools": json.RawMessage(`{"extension":null}`)},
-		"other extension": {"tools": json.RawMessage(`{"extension":{"transcripts":{}}}`)},
+		"other extension": {"tools": json.RawMessage(`{"extension":{"web_search":{}}}`)},
 	} {
 		info, err := normalizeExtensionProfileInfoSettings(setting, "s.json", NativePathPolicy{})
 		if err != nil || info != nil {
@@ -315,6 +315,110 @@ func TestExtensionProfileInfoRetiredKeysAreNamed(t *testing.T) {
 		config, err := loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_info": map[string]any{key: false}}}})
 		if err == nil || !strings.Contains(err.Error(), "profile_info."+key+" was removed") {
 			t.Errorf("loader %s: %v (%+v)", key, err, config.ExtensionProfileInfo)
+		}
+	}
+}
+
+// profile_list takes no keys: {} turns it on, an absent section leaves it off, any key is refused naming the section.
+func TestExtensionProfileListSettings(t *testing.T) {
+	on, err := normalizeExtensionProfileListSettings(extensionTranscriptSection("profile_list", `{}`), "s.json")
+	if err != nil || on == nil {
+		t.Fatalf("profile_list {} = %+v, %v", on, err)
+	}
+	for name, setting := range map[string]map[string]json.RawMessage{
+		"no tools":        {},
+		"no extension":    {"tools": json.RawMessage(`{"native":{}}`)},
+		"null extension":  {"tools": json.RawMessage(`{"extension":null}`)},
+		"other extension": {"tools": json.RawMessage(`{"extension":{"profile_info":{}}}`)},
+	} {
+		off, err := normalizeExtensionProfileListSettings(setting, "s.json")
+		if err != nil || off != nil {
+			t.Errorf("%s: profile_list = %+v, %v", name, off, err)
+		}
+	}
+	for _, body := range []string{`{"nope":1}`, `{"max_entries":5}`, `{"timeout_ms":1}`, `{"allow_children":true}`, `{"remotes":["a"]}`, `{"paths":{"allow":["a"]}}`} {
+		_, err := normalizeExtensionProfileListSettings(extensionTranscriptSection("profile_list", body), "s.json")
+		if err == nil || !strings.Contains(err.Error(), "tools.extension.profile_list.") {
+			t.Errorf("profile_list %s: %v, want the section named", body, err)
+		}
+	}
+	config, err := loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_list": map[string]any{}}}})
+	if err != nil || config.ExtensionProfileList == nil || config.ExtensionProfileInfo != nil {
+		t.Errorf("profile_list alone: %+v, %v", config.ExtensionProfileList, err)
+	}
+	_, err = loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_list": map[string]any{"limit": 1}}}})
+	if err == nil || !strings.Contains(err.Error(), "tools.extension.profile_list") {
+		t.Errorf("load with a key: %v", err)
+	}
+}
+
+// An own toolset can switch profile_list on through its base and cannot give it keys; the schemas
+// take and refuse the same documents as the loader.
+func TestProfileListOwnToolsetAndSchemasAgreeWithTheLoader(t *testing.T) {
+	o := newOwnToolsetFixture(t, leanCoder)
+	own := compileSchema(t, "profiles/profile-toolset.schema.json")
+	toolset := compileSchema(t, "tools/toolset.schema.json")
+	setting := compileSchema(t, "settings/setting.schema.json")
+	wsPut(t, o.base, `{"schema_version":1,"extension":{"profile_list":{}}}`)
+	for _, tc := range []struct{ name, set, want string }{
+		{"empty", `{"extension":{"profile_list":{}}}`, ""},
+		{"unknown", `{"extension":{"profile_list":{"later":1}}}`, "set.extension.profile_list.later is not one"},
+		{"max_entries", `{"extension":{"profile_list":{"max_entries":9}}}`, "set.extension.profile_list.max_entries is not one"},
+	} {
+		raw := `{"schema_version":1,"based_on":"global:coding/full","set":` + tc.set + `}`
+		wsPut(t, o.own, raw)
+		config, err := o.load(t, "dev/coder")
+		ok := tc.want == ""
+		if got := schemaAccepts(t, own, raw); got != ok {
+			t.Errorf("%s: profile-toolset.schema.json accepts = %v, want %v", tc.name, got, ok)
+		}
+		if ok {
+			if err != nil || config.ExtensionProfileList == nil {
+				t.Errorf("%s: composed = %+v, %v", tc.name, config.ExtensionProfileList, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: load = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name, config string
+		ok           bool
+	}{
+		{"no keys", `{}`, true},
+		{"unknown", `{"nope":1}`, false},
+		{"max_entries", `{"max_entries":5}`, false},
+		{"remotes", `{"remotes":["a"]}`, false},
+	} {
+		text := `{"extension":{"profile_list":` + tc.config + `}}`
+		if got := schemaAccepts(t, toolset, `{"schema_version":1,`+text[1:]); got != tc.ok {
+			t.Errorf("%s: toolset.schema.json accepts = %v, want %v", tc.name, got, tc.ok)
+		}
+		if got := schemaAccepts(t, setting, `{"tools":`+text+`}`); got != tc.ok {
+			t.Errorf("%s: setting.schema.json accepts = %v, want %v", tc.name, got, tc.ok)
+		}
+		var config map[string]any
+		if err := json.Unmarshal([]byte(tc.config), &config); err != nil {
+			t.Fatal(err)
+		}
+		_, err := loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_list": config}}})
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: loader accepts = %v, want %v (err: %v)", tc.name, err == nil, tc.ok, err)
+		}
+	}
+	// The lazy list, plan mode's allow list and the retired name: profile_list in, transcripts out.
+	for entry, want := range map[string]bool{"profile_list": true, "profile_transcript": true, "transcripts": false, "transcript": false, "exec": false} {
+		for name, text := range map[string]string{
+			"lazy":       `{"tools":{"native":{"load_tool":{"lazy":["` + entry + `"]}}}}`,
+			"plan allow": `{"plan_mode":{"allow_tools":["` + entry + `"]}}`,
+		} {
+			if name == "plan allow" && entry == "exec" {
+				continue
+			}
+			if got := schemaAccepts(t, setting, text); got != want {
+				t.Errorf("setting.schema.json %s %q accepts = %v, want %v", name, entry, got, want)
+			}
 		}
 	}
 }

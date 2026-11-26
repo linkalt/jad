@@ -84,8 +84,8 @@ var contractPeelOrder = []contractPeelStep{
 	},
 	{
 		namespace: "extension",
-		name:      "transcripts",
-		wantErr:   "tools.extension.transcripts.unknown_setting_key is not supported; supported keys are allow_children, max_entries, scan_max_entries, timeout_ms",
+		name:      "profile_list",
+		wantErr:   "tools.extension.profile_list.unknown_setting_key is not supported; the section takes no keys, write {}",
 	},
 	{
 		namespace: "native",
@@ -137,7 +137,7 @@ func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.Ra
 		"lsp":                json.RawMessage(`{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`),
 		"web_search":         json.RawMessage(`{"provider":"brave"}`),
 		"decide_systemone":   json.RawMessage(`{}`),
-		"transcripts":        json.RawMessage(`{}`),
+		"profile_list":       json.RawMessage(`{}`),
 		"profile_transcript": json.RawMessage(`{}`),
 	}
 	return native, extension
@@ -367,7 +367,7 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		{"NativeSubagent", config.NativeSubagent != nil},
 		{"NativeProfileMessage", config.NativeProfileMessage != nil},
 		{"NativeToolSmith", config.NativeToolSmith != nil},
-		{"ExtensionTranscripts", config.ExtensionTranscripts != nil},
+		{"ExtensionProfileList", config.ExtensionProfileList != nil},
 		{"ExtensionProfileTranscript", config.ExtensionProfileTranscript != nil},
 		{"NativeLoadTool", config.NativeLoadTool != nil},
 		{"ExtensionTurnSummary", config.ExtensionTurnSummary != nil},
@@ -455,7 +455,7 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			{"NativeSubagent", derivedAll.NativeSubagent != nil, false},
 			{"NativeProfileMessage", derivedAll.NativeProfileMessage != nil, false},
 			{"NativeToolSmith", derivedAll.NativeToolSmith != nil, true},
-			{"ExtensionTranscripts", derivedAll.ExtensionTranscripts != nil, true},
+			{"ExtensionProfileList", derivedAll.ExtensionProfileList != nil, true},
 			{"ExtensionProfileTranscript", derivedAll.ExtensionProfileTranscript != nil, true},
 			{"NativeLoadTool", derivedAll.NativeLoadTool != nil, true},
 			{"ExtensionTurnSummary", derivedAll.ExtensionTurnSummary != nil, true},

@@ -238,7 +238,7 @@ func TestAllRegisteredToolsHaveStructuredOrOutputExecutor(t *testing.T) {
 	want := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"profile_transcript", "transcripts", "profile_info", "profile_action", "profile_edit", "subagent", "profile_message", "load_tool",
+		"profile_transcript", "profile_info", "profile_action", "profile_edit", "profile_list", "subagent", "profile_message", "load_tool",
 	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("registered tools = %v, want %v", names, want)

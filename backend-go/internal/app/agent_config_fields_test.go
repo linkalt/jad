@@ -61,7 +61,7 @@ var agentConfigFields = map[string]agentConfigField{
 	"NativeProfileMessage": fieldToolSurface,
 	"NativeToolSmith":      fieldToolSurface,
 	"NativeLoadTool":       fieldToolSurface, "ExtensionTurnSummary": fieldToolSurface, "MCPServers": fieldToolSurface,
-	"ExtensionTranscripts": fieldToolSurface, "ExtensionProfileTranscript": fieldToolSurface,
+	"ExtensionProfileList": fieldToolSurface, "ExtensionProfileTranscript": fieldToolSurface,
 	"ExtensionProfileInfo": fieldToolSurface, "ExtensionProfileAction": fieldToolSurface, "ExtensionProfileEdit": fieldToolSurface,
 	"AgentToolsets": fieldToolSurface,
 	// The toolset files the tools came from: the profile's on the caller's config and the agent's

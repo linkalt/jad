@@ -44,13 +44,6 @@ func transcriptSettings(allow bool, names ...string) sessionfs.ExtensionProfileT
 	}
 }
 
-func transcriptsSettings(allow bool, names ...string) sessionfs.NativeTranscriptsSettings {
-	if !allow {
-		names = nil
-	}
-	return sessionfs.NativeTranscriptsSettings{MaxEntries: 50, ScanMaxEntries: 2000, TimeoutMs: 10_000, AllowChildren: true, Remotes: names}
-}
-
 // writeRemoteTranscript puts a messages.jsonl into the server's profile and returns its path.
 func writeRemoteTranscript(t *testing.T, server *remoteServer, profile, content string) string {
 	t.Helper()
