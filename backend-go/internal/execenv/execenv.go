@@ -16,9 +16,9 @@ import (
 
 const (
 	// EnvVersionNumber is the integer version written into context.json.
-	EnvVersionNumber = 2
+	EnvVersionNumber = 3
 	// EnvVersion is the string value of JAD_ENV_VERSION.
-	EnvVersion = "2"
+	EnvVersion = "3"
 
 	// EnvVersionName is the core contract version variable.
 	EnvVersionName = "JAD_ENV_VERSION"

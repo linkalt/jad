@@ -47,7 +47,7 @@ file in the scratch directory written at launch or standby handover).
 
 | Variable | Kind | Value |
 |---|---|---|
-| `JAD_ENV_VERSION` | value | Contract version, `2`. Additive changes keep it; renaming, removing, or changing a meaning bumps it. |
+| `JAD_ENV_VERSION` | value | Contract version, `3`. Additive changes keep it; renaming, removing, or changing a meaning bumps it. |
 | `JAD_CONTEXT_FILE` | snapshot | Manifest JSON (`context.json`) in the scratch directory. Unset only if the manifest could not be written. |
 
 ### Workspace
@@ -68,7 +68,8 @@ file in the scratch directory written at launch or standby handover).
 | `JAD_SESSION_STATE_DIR` | path | Session state folder. |
 | `JAD_MESSAGES_FILE` | path | `messages.jsonl` of this run: the profile's (honoring a configured `messages` path) or the subagent's own transcript. Read-only for the helper; see "messages.jsonl visibility". |
 | `JAD_MESSAGES_BACKUP_FILE` | path | Backup transcript of the profile (`messages_backup` storage path). Unset in a subagent run (it has no backup), when none is configured, or when the file does not exist. |
-| `JAD_SUBAGENTS_DIR` | path | Folder with one transcript folder per subagent run of the profile (`NativeSubagent` storage). Unset in a subagent run or when subagent storage is not configured. |
+| `JAD_SUBAGENTS_DIR` | path_list | Subagent agent definition folders in load order (`<global>/subagents`, `<workspace>/.jad/subagents`, then configured `agents_dir`); only existing, readable folders. Set for profile and subagent runs; unset when subagents are not configured or none exists. |
+| `JAD_SUBAGENTS_STATE_DIR` | path | Folder with one transcript folder per subagent run of the profile, plus `.runs/` manifests (`NativeSubagent` storage). Unset in a subagent run or when subagent storage is not configured. |
 
 ### Profile (the owning profile, also inside a subagent)
 
