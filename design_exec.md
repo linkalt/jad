@@ -116,7 +116,7 @@ A call without code lists, grouped by runner in table order:
     python:
       read.py — ...
 
-filters (same semantics as tool_smith: lower-case, * and ? whole-string wildcards, else substring, all must match name or description). A directory with no runner of that name is reported under "malformed". Truncation reporting as shipped.
+filters (same semantics as tool_smith, the shared filter expression of `filter_expr.go`: elements OR, `&` AND and leading `!` NOT inside an element, precedence `!` > `&` > OR, `\` escape, case-insensitive, * and ? whole-field wildcards, else substring; a term holds when it matches the name or description). A directory with no runner of that name is reported under "malformed". Truncation reporting as shipped.
 
 ## 8. What changes versus the shipped code
 

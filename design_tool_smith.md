@@ -97,7 +97,7 @@ No `required` at the top level and no `action` enum. Validation is forgiving, be
 
 | Parameter | Purpose |
 |---|---|
-| `filters[]` | Case-insensitive; `*`/`?` make a wildcard pattern, else a substring; matched on function name and description. |
+| `filters[]` | Shared filter expression (T-089, `filter_expr.go`): elements OR; `&` AND and leading `!` NOT inside an element (precedence `!` > `&` > OR, `\` escapes `*?&!\`); case-insensitive; a term with `*`/`?` is a glob of the whole field, else a substring; a term holds when it matches the function name or description. |
 | `block_ms` | Most time to block for the result; a longer script continues as an `async` handle. |
 | `code` | Async TypeScript function body. Output goes through `console.log`; `return` is optional. |
 | `input{}` | JSON data bound to the `input` variable. |

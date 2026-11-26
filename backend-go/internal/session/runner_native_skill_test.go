@@ -54,7 +54,7 @@ func TestRunnerNativeSkillPersistsListFilterAndNoMatchOutputs(t *testing.T) {
 	}{
 		{"call-all", `{}`, "{}\n" + alpha + "\n" + beta + "\n" + gamma},
 		{"call-filter", `{"filter":["GO"]}`, "{}\n" + alpha + "\n" + gamma},
-		{"call-and", `{"filter":["go","gamma-*"]}`, "{}\n" + gamma},
+		{"call-and", `{"filter":["go&gamma-*"]}`, "{}\n" + gamma},
 		{"call-none", `{"filter":["body-only-token"]}`, "{}\n"},
 	}
 	steps := make([]recordsRunStep, len(calls))

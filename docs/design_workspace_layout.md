@@ -402,9 +402,12 @@ Enable only the tools actually needed; do not blindly allow edit to preserve an 
 **`load_tool` calls (T-085, T-087).** Discovery and execution are separate calls, and one call
 uses one of `filter`, `name` or `items`. `{}` or `{"filter":[]}` lists the lazy tools the model
 may use (name and one-line summary). `{"filter":["*lookup*"]}` lists, in the same form, only the
-visible tools that every pattern matches; it gives no definitions and is not capped. Each
-pattern is trimmed and must match the tool's name or its whole description, case-insensitively,
-as a substring or, with `*` or `?`, as a glob of the whole field. `{"name":["lookup*"]}`
+visible tools the filter matches; it gives no definitions and is not capped. Each
+element is a shared filter expression (T-089, `filter_expr.go`): elements combine with OR, an
+unescaped `&` inside an element ANDs terms, a leading `!` negates a term (precedence `!` > `&` > OR,
+`\` escapes `*?&!\`); a term holds when it matches the tool's name or its whole description,
+case-insensitively, as a substring or, with `*` or `?`, as a glob of the whole field. A blank
+element is refused. `{"name":["lookup*"]}`
 describes (name, id, description, `inputSchema`) the visible tools that any pattern matches and
 runs nothing. Each pattern is trimmed and matched case-insensitively against the tool's name
 and, for an MCP tool, its id (`mcp:<server>:<tool>`) and the id without `mcp:`

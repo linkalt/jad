@@ -16,7 +16,7 @@ task({id: "T-001"})                 // get
 task({id: "T-001", status: "blocked"})
 task({action: "done", id: "T-001"})
 task({action: "delete", id: "T-001"})
-task({filter: ["storage", "T-0*"], limit: 10})
+task({filter: ["storage&T-0*"], limit: 10})   // one element: both terms; two elements would be OR
 task({items: [                       // several actions, one call, all or nothing
   {title: "Write tests"}, {id: "T-001", status: "done"}, {action: "delete", id: "T-002"}
 ]})
@@ -42,7 +42,7 @@ Ids may be written `1`, `T-1`, `t1` or `T-001`; all mean `T-001`. Anything that 
 
 ## List
 
-`task({})` returns active work (`todo`, `in-progress`, `blocked`). Use `status` for one state or `status: "all"` for every task. Lists can also filter by `priority` and by `filter`: an array of patterns that must ALL match (AND) against the id, title, tags, or `data_ext` keys and values. A pattern with `*` or `?` is a case-insensitive glob over the whole text; any other pattern is a case-insensitive substring. The count and total bytes of patterns are bounded by `max_filter_patterns` and `max_filter_bytes`.
+`task({})` returns active work (`todo`, `in-progress`, `blocked`). Use `status` for one state or `status: "all"` for every task. Lists can also filter by `priority` and by `filter`: an array of shared filter expressions (T-089, `filter_expr.go`) tested against the id, title, tags, or `data_ext` keys and values. Elements combine with OR (so `["storage", "T-0*"]` is now OR, an intentional change from the earlier AND); inside one element an unescaped `&` ANDs terms and a leading `!` negates a term (a negated term holds when no candidate matches); precedence is `!` > `&` > OR, `\` escapes `*?&!\`. A term with `*` or `?` is a case-insensitive glob over the whole text; any other term is a case-insensitive substring. A blank element is refused. The count and total bytes of patterns are bounded by `max_filter_patterns` and `max_filter_bytes`.
 
 Order is newest `updated_at` first, ties broken by the higher numeric ID. Each line shows id, status, priority, title, `#tags`, `updated:<time>` and, when present, the compact `data_ext`. `get` shows the same update time. The page is cut by `limit` and by `max_list_bytes`; when matches remain the result carries `next`, the arguments for the following call including a `cursor` (the first line is always shown, so paging always moves forward).
 
