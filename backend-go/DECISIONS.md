@@ -6521,3 +6521,12 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **`JAD_SUBAGENTS_STATE_DIR`.** New `path` (`session.subagents_state_dir`): the profile's sub-agent run-state folder (`NativeSubagent.StorageDir`). Profile runs only; unset in sub-agent runs (`JAD_SUBAGENT_RUN_DIR` is their own folder) and unset until the folder exists on disk (`Builder.Path` semantics).
 - **Consumers.** The `cmd/jad` transcript exec helper, its help text and tests read `JAD_SUBAGENTS_STATE_DIR`; `JAD_SUBAGENTS_DIR` alone gives `context_unavailable`. Native e2e and app integration tests cover both variables.
 - **Gaps.** None.
+
+## `profile_info` reports `status` (T-095, Go, 2026-11-26)
+
+- **Rule.** `status` is one of `queued`, `running`, `done`, `failed`, `timed_out`, `stopped`, `lost`, or `null` when none is tracked or an unrecognized value reaches the renderer. It sits right after `workspace` in all four local results: own profile (full), restricted profile summary, sub-agent full, restricted sub-agent.
+- **Sub-agent source.** The live `SubagentManager.InspectRun` state (`run.state` under `run.mu`) overrides the disk; otherwise the read-only `LoadSubagentManifest` `manifest.State`.
+- **Profile source and precedence.** `httpapi.Handler.RunStatus` (the `runRegistry`, wired through `Resolver.SetRunStatus`) and `profileQueues.hasWaiting(reference + "\x00" + profile)`. `running` (or the `runActive` fallback when the status is empty) beats `queued`, which beats the retained run (`completed` is `done`, `aborted` is `stopped`, `failed` is `failed`), else `null`. A finished run stays visible for `RunStateRetention` (default 30s). A local profile never reports `timed_out` or `lost`.
+- **Wording.** `sample/tools/extension/profile_info.json` and `profileInfoDescription` changed identically (agent-only, at most 600 bytes); `inputSchema` is unchanged and unknown keys are still ignored. The catalog SHA-256 pins were updated. Live manifests outside `sample/` need an operator update and a backend restart; none was touched.
+- **Not touched.** The remote `/api/remote/v1/profile` API and `native.ProfileInfoText`; a remote `profile` + `subagent` still answers `profile_detail_unavailable` without a peer call; no timestamp; `profile_transcript`.
+- **Gaps.** No app test starts a live `SubagentManager` run (the live-over-disk state is tested in `tools/native`).

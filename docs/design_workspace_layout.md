@@ -498,13 +498,13 @@ or `subagent` applies the profile admission (`allow_profiles`, `allow_cross_sess
 `profile` + `subagent` on a remote profile checks admission and answers
 `profile_detail_unavailable` (carrying the addressed `profile` and `subagent id`) without contacting the peer. A run the caller may reach but not read
 in full (neither itself, nor on its own profile, nor started by the caller) answers the non-success
-`profile_detail_unavailable` with only `subagent id`, `subagent profile`, `session`, `workspace` and
+`profile_detail_unavailable` with only `subagent id`, `subagent profile`, `session`, `workspace`, `status` and
 `current input tokens`. Self-inspection applies when `profile` is blank and `subagent` is blank or
 the caller's own sub-agent id (`execution.ProcessOwner`). A direct call also ignores unknown keys and
 reports them in `ignored` on a successful result.
 
-*Sub-agent result.* Twelve facts in this order: `cwd`, `subagent id`, `caller profile`, `session`,
-`workspace`, `subagent state dir`, `subagent messages.jsonl`, `subagent messages.backup.jsonl`
+*Sub-agent result.* Thirteen facts in this order: `cwd`, `subagent id`, `caller profile`, `session`,
+`workspace`, `status`, `subagent state dir`, `subagent messages.jsonl`, `subagent messages.backup.jsonl`
 (`null`), `subagent profile`, `subagent config path`, `usage` (one compact JSON object with
 `current`, `total` and `history_partial` when true, or `null`; a read-only scan that writes no
 cache) and `subagent config content` (the agent definition as a fenced json or markdown block, or
@@ -519,15 +519,22 @@ when unknown. Error codes of the tool: `invalid_input`, `validation_failed`, `in
 *Reachable is not authorized for full detail.* The address grammar and the target's `access`
 (§30.2) decide what the caller may reach; full detail is only for the caller's **own** profile of
 its own session. Any other reachable local profile answers the non-success
-`profile_detail_unavailable`, with only its profile, session, workspace and `current input tokens`
+`profile_detail_unavailable`, with only its profile, session, workspace, `status` and `current input tokens`
 (null when none is known; no `cwd`). A remote profile answers the same code with the addressed profile and
 the peer's one-line text, quoted and labeled as untrusted peer text; the remote gates (the
 session's remotes, the binding's `profiles` globs, the token's reach, hop count) are unchanged and
 the caller is checked before the remotes are consulted. Neither result repeats a config, a path or
 a usage total of the target.
 
+*Status (T-095).* `status` follows `workspace` in all four local results. It is one of `queued`,
+`running`, `done`, `failed`, `timed_out`, `stopped`, `lost`, or `null` when none is tracked. A
+sub-agent run reports its live state, else the stored one. A profile reports `running`, else `queued`
+(a `profile_message` call waits), else the retained last run (`completed` is `done`, `aborted` is
+`stopped`, `failed`), else `null`; retention is `RunStateRetention` (30s). A local profile never
+reports `timed_out` or `lost`. The remote peer API is unchanged.
+
 *Own result.* Labeled lines, then one json block, in this order: `profile`, `session`,
-`workspace`, `cwd`, `state dir`, `messages.jsonl`, `messages.backup.jsonl`, `profile config path`,
+`workspace`, `status`, `cwd`, `state dir`, `messages.jsonl`, `messages.backup.jsonl`, `profile config path`,
 `current usage`, `total usage`, `history_partial` (only when true), `config revision`,
 `file revisions` (only when an own file exists or could not be listed), and the block holding the
 stored profile object. Values are JSON-quoted on one line. A configured path does not assert that
