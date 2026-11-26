@@ -6513,3 +6513,11 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **`caller profile`.** Plain `<category>/<name>` with no session or workspace prefix, or `null` when unknown, for every caller kind.
 - **Not touched.** The twelve-fact full and five-fact restricted layouts, admission rules, remote refusal (`profile_detail_unavailable`), `profile_transcript`, manifest, schema and catalog hash pins. Unknown JSON keys stay ignored; descriptions stay agent-only.
 - **Gaps.** None.
+
+## Exec env: `JAD_SUBAGENTS_DIR` names agent dirs, `JAD_SUBAGENTS_STATE_DIR` names run state (T-094, Go, 2026-11-26)
+
+- **Version.** `JAD_ENV_VERSION` is `3` (was `2`), a clean break as `internal/execenv/README.md` states; no compatibility period. Earlier T-019 and T-092 entries stay as history.
+- **`JAD_SUBAGENTS_DIR`.** Now a `path_list` (`session.subagents_dir`) of the sub-agent definition directories, in order: `<global>/subagents`, `<workspace>/.jad/subagents`, then the configured `agents_dir`. Filtered by the usual visibility rule, and set for profile and sub-agent runs.
+- **`JAD_SUBAGENTS_STATE_DIR`.** New `path` (`session.subagents_state_dir`): the profile's sub-agent run-state folder (`NativeSubagent.StorageDir`). Profile runs only; unset in sub-agent runs (`JAD_SUBAGENT_RUN_DIR` is their own folder) and unset until the folder exists on disk (`Builder.Path` semantics).
+- **Consumers.** The `cmd/jad` transcript exec helper, its help text and tests read `JAD_SUBAGENTS_STATE_DIR`; `JAD_SUBAGENTS_DIR` alone gives `context_unavailable`. Native e2e and app integration tests cover both variables.
+- **Gaps.** None.
