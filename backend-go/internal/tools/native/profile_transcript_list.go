@@ -133,10 +133,6 @@ func ptSourcesIn(lines []ptLine) int {
 func (t *profileTranscriptTool) collectParts(ctx context.Context, r *ptRun, need, budget int) ([]ptLine, error) {
 	var lines []ptLine
 	used := 0
-	needle := ""
-	if len(r.filter.needles) > 0 {
-		needle = r.filter.needles[0]
-	}
 	for si := len(r.srcs) - 1; si >= 0; si-- {
 		src := r.srcs[si]
 		for ti := src.visible - 1; ti >= 0; ti-- {
@@ -159,7 +155,7 @@ func (t *profileTranscriptTool) collectParts(ctx context.Context, r *ptRun, need
 			}
 			parts := ring.items()
 			for index := len(parts) - 1; index >= 0; index-- {
-				text := t.partLine(&parts[index], needle)
+				text := t.partLine(&parts[index], r.filter.search)
 				lines = append(lines, ptLine{addr: parts[index].addr(), src: si, text: text})
 				used += len(text) + 1
 			}

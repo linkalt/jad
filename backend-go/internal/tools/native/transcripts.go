@@ -194,7 +194,7 @@ func (t *transcriptsTool) fail(execution tools.ExecutionContext, status tools.St
 // transcriptsRequest is a call after its input was checked.
 type transcriptsRequest struct {
 	level    transcriptsLevel
-	filters  []toolSmithFilter
+	filters  filterExpr
 	texts    []string
 	status   string
 	limit    int
@@ -241,9 +241,13 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 		}
 		if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
 			request.texts = append(request.texts, text)
-			request.filters = append(request.filters, newToolSmithFilter(text))
 		}
 	}
+	filters, err := compileFilterExpr(request.texts)
+	if err != nil {
+		return request, t.fail(execution, tools.StatusInvalidInput, "invalid_input", "filters are invalid: "+err.Error()), false
+	}
+	request.filters = filters
 	if hasCursor && (path != "" || hasFilters || status != "") {
 		return request, t.fail(execution, tools.StatusInvalidInput, "conflicting_selectors", "A cursor already names its listing, filters and status; give only the cursor (and limit)"), false
 	}
@@ -258,9 +262,11 @@ func (t *transcriptsTool) parse(arguments map[string]any, execution tools.Execut
 			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave"), false
 		}
 		path, status, request.texts = cursor.Level, cursor.Status, cursor.Filters
-		for _, text := range request.texts {
-			request.filters = append(request.filters, newToolSmithFilter(text))
+		filters, err := compileFilterExpr(request.texts)
+		if err != nil {
+			return request, t.fail(execution, tools.StatusInvalidInput, "invalid_cursor", "cursor is not a cursor this tool gave"), false
 		}
+		request.filters = filters
 		request.after = &cursor
 	}
 	var level transcriptsLevel

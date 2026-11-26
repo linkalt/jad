@@ -143,7 +143,7 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 			case loadToolBatch:
 				return runLazyTools(ctx, set, loadMax, call.targets, execution)
 			case loadToolFilter:
-				return renderLoadToolResult(execution, listFilteredLazyTools(set.Entries(), call.patterns, execution.Dispatcher))
+				return renderLoadToolResult(execution, listFilteredLazyTools(set.Entries(), call.filter, execution.Dispatcher))
 			case loadToolName:
 				return renderLoadToolResult(execution, describeNamedLazyTools(set.Entries(), call.patterns, loadMax, execution.Dispatcher))
 			case loadToolNames:

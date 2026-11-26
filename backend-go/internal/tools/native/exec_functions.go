@@ -242,7 +242,7 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 			return res
 		}
 	}
-	var filters []toolSmithFilter
+	var texts []string
 	given, _ := arguments["filters"].([]any)
 	for _, item := range given {
 		text, ok := item.(string)
@@ -251,9 +251,16 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 			res.Msg = "filters must be strings"
 			return res
 		}
-		if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
-			filters = append(filters, newToolSmithFilter(text))
+		if text = strings.TrimSpace(text); text != "" {
+			texts = append(texts, text)
 		}
+	}
+	filters, err := compileFilterExpr(texts)
+	if err != nil {
+		msg := "filters are invalid: " + err.Error()
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", msg)
+		res.Msg = msg
+		return res
 	}
 	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, execution.WorkspaceDir, execution.WorkspaceRoot, settings.Child.ProfileOwnRoots)
 	var files, scanned []execHelperFile
@@ -286,7 +293,7 @@ func executeExecList(arguments map[string]any, settings sessionfs.NativeExecSett
 			problems = append(problems, path+": "+problem)
 			continue
 		}
-		if toolSmithMatchesFilters(toolSmithListEntry{name: entry.name, description: entry.description}, filters) {
+		if filters.MatchesFields(entry.name, entry.description) {
 			matched = append(matched, entry)
 		}
 	}

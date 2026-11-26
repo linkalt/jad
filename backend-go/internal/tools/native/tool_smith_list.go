@@ -71,7 +71,7 @@ func toolSmithInside(root, path string) bool {
 }
 
 func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToolSmithSettings, execution tools.ExecutionContext) tools.Result {
-	var filters []toolSmithFilter
+	var texts []string
 	given, _ := arguments["filters"].([]any)
 	for _, item := range given {
 		text, ok := item.(string)
@@ -80,9 +80,16 @@ func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToo
 			res.Msg = "filters must be strings"
 			return res
 		}
-		if text = strings.ToLower(strings.TrimSpace(text)); text != "" {
-			filters = append(filters, newToolSmithFilter(text))
+		if text = strings.TrimSpace(text); text != "" {
+			texts = append(texts, text)
 		}
+	}
+	filters, err := compileFilterExpr(texts)
+	if err != nil {
+		msg := "filters are invalid: " + err.Error()
+		res := tools.ExecutionErrorResult("", tools.StatusInvalidInput, "invalid_input", msg)
+		res.Msg = msg
+		return res
 	}
 
 	dir, realRoot, err := resolveToolSmithFunctionsDir(settings.FunctionsDir, execution.WorkspaceDir, execution.WorkspaceRoot, settings.Child.ProfileOwnRoots)
@@ -120,7 +127,7 @@ func executeToolSmithList(arguments map[string]any, settings sessionfs.NativeToo
 			problems = append(problems, file+": "+problem)
 			continue
 		}
-		if toolSmithMatchesFilters(entry, filters) {
+		if filters.MatchesFields(entry.name, entry.description) {
 			matched = append(matched, entry)
 		}
 	}
@@ -228,25 +235,6 @@ func librarySuggestion(scanned, files int) string {
 	return "add filters (read*, *file*, or a plain substring of the name or description) to narrow the result"
 }
 
-// toolSmithFilter is one lower-cased filter: a wildcard pattern when it has * or ?, else a substring.
-type toolSmithFilter struct {
-	text     string
-	wildcard bool
-}
-
-func newToolSmithFilter(text string) toolSmithFilter {
-	return toolSmithFilter{text: text, wildcard: strings.ContainsAny(text, "*?")}
-}
-
-// matches reports whether the whole of value matches a wildcard filter (* any run, ? one
-// character), or whether a plain filter is contained in value.
-func (f toolSmithFilter) matches(value string) bool {
-	if !f.wildcard {
-		return strings.Contains(value, f.text)
-	}
-	return wildcardMatch([]rune(f.text), []rune(value))
-}
-
 // wildcardMatch matches pattern against all of value with * and ?, in linear time.
 func wildcardMatch(pattern, value []rune) bool {
 	p, v, star, mark := 0, 0, -1, 0
@@ -269,17 +257,6 @@ func wildcardMatch(pattern, value []rune) bool {
 		p++
 	}
 	return p == len(pattern)
-}
-
-// toolSmithMatchesFilters is true when every filter matches the name or the description.
-func toolSmithMatchesFilters(entry toolSmithListEntry, filters []toolSmithFilter) bool {
-	name, description := strings.ToLower(entry.name), strings.ToLower(entry.description)
-	for _, filter := range filters {
-		if !filter.matches(name) && !filter.matches(description) {
-			return false
-		}
-	}
-	return true
 }
 
 // readToolSmithListEntry reads the header of one library file; problem is non-empty when the file is malformed.

@@ -179,8 +179,17 @@ func TestExecListsHelpersPerLanguageAndFiltersNarrowThem(t *testing.T) {
 	if got := execContent(runExec(t, root, settings, bash, map[string]any{"filters": []any{"README"}})); !strings.Contains(got, "script1.sh") || strings.Contains(got, "read_json") {
 		t.Errorf("substring filter on the description, any case = %s", got)
 	}
-	if got := execContent(runExec(t, root, settings, bash, map[string]any{"filters": []any{"read*", "*keys*"}})); strings.Contains(got, "read.js") || !strings.Contains(got, "read_json.py") {
-		t.Errorf("every filter must match = %s", got)
+	if got := execContent(runExec(t, root, settings, bash, map[string]any{"filters": []any{"read*&*keys*"}})); strings.Contains(got, "read.js") || !strings.Contains(got, "read_json.py") {
+		t.Errorf("AND in one element = %s", got)
+	}
+	if got := execContent(runExec(t, root, settings, bash, map[string]any{"filters": []any{"*keys*", "readme"}})); strings.Contains(got, "read.js") || !strings.Contains(got, "read_json.py") || !strings.Contains(got, "script1.sh") {
+		t.Errorf("elements are OR = %s", got)
+	}
+	if got := execContent(runExec(t, root, settings, bash, map[string]any{"filters": []any{"read*&!*keys*"}})); strings.Contains(got, "read_json") || !strings.Contains(got, "read.js") {
+		t.Errorf("NOT term = %s", got)
+	}
+	if got := runExec(t, root, settings, bash, map[string]any{"filters": []any{"read*&"}}); !strings.Contains(got, "invalid_input") || !strings.Contains(got, "filters are invalid") || strings.Contains(got, "read.js") {
+		t.Errorf("invalid syntax was not refused = %s", got)
 	}
 }
 

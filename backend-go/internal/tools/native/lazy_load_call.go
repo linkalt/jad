@@ -29,10 +29,11 @@ const (
 )
 
 // loadToolCall is a parsed load_tool call. Only a valid run or batch has targets, and only a
-// filter, name or names call has patterns; an invalid call has a reason and nothing else.
+// filter, name or names call has patterns (a filter call also its compiled filter); an invalid call has a reason and nothing else.
 type loadToolCall struct {
 	mode     loadToolMode
 	patterns []string
+	filter   filterExpr
 	targets  []tools.DelegateTarget
 	reason   string
 }
@@ -115,7 +116,11 @@ func parseLoadToolFilter(value any) loadToolCall {
 		}
 		patterns = append(patterns, pattern)
 	}
-	return loadToolCall{mode: loadToolFilter, patterns: patterns}
+	filter, err := compileFilterExpr(patterns)
+	if err != nil {
+		return invalidLoadToolCall("filter is invalid: " + err.Error())
+	}
+	return loadToolCall{mode: loadToolFilter, patterns: patterns, filter: filter}
 }
 
 // parseLoadToolName reads name: a non-empty list of non-blank glob patterns, or one non-blank

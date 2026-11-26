@@ -98,11 +98,6 @@ func (t *transcriptsTool) tooMany(execution tools.ExecutionContext, count int) t
 		tools.Information{Key: "matched", Value: count}, tools.Information{Key: "scan_max_entries", Value: t.settings.ScanMaxEntries})
 }
 
-// matchesFilters is true when every filter matches the name or the description.
-func matchesFilters(filters []toolSmithFilter, name, description string) bool {
-	return toolSmithMatchesFilters(toolSmithListEntry{name: name, description: description}, filters)
-}
-
 // transcriptsFile is what a stat of a transcript file found.
 type transcriptsFile struct {
 	exists     bool
@@ -173,7 +168,7 @@ func (t *transcriptsTool) listSessions(ctx context.Context, request transcriptsR
 		names = []string{sessionfs.FormatLocalSessionPath("", callerSession)}
 	}
 	for _, name := range names {
-		if name == "" || !matchesFilters(request.filters, strings.ToLower(name), "") {
+		if name == "" || !request.filters.MatchesFields(name) {
 			continue
 		}
 		listing.items = append(listing.items, transcriptsItem{
@@ -316,7 +311,7 @@ func (t *transcriptsTool) listRuns(ctx context.Context, request transcriptsReque
 		if err := ctx.Err(); err != nil {
 			return listing, t.contextFailure(execution, err), false
 		}
-		if request.status != "" && run.state != request.status || !matchesFilters(request.filters, strings.ToLower(run.id), strings.ToLower(run.agent+" "+run.callOf())) {
+		if request.status != "" && run.state != request.status || !request.filters.MatchesFields(run.id, run.agent+" "+run.callOf()) {
 			continue
 		}
 		if !t.mayReadRun(ctx, run, execution, owners) {

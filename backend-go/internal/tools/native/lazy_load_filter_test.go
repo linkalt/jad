@@ -68,12 +68,15 @@ func TestListFilteredLazyTools(t *testing.T) {
 		"id is not matched":        {[]string{"mcp:docs"}, nil},
 		"schema is not matched":    {[]string{"object"}, nil},
 		"summary is not matched":   {[]string{"summary"}, nil},
-		"AND on one entry":         {[]string{"search", "web"}, []string{"search — summary"}},
-		"AND not across entries":   {[]string{"notes", "fetch"}, nil},
+		"AND on one entry":         {[]string{"search&web"}, []string{"search — summary"}},
+		"AND not across entries":   {[]string{"notes&fetch"}, nil},
+		"OR across elements":       {[]string{"fet*", "notes"}, []string{"fetch — summary", "search — summary"}},
+		"NOT term":                 {[]string{"search&!notes"}, []string{"search — summary"}},
+		"escaped star is literal":  {[]string{`\*fetch`}, nil},
 		"sorted":                   {[]string{"e"}, []string{"fetch — summary", "search — summary", "search — summary", "ünï? — summary"}},
 		"no match":                 {[]string{"nothing"}, nil},
 	} {
-		res := listFilteredLazyTools(filterFixture(), tc.patterns, nil)
+		res := listFilteredLazyTools(filterFixture(), mustFilterExpr(t, tc.patterns...), nil)
 		if !res.Meta.OK {
 			t.Errorf("%s: not OK: %+v", name, res)
 			continue
@@ -85,7 +88,7 @@ func TestListFilteredLazyTools(t *testing.T) {
 }
 
 func TestListFilteredLazyToolsListsNoDefinition(t *testing.T) {
-	res := listFilteredLazyTools(filterFixture(), []string{"search", "web"}, nil)
+	res := listFilteredLazyTools(filterFixture(), mustFilterExpr(t, "search&web"), nil)
 	if res.Body != "search — summary" {
 		t.Fatalf("body = %q", res.Body)
 	}
@@ -98,27 +101,27 @@ func TestListFilteredLazyToolsListsNoDefinition(t *testing.T) {
 
 func TestListFilteredLazyToolsOnlyMatchesVisibleToolsAndIsNotCapped(t *testing.T) {
 	dispatcher := filterHasDispatcher{"search": true}
-	res := listFilteredLazyTools(filterFixture(), []string{"e"}, dispatcher)
+	res := listFilteredLazyTools(filterFixture(), mustFilterExpr(t, "e"), dispatcher)
 	if !res.Meta.OK || res.Body != "search — summary\nsearch — summary" {
 		t.Fatalf("visible only: %+v", res)
 	}
-	if hidden := listFilteredLazyTools(filterFixture(), []string{"fetch"}, dispatcher); !hidden.Meta.OK || hidden.Body != "" {
+	if hidden := listFilteredLazyTools(filterFixture(), mustFilterExpr(t, "fetch"), dispatcher); !hidden.Meta.OK || hidden.Body != "" {
 		t.Fatalf("a hidden tool was listed: %+v", hidden)
 	}
 	var many []tools.LazyEntry
 	for i := 0; i < 150; i++ {
 		many = append(many, filterEntry("mcp:s:t"+strings.Repeat("x", i), "t"+strings.Repeat("x", i), "d"))
 	}
-	if all := listFilteredLazyTools(many, []string{"t*"}, nil); !all.Meta.OK || len(listLines(all.Body)) != 150 {
+	if all := listFilteredLazyTools(many, mustFilterExpr(t, "t*"), nil); !all.Meta.OK || len(listLines(all.Body)) != 150 {
 		t.Fatalf("a long listing was cut: ok=%v lines=%d", all.Meta.OK, len(listLines(all.Body)))
 	}
 }
 
 func TestListFilteredLazyToolsNoMatchIsEmptySuccess(t *testing.T) {
-	if res := listFilteredLazyTools(filterFixture(), []string{"nothing"}, nil); !res.Meta.OK || res.Body != "" {
+	if res := listFilteredLazyTools(filterFixture(), mustFilterExpr(t, "nothing"), nil); !res.Meta.OK || res.Body != "" {
 		t.Fatalf("no match = %+v", res)
 	}
-	if none := listFilteredLazyTools(nil, []string{"x"}, nil); !none.Meta.OK || none.Body != "" {
+	if none := listFilteredLazyTools(nil, mustFilterExpr(t, "x"), nil); !none.Meta.OK || none.Body != "" {
 		t.Fatalf("no entries = %+v", none)
 	}
 }
@@ -163,6 +166,7 @@ func TestDescribeNamedLazyTools(t *testing.T) {
 		"unicode name":                  {[]string{"ünï?"}, []string{"mcp:docs:Ünï"}},
 		"sorted by name then id":        {[]string{"*"}, []string{"mcp:betterwright:click", "mcp:betterwright:type", "mcp:other:click", "betterwright:fake", "read", "read_file", "mcp:docs:Ünï"}},
 		"no match":                      {[]string{"nothing*"}, nil},
+		"filter operators stay literal": {[]string{"read&read_file", "!read", `read\*`}, nil},
 	} {
 		got, res := namedIDs(tc.patterns, 16, nil)
 		if !res.Meta.OK {

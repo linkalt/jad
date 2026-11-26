@@ -7,20 +7,16 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// listFilteredLazyTools lists, as listLazyTools does, the lazy tools that every pattern of a
-// load_tool filter matches. Each pattern is trimmed and lower-cased and must match the provider
-// name or the whole description of the same tool, as in the skill filter. Only the tools the
-// dispatching catalog holds are matched. Nothing is described, capped or dispatched, and a filter
-// that matches nothing is a successful, empty result.
-func listFilteredLazyTools(entries []tools.LazyEntry, patterns []string, dispatcher tools.Dispatcher) tools.Result {
-	filters := make([]toolSmithFilter, 0, len(patterns))
-	for _, pattern := range patterns {
-		filters = append(filters, newToolSmithFilter(strings.ToLower(strings.TrimSpace(pattern))))
-	}
+// listFilteredLazyTools lists, as listLazyTools does, the lazy tools a load_tool filter matches.
+// Each filter term must match the provider name or the whole description of the same tool, as in
+// the skill filter; elements combine with OR, & within an element is AND, and ! negates a term.
+// Only the tools the dispatching catalog holds are matched. Nothing is described, capped or
+// dispatched, and a filter that matches nothing is a successful, empty result.
+func listFilteredLazyTools(entries []tools.LazyEntry, filters filterExpr, dispatcher tools.Dispatcher) tools.Result {
 	var matched []tools.LazyEntry
 	for _, entry := range visibleEntries(entries, dispatcher) {
 		definition := entry.Tool.Definition
-		if toolSmithMatchesFilters(toolSmithListEntry{name: definition.Name, description: definition.Description}, filters) {
+		if filters.MatchesFields(definition.Name, definition.Description) {
 			matched = append(matched, entry)
 		}
 	}

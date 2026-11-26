@@ -13,12 +13,12 @@ type ptRange struct {
 	from, to ptAddr
 }
 
-// ptFilter selects parts: by kind, by text (every needle, lower-cased) and by address. Each empty
-// field selects everything.
+// ptFilter selects parts: by kind, by text (a search expression over the part's search text) and
+// by address. Each empty field selects everything.
 type ptFilter struct {
-	kinds   map[string]bool
-	needles []string
-	ranges  []ptRange
+	kinds  map[string]bool
+	search filterExpr
+	ranges []ptRange
 }
 
 // turnMayMatch is false for a turn no address range reaches, so the turn is not read.
@@ -50,15 +50,12 @@ func (f *ptFilter) match(p *ptPart) bool {
 			return false
 		}
 	}
-	if len(f.needles) > 0 {
+	if !f.search.Empty() {
+		// A part with no search text (hidden reasoning, a marker) is never selected, not even by a
+		// pure negation: a search must not report what it could not read.
 		text := strings.ToLower(p.searchText())
-		if text == "" {
+		if text == "" || !f.search.MatchesText(text) {
 			return false
-		}
-		for _, needle := range f.needles {
-			if !strings.Contains(text, needle) {
-				return false
-			}
 		}
 	}
 	return true
@@ -78,9 +75,11 @@ func (t *profileTranscriptTool) buildFilter(request ptRequest) (ptFilter, tools.
 			}
 		}
 	}
-	for _, query := range request.search {
-		filter.needles = append(filter.needles, strings.ToLower(query))
+	search, err := compileFilterExpr(request.search)
+	if err != nil {
+		return filter, t.fail(tools.StatusInvalidInput, "invalid_search", "search is invalid: "+err.Error()), false
 	}
+	filter.search = search
 	for _, text := range request.turnParts {
 		r, ok := parseProfileTranscriptRange(text)
 		if !ok {

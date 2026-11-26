@@ -161,7 +161,7 @@ func executeNativeSkill(ctx context.Context, arguments map[string]any, settings 
 		return skillInvalidInput("filter only narrows the list of skills and cannot be combined with name; omit name to list matching skills, or omit filter to load the skill named in name"), nil
 	}
 	if !hasName {
-		var filters []toolSmithFilter
+		var filters filterExpr
 		if hasFilter {
 			var problem string
 			if filters, problem = parseSkillFilters(rawFilter); problem != "" {
@@ -231,7 +231,7 @@ func skillInvalidInput(message string) tools.Result {
 // parseSkillFilters prepares the list filter once: every item must be a non-blank string,
 // trimmed and lower-cased. A blank item is refused rather than widening the list to all skills.
 // The second result is an agent-facing correction when the filter is unusable.
-func parseSkillFilters(raw any) ([]toolSmithFilter, string) {
+func parseSkillFilters(raw any) (filterExpr, string) {
 	var items []string
 	switch typed := raw.(type) {
 	case []string:
@@ -241,33 +241,37 @@ func parseSkillFilters(raw any) ([]toolSmithFilter, string) {
 		for _, item := range typed {
 			text, ok := item.(string)
 			if !ok {
-				return nil, "filter must be an array of strings; pass each pattern as one string, or omit filter to list every skill"
+				return filterExpr{}, "filter must be an array of strings; pass each pattern as one string, or omit filter to list every skill"
 			}
 			items = append(items, text)
 		}
 	default:
-		return nil, "filter must be an array of strings; pass each pattern as one string, or omit filter to list every skill"
+		return filterExpr{}, "filter must be an array of strings; pass each pattern as one string, or omit filter to list every skill"
 	}
-	filters := make([]toolSmithFilter, 0, len(items))
+	texts := make([]string, 0, len(items))
 	for _, item := range items {
-		text := strings.ToLower(strings.TrimSpace(item))
+		text := strings.TrimSpace(item)
 		if text == "" {
-			return nil, "filter patterns must not be blank; remove the empty pattern, or pass [] or omit filter to list every skill"
+			return filterExpr{}, "filter patterns must not be blank; remove the empty pattern, or pass [] or omit filter to list every skill"
 		}
-		filters = append(filters, newToolSmithFilter(text))
+		texts = append(texts, text)
+	}
+	filters, err := compileFilterExpr(texts)
+	if err != nil {
+		return filterExpr{}, "filter is invalid: " + err.Error() + "; fix the pattern, or omit filter to list every skill"
 	}
 	return filters, ""
 }
 
 // filterSkills keeps, in order, the skills where every filter matches the listed name or the
 // listed one-line description. Without filters the input is returned unchanged.
-func filterSkills(skills []contentlibrary.Asset, filters []toolSmithFilter) []contentlibrary.Asset {
-	if len(filters) == 0 {
+func filterSkills(skills []contentlibrary.Asset, filters filterExpr) []contentlibrary.Asset {
+	if filters.Empty() {
 		return skills
 	}
 	matched := make([]contentlibrary.Asset, 0, len(skills))
 	for _, skill := range skills {
-		if toolSmithMatchesFilters(toolSmithListEntry{name: skill.Name, description: oneLine(skill.Description)}, filters) {
+		if filters.MatchesFields(skill.Name, oneLine(skill.Description)) {
 			matched = append(matched, skill)
 		}
 	}

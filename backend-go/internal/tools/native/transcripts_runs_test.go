@@ -126,6 +126,81 @@ func TestTranscriptsStatusAndFiltersNarrowRuns(t *testing.T) {
 	}
 }
 
+func TestTranscriptsFiltersAreOrOfElementsAndOfTermsWithNot(t *testing.T) {
+	f := newRunsFixture(t)
+	f.addRun(t, "sub_aaaaaaaa", runOwn, subagentRunDone, "researcher", "call_1", "x\n", time.Hour)
+	f.addRun(t, "sub_bbbbbbbb", runOwn, subagentRunFailed, "planner", "call_2", "x\n", 2*time.Hour)
+	f.addRun(t, "sub_cccccccc", runOwn, subagentRunDone, "planner", "call_3", "x\n", 3*time.Hour)
+	has := func(out string, ids ...string) bool {
+		for _, id := range []string{"sub_aaaaaaaa", "sub_bbbbbbbb", "sub_cccccccc"} {
+			want := false
+			for _, given := range ids {
+				want = want || given == id
+			}
+			if strings.Contains(out, id) != want {
+				return false
+			}
+		}
+		return true
+	}
+	for name, tc := range map[string]struct {
+		filters string
+		ids     []string
+	}{
+		"elements are OR":   {`["research*","call_3"]`, []string{"sub_aaaaaaaa", "sub_cccccccc"}},
+		"AND in an element": {`["plan*&*call_2*"]`, []string{"sub_bbbbbbbb"}},
+		"NOT term":          {`["plan*&!*call_3*"]`, []string{"sub_bbbbbbbb"}},
+		"NOT only":          {`["!plan*"]`, []string{"sub_aaaaaaaa"}},
+		"escaped star":      {`["\\*call_3"]`, nil},
+		"spaces around NOT": {`[" plan* & ! *call_3* "]`, []string{"sub_bbbbbbbb"}},
+		"blank is dropped":  {`["","  ","call_1"]`, []string{"sub_aaaaaaaa"}},
+	} {
+		if out := f.calls(t, nil, `{"path":"dev/coder","filters":`+tc.filters+`}`); !has(out, tc.ids...) {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+	for _, bad := range []string{`["plan*&"]`, `["!"]`, `["a&&b"]`} {
+		if out := f.calls(t, nil, `{"path":"dev/coder","filters":`+bad+`}`); !strings.Contains(out, "invalid_input") || !strings.Contains(out, "filters are invalid") || strings.Contains(out, "sub_") {
+			t.Errorf("filters %s were not refused:\n%s", bad, out)
+		}
+	}
+}
+
+func TestTranscriptsCursorKeepsTheFilterExpression(t *testing.T) {
+	f := newRunsFixture(t)
+	for i, id := range []string{"sub_00000001", "sub_00000002", "sub_00000003", "sub_00000004", "sub_00000005"} {
+		agent := "x1"
+		if i%2 == 1 {
+			agent = "y1"
+		}
+		f.addRun(t, id, runOwn, subagentRunDone, agent, "call_"+id, "x\n", time.Duration(i+1)*time.Hour)
+	}
+	seen := map[string]int{}
+	arguments := `{"path":"dev/coder","limit":1,"filters":["sub_00000001","y1*&!*sub_00000004*"]}`
+	for page := 0; page < 6; page++ {
+		out := f.calls(t, nil, arguments)
+		_, head, body := assertAgentEnvelopeValid(t, out)
+		for _, line := range strings.Split(body, "\n") {
+			if strings.HasPrefix(line, "subagent:sub_") {
+				seen[strings.Fields(line)[0]]++
+			}
+		}
+		nextMap, _ := head["next"].(map[string]any)
+		cursor, _ := nextMap["cursor"].(string)
+		if cursor == "" {
+			break
+		}
+		arguments = `{"cursor":"` + cursor + `","limit":1}`
+	}
+	if len(seen) != 2 || seen["subagent:sub_00000001"] != 1 || seen["subagent:sub_00000002"] != 1 {
+		t.Fatalf("seen = %v", seen)
+	}
+	bad := encodeTranscriptsCursor(transcriptsCursor{Level: "local:main/demo/dev/coder", Filters: []string{"a&"}})
+	if out := f.calls(t, nil, `{"cursor":"`+bad+`"}`); !strings.Contains(out, "invalid_cursor") {
+		t.Errorf("a cursor with an invalid filter must be refused:\n%s", out)
+	}
+}
+
 func TestTranscriptsRunsPageWithCursor(t *testing.T) {
 	f := newRunsFixture(t)
 	for i, id := range []string{"sub_00000001", "sub_00000002", "sub_00000003", "sub_00000004", "sub_00000005"} {

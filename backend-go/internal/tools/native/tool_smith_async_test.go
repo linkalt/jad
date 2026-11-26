@@ -151,11 +151,11 @@ func TestToolSmithFilterWildcardsAndSubstrings(t *testing.T) {
 		"read*": true, "*file*": true, "*_file": true, "r?ad_file": true, "read_fil?": true, "read": true, "FILE": true,
 		"read?": false, "file*": false, "*x*": false, "*": true, "reads a*": true, "a*b*c": false, "": true,
 	} {
-		filters := []toolSmithFilter{}
+		filters := filterExpr{}
 		if filter != "" {
-			filters = append(filters, newToolSmithFilter(strings.ToLower(filter)))
+			filters = mustFilterExpr(t, filter)
 		}
-		if got := toolSmithMatchesFilters(entry, filters); got != want {
+		if got := filters.MatchesFields(entry.name, entry.description); got != want {
 			t.Errorf("filter %q matches = %v, want %v", filter, got, want)
 		}
 	}

@@ -250,6 +250,8 @@ func TestLoadToolRefusesAMalformedCallAsAWhole(t *testing.T) {
 		`{"run":"wr","argument":"x"}`:                                        "validation_failed",
 		`{"filter":"wr"}`:                                                    "validation_failed",
 		`{"filter":["  "]}`:                                                  "non-blank patterns",
+		`{"filter":["wr&"]}`:                                                 "filter is invalid",
+		`{"filter":["rd","!"]}`:                                              "filter is invalid",
 		`{"name":["wr"],"run":"wr"}`:                                         "name cannot be combined with run, argument or items",
 		`{"filter":["wr"],"name":"wr"}`:                                      "filter and name cannot be combined",
 		`{"name":"  "}`:                                                      "name must be a non-empty list of non-blank tool name patterns",

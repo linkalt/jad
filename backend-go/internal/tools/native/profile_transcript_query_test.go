@@ -223,18 +223,36 @@ func TestProfileTranscriptTurnPart(t *testing.T) {
 	}
 }
 
-// Search: every string must be in the part, case-insensitively, across backup and default.
+// Search: elements are OR, & inside an element is AND, ! negates a term; case-insensitive, across
+// backup and default.
 func TestProfileTranscriptSearch(t *testing.T) {
 	f := newPTFixture(t)
 	out := f.call(map[string]any{"search": []any{"ALPHA"}})
 	if got := out.body; got != "1.1 user: first question about alpha\n1.2 reasoning: think alpha content" {
 		t.Fatalf("body = %q", got)
 	}
-	if got := f.call(map[string]any{"search": []any{"question", "fifth"}}).body; got != "5.1 user: fifth question" {
+	if got := f.call(map[string]any{"search": []any{"question&fifth"}}).body; got != "5.1 user: fifth question" {
 		t.Fatalf("and: %q", got)
 	}
+	if got := f.call(map[string]any{"search": []any{"fifth question", "alpha&first"}, "part": []any{"user"}}).body; !strings.Contains(got, "1.1 user: first question about alpha") || !strings.Contains(got, "5.1 user: fifth question") || strings.Contains(got, "third") {
+		t.Fatalf("or: %q", got)
+	}
+	if got := f.call(map[string]any{"search": []any{"question&!fifth&!third"}, "part": []any{"user"}}).body; strings.Contains(got, "fifth") || strings.Contains(got, "third") || !strings.Contains(got, "1.1 user: first question") {
+		t.Fatalf("not: %q", got)
+	}
+	if out := f.call(map[string]any{"search": []any{"*fifth*"}, "part": []any{"user"}}); out.body != "5.1 user: fifth question" {
+		t.Fatalf("whole-text glob: %q", out.text)
+	}
+	if out := f.call(map[string]any{"search": []any{`\*fifth`}, "part": []any{"user"}}); out.errorCode() != "no_matching_parts" {
+		t.Fatalf("an escaped star is literal: %q", out.text)
+	}
+	for _, bad := range []string{"alpha&", "&alpha", "!", "a&&b"} {
+		if out := f.call(map[string]any{"search": []any{bad}}); out.errorCode() != "invalid_search" {
+			t.Errorf("search %q: %v", bad, out.head)
+		}
+	}
 	// Call arguments and result text are searched with the tool's name.
-	if got := f.call(map[string]any{"search": []any{"exec", "boom"}}).body; got != "5.3 tool_result exec (error): {\"exit\":1} boom" {
+	if got := f.call(map[string]any{"search": []any{"exec&boom"}}).body; got != "5.3 tool_result exec (error): {\"exit\":1} boom" {
 		t.Fatalf("result: %q", got)
 	}
 	if got := f.call(map[string]any{"search": []any{"ls -la"}, "part": []any{"tool_call"}}).body; !strings.HasSuffix(got, `1.3 tool_call exec: {"cmd":"ls -la","note":"x"}`) {
@@ -259,6 +277,62 @@ func TestProfileTranscriptSearchShowsTheMatch(t *testing.T) {
 	ptTestWrite(t, f.messages, ptTestUser(strings.Repeat("filler ", 100)+"NEEDLE here"))
 	if out := f.call(map[string]any{"source": "default", "search": []any{"needle"}}); !strings.Contains(out.body, "NEEDLE") {
 		t.Fatalf("body = %q", out.body)
+	}
+}
+
+// The window follows a literal term of the clause that selected the part: a later OR element and
+// a positive term next to a negation bring the match into view; a wildcard, a negation alone and
+// a hidden part have none, so the line shows the start of the text.
+func TestProfileTranscriptSearchWindowFollowsTheMatchingClause(t *testing.T) {
+	f := newPTFixture(t)
+	f.settings.PreviewBytes = 64
+	ptTestWrite(t, f.messages, ptTestUser(strings.Repeat("filler ", 100)+"NEEDLE here"))
+	for _, search := range [][]string{{"zzz", "needle"}, {"!bad&needle"}, {"*zzz*", "fill*&needle"}, {"needle&!bad"}} {
+		args := make([]any, len(search))
+		for i, element := range search {
+			args[i] = element
+		}
+		if out := f.call(map[string]any{"source": "default", "search": args}); !strings.Contains(out.body, "NEEDLE") {
+			t.Errorf("search %q: no window onto the match: %q", search, out.body)
+		}
+	}
+	for _, search := range [][]string{{"*needle*"}, {"!zzz"}, {"!zzz&*needle*"}} {
+		args := make([]any, len(search))
+		for i, element := range search {
+			args[i] = element
+		}
+		out := f.call(map[string]any{"source": "default", "search": args})
+		if !strings.Contains(out.body, " user: filler filler") || strings.Contains(out.body, "NEEDLE") {
+			t.Errorf("search %q must show the start of the text: %q", search, out.body)
+		}
+	}
+}
+
+// A pure negation never selects a part with no readable text: another profile's hidden reasoning
+// stays out of the result, while its readable parts are selected.
+func TestProfileTranscriptNegatedSearchDoesNotSelectHiddenReasoning(t *testing.T) {
+	f := newPTFixture(t)
+	f.addOther("dev/other", false)
+	out := f.call(map[string]any{"profile": "dev/other", "search": []any{"!zzz"}})
+	if want := "1.1 user: other question\n1.3 assistant: other answer"; out.body != want {
+		t.Fatalf("body = %q", out.text)
+	}
+	if out := f.call(map[string]any{"profile": "dev/other", "search": []any{"!other"}}); out.errorCode() != "no_matching_parts" {
+		t.Fatalf("hidden reasoning matched a negation: %q", out.text)
+	}
+}
+
+// A cursor keeps its search expression: the next page applies the same OR and NOT terms.
+func TestProfileTranscriptSearchExpressionSurvivesTheCursor(t *testing.T) {
+	f := newPTFixture(t)
+	f.settings.MaxListEntries = 1
+	out := f.call(map[string]any{"search": []any{"fourth", "question&!third&!fifth&!first"}, "part": []any{"user"}})
+	if !strings.Contains(out.body, "4.1 user: fourth question") || out.cursor() == "" {
+		t.Fatalf("page 1 = %q", out.text)
+	}
+	next := f.call(map[string]any{"cursor": out.cursor()})
+	if next.errorCode() != "" || !strings.Contains(next.body, "2.1 user: second question") || strings.Contains(next.body, "third") || strings.Contains(next.body, "fifth") || strings.Contains(next.body, "first") {
+		t.Fatalf("page 2 = %q", next.text)
 	}
 }
 

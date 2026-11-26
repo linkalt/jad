@@ -259,18 +259,18 @@ func (r *ptRing) items() []ptPart {
 
 // partLine is the list line of a part: its address, its kind and a cut of its text. Messages and
 // reasoning keep their beginning, a call keeps its keys and cuts each value in the middle, a
-// result is cut in the middle. needle, when a search found the part, brings the match into view.
-func (t *profileTranscriptTool) partLine(p *ptPart, needle string) string {
+// result is cut in the middle. search, when it found the part, brings a literal match into view.
+func (t *profileTranscriptTool) partLine(p *ptPart, search filterExpr) string {
 	preview, value := int(t.settings.PreviewBytes), int(t.settings.ValueBytes)
 	id := p.addr().String() + " "
 	switch p.kind {
 	case ptUser, ptAssistant:
-		return id + p.kind + ": " + tailCut(collapseSpaces(searchWindow(p.text, needle, preview)), preview)
+		return id + p.kind + ": " + tailCut(collapseSpaces(searchWindow(p.text, search, p, preview)), preview)
 	case ptReasoning:
 		if p.hidden {
 			return id + "reasoning: [reasoning hidden]"
 		}
-		return id + "reasoning: " + tailCut(collapseSpaces(searchWindow(p.reasoningText(), needle, preview)), preview)
+		return id + "reasoning: " + tailCut(collapseSpaces(searchWindow(p.reasoningText(), search, p, preview)), preview)
 	case ptToolCall:
 		name := p.name
 		if name == "" {
@@ -287,14 +287,20 @@ func (t *profileTranscriptTool) partLine(p *ptPart, needle string) string {
 	return id + "marker: " + tailCut(p.text, preview)
 }
 
-// searchWindow starts text a little before the first match of needle when the match lies beyond
-// the preview, so the cut line shows it.
-func searchWindow(text, needle string, budget int) string {
-	if needle == "" || len(text) <= budget {
+// searchWindow starts text a little before the first match of the search's window needle when the
+// match lies beyond the preview, so the cut line shows it. The needle is a positive substring term
+// of a clause that selected the part (see filterExpr.windowNeedle); a wildcard-only, negation-only
+// or content-only match has none and the plain start of text is shown.
+func searchWindow(text string, search filterExpr, p *ptPart, budget int) string {
+	if search.Empty() || len(text) <= budget {
 		return text
 	}
 	lower := strings.ToLower(text)
 	if len(lower) != len(text) {
+		return text
+	}
+	needle := search.windowNeedle(lower, strings.ToLower(p.searchText()))
+	if needle == "" {
 		return text
 	}
 	index := strings.Index(lower, needle)

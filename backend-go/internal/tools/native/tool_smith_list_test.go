@@ -70,7 +70,7 @@ func TestToolSmithListCapsTheMalformedFilesItShows(t *testing.T) {
 	}
 }
 
-func TestToolSmithListFiltersMustAllMatchNameOrDescription(t *testing.T) {
+func TestToolSmithListFiltersAreOrOfElementsAndOfTermsWithNot(t *testing.T) {
 	root := t.TempDir()
 	listTestWrite(t, root, "fn/alpha_one.ts", listTestFunction("alpha_one", "Search the Web"))
 	listTestWrite(t, root, "fn/alpha_two.ts", listTestFunction("alpha_two", "Other"))
@@ -79,8 +79,20 @@ func TestToolSmithListFiltersMustAllMatchNameOrDescription(t *testing.T) {
 	if got := execContent(runToolSmithList(root, settings, "ALPHA")); !strings.Contains(got, "alpha_one") || !strings.Contains(got, "alpha_two") || strings.Contains(got, "beta") {
 		t.Fatalf("single filter: %q", got)
 	}
-	if got := execContent(runToolSmithList(root, settings, "alpha", "web")); !strings.Contains(got, "fn.alpha_one(") || strings.Contains(got, "alpha_two") {
-		t.Fatalf("two filters: %q", got)
+	if got := execContent(runToolSmithList(root, settings, "alpha&web")); !strings.Contains(got, "fn.alpha_one(") || strings.Contains(got, "alpha_two") || strings.Contains(got, "beta") {
+		t.Fatalf("AND in one element: %q", got)
+	}
+	if got := execContent(runToolSmithList(root, settings, "alpha_one", "beta")); !strings.Contains(got, "fn.alpha_one(") || !strings.Contains(got, "fn.beta(") || strings.Contains(got, "alpha_two") {
+		t.Fatalf("elements are OR: %q", got)
+	}
+	if got := execContent(runToolSmithList(root, settings, "alpha*&!*web*")); !strings.Contains(got, "fn.alpha_two(") || strings.Contains(got, "alpha_one") {
+		t.Fatalf("NOT term: %q", got)
+	}
+	if got := execContent(runToolSmithList(root, settings, `!alpha*`)); !strings.Contains(got, "fn.beta(") || strings.Contains(got, "alpha_") {
+		t.Fatalf("NOT-only element: %q", got)
+	}
+	if got := execContent(runToolSmithList(root, settings, `\*beta`)); strings.Contains(got, "fn.beta(") {
+		t.Fatalf("escaped star must be literal: %q", got)
 	}
 	result := runToolSmithList(root, settings, "nothing-matches")
 	if result != "{}\n" {
@@ -220,5 +232,19 @@ func TestToolSmithListRejectsNonStringFilters(t *testing.T) {
 	result, _ := tools.Render(executeToolSmithList(map[string]any{"filters": []any{"a", 123.0}}, listTestSettings("fn"), tools.ExecutionContext{CallID: "list-call", WorkspaceRoot: root}))
 	if v2HeadOf(t, result)["error"] != "invalid_input" || !strings.Contains(result, "filters must be strings") {
 		t.Fatalf("result:\n%s", result)
+	}
+}
+
+func TestToolSmithListRefusesInvalidFilterSyntax(t *testing.T) {
+	root := t.TempDir()
+	listTestWrite(t, root, "fn/alpha.ts", listTestFunction("alpha", "Search"))
+	for _, filter := range []string{"alpha&", "&alpha", "!", "a&&b"} {
+		result := runToolSmithList(root, listTestSettings("fn"), filter)
+		if !strings.Contains(result, "invalid_input") || !strings.Contains(result, "filters are invalid") || strings.Contains(result, "fn.alpha(") {
+			t.Errorf("filter %q was not refused:\n%s", filter, result)
+		}
+	}
+	if got := runToolSmithList(root, listTestSettings("fn"), " ", ""); !strings.Contains(got, "fn.alpha(") {
+		t.Errorf("blank filters must stay dropped:\n%s", got)
 	}
 }

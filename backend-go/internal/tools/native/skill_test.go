@@ -428,8 +428,13 @@ func TestSkillToolListFilter(t *testing.T) {
 		{"star unanchored fails", `{"filter":["lpha*"]}`, ""},
 		{"question one rune", `{"filter":["bet?"]}`, "beta: Search notes."},
 		{"question too short", `{"filter":["bet??"]}`, ""},
-		{"AND on same skill", `{"filter":["alpha","web"]}`, "alpha-search: Search the Web."},
-		{"AND not across skills", `{"filter":["write","notes"]}`, ""},
+		{"AND on same skill", `{"filter":["alpha&web"]}`, "alpha-search: Search the Web."},
+		{"AND not across skills", `{"filter":["write&notes"]}`, ""},
+		{"OR across elements", `{"filter":["write","notes"]}`, "alpha-write: Write things.\nbeta: Search notes."},
+		{"NOT term", `{"filter":["alpha*&!*web*"]}`, "alpha-write: Write things."},
+		{"NOT only element", `{"filter":["!alpha*"]}`, "beta: Search notes."},
+		{"spaces around operators", `{"filter":[" alpha* & ! *web* "]}`, "alpha-write: Write things."},
+		{"escaped star is literal", `{"filter":["\\*beta"]}`, ""},
 		{"one-line description", `{"filter":["the web"]}`, "alpha-search: Search the Web."},
 		{"body only is no match", `{"filter":["zebra"]}`, ""},
 		{"blank name lists", `{"name":"  ","filter":["beta"]}`, "beta: Search notes."},
@@ -454,6 +459,12 @@ func TestSkillToolFilterRefusals(t *testing.T) {
 	for _, args := range []string{`{"name":"alpha","filter":["a"]}`, `{"name":"alpha","filter":[]}`} {
 		output := f.run(t, args)
 		if !strings.Contains(output, "invalid_input") || !strings.Contains(output, "omit name to list") || !strings.Contains(output, "omit filter to load") || strings.Contains(output, "Body.") {
+			t.Errorf("%s: %s", args, output)
+		}
+	}
+	for _, args := range []string{`{"filter":["alpha&"]}`, `{"filter":["!"]}`, `{"filter":["a&&b"]}`} {
+		output := f.run(t, args)
+		if !strings.Contains(output, "invalid_input") || !strings.Contains(output, "filter is invalid") || strings.Contains(output, "alpha:") {
 			t.Errorf("%s: %s", args, output)
 		}
 	}
