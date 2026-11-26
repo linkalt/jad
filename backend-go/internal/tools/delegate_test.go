@@ -69,7 +69,7 @@ func delegateCatalog(t *testing.T) *Catalog {
 	remote := lazyTool(t, "mcp:docs:fetch", "mcp", "mcp_docs_fetch_0123456789")
 	nativeWrite := lazyTool(t, "native.exec", "native", "exec")
 	nativeWrite.LeafBudget = true
-	nativeDecide := lazyTool(t, "native.request_draft", "native", "request_draft")
+	nativeDecide := lazyTool(t, "extension.request_draft", "native", "request_draft")
 	nativeDecide.ReadOnly = true
 	nativeDecide.RequiresUserDecision = true
 	catalog, err := NewCatalog([]Tool{delegatingTool(t), write, read, leaf, guarded, decide, maybe, remote, nativeWrite, nativeDecide})
@@ -133,7 +133,7 @@ func TestResolveCallLeavesEveryOtherCallAlone(t *testing.T) {
 // checkpoint, no leaf token, no user decision), not as the native tool it names.
 func TestResolveCallLeavesARunOfANativeToolAlone(t *testing.T) {
 	catalog := delegateCatalog(t)
-	for _, target := range []string{"exec", "native.exec", "request_draft", "native.request_draft"} {
+	for _, target := range []string{"exec", "native.exec", "request_draft", "extension.request_draft"} {
 		call := runnerCall("runner", `{"run":"`+target+`"}`)
 		if got := catalog.ResolveCall(call); string(got) != string(call) {
 			t.Errorf("run %s: resolved to %s, want the call unchanged", target, got)

@@ -2,8 +2,8 @@
   "schema_version": 1,
   "tools": [
     {
-      "id": "native.request_draft",
-      "source": "native",
+      "id": "extension.request_draft",
+      "source": "extension",
       "name": "request_draft",
       "description": "Show how you read the user's request as a JSON draft and wait for them to accept, edit or decline it. Call it alone before starting work when the request has more than one reasonable reading or a wrong one would waste the turn; other calls of that response wait for the decision. Without an interactive client the draft is accepted after {{headless_timeout_ms}} ms. Result: decision (accept; update: proceed with the user's edited draft; decline), status (answered, timed_out, cancelled; answered is not approval), reason, changed paths. Treat decline, timeout or cancellation as no approval.",
       "inputSchema": {

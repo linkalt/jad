@@ -15,7 +15,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const turnSummaryToolID = "native.turn_summary"
+const turnSummaryToolID = "extension.turn_summary"
 
 // Defaults of a turn_summary setting a session struct leaves unset (a zero value, as a test
 // builds one). A normalized session always has the real setting.
@@ -48,18 +48,18 @@ type turnSummaryTool struct {
 	storageDir string
 }
 
-// NewTurnSummaryTool constructs native.turn_summary: the latest completed turns, each a user
+// NewTurnSummaryTool constructs extension.turn_summary: the latest completed turns, each a user
 // message and its final assistant message. A profile reads its messages backup (the history
 // before the last compactions); a sub-agent reads the latest finished runs of its own agent.
 // A turn without a final assistant message is left out.
 func NewTurnSummaryTool(config sessionfs.SessionConfig) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(turnSummaryInputSchema)
 	if err != nil {
-		return tools.Tool{}, fmt.Errorf("compile native turn_summary schema: %w", err)
+		return tools.Tool{}, fmt.Errorf("compile extension turn_summary schema: %w", err)
 	}
 	tool := &turnSummaryTool{backupPath: backupPathOf(config)}
-	if config.NativeTurnSummary != nil {
-		tool.settings = *config.NativeTurnSummary
+	if config.ExtensionTurnSummary != nil {
+		tool.settings = *config.ExtensionTurnSummary
 	}
 	if config.NativeSubagent != nil {
 		tool.storageDir = config.NativeSubagent.StorageDir
@@ -76,7 +76,7 @@ func NewTurnSummaryTool(config sessionfs.SessionConfig) (tools.Tool, error) {
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          turnSummaryToolID,
-			Source:      "native",
+			Source:      "extension",
 			Name:        "turn_summary",
 			Description: turnSummaryDescription,
 			InputSchema: append(json.RawMessage(nil), turnSummaryInputSchema...),

@@ -185,7 +185,7 @@ func TestLatestCompletedTurnsLeavesOutTurnsWithoutAnAnswerAndTheyDoNotCountToThe
 // profileTool builds the tool from a configuration whose backup is path.
 func profileTool(t *testing.T, path string, settings sessionfs.NativeTurnSummarySettings) tools.Tool {
 	t.Helper()
-	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{MessagesBackupPath: path, NativeTurnSummary: &settings})
+	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{MessagesBackupPath: path, ExtensionTurnSummary: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestTurnSummaryWithoutHistoryIsEmptyNotAnError(t *testing.T) {
 		t.Fatalf("unanswered: %+v", result)
 	}
 	// No backup configured at all.
-	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{NativeTurnSummary: &tsDefaults})
+	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{ExtensionTurnSummary: &tsDefaults})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func asRun(manifest subagentManifest, agent string) *tools.RunInfo {
 
 func turnSummarySubagentTool(t *testing.T, storage string) tools.Tool {
 	t.Helper()
-	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{NativeTurnSummary: &tsDefaults, NativeSubagent: &sessionfs.NativeSubagentSettings{StorageDir: storage}})
+	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{ExtensionTurnSummary: &tsDefaults, NativeSubagent: &sessionfs.NativeSubagentSettings{StorageDir: storage}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +525,7 @@ func TestTurnSummarySubagentModeFindsItsStorageWithoutARunConfigurationInThreeWa
 	current := f.run("explore", subagentRunRunning, base.Add(time.Minute), runQA(2)...)
 
 	// 1: the run's own folder sits in the storage directory; the tool was built with none.
-	bare, err := NewTurnSummaryTool(sessionfs.SessionConfig{NativeTurnSummary: &tsDefaults})
+	bare, err := NewTurnSummaryTool(sessionfs.SessionConfig{ExtensionTurnSummary: &tsDefaults})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +563,7 @@ func TestTurnSummarySubagentModeIgnoresTheProfileBackupAndSkipsUnreadableRuns(t 
 	current := f.run("explore", subagentRunRunning, base.Add(3*time.Minute), runQA(4)...)
 	backup := filepath.Join(t.TempDir(), "messages.backup.jsonl")
 	tsWrite(t, backup, tsTurns(3)...)
-	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{MessagesBackupPath: backup, NativeTurnSummary: &tsDefaults, NativeSubagent: &sessionfs.NativeSubagentSettings{StorageDir: f.storage}})
+	tool, err := NewTurnSummaryTool(sessionfs.SessionConfig{MessagesBackupPath: backup, ExtensionTurnSummary: &tsDefaults, NativeSubagent: &sessionfs.NativeSubagentSettings{StorageDir: f.storage}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func TestTurnSummaryRefusesInvalidArgumentsThroughTheCatalogAndIsReadOnly(t *tes
 	backup := filepath.Join(t.TempDir(), "messages.backup.jsonl")
 	tsWrite(t, backup, tsTurns(4)...)
 	config.MessagesBackupPath = backup
-	config.NativeTurnSummary = &sessionfs.NativeTurnSummarySettings{DefaultTurns: 2, MaxTurns: 3, MaxOutputBytes: 65536}
+	config.ExtensionTurnSummary = &sessionfs.NativeTurnSummarySettings{DefaultTurns: 2, MaxTurns: 3, MaxOutputBytes: 65536}
 	catalog, err := BuildCatalog(config)
 	if err != nil {
 		t.Fatal(err)
@@ -638,7 +638,7 @@ func TestTurnSummaryRefusesInvalidArgumentsThroughTheCatalogAndIsReadOnly(t *tes
 
 func TestTurnSummaryIsAbsentUnlessConfigured(t *testing.T) {
 	config := fullContractConfig(t)
-	config.NativeTurnSummary = nil
+	config.ExtensionTurnSummary = nil
 	config.ToolDefinitionPaths = config.ToolDefinitionPaths[:len(config.ToolDefinitionPaths):len(config.ToolDefinitionPaths)]
 	catalog, err := BuildCatalog(config)
 	if err != nil {
@@ -650,8 +650,8 @@ func TestTurnSummaryIsAbsentUnlessConfigured(t *testing.T) {
 }
 
 func TestTurnSummaryNeedsItsManifest(t *testing.T) {
-	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(t.TempDir(), "setting.json"), NativeTurnSummary: &tsDefaults})
-	if err == nil || !strings.Contains(err.Error(), "tools.native.turn_summary is configured but native.turn_summary is missing from tool_definition_paths") {
+	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(t.TempDir(), "setting.json"), ExtensionTurnSummary: &tsDefaults})
+	if err == nil || !strings.Contains(err.Error(), "tools.extension.turn_summary is configured but extension.turn_summary is missing from tool_definition_paths") {
 		t.Fatalf("error = %v", err)
 	}
 }

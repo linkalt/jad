@@ -158,7 +158,7 @@ func TestRunnerDefersEveryCoBatchedCallUntilUserDecisionIsResolved(t *testing.T)
 			},
 		},
 		{
-			Definition:           tools.Definition{ID: "native.request_draft", Source: "native", Name: "request_draft", InputSchema: schema},
+			Definition:           tools.Definition{ID: "extension.request_draft", Source: "extension", Name: "request_draft", InputSchema: schema},
 			Validator:            validator,
 			RequiresUserDecision: true,
 			ExecuteResult: func(context.Context, map[string]any, tools.ExecutionContext) (tools.Result, error) {
@@ -207,7 +207,7 @@ func TestRunnerStopsAfterDeclinedUserDecisionWithoutAnotherProviderRound(t *test
 		t.Fatal(err)
 	}
 	catalog, err := tools.NewCatalog([]tools.Tool{{
-		Definition:           tools.Definition{ID: "native.request_draft", Source: "native", Name: "request_draft", InputSchema: schema},
+		Definition:           tools.Definition{ID: "extension.request_draft", Source: "extension", Name: "request_draft", InputSchema: schema},
 		Validator:            validator,
 		RequiresUserDecision: true,
 		ExecuteResult: func(_ context.Context, _ map[string]any, execution tools.ExecutionContext) (tools.Result, error) {

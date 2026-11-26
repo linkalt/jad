@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 )
 
-// nativeTurnSummaryKeys are the keys tools.native.turn_summary accepts.
+// nativeTurnSummaryKeys are the keys tools.extension.turn_summary accepts.
 var nativeTurnSummaryKeys = []string{"default_turns", "max_turns", "max_output_bytes"}
 
-// Defaults and bounds of tools.native.turn_summary.
+// Defaults and bounds of tools.extension.turn_summary.
 const (
 	defaultNativeTurnSummaryDefaultTurns   int64 = 3
 	defaultNativeTurnSummaryMaxTurns       int64 = 20
@@ -16,7 +16,7 @@ const (
 	minNativeTurnSummaryMaxOutputBytes     int64 = 1_024
 )
 
-// NativeTurnSummarySettings configure native.turn_summary: the latest completed turns, each a
+// NativeTurnSummarySettings configure extension.turn_summary: the latest completed turns, each a
 // user message and its final assistant summary, read from the profile's messages backup or, in
 // a subagent, from the latest runs of the same subagent profile.
 type NativeTurnSummarySettings struct {
@@ -28,23 +28,15 @@ type NativeTurnSummarySettings struct {
 	MaxOutputBytes int64
 }
 
-// normalizeNativeTurnSummarySettings reads tools.native.turn_summary. The value must be an
+// normalizeExtensionTurnSummarySettings reads tools.extension.turn_summary. The value must be an
 // object; {} enables the tool with the defaults. An omitted default_turns is capped to max_turns;
 // one configured above max_turns is refused.
-func normalizeNativeTurnSummarySettings(setting map[string]json.RawMessage, settingPath string) (*NativeTurnSummarySettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
+func normalizeExtensionTurnSummarySettings(setting map[string]json.RawMessage, settingPath string) (*NativeTurnSummarySettings, error) {
+	raw, exists, err := extensionProfileSection(setting, settingPath, "turn_summary")
 	if err != nil || !exists {
 		return nil, err
 	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	raw, exists := nativeFields["turn_summary"]
-	if !exists {
-		return nil, nil
-	}
-	const section = "tools.native.turn_summary"
+	const section = "tools.extension.turn_summary"
 	fields, err := decodeConfigObject(raw, settingPath+": "+section)
 	if err != nil {
 		return nil, err

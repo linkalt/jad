@@ -20,7 +20,7 @@ const (
 	maxNativeRequestDraftMaxTitleChars                   int64 = 1_000
 )
 
-// NativeRequestDraftSettings contains normalized limits for native.request_draft.
+// NativeRequestDraftSettings contains normalized limits for extension.request_draft.
 type NativeRequestDraftSettings struct {
 	TimeoutMS                   int64
 	HeadlessAutoAcceptTimeoutMS int64
@@ -31,36 +31,25 @@ type NativeRequestDraftSettings struct {
 	MaxTitleChars               int64
 }
 
-// nativeRequestDraftKeys are the keys of tools.native.request_draft.
+// nativeRequestDraftKeys are the keys of tools.extension.request_draft.
 var nativeRequestDraftKeys = []string{"timeout_ms", "headless_auto_accept_timeout_ms", "max_timeout_ms", "extend_ms", "max_draft_bytes", "max_draft_depth", "max_title_chars"}
 
-func normalizeNativeRequestDraftSettings(setting map[string]json.RawMessage, settingPath string) (*NativeRequestDraftSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
-	if err != nil {
+func normalizeExtensionRequestDraftSettings(setting map[string]json.RawMessage, settingPath string) (*NativeRequestDraftSettings, error) {
+	raw, exists, err := extensionProfileSection(setting, settingPath, "request_draft")
+	if err != nil || !exists {
 		return nil, err
 	}
-	if !exists {
-		return nil, nil
-	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	raw, exists := nativeFields["request_draft"]
-	if !exists {
-		return nil, nil
-	}
-	fields, err := decodeConfigObject(raw, settingPath+": tools.native.request_draft")
+	fields, err := decodeConfigObject(raw, settingPath+": tools.extension.request_draft")
 	if err != nil {
 		return nil, err
 	}
 	for key := range fields {
 		if !containsString(nativeRequestDraftKeys, key) {
-			return nil, configError("%s: tools.native.request_draft.%s is not supported", settingPath, key)
+			return nil, configError("%s: tools.extension.request_draft.%s is not supported", settingPath, key)
 		}
 	}
 
-	const settingName = "tools.native.request_draft"
+	const settingName = "tools.extension.request_draft"
 	settings := &NativeRequestDraftSettings{}
 	if settings.TimeoutMS, err = configuredInteger(fields, "timeout_ms", defaultNativeRequestDraftTimeoutMS, 1, defaultNativeRequestDraftMaxTimeoutMS, settingPath, settingName); err != nil {
 		return nil, err
@@ -72,7 +61,7 @@ func normalizeNativeRequestDraftSettings(setting map[string]json.RawMessage, set
 		return nil, err
 	}
 	if settings.TimeoutMS > settings.MaxTimeoutMS {
-		return nil, configError("%s: tools.native.request_draft.timeout_ms must not exceed max_timeout_ms", settingPath)
+		return nil, configError("%s: tools.extension.request_draft.timeout_ms must not exceed max_timeout_ms", settingPath)
 	}
 	if settings.ExtendMS, err = configuredInteger(fields, "extend_ms", defaultNativeRequestDraftExtendMS, minNativeRequestDraftExtendMS, defaultNativeRequestDraftMaxTimeoutMS, settingPath, settingName); err != nil {
 		return nil, err

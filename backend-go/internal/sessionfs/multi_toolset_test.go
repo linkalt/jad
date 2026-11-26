@@ -34,13 +34,13 @@ func loadFixtureSession(t *testing.T, fixture layouttest.Fixture) SessionConfig 
 func TestProfileToolsetsMergeTheirNativeTools(t *testing.T) {
 	config, err := loadToolsetSession(t, profileSpec([]string{"a/one", "b/two"}), map[string]string{
 		"a/one": imageToolset("11", ""),
-		"b/two": `{"extension":{"skill":{}},"native":{"request_draft":{}}}`,
+		"b/two": `{"extension":{"skill":{},"request_draft":{}}}`,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.ExtensionReadImage == nil || config.ExtensionSkill == nil || config.NativeRequestDraft == nil {
-		t.Errorf("read_image %v skill %v request_draft %v, want all three", config.ExtensionReadImage != nil, config.ExtensionSkill != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionReadImage == nil || config.ExtensionSkill == nil || config.ExtensionRequestDraft == nil {
+		t.Errorf("read_image %v skill %v request_draft %v, want all three", config.ExtensionReadImage != nil, config.ExtensionSkill != nil, config.ExtensionRequestDraft != nil)
 	}
 	if len(config.Warnings) != 0 {
 		t.Errorf("Warnings = %v, want none", config.Warnings)
@@ -123,7 +123,7 @@ func TestProfileToolsetsHooksInSettingsAndALaterToolsetAreAnError(t *testing.T) 
 
 func TestOneToolsetGivesTheSameConfigAsAString(t *testing.T) {
 	fixture := layouttest.Write(t, profileSpec("a/one"))
-	writeToolsetFile(t, fixture, "a/one", `{"extension":{"read_image":{"max_image_bytes":11}},"native":{"request_draft":{}}}`)
+	writeToolsetFile(t, fixture, "a/one", `{"extension":{"read_image":{"max_image_bytes":11},"request_draft":{}}}`)
 	fromString := loadFixtureSession(t, fixture)
 
 	profile := filepath.Join(fixture.Root, "profiles", "dev", "coder.json")
@@ -154,8 +154,8 @@ func TestSubagentToolsetsMergeUnderTheCompositeKey(t *testing.T) {
 	if !ok || len(config.AgentToolsets) != 1 {
 		t.Fatalf("AgentToolsets = %v, want only a/one+b/two", config.AgentToolsets)
 	}
-	if derived.ExtensionReadImage == nil || derived.ExtensionReadImage.MaxImageBytes != 11 || derived.ExtensionSkill == nil || derived.NativeRequestDraft != nil {
-		t.Errorf("merged tools: read_image %+v skill %v request_draft %v", derived.ExtensionReadImage, derived.ExtensionSkill != nil, derived.NativeRequestDraft != nil)
+	if derived.ExtensionReadImage == nil || derived.ExtensionReadImage.MaxImageBytes != 11 || derived.ExtensionSkill == nil || derived.ExtensionRequestDraft != nil {
+		t.Errorf("merged tools: read_image %+v skill %v request_draft %v", derived.ExtensionReadImage, derived.ExtensionSkill != nil, derived.ExtensionRequestDraft != nil)
 	}
 	if derived.Warnings != nil {
 		t.Errorf("derived Warnings = %v, want nil", derived.Warnings)

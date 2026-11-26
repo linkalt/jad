@@ -52,7 +52,7 @@ func TestRemovedNativeSelectorIsRefusedInTheSessionAndAgentToolsets(t *testing.T
 	}
 	// an agent's own toolset file
 	agentSpec := func(tool string) layouttest.Spec {
-		return layouttest.Spec{Native: map[string]any{"request_draft": map[string]any{}, "subagent": map[string]any{"agents": map[string]any{"a": map[string]any{"toolset": "extra/search"}}}}}
+		return layouttest.Spec{Native: map[string]any{"subagent": map[string]any{"agents": map[string]any{"a": map[string]any{"toolset": "extra/search"}}}}, Extension: map[string]any{"request_draft": map[string]any{}}}
 	}
 	for _, tool := range []string{"task", "records"} {
 		toolFile := func(member string) string {

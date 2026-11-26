@@ -129,24 +129,24 @@ var earlyTools = []earlyTool{
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "turn_summary",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeTurnSummary != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTurnSummary != nil },
 		},
-		definition: nativeDefinition("turn_summary", turnSummaryToolID, turnSummaryInputSchema),
+		definition: extensionDefinition("turn_summary", turnSummaryToolID, turnSummaryInputSchema),
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
 			return NewTurnSummaryTool(ctx.config)
 		},
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "request_draft",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeRequestDraft != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionRequestDraft != nil },
 		},
-		definition: nativeDefinition("request_draft", requestDraftToolID, requestDraftInputSchema),
+		definition: extensionDefinition("request_draft", requestDraftToolID, requestDraftInputSchema),
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
-			return NewRequestDraftTool(*ctx.config.NativeRequestDraft)
+			return NewRequestDraftTool(*ctx.config.ExtensionRequestDraft)
 		},
 	},
 	{

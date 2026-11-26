@@ -24,7 +24,7 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"extension", "task", "ExtensionTask"},
 	{"extension", "code_context", "ExtensionCodeContext"},
 	{"extension", "records", "ExtensionRecords"},
-	{"native", "request_draft", "NativeRequestDraft"},
+	{"extension", "request_draft", "ExtensionRequestDraft"},
 	{"extension", "skill", "ExtensionSkill"},
 	{"extension", "decide_systemone", "ExtensionDecideSystemone"},
 	{"native", "subagent", "NativeSubagent"},
@@ -36,7 +36,7 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"extension", "profile_action", "ExtensionProfileAction"},
 	{"extension", "profile_edit", "ExtensionProfileEdit"},
 	{"native", "load_tool", "NativeLoadTool"},
-	{"native", "turn_summary", "NativeTurnSummary"},
+	{"extension", "turn_summary", "ExtensionTurnSummary"},
 }
 
 // isToolSettingsPointer reports whether a SessionConfig field is a pointer to one tool's

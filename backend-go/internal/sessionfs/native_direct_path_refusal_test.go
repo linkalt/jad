@@ -31,13 +31,6 @@ profile_message native=null err: setting.json: tools.native must be a JSON objec
 profile_message native=missing nil
 profile_message native=tools-null err: setting.json: tools must be a JSON object
 profile_message native=valid-empty-object nil
-request_draft native=string err: setting.json: tools.native must be a JSON object
-request_draft native=number err: setting.json: tools.native must be a JSON object
-request_draft native=array err: setting.json: tools.native must be a JSON object
-request_draft native=null err: setting.json: tools.native must be a JSON object
-request_draft native=missing nil
-request_draft native=tools-null err: setting.json: tools must be a JSON object
-request_draft native=valid-empty-object nil
 subagent native=string err: setting.json: tools.native must be a JSON object
 subagent native=number err: setting.json: tools.native must be a JSON object
 subagent native=array err: setting.json: tools.native must be a JSON object
@@ -83,10 +76,6 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 			v, err := normalizeNativeProfileMessageSettings(s, settingPath, MessageCaller{})
 			return v != nil, err
 		}},
-		{"request_draft", func(s map[string]json.RawMessage) (bool, error) {
-			v, err := normalizeNativeRequestDraftSettings(s, settingPath)
-			return v != nil, err
-		}},
 		{"subagent", func(s map[string]json.RawMessage) (bool, error) {
 			v, err := normalizeNativeSubagentSettings(s, settingPath, "/tmp/cwd", "/tmp/tools")
 			return v != nil, err
@@ -121,7 +110,7 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 	}
 }
 
-// T-091: read_image, code_context, skill, task and records read tools.extension, so a null extension node means "not
+// T-091: read_image, code_context, skill, task, records, request_draft and turn_summary read tools.extension, so a null extension node means "not
 // configured" and any other non-object is refused.
 func TestExtensionDirectPathRefusesNonObjectExtension(t *testing.T) {
 	const settingPath = "setting.json"
@@ -144,6 +133,14 @@ func TestExtensionDirectPathRefusesNonObjectExtension(t *testing.T) {
 		},
 		"records": func(s map[string]json.RawMessage) (bool, error) {
 			v, err := normalizeExtensionRecordsSettings(s, settingPath, "/tmp/cwd", "/tmp/tools")
+			return v != nil, err
+		},
+		"request_draft": func(s map[string]json.RawMessage) (bool, error) {
+			v, err := normalizeExtensionRequestDraftSettings(s, settingPath)
+			return v != nil, err
+		},
+		"turn_summary": func(s map[string]json.RawMessage) (bool, error) {
+			v, err := normalizeExtensionTurnSummarySettings(s, settingPath)
 			return v != nil, err
 		},
 	}

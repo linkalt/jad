@@ -22,7 +22,7 @@
     },
     "extension": {
       "$ref": "../settings/setting.schema.json#/properties/tools/properties/extension",
-      "description": "Extension tool settings (tools that call a provider API), key by key as tools.extension in setting.schema.json. A tool listed here is enabled; a tool not listed is not."
+      "description": "Extension tool settings (provider API, LSP, transcript, profile, read_image, code_context, skill, task, records, request_draft and turn_summary tools), key by key as tools.extension in setting.schema.json. A tool listed here is enabled; a tool not listed is not."
     },
     "hooks": {
       "$ref": "../settings/setting.schema.json#/properties/hooks",

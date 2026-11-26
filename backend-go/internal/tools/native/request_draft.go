@@ -17,7 +17,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const requestDraftToolID = "native.request_draft"
+const requestDraftToolID = "extension.request_draft"
 
 var requestDraftInputSchema = json.RawMessage(`{
   "type":"object",
@@ -35,12 +35,12 @@ const requestDraftDescription = "Show how you read the user's request as a JSON 
 func NewRequestDraftTool(settings sessionfs.NativeRequestDraftSettings) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(requestDraftInputSchema)
 	if err != nil {
-		return tools.Tool{}, fmt.Errorf("compile native request_draft schema: %w", err)
+		return tools.Tool{}, fmt.Errorf("compile extension request_draft schema: %w", err)
 	}
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          requestDraftToolID,
-			Source:      "native",
+			Source:      "extension",
 			Name:        "request_draft",
 			Description: requestDraftDescription,
 			InputSchema: append(json.RawMessage(nil), requestDraftInputSchema...),
@@ -62,7 +62,7 @@ func executeNativeRequestDraft(ctx context.Context, arguments map[string]any, ex
 	draftRaw := rawRequestDraft(execution.RawArguments, draft)
 	byteCount, err := tools.DraftJSONBytes(draftRaw)
 	if err != nil {
-		return tools.Result{}, fmt.Errorf("measure native request_draft payload: %w", err)
+		return tools.Result{}, fmt.Errorf("measure extension request_draft payload: %w", err)
 	}
 	if byteCount > policy.MaxDraftBytes {
 		maximum := policy.MaxDraftBytes
@@ -70,7 +70,7 @@ func executeNativeRequestDraft(ctx context.Context, arguments map[string]any, ex
 	}
 	depth, err := tools.DraftJSONDepth(draftRaw)
 	if err != nil {
-		return tools.Result{}, fmt.Errorf("measure native request_draft depth: %w", err)
+		return tools.Result{}, fmt.Errorf("measure extension request_draft depth: %w", err)
 	}
 	if depth > policy.MaxDraftDepth {
 		maximum := policy.MaxDraftDepth

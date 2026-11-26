@@ -49,9 +49,9 @@ func TestLoadedDefinitionsKeepTheirFile(t *testing.T) {
 		MaxDraftBytes: 32 * 1024, MaxDraftDepth: 8, MaxTitleChars: 200,
 	}
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
-		SettingPath:         filepath.Join(directory, "setting.json"),
-		ToolDefinitionPaths: []string{second},
-		NativeRequestDraft:  &settings,
+		SettingPath:           filepath.Join(directory, "setting.json"),
+		ToolDefinitionPaths:   []string{second},
+		ExtensionRequestDraft: &settings,
 	})
 	if err != nil {
 		t.Fatal(err)

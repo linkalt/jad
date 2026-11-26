@@ -48,8 +48,8 @@ func descriptionParamsFor(config sessionfs.SessionConfig, toolID string) map[str
 		return map[string]string{"response_max_bytes": formatInt(limit)}
 	case requestDraftToolID:
 		timeout := int64(descriptionHeadlessTimeoutMsDefault)
-		if config.NativeRequestDraft != nil && config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS > 0 {
-			timeout = config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS
+		if config.ExtensionRequestDraft != nil && config.ExtensionRequestDraft.HeadlessAutoAcceptTimeoutMS > 0 {
+			timeout = config.ExtensionRequestDraft.HeadlessAutoAcceptTimeoutMS
 		}
 		return map[string]string{"headless_timeout_ms": formatInt(timeout)}
 	case execToolID:
@@ -65,7 +65,7 @@ func descriptionParamsFor(config sessionfs.SessionConfig, toolID string) map[str
 		return map[string]string{"default_lang": lang, "timeout_ms": formatInt(timeout)}
 	case turnSummaryToolID:
 		defaultTurns, maxTurns := int64(descriptionTurnSummaryDefaultTurns), int64(descriptionTurnSummaryMaxTurns)
-		if settings := config.NativeTurnSummary; settings != nil {
+		if settings := config.ExtensionTurnSummary; settings != nil {
 			if settings.MaxTurns > 0 {
 				maxTurns = settings.MaxTurns
 			}

@@ -55,9 +55,9 @@ func TestBuildCatalogLoadsConfiguredRequestDraft(t *testing.T) {
 	}
 	manifest := makeRequestDraftManifest(t, directory, false)
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
-		SettingPath:         filepath.Join(directory, "setting.json"),
-		ToolDefinitionPaths: []string{manifest},
-		NativeRequestDraft:  &settings,
+		SettingPath:           filepath.Join(directory, "setting.json"),
+		ToolDefinitionPaths:   []string{manifest},
+		ExtensionRequestDraft: &settings,
 	})
 	if err != nil {
 		t.Fatalf("BuildCatalog: %v", err)
@@ -77,15 +77,15 @@ func TestBuildCatalogRequiresExactRequestDraftManifest(t *testing.T) {
 		TimeoutMS: 300_000, HeadlessAutoAcceptTimeoutMS: 600_000, MaxTimeoutMS: 1_800_000, ExtendMS: 300_000,
 		MaxDraftBytes: 32 * 1024, MaxDraftDepth: 8, MaxTitleChars: 200,
 	}
-	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), NativeRequestDraft: &settings})
+	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), ExtensionRequestDraft: &settings})
 	if err == nil || !strings.Contains(err.Error(), "missing from tool_definition_paths") {
 		t.Fatalf("missing request_draft manifest error = %v", err)
 	}
 	manifest := makeRequestDraftManifest(t, directory, true)
 	_, err = BuildCatalog(sessionfs.SessionConfig{
-		SettingPath:         filepath.Join(directory, "setting.json"),
-		ToolDefinitionPaths: []string{manifest},
-		NativeRequestDraft:  &settings,
+		SettingPath:           filepath.Join(directory, "setting.json"),
+		ToolDefinitionPaths:   []string{manifest},
+		ExtensionRequestDraft: &settings,
 	})
 	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") {
 		t.Fatalf("tampered request_draft schema error = %v", err)

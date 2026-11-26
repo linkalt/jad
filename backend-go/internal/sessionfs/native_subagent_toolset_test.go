@@ -13,10 +13,8 @@ import (
 // agent that names the toolset "extra/search".
 func toolsetSpec(agent map[string]any) layouttest.Spec {
 	return layouttest.Spec{
-		Native: map[string]any{
-			"request_draft": map[string]any{},
-			"subagent":      map[string]any{"agents": map[string]any{"finder": agent}},
-		},
+		Native:    map[string]any{"subagent": map[string]any{"agents": map[string]any{"finder": agent}}},
+		Extension: map[string]any{"request_draft": map[string]any{}},
 	}
 }
 
@@ -57,8 +55,8 @@ func TestSubagentToolsetIsLoadedApartFromTheSessionToolset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSessionSettings: %v", err)
 	}
-	if config.ExtensionReadImage != nil || config.NativeRequestDraft == nil {
-		t.Errorf("session tools: read_image %v request_draft %v, want request_draft only", config.ExtensionReadImage != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionReadImage != nil || config.ExtensionRequestDraft == nil {
+		t.Errorf("session tools: read_image %v request_draft %v, want request_draft only", config.ExtensionReadImage != nil, config.ExtensionRequestDraft != nil)
 	}
 	agent, ok := config.NativeSubagent.Agent("finder")
 	if !ok || agent.ToolsetKey() != "extra/search" {
@@ -68,8 +66,8 @@ func TestSubagentToolsetIsLoadedApartFromTheSessionToolset(t *testing.T) {
 	if !ok {
 		t.Fatalf("AgentToolsets = %v, want extra/search", config.AgentToolsets)
 	}
-	if derived.ExtensionReadImage == nil || derived.ExtensionSkill == nil || derived.NativeRequestDraft != nil {
-		t.Errorf("toolset tools: read_image %v skill %v request_draft %v, want read_image and skill only", derived.ExtensionReadImage != nil, derived.ExtensionSkill != nil, derived.NativeRequestDraft != nil)
+	if derived.ExtensionReadImage == nil || derived.ExtensionSkill == nil || derived.ExtensionRequestDraft != nil {
+		t.Errorf("toolset tools: read_image %v skill %v request_draft %v, want read_image and skill only", derived.ExtensionReadImage != nil, derived.ExtensionSkill != nil, derived.ExtensionRequestDraft != nil)
 	}
 	if derived.NativeSubagent != nil {
 		t.Error("the toolset's own subagent entry was kept; a toolset-based agent gets no subagent tool")

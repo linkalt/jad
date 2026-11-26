@@ -55,12 +55,12 @@ var agentConfigFields = map[string]agentConfigField{
 	// Tool surface.
 	"NativeExec": fieldToolSurface, "ExtensionReadImage": fieldToolSurface, "ExtensionLSP": fieldToolSurface,
 	"ExtensionWebSearch": fieldToolSurface, "NativeAsync": fieldToolSurface, "ExtensionTask": fieldToolSurface,
-	"ExtensionCodeContext": fieldToolSurface, "ExtensionRecords": fieldToolSurface, "NativeRequestDraft": fieldToolSurface,
+	"ExtensionCodeContext": fieldToolSurface, "ExtensionRecords": fieldToolSurface, "ExtensionRequestDraft": fieldToolSurface,
 	"ExtensionSkill": fieldToolSurface, "ExtensionDecideSystemone": fieldToolSurface,
 	// A toolset may not configure profile_message; a toolset child is given the owner's tool.
 	"NativeProfileMessage": fieldToolSurface,
 	"NativeToolSmith":      fieldToolSurface,
-	"NativeLoadTool":       fieldToolSurface, "NativeTurnSummary": fieldToolSurface, "MCPServers": fieldToolSurface,
+	"NativeLoadTool":       fieldToolSurface, "ExtensionTurnSummary": fieldToolSurface, "MCPServers": fieldToolSurface,
 	"ExtensionTranscripts": fieldToolSurface, "ExtensionProfileTranscript": fieldToolSurface,
 	"ExtensionProfileInfo": fieldToolSurface, "ExtensionProfileAction": fieldToolSurface, "ExtensionProfileEdit": fieldToolSurface,
 	"AgentToolsets": fieldToolSurface,

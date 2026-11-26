@@ -2,8 +2,8 @@
   "schema_version": 1,
   "tools": [
     {
-      "id": "native.turn_summary",
-      "source": "native",
+      "id": "extension.turn_summary",
+      "source": "extension",
       "name": "turn_summary",
       "description": "Return the latest completed turns (user message and final assistant summary), excluding incomplete turns. Defaults to {{default_turns}} turns (max {{max_turns}}). In a sub-agent: the latest finished runs of the same agent.",
       "inputSchema": {

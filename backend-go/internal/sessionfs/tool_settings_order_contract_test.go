@@ -53,9 +53,9 @@ var contractPeelOrder = []contractPeelStep{
 		wantErr:   "tools.extension.records.unknown_setting_key is not supported",
 	},
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "request_draft",
-		wantErr:   "tools.native.request_draft.unknown_setting_key is not supported",
+		wantErr:   "tools.extension.request_draft.unknown_setting_key is not supported",
 	},
 	{
 		namespace: "extension",
@@ -93,9 +93,9 @@ var contractPeelOrder = []contractPeelStep{
 		wantErr:   "tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy, lazy_load_max, lazy_summary_bytes, toolset",
 	},
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "turn_summary",
-		wantErr:   "tools.native.turn_summary.unknown_setting_key is not supported; supported keys are default_turns, max_output_bytes, max_turns",
+		wantErr:   "tools.extension.turn_summary.unknown_setting_key is not supported; supported keys are default_turns, max_output_bytes, max_turns",
 	},
 	{
 		namespace: "native",
@@ -121,14 +121,14 @@ func invalidPeelSections() (map[string]json.RawMessage, map[string]json.RawMessa
 func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.RawMessage) {
 	native := map[string]json.RawMessage{
 		"exec":            json.RawMessage(`{}`),
-		"request_draft":   json.RawMessage(`{}`),
 		"subagent":        json.RawMessage(`{"agents":{}}`),
 		"profile_message": json.RawMessage(`{}`),
 		"tool_smith":      json.RawMessage(`{}`),
 		"load_tool":       json.RawMessage(`{}`),
-		"turn_summary":    json.RawMessage(`{}`),
 	}
 	extension := map[string]json.RawMessage{
+		"request_draft":      json.RawMessage(`{}`),
+		"turn_summary":       json.RawMessage(`{}`),
 		"read_image":         json.RawMessage(`{}`),
 		"code_context":       json.RawMessage(`{}`),
 		"skill":              json.RawMessage(`{}`),
@@ -361,7 +361,7 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		{"ExtensionTask", config.ExtensionTask != nil},
 		{"ExtensionCodeContext", config.ExtensionCodeContext != nil},
 		{"ExtensionRecords", config.ExtensionRecords != nil},
-		{"NativeRequestDraft", config.NativeRequestDraft != nil},
+		{"ExtensionRequestDraft", config.ExtensionRequestDraft != nil},
 		{"ExtensionSkill", config.ExtensionSkill != nil},
 		{"ExtensionDecideSystemone", config.ExtensionDecideSystemone != nil},
 		{"NativeSubagent", config.NativeSubagent != nil},
@@ -370,7 +370,7 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		{"ExtensionTranscripts", config.ExtensionTranscripts != nil},
 		{"ExtensionProfileTranscript", config.ExtensionProfileTranscript != nil},
 		{"NativeLoadTool", config.NativeLoadTool != nil},
-		{"NativeTurnSummary", config.NativeTurnSummary != nil},
+		{"ExtensionTurnSummary", config.ExtensionTurnSummary != nil},
 	}
 	for _, check := range checks {
 		if check.set != wantNonNil {
@@ -449,7 +449,7 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			{"ExtensionTask", derivedAll.ExtensionTask != nil, true},
 			{"ExtensionCodeContext", derivedAll.ExtensionCodeContext != nil, true},
 			{"ExtensionRecords", derivedAll.ExtensionRecords != nil, true},
-			{"NativeRequestDraft", derivedAll.NativeRequestDraft != nil, true},
+			{"ExtensionRequestDraft", derivedAll.ExtensionRequestDraft != nil, true},
 			{"ExtensionSkill", derivedAll.ExtensionSkill != nil, true},
 			{"ExtensionDecideSystemone", derivedAll.ExtensionDecideSystemone != nil, true},
 			{"NativeSubagent", derivedAll.NativeSubagent != nil, false},
@@ -458,7 +458,7 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			{"ExtensionTranscripts", derivedAll.ExtensionTranscripts != nil, true},
 			{"ExtensionProfileTranscript", derivedAll.ExtensionProfileTranscript != nil, true},
 			{"NativeLoadTool", derivedAll.NativeLoadTool != nil, true},
-			{"NativeTurnSummary", derivedAll.NativeTurnSummary != nil, true},
+			{"ExtensionTurnSummary", derivedAll.ExtensionTurnSummary != nil, true},
 			{"NativeAsync", derivedAll.NativeAsync != nil, true},
 		} {
 			if check.set != check.want {

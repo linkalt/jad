@@ -174,7 +174,7 @@ func TestNativeToolSchemasAgreeWithTheLoader(t *testing.T) {
 				t.Fatal(err)
 			}
 			node := "native"
-			if slices.Contains([]string{"decide_systemone", "read_image", "code_context", "skill", "task", "records"}, tc.tool) {
+			if slices.Contains([]string{"decide_systemone", "read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}, tc.tool) {
 				node = "extension"
 			}
 			text := `{"` + node + `":{"` + tc.tool + `":` + tc.config + `}}`
@@ -221,7 +221,7 @@ func TestExecAndReadImageSchemaKeysMatchTheLoader(t *testing.T) {
 	if strings.Join(decideSystemoneKeys, ",") != strings.Join(wantDecideSystemone, ",") {
 		t.Errorf("decide_systemone schema keys\n  %v\nloader accepts\n  %v", decideSystemoneKeys, wantDecideSystemone)
 	}
-	for tool, want := range map[string][]string{"exec": nativeExecKeys, "load_tool": nativeLoadToolKeys, "turn_summary": nativeTurnSummaryKeys, "profile_message": nativeProfileMessageKeys, "tool_smith": nativeToolSmithKeys} {
+	for tool, want := range map[string][]string{"exec": nativeExecKeys, "load_tool": nativeLoadToolKeys, "profile_message": nativeProfileMessageKeys, "tool_smith": nativeToolSmithKeys} {
 		got := flattenSchemaKeys(native[tool].(map[string]any), defs)
 		sort.Strings(got)
 		want = append([]string(nil), want...)
@@ -232,7 +232,7 @@ func TestExecAndReadImageSchemaKeysMatchTheLoader(t *testing.T) {
 	}
 	// The transcript and transcripts keys are written in the extension block; the key lists
 	// are the ones the shared readers accept.
-	for tool, want := range map[string][]string{"transcripts": nativeTranscriptsKeys, "read_image": nativeReadImageKeys, "code_context": nativeCodeContextKeys, "skill": nativeSkillKeys} {
+	for tool, want := range map[string][]string{"transcripts": nativeTranscriptsKeys, "read_image": nativeReadImageKeys, "code_context": nativeCodeContextKeys, "skill": nativeSkillKeys, "turn_summary": nativeTurnSummaryKeys} {
 		got := flattenSchemaKeys(extensionBlock[tool].(map[string]any), defs)
 		sort.Strings(got)
 		want = append([]string(nil), want...)

@@ -262,14 +262,14 @@ func TestProfileToolsetPatternLoadsEveryMatchInCatalogOrder(t *testing.T) {
 		"a/two":   `{"extension":{"read_image":{"max_image_bytes":2000}}}`,
 		"a/one":   `{"extension":{"read_image":{"max_image_bytes":1000}}}`,
 		"a/three": globToolsetText,
-		"b/four":  `{"native":{"request_draft":{}}}`,
+		"b/four":  `{"extension":{"request_draft":{}}}`,
 	}
 	config, err := loadPatternSession(t, []string{"a/*"}, files, nil)
 	if err != nil {
 		t.Fatalf("LoadSessionSettings: %v", err)
 	}
-	if config.ExtensionReadImage == nil || config.ExtensionSkill == nil || config.NativeRequestDraft != nil {
-		t.Fatalf("read_image %v skill %v request_draft %v, want a/* only", config.ExtensionReadImage != nil, config.ExtensionSkill != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionReadImage == nil || config.ExtensionSkill == nil || config.ExtensionRequestDraft != nil {
+		t.Fatalf("read_image %v skill %v request_draft %v, want a/* only", config.ExtensionReadImage != nil, config.ExtensionSkill != nil, config.ExtensionRequestDraft != nil)
 	}
 	// Catalog order: a/one, a/three, a/two, so a/one's read_image wins.
 	want := "extension tool read_image is in toolsets a/one and a/two; using the one from a/one"
@@ -296,21 +296,21 @@ func TestProfileToolsetPatternKeepsAFileOnceAtItsFirstPosition(t *testing.T) {
 }
 
 func TestProfileToolsetPatternScopes(t *testing.T) {
-	global := map[string]string{"a/one": grepToolsetText, "a/two": `{"native":{"request_draft":{}}}`, "a/three": `{"extension":{"read_image":{"max_image_bytes":5}}}`}
+	global := map[string]string{"a/one": grepToolsetText, "a/two": `{"extension":{"request_draft":{}}}`, "a/three": `{"extension":{"read_image":{"max_image_bytes":5}}}`}
 	workspace := map[string]string{"a/one": globToolsetText}
 	config, err := loadPatternSession(t, []string{"workspace:a/*"}, global, workspace)
 	if err != nil {
 		t.Fatalf("workspace:a/*: %v", err)
 	}
-	if config.ExtensionSkill == nil || config.ExtensionReadImage != nil || config.NativeRequestDraft != nil {
-		t.Fatalf("workspace:a/*: skill %v read_image %v request_draft %v, want the workspace a/one only", config.ExtensionSkill != nil, config.ExtensionReadImage != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionSkill == nil || config.ExtensionReadImage != nil || config.ExtensionRequestDraft != nil {
+		t.Fatalf("workspace:a/*: skill %v read_image %v request_draft %v, want the workspace a/one only", config.ExtensionSkill != nil, config.ExtensionReadImage != nil, config.ExtensionRequestDraft != nil)
 	}
 	config, err = loadPatternSession(t, []string{"global:a/*"}, global, workspace)
 	if err != nil {
 		t.Fatalf("global:a/*: %v", err)
 	}
-	if config.ExtensionSkill != nil || config.ExtensionReadImage == nil || config.NativeRequestDraft == nil {
-		t.Fatalf("global:a/*: skill %v read_image %v request_draft %v, want the global a/one and a/two", config.ExtensionSkill != nil, config.ExtensionReadImage != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionSkill != nil || config.ExtensionReadImage == nil || config.ExtensionRequestDraft == nil {
+		t.Fatalf("global:a/*: skill %v read_image %v request_draft %v, want the global a/one and a/two", config.ExtensionSkill != nil, config.ExtensionReadImage != nil, config.ExtensionRequestDraft != nil)
 	}
 	// A scoped pattern names its matches with its scope.
 	if want := "extension tool read_image is in toolsets global:a/one and global:a/three; using the one from global:a/one"; !slices.Contains(config.Warnings, want) {

@@ -92,10 +92,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeExtensionRecordsSettings(in.setting, in.settingPath, in.workingDir, in.toolStorageDir)
 		},
 	),
-	toolSection("native", "request_draft",
-		func(c *SessionConfig) **NativeRequestDraftSettings { return &c.NativeRequestDraft },
+	toolSection("extension", "request_draft",
+		func(c *SessionConfig) **NativeRequestDraftSettings { return &c.ExtensionRequestDraft },
 		func(in toolSettingsInput) (*NativeRequestDraftSettings, error) {
-			return normalizeNativeRequestDraftSettings(in.setting, in.settingPath)
+			return normalizeExtensionRequestDraftSettings(in.setting, in.settingPath)
 		},
 	),
 	toolSection("extension", "skill",
@@ -164,10 +164,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeLoadToolSettings(in.setting, in.settingPath)
 		},
 	),
-	toolSection("native", "turn_summary",
-		func(c *SessionConfig) **NativeTurnSummarySettings { return &c.NativeTurnSummary },
+	toolSection("extension", "turn_summary",
+		func(c *SessionConfig) **NativeTurnSummarySettings { return &c.ExtensionTurnSummary },
 		func(in toolSettingsInput) (*NativeTurnSummarySettings, error) {
-			return normalizeNativeTurnSummarySettings(in.setting, in.settingPath)
+			return normalizeExtensionTurnSummarySettings(in.setting, in.settingPath)
 		},
 	),
 }

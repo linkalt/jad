@@ -226,7 +226,7 @@ func TestBuildCatalogSubstitutesTheEffectiveSettingsIntoDescriptions(t *testing.
 	config.NativeLoadTool.LoadMax = 7
 	config.ExtensionWebSearch.MaxResults = 9
 	config.ExtensionProfileInfo.ResponseMaxBytes = 4096
-	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
+	config.ExtensionRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
 	config.NativeExec.DefaultLang = "python"
 	config.NativeExec.Child.TimeoutMs = 5000
 	async := asyncmgr.DefaultConfig()
@@ -263,7 +263,7 @@ func TestBuildCatalogSubstitutesDefaultsWhenASettingIsUnset(t *testing.T) {
 	config.NativeLoadTool.LoadMax = 0
 	config.ExtensionWebSearch.MaxResults = 0
 	config.ExtensionProfileInfo.ResponseMaxBytes = 0
-	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 0
+	config.ExtensionRequestDraft.HeadlessAutoAcceptTimeoutMS = 0
 	config.NativeExec.DefaultLang = ""
 	config.NativeExec.Child.TimeoutMs = 0
 	config.NativeAsync = &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()}

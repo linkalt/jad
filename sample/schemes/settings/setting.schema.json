@@ -1404,7 +1404,7 @@
               "properties": {
                 "lazy": {
                   "type": "array",
-                  "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs them in one call with items (a list of {run, argument}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (lsp, decide_systemone, web_search, transcripts, profile_transcript, profile_info, profile_action, profile_edit, read_image, code_context, skill, task, records) can be lazy: the names transcripts and profile_transcript mean the extension form (tools.extension.transcripts, tools.extension.profile_transcript), since the native tools of those names are never lazy; the retired transcript tool is refused (use profile_transcript); every other native tool (subagent, exec, async, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
+                  "description": "The tools from the profile's own toolsets that the model sees by name and one-line summary only, through load_tool (use toolset instead to load extension and MCP toolsets directly for load_tool without adding them to the profile's toolset): it lists them, describes them (full description and inputSchema), runs them in one call with items (a list of {run, argument}). A lazy tool is never in the tools array, and a call that names it directly is refused with lazy_tool_not_loaded and a pointer to load_tool. Only MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (lsp, decide_systemone, web_search, transcripts, profile_transcript, profile_info, profile_action, profile_edit, read_image, code_context, skill, task, records, request_draft, turn_summary) can be lazy: the names transcripts and profile_transcript mean the extension form (tools.extension.transcripts, tools.extension.profile_transcript), since the native tools of those names are never lazy; the retired transcript tool is refused (use profile_transcript); every other native tool (subagent, exec, async, load_tool and the others) is always in the tools array and is refused as a lazy entry at load, with an error naming the entry; load_tool cannot be lazy either. A lazy entry counts as allowed, so it need not be repeated in the profile's tools.allow (a whole-server entry \"mcp:<server>:*\" only while allow names nothing of that server: otherwise allow decides which of its tools are shown, and the wildcard makes them lazy), and while the list is non-empty load_tool counts as allowed too; the profile's tools.deny still wins, and a lazy entry that deny covers, or a deny that names load_tool, is a configuration error for every profile that uses this toolset. A sub-agent, a nested subagent or profile_message child gets its owner's lazy tools gated with the same set. The list is the owner's: a toolset used by an agent (tools.native.subagent agents[].toolset) must not give load_tool a lazy list. A profile's own toolset (profile:) cannot set it.",
                   "items": {
                     "type": "string",
                     "pattern": "^(lsp|web_search|decide_systemone|transcripts|profile_transcript|profile_info|profile_action|profile_edit|mcp:[A-Za-z0-9_-]+:\\S+)$"
@@ -1435,30 +1435,6 @@
                   "default": 16,
                   "description": "Most lazy tools one load_tool name call may describe, and most items one load_tool items call may list; a longer match or batch is refused and nothing is described or run. A filter call lists without definitions and is not capped. A profile's own toolset (profile:) may tune it."
                 }
-              },
-              "additionalProperties": false
-            },
-            "turn_summary": {
-              "type": "object",
-              "description": "Go backend only. Shows the latest completed turns, each a user message and its final assistant summary, oldest first; a turn without a final assistant summary is left out. A profile reads its messages backup; a subagent reads the latest finished runs of the same subagent profile. Needs turn_summary in tool_definition_paths.",
-              "properties": {
-                "default_turns": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 3, "description": "Turns a call without turns returns. When omitted it is 3, or max_turns when that is lower; a value above max_turns is refused."},
-                "max_turns": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 20, "description": "Most turns one call returns; a larger request is clamped to it."},
-                "max_output_bytes": {"type": "integer", "minimum": 1024, "maximum": 10485760, "default": 65536, "description": "Most bytes of text one call returns; the newest turns are kept and longer text is cut."}
-              },
-              "additionalProperties": false
-            },
-            "request_draft": {
-              "type": "object",
-              "description": "User response timeout and draft-size policy for request_draft.",
-              "properties": {
-                "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 1800000, "default": 300000},
-                "headless_auto_accept_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 1800000, "default": 600000},
-                "max_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 1800000, "default": 1800000},
-                "extend_ms": {"type": "integer", "minimum": 1000, "maximum": 1800000, "default": 300000},
-                "max_draft_bytes": {"type": "integer", "minimum": 1024, "maximum": 1048576, "default": 32768},
-                "max_draft_depth": {"type": "integer", "minimum": 1, "maximum": 32, "default": 8},
-                "max_title_chars": {"type": "integer", "minimum": 8, "maximum": 1000, "default": 200}
               },
               "additionalProperties": false
             },
@@ -1590,7 +1566,7 @@
         },
         "extension": {
           "type": "object",
-          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, read_image, code_context, skill, task, records, transcripts, profile_transcript, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
+          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, read_image, code_context, skill, task, records, request_draft, turn_summary, transcripts, profile_transcript, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
           "properties": {
             "lsp": {
               "type": "object",
@@ -1888,6 +1864,30 @@
                     "pattern": "^[a-z][a-z0-9_-]{0,63}$"
                   }
                 }
+              },
+              "additionalProperties": false
+            },
+            "turn_summary": {
+              "type": "object",
+              "description": "Go backend only. Shows the latest completed turns, each a user message and its final assistant summary, oldest first; a turn without a final assistant summary is left out. A profile reads its messages backup; a subagent reads the latest finished runs of the same subagent profile. Needs turn_summary in tool_definition_paths.",
+              "properties": {
+                "default_turns": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 3, "description": "Turns a call without turns returns. When omitted it is 3, or max_turns when that is lower; a value above max_turns is refused."},
+                "max_turns": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 20, "description": "Most turns one call returns; a larger request is clamped to it."},
+                "max_output_bytes": {"type": "integer", "minimum": 1024, "maximum": 10485760, "default": 65536, "description": "Most bytes of text one call returns; the newest turns are kept and longer text is cut."}
+              },
+              "additionalProperties": false
+            },
+            "request_draft": {
+              "type": "object",
+              "description": "User response timeout and draft-size policy for request_draft.",
+              "properties": {
+                "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 1800000, "default": 300000},
+                "headless_auto_accept_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 1800000, "default": 600000},
+                "max_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 1800000, "default": 1800000},
+                "extend_ms": {"type": "integer", "minimum": 1000, "maximum": 1800000, "default": 300000},
+                "max_draft_bytes": {"type": "integer", "minimum": 1024, "maximum": 1048576, "default": 32768},
+                "max_draft_depth": {"type": "integer", "minimum": 1, "maximum": 32, "default": 8},
+                "max_title_chars": {"type": "integer", "minimum": 8, "maximum": 1000, "default": 200}
               },
               "additionalProperties": false
             },

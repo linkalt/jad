@@ -240,14 +240,14 @@ type SessionConfig struct {
 	ExtensionTask            *NativeTaskSettings
 	ExtensionCodeContext     *NativeCodeContextSettings
 	ExtensionRecords         *NativeRecordsSettings
-	NativeRequestDraft       *NativeRequestDraftSettings
+	ExtensionRequestDraft    *NativeRequestDraftSettings
 	ExtensionSkill           *NativeSkillSettings
 	ExtensionDecideSystemone *ExtensionDecideSystemoneSettings
 	NativeSubagent           *NativeSubagentSettings
 	NativeProfileMessage     *NativeProfileMessageSettings
 	NativeToolSmith          *NativeToolSmithSettings
 	NativeLoadTool           *NativeLoadToolSettings
-	NativeTurnSummary        *NativeTurnSummarySettings
+	ExtensionTurnSummary     *NativeTurnSummarySettings
 	// ExtensionTranscripts is tools.extension.transcripts: the transcript listing tool, which can
 	// be lazy through load_tool.
 	ExtensionTranscripts *NativeTranscriptsSettings

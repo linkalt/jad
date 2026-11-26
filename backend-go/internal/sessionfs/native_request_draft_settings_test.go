@@ -9,8 +9,8 @@ import (
 )
 
 func TestNormalizeNativeRequestDraftSettingsDefaultsAndOverrides(t *testing.T) {
-	defaults, err := normalizeNativeRequestDraftSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"request_draft":{}}}`),
+	defaults, err := normalizeExtensionRequestDraftSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"request_draft":{}}}`),
 	}, "/session/setting.json")
 	if err != nil {
 		t.Fatal(err)
@@ -19,8 +19,8 @@ func TestNormalizeNativeRequestDraftSettingsDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("request_draft defaults = %+v", defaults)
 	}
 
-	settings, err := normalizeNativeRequestDraftSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"request_draft":{"timeout_ms":1000,"headless_auto_accept_timeout_ms":2000,"max_timeout_ms":3000,"extend_ms":1000,"max_draft_bytes":2048,"max_draft_depth":4,"max_title_chars":16}}}`),
+	settings, err := normalizeExtensionRequestDraftSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"request_draft":{"timeout_ms":1000,"headless_auto_accept_timeout_ms":2000,"max_timeout_ms":3000,"extend_ms":1000,"max_draft_bytes":2048,"max_draft_depth":4,"max_title_chars":16}}}`),
 	}, "/session/setting.json")
 	if err != nil {
 		t.Fatal(err)
@@ -41,24 +41,24 @@ func TestNormalizeNativeRequestDraftSettingsRejectsInvalidSettings(t *testing.T)
 		`{"max_title_chars":7}`,
 		`{"timeout_ms":1.5}`,
 	} {
-		_, err := normalizeNativeRequestDraftSettings(map[string]json.RawMessage{
-			"tools": json.RawMessage(`{"native":{"request_draft":` + raw + `}}`),
+		_, err := normalizeExtensionRequestDraftSettings(map[string]json.RawMessage{
+			"tools": json.RawMessage(`{"extension":{"request_draft":` + raw + `}}`),
 		}, "/session/setting.json")
-		if err == nil || !strings.Contains(err.Error(), "tools.native.request_draft") {
+		if err == nil || !strings.Contains(err.Error(), "tools.extension.request_draft") {
 			t.Errorf("invalid request_draft settings %s error = %v", raw, err)
 		}
 	}
 }
 
 func TestLoadSessionConfigNormalizesNativeRequestDraftSettings(t *testing.T) {
-	config, err := loadLayoutConfig(t, layouttest.Spec{Native: map[string]any{"request_draft": map[string]any{
+	config, err := loadLayoutConfig(t, layouttest.Spec{Extension: map[string]any{"request_draft": map[string]any{
 		"timeout_ms": 1_000, "headless_auto_accept_timeout_ms": 2_000, "max_timeout_ms": 3_000,
 		"extend_ms": 1_000, "max_draft_bytes": 2_048, "max_draft_depth": 4, "max_title_chars": 16,
 	}}})
 	if err != nil {
 		t.Fatalf("LoadSessionConfig() error = %v", err)
 	}
-	settings := config.NativeRequestDraft
+	settings := config.ExtensionRequestDraft
 	if settings == nil || settings.TimeoutMS != 1_000 || settings.HeadlessAutoAcceptTimeoutMS != 2_000 || settings.MaxTimeoutMS != 3_000 || settings.ExtendMS != 1_000 || settings.MaxDraftBytes != 2_048 || settings.MaxDraftDepth != 4 || settings.MaxTitleChars != 16 {
 		t.Fatalf("LoadSessionConfig request_draft settings = %+v", settings)
 	}

@@ -31,12 +31,12 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("native", "profile_message"),
 		sampleManifestPath("extension", "read_image"),
 		sampleManifestPath("extension", "records"),
-		sampleManifestPath("native", "request_draft"),
+		sampleManifestPath("extension", "request_draft"),
 		sampleManifestPath("extension", "skill"),
 		sampleManifestPath("native", "subagent"),
 		sampleManifestPath("extension", "task"),
 		sampleManifestPath("native", "tool_smith"),
-		sampleManifestPath("native", "turn_summary"),
+		sampleManifestPath("extension", "turn_summary"),
 		sampleManifestPath("extension", "decide_systemone"),
 		sampleManifestPath("extension", "lsp"),
 		sampleManifestPath("extension", "web_search"),
@@ -70,7 +70,7 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		ExtensionTask:              &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
 		ExtensionCodeContext:       &sessionfs.NativeCodeContextSettings{StorageDir: filepath.Join(storageRoot, "code_context")},
 		ExtensionRecords:           &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(storageRoot, "records")},
-		NativeRequestDraft:         &sessionfs.NativeRequestDraftSettings{},
+		ExtensionRequestDraft:      &sessionfs.NativeRequestDraftSettings{},
 		ExtensionSkill:             &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		NativeToolSmith:            &sessionfs.NativeToolSmithSettings{},
 		ExtensionDecideSystemone:   &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
@@ -83,7 +83,7 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		NativeProfileMessage:       &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		NativeSubagent:             &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
 		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{LoadMax: 16},
-		NativeTurnSummary:          &sessionfs.NativeTurnSummarySettings{DefaultTurns: 3, MaxTurns: 20, MaxOutputBytes: 65536},
+		ExtensionTurnSummary:       &sessionfs.NativeTurnSummarySettings{DefaultTurns: 3, MaxTurns: 20, MaxOutputBytes: 65536},
 	}
 }
 
@@ -127,7 +127,7 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	}
 	const (
 		wantResponseHash = "91f7d1f9f8c45d1bb5f778445d31126f7435d8afa8ec2a50787ac71e63c73878"
-		wantRouteHash    = "92680374656657bf7d12bf089884b0acf058ca46787274a41e62214aaa28284d"
+		wantRouteHash    = "6376d1650990b16505804c407132bc3513efe7d5876ae0e5da716a6ec46c4f9a"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -154,7 +154,7 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	}
 	const (
 		wantResponseHash = "59c2437c23299be91ee214d68b61329f419234aa82a65746a9a42f14234dc75f"
-		wantRouteHash    = "07e590c3fb7309746b98ee618cc1037e69fd39fad498136978439036819fe5e0"
+		wantRouteHash    = "e09e32d7a883eb28576d809ec00f26d00b414697ea47808cab66929cf7a6d7ff"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -179,10 +179,10 @@ func shownDefinitionText(definition tools.Definition) string {
 func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfigPaths(t *testing.T) {
 	config := fullContractConfig(t)
 	config.NativeLoadTool.LoadMax = 7
-	config.NativeTurnSummary.DefaultTurns, config.NativeTurnSummary.MaxTurns = 2, 9
+	config.ExtensionTurnSummary.DefaultTurns, config.ExtensionTurnSummary.MaxTurns = 2, 9
 	config.ExtensionWebSearch.MaxResults = 9
 	config.ExtensionProfileInfo.ResponseMaxBytes = 4096
-	config.NativeRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
+	config.ExtensionRequestDraft.HeadlessAutoAcceptTimeoutMS = 1234
 	config.NativeExec.DefaultLang = "python"
 	config.NativeExec.Child.TimeoutMs = 5000
 	async := asyncmgr.DefaultConfig()
