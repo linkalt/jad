@@ -6486,3 +6486,13 @@ Source: Google's Interactions OpenAPI document (`https://aistudio.google.com/api
 - **Migration.** A configured `extension.profile_info` manifest must equal `sample/tools/extension/profile_info.json`. Replacing live copies and restarting the backend is the operator's step; none was touched.
 - **Not touched.** `messages.jsonl` framing and writer, the remote peer API `/api/remote/v1/profile`, other tools, configuration keys.
 - **Gaps.** None. The self call of a cross-session run (found in Step 2) is closed by `RunInfo.SessionRef`.
+
+## Seven native tools move to extension (T-091, Go, 2026-11-26)
+
+- **Move.** `code_context`, `records`, `request_draft`, `skill`, `task`, `read_image` and `turn_summary` are `tools.extension.<name>` with `sample/tools/extension/<name>.json`, ids `extension.<name>`. `earlyTools` order is kept; `ResponseTools` hashes are unchanged, only route hashes changed.
+- **T-022 pattern reused.** `movedNativeTools` refuses `tools.native.<name>` loudly with where to move it; the `memory` hint points to `tools.extension.records`, the retired process-task path message to `tools.extension.task.storage_dir`; `profile_write_targets` labels and `extensionPolicyPathTools` rebasing (lsp, read_image, code_context) follow.
+- **Compatibility.** Pre-P3 task behaviour is kept under `extension.task`; unmigrated `native.task`/`native.records` manifests fail loudly. `load_tool.lazy` schema pattern now names the seven tools.
+- **Tool design rules.** Descriptions are agent-only (`read_image.json` aligned with Go); unknown JSON parameters are ignored, verified including lazy runs.
+- **Frozen fixtures.** `layout-settings.cases.json`, `native-task-definition.json` and runner goldens were not edited; Go delta assertions cover the change.
+- **Migration.** Live `~/.jad` / `.jad` configs naming `tools.native.<name>` or `native/<name>.json` manifests must be migrated manually before restart; hook consumers matching `tool_id` see `extension.<name>`. No live file was touched.
+- **Gaps.** None.

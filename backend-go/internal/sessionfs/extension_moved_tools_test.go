@@ -99,6 +99,13 @@ func TestMovedToolsNamesStayValidAndCanBeLazy(t *testing.T) {
 			t.Errorf("checkLazyEntry(%q) = %v", name, got)
 		}
 	}
+	toolsSchema := compileSchema(t, "settings/setting.schema.json#/properties/tools")
+	if !schemaAccepts(t, toolsSchema, `{"native":{"load_tool":{"lazy":["read_image","code_context","skill","task","records","request_draft","turn_summary"]}}}`) {
+		t.Error("setting schema refuses a moved tool in load_tool.lazy")
+	}
+	if schemaAccepts(t, toolsSchema, `{"native":{"load_tool":{"lazy":["exec"]}}}`) {
+		t.Error("setting schema accepts a native tool in load_tool.lazy")
+	}
 }
 
 // An own toolset tunes them under set.extension and omits them under omit.extension; set.native

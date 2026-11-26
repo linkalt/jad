@@ -372,6 +372,27 @@ to preserve an existing omission; moving settings must not silently grant a tool
 can tune request timeout, diagnostics wait, max results and max file bytes, but cannot change
 servers, paths or idle shutdown.
 
+### 4.6.2 Seven tools moved to extension (T-091)
+
+`code_context`, `records`, `request_draft`, `skill`, `task`, `read_image` and `turn_summary`
+are extension tools: settings live in `tools.extension.<name>` (same keys as before) and the
+manifests in `sample/tools/extension/<name>.json` (id `extension.<name>`, source `extension`).
+Remaining native tools: `async`, `exec`, `load_tool`, `profile_message`, `subagent`, `tool_smith`.
+
+- **Manual migration:** move live `~/.jad` and `.jad` settings, shared toolsets and manifest
+  paths (`native/<name>.json` to `extension/<name>.json`) before restarting the backend.
+  `tools.native.<name>` is refused loudly (`movedNativeTools`), never ignored; nothing is
+  rewritten. A native `task` or `records` manifest that was not migrated fails loading.
+- **Own toolsets:** `set.native.<name>` becomes `set.extension.<name>`, `omit.native` entries
+  become `omit.extension` entries.
+- **Lazy use:** the names stay valid in `tools.native.load_tool.lazy` and `load_tool.toolset`;
+  the eager exposure order is unchanged.
+- **Identity:** the invocation name, `tools.allow`/`tools.deny` and hook match names stay
+  `<name>`; the catalog and hook payload `tool_id` changes from `native.<name>` to
+  `extension.<name>`.
+- **Path rules:** `read_image` and `code_context` path rules rebase with `lsp` under the
+  extension section.
+
 ### 4.7 Self-access and self-edit
 
 T-021 replaces the native `profile` tool with three independent extension sections and IDs:
@@ -1583,7 +1604,7 @@ global list.
 
 Both `global.json` and `workspace.json` accept literal paths and host-native Go
 `filepath.Glob` patterns in `libraries.tool_definition_paths`. For example, with
-`G/definitions/native/async.json` and `G/definitions/native/skill.json` present:
+`G/definitions/native/async.json` and `G/definitions/extension/skill.json` present:
 
 ```json
 {"libraries":{"tool_definition_paths":["definitions/native/*.json"]}}
