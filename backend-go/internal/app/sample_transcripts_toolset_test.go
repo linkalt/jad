@@ -61,10 +61,21 @@ func sampleToolsetFixture(t *testing.T, toolsets []string, allow bool, script fu
 			filepath.Join(sampleRoot(t, "tools", "extension"), "*.json"),
 		}},
 	})))
-	for _, name := range []string{"full", "readonly", "transcripts"} {
+	for _, name := range []string{"full", "readonly"} {
 		toolset := readSampleJSON(t, "jad", "tools", "coding", name+".json")
 		delete(toolset, "mcp")
 		f.overwrite(t, "tools/coding/"+name+".json", string(mustJSONBytes(t, toolset)))
+	}
+	// The opt-in carriers and their payloads are installed as shipped (they hold no MCP server).
+	for _, rel := range []string{"coding/transcripts", "coding/profiles", "lazy/transcripts", "lazy/profiles"} {
+		data, err := os.ReadFile(sampleRoot(t, "jad", "tools", filepath.FromSlash(rel)+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(f.path("tools/"+rel+".json")), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.overwrite(t, "tools/"+rel+".json", string(data))
 	}
 	// The sample toolset reads its sub-agents from the session's .jad/subagents.
 	if err := os.MkdirAll(filepath.Join(f.cwd, ".jad", "subagents", "x"), 0o755); err != nil {
@@ -250,6 +261,11 @@ func TestOptInTranscriptsToolsetKeepsTheSchemasOutOfTheRequestAndListsThemThroug
 	}
 	if lazy, found := tools["load_tool"]; !found || lazy {
 		t.Errorf("tools route row load_tool: found=%v lazy=%v, want an eager row", found, lazy)
+	}
+	for _, other := range []string{"profile_info", "profile_action", "profile_edit"} {
+		if _, found := tools[other]; found {
+			t.Errorf("tools route row %s is present, but only the transcripts payload is opted in", other)
+		}
 	}
 }
 

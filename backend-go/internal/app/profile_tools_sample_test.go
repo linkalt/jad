@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -26,12 +25,6 @@ func TestOptInProfilesSampleKeepsSchemasLazyAndReachable(t *testing.T) {
 				}
 				return `{"type":"function_call","call_id":"c1","name":"load_tool","arguments":"{}"}`
 			})
-			// Install the exact sample bytes, not a parallel map of the intended settings.
-			data, err := os.ReadFile(sampleRoot(t, "jad", "tools", "coding", "profiles.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.overwrite(t, "tools/coding/profiles.json", string(data))
 			if status, body := f.postRun("hi"); status != 200 || !strings.Contains(body, "event: completed") {
 				t.Fatalf("run status %d: %s", status, body)
 			}
@@ -94,6 +87,11 @@ func TestOptInProfilesSampleKeepsSchemasLazyAndReachable(t *testing.T) {
 			}
 			if lazy, found := rows["load_tool"]; !found || lazy {
 				t.Errorf("catalog row load_tool: found=%v lazy=%v, want eager", found, lazy)
+			}
+			for _, other := range []string{"profile_transcript", "profile_list"} {
+				if _, found := rows[other]; found {
+					t.Errorf("catalog row %s is present, but only the profiles payload is opted in", other)
+				}
 			}
 		})
 	}

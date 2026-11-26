@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "description": "Payload of the opt-in add-on coding/profiles: profile_info, profile_action and profile_edit. Extension tools only; load_tool lists them and loads them on demand, so they never reach the model's tools array. Do not list it in a profile: coding/profiles names it in its load_tool toolset. Needs extension/profile_info.json, extension/profile_action.json and extension/profile_edit.json in tool_definition_paths.",
+  "extension": {
+    "profile_info": {},
+    "profile_action": {},
+    "profile_edit": {}
+  }
+}

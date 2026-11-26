@@ -1,16 +1,11 @@
 {
   "schema_version": 1,
-  "description": "Opt-in add-on: the profile_transcript and profile_list reads, listed by load_tool and never in the model's tools array. List it after a toolset, for example \"toolset\": [\"coding/full\", \"coding/transcripts\"]. Needs extension/profile_transcript.json and extension/profile_list.json in tool_definition_paths.",
+  "description": "Opt-in add-on: the profile_transcript and profile_list reads, listed by load_tool and never in the model's tools array. List it after a toolset, for example \"toolset\": [\"coding/full\", \"coding/transcripts\"]. It enables load_tool with the payload toolset lazy/transcripts (extension tools only). Needs extension/profile_transcript.json and extension/profile_list.json in tool_definition_paths.",
   "native": {
     "load_tool": {
-      "lazy": [
-        "profile_transcript",
-        "profile_list"
+      "toolset": [
+        "lazy/transcripts"
       ]
     }
-  },
-  "extension": {
-    "profile_transcript": {},
-    "profile_list": {}
   }
 }

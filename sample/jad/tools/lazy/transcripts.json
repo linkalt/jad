@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "description": "Payload of the opt-in add-on coding/transcripts: the profile_transcript and profile_list reads. Extension tools only; load_tool lists them and loads them on demand, so they never reach the model's tools array. Do not list it in a profile: coding/transcripts names it in its load_tool toolset. Needs extension/profile_transcript.json and extension/profile_list.json in tool_definition_paths.",
+  "extension": {
+    "profile_transcript": {},
+    "profile_list": {}
+  }
+}
