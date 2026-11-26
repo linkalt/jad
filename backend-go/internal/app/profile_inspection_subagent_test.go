@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/tools/native"
 	"jad/backend-go/internal/webui"
@@ -108,7 +109,7 @@ func TestInspectSubagentShowsTheRunItself(t *testing.T) {
 	config := boundConfig(t, f.m, ownerA, "")
 	agent, _ := config.NativeSubagent.Agent("explore")
 	before := inspectTree(t, filepath.Dir(storage))
-	want := native.SubagentInspection{Workspace: "a", Session: "s1", Profile: "dev/base", ID: inspectRunID, Detail: &native.SubagentDetail{
+	want := native.SubagentInspection{Workspace: "a", Session: "s1", Profile: "explore", ID: inspectRunID, Detail: &native.SubagentDetail{
 		CWD:           "/tree",
 		CallerProfile: "dev/base",
 		StateDir:      dir,
@@ -151,7 +152,7 @@ func TestInspectSubagentFindsACrossProfileRunItself(t *testing.T) {
 	if err != nil || got.Detail == nil {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	if got.Profile != "review/reviewer" || got.Detail.CallerProfile != "dev/base" || got.Detail.StateDir != dir || got.Detail.CWD != "/tree/wt" {
+	if got.Profile != "explore" || got.Detail.CallerProfile != "dev/base" || got.Detail.StateDir != dir || got.Detail.CWD != "/tree/wt" {
 		t.Errorf("inspection = %+v %+v", got, got.Detail)
 	}
 	// Without a run info the run is looked up on the caller's own profile, which does not hold it.
@@ -175,11 +176,11 @@ func TestInspectSubagentOfTheCallersOwnProfile(t *testing.T) {
 	f.run(t, storage, "sub_00000002", ownerB, "notes", "")
 	f.run(t, storage, "sub_00000003", ownerA, "gone", "")
 	cases := []struct {
-		id, caller, cwd, path, kind, content string
+		id, agent, caller, cwd, path, kind, content string
 	}{
-		{"sub_00000001", "dev/base", config.WorkingDir, reader.SourcePath, "json", "{\n  \"description\": \"Reads\"\n}\n"},
-		{"sub_00000002", "b/s1/dev/base", config.WorkingDir, notes.SourcePath, "markdown", "Notes ```inline``` agent\n"},
-		{"sub_00000003", "dev/base", config.WorkingDir, "", "", ""},
+		{"sub_00000001", "reader", "dev/base", config.WorkingDir, reader.SourcePath, "json", "{\n  \"description\": \"Reads\"\n}\n"},
+		{"sub_00000002", "notes", "dev/base", config.WorkingDir, notes.SourcePath, "markdown", "Notes ```inline``` agent\n"},
+		{"sub_00000003", "gone", "dev/base", config.WorkingDir, "", "", ""},
 	}
 	for _, c := range cases {
 		got, err := f.inspect(tools.ExecutionContext{SessionKey: ownerA}, "", c.id, &inspectionGuard{}, false)
@@ -187,7 +188,7 @@ func TestInspectSubagentOfTheCallersOwnProfile(t *testing.T) {
 			t.Fatalf("%s: %+v, %v", c.id, got, err)
 		}
 		d := got.Detail
-		if got.ID != c.id || got.Profile != "dev/base" || d.CallerProfile != c.caller || d.CWD != c.cwd || d.ConfigPath != c.path || d.ConfigKind != c.kind || string(d.Config) != c.content {
+		if got.ID != c.id || got.Profile != c.agent || d.CallerProfile != c.caller || d.CWD != c.cwd || d.ConfigPath != c.path || d.ConfigKind != c.kind || string(d.Config) != c.content {
 			t.Errorf("%s: %+v %+v", c.id, got, d)
 		}
 		if d.CurrentUsage != nil || d.TotalUsage != nil || d.HistoryPartial || d.MessagesBackup != "" {
@@ -206,14 +207,14 @@ func TestInspectSubagentOfAnotherProfile(t *testing.T) {
 	f.run(t, storage, inspectOtherRunID, ownerB, "explore", inspectTranscript)
 	for _, address := range []string{"local:b/s1/dev/base", "b/s1/dev/base"} {
 		started, err := f.inspect(tools.ExecutionContext{SessionKey: ownerA}, address, inspectRunID, &inspectionGuard{}, false)
-		if err != nil || started.Detail == nil || started.Workspace != "b" || started.Detail.CallerProfile != "a/s1/dev/base" {
+		if err != nil || started.Detail == nil || started.Workspace != "b" || started.Detail.CallerProfile != "dev/base" || started.Profile != "explore" {
 			t.Fatalf("%s: a run the caller started: %+v, %v", address, started, err)
 		}
 		restricted, err := f.inspect(tools.ExecutionContext{SessionKey: ownerA}, address, inspectOtherRunID, &inspectionGuard{}, true)
 		if err != nil || restricted.Detail != nil || restricted.ContextTokens == nil || *restricted.ContextTokens != 250 {
 			t.Fatalf("%s: another's run: %+v, %v", address, restricted, err)
 		}
-		if restricted.ID != inspectOtherRunID || restricted.Workspace != "b" || restricted.Session != "s1" || restricted.Profile != "dev/base" {
+		if restricted.ID != inspectOtherRunID || restricted.Workspace != "b" || restricted.Session != "s1" || restricted.Profile != "explore" {
 			t.Errorf("%s: identity = %+v", address, restricted)
 		}
 	}
@@ -309,5 +310,48 @@ func TestInspectProfileServesASubagentCaller(t *testing.T) {
 	}
 	if got, err := inspect(m, ownerA, "local:b/s1/dev/base", &inspectionGuard{}); err != nil || got.Detail != nil {
 		t.Errorf("another profile: %+v, %v", got, err)
+	}
+}
+
+// A folder agent is named by its folder, as the run file records it; a run file with no agent
+// names it only to the run itself, from its own run info.
+func TestInspectSubagentProfileIsTheAgentName(t *testing.T) {
+	f := newInspectSubagentFixture(t, messageWorkspaceOptions{})
+	storage := f.storage(t, ownerA, "")
+	writeWorkspaceTestFile(t, filepath.Join(f.w.a, ".jad", "subagents", "web", "agent.json"), "{\n  \"description\": \"Browses\"\n}\n")
+	f.run(t, storage, "sub_00000001", ownerA, "web", "")
+	f.run(t, storage, "sub_00000002", ownerA, "", "")
+	got, err := f.inspect(tools.ExecutionContext{SessionKey: ownerA}, "", "sub_00000001", &inspectionGuard{}, false)
+	if err != nil || got.Detail == nil || got.Profile != "web" || filepath.Base(filepath.Dir(got.Detail.ConfigPath)) != "web" {
+		t.Fatalf("folder agent: %+v, %v", got, err)
+	}
+	legacy, err := f.inspect(tools.ExecutionContext{SessionKey: ownerA}, "", "sub_00000002", &inspectionGuard{}, false)
+	if err != nil || legacy.Profile != "" {
+		t.Fatalf("a run file without an agent named by another call: %+v, %v", legacy, err)
+	}
+	for name, execution := range map[string]tools.ExecutionContext{
+		"agent name": {SessionKey: ownerA, AgentDepth: 1, ProcessOwner: "sub_00000002", AgentName: "web"},
+		"run info":   {SessionKey: ownerA, AgentDepth: 1, ProcessOwner: "sub_00000002", Run: &tools.RunInfo{Subagent: &tools.SubagentRunInfo{Name: "web"}}},
+		"folder":     {SessionKey: ownerA, AgentDepth: 1, ProcessOwner: "sub_00000002", Run: &tools.RunInfo{Subagent: &tools.SubagentRunInfo{Agent: &sessionfs.NativeSubagentAgent{Dir: "/x/agents/web"}}}},
+	} {
+		if self, err := f.inspect(execution, "", "", &inspectionGuard{}, false); err != nil || self.Profile != "web" {
+			t.Errorf("%s: %+v, %v", name, self, err)
+		}
+	}
+}
+
+// The caller is its plain profile, whichever profile it is.
+func TestSubagentCallerProfileIsPlain(t *testing.T) {
+	for _, c := range []struct{ owner, fallback, want string }{
+		{ownerA, "", "dev/base"},
+		{"b:other\x00review/reviewer", "", "review/reviewer"},
+		{"", ownerB, "dev/base"},
+		{"", "", ""},
+		{remoteTranscriptCaller, "", ""},
+		{"a:s1\x00", "", ""},
+	} {
+		if got := subagentCallerProfile(c.owner, c.fallback); got != c.want {
+			t.Errorf("subagentCallerProfile(%q, %q) = %q, want %q", c.owner, c.fallback, got, c.want)
+		}
 	}
 }

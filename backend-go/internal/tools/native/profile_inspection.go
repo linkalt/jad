@@ -51,8 +51,9 @@ type SubagentInspectionRequest struct {
 	TranscriptDenied func(path string) bool
 }
 
-// SubagentInspection is an inspected sub-agent run: the target profile's workspace ID, bare
-// session ID and <category>/<name>, and the run's id. Detail is set for a run the caller may see
+// SubagentInspection is an inspected sub-agent run: the target profile's workspace ID and bare
+// session ID, the sub-agent's own name as its run file records it (the name of its configuration
+// folder, e.g. "web"; empty when unknown) and the run's id. Detail is set for a run the caller may see
 // in full (its own, one of its own profile, one it started). Another profile's run is
 // restricted to ContextTokens, the input tokens of its last completed response (nil when none
 // is known).
@@ -66,8 +67,8 @@ type SubagentInspection struct {
 }
 
 // SubagentDetail is what the caller sees of a sub-agent run in full. CWD is the run's working
-// directory; CallerProfile is the profile that started it, written as the target session sees it
-// (<category>/<name>, <session>/<category>/<name> or <workspace>/<session>/<category>/<name>).
+// directory; CallerProfile is the plain <category>/<name> of the profile that started it, with no
+// session or workspace in front (empty when unknown).
 // StateDir is the run's own folder and Messages its transcript, empty until the folder exists;
 // MessagesBackup is empty (a run has no backup file); ConfigPath is the file that defines the
 // agent, empty when the agent is no longer configured. CurrentUsage and TotalUsage are the

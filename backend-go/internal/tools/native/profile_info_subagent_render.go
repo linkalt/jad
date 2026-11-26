@@ -17,7 +17,7 @@ func renderSubagentInspection(inspection SubagentInspection, maxBytes int64) too
 	detail := inspection.Detail
 	if detail == nil {
 		profileInfoLine(&body, "subagent id", profileInfoQuote(inspection.ID))
-		profileInfoLine(&body, "subagent profile", profileInfoQuote(inspection.Profile))
+		profileInfoLine(&body, "subagent profile", profileInfoOptionalQuote(inspection.Profile))
 		profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 		profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
 		tokens := "null"
@@ -39,7 +39,7 @@ func renderSubagentInspection(inspection SubagentInspection, maxBytes int64) too
 	profileInfoLine(&body, "subagent state dir", profileInfoOptionalQuote(detail.StateDir))
 	profileInfoLine(&body, "subagent messages.jsonl", profileInfoOptionalQuote(detail.Messages))
 	profileInfoLine(&body, "subagent messages.backup.jsonl", profileInfoOptionalQuote(detail.MessagesBackup))
-	profileInfoLine(&body, "subagent profile", profileInfoQuote(inspection.Profile))
+	profileInfoLine(&body, "subagent profile", profileInfoOptionalQuote(inspection.Profile))
 	profileInfoLine(&body, "subagent config path", profileInfoOptionalQuote(detail.ConfigPath))
 	profileInfoLine(&body, "usage", subagentUsage(detail))
 	body.WriteString(config)

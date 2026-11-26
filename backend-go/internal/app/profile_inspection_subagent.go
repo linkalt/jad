@@ -73,7 +73,7 @@ func (m profileMessenger) InspectSubagent(_ context.Context, request native.Suba
 			return native.SubagentInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, "")
 		}
 	}
-	inspection := native.SubagentInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: config.Profile, ID: run.ID}
+	inspection := native.SubagentInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: subagentProfileName(run, execution, self), ID: run.ID}
 	if !full {
 		if usage.Current != nil && usage.Current.InputTokens != nil {
 			tokens := *usage.Current.InputTokens
@@ -90,7 +90,7 @@ func (m profileMessenger) InspectSubagent(_ context.Context, request native.Suba
 	}
 	detail := &native.SubagentDetail{
 		CWD:           cwd,
-		CallerProfile: m.subagentCallerProfile(run.Owner, execution.SessionKey, target.Location),
+		CallerProfile: subagentCallerProfile(run.Owner, execution.SessionKey),
 		StateDir:      run.Dir,
 		Messages:      messages,
 		TotalUsage:    knownTokenUsage(usage.TokenUsage),
@@ -185,26 +185,46 @@ func (m profileMessenger) subagentRun(storageDir, id string) (native.SubagentRun
 	return native.LoadSubagentManifest(storageDir, id)
 }
 
+// subagentProfileName is the sub-agent's own name: the agent the run file records, which is the
+// name of its configuration folder (or of its inline entry). A run file without one leaves a
+// call for the run itself to take the name from its own run info; any other call has none (empty).
+func subagentProfileName(run native.SubagentRunSnapshot, execution tools.ExecutionContext, self bool) string {
+	if name := strings.TrimSpace(run.Agent); name != "" {
+		return name
+	}
+	if !self {
+		return ""
+	}
+	if name := strings.TrimSpace(execution.AgentName); name != "" {
+		return name
+	}
+	if execution.Run == nil || execution.Run.Subagent == nil {
+		return ""
+	}
+	info := execution.Run.Subagent
+	if name := strings.TrimSpace(info.Name); name != "" {
+		return name
+	}
+	if info.Agent != nil {
+		if dir := strings.TrimSpace(info.Agent.Dir); dir != "" {
+			if base := filepath.Base(dir); base != "." && base != string(filepath.Separator) {
+				return base
+			}
+		}
+	}
+	return ""
+}
+
 // subagentCallerProfile is the profile that started a run (owner is its session key, the
-// inspecting caller's key when the run does not record one), written as the target session reads
-// an address: <category>/<name>, led by the session when it is another one of the workspace and
-// by the workspace too when that is another. Empty when no profile is known.
-func (m profileMessenger) subagentCallerProfile(owner, fallback string, target sessionfs.Location) string {
+// inspecting caller's key when the run does not record one): its plain <category>/<name>, whatever
+// session or workspace it ran in. Empty when no profile is known.
+func subagentCallerProfile(owner, fallback string) string {
 	if owner == "" {
 		owner = fallback
 	}
 	session, profile, found := strings.Cut(owner, "\x00")
 	if !found || owner == remoteTranscriptCaller || session == "" || profile == "" {
 		return ""
-	}
-	started, err := sessionfs.ResolveFrom(m.resolver.roots, session, session)
-	switch {
-	case err != nil:
-		return profile
-	case started.Root.ID != target.Root.ID:
-		return started.Root.ID + "/" + started.SessionID + "/" + profile
-	case started.SessionID != target.SessionID:
-		return started.SessionID + "/" + profile
 	}
 	return profile
 }

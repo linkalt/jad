@@ -34,11 +34,11 @@ func TestInspectSubagentSelfOnAProfileOfAnotherWorkspace(t *testing.T) {
 	if err != nil || got.Detail == nil {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	if got.Workspace != "b" || got.Session != "s1" || got.Profile != "dev/base" || got.ID != inspectRunID {
+	if got.Workspace != "b" || got.Session != "s1" || got.Profile != "explore" || got.ID != inspectRunID {
 		t.Errorf("identity = %+v", got)
 	}
 	d := got.Detail
-	if d.StateDir != dirB || d.CallerProfile != "a/s1/dev/base" || d.CurrentUsage == nil || !reflect.DeepEqual(guard.judged, []string{filepath.Join(dirB, "messages.jsonl")}) {
+	if d.StateDir != dirB || d.CallerProfile != "dev/base" || d.CurrentUsage == nil || !reflect.DeepEqual(guard.judged, []string{filepath.Join(dirB, "messages.jsonl")}) {
 		t.Errorf("detail = %+v (judged %v)", d, guard.judged)
 	}
 	// Without the session in its run info the run is searched where the caller is, and that run
@@ -66,7 +66,7 @@ func TestInspectSubagentSelfOnAnotherSessionOfTheWorkspace(t *testing.T) {
 	if err != nil || got.Detail == nil || got.Session != "s1" || got.Workspace != "b" {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	if got.Detail.CallerProfile != "only-b/dev/base" {
+	if got.Detail.CallerProfile != "dev/base" {
 		t.Errorf("caller profile = %q", got.Detail.CallerProfile)
 	}
 }
@@ -88,7 +88,7 @@ func TestInspectSubagentSelfAtDepthTwoIsTheGrandchild(t *testing.T) {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	d := got.Detail
-	if got.ID != inspectOtherRunID || d.StateDir != innerDir || d.Messages != filepath.Join(innerDir, "messages.jsonl") || d.CurrentUsage != nil {
+	if got.ID != inspectOtherRunID || d.StateDir != innerDir || d.Messages != filepath.Join(innerDir, "messages.jsonl") || d.CurrentUsage != nil || got.Profile != "scout" || d.CallerProfile != "dev/base" {
 		t.Errorf("the outer child answered: %+v %+v", got, d)
 	}
 	// Only its own agent's entry, with no sibling agent.
@@ -118,7 +118,7 @@ func TestInspectSubagentFindsALiveManagerRun(t *testing.T) {
 	m := profileMessenger{resolver: service.resolver}
 	request := native.SubagentInspectionRequest{Execution: execution, Profile: "dev/other", Subagent: id, TranscriptDenied: (&inspectionGuard{}).denied}
 	manifest, err := m.InspectSubagent(context.Background(), request)
-	if err != nil || manifest.ID != id || manifest.Profile != "dev/other" {
+	if err != nil || manifest.ID != id || manifest.Profile != "beta" || manifest.Detail == nil || manifest.Detail.CallerProfile != "dev/coder" {
 		t.Fatalf("with the manifest: %+v, %v", manifest, err)
 	}
 	// Without its manifest only the live manager knows the run.

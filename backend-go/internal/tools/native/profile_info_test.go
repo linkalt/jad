@@ -102,7 +102,7 @@ func ownProfileInspection() ProfileInspection {
 // ownSubagentInspection is a sub-agent run the caller may see in full.
 func ownSubagentInspection() SubagentInspection {
 	input, output := int64(900), int64(20)
-	return SubagentInspection{Workspace: "main", Session: "demo", Profile: "dev/coder", ID: "sub_0123abcd", Detail: &SubagentDetail{
+	return SubagentInspection{Workspace: "main", Session: "demo", Profile: "reader", ID: "sub_0123abcd", Detail: &SubagentDetail{
 		CWD:           "/work",
 		CallerProfile: "dev/coder",
 		StateDir:      "/state/demo/dev/coder/tools/.subagents/call-1a2b3c4d",
