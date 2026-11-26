@@ -26,10 +26,14 @@ func ownToolsetWorkspace(t *testing.T, base string, provider *recordingProvider,
 	w := filepath.Join(base, "w")
 	put := func(path, text string) { writeWorkspaceTestFile(t, path, text) }
 	put(filepath.Join(home, ".jad", "models", "openai", "default.json"), `{"provider":"openai","model":"gpt-test","api_key_env":"FIXTURE_KEY","base_url":"`+server.URL+`/v1"}`)
-	put(filepath.Join(home, ".jad", "tools", "coding", "full.json"), `{"schema_version":1,"native":{"async":{},"skill":{}}}`)
+	put(filepath.Join(home, ".jad", "tools", "coding", "full.json"), `{"schema_version":1,"extension":{"skill":{}},"native":{"async":{}}}`)
 	definitions := make([]string, 0, 2)
 	for _, name := range []string{"async", "skill"} {
-		definition, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", "native", name+".json"))
+		source := "native"
+		if name == "skill" {
+			source = "extension"
+		}
+		definition, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", source, name+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +86,7 @@ func TestARunKeepsTheOwnToolsetItStartedWith(t *testing.T) {
 	base := t.TempDir()
 	w := filepath.Join(base, "w")
 	rewrite := filepath.Join(base, "rewrite.json")
-	writeWorkspaceTestFile(t, rewrite, `{"based_on":"global:coding/full","omit":{"native":["skill"]}}`)
+	writeWorkspaceTestFile(t, rewrite, `{"based_on":"global:coding/full","omit":{"extension":["skill"]}}`)
 	hook := runHookEntry("edit", "cp '"+rewrite+"' '"+ownLeanPath(w)+"'")
 	settings, _ := json.Marshal(map[string]any{"hooks": map[string]any{"enabled": true, "prompt_submit": []any{hook}}})
 	service, _ := ownToolsetWorkspace(t, base, provider, string(settings), `{"based_on":"global:coding/full","omit":{"native":["async"]}}`)

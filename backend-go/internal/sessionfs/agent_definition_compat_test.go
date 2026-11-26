@@ -54,7 +54,7 @@ func TestAgentDefinitionsLoadUnchanged(t *testing.T) {
 			},
 		},
 	}})
-	writeToolsetFile(t, fixture, "extra/search", `{"native":{"read_image":{},"skill":{}}}`)
+	writeToolsetFile(t, fixture, "extra/search", `{"extension":{"read_image":{},"skill":{}}}`)
 	folders := filepath.Join(fixture.CWD, ".jad", "agents")
 	writeAgentFile(t, filepath.Join(folders, "folded", "agent.json"),
 		`{"schema_version":1,"description":"folder agent","model":"own.json","prompt_documents":["notes.md"],"tools":{"allow":["exec"]},"auto_compaction":false}`)

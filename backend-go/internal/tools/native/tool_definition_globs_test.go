@@ -17,14 +17,18 @@ import (
 func TestLibraryDefinitionGlobsReachNativeCatalog(t *testing.T) {
 	for _, scenario := range []string{"distinct-and-overlap", "duplicate-id", "invalid-document", "directory"} {
 		t.Run(scenario, func(t *testing.T) {
-			f := layouttest.Write(t, layouttest.Spec{Native: map[string]any{"skill": map[string]any{}, "async": map[string]any{}}})
+			f := layouttest.Write(t, layouttest.Spec{Extension: map[string]any{"skill": map[string]any{}}, Native: map[string]any{"async": map[string]any{}}})
 			defs := filepath.Join(f.Workspace, "definitions")
 			if err := os.MkdirAll(defs, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			paths := []string{filepath.Join(defs, "a.json"), filepath.Join(defs, "b.json")}
 			for i, name := range []string{"async", "skill"} {
-				data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample/tools/native", name+".json"))
+				source := "native"
+				if name == "skill" {
+					source = "extension"
+				}
+				data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", source, name+".json"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -103,7 +107,7 @@ func TestLibraryDefinitionGlobsReachNativeCatalog(t *testing.T) {
 				t.Fatal("bad matched entry was silently ignored")
 			}
 			for _, part := range map[string][]string{
-				"duplicate-id":     {bad + ": duplicate tool definition native.skill", "also defined in " + paths[1]},
+				"duplicate-id":     {bad + ": duplicate tool definition extension.skill", "also defined in " + paths[1]},
 				"invalid-document": {bad + ": invalid tool definition document"},
 				"directory":        {bad + ": could not read or parse tool definitions"},
 			}[scenario] {

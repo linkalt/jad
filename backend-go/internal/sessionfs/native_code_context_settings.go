@@ -33,7 +33,7 @@ const (
 
 var nativeCodeContextKeys = []string{"storage_dir", "paths", "max_entries", "max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_list_bytes", "max_storage_bytes", "relocate", "default_priority", "max_scan_tasks", "max_batch_items"}
 
-// NativeCodeContextSettings configure native.code_context: a per-task list of exact
+// NativeCodeContextSettings configure extension.code_context: a per-task list of exact
 // source ranges, each with a description, that get reads back as code.
 type NativeCodeContextSettings struct {
 	// StorageDir holds one JSON file per task. A configured relative directory is from the
@@ -68,20 +68,12 @@ type NativeCodeContextSettings struct {
 	MaxBatchItems int64
 }
 
-func normalizeNativeCodeContextSettings(setting map[string]json.RawMessage, globalJadRoot, settingPath, cwd, toolStorageDir string) (*NativeCodeContextSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
+func normalizeExtensionCodeContextSettings(setting map[string]json.RawMessage, globalJadRoot, settingPath, cwd, toolStorageDir string) (*NativeCodeContextSettings, error) {
+	raw, exists, err := extensionProfileSection(setting, settingPath, "code_context")
 	if err != nil || !exists {
 		return nil, err
 	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	raw, exists := nativeFields["code_context"]
-	if !exists {
-		return nil, nil
-	}
-	const section = "tools.native.code_context"
+	const section = "tools.extension.code_context"
 	fields, err := decodeConfigObject(raw, settingPath+": "+section)
 	if err != nil {
 		return nil, err
@@ -135,5 +127,5 @@ func normalizeNativeCodeContextSettings(setting map[string]json.RawMessage, glob
 
 // normalizeNativeCodeContextStorageDir follows the task tool: see normalizeToolStorageSubdir.
 func normalizeNativeCodeContextStorageDir(fields map[string]json.RawMessage, cwd, toolStorageDir, settingPath string) (string, error) {
-	return normalizeToolStorageSubdir(fields, defaultNativeCodeContextStorageDir, cwd, toolStorageDir, "tools.native.code_context.storage_dir", settingPath)
+	return normalizeToolStorageSubdir(fields, defaultNativeCodeContextStorageDir, cwd, toolStorageDir, "tools.extension.code_context.storage_dir", settingPath)
 }

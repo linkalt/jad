@@ -9,13 +9,13 @@ import (
 )
 
 // sampleReadImageManifest is the manifest users are told to list in tool_definition_paths.
-var sampleReadImageManifest = filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json")
+var sampleReadImageManifest = filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json")
 
 func TestBuildCatalogLoadsReadImageFromTheSampleManifest(t *testing.T) {
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths: []string{sampleReadImageManifest},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 	})
 	if err != nil {
 		t.Fatalf("BuildCatalog() error = %v", err)
@@ -28,10 +28,10 @@ func TestBuildCatalogLoadsReadImageFromTheSampleManifest(t *testing.T) {
 
 func TestBuildCatalogNeedsTheReadImageManifestWhenTheToolIsConfigured(t *testing.T) {
 	_, err := BuildCatalog(sessionfs.SessionConfig{
-		SettingPath:     filepath.Join(t.TempDir(), "setting.json"),
-		NativeReadImage: &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		SettingPath:        filepath.Join(t.TempDir(), "setting.json"),
+		ExtensionReadImage: &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 	})
-	if err == nil || !strings.Contains(err.Error(), "tools.native.read_image is configured but native.read_image is missing from tool_definition_paths") {
+	if err == nil || !strings.Contains(err.Error(), "tools.extension.read_image is configured but extension.read_image is missing from tool_definition_paths") {
 		t.Fatalf("BuildCatalog() error = %v", err)
 	}
 }

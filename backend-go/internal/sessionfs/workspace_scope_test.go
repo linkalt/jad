@@ -120,7 +120,7 @@ func TestScopePrefixesAndTheWorkspacePlaceholder(t *testing.T) {
 	wsPut(t, filepath.Join(a, "doc.md"), "from the workspace")
 	wsPut(t, filepath.Join(a, ".jad", "models", "openai", "default.json"), `{"provider":"openai","model":"gpt-own","api_key_env":"FIXTURE_KEY"}`)
 	wsPut(t, filepath.Join(f.global, "tools", "dev", "t.json"), `{"native":{"exec":{}}}`)
-	wsPut(t, filepath.Join(a, ".jad", "tools", "dev", "t.json"), `{"native":{"code_context":{}}}`)
+	wsPut(t, filepath.Join(a, ".jad", "tools", "dev", "t.json"), `{"extension":{"code_context":{}}}`)
 	wsPut(t, filepath.Join(f.global, "models", "openai", "mini.json"), `{"provider":"openai","model":"gpt-mini","api_key_env":"FIXTURE_KEY"}`)
 	wsPut(t, filepath.Join(a, ".jad", "profiles", "dev", "pick.json"), `{"models":["workspace:openai/default","global:openai/mini"],"model_default":"global:openai/mini","toolset":["global:dev/t"],
 		"prompt_documents":["{workspace}/doc.md","doc.md"],"settings":{"cwd":"`+other+`"}}`)
@@ -136,7 +136,7 @@ func TestScopePrefixesAndTheWorkspacePlaceholder(t *testing.T) {
 	if picked, err := wsSession(t, config, "s1", "dev/pick"); err != nil || picked.ModelPaths["openai/default"] != filepath.Join(a, ".jad", "models", "openai", "default.json") {
 		t.Fatalf("workspace:openai/default = %v %v", picked.ModelPaths, err)
 	}
-	if session.NativeExec == nil || session.NativeCodeContext != nil {
+	if session.NativeExec == nil || session.ExtensionCodeContext != nil {
 		t.Fatal("global:dev/t must pick the global toolset")
 	}
 	if session.Model.PromptText != "from the workspace\n\nfrom the cwd" {

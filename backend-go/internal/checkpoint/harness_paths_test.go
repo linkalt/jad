@@ -88,12 +88,12 @@ func TestHarnessPathsHoldEveryConfiguredStoreDirectory(t *testing.T) {
 		"tool_smith":   filepath.Join(workspace, "smith-out"),
 	}
 	config := sessionfs.SessionConfig{
-		WorkingDir:        workspace,
-		SettingPath:       filepath.Join(workspace, "sessions", "demo", "setting.json"),
-		NativeTask:        &sessionfs.NativeTaskSettings{StorageDir: stores["task"]},
-		NativeRecords:     &sessionfs.NativeRecordsSettings{StorageDir: stores["records"]},
-		NativeCodeContext: &sessionfs.NativeCodeContextSettings{StorageDir: stores["code_context"]},
-		NativeToolSmith:   &sessionfs.NativeToolSmithSettings{Child: sessionfs.NativeBashSettings{Spill: sessionfs.NativeBashSpillSettings{StorageDir: stores["tool_smith"]}}},
+		WorkingDir:           workspace,
+		SettingPath:          filepath.Join(workspace, "sessions", "demo", "setting.json"),
+		NativeTask:           &sessionfs.NativeTaskSettings{StorageDir: stores["task"]},
+		NativeRecords:        &sessionfs.NativeRecordsSettings{StorageDir: stores["records"]},
+		ExtensionCodeContext: &sessionfs.NativeCodeContextSettings{StorageDir: stores["code_context"]},
+		NativeToolSmith:      &sessionfs.NativeToolSmithSettings{Child: sessionfs.NativeBashSettings{Spill: sessionfs.NativeBashSpillSettings{StorageDir: stores["tool_smith"]}}},
 	}
 	patterns := ExclusionPatterns(workspace, HarnessPaths(config))
 	for name, dir := range stores {
@@ -110,7 +110,7 @@ func TestHarnessPathsHoldEveryConfiguredStoreDirectory(t *testing.T) {
 		}
 	}
 
-	config.NativeTask, config.NativeRecords, config.NativeCodeContext, config.NativeToolSmith = nil, nil, nil, nil
+	config.NativeTask, config.NativeRecords, config.ExtensionCodeContext, config.NativeToolSmith = nil, nil, nil, nil
 	paths := HarnessPaths(config)
 	for name, dir := range stores {
 		if containsPath(paths, dir) {
@@ -123,9 +123,9 @@ func TestHarnessPathsHoldEveryConfiguredStoreDirectory(t *testing.T) {
 func TestHarnessPathsSkipEmptyStoreDirectories(t *testing.T) {
 	workspace := t.TempDir()
 	config := sessionfs.SessionConfig{
-		WorkingDir:        workspace,
-		NativeCodeContext: &sessionfs.NativeCodeContextSettings{},
-		NativeToolSmith:   &sessionfs.NativeToolSmithSettings{},
+		WorkingDir:           workspace,
+		ExtensionCodeContext: &sessionfs.NativeCodeContextSettings{},
+		NativeToolSmith:      &sessionfs.NativeToolSmithSettings{},
 	}
 	if paths := HarnessPaths(config); containsPath(paths, workspace) {
 		t.Fatalf("HarnessPaths = %v, holds the workspace for an empty store directory", paths)

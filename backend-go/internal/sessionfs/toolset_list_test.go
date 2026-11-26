@@ -18,8 +18,8 @@ func profileSpec(toolset any) layouttest.Spec {
 }
 
 const (
-	grepToolsetText = `{"native":{"read_image":{}}}`
-	globToolsetText = `{"native":{"skill":{}}}`
+	grepToolsetText = `{"extension":{"read_image":{}}}`
+	globToolsetText = `{"extension":{"skill":{}}}`
 )
 
 func TestProfileToolsetAcceptsAStringOrAnArray(t *testing.T) {
@@ -39,8 +39,8 @@ func TestProfileToolsetAcceptsAStringOrAnArray(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LoadSessionSettings: %v", err)
 			}
-			if (config.NativeReadImage != nil) != tc.wantGrep || (config.NativeSkill != nil) != tc.wantGlob {
-				t.Errorf("read_image %v skill %v, want read_image %v skill %v", config.NativeReadImage != nil, config.NativeSkill != nil, tc.wantGrep, tc.wantGlob)
+			if (config.ExtensionReadImage != nil) != tc.wantGrep || (config.ExtensionSkill != nil) != tc.wantGlob {
+				t.Errorf("read_image %v skill %v, want read_image %v skill %v", config.ExtensionReadImage != nil, config.ExtensionSkill != nil, tc.wantGrep, tc.wantGlob)
 			}
 		})
 	}
@@ -259,8 +259,8 @@ func loadPatternSession(t *testing.T, toolset any, global, workspace map[string]
 
 func TestProfileToolsetPatternLoadsEveryMatchInCatalogOrder(t *testing.T) {
 	files := map[string]string{
-		"a/two":   `{"native":{"read_image":{"max_image_bytes":2000}}}`,
-		"a/one":   `{"native":{"read_image":{"max_image_bytes":1000}}}`,
+		"a/two":   `{"extension":{"read_image":{"max_image_bytes":2000}}}`,
+		"a/one":   `{"extension":{"read_image":{"max_image_bytes":1000}}}`,
 		"a/three": globToolsetText,
 		"b/four":  `{"native":{"request_draft":{}}}`,
 	}
@@ -268,23 +268,23 @@ func TestProfileToolsetPatternLoadsEveryMatchInCatalogOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSessionSettings: %v", err)
 	}
-	if config.NativeReadImage == nil || config.NativeSkill == nil || config.NativeRequestDraft != nil {
-		t.Fatalf("read_image %v skill %v request_draft %v, want a/* only", config.NativeReadImage != nil, config.NativeSkill != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionReadImage == nil || config.ExtensionSkill == nil || config.NativeRequestDraft != nil {
+		t.Fatalf("read_image %v skill %v request_draft %v, want a/* only", config.ExtensionReadImage != nil, config.ExtensionSkill != nil, config.NativeRequestDraft != nil)
 	}
 	// Catalog order: a/one, a/three, a/two, so a/one's read_image wins.
-	want := "native tool read_image is in toolsets a/one and a/two; using the one from a/one"
+	want := "extension tool read_image is in toolsets a/one and a/two; using the one from a/one"
 	if !slices.Contains(config.Warnings, want) {
 		t.Fatalf("Warnings = %q, want %q", config.Warnings, want)
 	}
 }
 
 func TestProfileToolsetPatternKeepsAFileOnceAtItsFirstPosition(t *testing.T) {
-	files := map[string]string{"a/one": grepToolsetText, "a/two": globToolsetText, "b/x": `{"native":{"read_image":{"max_image_bytes":5}}}`}
+	files := map[string]string{"a/one": grepToolsetText, "a/two": globToolsetText, "b/x": `{"extension":{"read_image":{"max_image_bytes":5}}}`}
 	config, err := loadPatternSession(t, []string{"a/*", "b/x", "a/one"}, files, nil)
 	if err != nil {
 		t.Fatalf("LoadSessionSettings: %v", err)
 	}
-	want := "native tool read_image is in toolsets a/one and b/x; using the one from a/one"
+	want := "extension tool read_image is in toolsets a/one and b/x; using the one from a/one"
 	if !slices.Contains(config.Warnings, want) {
 		t.Fatalf("Warnings = %q, want %q", config.Warnings, want)
 	}
@@ -296,24 +296,24 @@ func TestProfileToolsetPatternKeepsAFileOnceAtItsFirstPosition(t *testing.T) {
 }
 
 func TestProfileToolsetPatternScopes(t *testing.T) {
-	global := map[string]string{"a/one": grepToolsetText, "a/two": `{"native":{"request_draft":{}}}`, "a/three": `{"native":{"read_image":{"max_image_bytes":5}}}`}
+	global := map[string]string{"a/one": grepToolsetText, "a/two": `{"native":{"request_draft":{}}}`, "a/three": `{"extension":{"read_image":{"max_image_bytes":5}}}`}
 	workspace := map[string]string{"a/one": globToolsetText}
 	config, err := loadPatternSession(t, []string{"workspace:a/*"}, global, workspace)
 	if err != nil {
 		t.Fatalf("workspace:a/*: %v", err)
 	}
-	if config.NativeSkill == nil || config.NativeReadImage != nil || config.NativeRequestDraft != nil {
-		t.Fatalf("workspace:a/*: skill %v read_image %v request_draft %v, want the workspace a/one only", config.NativeSkill != nil, config.NativeReadImage != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionSkill == nil || config.ExtensionReadImage != nil || config.NativeRequestDraft != nil {
+		t.Fatalf("workspace:a/*: skill %v read_image %v request_draft %v, want the workspace a/one only", config.ExtensionSkill != nil, config.ExtensionReadImage != nil, config.NativeRequestDraft != nil)
 	}
 	config, err = loadPatternSession(t, []string{"global:a/*"}, global, workspace)
 	if err != nil {
 		t.Fatalf("global:a/*: %v", err)
 	}
-	if config.NativeSkill != nil || config.NativeReadImage == nil || config.NativeRequestDraft == nil {
-		t.Fatalf("global:a/*: skill %v read_image %v request_draft %v, want the global a/one and a/two", config.NativeSkill != nil, config.NativeReadImage != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionSkill != nil || config.ExtensionReadImage == nil || config.NativeRequestDraft == nil {
+		t.Fatalf("global:a/*: skill %v read_image %v request_draft %v, want the global a/one and a/two", config.ExtensionSkill != nil, config.ExtensionReadImage != nil, config.NativeRequestDraft != nil)
 	}
 	// A scoped pattern names its matches with its scope.
-	if want := "native tool read_image is in toolsets global:a/one and global:a/three; using the one from global:a/one"; !slices.Contains(config.Warnings, want) {
+	if want := "extension tool read_image is in toolsets global:a/one and global:a/three; using the one from global:a/one"; !slices.Contains(config.Warnings, want) {
 		t.Fatalf("global:a/*: Warnings = %q, want %q", config.Warnings, want)
 	}
 	_, err = loadPatternSession(t, []string{"a/*"}, global, workspace)

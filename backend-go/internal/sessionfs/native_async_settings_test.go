@@ -179,15 +179,15 @@ func TestSubagentAndToolSmithNeedTheAsyncTool(t *testing.T) {
 		"subagent":   `"subagent":{"agents":{"a":{"description":"d","instructions":"p","model":"openai/default"}}}`,
 	}
 	for tool, entry := range cases {
-		_, err := loadLayoutSpec(t, layouttest.Spec{ToolsetRaw: `{"native":{"read_image":{},` + entry + `}}`})
+		_, err := loadLayoutSpec(t, layouttest.Spec{ToolsetRaw: `{"extension":{"read_image":{}},"native":{` + entry + `}}`})
 		if err == nil || !strings.Contains(err.Error(), "tools.native."+tool+" needs tools.native.async") {
 			t.Fatalf("%s without async: error = %v, want the async requirement", tool, err)
 		}
-		if _, err := loadLayoutSpec(t, layouttest.Spec{ToolsetRaw: `{"native":{"read_image":{},"async":{},` + entry + `}}`}); err != nil {
+		if _, err := loadLayoutSpec(t, layouttest.Spec{ToolsetRaw: `{"extension":{"read_image":{}},"native":{"async":{},` + entry + `}}`}); err != nil {
 			t.Fatalf("%s with async: %v", tool, err)
 		}
 	}
-	if _, err := loadLayoutSpec(t, layouttest.Spec{ToolsetRaw: `{"native":{"read_image":{}}}`}); err != nil {
+	if _, err := loadLayoutSpec(t, layouttest.Spec{ToolsetRaw: `{"extension":{"read_image":{}}}`}); err != nil {
 		t.Fatalf("a session with neither tool: %v", err)
 	}
 }

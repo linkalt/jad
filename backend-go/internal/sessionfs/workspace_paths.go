@@ -34,11 +34,14 @@ func (l Layout) globalToolset(path string) bool {
 
 // policyPathTools are the native tools whose paths key is a path policy read with the root
 // folder as its base (normalizeNativePathPolicy).
-var policyPathTools = []string{"exec", "read_image", "code_context"}
+var policyPathTools = []string{"exec"}
+
+// extensionPolicyPathTools are the extension tools whose paths key is such a path policy.
+var extensionPolicyPathTools = []string{"lsp", "read_image", "code_context"}
 
 // absoluteGlobalToolsetPaths makes the relative paths of a global toolset absolute from G:
 // env_file of exec and tool_smith and of hooks, and the path rules of the tools in
-// policyPathTools, plus the path rules of extension lsp. Each value becomes what the
+// policyPathTools, plus the path rules of the extension tools in extensionPolicyPathTools. Each value becomes what the
 // normalizer would have made of it with G as the base; a value of the wrong shape is
 // left for the normalizer to refuse.
 func absoluteGlobalToolsetPaths(toolset layoutToolsetFile, global string) layoutToolsetFile {
@@ -67,20 +70,36 @@ func absoluteGlobalToolsetPaths(toolset layoutToolsetFile, global string) layout
 		}
 		toolset.Native = native
 	}
-	if raw, ok := toolset.Extension["lsp"]; ok {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) == nil && fields != nil {
-			if paths, ok := fields["paths"]; ok {
-				if rewritten, did := absolutePolicyPaths(paths, global); did {
-					fields["paths"] = rewritten
-					extension := make(map[string]json.RawMessage, len(toolset.Extension))
-					for name, value := range toolset.Extension {
-						extension[name] = value
-					}
-					extension["lsp"], _ = json.Marshal(fields)
-					toolset.Extension = extension
+	if len(toolset.Extension) > 0 {
+		var extension map[string]json.RawMessage
+		for _, name := range extensionPolicyPathTools {
+			raw, ok := toolset.Extension[name]
+			if !ok {
+				continue
+			}
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(raw, &fields) != nil || fields == nil {
+				continue
+			}
+			paths, ok := fields["paths"]
+			if !ok {
+				continue
+			}
+			rewritten, did := absolutePolicyPaths(paths, global)
+			if !did {
+				continue
+			}
+			fields["paths"] = rewritten
+			if extension == nil {
+				extension = make(map[string]json.RawMessage, len(toolset.Extension))
+				for key, value := range toolset.Extension {
+					extension[key] = value
 				}
 			}
+			extension[name], _ = json.Marshal(fields)
+		}
+		if extension != nil {
+			toolset.Extension = extension
 		}
 	}
 	if len(toolset.Hooks) > 0 {
@@ -190,14 +209,14 @@ func (c *SessionConfig) hideFixedPaths(hidden, except []string) {
 		policy.HiddenExcept = appendNewStrings(append([]string(nil), policy.HiddenExcept...), except...)
 	}
 	hide(&c.FilePolicy)
-	if c.NativeReadImage != nil {
-		hide(&c.NativeReadImage.Policy)
+	if c.ExtensionReadImage != nil {
+		hide(&c.ExtensionReadImage.Policy)
 	}
 	if c.ExtensionLSP != nil {
 		hide(&c.ExtensionLSP.Policy)
 	}
-	if c.NativeCodeContext != nil {
-		hide(&c.NativeCodeContext.Policy)
+	if c.ExtensionCodeContext != nil {
+		hide(&c.ExtensionCodeContext.Policy)
 	}
 	if c.NativeExec != nil {
 		hide(&c.NativeExec.Child.Policy)

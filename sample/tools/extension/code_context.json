@@ -2,8 +2,8 @@
   "schema_version": 1,
   "tools": [
     {
-      "id": "native.code_context",
-      "source": "native",
+      "id": "extension.code_context",
+      "source": "extension",
       "name": "code_context",
       "description": "Save exact source ranges with descriptions per task, list a task's entries, and print their current code. Call with no parameters (or only filters) to list tasks.",
       "inputSchema": {

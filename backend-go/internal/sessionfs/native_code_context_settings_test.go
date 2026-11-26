@@ -9,15 +9,15 @@ import (
 
 func TestNormalizeNativeCodeContextSettingsDefaultsAndOverrides(t *testing.T) {
 	cwd := t.TempDir()
-	absent, err := normalizeNativeCodeContextSettings(map[string]json.RawMessage{
+	absent, err := normalizeExtensionCodeContextSettings(map[string]json.RawMessage{
 		"tools": json.RawMessage(`{"native":{"task":{}}}`),
 	}, "", "/session/setting.json", cwd, "")
 	if err != nil || absent != nil {
 		t.Fatalf("code_context without its key = %+v, error = %v; want nil", absent, err)
 	}
 
-	defaults, err := normalizeNativeCodeContextSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"code_context":{}}}`),
+	defaults, err := normalizeExtensionCodeContextSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"code_context":{}}}`),
 	}, "", "/session/setting.json", cwd, filepath.Join(cwd, "tool-data"))
 	if err != nil {
 		t.Fatalf("normalize defaults: %v", err)
@@ -44,16 +44,16 @@ func TestNormalizeNativeCodeContextSettingsDefaultsAndOverrides(t *testing.T) {
 	}
 
 	// Without a profile a relative directory is under the cwd.
-	noProfile, err := normalizeNativeCodeContextSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"code_context":{"storage_dir":"ctx"}}}`),
+	noProfile, err := normalizeExtensionCodeContextSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"code_context":{"storage_dir":"ctx"}}}`),
 	}, "", "/session/setting.json", cwd, "")
 	if err != nil || noProfile.StorageDir != filepath.Join(cwd, "ctx") {
 		t.Fatalf("storage_dir without a profile = %+v, error = %v", noProfile, err)
 	}
 
 	shared := filepath.Join(cwd, "shared")
-	configured, err := normalizeNativeCodeContextSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"code_context":{"storage_dir":"` + shared + `","max_entries":7,"max_description_chars":80,"max_range_lines":30,"max_file_bytes":1000,"max_output_bytes":2000,"max_list_bytes":2500,"max_storage_bytes":3000,"relocate":false,"default_priority":2,"max_scan_tasks":5,"max_batch_items":6,"paths":[{"action":"deny","path":"` + filepath.Join(cwd, "secret") + `"}]}}}`),
+	configured, err := normalizeExtensionCodeContextSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"code_context":{"storage_dir":"` + shared + `","max_entries":7,"max_description_chars":80,"max_range_lines":30,"max_file_bytes":1000,"max_output_bytes":2000,"max_list_bytes":2500,"max_storage_bytes":3000,"relocate":false,"default_priority":2,"max_scan_tasks":5,"max_batch_items":6,"paths":[{"action":"deny","path":"` + filepath.Join(cwd, "secret") + `"}]}}}`),
 	}, "", "/session/setting.json", cwd, filepath.Join(cwd, "tool-data"))
 	if err != nil {
 		t.Fatalf("normalize configured: %v", err)
@@ -95,11 +95,11 @@ func TestNormalizeNativeCodeContextSettingsRejectsInvalidValues(t *testing.T) {
 		`{"max_batch_items":0}`,
 		`{"max_batch_items":1001}`,
 	} {
-		_, err := normalizeNativeCodeContextSettings(map[string]json.RawMessage{
-			"tools": json.RawMessage(`{"native":{"code_context":` + raw + `}}`),
+		_, err := normalizeExtensionCodeContextSettings(map[string]json.RawMessage{
+			"tools": json.RawMessage(`{"extension":{"code_context":` + raw + `}}`),
 		}, "", "/session/setting.json", cwd, "")
-		if err == nil || !strings.Contains(err.Error(), "tools.native.code_context") {
-			t.Errorf("code_context %s error = %v, want one naming tools.native.code_context", raw, err)
+		if err == nil || !strings.Contains(err.Error(), "tools.extension.code_context") {
+			t.Errorf("code_context %s error = %v, want one naming tools.extension.code_context", raw, err)
 		}
 	}
 }

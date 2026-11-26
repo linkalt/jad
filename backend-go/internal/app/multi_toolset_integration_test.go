@@ -15,7 +15,7 @@ import (
 )
 
 func TestLockSessionThenResolveLogsAToolsetClashWarningOnce(t *testing.T) {
-	read, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", "native", "skill.json"))
+	read, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", "extension", "skill.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestLockSessionThenResolveLogsAToolsetClashWarningOnce(t *testing.T) {
 		}},
 	})
 	for _, id := range []string{"extra/first", "extra/second"} {
-		body, _ := json.Marshal(map[string]any{"native": map[string]any{"skill": map[string]any{}}})
+		body, _ := json.Marshal(map[string]any{"extension": map[string]any{"skill": map[string]any{}}})
 		writeFile(t, filepath.Join(fixture.GlobalDir, "tools", filepath.FromSlash(id)+".json"), body)
 	}
 	config, err := LoadConfig(sessionfs.LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
@@ -79,7 +79,7 @@ func TestSubagentWithTwoToolsetsConnectsTheSecondToolsetsMCPServer(t *testing.T)
 		"model": "child.json", "toolset": []string{"extra/reader", "extra/lookup"}, "tools": []string{"skill", "mcp:fixture:lookup"},
 		"__session_without": []string{"skill"},
 		"__toolsets": map[string]any{
-			"extra/reader": map[string]any{"native": map[string]any{"skill": map[string]any{}}},
+			"extra/reader": map[string]any{"extension": map[string]any{"skill": map[string]any{}}},
 			"extra/lookup": map[string]any{
 				"native": map[string]any{},
 				"mcp":    map[string]any{"m/fixture": map[string]any{"deny_tools": []string{}}},

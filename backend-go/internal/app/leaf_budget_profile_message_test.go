@@ -81,7 +81,7 @@ func targetReadsThenAnswers(f *layoutFixture, message map[string]any) {
 // TestDeadlockProfileMessageNotHandledFinishesWithBudgetOne: no async tool, so the call waits
 // for the target's answer inside the parent's call and gets it inline.
 func TestDeadlockProfileMessageNotHandledFinishesWithBudgetOne(t *testing.T) {
-	f := profileMessageDeadlockFixture(t, `{"native":{"profile_message":{},"skill":{}},"mcp":{}}`)
+	f := profileMessageDeadlockFixture(t, `{"extension":{"skill":{}},"native":{"profile_message":{}},"mcp":{}}`)
 	targetReadsThenAnswers(f, map[string]any{"profile": "review/reviewer", "message": "first", "wait_ms": 0})
 	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), "{}\nok")
 	requireTargetReadTheNotes(t, f)
@@ -115,7 +115,7 @@ func requireTargetReadTheNotes(t *testing.T, f *layoutFixture) {
 // on profile_message therefore does not deadlock this path, so this test is a completion check
 // only; the structural guard in internal/tools/native is what keeps the wrapper off the budget.
 func TestDeadlockProfileMessageHandledFinishesWithBudgetOne(t *testing.T) {
-	f := profileMessageDeadlockFixture(t, `{"native":{"profile_message":{},"skill":{},"async":{}},"mcp":{}}`)
+	f := profileMessageDeadlockFixture(t, `{"extension":{"skill":{}},"native":{"profile_message":{},"async":{}},"mcp":{}}`)
 	targetReadsThenAnswers(f, map[string]any{"profile": "review/reviewer", "message": "first", "wait_ms": 0})
 	requireParentReceivedProfileMessageOutput(t, f, postRunWithDeadlockTimeout(t, f.api.URL), `{"run":"pm_`)
 	requireTargetReadTheNotes(t, f)

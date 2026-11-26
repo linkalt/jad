@@ -57,7 +57,7 @@ func TestEveryPathToolTakesItsOwnPathRules(t *testing.T) {
 func pathToolSettings(blocks map[string]any) map[string]any {
 	native, extension := map[string]any{}, map[string]any{}
 	for name, block := range blocks {
-		if name == "lsp" {
+		if name == "lsp" || name == "read_image" || name == "code_context" || name == "skill" {
 			extension[name] = block
 		} else {
 			native[name] = block
@@ -77,7 +77,7 @@ func withLSPServer(tool string, block map[string]any) map[string]any {
 func toolPolicy(config SessionConfig, tool string) NativePathPolicy {
 	switch tool {
 	case "read_image":
-		return config.NativeReadImage.Policy
+		return config.ExtensionReadImage.Policy
 	case "lsp":
 		return config.ExtensionLSP.Policy
 	case "exec":

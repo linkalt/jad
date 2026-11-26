@@ -74,13 +74,13 @@ var earlyTools = []earlyTool{
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "read_image",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeReadImage != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionReadImage != nil },
 		},
-		definition: nativeDefinition("read_image", readImageToolID, readImageInputSchema),
+		definition: extensionDefinition("read_image", readImageToolID, readImageInputSchema),
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
-			return NewReadImageTool(*ctx.config.NativeReadImage, imagestore.FromSettings(ctx.config.ImageStore))
+			return NewReadImageTool(*ctx.config.ExtensionReadImage, imagestore.FromSettings(ctx.config.ImageStore))
 		},
 	},
 	{
@@ -107,13 +107,13 @@ var earlyTools = []earlyTool{
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "code_context",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeCodeContext != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionCodeContext != nil },
 		},
-		definition: nativeDefinition("code_context", codeContextToolID, codeContextInputSchema),
+		definition: extensionDefinition("code_context", codeContextToolID, codeContextInputSchema),
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
-			return NewCodeContextTool(*ctx.config.NativeCodeContext)
+			return NewCodeContextTool(*ctx.config.ExtensionCodeContext)
 		},
 	},
 	{
@@ -151,13 +151,13 @@ var earlyTools = []earlyTool{
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "skill",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeSkill != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionSkill != nil },
 		},
-		definition: nativeDefinition("skill", skillToolID, skillInputSchema),
+		definition: extensionDefinition("skill", skillToolID, skillInputSchema),
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
-			return NewSkillTool(*ctx.config.NativeSkill, ctx.config.Libraries)
+			return NewSkillTool(*ctx.config.ExtensionSkill, ctx.config.Libraries)
 		},
 	},
 	{

@@ -39,7 +39,7 @@ func costFixture(t *testing.T, pricing, settings map[string]any) *layoutFixture 
 	}
 	files := map[string]any{
 		"models/openai/small.json": model,
-		"tools/coding/none.json":   map[string]any{"native": map[string]any{"skill": map[string]any{}}, "mcp": map[string]any{}},
+		"tools/coding/none.json":   map[string]any{"extension": map[string]any{"skill": map[string]any{}}, "mcp": map[string]any{}},
 		"profiles/dev/coder.json":  map[string]any{"models": []string{"openai/small", "openai/large"}, "model_default": "openai/small", "toolset": "coding/none", "settings": settings},
 	}
 	for rel, value := range files {

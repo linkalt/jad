@@ -38,10 +38,10 @@ func TestRemovedApprovalKeyIsRefusedEvenWithAValidLookingValue(t *testing.T) {
 
 func TestBackgroundWriterSettingsAreStillAccepted(t *testing.T) {
 	agent := map[string]any{"a": map[string]any{}}
-	config, err := loadSetting(t, nativeTools(map[string]any{
-		"read_image": map[string]any{},
-		"subagent":   map[string]any{"agents": agent, "background_writers": true, "max_background_writers": 2},
-	}))
+	config, err := loadSetting(t, map[string]any{"tools": map[string]any{
+		"extension": map[string]any{"read_image": map[string]any{}},
+		"native":    map[string]any{"subagent": map[string]any{"agents": agent, "background_writers": true, "max_background_writers": 2}},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

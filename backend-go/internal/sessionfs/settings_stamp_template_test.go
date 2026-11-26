@@ -33,12 +33,12 @@ func TestSettingsStampSeesEveryTemplateInputButMCPServerFiles(t *testing.T) {
 	toolset := filepath.Join(fixture.GlobalDir, "tools", "extra", "search.json")
 	server := filepath.Join(fixture.GlobalDir, "mcp", "srv", "agent.json")
 	writeFileT(t, server, `{"schema_version":1,"transport":{"type":"stdio","command":"x"}}`)
-	writeFileT(t, toolset, `{"native":{"read_image":{}},"mcp":{"srv/agent":{}}}`)
+	writeFileT(t, toolset, `{"extension":{"read_image":{}},"mcp":{"srv/agent":{}}}`)
 	edits := map[string]struct {
 		path, text string
 		live       bool
 	}{
-		"agent toolset":    {toolset, `{"native":{"read_image":{},"skill":{}},"mcp":{"srv/agent":{}}}`, false},
+		"agent toolset":    {toolset, `{"extension":{"read_image":{},"skill":{}},"mcp":{"srv/agent":{}}}`, false},
 		"own MCP server":   {filepath.Join(fixture.GlobalDir, "mcp", "srv", "own.json"), `{"schema_version":1,"transport":{"type":"stdio","command":"z"}}`, true},
 		"agent MCP server": {server, `{"schema_version":1,"transport":{"type":"stdio","command":"y"}}`, true},
 		"agent.json":       {filepath.Join(agents, "helper", "agent.json"), `{"schema_version":1,"description":"two"}`, false},

@@ -14,7 +14,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const skillToolID = "native.skill"
+const skillToolID = "extension.skill"
 
 var skillInputSchema = json.RawMessage(`{
   "type":"object",
@@ -62,7 +62,7 @@ func newSkillTool(settings sessionfs.NativeSkillSettings, library skillLibrary) 
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          skillToolID,
-			Source:      "native",
+			Source:      "extension",
 			Name:        "skill",
 			Description: skillDescription,
 			InputSchema: append(json.RawMessage(nil), skillInputSchema...),

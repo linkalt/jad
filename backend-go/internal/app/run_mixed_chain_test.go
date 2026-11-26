@@ -22,7 +22,7 @@ import (
 // writer runs without a handle, so its call waits for it; finder only reads and runs as a handle.
 // profileMessage and subagent are extra keys of those two sections.
 func mixedChainToolset(profileMessage, subagent string) string {
-	return `{"native":{"profile_message":{` + profileMessage + `},"skill":{},"async":{},"subagent":{` + subagent +
+	return `{"extension":{"skill":{}},"native":{"profile_message":{` + profileMessage + `},"async":{},"subagent":{` + subagent +
 		`"agents":{"explore":{"description":"Finds facts.","tools":["skill","profile_message"]},"finder":{"description":"Reads notes.","tools":["skill"]}}}},"mcp":{}}`
 }
 

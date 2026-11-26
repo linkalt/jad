@@ -17,15 +17,15 @@ type registryExpectedEntry struct {
 }
 
 var registryExpectedEntries = []registryExpectedEntry{
-	{"native", "read_image", "NativeReadImage"},
+	{"extension", "read_image", "ExtensionReadImage"},
 	{"extension", "lsp", "ExtensionLSP"},
 	{"extension", "web_search", "ExtensionWebSearch"},
 	{"native", "exec", "NativeExec"},
 	{"native", "task", "NativeTask"},
-	{"native", "code_context", "NativeCodeContext"},
+	{"extension", "code_context", "ExtensionCodeContext"},
 	{"native", "records", "NativeRecords"},
 	{"native", "request_draft", "NativeRequestDraft"},
-	{"native", "skill", "NativeSkill"},
+	{"extension", "skill", "ExtensionSkill"},
 	{"extension", "decide_systemone", "ExtensionDecideSystemone"},
 	{"native", "subagent", "NativeSubagent"},
 	{"native", "profile_message", "NativeProfileMessage"},

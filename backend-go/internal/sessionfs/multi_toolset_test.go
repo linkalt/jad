@@ -11,7 +11,7 @@ import (
 )
 
 func imageToolset(maxResults string, more string) string {
-	return `{"native":{"read_image":{"max_image_bytes":` + maxResults + `}` + more + `}}`
+	return `{"extension":{"read_image":{"max_image_bytes":` + maxResults + `}` + more + `}}`
 }
 
 func loadFixtureSession(t *testing.T, fixture layouttest.Fixture) SessionConfig {
@@ -34,13 +34,13 @@ func loadFixtureSession(t *testing.T, fixture layouttest.Fixture) SessionConfig 
 func TestProfileToolsetsMergeTheirNativeTools(t *testing.T) {
 	config, err := loadToolsetSession(t, profileSpec([]string{"a/one", "b/two"}), map[string]string{
 		"a/one": imageToolset("11", ""),
-		"b/two": `{"native":{"skill":{},"request_draft":{}}}`,
+		"b/two": `{"extension":{"skill":{}},"native":{"request_draft":{}}}`,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeReadImage == nil || config.NativeSkill == nil || config.NativeRequestDraft == nil {
-		t.Errorf("read_image %v skill %v request_draft %v, want all three", config.NativeReadImage != nil, config.NativeSkill != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionReadImage == nil || config.ExtensionSkill == nil || config.NativeRequestDraft == nil {
+		t.Errorf("read_image %v skill %v request_draft %v, want all three", config.ExtensionReadImage != nil, config.ExtensionSkill != nil, config.NativeRequestDraft != nil)
 	}
 	if len(config.Warnings) != 0 {
 		t.Errorf("Warnings = %v, want none", config.Warnings)
@@ -53,8 +53,8 @@ func TestProfileToolsetsFirstNativeToolWinsWithAWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeReadImage == nil || config.NativeReadImage.MaxImageBytes != 11 || config.NativeSkill == nil {
-		t.Fatalf("read_image = %+v skill %v, want the first's read_image (11) and the second's skill", config.NativeReadImage, config.NativeSkill != nil)
+	if config.ExtensionReadImage == nil || config.ExtensionReadImage.MaxImageBytes != 11 || config.ExtensionSkill == nil {
+		t.Fatalf("read_image = %+v skill %v, want the first's read_image (11) and the second's skill", config.ExtensionReadImage, config.ExtensionSkill != nil)
 	}
 	if len(config.Warnings) != 1 || !strings.Contains(config.Warnings[0], "read_image") || !strings.Contains(config.Warnings[0], "a/one") || !strings.Contains(config.Warnings[0], "b/two") {
 		t.Errorf("Warnings = %v, want one naming read_image, a/one and b/two", config.Warnings)
@@ -64,8 +64,8 @@ func TestProfileToolsetsFirstNativeToolWinsWithAWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeReadImage == nil || config.NativeReadImage.MaxImageBytes != 22 {
-		t.Errorf("reversed: read_image = %+v, want the first listed (22)", config.NativeReadImage)
+	if config.ExtensionReadImage == nil || config.ExtensionReadImage.MaxImageBytes != 22 {
+		t.Errorf("reversed: read_image = %+v, want the first listed (22)", config.ExtensionReadImage)
 	}
 }
 
@@ -74,7 +74,7 @@ func TestProfileToolsetsSameMCPServerKeepsTheFirst(t *testing.T) {
 	spec.MCP = map[string]map[string]any{"srv/files": {}}
 	config, err := loadToolsetSession(t, spec, map[string]string{
 		"a/one": `{"mcp":{"srv/files":{"deny_tools":["rm"]}}}`,
-		"b/two": `{"native":{"skill":{}},"mcp":{"srv/files":{}}}`,
+		"b/two": `{"extension":{"skill":{}},"mcp":{"srv/files":{}}}`,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestProfileToolsetsHooksInSettingsAndALaterToolsetAreAnError(t *testing.T) 
 
 func TestOneToolsetGivesTheSameConfigAsAString(t *testing.T) {
 	fixture := layouttest.Write(t, profileSpec("a/one"))
-	writeToolsetFile(t, fixture, "a/one", imageToolset("11", `,"request_draft":{}`))
+	writeToolsetFile(t, fixture, "a/one", `{"extension":{"read_image":{"max_image_bytes":11}},"native":{"request_draft":{}}}`)
 	fromString := loadFixtureSession(t, fixture)
 
 	profile := filepath.Join(fixture.Root, "profiles", "dev", "coder.json")
@@ -154,8 +154,8 @@ func TestSubagentToolsetsMergeUnderTheCompositeKey(t *testing.T) {
 	if !ok || len(config.AgentToolsets) != 1 {
 		t.Fatalf("AgentToolsets = %v, want only a/one+b/two", config.AgentToolsets)
 	}
-	if derived.NativeReadImage == nil || derived.NativeReadImage.MaxImageBytes != 11 || derived.NativeSkill == nil || derived.NativeRequestDraft != nil {
-		t.Errorf("merged tools: read_image %+v skill %v request_draft %v", derived.NativeReadImage, derived.NativeSkill != nil, derived.NativeRequestDraft != nil)
+	if derived.ExtensionReadImage == nil || derived.ExtensionReadImage.MaxImageBytes != 11 || derived.ExtensionSkill == nil || derived.NativeRequestDraft != nil {
+		t.Errorf("merged tools: read_image %+v skill %v request_draft %v", derived.ExtensionReadImage, derived.ExtensionSkill != nil, derived.NativeRequestDraft != nil)
 	}
 	if derived.Warnings != nil {
 		t.Errorf("derived Warnings = %v, want nil", derived.Warnings)

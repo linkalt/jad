@@ -181,8 +181,9 @@ func TestLazyExtensionToolIsListedDescribedAndRunThroughLoadTool(t *testing.T) {
 	requireNoLazyFile(t, f)
 }
 
-// A native tool is always listed and called by its own name, whatever the profile makes lazy: skill stays in
-// the tools array and a direct call runs it, beside a lazy extension tool and a lazy MCP tool.
+// A tool no lazy entry names is always listed and called by its own name, whatever the profile makes lazy: skill
+// (an extension tool since T-091, so it could be lazy, but no entry names it) stays in the tools array and a
+// direct call runs it, beside a lazy extension tool and a lazy MCP tool.
 func TestNativeToolStaysEagerBesideLazyExtensionAndMCPTools(t *testing.T) {
 	steps := []subagentStep{{"skill", notesCall}, describeStep("*")}
 	f, _ := lazyFixture(t, []string{"web_search", "mcp:fixture:lookup"}, steps)
@@ -190,12 +191,12 @@ func TestNativeToolStaysEagerBesideLazyExtensionAndMCPTools(t *testing.T) {
 	parent := parentRequests(f)
 	requireStableTools(t, parent, "web_search", mcpToolNameFor("fixture", "lookup"))
 	if !slices.Contains(parent[0].Tools, "skill") || !slices.Contains(parent[0].Tools, "load_tool") {
-		t.Fatalf("tools = %v, want the native skill and load_tool listed", parent[0].Tools)
+		t.Fatalf("tools = %v, want skill and load_tool listed", parent[0].Tools)
 	}
 	history := lastRequestText(t, parent)
 	call1 := history[strings.Index(history, `"call_id":"call-step-1"`):strings.Index(history, `"call_id":"call-step-2"`)]
 	if strings.Contains(call1, "lazy_tool_not_loaded") || !strings.Contains(call1, "the secret is 42") {
-		t.Errorf("the direct call of the native skill did not run:\n%s", call1)
+		t.Errorf("the direct call of skill did not run:\n%s", call1)
 	}
 	// "*" describes the lazy tools only: the extension and the MCP tool, never a native one.
 	describe := history[strings.Index(history, `"call_id":"call-step-2"`):]
@@ -207,12 +208,12 @@ func TestNativeToolStaysEagerBesideLazyExtensionAndMCPTools(t *testing.T) {
 // A profile whose tools.native.load_tool.lazy names a native tool does not load: the error names the entry and the kinds that
 // can be lazy.
 func TestLazyEntryNamingANativeToolRefusesTheSession(t *testing.T) {
-	f, _ := lazyFixtureWithExtraTools(t, map[string]any{"allow": []string{"skill", "load_tool"}, "lazy": []string{"skill"}}, nil, nil)
+	f, _ := lazyFixtureWithExtraTools(t, map[string]any{"allow": []string{"subagent", "load_tool"}, "lazy": []string{"subagent"}}, nil, nil)
 	status, body := f.sessionTools(t)
 	if status == http.StatusOK {
 		t.Fatalf("a profile with a native lazy entry loaded: %s", body)
 	}
-	for _, want := range []string{`tools.native.load_tool.lazy[0]`, `\"skill\" is a native tool and cannot be lazy`, "decide_systemone, web_search"} {
+	for _, want := range []string{`tools.native.load_tool.lazy[0]`, `\"subagent\" is a native tool and cannot be lazy`, "decide_systemone, web_search"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("refusal %s does not contain %q", body, want)
 		}

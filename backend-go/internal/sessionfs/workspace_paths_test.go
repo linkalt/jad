@@ -102,7 +102,7 @@ func TestWorkspaceReadersGetTheFixedHiddenPaths(t *testing.T) {
 	a := f.workspace(t, "a", `{}`)
 	b := f.workspace(t, "b", `{}`)
 	f.globalJSON(t, `{"workspaces":[{"id":"a","path":"`+a+`"},{"id":"b","path":"`+b+`"}]}`)
-	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"native":{"code_context":{},"exec":{}},"extension":{"lsp":{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}},"paths":{"deny":["private"]}},"transcripts":{}}}`)
+	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"native":{"exec":{}},"extension":{"code_context":{},"lsp":{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}},"paths":{"deny":["private"]}},"transcripts":{}}}`)
 	wsPut(t, filepath.Join(a, ".jad", "profiles", "dev", "reader.json"), `{"models":["openai/default"],"toolset":["dev/read"]}`)
 	session, err := wsSession(t, wsMustLoad(t, f, a), "a:s1", "dev/reader")
 	if err != nil {
@@ -114,7 +114,7 @@ func TestWorkspaceReadersGetTheFixedHiddenPaths(t *testing.T) {
 	want := []string{filepath.Join(f.global, "auth"), filepath.Join(b, ".jad"), filepath.Join(a, ".jad", "profile-own"), filepath.Join(a, ".jad", "data", "profiles")}
 	shown := []string{filepath.Join(a, ".jad", "profile-own", "dev", "reader"), filepath.Join(a, ".jad", "data", "profiles", "dev", "reader")}
 	for name, policy := range map[string]NativePathPolicy{"transcripts": session.ExtensionTranscripts.Policy,
-		"lsp": session.ExtensionLSP.Policy, "code_context": session.NativeCodeContext.Policy, "exec": session.NativeExec.Child.Policy, "files": session.FilePolicy} {
+		"lsp": session.ExtensionLSP.Policy, "code_context": session.ExtensionCodeContext.Policy, "exec": session.NativeExec.Child.Policy, "files": session.FilePolicy} {
 		if !slices.Equal(policy.Hidden, want) || !slices.Equal(policy.HiddenExcept, shown) {
 			t.Errorf("%s hidden = %q except %q, want %q except %q", name, policy.Hidden, policy.HiddenExcept, want, shown)
 		}
@@ -228,5 +228,62 @@ func TestGlobalExtensionLSPArrayPathsRebased(t *testing.T) {
 	policy, err := normalizeNativePathPolicy(fields["paths"], "/another/base", "paths")
 	if err != nil || !hasDenyRule(policy, filepath.Join(global, "private")) {
 		t.Fatalf("policy = %+v, err = %v", policy, err)
+	}
+}
+
+// T-091: read_image and code_context are extension tools, and their relative path rules in a global
+// toolset are still made absolute from G (they were native policyPathTools).
+func TestGlobalExtensionReadImageAndCodeContextPathsRebased(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "global")
+	for _, name := range []string{"read_image", "code_context"} {
+		t.Run(name, func(t *testing.T) {
+			original := layoutToolsetFile{
+				Native:    map[string]json.RawMessage{name: json.RawMessage(`{"paths":{"deny":["native"]}}`)},
+				Extension: map[string]json.RawMessage{name: json.RawMessage(`{"paths":{"allow":["relative","/absolute"],"deny":[{"path":"denied"}]},"max_image_bytes":1}`), "other": json.RawMessage(`{"paths":{"deny":["untouched"]}}`)},
+			}
+			before, _ := json.Marshal(original)
+			got := absoluteGlobalToolsetPaths(original, global)
+			var fields struct {
+				Paths struct {
+					Allow []string          `json:"allow"`
+					Deny  []json.RawMessage `json:"deny"`
+				} `json:"paths"`
+				MaxImageBytes int `json:"max_image_bytes"`
+			}
+			if err := json.Unmarshal(got.Extension[name], &fields); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{filepath.Join(global, "relative"), "/absolute"}; !slices.Equal(fields.Paths.Allow, want) {
+				t.Fatalf("allow = %q, want %q", fields.Paths.Allow, want)
+			}
+			if want := `{"path":"` + filepath.Join(global, "denied") + `"}`; len(fields.Paths.Deny) != 1 || string(fields.Paths.Deny[0]) != want {
+				t.Fatalf("deny = %s, want %s", fields.Paths.Deny, want)
+			}
+			if fields.MaxImageBytes != 1 || string(got.Extension["other"]) != string(original.Extension["other"]) {
+				t.Fatal("unrelated extension settings changed")
+			}
+			// A stale native entry of the same name is no longer a path policy.
+			if !bytes.Equal(got.Native[name], original.Native[name]) {
+				t.Fatalf("native %s rewritten: %s", name, got.Native[name])
+			}
+			after, _ := json.Marshal(original)
+			if !bytes.Equal(before, after) {
+				t.Fatal("input was modified")
+			}
+			if again := absoluteGlobalToolsetPaths(got, global); !bytes.Equal(again.Extension[name], got.Extension[name]) {
+				t.Fatal("extension paths rebased twice")
+			}
+		})
+	}
+}
+
+func TestGlobalExtensionReadImageAndCodeContextMalformedPathsUnchanged(t *testing.T) {
+	for _, name := range []string{"read_image", "code_context"} {
+		for _, raw := range []string{`null`, `[]`, `42`, `{"paths":null}`, `{"paths":42}`, `{}`} {
+			input := layoutToolsetFile{Extension: map[string]json.RawMessage{name: json.RawMessage(raw)}}
+			if got := absoluteGlobalToolsetPaths(input, t.TempDir()); string(got.Extension[name]) != raw {
+				t.Errorf("%s %s: got %s, want it unchanged", name, raw, got.Extension[name])
+			}
+		}
 	}
 }

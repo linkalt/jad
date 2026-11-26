@@ -14,7 +14,7 @@ func TestSubagentToolsetGivesTheChildAToolTheSessionDoesNotRegister(t *testing.T
 	f := newSubagentFixture(t, map[string]any{
 		"model": "child.json", "description": "Reads files.", "toolset": "extra/reader",
 		"__session_without": []string{"skill"},
-		"__toolsets":        map[string]any{"extra/reader": map[string]any{"native": map[string]any{"skill": map[string]any{}}}},
+		"__toolsets":        map[string]any{"extra/reader": map[string]any{"extension": map[string]any{"skill": map[string]any{}}}},
 	})
 	if body := f.run(t); !strings.Contains(body, "event: completed") {
 		t.Fatalf("run did not complete:\n%s", body)
@@ -39,7 +39,7 @@ func TestSubagentToolsetGivesTheChildAToolTheSessionDoesNotRegister(t *testing.T
 func TestSubagentWithoutToolsetKeepsTheSessionTools(t *testing.T) {
 	f := newSubagentFixture(t, map[string]any{
 		"model": "child.json", "description": "Reads files.",
-		"__toolsets": map[string]any{"extra/reader": map[string]any{"native": map[string]any{"skill": map[string]any{}}}},
+		"__toolsets": map[string]any{"extra/reader": map[string]any{"extension": map[string]any{"skill": map[string]any{}}}},
 	})
 	f.run(t)
 	child := f.provider.forModel("child-model")
@@ -103,7 +103,7 @@ func TestSubagentToolsetConnectsItsOwnMCPServer(t *testing.T) {
 func TestSubagentToolsetRefusesAnMCPToolOfAnotherServer(t *testing.T) {
 	f := buildSubagentFixtureWithMCP(t, map[string]any{
 		"model": "child.json", "toolset": "extra/reader", "tools": []string{"skill", "mcp:fixture:lookup"},
-		"__toolsets": map[string]any{"extra/reader": map[string]any{"native": map[string]any{"skill": map[string]any{}}}},
+		"__toolsets": map[string]any{"extra/reader": map[string]any{"extension": map[string]any{"skill": map[string]any{}}}},
 	}, false, nil, &mcpFixture{calls: &atomic.Int32{}})
 	status, body := f.sessionTools(t)
 	body = errorText([]byte(body))
@@ -149,7 +149,7 @@ func TestSubagentToolsetToolDeniedByTheProfileIsNotGiven(t *testing.T) {
 	f := newSubagentFixture(t, map[string]any{
 		"model": "child.json", "toolset": "extra/reader",
 		"__session":  profileSession(map[string]any{"deny": []string{"skill", "subagent"}}),
-		"__toolsets": map[string]any{"extra/reader": map[string]any{"native": map[string]any{"skill": map[string]any{}}}},
+		"__toolsets": map[string]any{"extra/reader": map[string]any{"extension": map[string]any{"skill": map[string]any{}}}},
 	})
 	status, body := f.runStatus(t, "ask the explorer")
 	if status != http.StatusOK || !strings.Contains(body, "event: error") {

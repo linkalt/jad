@@ -108,7 +108,7 @@ func TestProfileToolsetFilesFollowTheListOrder(t *testing.T) {
 func TestProfileToolsetFilesListAFileOnce(t *testing.T) {
 	fixture := layouttest.Write(t, profileSpec([]string{"a/one", "a/*"}))
 	writeToolsetFile(t, fixture, "a/one", imageToolset("11", ""))
-	writeToolsetFile(t, fixture, "a/two", `{"native":{"skill":{}}}`)
+	writeToolsetFile(t, fixture, "a/two", `{"extension":{"skill":{}}}`)
 	config := loadFixtureSession(t, fixture)
 	dir := filepath.Join(fixture.GlobalDir, "tools", "a")
 	want := []string{"a/one=" + filepath.Join(dir, "one.json"), "a/two=" + filepath.Join(dir, "two.json")}
@@ -125,7 +125,7 @@ func TestProfileToolsetFilesListAFileOnce(t *testing.T) {
 // load_tool.toolset files are applied after the profile's own list and are marked.
 func TestToolsetFilesMarkTheLoadToolToolsets(t *testing.T) {
 	spec := layouttest.Spec{
-		Native: map[string]any{"read_image": map[string]any{}, "load_tool": map[string]any{"toolset": []any{"extra/search"}}},
+		Extension: map[string]any{"read_image": map[string]any{}}, Native: map[string]any{"load_tool": map[string]any{"toolset": []any{"extra/search"}}},
 	}
 	fixture := layouttest.Write(t, spec)
 	writeToolsetFile(t, fixture, "extra/search", `{"extension":{"web_search":{"provider":"tavily"}}}`)

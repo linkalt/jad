@@ -31,8 +31,8 @@ func (c SessionConfig) writeTargets() []writeTarget {
 	if c.NativeRecords != nil {
 		targets = append(targets, writeTarget{"tools.native.records.storage_dir", c.NativeRecords.StorageDir})
 	}
-	if c.NativeCodeContext != nil {
-		targets = append(targets, writeTarget{"tools.native.code_context.storage_dir", c.NativeCodeContext.StorageDir})
+	if c.ExtensionCodeContext != nil {
+		targets = append(targets, writeTarget{"tools.extension.code_context.storage_dir", c.ExtensionCodeContext.StorageDir})
 	}
 	if c.NativeSubagent != nil {
 		targets = append(targets, writeTarget{"tools.native.subagent.storage_dir", c.NativeSubagent.StorageDir},

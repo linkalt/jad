@@ -17,8 +17,8 @@ import (
 // env_file relative to G), async and skill, and the MCP server srv/one; dev/coder's own toolset
 // coding/lean is based on it, leaves out skill and srv/one and tunes exec's timeout.
 const (
-	ownBaseToolset = `{"schema_version":1,"native":{"exec":{"timeout_ms":1000,"max_timeout_ms":5000,"env_file":"env/exec.env"},"async":{},"skill":{}},"mcp":{"srv/one":{}}}`
-	ownLean        = `{"schema_version":1,"based_on":"global:coding/full","omit":{"native":["skill"],"mcp":["srv/one"]},"set":{"native":{"exec":{"timeout_ms":2000}}}}`
+	ownBaseToolset = `{"schema_version":1,"extension":{"skill":{}},"native":{"exec":{"timeout_ms":1000,"max_timeout_ms":5000,"env_file":"env/exec.env"},"async":{}},"mcp":{"srv/one":{}}}`
+	ownLean        = `{"schema_version":1,"based_on":"global:coding/full","omit":{"extension":["skill"],"mcp":["srv/one"]},"set":{"native":{"exec":{"timeout_ms":2000}}}}`
 )
 
 type ownToolsetFixture struct {
@@ -66,8 +66,8 @@ func TestOwnToolsetIsComposedFromItsBaseForItsProfileOnly(t *testing.T) {
 	if config.NativeExec == nil || config.NativeExec.Child.TimeoutMs != 2000 || config.NativeExec.Child.MaxTimeoutMs != 5000 {
 		t.Fatalf("exec = %+v", config.NativeExec)
 	}
-	if config.NativeSkill != nil || config.NativeAsync == nil || len(config.MCPServers) != 0 {
-		t.Fatalf("skill %v async %v servers %v: the omitted parts must be left out", config.NativeSkill, config.NativeAsync, config.MCPServers)
+	if config.ExtensionSkill != nil || config.NativeAsync == nil || len(config.MCPServers) != 0 {
+		t.Fatalf("skill %v async %v servers %v: the omitted parts must be left out", config.ExtensionSkill, config.NativeAsync, config.MCPServers)
 	}
 	// An edit of the base reaches the own toolset.
 	wsPut(t, o.base, strings.Replace(ownBaseToolset, `"max_timeout_ms":5000`, `"max_timeout_ms":4000`, 1))
@@ -122,7 +122,7 @@ func TestOwnToolsetRulesHoldForFilesWrittenByHand(t *testing.T) {
 		{"object value", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":{}}}}}`, "set.native.exec.timeout_ms must be a JSON scalar"},
 		{"null value", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":null}}}}`, "must be a JSON scalar"},
 		{"unknown tool", `{"based_on":"global:coding/full","set":{"native":{"bash":{}}}}`, "set.native.bash is not a native tool"},
-		{"split native tool", `{"based_on":"global:coding/full","omit":{"native":["skill","profile"]}}`, `omit.native[1] "profile" was split into the extension tools profile_info, profile_action, profile_edit; name the ones to leave out in omit.extension`},
+		{"split native tool", `{"based_on":"global:coding/full","omit":{"native":["async","profile"]}}`, `omit.native[1] "profile" was split into the extension tools profile_info, profile_action, profile_edit; name the ones to leave out in omit.extension`},
 		{"web search endpoint", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"base_url":"https://x"}}}}`, "the endpoint, the credential"},
 		{"web search key", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"api_key_env":"GITHUB_TOKEN"}}}}`, "the endpoint, the credential"},
 		{"domains", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"allowed_domains":["x.org"]}}}}`, "what the tool can reach"},
@@ -159,7 +159,7 @@ func TestMovedNativeOmissionsFailClosed(t *testing.T) {
 				block = `{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`
 			}
 			wsPut(t, o.base, fmt.Sprintf(`{"schema_version":1,"native":{"exec":{}},"extension":{%q:%s}}`, name, block))
-			wsPut(t, o.own, fmt.Sprintf(`{"based_on":"global:coding/full","omit":{"native":["skill",%q]}}`, name))
+			wsPut(t, o.own, fmt.Sprintf(`{"based_on":"global:coding/full","omit":{"native":["async",%q]}}`, name))
 			want := fmt.Sprintf(`omit.native[1] %q moved to %s; name it in omit.extension`, name, target)
 			_, err := o.load(t, "dev/coder")
 			if err == nil || !strings.Contains(err.Error(), want) || !IsOwnToolsetError(err) {
@@ -194,19 +194,19 @@ func TestMovedNativeOmissionsFailClosed(t *testing.T) {
 // trial refuse such a name.
 func TestOwnToolsetPassesOverNamesItsBaseDoesNotHave(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
-	wsPut(t, o.own, `{"based_on":"global:coding/full","omit":{"native":["skill"],"extension":["lsp"],"mcp":["srv/one","srv/two"]},"set":{"native":{"read_image":{"max_image_bytes":10}}}}`)
+	wsPut(t, o.own, `{"based_on":"global:coding/full","omit":{"extension":["skill","lsp"],"mcp":["srv/one","srv/two"]},"set":{"extension":{"read_image":{"max_image_bytes":10}}}}`)
 	config, err := o.load(t, "dev/coder")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeSkill != nil || config.ExtensionLSP != nil || config.NativeReadImage != nil || len(config.MCPServers) != 0 || config.NativeExec == nil {
-		t.Fatalf("skill %v lsp %v read_image %v servers %v exec %v", config.NativeSkill, config.ExtensionLSP, config.NativeReadImage, config.MCPServers, config.NativeExec != nil)
+	if config.ExtensionSkill != nil || config.ExtensionLSP != nil || config.ExtensionReadImage != nil || len(config.MCPServers) != 0 || config.NativeExec == nil {
+		t.Fatalf("skill %v lsp %v read_image %v servers %v exec %v", config.ExtensionSkill, config.ExtensionLSP, config.ExtensionReadImage, config.MCPServers, config.NativeExec != nil)
 	}
 	own, err := o.layout(t).profileToolsets(nil, "dev/coder")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := own.strictToolset(o.own); err == nil || !strings.Contains(err.Error(), "set.native.read_image: its base global:coding/full has no native tool read_image") {
+	if _, err := own.strictToolset(o.own); err == nil || !strings.Contains(err.Error(), "omit.extension: lsp is not a extension tool of its base global:coding/full") {
 		t.Fatalf("strict = %v", err)
 	}
 	for file, want := range map[string]string{
@@ -490,22 +490,22 @@ func TestOwnToolsetRefusesMinWaitMs(t *testing.T) {
 
 func TestOwnToolsetOverridesCodeContextMaxListBytes(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
-	wsPut(t, o.base, `{"schema_version":1,"native":{"code_context":{"max_list_bytes":4096}}}`)
-	wsPut(t, o.own, `{"schema_version":1,"based_on":"global:coding/full","set":{"native":{"code_context":{"max_list_bytes":2048}}}}`)
+	wsPut(t, o.base, `{"schema_version":1,"extension":{"code_context":{"max_list_bytes":4096}}}`)
+	wsPut(t, o.own, `{"schema_version":1,"based_on":"global:coding/full","set":{"extension":{"code_context":{"max_list_bytes":2048}}}}`)
 	config, err := o.load(t, "dev/coder")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeCodeContext == nil || config.NativeCodeContext.MaxListBytes != 2048 {
-		t.Fatalf("NativeCodeContext = %+v, want MaxListBytes 2048", config.NativeCodeContext)
+	if config.ExtensionCodeContext == nil || config.ExtensionCodeContext.MaxListBytes != 2048 {
+		t.Fatalf("ExtensionCodeContext = %+v, want MaxListBytes 2048", config.ExtensionCodeContext)
 	}
 }
 
 func TestProfileToolsetSchemaCodeContextMaxListBytesBoundsAndMirror(t *testing.T) {
 	profileSchema := readSchemaJSON(t, "profiles/profile-toolset.schema.json")
 	settingSchema := readSchemaJSON(t, "settings/setting.schema.json")
-	profileProp := profileSchema["properties"].(map[string]any)["set"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
-	settingProp := settingSchema["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
+	profileProp := profileSchema["properties"].(map[string]any)["set"].(map[string]any)["properties"].(map[string]any)["extension"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
+	settingProp := settingSchema["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["extension"].(map[string]any)["properties"].(map[string]any)["code_context"].(map[string]any)["properties"].(map[string]any)["max_list_bytes"].(map[string]any)
 	if !reflect.DeepEqual(profileProp, settingProp) {
 		t.Fatalf("profile-toolset max_list_bytes = %#v, want mirror of setting.schema.json %#v", profileProp, settingProp)
 	}
@@ -524,7 +524,7 @@ func TestProfileToolsetSchemaCodeContextMaxListBytesBoundsAndMirror(t *testing.T
 		{"non-integral", `1.5`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw := `{"schema_version":1,"based_on":"global:coding/full","set":{"native":{"code_context":{"max_list_bytes":` + tc.value + `}}}}`
+			raw := `{"schema_version":1,"based_on":"global:coding/full","set":{"extension":{"code_context":{"max_list_bytes":` + tc.value + `}}}}`
 			if got := schemaAccepts(t, compiled, raw); got != tc.accept {
 				t.Errorf("profile-toolset.schema.json accepts %s = %v, want %v", tc.value, got, tc.accept)
 			}

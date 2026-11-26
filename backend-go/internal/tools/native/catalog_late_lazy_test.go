@@ -27,7 +27,7 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 	config.ToolDefinitionPaths = []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", manifest), sampleLoadToolManifest}
 	config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{Lazy: []string{name}}
 	if name == "subagent" {
-		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"))
+		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"))
 	}
 	switch name {
 	case "profile_message":
@@ -35,7 +35,7 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 	case "subagent":
 		reader := agentNamed("explore")
 		reader.Tools, reader.HasTools = []string{"read_image"}, true
-		config.NativeReadImage = &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20}
+		config.ExtensionReadImage = &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20}
 		config.NativeSubagent = &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{reader}}
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
@@ -133,17 +133,18 @@ func TestChildOfAParentNamingProfileMessageLazyStillGetsItEager(t *testing.T) {
 }
 
 // A nested subagent is the owner's subagent tool given to a child, one level down. Neither the child's copy of
-// subagent nor of read_image is lazy, as the resolver wires it (the catalog is built, then SetLazy gives the
-// set to the subagent tool): both run when named directly.
+// subagent (native, never gated) nor of read_image (an extension tool no lazy entry names) is lazy, as the
+// resolver wires it (the catalog is built, then SetLazy gives the set to the subagent tool): both run when
+// named directly.
 func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
-	set := tools.NewLazySet([]string{"subagent", "read_image"}, 256, nil)
+	set := tools.NewLazySet([]string{"subagent"}, 256, nil)
 	childAgent := nestingAgent("explore", "read_image", "subagent")
 	settings := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 2, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
-		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"subagent", "read_image"}, SummaryBytes: 256, LoadMax: 16},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"subagent"}, SummaryBytes: 256, LoadMax: 16},
 		NativeSubagent:      &settings,
 		Profile:             "main",
 		Profiles:            []string{"main"},

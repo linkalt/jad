@@ -25,14 +25,14 @@ func sampleManifestPath(source, name string) string {
 func allSampleManifestPaths() []string {
 	return []string{
 		sampleManifestPath("native", "async"),
-		sampleManifestPath("native", "code_context"),
+		sampleManifestPath("extension", "code_context"),
 		sampleManifestPath("native", "exec"),
 		sampleManifestPath("native", "load_tool"),
 		sampleManifestPath("native", "profile_message"),
-		sampleManifestPath("native", "read_image"),
+		sampleManifestPath("extension", "read_image"),
 		sampleManifestPath("native", "records"),
 		sampleManifestPath("native", "request_draft"),
-		sampleManifestPath("native", "skill"),
+		sampleManifestPath("extension", "skill"),
 		sampleManifestPath("native", "subagent"),
 		sampleManifestPath("native", "task"),
 		sampleManifestPath("native", "tool_smith"),
@@ -65,13 +65,13 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		Libraries:                  &sessionfs.Libraries{GlobalDir: filepath.Join(storageRoot, "global")},
 		NativeExec:                 &sessionfs.NativeExecSettings{},
 		ExtensionLSP:               &sessionfs.NativeLSPSettings{},
-		NativeReadImage:            &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
+		ExtensionReadImage:         &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
 		NativeAsync:                &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()},
 		NativeTask:                 &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
-		NativeCodeContext:          &sessionfs.NativeCodeContextSettings{StorageDir: filepath.Join(storageRoot, "code_context")},
+		ExtensionCodeContext:       &sessionfs.NativeCodeContextSettings{StorageDir: filepath.Join(storageRoot, "code_context")},
 		NativeRecords:              &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(storageRoot, "records")},
 		NativeRequestDraft:         &sessionfs.NativeRequestDraftSettings{},
-		NativeSkill:                &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+		ExtensionSkill:             &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		NativeToolSmith:            &sessionfs.NativeToolSmithSettings{},
 		ExtensionDecideSystemone:   &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
 		ExtensionWebSearch:         &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderBrave, BaseURL: "https://api.example/search", APIKeyEnv: "SEARCH_KEY", DefaultResults: 3, MaxResults: 5, TimeoutMS: 1000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
@@ -126,8 +126,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "50ae93cfdb2c6412c30a88a75487267d6bf1afef07977b0aa27369b91d18c3cb"
-		wantRouteHash    = "2bfe76199bbab64d795a8be80cb8951b667274d4f23277328f31e141cf52b423"
+		wantResponseHash = "91f7d1f9f8c45d1bb5f778445d31126f7435d8afa8ec2a50787ac71e63c73878"
+		wantRouteHash    = "22cc16b55f62a705640605d46ccadb5cb22546c4cbe8fb8f53669cc72221d81d"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -153,8 +153,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "d0e4d5c5074473eed4c1eaacd7a79aaa4c9b890442cfa36cad01f09718b112d3"
-		wantRouteHash    = "934849f5164c9d57db932d7c4fffc0985a30910404bf3cf0d6c919d7eb74fd21"
+		wantResponseHash = "59c2437c23299be91ee214d68b61329f419234aa82a65746a9a42f14234dc75f"
+		wantRouteHash    = "fa409e3f2e393624df061defb28e38ae6275735dff6681634167852e24f1b1b1"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -225,13 +225,13 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 }
 
 func TestCatalogContractErrorOrderMatrix(t *testing.T) {
-	t.Run("empty paths with read_image and exec reports read_image first", func(t *testing.T) {
+	t.Run("empty paths with read_image and exec reports the native exec before the extension read_image", func(t *testing.T) {
 		_, err := BuildCatalog(sessionfs.SessionConfig{
-			SettingPath:     "setting.json",
-			NativeReadImage: &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
-			NativeExec:      &sessionfs.NativeExecSettings{},
+			SettingPath:        "setting.json",
+			ExtensionReadImage: &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
+			NativeExec:         &sessionfs.NativeExecSettings{},
 		})
-		want := "setting.json: tools.native.read_image is configured but native.read_image is missing from tool_definition_paths"
+		want := "setting.json: tools.native.exec is configured but native.exec is missing from tool_definition_paths"
 		if err == nil || err.Error() != want {
 			t.Fatalf("err = %v, want %q", err, want)
 		}
@@ -241,7 +241,7 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 		_, err := BuildCatalog(sessionfs.SessionConfig{
 			SettingPath:         "setting.json",
 			ToolDefinitionPaths: []string{sampleManifestPath("native", "async")},
-			NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
+			ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
 			NativeExec:          &sessionfs.NativeExecSettings{},
 		})
 		want := "setting.json: tools.native.exec is configured but native.exec is missing from tool_definition_paths"
@@ -282,7 +282,7 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 			SettingPath:         "setting.json",
 			ToolDefinitionPaths: []string{badJSON},
 			NativeExec:          &sessionfs.NativeExecSettings{},
-			NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+			ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		})
 		wantBadJSON := badJSON + ": invalid tool definition document: instance must be valid JSON"
 		if err == nil || err.Error() != wantBadJSON {
@@ -297,7 +297,7 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 			SettingPath:         "setting.json",
 			ToolDefinitionPaths: []string{badDoc},
 			NativeExec:          &sessionfs.NativeExecSettings{},
-			NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+			ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		})
 		wantBadDoc := badDoc + ": invalid tool definition document: tools: missing; want array at least 1 item"
 		if err == nil || err.Error() != wantBadDoc {
@@ -324,7 +324,7 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 			SettingPath:         "setting.json",
 			ToolDefinitionPaths: []string{first, second},
 			NativeExec:          &sessionfs.NativeExecSettings{},
-			NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+			ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		})
 		wantDup := second + ": duplicate tool definition native.async (also defined in " + first + ")"
 		if err == nil || err.Error() != wantDup {
@@ -336,9 +336,9 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 		// Earlier definition error (exec) beats later constructor error (skill with nil Libraries).
 		_, err := BuildCatalog(sessionfs.SessionConfig{
 			SettingPath:         "setting.json",
-			ToolDefinitionPaths: []string{sampleManifestPath("native", "skill")},
+			ToolDefinitionPaths: []string{sampleManifestPath("extension", "skill")},
 			NativeExec:          &sessionfs.NativeExecSettings{},
-			NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+			ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		})
 		wantExecMissing := "setting.json: tools.native.exec is configured but native.exec is missing from tool_definition_paths"
 		if err == nil || err.Error() != wantExecMissing {
@@ -348,8 +348,8 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 		// Earlier constructor error (skill with nil Libraries) beats later missing definition (tool_smith, web_search).
 		_, err = BuildCatalog(sessionfs.SessionConfig{
 			SettingPath:         "setting.json",
-			ToolDefinitionPaths: []string{sampleManifestPath("native", "skill")},
-			NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+			ToolDefinitionPaths: []string{sampleManifestPath("extension", "skill")},
+			ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 			NativeToolSmith:     &sessionfs.NativeToolSmithSettings{},
 			ExtensionWebSearch:  &sessionfs.ExtensionWebSearchSettings{},
 		})
@@ -362,9 +362,9 @@ func TestCatalogContractErrorOrderMatrix(t *testing.T) {
 		_, err = BuildCatalog(sessionfs.SessionConfig{
 			SettingPath:         "setting.json",
 			ToolDefinitionPaths: []string{sampleManifestPath("native", "async")},
-			NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+			ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		})
-		wantSkillMissing := "setting.json: tools.native.skill is configured but native.skill is missing from tool_definition_paths"
+		wantSkillMissing := "setting.json: tools.extension.skill is configured but extension.skill is missing from tool_definition_paths"
 		if err == nil || err.Error() != wantSkillMissing {
 			t.Fatalf("same-entry def error = %v, want %q", err, wantSkillMissing)
 		}

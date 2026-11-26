@@ -12,30 +12,19 @@ const (
 
 var nativeSkillKeys = []string{"max_bytes"}
 
-// NativeSkillSettings contains the normalized limits for native.skill.
+// NativeSkillSettings contains the normalized limits for extension.skill.
 type NativeSkillSettings struct {
 	// MaxBytes is the skill instruction bytes returned per call; a longer skill
 	// is cut and the result says so.
 	MaxBytes int64
 }
 
-func normalizeNativeSkillSettings(setting map[string]json.RawMessage, settingPath string) (*NativeSkillSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
-	if err != nil {
+func normalizeExtensionSkillSettings(setting map[string]json.RawMessage, settingPath string) (*NativeSkillSettings, error) {
+	raw, exists, err := extensionProfileSection(setting, settingPath, "skill")
+	if err != nil || !exists {
 		return nil, err
 	}
-	if !exists {
-		return nil, nil
-	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	raw, exists := nativeFields["skill"]
-	if !exists {
-		return nil, nil
-	}
-	const section = "tools.native.skill"
+	const section = "tools.extension.skill"
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, configError("%s: %s must be an object", settingPath, section)

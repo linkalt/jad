@@ -49,7 +49,7 @@ func TestToolSmithScriptReachesOnlyTheToolsTheRunsRequestNamed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := toolSmithFixture(t)
-			f.overwrite(t, "tools/coding/none.json", `{"native":{"skill":{},"async":{},"tool_smith":{"interpreter":`+interpreter+`,"tools":["skill"]}},"mcp":{}}`)
+			f.overwrite(t, "tools/coding/none.json", `{"extension":{"skill":{}},"native":{"async":{},"tool_smith":{"interpreter":`+interpreter+`,"tools":["skill"]}},"mcp":{}}`)
 			f.captureBodies = true
 			f.script = scriptFunctionCall("tool_smith", map[string]any{"code": "const r = await tools.skill({}); return 'skill=' + r.status + (r.status === 'ok' ? '' : ':' + r.summary);"})
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

@@ -130,7 +130,11 @@ func newLayoutFixtureWithBudget(t *testing.T, server map[string]any, budget *too
 	rootSetting := map[string]any{"schema_version": 2}
 	toolDefinitions := make([]string, 0, 2)
 	for _, name := range []string{"exec", "profile_message", "async", "skill", "subagent"} {
-		definition, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", "native", name+".json"))
+		source := "native"
+		if name == "skill" {
+			source = "extension"
+		}
+		definition, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", source, name+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}

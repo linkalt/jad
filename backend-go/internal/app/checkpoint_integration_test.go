@@ -136,8 +136,8 @@ func newCheckpointFixture(t *testing.T, options checkpointFixtureOptions) *check
 		CWD:                 workspace,
 		ToolDefinitionPaths: []string{filepath.Join(root, "tools.json")},
 		Settings:            settings,
-		Native:              map[string]any{"read_image": map[string]any{}, "exec": map[string]any{"spill": map[string]any{"enabled": false}}},
-		Models:              map[string]map[string]any{"openai/default": {"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_OPENAI_KEY", "base_url": provider.URL + "/v1"}},
+		Extension:           map[string]any{"read_image": map[string]any{}}, Native: map[string]any{"exec": map[string]any{"spill": map[string]any{"enabled": false}}},
+		Models: map[string]map[string]any{"openai/default": {"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_OPENAI_KEY", "base_url": provider.URL + "/v1"}},
 	}
 	if options.nested {
 		// The session and state folders sit inside the workspace, as in a project's .jad.

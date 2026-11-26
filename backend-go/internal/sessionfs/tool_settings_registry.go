@@ -50,10 +50,10 @@ func toolSection[T any](
 
 // earlyToolSettings holds the 19 pre-sandbox tool-settings sections in their exact parse order.
 var earlyToolSettings = []toolSettingsLoader{
-	toolSection("native", "read_image",
-		func(c *SessionConfig) **NativeReadImageSettings { return &c.NativeReadImage },
+	toolSection("extension", "read_image",
+		func(c *SessionConfig) **NativeReadImageSettings { return &c.ExtensionReadImage },
 		func(in toolSettingsInput) (*NativeReadImageSettings, error) {
-			return normalizeNativeReadImageSettings(in.setting, in.pathBase, in.settingPath)
+			return normalizeExtensionReadImageSettings(in.setting, in.pathBase, in.settingPath)
 		},
 	),
 	toolSection("extension", "lsp",
@@ -80,10 +80,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeTaskSettings(in.setting, in.settingPath, in.workingDir, in.toolStorageDir)
 		},
 	),
-	toolSection("native", "code_context",
-		func(c *SessionConfig) **NativeCodeContextSettings { return &c.NativeCodeContext },
+	toolSection("extension", "code_context",
+		func(c *SessionConfig) **NativeCodeContextSettings { return &c.ExtensionCodeContext },
 		func(in toolSettingsInput) (*NativeCodeContextSettings, error) {
-			return normalizeNativeCodeContextSettings(in.setting, in.pathBase, in.settingPath, in.workingDir, in.toolStorageDir)
+			return normalizeExtensionCodeContextSettings(in.setting, in.pathBase, in.settingPath, in.workingDir, in.toolStorageDir)
 		},
 	),
 	toolSection("native", "records",
@@ -98,10 +98,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeRequestDraftSettings(in.setting, in.settingPath)
 		},
 	),
-	toolSection("native", "skill",
-		func(c *SessionConfig) **NativeSkillSettings { return &c.NativeSkill },
+	toolSection("extension", "skill",
+		func(c *SessionConfig) **NativeSkillSettings { return &c.ExtensionSkill },
 		func(in toolSettingsInput) (*NativeSkillSettings, error) {
-			return normalizeNativeSkillSettings(in.setting, in.settingPath)
+			return normalizeExtensionSkillSettings(in.setting, in.settingPath)
 		},
 	),
 	toolSection("extension", "decide_systemone",

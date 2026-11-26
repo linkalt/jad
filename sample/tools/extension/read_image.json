@@ -2,10 +2,10 @@
   "schema_version": 1,
   "tools": [
     {
-      "id": "native.read_image",
-      "source": "native",
+      "id": "extension.read_image",
+      "source": "extension",
       "name": "read_image",
-      "description": "Look at an image file (png, jpeg, webp or gif); use read for text.",
+      "description": "Look at an image file (png, jpeg, webp or gif); read text files with exec.",
       "inputSchema": {
         "type": "object",
         "properties": {

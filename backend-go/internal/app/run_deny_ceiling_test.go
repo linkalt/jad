@@ -51,7 +51,7 @@ func toolsOfRequests(t *testing.T, f *layoutFixture, picks func(body string) boo
 // denyChainToolset is mixedChainToolset with explore denying async and finder with no tools list,
 // so finder has every tool its caller's ceiling leaves.
 func denyChainToolset(profileMessage string) string {
-	return `{"native":{"profile_message":{` + profileMessage + `},"skill":{},"async":{},"subagent":{"max_depth":3,` +
+	return `{"extension":{"skill":{}},"native":{"profile_message":{` + profileMessage + `},"async":{},"subagent":{"max_depth":3,` +
 		`"agents":{"explore":{"description":"Finds facts.","tools":{"deny":["async"]}},"finder":{"description":"Reads notes."}}}},"mcp":{}}`
 }
 
@@ -148,7 +148,7 @@ func requireTools(t *testing.T, who string, requests [][]string, has, lacks []st
 // answer, and the target's own run keeps its tool.
 func TestDenyCeilingLeavesATextOnlyTargetThatStillAnswers(t *testing.T) {
 	f := newLayoutFixture(t)
-	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{},"skill":{}},"mcp":{}}`)
+	f.overwrite(t, "tools/coding/none.json", `{"extension":{"skill":{}},"native":{"profile_message":{}},"mcp":{}}`)
 	f.overwrite(t, "profiles/dev/coder.json", `{"models":["openai/small"],"toolset":"coding/none","tools":{"deny":["skill"]}}`)
 	f.overwrite(t, "profiles/review/reviewer.json", `{"models":["openai/large"],"toolset":"coding/none","tools":{"allow":["skill"]}}`)
 	f.captureBodies = true

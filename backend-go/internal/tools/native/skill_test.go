@@ -352,7 +352,7 @@ func executeCatalogCall(t *testing.T, catalog *tools.Catalog, name, arguments st
 }
 
 func TestSkillToolDefinitionMatchesShippedManifest(t *testing.T) {
-	data, err := os.ReadFile(sampleManifestPath("native", "skill"))
+	data, err := os.ReadFile(sampleManifestPath("extension", "skill"))
 	if err != nil {
 		t.Fatal(err)
 	}

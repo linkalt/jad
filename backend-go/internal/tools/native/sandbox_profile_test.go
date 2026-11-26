@@ -557,9 +557,9 @@ func TestProfileSandboxKeepsTheOwnToolsetsReadOnlyAndPrivate(t *testing.T) {
 	requireBwrap(t)
 	f := newProfileSandboxFixture(t, `"{workspace}","{tmp}"`)
 	useOwnTempDir(t)
-	writeWorkspaceFile(t, filepath.Join(f.home, ".jad", "tools", "coding", "full.json"), `{"schema_version":1,"native":{"async":{},"skill":{}}}`)
+	writeWorkspaceFile(t, filepath.Join(f.home, ".jad", "tools", "coding", "full.json"), `{"schema_version":1,"extension":{"skill":{}},"native":{"async":{}}}`)
 	host := filepath.Join(f.a, ".jad", "profile-own", "dev", "coder", "tools", "coding", "lean.json")
-	const ownToolset = `{"based_on":"global:coding/full","omit":{"native":["skill"]}}`
+	const ownToolset = `{"based_on":"global:coding/full","omit":{"extension":["skill"]}}`
 	writeWorkspaceFile(t, host, ownToolset)
 	writeWorkspaceFile(t, filepath.Join(f.a, ".jad", "profiles", "dev", "coder.json"), `{"models":["openai/default"],"toolset":"profile:coding/lean","settings":{"sandbox":{"enabled":true,"backend":"bwrap","executable":"bwrap","writable_paths":["{workspace}","{tmp}"]}}}`)
 	loaded, err := sessionfs.Load(sessionfs.LoadOptions{WorkingDir: f.a, Environment: map[string]string{"HOME": f.home}})
@@ -571,8 +571,8 @@ func TestProfileSandboxKeepsTheOwnToolsetsReadOnlyAndPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	config, err := sessionfs.LoadSessionSettings(location, "dev/coder", "")
-	if err != nil || config.NativeAsync == nil || config.NativeSkill != nil {
-		t.Fatalf("own toolset: async %v skill %v, %v", config.NativeAsync, config.NativeSkill, err)
+	if err != nil || config.NativeAsync == nil || config.ExtensionSkill != nil {
+		t.Fatalf("own toolset: async %v skill %v, %v", config.NativeAsync, config.ExtensionSkill, err)
 	}
 	toolsets := ".jad/profile-own/dev/coder/tools"
 	command := profileAttempt("read", `grep -q skill `+toolsets+`/coding/lean.json`) +

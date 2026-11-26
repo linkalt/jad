@@ -336,8 +336,8 @@ func HarnessPaths(config sessionfs.SessionConfig) []string {
 	if config.NativeSubagent != nil {
 		candidates = append(candidates, config.NativeSubagent.StorageDir)
 	}
-	if config.NativeCodeContext != nil {
-		candidates = append(candidates, config.NativeCodeContext.StorageDir)
+	if config.ExtensionCodeContext != nil {
+		candidates = append(candidates, config.ExtensionCodeContext.StorageDir)
 	}
 	if config.NativeExec != nil {
 		candidates = append(candidates, config.NativeExec.Child.Spill.StorageDir)

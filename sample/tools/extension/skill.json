@@ -2,8 +2,8 @@
   "schema_version": 1,
   "tools": [
     {
-      "id": "native.skill",
-      "source": "native",
+      "id": "extension.skill",
+      "source": "extension",
       "name": "skill",
       "description": "Load a skill's instructions by name. Call without a name to list available skills.",
       "inputSchema": {

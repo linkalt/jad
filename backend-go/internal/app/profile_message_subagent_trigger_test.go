@@ -74,9 +74,9 @@ func subagentTriggerFixture(t *testing.T, trigger map[string]any) (*layoutFixtur
 	t.Helper()
 	f := newLayoutFixture(t)
 	f.overwrite(t, "tools/coding/none.json", string(mustJSON(t, map[string]any{
+		"extension": map[string]any{"skill": map[string]any{}},
 		"native": map[string]any{
 			"profile_message": map[string]any{"context_trigger": trigger},
-			"skill":           map[string]any{},
 			"async":           map[string]any{},
 			"subagent": map[string]any{"max_depth": 3, "agents": map[string]any{
 				"mid":  map[string]any{"tools": []string{"profile_message", "subagent"}},

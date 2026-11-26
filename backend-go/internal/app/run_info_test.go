@@ -37,9 +37,9 @@ func TestRunInfoForProfileAndDelegatedRuns(t *testing.T) {
 	put(filepath.Join(home, ".jad", "models", "openai", "review.json"),
 		`{"provider":"openai","model":"gpt-review","api_key_env":"FIXTURE_KEY","base_url":"`+server.URL+`/v1"}`)
 	put(filepath.Join(home, ".jad", "tools", "dev", "base.json"),
-		`{"native":{"async":{},"profile_message":{},"read_image":{}}}`)
+		`{"extension":{"read_image":{}},"native":{"async":{},"profile_message":{}}}`)
 	put(filepath.Join(home, ".jad", "tools", "review", "only.json"),
-		`{"native":{"read_image":{}}}`)
+		`{"extension":{"read_image":{}}}`)
 	put(filepath.Join(w, ".jad", "workspace.json"), `{"schema_version":2}`)
 	put(filepath.Join(w, ".jad", "sessions", "s1.json"), `{"schema_version":1,"settings":{"project_instructions":{"enabled":true}}}`)
 	put(filepath.Join(w, "AGENTS.md"), "workspace project instructions")
@@ -243,17 +243,16 @@ func TestRunInfoForDepth1Depth2AndRemoteSubagents(t *testing.T) {
 	put(filepath.Join(home, ".jad", "models", "openai", "boss.json"),
 		`{"provider":"openai","model":"child-model","efforts":["low","high"],"api_key_env":"FIXTURE_KEY","base_url":"`+server.URL+`/v1"}`)
 	put(filepath.Join(home, ".jad", "tools", "agent", "tools.json"),
-		`{"native":{"read_image":{}}}`)
+		`{"extension":{"read_image":{}}}`)
 	put(filepath.Join(w, "boss-doc.md"), "boss prompt doc")
 	put(filepath.Join(w, ".jad", "agents", "worker", "agent.json"),
 		`{"schema_version":1,"description":"leaf worker","model":"openai/boss@low","tools":["read_image"]}`)
 
 	toolsetPath := filepath.Join(home, ".jad", "tools", "dev", "sub.json")
 	put(toolsetPath, `{
+		"extension":{"read_image":{},"skill":{}},
 		"native":{
 			"async":{},
-			"read_image":{},
-			"skill":{},
 			"subagent":{
 				"max_depth":2,
 				"agents_dir":[`+mustJSONString(filepath.Join(w, ".jad", "agents"))+`],

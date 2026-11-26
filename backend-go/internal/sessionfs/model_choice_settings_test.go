@@ -14,7 +14,7 @@ func modelChoiceSpec(subagent, profileMessage map[string]any) layouttest.Spec {
 			"openai/default": {"model": "default-model"},
 			"openai/other":   {"model": "other-model"},
 		},
-		Native: map[string]any{"read_image": map[string]any{}, "subagent": subagent, "profile_message": profileMessage},
+		Extension: map[string]any{"read_image": map[string]any{}}, Native: map[string]any{"subagent": subagent, "profile_message": profileMessage},
 		Profiles: map[string]map[string]any{
 			"dev/coder":    {"models": []string{"openai/default", "openai/other"}, "model_default": "openai/default", "toolset": "coding/default"},
 			"dev/reviewer": {"models": []string{"openai/default"}, "model_default": "openai/default", "toolset": "coding/default"},

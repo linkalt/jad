@@ -1398,25 +1398,6 @@
               },
               "additionalProperties": false
             },
-            "read_image": {
-              "type": "object",
-              "description": "Shows an image file (png, jpeg, webp or gif) to the model as an image. Read-only. The path rules are its own (read_style): without paths it reaches the workspace only, not what read allows. Needs read_image in tool_definition_paths. Large images are kept in files when image_store is on, and image_resize applies to them.",
-              "allOf": [
-                {
-                  "$ref": "#/$defs/read_style"
-                }
-              ],
-              "properties": {
-                "max_image_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10485760,
-                  "default": 5242880,
-                  "description": "Largest image file read; a larger one is refused."
-                }
-              },
-              "unevaluatedProperties": false
-            },
             "load_tool": {
               "type": "object",
               "description": "Go backend only. The runner for the lazy tools listed under lazy or brought in by toolset (MCP and extension tools only; a native tool is always listed and never lazy): with no arguments, or filter [], it lists them (name and one-line summary), with filter (patterns that must all match a tool's name or description, any case, substring or whole-field */? glob) it lists only the matching ones the same way, uncapped and without definitions, with name (a non-empty list of name patterns, any case, whole-field */? glob else exact, matched against a tool's name or MCP id; any pattern may match, at most lazy_load_max tools) it describes the matching ones and runs nothing (name, id, description, inputSchema), with items (a list of {run, argument} of at most lazy_load_max, each run an exact name or mcp:<server>:<tool> and argument that tool's input object, {} when omitted) it runs them in one call; items may overlap, and results come back in item order. One call uses one of filter, name or items. A lazy tool is never in the model's tools array, so using load_tool never changes the array a provider caches. Read-only. Owns the lazy list and lazy-tool toolsets: neither is a key of a profile's tools block (those lazy keys are refused by name). {} enables the tool with no lazy tools and the default bounds. Off unless this key is present. Needs load_tool in tool_definition_paths. A sub-agent has it too, over the owning profile's lazy set, unless its own tools key leaves it out; it describes and runs only the tools its own catalog holds.",
@@ -1563,30 +1544,6 @@
               },
               "additionalProperties": false
             },
-            "code_context": {
-              "type": "object",
-              "description": "Go backend only. Per task, a list of exact source ranges, read(path, start, end), each with a description and the hashes of what was read. read prints a range and saves it (with a description, saves it without printing); get prints each range's current code; list shows the saved ranges, filtered by path or description. A range whose saved bytes now occur exactly once elsewhere in the file is moved there (relocate); otherwise a range whose lines no longer hold the saved bytes is listed as stale for the caller to re-read and update, never printed as code. The tool never computes a new range from edits. The path rules are its own (read_style): without paths it reaches the workspace only. Needs code_context in tool_definition_paths.",
-              "allOf": [
-                {
-                  "$ref": "#/$defs/read_style"
-                }
-              ],
-              "properties": {
-                "storage_dir": {"type": "string", "pattern": "\\S", "default": ".code_context", "description": "Directory of the task files (<task>.json). A configured relative path resolves from the session cwd (setting.cwd). When omitted, the default lives under the selected profile's tool_storage root (under the cwd when no profile is selected). An absolute path is used as-is. Entries are shared by every profile and session that resolves to the same path: an absolute path, or the same configured relative value (which lands in one path under the cwd)."},
-                "max_entries": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 500, "description": "Most entries one task may hold."},
-                "max_description_chars": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 4000, "description": "Longest description of one entry, or of a task (task_description), in characters."},
-                "max_range_lines": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 2000, "description": "Most lines one entry may read."},
-                "max_file_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 4194304, "description": "Largest file a range is read from; a larger one is refused on read and update and shows as stale on get."},
-                "max_output_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 400000, "description": "Most bytes of code blocks one get prints (about 100K tokens by default; a ceiling, not a target). Blocks of the highest priority numbers are left out first and listed by id; get them with ids, which takes ranges such as \"1-20\"."},
-                "max_list_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 16384, "description": "Most bytes one task list prints with descriptions; once the next entry would pass it, that entry and later ones print as header lines only."},
-                "max_storage_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 1048576, "description": "Largest task file; a write that would exceed it is refused."},
-                "relocate": {"type": "boolean", "default": true, "description": "Move a range whose saved bytes are no longer at its lines but occur exactly once elsewhere in the file (as many lines, the same length and SHA-256) to where they are now, and save the move. Off: such a range is stale."},
-                "default_priority": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 6, "description": "Priority of a range saved by read without one."},
-                "max_scan_tasks": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 200, "description": "Most tasks a call without a task lists, most recently written first."},
-                "max_batch_items": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Most items one read or update call may hold; they are saved in one write."}
-              },
-              "unevaluatedProperties": false
-            },
             "records": {
               "type": "object",
               "properties": {
@@ -1711,20 +1668,6 @@
                 "max_draft_bytes": {"type": "integer", "minimum": 1024, "maximum": 1048576, "default": 32768},
                 "max_draft_depth": {"type": "integer", "minimum": 1, "maximum": 32, "default": 8},
                 "max_title_chars": {"type": "integer", "minimum": 8, "maximum": 1000, "default": 200}
-              },
-              "additionalProperties": false
-            },
-            "skill": {
-              "type": "object",
-              "description": "Loads skill instructions by name from the global root's libraries.skill_dirs. Read-only.",
-              "properties": {
-                "max_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10485760,
-                  "default": 131072,
-                  "description": "Instruction bytes returned per call. A longer skill is cut and the result says so."
-                }
               },
               "additionalProperties": false
             },
@@ -1856,7 +1799,7 @@
         },
         "extension": {
           "type": "object",
-          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, transcripts, profile_transcript, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
+          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, read_image, code_context, skill, transcripts, profile_transcript, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
           "properties": {
             "lsp": {
               "type": "object",
@@ -1890,6 +1833,63 @@
                 "max_file_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 2097152, "description": "Largest file the tool sends to a server or reads for a result's line text."}
               },
               "unevaluatedProperties": false
+            },
+            "read_image": {
+              "type": "object",
+              "description": "Shows an image file (png, jpeg, webp or gif) to the model as an image. Read-only. The path rules are its own (read_style): without paths it reaches the workspace only, not what read allows. Needs read_image in tool_definition_paths. Large images are kept in files when image_store is on, and image_resize applies to them.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/read_style"
+                }
+              ],
+              "properties": {
+                "max_image_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760,
+                  "default": 5242880,
+                  "description": "Largest image file read; a larger one is refused."
+                }
+              },
+              "unevaluatedProperties": false
+            },
+            "code_context": {
+              "type": "object",
+              "description": "Go backend only. Per task, a list of exact source ranges, read(path, start, end), each with a description and the hashes of what was read. read prints a range and saves it (with a description, saves it without printing); get prints each range's current code; list shows the saved ranges, filtered by path or description. A range whose saved bytes now occur exactly once elsewhere in the file is moved there (relocate); otherwise a range whose lines no longer hold the saved bytes is listed as stale for the caller to re-read and update, never printed as code. The tool never computes a new range from edits. The path rules are its own (read_style): without paths it reaches the workspace only. Needs code_context in tool_definition_paths.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/read_style"
+                }
+              ],
+              "properties": {
+                "storage_dir": {"type": "string", "pattern": "\\S", "default": ".code_context", "description": "Directory of the task files (<task>.json). A configured relative path resolves from the session cwd (setting.cwd). When omitted, the default lives under the selected profile's tool_storage root (under the cwd when no profile is selected). An absolute path is used as-is. Entries are shared by every profile and session that resolves to the same path: an absolute path, or the same configured relative value (which lands in one path under the cwd)."},
+                "max_entries": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 500, "description": "Most entries one task may hold."},
+                "max_description_chars": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 4000, "description": "Longest description of one entry, or of a task (task_description), in characters."},
+                "max_range_lines": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 2000, "description": "Most lines one entry may read."},
+                "max_file_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 4194304, "description": "Largest file a range is read from; a larger one is refused on read and update and shows as stale on get."},
+                "max_output_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 400000, "description": "Most bytes of code blocks one get prints (about 100K tokens by default; a ceiling, not a target). Blocks of the highest priority numbers are left out first and listed by id; get them with ids, which takes ranges such as \"1-20\"."},
+                "max_list_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 16384, "description": "Most bytes one task list prints with descriptions; once the next entry would pass it, that entry and later ones print as header lines only."},
+                "max_storage_bytes": {"type": "integer", "minimum": 1, "maximum": 10485760, "default": 1048576, "description": "Largest task file; a write that would exceed it is refused."},
+                "relocate": {"type": "boolean", "default": true, "description": "Move a range whose saved bytes are no longer at its lines but occur exactly once elsewhere in the file (as many lines, the same length and SHA-256) to where they are now, and save the move. Off: such a range is stale."},
+                "default_priority": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 6, "description": "Priority of a range saved by read without one."},
+                "max_scan_tasks": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 200, "description": "Most tasks a call without a task lists, most recently written first."},
+                "max_batch_items": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 50, "description": "Most items one read or update call may hold; they are saved in one write."}
+              },
+              "unevaluatedProperties": false
+            },
+            "skill": {
+              "type": "object",
+              "description": "Loads skill instructions by name from the global root's libraries.skill_dirs. Read-only.",
+              "properties": {
+                "max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760,
+                  "default": 131072,
+                  "description": "Instruction bytes returned per call. A longer skill is cut and the result says so."
+                }
+              },
+              "additionalProperties": false
             },
             "web_search": {
                 "type": "object",

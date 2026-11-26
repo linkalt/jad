@@ -23,7 +23,7 @@ import (
 func nameFixture(t *testing.T, spec layouttest.Spec) (Location, layouttest.Fixture) {
 	t.Helper()
 	if spec.Native == nil {
-		spec.Native = map[string]any{"read_image": map[string]any{}}
+		spec.Extension = map[string]any{"read_image": map[string]any{}}
 		spec.MCP = map[string]map[string]any{"srv/one": {}}
 	}
 	if spec.Profiles == nil {

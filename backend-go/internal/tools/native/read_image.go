@@ -12,7 +12,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const readImageToolID = "native.read_image"
+const readImageToolID = "extension.read_image"
 
 var readImageInputSchema = json.RawMessage(`{
   "type":"object",
@@ -40,7 +40,7 @@ func normalizeReadImageArguments(arguments map[string]any) map[string]any {
 	return normalized
 }
 
-// NewReadImageTool constructs native.read_image: the model sees the image itself, as one
+// NewReadImageTool constructs extension.read_image: the model sees the image itself, as one
 // input_image part. The store is the one stored-image references are opened from.
 func NewReadImageTool(settings sessionfs.NativeReadImageSettings, store *imagestore.Store) (tools.Tool, error) {
 	validator, err := tools.CompileSchema(readImageInputSchema)
@@ -50,7 +50,7 @@ func NewReadImageTool(settings sessionfs.NativeReadImageSettings, store *imagest
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          readImageToolID,
-			Source:      "native",
+			Source:      "extension",
 			Name:        "read_image",
 			Description: "Look at an image file (png, jpeg, webp or gif); read text files with exec.",
 			InputSchema: append(json.RawMessage(nil), readImageInputSchema...),

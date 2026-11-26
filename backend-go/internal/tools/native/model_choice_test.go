@@ -108,11 +108,11 @@ func TestDefinitionFilesFromBeforeModelChoiceStillLoad(t *testing.T) {
 		config := sessionfs.SessionConfig{
 			SettingPath: filepath.Join(directory, "setting.json"),
 			ToolDefinitionPaths: []string{
-				filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"),
+				filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"),
 				write("subagent", subagentToolID, subagentSchema),
 				write("profile_message", profileMessageToolID, profileMessageSchemaWithoutModel),
 			},
-			NativeReadImage:      &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+			ExtensionReadImage:   &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 			NativeSubagent:       &subagent,
 			NativeProfileMessage: &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024, ModelChoice: choice},
 			Profile:              "main",

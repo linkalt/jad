@@ -14,8 +14,8 @@ func TestBuildCatalogLoadsConfiguredSkillAndServesIt(t *testing.T) {
 	addSkill(t, filepath.Join(directory, ".agent", "skills"), "demo", "A demo skill.", "Demo body.")
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(directory, "setting.json"),
-		ToolDefinitionPaths: []string{sampleManifestPath("native", "skill")},
-		NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+		ToolDefinitionPaths: []string{sampleManifestPath("extension", "skill")},
+		ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		Libraries:           &sessionfs.Libraries{GlobalDir: directory},
 	})
 	if err != nil {
@@ -34,16 +34,16 @@ func TestBuildCatalogLoadsConfiguredSkillAndServesIt(t *testing.T) {
 func TestBuildCatalogRequiresTheSkillManifestAndItsExactSchema(t *testing.T) {
 	directory := t.TempDir()
 	settings := &sessionfs.NativeSkillSettings{MaxBytes: 131072}
-	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), NativeSkill: settings, Libraries: &sessionfs.Libraries{GlobalDir: directory}})
-	if err == nil || !strings.Contains(err.Error(), "tools.native.skill is configured but native.skill is missing from tool_definition_paths") {
+	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), ExtensionSkill: settings, Libraries: &sessionfs.Libraries{GlobalDir: directory}})
+	if err == nil || !strings.Contains(err.Error(), "tools.extension.skill is configured but extension.skill is missing from tool_definition_paths") {
 		t.Fatalf("missing skill manifest error = %v", err)
 	}
 	tampered := filepath.Join(directory, "tampered.json")
-	manifest := `{"schema_version":1,"tools":[{"id":"native.skill","source":"native","name":"skill","description":"d","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}]}`
+	manifest := `{"schema_version":1,"tools":[{"id":"extension.skill","source":"extension","name":"skill","description":"d","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}]}`
 	if err := os.WriteFile(tampered, []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), ToolDefinitionPaths: []string{tampered}, NativeSkill: settings, Libraries: &sessionfs.Libraries{GlobalDir: directory}})
+	_, err = BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), ToolDefinitionPaths: []string{tampered}, ExtensionSkill: settings, Libraries: &sessionfs.Libraries{GlobalDir: directory}})
 	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") {
 		t.Fatalf("tampered skill schema error = %v", err)
 	}

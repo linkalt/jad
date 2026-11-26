@@ -15,11 +15,11 @@ import (
 func newToolsetEditFixture(t *testing.T) editFixture {
 	t.Helper()
 	e := newEditFixture(t, "", "", editBase+`}`)
-	wsPut(t, filepath.Join(e.f.global, "tools", "coding", "full.json"), `{"schema_version":1,"native":{"exec":{"timeout_ms":1000,"max_timeout_ms":5000},"async":{},"skill":{}}}`)
+	wsPut(t, filepath.Join(e.f.global, "tools", "coding", "full.json"), `{"schema_version":1,"extension":{"skill":{}},"native":{"exec":{"timeout_ms":1000,"max_timeout_ms":5000},"async":{}}}`)
 	return e
 }
 
-const ownLeanEdit = `{"schema_version":1,"based_on":"global:coding/full","omit":{"native":["skill"]},"set":{"native":{"exec":{"timeout_ms":2000}}}}`
+const ownLeanEdit = `{"schema_version":1,"based_on":"global:coding/full","omit":{"extension":["skill"]},"set":{"native":{"exec":{"timeout_ms":2000}}}}`
 
 // editToolsets is an edit of the profile file (contents, empty: unchanged) and of own toolsets.
 func (e editFixture) editToolsets(t *testing.T, contents string, toolsets ...ProfileDocumentChange) (ProfileEditResult, error) {
@@ -71,8 +71,8 @@ func TestProfileEditWritesOwnToolsetsInOneChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.NativeExec == nil || config.NativeExec.Child.TimeoutMs != 2000 || config.NativeSkill != nil {
-		t.Fatalf("next load: exec %+v skill %v", config.NativeExec, config.NativeSkill)
+	if config.NativeExec == nil || config.NativeExec.Child.TimeoutMs != 2000 || config.ExtensionSkill != nil {
+		t.Fatalf("next load: exec %+v skill %v", config.NativeExec, config.ExtensionSkill)
 	}
 	view, err := ReadProfileConfig(config, ProfileRun{})
 	if err != nil || len(view.Toolsets) != 1 || view.Toolsets[0].Path != "coding/lean" || view.Toolsets[0].Revision != e.ownToolsetRevision(t, "coding/lean") || view.ToolsetsDir != filepath.Join(e.w, ".jad", "profile-own", "dev", "coder", "tools") {
@@ -163,7 +163,7 @@ func TestProfileEditOwnToolsetPreconditionsAndPublish(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			_, results[index] = EditProfile(e.location, "dev/coder", ProfileEditRequest{Action: ProfileEditActionEdit, IfMatch: ifMatch,
-				Toolsets: []ProfileDocumentChange{{Path: "coding/same", Content: text(`{"based_on":"global:coding/full","omit":{"native":["` + []string{"skill", "async"}[index] + `"]}}`)}}})
+				Toolsets: []ProfileDocumentChange{{Path: "coding/same", Content: text(`{"based_on":"global:coding/full","omit":{"` + []string{"extension", "native"}[index] + `":["` + []string{"skill", "async"}[index] + `"]}}`)}}})
 		}()
 	}
 	wg.Wait()

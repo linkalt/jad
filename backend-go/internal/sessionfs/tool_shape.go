@@ -13,7 +13,7 @@ const retiredTranscriptHint = "replaced by tools.extension.profile_transcript (s
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
-		"read_image", "exec", "async", "task", "code_context", "records", "request_draft", "skill", "subagent", "profile_message", "tool_smith", "load_tool", "turn_summary",
+		"exec", "async", "task", "records", "request_draft", "subagent", "profile_message", "tool_smith", "load_tool", "turn_summary",
 	}
 	// removedNativeTools are the tools exec replaced (and memory, renamed to records), each
 	// with what to do instead. Their keys are refused by name, never ignored, so a setting that still names one says why.
@@ -39,8 +39,11 @@ var (
 	// its new section. Only their tools.native keys are refused: the names stay valid in tool lists,
 	// where they now mean the moved tool.
 	movedNativeTools = map[string]string{
-		"lsp":         "tools.extension.lsp",
-		"transcripts": "tools.extension.transcripts",
+		"lsp":          "tools.extension.lsp",
+		"transcripts":  "tools.extension.transcripts",
+		"read_image":   "tools.extension.read_image",
+		"code_context": "tools.extension.code_context",
+		"skill":        "tools.extension.skill",
 	}
 	// splitNativeTools are the native tools that were split into several extension tools, each with
 	// the tools that replaced it and where its settings went. Their tools.native keys are refused
@@ -52,9 +55,10 @@ var (
 			placement: "tools.extension.profile_info (only response_max_bytes remains; its listing keys and allow_children are gone), tools.extension.profile_action and tools.extension.profile_edit",
 		},
 	}
-	// extensionToolNames are the tools under tools.extension: tools that call a provider API, and
-	// the LSP, transcript and profile tools (which can be lazy through tools.native.load_tool.lazy).
-	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcripts", "profile_transcript", "profile_info", "profile_action", "profile_edit"}
+	// extensionToolNames are the tools under tools.extension: tools that call a provider API, the
+	// LSP, transcript and profile tools, and read_image, code_context and skill (moved from
+	// tools.native by T-091). Every one can be lazy through tools.native.load_tool.lazy.
+	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "transcripts", "profile_transcript", "profile_info", "profile_action", "profile_edit", "read_image", "code_context", "skill"}
 )
 
 // splitNativeTool is one entry of splitNativeTools.

@@ -37,7 +37,7 @@ func TestTracingRecordsARunWithItsRoundsAndToolCalls(t *testing.T) {
 		item, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call-read-1", "name": "skill", "arguments": string(arguments)})
 		return string(item)
 	}
-	if err := os.WriteFile(filepath.Join(f.global, "tools", "coding", "none.json"), []byte(`{"native":{"skill":{}},"mcp":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.global, "tools", "coding", "none.json"), []byte(`{"extension":{"skill":{}},"mcp":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	writeSkill(t, f.global, "hello", "top secret file body")

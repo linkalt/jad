@@ -130,69 +130,6 @@
               },
               "additionalProperties": false
             },
-            "code_context": {
-              "type": "object",
-              "description": "Tuning keys merged into the base's native.code_context; every other key is refused. Refused by name: max_entries, max_scan_tasks, max_storage_bytes: it is a limit on what the tool may start, keep or store, which only the user changes. paths, storage_dir: it names a file or folder the tool reads or writes.",
-              "properties": {
-                "default_priority": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_batch_items": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_description_chars": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_file_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_list_bytes": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10485760,
-                  "default": 16384,
-                  "description": "Most bytes one task list prints with descriptions; once the next entry would pass it, that entry and later ones print as header lines only."
-                },
-                "max_output_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_range_lines": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "relocate": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
             "exec": {
               "type": "object",
               "description": "Tuning keys merged into the base's native.exec; every other key is refused. Refused by name: env, env_deny, env_file: it changes the environment or the secrets a command gets. max_timeout_ms, standby_max, standby_pool: it is a limit on what the tool may start, keep or store, which only the user changes. login_shell, runners, shell: it names a command, interpreter, runner or server the tool starts. functions_dir, paths, spill, stderr, stdout: it names a file or folder the tool reads or writes. drain_after_exit_ms, kill_children_on_run_end, kill_deadline_ms, kill_grace_ms, kill_process_group, standby_idle_ms: it tunes how the engine runs the tool, not what the profile's runs see.",
@@ -361,20 +298,6 @@
               },
               "additionalProperties": false
             },
-            "read_image": {
-              "type": "object",
-              "description": "Tuning keys merged into the base's native.read_image; every other key is refused. Refused by name: paths: it names a file or folder the tool reads or writes.",
-              "properties": {
-                "max_image_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
             "records": {
               "type": "object",
               "description": "Tuning keys merged into the base's native.records; every other key is refused. Refused by name: allowed_types: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_cursors, max_record_bytes, max_records_per_type, max_total_bytes, max_total_records, max_types: it is a limit on what the tool may start, keep or store, which only the user changes. storage_dir: it names a file or folder the tool reads or writes.",
@@ -499,20 +422,6 @@
                   ]
                 },
                 "timeout_ms": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
-            "skill": {
-              "type": "object",
-              "description": "Tuning keys merged into the base's native.skill; every other key is refused.",
-              "properties": {
-                "max_bytes": {
                   "type": [
                     "string",
                     "number",
@@ -787,6 +696,97 @@
         "extension": {
           "type": "object",
           "properties": {
+            "code_context": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.code_context; every other key is refused. Refused by name: max_entries, max_scan_tasks, max_storage_bytes: it is a limit on what the tool may start, keep or store, which only the user changes. paths, storage_dir: it names a file or folder the tool reads or writes.",
+              "properties": {
+                "default_priority": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_batch_items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_description_chars": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_file_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_list_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760,
+                  "default": 16384,
+                  "description": "Most bytes one task list prints with descriptions; once the next entry would pass it, that entry and later ones print as header lines only."
+                },
+                "max_output_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_range_lines": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "relocate": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "read_image": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.read_image; every other key is refused. Refused by name: paths: it names a file or folder the tool reads or writes.",
+              "properties": {
+                "max_image_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "skill": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.skill; every other key is refused.",
+              "properties": {
+                "max_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
             "lsp": {
               "type": "object",
               "description": "Tuning keys merged into the base's extension.lsp; every other key is refused. Refused by name: servers: it names a command, interpreter, runner or server the tool starts. paths: it names a file or folder the tool reads or writes. idle_shutdown_ms: it tunes how the engine runs the tool, not what the profile's runs see.",

@@ -24,7 +24,8 @@ func TestRemovedStateContextSettingIsRefusedByName(t *testing.T) {
 	}
 	build := func(layer, value string) layouttest.Spec {
 		spec := layouttest.Spec{
-			Native: map[string]any{"read_image": map[string]any{}},
+			Native:    map[string]any{},
+			Extension: map[string]any{"read_image": map[string]any{}},
 		}
 		if value == "" {
 			return spec
@@ -44,7 +45,7 @@ func TestRemovedStateContextSettingIsRefusedByName(t *testing.T) {
 		spec.Native["async"] = map[string]any{}
 		spec.Native["subagent"] = map[string]any{"agents": agent}
 		fixture := layouttest.Write(t, spec)
-		writeToolsetFile(t, fixture, "extra/search", `{"native":{"read_image":{}}}`)
+		writeToolsetFile(t, fixture, "extra/search", `{"extension":{"read_image":{}}}`)
 		roots, err := Load(LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
 		if err != nil {
 			return SessionConfig{}, err
@@ -64,7 +65,7 @@ func TestRemovedStateContextSettingIsRefusedByName(t *testing.T) {
 			if control.NativeSubagent == nil || len(control.NativeSubagent.Agents) != 1 || control.NativeSubagent.Agents[0].Name != "a" {
 				t.Fatalf("%s layer, %s agent: control composed %+v", layer, agentName, control.NativeSubagent)
 			}
-			if agentName == "explicit toolset" && control.AgentToolsets["extra/search"].NativeReadImage == nil {
+			if agentName == "explicit toolset" && control.AgentToolsets["extra/search"].ExtensionReadImage == nil {
 				t.Fatalf("%s layer: the agent's explicit toolset was not composed: %v", layer, control.AgentToolsets)
 			}
 			for valueName, value := range values {

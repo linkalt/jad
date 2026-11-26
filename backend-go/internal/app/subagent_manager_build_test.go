@@ -363,8 +363,8 @@ func subagentOrphanCatalog(t *testing.T, workspace string, manager *native.Subag
 		SessionID:           "orphan",
 		CWD:                 workspace,
 		ToolDefinitionPaths: []string{subagentSampleTool(t, "skill.json"), subagentSampleTool(t, "subagent.json"), subagentSampleTool(t, "async.json")},
+		Extension:           map[string]any{"skill": map[string]any{}},
 		Native: map[string]any{
-			"skill":    map[string]any{},
 			"subagent": map[string]any{"agents": map[string]any{"explore": map[string]any{"model": "openai/default"}}},
 			"async":    map[string]any{},
 		},

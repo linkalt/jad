@@ -14,7 +14,7 @@ import (
 // order of the toolset file, which the fixture writes with sorted keys.
 func TestSingleStringToolsetKeepsItsMergedOutput(t *testing.T) {
 	config, err := loadToolsetSession(t, layouttest.Spec{
-		Native: map[string]any{
+		Extension: map[string]any{
 			"read_image": map[string]any{"max_image_bytes": 11},
 			"skill":      map[string]any{"max_bytes": 22},
 		},
@@ -37,11 +37,11 @@ func TestSingleStringToolsetKeepsItsMergedOutput(t *testing.T) {
 	// The workspace layout adds the folders the image tool must not read (the global auth folder and the
 	// other profiles' private folders) to the policy; only the settings of the toolset are pinned.
 	var readImage struct{ MaxImageBytes int }
-	if raw, _ := json.Marshal(config.NativeReadImage); json.Unmarshal(raw, &readImage) != nil || readImage.MaxImageBytes != 11 || len(config.NativeReadImage.Policy.Paths) != 0 || config.NativeReadImage.Policy.UnrestrictedPaths {
-		t.Errorf("NativeReadImage = %s, want max_image_bytes 11 and no path rules", raw)
+	if raw, _ := json.Marshal(config.ExtensionReadImage); json.Unmarshal(raw, &readImage) != nil || readImage.MaxImageBytes != 11 || len(config.ExtensionReadImage.Policy.Paths) != 0 || config.ExtensionReadImage.Policy.UnrestrictedPaths {
+		t.Errorf("ExtensionReadImage = %s, want max_image_bytes 11 and no path rules", raw)
 	}
 	_ = wantGrep
-	assertJSON(t, "NativeSkill", config.NativeSkill, wantGlob)
+	assertJSON(t, "ExtensionSkill", config.ExtensionSkill, wantGlob)
 
 	servers := append([]MCPServerReference(nil), config.MCPServers...)
 	for index := range servers {

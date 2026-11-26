@@ -511,7 +511,7 @@ func TestRunBaselineRemoteSubagentFromTheCaller(t *testing.T) {
 // itself is still a session's own run at sub-agent depth 0 (transcripts unchanged).
 func TestRunBaselineProfileMessageTargetStartsASubagent(t *testing.T) {
 	f := newLayoutFixture(t)
-	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{},"skill":{},"async":{},"subagent":{"agents":{"explore":{"description":"Finds facts.","tools":["skill","subagent"]}}}},"mcp":{}}`)
+	f.overwrite(t, "tools/coding/none.json", `{"extension":{"skill":{}},"native":{"profile_message":{},"async":{},"subagent":{"agents":{"explore":{"description":"Finds facts.","tools":["skill","subagent"]}}}},"mcp":{}}`)
 	f.captureBodies = true
 	f.script = func(model, body string) string {
 		switch {

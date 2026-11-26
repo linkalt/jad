@@ -68,8 +68,8 @@ func sectionsConfig(t *testing.T) sessionfs.SessionConfig {
 	settings := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 2, Agents: []sessionfs.NativeSubagentAgent{explore, plain}}
 	return sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join(sample, "read_image.json"), filepath.Join(sample, "subagent.json"), filepath.Join(sample, "load_tool.json")},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths: []string{filepath.Join(sample, "..", "extension", "read_image.json"), filepath.Join(sample, "subagent.json"), filepath.Join(sample, "load_tool.json")},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeSubagent:      &settings,
 		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{},
 		Profile:             "main",

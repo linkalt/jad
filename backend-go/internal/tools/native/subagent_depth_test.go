@@ -11,16 +11,17 @@ import (
 
 // A child of a child: a native tool is eager at every level, even when the owner's lazy set is handed an entry that
 // names it (the loader refuses such an entry). The parent's subagent call starts the child, the child's read_image
-// is not refused, and the grandchild started by the child's nested subagent holds an eager read_image too.
+// (an extension tool no lazy entry names) is not refused, and the grandchild started by the child's nested subagent
+// holds an eager read_image too.
 func TestNativeToolsAreEagerAtEveryNestingLevel(t *testing.T) {
-	set := tools.NewLazySet([]string{"read_image", "subagent"}, 256, nil)
+	set := tools.NewLazySet([]string{"subagent"}, 256, nil)
 	childAgent := nestingAgent("explore", "read_image", "subagent")
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 3, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
-		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"read_image", "subagent"}, SummaryBytes: 256, LoadMax: 16},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"subagent"}, SummaryBytes: 256, LoadMax: 16},
 		NativeSubagent:      &subagent,
 		Profile:             "main",
 		Profiles:            []string{"main"},
@@ -90,8 +91,8 @@ func TestGrandchildToolSmithReachesNoMoreThanTheOwnersAllowList(t *testing.T) {
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 2, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeToolSmith:     &smith,
 		NativeSubagent:      &subagent,
 		Profile:             "main",
@@ -129,8 +130,8 @@ func TestDepthThreeToolSmithReachesNoMoreThanTheOwnersAllowList(t *testing.T) {
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 3, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeToolSmith:     &smith,
 		NativeSubagent:      &subagent,
 		Profile:             "main",

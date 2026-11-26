@@ -485,8 +485,8 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 		"mcp": map[string]any{"m/fixture": map[string]any{"deny_tools": []string{}}},
 	}))
 	writeFile(t, filepath.Join(fixture.GlobalDir, "tools", "dev", "base.json"), mustJSONBytes(t, map[string]any{
+		"extension": map[string]any{"skill": map[string]any{}},
 		"native": map[string]any{
-			"skill":           map[string]any{},
 			"profile_message": map[string]any{},
 			"async":           map[string]any{},
 		},
@@ -759,9 +759,9 @@ func TestExecContextIntegrationSubagentsNamedInlineAndNested(t *testing.T) {
 				"exec":     execCfg,
 				"subagent": subagentCfg,
 				"async":    map[string]any{},
-				"skill":    map[string]any{},
 			},
-			Settings: map[string]any{"max_tool_rounds": 5},
+			Extension: map[string]any{"skill": map[string]any{}},
+			Settings:  map[string]any{"max_tool_rounds": 5},
 		}
 		fixture := layouttest.Write(t, spec)
 		if named {

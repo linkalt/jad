@@ -455,10 +455,16 @@ type mcpFixture struct {
 	stdio bool
 }
 
-// subagentSampleTool returns the absolute path of one sample native tool definition.
+// subagentSampleTool returns the absolute path of one sample tool definition: native, or extension for
+// the tools that moved there (read_image, code_context, skill).
 func subagentSampleTool(t *testing.T, file string) string {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", "native", file))
+	source := "native"
+	switch file {
+	case "read_image.json", "code_context.json", "skill.json":
+		source = "extension"
+	}
+	path, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", source, file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,10 +621,10 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 		subagent = map[string]any{"agents_dir": []string{dir}}
 	}
 	spec.Native = map[string]any{
-		"skill":    map[string]any{},
 		"subagent": subagent,
 		"async":    map[string]any{},
 	}
+	spec.Extension = map[string]any{"skill": map[string]any{}}
 	if withLoadTool {
 		spec.Native["load_tool"] = map[string]any{}
 	}
@@ -629,7 +635,7 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 			_, _ = writer.Write([]byte(`{"results":[{"title":"Lazy search hit","url":"https://example.com/hit","content":"found by the extension tool"}]}`))
 		}))
 		t.Cleanup(searchServer.Close)
-		spec.Extension = map[string]any{"web_search": map[string]any{"provider": "searxng", "base_url": searchServer.URL + "/search"}}
+		spec.Extension["web_search"] = map[string]any{"provider": "searxng", "base_url": searchServer.URL + "/search"}
 	}
 	if withProfileTools {
 		if spec.Extension == nil {
@@ -648,6 +654,7 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	}
 	for _, name := range sessionWithout {
 		delete(spec.Native, name)
+		delete(spec.Extension, name)
 	}
 	spec.Settings = map[string]any{"max_tool_rounds": 4}
 	if withCheckpoint {

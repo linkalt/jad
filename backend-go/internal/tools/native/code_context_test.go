@@ -53,9 +53,9 @@ func newCodeContextFixtureAt(t *testing.T, root, storage string, mutate func(*se
 		mutate(&settings)
 	}
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
-		SettingPath:         filepath.Join(root, "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "code_context.json")},
-		NativeCodeContext:   &settings,
+		SettingPath:          filepath.Join(root, "setting.json"),
+		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "code_context.json")},
+		ExtensionCodeContext: &settings,
 	})
 	if err != nil {
 		t.Fatalf("BuildCatalog: %v", err)
@@ -417,7 +417,7 @@ func TestCodeContextLines(t *testing.T) {
 }
 
 func TestCodeContextSampleDefinitionMatchesTheGoSchema(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "code_context.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "code_context.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

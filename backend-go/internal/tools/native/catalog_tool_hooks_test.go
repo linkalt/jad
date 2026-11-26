@@ -26,8 +26,8 @@ func hookedCatalogFixture(t *testing.T, launcher SubagentLauncher, marker string
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{readerAgent}}
 	settings := sessionfs.SessionConfig{
 		SettingPath:          filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json")},
-		NativeReadImage:      &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json")},
+		ExtensionReadImage:   &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeSubagent:       &subagent,
 		NativeProfileMessage: &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		Profile:              "main",
@@ -109,17 +109,18 @@ func TestBlockingPreToolStopsASubagentRun(t *testing.T) {
 	}
 }
 
-// A native tool is not gated for a child either, whatever the owner's lazy set is handed: the child's copy of
-// read_image runs when it is called, and is not refused as lazy.
-func TestChildOfAParentNamingANativeToolLazyGetsItEager(t *testing.T) {
+// An extension tool a parent names lazy is gated for a child too: the child's copy of read_image is built from
+// the owner's gated list, so a direct call is refused as lazy until load_tool loads it (T-091 moved read_image
+// from native, where it was never gated).
+func TestChildOfAParentNamingAnExtensionToolLazyGetsItGated(t *testing.T) {
 	set := tools.NewLazySet([]string{"read_image"}, 256, nil)
 	readerAgent := agentNamed("explore")
 	readerAgent.Tools, readerAgent.HasTools = []string{"read_image"}, true
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{readerAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeSubagent:      &subagent,
 		Profile:             "main",
 	}
@@ -133,8 +134,8 @@ func TestChildOfAParentNamingANativeToolLazyGetsItEager(t *testing.T) {
 		t.Fatalf("launcher ran %d times, want 1", len(launcher.requests))
 	}
 	childRead := executeNamedCall(t, launcher.requests[0].Tools, "read_image", `{"path":"notes.png"}`)
-	if strings.Contains(childRead, "lazy_tool_not_loaded") {
-		t.Fatalf("the child's read_image was refused as lazy: %s", childRead)
+	if !strings.Contains(childRead, "lazy_tool_not_loaded") {
+		t.Fatalf("the child's direct read_image was not refused as lazy: %s", childRead)
 	}
 }
 
@@ -148,8 +149,8 @@ func TestPreToolHookFiresForACallMadeByAChild(t *testing.T) {
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 2, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:          filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json")},
-		NativeReadImage:      &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json")},
+		ExtensionReadImage:   &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeSubagent:       &subagent,
 		NativeProfileMessage: &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		Profile:              "main",

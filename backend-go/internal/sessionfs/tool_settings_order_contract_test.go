@@ -18,9 +18,9 @@ type contractPeelStep struct {
 // Expected error strings were captured literally from pre-change code at commit fefa6244.
 var contractPeelOrder = []contractPeelStep{
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "read_image",
-		wantErr:   "tools.native.read_image.unknown_setting_key is not supported; supported keys are max_image_bytes, paths",
+		wantErr:   "tools.extension.read_image.unknown_setting_key is not supported; supported keys are max_image_bytes, paths",
 	},
 	{
 		namespace: "extension",
@@ -43,9 +43,9 @@ var contractPeelOrder = []contractPeelStep{
 		wantErr:   "tools.native.task.unknown_setting_key is not supported",
 	},
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "code_context",
-		wantErr:   "tools.native.code_context.unknown_setting_key is not supported; supported keys are default_priority, max_batch_items, max_description_chars, max_entries, max_file_bytes, max_list_bytes, max_output_bytes, max_range_lines, max_scan_tasks, max_storage_bytes, paths, relocate, storage_dir",
+		wantErr:   "tools.extension.code_context.unknown_setting_key is not supported; supported keys are default_priority, max_batch_items, max_description_chars, max_entries, max_file_bytes, max_list_bytes, max_output_bytes, max_range_lines, max_scan_tasks, max_storage_bytes, paths, relocate, storage_dir",
 	},
 	{
 		namespace: "native",
@@ -58,9 +58,9 @@ var contractPeelOrder = []contractPeelStep{
 		wantErr:   "tools.native.request_draft.unknown_setting_key is not supported",
 	},
 	{
-		namespace: "native",
+		namespace: "extension",
 		name:      "skill",
-		wantErr:   "tools.native.skill.unknown_setting_key is not supported; supported keys are max_bytes",
+		wantErr:   "tools.extension.skill.unknown_setting_key is not supported; supported keys are max_bytes",
 	},
 	{
 		namespace: "extension",
@@ -120,13 +120,10 @@ func invalidPeelSections() (map[string]json.RawMessage, map[string]json.RawMessa
 
 func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.RawMessage) {
 	native := map[string]json.RawMessage{
-		"read_image":      json.RawMessage(`{}`),
 		"exec":            json.RawMessage(`{}`),
 		"task":            json.RawMessage(`{}`),
-		"code_context":    json.RawMessage(`{}`),
 		"records":         json.RawMessage(`{}`),
 		"request_draft":   json.RawMessage(`{}`),
-		"skill":           json.RawMessage(`{}`),
 		"subagent":        json.RawMessage(`{"agents":{}}`),
 		"profile_message": json.RawMessage(`{}`),
 		"tool_smith":      json.RawMessage(`{}`),
@@ -134,6 +131,9 @@ func minimalValidEarlySections() (map[string]json.RawMessage, map[string]json.Ra
 		"turn_summary":    json.RawMessage(`{}`),
 	}
 	extension := map[string]json.RawMessage{
+		"read_image":         json.RawMessage(`{}`),
+		"code_context":       json.RawMessage(`{}`),
+		"skill":              json.RawMessage(`{}`),
 		"lsp":                json.RawMessage(`{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}`),
 		"web_search":         json.RawMessage(`{"provider":"brave"}`),
 		"decide_systemone":   json.RawMessage(`{}`),
@@ -354,15 +354,15 @@ func assertAllEarlyToolPointers(t *testing.T, config SessionConfig, wantNonNil b
 		name string
 		set  bool
 	}{
-		{"NativeReadImage", config.NativeReadImage != nil},
+		{"ExtensionReadImage", config.ExtensionReadImage != nil},
 		{"ExtensionLSP", config.ExtensionLSP != nil},
 		{"ExtensionWebSearch", config.ExtensionWebSearch != nil},
 		{"NativeExec", config.NativeExec != nil},
 		{"NativeTask", config.NativeTask != nil},
-		{"NativeCodeContext", config.NativeCodeContext != nil},
+		{"ExtensionCodeContext", config.ExtensionCodeContext != nil},
 		{"NativeRecords", config.NativeRecords != nil},
 		{"NativeRequestDraft", config.NativeRequestDraft != nil},
-		{"NativeSkill", config.NativeSkill != nil},
+		{"ExtensionSkill", config.ExtensionSkill != nil},
 		{"ExtensionDecideSystemone", config.ExtensionDecideSystemone != nil},
 		{"NativeSubagent", config.NativeSubagent != nil},
 		{"NativeProfileMessage", config.NativeProfileMessage != nil},
@@ -442,15 +442,15 @@ func TestToolSettingsTypedLandingAgentToolsets(t *testing.T) {
 			set  bool
 			want bool
 		}{
-			{"NativeReadImage", derivedAll.NativeReadImage != nil, true},
+			{"ExtensionReadImage", derivedAll.ExtensionReadImage != nil, true},
 			{"ExtensionLSP", derivedAll.ExtensionLSP != nil, true},
 			{"ExtensionWebSearch", derivedAll.ExtensionWebSearch != nil, true},
 			{"NativeExec", derivedAll.NativeExec != nil, true},
 			{"NativeTask", derivedAll.NativeTask != nil, true},
-			{"NativeCodeContext", derivedAll.NativeCodeContext != nil, true},
+			{"ExtensionCodeContext", derivedAll.ExtensionCodeContext != nil, true},
 			{"NativeRecords", derivedAll.NativeRecords != nil, true},
 			{"NativeRequestDraft", derivedAll.NativeRequestDraft != nil, true},
-			{"NativeSkill", derivedAll.NativeSkill != nil, true},
+			{"ExtensionSkill", derivedAll.ExtensionSkill != nil, true},
 			{"ExtensionDecideSystemone", derivedAll.ExtensionDecideSystemone != nil, true},
 			{"NativeSubagent", derivedAll.NativeSubagent != nil, false},
 			{"NativeProfileMessage", derivedAll.NativeProfileMessage != nil, false},

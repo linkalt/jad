@@ -53,10 +53,10 @@ var agentConfigFields = map[string]agentConfigField{
 	"ModelPath": fieldCallerOnly, "ModelPaths": fieldCallerOnly, "ModelBases": fieldCallerOnly, "ModelFault": fieldCallerOnly, "ReasoningEffort": fieldCallerOnly,
 
 	// Tool surface.
-	"NativeExec": fieldToolSurface, "NativeReadImage": fieldToolSurface, "ExtensionLSP": fieldToolSurface,
+	"NativeExec": fieldToolSurface, "ExtensionReadImage": fieldToolSurface, "ExtensionLSP": fieldToolSurface,
 	"ExtensionWebSearch": fieldToolSurface, "NativeAsync": fieldToolSurface, "NativeTask": fieldToolSurface,
-	"NativeCodeContext": fieldToolSurface, "NativeRecords": fieldToolSurface, "NativeRequestDraft": fieldToolSurface,
-	"NativeSkill": fieldToolSurface, "ExtensionDecideSystemone": fieldToolSurface,
+	"ExtensionCodeContext": fieldToolSurface, "NativeRecords": fieldToolSurface, "NativeRequestDraft": fieldToolSurface,
+	"ExtensionSkill": fieldToolSurface, "ExtensionDecideSystemone": fieldToolSurface,
 	// A toolset may not configure profile_message; a toolset child is given the owner's tool.
 	"NativeProfileMessage": fieldToolSurface,
 	"NativeToolSmith":      fieldToolSurface,
@@ -129,7 +129,7 @@ func TestAgentConfigFieldsAreClassifiedForTheRunAndTheTools(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(toolset), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(toolset, []byte(`{"native":{"read_image":{}}}`), 0o600); err != nil {
+	if err := os.WriteFile(toolset, []byte(`{"extension":{"read_image":{}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := sessionfs.Load(sessionfs.LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})

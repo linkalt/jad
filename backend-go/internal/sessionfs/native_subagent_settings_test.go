@@ -18,7 +18,7 @@ func TestNormalizeNativeSubagentSettingsAbsentMeansDisabled(t *testing.T) {
 	for name, setting := range map[string]map[string]json.RawMessage{
 		"no tools":      {},
 		"no subagent":   {"tools": json.RawMessage(`{"native":{}}`)},
-		"other tool on": {"tools": json.RawMessage(`{"native":{"skill":{}}}`)},
+		"other tool on": {"tools": json.RawMessage(`{"extension":{"skill":{}}}`)},
 	} {
 		got, err := normalizeNativeSubagentSettings(setting, "/s/setting.json", "/w", "")
 		if err != nil || got != nil {

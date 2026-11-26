@@ -38,13 +38,6 @@ profile_message native=null err: setting.json: tools.native must be a JSON objec
 profile_message native=missing nil
 profile_message native=tools-null err: setting.json: tools must be a JSON object
 profile_message native=valid-empty-object nil
-read_image native=string err: setting.json: tools.native must be a JSON object
-read_image native=number err: setting.json: tools.native must be a JSON object
-read_image native=array err: setting.json: tools.native must be a JSON object
-read_image native=null err: setting.json: tools.native must be a JSON object
-read_image native=missing nil
-read_image native=tools-null err: setting.json: tools must be a JSON object
-read_image native=valid-empty-object nil
 request_draft native=string err: setting.json: tools.native must be a JSON object
 request_draft native=number err: setting.json: tools.native must be a JSON object
 request_draft native=array err: setting.json: tools.native must be a JSON object
@@ -52,13 +45,6 @@ request_draft native=null err: setting.json: tools.native must be a JSON object
 request_draft native=missing nil
 request_draft native=tools-null err: setting.json: tools must be a JSON object
 request_draft native=valid-empty-object nil
-skill native=string err: setting.json: tools.native must be a JSON object
-skill native=number err: setting.json: tools.native must be a JSON object
-skill native=array err: setting.json: tools.native must be a JSON object
-skill native=null err: setting.json: tools.native must be a JSON object
-skill native=missing nil
-skill native=tools-null err: setting.json: tools must be a JSON object
-skill native=valid-empty-object nil
 subagent native=string err: setting.json: tools.native must be a JSON object
 subagent native=number err: setting.json: tools.native must be a JSON object
 subagent native=array err: setting.json: tools.native must be a JSON object
@@ -115,16 +101,8 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 			v, err := normalizeNativeProfileMessageSettings(s, settingPath, MessageCaller{})
 			return v != nil, err
 		}},
-		{"read_image", func(s map[string]json.RawMessage) (bool, error) {
-			v, err := normalizeNativeReadImageSettings(s, "/tmp/jad", settingPath)
-			return v != nil, err
-		}},
 		{"request_draft", func(s map[string]json.RawMessage) (bool, error) {
 			v, err := normalizeNativeRequestDraftSettings(s, settingPath)
-			return v != nil, err
-		}},
-		{"skill", func(s map[string]json.RawMessage) (bool, error) {
-			v, err := normalizeNativeSkillSettings(s, settingPath)
 			return v != nil, err
 		}},
 		{"subagent", func(s map[string]json.RawMessage) (bool, error) {
@@ -162,5 +140,59 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 	gotText := strings.Join(got, "\n")
 	if gotText != nativeDirectPathRefusals {
 		t.Fatalf("direct-path refusal table mismatch\n--- got ---\n%s", gotText)
+	}
+}
+
+// T-091: read_image, code_context and skill read tools.extension, so a null extension node means "not
+// configured" and any other non-object is refused.
+func TestExtensionDirectPathRefusesNonObjectExtension(t *testing.T) {
+	const settingPath = "setting.json"
+	sections := map[string]func(setting map[string]json.RawMessage) (bool, error){
+		"read_image": func(s map[string]json.RawMessage) (bool, error) {
+			v, err := normalizeExtensionReadImageSettings(s, "/tmp/jad", settingPath)
+			return v != nil, err
+		},
+		"code_context": func(s map[string]json.RawMessage) (bool, error) {
+			v, err := normalizeExtensionCodeContextSettings(s, "/tmp/jad", settingPath, "/tmp/cwd", "/tmp/tools")
+			return v != nil, err
+		},
+		"skill": func(s map[string]json.RawMessage) (bool, error) {
+			v, err := normalizeExtensionSkillSettings(s, settingPath)
+			return v != nil, err
+		},
+	}
+	for name, run := range sections {
+		for _, tc := range []struct {
+			setting string
+			want    string
+		}{
+			{`{"tools":{"extension":"x"}}`, "setting.json: tools.extension must be a JSON object"},
+			{`{"tools":{"extension":1}}`, "setting.json: tools.extension must be a JSON object"},
+			{`{"tools":{"extension":[]}}`, "setting.json: tools.extension must be a JSON object"},
+			{`{"tools":{"extension":null}}`, ""},
+			{`{"tools":{}}`, ""},
+			{`{"tools":null}`, "setting.json: tools must be a JSON object"},
+			{`{"tools":{"extension":{}}}`, ""},
+			{`{"tools":{"native":{"` + name + `":{}}}}`, ""},
+			{`{"tools":{"extension":{"` + name + `":{}}}}`, "configured"},
+		} {
+			var setting map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(tc.setting), &setting); err != nil {
+				t.Fatal(err)
+			}
+			configured, err := run(setting)
+			switch {
+			case tc.want == "configured":
+				if err != nil || !configured {
+					t.Errorf("%s %s = %v, %v; want configured", name, tc.setting, configured, err)
+				}
+			case tc.want == "":
+				if err != nil || configured {
+					t.Errorf("%s %s = %v, %v; want nil", name, tc.setting, configured, err)
+				}
+			case err == nil || err.Error() != tc.want:
+				t.Errorf("%s %s error = %v, want %q", name, tc.setting, err, tc.want)
+			}
+		}
 	}
 }

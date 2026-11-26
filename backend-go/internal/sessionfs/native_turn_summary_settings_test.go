@@ -15,7 +15,7 @@ func TestNormalizeNativeTurnSummarySettingsNilWhenUnconfigured(t *testing.T) {
 	for name, setting := range map[string]map[string]json.RawMessage{
 		"no tools":     {},
 		"no native":    {"tools": json.RawMessage(`{}`)},
-		"other native": {"tools": json.RawMessage(`{"native":{"skill":{}}}`)},
+		"other native": {"tools": json.RawMessage(`{"extension":{"skill":{}}}`)},
 	} {
 		got, err := normalizeNativeTurnSummarySettings(setting, "/s.json")
 		if err != nil || got != nil {

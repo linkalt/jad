@@ -81,9 +81,9 @@ func newTokenCapFixture(t *testing.T, maxRunTokens string, finalAfter int32) *to
 	}
 	config, layout := layoutConfig(t, layouttest.Spec{
 		SessionID: "demo", CWD: workspace, ToolDefinitionPaths: []string{filepath.Join(workspace, "read.json")},
-		Native:   map[string]any{"read_image": map[string]any{}},
-		Settings: settings,
-		Models:   map[string]map[string]any{"openai/default": {"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_OPENAI_KEY", "base_url": provider.URL + "/v1"}},
+		Extension: map[string]any{"read_image": map[string]any{}},
+		Settings:  settings,
+		Models:    map[string]map[string]any{"openai/default": {"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_OPENAI_KEY", "base_url": provider.URL + "/v1"}},
 	}, map[string]string{"JAD_API_TOKEN": integrationAPIToken, "FIXTURE_OPENAI_KEY": "local-provider-key"})
 	location, err := sessionfs.Resolve(config.Roots, "local:demo")
 	if err != nil {

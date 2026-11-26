@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "description": "Search and read only: the MCP search tools and images, no shell (exec can change files).",
-  "native": {
+  "extension": {
     "read_image": {}
   },
   "mcp": {

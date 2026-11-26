@@ -23,7 +23,7 @@ func publishProfile(rounds int) string {
 	return editBase + `,"toolset":"profile:coding/lean","settings":{"max_tool_rounds":` + string(rune('0'+rounds)) + `}}`
 }
 
-const ownLeanNew = `{"schema_version":1,"based_on":"global:coding/full","omit":{"native":["skill"]},"set":{"native":{"exec":{"timeout_ms":3000}}}}`
+const ownLeanNew = `{"schema_version":1,"based_on":"global:coding/full","omit":{"extension":["skill"]},"set":{"native":{"exec":{"timeout_ms":3000}}}}`
 
 // publishNew edits both halves: the own toolset is published first, then the profile file.
 func (e editFixture) publishNew(t *testing.T) error {

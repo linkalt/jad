@@ -31,7 +31,7 @@ func agentCompositionFixture(t *testing.T) Location {
 				"own":    map[string]any{"model": "openai/default"},
 			}}},
 	})
-	writeToolsetFile(t, fixture, "extra/search", `{"native":{"read_image":{},"skill":{}}}`)
+	writeToolsetFile(t, fixture, "extra/search", `{"extension":{"read_image":{},"skill":{}}}`)
 	config, err := Load(LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func agentCompositionFixture(t *testing.T) Location {
 // decision: AgentToolsets cannot stand in for the run config of a toolset agent.
 func TestAgentToolsetConfigDiffersFromTheCallersOnlyInToolsSelectionAndIdentity(t *testing.T) {
 	location := agentCompositionFixture(t)
-	tools := []string{"NativeExec", "NativeReadImage", "NativeAsync", "NativeSkill", "MCPServers", "Hooks", "NativeSubagent", "AgentToolsets", "ToolsetFiles"}
+	tools := []string{"NativeExec", "ExtensionReadImage", "NativeAsync", "ExtensionSkill", "MCPServers", "Hooks", "NativeSubagent", "AgentToolsets", "ToolsetFiles"}
 	// The workspace layout sets the profile's private folders, its self-edit policy, the sandbox rules
 	// that hide the other profiles' folders, the layout marker and the catalog folders (remotes,
 	// cache profiles) after the composition too.

@@ -52,13 +52,13 @@ func loadToolsetSession(t *testing.T, spec layouttest.Spec, extra map[string]str
 // not gain them, and the toolset's settings never carry a subagent tool.
 func TestSubagentToolsetIsLoadedApartFromTheSessionToolset(t *testing.T) {
 	config, err := loadToolsetSession(t, toolsetSpec(map[string]any{"toolset": "extra/search"}), map[string]string{
-		"extra/search": `{"native":{"read_image":{},"skill":{},"async":{},"subagent":{"agents":{"nested":{}}}}}`,
+		"extra/search": `{"extension":{"read_image":{},"skill":{}},"native":{"async":{},"subagent":{"agents":{"nested":{}}}}}`,
 	})
 	if err != nil {
 		t.Fatalf("LoadSessionSettings: %v", err)
 	}
-	if config.NativeReadImage != nil || config.NativeRequestDraft == nil {
-		t.Errorf("session tools: read_image %v request_draft %v, want request_draft only", config.NativeReadImage != nil, config.NativeRequestDraft != nil)
+	if config.ExtensionReadImage != nil || config.NativeRequestDraft == nil {
+		t.Errorf("session tools: read_image %v request_draft %v, want request_draft only", config.ExtensionReadImage != nil, config.NativeRequestDraft != nil)
 	}
 	agent, ok := config.NativeSubagent.Agent("finder")
 	if !ok || agent.ToolsetKey() != "extra/search" {
@@ -68,8 +68,8 @@ func TestSubagentToolsetIsLoadedApartFromTheSessionToolset(t *testing.T) {
 	if !ok {
 		t.Fatalf("AgentToolsets = %v, want extra/search", config.AgentToolsets)
 	}
-	if derived.NativeReadImage == nil || derived.NativeSkill == nil || derived.NativeRequestDraft != nil {
-		t.Errorf("toolset tools: read_image %v skill %v request_draft %v, want read_image and skill only", derived.NativeReadImage != nil, derived.NativeSkill != nil, derived.NativeRequestDraft != nil)
+	if derived.ExtensionReadImage == nil || derived.ExtensionSkill == nil || derived.NativeRequestDraft != nil {
+		t.Errorf("toolset tools: read_image %v skill %v request_draft %v, want read_image and skill only", derived.ExtensionReadImage != nil, derived.ExtensionSkill != nil, derived.NativeRequestDraft != nil)
 	}
 	if derived.NativeSubagent != nil {
 		t.Error("the toolset's own subagent entry was kept; a toolset-based agent gets no subagent tool")
@@ -88,7 +88,7 @@ func TestSubagentToolsetIsLoadedOncePerID(t *testing.T) {
 		"two":   map[string]any{"toolset": "extra/search"},
 		"plain": map[string]any{},
 	}}
-	config, err := loadToolsetSession(t, spec, map[string]string{"extra/search": `{"native":{"read_image":{}}}`})
+	config, err := loadToolsetSession(t, spec, map[string]string{"extra/search": `{"extension":{"read_image":{}}}`})
 	if err != nil {
 		t.Fatalf("LoadSessionSettings: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestSubagentToolsetErrors(t *testing.T) {
 	}{
 		"unknown toolset": {
 			agent: map[string]any{"toolset": "extra/missing"},
-			files: map[string]string{"extra/search": `{"native":{"read_image":{}}}`},
+			files: map[string]string{"extra/search": `{"extension":{"read_image":{}}}`},
 			want:  `agent finder: toolset: toolset "extra/missing" is not available here (available: coding/default, extra/search)`,
 		},
 		"not a category/name": {
@@ -124,7 +124,7 @@ func TestSubagentToolsetErrors(t *testing.T) {
 		},
 		"a pattern stays refused (T-013 D8)": {
 			agent: map[string]any{"toolset": "extra/*"},
-			files: map[string]string{"extra/search": `{"native":{"read_image":{}}}`},
+			files: map[string]string{"extra/search": `{"extension":{"read_image":{}}}`},
 			want:  `agent finder: toolset: toolset "extra/*" must be written <category>/<name>`,
 		},
 		"blank": {
@@ -133,17 +133,17 @@ func TestSubagentToolsetErrors(t *testing.T) {
 		},
 		"profile_message in the toolset": {
 			agent: map[string]any{"toolset": "extra/search"},
-			files: map[string]string{"extra/search": `{"native":{"read_image":{},"profile_message":{}}}`},
+			files: map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"profile_message":{}}}`},
 			want:  "agent finder uses toolset extra/search: ",
 		},
 		"profile_message in the toolset names the session and the toolset": {
 			agent: map[string]any{"toolset": "extra/search"},
-			files: map[string]string{"extra/search": `{"native":{"read_image":{},"profile_message":{}}}`},
+			files: map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"profile_message":{}}}`},
 			want:  ".json: tools.native.profile_message is not allowed in a toolset used by an agent (toolset extra/search); a sub-agent cannot message a profile",
 		},
 		"the toolset's own settings are checked": {
 			agent: map[string]any{"toolset": "extra/search"},
-			files: map[string]string{"extra/search": `{"native":{"read_image":{"max_imag_bytes":1}}}`},
+			files: map[string]string{"extra/search": `{"extension":{"read_image":{"max_imag_bytes":1}}}`},
 			want:  "agent finder uses toolset extra/search: ",
 		},
 	} {

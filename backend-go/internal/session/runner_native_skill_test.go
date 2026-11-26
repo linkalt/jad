@@ -36,8 +36,8 @@ func TestRunnerNativeSkillPersistsListFilterAndNoMatchOutputs(t *testing.T) {
 
 	catalog, err := native.BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(root, "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "sample", "tools", "native", "skill.json")},
-		NativeSkill:         &sessionfs.NativeSkillSettings{MaxBytes: 131072},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "sample", "tools", "extension", "skill.json")},
+		ExtensionSkill:      &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		Libraries:           &sessionfs.Libraries{GlobalDir: root, Global: sessionfs.LibraryFolders{Skills: []string{skills}}},
 	})
 	if err != nil {

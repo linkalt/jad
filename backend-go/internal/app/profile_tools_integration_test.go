@@ -220,7 +220,7 @@ func TestProfileToolsAllowAnMCPToolByIdOrByServer(t *testing.T) {
 			if got := mcpNames(body.Tools); got != "mcp:mcp:fixture:lookup" {
 				t.Errorf("shown = %q, want only the MCP tool", got)
 			}
-			if got := mcpNames(body.Hidden); got != "native:native.async,native:native.skill,native:native.subagent" {
+			if got := mcpNames(body.Hidden); got != "native:native.async,extension:extension.skill,native:native.subagent" {
 				t.Errorf("hidden = %q, want async, skill and subagent", got)
 			}
 		})
@@ -230,7 +230,7 @@ func TestProfileToolsAllowAnMCPToolByIdOrByServer(t *testing.T) {
 // "mcp:<server>:*" names a server the session lists, even when the server shows no tool
 // that matches; a server the session does not list is refused (covered above).
 func TestProfileToolMatching(t *testing.T) {
-	native := tools.Definition{ID: "native.skill", Source: "native", Name: "skill"}
+	native := tools.Definition{ID: "extension.skill", Source: "extension", Name: "skill"}
 	lookup := tools.Definition{ID: "mcp:docs:lookup", Source: "mcp", Server: "docs", Name: "mcp_docs_lookup_abc"}
 	other := tools.Definition{ID: "mcp:docsx:lookup", Source: "mcp", Server: "docsx", Name: "mcp_docsx_lookup_abc"}
 	for _, tc := range []struct {
@@ -316,14 +316,14 @@ func TestProfileToolsDenySubtractsAndWinsOverAllow(t *testing.T) {
 		tools        map[string]any
 		shown, hides string
 	}{
-		"deny alone":            {map[string]any{"deny": []string{"mcp:fixture:lookup"}}, "native:native.async,native:native.skill,native:native.subagent", "mcp:mcp:fixture:lookup"},
-		"deny a native tool":    {map[string]any{"deny": []string{"subagent"}}, "mcp:mcp:fixture:lookup,native:native.async,native:native.skill", "native:native.subagent"},
-		"deny a whole server":   {map[string]any{"deny": []string{"mcp:fixture:*"}}, "native:native.async,native:native.skill,native:native.subagent", "mcp:mcp:fixture:lookup"},
-		"empty deny":            {map[string]any{"deny": []string{}}, "mcp:mcp:fixture:lookup,native:native.async,native:native.skill,native:native.subagent", ""},
-		"deny beats exact":      {map[string]any{"allow": []string{"skill", "mcp:fixture:lookup"}, "deny": []string{"mcp:fixture:lookup"}}, "native:native.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
-		"deny beats wildcard":   {map[string]any{"allow": []string{"skill", "mcp:fixture:*"}, "deny": []string{"mcp:fixture:lookup"}}, "native:native.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
-		"deny beats own allow":  {map[string]any{"allow": []string{"skill", "subagent"}, "deny": []string{"subagent"}}, "native:native.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
-		"allow only, no change": {map[string]any{"allow": []string{"skill"}}, "native:native.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
+		"deny alone":            {map[string]any{"deny": []string{"mcp:fixture:lookup"}}, "extension:extension.skill,native:native.async,native:native.subagent", "mcp:mcp:fixture:lookup"},
+		"deny a native tool":    {map[string]any{"deny": []string{"subagent"}}, "extension:extension.skill,mcp:mcp:fixture:lookup,native:native.async", "native:native.subagent"},
+		"deny a whole server":   {map[string]any{"deny": []string{"mcp:fixture:*"}}, "extension:extension.skill,native:native.async,native:native.subagent", "mcp:mcp:fixture:lookup"},
+		"empty deny":            {map[string]any{"deny": []string{}}, "extension:extension.skill,mcp:mcp:fixture:lookup,native:native.async,native:native.subagent", ""},
+		"deny beats exact":      {map[string]any{"allow": []string{"skill", "mcp:fixture:lookup"}, "deny": []string{"mcp:fixture:lookup"}}, "extension:extension.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
+		"deny beats wildcard":   {map[string]any{"allow": []string{"skill", "mcp:fixture:*"}, "deny": []string{"mcp:fixture:lookup"}}, "extension:extension.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
+		"deny beats own allow":  {map[string]any{"allow": []string{"skill", "subagent"}, "deny": []string{"subagent"}}, "extension:extension.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
+		"allow only, no change": {map[string]any{"allow": []string{"skill"}}, "extension:extension.skill", "mcp:mcp:fixture:lookup,native:native.async,native:native.subagent"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := buildSubagentFixtureWithMCP(t, map[string]any{

@@ -453,31 +453,31 @@ func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
 		spec.ProfileExtra = map[string]any{"tools": map[string]any{"allow": []any{"read_image"}, "deny": []any{"exec"}}}
 		return spec
 	}
-	_, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"native":{"read_image":{},"load_tool":{"lazy":["web_search"]}}}`})
+	_, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"lazy":["web_search"]}}}`})
 	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.lazy lists 1 tool(s)") || !strings.Contains(err.Error(), "uses the lazy list of the profile that owns it") {
 		t.Fatalf("lazy in an agent toolset: %v, want the refusal naming the agent, the toolset and the rule", err)
 	}
 	_, err = loadToolsetSession(t, spec(), map[string]string{
 		"extra/ext":    `{"extension":{"web_search":{}}}`,
-		"extra/search": `{"native":{"read_image":{},"load_tool":{"toolset":["extra/ext"]}}}`,
+		"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/ext"]}}}`,
 	})
 	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset lists 1 toolset(s)") || !strings.Contains(err.Error(), "uses the lazy tools of the profile that owns it") {
 		t.Fatalf("toolset in an agent toolset: %v, want the refusal naming the agent, the toolset and the rule", err)
 	}
 	// An agent toolset referencing even an unknown load_tool.toolset is refused by the agent rule, not lookup.
 	_, err = loadToolsetSession(t, spec(), map[string]string{
-		"extra/search": `{"native":{"read_image":{},"load_tool":{"toolset":["extra/nonexistent"]}}}`,
+		"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/nonexistent"]}}}`,
 	})
 	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset lists 1 toolset(s)") {
 		t.Fatalf("unknown toolset in an agent toolset: %v, want the agent rule refusal", err)
 	}
 	// An empty list and the tuning keys are not a list.
-	if _, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"native":{"read_image":{},"load_tool":{"lazy":[],"toolset":[]}}}`}); err != nil {
+	if _, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"lazy":[],"toolset":[]}}}`}); err != nil {
 		t.Errorf("an empty lazy/toolset list in an agent toolset: %v", err)
 	}
 	// The owner has a list and the agent toolset has no load_tool: it loads (the old coupling check
 	// refused it), and its config carries the owner's view.
-	config, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"native":{"read_image":{}}}`})
+	config, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}}}`})
 	if err != nil {
 		t.Fatalf("an agent toolset with no load_tool while the owner has a lazy list: %v", err)
 	}
@@ -495,7 +495,7 @@ func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
 		t.Errorf("owner LazyTools = %v, want %v", config.LazyTools(), want)
 	}
 	// An agent toolset that has load_tool with no list keeps the owner's allow/deny too, and its own empty load_tool.
-	config, err = loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"native":{"read_image":{},"load_tool":{"lazy_load_max":2}}}`})
+	config, err = loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"lazy_load_max":2}}}`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,8 +525,8 @@ func TestProfileFieldValidatorRefusesTheMovedLazyKeys(t *testing.T) {
 // deduplicates them against lazy, and cannot be written directly as a JSON key.
 func TestLoadToolToolsetComposesAndDerivesLazyEntries(t *testing.T) {
 	spec := layouttest.Spec{
+		Extension: map[string]any{"read_image": map[string]any{}},
 		Native: map[string]any{
-			"read_image": map[string]any{},
 			"load_tool": map[string]any{
 				"lazy":    []any{"decide_systemone"},
 				"toolset": []any{"extra/search", "extra/mcp"},
@@ -723,7 +723,7 @@ func TestLoadToolToolsetRefusals(t *testing.T) {
 
 	// Native entries refused (including nested load_tool).
 	for name, content := range map[string]string{
-		"native tool":      `{"native":{"read_image":{}}}`,
+		"native tool":      `{"native":{"async":{}}}`,
 		"nested load_tool": `{"native":{"load_tool":{"toolset":["extra/ok"]}},"extension":{"web_search":{}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -898,7 +898,7 @@ func TestLoadToolToolsetPatterns(t *testing.T) {
 		}
 	})
 	t.Run("a load_tool pattern match cannot set native tools", func(t *testing.T) {
-		files := map[string]string{"extra/a": extra["extra/a"], "extra/n": `{"native":{"read_image":{}}}`}
+		files := map[string]string{"extra/a": extra["extra/a"], "extra/n": `{"native":{"async":{}}}`}
 		_, err := loadLeanWithLoadTool(t, []any{"coding/default"}, []any{"extra/*"}, files)
 		want := `toolset extra/n (matched by tools.native.load_tool.toolset[0] "extra/*" in coding/default) cannot set native tools: native tools are never lazy`
 		if err == nil || !strings.Contains(err.Error(), want) {

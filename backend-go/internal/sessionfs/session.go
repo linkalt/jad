@@ -233,15 +233,15 @@ type SessionConfig struct {
 	// transcript, transcripts and profile tools.
 	FilePolicy               NativePathPolicy
 	NativeExec               *NativeExecSettings
-	NativeReadImage          *NativeReadImageSettings
+	ExtensionReadImage       *NativeReadImageSettings
 	ExtensionLSP             *NativeLSPSettings
 	ExtensionWebSearch       *ExtensionWebSearchSettings
 	NativeAsync              *NativeAsyncSettings
 	NativeTask               *NativeTaskSettings
-	NativeCodeContext        *NativeCodeContextSettings
+	ExtensionCodeContext     *NativeCodeContextSettings
 	NativeRecords            *NativeRecordsSettings
 	NativeRequestDraft       *NativeRequestDraftSettings
-	NativeSkill              *NativeSkillSettings
+	ExtensionSkill           *NativeSkillSettings
 	ExtensionDecideSystemone *ExtensionDecideSystemoneSettings
 	NativeSubagent           *NativeSubagentSettings
 	NativeProfileMessage     *NativeProfileMessageSettings

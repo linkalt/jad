@@ -20,7 +20,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const codeContextToolID = "native.code_context"
+const codeContextToolID = "extension.code_context"
 
 // The priority of an entry is a connection depth, 1 (closest) to 1000.
 const (
@@ -70,7 +70,7 @@ func codeContextValidationSchema() (json.RawMessage, error) {
 	return json.Marshal(schema)
 }
 
-// NewCodeContextTool constructs native.code_context: per task, a list of exact source
+// NewCodeContextTool constructs extension.code_context: per task, a list of exact source
 // ranges with descriptions. get reads each range again and prints its code. A range whose
 // saved bytes now occur exactly once elsewhere in the file is moved there; one whose bytes
 // changed is listed for the caller to re-read and update, never printed as code. The tool
@@ -90,7 +90,7 @@ func NewCodeContextTool(settings sessionfs.NativeCodeContextSettings) (tools.Too
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          codeContextToolID,
-			Source:      "native",
+			Source:      "extension",
 			Name:        "code_context",
 			Description: "Save exact source ranges with descriptions per task, list a task's entries, and print their current code. Call with no parameters (or only filters) to list tasks.",
 			InputSchema: append(json.RawMessage(nil), codeContextInputSchema...),

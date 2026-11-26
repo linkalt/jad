@@ -45,14 +45,14 @@ func TestProfileTranscriptsAndExecManifestsMatchTheGoSchemas(t *testing.T) {
 func sampleManifestSchemas() map[string]json.RawMessage {
 	return map[string]json.RawMessage{
 		sampleManifestPath("native", "async"):                 asyncInputSchema,
-		sampleManifestPath("native", "code_context"):          codeContextInputSchema,
+		sampleManifestPath("extension", "code_context"):       codeContextInputSchema,
 		sampleManifestPath("native", "exec"):                  execInputSchema,
 		sampleManifestPath("native", "load_tool"):             loadToolInputSchema,
 		sampleManifestPath("native", "profile_message"):       profileMessageInputSchema,
-		sampleManifestPath("native", "read_image"):            readImageInputSchema,
+		sampleManifestPath("extension", "read_image"):         readImageInputSchema,
 		sampleManifestPath("native", "records"):               recordsInputSchema,
 		sampleManifestPath("native", "request_draft"):         requestDraftInputSchema,
-		sampleManifestPath("native", "skill"):                 skillInputSchema,
+		sampleManifestPath("extension", "skill"):              skillInputSchema,
 		sampleManifestPath("native", "subagent"):              subagentInputSchema,
 		sampleManifestPath("native", "task"):                  taskInputSchema,
 		sampleManifestPath("native", "tool_smith"):            toolSmithInputSchema,

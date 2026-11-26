@@ -24,8 +24,8 @@ func lateToolSmithCatalog(t *testing.T, root string, names, allow, deny, lazy []
 	smith.Tools = names
 	config := sessionfs.SessionConfig{
 		SettingPath:          filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json")},
-		NativeReadImage:      &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths:  []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "profile_message.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json")},
+		ExtensionReadImage:   &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeToolSmith:      &smith,
 		NativeProfileMessage: &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		Profile:              "main",
@@ -110,8 +110,8 @@ func TestChildToolSmithReachesNoMoreThanTheOwnersAllowList(t *testing.T) {
 	subagent := sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{childAgent}}
 	config := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
-		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
-		NativeReadImage:     &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
+		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "tool_smith.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json")},
+		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
 		NativeToolSmith:     &smith,
 		NativeSubagent:      &subagent,
 		Profile:             "main",

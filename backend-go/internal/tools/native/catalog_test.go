@@ -50,7 +50,7 @@ func TestBuildCatalogLoadsOnlyConfiguredNativeReadImageAndMatchesManifest(t *tes
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(directory, "setting.json"),
 		ToolDefinitionPaths: []string{manifest},
-		NativeReadImage: &sessionfs.NativeReadImageSettings{
+		ExtensionReadImage: &sessionfs.NativeReadImageSettings{
 			Policy:        sessionfs.NativePathPolicy{Paths: []sessionfs.NativePathRule{}},
 			MaxImageBytes: 1 << 20,
 		},
@@ -75,7 +75,7 @@ func TestBuildCatalogLoadsOnlyConfiguredNativeReadImageAndMatchesManifest(t *tes
 func TestBuildCatalogRejectsMissingOrTamperedReadImageManifest(t *testing.T) {
 	directory := t.TempDir()
 	settings := &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20}
-	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), NativeReadImage: settings})
+	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), ExtensionReadImage: settings})
 	if err == nil || !strings.Contains(err.Error(), "missing from tool_definition_paths") {
 		t.Fatalf("BuildCatalog(missing manifest) error = %v", err)
 	}
@@ -84,7 +84,7 @@ func TestBuildCatalogRejectsMissingOrTamperedReadImageManifest(t *testing.T) {
 	_, err = BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(directory, "setting.json"),
 		ToolDefinitionPaths: []string{manifest},
-		NativeReadImage:     settings,
+		ExtensionReadImage:  settings,
 	})
 	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") {
 		t.Fatalf("BuildCatalog(tampered schema) error = %v", err)

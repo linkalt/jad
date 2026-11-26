@@ -32,7 +32,7 @@ func TestAgentRunConfigLayersTheAgentOverTheCallersSelection(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(toolset), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(toolset, []byte(`{"native":{"read_image":{}}}`), 0o600); err != nil {
+	if err := os.WriteFile(toolset, []byte(`{"extension":{"read_image":{}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := sessionfs.Load(sessionfs.LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})

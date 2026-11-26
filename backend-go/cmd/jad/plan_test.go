@@ -36,7 +36,11 @@ func TestRunPlanMode(t *testing.T) {
 	t.Cleanup(provider.Close)
 	var definitions []string
 	for _, name := range []string{"read_image", "exec", "task"} {
-		path, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", "native", name+".json"))
+		source := "native"
+		if name == "read_image" {
+			source = "extension"
+		}
+		path, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", source, name+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,8 +50,8 @@ func TestRunPlanMode(t *testing.T) {
 		ToolDefinitionPaths: definitions,
 		Models:              map[string]map[string]any{"openai/default": {"provider": "openai", "model": "m", "api_key_env": "FIXTURE_KEY", "base_url": provider.URL + "/v1"}},
 		Server:              map[string]any{"log_level": "off"},
-		Native:              map[string]any{"read_image": map[string]any{}, "exec": map[string]any{}, "task": map[string]any{}},
-		Settings:            map[string]any{"plan_mode": map[string]any{"instructions": "PLAN-ONLY", "allow_tools": []string{"task"}, "execute_prompt": "GO-AHEAD"}},
+		Extension:           map[string]any{"read_image": map[string]any{}}, Native: map[string]any{"exec": map[string]any{}, "task": map[string]any{}},
+		Settings: map[string]any{"plan_mode": map[string]any{"instructions": "PLAN-ONLY", "allow_tools": []string{"task"}, "execute_prompt": "GO-AHEAD"}},
 	})
 	t.Setenv("FIXTURE_KEY", "k")
 	session := "local:" + fixture.SessionID

@@ -18,7 +18,7 @@ func TestReadSubagentConfig(t *testing.T) {
 	}
 	agentJSON := write("agent.json", `{"description":"d"}`)
 	prompt := write("prompt.md", "be brief")
-	toolset := write("toolset.json", `{"native":{"read_image":{},"subagent":{"agents":{"finder":{"description":"find"},"other":{"description":"SECRET"}}}}}`)
+	toolset := write("toolset.json", `{"extension":{"read_image":{}},"native":{"subagent":{"agents":{"finder":{"description":"find"},"other":{"description":"SECRET"}}}}}`)
 	broken := write("broken.json", `{`)
 
 	cases := []struct {

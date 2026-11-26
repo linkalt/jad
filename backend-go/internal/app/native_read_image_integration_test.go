@@ -111,7 +111,7 @@ func TestHTTPRunReadImageSendsTheImageToTheNextProviderRound(t *testing.T) {
 		CWD:                 workspace,
 		ToolDefinitionPaths: []string{filepath.Join(workspace, "read_image.json")},
 		Settings:            map[string]any{"max_tool_rounds": 2},
-		Native:              map[string]any{"read_image": map[string]any{}},
+		Extension:           map[string]any{"read_image": map[string]any{}},
 		Models:              map[string]map[string]any{"openai/default": {"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_OPENAI_KEY", "base_url": provider.URL + "/v1"}},
 	}, map[string]string{"JAD_API_TOKEN": integrationAPIToken, "FIXTURE_OPENAI_KEY": "local-provider-key"})
 	service, err := NewService(config)

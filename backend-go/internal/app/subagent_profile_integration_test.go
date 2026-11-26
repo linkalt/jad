@@ -60,12 +60,12 @@ func addOtherProfile(t *testing.T, f subagentFixture, other otherProfile) {
 	}
 	// Profiles are the workspace's: W/.jad/profiles, beside the sessions folder.
 	writeJSON(t, filepath.Join(filepath.Dir(filepath.Dir(f.sessionFile)), "profiles", "dev", "other.json"), profile)
-	native := map[string]any{"skill": map[string]any{}, "async": map[string]any{}}
+	native := map[string]any{"async": map[string]any{}}
 	if !other.noSubagent {
 		native["subagent"] = map[string]any{"max_tags": 1, "agents": map[string]any{"beta": map[string]any{
 			"model": "openai/beta", "description": "Beta reviews.", "instructions": "BETA-INSTRUCTIONS", "tools": []string{"skill"}}}}
 	}
-	writeJSON(t, filepath.Join(global, "tools", "coding", "other.json"), map[string]any{"native": native})
+	writeJSON(t, filepath.Join(global, "tools", "coding", "other.json"), map[string]any{"native": native, "extension": map[string]any{"skill": map[string]any{}}})
 	var session map[string]any
 	raw, err = os.ReadFile(f.sessionFile)
 	if err != nil {

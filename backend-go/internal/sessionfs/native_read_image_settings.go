@@ -8,30 +8,19 @@ const defaultNativeReadImageMaxBytes int64 = 5 * 1024 * 1024
 
 var nativeReadImageKeys = []string{"max_image_bytes", "paths"}
 
-// NativeReadImageSettings holds the limit of native.read_image. The path policy is not
+// NativeReadImageSettings holds the limit of extension.read_image. The path policy is not
 // a key of this tool: it is the read tool's policy, so one setting governs both.
 type NativeReadImageSettings struct {
 	Policy        NativePathPolicy
 	MaxImageBytes int64
 }
 
-func normalizeNativeReadImageSettings(setting map[string]json.RawMessage, globalJadRoot, settingPath string) (*NativeReadImageSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
-	if err != nil {
+func normalizeExtensionReadImageSettings(setting map[string]json.RawMessage, globalJadRoot, settingPath string) (*NativeReadImageSettings, error) {
+	raw, exists, err := extensionProfileSection(setting, settingPath, "read_image")
+	if err != nil || !exists {
 		return nil, err
 	}
-	if !exists {
-		return nil, nil
-	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	raw, exists := nativeFields["read_image"]
-	if !exists {
-		return nil, nil
-	}
-	const section = "tools.native.read_image"
+	const section = "tools.extension.read_image"
 	fields, err := decodeConfigObject(raw, settingPath+": "+section)
 	if err != nil {
 		return nil, err
