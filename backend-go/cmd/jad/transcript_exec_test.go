@@ -73,14 +73,14 @@ func newExecFixture(t *testing.T) execFixture {
 		})
 		execWriteFile(t, filepath.Join(f.storage, ".runs", id+".json"), string(manifest))
 	}
-	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_DIR": f.storage, "JAD_WORKSPACE_DIR": root})
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_STATE_DIR": f.storage, "JAD_WORKSPACE_DIR": root})
 	return f
 }
 
 // env sets the variables a command reads; one not given is empty, which is unset.
 func (f execFixture) env(t *testing.T, values map[string]string) {
 	t.Helper()
-	for _, name := range []string{"JAD_MESSAGES_FILE", "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR", "JAD_WORKSPACE_DIR"} {
+	for _, name := range []string{"JAD_MESSAGES_FILE", "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_STATE_DIR", "JAD_WORKSPACE_DIR"} {
 		t.Setenv(name, values[name])
 	}
 }
@@ -349,7 +349,7 @@ func TestTranscriptExecContextUnavailable(t *testing.T) {
 		{"backup", "read", `{"source":"backup"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.profile_transcript"},
 		{"tag", "read", `{"source":"test"}`, "JAD_MESSAGES_FILE", "JAD_MESSAGES_FILE is", "extension.profile_transcript"},
 		{"backup cursor", "read", `{"cursor":"` + backupCursor + `"}`, "JAD_MESSAGES_BACKUP_FILE", "JAD_MESSAGES_BACKUP_FILE is", "extension.profile_transcript"},
-		{"own runs", "list", `{}`, "JAD_SUBAGENTS_DIR", "JAD_SUBAGENTS_DIR is", "extension.transcripts"},
+		{"own runs", "list", `{}`, "JAD_SUBAGENTS_STATE_DIR", "JAD_SUBAGENTS_STATE_DIR is", "extension.transcripts"},
 		{"profile", "read", `{"profile":"cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
 		{"profile of a session", "read", `{"profile":"s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
 		{"profile of a workspace", "read", `{"profile":"w/s/cat/name"}`, "", "the transcripts of other profiles and sessions are", "extension.profile_transcript"},
@@ -364,7 +364,7 @@ func TestTranscriptExecContextUnavailable(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			values := map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_DIR": f.storage, "JAD_WORKSPACE_DIR": f.root}
+			values := map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_STATE_DIR": f.storage, "JAD_WORKSPACE_DIR": f.root}
 			if test.without != "" {
 				delete(values, test.without)
 			}
@@ -384,8 +384,17 @@ func TestTranscriptExecContextUnavailable(t *testing.T) {
 	runExec(t, "", "read").wantOK(t)
 	f.env(t, map[string]string{"JAD_MESSAGES_BACKUP_FILE": f.backup})
 	runExec(t, "", "read", `{"source":"backup"}`).wantOK(t)
-	f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+	f.env(t, map[string]string{"JAD_SUBAGENTS_STATE_DIR": f.storage})
 	runExec(t, "", "list").wantOK(t)
+	// The agent directory (JAD_SUBAGENTS_DIR) holds agent definitions, not run folders: it does not stand in for the state directory.
+	f.env(t, map[string]string{})
+	t.Setenv("JAD_SUBAGENTS_DIR", f.storage)
+	for _, call := range [][2]string{{"list", `{}`}, {"read", `{"subagent":"sub_bbbbbbbb"}`}} {
+		head := runExec(t, "", call[0], call[1]).wantError(t, 1, "context_unavailable")
+		if msg, _ := head["msg"].(string); !strings.HasPrefix(msg, "JAD_SUBAGENTS_STATE_DIR is ") {
+			t.Errorf("%s with only JAD_SUBAGENTS_DIR: msg %q", call[0], msg)
+		}
+	}
 	// An empty path is no value: the schema asks for one character.
 	runExec(t, "", "list", `{"path":""}`).wantError(t, exitUsage, "validation_failed")
 	// The workspace is the working directory when JAD_WORKSPACE_DIR is not set.
@@ -443,7 +452,7 @@ func TestTranscriptExecNeedsNoConfigurationOrCredentials(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	t.Chdir(t.TempDir())
-	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_SUBAGENTS_DIR": f.storage})
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_SUBAGENTS_STATE_DIR": f.storage})
 	runExec(t, "", "read").wantOK(t)
 	runExec(t, "", "list").wantOK(t)
 	entries, err := os.ReadDir(home)
@@ -577,7 +586,7 @@ func (r failOnReadReader) Read([]byte) (int, error) {
 }
 
 func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T) {
-	for _, name := range []string{"JAD_MESSAGES_FILE", "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_DIR", "JAD_WORKSPACE_DIR", "JAD_EXECUTABLE"} {
+	for _, name := range []string{"JAD_MESSAGES_FILE", "JAD_MESSAGES_BACKUP_FILE", "JAD_SUBAGENTS_STATE_DIR", "JAD_WORKSPACE_DIR", "JAD_EXECUTABLE"} {
 		t.Setenv(name, "")
 	}
 	readTool, err := newExecTranscriptToolWithEnv(execRead, func(string) string { return "" })
@@ -697,7 +706,7 @@ func TestTranscriptExecHelpRequiresNoContextOrStdinAndCoversSchema(t *testing.T)
 // problems: profile_transcript refuses them as invalid_profile and transcripts as invalid_path.
 func TestTranscriptExecRetiredAndMisshapenPathsAreInvalid(t *testing.T) {
 	f := newExecFixture(t)
-	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_SUBAGENTS_DIR": f.storage, "JAD_WORKSPACE_DIR": f.root})
+	f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_SUBAGENTS_STATE_DIR": f.storage, "JAD_WORKSPACE_DIR": f.root})
 	for _, profile := range []string{"profile:cat/name", "session:s", "local:w", "local:w/s", "subagent:local:w", "subagent:sub_aaaaaaaa"} {
 		runExec(t, "", "read", `{"profile":"`+profile+`"}`).wantError(t, 1, "invalid_profile")
 	}
@@ -720,7 +729,7 @@ func TestTranscriptExecReadsOwnSubagentRun(t *testing.T) {
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			// The own transcript variables are not needed for a sub-agent read.
-			f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+			f.env(t, map[string]string{"JAD_SUBAGENTS_STATE_DIR": f.storage})
 			out := runExec(t, "", "read", test.input)
 			out.wantOK(t)
 			if !strings.Contains(out.body(), test.want) || out.head(t)["subagent"] != "sub_bbbbbbbb" {
@@ -729,7 +738,7 @@ func TestTranscriptExecReadsOwnSubagentRun(t *testing.T) {
 		})
 	}
 	t.Run("cursor", func(t *testing.T) {
-		f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+		f.env(t, map[string]string{"JAD_SUBAGENTS_STATE_DIR": f.storage})
 		var long []string
 		for turn := 1; turn <= 300; turn++ {
 			long = append(long, execUserLine(fmt.Sprintf("long question %d", turn)), execAnswerLine(turn, fmt.Sprintf("long answer %d", turn)))
@@ -753,7 +762,7 @@ func TestTranscriptExecReadsOwnSubagentRun(t *testing.T) {
 	t.Run("unavailable without storage", func(t *testing.T) {
 		f.env(t, map[string]string{"JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup})
 		head := runExec(t, "", "read", `{"subagent":"sub_bbbbbbbb"}`).wantError(t, 1, "context_unavailable")
-		if msg, _ := head["msg"].(string); !strings.HasPrefix(msg, "JAD_SUBAGENTS_DIR is ") {
+		if msg, _ := head["msg"].(string); !strings.HasPrefix(msg, "JAD_SUBAGENTS_STATE_DIR is ") {
 			t.Errorf("msg %q", msg)
 		}
 	})
@@ -766,14 +775,14 @@ func TestTranscriptExecReadsOwnSubagentRun(t *testing.T) {
 		}
 	})
 	t.Run("other profile stays unavailable", func(t *testing.T) {
-		f.env(t, map[string]string{"JAD_SUBAGENTS_DIR": f.storage})
+		f.env(t, map[string]string{"JAD_SUBAGENTS_STATE_DIR": f.storage})
 		runExec(t, "", "read", `{"profile":"cat/name","subagent":"sub_bbbbbbbb"}`).wantError(t, 1, "context_unavailable")
 	})
 }
 
 func TestTranscriptExecHelpNamesSubagent(t *testing.T) {
 	help := runExec(t, "", "read", "--help")
-	for _, want := range []string{"subagent (the run id read)", "ignores profile and subagent", "JAD_SUBAGENTS_DIR (a subagent read"} {
+	for _, want := range []string{"subagent (the run id read)", "ignores profile and subagent", "JAD_SUBAGENTS_STATE_DIR (a subagent read"} {
 		if !strings.Contains(help.stdout, want) {
 			t.Errorf("help lacks %q", want)
 		}

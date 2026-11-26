@@ -131,7 +131,7 @@ func newE2EFixture(t testing.TB) *e2eFixture {
 		}
 	}
 	// The same RunInfo a real run builds: execenv makes JAD_MESSAGES_FILE,
-	// JAD_MESSAGES_BACKUP_FILE and JAD_SUBAGENTS_DIR from it (provider_session.go).
+	// JAD_MESSAGES_BACKUP_FILE and JAD_SUBAGENTS_STATE_DIR from it (provider_session.go).
 	f.run = &tools.RunInfo{
 		SessionName:  "e2e",
 		MessagesFile: func() string { return f.messages },
@@ -293,7 +293,7 @@ func TestExecE2EBackupThroughTheBashShim(t *testing.T) {
 	}
 }
 
-// The run's own sub-agent runs are listed by the transcripts shim (JAD_SUBAGENTS_DIR is how it
+// The run's own sub-agent runs are listed by the transcripts shim (JAD_SUBAGENTS_STATE_DIR is how it
 // finds them); a run is not a profile, so profile_transcript reads its messages file by file://.
 func TestExecE2EOwnSubagentRunsThroughTheBashShims(t *testing.T) {
 	requireBwrap(t)
@@ -332,7 +332,7 @@ func TestExecE2EHiddenFilesFailClosedWithoutHostFallback(t *testing.T) {
 	useJadExecutable(t, e2eJadBinary(t))
 	f := newE2EFixture(t)
 	f.library(t, false)
-	probe := `echo "messages=${JAD_MESSAGES_FILE-unset} backup=${JAD_MESSAGES_BACKUP_FILE-unset} subagents=${JAD_SUBAGENTS_DIR-unset}"` + "\n" +
+	probe := `echo "messages=${JAD_MESSAGES_FILE-unset} backup=${JAD_MESSAGES_BACKUP_FILE-unset} subagents=${JAD_SUBAGENTS_STATE_DIR-unset}"` + "\n" +
 		e2eCall("read", "transcript") + e2eCall("list", "transcripts") + e2eCall("backup", `transcript '{"source":"backup"}'`)
 	cases := []struct {
 		name         string
@@ -346,7 +346,7 @@ func TestExecE2EHiddenFilesFailClosedWithoutHostFallback(t *testing.T) {
 		unreadable   []string
 	}{
 		{name: "the messages file", hide: []string{f.messages}, wantVars: "messages=unset backup=" + f.backup + " subagents=" + f.storage, readFails: true, wantSubject: "JAD_MESSAGES_FILE is", unreadable: []string{"hello one", "hello two"}},
-		{name: "the whole state folder", hide: []string{filepath.Dir(f.messages)}, wantVars: "messages=unset backup=unset subagents=unset", readFails: true, listFails: true, backupFails: true, wantSubject: "JAD_MESSAGES_FILE is", wantListSubj: "JAD_SUBAGENTS_DIR is", unreadable: []string{"hello one", "hello two", "old question", "task of sub_"}},
+		{name: "the whole state folder", hide: []string{filepath.Dir(f.messages)}, wantVars: "messages=unset backup=unset subagents=unset", readFails: true, listFails: true, backupFails: true, wantSubject: "JAD_MESSAGES_FILE is", wantListSubj: "JAD_SUBAGENTS_STATE_DIR is", unreadable: []string{"hello one", "hello two", "old question", "task of sub_"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -437,7 +437,7 @@ func TestExecE2ERunContextHoldsNoSecret(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"JAD_EXECUTABLE": exe, "JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_DIR": f.storage,
+		"JAD_EXECUTABLE": exe, "JAD_MESSAGES_FILE": f.messages, "JAD_MESSAGES_BACKUP_FILE": f.backup, "JAD_SUBAGENTS_STATE_DIR": f.storage,
 	} {
 		if values[name] != want {
 			t.Errorf("%s = %q, want %q", name, values[name], want)

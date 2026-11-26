@@ -189,7 +189,7 @@ func executeExecTool(tool tools.Tool, arguments map[string]any) (output string, 
 		ToolName:      tool.Definition.Name,
 		WorkspaceRoot: workspace,
 		WorkspaceDir:  workspaceDir,
-		SessionKey:    execCallerKey(arguments, os.Getenv("JAD_SUBAGENTS_DIR")),
+		SessionKey:    execCallerKey(arguments, os.Getenv("JAD_SUBAGENTS_STATE_DIR")),
 	})
 	if err != nil {
 		return "", err
@@ -216,7 +216,7 @@ func execCallerKey(arguments map[string]any, storageDir string) string {
 
 // newExecTranscriptTool builds the tool of kind from the variables the run was given. The files
 // are the caller's own: JAD_MESSAGES_FILE and JAD_MESSAGES_BACKUP_FILE, and the sub-agent
-// storage JAD_SUBAGENTS_DIR; a variable that is not set leaves its file empty.
+// state folder JAD_SUBAGENTS_STATE_DIR; a variable that is not set leaves its file empty.
 func newExecTranscriptTool(kind execTranscriptKind) (tools.Tool, error) {
 	return newExecTranscriptToolWithEnv(kind, os.Getenv)
 }
@@ -227,7 +227,7 @@ func newExecTranscriptToolWithEnv(kind execTranscriptKind, getenv func(string) s
 		return tools.Tool{}, err
 	}
 	files := native.TranscriptFiles{Messages: getenv("JAD_MESSAGES_FILE"), Backup: getenv("JAD_MESSAGES_BACKUP_FILE")}
-	subagents := getenv("JAD_SUBAGENTS_DIR")
+	subagents := getenv("JAD_SUBAGENTS_STATE_DIR")
 	port := execTranscriptPort{target: native.TranscriptTarget{
 		Session:     execTranscriptSession,
 		Profile:     execTranscriptProfile,
@@ -307,7 +307,7 @@ func (k execTranscriptKind) unavailable(arguments map[string]any, getenv func(st
 		}
 		switch {
 		case path == "" || path == execTranscriptProfile:
-			return needs("JAD_SUBAGENTS_DIR")
+			return needs("JAD_SUBAGENTS_STATE_DIR")
 		case path == "sessions" || isLocalAddress(path, true):
 			return others
 		}
@@ -328,7 +328,7 @@ func (k execTranscriptKind) unavailable(arguments map[string]any, getenv func(st
 		// A file path needs no variable, and profile and subagent are ignored with it.
 		return ""
 	case strings.TrimSpace(profile) == "" && subagent != "":
-		return needs("JAD_SUBAGENTS_DIR")
+		return needs("JAD_SUBAGENTS_STATE_DIR")
 	case strings.TrimSpace(profile) == "":
 		if source == "backup" || source == "messages.backup.jsonl" {
 			return needs("JAD_MESSAGES_BACKUP_FILE")

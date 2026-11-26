@@ -686,6 +686,9 @@ func TestExecContextIntegrationSubagentsNamedInlineAndNested(t *testing.T) {
 			switch {
 			case body.Model == "parent-model" && outputs == 0:
 				events = functionCallEvents("call-parent-sub", "subagent", `{"agent":"explore","task":"depth1 task"}`)
+			case body.Model == "parent-model" && outputs == 1:
+				// After the sub-agent ran, so the storage folder exists and the variable is set.
+				events = functionCallEvents("call-parent-exec", "exec", execProbeCallArgs(t, false))
 			case body.Model == "parent-model":
 				events = messageEvents("parent complete", 1)
 			case body.Model == "child-model" && strings.Contains(text, "depth1 task"):
@@ -791,6 +794,7 @@ func TestExecContextIntegrationSubagentsNamedInlineAndNested(t *testing.T) {
 		runHTTPSession(t, api.URL, `{"input":"start subagent"}`)
 
 		mu.Lock()
+		parent := reports["call-parent-exec"]
 		d1 := reports["call-d1-exec-1"]
 		d2 := reports["call-d2-exec-2"]
 		firstChildReq := childReqs[0]
@@ -809,6 +813,29 @@ func TestExecContextIntegrationSubagentsNamedInlineAndNested(t *testing.T) {
 			t.Errorf("depth-1 missing profile/subagent snapshot: %v", d1.Env)
 		}
 		assertToolsSnapshotMatchesRequest(t, d1.Snapshots["JAD_TOOLS_FILE"], firstChildReq.Tools)
+
+		// The agent directory is shared with sub-agents; the run-folder state directory is the profile's own.
+		wantAgentDirs := ""
+		if named {
+			wantAgentDirs = filepath.Join(workspace, "agent-files")
+		}
+		if got := parent.Env["JAD_SUBAGENTS_DIR"]; got != wantAgentDirs {
+			t.Errorf("profile JAD_SUBAGENTS_DIR = %q, want %q", got, wantAgentDirs)
+		}
+		if got := parent.Env["JAD_SUBAGENTS_STATE_DIR"]; got == "" || got == wantAgentDirs || filepath.Base(filepath.Dir(d1.Env["JAD_SUBAGENT_RUN_DIR"])) != filepath.Base(got) {
+			t.Errorf("profile JAD_SUBAGENTS_STATE_DIR = %q, want the folder holding the run dir %q", got, d1.Env["JAD_SUBAGENT_RUN_DIR"])
+		}
+		for label, report := range map[string]execProbeReport{"depth-1": d1, "depth-2": d2} {
+			if label == "depth-2" && !named {
+				continue
+			}
+			if got := report.Env["JAD_SUBAGENTS_DIR"]; got != wantAgentDirs {
+				t.Errorf("%s JAD_SUBAGENTS_DIR = %q, want %q", label, got, wantAgentDirs)
+			}
+			if got, ok := report.Env["JAD_SUBAGENTS_STATE_DIR"]; ok {
+				t.Errorf("%s JAD_SUBAGENTS_STATE_DIR = %q in a sub-agent run, want unset", label, got)
+			}
+		}
 
 		if named {
 			wantSrc := filepath.Join(workspace, "agent-files", "explore", "agent.json")

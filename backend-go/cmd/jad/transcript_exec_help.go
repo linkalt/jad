@@ -89,10 +89,10 @@ func formatExecHelp(kind execTranscriptKind, description string, props []execSch
 	b.WriteString("  tools.extension.profile_transcript and tools.extension.transcripts allow_* switches do not apply here: the OS sandbox decides what files are readable.\n")
 	if kind == execRead {
 		b.WriteString("  source file://<path> is always allowed for any sandbox-readable transcript and ignores profile and subagent; relative paths resolve against $JAD_WORKSPACE_DIR (else cwd). Use an absolute path for files outside the workspace.\n")
-		b.WriteString("  context_unavailable (exit 1, use: extension.profile_transcript): emitted when JAD_MESSAGES_FILE (own read, default or a tag such as test) or JAD_MESSAGES_BACKUP_FILE (source:\"backup\") is unset/hidden, or JAD_SUBAGENTS_DIR (a subagent read: subagent:\"sub_...\", or a cursor of one) is unset/hidden, or for any other local profile address (<cat>/<name>, <session>/<cat>/<name>, <ws>/<session>/<cat>/<name>, local:...).\n")
+		b.WriteString("  context_unavailable (exit 1, use: extension.profile_transcript): emitted when JAD_MESSAGES_FILE (own read, default or a tag such as test) or JAD_MESSAGES_BACKUP_FILE (source:\"backup\") is unset/hidden, or JAD_SUBAGENTS_STATE_DIR (a subagent read: subagent:\"sub_...\", or a cursor of one) is unset/hidden, or for any other local profile address (<cat>/<name>, <session>/<cat>/<name>, <ws>/<session>/<cat>/<name>, local:...).\n")
 		b.WriteString("  remote_unavailable_in_exec (exit 1, use: extension.profile_transcript): emitted for remote: profiles and remote cursors.\n")
 	} else {
-		b.WriteString("  context_unavailable (exit 1, use: extension.transcripts): emitted when JAD_SUBAGENTS_DIR is unset/hidden (default {} or own runs), or for sessions and any local address (<cat>/<name>, <session>/<cat>/<name>, local:<ws>[/<session>], ...) other than your own.\n")
+		b.WriteString("  context_unavailable (exit 1, use: extension.transcripts): emitted when JAD_SUBAGENTS_STATE_DIR is unset/hidden (default {} or own runs), or for sessions and any local address (<cat>/<name>, <session>/<cat>/<name>, local:<ws>[/<session>], ...) other than your own.\n")
 		b.WriteString("  remote_unavailable_in_exec (exit 1, use: extension.transcripts): emitted for remote: selectors and remote cursors.\n")
 	}
 	b.WriteString("  Exit codes: 0 ok (including empty body); 1 tool error, context_unavailable or remote_unavailable_in_exec; 2 usage or validation error (head on stdout).\n")
