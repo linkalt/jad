@@ -51,7 +51,7 @@ func TestLayoutFileRefusesDataAfterTheObject(t *testing.T) {
 // a case that configures one is run twice, once under native (refused as moved) and once under
 // extension (the original outcome, with the section name rewritten); the supported-key lists of the
 // native cases lose the moved names.
-var movedToExtension = []string{"skill"}
+var movedToExtension = []string{"skill", "task", "records"}
 
 // layoutCaseMessage loads the spec and returns the error message with the path prefix and the
 // Go-only tool names removed, or "" with ok true when the setting loaded.
@@ -129,7 +129,7 @@ func TestLayoutSettingsCases(t *testing.T) {
 			case tc.Name == "native tool typo suggests skill":
 				// T-091: skill is no longer a native tool, so native lists what is left and extension suggests it.
 				message, ok := layoutCaseMessage(t, layouttest.Spec{Native: native, RawSettings: tc.Settings})
-				want := "tools.native.skil is not supported; supported keys are async, exec, records, request_draft, task, turn_summary; MCP servers are configured under tools.mcp"
+				want := "tools.native.skil is not supported; supported keys are async, exec, request_draft, turn_summary; MCP servers are configured under tools.mcp"
 				if ok || message != want {
 					t.Fatalf("native error mismatch (loaded %v)\n got:  %s\n want: %s", ok, message, want)
 				}

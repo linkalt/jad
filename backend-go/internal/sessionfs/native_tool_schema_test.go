@@ -174,7 +174,7 @@ func TestNativeToolSchemasAgreeWithTheLoader(t *testing.T) {
 				t.Fatal(err)
 			}
 			node := "native"
-			if slices.Contains([]string{"decide_systemone", "read_image", "code_context", "skill"}, tc.tool) {
+			if slices.Contains([]string{"decide_systemone", "read_image", "code_context", "skill", "task", "records"}, tc.tool) {
 				node = "extension"
 			}
 			text := `{"` + node + `":{"` + tc.tool + `":` + tc.config + `}}`

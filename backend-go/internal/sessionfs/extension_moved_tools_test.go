@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// T-091: read_image, code_context and skill moved from tools.native to tools.extension. A setting or a
+// T-091: read_image, code_context, skill, task and records moved from tools.native to tools.extension. A setting or a
 // toolset that still names them under native is refused with where to move them, never ignored, and the
 // extension section loads with the same keys.
-func TestReadImageCodeContextSkillNamespaceMigration(t *testing.T) {
+func TestMovedToolsNamespaceMigration(t *testing.T) {
 	sections := map[string]struct {
 		block   string
 		loaded  func(SessionConfig) bool
@@ -22,7 +22,9 @@ func TestReadImageCodeContextSkillNamespaceMigration(t *testing.T) {
 		"code_context": {`{"max_entries":7}`, func(c SessionConfig) bool {
 			return c.ExtensionCodeContext != nil && c.ExtensionCodeContext.MaxEntries == 7
 		}, func(c SessionConfig) bool { return c.ExtensionCodeContext == nil }},
-		"skill": {`{"max_bytes":2048}`, func(c SessionConfig) bool { return c.ExtensionSkill != nil && c.ExtensionSkill.MaxBytes == 2048 }, func(c SessionConfig) bool { return c.ExtensionSkill == nil }},
+		"skill":   {`{"max_bytes":2048}`, func(c SessionConfig) bool { return c.ExtensionSkill != nil && c.ExtensionSkill.MaxBytes == 2048 }, func(c SessionConfig) bool { return c.ExtensionSkill == nil }},
+		"task":    {`{"max_tasks":9}`, func(c SessionConfig) bool { return c.ExtensionTask != nil && c.ExtensionTask.MaxTasks == 9 }, func(c SessionConfig) bool { return c.ExtensionTask == nil }},
+		"records": {`{"max_types":9}`, func(c SessionConfig) bool { return c.ExtensionRecords != nil && c.ExtensionRecords.MaxTypes == 9 }, func(c SessionConfig) bool { return c.ExtensionRecords == nil }},
 	}
 	toolsSchema := compileSchema(t, "settings/setting.schema.json#/properties/tools")
 	for name, section := range sections {
@@ -70,10 +72,10 @@ func TestReadImageCodeContextSkillNamespaceMigration(t *testing.T) {
 
 // The names stay valid where they name a tool: tools.allow, tools.deny and a lazy entry, which is now
 // possible because an extension tool can be lazy.
-func TestReadImageCodeContextSkillNamesStayValidAndCanBeLazy(t *testing.T) {
-	names := []string{"read_image", "code_context", "skill"}
-	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "code_context", "skill"}, "deny": []any{"skill"}},
-		map[string]any{"lazy": []any{"read_image", "code_context", "skill"}})
+func TestMovedToolsNamesStayValidAndCanBeLazy(t *testing.T) {
+	names := []string{"read_image", "code_context", "skill", "task", "records"}
+	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "code_context", "skill", "task", "records"}, "deny": []any{"skill"}},
+		map[string]any{"lazy": []any{"read_image", "code_context", "skill", "task", "records"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +97,8 @@ func TestReadImageCodeContextSkillNamesStayValidAndCanBeLazy(t *testing.T) {
 
 // An own toolset tunes the three under set.extension and omits them under omit.extension; set.native
 // no longer names them.
-func TestReadImageCodeContextSkillOwnToolsetRows(t *testing.T) {
-	for _, name := range []string{"read_image", "code_context", "skill"} {
+func TestMovedToolsOwnToolsetRows(t *testing.T) {
+	for _, name := range []string{"read_image", "code_context", "skill", "task", "records"} {
 		if _, native := ownToolsetTools["native"][name]; native {
 			t.Errorf("%s is still an own-toolset native row", name)
 		}
@@ -111,8 +113,8 @@ func TestReadImageCodeContextSkillOwnToolsetRows(t *testing.T) {
 
 // An own toolset's set refuses the native name (it is not a native tool any more) and takes the extension
 // one with the tuning keys it had.
-func TestReadImageCodeContextSkillOwnToolsetSetMovesToExtension(t *testing.T) {
-	for name, key := range map[string]string{"read_image": "max_image_bytes", "code_context": "max_list_bytes", "skill": "max_bytes"} {
+func TestMovedToolsOwnToolsetSetMovesToExtension(t *testing.T) {
+	for name, key := range map[string]string{"read_image": "max_image_bytes", "code_context": "max_list_bytes", "skill": "max_bytes", "task": "list_limit", "records": "list_limit"} {
 		raw := `{"` + "%s" + `":{"` + name + `":{"` + key + `":1}}}`
 		if _, err := parseOwnToolsetSet("own.json", json.RawMessage(strings.Replace(raw, "%s", "native", 1))); err == nil || !strings.Contains(err.Error(), "set.native."+name+" is not a native tool") {
 			t.Errorf("set.native.%s = %v, want the not-a-native-tool refusal", name, err)
@@ -122,8 +124,8 @@ func TestReadImageCodeContextSkillOwnToolsetSetMovesToExtension(t *testing.T) {
 			t.Errorf("set.extension.%s = %v, %v", name, set, err)
 		}
 	}
-	// The refused keys of read_image and code_context stay refused under extension.
-	for _, raw := range []string{`{"extension":{"read_image":{"paths":{}}}}`, `{"extension":{"code_context":{"storage_dir":"x"}}}`, `{"extension":{"code_context":{"max_entries":1}}}`} {
+	// The refused keys of read_image, code_context, task and records stay refused under extension.
+	for _, raw := range []string{`{"extension":{"read_image":{"paths":{}}}}`, `{"extension":{"code_context":{"storage_dir":"x"}}}`, `{"extension":{"code_context":{"max_entries":1}}}`, `{"extension":{"task":{"storage_dir":"x"}}}`, `{"extension":{"task":{"max_tasks":1}}}`, `{"extension":{"records":{"storage_dir":"x"}}}`, `{"extension":{"records":{"allowed_types":["a"]}}}`} {
 		if _, err := parseOwnToolsetSet("own.json", json.RawMessage(raw)); err == nil {
 			t.Errorf("%s was accepted", raw)
 		}

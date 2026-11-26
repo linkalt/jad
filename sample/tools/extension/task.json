@@ -2,8 +2,8 @@
   "schema_version": 1,
   "tools": [
     {
-      "id": "native.task",
-      "source": "native",
+      "id": "extension.task",
+      "source": "extension",
       "name": "task",
       "description": "Manage session tasks. {} lists open tasks (newest updated first). Pass items to batch actions atomically.",
       "inputSchema": {

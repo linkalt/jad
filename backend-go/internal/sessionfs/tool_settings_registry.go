@@ -74,10 +74,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeNativeExecSettings(in.setting, in.pathBase, in.settingPath, in.workingDir, in.stateDir, in.toolStorageDir, in.envFileBase)
 		},
 	),
-	toolSection("native", "task",
-		func(c *SessionConfig) **NativeTaskSettings { return &c.NativeTask },
+	toolSection("extension", "task",
+		func(c *SessionConfig) **NativeTaskSettings { return &c.ExtensionTask },
 		func(in toolSettingsInput) (*NativeTaskSettings, error) {
-			return normalizeNativeTaskSettings(in.setting, in.settingPath, in.workingDir, in.toolStorageDir)
+			return normalizeExtensionTaskSettings(in.setting, in.settingPath, in.workingDir, in.toolStorageDir)
 		},
 	),
 	toolSection("extension", "code_context",
@@ -86,10 +86,10 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeExtensionCodeContextSettings(in.setting, in.pathBase, in.settingPath, in.workingDir, in.toolStorageDir)
 		},
 	),
-	toolSection("native", "records",
-		func(c *SessionConfig) **NativeRecordsSettings { return &c.NativeRecords },
+	toolSection("extension", "records",
+		func(c *SessionConfig) **NativeRecordsSettings { return &c.ExtensionRecords },
 		func(in toolSettingsInput) (*NativeRecordsSettings, error) {
-			return normalizeNativeRecordsSettings(in.setting, in.settingPath, in.workingDir, in.toolStorageDir)
+			return normalizeExtensionRecordsSettings(in.setting, in.settingPath, in.workingDir, in.toolStorageDir)
 		},
 	),
 	toolSection("native", "request_draft",

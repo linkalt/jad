@@ -96,13 +96,13 @@ var earlyTools = []earlyTool{
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "task",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeTask != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionTask != nil },
 		},
 		definition: requireTaskDefinition,
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
-			return NewTaskTool(*ctx.config.NativeTask, ctx.taskStore)
+			return NewTaskTool(*ctx.config.ExtensionTask, ctx.taskStore)
 		},
 	},
 	{
@@ -118,13 +118,13 @@ var earlyTools = []earlyTool{
 	},
 	{
 		configuredTool: configuredTool{
-			source:     "native",
+			source:     "extension",
 			name:       "records",
-			configured: func(config sessionfs.SessionConfig) bool { return config.NativeRecords != nil },
+			configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionRecords != nil },
 		},
-		definition: nativeDefinition("records", recordsToolID, recordsInputSchema),
+		definition: extensionDefinition("records", recordsToolID, recordsInputSchema),
 		build: func(ctx earlyBuildContext) (tools.Tool, error) {
-			return NewRecordsTool(*ctx.config.NativeRecords, ctx.recordsStore)
+			return NewRecordsTool(*ctx.config.ExtensionRecords, ctx.recordsStore)
 		},
 	},
 	{

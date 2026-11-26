@@ -20,11 +20,11 @@ func newWriteTargetFixture(t *testing.T) editFixture {
 		t.Fatal(err)
 	}
 	for name, text := range map[string]string{
-		"records":   `{"native":{"records":{"storage_dir":".jad/profile-own/dev/coder/documents"}}}`,
-		"task":      `{"native":{"task":{"storage_dir":"notes/tasks"}}}`,
+		"records":   `{"extension":{"records":{"storage_dir":".jad/profile-own/dev/coder/documents"}}}`,
+		"task":      `{"extension":{"task":{"storage_dir":"notes/tasks"}}}`,
 		"functions": `{"native":{"exec":{"functions_dir":".jad/profile-own/dev/coder/documents"}}}`,
 		"spill":     `{"native":{"exec":{"spill":{"stdout_full":"{cwd}/.jad/profile-own/dev/coder/out-{call_id}.txt","stderr_full":"{cwd}/.jad/state/err-{call_id}.txt"}}}}`,
-		"lawful":    `{"native":{"records":{"storage_dir":".jad/data/profiles/dev/coder/records"}}}`,
+		"lawful":    `{"extension":{"records":{"storage_dir":".jad/data/profiles/dev/coder/records"}}}`,
 	} {
 		wsPut(t, filepath.Join(e.w, ".jad", "tools", "t", name+".json"), text)
 	}

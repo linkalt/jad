@@ -110,7 +110,7 @@ func TestSlowSubagentManagerBuildDoesNotBlockOtherResolverLockUsers(t *testing.T
 	receive(t, "the build to start", held.started) // the build is under way and stays open
 
 	within(t, "sharedTaskStore during a build", 2*time.Second, func() {
-		if resolver.sharedTaskStore(sessionfs.SessionConfig{NativeTask: &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(workspace, "tasks")}}) == nil {
+		if resolver.sharedTaskStore(sessionfs.SessionConfig{ExtensionTask: &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(workspace, "tasks")}}) == nil {
 			t.Error("no task store")
 		}
 	})

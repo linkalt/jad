@@ -127,7 +127,8 @@ func TestSandboxToolsAcceptAnyToolName(t *testing.T) {
 // or the session does not register; the registered exec still gets the sandbox.
 func TestSandboxToolsAreNotTiedToTheProfileTools(t *testing.T) {
 	fixture := layouttest.Write(t, layouttest.Spec{
-		Native:       map[string]any{"exec": map[string]any{}, "task": map[string]any{}, "async": map[string]any{}},
+		Native:       map[string]any{"exec": map[string]any{}, "async": map[string]any{}},
+		Extension:    map[string]any{"task": map[string]any{}},
 		ProfileExtra: map[string]any{"tools": map[string]any{"allow": []string{"task"}}},
 		Settings: map[string]any{"sandbox": map[string]any{"enabled": true, "backend": "command", "command": []string{"env"},
 			"tools": []string{"read", "search", "write", "exec", "tool_smith", "hooks", "mcp", "lsp"}}},

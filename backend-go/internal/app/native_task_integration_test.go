@@ -100,7 +100,7 @@ func TestHTTPRunExecutesNativeTaskAndPersistsOutputAcrossProviderRounds(t *testi
 		CWD:                 workspace,
 		ToolDefinitionPaths: []string{filepath.Join(workspace, "task.json")},
 		Settings:            map[string]any{"max_tool_rounds": 2},
-		Native:              map[string]any{"task": map[string]any{"storage_dir": taskStorage, "max_tasks": 20}},
+		Extension:           map[string]any{"task": map[string]any{"storage_dir": taskStorage, "max_tasks": 20}},
 		Models:              map[string]map[string]any{"openai/default": {"provider": "openai", "model": "gpt-test", "api_key_env": "FIXTURE_OPENAI_KEY", "base_url": provider.URL + "/v1"}},
 	}, map[string]string{"JAD_API_TOKEN": integrationAPIToken, "FIXTURE_OPENAI_KEY": "local-provider-key"})
 	service, err := NewService(config)

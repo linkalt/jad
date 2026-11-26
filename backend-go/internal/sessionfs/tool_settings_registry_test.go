@@ -21,9 +21,9 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"extension", "lsp", "ExtensionLSP"},
 	{"extension", "web_search", "ExtensionWebSearch"},
 	{"native", "exec", "NativeExec"},
-	{"native", "task", "NativeTask"},
+	{"extension", "task", "ExtensionTask"},
 	{"extension", "code_context", "ExtensionCodeContext"},
-	{"native", "records", "NativeRecords"},
+	{"extension", "records", "ExtensionRecords"},
 	{"native", "request_draft", "NativeRequestDraft"},
 	{"extension", "skill", "ExtensionSkill"},
 	{"extension", "decide_systemone", "ExtensionDecideSystemone"},
@@ -244,8 +244,8 @@ func TestLoadToolSettingsWithInjectedLoaders(t *testing.T) {
 		var calls []string
 		loaders := []toolSettingsLoader{
 			newLoader(&calls, "first", nil, func(c *SessionConfig) { c.NativeExec = &NativeExecSettings{} }),
-			newLoader(&calls, "second", nil, func(c *SessionConfig) { c.NativeTask = &NativeTaskSettings{} }),
-			newLoader(&calls, "third", nil, func(c *SessionConfig) { c.NativeRecords = &NativeRecordsSettings{} }),
+			newLoader(&calls, "second", nil, func(c *SessionConfig) { c.ExtensionTask = &NativeTaskSettings{} }),
+			newLoader(&calls, "third", nil, func(c *SessionConfig) { c.ExtensionRecords = &NativeRecordsSettings{} }),
 		}
 		cfg, err := loadToolSettingsWith(toolSettingsInput{}, loaders)
 		if err != nil {
@@ -254,7 +254,7 @@ func TestLoadToolSettingsWithInjectedLoaders(t *testing.T) {
 		if want := []string{"first", "second", "third"}; !slices.Equal(calls, want) {
 			t.Errorf("calls = %v, want %v", calls, want)
 		}
-		if got, want := nonNilToolSettingsFields(cfg), []string{"NativeExec", "NativeTask", "NativeRecords"}; !slices.Equal(got, want) {
+		if got, want := nonNilToolSettingsFields(cfg), []string{"NativeExec", "ExtensionTask", "ExtensionRecords"}; !slices.Equal(got, want) {
 			t.Errorf("set fields = %v, want %v", got, want)
 		}
 	})

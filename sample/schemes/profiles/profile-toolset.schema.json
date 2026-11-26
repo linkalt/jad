@@ -298,97 +298,6 @@
               },
               "additionalProperties": false
             },
-            "records": {
-              "type": "object",
-              "description": "Tuning keys merged into the base's native.records; every other key is refused. Refused by name: allowed_types: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_cursors, max_record_bytes, max_records_per_type, max_total_bytes, max_total_records, max_types: it is a limit on what the tool may start, keep or store, which only the user changes. storage_dir: it names a file or folder the tool reads or writes.",
-              "properties": {
-                "cursor_ttl_ms": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "default_list_per_type": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "list_limit": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_cursor_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_filter_depth": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_filter_fields": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_json_depth": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_list_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_list_limit": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_query_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_scan_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_scan_records": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
             "request_draft": {
               "type": "object",
               "description": "Tuning keys merged into the base's native.request_draft; every other key is refused. Refused by name: headless_auto_accept_timeout_ms: it decides when a draft is accepted without the user. max_timeout_ms: it is a limit on what the tool may start, keep or store, which only the user changes.",
@@ -478,90 +387,6 @@
                   ]
                 },
                 "result_max_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
-            "task": {
-              "type": "object",
-              "description": "Tuning keys merged into the base's native.task; every other key is refused. Refused by name: max_storage_bytes, max_tasks: it is a limit on what the tool may start, keep or store, which only the user changes. storage_dir: it names a file or folder the tool reads or writes.",
-              "properties": {
-                "list_limit": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_batch_ops": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_data_ext_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_data_ext_depth": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_filter_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_filter_patterns": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_list_bytes": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_list_limit": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_tag_chars": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_tags": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
-                  ]
-                },
-                "max_title_chars": {
                   "type": [
                     "string",
                     "number",
@@ -778,6 +603,181 @@
               "description": "Tuning keys merged into the base's extension.skill; every other key is refused.",
               "properties": {
                 "max_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "task": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.task; every other key is refused. Refused by name: max_storage_bytes, max_tasks: it is a limit on what the tool may start, keep or store, which only the user changes. storage_dir: it names a file or folder the tool reads or writes.",
+              "properties": {
+                "list_limit": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_batch_ops": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_data_ext_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_data_ext_depth": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_filter_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_filter_patterns": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_list_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_list_limit": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_tag_chars": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_tags": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_title_chars": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "records": {
+              "type": "object",
+              "description": "Tuning keys merged into the base's extension.records; every other key is refused. Refused by name: allowed_types: it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types). max_cursors, max_record_bytes, max_records_per_type, max_total_bytes, max_total_records, max_types: it is a limit on what the tool may start, keep or store, which only the user changes. storage_dir: it names a file or folder the tool reads or writes.",
+              "properties": {
+                "cursor_ttl_ms": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "default_list_per_type": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "list_limit": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_cursor_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_filter_depth": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_filter_fields": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_json_depth": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_list_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_list_limit": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_query_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_scan_bytes": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "max_scan_records": {
                   "type": [
                     "string",
                     "number",

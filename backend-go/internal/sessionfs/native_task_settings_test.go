@@ -9,7 +9,7 @@ import (
 
 func TestNormalizeNativeTaskSettingsDefaultsAndOverrides(t *testing.T) {
 	cwd := t.TempDir()
-	defaultSettings, err := normalizeNativeTaskSettings(map[string]json.RawMessage{}, "/session/setting.json", cwd, "")
+	defaultSettings, err := normalizeExtensionTaskSettings(map[string]json.RawMessage{}, "/session/setting.json", cwd, "")
 	if err != nil {
 		t.Fatalf("normalize defaults: %v", err)
 	}
@@ -17,8 +17,8 @@ func TestNormalizeNativeTaskSettingsDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("task settings without tools = %+v, want nil", defaultSettings)
 	}
 
-	settings, err := normalizeNativeTaskSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"task":{"max_tasks":12,"list_limit":2,"max_list_limit":3,"storage_dir":"plans"}}}`),
+	settings, err := normalizeExtensionTaskSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"task":{"max_tasks":12,"list_limit":2,"max_list_limit":3,"storage_dir":"plans"}}}`),
 	}, "/session/setting.json", cwd, filepath.Join(cwd, "tool-data"))
 	if err != nil {
 		t.Fatalf("normalize configured task settings: %v", err)
@@ -38,8 +38,8 @@ func TestNormalizeNativeTaskSettingsDefaultsAndOverrides(t *testing.T) {
 	}
 
 	for raw, want := range map[string]int64{`{"max_batch_ops":1}`: 1, `{"max_batch_ops":50}`: 50, `{"max_batch_ops":200}`: 200} {
-		settings, err = normalizeNativeTaskSettings(map[string]json.RawMessage{
-			"tools": json.RawMessage(`{"native":{"task":` + raw + `}}`),
+		settings, err = normalizeExtensionTaskSettings(map[string]json.RawMessage{
+			"tools": json.RawMessage(`{"extension":{"task":` + raw + `}}`),
 		}, "/session/setting.json", cwd, "")
 		if err != nil || settings.MaxBatchOps != want {
 			t.Fatalf("task settings %s: max_batch_ops = %+v, error = %v, want %d", raw, settings, err, want)
@@ -47,8 +47,8 @@ func TestNormalizeNativeTaskSettingsDefaultsAndOverrides(t *testing.T) {
 	}
 
 	absolute := filepath.Join(cwd, "absolute-tasks")
-	settings, err = normalizeNativeTaskSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"task":{"storage_dir":"` + absolute + `"}}}`),
+	settings, err = normalizeExtensionTaskSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"task":{"storage_dir":"` + absolute + `"}}}`),
 	}, "/session/setting.json", cwd, "")
 	if err != nil || settings.StorageDir != absolute {
 		t.Fatalf("absolute storage_dir = %+v, error = %v", settings, err)
@@ -80,10 +80,10 @@ func TestNormalizeNativeTaskSettingsRejectsInvalidPolicies(t *testing.T) {
 		`{"max_filter_bytes":16385}`,
 		`{"max_filter_bytes":"512"}`,
 	} {
-		_, err := normalizeNativeTaskSettings(map[string]json.RawMessage{
-			"tools": json.RawMessage(`{"native":{"task":` + raw + `}}`),
+		_, err := normalizeExtensionTaskSettings(map[string]json.RawMessage{
+			"tools": json.RawMessage(`{"extension":{"task":` + raw + `}}`),
 		}, "/session/setting.json", cwd, "")
-		if err == nil || !strings.Contains(err.Error(), "tools.native.task") {
+		if err == nil || !strings.Contains(err.Error(), "tools.extension.task") {
 			t.Errorf("invalid task policy %s error = %v", raw, err)
 		}
 	}
@@ -91,8 +91,8 @@ func TestNormalizeNativeTaskSettingsRejectsInvalidPolicies(t *testing.T) {
 
 func TestNormalizeNativeTaskSettingsDataExtAndFilterLimits(t *testing.T) {
 	cwd := t.TempDir()
-	settings, err := normalizeNativeTaskSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"task":{"max_data_ext_bytes":1048576,"max_data_ext_depth":64,"max_filter_patterns":128,"max_filter_bytes":16384}}}`),
+	settings, err := normalizeExtensionTaskSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"task":{"max_data_ext_bytes":1048576,"max_data_ext_depth":64,"max_filter_patterns":128,"max_filter_bytes":16384}}}`),
 	}, "/session/setting.json", cwd, "")
 	if err != nil {
 		t.Fatalf("normalize data_ext/filter limits: %v", err)

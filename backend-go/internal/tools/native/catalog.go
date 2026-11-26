@@ -227,8 +227,8 @@ func buildAgentToolsets(config sessionfs.SessionConfig, locks *PathLocks, resour
 // buildNativeTools builds every native tool the settings enable except the subagent
 // tool, with the definitions it read.
 func buildNativeTools(config sessionfs.SessionConfig, locks *PathLocks, taskStore *TaskStore, recordsStore *RecordsStore, asyncHost *AsyncHost, lazy *tools.LazySet, lazyEntries []string) ([]tools.Tool, map[string]tools.Definition, *ToolSmithNested, error) {
-	if config.NativeRecords != nil && recordsStore == nil {
-		recordsStore = NewRecordsStore(config.NativeRecords.StorageDir, locks)
+	if config.ExtensionRecords != nil && recordsStore == nil {
+		recordsStore = NewRecordsStore(config.ExtensionRecords.StorageDir, locks)
 	}
 	if len(config.ToolDefinitionPaths) == 0 {
 		for _, name := range sessionfs.NativeToolNames() {
@@ -298,13 +298,13 @@ func requireExecDefinition(config sessionfs.SessionConfig, definitions map[strin
 	return requireNativeDefinition(config, definitions, "exec", execToolID, execInputSchema)
 }
 
-// requireTaskDefinition is requireNativeDefinition for task. A definition file may also hold
+// requireTaskDefinition is requireDefinition (source extension) for task. A definition file may also hold
 // the schema task had before ops (taskInputSchemaV1), before its P3 rewrite
 // (taskInputSchemaPreP3) or before T-080 (taskInputSchemaPreT080); the model is then shown the
 // current one, and the current description when the file still has the old one, so a file copied
 // from an older version still loads and the current parameters are offered all the same.
 func requireTaskDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition) (tools.Definition, error) {
-	if definition, exists := definitions[taskToolID]; exists && definition.Name == "task" && definition.Source == "native" {
+	if definition, exists := definitions[taskToolID]; exists && definition.Name == "task" && definition.Source == "extension" {
 		for _, older := range []json.RawMessage{taskInputSchemaV1, taskInputSchemaPreP3, taskInputSchemaPreT080} {
 			if matches, err := sameJSON(definition.InputSchema, older); err == nil && matches {
 				definition.InputSchema = append(json.RawMessage(nil), taskInputSchema...)
@@ -315,7 +315,7 @@ func requireTaskDefinition(config sessionfs.SessionConfig, definitions map[strin
 			}
 		}
 	}
-	return requireNativeDefinition(config, definitions, "task", taskToolID, taskInputSchema)
+	return requireDefinition(config, definitions, "extension", "task", taskToolID, taskInputSchema)
 }
 
 // requireOptionalPropertiesDefinition is requireNativeDefinition for a tool with optional

@@ -186,7 +186,7 @@ func TestBuildCatalogRefusesAModifiedRecordsManifest(t *testing.T) {
 	config := fullContractConfig(t)
 	config.ToolDefinitionPaths = paths
 	_, err := BuildCatalogWith(config, CatalogDeps{})
-	if err == nil || !strings.Contains(err.Error(), "must be replaced with sample/tools/native/records.json of this version") {
+	if err == nil || !strings.Contains(err.Error(), "must be replaced with sample/tools/extension/records.json of this version") {
 		t.Fatalf("modified records manifest error = %v", err)
 	}
 }

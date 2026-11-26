@@ -2,6 +2,7 @@ package native
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -52,7 +53,7 @@ func TestBuildCatalogLoadsConfiguredNativeTask(t *testing.T) {
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(directory, "setting.json"),
 		ToolDefinitionPaths: []string{manifest},
-		NativeTask:          &settings,
+		ExtensionTask:       &settings,
 	})
 	if err != nil {
 		t.Fatalf("BuildCatalog: %v", err)
@@ -66,7 +67,7 @@ func TestBuildCatalogLoadsConfiguredNativeTask(t *testing.T) {
 func TestBuildCatalogRequiresExactNativeTaskManifest(t *testing.T) {
 	directory := t.TempDir()
 	settings := taskTestSettings(filepath.Join(directory, "tasks"))
-	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), NativeTask: &settings})
+	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), ExtensionTask: &settings})
 	if err == nil || !strings.Contains(err.Error(), "missing from tool_definition_paths") {
 		t.Fatalf("missing task manifest error = %v", err)
 	}
@@ -75,7 +76,7 @@ func TestBuildCatalogRequiresExactNativeTaskManifest(t *testing.T) {
 	_, err = BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(directory, "setting.json"),
 		ToolDefinitionPaths: []string{manifest},
-		NativeTask:          &settings,
+		ExtensionTask:       &settings,
 	})
 	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") {
 		t.Fatalf("tampered task schema error = %v", err)
@@ -102,8 +103,13 @@ func TestNativeTaskDefinitionMatchesTypeScriptFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition := tool.Definition
-	if definition.ID != typescriptDefinition.ID || definition.Source != typescriptDefinition.Source || definition.Name != typescriptDefinition.Name || definition.Description != typescriptDefinition.Description {
-		t.Fatalf("Go native.task definition = %+v, TypeScript definition = %+v", definition, typescriptDefinition)
+	// The frozen fixture is the native-era definition (native.task, source native). T-091 moved the tool to
+	// tools.extension, so the identity is the one asserted delta; name and description stay equal.
+	if typescriptDefinition.ID != "native.task" || typescriptDefinition.Source != "native" {
+		t.Fatalf("frozen task fixture identity = %s/%s, want native.task/native", typescriptDefinition.ID, typescriptDefinition.Source)
+	}
+	if definition.ID != "extension.task" || definition.Source != "extension" || definition.Name != typescriptDefinition.Name || definition.Description != typescriptDefinition.Description {
+		t.Fatalf("Go extension.task definition = %+v, TypeScript definition = %+v", definition, typescriptDefinition)
 	}
 	// The one intended difference is the filter description (T-089: the shared filter language);
 	// everything else, including the parameter's type and items, must stay equal.
@@ -147,7 +153,7 @@ func writeTaskDefinition(t *testing.T, directory, description string, schema jso
 	data, err := json.Marshal(struct {
 		SchemaVersion int `json:"schema_version"`
 		Tools         any `json:"tools"`
-	}{SchemaVersion: 1, Tools: []any{map[string]any{"id": taskToolID, "source": "native", "name": "task", "description": description, "inputSchema": schema}}})
+	}{SchemaVersion: 1, Tools: []any{map[string]any{"id": taskToolID, "source": "extension", "name": "task", "description": description, "inputSchema": schema}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +175,7 @@ func TestBuildCatalogAcceptsTheTaskManifestBeforeOps(t *testing.T) {
 		catalog, err := BuildCatalog(sessionfs.SessionConfig{
 			SettingPath:         filepath.Join(directory, "setting.json"),
 			ToolDefinitionPaths: []string{manifest},
-			NativeTask:          &settings,
+			ExtensionTask:       &settings,
 		})
 		if err != nil {
 			t.Fatalf("%s: BuildCatalog with the old task manifest: %v", name, err)
@@ -202,15 +208,15 @@ func TestBuildCatalogAcceptsTheTaskManifestBeforeOps(t *testing.T) {
 	_, err = BuildCatalog(sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(directory, "setting.json"),
 		ToolDefinitionPaths: []string{writeTaskDefinition(t, directory, taskDescriptionV1, tampered)},
-		NativeTask:          &settings,
+		ExtensionTask:       &settings,
 	})
-	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") || !strings.Contains(err.Error(), "sample/tools/native/task.json") {
+	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") || !strings.Contains(err.Error(), "sample/tools/extension/task.json") {
 		t.Fatalf("tampered old task schema error = %v", err)
 	}
 }
 
 func TestSampleTaskManifestMatchesTheToolDefinition(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "task.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "task.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,5 +235,46 @@ func TestSampleTaskManifestMatchesTheToolDefinition(t *testing.T) {
 	}
 	if same, err := sameJSON(manifest.Tools[0].InputSchema, taskInputSchema); err != nil || !same {
 		t.Fatalf("sample task manifest schema matches the code = %v, error = %v", same, err)
+	}
+}
+
+// T-091: task and records moved to tools.extension. A definition file that still holds the native-era
+// identity (native.<name>, source native) is refused, never adopted, and the error names what is missing.
+func TestBuildCatalogRefusesAnUnmigratedNativeTaskOrRecordsManifest(t *testing.T) {
+	taskSettings := taskTestSettings(t.TempDir())
+	recordsSettings := sessionfs.NativeRecordsSettings{StorageDir: t.TempDir()}
+	for _, tc := range []struct {
+		name, id, source string
+		schema           json.RawMessage
+		want             string
+	}{
+		{"task, native identity", "native.task", "native", taskInputSchema, "tools.extension.task is configured but extension.task is missing from tool_definition_paths"},
+		{"task, extension id with source native", taskToolID, "native", taskInputSchema, "extension.task must define the extension task tool"},
+		{"task, frozen pre-P3 schema under the native identity", "native.task", "native", taskInputSchemaPreP3, "tools.extension.task is configured but extension.task is missing from tool_definition_paths"},
+		{"records, native identity", "native.records", "native", recordsInputSchema, "tools.extension.records is configured but extension.records is missing from tool_definition_paths"},
+		{"records, extension id with source native", recordsToolID, "native", recordsInputSchema, "extension.records must define the extension records tool"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := strings.TrimPrefix(strings.TrimPrefix(tc.id, "native."), "extension.")
+			data, err := json.Marshal(map[string]any{"schema_version": 1, "tools": []any{map[string]any{"id": tc.id, "source": tc.source, "name": name, "description": "old", "inputSchema": json.RawMessage(tc.schema)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "old.json")
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			config := sessionfs.SessionConfig{SettingPath: "setting.json", ToolDefinitionPaths: []string{path}}
+			if name == "task" {
+				config.ExtensionTask = &taskSettings
+			} else {
+				config.ExtensionRecords = &recordsSettings
+			}
+			_, err = BuildCatalog(config)
+			var configError *sessionfs.ConfigError
+			if !errors.As(err, &configError) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("BuildCatalog error = %v, want a config error containing %q", err, tc.want)
+			}
+		})
 	}
 }

@@ -2,8 +2,8 @@
   "schema_version": 1,
   "tools": [
     {
-      "id": "native.records",
-      "source": "native",
+      "id": "extension.records",
+      "source": "extension",
       "name": "records",
       "description": "Store and retrieve bounded JSON-object records. `{}` returns a capped overview: the most recently updated records of each type, plus `totals`, each type's full record count. `list` requires `type`. `create` returns the ref; never invent a ref or duplicate. Reuse refs with `get`/`update`/`delete`; `delete` is permanent. `filter`: items OR, a&b AND, !a NOT, `*`/`?` glob else substring, `\\` escapes; any case, on key or value, e.g. [\"status&!*done\",\"open\"]. Send `next` unchanged to continue. List before create.",
       "inputSchema": {

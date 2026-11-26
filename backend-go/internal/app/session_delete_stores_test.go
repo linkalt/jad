@@ -12,9 +12,9 @@ import (
 
 func storeConfig(settingPath, dir string) sessionfs.SessionConfig {
 	return sessionfs.SessionConfig{
-		SettingPath:   settingPath,
-		NativeTask:    &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(dir, "tasks")},
-		NativeRecords: &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(dir, "records")},
+		SettingPath:      settingPath,
+		ExtensionTask:    &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(dir, "tasks")},
+		ExtensionRecords: &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(dir, "records")},
 	}
 }
 

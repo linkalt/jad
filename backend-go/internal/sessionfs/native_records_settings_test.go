@@ -10,8 +10,8 @@ import (
 
 func TestNormalizeNativeRecordsSettingsDefaultsAndSelectors(t *testing.T) {
 	cwd := t.TempDir()
-	defaults, err := normalizeNativeRecordsSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"records":{}}}`),
+	defaults, err := normalizeExtensionRecordsSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"records":{}}}`),
 	}, "/session/setting.json", cwd, "")
 	if err != nil {
 		t.Fatalf("normalize default records settings: %v", err)
@@ -20,8 +20,8 @@ func TestNormalizeNativeRecordsSettingsDefaultsAndSelectors(t *testing.T) {
 		t.Fatalf("records defaults = %+v", defaults)
 	}
 
-	settings, err := normalizeNativeRecordsSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"records":{"storage_dir":"state/records","allowed_types":["task","task","note"],"list_limit":2,"default_list_per_type":5,"max_list_limit":3,"max_query_bytes":65536}}}`),
+	settings, err := normalizeExtensionRecordsSettings(map[string]json.RawMessage{
+		"tools": json.RawMessage(`{"extension":{"records":{"storage_dir":"state/records","allowed_types":["task","task","note"],"list_limit":2,"default_list_per_type":5,"max_list_limit":3,"max_query_bytes":65536}}}`),
 	}, "/session/setting.json", cwd, "")
 	if err != nil {
 		t.Fatalf("normalize configured records settings: %v", err)
@@ -47,10 +47,10 @@ func TestNormalizeNativeRecordsSettingsRejectsInvalidPolicies(t *testing.T) {
 		`{"allowed_types":["../escape"]}`,
 		`{"allowed_types":null}`,
 	} {
-		_, err := normalizeNativeRecordsSettings(map[string]json.RawMessage{
-			"tools": json.RawMessage(`{"native":{"records":` + raw + `}}`),
+		_, err := normalizeExtensionRecordsSettings(map[string]json.RawMessage{
+			"tools": json.RawMessage(`{"extension":{"records":` + raw + `}}`),
 		}, "/session/setting.json", cwd, "")
-		if err == nil || !strings.Contains(err.Error(), "tools.native.records") {
+		if err == nil || !strings.Contains(err.Error(), "tools.extension.records") {
 			t.Errorf("normalize invalid records policy %s error = %v", raw, err)
 		}
 	}
@@ -59,8 +59,8 @@ func TestNormalizeNativeRecordsSettingsRejectsInvalidPolicies(t *testing.T) {
 func TestNormalizeNativeRecordsSettingsDefaultListPerType(t *testing.T) {
 	cwd := t.TempDir()
 	for raw, want := range map[string]int64{`{"default_list_per_type":null}`: 3, `{"default_list_per_type":1}`: 1, `{"default_list_per_type":100}`: 100} {
-		settings, err := normalizeNativeRecordsSettings(map[string]json.RawMessage{
-			"tools": json.RawMessage(`{"native":{"records":` + raw + `}}`),
+		settings, err := normalizeExtensionRecordsSettings(map[string]json.RawMessage{
+			"tools": json.RawMessage(`{"extension":{"records":` + raw + `}}`),
 		}, "/session/setting.json", cwd, "")
 		if err != nil || settings.DefaultListPerType != want {
 			t.Errorf("%s: got %+v, %v; want %d", raw, settings, err, want)

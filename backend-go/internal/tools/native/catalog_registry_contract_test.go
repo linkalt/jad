@@ -30,11 +30,11 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("native", "load_tool"),
 		sampleManifestPath("native", "profile_message"),
 		sampleManifestPath("extension", "read_image"),
-		sampleManifestPath("native", "records"),
+		sampleManifestPath("extension", "records"),
 		sampleManifestPath("native", "request_draft"),
 		sampleManifestPath("extension", "skill"),
 		sampleManifestPath("native", "subagent"),
-		sampleManifestPath("native", "task"),
+		sampleManifestPath("extension", "task"),
 		sampleManifestPath("native", "tool_smith"),
 		sampleManifestPath("native", "turn_summary"),
 		sampleManifestPath("extension", "decide_systemone"),
@@ -67,9 +67,9 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		ExtensionLSP:               &sessionfs.NativeLSPSettings{},
 		ExtensionReadImage:         &sessionfs.NativeReadImageSettings{MaxImageBytes: 1 << 20},
 		NativeAsync:                &sessionfs.NativeAsyncSettings{Config: asyncmgr.DefaultConfig()},
-		NativeTask:                 &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
+		ExtensionTask:              &sessionfs.NativeTaskSettings{StorageDir: filepath.Join(storageRoot, "tasks")},
 		ExtensionCodeContext:       &sessionfs.NativeCodeContextSettings{StorageDir: filepath.Join(storageRoot, "code_context")},
-		NativeRecords:              &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(storageRoot, "records")},
+		ExtensionRecords:           &sessionfs.NativeRecordsSettings{StorageDir: filepath.Join(storageRoot, "records")},
 		NativeRequestDraft:         &sessionfs.NativeRequestDraftSettings{},
 		ExtensionSkill:             &sessionfs.NativeSkillSettings{MaxBytes: 131072},
 		NativeToolSmith:            &sessionfs.NativeToolSmithSettings{},
@@ -127,7 +127,7 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	}
 	const (
 		wantResponseHash = "91f7d1f9f8c45d1bb5f778445d31126f7435d8afa8ec2a50787ac71e63c73878"
-		wantRouteHash    = "22cc16b55f62a705640605d46ccadb5cb22546c4cbe8fb8f53669cc72221d81d"
+		wantRouteHash    = "92680374656657bf7d12bf089884b0acf058ca46787274a41e62214aaa28284d"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -154,7 +154,7 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	}
 	const (
 		wantResponseHash = "59c2437c23299be91ee214d68b61329f419234aa82a65746a9a42f14234dc75f"
-		wantRouteHash    = "fa409e3f2e393624df061defb28e38ae6275735dff6681634167852e24f1b1b1"
+		wantRouteHash    = "07e590c3fb7309746b98ee618cc1037e69fd39fad498136978439036819fe5e0"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)

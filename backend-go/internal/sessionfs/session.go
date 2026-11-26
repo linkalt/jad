@@ -237,9 +237,9 @@ type SessionConfig struct {
 	ExtensionLSP             *NativeLSPSettings
 	ExtensionWebSearch       *ExtensionWebSearchSettings
 	NativeAsync              *NativeAsyncSettings
-	NativeTask               *NativeTaskSettings
+	ExtensionTask            *NativeTaskSettings
 	ExtensionCodeContext     *NativeCodeContextSettings
-	NativeRecords            *NativeRecordsSettings
+	ExtensionRecords         *NativeRecordsSettings
 	NativeRequestDraft       *NativeRequestDraftSettings
 	ExtensionSkill           *NativeSkillSettings
 	ExtensionDecideSystemone *ExtensionDecideSystemoneSettings

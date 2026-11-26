@@ -35,15 +35,17 @@ func TestRemovedNativeSelectorIsRefusedInTheSessionAndAgentToolsets(t *testing.T
 				if member != "" {
 					settings["statecontext"] = jsonValue(t, member)
 				}
-				return nativeTools(map[string]any{tool: settings})
+				nodes := map[string]any{"native": map[string]any{}}
+				nodes[statecontextNamespace(tool)] = map[string]any{tool: settings}
+				return map[string]any{"tools": nodes}
 			}
 			if _, err := loadSetting(t, sessionTool("")); err != nil {
 				t.Fatalf("%s without the member: %v", tool, err)
 			}
 			for name, value := range removedSelectorValues {
 				_, err := loadSetting(t, sessionTool(value))
-				if err == nil || !strings.Contains(err.Error(), "tools.native."+tool+".statecontext") {
-					t.Errorf("session toolset, %s, %s: error = %v, want a refusal naming tools.native.%s.statecontext", tool, name, err, tool)
+				if err == nil || !strings.Contains(err.Error(), "tools."+statecontextNamespace(tool)+"."+tool+".statecontext") {
+					t.Errorf("session toolset, %s, %s: error = %v, want a refusal naming tools.%s.%s.statecontext", tool, name, err, statecontextNamespace(tool), tool)
 				}
 			}
 		}
@@ -54,7 +56,7 @@ func TestRemovedNativeSelectorIsRefusedInTheSessionAndAgentToolsets(t *testing.T
 	}
 	for _, tool := range []string{"task", "records"} {
 		toolFile := func(member string) string {
-			return `{"native":{"` + tool + `":{` + member + `}}}`
+			return `{"` + statecontextNamespace(tool) + `":{"` + tool + `":{` + member + `}}}`
 		}
 		if _, err := loadToolsetSession(t, agentSpec(tool), map[string]string{"extra/search": toolFile("")}); err != nil {
 			t.Fatalf("agent toolset %s without the member: %v", tool, err)
@@ -70,20 +72,28 @@ func TestRemovedNativeSelectorIsRefusedInTheSessionAndAgentToolsets(t *testing.T
 
 func TestRemovedNativeSelectorIsRefusedInAProfileOwnToolset(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
-	wsPut(t, o.base, `{"schema_version":1,"native":{"async":{},"task":{},"records":{},"subagent":{"agents":{"a":{}}}}}`)
+	wsPut(t, o.base, `{"schema_version":1,"native":{"async":{},"subagent":{"agents":{"a":{}}}},"extension":{"task":{},"records":{}}}`)
 	for _, tool := range []string{"task", "records", "subagent"} {
-		wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"native":{"`+tool+`":{}}}}`)
+		wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"`+statecontextNamespace(tool)+`":{"`+tool+`":{}}}}`)
 		if _, err := o.load(t, "dev/coder"); err != nil {
 			t.Fatalf("%s without the member: %v", tool, err)
 		}
 		for name, value := range removedSelectorValues {
-			wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"native":{"`+tool+`":{"statecontext":`+value+`}}}}`)
+			wsPut(t, o.own, `{"based_on":"global:coding/full","set":{"`+statecontextNamespace(tool)+`":{"`+tool+`":{"statecontext":`+value+`}}}}`)
 			_, err := o.load(t, "dev/coder")
-			if err == nil || !strings.Contains(err.Error(), "set.native."+tool+".statecontext") {
-				t.Errorf("own toolset, %s, %s: error = %v, want a refusal naming set.native.%s.statecontext", tool, name, err, tool)
+			if err == nil || !strings.Contains(err.Error(), "set."+statecontextNamespace(tool)+"."+tool+".statecontext") {
+				t.Errorf("own toolset, %s, %s: error = %v, want a refusal naming set.%s.%s.statecontext", tool, name, err, statecontextNamespace(tool), tool)
 			}
 		}
 	}
+}
+
+// statecontextNamespace is the tools node of the tool: task and records moved to tools.extension (T-091).
+func statecontextNamespace(tool string) string {
+	if tool == "subagent" {
+		return "native"
+	}
+	return "extension"
 }
 
 func jsonValue(t *testing.T, text string) any {

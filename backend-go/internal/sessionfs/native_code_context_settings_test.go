@@ -10,7 +10,7 @@ import (
 func TestNormalizeNativeCodeContextSettingsDefaultsAndOverrides(t *testing.T) {
 	cwd := t.TempDir()
 	absent, err := normalizeExtensionCodeContextSettings(map[string]json.RawMessage{
-		"tools": json.RawMessage(`{"native":{"task":{}}}`),
+		"tools": json.RawMessage(`{"extension":{"task":{}}}`),
 	}, "", "/session/setting.json", cwd, "")
 	if err != nil || absent != nil {
 		t.Fatalf("code_context without its key = %+v, error = %v; want nil", absent, err)

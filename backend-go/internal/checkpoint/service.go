@@ -327,11 +327,11 @@ func HarnessPaths(config sessionfs.SessionConfig) []string {
 	}
 	// A profile's own model is read with its base: the base is the model file like ModelPath.
 	candidates = append(candidates, config.ModelSourceFiles(config.ModelPath)[1:]...)
-	if config.NativeTask != nil {
-		candidates = append(candidates, config.NativeTask.StorageDir)
+	if config.ExtensionTask != nil {
+		candidates = append(candidates, config.ExtensionTask.StorageDir)
 	}
-	if config.NativeRecords != nil {
-		candidates = append(candidates, config.NativeRecords.StorageDir)
+	if config.ExtensionRecords != nil {
+		candidates = append(candidates, config.ExtensionRecords.StorageDir)
 	}
 	if config.NativeSubagent != nil {
 		candidates = append(candidates, config.NativeSubagent.StorageDir)

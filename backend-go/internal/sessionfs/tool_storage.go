@@ -33,7 +33,7 @@ func normalizeToolStorageDir(
 // normalizeToolStorageSubdir resolves a native tool's storage_dir. An omitted (or null)
 // value is fallback under the profile's tool storage (the cwd when toolStorageDir is
 // empty). A configured value is used as given when absolute and resolves from cwd when
-// relative. field names the setting in errors, e.g. tools.native.task.storage_dir.
+// relative. field names the setting in errors, e.g. tools.extension.task.storage_dir.
 func normalizeToolStorageSubdir(fields map[string]json.RawMessage, fallback, cwd, toolStorageDir, field, settingPath string) (string, error) {
 	configured := fallback
 	explicit := false

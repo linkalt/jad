@@ -25,11 +25,11 @@ func (c SessionConfig) writeTargets() []writeTarget {
 		{"run_error_cache", storage.RunErrorCache}, {"staging", c.StagingDir}, {"staging", storage.Staging},
 		{"http_debug", storage.HTTPDebug}, {"tool_storage_dir", storage.ToolStorage}, {"image_store.dir", c.ImageStore.Dir},
 	}
-	if c.NativeTask != nil {
-		targets = append(targets, writeTarget{"tools.native.task.storage_dir", c.NativeTask.StorageDir})
+	if c.ExtensionTask != nil {
+		targets = append(targets, writeTarget{"tools.extension.task.storage_dir", c.ExtensionTask.StorageDir})
 	}
-	if c.NativeRecords != nil {
-		targets = append(targets, writeTarget{"tools.native.records.storage_dir", c.NativeRecords.StorageDir})
+	if c.ExtensionRecords != nil {
+		targets = append(targets, writeTarget{"tools.extension.records.storage_dir", c.ExtensionRecords.StorageDir})
 	}
 	if c.ExtensionCodeContext != nil {
 		targets = append(targets, writeTarget{"tools.extension.code_context.storage_dir", c.ExtensionCodeContext.StorageDir})

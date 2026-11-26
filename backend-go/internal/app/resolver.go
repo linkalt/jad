@@ -949,10 +949,10 @@ func (r *Resolver) finishSubagentBuild(storageKey string, build *subagentBuild, 
 }
 
 func (r *Resolver) sharedTaskStore(config sessionfs.SessionConfig) *native.TaskStore {
-	if config.NativeTask == nil {
+	if config.ExtensionTask == nil {
 		return nil
 	}
-	storageKey := filepath.Clean(config.NativeTask.StorageDir)
+	storageKey := filepath.Clean(config.ExtensionTask.StorageDir)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if store := r.taskStores[storageKey]; store != nil {
@@ -969,10 +969,10 @@ func (r *Resolver) sharedTaskStore(config sessionfs.SessionConfig) *native.TaskS
 }
 
 func (r *Resolver) sharedRecordsStore(config sessionfs.SessionConfig) *native.RecordsStore {
-	if config.NativeRecords == nil {
+	if config.ExtensionRecords == nil {
 		return nil
 	}
-	storageKey := filepath.Clean(config.NativeRecords.StorageDir)
+	storageKey := filepath.Clean(config.ExtensionRecords.StorageDir)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if store := r.recordsStores[storageKey]; store != nil {

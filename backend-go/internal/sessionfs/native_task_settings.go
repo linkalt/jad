@@ -23,31 +23,31 @@ const (
 )
 
 // DefaultNativeTaskMaxBatchOps is how many operations one task call may batch when
-// tools.native.task.max_batch_ops is not set.
+// tools.extension.task.max_batch_ops is not set.
 const (
 	DefaultNativeTaskMaxBatchOps int64 = 20
 	maxNativeTaskMaxBatchOps     int64 = 200
 
 	// DefaultNativeTaskMaxDataExtBytes and DefaultNativeTaskMaxDataExtDepth bound a
-	// task data_ext object when tools.native.task leaves them unset.
+	// task data_ext object when tools.extension.task leaves them unset.
 	DefaultNativeTaskMaxDataExtBytes int64 = 16 * 1024
 	DefaultNativeTaskMaxDataExtDepth int64 = 16
 	maxNativeTaskMaxDataExtBytes     int64 = 1024 * 1024
 	maxNativeTaskMaxDataExtDepth     int64 = 64
 
 	// DefaultNativeTaskMaxFilterPatterns and DefaultNativeTaskMaxFilterBytes bound
-	// the list filter array when tools.native.task leaves them unset.
+	// the list filter array when tools.extension.task leaves them unset.
 	DefaultNativeTaskMaxFilterPatterns int64 = 16
 	DefaultNativeTaskMaxFilterBytes    int64 = 512
 	maxNativeTaskMaxFilterPatterns     int64 = 128
 	maxNativeTaskMaxFilterBytes        int64 = 16 * 1024
 )
 
-// nativeTaskKeys are the keys of tools.native.task.
+// nativeTaskKeys are the keys of tools.extension.task.
 var nativeTaskKeys = []string{"max_tasks", "list_limit", "max_list_limit", "max_title_chars", "max_tags", "max_tag_chars", "max_storage_bytes", "max_list_bytes", "max_batch_ops", "max_data_ext_bytes", "max_data_ext_depth", "max_filter_patterns", "max_filter_bytes", "storage_dir"}
 
 // NativeTaskSettings contains persistent task storage and output limits for
-// native.task.
+// extension.task.
 type NativeTaskSettings struct {
 	MaxTasks        int64
 	ListLimit       int64
@@ -67,79 +67,68 @@ type NativeTaskSettings struct {
 	StorageDir        string
 }
 
-func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeTaskSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
-	if err != nil {
+func normalizeExtensionTaskSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeTaskSettings, error) {
+	taskRaw, exists, err := extensionProfileSection(setting, settingPath, "task")
+	if err != nil || !exists {
 		return nil, err
 	}
-	if !exists {
-		return nil, nil
-	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	taskRaw, exists := nativeFields["task"]
-	if !exists {
-		return nil, nil
-	}
-	fields, err := decodeConfigObject(taskRaw, settingPath+": tools.native.task")
+	fields, err := decodeConfigObject(taskRaw, settingPath+": tools.extension.task")
 	if err != nil {
 		return nil, err
 	}
 	for key := range fields {
 		if key == "storage_path" {
-			return nil, configError("%s: tools.native.task.storage_path was removed; use storage_dir", settingPath)
+			return nil, configError("%s: tools.extension.task.storage_path was removed; use storage_dir", settingPath)
 		}
 		if key == "max_documents" || key == "max_document_chars" {
-			return nil, configError("%s: tools.native.task.%s was removed with the task documents field", settingPath, key)
+			return nil, configError("%s: tools.extension.task.%s was removed with the task documents field", settingPath, key)
 		}
 		if !containsString(nativeTaskKeys, key) {
-			return nil, configError("%s: tools.native.task.%s is not supported", settingPath, key)
+			return nil, configError("%s: tools.extension.task.%s is not supported", settingPath, key)
 		}
 	}
 
 	settings := &NativeTaskSettings{}
-	if settings.MaxTasks, err = configuredInteger(fields, "max_tasks", defaultNativeTaskMaxTasks, 1, maxNativeTaskMaxTasks, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxTasks, err = configuredInteger(fields, "max_tasks", defaultNativeTaskMaxTasks, 1, maxNativeTaskMaxTasks, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxListLimit, err = configuredInteger(fields, "max_list_limit", defaultNativeTaskMaxListLimit, 1, maxNativeTaskMaxListLimit, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxListLimit, err = configuredInteger(fields, "max_list_limit", defaultNativeTaskMaxListLimit, 1, maxNativeTaskMaxListLimit, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.ListLimit, err = configuredInteger(fields, "list_limit", defaultNativeTaskListLimit, 1, maxNativeTaskMaxListLimit, settingPath, "tools.native.task"); err != nil {
+	if settings.ListLimit, err = configuredInteger(fields, "list_limit", defaultNativeTaskListLimit, 1, maxNativeTaskMaxListLimit, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
 	if settings.ListLimit > settings.MaxListLimit {
-		return nil, configError("%s: tools.native.task.list_limit must not exceed max_list_limit", settingPath)
+		return nil, configError("%s: tools.extension.task.list_limit must not exceed max_list_limit", settingPath)
 	}
-	if settings.MaxTitleChars, err = configuredInteger(fields, "max_title_chars", defaultNativeTaskMaxTitle, 1, maxNativeTaskMaxTitleChars, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxTitleChars, err = configuredInteger(fields, "max_title_chars", defaultNativeTaskMaxTitle, 1, maxNativeTaskMaxTitleChars, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxTags, err = configuredInteger(fields, "max_tags", defaultNativeTaskMaxTags, 1, maxNativeTaskMaxTags, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxTags, err = configuredInteger(fields, "max_tags", defaultNativeTaskMaxTags, 1, maxNativeTaskMaxTags, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxTagChars, err = configuredInteger(fields, "max_tag_chars", defaultNativeTaskMaxTagChars, 1, maxNativeTaskMaxTagChars, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxTagChars, err = configuredInteger(fields, "max_tag_chars", defaultNativeTaskMaxTagChars, 1, maxNativeTaskMaxTagChars, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxStorageBytes, err = configuredInteger(fields, "max_storage_bytes", defaultNativeTaskStorageBytes, 1, maxNativeTaskBytes, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxStorageBytes, err = configuredInteger(fields, "max_storage_bytes", defaultNativeTaskStorageBytes, 1, maxNativeTaskBytes, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxListBytes, err = configuredInteger(fields, "max_list_bytes", defaultNativeTaskListBytes, 1, maxNativeTaskBytes, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxListBytes, err = configuredInteger(fields, "max_list_bytes", defaultNativeTaskListBytes, 1, maxNativeTaskBytes, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxBatchOps, err = configuredInteger(fields, "max_batch_ops", DefaultNativeTaskMaxBatchOps, 1, maxNativeTaskMaxBatchOps, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxBatchOps, err = configuredInteger(fields, "max_batch_ops", DefaultNativeTaskMaxBatchOps, 1, maxNativeTaskMaxBatchOps, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxDataExtBytes, err = configuredInteger(fields, "max_data_ext_bytes", DefaultNativeTaskMaxDataExtBytes, 1, maxNativeTaskMaxDataExtBytes, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxDataExtBytes, err = configuredInteger(fields, "max_data_ext_bytes", DefaultNativeTaskMaxDataExtBytes, 1, maxNativeTaskMaxDataExtBytes, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxDataExtDepth, err = configuredInteger(fields, "max_data_ext_depth", DefaultNativeTaskMaxDataExtDepth, 1, maxNativeTaskMaxDataExtDepth, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxDataExtDepth, err = configuredInteger(fields, "max_data_ext_depth", DefaultNativeTaskMaxDataExtDepth, 1, maxNativeTaskMaxDataExtDepth, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxFilterPatterns, err = configuredInteger(fields, "max_filter_patterns", DefaultNativeTaskMaxFilterPatterns, 1, maxNativeTaskMaxFilterPatterns, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxFilterPatterns, err = configuredInteger(fields, "max_filter_patterns", DefaultNativeTaskMaxFilterPatterns, 1, maxNativeTaskMaxFilterPatterns, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
-	if settings.MaxFilterBytes, err = configuredInteger(fields, "max_filter_bytes", DefaultNativeTaskMaxFilterBytes, 1, maxNativeTaskMaxFilterBytes, settingPath, "tools.native.task"); err != nil {
+	if settings.MaxFilterBytes, err = configuredInteger(fields, "max_filter_bytes", DefaultNativeTaskMaxFilterBytes, 1, maxNativeTaskMaxFilterBytes, settingPath, "tools.extension.task"); err != nil {
 		return nil, err
 	}
 	settings.StorageDir, err = normalizeNativeTaskStorageDir(fields, cwd, toolStorageDir, settingPath)
@@ -150,5 +139,5 @@ func normalizeNativeTaskSettings(setting map[string]json.RawMessage, settingPath
 }
 
 func normalizeNativeTaskStorageDir(fields map[string]json.RawMessage, cwd, toolStorageDir, settingPath string) (string, error) {
-	return normalizeToolStorageSubdir(fields, defaultNativeTaskStorageDir, cwd, toolStorageDir, "tools.native.task.storage_dir", settingPath)
+	return normalizeToolStorageSubdir(fields, defaultNativeTaskStorageDir, cwd, toolStorageDir, "tools.extension.task.storage_dir", settingPath)
 }

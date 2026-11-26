@@ -24,13 +24,6 @@ exec native=null err: setting.json: tools.native must be a JSON object
 exec native=missing nil
 exec native=tools-null err: setting.json: tools must be a JSON object
 exec native=valid-empty-object nil
-records native=string err: setting.json: tools.native must be a JSON object
-records native=number err: setting.json: tools.native must be a JSON object
-records native=array err: setting.json: tools.native must be a JSON object
-records native=null err: setting.json: tools.native must be a JSON object
-records native=missing nil
-records native=tools-null err: setting.json: tools must be a JSON object
-records native=valid-empty-object nil
 profile_message native=string err: setting.json: tools.native must be a JSON object
 profile_message native=number err: setting.json: tools.native must be a JSON object
 profile_message native=array err: setting.json: tools.native must be a JSON object
@@ -52,13 +45,6 @@ subagent native=null err: setting.json: tools.native must be a JSON object
 subagent native=missing nil
 subagent native=tools-null err: setting.json: tools must be a JSON object
 subagent native=valid-empty-object nil
-task native=string err: setting.json: tools.native must be a JSON object
-task native=number err: setting.json: tools.native must be a JSON object
-task native=array err: setting.json: tools.native must be a JSON object
-task native=null err: setting.json: tools.native must be a JSON object
-task native=missing nil
-task native=tools-null err: setting.json: tools must be a JSON object
-task native=valid-empty-object nil
 tool_smith native=string err: setting.json: tools.native must be a JSON object
 tool_smith native=number err: setting.json: tools.native must be a JSON object
 tool_smith native=array err: setting.json: tools.native must be a JSON object
@@ -93,10 +79,6 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 			v, err := normalizeNativeExecSettings(s, "/tmp/jad", settingPath, "/tmp/cwd", "/tmp/session", "/tmp/tools", "")
 			return v != nil, err
 		}},
-		{"records", func(s map[string]json.RawMessage) (bool, error) {
-			v, err := normalizeNativeRecordsSettings(s, settingPath, "/tmp/cwd", "/tmp/tools")
-			return v != nil, err
-		}},
 		{"profile_message", func(s map[string]json.RawMessage) (bool, error) {
 			v, err := normalizeNativeProfileMessageSettings(s, settingPath, MessageCaller{})
 			return v != nil, err
@@ -107,10 +89,6 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 		}},
 		{"subagent", func(s map[string]json.RawMessage) (bool, error) {
 			v, err := normalizeNativeSubagentSettings(s, settingPath, "/tmp/cwd", "/tmp/tools")
-			return v != nil, err
-		}},
-		{"task", func(s map[string]json.RawMessage) (bool, error) {
-			v, err := normalizeNativeTaskSettings(s, settingPath, "/tmp/cwd", "/tmp/tools")
 			return v != nil, err
 		}},
 		{"tool_smith", func(s map[string]json.RawMessage) (bool, error) {
@@ -143,7 +121,7 @@ func TestNativeDirectPathRefusesNullNative(t *testing.T) {
 	}
 }
 
-// T-091: read_image, code_context and skill read tools.extension, so a null extension node means "not
+// T-091: read_image, code_context, skill, task and records read tools.extension, so a null extension node means "not
 // configured" and any other non-object is refused.
 func TestExtensionDirectPathRefusesNonObjectExtension(t *testing.T) {
 	const settingPath = "setting.json"
@@ -158,6 +136,14 @@ func TestExtensionDirectPathRefusesNonObjectExtension(t *testing.T) {
 		},
 		"skill": func(s map[string]json.RawMessage) (bool, error) {
 			v, err := normalizeExtensionSkillSettings(s, settingPath)
+			return v != nil, err
+		},
+		"task": func(s map[string]json.RawMessage) (bool, error) {
+			v, err := normalizeExtensionTaskSettings(s, settingPath, "/tmp/cwd", "/tmp/tools")
+			return v != nil, err
+		},
+		"records": func(s map[string]json.RawMessage) (bool, error) {
+			v, err := normalizeExtensionRecordsSettings(s, settingPath, "/tmp/cwd", "/tmp/tools")
 			return v != nil, err
 		},
 	}

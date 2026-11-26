@@ -13,7 +13,7 @@ import (
 )
 
 func TestNativeRecordsDefinitionMatchesShippedManifest(t *testing.T) {
-	data, err := os.ReadFile(sampleManifestPath("native", "records"))
+	data, err := os.ReadFile(sampleManifestPath("extension", "records"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestBuildCatalogLoadsConfiguredNativeRecords(t *testing.T) {
 	manifest := writeNativeRecordsManifest(t, directory)
 	settings := recordsTestSettings(filepath.Join(directory, "records"))
 	catalog, err := BuildCatalog(sessionfs.SessionConfig{
-		SettingPath: filepath.Join(directory, "setting.json"), ToolDefinitionPaths: []string{manifest}, NativeRecords: &settings,
+		SettingPath: filepath.Join(directory, "setting.json"), ToolDefinitionPaths: []string{manifest}, ExtensionRecords: &settings,
 	})
 	if err != nil {
 		t.Fatalf("build records catalog: %v", err)
@@ -60,7 +60,7 @@ func TestBuildCatalogLoadsConfiguredNativeRecords(t *testing.T) {
 func TestBuildCatalogRequiresExactNativeRecordsManifest(t *testing.T) {
 	directory := t.TempDir()
 	settings := recordsTestSettings(filepath.Join(directory, "records"))
-	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), NativeRecords: &settings})
+	_, err := BuildCatalog(sessionfs.SessionConfig{SettingPath: filepath.Join(directory, "setting.json"), ExtensionRecords: &settings})
 	if err == nil || !strings.Contains(err.Error(), "missing from tool_definition_paths") {
 		t.Fatalf("missing records manifest error = %v", err)
 	}
@@ -89,16 +89,16 @@ func TestBuildCatalogRequiresExactNativeRecordsManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = BuildCatalog(sessionfs.SessionConfig{
-		SettingPath: filepath.Join(directory, "setting.json"), ToolDefinitionPaths: []string{badManifest}, NativeRecords: &settings,
+		SettingPath: filepath.Join(directory, "setting.json"), ToolDefinitionPaths: []string{badManifest}, ExtensionRecords: &settings,
 	})
-	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") || !strings.Contains(err.Error(), "replaced with sample/tools/native/records.json") {
+	if err == nil || !strings.Contains(err.Error(), "inputSchema must exactly match") || !strings.Contains(err.Error(), "replaced with sample/tools/extension/records.json") {
 		t.Fatalf("mismatched records schema error = %v", err)
 	}
 }
 
 func writeNativeRecordsManifest(t *testing.T, directory string) string {
 	t.Helper()
-	manifest, err := os.ReadFile(sampleManifestPath("native", "records"))
+	manifest, err := os.ReadFile(sampleManifestPath("extension", "records"))
 	if err != nil {
 		t.Fatal(err)
 	}

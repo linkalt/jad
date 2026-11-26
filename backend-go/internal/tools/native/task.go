@@ -16,7 +16,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const taskToolID = "native.task"
+const taskToolID = "extension.task"
 
 const taskDescription = "Manage session tasks. {} lists open tasks (newest updated first). Pass items to batch actions atomically."
 
@@ -139,7 +139,7 @@ func NewTaskTool(settings sessionfs.NativeTaskSettings, store *TaskStore) (tools
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          taskToolID,
-			Source:      "native",
+			Source:      "extension",
 			Name:        "task",
 			Description: taskDescription,
 			InputSchema: append(json.RawMessage(nil), taskInputSchema...),

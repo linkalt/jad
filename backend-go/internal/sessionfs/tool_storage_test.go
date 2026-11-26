@@ -48,8 +48,8 @@ func TestNativeToolStorageDirResolution(t *testing.T) {
 		name, section, fallback string
 		resolve                 resolver
 	}{
-		{"task", "tools.native.task", defaultNativeTaskStorageDir, direct(normalizeNativeTaskStorageDir)},
-		{"records", "tools.native.records", defaultNativeRecordsStorageDir, direct(normalizeNativeRecordsStorageDir)},
+		{"task", "tools.extension.task", defaultNativeTaskStorageDir, direct(normalizeNativeTaskStorageDir)},
+		{"records", "tools.extension.records", defaultNativeRecordsStorageDir, direct(normalizeNativeRecordsStorageDir)},
 		{"subagent", "tools.native.subagent", defaultNativeSubagentStorageDir, direct(normalizeNativeSubagentStorageDir)},
 		{"code_context", "tools.extension.code_context", defaultNativeCodeContextStorageDir, direct(normalizeNativeCodeContextStorageDir)},
 		{"bash spill", "tools.native.bash", defaultNativeBashSpillDir, spill("tools.native.bash")},
@@ -85,7 +85,7 @@ func TestNativeToolStorageDirRejectsEmptyAndNonString(t *testing.T) {
 		for _, raw := range []string{`""`, `"  "`, `3`} {
 			_, err := normalize(map[string]json.RawMessage{"storage_dir": json.RawMessage(raw)}, cwd, cwd, "/session/setting.json")
 			namespace := "native"
-			if tool == "code_context" {
+			if tool != "subagent" {
 				namespace = "extension"
 			}
 			want := "/session/setting.json: tools." + namespace + "." + tool + ".storage_dir must be a non-empty string"

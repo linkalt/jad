@@ -12,7 +12,7 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-const recordsToolID = "native.records"
+const recordsToolID = "extension.records"
 
 var recordsInputSchema = json.RawMessage(`{
   "type":"object",
@@ -66,7 +66,7 @@ func NewRecordsTool(settings sessionfs.NativeRecordsSettings, store *RecordsStor
 	return tools.Tool{
 		Definition: tools.Definition{
 			ID:          recordsToolID,
-			Source:      "native",
+			Source:      "extension",
 			Name:        "records",
 			Description: recordsToolDescription,
 			InputSchema: append(json.RawMessage(nil), recordsInputSchema...),

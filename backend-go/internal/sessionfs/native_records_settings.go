@@ -41,7 +41,7 @@ var (
 )
 
 // NativeRecordsSettings contains storage and query bounds for
-// native.records.
+// extension.records.
 type NativeRecordsSettings struct {
 	StorageDir        string
 	MaxTypes          int64
@@ -68,95 +68,84 @@ type NativeRecordsSettings struct {
 	AllowedTypes  []string
 }
 
-// nativeRecordsKeys are the keys of tools.native.records.
+// nativeRecordsKeys are the keys of tools.extension.records.
 var nativeRecordsKeys = []string{"storage_dir", "max_types", "max_records_per_type", "max_total_records", "max_record_bytes", "max_total_bytes", "list_limit", "default_list_per_type", "max_list_limit", "max_list_bytes", "max_scan_records", "max_scan_bytes", "max_filter_fields", "max_filter_depth", "max_json_depth", "max_cursors", "cursor_ttl_ms", "max_cursor_bytes", "max_query_bytes", "allowed_types"}
 
-func normalizeNativeRecordsSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeRecordsSettings, error) {
-	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
-	if err != nil {
+func normalizeExtensionRecordsSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeRecordsSettings, error) {
+	recordsRaw, exists, err := extensionProfileSection(setting, settingPath, "records")
+	if err != nil || !exists {
 		return nil, err
 	}
-	if !exists {
-		return nil, nil
-	}
-	nativeFields, err := decodeConfigObject(nativeRaw, settingPath+": tools.native")
-	if err != nil {
-		return nil, err
-	}
-	recordsRaw, exists := nativeFields["records"]
-	if !exists {
-		return nil, nil
-	}
-	fields, err := decodeConfigObject(recordsRaw, settingPath+": tools.native.records")
+	fields, err := decodeConfigObject(recordsRaw, settingPath+": tools.extension.records")
 	if err != nil {
 		return nil, err
 	}
 	for key := range fields {
 		if key == "storage_path" {
-			return nil, configError("%s: tools.native.records.storage_path was removed; use storage_dir", settingPath)
+			return nil, configError("%s: tools.extension.records.storage_path was removed; use storage_dir", settingPath)
 		}
 		if !containsString(nativeRecordsKeys, key) {
-			return nil, configError("%s: tools.native.records.%s is not supported", settingPath, key)
+			return nil, configError("%s: tools.extension.records.%s is not supported", settingPath, key)
 		}
 	}
 
 	settings := &NativeRecordsSettings{}
-	if settings.MaxTypes, err = configuredInteger(fields, "max_types", defaultNativeRecordsMaxTypes, 1, maxNativeRecordsCount, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxTypes, err = configuredInteger(fields, "max_types", defaultNativeRecordsMaxTypes, 1, maxNativeRecordsCount, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxRecordsPerType, err = configuredInteger(fields, "max_records_per_type", defaultNativeRecordsMaxRecords, 1, maxNativeRecordsCount, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxRecordsPerType, err = configuredInteger(fields, "max_records_per_type", defaultNativeRecordsMaxRecords, 1, maxNativeRecordsCount, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxTotalRecords, err = configuredInteger(fields, "max_total_records", defaultNativeRecordsMaxTotal, 1, maxNativeRecordsTotalRecords, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxTotalRecords, err = configuredInteger(fields, "max_total_records", defaultNativeRecordsMaxTotal, 1, maxNativeRecordsTotalRecords, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxRecordBytes, err = configuredInteger(fields, "max_record_bytes", defaultNativeRecordsRecordBytes, 1, maxNativeRecordsBytes, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxRecordBytes, err = configuredInteger(fields, "max_record_bytes", defaultNativeRecordsRecordBytes, 1, maxNativeRecordsBytes, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxTotalBytes, err = configuredInteger(fields, "max_total_bytes", defaultNativeRecordsTotalBytes, 1, maxNativeRecordsTotalBytes, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxTotalBytes, err = configuredInteger(fields, "max_total_bytes", defaultNativeRecordsTotalBytes, 1, maxNativeRecordsTotalBytes, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxListLimit, err = configuredInteger(fields, "max_list_limit", defaultNativeRecordsMaxListLimit, 1, maxNativeRecordsCount, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxListLimit, err = configuredInteger(fields, "max_list_limit", defaultNativeRecordsMaxListLimit, 1, maxNativeRecordsCount, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.ListLimit, err = configuredInteger(fields, "list_limit", defaultNativeRecordsListLimit, 1, defaultNativeRecordsMaxListLimit, settingPath, "tools.native.records"); err != nil {
+	if settings.ListLimit, err = configuredInteger(fields, "list_limit", defaultNativeRecordsListLimit, 1, defaultNativeRecordsMaxListLimit, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.DefaultListPerType, err = configuredInteger(fields, "default_list_per_type", defaultNativeRecordsDefaultListPerType, 1, defaultNativeRecordsMaxListLimit, settingPath, "tools.native.records"); err != nil {
+	if settings.DefaultListPerType, err = configuredInteger(fields, "default_list_per_type", defaultNativeRecordsDefaultListPerType, 1, defaultNativeRecordsMaxListLimit, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxListBytes, err = configuredInteger(fields, "max_list_bytes", defaultNativeRecordsListBytes, 1, maxNativeRecordsBytes, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxListBytes, err = configuredInteger(fields, "max_list_bytes", defaultNativeRecordsListBytes, 1, maxNativeRecordsBytes, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxScanRecords, err = configuredInteger(fields, "max_scan_records", defaultNativeRecordsScanRecords, 1, maxNativeRecordsTotalRecords, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxScanRecords, err = configuredInteger(fields, "max_scan_records", defaultNativeRecordsScanRecords, 1, maxNativeRecordsTotalRecords, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxScanBytes, err = configuredInteger(fields, "max_scan_bytes", defaultNativeRecordsScanBytes, 1, maxNativeRecordsTotalBytes, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxScanBytes, err = configuredInteger(fields, "max_scan_bytes", defaultNativeRecordsScanBytes, 1, maxNativeRecordsTotalBytes, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxFilterFields, err = configuredInteger(fields, "max_filter_fields", defaultNativeRecordsFilterFields, 1, maxNativeRecordsFilterFields, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxFilterFields, err = configuredInteger(fields, "max_filter_fields", defaultNativeRecordsFilterFields, 1, maxNativeRecordsFilterFields, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxFilterDepth, err = configuredInteger(fields, "max_filter_depth", defaultNativeRecordsFilterDepth, 1, maxNativeRecordsFilterDepth, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxFilterDepth, err = configuredInteger(fields, "max_filter_depth", defaultNativeRecordsFilterDepth, 1, maxNativeRecordsFilterDepth, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxJSONDepth, err = configuredInteger(fields, "max_json_depth", defaultNativeRecordsJSONDepth, 1, maxNativeRecordsJSONDepth, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxJSONDepth, err = configuredInteger(fields, "max_json_depth", defaultNativeRecordsJSONDepth, 1, maxNativeRecordsJSONDepth, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxCursors, err = configuredInteger(fields, "max_cursors", defaultNativeRecordsMaxCursors, 1, maxNativeRecordsCount, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxCursors, err = configuredInteger(fields, "max_cursors", defaultNativeRecordsMaxCursors, 1, maxNativeRecordsCount, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.CursorTTLMS, err = configuredInteger(fields, "cursor_ttl_ms", defaultNativeRecordsCursorTTL, 1, maxNativeRecordsCursorTTL, settingPath, "tools.native.records"); err != nil {
+	if settings.CursorTTLMS, err = configuredInteger(fields, "cursor_ttl_ms", defaultNativeRecordsCursorTTL, 1, maxNativeRecordsCursorTTL, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxCursorBytes, err = configuredInteger(fields, "max_cursor_bytes", defaultNativeRecordsCursorBytes, 1, maxNativeRecordsBytes, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxCursorBytes, err = configuredInteger(fields, "max_cursor_bytes", defaultNativeRecordsCursorBytes, 1, maxNativeRecordsBytes, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
-	if settings.MaxQueryBytes, err = configuredInteger(fields, "max_query_bytes", defaultNativeRecordsQueryBytes, 1, maxNativeRecordsQueryBytes, settingPath, "tools.native.records"); err != nil {
+	if settings.MaxQueryBytes, err = configuredInteger(fields, "max_query_bytes", defaultNativeRecordsQueryBytes, 1, maxNativeRecordsQueryBytes, settingPath, "tools.extension.records"); err != nil {
 		return nil, err
 	}
 	if settings.ListLimit > settings.MaxListLimit || settings.MaxRecordBytes > settings.MaxTotalBytes {
-		return nil, configError("%s: tools.native.records limits are incompatible", settingPath)
+		return nil, configError("%s: tools.extension.records limits are incompatible", settingPath)
 	}
 	settings.StorageDir, err = normalizeNativeRecordsStorageDir(fields, cwd, toolStorageDir, settingPath)
 	if err != nil {
@@ -165,13 +154,13 @@ func normalizeNativeRecordsSettings(setting map[string]json.RawMessage, settingP
 	if raw, exists := fields["allowed_types"]; exists {
 		var allowed []string
 		if err := json.Unmarshal(raw, &allowed); err != nil || allowed == nil {
-			return nil, configError("%s: tools.native.records.allowed_types must contain safe type names", settingPath)
+			return nil, configError("%s: tools.extension.records.allowed_types must contain safe type names", settingPath)
 		}
 		seen := make(map[string]struct{}, len(allowed))
 		settings.AllowedTypes = make([]string, 0, len(allowed))
 		for _, name := range allowed {
 			if !nativeRecordsTypePattern.MatchString(name) {
-				return nil, configError("%s: tools.native.records.allowed_types must contain safe type names", settingPath)
+				return nil, configError("%s: tools.extension.records.allowed_types must contain safe type names", settingPath)
 			}
 			if _, exists := seen[name]; !exists {
 				settings.AllowedTypes = append(settings.AllowedTypes, name)
@@ -183,5 +172,5 @@ func normalizeNativeRecordsSettings(setting map[string]json.RawMessage, settingP
 }
 
 func normalizeNativeRecordsStorageDir(fields map[string]json.RawMessage, cwd, toolStorageDir, settingPath string) (string, error) {
-	return normalizeToolStorageSubdir(fields, defaultNativeRecordsStorageDir, cwd, toolStorageDir, "tools.native.records.storage_dir", settingPath)
+	return normalizeToolStorageSubdir(fields, defaultNativeRecordsStorageDir, cwd, toolStorageDir, "tools.extension.records.storage_dir", settingPath)
 }

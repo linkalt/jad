@@ -90,8 +90,8 @@ func TestHarnessPathsHoldEveryConfiguredStoreDirectory(t *testing.T) {
 	config := sessionfs.SessionConfig{
 		WorkingDir:           workspace,
 		SettingPath:          filepath.Join(workspace, "sessions", "demo", "setting.json"),
-		NativeTask:           &sessionfs.NativeTaskSettings{StorageDir: stores["task"]},
-		NativeRecords:        &sessionfs.NativeRecordsSettings{StorageDir: stores["records"]},
+		ExtensionTask:        &sessionfs.NativeTaskSettings{StorageDir: stores["task"]},
+		ExtensionRecords:     &sessionfs.NativeRecordsSettings{StorageDir: stores["records"]},
 		ExtensionCodeContext: &sessionfs.NativeCodeContextSettings{StorageDir: stores["code_context"]},
 		NativeToolSmith:      &sessionfs.NativeToolSmithSettings{Child: sessionfs.NativeBashSettings{Spill: sessionfs.NativeBashSpillSettings{StorageDir: stores["tool_smith"]}}},
 	}
@@ -110,7 +110,7 @@ func TestHarnessPathsHoldEveryConfiguredStoreDirectory(t *testing.T) {
 		}
 	}
 
-	config.NativeTask, config.NativeRecords, config.ExtensionCodeContext, config.NativeToolSmith = nil, nil, nil, nil
+	config.ExtensionTask, config.ExtensionRecords, config.ExtensionCodeContext, config.NativeToolSmith = nil, nil, nil, nil
 	paths := HarnessPaths(config)
 	for name, dir := range stores {
 		if containsPath(paths, dir) {
