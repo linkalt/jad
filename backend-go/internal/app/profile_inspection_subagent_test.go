@@ -109,7 +109,7 @@ func TestInspectSubagentShowsTheRunItself(t *testing.T) {
 	config := boundConfig(t, f.m, ownerA, "")
 	agent, _ := config.NativeSubagent.Agent("explore")
 	before := inspectTree(t, filepath.Dir(storage))
-	want := native.SubagentInspection{Workspace: "a", Session: "s1", Profile: "explore", ID: inspectRunID, Detail: &native.SubagentDetail{
+	want := native.SubagentInspection{Workspace: "a", Session: "s1", Profile: "explore", ID: inspectRunID, Status: "done", Detail: &native.SubagentDetail{
 		CWD:           "/tree",
 		CallerProfile: "dev/base",
 		StateDir:      dir,

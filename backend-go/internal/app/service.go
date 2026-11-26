@@ -60,6 +60,7 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 	}
 	resolver.SetProfileRuns(api.ProfileRuns())
 	resolver.SetRunActive(api.RunActive)
+	resolver.SetRunStatus(api.RunStatus)
 	service := &Service{Handler: api, api: api, resolver: resolver}
 	if config.RemoteAPI.Enabled {
 		// The token table names a workspace in every row, and the server limits each request to

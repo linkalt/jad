@@ -137,6 +137,8 @@ type Resolver struct {
 	profileRuns atomic.Pointer[httpapi.ProfileRunStarter]
 	// runActive reports whether a run of a session profile is running; set by SetRunActive.
 	runActive atomic.Pointer[func(reference, profile string) bool]
+	// runStatus reports the status of the newest run of a session profile; set by SetRunStatus.
+	runStatus atomic.Pointer[func(reference, profile string) string]
 	// gate is the mutation gate and session locks, shared with the HTTP handler.
 	gate *sessiongate.Gate
 

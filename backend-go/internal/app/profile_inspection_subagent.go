@@ -73,7 +73,7 @@ func (m profileMessenger) InspectSubagent(_ context.Context, request native.Suba
 			return native.SubagentInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, "")
 		}
 	}
-	inspection := native.SubagentInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: subagentProfileName(run, execution, self), ID: run.ID}
+	inspection := native.SubagentInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: subagentProfileName(run, execution, self), ID: run.ID, Status: run.State}
 	if !full {
 		if usage.Current != nil && usage.Current.InputTokens != nil {
 			tokens := *usage.Current.InputTokens

@@ -17,6 +17,12 @@ var ErrRunActive = &httpapi.StatusError{Code: http.StatusConflict, Message: "can
 // ErrGateHeld is what ResetProfile returns while another mutation of the profile holds the gate.
 var ErrGateHeld = &httpapi.StatusError{Code: http.StatusConflict, Message: "session profile is already changing"}
 
+// SetRunStatus sets the read of a session profile's newest run status (running, completed,
+// aborted, failed; "" for none). The service sets it with SetRunActive.
+func (r *Resolver) SetRunStatus(status func(reference, profile string) string) {
+	r.runStatus.Store(&status)
+}
+
 // SetRunActive sets the check that tells whether a run of a session profile is still running.
 // The HTTP handler owns the run registry, so the service sets it once the handler is built.
 func (r *Resolver) SetRunActive(active func(reference, profile string) bool) {

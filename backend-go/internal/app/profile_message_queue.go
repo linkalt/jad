@@ -104,6 +104,14 @@ func (s *profileQueueSet) remove(key string, run *profileMessageRun) {
 
 // position is the 1-based place of run in its line and the line's length, zero when it is
 // not waiting.
+// hasWaiting reports whether a profile_message call waits for the target key names.
+func (s *profileQueueSet) hasWaiting(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := s.queues[key]
+	return q != nil && len(q.waiting) > 0
+}
+
 func (s *profileQueueSet) position(key string, run *profileMessageRun) (int, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -65,7 +65,7 @@ func (m profileMessenger) InspectProfile(_ context.Context, request native.Profi
 	if err != nil {
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, ownReason(err))
 	}
-	inspection := native.ProfileInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: config.Profile}
+	inspection := native.ProfileInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: config.Profile, Status: m.profileRunStatus(target.Location.Reference, config.Profile)}
 	if !target.Own {
 		if usage.Current != nil && usage.Current.InputTokens != nil {
 			tokens := *usage.Current.InputTokens
@@ -146,4 +146,36 @@ func ownFileRevisions(files []sessionfs.ProfileDocument, failure string) *native
 		revisions[file.Path] = file.Revision
 	}
 	return &native.ProfileFileRevisions{Revisions: revisions}
+}
+
+// profileRunStatus is the status of a profile's turns: running while a run of it goes, queued
+// while a profile_message call waits for it, else the newest run the registry still holds
+// (completed is done, aborted is stopped, failed is failed). "" when none is tracked: a profile
+// has no stored run, so it is never timed_out or lost.
+func (m profileMessenger) profileRunStatus(reference, profile string) string {
+	status := ""
+	if read := m.resolver.runStatus.Load(); read != nil {
+		status = (*read)(reference, profile)
+	}
+	running := status == "running"
+	if status == "" {
+		if active := m.resolver.runActive.Load(); active != nil {
+			running = (*active)(reference, profile)
+		}
+	}
+	switch {
+	case running:
+		return native.ProfileStatusRunning
+	case m.resolver.profileQueues.hasWaiting(reference + "\x00" + profile):
+		return native.ProfileStatusQueued
+	}
+	switch status {
+	case "completed":
+		return native.ProfileStatusDone
+	case "aborted":
+		return native.ProfileStatusStopped
+	case "failed":
+		return native.ProfileStatusFailed
+	}
+	return ""
 }

@@ -27,6 +27,17 @@ func (h *Handler) RunActive(reference, profile string) bool {
 	return h.runIsActive(h.runKey(ResolvedSession{Reference: reference, Profile: profile}))
 }
 
+// RunStatus is the status of the newest run of the session profile that the registry still holds
+// (running, completed, aborted or failed), or "" when it holds none: before the profile's first
+// run, after the retention of a finished one, or after a restart.
+func (h *Handler) RunStatus(reference, profile string) string {
+	run := h.runs.current(h.runKey(ResolvedSession{Reference: reference, Profile: profile}))
+	if run == nil {
+		return ""
+	}
+	return run.state()
+}
+
 func (h *Handler) beginMutation(key string) bool {
 	return h.gate.Begin(key)
 }
