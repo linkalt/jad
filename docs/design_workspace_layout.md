@@ -2044,7 +2044,7 @@ colon appears only after the `local:` or `remote:` prefix. The same grammar serv
 | `session/category/name` | a profile of the caller's workspace |
 | `workspace/session/category/name` | a profile of a workspace global.json lists, in this process (the same as the `local:` form) |
 | `local:<workspace>/<session>/<category>/<name>` | the same profile, explicit |
-| `local:<workspace>/<session>` | a session (`profile_list`, T-096; `profile_info` takes profile addresses only, T-084) |
+| `local:<workspace>/<session>` | not accepted by `profile_info` (T-084) or `profile_list` (T-096); `profile_list` writes a session `<session>`, `<workspace>/<session>` or `remote:<binding>/<session>`, with no `local:` prefix and no workspace after `remote:` (the binding's workspace is read) |
 | `local:<workspace>` | a workspace (not a `profile_info` target, T-084) |
 | `remote:<binding>/<session>/<category>/<name>` | a remote binding (stage C) |
 
