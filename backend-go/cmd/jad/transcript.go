@@ -13,7 +13,7 @@ import (
 	"jad/backend-go/internal/transcript"
 )
 
-const transcriptUsage = `usage: jad transcript read|list [<json arguments>]   (arguments on stdin when none are given)
+const transcriptUsage = `usage: jad transcript read [<json arguments>]   (arguments on stdin when none are given)
        jad transcript strip-local [--dry-run] [--meta-only] <messages.jsonl or folder>...
        jad transcript strip-steer [--dry-run] <messages.jsonl or folder>...   (same as strip-local)
 
@@ -43,8 +43,6 @@ func runTranscriptCommand(args []string, streams commandStreams) error {
 		switch args[0] {
 		case "read":
 			return runTranscriptExec(execRead, args[1:], streams)
-		case "list":
-			return runTranscriptExec(execList, args[1:], streams)
 		}
 	}
 	if len(args) == 0 {

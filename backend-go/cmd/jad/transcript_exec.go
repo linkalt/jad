@@ -14,10 +14,10 @@ import (
 	"jad/backend-go/internal/tools/native"
 )
 
-// "jad transcript read" and "jad transcript list" are the exec helper's way to read
-// transcripts: the shared profile_transcript and transcripts tools with the agent output (a JSON head
-// line, then the raw body), run in this process for what the JAD_* variables name. They read
-// no settings, session, profile or credential file, and never fall back to the host: what the
+// "jad transcript read" is the exec helper's way to read transcripts: the shared
+// profile_transcript tool with the agent output (a JSON head
+// line, then the raw body), run in this process for what the JAD_* variables name. It reads
+// no settings, session, profile or credential file, and never falls back to the host: what the
 // sandbox hides is "not visible in this exec run".
 
 const (
@@ -43,7 +43,6 @@ type execTranscriptKind struct {
 
 var (
 	execRead = execTranscriptKind{name: "read", use: "extension.profile_transcript"}
-	execList = execTranscriptKind{name: "list", use: "extension.transcripts"}
 )
 
 // execHead is the one-line head of a failure this command reports itself.
@@ -53,7 +52,7 @@ type execHead struct {
 	Use   string `json:"use,omitempty"`
 }
 
-// runTranscriptExec runs "jad transcript read" or "jad transcript list". The result is on
+// runTranscriptExec runs "jad transcript read". The result is on
 // stdout, exactly what the tool returned: exit 0 when its head has no error, 1 when it has one
 // (or the variable that a selector needs is not visible), 2 for a usage or validation error,
 // which is a head on stdout too. Stderr is for a failure to start at all.
@@ -222,7 +221,7 @@ func newExecTranscriptTool(kind execTranscriptKind) (tools.Tool, error) {
 }
 
 func newExecTranscriptToolWithEnv(kind execTranscriptKind, getenv func(string) string) (tools.Tool, error) {
-	one, many, err := execTranscriptSettings()
+	one, err := execTranscriptSettings()
 	if err != nil {
 		return tools.Tool{}, err
 	}
@@ -237,30 +236,21 @@ func newExecTranscriptToolWithEnv(kind execTranscriptKind, getenv func(string) s
 		// process cannot know, so it must not say it.
 		PersistRuns: true,
 	}}
-	if kind == execList {
-		return native.NewAgentTranscriptsTool(many, files, port, nil, nil)
-	}
 	return native.NewAgentProfileTranscriptTool(one, files, port)
 }
 
-// execTranscriptSettings are the settings of both tools, built in memory like the remote API's
+// execTranscriptSettings are the settings of the tool, built in memory like the remote API's
 // and without a file. The access switches mean nothing here: the OS sandbox decides what this
 // process can read, so every remaining switch is on, and a file named by file:// is read wherever
 // the sandbox lets it.
-func execTranscriptSettings() (sessionfs.ExtensionProfileTranscriptSettings, sessionfs.NativeTranscriptsSettings, error) {
+func execTranscriptSettings() (sessionfs.ExtensionProfileTranscriptSettings, error) {
 	one, err := sessionfs.RemoteAPIProfileTranscriptSettings()
 	if err != nil {
-		return one, sessionfs.NativeTranscriptsSettings{}, fmt.Errorf("transcript settings: %w", err)
+		return one, fmt.Errorf("transcript settings: %w", err)
 	}
-	many, err := sessionfs.RemoteAPITranscriptsSettings()
-	if err != nil {
-		return one, many, fmt.Errorf("transcript settings: %w", err)
-	}
-	policy := sessionfs.NativePathPolicy{UnrestrictedPaths: true}
-	one.Policy, many.Policy = policy, policy
+	one.Policy = sessionfs.NativePathPolicy{UnrestrictedPaths: true}
 	one.AllowFile, one.AllowChildren, one.AllowOtherReasoning = true, true, true
-	many.AllowChildren = true
-	return one, many, nil
+	return one, nil
 }
 
 // execTranscriptPort is the profile port of this process: it knows the caller's own profile
@@ -298,21 +288,6 @@ func (k execTranscriptKind) unavailable(arguments map[string]any, getenv func(st
 	}
 	const others = "the transcripts of other profiles and sessions are"
 	cursor := text("cursor")
-	if k == execList {
-		path := text("path")
-		if cursor != "" {
-			if cursorPath, ok := native.TranscriptsCursorPath(cursor); ok {
-				path = cursorPath
-			}
-		}
-		switch {
-		case path == "" || path == execTranscriptProfile:
-			return needs("JAD_SUBAGENTS_STATE_DIR")
-		case path == "sessions" || isLocalAddress(path, true):
-			return others
-		}
-		return ""
-	}
 	profile, source := text("profile"), strings.ToLower(strings.TrimSpace(text("source")))
 	subagent := strings.TrimSpace(text("subagent"))
 	if cursor != "" {

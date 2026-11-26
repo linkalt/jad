@@ -225,23 +225,15 @@ func TestTargetAccessComposesWithTheProfileMessagePolicy(t *testing.T) {
 }
 
 // The local read and action tools answer a refusal of the target's access as profile_denied,
-// naming the layer and no path, and list only what the caller may reach.
+// naming the layer and no path.
 func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	w := startMessageWorkspaces(t, messageWorkspaceOptions{bReviewer: reviewerWith(`,"access":"session"`)})
 	m := w.messenger()
-	transcriptsSettings, err := sessionfs.RemoteAPITranscriptsSettings()
-	if err != nil {
-		t.Fatal(err)
-	}
 	profileSettings, err := sessionfs.RemoteAPIProfileTranscriptSettings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	transcript, err := native.NewProfileTranscriptTool(profileSettings, native.TranscriptFiles{}, m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	transcripts, err := native.NewTranscriptsTool(transcriptsSettings, native.TranscriptFiles{}, m, m, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,8 +274,6 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	denied("profile_info by its canonical path", run(info, accessNeighbour, map[string]any{"profile": "local:b/s1/review/reviewer"}), true)
 	denied("profile_action compact", run(action, accessNeighbour, map[string]any{"action": "compact", "path": target}), true)
 	denied("profile_action reset", run(action, accessNeighbour, map[string]any{"action": "reset", "path": target}), true)
-	denied("transcripts", run(transcripts, accessNeighbour, map[string]any{"path": target}), false)
-	denied("transcripts by its canonical path", run(transcripts, accessNeighbour, map[string]any{"path": "b/s1/review/reviewer"}), false)
 	if out := run(transcript, accessPeer, map[string]any{"profile": target}); strings.Contains(out, "profile_denied") {
 		t.Errorf("a peer is refused:\n%s", out)
 	}
@@ -294,15 +284,6 @@ func TestLocalReadToolsAnswerTheTargetsAccess(t *testing.T) {
 	// A missing profile is not found and its answer names no profile the caller may not reach.
 	if out := run(transcript, accessNeighbour, map[string]any{"profile": "s1/review/ghost"}); strings.Contains(out, "profile_denied") || strings.Contains(out, "review/reviewer") {
 		t.Errorf("transcript of a missing profile:\n%s", out)
-	}
-	// A session none of whose profiles admits the caller is not listed.
-	closed := startMessageWorkspaces(t, messageWorkspaceOptions{bWorkspace: `{"access":"none"}`})
-	closedTranscripts, err := native.NewTranscriptsTool(transcriptsSettings, native.TranscriptFiles{}, closed.messenger(), closed.messenger(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out := run(closedTranscripts, accessNeighbour, map[string]any{"path": "sessions"}); strings.Contains(out, "local:b/s1") || !strings.Contains(out, "local:b/only-b") {
-		t.Errorf("sessions listing:\n%s", out)
 	}
 }
 
@@ -329,9 +310,6 @@ func TestRemoteAPIFailsClosedUntilTheTargetIsOpen(t *testing.T) {
 	}
 	if status, body := server.call(t, "GET", remoteapi.Prefix+"/profile_transcript?profile=demo/dev/coder", remoteTestSecret, nil); !strings.Contains(fmt.Sprint(body), "no_such_profile") {
 		t.Errorf("transcript: %d %v", status, body)
-	}
-	if status, body := server.call(t, "GET", remoteapi.Prefix+"/transcripts?path=local:local/demo", remoteTestSecret, nil); strings.Contains(fmt.Sprint(body), "dev/coder") {
-		t.Errorf("transcripts: %d %v", status, body)
 	}
 	if got := f.provider.forModel("parent-model"); len(got) != 0 {
 		t.Fatalf("a refused request ran the profile: %v", got)

@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// These tests run the Python shims sample/exec/python/transcript.py and transcripts.py with
+// These tests run the Python shim sample/exec/python/transcript.py with
 // python3. The "jad" they run is a fake script (to see the argv, the stdin and every exit code)
 // or this test binary itself, which acts as jad when JAD_TEST_AS_JAD=1 (see TestMain), so the
 // parity tests need no "go build".
@@ -37,12 +37,12 @@ func requirePython(t *testing.T) {
 	}
 }
 
-// pythonShimDir copies the two shims into a temp folder (running them there keeps __pycache__
+// pythonShimDir copies the shim into a temp folder (running them there keeps __pycache__
 // out of sample/).
 func pythonShimDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, name := range []string{"transcript.py", "transcripts.py"} {
+	for _, name := range []string{"transcript.py"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "exec", "python", name))
 		if err != nil {
 			t.Fatal(err)
@@ -56,7 +56,7 @@ func pythonShimDir(t *testing.T) string {
 
 const pythonPrelude = `
 import json, sys
-import transcript as t, transcripts as ts
+import transcript as t
 
 def attempt(f):
     try:
@@ -162,15 +162,11 @@ func TestPythonShimsRunTheCLIWithJSONOnStdinOnly(t *testing.T) {
 	runPython(t, dir, fake.exe, nil, `
 t.transcript()
 t.transcript({"turns": "-1", "search": "é \"q\" $(x)"})
-ts.transcripts()
-ts.transcripts({"limit": 2})
 print(json.dumps({}))
 `)
 	for n, want := range []struct{ argv, stdin string }{
 		{"transcript\nread\n", `{}`},
 		{"transcript\nread\n", `{"turns": "-1", "search": "\u00e9 \"q\" $(x)"}`},
-		{"transcript\nlist\n", `{}`},
-		{"transcript\nlist\n", `{"limit": 2}`},
 	} {
 		if got := fake.read(t, fmt.Sprintf("argv.%d", n+1)); got != want.argv {
 			t.Errorf("call %d argv = %q, want %q", n+1, got, want.argv)
@@ -205,9 +201,9 @@ func TestPythonShimsReturnPagesForExitZeroOneTwoAndRaiseOtherwise(t *testing.T) 
 			fake := newFakeJad(t)
 			fake.answer(t, "last", tc.stdout, tc.code, tc.stderr)
 			result := runPython(t, dir, fake.exe, nil, `
-print(json.dumps({"a": attempt(lambda: pg(t.transcript({}))), "b": attempt(lambda: pg(ts.transcripts({})))}))
+print(json.dumps({"a": attempt(lambda: pg(t.transcript({})))}))
 `)
-			for _, name := range []string{"a", "b"} {
+			for _, name := range []string{"a"} {
 				got := asMap(t, result[name])
 				if got["ok"] != tc.page {
 					t.Fatalf("%s: %v, want a page: %v", name, got, tc.page)
@@ -239,7 +235,7 @@ func TestPythonShimsBoundTheStderrTailAndReportALaunchFailure(t *testing.T) {
 	if err := os.WriteFile(broken, []byte("#!/nonexistent/interpreter\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got = asMap(t, runPython(t, dir, broken, nil, `print(json.dumps(attempt(lambda: ts.transcripts())))`))
+	got = asMap(t, runPython(t, dir, broken, nil, `print(json.dumps(attempt(lambda: t.transcript())))`))
 	if got["type"] != "RuntimeError" || !strings.Contains(got["msg"].(string), "could not be started") {
 		t.Fatalf("%v", got)
 	}
@@ -261,9 +257,9 @@ func TestPythonShimsFailWithContextUnavailableWhenJadIsNotRunnable(t *testing.T)
 	for name, executable := range map[string]string{"empty": "", "not executable": plain, "directory": folder, "missing": filepath.Join(temp, "gone")} {
 		t.Run(name, func(t *testing.T) {
 			result := runPython(t, dir, executable, nil, `
-print(json.dumps({"r": attempt(lambda: t.transcript()), "rp": attempt(lambda: list(t.pages())), "l": attempt(lambda: ts.transcripts()), "lp": attempt(lambda: list(ts.pages()))}))
+print(json.dumps({"r": attempt(lambda: t.transcript()), "rp": attempt(lambda: list(t.pages()))}))
 `)
-			for key, use := range map[string]string{"r": "extension.profile_transcript", "rp": "extension.profile_transcript", "l": "extension.transcripts", "lp": "extension.transcripts"} {
+			for key, use := range map[string]string{"r": "extension.profile_transcript", "rp": "extension.profile_transcript"} {
 				if got := asMap(t, result[key]); got["ok"] != false || got["type"] != "RuntimeError" || got["msg"] != reason+use {
 					t.Errorf("%s: %v", key, got)
 				}
@@ -292,12 +288,9 @@ func TestPythonShimsTakeADictOrNoneAndNothingElse(t *testing.T) {
 out = {}
 for i, bad in enumerate([[], "x", 3, True, ("a",)]):
     out["t%d" % i] = attempt(lambda: t.transcript(bad))
-    out["l%d" % i] = attempt(lambda: ts.transcripts(bad))
     out["p%d" % i] = attempt(lambda: list(t.pages(bad)))
-    out["q%d" % i] = attempt(lambda: list(ts.pages(bad)))
 out["none"] = attempt(lambda: len(list(t.pages(None))))
 out["pages0"] = attempt(lambda: t.pages({}, 0))
-out["pages0l"] = attempt(lambda: ts.pages({}, max_pages=-1))
 print(json.dumps(out))
 `)
 	for key, value := range result {
@@ -326,7 +319,7 @@ func TestPythonShimPagesFollowNextVerbatimAndStop(t *testing.T) {
 	requirePython(t)
 	dir := pythonShimDir(t)
 	next1, next2 := `{"cursor":"c2","role":"user"}`, `{"cursor":"c3","limit":1}`
-	for _, module := range []struct{ name, call string }{{"transcript", "t"}, {"transcripts", "ts"}} {
+	for _, module := range []struct{ name, call string }{{"transcript", "t"}} {
 		t.Run(module.name, func(t *testing.T) {
 			run := func(answers map[string]string, codes map[string]int, args string) (map[string]any, fakeJad) {
 				fake := newFakeJad(t)
@@ -529,16 +522,11 @@ func TestPythonShimsMatchTheRealCLIByteForByteAndParseEveryLine(t *testing.T) {
 		{"read", `{"source":"backup"}`},
 		{"read", `{"profile":"subagent:sub_aaaaaaaa"}`},
 		{"read", `{"nope":1}`},
-		{"list", `{}`},
-		{"list", `{"status":"done"}`},
-		{"list", `{"path":"sessions"}`},
-		{"list", `{"limit":1}`},
-		{"list", `{"nope":1}`},
 	}
 	for _, request := range requests {
 		t.Run(request.sub+" "+request.input, func(t *testing.T) {
 			want := jadOutput(t, request.sub, request.input)
-			function := map[string]string{"read": "t.transcript", "list": "ts.transcripts"}[request.sub]
+			function := "t.transcript"
 			result := runPython(t, dir, self, asJad, fmt.Sprintf(`
 p = %s(json.loads(%s))
 def rows():
@@ -584,20 +572,6 @@ func checkRowsRebuildLines(t *testing.T, sub, body string, rows []any) {
 		row := asMap(t, rows[index])
 		var rebuilt string
 		switch {
-		case sub == "list" && row["status"] != nil:
-			call := "-"
-			if row["call"] != nil {
-				call = row["call"].(string)
-			}
-			rebuilt = strings.Join([]string{row["path"].(string), row["status"].(string), row["size"].(string), row["active"].(string), call, row["agent"].(string)}, " ")
-			if size := row["size"].(string); strings.HasSuffix(size, "B") != (row["bytes"] != nil) {
-				t.Errorf("bytes %v for size %q", row["bytes"], size)
-			}
-		case sub == "list":
-			rebuilt = row["path"].(string)
-			if rest, _ := row["rest"].(string); rest != "" {
-				rebuilt += " " + rest
-			}
 		default:
 			rebuilt = stepRowLine(t, row)
 		}
@@ -644,7 +618,7 @@ func TestPythonShimsParseEveryLineAndSizeKindTheCLIEmits(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := runPython(t, dir, self, []string{asJadEnv + "=1"}, `
-print(json.dumps({"index": t.transcript({}).rows(), "runs": ts.transcripts({}).rows()}, ensure_ascii=False))
+print(json.dumps({"index": t.transcript({}).rows()}, ensure_ascii=False))
 `)
 	kinds, statuses := map[string]bool{}, map[string]bool{}
 	tools := map[string]bool{}
@@ -677,31 +651,6 @@ print(json.dumps({"index": t.transcript({}).rows(), "runs": ts.transcripts({}).r
 	if !tools["my tool"] || !tools["web search"] || !tools["read"] || !tools["pending"] || !tools["a ok b"] {
 		t.Errorf("tools %v", tools)
 	}
-
-	sizes := map[string]bool{}
-	var spaced bool
-	for _, value := range result["runs"].([]any) {
-		row := asMap(t, value)
-		size := row["size"].(string)
-		switch {
-		case strings.HasSuffix(size, "B"):
-			sizes["bytes"] = row["bytes"] != nil
-		case size == "missing" || size == "unreadable" || size == "-":
-			sizes[size] = row["bytes"] == nil
-		}
-		if size == "-" && row["call"] != nil {
-			t.Errorf("a run without a call folder has a call: %v", row)
-		}
-		spaced = spaced || row["agent"] == "a planner agent"
-	}
-	for _, size := range []string{"bytes", "missing", "unreadable", "-"} {
-		if !sizes[size] {
-			t.Errorf("size kind %q is missing or wrongly parsed: %v", size, sizes)
-		}
-	}
-	if !spaced {
-		t.Errorf("an agent name with spaces is not kept whole: %v", result["runs"])
-	}
 }
 
 func TestPythonShimsFollowTheRealCLIPagesLikeTheCommand(t *testing.T) {
@@ -713,7 +662,6 @@ func TestPythonShimsFollowTheRealCLIPagesLikeTheCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ sub, module, input string }{
-		{"list", "ts.pages", `{"limit":1}`},
 		{"read", "t.pages", `{"part":["tool_call","tool_result"]}`},
 	} {
 		// The command's own pages: each next is the next request.
@@ -739,9 +687,6 @@ func TestPythonShimsFollowTheRealCLIPagesLikeTheCommand(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s pages:\n%q\nwant\n%q", tc.sub, got, want)
-		}
-		if tc.sub == "list" && len(want) < 2 {
-			t.Errorf("the listing of %s has one page; the fixture should need more", tc.input)
 		}
 	}
 }

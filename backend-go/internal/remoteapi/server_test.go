@@ -682,30 +682,25 @@ func (b *transcriptFake) Transcript(_ context.Context, r TranscriptRequest) (str
 
 func TestTranscriptRouteNeedsTheActionAndABackendThatServesIt(t *testing.T) {
 	plain := newFixture(t, defaultTable(t), nil)
-	if status, _ := plain.do("GET", Prefix+"/transcripts?path=sessions", secretA, nil); status != http.StatusForbidden {
+	if status, _ := plain.do("GET", Prefix+"/profile_transcript?profile=main/review/a", secretA, nil); status != http.StatusForbidden {
 		t.Fatalf("a backend without transcripts: %d", status)
 	}
 	backend := &transcriptFake{fakeBackend: &fakeBackend{profiles: map[string][]string{"main": {"review/a"}}}}
 	f := newFixture(t, defaultTable(t), func(o *Options) { o.Backend = backend })
-	if status, _ := f.do("GET", Prefix+"/transcripts?path=sessions", secretB, nil); status != http.StatusForbidden || len(backend.got) != 0 {
+	if status, _ := f.do("GET", Prefix+"/profile_transcript?profile=main/review/a", secretB, nil); status != http.StatusForbidden || len(backend.got) != 0 {
 		t.Fatalf("a token without the transcripts action: %d", status)
 	}
-	status, body := f.do("GET", Prefix+"/transcripts?path=sessions&filters=a&filters=b&limit=3", secretA, nil)
-	if status != 200 || body["output"] != "rendered" || len(backend.got) != 1 {
-		t.Fatalf("%d %v", status, body)
-	}
-	got := backend.got[0]
-	if got.Tool != "transcripts" || got.Arguments["limit"] != json.Number("3") || len(got.Arguments["filters"].([]any)) != 2 || !got.MayProfile("main/review/a") || got.MayProfile("main/dev/coder") {
-		t.Fatalf("%+v", got)
+	// The retired transcripts route is unknown even to a token that holds the action.
+	if status, body := f.do("GET", Prefix+"/transcripts?path=sessions", secretA, nil); status != http.StatusNotFound || body["code"] != "not_found" || len(backend.got) != 0 {
+		t.Fatalf("the retired transcripts route: %d %v", status, body)
 	}
 	// profile_transcript takes profile, source and cursor once, and part, search, turn_part and
 	// get_part as repeated lists; the profile is the address a qualified wire path names.
-	backend.got = nil
-	status, body = f.do("GET", Prefix+"/profile_transcript?profile=main/review/a&source=backup&part=user&part=assistant&search=x&search=y&turn_part=3&turn_part=3.1-3.9", secretA, nil)
+	status, body := f.do("GET", Prefix+"/profile_transcript?profile=main/review/a&source=backup&part=user&part=assistant&search=x&search=y&turn_part=3&turn_part=3.1-3.9", secretA, nil)
 	if status != 200 || body["output"] != "rendered" || len(backend.got) != 1 {
 		t.Fatalf("profile_transcript: %d %v", status, body)
 	}
-	got = backend.got[0]
+	got := backend.got[0]
 	if got.Tool != "profile_transcript" || got.Arguments["source"] != "backup" || len(got.Arguments["part"].([]any)) != 2 || len(got.Arguments["search"].([]any)) != 2 || len(got.Arguments["turn_part"].([]any)) != 2 {
 		t.Fatalf("%+v", got)
 	}
@@ -716,7 +711,7 @@ func TestTranscriptRouteNeedsTheActionAndABackendThatServesIt(t *testing.T) {
 	if status, _ = f.do("GET", Prefix+"/transcript?path=main/review/a", secretA, nil); status == 200 {
 		t.Fatalf("the retired transcript route answered: %d", status)
 	}
-	for _, query := range []string{"/profile_transcript?bogus=1", "/profile_transcript?path=a", "/profile_transcript?profile=a&profile=b", "/profile_transcript?profile=", "/transcripts?limit=-1", "/transcripts?path=", "/transcripts?path=a&path=b", "/profile_transcript?search=%00"} {
+	for _, query := range []string{"/profile_transcript?bogus=1", "/profile_transcript?path=a", "/profile_transcript?profile=a&profile=b", "/profile_transcript?profile=", "/profile_transcript?search=%00"} {
 		if status, _ := f.do("GET", Prefix+query, secretA, nil); status != http.StatusBadRequest {
 			t.Errorf("%s: %d", query, status)
 		}

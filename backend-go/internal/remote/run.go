@@ -337,10 +337,10 @@ func (c *Client) ListProfiles(ctx context.Context, session string, hops int) (Pr
 	return list, nil
 }
 
-// ReadTranscript asks the remote to run its profile_transcript or transcripts tool (tool is one of
-// the two) with query as the tool's input, and returns the rendered result. Reads are retried.
+// ReadTranscript asks the remote to run its profile_transcript tool (tool must be that name) with
+// query as the tool's input, and returns the rendered result. Reads are retried.
 func (c *Client) ReadTranscript(ctx context.Context, tool string, query url.Values, hops int) (string, error) {
-	if tool != "profile_transcript" && tool != "transcripts" {
+	if tool != "profile_transcript" {
 		return "", fmt.Errorf("remote %s: %q is not a readable tool", c.entry.Name, tool)
 	}
 	var answer struct {

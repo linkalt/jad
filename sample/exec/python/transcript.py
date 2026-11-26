@@ -6,7 +6,7 @@ import re as _re
 import subprocess as _subprocess
 
 # Python >= 3.8, standard library only. The Page and the two public functions are this file's
-# API; transcripts.py imports this module for the shared code (the underscore names).
+# API.
 
 _STDERR_TAIL = 2000
 _STEP_LINE = _re.compile(r"^([0-9]+\.[0-9]+) (.*)$", _re.DOTALL)
@@ -29,9 +29,8 @@ class TranscriptError(Exception):
 class Page(str):
     """The CLI's stdout, unchanged: line 1 is the JSON head, the rest is the body."""
 
-    def __new__(cls, text, kind=None):
+    def __new__(cls, text):
         page = str.__new__(cls, text)
-        page._kind = kind  # "read" (a transcript), "list" (runs) or None (told by the body)
         page._cache = {}
         return page
 
@@ -70,14 +69,9 @@ class Page(str):
             message = self.error + (": " + head["msg"] if isinstance(head.get("msg"), str) and head["msg"] else "")
             raise TranscriptError(message, self, head)
         lines = self.lines()
-        kind = self._kind
-        if kind is None:
-            kind = "read" if lines and (_STEP_LINE.match(lines[0]) or _NOTICE.match(lines[0]) or _SOURCE.match(lines[0])) else "list"
-        if kind == "read":
-            if "span" in head or (lines and lines[0].startswith("== ")):
-                raise ValueError("a part read in detail is text, not rows: use .body")
-            return [_step_row(line) for line in lines]
-        return [_run_row(line) for line in lines]
+        if "span" in head or (lines and lines[0].startswith("== ")):
+            raise ValueError("a part read in detail is text, not rows: use .body")
+        return [_step_row(line) for line in lines]
 
 
 def _head_of(text):
@@ -120,15 +114,6 @@ def _step_row(line):
     return {"id": part, "kind": kind, "preview": text or ""}
 
 
-def _run_row(line):
-    fields = line.split(" ", 5)
-    if len(fields) < 6:
-        return {"path": fields[0], "rest": " ".join(fields[1:])}
-    path, status, size, active, call, agent = fields
-    size_bytes = int(size[:-1]) if size.endswith("B") and _re.fullmatch(r"[0-9]+", size[:-1]) else None
-    return {"path": path, "status": status, "size": size, "bytes": size_bytes, "active": active, "call": None if call == "-" else call, "agent": agent}
-
-
 def _check_args(args):
     if args is None:
         return {}
@@ -140,7 +125,7 @@ def _check_args(args):
 def _call(sub, args):
     # Runs "jad transcript <sub>" with the JSON on stdin (never in argv, never through a shell).
     args = _check_args(args)
-    use = "extension.profile_transcript" if sub == "read" else "extension.transcripts"
+    use = "extension.profile_transcript"
     exe = _os.environ.get("JAD_EXECUTABLE", "")
     if not exe or not _os.path.isfile(exe) or not _os.access(exe, _os.X_OK):
         raise RuntimeError("context_unavailable: JAD_EXECUTABLE is not visible in this exec run (not configured or hidden by the sandbox); use " + use)
@@ -153,7 +138,7 @@ def _call(sub, args):
     head = _head_of(text)
     code = done.returncode
     if head is not None and (code == 0 or (code in (1, 2) and isinstance(head.get("error"), str))):
-        return Page(text, sub)
+        return Page(text)
     tail = done.stderr[-_STDERR_TAIL:].decode("utf-8", errors="replace")
     reason = "line 1 of stdout is not a JSON head" if head is None else "no error head"
     raise RuntimeError(label + " failed (exit " + str(code) + "; " + reason + "); stderr: " + tail)
