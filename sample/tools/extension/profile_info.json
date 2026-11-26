@@ -5,13 +5,17 @@
       "id": "extension.profile_info",
       "source": "extension",
       "name": "profile_info",
-      "description": "Inspect one profile: yours in full, another as a summary.\nprofile: omit for yours; <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>. No other argument; top-level runs only.\nYours: labeled lines (paths, usage, config revision, file revisions: profile_edit if_match), then your profile file as a json block. Another: profile_detail_unavailable with its input tokens.\nResults: one larger than {{response_max_bytes}} bytes fails with too_large, never cut.",
+      "description": "Inspect a profile or sub-agent run: yours in full, others as a summary.\nprofile: omit for yours; <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>.\nsubagent: run id (sub_...) on it. Omit: you in a sub-agent run, else none.\nYours: lines (cwd, paths, usage, config revision, file revisions: profile_edit if_match), config block. Run: cwd, id, paths, usage, agent config. Others: profile_detail_unavailable.\nOver {{response_max_bytes}} bytes: too_large, never cut.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "profile": {
             "type": "string",
             "description": "Omit or blank: your own profile. Otherwise a profile address in a form the description lists."
+          },
+          "subagent": {
+            "type": "string",
+            "description": "Omit or blank: yourself in a sub-agent run, else no sub-agent. Otherwise the id of a sub-agent run."
           }
         },
         "additionalProperties": false

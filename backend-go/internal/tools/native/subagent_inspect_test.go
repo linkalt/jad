@@ -28,6 +28,14 @@ func TestSubagentInspect(t *testing.T) {
 		if !ok || got != want {
 			t.Fatalf("got %+v ok=%v, want %+v", got, ok, want)
 		}
+		manager.runs["sub_cccccccc"] = &subagentRun{id: "sub_cccccccc", worktree: &subagentWorktree{Path: "/w/tree", Workspace: "/w/tree/sub"}}
+		manager.runs["sub_dddddddd"] = &subagentRun{id: "sub_dddddddd", worktree: &subagentWorktree{Workspace: "/w/tree/sub", Branch: "b"}}
+		if got, ok := manager.InspectRun("sub_cccccccc"); !ok || got.WorktreeDir != "/w/tree/sub" {
+			t.Fatalf("a worktree with a working folder: %+v ok=%v", got, ok)
+		}
+		if got, ok := manager.InspectRun("sub_dddddddd"); !ok || got.WorktreeDir != "" {
+			t.Fatalf("a cleaned up worktree: %+v ok=%v", got, ok)
+		}
 		if got, ok := manager.InspectRun("sub_bbbbbbbb"); !ok || got.Owner != "beta" || got.WorktreeDir != "" {
 			t.Fatalf("other owner: %+v ok=%v", got, ok)
 		}
@@ -65,6 +73,18 @@ func TestSubagentInspect(t *testing.T) {
 		want := SubagentRunSnapshot{ID: "sub_00000001", Owner: "alpha", Agent: "finder", Dir: dir, WorktreeDir: "/w/tree"}
 		if !ok || got != want {
 			t.Fatalf("got %+v ok=%v, want %+v", got, ok, want)
+		}
+		inside := base
+		inside.ID, inside.Worktree = "sub_00000004", &subagentWorktree{Path: "/w/tree", Workspace: "/w/tree/sub"}
+		writeManifest(inside)
+		cleaned := base
+		cleaned.ID, cleaned.Worktree = "sub_00000005", &subagentWorktree{Workspace: "/w/tree/sub", Branch: "b"}
+		writeManifest(cleaned)
+		if got, ok := LoadSubagentManifest(storage, "sub_00000004"); !ok || got.WorktreeDir != "/w/tree/sub" {
+			t.Fatalf("a worktree with a working folder: %+v ok=%v", got, ok)
+		}
+		if got, ok := LoadSubagentManifest(storage, "sub_00000005"); !ok || got.WorktreeDir != "" {
+			t.Fatalf("a cleaned up worktree: %+v ok=%v", got, ok)
 		}
 		if got, ok := LoadSubagentManifest(storage, "sub_00000002"); !ok || got.Dir != "" || got.WorktreeDir != "" {
 			t.Fatalf("plain manifest: %+v ok=%v", got, ok)

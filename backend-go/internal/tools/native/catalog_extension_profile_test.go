@@ -80,7 +80,7 @@ func TestExtensionProfileInfoManifestMatchesTheGoDefinition(t *testing.T) {
 	if definition.Description != profileInfoDescription {
 		t.Fatalf("manifest description differs from the Go one:\n%q\n%q", definition.Description, profileInfoDescription)
 	}
-	if summary := tools.LazySummary(definition.Description, schemaLazySummaryBytes(t)); summary != "Inspect one profile: yours in full, another as a summary." {
+	if summary := tools.LazySummary(definition.Description, schemaLazySummaryBytes(t)); summary != "Inspect a profile or sub-agent run: yours in full, others as a summary." {
 		t.Fatalf("lazy summary = %q", summary)
 	}
 	var minified bytes.Buffer
@@ -104,10 +104,11 @@ func TestBuildCatalogLoadsProfileInfoFromTheSampleManifest(t *testing.T) {
 	if len(inspector.requests) != 1 || inspector.requests[0].Address != "demo/dev/coder" || inspector.requests[0].Execution.SessionKey != testSessionKey {
 		t.Fatalf("inspections = %+v", inspector.requests)
 	}
-	// An argument the schema does not know is refused, named, and nothing is inspected.
+	// An argument the schema does not know is ignored and named under ignored, on a success.
+	inspector.inspection = ownProfileInspection()
 	out := functionCallOutput(t, executeNamedCall(t, catalog, "profile_info", `{"profile":"demo/dev/coder","action":"info"}`))
-	if !strings.HasPrefix(out, `{"error":"unknown_argument"`) || !strings.Contains(out, `"keys":["action"]`) || len(inspector.requests) != 1 {
-		t.Fatalf("a call with an unknown argument = %s", out)
+	if !strings.Contains(out, `"ignored":["action"]`) || !strings.Contains(out, "cwd: \"/work\"\n") || len(inspector.requests) != 2 || inspector.requests[1].Address != "demo/dev/coder" {
+		t.Fatalf("a call with an unknown argument = %s (%d inspections)", out, len(inspector.requests))
 	}
 }
 
@@ -137,7 +138,7 @@ func TestLazyProfileInfoRunsThroughLoadTool(t *testing.T) {
 	if !found || !row.Lazy || row.ID != extensionProfileInfoToolID {
 		t.Fatalf("route row = %+v (found %v)", row, found)
 	}
-	if listing := executeNamedCall(t, catalog, "load_tool", `{}`); !strings.Contains(listing, "profile_info — Inspect one profile: yours in full, another as a summary.") {
+	if listing := executeNamedCall(t, catalog, "load_tool", `{}`); !strings.Contains(listing, "profile_info — Inspect a profile or sub-agent run: yours in full, others as a summary.") {
 		t.Fatalf("load_tool does not list profile_info:\n%s", listing)
 	}
 	if direct := executeNamedCall(t, catalog, "profile_info", profileInfoSummaryCall); !strings.Contains(direct, "lazy_tool_not_loaded") {
@@ -163,8 +164,9 @@ func TestProfileInfoIsKeptInPlanMode(t *testing.T) {
 }
 
 // Through load_tool, a key the load_tool call itself had stripped is the outer call's, not
-// profile_info's: the inner call runs. An unknown key of the inner arguments is refused before
-// anything is inspected, and so is a wrong type.
+// profile_info's: the inner call runs and does not name it. An unknown key of the inner arguments
+// is ignored and named by the inner call, and a wrong type is refused before anything is
+// inspected.
 func TestLazyProfileInfoTellsOuterFromInnerUnknownKeys(t *testing.T) {
 	config := extensionProfileConfig(t, []string{"profile_info"})
 	catalog, _, inspector := buildExtensionProfileCatalogWith(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
@@ -172,30 +174,35 @@ func TestLazyProfileInfoTellsOuterFromInnerUnknownKeys(t *testing.T) {
 	if outer != profileInfoSummaryOutput || len(inspector.requests) != 1 {
 		t.Fatalf("an outer unknown key = %s (%d inspections)", outer, len(inspector.requests))
 	}
-	for arguments, code := range map[string]string{
-		`{"path":"demo/dev/coder"}`:                  "unknown_argument",
-		`{"profile":"demo/dev/coder","section":"x"}`: "unknown_argument",
-		`{"profile":5}`:                              "validation_failed",
-		`{"profile":null}`:                           "validation_failed",
+	inspector.inspection = ownProfileInspection()
+	for arguments, ignored := range map[string]string{
+		`{"path":"demo/dev/coder"}`:                  `"ignored":["path"]`,
+		`{"profile":"demo/dev/coder","section":"x"}`: `"ignored":["section"]`,
 	} {
 		out := functionCallOutput(t, executeThroughLoadTool(t, catalog, "profile_info", arguments))
-		if !strings.Contains(out, `"error":"`+code+`"`) {
-			t.Errorf("%s through load_tool = %s, want %s", arguments, out, code)
+		if !strings.Contains(out, ignored) || !strings.Contains(out, "cwd: ") {
+			t.Errorf("%s through load_tool = %s, want %s", arguments, out, ignored)
 		}
 	}
+	inspections := len(inspector.requests)
+	for _, arguments := range []string{`{"profile":5}`, `{"profile":null}`, `{"subagent":5}`} {
+		out := functionCallOutput(t, executeThroughLoadTool(t, catalog, "profile_info", arguments))
+		if !strings.Contains(out, `"error":"validation_failed"`) {
+			t.Errorf("%s through load_tool = %s, want validation_failed", arguments, out)
+		}
+	}
+	if len(inspector.requests) != inspections {
+		t.Fatalf("a refused nested call was inspected: %+v", inspector.requests)
+	}
 	both := functionCallOutput(t, executeNamedCall(t, catalog, "load_tool", `{"run":"profile_info","arguments":{"cursor":"c"},"bogus":1}`))
-	if !strings.Contains(both, `"keys":["cursor"]`) {
+	if !strings.Contains(both, `"ignored":["cursor"]`) || strings.Contains(both, "bogus") {
 		t.Fatalf("outer and inner unknown keys = %s", both)
 	}
 	// A batch item is the same target call: the batch call's own key is not the item's, the
-	// item's is refused.
+	// item's is named by the item.
 	batch := functionCallOutput(t, executeNamedCall(t, catalog, "load_tool", `{"items":[{"run":"profile_info","arguments":`+profileInfoSummaryCall+`},{"run":"profile_info","arguments":{"cursor":"c"}}],"bogus":1}`))
-	if !strings.Contains(batch, "current input tokens: 7") || !strings.Contains(batch, `unknown_argument`) || !strings.Contains(batch, `cursor`) || strings.Contains(batch, `bogus`) || len(inspector.requests) != 2 {
-		t.Fatalf("a batch = %s (%d inspections)", batch, len(inspector.requests))
-	}
-	inspector.requests = inspector.requests[:1]
-	if len(inspector.requests) != 1 {
-		t.Fatalf("a refused nested call was inspected: %+v", inspector.requests)
+	if !strings.Contains(batch, "cwd: ") || !strings.Contains(batch, `cursor`) || strings.Contains(batch, `bogus`) {
+		t.Fatalf("a batch = %s", batch)
 	}
 }
 

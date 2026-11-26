@@ -30,6 +30,18 @@ type fakeProfileInspector struct {
 	judge      func(ProfileInspectionRequest)
 	checks     []tools.ExecutionContext
 	callerErr  error
+	// subagentRequests are the sub-agent inspections asked for; subagent answers them, with
+	// subagentErr.
+	subagentRequests []SubagentInspectionRequest
+	subagent         SubagentInspection
+	subagentErr      error
+}
+
+func (f *fakeProfileInspector) InspectSubagent(_ context.Context, request SubagentInspectionRequest) (SubagentInspection, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.subagentRequests = append(f.subagentRequests, request)
+	return f.subagent, f.subagentErr
 }
 
 func (f *fakeProfileInspector) CheckProfileCaller(_ context.Context, execution tools.ExecutionContext) error {
@@ -74,6 +86,7 @@ func newProfileInfoTestTool(t *testing.T, settings sessionfs.ExtensionProfileInf
 func ownProfileInspection() ProfileInspection {
 	input, output, zero := int64(1200), int64(30), int64(0)
 	return ProfileInspection{Workspace: "main", Session: "demo", Profile: "dev/coder", Detail: &ProfileDetail{
+		CWD:            "/work",
 		StateDir:       "/state/demo/dev/coder",
 		Messages:       "/state/demo/dev/coder/messages.jsonl",
 		MessagesBackup: "/state/demo/dev/coder/messages.backup.jsonl",
@@ -83,6 +96,22 @@ func ownProfileInspection() ProfileInspection {
 		ConfigRevision: `"rev-1"`,
 		Config:         json.RawMessage("{\n  \"description\": \"Codes\",\n  \"limit\": 1.50\n}\n"),
 		Documents:      &ProfileFileRevisions{Revisions: map[string]string{"notes.md": `"doc-1"`}},
+	}}
+}
+
+// ownSubagentInspection is a sub-agent run the caller may see in full.
+func ownSubagentInspection() SubagentInspection {
+	input, output := int64(900), int64(20)
+	return SubagentInspection{Workspace: "main", Session: "demo", Profile: "dev/coder", ID: "sub_0123abcd", Detail: &SubagentDetail{
+		CWD:           "/work",
+		CallerProfile: "dev/coder",
+		StateDir:      "/state/demo/dev/coder/tools/.subagents/call-1a2b3c4d",
+		Messages:      "/state/demo/dev/coder/tools/.subagents/call-1a2b3c4d/messages.jsonl",
+		ConfigPath:    "/work/.jad/subagents/reader/agent.json",
+		CurrentUsage:  &webui.TokenUsage{InputTokens: &input},
+		TotalUsage:    &webui.TokenUsage{InputTokens: &input, OutputTokens: &output},
+		ConfigKind:    "json",
+		Config:        []byte("{\n  \"description\": \"Reads\"\n}\n"),
 	}}
 }
 
@@ -115,50 +144,101 @@ func TestProfileInfoPassesTheAddressAndTheCallersAuthority(t *testing.T) {
 	}
 }
 
-// A call with another argument, a profile that is not text or a sub-agent caller is refused
-// before anything is inspected, on the catalog route and on a direct call.
+// A profile or a sub-agent that is not text is refused before anything is inspected, on the
+// catalog route and on a direct call.
 func TestProfileInfoRefusesBeforeInspecting(t *testing.T) {
 	inspector := &fakeProfileInspector{inspection: ownProfileInspection()}
 	tool := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
 	for arguments, code := range map[string]string{
-		`{"profile":5}`:                        "validation_failed",
-		`{"profile":null}`:                     "validation_failed",
-		`{"profile":["dev/coder"]}`:            "validation_failed",
-		`{"path":"dev/coder"}`:                 "unknown_argument",
-		`{"section":"config"}`:                 "unknown_argument",
-		`{"cursor":"abc"}`:                     "unknown_argument",
-		`{"filters":["dev"],"limit":2}`:        "unknown_argument",
-		`{"profile":"dev/coder","action":"x"}`: "unknown_argument",
+		`{"profile":5}`:                 "validation_failed",
+		`{"profile":null}`:              "validation_failed",
+		`{"profile":["dev/coder"]}`:     "validation_failed",
+		`{"subagent":5}`:                "validation_failed",
+		`{"subagent":null}`:             "validation_failed",
+		`{"subagent":["sub_0123abcd"]}`: "validation_failed",
 	} {
 		v2, meta := profileV2(t, tool, arguments, tools.ExecutionContext{})
-		head := requireProfileError(t, arguments, v2, meta, code)
-		if code == "unknown_argument" {
-			keys, _ := head["keys"].([]any)
-			if len(keys) == 0 || keys[0] == "profile" || !strings.Contains(v2, "takes only profile") {
-				t.Fatalf("%s: %s", arguments, v2)
-			}
-		}
+		requireProfileError(t, arguments, v2, meta, code)
 	}
-	if v2, meta := profileV2(t, tool, `{"filters":["dev"],"limit":2}`, tools.ExecutionContext{}); meta.OK || !strings.Contains(v2, `"keys":["filters","limit"]`) {
-		t.Fatalf("keys = %s", v2)
-	}
-	for _, direct := range []map[string]any{{"profile": 5}, {"profile": nil}, {"path": "dev/coder"}, {"profile": "", "section": "config"}} {
+	for _, direct := range []map[string]any{{"profile": 5}, {"profile": nil}, {"subagent": 5}, {"subagent": nil}, {"profile": "", "subagent": []any{"x"}}} {
 		res, err := tool.ExecuteResult(context.Background(), direct, tools.ExecutionContext{SessionKey: listCaller})
-		if err != nil || res.Meta.OK || (res.Error != "invalid_input" && res.Error != "unknown_argument") {
+		if err != nil || res.Meta.OK || res.Error != "invalid_input" {
 			t.Fatalf("direct %v: %+v, %v", direct, res, err)
 		}
 	}
-	{
-		child := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
-		for _, arguments := range []string{`{}`, `{"profile":"dev/coder"}`, `{"profile":"other/dev/reviewer"}`, `{"profile":"remote:peer/main/dev/coder"}`} {
-			for _, depth := range []int{1, -1} {
-				v2, meta := profileV2(t, child, arguments, tools.ExecutionContext{AgentDepth: depth})
-				requireProfileError(t, "child "+arguments, v2, meta, "profile_children_denied")
-			}
+	if inspector.calls() != 0 || len(inspector.subagentRequests) != 0 || len(inspector.callerChecks()) != 0 {
+		t.Fatalf("a refused call was inspected %d+%d times, its caller checked %d", inspector.calls(), len(inspector.subagentRequests), len(inspector.callerChecks()))
+	}
+}
+
+// A key profile_info does not take is ignored, not refused: a direct call names it under ignored
+// on its successful result and the catalog names the keys it stripped.
+func TestProfileInfoIgnoresUnknownKeys(t *testing.T) {
+	inspector := &fakeProfileInspector{inspection: ownProfileInspection()}
+	tool := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
+	for arguments, ignored := range map[string]string{
+		`{"path":"dev/coder"}`:                  `"ignored":["path"]`,
+		`{"filters":["dev"],"limit":2}`:         `"ignored":["filters","limit"]`,
+		`{"profile":"","action":"x"}`:           `"ignored":["action"]`,
+		`{"profile":"dev/coder","section":"x"}`: `"ignored":["section"]`,
+	} {
+		v2, meta := profileV2(t, tool, arguments, tools.ExecutionContext{SessionKey: listCaller})
+		if !meta.OK || !strings.Contains(v2, ignored) {
+			t.Fatalf("%s: %s", arguments, v2)
 		}
 	}
-	if inspector.calls() != 0 || len(inspector.callerChecks()) != 0 {
-		t.Fatalf("a refused call was inspected %d times, its caller checked %d", inspector.calls(), len(inspector.callerChecks()))
+	direct, err := tool.ExecuteResult(context.Background(), map[string]any{"profile": "", "section": "config", "cursor": "x"}, tools.ExecutionContext{SessionKey: listCaller})
+	if err != nil || !direct.Meta.OK || len(direct.Head) != 1 || direct.Head[0].Key != "ignored" || !slices.Equal(direct.Head[0].Value.([]string), []string{"cursor", "section"}) {
+		t.Fatalf("direct = %+v, %v", direct, err)
+	}
+	if plain, err := tool.ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{SessionKey: listCaller}); err != nil || tools.HasHeadKey(plain.Head, "ignored") {
+		t.Fatalf("a call with no extra key names ignored: %+v, %v", plain, err)
+	}
+}
+
+// A call is about a sub-agent run when subagent is given or when a sub-agent run names no
+// profile; every other call is about a profile, a sub-agent caller's included.
+func TestProfileInfoRoutesProfilesAndSubagents(t *testing.T) {
+	cases := []struct {
+		name      string
+		arguments map[string]any
+		depth     int
+		subagent  bool
+		profile   string
+		run       string
+	}{
+		{"a profile run", map[string]any{}, 0, false, "", ""},
+		{"a profile run with a profile", map[string]any{"profile": "dev/coder"}, 0, false, "dev/coder", ""},
+		{"a profile run with a run", map[string]any{"subagent": " sub_0123abcd "}, 0, true, "", "sub_0123abcd"},
+		{"a profile run with both", map[string]any{"profile": "other/dev/reviewer", "subagent": "sub_0123abcd"}, 0, true, "other/dev/reviewer", "sub_0123abcd"},
+		{"a sub-agent run", map[string]any{}, 1, true, "", ""},
+		{"a sub-agent run, blank run", map[string]any{"subagent": "  "}, 2, true, "", ""},
+		{"a sub-agent run with a profile", map[string]any{"profile": "dev/coder"}, 1, false, "dev/coder", ""},
+		{"a sub-agent run with a run", map[string]any{"subagent": "sub_0123abcd"}, 1, true, "", "sub_0123abcd"},
+		{"a sub-agent run with both", map[string]any{"profile": "dev/coder", "subagent": "sub_0123abcd"}, 2, true, "dev/coder", "sub_0123abcd"},
+	}
+	for _, c := range cases {
+		inspector := &fakeProfileInspector{inspection: ownProfileInspection(), subagent: ownSubagentInspection()}
+		tool := newProfileInfoTestTool(t, profileInfoTestSettings(), inspector)
+		res, err := tool.ExecuteResult(context.Background(), c.arguments, tools.ExecutionContext{SessionKey: listCaller, AgentDepth: c.depth, ProcessOwner: "sub_ffffffff"})
+		if err != nil || !res.Meta.OK {
+			t.Fatalf("%s: %+v, %v", c.name, res, err)
+		}
+		switch {
+		case c.subagent && (len(inspector.subagentRequests) != 1 || inspector.calls() != 0):
+			t.Fatalf("%s: inspections %d profile, %d sub-agent", c.name, inspector.calls(), len(inspector.subagentRequests))
+		case !c.subagent && (inspector.calls() != 1 || len(inspector.subagentRequests) != 0):
+			t.Fatalf("%s: inspections %d profile, %d sub-agent", c.name, inspector.calls(), len(inspector.subagentRequests))
+		case c.subagent:
+			request := inspector.subagentRequests[0]
+			if request.Profile != c.profile || request.Subagent != c.run || request.Execution.SessionKey != listCaller || request.Execution.ProcessOwner != "sub_ffffffff" || request.TranscriptDenied == nil {
+				t.Fatalf("%s: request = %+v", c.name, request)
+			}
+		default:
+			if request := inspector.requests[0]; request.Address != c.profile || request.Execution.AgentDepth != c.depth {
+				t.Fatalf("%s: request = %+v", c.name, request)
+			}
+		}
 	}
 }
 
@@ -172,8 +252,8 @@ func TestProfileInfoAnswersEachInspectionFailure(t *testing.T) {
 	}{
 		{&ProfileInspectionError{Class: ProfileInspectionInvalidAddress}, "invalid_profile_ref", tools.StatusInvalidInput},
 		{&ProfileInspectionError{Class: ProfileInspectionNoCaller}, "profile_caller_unknown", tools.StatusForbidden},
-		{&ProfileInspectionError{Class: ProfileInspectionChildDenied}, "profile_children_denied", tools.StatusForbidden},
 		{&ProfileInspectionError{Class: ProfileInspectionUnknown}, "unknown_profile", tools.StatusNotFound},
+		{&ProfileInspectionError{Class: ProfileInspectionUnknownSubagent}, "unknown_subagent", tools.StatusNotFound},
 		{&ProfileInspectionError{Class: ProfileInspectionTranscriptDenied}, "profile_denied", tools.StatusForbidden},
 		{&ProfileInspectionError{Class: ProfileInspectionPathsHidden}, "profile_paths_hidden", tools.StatusForbidden},
 		{&ProfileInspectionError{Class: ProfileInspectionUnavailable, Reason: secret}, "profile_unavailable", tools.StatusError},

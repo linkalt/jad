@@ -126,8 +126,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "8dbbf35d178c57af96d7032d5b9fe335c947e4a7993a19bc70b772b8991b6604"
-		wantRouteHash    = "fa08c7a1c29f976f67ba94427d258188136f8837be53a6beb4217766a22e6c8f"
+		wantResponseHash = "50ae93cfdb2c6412c30a88a75487267d6bf1afef07977b0aa27369b91d18c3cb"
+		wantRouteHash    = "2bfe76199bbab64d795a8be80cb8951b667274d4f23277328f31e141cf52b423"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -153,8 +153,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "1d77500c4f4386b9b8b1c73f72a5d164119afd8f6860ec016b4dc86d20666b72"
-		wantRouteHash    = "df1a3acd5012f71ac689e7b495654766f50df4988f8e4385baff7ec9671bb298"
+		wantResponseHash = "d0e4d5c5074473eed4c1eaacd7a79aaa4c9b890442cfa36cad01f09718b112d3"
+		wantRouteHash    = "934849f5164c9d57db932d7c4fffc0985a30910404bf3cf0d6c919d7eb74fd21"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -196,7 +196,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 		"load_tool":       {"name describes up to 7 tools it matches", "items runs up to 7 of them in one call", "Describe up to 7 tools whose name", "Up to 7 lazy tool calls"},
 		"turn_summary":    {"Defaults to 2 turns (max 9).", "(default 2, max 9)."},
 		"web_search":      {"(at most 9)."},
-		"profile_info":    {"one larger than 4096 bytes fails"},
+		"profile_info":    {"Over 4096 bytes: too_large"},
 		"request_draft":   {"after 1234 ms."},
 		"exec":            {"(default lang python, timeout 5000 ms).", "Defaults to python.", "(timeout 5000 ms). If still running"},
 		"subagent":        {"(at most 61000 ms); 0 returns"},

@@ -92,6 +92,7 @@ func TestInspectProfileShowsTheCallersOwnDetail(t *testing.T) {
 	before := profileFilesTree(t, config)
 
 	want := native.ProfileInspection{Workspace: "a", Session: "s1", Profile: "dev/base", Detail: &native.ProfileDetail{
+		CWD:            config.WorkingDir,
 		StateDir:       config.ProfileStateDir,
 		Messages:       config.MessagesPath,
 		MessagesBackup: filepath.Join(config.ProfileStateDir, "messages.backup.jsonl"),
@@ -202,7 +203,7 @@ func TestInspectProfileRestrictsAnotherProfile(t *testing.T) {
 	}
 }
 
-// Nothing of a target is read before every gate passed: no transcript rules, a child, a caller
+// Nothing of a target is read before every gate passed: no transcript rules, a caller
 // that is no caller, a refused target, a denied transcript and hidden paths fail with their class
 // and no usage read; a transcript denied is judged on the loaded path.
 func TestInspectProfileReadsNothingBeforeItsGates(t *testing.T) {
@@ -218,13 +219,6 @@ func TestInspectProfileReadsNothingBeforeItsGates(t *testing.T) {
 
 	if _, err := m.InspectProfile(ctx, native.ProfileInspectionRequest{Execution: tools.ExecutionContext{SessionKey: ownerA}}); !hasClass(err, native.ProfileInspectionUnavailable) {
 		t.Errorf("no transcript rules: %v", err)
-	}
-	for _, address := range []string{"", "local:b/s1/dev/base"} {
-		guard := &inspectionGuard{}
-		child := native.ProfileInspectionRequest{Execution: tools.ExecutionContext{SessionKey: ownerA, AgentDepth: 1}, Address: address, TranscriptDenied: guard.denied}
-		if _, err := m.InspectProfile(ctx, child); !hasClass(err, native.ProfileInspectionChildDenied) || len(guard.judged) != 0 {
-			t.Errorf("a child, %q: %v (judged %v)", address, err, guard.judged)
-		}
 	}
 	guard := &inspectionGuard{}
 	if _, err := inspect(m, remoteTranscriptCaller, "local:b/s1/dev/base", guard); !hasClass(err, native.ProfileInspectionNoCaller) || len(guard.judged) != 0 {

@@ -7,7 +7,8 @@ import (
 
 // SubagentRunSnapshot is the read-only identity of one sub-agent run: what profile_info
 // reports about it. Dir is the run's transcript folder (empty until it exists) and WorktreeDir
-// the folder of its isolated git worktree while that exists (empty for any other run).
+// the working folder of its isolated git worktree, which is the run's cwd, while the worktree
+// exists (empty for any other run and once the worktree is cleaned up).
 type SubagentRunSnapshot struct {
 	ID          string
 	Owner       string
@@ -30,10 +31,21 @@ func (m *SubagentManager) InspectRun(id string) (SubagentRunSnapshot, bool) {
 	run.mu.Lock()
 	defer run.mu.Unlock()
 	snapshot := SubagentRunSnapshot{ID: run.id, Owner: run.owner, Agent: run.agent, Dir: run.dir}
-	if run.worktree != nil {
-		snapshot.WorktreeDir = run.worktree.Path
-	}
+	snapshot.WorktreeDir = worktreeWorkingDir(run.worktree)
 	return snapshot, true
+}
+
+// worktreeWorkingDir is the folder a run of this worktree works in (its Workspace, the session's
+// working folder inside the tree, else the tree itself), or "" when the tree is gone (Path is
+// cleared once it is cleaned up).
+func worktreeWorkingDir(tree *subagentWorktree) string {
+	switch {
+	case tree == nil || tree.Path == "":
+		return ""
+	case tree.Workspace != "":
+		return tree.Workspace
+	}
+	return tree.Path
 }
 
 // LoadSubagentManifest reads the manifest of one run from <storageDir>/.runs/<id>.json,
@@ -51,9 +63,5 @@ func LoadSubagentManifest(storageDir, id string) (SubagentRunSnapshot, bool) {
 	if err != nil {
 		return SubagentRunSnapshot{}, false
 	}
-	snapshot := SubagentRunSnapshot{ID: manifest.ID, Owner: manifest.Owner, Agent: manifest.Agent, Dir: manifest.Dir}
-	if manifest.Worktree != nil {
-		snapshot.WorktreeDir = manifest.Worktree.Path
-	}
-	return snapshot, true
+	return SubagentRunSnapshot{ID: manifest.ID, Owner: manifest.Owner, Agent: manifest.Agent, Dir: manifest.Dir, WorktreeDir: worktreeWorkingDir(manifest.Worktree)}, true
 }

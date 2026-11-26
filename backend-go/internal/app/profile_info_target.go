@@ -48,7 +48,7 @@ func (m profileMessenger) profileInfoTarget(ownerKey, address string) (profileIn
 // profileInfoCaller is the local caller ownerKey names, or errProfileInfoNoCaller: the caller's
 // resolved session, the caller as an address sees it and its own profile as a ref. Its session
 // must exist and its profile be exactly a <category>/<name>; nothing of any target is looked up.
-// Whether the run is a top-level one is the execution's, judged by the callers of this.
+// The run may be a sub-agent's: its session key is its starter's.
 func (m profileMessenger) profileInfoCaller(ownerKey string) (sessionfs.Location, sessionfs.MessageCaller, sessionfs.MessageRef, error) {
 	callerSession, callerProfile, found := strings.Cut(ownerKey, "\x00")
 	if !found || ownerKey == remoteTranscriptCaller || callerSession == "" || callerProfile == "" {

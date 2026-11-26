@@ -8,18 +8,20 @@ import (
 	"jad/backend-go/internal/webui"
 )
 
-// ProfileInspector is the port profile_info inspects one local profile through. The resolver
-// implements it. The caller is the execution's own (its SessionKey and AgentDepth), never an
-// input; a child is refused before anything of a target is looked up.
+// ProfileInspector is the port profile_info inspects one local profile, or one sub-agent run of
+// one, through. The resolver implements it. The caller is the execution's own (its SessionKey,
+// AgentDepth and ProcessOwner), never an input; the caller is established before anything of a
+// target is looked up.
 type ProfileInspector interface {
 	InspectProfile(ctx context.Context, request ProfileInspectionRequest) (ProfileInspection, error)
+	InspectSubagent(ctx context.Context, request SubagentInspectionRequest) (SubagentInspection, error)
 }
 
 // ProfileCallerChecker is the port profile_info admits the caller of a remote read through,
 // before any remote binding is consulted or request made. The resolver implements it, by the same
-// rule InspectProfile establishes the caller with: the execution's top-level run of a local
-// profile of an existing session. It answers nil or a *ProfileInspectionError of the class
-// ProfileInspectionChildDenied or ProfileInspectionNoCaller, and looks up nothing of a target.
+// rule InspectProfile establishes the caller with: the execution's run of a local profile of an
+// existing session. It answers nil or a *ProfileInspectionError of the class
+// ProfileInspectionNoCaller, and looks up nothing of a target.
 type ProfileCallerChecker interface {
 	CheckProfileCaller(ctx context.Context, execution tools.ExecutionContext) error
 }
@@ -36,6 +38,56 @@ type ProfileInspectionRequest struct {
 	TranscriptDenied func(path string) bool
 }
 
+// SubagentInspectionRequest is one sub-agent inspection. Execution is the calling run's, the
+// authority of the call. Profile is the trimmed local profile address whose sub-agent storage is
+// read; empty names the caller's own profile, or, for a sub-agent calling for itself, the profile
+// its run lives on. Subagent is the trimmed run id; empty for a sub-agent caller names itself.
+// TranscriptDenied and HidePaths are those of ProfileInspectionRequest.
+type SubagentInspectionRequest struct {
+	Execution        tools.ExecutionContext
+	Profile          string
+	Subagent         string
+	HidePaths        bool
+	TranscriptDenied func(path string) bool
+}
+
+// SubagentInspection is an inspected sub-agent run: the target profile's workspace ID, bare
+// session ID and <category>/<name>, and the run's id. Detail is set for a run the caller may see
+// in full (its own, one of its own profile, one it started). Another profile's run is
+// restricted to ContextTokens, the input tokens of its last completed response (nil when none
+// is known).
+type SubagentInspection struct {
+	Workspace     string
+	Session       string
+	Profile       string
+	ID            string
+	Detail        *SubagentDetail
+	ContextTokens *int64
+}
+
+// SubagentDetail is what the caller sees of a sub-agent run in full. CWD is the run's working
+// directory; CallerProfile is the profile that started it, written as the target session sees it
+// (<category>/<name>, <session>/<category>/<name> or <workspace>/<session>/<category>/<name>).
+// StateDir is the run's own folder and Messages its transcript, empty until the folder exists;
+// MessagesBackup is empty (a run has no backup file); ConfigPath is the file that defines the
+// agent, empty when the agent is no longer configured. CurrentUsage and TotalUsage are the
+// transcript's, nil when unknown; HistoryPartial marks totals that leave out history. Config is
+// that file's definition (an agent.json or the inline entry as json, a prompt.md as markdown) and
+// ConfigKind its kind ("json", "markdown" or "text"); both are empty when it cannot be read.
+type SubagentDetail struct {
+	CWD            string
+	CallerProfile  string
+	StateDir       string
+	Messages       string
+	MessagesBackup string
+	ConfigPath     string
+	CurrentUsage   *webui.TokenUsage
+	TotalUsage     *webui.TokenUsage
+	HistoryPartial bool
+	ConfigKind     string
+	Config         []byte
+}
+
 // ProfileInspection is an inspected profile: its workspace ID, bare session ID and
 // <category>/<name>. Detail is set for the caller's own profile only. Another profile is
 // restricted to the summary its access already admits: ContextTokens, the input tokens of its last
@@ -49,13 +101,15 @@ type ProfileInspection struct {
 }
 
 // ProfileDetail is what the caller's own profile shows of itself. The paths are the loaded ones,
-// absolute; a file need not exist (MessagesBackup is empty when none is configured).
+// absolute; a file need not exist (MessagesBackup is empty when none is configured). CWD is the
+// profile's working directory.
 // CurrentUsage is the latest completed response's usage and TotalUsage the transcript's
 // accumulated usage, each nil when none of its counts is known; HistoryPartial marks totals that
 // leave out history. Config is the stored profile file's bytes and ConfigRevision their CAS
 // revision (sessionfs.CatalogETag). Documents, Models and Toolsets are the own files' revisions,
 // nil without an own folder.
 type ProfileDetail struct {
+	CWD            string
 	StateDir       string
 	Messages       string
 	MessagesBackup string
@@ -83,8 +137,8 @@ type ProfileFileRevisions struct {
 const (
 	ProfileInspectionInvalidAddress   = "invalid_address"
 	ProfileInspectionNoCaller         = "no_caller"
-	ProfileInspectionChildDenied      = "child_denied"
 	ProfileInspectionUnknown          = "unknown"
+	ProfileInspectionUnknownSubagent  = "unknown_subagent"
 	ProfileInspectionTranscriptDenied = "transcript_denied"
 	ProfileInspectionPathsHidden      = "paths_hidden"
 	ProfileInspectionUnavailable      = "unavailable"

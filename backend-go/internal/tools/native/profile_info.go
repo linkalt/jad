@@ -15,22 +15,28 @@ import (
 
 // profileInfoDescription is the description of extension.profile_info; the sample manifest carries
 // the same text. Its first line is the lazy summary.
-const profileInfoDescription = "Inspect one profile: yours in full, another as a summary.\n" +
-	"profile: omit for yours; <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>. No other argument; top-level runs only.\n" +
-	"Yours: labeled lines (paths, usage, config revision, file revisions: profile_edit if_match), then your profile file as a json block. Another: profile_detail_unavailable with its input tokens.\n" +
-	"Results: one larger than {{response_max_bytes}} bytes fails with too_large, never cut."
+const profileInfoDescription = "Inspect a profile or sub-agent run: yours in full, others as a summary.\n" +
+	"profile: omit for yours; <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>.\n" +
+	"subagent: run id (sub_...) on it. Omit: you in a sub-agent run, else none.\n" +
+	"Yours: lines (cwd, paths, usage, config revision, file revisions: profile_edit if_match), config block. Run: cwd, id, paths, usage, agent config. Others: profile_detail_unavailable.\n" +
+	"Over {{response_max_bytes}} bytes: too_large, never cut."
 
-// profileInfoInputSchema is the input of extension.profile_info: one optional profile address.
+// profileInfoInputSchema is the input of extension.profile_info: an optional profile address and
+// an optional sub-agent run id.
 var profileInfoInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
-    "profile":{"type":"string","description":"Omit or blank: your own profile. Otherwise a profile address in a form the description lists."}
+    "profile":{"type":"string","description":"Omit or blank: your own profile. Otherwise a profile address in a form the description lists."},
+    "subagent":{"type":"string","description":"Omit or blank: yourself in a sub-agent run, else no sub-agent. Otherwise the id of a sub-agent run."}
   },
   "additionalProperties":false
 }`)
 
-// profileInfoArgument is the one argument profile_info takes.
-const profileInfoArgument = "profile"
+// The arguments profile_info takes.
+const (
+	profileInfoArgument         = "profile"
+	profileInfoSubagentArgument = "subagent"
+)
 
 // profileInfoTool is extension.profile_info: the read-only inspection of one profile. A local
 // profile is inspected through the inspector port, a remote one is the peer's summary.
@@ -43,19 +49,21 @@ type profileInfoTool struct {
 	remotes remoteSettings
 }
 
-// normalizeProfileInfoArguments trims a profile given as text; any other type is left for the
-// schema to refuse.
+// normalizeProfileInfoArguments trims a profile and a sub-agent given as text; any other type is
+// left for the schema to refuse.
 func normalizeProfileInfoArguments(arguments map[string]any) map[string]any {
 	normalized := tools.CloneArguments(arguments)
-	if text, ok := normalized[profileInfoArgument].(string); ok {
-		normalized[profileInfoArgument] = strings.TrimSpace(text)
+	for _, key := range []string{profileInfoArgument, profileInfoSubagentArgument} {
+		if text, ok := normalized[key].(string); ok {
+			normalized[key] = strings.TrimSpace(text)
+		}
 	}
 	return normalized
 }
 
-// profileInfoIgnoredArguments names no key: a call has no argument without effect. Returning nil
+// profileInfoIgnoredArguments names no key: no declared argument is without effect. Returning nil
 // also drops the keys a load_tool call around this one had stripped, so the call's IgnoredKeys are
-// exactly its own stripped keys, which the tool refuses.
+// exactly its own stripped keys.
 func profileInfoIgnoredArguments(map[string]any) []string { return nil }
 
 // NewProfileInfoTool constructs extension.profile_info. inspector and callers may be nil: a local
@@ -100,58 +108,60 @@ func (t *profileInfoTool) failQuiet(status tools.Status, code, summary string, i
 	return res
 }
 
-// execute checks the call before anything is looked up: no argument besides profile (the
-// catalog's stripped keys and, for a direct call, any other key), profile text or absent, and a
-// top-level caller. Then a remote: address is read on its peer and any other is inspected locally.
+// execute checks the call before anything is looked up: profile and subagent are text or absent.
+// A call is about a sub-agent run when subagent is given, or when a sub-agent run names no profile
+// (itself); any other is about a profile. A remote: profile is read on its peer, any other is
+// inspected locally. A key the call does not take is ignored and named on a successful result.
 func (t *profileInfoTool) execute(ctx context.Context, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
-	if unknown := profileInfoUnknownArguments(arguments, execution); len(unknown) > 0 {
-		return t.unknownArguments(unknown)
-	}
-	address := ""
-	if raw, given := arguments[profileInfoArgument]; given {
-		text, ok := raw.(string)
-		if !ok {
-			return t.fail(tools.StatusInvalidInput, "invalid_input", "profile must be a string: omit it for your own profile")
+	text := map[string]string{}
+	for _, key := range []string{profileInfoArgument, profileInfoSubagentArgument} {
+		raw, given := arguments[key]
+		if !given {
+			continue
 		}
-		address = strings.TrimSpace(text)
+		value, ok := raw.(string)
+		if !ok {
+			return t.fail(tools.StatusInvalidInput, "invalid_input", key+" must be a string: omit it when it does not apply")
+		}
+		text[key] = strings.TrimSpace(value)
 	}
-	if execution.AgentDepth != 0 {
-		return t.childDenied()
+	address, subagent := text[profileInfoArgument], text[profileInfoSubagentArgument]
+	var result tools.Result
+	switch {
+	case subagent == "" && (address != "" || execution.AgentDepth <= 0):
+		if strings.HasPrefix(address, remote.Prefix) {
+			result = t.remoteSummary(ctx, execution, address, "")
+		} else {
+			result = t.local(ctx, execution, address)
+		}
+	case strings.HasPrefix(address, remote.Prefix):
+		result = t.remoteSummary(ctx, execution, address, subagent)
+	default:
+		result = t.localSubagent(ctx, execution, address, subagent)
 	}
-	if strings.HasPrefix(address, remote.Prefix) {
-		return t.remoteSummary(ctx, execution, address)
-	}
-	return t.local(ctx, execution, address)
+	return t.withIgnored(result, arguments, execution)
 }
 
-// profileInfoUnknownArguments are the call's keys other than profile: the keys the catalog
-// stripped from this call, then those a direct call carries, sorted.
-func profileInfoUnknownArguments(arguments map[string]any, execution tools.ExecutionContext) []string {
-	unknown := slices.Clone(execution.IgnoredKeys)
+// withIgnored names the keys a direct call carries that the tool does not take under ignored in
+// the head of a successful result, after the keys the catalog stripped (the catalog names those
+// itself when none is direct), as profile_transcript does.
+func (t *profileInfoTool) withIgnored(result tools.Result, arguments map[string]any, execution tools.ExecutionContext) tools.Result {
+	if result.Error != "" || tools.HasHeadKey(result.Head, "ignored") {
+		return result
+	}
 	var direct []string
 	for key := range arguments {
-		if key != profileInfoArgument && !slices.Contains(unknown, key) {
+		if key != profileInfoArgument && key != profileInfoSubagentArgument && !slices.Contains(execution.IgnoredKeys, key) {
 			direct = append(direct, key)
 		}
 	}
+	if len(direct) == 0 {
+		return result
+	}
 	slices.Sort(direct)
-	return append(unknown, direct...)
-}
-
-// unknownArguments refuses a call with arguments besides profile, saying how an older call is
-// written now.
-func (t *profileInfoTool) unknownArguments(keys []string) tools.Result {
-	res := t.fail(tools.StatusInvalidInput, "unknown_argument",
-		"profile_info takes only profile (omit it for your own). An old path is now profile; sections, listings, cursors, limits, filters and agent: are gone: your own profile's result already holds its file, config revision and file revisions",
-		tools.Information{Key: "keys", Value: strings.Join(keys, ", ")})
-	res.Head = []tools.Information{{Key: "keys", Value: keys}}
-	return res
-}
-
-// childDenied refuses a sub-agent: profile_info inspects for top-level runs only, whatever the
-// target.
-func (t *profileInfoTool) childDenied() tools.Result {
-	return t.fail(tools.StatusForbidden, "profile_children_denied", "A sub-agent may not use profile_info: it is for top-level runs")
+	ignored := append(slices.Clone(execution.IgnoredKeys), direct...)
+	result.Head = append(slices.Clone(result.Head), tools.Information{Key: "ignored", Value: ignored})
+	return result
 }
 
 // local inspects one local profile: the caller's own when address is empty. The inspection is
@@ -176,6 +186,30 @@ func (t *profileInfoTool) local(ctx context.Context, execution tools.ExecutionCo
 	return renderProfileInspection(inspection, t.settings.ResponseMaxBytes)
 }
 
+// localSubagent inspects one sub-agent run of a local profile: address names the profile (empty:
+// the caller's own, or the run's for a sub-agent calling for itself) and subagent the run (empty:
+// the calling run). The inspection is bound like a profile's; the result is rendered within
+// response_max_bytes.
+func (t *profileInfoTool) localSubagent(ctx context.Context, execution tools.ExecutionContext, address, subagent string) tools.Result {
+	if t.inspector == nil {
+		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
+	}
+	policy := t.settings.Policy
+	inspection, err := t.inspector.InspectSubagent(ctx, SubagentInspectionRequest{
+		Execution: execution,
+		Profile:   address,
+		Subagent:  subagent,
+		HidePaths: t.settings.HidePaths,
+		TranscriptDenied: func(path string) bool {
+			return logicalTranscriptDenied(policy, path, execution)
+		},
+	})
+	if err != nil {
+		return t.inspectionFailure(err)
+	}
+	return renderSubagentInspection(inspection, t.settings.ResponseMaxBytes)
+}
+
 // inspectionFailure is the answer for a failed inspection, by its class. No answer carries a
 // path, a loader diagnostic or anything of another profile.
 func (t *profileInfoTool) inspectionFailure(err error) tools.Result {
@@ -192,10 +226,10 @@ func (t *profileInfoTool) inspectionFailure(err error) tools.Result {
 		return t.fail(tools.StatusInvalidInput, "invalid_profile_ref", "profile is not a profile address: omit it for your own, or write "+sessionfs.MessageRefForms)
 	case ProfileInspectionNoCaller:
 		return t.fail(tools.StatusForbidden, "profile_caller_unknown", "The calling profile is not known here: profile_info needs a run of a profile of a session")
-	case ProfileInspectionChildDenied:
-		return t.childDenied()
 	case ProfileInspectionUnknown:
 		return t.fail(tools.StatusNotFound, "unknown_profile", "No profile you may reach has this address")
+	case ProfileInspectionUnknownSubagent:
+		return t.fail(tools.StatusNotFound, "unknown_subagent", "No sub-agent run you may reach has this id on that profile")
 	case ProfileInspectionTranscriptDenied:
 		return t.fail(tools.StatusForbidden, "profile_denied", "Your read path rules deny this profile's transcript")
 	case ProfileInspectionPathsHidden:

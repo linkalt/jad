@@ -15,7 +15,7 @@ func fullInspection() ProfileInspection {
 	return ProfileInspection{
 		Workspace: "main", Session: "s1", Profile: "dev/coder",
 		Detail: &ProfileDetail{
-			StateDir: "/w/state", Messages: "/w/state/messages.jsonl", MessagesBackup: "", ProfilePath: "/w/p/profile.json",
+			CWD: "/w/cwd", StateDir: "/w/state", Messages: "/w/state/messages.jsonl", MessagesBackup: "", ProfilePath: "/w/p/profile.json",
 			CurrentUsage:   &webui.TokenUsage{InputTokens: renderPtr(5), OutputTokens: renderPtr(0)},
 			TotalUsage:     &webui.TokenUsage{InputTokens: renderPtr(50), OutputTokens: renderPtr(7), CachedInputTokens: renderPtr(3), TotalTokens: renderPtr(57)},
 			ConfigRevision: `"abc"`,
@@ -37,6 +37,7 @@ func TestRenderProfileInfoFullExact(t *testing.T) {
 	want := `profile: "dev/coder"
 session: "s1"
 workspace: "main"
+cwd: "/w/cwd"
 state dir: "/w/state"
 messages.jsonl: "/w/state/messages.jsonl"
 messages.backup.jsonl: null

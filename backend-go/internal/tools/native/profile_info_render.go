@@ -31,6 +31,7 @@ func renderProfileInspection(inspection ProfileInspection, maxBytes int64) tools
 		profileInfoLine(&body, "profile", profileInfoQuote(inspection.Profile))
 		profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 		profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
+		profileInfoLine(&body, "cwd", profileInfoOptionalQuote(detail.CWD))
 		profileInfoLine(&body, "state dir", profileInfoOptionalQuote(detail.StateDir))
 		profileInfoLine(&body, "messages.jsonl", profileInfoOptionalQuote(detail.Messages))
 		profileInfoLine(&body, "messages.backup.jsonl", profileInfoOptionalQuote(detail.MessagesBackup))

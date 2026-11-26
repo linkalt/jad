@@ -16,8 +16,10 @@ import (
 // profile has no full detail here). The gates are the session's remotes (its remote_keys), the
 // shape of the address, the binding's profiles globs and the token's reach on the peer. No answer
 // carries the peer's error text, a binding file's path or a credential. The caller is admitted
-// first, as a local inspection's is, before the session's remotes are consulted.
-func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.ExecutionContext, address string) tools.Result {
+// first, as a local inspection's is, before the session's remotes are consulted. A sub-agent run
+// of a remote profile (subagent given) passes the same gates, then is refused as a restricted
+// result: the peer has no read of a run, so no request is made.
+func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.ExecutionContext, address, subagent string) tools.Result {
 	if t.callers == nil {
 		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
 	}
@@ -48,6 +50,9 @@ func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.Exe
 	}
 	if !entry.Allows(target.Scope()) {
 		return t.fail(tools.StatusForbidden, "remote_not_allowed", fmt.Sprintf("Profile %s is not among the profiles this session may reach on remote %s", target.Scope(), name))
+	}
+	if subagent != "" {
+		return renderRemoteSubagentDetailUnavailable(address, subagent, t.settings.ResponseMaxBytes)
 	}
 	client, err := t.remotes.directory.Client(name)
 	if err != nil {

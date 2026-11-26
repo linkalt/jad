@@ -167,22 +167,18 @@ func TestProfileInfoTargetShortensAnotherProfilesLoadError(t *testing.T) {
 	}
 }
 
-// CheckProfileCaller admits exactly the callers profileInfoTarget binds for: a top-level run of an
-// existing session's <category>/<name>. A child and every key that names no caller are refused by
+// CheckProfileCaller admits exactly the callers profileInfoTarget binds for: a run, a sub-agent's
+// too, of an existing session's <category>/<name>. Every key that names no caller is refused by
 // class, with nothing of a target looked up.
-func TestCheckProfileCallerAdmitsOnlyALocalTopLevelCaller(t *testing.T) {
+func TestCheckProfileCallerAdmitsOnlyALocalCaller(t *testing.T) {
 	w := startMessageWorkspaces(t, messageWorkspaceOptions{})
 	m := w.messenger()
 	ctx := context.Background()
 	for _, owner := range []string{ownerA, "b:s1\x00dev/base"} {
-		if err := m.CheckProfileCaller(ctx, tools.ExecutionContext{SessionKey: owner}); err != nil {
-			t.Errorf("caller %q: %v", owner, err)
-		}
-	}
-	for _, depth := range []int{1, -1} {
-		err := m.CheckProfileCaller(ctx, tools.ExecutionContext{SessionKey: ownerA, AgentDepth: depth})
-		if class, reason, ok := inspectionClass(err); !ok || class != native.ProfileInspectionChildDenied || reason != "" {
-			t.Errorf("depth %d: %v, want child denied", depth, err)
+		for _, depth := range []int{0, 1, 2} {
+			if err := m.CheckProfileCaller(ctx, tools.ExecutionContext{SessionKey: owner, AgentDepth: depth}); err != nil {
+				t.Errorf("caller %q at depth %d: %v", owner, depth, err)
+			}
 		}
 	}
 	for _, owner := range []string{"", "a:s1", "\x00dev/base", "a:s1\x00", remoteTranscriptCaller, "s1\x00dev/base", "c:s1\x00dev/base", "a:s1\x00base", "a:s1\x00dev/base/x", "a:s1\x00s1/dev/base", "a:s1\x00local:dev/base", "a:ghost\x00dev/base", "b:ghost\x00dev/base"} {

@@ -64,7 +64,7 @@ func TestProfileInfoRemoteIsTheRestrictedPeerSummary(t *testing.T) {
 }
 
 // The local gates refuse before any request: no remote, an unknown one, a malformed address, a
-// profile the binding's globs leave out, a sub-agent and any other argument.
+// profile the binding's globs leave out, and a sub-agent run of those.
 func TestProfileInfoRemoteGatesComeBeforeTheRequest(t *testing.T) {
 	p := startPeer(t, peerGrant)
 	cases := []struct {
@@ -79,9 +79,8 @@ func TestProfileInfoRemoteGatesComeBeforeTheRequest(t *testing.T) {
 		{"an agent", []string{"peer"}, `{"profile":"remote:peer/main/review/reviewer/x"}`, 0, "bad_remote_reference"},
 		{"malformed", []string{"peer"}, `{"profile":"remote:peer/main"}`, 0, "bad_remote_reference"},
 		{"the profile: form", []string{"peer"}, `{"profile":"remote:peer/profile:main/review/reviewer"}`, 0, "bad_remote_reference"},
-		{"a sub-agent", []string{"peer"}, remoteInfoProfile, 1, "profile_children_denied"},
-		{"a legacy section", []string{"peer"}, `{"profile":"remote:peer/main/review/reviewer","section":"summary"}`, 0, "unknown_argument"},
-		{"a legacy path", []string{"peer"}, `{"path":"remote:peer/main/review/reviewer"}`, 0, "unknown_argument"},
+		{"a sub-agent run on a profile of an unknown remote", []string{"peer"}, `{"profile":"remote:other/main/review/reviewer","subagent":"sub_0123abcd"}`, 1, "unknown_remote"},
+		{"a sub-agent run on a malformed remote profile", []string{"peer"}, `{"profile":"remote:peer/main","subagent":"sub_0123abcd"}`, 0, "bad_remote_reference"},
 	}
 	for _, c := range cases {
 		tool, inspector := remoteInfoTool(t, p, c.names)
@@ -138,9 +137,9 @@ func TestProfileInfoRemoteFailuresAreClassesNotSummaries(t *testing.T) {
 	}
 }
 
-// The caller is admitted before any remote binding is consulted: a caller the checker refuses, a
-// child it refuses and a tool without a checker never reach an admitted peer, nor inspect a local
-// profile, and no answer tells the checker's own text. A sub-agent is refused before the check.
+// The caller is admitted before any remote binding is consulted: a caller the checker refuses and
+// a tool without a checker never reach an admitted peer, nor inspect a local profile, and no
+// answer tells the checker's own text. A sub-agent is checked like any caller.
 func TestProfileInfoRemoteAdmitsTheCallerFirst(t *testing.T) {
 	p := startPeer(t, peerGrant)
 	cases := []struct {
@@ -151,7 +150,6 @@ func TestProfileInfoRemoteAdmitsTheCallerFirst(t *testing.T) {
 	}{
 		{"no caller", []string{"peer"}, &ProfileInspectionError{Class: ProfileInspectionNoCaller}, "profile_caller_unknown"},
 		{"no caller without remotes", nil, &ProfileInspectionError{Class: ProfileInspectionNoCaller}, "profile_caller_unknown"},
-		{"a child by the checker", []string{"peer"}, &ProfileInspectionError{Class: ProfileInspectionChildDenied}, "profile_children_denied"},
 		{"a failed check", []string{"peer"}, errors.New("checker secret /host/path"), "profile_unavailable"},
 	}
 	for _, c := range cases {
@@ -171,14 +169,40 @@ func TestProfileInfoRemoteAdmitsTheCallerFirst(t *testing.T) {
 	if inspector.calls() != 0 {
 		t.Fatal("a tool without a checker inspected locally")
 	}
-	child := &fakeProfileInspector{}
-	tool = remoteInfoToolWith(t, p, []string{"peer"}, child, child)
-	v2, meta = profileV2(t, tool, remoteInfoProfile, tools.ExecutionContext{SessionKey: "w:main\x00dev/coder", AgentDepth: 1})
-	requireProfileError(t, "a sub-agent", v2, meta, "profile_children_denied")
-	if len(child.callerChecks()) != 0 || child.calls() != 0 {
-		t.Fatalf("a sub-agent was checked or inspected: %d, %d", len(child.callerChecks()), child.calls())
-	}
 	if len(p.backend.infos) != 0 {
 		t.Fatalf("a refused caller reached the peer: %#v", p.backend.infos)
 	}
+}
+
+// A sub-agent is admitted as any caller is: its remote profile read is checked once and reads the
+// peer's summary.
+func TestProfileInfoRemoteReadsForASubagent(t *testing.T) {
+	p := startPeer(t, peerGrant)
+	tool, inspector := remoteInfoTool(t, p, []string{"peer"})
+	v2, meta := profileV2(t, tool, remoteInfoProfile, tools.ExecutionContext{SessionKey: "w:main\x00dev/coder", AgentDepth: 1, ProcessOwner: "sub_0123abcd"})
+	requireProfileError(t, "a sub-agent", v2, meta, profileDetailUnavailableCode)
+	if len(inspector.callerChecks()) != 1 || inspector.calls() != 0 || len(p.backend.infos) != 1 {
+		t.Fatalf("checks %d, inspections %d, peer requests %d", len(inspector.callerChecks()), inspector.calls(), len(p.backend.infos))
+	}
+}
+
+// A sub-agent run named on a remote profile passes the caller and remote gates, then is the
+// restricted result with the profile and run id only: the peer has no read of a run, so no request
+// is made and nothing is inspected locally.
+func TestProfileInfoRemoteSubagentIsRestrictedWithoutARequest(t *testing.T) {
+	p := startPeer(t, peerGrant)
+	tool, inspector := remoteInfoTool(t, p, []string{"peer"})
+	v2, meta := profileV2(t, tool, `{"profile":"remote:peer/main/review/reviewer","subagent":"sub_0123abcd"}`, tools.ExecutionContext{SessionKey: "w:main\x00dev/coder"})
+	requireProfileError(t, "remote subagent", v2, meta, profileDetailUnavailableCode)
+	_, body := parseV2HeadAndBody(t, v2)
+	if want := renderRemoteSubagentDetailUnavailable("remote:peer/main/review/reviewer", "sub_0123abcd", 16384).Body; body != want {
+		t.Fatalf("body = %q, want %q", body, want)
+	}
+	if len(inspector.callerChecks()) != 1 || inspector.calls() != 0 || len(inspector.subagentRequests) != 0 || len(p.backend.infos) != 0 {
+		t.Fatalf("checks %d, inspections %d/%d, peer requests %d", len(inspector.callerChecks()), inspector.calls(), len(inspector.subagentRequests), len(p.backend.infos))
+	}
+	refused := &fakeProfileInspector{callerErr: &ProfileInspectionError{Class: ProfileInspectionNoCaller}}
+	tool = remoteInfoToolWith(t, p, []string{"peer"}, refused, refused)
+	v2, meta = profileV2(t, tool, `{"profile":"remote:peer/main/review/reviewer","subagent":"sub_0123abcd"}`, tools.ExecutionContext{SessionKey: "w:ghost\x00dev/coder"})
+	requireProfileError(t, "no caller", v2, meta, "profile_caller_unknown")
 }

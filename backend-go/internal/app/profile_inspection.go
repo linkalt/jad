@@ -17,22 +17,19 @@ var (
 	_ native.ProfileCallerChecker = profileMessenger{}
 )
 
-// CheckProfileCaller implements native.ProfileCallerChecker: the execution's run must be a
-// top-level run of a local caller (profileInfoCaller). Nothing of any target is looked up, and a
-// failure is its class only.
+// CheckProfileCaller implements native.ProfileCallerChecker: the execution's run must be a run
+// of a local caller (profileInfoCaller), a sub-agent's too. Nothing of any target is looked up,
+// and a failure is its class only.
 func (m profileMessenger) CheckProfileCaller(_ context.Context, execution tools.ExecutionContext) error {
-	if execution.AgentDepth != 0 {
-		return inspectionFailure(native.ProfileInspectionChildDenied, "")
-	}
 	if _, _, _, err := m.profileInfoCaller(execution.SessionKey); err != nil {
 		return inspectionFailure(native.ProfileInspectionNoCaller, "")
 	}
 	return nil
 }
 
-// InspectProfile implements native.ProfileInspector. The caller is the execution's top-level run:
-// a child, a request without its transcript rules and a key that names no caller fail before any
-// target is looked up. The target is bound once (profileInfoTarget), then its loaded transcript
+// InspectProfile implements native.ProfileInspector. The caller is the execution's run, a
+// sub-agent's too: a request without its transcript rules and a key that names no caller fail
+// before any target is looked up. The target is bound once (profileInfoTarget), then its loaded transcript
 // path is judged by the caller's read rules before its usage is read without opening its store.
 // The caller's own profile shows its detail, read from the same loaded configuration; another
 // profile shows only its identity and the input tokens of its last completed response. Every
@@ -41,9 +38,6 @@ func (m profileMessenger) CheckProfileCaller(_ context.Context, execution tools.
 func (m profileMessenger) InspectProfile(_ context.Context, request native.ProfileInspectionRequest) (native.ProfileInspection, error) {
 	if request.TranscriptDenied == nil {
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, "")
-	}
-	if request.Execution.AgentDepth != 0 {
-		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionChildDenied, "")
 	}
 	target, err := m.profileInfoTarget(request.Execution.SessionKey, request.Address)
 	if err != nil {
@@ -88,6 +82,7 @@ func (m profileMessenger) InspectProfile(_ context.Context, request native.Profi
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, ownReason(err))
 	}
 	detail := &native.ProfileDetail{
+		CWD:            config.WorkingDir,
 		StateDir:       config.ProfileStateDir,
 		Messages:       config.MessagesPath,
 		MessagesBackup: config.MessagesBackupPath,
