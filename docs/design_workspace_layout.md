@@ -571,10 +571,8 @@ in settings, shared toolsets and own toolsets before the next load: each is refu
 whatever its value; an own toolset may set `response_max_bytes` only. Call `{}` to read your own
 config and revisions instead of "profile_info config", and pass the returned revisions to
 `profile_edit`. "profile_info history" is gone: it cannot list IDs, and a revert needs an ID the
-caller already knows. A "path session" or listing call cannot list profiles. `profile_edit` and
-`transcripts` text that still points at `profile_info` sections, listings or history is stale and
-is not a valid call; those tools and their manifests are not changed here, and no replacement tool
-was added (sub-agent runs are read through `profile_info`'s `subagent`, T-090). Example, own profile:
+caller already knows. A "path session" or listing call cannot list profiles. `profile_edit` text that still points at `profile_info` sections, listings or history is stale and
+is not a valid call; that tool and its manifest are not changed here, and listing is `profile_list` (T-096; sub-agent runs are read through `profile_info`'s `subagent`, T-090). Example, own profile:
 
 ```json
 {}
@@ -2046,7 +2044,7 @@ colon appears only after the `local:` or `remote:` prefix. The same grammar serv
 | `session/category/name` | a profile of the caller's workspace |
 | `workspace/session/category/name` | a profile of a workspace global.json lists, in this process (the same as the `local:` form) |
 | `local:<workspace>/<session>/<category>/<name>` | the same profile, explicit |
-| `local:<workspace>/<session>` | a session (`transcripts`; `profile_info` takes profile addresses only, T-084) |
+| `local:<workspace>/<session>` | a session (`profile_list`, T-096; `profile_info` takes profile addresses only, T-084) |
 | `local:<workspace>` | a workspace (not a `profile_info` target, T-084) |
 | `remote:<binding>/<session>/<category>/<name>` | a remote binding (stage C) |
 
