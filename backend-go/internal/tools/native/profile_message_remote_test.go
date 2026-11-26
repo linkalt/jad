@@ -84,7 +84,12 @@ type peerBackend struct {
 	infos    []remoteapi.ProfileRequest
 	lists    []remoteapi.SubagentListRequest
 	runs     []*peerRun
-	err      error
+	// profileNames are the profiles Profiles lists (review/reviewer when nil), profileStatuses
+	// their statuses, and profileLists the sessions the profile list was asked for.
+	profileNames    []string
+	profileStatuses map[string]string
+	profileLists    []string
+	err             error
 	// onSubagentStart runs after the peer accepted a sub-agent run, before it answers.
 	onSubagentStart func()
 }
@@ -99,8 +104,25 @@ func (b *peerBackend) ProfileInfo(_ context.Context, r remoteapi.ProfileRequest)
 	return ProfileInfoText(r.Profile, &tokens), nil
 }
 
-func (b *peerBackend) Profiles(context.Context, string) ([]string, error) {
+func (b *peerBackend) Profiles(_ context.Context, session string) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.profileLists = append(b.profileLists, peerBare(session))
+	if b.profileNames != nil {
+		return append([]string(nil), b.profileNames...), nil
+	}
 	return []string{"review/reviewer"}, nil
+}
+
+// ProfileStatuses answers the configured statuses, the peer's way of reporting profile status.
+func (b *peerBackend) ProfileStatuses(_ context.Context, _ string, _ []string) map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	statuses := make(map[string]string, len(b.profileStatuses))
+	for profile, status := range b.profileStatuses {
+		statuses[profile] = status
+	}
+	return statuses
 }
 func (b *peerBackend) SendMessage(_ context.Context, r remoteapi.MessageRequest) (remoteapi.Run, error) {
 	b.mu.Lock()

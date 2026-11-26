@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,6 +155,15 @@ type ProfileRequest struct {
 // ask for info only: compact and reset are not offered here.
 type ProfileBackend interface {
 	ProfileInfo(ctx context.Context, request ProfileRequest) (string, error)
+}
+
+// ProfileStatusBackend is the optional part of a Backend that reports the run status of the
+// profiles GET /profiles lists: for the session reference and the profile names (category/name)
+// it was asked about, the status of each profile that has one, one of queued, running, done,
+// failed, timed_out, stopped or lost. A profile with no status is left out of the map. A
+// Backend without it lists names only.
+type ProfileStatusBackend interface {
+	ProfileStatuses(ctx context.Context, session string, profiles []string) map[string]string
 }
 
 // SubagentListRequest asks for the sub-agent list of a profile: Session is the reference the
@@ -356,7 +366,7 @@ func (s *Server) deny(w http.ResponseWriter, token Token, action, what string) {
 }
 
 func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request, token Token) {
-	if !token.Allows(ActionMessage) && !token.Allows(ActionSubagent) && !token.Allows(ActionTranscripts) {
+	if !token.Allows(ActionMessage) && !token.Allows(ActionSubagent) && !token.Allows(ActionTranscripts) && !token.Allows(ActionProfile) {
 		s.deny(w, token, "profiles", "")
 		return
 	}
@@ -394,7 +404,19 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request, token To
 		writeError(w, http.StatusNotFound, "no_session", "that session does not exist on this server")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": session, "profiles": visible})
+	answer := map[string]any{"session": session, "profiles": visible}
+	// The status of a profile the token may see: only the visible names are asked about, and
+	// only the statuses of those are sent.
+	if backend, ok := s.opts.Backend.(ProfileStatusBackend); ok {
+		statuses := map[string]string{}
+		for name, status := range backend.ProfileStatuses(r.Context(), reference, visible) {
+			if status != "" && slices.Contains(visible, name) {
+				statuses[name] = status
+			}
+		}
+		answer["statuses"] = statuses
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 type startBody struct {

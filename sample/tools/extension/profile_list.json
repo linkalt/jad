@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "id": "extension.profile_list",
+      "source": "extension",
+      "name": "profile_list",
+      "description": "List a session's profiles and each one's status.\nsession: omit for yours; <session>, <workspace>/<session> or remote:<binding>/<session>.\nLines: \"<category>/<name>\" | status: queued, running, done, failed, timed_out, stopped or lost; null when none is tracked.\nProfiles you may not reach are left out; a session with none you may reach is session_not_found.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "Omit or blank: your session. Otherwise a session address in a form the description lists."
+          },
+          "filter": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "On profile, status; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

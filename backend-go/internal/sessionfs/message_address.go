@@ -228,3 +228,40 @@ func ParseMessageRef(reference string, caller MessageCaller) (MessageRef, error)
 func messageCallerOf(location Location) MessageCaller {
 	return MessageCaller{Workspace: location.Root.ID, Session: location.SessionID}
 }
+
+// SessionAddressForms is the sentence the profile_list tool and its errors use to list the
+// session forms it takes.
+const SessionAddressForms = "<session>, <workspace>/<session> or remote:<binding>/<session>"
+
+// ParseSessionAddress reads the local session address of the profile_list tool: empty (the
+// caller's own session), <session> (a session of the caller's workspace) or
+// <workspace>/<session>. It checks syntax only, with the ID patterns every other address uses. A
+// segment the address does not write is empty. The local: and remote: prefixes, any colon, an
+// empty segment and more than two segments are refused with ErrInvalidMessageRef; a remote
+// address is split off by the caller first.
+func ParseSessionAddress(raw string) (workspace, session string, err error) {
+	if raw == "" {
+		return "", "", nil
+	}
+	if strings.Contains(raw, ":") {
+		return "", "", ErrInvalidMessageRef
+	}
+	segments := strings.Split(raw, "/")
+	for _, segment := range segments {
+		if !segmentPattern.MatchString(segment) {
+			return "", "", ErrInvalidMessageRef
+		}
+	}
+	switch len(segments) {
+	case 1:
+		session = segments[0]
+	case 2:
+		workspace, session = segments[0], segments[1]
+	default:
+		return "", "", ErrInvalidMessageRef
+	}
+	if workspace != "" && !rootIDPattern.MatchString(workspace) || !sessionIDPattern.MatchString(session) {
+		return "", "", ErrInvalidMessageRef
+	}
+	return workspace, session, nil
+}

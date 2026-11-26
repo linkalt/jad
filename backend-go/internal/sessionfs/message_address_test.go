@@ -233,3 +233,27 @@ func TestFormatLocalPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSessionAddress(t *testing.T) {
+	good := map[string][2]string{
+		"":                       {"", ""},
+		"main":                   {"", "main"},
+		"ws/main":                {"ws", "main"},
+		"a.b-c_1/s.1":            {"a.b-c_1", "s.1"},
+		strings.Repeat("s", 128): {"", strings.Repeat("s", 128)},
+	}
+	for raw, want := range good {
+		workspace, session, err := ParseSessionAddress(raw)
+		if err != nil || workspace != want[0] || session != want[1] {
+			t.Errorf("ParseSessionAddress(%q) = %q, %q, %v; want %q, %q", raw, workspace, session, err, want[0], want[1])
+		}
+	}
+	for _, raw := range []string{
+		" ", "/", "ws/", "/main", "a/b/c", "a//b", "local:ws/main", "remote:peer/main", "ws:main", "main:", ":", "-x", "ws/-x", "..", ".", "ws/..", "a b", "ws/ma in",
+		strings.Repeat("s", 129), strings.Repeat("w", 65) + "/main", "ws/main/dev/coder",
+	} {
+		if workspace, session, err := ParseSessionAddress(raw); !errors.Is(err, ErrInvalidMessageRef) || workspace != "" || session != "" {
+			t.Errorf("ParseSessionAddress(%q) = %q, %q, %v; want ErrInvalidMessageRef", raw, workspace, session, err)
+		}
+	}
+}

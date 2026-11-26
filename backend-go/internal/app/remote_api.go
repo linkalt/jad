@@ -192,6 +192,26 @@ func (b remoteBackend) Profiles(_ context.Context, session string) ([]string, er
 	return open, nil
 }
 
+var _ remoteapi.ProfileStatusBackend = remoteBackend{}
+
+// ProfileStatuses implements remoteapi.ProfileStatusBackend: the status of the turns of each
+// listed profile of the session, as profile_info reports it for a local profile (queued, running,
+// done, failed or stopped); a profile with none tracked is left out.
+func (b remoteBackend) ProfileStatuses(_ context.Context, session string, profiles []string) map[string]string {
+	location, err := b.location(session)
+	if err != nil {
+		return nil
+	}
+	messenger := profileMessenger{resolver: b.resolver}
+	statuses := make(map[string]string, len(profiles))
+	for _, id := range profiles {
+		if status := messenger.profileRunStatus(location.Reference, id); status != "" {
+			statuses[id] = status
+		}
+	}
+	return statuses
+}
+
 // remoteAdmits tells whether the access of profile id of info admits a caller from another
 // server: only open does. A profile without a known access admits none (fail closed).
 func remoteAdmits(info sessionfs.ProfileInfo, id string) bool {

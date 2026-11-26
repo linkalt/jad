@@ -316,6 +316,27 @@ func (c *Client) ProfileInfo(ctx context.Context, session, profile string, hops 
 	return answer.Output, nil
 }
 
+// ProfileList is the remote's profile list of a session: the profiles its token may reach and,
+// from a remote that reports them, the status of each profile that has one. The strings are the
+// peer's, untrusted: a caller checks a status against the closed set before it shows or matches it.
+type ProfileList struct {
+	Session  string            `json:"session"`
+	Profiles []string          `json:"profiles"`
+	Statuses map[string]string `json:"statuses,omitempty"`
+}
+
+// ListProfiles asks the remote for the profiles of session (the remote's own <workspace>:<session>
+// form) and their statuses. A remote that does not report statuses answers none. The read is
+// retried.
+func (c *Client) ListProfiles(ctx context.Context, session string, hops int) (ProfileList, error) {
+	var list ProfileList
+	path := apiPrefix + "profiles?" + url.Values{"session": {session}}.Encode()
+	if err := c.Do(ctx, Request{Method: http.MethodGet, Path: path, Hops: hops, Retry: true}, &list); err != nil {
+		return ProfileList{}, err
+	}
+	return list, nil
+}
+
 // ReadTranscript asks the remote to run its profile_transcript or transcripts tool (tool is one of
 // the two) with query as the tool's input, and returns the rendered result. Reads are retried.
 func (c *Client) ReadTranscript(ctx context.Context, tool string, query url.Values, hops int) (string, error) {

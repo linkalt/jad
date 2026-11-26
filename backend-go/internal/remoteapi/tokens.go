@@ -28,8 +28,9 @@ const (
 	ActionStatus      = "status"
 	ActionStop        = "stop"
 	ActionTranscripts = "transcripts"
-	// ActionProfile lets a token ask for a profile's info (its context tokens). Compact and reset
-	// are not remote actions: a remote never changes a profile.
+	// ActionProfile lets a token ask for a profile's info (its context tokens) and for the profile
+	// list of a session with each profile's status. Compact and reset are not remote actions: a
+	// remote never changes a profile.
 	ActionProfile = "profile"
 )
 
