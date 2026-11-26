@@ -126,8 +126,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "6cc948fdb3858d8aa44d78357dc89397f915f423bf5c80725f67285c2368858b"
-		wantRouteHash    = "5aa5f104e1d542a7eda4476d2fb0ab0bff29e53ebf6565b315271a1d10e46e38"
+		wantResponseHash = "2de742ac2b503322c6295c23a9af3a2d9d68bbef048954be5d1a0268ef0a6da1"
+		wantRouteHash    = "15e0753f693becb3f0495f55164b6f4fcf79709488961f84af1168876f7ae446"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -153,8 +153,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "2523358ec3484cd4d921edcc42a0ced462e1360bb33f441b5774d7f8c14cc430"
-		wantRouteHash    = "0087f243b0166f0a1d4f9b3ac00656994b6bfbbd5e84647456393dd34a08d692"
+		wantResponseHash = "3f7b4eb22f1d23e4490f748ff7846f3d353e11351aeb16333c18004697b8e827"
+		wantRouteHash    = "6a6f85c978a68d22a496aec4f1d58a36d32a9f36ae6dd8bf6eebee7705583181"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)

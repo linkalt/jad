@@ -31,6 +31,7 @@ func renderProfileInspection(inspection ProfileInspection, maxBytes int64) tools
 		profileInfoLine(&body, "profile", profileInfoQuote(inspection.Profile))
 		profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 		profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
+		profileInfoLine(&body, "status", profileInfoStatus(inspection.Status))
 		profileInfoLine(&body, "cwd", profileInfoOptionalQuote(detail.CWD))
 		profileInfoLine(&body, "state dir", profileInfoOptionalQuote(detail.StateDir))
 		profileInfoLine(&body, "messages.jsonl", profileInfoOptionalQuote(detail.Messages))
@@ -53,6 +54,7 @@ func renderProfileInspection(inspection ProfileInspection, maxBytes int64) tools
 	profileInfoLine(&body, "profile", profileInfoQuote(inspection.Profile))
 	profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 	profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
+	profileInfoLine(&body, "status", profileInfoStatus(inspection.Status))
 	tokens := "null"
 	if inspection.ContextTokens != nil {
 		tokens = strconv.FormatInt(*inspection.ContextTokens, 10)
@@ -186,4 +188,12 @@ func compactProfileConfig(config json.RawMessage) ([]byte, bool) {
 		compact = bytes.ReplaceAll(compact, []byte(separator[0]), []byte(separator[1]))
 	}
 	return compact, true
+}
+
+// profileInfoStatus is status as a JSON string when it is one of the seven run states, else null.
+func profileInfoStatus(status string) string {
+	if !KnownProfileStatus(status) {
+		return "null"
+	}
+	return profileInfoQuote(status)
 }

@@ -15,6 +15,8 @@ type SubagentRunSnapshot struct {
 	Agent       string
 	Dir         string
 	WorktreeDir string
+	// State is the run's lifecycle state, one of the seven run states.
+	State string
 }
 
 // InspectRun returns the snapshot of the run this manager holds under id, whatever its
@@ -30,7 +32,7 @@ func (m *SubagentManager) InspectRun(id string) (SubagentRunSnapshot, bool) {
 	}
 	run.mu.Lock()
 	defer run.mu.Unlock()
-	snapshot := SubagentRunSnapshot{ID: run.id, Owner: run.owner, Agent: run.agent, Dir: run.dir}
+	snapshot := SubagentRunSnapshot{ID: run.id, Owner: run.owner, Agent: run.agent, Dir: run.dir, State: run.state}
 	snapshot.WorktreeDir = worktreeWorkingDir(run.worktree)
 	return snapshot, true
 }
@@ -63,5 +65,5 @@ func LoadSubagentManifest(storageDir, id string) (SubagentRunSnapshot, bool) {
 	if err != nil {
 		return SubagentRunSnapshot{}, false
 	}
-	return SubagentRunSnapshot{ID: manifest.ID, Owner: manifest.Owner, Agent: manifest.Agent, Dir: manifest.Dir, WorktreeDir: worktreeWorkingDir(manifest.Worktree)}, true
+	return SubagentRunSnapshot{ID: manifest.ID, Owner: manifest.Owner, Agent: manifest.Agent, Dir: manifest.Dir, WorktreeDir: worktreeWorkingDir(manifest.Worktree), State: manifest.State}, true
 }

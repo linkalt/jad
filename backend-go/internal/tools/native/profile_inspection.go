@@ -58,10 +58,12 @@ type SubagentInspectionRequest struct {
 // restricted to ContextTokens, the input tokens of its last completed response (nil when none
 // is known).
 type SubagentInspection struct {
-	Workspace     string
-	Session       string
-	Profile       string
-	ID            string
+	Workspace string
+	Session   string
+	Profile   string
+	ID        string
+	// Status is the run's lifecycle state: one of the seven run states, empty when unknown.
+	Status        string
 	Detail        *SubagentDetail
 	ContextTokens *int64
 }
@@ -94,9 +96,11 @@ type SubagentDetail struct {
 // restricted to the summary its access already admits: ContextTokens, the input tokens of its last
 // completed response (nil when none is known); nothing of its paths, usage totals or file.
 type ProfileInspection struct {
-	Workspace     string
-	Session       string
-	Profile       string
+	Workspace string
+	Session   string
+	Profile   string
+	// Status is the profile's run state: one of the seven run states, empty when no run is tracked.
+	Status        string
 	Detail        *ProfileDetail
 	ContextTokens *int64
 }
@@ -160,3 +164,17 @@ func (e *ProfileInspectionError) Error() string {
 	}
 	return text
 }
+
+// The statuses profile_info reports for a profile or a sub-agent run: the closed set of run states.
+const (
+	ProfileStatusQueued   = subagentRunQueued
+	ProfileStatusRunning  = subagentRunRunning
+	ProfileStatusDone     = subagentRunDone
+	ProfileStatusFailed   = subagentRunFailed
+	ProfileStatusTimedOut = subagentRunTimedOut
+	ProfileStatusStopped  = subagentRunStopped
+	ProfileStatusLost     = subagentRunLost
+)
+
+// KnownProfileStatus reports whether status is one of the seven run states.
+func KnownProfileStatus(status string) bool { return knownSubagentRunState(status) }

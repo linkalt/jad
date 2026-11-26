@@ -20,6 +20,7 @@ func renderSubagentInspection(inspection SubagentInspection, maxBytes int64) too
 		profileInfoLine(&body, "subagent profile", profileInfoOptionalQuote(inspection.Profile))
 		profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 		profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
+		profileInfoLine(&body, "status", profileInfoStatus(inspection.Status))
 		tokens := "null"
 		if inspection.ContextTokens != nil {
 			tokens = profileInfoJSON(*inspection.ContextTokens)
@@ -36,6 +37,7 @@ func renderSubagentInspection(inspection SubagentInspection, maxBytes int64) too
 	profileInfoLine(&body, "caller profile", profileInfoOptionalQuote(detail.CallerProfile))
 	profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 	profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
+	profileInfoLine(&body, "status", profileInfoStatus(inspection.Status))
 	profileInfoLine(&body, "subagent state dir", profileInfoOptionalQuote(detail.StateDir))
 	profileInfoLine(&body, "subagent messages.jsonl", profileInfoOptionalQuote(detail.Messages))
 	profileInfoLine(&body, "subagent messages.backup.jsonl", profileInfoOptionalQuote(detail.MessagesBackup))

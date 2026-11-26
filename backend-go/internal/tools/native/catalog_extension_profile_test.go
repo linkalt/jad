@@ -48,7 +48,7 @@ func buildExtensionProfileCatalogWith(t *testing.T, config sessionfs.SessionConf
 	t.Helper()
 	tokens := int64(7)
 	actions := &fakeProfileActions{tokens: &tokens}
-	inspector := &fakeProfileInspector{inspection: ProfileInspection{Workspace: "main", Session: "demo", Profile: "dev/coder", ContextTokens: &tokens}}
+	inspector := &fakeProfileInspector{inspection: ProfileInspection{Workspace: "main", Session: "demo", Profile: "dev/coder", Status: ProfileStatusRunning, ContextTokens: &tokens}}
 	messenger := profileInfoMessenger{&fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}, actions, inspector}
 	catalog, err := BuildCatalogWith(config, CatalogDeps{Launcher: &fakeLauncher{}, Messenger: messenger, Lazy: set})
 	if err != nil {
@@ -61,7 +61,7 @@ const profileInfoSummaryCall = `{"profile":"demo/dev/coder"}`
 
 // profileInfoSummaryOutput is what profileInfoSummaryCall answers through the catalog's inspector.
 const profileInfoSummaryOutput = `{"error":"profile_detail_unavailable","msg":"full detail is only for your own profile"}` + "\n" +
-	"profile: \"dev/coder\"\nsession: \"demo\"\nworkspace: \"main\"\ncurrent input tokens: 7\n"
+	"profile: \"dev/coder\"\nsession: \"demo\"\nworkspace: \"main\"\nstatus: \"running\"\ncurrent input tokens: 7\n"
 
 // The sample manifest is the in-code definition: the schema equals, the description is the same text,
 // and the lazy summary is its first line. The schema and the description stay within their budget.

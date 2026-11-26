@@ -2,6 +2,7 @@ package native
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ func renderPtr(v int64) *int64 { return &v }
 
 func fullInspection() ProfileInspection {
 	return ProfileInspection{
-		Workspace: "main", Session: "s1", Profile: "dev/coder",
+		Workspace: "main", Session: "s1", Profile: "dev/coder", Status: ProfileStatusRunning,
 		Detail: &ProfileDetail{
 			CWD: "/w/cwd", StateDir: "/w/state", Messages: "/w/state/messages.jsonl", MessagesBackup: "", ProfilePath: "/w/p/profile.json",
 			CurrentUsage:   &webui.TokenUsage{InputTokens: renderPtr(5), OutputTokens: renderPtr(0)},
@@ -37,6 +38,7 @@ func TestRenderProfileInfoFullExact(t *testing.T) {
 	want := `profile: "dev/coder"
 session: "s1"
 workspace: "main"
+status: "running"
 cwd: "/w/cwd"
 state dir: "/w/state"
 messages.jsonl: "/w/state/messages.jsonl"
@@ -106,12 +108,12 @@ func TestRenderProfileInfoInvalidConfigIsQuiet(t *testing.T) {
 }
 
 func TestRenderProfileInfoRestricted(t *testing.T) {
-	in := ProfileInspection{Workspace: "w2", Session: "s2", Profile: "dev/x", ContextTokens: renderPtr(0)}
+	in := ProfileInspection{Workspace: "w2", Session: "s2", Profile: "dev/x", Status: ProfileStatusQueued, ContextTokens: renderPtr(0)}
 	res := renderProfileInspection(in, 10000)
 	if res.Error != profileDetailUnavailableCode || res.Meta.OK || res.Meta.Code != profileDetailUnavailableCode || res.Meta.Status != tools.StatusForbidden {
 		t.Fatalf("res = %+v", res)
 	}
-	want := "profile: \"dev/x\"\nsession: \"s2\"\nworkspace: \"w2\"\ncurrent input tokens: 0\n"
+	want := "profile: \"dev/x\"\nsession: \"s2\"\nworkspace: \"w2\"\nstatus: \"queued\"\ncurrent input tokens: 0\n"
 	if res.Body != want || res.Msg == "" || strings.Contains(res.Msg, "dev/x") {
 		t.Fatalf("body %q msg %q", res.Body, res.Msg)
 	}
@@ -221,5 +223,35 @@ func TestRenderProfileInfoCapUsesTheExpandedConfig(t *testing.T) {
 	}
 	if res := renderProfileInspection(in, size-1); res.Error != "too_large" || res.Body != "" || res.Head[0].Value != int(size) {
 		t.Fatalf("one byte less: %+v", res)
+	}
+}
+
+// Every one of the seven run states renders as its quoted string, in the own and restricted
+// profile results and in the full and restricted sub-agent results; anything else renders null.
+func TestRenderStatusClosedSet(t *testing.T) {
+	statuses := []string{ProfileStatusQueued, ProfileStatusRunning, ProfileStatusDone, ProfileStatusFailed, ProfileStatusTimedOut, ProfileStatusStopped, ProfileStatusLost}
+	for _, status := range append(statuses, "", "idle", "completed", "RUNNING") {
+		want := "status: null\n"
+		if slices.Contains(statuses, status) {
+			want = "status: \"" + status + "\"\n"
+		}
+		own := fullInspection()
+		own.Status = status
+		restricted := ProfileInspection{Workspace: "w", Session: "s", Profile: "dev/x", Status: status}
+		agentFull := subagentRenderInspection()
+		agentFull.Status = status
+		agentRestricted := SubagentInspection{Workspace: "w", Session: "s", Profile: "web", ID: "sub_0123abcd", Status: status}
+		for name, body := range map[string]string{
+			"own":              renderProfileInspection(own, 10000).Body,
+			"restricted":       renderProfileInspection(restricted, 10000).Body,
+			"subagent":         renderSubagentInspection(agentFull, 10000).Body,
+			"subagentRestrict": renderSubagentInspection(agentRestricted, 10000).Body,
+		} {
+			lines := strings.Split(body, "\n")
+			at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "workspace: ") })
+			if at < 0 || at+1 >= len(lines) || lines[at+1]+"\n" != want || strings.Count(body, "status: ") != 1 {
+				t.Errorf("%s with %q: want %q right after workspace in\n%s", name, status, want, body)
+			}
+		}
 	}
 }

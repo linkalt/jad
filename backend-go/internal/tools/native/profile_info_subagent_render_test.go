@@ -10,7 +10,7 @@ import (
 
 func subagentRenderInspection() SubagentInspection {
 	return SubagentInspection{
-		Workspace: "main", Session: "s1", Profile: "reader", ID: "sub_0123abcd",
+		Workspace: "main", Session: "s1", Profile: "reader", ID: "sub_0123abcd", Status: ProfileStatusDone,
 		Detail: &SubagentDetail{
 			CWD: "/w/tree", CallerProfile: "dev/lead", StateDir: "/w/state/.subagents/call-1", Messages: "/w/state/.subagents/call-1/messages.jsonl",
 			ConfigPath:   "/w/agents/reader/agent.json",
@@ -31,6 +31,7 @@ subagent id: "sub_0123abcd"
 caller profile: "dev/lead"
 session: "s1"
 workspace: "main"
+status: "done"
 subagent state dir: "/w/state/.subagents/call-1"
 subagent messages.jsonl: "/w/state/.subagents/call-1/messages.jsonl"
 subagent messages.backup.jsonl: null
@@ -67,7 +68,7 @@ func TestRenderSubagentInspectionNulls(t *testing.T) {
 			t.Errorf("body lacks %q:\n%s", line, got)
 		}
 	}
-	if !strings.HasSuffix(got, "\nsubagent config content: null") || strings.Count(got, "\n") != 11 {
+	if !strings.HasSuffix(got, "\nsubagent config content: null") || strings.Count(got, "\n") != 12 {
 		t.Fatalf("body:\n%s", got)
 	}
 }
@@ -99,7 +100,7 @@ func TestRenderSubagentInspectionFencesMarkdown(t *testing.T) {
 // Another profile's run is the restricted result: identity and current input tokens only, no
 // path, caller or definition.
 func TestRenderSubagentInspectionRestricted(t *testing.T) {
-	in := SubagentInspection{Workspace: "main", Session: "s1", Profile: "web", ID: "sub_0123abcd", ContextTokens: renderPtr(77)}
+	in := SubagentInspection{Workspace: "main", Session: "s1", Profile: "web", ID: "sub_0123abcd", Status: ProfileStatusLost, ContextTokens: renderPtr(77)}
 	res := renderSubagentInspection(in, 10000)
 	if res.Error != profileDetailUnavailableCode || res.Meta.Status != tools.StatusForbidden {
 		t.Fatalf("res = %+v", res)
@@ -108,6 +109,7 @@ func TestRenderSubagentInspectionRestricted(t *testing.T) {
 subagent profile: "web"
 session: "s1"
 workspace: "main"
+status: "lost"
 current input tokens: 77
 `
 	if res.Body != want {

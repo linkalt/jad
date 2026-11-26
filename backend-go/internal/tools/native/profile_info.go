@@ -18,7 +18,7 @@ import (
 const profileInfoDescription = "Inspect a profile or sub-agent run: yours in full, others as a summary.\n" +
 	"profile: omit for yours; <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>.\n" +
 	"subagent: run id (sub_...) on it. Omit: you in a sub-agent run, else none.\n" +
-	"Yours: lines (cwd, paths, usage, config revision, file revisions: profile_edit if_match), config block. Run: cwd, id, paths, usage, agent config. Others: profile_detail_unavailable.\n" +
+	"Yours: status, cwd, paths, usage, revisions (profile_edit if_match), config. Run: status, cwd, id, paths, usage, agent config. Others: status + summary (profile_detail_unavailable).\n" +
 	"Over {{response_max_bytes}} bytes: too_large, never cut."
 
 // profileInfoInputSchema is the input of extension.profile_info: an optional profile address and
