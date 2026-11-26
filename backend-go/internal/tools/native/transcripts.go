@@ -19,7 +19,7 @@ var transcriptsInputSchema = json.RawMessage(`{
   "type":"object",
   "properties":{
     "path":{"type":"string","minLength":1,"description":"Profile path: its runs. sessions or local:<workspace>: the sessions. remote:<binding>/<session>[/<category>/<name>]."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"Names matching every filter, case-insensitive; * ? wildcards, else substring. Runs also match agent and parent call id."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"On name (runs: agent, parent call id); !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."},
     "status":{"type":"string","enum":["queued","running","done","failed","timed_out","stopped","lost"],"description":"Only sub-agent runs in this state. Only with a profile path."},
     "limit":{"type":"integer","minimum":1,"description":"Most items in this response; capped by the configuration."},
     "cursor":{"type":"string","minLength":1,"description":"Continue where the previous response stopped; use the cursor it gave. Not with path, filters or status."}

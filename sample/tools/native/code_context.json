@@ -59,7 +59,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Keep entries (or tasks) matching every filter (path, description, priority like p1); * ? wildcards, else substring."
+            "description": "On path, description, priority (p1); !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."
           },
           "items": {
             "type": "array",

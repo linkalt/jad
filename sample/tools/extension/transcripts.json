@@ -19,7 +19,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Names matching every filter, case-insensitive; * ? wildcards, else substring. Runs also match agent and parent call id."
+            "description": "On name (runs: agent, parent call id); !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."
           },
           "status": {
             "type": "string",

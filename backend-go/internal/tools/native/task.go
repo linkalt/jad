@@ -30,7 +30,7 @@ var taskInputSchema = json.RawMessage(`{
     "priority":{"type":"string","enum":["low","normal","high","urgent"],"description":"Add default: normal."},
     "tags":{"type":"array","items":{"type":"string"},"description":"[] clears on update."},
     "data_ext":{"type":"object","description":"Extra JSON object; {} clears on update."},
-    "filter":{"type":"array","items":{"type":"string"},"description":"List: patterns that must all match id, title, tags, or data_ext keys/values (* and ? glob, else substring)."},
+    "filter":{"type":"array","items":{"type":"string"},"description":"List: on id, title, tags, data_ext; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."},
     "limit":{"type":"integer","minimum":1},
     "cursor":{"type":"string","minLength":1,"description":"List: cursor from next."},
     "items":{"type":"array","minItems":1,"items":{"type":"object"},"description":"Batch instead of top-level fields: action objects run in order, all or nothing."}

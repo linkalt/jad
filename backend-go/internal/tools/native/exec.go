@@ -42,7 +42,7 @@ var execInputSchema = json.RawMessage(`{
   "properties":{
     "lang":{"type":"string","minLength":1,"description":"Interpreter name, e.g. python, node, bash. Defaults to {{default_lang}}."},
     "code":{"type":"string","minLength":1,"description":"Program source, run by the interpreter named by lang. A plain command is lang bash with the command as code."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"Only with no code: list helpers whose name or description has every filter (any case; * ? wildcards, else substring)."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"Only with no code: on name, description; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."},
     "input":{"type":["object","array","string","number","boolean","null"],"description":"Any JSON value, written to the program's standard input as one line of JSON. Without input, stdin is empty."},
     "cwd":{"type":"string","minLength":1,"description":"Directory to run in, relative to the workspace root or absolute. Defaults to the workspace root."},
     "wait_ms":{"type":"integer","minimum":0,"description":"Most time to block for the result (timeout {{timeout_ms}} ms). If still running, returns a run handle for async wait."},

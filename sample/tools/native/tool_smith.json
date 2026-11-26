@@ -14,7 +14,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Only with no code: list functions whose name or description has every filter (any case; * ? wildcards, else substring)."
+            "description": "Only with no code: on name, description; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."
           },
           "code": {
             "type": "string",

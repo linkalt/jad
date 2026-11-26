@@ -5,7 +5,7 @@
       "id": "extension.profile_transcript",
       "source": "extension",
       "name": "profile_transcript",
-      "description": "Prefer the exec helper `transcript`; load this for remote: profiles or when exec is unavailable.\nRead a profile's transcript as parts addressed turn.part (3.2: turn 3, part 2). A part is one user or assistant message, reasoning, tool call or tool result; it is not a messages.jsonl step.\nNo filter: the newest parts of backup and default, one cut line each, oldest first; next.cursor pages to older ones.\npart and turn_part filter; search needs every string, in all of backup and default; get_part reads whole parts.",
+      "description": "Prefer the exec helper `transcript`; load this for remote: profiles or when exec is unavailable.\nRead a profile's transcript as parts addressed turn.part (3.2: turn 3, part 2). A part is one user or assistant message, reasoning, tool call or tool result; it is not a messages.jsonl step.\nNo filter: the newest parts of backup and default, one cut line each, oldest first; next.cursor pages to older ones.\npart and turn_part filter; search is a filter (items OR, a&b AND, !a NOT), over all of backup and default; get_part reads whole parts.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -37,7 +37,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Parts containing every string, case-insensitive."
+            "description": "On part text; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."
           },
           "turn_part": {
             "type": "array",

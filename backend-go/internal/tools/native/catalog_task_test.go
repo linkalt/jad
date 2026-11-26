@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -104,10 +105,41 @@ func TestNativeTaskDefinitionMatchesTypeScriptFixture(t *testing.T) {
 	if definition.ID != typescriptDefinition.ID || definition.Source != typescriptDefinition.Source || definition.Name != typescriptDefinition.Name || definition.Description != typescriptDefinition.Description {
 		t.Fatalf("Go native.task definition = %+v, TypeScript definition = %+v", definition, typescriptDefinition)
 	}
-	matches, err := sameJSON(definition.InputSchema, typescriptDefinition.InputSchema)
-	if err != nil || !matches {
-		t.Fatalf("Go native.task inputSchema matches TypeScript = %v, error = %v", matches, err)
+	// The one intended difference is the filter description (T-089: the shared filter language);
+	// everything else, including the parameter's type and items, must stay equal.
+	const typescriptFilterDescription = "List: patterns that must all match id, title, tags, or data_ext keys/values (* and ? glob, else substring)."
+	const goFilterDescription = `List: on id, title, tags, data_ext; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \ esc.`
+	goSchema, typescriptSchema := decodeTaskSchema(t, definition.InputSchema), decodeTaskSchema(t, typescriptDefinition.InputSchema)
+	if got := setTaskFilterDescription(t, goSchema, typescriptFilterDescription); got != goFilterDescription {
+		t.Fatalf("Go native.task filter description = %q, want %q", got, goFilterDescription)
 	}
+	if got := setTaskFilterDescription(t, typescriptSchema, typescriptFilterDescription); got != typescriptFilterDescription {
+		t.Fatalf("TypeScript native.task filter description = %q, want %q", got, typescriptFilterDescription)
+	}
+	if !reflect.DeepEqual(goSchema, typescriptSchema) {
+		t.Fatalf("Go native.task inputSchema differs from TypeScript beyond the filter description:\n%v\n%v", goSchema, typescriptSchema)
+	}
+}
+
+func decodeTaskSchema(t *testing.T, schema json.RawMessage) map[string]any {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal(schema, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return decoded
+}
+
+// setTaskFilterDescription replaces properties.filter.description and returns the previous text.
+func setTaskFilterDescription(t *testing.T, schema map[string]any, replacement string) string {
+	t.Helper()
+	filter, ok := schema["properties"].(map[string]any)["filter"].(map[string]any)
+	if !ok {
+		t.Fatal("task schema has no properties.filter")
+	}
+	previous, _ := filter["description"].(string)
+	filter["description"] = replacement
+	return previous
 }
 
 func writeTaskDefinition(t *testing.T, directory, description string, schema json.RawMessage) string {

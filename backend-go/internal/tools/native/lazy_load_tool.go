@@ -29,7 +29,7 @@ var loadToolInputSchema = json.RawMessage(`{
   "properties":{
     "filter":{
       "type":"array",
-      "description":"List lazy tools every pattern matches by name or description (any case); * ? glob the whole field, else substring.",
+      "description":"List by name, description; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc.",
       "items":{"type":"string"}
     },
     "name":{

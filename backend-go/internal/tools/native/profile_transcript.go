@@ -30,7 +30,7 @@ const extensionProfileTranscriptToolID = "extension.profile_transcript"
 
 const profileTranscriptDescription = "Read a profile's transcript as parts addressed turn.part (3.2: turn 3, part 2). A part is one user or assistant message, reasoning, tool call or tool result; it is not a messages.jsonl step.\n" +
 	"No filter: the newest parts of backup and default, one cut line each, oldest first; next.cursor pages to older ones.\n" +
-	"part and turn_part filter; search needs every string, in all of backup and default; get_part reads whole parts."
+	"part and turn_part filter; search is a filter (items OR, a&b AND, !a NOT), over all of backup and default; get_part reads whole parts."
 
 var profileTranscriptInputSchema = json.RawMessage(`{
   "type":"object",
@@ -38,7 +38,7 @@ var profileTranscriptInputSchema = json.RawMessage(`{
     "profile":{"type":"string","description":"Omit: yours. <category>/<name>, <session>/<category>/<name>, local:... or remote:<binding>/... Ignored with file://."},
     "source":{"type":"string","description":"Omit: backup and default. default, backup, a tag (test: messages.test.jsonl) or file://<path>."},
     "part":{"type":"array","items":{"type":"string","enum":["user","assistant","reasoning","tool_call","tool_result"]},"description":"Only parts of these kinds."},
-    "search":{"type":"array","items":{"type":"string","minLength":1},"description":"Parts containing every string, case-insensitive."},
+    "search":{"type":"array","items":{"type":"string","minLength":1},"description":"On part text; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."},
     "turn_part":{"type":"array","items":{"type":"string","minLength":1},"description":"3 (turn), 3-5 (turns), 3.2, 3.1-3.9."},
     "get_part":{"type":"array","items":{"type":"string","minLength":1},"description":"Whole parts, 3.2 only; no ranges. Not with part, search or turn_part."},
     "cursor":{"type":"string","minLength":1,"description":"The next.cursor of the previous result. Use alone."}

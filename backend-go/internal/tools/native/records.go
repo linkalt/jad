@@ -22,7 +22,7 @@ var recordsInputSchema = json.RawMessage(`{
     "type":{"type":"string","minLength":1,"description":"Record type. Required with action; get/update/delete may take it from ref."},
     "ref":{"type":"string","minLength":1,"description":"The exact ref from create or list, for get/update/delete; never invent one."},
     "data":{"type":"object"},
-    "filter":{"type":"array","items":{"type":"string"},"description":"Patterns that must all match a key or value of the record. [] is no restriction; omitted keeps a cursor's filter."},
+    "filter":{"type":"array","items":{"type":"string"},"description":"On key/value: !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc. []=none; omit=cursor's."},
     "limit":{"type":"integer","minimum":1},
     "order":{"type":"string","enum":["newest","oldest"],"description":"List order; when omitted while continuing, the cursor order is used."},
     "cursor":{"type":"string","minLength":1,"description":"Continue the overview or a list: send the result's next object unchanged. Survives deletion of its last record."},
@@ -37,7 +37,7 @@ var recordsInputSchema = json.RawMessage(`{
   ]
 }`)
 
-const recordsToolDescription = "Store and retrieve bounded JSON-object records. `{}` returns a capped overview: the most recently updated records of each type, plus `totals`, each type's full record count. `list` requires `type`. `create` returns the ref; never invent a ref or duplicate. Reuse refs with `get`/`update`/`delete`; `delete` is permanent. `filter`: patterns that must all match a key or value, ignoring case; plain text is a substring, `*`/`?` match a whole key or value, e.g. [\"status\",\"open\"]. Send `next` unchanged to continue. List before create."
+const recordsToolDescription = "Store and retrieve bounded JSON-object records. `{}` returns a capped overview: the most recently updated records of each type, plus `totals`, each type's full record count. `list` requires `type`. `create` returns the ref; never invent a ref or duplicate. Reuse refs with `get`/`update`/`delete`; `delete` is permanent. `filter`: items OR, a&b AND, !a NOT, `*`/`?` glob else substring, `\\` escapes; any case, on key or value, e.g. [\"status&!*done\",\"open\"]. Send `next` unchanged to continue. List before create."
 
 type recordsOperation string
 

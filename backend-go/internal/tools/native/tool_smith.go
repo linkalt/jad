@@ -36,7 +36,7 @@ var toolSmithInputSchema = json.RawMessage(`{
     "filters":{
       "type":"array",
       "items":{"type":"string"},
-      "description":"Only with no code: list functions whose name or description has every filter (any case; * ? wildcards, else substring)."
+      "description":"Only with no code: on name, description; !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."
     },
     "code":{"type":"string","description":"TypeScript async function body to run. Write output with console.log; return is optional."},
     "input":{"type":"object","additionalProperties":true,"description":"JSON data bound to the input variable of the function body."},

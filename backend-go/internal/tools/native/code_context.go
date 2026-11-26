@@ -35,7 +35,7 @@ var codeContextInputSchema = json.RawMessage(`{
     "task":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$","description":"Task key, e.g. T-023; required; no parameters lists tasks."},
     "task_description":{"type":"string","minLength":1,"description":"read, update: what the task is about."},
     "ids":{"type":["integer","string","array"],"minimum":1,"pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$","minItems":1,"items":{"anyOf":[{"type":"integer","minimum":1},{"type":"string","pattern":"^[1-9][0-9]*(-[1-9][0-9]*)?$"}]},"description":"update, drop, get, list: entry id(s) or ranges such as \"1-20\"; get and list without ids cover all."},
-    "filters":{"type":"array","items":{"type":"string"},"description":"Keep entries (or tasks) matching every filter (path, description, priority like p1); * ? wildcards, else substring."},
+    "filters":{"type":"array","items":{"type":"string"},"description":"On path, description, priority (p1); !>&>OR: items OR, a&b AND, !a NOT; any case; * ? glob else substring; \\ esc."},
     "items":{"type":"array","minItems":1,"description":"read, update: one object per range; an item that fails does not fail the others.","items":{"type":"object","properties":{
       "id":{"type":"integer","minimum":1,"description":"update: entry id."},
       "path":{"type":"string","minLength":1,"description":"File, relative to cwd."},
