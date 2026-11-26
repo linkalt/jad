@@ -378,7 +378,7 @@ T-021 replaces the native `profile` tool with three independent extension sectio
 
 | Settings section | Manifest ID | Purpose |
 | --- | --- | --- |
-| `tools.extension.profile_info` | `extension.profile_info` | Read-only inspection of one profile: yours in full, another as a restricted summary |
+| `tools.extension.profile_info` | `extension.profile_info` | Read-only inspection of one profile or sub-agent run: yours in full, another as a restricted summary |
 | `tools.extension.profile_action` | `extension.profile_action` | Compact/reset another local profile's conversation |
 | `tools.extension.profile_edit` | `extension.profile_edit` | Patch/revert the caller's own profile for future runs |
 
@@ -432,7 +432,7 @@ optional input object under `argument` or its older name `arguments` (the target
 no heading), `runs` as the older name of `items`, and an `arguments` spelling inside an item.
 `load_tool` itself ignores unknown keys on the call and on an item (T-070) and does not pass
 them to the target. Keys inside `argument` are the target's input and follow the target's own
-rule: many tools ignore unknown ones, but not all (`profile_info` refuses them, T-084). These
+rule: many tools ignore unknown ones, but not all (`task` refuses retired ones, T-080; `profile_info` ignores them, T-090). These
 are invalid, not ignored, and run nothing: top-level parallel arrays (`run` or `argument` as
 lists), more than one of `filter`, `name`/`names` and `run`/`items`, `argument` beside
 `arguments`, an item with both spellings, `items` and `runs` that differ (alike is one batch),
@@ -453,30 +453,54 @@ ceilings. Old hooks, `tool_smith`, `plan_mode.allow_tools`, lazy entries and `om
 references require explicit migration; they are not silently widened. For toolset omission,
 name the intended enabled tools under `omit.extension` instead.
 
-**Inspection (T-084).** `profile_info` takes one optional argument, `profile`, and no other.
-Omitted or blank is the caller's own profile; otherwise it is a standard profile address
+**Inspection (T-084, T-090).** `profile_info` takes two optional arguments, `profile` and `subagent`.
+`profile`: omitted or blank is the caller's own profile; otherwise it is a standard profile address
 (`<category>/<name>`, `<session>/<category>/<name>`, `<workspace>/<session>/<category>/<name>`,
 `local:<workspace>/<session>/<category>/<name>` or `remote:<binding>/<session>/<category>/<name>`;
 §30.1). Nothing is searched or defaulted: a bare name, a `profile:` prefix, an `agent:` target, a
 session or workspace address is `invalid_profile_ref`, and a profile the caller may not reach is
-`unknown_profile`. Any other key (`path`, `section`, `cursor`, `limit`, `filter`, `agent`, ...) is
-`unknown_argument`, named, for a direct call and for a call through `load_tool` alike; nothing is
-looked up and nothing falls back. A non-string `profile` is `invalid_input`. A sub-agent is refused
-(`profile_children_denied`) for every target, and a run without a known profile of an existing
-session is `profile_caller_unknown`; both are decided before any target or remote is read.
+`unknown_profile`. A non-string `profile` or `subagent` is `invalid_input` (`validation_failed`
+from the catalog). Unknown keys (`path`, `section`, `cursor`, ...) are ignored: the catalog strips
+them and reports them in `ignored`, a direct call ignores them (T-090, superseding the T-084
+`unknown_argument` refusal). A run without a known profile of an existing session is
+`profile_caller_unknown`; it is decided before any target or remote is read.
+
+*Sub-agent runs (T-090).* `subagent` omitted or blank means the caller's own sub-agent run for a
+sub-agent caller and no sub-agent (profile mode) for a profile caller. A non-empty `subagent`
+(`sub_...`) returns that run's facts; with `profile` it is a run on the named profile (same address
+syntax), otherwise on the caller's own profile. A sub-agent caller is no longer refused
+(`profile_children_denied` is gone): its self-inspection (`profile` and `subagent` both blank) is
+always admitted and is looked up on the session of its own run (`RunInfo.SessionRef`), including a
+run of another session or workspace and a depth-2 child (via `ProcessOwner`). An explicit `profile`
+or `subagent` applies the profile admission (`allow_profiles`, `allow_cross_session`,
+`allow_cross_workspace`) before any run is looked up; an unknown id is `unknown_subagent`. A
+`profile` + `subagent` on a remote profile checks admission and answers
+`subagent_detail_unavailable` without contacting the peer. A run the caller may reach but not read
+in full (not of its own profile, or not started by it or itself) answers the non-success
+`profile_detail_unavailable` with only the run's id, profile, session, workspace and `current input
+tokens`.
+
+*Sub-agent result.* Twelve facts in this order: `cwd`, `subagent id`, `caller profile`, `session`,
+`workspace`, `subagent state dir`, `subagent messages.jsonl`, `subagent messages.backup.jsonl`
+(`null`), `subagent profile`, `subagent config path`, `usage` (one compact JSON object with
+`current`, `total` and `history_partial` when true, or `null`; a read-only scan that writes no
+cache) and `subagent config content` (the agent definition as a fenced json or markdown block, or
+`null`). Error codes of the tool: `invalid_profile_ref`, `unknown_profile`,
+`profile_caller_unknown`, `profile_detail_unavailable`, `unknown_subagent`,
+`subagent_detail_unavailable`, `validation_failed`.
 
 *Reachable is not authorized for full detail.* The address grammar and the target's `access`
 (§30.2) decide what the caller may reach; full detail is only for the caller's **own** profile of
 its own session. Any other reachable local profile answers the non-success
 `profile_detail_unavailable`, with only its profile, session, workspace and `current input tokens`
-(null when none is known). A remote profile answers the same code with the addressed profile and
+(null when none is known; no `cwd`). A remote profile answers the same code with the addressed profile and
 the peer's one-line text, quoted and labeled as untrusted peer text; the remote gates (the
 session's remotes, the binding's `profiles` globs, the token's reach, hop count) are unchanged and
 the caller is checked before the remotes are consulted. Neither result repeats a config, a path or
 a usage total of the target.
 
 *Own result.* Labeled lines, then one json block, in this order: `profile`, `session`,
-`workspace`, `state dir`, `messages.jsonl`, `messages.backup.jsonl`, `profile config path`,
+`workspace`, `cwd`, `state dir`, `messages.jsonl`, `messages.backup.jsonl`, `profile config path`,
 `current usage`, `total usage`, `history_partial` (only when true), `config revision`,
 `file revisions` (only when an own file exists or could not be listed), and the block holding the
 stored profile object. Values are JSON-quoted on one line. A configured path does not assert that
@@ -485,8 +509,8 @@ its validated cache without opening the profile's store: `current usage` is the 
 response and `total usage` the accumulated one; a group with no known count is `null`, a real zero
 is kept, a partly known group lists only the counts known, and `history_partial` marks totals that
 leave out history. Models, toolsets, settings and tools are not restated beside the block: the
-block is the stored profile file and shows them. It is not the effective composed settings and not
-a separate lookup of a sub-agent.
+block is the stored profile file and shows them. It is not the effective composed settings; a
+sub-agent run is a separate lookup (`subagent`, above).
 
 *Revisions.* `config revision` is the CAS revision (`sessionfs.CatalogETag`, itself a quoted
 SHA-256) of the stored profile **file bytes**; the block shows the same object compacted on one
@@ -516,7 +540,7 @@ config and revisions instead of "profile_info config", and pass the returned rev
 caller already knows. A "path session" or listing call cannot list profiles. `profile_edit` and
 `transcripts` text that still points at `profile_info` sections, listings or history is stale and
 is not a valid call; those tools and their manifests are not changed here, and no replacement tool
-was added (a `subagent_info` tool is planned separately). Example, own profile:
+was added (sub-agent runs are read through `profile_info`'s `subagent`, T-090). Example, own profile:
 
 ```json
 {}
