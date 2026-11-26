@@ -469,25 +469,27 @@ them and reports them in `ignored`, a direct call ignores them (T-090, supersedi
 sub-agent caller and no sub-agent (profile mode) for a profile caller. A non-empty `subagent`
 (`sub_...`) returns that run's facts; with `profile` it is a run on the named profile (same address
 syntax), otherwise on the caller's own profile. A sub-agent caller is no longer refused
-(`profile_children_denied` is gone): its self-inspection (`profile` and `subagent` both blank) is
+(`profile_children_denied` is gone): its self-inspection is
 always admitted and is looked up on the session of its own run (`RunInfo.SessionRef`), including a
 run of another session or workspace and a depth-2 child (via `ProcessOwner`). An explicit `profile`
 or `subagent` applies the profile admission (`allow_profiles`, `allow_cross_session`,
 `allow_cross_workspace`) before any run is looked up; an unknown id is `unknown_subagent`. A
 `profile` + `subagent` on a remote profile checks admission and answers
-`subagent_detail_unavailable` without contacting the peer. A run the caller may reach but not read
-in full (not of its own profile, or not started by it or itself) answers the non-success
-`profile_detail_unavailable` with only the run's id, profile, session, workspace and `current input
-tokens`.
+`profile_detail_unavailable` (carrying the addressed `profile` and `subagent id`) without contacting the peer. A run the caller may reach but not read
+in full (neither itself, nor on its own profile, nor started by the caller) answers the non-success
+`profile_detail_unavailable` with only `subagent id`, `subagent profile`, `session`, `workspace` and
+`current input tokens`. Self-inspection applies when `profile` is blank and `subagent` is blank or
+the caller's own sub-agent id (`execution.ProcessOwner`). A direct call also ignores unknown keys and
+reports them in `ignored` on a successful result.
 
 *Sub-agent result.* Twelve facts in this order: `cwd`, `subagent id`, `caller profile`, `session`,
 `workspace`, `subagent state dir`, `subagent messages.jsonl`, `subagent messages.backup.jsonl`
 (`null`), `subagent profile`, `subagent config path`, `usage` (one compact JSON object with
 `current`, `total` and `history_partial` when true, or `null`; a read-only scan that writes no
 cache) and `subagent config content` (the agent definition as a fenced json or markdown block, or
-`null`). Error codes of the tool: `invalid_profile_ref`, `unknown_profile`,
-`profile_caller_unknown`, `profile_detail_unavailable`, `unknown_subagent`,
-`subagent_detail_unavailable`, `validation_failed`.
+`null`). Error codes of the tool: `invalid_input`, `validation_failed`, `invalid_profile_ref`,
+`profile_caller_unknown`, `unknown_profile`, `unknown_subagent`, `profile_denied`,
+`profile_paths_hidden`, `profile_unavailable`, `profile_detail_unavailable`, `too_large`.
 
 *Reachable is not authorized for full detail.* The address grammar and the target's `access`
 (§30.2) decide what the caller may reach; full detail is only for the caller's **own** profile of
