@@ -165,12 +165,9 @@ func TestExtensionProfileSettingsFailTheLoadWithTheSection(t *testing.T) {
 	}
 }
 
-// The three names are tools.extension keys and lazy entries; the native tools are still refused.
-func TestLazyEntryAcceptsTheExtensionProfileNames(t *testing.T) {
+// The three names are extension tools only (lazy through a load_tool payload, pinned below), never native.
+func TestExtensionProfileNamesAreExtensionOnly(t *testing.T) {
 	for _, entry := range []string{"profile_info", "profile_action", "profile_edit"} {
-		if err := checkLazyEntry(entry); err != nil {
-			t.Errorf("checkLazyEntry(%q) = %v, want accepted", entry, err)
-		}
 		if !slices.Contains(ExtensionToolNames(), entry) || slices.Contains(NativeToolNames(), entry) {
 			t.Errorf("%s is not extension-only", entry)
 		}

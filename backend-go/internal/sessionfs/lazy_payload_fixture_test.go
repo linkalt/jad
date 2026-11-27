@@ -35,7 +35,7 @@ func loadLazyPayloadText(t *testing.T, profileTools map[string]any, payload stri
 }
 
 // loadLazyPayload is loadLazyPayloadText for a payload that declares each named extension tool with
-// its default settings; the loader makes exactly those lazy, in the order declared.
+// its default settings; the loader makes exactly those lazy (it iterates the declared names sorted, so compare as a set).
 func loadLazyPayload(t *testing.T, profileTools map[string]any, extensions ...string) (SessionConfig, error) {
 	t.Helper()
 	entries := make([]string, len(extensions))

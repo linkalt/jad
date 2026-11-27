@@ -12,30 +12,21 @@ func extensionTranscriptSection(tool, body string) map[string]json.RawMessage {
 	return map[string]json.RawMessage{"tools": json.RawMessage(`{"extension":{"` + tool + `":` + body + `}}`)}
 }
 
-// transcript and transcripts are retired tools; profile_transcript and profile_list are accepted as lazy
-// entries (extension tools); the native tools and load_tool are still refused.
-func TestLazyEntryAcceptsTheExtensionTranscriptNamesOnly(t *testing.T) {
-	for _, entry := range []string{"profile_transcript", "profile_list", "web_search", "decide_systemone", "mcp:docs:*"} {
-		if err := checkLazyEntry(entry); err != nil {
-			t.Errorf("checkLazyEntry(%q) = %v, want accepted", entry, err)
-		}
+// The extension tools web_search and decide_systemone are lazy through a load_tool payload like the
+// transcript ones; the native-tool refusal and the transcript/profile names are pinned by the payload
+// tests in extension_moved_tools_test.go and extension_profile_settings_test.go.
+func TestLoadToolPayloadAcceptsTheSearchAndDecideExtensions(t *testing.T) {
+	config, err := loadLazyPayloadText(t, nil, `{"extension":{"web_search":{"provider":"searxng","base_url":"http://127.0.0.1:8888/search"},"decide_systemone":{}}}`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, entry := range nativeToolNames {
-		if err := checkLazyEntry(entry); err == nil {
-			t.Errorf("checkLazyEntry(%q) accepted a native tool", entry)
-		}
-	}
-	err := checkLazyEntry("exec")
-	if err == nil || !strings.Contains(err.Error(), "native tool and cannot be lazy") || !strings.Contains(err.Error(), "decide_systemone, web_search, profile_transcript, profile_list") {
-		t.Errorf("exec: %v", err)
-	}
-	if err := checkLazyEntry("load_tool"); err == nil || !strings.Contains(err.Error(), "cannot be lazy: it is the tool that loads the others") {
-		t.Errorf("load_tool: %v", err)
+	if got := slices.Sorted(slices.Values(config.LazyTools())); !slices.Equal(got, []string{"decide_systemone", "web_search"}) {
+		t.Errorf("lazy = %v", config.LazyTools())
 	}
 }
 
-// The names stay valid where they name a tool: tools.allow, a lazy entry, and a tools.allow entry
-// check, all meaning the extension tools.
+// The names stay valid where they name a tool: tools.allow, a load_tool payload member and a
+// tools.allow entry check, all meaning the extension tools.
 func TestTranscriptNamesStayValidInToolLists(t *testing.T) {
 	config, err := loadLazyPayload(t, map[string]any{"allow": []any{"read_image", "profile_transcript", "profile_list"}},
 		"profile_transcript", "profile_list")
@@ -70,7 +61,7 @@ func TestRetiredTranscriptToolIsRefusedEverywhere(t *testing.T) {
 	mustRefuse("tools.native.transcript", err)
 	_, err = loadToolsetSession(t, profileSpec([]string{"a/one"}), map[string]string{"a/one": `{"extension":{"transcript":{}}}`})
 	mustRefuse("toolset extension.transcript", err)
-	for name, list := range map[string]toolEntryList{"allow": toolEntryAllow, "deny": toolEntryDeny, "lazy": toolEntryLazy} {
+	for name, list := range map[string]toolEntryList{"allow": toolEntryAllow, "deny": toolEntryDeny} {
 		_, err = normalizeToolEntries(json.RawMessage(`["transcript"]`), "tools."+name, list)
 		mustRefuse("tools list "+name, err)
 	}
@@ -104,7 +95,7 @@ func TestRetiredTranscriptsToolIsRefusedEverywhere(t *testing.T) {
 	mustRefuse("toolset extension.transcripts", err)
 	_, err = loadToolsetSession(t, profileSpec([]string{"a/one"}), map[string]string{"a/one": `{"native":{"transcripts":{}}}`})
 	mustRefuse("toolset native.transcripts", err)
-	for name, list := range map[string]toolEntryList{"allow": toolEntryAllow, "deny": toolEntryDeny, "lazy": toolEntryLazy} {
+	for name, list := range map[string]toolEntryList{"allow": toolEntryAllow, "deny": toolEntryDeny} {
 		_, err = normalizeToolEntries(json.RawMessage(`["transcripts"]`), "tools."+name, list)
 		mustRefuse("tools list "+name, err)
 	}

@@ -97,7 +97,7 @@ func TestMovedToolsNamesStayValidAndCanBeLazy(t *testing.T) {
 			t.Errorf("CheckToolEntry(%q) = %v", name, err)
 		}
 	}
-	// A payload may only declare extension tools: a native one in it is refused, never lazy.
+	// A native tool declared in a payload is refused: native tools are never lazy.
 	if _, err := loadLazyPayloadText(t, nil, `{"native":{"exec":{}}}`); err == nil || !strings.Contains(err.Error(), "native tools are never lazy") {
 		t.Errorf("native exec in a load_tool payload: err = %v, want the never-lazy refusal", err)
 	}
