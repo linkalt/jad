@@ -143,84 +143,6 @@ func TestProfileActionResultV1AndV2(t *testing.T) {
 	}
 }
 
-func TestProfileEditResultV1AndV2(t *testing.T) {
-	port := newEditPort()
-	tool := newProfileEditFixture(t, port)
-	if tool.ExecuteResult == nil || tool.ExecuteOutput != nil {
-		t.Fatal("profile_edit must use ExecuteResult only")
-	}
-	edit := `{"if_match":"r","set":{"name":"x"}}`
-	port.result = sessionfs.ProfileEditResult{Changed: true, Revision: `"r2"`, HistoryID: "000002-aaaaaaaaaaaa",
-		Documents: []sessionfs.ProfileDocumentRecord{{Path: "n.md", NewRevision: `"d1"`}, {Path: "old.md", OldRevision: `"d0"`}}, File: "/abs/profile.json"}
-	want := `{"revision":"\"r2\"","history_id":"000002-aaaaaaaaaaaa","files":{"documents/n.md":"\"d1\"","documents/old.md":null}}`
-	v2, m2 := profileV2(t, tool, edit, tools.ExecutionContext{})
-	requireProfileOK(t, "edit", v2, m2, want)
-	requireNoText(t, "edit", v2, "/abs")
-
-	port.result = sessionfs.ProfileEditResult{Changed: false, Revision: `"r2"`}
-	v2, m2 = profileV2(t, tool, edit, tools.ExecutionContext{})
-	requireProfileOK(t, "no-op", v2, m2, `{"changed":false,"revision":"\"r2\""}`)
-
-	v2, m2 = profileV2(t, tool, `{"if_match":"r","path":"agent:reader"}`, tools.ExecutionContext{})
-	head := requireProfileError(t, "unsupported_target", v2, m2, "unsupported_target")
-	fix, _ := head["fix"].(map[string]any)
-	if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 1 || oneOf[0] != "self" || head["msg"] == nil {
-		t.Fatalf("head = %v", head)
-	}
-	v2, m2 = profileV2(t, tool, `{"if_match":"r","path":"bogus"}`, tools.ExecutionContext{})
-	head = requireProfileError(t, "invalid_path", v2, m2, "invalid_path")
-	fix, _ = head["fix"].(map[string]any)
-	if oneOf, _ := fix["one_of"].([]any); len(oneOf) != 5 || oneOf[0] != "self" || head["msg"] != nil {
-		t.Fatalf("head = %v", head)
-	}
-	v2, m2 = profileV2(t, newProfileEditFixture(t, nil), `{"if_match":"r"}`, tools.ExecutionContext{})
-	if head := requireProfileError(t, "profile_unavailable", v2, m2, "profile_unavailable"); head["msg"] != nil {
-		t.Fatalf("head = %v", head)
-	}
-
-	for _, test := range []struct {
-		arguments string
-		execution tools.ExecutionContext
-		code      string
-	}{
-		{edit, tools.ExecutionContext{AgentDepth: 1}, "profile_children_denied"},
-		{edit, tools.ExecutionContext{RemoteHops: 1}, "profile_started_run_denied"},
-		{`{"if_match":" ","set":{"name":"x"}}`, tools.ExecutionContext{}, "if_match_required"},
-		{`{"if_match":"r","revert":" "}`, tools.ExecutionContext{}, "history_id_required"},
-		{`{"if_match":"r","unset":["a"],"set":{"a":1}}`, tools.ExecutionContext{}, "invalid_input"},
-		{`{"if_match":"r","documents":[{"path":"a.md"}]}`, tools.ExecutionContext{}, "invalid_documents"},
-	} {
-		v2, m2 := profileV2(t, tool, test.arguments, test.execution)
-		head := requireProfileError(t, test.code, v2, m2, test.code)
-		if head["msg"] == nil || head["retry"] != nil {
-			t.Fatalf("%s head = %v", test.code, head)
-		}
-	}
-	res, err := tool.ExecuteResult(context.Background(), map[string]any{"if_match": "r", "set": map[string]any{"name": "x"}}, tools.ExecutionContext{SessionKey: listCaller, PlanMode: true})
-	if err != nil || res.Error != "profile_plan_mode_denied" || res.Msg == "" {
-		t.Fatalf("plan mode: %+v, %v", res, err)
-	}
-
-	for _, test := range []struct {
-		err    error
-		code   string
-		status tools.Status
-	}{
-		{&sessionfs.CatalogError{Kind: sessionfs.CatalogPreconditionFailed, Message: "the profile file changed"}, "profile_revision_changed", tools.StatusError},
-		{&sessionfs.ConflictError{Message: "another edit is running"}, "profile_edit_conflict", tools.StatusError},
-		{&sessionfs.ClientError{Message: "the change does not load"}, "profile_edit_refused", tools.StatusInvalidInput},
-		{errors.New("disk full"), "profile_edit_failed", tools.StatusError},
-	} {
-		failing := newEditPort()
-		failing.err = test.err
-		v2, m2 := profileV2(t, newProfileEditFixture(t, failing), edit, tools.ExecutionContext{})
-		head := requireProfileError(t, test.code, v2, m2, test.code)
-		if head["msg"] != test.err.Error() || head["retry"] != nil || m2.Status != test.status {
-			t.Fatalf("%s: head = %v, meta %+v", test.code, head, m2)
-		}
-	}
-}
-
 // Every production tool uses ExecuteResult or ExecuteOutput.
 func TestAllRegisteredToolsHaveStructuredOrOutputExecutor(t *testing.T) {
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
@@ -238,7 +160,7 @@ func TestAllRegisteredToolsHaveStructuredOrOutputExecutor(t *testing.T) {
 	want := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"profile_transcript", "profile_info", "profile_action", "profile_edit", "profile_list", "subagent", "profile_message", "load_tool",
+		"profile_transcript", "profile_info", "profile_action", "profile_list", "subagent", "profile_message", "load_tool",
 	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("registered tools = %v, want %v", names, want)

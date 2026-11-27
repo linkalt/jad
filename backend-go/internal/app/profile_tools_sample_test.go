@@ -21,14 +21,14 @@ func TestOptInProfilesSampleKeepsSchemasLazyAndReachable(t *testing.T) {
 					return ""
 				}
 				if strings.Contains(body, `"function_call_output"`) {
-					return `{"type":"function_call","call_id":"c2","name":"load_tool","arguments":"{\"names\":[\"profile_info\",\"profile_action\",\"profile_edit\"]}"}`
+					return `{"type":"function_call","call_id":"c2","name":"load_tool","arguments":"{\"names\":[\"profile_info\",\"profile_action\"]}"}`
 				}
 				return `{"type":"function_call","call_id":"c1","name":"load_tool","arguments":"{}"}`
 			})
 			if status, body := f.postRun("hi"); status != 200 || !strings.Contains(body, "event: completed") {
 				t.Fatalf("run status %d: %s", status, body)
 			}
-			profileNames := []string{"profile_info", "profile_action", "profile_edit"}
+			profileNames := []string{"profile_info", "profile_action"}
 			for request := 0; request < 3; request++ {
 				names, compact := sentRequestTools(t, f, request)
 				if !slices.Contains(names, "load_tool") {
@@ -92,6 +92,12 @@ func TestOptInProfilesSampleKeepsSchemasLazyAndReachable(t *testing.T) {
 				if _, found := rows[other]; found {
 					t.Errorf("catalog row %s is present, but only the profiles payload is opted in", other)
 				}
+			}
+			if strings.Contains(listing, "profile_edit") {
+				t.Errorf("directory names the removed profile_edit: %s", listing)
+			}
+			if _, found := rows["profile_edit"]; found {
+				t.Error("catalog row profile_edit is present, but the tool was removed")
 			}
 		})
 	}

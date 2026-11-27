@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,11 +12,10 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-// A checkpoint restore leaves what profile self-edit owns (3b.2): restoring a checkpoint taken
-// before a self-edit puts the workspace's own files back, while the edited profile file, the
-// edited document, the edited own model (3c.2) and the history stay as the edit left them, and
-// profile_edit's revert still undoes the edit.
-func TestCheckpointRestoreLeavesWhatProfileSelfEditOwns(t *testing.T) {
+// A checkpoint restore leaves the profile-own folders alone: restoring a checkpoint taken before
+// the profile's files changed puts the workspace's own files back, while the profile file, the
+// own document, the own model and the history stay as they were left (SelfEditPaths).
+func TestCheckpointRestoreLeavesTheProfileOwnFolders(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -29,6 +27,13 @@ func TestCheckpointRestoreLeavesWhatProfileSelfEditOwns(t *testing.T) {
 	writeWorkspaceTestFile(t, filepath.Join(w, ".jad", "sessions", "s1.json"), `{"schema_version":1}`)
 	file := filepath.Join(w, ".jad", "profiles", "dev", "coder.json")
 	writeWorkspaceTestFile(t, file, `{"models":["openai/default"],"settings":{"max_tool_rounds":3}}`)
+	own := filepath.Join(w, ".jad", "profile-own", "dev", "coder")
+	document := filepath.Join(own, "documents", "notes.md")
+	model := filepath.Join(own, "models", "openai", "fast.json")
+	history := filepath.Join(own, "history")
+	writeWorkspaceTestFile(t, document, "n0\n")
+	writeWorkspaceTestFile(t, model, `{"based_on":"global:openai/default","set":{"request":{"temperature":0.1}}}`)
+	writeWorkspaceTestFile(t, filepath.Join(history, "000001-aaaaaaaaaaaa.json"), `{"action":"edit"}`)
 	writeWorkspaceTestFile(t, filepath.Join(w, "a.txt"), "a0\n")
 	loaded, err := sessionfs.Load(sessionfs.LoadOptions{WorkingDir: w, Environment: map[string]string{"HOME": home}})
 	if err != nil {
@@ -51,38 +56,16 @@ func TestCheckpointRestoreLeavesWhatProfileSelfEditOwns(t *testing.T) {
 		MaxTotalBytes: 512 << 20, TimeoutMS: 120_000, SnapshotOn: "first_mutation", SafeRestore: true}
 	service := checkpoint.ForSession(config, nil)
 
-	actions := profileMessenger{resolver: resolver}
-	owner := "s1\x00dev/coder"
-	edit := func(request sessionfs.ProfileEditRequest) sessionfs.ProfileEditResult {
-		t.Helper()
-		view, err := actions.ProfileConfig(ctx, owner, sessionfs.ProfileRun{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		request.IfMatch = view.Revision
-		result, err := actions.EditProfile(ctx, owner, request)
-		if err != nil || !result.Changed {
-			t.Fatalf("%s: %+v, %v", request.Action, result, err)
-		}
-		return result
-	}
-	edit(sessionfs.ProfileEditRequest{Action: sessionfs.ProfileEditActionEdit, Documents: []sessionfs.ProfileDocumentChange{{Path: "notes.md", Content: []byte("n0\n")}},
-		Models: []sessionfs.ProfileDocumentChange{{Path: "openai/fast", Content: []byte(`{"based_on":"global:openai/default","set":{"request":{"temperature":0.1}}}`)}}})
-	document := filepath.Join(w, ".jad", "profile-own", "dev", "coder", "documents", "notes.md")
-	model := filepath.Join(w, ".jad", "profile-own", "dev", "coder", "models", "openai", "fast.json")
-	modelBefore := readFile(t, model)
-	history := filepath.Join(w, ".jad", "profile-own", "dev", "coder", "history")
-
 	id := service.Begin(ctx, "turn-1", 1)
 	if id == "" {
 		t.Fatalf("no checkpoint was taken: %+v", service.List())
 	}
+	// After the checkpoint the workspace file and every profile-own file change.
 	writeWorkspaceTestFile(t, filepath.Join(w, "a.txt"), "a1\n")
-	sum := sessionfs.CatalogETag([]byte("n0\n"))
-	changed := edit(sessionfs.ProfileEditRequest{Action: sessionfs.ProfileEditActionEdit,
-		Contents:  json.RawMessage(`{"models":["openai/default"],"settings":{"max_tool_rounds":7}}`),
-		Documents: []sessionfs.ProfileDocumentChange{{Path: "notes.md", Content: []byte("n1\n"), IfMatch: sum}},
-		Models:    []sessionfs.ProfileDocumentChange{{Path: "openai/fast", Content: []byte(`{"based_on":"global:openai/default","set":{"request":{"temperature":0.9}}}`), IfMatch: sessionfs.CatalogETag([]byte(modelBefore))}}})
+	writeWorkspaceTestFile(t, file, `{"models":["openai/default"],"settings":{"max_tool_rounds":7}}`)
+	writeWorkspaceTestFile(t, document, "n1\n")
+	writeWorkspaceTestFile(t, model, `{"based_on":"global:openai/default","set":{"request":{"temperature":0.9}}}`)
+	writeWorkspaceTestFile(t, filepath.Join(history, "000002-bbbbbbbbbbbb.json"), `{"action":"edit"}`)
 	service.Finish(id)
 	profileAfter, documentAfter, modelAfter, entriesAfter := readFile(t, file), readFile(t, document), readFile(t, model), listNames(t, history)
 
@@ -96,12 +79,8 @@ func TestCheckpointRestoreLeavesWhatProfileSelfEditOwns(t *testing.T) {
 			t.Fatalf("%s restore left a.txt %q: %+v", mode, got, result)
 		}
 		if readFile(t, file) != profileAfter || readFile(t, document) != documentAfter || readFile(t, model) != modelAfter || !slices.Equal(listNames(t, history), entriesAfter) {
-			t.Fatalf("%s restore changed what self-edit owns: %+v", mode, result)
+			t.Fatalf("%s restore changed the profile-own folders: %+v", mode, result)
 		}
-	}
-	reverted := edit(sessionfs.ProfileEditRequest{Action: sessionfs.ProfileEditActionRevert, HistoryID: changed.HistoryID})
-	if reverted.RevertedTo != changed.HistoryID || readFile(t, document) != "n0\n" || readFile(t, model) != modelBefore {
-		t.Fatalf("revert after the restores: %+v, document %q", reverted, readFile(t, document))
 	}
 }
 

@@ -43,7 +43,6 @@ func allSampleManifestPaths() []string {
 		sampleManifestPath("extension", "profile_transcript"),
 		sampleManifestPath("extension", "profile_info"),
 		sampleManifestPath("extension", "profile_action"),
-		sampleManifestPath("extension", "profile_edit"),
 		sampleManifestPath("extension", "profile_list"),
 	}
 }
@@ -78,7 +77,6 @@ func fullContractConfig(t *testing.T) sessionfs.SessionConfig {
 		ExtensionProfileTranscript: &sessionfs.ExtensionProfileTranscriptSettings{},
 		ExtensionProfileInfo:       &sessionfs.ExtensionProfileInfoSettings{ResponseMaxBytes: 16384},
 		ExtensionProfileAction:     &sessionfs.ExtensionProfileActionSettings{},
-		ExtensionProfileEdit:       &sessionfs.ExtensionProfileEditSettings{},
 		ExtensionProfileList:       &sessionfs.ExtensionProfileListSettings{},
 		NativeProfileMessage:       &sessionfs.NativeProfileMessageSettings{Caller: sessionfs.MessageCaller{Workspace: "app", Session: "release", Profile: "dev/main"}, TimeoutMs: 5000, ResultMaxBytes: 1024},
 		NativeSubagent:             &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: filepath.Join(storageRoot, "subagents"), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{explore}},
@@ -120,14 +118,14 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"profile_transcript", "profile_info", "profile_action", "profile_edit", "profile_list", "subagent", "load_tool",
+		"profile_transcript", "profile_info", "profile_action", "profile_list", "subagent", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "36cefe113ac244127124ef904f858dc65909281c6685042330aa16a3b2bac9b6"
-		wantRouteHash    = "854756ef443d3feb35648c694b5f46ec87e48e5c855e65c8a561d282833bfe32"
+		wantResponseHash = "7dfdbc6ff3ee5ef74315460decb9a2a2a1de63ac4c247392371fda0d277e4227"
+		wantRouteHash    = "88909a76e282ec15c8991099448818220094510cbe822030c95172271e5d6954"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -147,14 +145,14 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 	wantNames := []string{
 		"exec", "lsp", "read_image", "async", "task", "code_context", "records", "turn_summary", "request_draft", "skill", "tool_smith",
 		"decide_systemone", "web_search",
-		"profile_transcript", "profile_info", "profile_action", "profile_edit", "profile_list", "subagent", "profile_message", "load_tool",
+		"profile_transcript", "profile_info", "profile_action", "profile_list", "subagent", "profile_message", "load_tool",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "b103bb47402cafab77b0d6243ca4b8d73d875d167dafd77d9539ea55124551ba"
-		wantRouteHash    = "c06b7964a894701792ce4efcbd6f7e1c03f561eb71a1878f82d35418c5853be9"
+		wantResponseHash = "d20d8970306a22f42d3134bbcbf7d409f9b2e961ae5019a4d9484792a7934716"
+		wantRouteHash    = "2280172ede5862aaf9bbcc30f68e458bcd81882c7258c9e582826fcb0638aa72"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -173,7 +171,7 @@ func shownDefinitionText(definition tools.Definition) string {
 	return definition.Description + "\n" + string(definition.InputSchema)
 }
 
-// §11.2: a catalog built from the 21 shipped definition files shows the session's effective
+// §11.2: a catalog built from the 20 shipped definition files shows the session's effective
 // settings in the 10 tools with description parameters, and no definition keeps a {{token}} or names
 // a tools.<setting> path.
 func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfigPaths(t *testing.T) {
@@ -210,8 +208,8 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 			}
 		}
 	}
-	if len(catalog.Definitions()) != 21 {
-		t.Fatalf("catalog has %d definitions, want 21", len(catalog.Definitions()))
+	if len(catalog.Definitions()) != 20 {
+		t.Fatalf("catalog has %d definitions, want 20", len(catalog.Definitions()))
 	}
 	for _, definition := range catalog.Definitions() {
 		text := shownDefinitionText(definition)

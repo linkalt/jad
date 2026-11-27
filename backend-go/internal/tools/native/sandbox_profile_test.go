@@ -2,7 +2,6 @@ package native
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -378,9 +377,9 @@ func TestEnsureProfileRootsRefusesLinksAndOtherPaths(t *testing.T) {
 	}
 }
 
-// The history a self-edit keeps (W/.jad/profile-own/<cat>/<name>/history) cannot be changed by
+// The profile-own history folder (W/.jad/profile-own/<cat>/<name>/history) cannot be changed by
 // the profile's own sandboxed calls, even with all of W writable, and another profile does not
-// see it (decider S6). The edit itself is the engine's write, outside the sandbox.
+// see it (decider S6). The entry is written here on the host, outside the sandbox.
 func TestProfileSandboxKeepsTheHistoryReadOnlyAndPrivate(t *testing.T) {
 	requireBwrap(t)
 	f := newProfileSandboxFixture(t, `"{workspace}","{tmp}"`)
@@ -393,31 +392,19 @@ func TestProfileSandboxKeepsTheHistoryReadOnlyAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err := sessionfs.ReadProfileConfig(f.config, sessionfs.ProfileRun{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var contents map[string]json.RawMessage
-	if err := json.Unmarshal(view.Contents, &contents); err != nil {
-		t.Fatal(err)
-	}
-	contents["description"] = json.RawMessage(`"edited"`)
-	encoded, _ := json.Marshal(contents)
-	result, err := sessionfs.EditProfile(location, "dev/coder", sessionfs.ProfileEditRequest{Action: sessionfs.ProfileEditActionEdit, IfMatch: view.Revision, Contents: encoded})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const historyID = "000001-0123456789ab"
+	writeWorkspaceFile(t, filepath.Join(f.a, ".jad", "profile-own", "dev", "coder", "history", historyID+".json"), `{"action":"edit"}`)
 	historyDir := filepath.Join(f.a, ".jad", "profile-own", "dev", "coder", "history")
-	entryPath := filepath.Join(historyDir, result.HistoryID+".json")
+	entryPath := filepath.Join(historyDir, historyID+".json")
 	kept, err := os.ReadFile(entryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	history := ".jad/profile-own/dev/coder/history"
-	command := profileAttempt("read", `grep -q '"action"' `+history+`/`+result.HistoryID+`.json`) +
+	command := profileAttempt("read", `grep -q '"action"' `+history+`/`+historyID+`.json`) +
 		profileAttempt("add", `echo '{}' > `+history+`/000099-0123456789ab.json`) +
-		profileAttempt("change", `echo x > `+history+`/`+result.HistoryID+`.json`) +
-		profileAttempt("remove", `rm -f `+history+`/`+result.HistoryID+`.json && test ! -e `+history+`/`+result.HistoryID+`.json`) +
+		profileAttempt("change", `echo x > `+history+`/`+historyID+`.json`) +
+		profileAttempt("remove", `rm -f `+history+`/`+historyID+`.json && test ! -e `+history+`/`+historyID+`.json`) +
 		profileAttempt("replace", `mv `+history+` .jad/profile-own/dev/coder/old`) +
 		profileAttempt("profile", `echo '{}' > .jad/profiles/dev/coder.json`)
 	config, err := sessionfs.LoadSessionSettings(location, "dev/coder", "")
@@ -439,10 +426,10 @@ func TestProfileSandboxKeepsTheHistoryReadOnlyAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantProfileOutput(t, "other profile", f.run(t, profileAttempt("read", `cat `+history+`/`+result.HistoryID+`.json`)+profileAttempt("list", `ls `+history), tools.ExecutionContext{}, otherConfig.Sandbox), "read=no", "list=no")
+	wantProfileOutput(t, "other profile", f.run(t, profileAttempt("read", `cat `+history+`/`+historyID+`.json`)+profileAttempt("list", `ls `+history), tools.ExecutionContext{}, otherConfig.Sandbox), "read=no", "list=no")
 }
 
-// The own documents an edit writes are read-only to the profile's own sandboxed exec (all of W
+// The own documents of a profile are read-only to the profile's own sandboxed exec (all of W
 // writable): it cannot create, change, delete or move them; another profile does not see them.
 func TestProfileSandboxKeepsTheDocumentsReadOnlyAndPrivate(t *testing.T) {
 	requireBwrap(t)
@@ -456,14 +443,7 @@ func TestProfileSandboxKeepsTheDocumentsReadOnlyAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err := sessionfs.ReadProfileConfig(f.config, sessionfs.ProfileRun{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sessionfs.EditProfile(location, "dev/coder", sessionfs.ProfileEditRequest{Action: sessionfs.ProfileEditActionEdit, IfMatch: view.Revision,
-		Documents: []sessionfs.ProfileDocumentChange{{Path: "notes.md", Content: []byte("own-notes")}}}); err != nil {
-		t.Fatal(err)
-	}
+	writeWorkspaceFile(t, filepath.Join(f.a, ".jad", "profile-own", "dev", "coder", "documents", "notes.md"), "own-notes")
 	host := filepath.Join(f.a, ".jad", "profile-own", "dev", "coder", "documents", "notes.md")
 	documents := ".jad/profile-own/dev/coder/documents"
 	command := profileAttempt("read", `grep -q own-notes `+documents+`/notes.md`) +
@@ -480,7 +460,7 @@ func TestProfileSandboxKeepsTheDocumentsReadOnlyAndPrivate(t *testing.T) {
 	if got, err := os.ReadFile(host); err != nil || string(got) != "own-notes" {
 		t.Fatalf("the document changed on the host: %q, %v", got, err)
 	}
-	// The fixture's own doc.md and the edit's notes.md, nothing the exec call made.
+	// The fixture's own doc.md and the notes.md written above, nothing the exec call made.
 	entries, _ := os.ReadDir(filepath.Dir(host))
 	names := []string{}
 	for _, entry := range entries {

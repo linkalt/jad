@@ -224,7 +224,7 @@ var lateTools = []configuredTool{
 		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileTranscript != nil },
 	},
 	// The extension profile tools are built by buildExtensionProfiles (profile_info, profile_action,
-	// profile_edit, profile_list); the entries keep the name and field registries complete and tell the
+	// profile_list); the entries keep the name and field registries complete and tell the
 	// ToolDefinitionPaths guard that they are configured.
 	{
 		source:     "extension",
@@ -236,6 +236,8 @@ var lateTools = []configuredTool{
 		name:       "profile_action",
 		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileAction != nil },
 	},
+	// profile_edit no longer has a tool: the entry only keeps the field registry complete while
+	// SessionConfig.ExtensionProfileEdit still exists, and builds nothing (T-099 step 3 retires both).
 	{
 		source:     "extension",
 		name:       "profile_edit",

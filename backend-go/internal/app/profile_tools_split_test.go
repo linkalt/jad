@@ -7,24 +7,24 @@ import (
 	"testing"
 )
 
-// splitProfileIDs are the shown/hidden keys (source:id) of the three tools "profile" was split into.
-const splitProfileIDs = "extension:extension.profile_action,extension:extension.profile_edit,extension:extension.profile_info"
+// splitProfileIDs are the shown/hidden keys (source:id) of the two tools "profile" was split into.
+const splitProfileIDs = "extension:extension.profile_action,extension:extension.profile_info"
 
-// requireNoProfileTool fails when a request's tools hold one of the three extension profile tools.
+// requireNoProfileTool fails when a request's tools hold one of the two extension profile tools.
 func requireNoProfileTool(t *testing.T, who string, tools []string) {
 	t.Helper()
 	for _, name := range tools {
 		if strings.HasPrefix(name, "profile_") && name != "profile_message" {
-			t.Errorf("%s tools = %v, want none of profile_info, profile_action, profile_edit", who, tools)
+			t.Errorf("%s tools = %v, want none of profile_info, profile_action", who, tools)
 			return
 		}
 	}
 }
 
-// A profile's tools.deny that still names "profile" (the native tool that was split) hides all three
+// A profile's tools.deny that still names "profile" (the native tool that was split) hides both
 // extension profile tools from the profile's model, and from its sub-agent through the session deny
 // the child gets and the run's deny ceiling; the deny entry counts as registered while one of them is.
-func TestProfileDenyOfTheSplitProfileNameHidesTheThreeTools(t *testing.T) {
+func TestProfileDenyOfTheSplitProfileNameHidesTheTwoTools(t *testing.T) {
 	f := buildSubagentFixtureWithMCP(t, map[string]any{
 		"model": "child.json", "description": "Reads files.", "__profile_tools": true,
 		"__session": profileSession(map[string]any{"deny": []string{"profile"}}),
@@ -48,9 +48,9 @@ func TestProfileDenyOfTheSplitProfileNameHidesTheThreeTools(t *testing.T) {
 	requireNoProfileTool(t, "child", child[0].Tools)
 }
 
-// An agent's own deny that names "profile" takes the three tools from its child only: the parent,
+// An agent's own deny that names "profile" takes the two tools from its child only: the parent,
 // which denies nothing, keeps them.
-func TestAgentDenyOfTheSplitProfileNameHidesTheThreeToolsFromTheChild(t *testing.T) {
+func TestAgentDenyOfTheSplitProfileNameHidesTheTwoToolsFromTheChild(t *testing.T) {
 	f := buildSubagentFixtureWithMCP(t, map[string]any{
 		"model": "child.json", "description": "Reads files.", "__profile_tools": true,
 		"tools": map[string]any{"deny": []string{"profile"}},
@@ -63,7 +63,7 @@ func TestAgentDenyOfTheSplitProfileNameHidesTheThreeToolsFromTheChild(t *testing
 	if len(parent) == 0 || len(child) == 0 {
 		t.Fatalf("requests: parent %d, child %d", len(parent), len(child))
 	}
-	for _, name := range []string{"profile_info", "profile_action", "profile_edit"} {
+	for _, name := range []string{"profile_info", "profile_action"} {
 		if !strings.Contains(","+strings.Join(parent[0].Tools, ",")+",", ","+name+",") {
 			t.Errorf("parent tools = %v, want %s", parent[0].Tools, name)
 		}
@@ -72,7 +72,7 @@ func TestAgentDenyOfTheSplitProfileNameHidesTheThreeToolsFromTheChild(t *testing
 }
 
 // A profile whose tools.allow still names "profile" fails the load with the split, rather than
-// granting the three tools through the deny alias.
+// granting the two tools through the deny alias.
 func TestProfileAllowOfTheSplitProfileNameFailsTheLoad(t *testing.T) {
 	f := newSubagentFixture(t, map[string]any{
 		"model": "child.json", "description": "Reads files.", "__profile_tools": true,
@@ -84,9 +84,9 @@ func TestProfileAllowOfTheSplitProfileNameFailsTheLoad(t *testing.T) {
 	}
 }
 
-// A deny entry "profile" counts as registered only while one of the three tools is: with none of
+// A deny entry "profile" counts as registered only while one of the two tools is: with none of
 // them configured it names nothing, which is a configuration error like any other deny entry.
-func TestProfileDenyOfTheSplitProfileNameNeedsOneOfTheThreeTools(t *testing.T) {
+func TestProfileDenyOfTheSplitProfileNameNeedsOneOfTheTwoTools(t *testing.T) {
 	f := newSubagentFixture(t, map[string]any{
 		"model": "child.json", "description": "Reads files.",
 		"__session": profileSession(map[string]any{"deny": []string{"profile"}}),

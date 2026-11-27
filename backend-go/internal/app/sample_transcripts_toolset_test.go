@@ -262,7 +262,7 @@ func TestOptInTranscriptsToolsetKeepsTheSchemasOutOfTheRequestAndListsThemThroug
 	if lazy, found := tools["load_tool"]; !found || lazy {
 		t.Errorf("tools route row load_tool: found=%v lazy=%v, want an eager row", found, lazy)
 	}
-	for _, other := range []string{"profile_info", "profile_action", "profile_edit"} {
+	for _, other := range []string{"profile_info", "profile_action"} {
 		if _, found := tools[other]; found {
 			t.Errorf("tools route row %s is present, but only the transcripts payload is opted in", other)
 		}

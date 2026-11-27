@@ -118,7 +118,7 @@ func planBashSpill(
 			if legacy {
 				setting = "spill." + string(stream) + "_full"
 			}
-			return &bashSpillPlan{refused: fmt.Sprintf("%s writes %s, in a profile-own folder (%s): the files there change only through profile_edit", setting, resolved, root)}
+			return &bashSpillPlan{refused: fmt.Sprintf("%s writes %s, in a profile-own folder (%s): the files there are managed outside agent tool writes", setting, resolved, root)}
 		}
 		template := pruneTemplate
 		pruneBashSpillFilesThrottled(viewPath(filepath.Dir(path)), template+"\x00"+workspaceRoot+"\x00"+sessionDir, func() *regexp.Regexp {

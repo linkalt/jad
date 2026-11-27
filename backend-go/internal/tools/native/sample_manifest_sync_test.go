@@ -41,7 +41,7 @@ func TestProfileTranscriptsAndExecManifestsMatchTheGoSchemas(t *testing.T) {
 	}
 }
 
-// sampleManifestSchemas maps each of the 21 manifests of allSampleManifestPaths to its Go input schema.
+// sampleManifestSchemas maps each of the 20 manifests of allSampleManifestPaths to its Go input schema.
 func sampleManifestSchemas() map[string]json.RawMessage {
 	return map[string]json.RawMessage{
 		sampleManifestPath("native", "async"):                 asyncInputSchema,
@@ -63,13 +63,12 @@ func sampleManifestSchemas() map[string]json.RawMessage {
 		sampleManifestPath("extension", "profile_transcript"): profileTranscriptInputSchema,
 		sampleManifestPath("extension", "profile_info"):       profileInfoInputSchema,
 		sampleManifestPath("extension", "profile_action"):     profileActionInputSchema,
-		sampleManifestPath("extension", "profile_edit"):       profileEditInputSchema,
 		sampleManifestPath("extension", "profile_list"):       profileListInputSchema,
 	}
 }
 
 // eachSampleManifest calls check with every manifest of allSampleManifestPaths, its single tool
-// definition and its Go input schema; the schema table must cover exactly those 21 manifests.
+// definition and its Go input schema; the schema table must cover exactly those 20 manifests.
 func eachSampleManifest(t *testing.T, check func(path string, definition tools.Definition, schema json.RawMessage)) {
 	t.Helper()
 	table := sampleManifestSchemas()
@@ -99,7 +98,7 @@ func eachSampleManifest(t *testing.T, check func(path string, definition tools.D
 
 // Every sample manifest carries the input schema of its Go constant, byte-for-meaning: the catalog
 // refuses a mismatch for most tools, and for the tools that accept older schemas only this catches a
-// stale sample. The table covers exactly the 21 manifests of allSampleManifestPaths.
+// stale sample. The table covers exactly the 20 manifests of allSampleManifestPaths.
 func TestAllSampleManifestsMatchTheGoSchemas(t *testing.T) {
 	eachSampleManifest(t, func(path string, definition tools.Definition, schema json.RawMessage) {
 		same, err := sameJSON(definition.InputSchema, schema)
@@ -110,7 +109,7 @@ func TestAllSampleManifestsMatchTheGoSchemas(t *testing.T) {
 }
 
 // §10.5 description budget: a tool description is at most 600 bytes, a parameter description at most
-// 120 bytes, and neither names a tools.<setting> path. The 21 shipped manifests also match their Go
+// 120 bytes, and neither names a tools.<setting> path. The 20 shipped manifests also match their Go
 // schemas, so the budget holds for the Go text too.
 const (
 	toolDescriptionMaxBytes      = 600
