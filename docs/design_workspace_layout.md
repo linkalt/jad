@@ -335,18 +335,21 @@ sandbox that hides other profiles' `profile-own/`, a profile can still read them
 
 ### 4.6.1 Language-server extension and migration
 
-`lsp` is opt-in: configure `tools.extension.lsp` with at least one server, and include
-`sample/tools/extension/lsp.json` in `libraries.tool_definition_paths`. For example, this
-settings fragment enables Go language intelligence as an eager tool:
+`lsp` is opt-in: configure `tools.extension.lsp` with at least one server in a shared toolset
+file, and include `sample/tools/extension/lsp.json` in `libraries.tool_definition_paths`.
+Settings, root defaults and profile settings cannot carry a `tools` block, so the server
+settings live in a toolset file. For example, this shared toolset enables Go language
+intelligence as an eager tool. Save it as `coding/lsp.json` in a shared tools directory (the
+global `~/.jad/tools/` or the workspace `W/.jad/tools/`; not a profile's own `tools` folder),
+and select it by its ID, e.g. `"toolset": ["coding/full", "coding/lsp"]`:
 
 ```json
 {
-  "tools": {
-    "extension": {
-      "lsp": {
-        "servers": {
-          "go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}
-        }
+  "schema_version": 1,
+  "extension": {
+    "lsp": {
+      "servers": {
+        "go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}
       }
     }
   }
@@ -370,18 +373,50 @@ Shipped pairs: carrier `coding/profiles` (`sample/jad/tools/coding/profiles.json
 `extension.profile_info`, `profile_action` and `profile_edit`; likewise `coding/transcripts`
 lists `lazy/transcripts`, whose payload declares `profile_transcript` and `profile_list`.
 
-Migration of an old lazy list (the file locations are the tools directory of the profile owner):
+Migration of an old lazy list. Both files below live in the same shared tools directory as
+above (global `~/.jad/tools/` or workspace `W/.jad/tools/`), not in a profile's own `tools`
+folder, which cannot set `load_tool.toolset`. The profile's list keeps selecting only the
+carrier ID `coding/lsp`; it must not also list the payload ID `lazy/lsp` (the load is refused,
+because `load_tool` already names it).
+
+Before, `coding/lsp.json` (the carrier, which also held the tool):
 
 ```json
-// before: carrier toolset, e.g. tools/coding/lsp.json
-{"native": {"load_tool": {"lazy": ["lsp"]}},
- "extension": {"lsp": {"servers": {"go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}}}}}
+{
+  "schema_version": 1,
+  "native": {"load_tool": {"lazy": ["lsp"]}},
+  "extension": {
+    "lsp": {
+      "servers": {
+        "go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}
+      }
+    }
+  }
+}
+```
 
-// after: carrier tools/coding/lsp.json
-{"native": {"load_tool": {"toolset": ["lazy/lsp"]}}}
+After, `coding/lsp.json` (the carrier names the payload):
 
-// after: payload tools/lazy/lsp.json (extension tools and MCP servers only)
-{"extension": {"lsp": {"servers": {"go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}}}}}
+```json
+{
+  "schema_version": 1,
+  "native": {"load_tool": {"toolset": ["lazy/lsp"]}}
+}
+```
+
+After, `lazy/lsp.json` (the payload: extension tools and MCP servers only):
+
+```json
+{
+  "schema_version": 1,
+  "extension": {
+    "lsp": {
+      "servers": {
+        "go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}
+      }
+    }
+  }
+}
 ```
 
 If one profile needs two payloads, list both IDs in the single winning carrier, for example
@@ -389,15 +424,19 @@ If one profile needs two payloads, list both IDs in the single winning carrier, 
 tools to be unioned: a profile's `load_tool` object comes from the first selected toolset that
 sets it, so a later carrier's `toolset` list is not merged.
 
-A selected toolset that still has a `lazy` member under `native.load_tool` is refused when the
-profile loads, with the source named and a hint to list payload IDs. Presence alone counts, so
-`[]` and `null` are refused too, and so is a stale file that is selected but loses the
-first-wins choice. This is different from the *call* arguments of `load_tool`, where unknown
-keys (including `lazy`) are ignored. The check covers the toolsets a profile selects, a profile's
-own toolset overrides (including their base), a profile's or sub-agent's `tools` block and agent
-toolsets; files that nothing selects are never read. A profile's own toolset override and an agent
-cannot carry `load_tool.toolset` or the retired key; a sub-agent uses the lazy tools of its
-owning profile.
+**Which configurations are refused.** The check follows what a profile selects, not every file
+on disk: an unrelated shared carrier that nothing selects, even a stale one, does not invalidate
+a valid profile. A profile that selects a toolset with a `lazy` member under `native.load_tool`
+fails to load, and that includes a selected file that loses the first-wins choice. The message
+names the source and points to payload IDs in `tools.native.load_tool.toolset`. Presence alone
+counts, so `[]` and `null` are refused too. The same refusal applies to a profile's own toolset
+override that the profile selects (and its base), to a profile's or sub-agent's `tools` block,
+and to an agent toolset. This is a config-time refusal, unlike the *call* arguments of
+`load_tool`, where unknown keys (including `lazy`) are ignored. A payload reached through
+`load_tool.toolset` is refused for any `native` member (native tools are never lazy), so a
+payload that still carries `native.load_tool.lazy` fails with that general message rather than
+the specific retired-key hint. A profile's own toolset override and an agent cannot carry
+`load_tool.toolset` or the retired key; a sub-agent uses the lazy tools of its owning profile.
 
 There is no automatic migration of per-tool MCP lists. A payload that declares an MCP server
 selects the server; which of its tools the model sees is still governed by the profile's existing
