@@ -35,7 +35,7 @@ func TestMovedToolsNamespaceMigration(t *testing.T) {
 	toolsSchema := compileSchema(t, "settings/setting.schema.json#/properties/tools")
 	for name, section := range sections {
 		t.Run(name, func(t *testing.T) {
-			want := "tools.native." + name + " moved to tools.extension." + name + "; move the settings there (add " + name + " to tools.native.load_tool.lazy to load it on demand)"
+			want := "tools.native." + name + " moved to tools.extension." + name + "; move the settings there (declare " + name + " in a payload toolset that tools.native.load_tool.toolset names to load it on demand)"
 
 			// The extension section loads from a shared toolset and from an ordinary setting.
 			config, err := loadToolsetSession(t, profileSpec([]string{"a/one"}), map[string]string{"a/one": `{"extension":{"` + name + `":` + section.block + `}}`})

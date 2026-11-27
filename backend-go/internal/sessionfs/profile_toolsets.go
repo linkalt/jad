@@ -48,7 +48,7 @@ const (
 	refusedToolEndpoint       = "the endpoint, the credential, the provider and the model come from the base toolset"
 	refusedToolAccept         = "it decides when a draft is accepted without the user"
 	refusedProfileInfoRetired = "it was removed from profile_info: its listings are gone and a sub-agent may not use the tool; remove the key"
-	refusedToolLazy           = "it changes what the tool can reach: a lazy entry names a tool the model may use through load_tool and counts as allowed; the list belongs to the shared toolset that carries load_tool"
+	refusedToolLazyRetired    = "it was removed from load_tool: lazy tools come only from the payload toolsets that the shared toolset carrying load_tool names in its tools.native.load_tool.toolset, never from a profile's own toolset; remove the key"
 	refusedToolLoadToolset    = "it changes what the tool can reach: its toolsets bring extension and MCP tools into the session as lazy tools; the list belongs to the shared toolset that carries load_tool"
 )
 
@@ -110,7 +110,7 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 			append(bashStyleRefused("paths"), refuseKeys(refusedToolCommand, "runners"))...),
 		"tool_smith": ownToolRule([]string{"timeout_ms", "max_bytes", "max_line_chars", "stdin_max_bytes", "strip_ansi", "code_max_bytes", "result_max_bytes", "nested_result_max_bytes", "nested_request_max_bytes", "list_max_results", "list_max_files", "list_header_bytes", "function_max_bytes"},
 			append(bashStyleRefused(), refuseKeys(refusedToolCommand, "interpreter"), refuseKeys(refusedToolLimit, "max_nested_calls", "max_parallel_calls"), refuseKeys(refusedToolReach, "tools"))...),
-		"load_tool": ownToolRule([]string{"lazy_summary_bytes", "lazy_load_max"}, refuseKeys(refusedToolLazy, "lazy"), refuseKeys(refusedToolLoadToolset, "toolset")),
+		"load_tool": ownToolRule([]string{"lazy_summary_bytes", "lazy_load_max"}, refuseKeys(refusedToolLazyRetired, nativeLoadToolRetiredKeys...), refuseKeys(refusedToolLoadToolset, "toolset")),
 		"profile_message": ownToolRule([]string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "default_wait_ms"},
 			refuseKeys(refusedToolReach, "context_trigger", "model_choice", "sandbox_choice", "wait_controls"),
 			refuseKeys(refusedToolLimit, "max_chain", "max_queued_per_profile")),

@@ -90,7 +90,7 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "load_tool",
-		wantErr:   "tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy, lazy_load_max, lazy_summary_bytes, toolset",
+		wantErr:   "tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy_load_max, lazy_summary_bytes, toolset",
 	},
 	{
 		namespace: "extension",
@@ -251,7 +251,7 @@ func TestToolSettingsStageOrderLayoutSession(t *testing.T) {
 		raw := marshalToolsetSections(t, native, extension)
 		location, fixture := layoutLocation(t, layouttest.Spec{ToolsetRaw: raw})
 		_, err := LoadSessionSettings(location, "", "")
-		want := fixture.SessionFile + ": tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy, lazy_load_max, lazy_summary_bytes, toolset"
+		want := fixture.SessionFile + ": tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy_load_max, lazy_summary_bytes, toolset"
 		if err == nil || err.Error() != want {
 			t.Fatalf("\n got: %v\nwant: %s", err, want)
 		}
@@ -301,7 +301,7 @@ func TestToolSettingsStageOrderValidateLayoutToolset(t *testing.T) {
 			Native:        native,
 			Extension:     extension,
 		})
-		want := toolsetPath + ": tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy, lazy_load_max, lazy_summary_bytes, toolset"
+		want := toolsetPath + ": tools.native.load_tool.unknown_setting_key is not supported; supported keys are lazy_load_max, lazy_summary_bytes, toolset"
 		if err == nil || err.Error() != want {
 			t.Fatalf("\n got: %v\nwant: %s", err, want)
 		}

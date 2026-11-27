@@ -230,7 +230,7 @@ func TestOwnToolsetPassesOverNamesItsBaseDoesNotHave(t *testing.T) {
 func TestOwnToolsetTableClassifiesEveryToolKey(t *testing.T) {
 	keyLists := map[string][]string{
 		"async": nativeAsyncKeys, "exec": nativeExecKeys, "tool_smith": nativeToolSmithKeys, "code_context": nativeCodeContextKeys,
-		"lsp": nativeLSPKeys, "read_image": nativeReadImageKeys, "skill": nativeSkillKeys, "load_tool": nativeLoadToolKeys,
+		"lsp": nativeLSPKeys, "read_image": nativeReadImageKeys, "skill": nativeSkillKeys, "load_tool": slices.Concat(nativeLoadToolKeys, nativeLoadToolRetiredKeys),
 		"profile_message": nativeProfileMessageKeys, "subagent": nativeSubagentKeys, "task": nativeTaskKeys, "records": nativeRecordsKeys, "turn_summary": nativeTurnSummaryKeys,
 		"request_draft": nativeRequestDraftKeys, "profile_transcript": extensionProfileTranscriptKeys,
 		"decide_systemone": extensionDecideSystemoneKeys, "web_search": extensionWebSearchKeys,

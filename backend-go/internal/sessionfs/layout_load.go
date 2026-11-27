@@ -359,8 +359,6 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 			var derived SessionConfig
 			if derived, err = loadSessionSettingsFrom(c.location, setting, c.sessionPath, c.location.Root.pathBase(), c.keys[selected.ID()], ""); err == nil && derived.NativeProfileMessage != nil {
 				err = configError("%s: tools.native.profile_message is not allowed in a toolset used by an agent (toolset %s); a sub-agent cannot message a profile", c.sessionPath, strings.Join(agent.Toolset, ", "))
-			} else if err == nil && derived.NativeLoadTool != nil && len(derived.NativeLoadTool.Lazy) > 0 {
-				err = configError("%s: tools.native.load_tool.lazy lists %d tool(s) in a toolset used by an agent (toolset %s), but a sub-agent uses the lazy list of the profile that owns it: remove lazy from this toolset's load_tool, or name another toolset for the agent", c.sessionPath, len(derived.NativeLoadTool.Lazy), strings.Join(agent.Toolset, ", "))
 			} else if err == nil && derived.NativeLoadTool != nil && len(derived.NativeLoadTool.Toolset) > 0 {
 				err = configError("%s: tools.native.load_tool.toolset lists %d toolset(s) in a toolset used by an agent (toolset %s), but a sub-agent uses the lazy tools of the profile that owns it: remove toolset from this toolset's load_tool, or name another toolset for the agent", c.sessionPath, len(derived.NativeLoadTool.Toolset), strings.Join(agent.Toolset, ", "))
 			} else if err == nil {
@@ -998,6 +996,22 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 			return ownToolsetError(err)
 		}
 		return err
+	}
+	// A retired load_tool key fails the composition by its presence in any selected file, before
+	// the first carrier is expanded and before the first one wins (applyToolsets): a losing
+	// duplicate is dropped with a warning and never normalized, so the normalizer alone would
+	// miss it. Nothing else of a losing object is read here. An own toolset refuses the key in its
+	// set (ownToolsetTools), so in a composed own toolset it comes from the base, which is named.
+	for _, item := range loaded {
+		if raw, hasLoadTool := item.toolset.Native[LoadToolName]; hasLoadTool {
+			where := fmt.Sprintf("%s: toolset %s", profilePath, item.id)
+			if base, isOwn := own.bases[item.path]; isOwn {
+				where += fmt.Sprintf(" (its base %s)", base.BasedOn)
+			}
+			if err := rejectRetiredLoadToolKeys(raw, where); err != nil {
+				return wrapOwn(err)
+			}
+		}
 	}
 	if expandLoadTool {
 		// moved are files the profile list selects only by patterns and load_tool names by

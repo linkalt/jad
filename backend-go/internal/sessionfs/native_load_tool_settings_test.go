@@ -5,7 +5,6 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -30,8 +29,8 @@ func loadLazyTools(t *testing.T, profileTools map[string]any, loadTool any) (Ses
 
 var allowReadImage = map[string]any{"allow": []any{"read_image", "exec"}}
 
-// tools.native.load_tool owns the lazy list and its two bounds; {} enables the tool with no list
-// and the default bounds, and the lazy key alone enables it.
+// tools.native.load_tool owns the two lazy bounds; {} enables the tool with no lazy tools and the
+// default bounds.
 func TestNativeLoadToolOwnsTheLazyKeys(t *testing.T) {
 	config, err := loadLazyTools(t, allowReadImage, map[string]any{})
 	if err != nil {
@@ -52,65 +51,82 @@ func TestNativeLoadToolOwnsTheLazyKeys(t *testing.T) {
 	}
 
 	config, err = loadLazyTools(t, map[string]any{"allow": []any{"read_image", "exec", "mcp:docs:search"}},
-		map[string]any{"lazy": []any{"web_search", "mcp:docs:search"}, "lazy_summary_bytes": 64, "lazy_load_max": 3})
+		map[string]any{"lazy_summary_bytes": 64, "lazy_load_max": 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = &NativeLoadToolSettings{Lazy: []string{"web_search", "mcp:docs:search"}, SummaryBytes: 64, LoadMax: 3}
+	want = &NativeLoadToolSettings{SummaryBytes: 64, LoadMax: 3}
 	if !reflect.DeepEqual(config.NativeLoadTool, want) {
 		t.Fatalf("NativeLoadTool = %+v, want %+v", config.NativeLoadTool, want)
 	}
-	// ProfileTools carries only allow/deny; LazyTools() returns load_tool's list.
+	// ProfileTools carries only allow/deny; with no load_tool toolset there is no lazy tool.
 	wantProfile := ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"read_image", "exec", "mcp:docs:search"}}
 	if !reflect.DeepEqual(config.ProfileTools, wantProfile) {
 		t.Fatalf("ProfileTools = %+v, want %+v", config.ProfileTools, wantProfile)
 	}
-	if !reflect.DeepEqual(config.LazyTools(), []string{"web_search", "mcp:docs:search"}) {
-		t.Fatalf("LazyTools() = %v, want load_tool's list %v", config.LazyTools(), config.NativeLoadTool.Lazy)
+	if got := config.LazyTools(); got != nil {
+		t.Fatalf("LazyTools() = %v with only the bounds, want nil", got)
 	}
 }
 
-// A profile with no tools block can have lazy tools: the list belongs to load_tool, so the block
-// is not needed to carry it. LazyTools() returns load_tool's list whatever the block says, a
-// deny-only block included, while ProfileTools holds only allow/deny.
-func TestLazyListFillsTheViewWithoutAToolsBlock(t *testing.T) {
-	lazy := map[string]any{"lazy": []any{"mcp:docs:*"}}
-	config, err := loadLazyTools(t, nil, lazy)
+// A profile with no tools block can have lazy tools: they belong to load_tool, whose toolsets bring
+// them in, so the block is not needed to carry them. LazyTools() returns the derived entries
+// whatever the block says, a deny-only block included, while ProfileTools holds only allow/deny.
+func TestLazyToolsFillTheViewWithoutAToolsBlock(t *testing.T) {
+	load := func(profile map[string]any) (SessionConfig, error) {
+		t.Helper()
+		profile["toolset"] = []any{"coding/default"}
+		fixture := layouttest.Write(t, layouttest.Spec{
+			Native:   map[string]any{"load_tool": map[string]any{"toolset": []any{"extra/payload"}}},
+			Profiles: map[string]map[string]any{"dev/lean": profile},
+		})
+		writeToolsetFile(t, fixture, "extra/payload", `{"extension":{"decide_systemone":{}}}`)
+		cfg, err := Load(LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		location, err := Resolve(cfg.Roots, fixture.SessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return LoadSessionSettings(location, "dev/lean", "")
+	}
+	config, err := load(map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(config.ProfileTools, ProfileToolSettings{}) {
-		t.Fatalf("ProfileTools = %+v, want zero value (not restricted, no lazy list)", config.ProfileTools)
+		t.Fatalf("ProfileTools = %+v, want zero value (not restricted)", config.ProfileTools)
 	}
-	if !reflect.DeepEqual(config.LazyTools(), []string{"mcp:docs:*"}) {
-		t.Fatalf("LazyTools() = %v, want [mcp:docs:*]", config.LazyTools())
+	if !reflect.DeepEqual(config.LazyTools(), []string{"decide_systemone"}) {
+		t.Fatalf("LazyTools() = %v, want [decide_systemone]", config.LazyTools())
 	}
-	config, err = loadLazyTools(t, map[string]any{"deny": []any{"exec"}}, lazy)
+	config, err = load(map[string]any{"tools": map[string]any{"deny": []any{"exec"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := (ProfileToolSettings{Restricted: true, Deny: []string{"exec"}}); !reflect.DeepEqual(config.ProfileTools, want) {
 		t.Fatalf("ProfileTools = %+v, want %+v", config.ProfileTools, want)
 	}
-	if !reflect.DeepEqual(config.LazyTools(), []string{"mcp:docs:*"}) {
-		t.Fatalf("LazyTools() = %v, want [mcp:docs:*]", config.LazyTools())
+	if !reflect.DeepEqual(config.LazyTools(), []string{"decide_systemone"}) {
+		t.Fatalf("LazyTools() = %v, want [decide_systemone]", config.LazyTools())
 	}
-	// Without load_tool there is no list, so LazyTools() is nil.
+	// Without load_tool there is no lazy tool, so LazyTools() is nil.
 	if config, err = loadLazyTools(t, allowReadImage, nil); err != nil || config.NativeLoadTool != nil || config.LazyTools() != nil {
 		t.Fatalf("no load_tool: %+v, lazy=%v, %v", config.ProfileTools, config.LazyTools(), err)
 	}
 }
 
-// The coupling check is gone: a profile that has a lazy list always has load_tool, because the list
-// is load_tool's. A profile with no list and no load_tool loads as before.
+// The coupling check is gone: a profile that has lazy tools always has load_tool, because they are
+// load_tool's. A profile with no lazy tool and no load_tool loads as before.
 func TestNativeLoadToolIsEnabledOnlyByItsKey(t *testing.T) {
 	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "load_tool"}}, nil)
 	if err != nil || config.NativeLoadTool != nil {
 		t.Fatalf("NativeLoadTool = %+v (%v) without tools.native.load_tool, want nil", config.NativeLoadTool, err)
 	}
-	config, err = loadLazyTools(t, map[string]any{"allow": []any{"read_image", "load_tool"}}, map[string]any{"lazy": []any{"web_search"}})
+	config, err = loadLazyTools(t, map[string]any{"allow": []any{"read_image", "load_tool"}}, map[string]any{"lazy_load_max": 3})
 	if err != nil || config.NativeLoadTool == nil {
-		t.Fatalf("the lazy key alone did not enable load_tool: %+v, %v", config.NativeLoadTool, err)
+		t.Fatalf("one bound alone did not enable load_tool: %+v, %v", config.NativeLoadTool, err)
 	}
 }
 
@@ -148,50 +164,48 @@ func itoa(value int64) string {
 	return string(text)
 }
 
-// The lazy list follows the entry rules the profile key had: an array of non-blank entries in the
-// allow syntax, no repeats, MCP and extension tools only, never a native tool or load_tool. null is
-// refused like any non-array.
-func TestNativeLoadToolLazyEntries(t *testing.T) {
-	for name, tc := range map[string]struct {
-		lazy any
-		want string
-	}{
-		"not an array":     {"web_search", "tools.native.load_tool.lazy must be an array of tool names"},
-		"null":             {nil, "tools.native.load_tool.lazy must be an array of tool names"},
-		"object":           {map[string]any{}, "tools.native.load_tool.lazy must be an array of tool names"},
-		"entry not string": {[]any{3}, "tools.native.load_tool.lazy[0] must be a non-empty string"},
-		"entry blank":      {[]any{"web_search", " "}, "tools.native.load_tool.lazy[1] must be a non-empty string"},
-		"unknown name":     {[]any{"raed"}, `tools.native.load_tool.lazy[0] "raed" is not a native tool`},
-		"bad mcp":          {[]any{"mcp:docs"}, `tools.native.load_tool.lazy[0] "mcp:docs" must be mcp:<server>:<tool> or mcp:<server>:*`},
-		"whitespace":       {[]any{" web_search"}, `tools.native.load_tool.lazy[0] " web_search" must not contain whitespace`},
-		"duplicate":        {[]any{"web_search", "mcp:docs:*", "web_search"}, `tools.native.load_tool.lazy[2] repeats "web_search"`},
-		"load_tool":        {[]any{"mcp:docs:search", "load_tool"}, `tools.native.load_tool.lazy[1] "load_tool" cannot be lazy: it is the tool that loads the others`},
+// tools.native.load_tool.lazy was removed (T-097): the winning toolset that still sets it fails the
+// profile by the key's presence, whatever the value (null and an empty list included) and next to a
+// valid toolset or bound, with a message that names the toolset and the key and says that lazy tools
+// come from payload toolsets named by tools.native.load_tool.toolset. The refusal comes from the
+// selected files (addToolsets), so it names the toolset file the key is in.
+func TestNativeLoadToolRefusesTheRetiredLazyKey(t *testing.T) {
+	for name, loadTool := range map[string]map[string]any{
+		"populated":        {"lazy": []any{"web_search", "mcp:docs:*"}},
+		"null":             {"lazy": nil},
+		"empty":            {"lazy": []any{}},
+		"not a list":       {"lazy": "web_search"},
+		"next to toolset":  {"toolset": []any{}, "lazy": []any{"web_search"}},
+		"next to a bound":  {"lazy_load_max": 3, "lazy": []any{}},
+		"next to bad keys": {"lazy": []any{}, "lazy_load_max": 0, "nope": 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": tc.lazy})
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want %q", err, tc.want)
+			_, err := loadLazyTools(t, allowReadImage, loadTool)
+			if err == nil || !strings.Contains(err.Error(), "toolset coding/default: tools.native.load_tool.lazy was removed") {
+				t.Fatalf("err = %v, want the retired key refused by name with its toolset", err)
+			}
+			for _, want := range []string{"payload toolset", "list the ID of that toolset (not the tool names) in tools.native.load_tool.toolset", "the shared toolset that carries load_tool"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want it to say %q", err, want)
+				}
 			}
 		})
 	}
-	for _, name := range nativeToolNames {
-		// no native tool shares a name with an extension tool; as a lazy entry the name means the extension.
-		if name == LoadToolName || containsString(extensionToolNames, name) {
-			continue
-		}
-		_, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": []any{"mcp:docs:search", name}})
-		if err == nil || !strings.Contains(err.Error(), `tools.native.load_tool.lazy[1] "`+name+`" is a native tool and cannot be lazy`) ||
-			!strings.Contains(err.Error(), "mcp:<server>:<tool>") || !strings.Contains(err.Error(), "decide_systemone, web_search") {
-			t.Errorf("native %s: err = %v, want the refusal naming the entry and the accepted kinds", name, err)
-		}
-	}
-	for _, entry := range []string{"web_search", "decide_systemone", "profile_transcript", "profile_list", "mcp:docs:search", "mcp:docs:*"} {
-		if _, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": []any{entry}}); err != nil {
-			t.Errorf("lazy entry %s: %v, want it accepted", entry, err)
+}
+
+// The settings normalizer refuses the retired key on its own too, for a load_tool object that
+// reaches it without a toolset (a toolset file checked alone), before any other key's rule.
+func TestNormalizeNativeLoadToolRefusesTheRetiredLazyKey(t *testing.T) {
+	for _, loadTool := range []string{`{"lazy":["web_search"]}`, `{"lazy":null}`, `{"lazy":[],"toolset":["extra/payload"]}`, `{"nope":1,"lazy":[]}`} {
+		setting := map[string]json.RawMessage{"tools": json.RawMessage(`{"native":{"load_tool":` + loadTool + `}}`)}
+		settings, err := normalizeNativeLoadToolSettings(setting, "s.json")
+		if err == nil || settings != nil || !strings.HasPrefix(err.Error(), "s.json: tools.native.load_tool.lazy was removed; lazy tools now come only from payload toolsets") {
+			t.Errorf("%s: %+v, %v, want the retired key refused", loadTool, settings, err)
 		}
 	}
-	if config, err := loadLazyTools(t, allowReadImage, map[string]any{"lazy": []any{}}); err != nil || config.NativeLoadTool == nil || len(config.LazyTools()) != 0 {
-		t.Errorf("empty list: %+v, %v, want load_tool enabled with no lazy tool", config.NativeLoadTool, err)
+	setting := map[string]json.RawMessage{"tools": json.RawMessage(`{"native":{"load_tool":{"toolset":["extra/payload"],"lazy_load_max":3}}}`)}
+	if settings, err := normalizeNativeLoadToolSettings(setting, "s.json"); err != nil || settings == nil || !slices.Equal(settings.Toolset, []string{"extra/payload"}) || settings.LoadMax != 3 {
+		t.Errorf("valid load_tool: %+v, %v", settings, err)
 	}
 }
 
@@ -199,7 +213,7 @@ func TestNativeLoadToolLazyEntries(t *testing.T) {
 // suggestion; the value must be an object.
 func TestNativeLoadToolRefusesUnknownKeysAndNonObjects(t *testing.T) {
 	_, err := loadLazyTools(t, allowReadImage, map[string]any{"max": 1})
-	if err == nil || !strings.Contains(err.Error(), "tools.native.load_tool.max is not supported") || !strings.Contains(err.Error(), "supported keys are lazy, lazy_load_max, lazy_summary_bytes, toolset") {
+	if err == nil || !strings.Contains(err.Error(), "tools.native.load_tool.max is not supported") || !strings.Contains(err.Error(), "supported keys are lazy_load_max, lazy_summary_bytes, toolset") {
 		t.Fatalf("err = %v, want the unknown key refused with the three supported keys", err)
 	}
 	if _, err = loadLazyTools(t, allowReadImage, map[string]any{"lazy_load_mx": 1}); err == nil || !strings.Contains(err.Error(), "did you mean lazy_load_max?") {
@@ -213,14 +227,15 @@ func TestNativeLoadToolRefusesUnknownKeysAndNonObjects(t *testing.T) {
 }
 
 // The three keys left a profile's tools block: each is refused by name, whatever its value (null
-// included), and the message says where it went. Several keys give one error, naming the first in
-// sorted order.
+// included), and the message says where it went: the two bounds to load_tool, lazy nowhere, since
+// load_tool lost it too and lazy tools come from payload toolsets. Several keys give one error,
+// naming the first in sorted order.
 func TestProfileToolsRefusesTheMovedLazyKeys(t *testing.T) {
 	for _, key := range []string{"lazy", "lazy_summary_bytes", "lazy_load_max"} {
 		for _, value := range []any{[]any{"web_search"}, 64, nil} {
 			_, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image"}, key: value}, map[string]any{})
 			want := "tools." + key + " is not a key of a tools block any more"
-			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "tools.native.load_tool."+key+" in a toolset file the profile names") {
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), movedLazyKeyPlace(key)) {
 				t.Errorf("%s=%v: err = %v, want %q and where it moved", key, value, err, want)
 			}
 		}
@@ -261,14 +276,24 @@ func TestAgentToolsObjectRefusesTheMovedLazyKeys(t *testing.T) {
 func TestAgentToolsObjectRefusalNamesTheNewLocation(t *testing.T) {
 	for _, key := range []string{"lazy", "lazy_summary_bytes", "lazy_load_max"} {
 		_, err := loadToolsetSession(t, toolsetSpec(map[string]any{"tools": map[string]any{"deny": []any{"exec"}, key: []any{}}}), nil)
-		if err == nil || !strings.Contains(err.Error(), "set tools.native.load_tool."+key+" in a toolset file the profile names") {
+		if err == nil || !strings.Contains(err.Error(), movedLazyKeyPlace(key)) {
 			t.Errorf("%s in an agent's tools object: err = %v, want the new location named", key, err)
 		}
 	}
 }
 
+// movedLazyKeyPlace is the part of a moved tools-block key's refusal that says where it went: a
+// bound to load_tool in a toolset, lazy to the payload toolsets of load_tool.toolset, never to the
+// removed tools.native.load_tool.lazy.
+func movedLazyKeyPlace(key string) string {
+	if key == "lazy" {
+		return "and tools.native.load_tool.lazy was removed; lazy tools now come only from payload toolsets: remove the key, declare the tools in a toolset file that has only extension tools and MCP servers, and list the ID of that toolset (not the tool names) in tools.native.load_tool.toolset"
+	}
+	return "set tools.native.load_tool." + key + " in a toolset file the profile names"
+}
+
 // The schemas say what the loader does: the profile's tools block has allow and deny only, and the
-// setting schema's load_tool has the three keys with the loader's bounds and its entry pattern.
+// setting schema's load_tool has the loader's keys with its bounds and refuses the retired lazy.
 func TestLoadToolSchemaMatchesTheLoader(t *testing.T) {
 	var profile struct {
 		Properties struct {
@@ -321,30 +346,9 @@ func TestLoadToolSchemaMatchesTheLoader(t *testing.T) {
 			t.Errorf("%s: schema %+v, loader min/max/default %v", key, bounds, want)
 		}
 	}
-	var lazy struct {
-		Type  string `json:"type"`
-		Items struct {
-			Pattern string `json:"pattern"`
-		} `json:"items"`
-		UniqueItems bool `json:"uniqueItems"`
-	}
-	if err := json.Unmarshal(node.Properties["lazy"], &lazy); err != nil {
-		t.Fatal(err)
-	}
-	if lazy.Type != "array" || !lazy.UniqueItems {
-		t.Errorf("lazy schema %+v, want a unique array", lazy)
-	}
-	pattern := regexp.MustCompile(lazy.Items.Pattern)
-	for _, name := range nativeToolNames {
-		// no native tool shares a name with an extension tool: as a lazy entry the name means the extension.
-		if pattern.MatchString(name) && !containsString(extensionToolNames, name) {
-			t.Errorf("native tool %q: the schema's lazy pattern admits it, the loader refuses it", name)
-		}
-	}
-	for _, entry := range []string{"decide_systemone", "web_search", "profile_transcript", "profile_list", "transcripts", "mcp:docs:search", "mcp:docs:*", "mcp:docs", "mcp:docs:", "mcp:do cs:x", "raed", ""} {
-		loaderOK := checkProfileToolEntry(entry) == nil && checkLazyEntry(entry) == nil
-		if got := pattern.MatchString(entry); got != loaderOK {
-			t.Errorf("lazy entry %q: schema pattern says %v, loader says %v", entry, got, loaderOK)
+	for _, key := range nativeLoadToolRetiredKeys {
+		if _, found := node.Properties[key]; found {
+			t.Errorf("setting.schema.json load_tool has %s, which the loader refuses by name", key)
 		}
 	}
 	var toolset struct {
@@ -364,16 +368,25 @@ func TestLoadToolSchemaMatchesTheLoader(t *testing.T) {
 	if !schemaAccepts(t, settingCompiled, `{"tools":{"native":{"load_tool":{"toolset":["extra/search","global:extra/docs"]}}}}`) {
 		t.Error("setting.schema.json rejected non-empty load_tool.toolset")
 	}
+	toolsetCompiled := compileSchema(t, "tools/toolset.schema.json")
+	for _, loadTool := range []string{`{"lazy":["web_search"]}`, `{"lazy":[]}`, `{"lazy":null}`, `{"toolset":["extra/search"],"lazy":[]}`} {
+		if schemaAccepts(t, settingCompiled, `{"tools":{"native":{"load_tool":`+loadTool+`}}}`) {
+			t.Errorf("setting.schema.json accepts the retired key in %s", loadTool)
+		}
+		if schemaAccepts(t, toolsetCompiled, `{"schema_version":1,"native":{"load_tool":`+loadTool+`}}`) {
+			t.Errorf("toolset.schema.json accepts the retired key in %s", loadTool)
+		}
+	}
 }
 
 // Two toolsets that both name load_tool: the first one in the profile's list wins as a whole object
 // (no key-by-key merge across toolsets), and the second is reported with a warning.
 func TestFirstToolsetsLoadToolWinsAsAWholeObject(t *testing.T) {
 	spec := layouttest.Spec{
-		Native:   map[string]any{"load_tool": map[string]any{"lazy": []any{"web_search"}}},
+		Native:   map[string]any{"load_tool": map[string]any{"lazy_summary_bytes": 100}},
 		Profiles: map[string]map[string]any{"dev/lean": {"toolset": []any{"coding/default", "extra/second"}}, "dev/other": {"toolset": []any{"extra/second", "coding/default"}}},
 	}
-	extra := map[string]string{"extra/second": `{"native":{"load_tool":{"lazy":["mcp:docs:*"],"lazy_load_max":5}}}`}
+	extra := map[string]string{"extra/second": `{"native":{"load_tool":{"lazy_load_max":5}}}`}
 	fixture := layouttest.Write(t, spec)
 	for id, text := range extra {
 		writeToolsetFile(t, fixture, id, text)
@@ -390,7 +403,7 @@ func TestFirstToolsetsLoadToolWinsAsAWholeObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (&NativeLoadToolSettings{Lazy: []string{"web_search"}, SummaryBytes: defaultLazySummaryBytes, LoadMax: defaultLazyLoadMax}); !reflect.DeepEqual(first.NativeLoadTool, want) {
+	if want := (&NativeLoadToolSettings{SummaryBytes: 100, LoadMax: defaultLazyLoadMax}); !reflect.DeepEqual(first.NativeLoadTool, want) {
 		t.Errorf("first toolset coding/default: %+v, want %+v (the second's lazy_load_max 5 is not merged in)", first.NativeLoadTool, want)
 	}
 	if !slices.ContainsFunc(first.Warnings, func(w string) bool {
@@ -402,34 +415,93 @@ func TestFirstToolsetsLoadToolWinsAsAWholeObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (&NativeLoadToolSettings{Lazy: []string{"mcp:docs:*"}, SummaryBytes: defaultLazySummaryBytes, LoadMax: 5}); !reflect.DeepEqual(second.NativeLoadTool, want) {
-		t.Errorf("first toolset extra/second: %+v, want %+v", second.NativeLoadTool, want)
+	if want := (&NativeLoadToolSettings{SummaryBytes: defaultLazySummaryBytes, LoadMax: 5}); !reflect.DeepEqual(second.NativeLoadTool, want) {
+		t.Errorf("first toolset extra/second: %+v, want %+v (the first's lazy_summary_bytes 100 is not merged in)", second.NativeLoadTool, want)
 	}
 }
 
-// A profile's own toolset may tune the two bounds of load_tool and never the list: lazy is refused
-// by name with the reach reason, and omit.native load_tool leaves the tool out of that profile.
+// The retired lazy key fails the profile that selects it even in a load_tool that loses to an
+// earlier toolset's (first wins drops a loser unchecked). The refusal stays with the profiles
+// whose composition has it: the default profile without it loads, a profile naming the stale
+// loser is left out and fails when named, and a stale file no profile selects is never read.
+func TestRetiredLazyKeyInALosingLoadToolFailsOnlyItsProfile(t *testing.T) {
+	spec := layouttest.Spec{
+		Native: map[string]any{"load_tool": map[string]any{"lazy_summary_bytes": 100}},
+		Profiles: map[string]map[string]any{
+			"dev/aaa": {"toolset": []any{"coding/default"}},
+			"dev/bbb": {"toolset": []any{"coding/default", "extra/stale"}},
+		},
+	}
+	fixture := layouttest.Write(t, spec)
+	writeToolsetFile(t, fixture, "extra/stale", `{"native":{"load_tool":{"lazy":["mcp:docs:*"],"lazy_load_max":5}}}`)
+	writeToolsetFile(t, fixture, "extra/unused", `{"native":{"load_tool":{"lazy":null}}}`)
+	cfg, err := Load(LoadOptions{WorkingDir: fixture.Workspace, GlobalDir: fixture.GlobalDir, Environment: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	location, err := Resolve(cfg.Roots, fixture.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadSessionSettings(location, "", "")
+	if err != nil {
+		t.Fatalf("a stale loser in another profile failed the session: %v", err)
+	}
+	if config.Profile != "dev/aaa" || !reflect.DeepEqual(config.Profiles, []string{"dev/aaa"}) {
+		t.Errorf("Profile %q Profiles %v, want dev/aaa alone (dev/bbb left out)", config.Profile, config.Profiles)
+	}
+	if want := (&NativeLoadToolSettings{SummaryBytes: 100, LoadMax: defaultLazyLoadMax}); !reflect.DeepEqual(config.NativeLoadTool, want) {
+		t.Errorf("dev/aaa load_tool = %+v, want %+v", config.NativeLoadTool, want)
+	}
+	_, err = LoadSessionSettings(location, "dev/bbb", "")
+	if err == nil || !strings.Contains(err.Error(), "toolset extra/stale: tools.native.load_tool.lazy was removed") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset of the shared toolset that carries load_tool") {
+		t.Fatalf("dev/bbb with a stale losing load_tool: %v, want the retired key refused naming extra/stale", err)
+	}
+	// The same winner and a valid loser: first wins with the warning, as before.
+	writeToolsetFile(t, fixture, "extra/stale", `{"native":{"load_tool":{"lazy_load_max":5}}}`)
+	config, err = LoadSessionSettings(location, "dev/bbb", "")
+	if err != nil || config.NativeLoadTool == nil || config.NativeLoadTool.SummaryBytes != 100 || config.NativeLoadTool.LoadMax != defaultLazyLoadMax {
+		t.Fatalf("dev/bbb with a valid loser: %+v, %v", config.NativeLoadTool, err)
+	}
+	if !slices.ContainsFunc(config.Warnings, func(w string) bool {
+		return strings.Contains(w, "native tool load_tool is in toolsets coding/default and extra/stale; using the one from coding/default")
+	}) {
+		t.Errorf("warnings %q, want the losing load_tool reported", config.Warnings)
+	}
+}
+
+// A profile's own toolset may tune the two bounds of load_tool and never its toolsets: toolset is
+// refused by name with the reach reason, the retired lazy by name as removed (any value), a base
+// that still has lazy fails the profile naming the base, and omit.native load_tool leaves the tool
+// out of that profile.
 func TestOwnToolsetTunesLoadToolBoundsButNotItsList(t *testing.T) {
-	const base = `{"schema_version":1,"native":{"load_tool":{"lazy":["web_search"],"lazy_summary_bytes":100,"lazy_load_max":9}}}`
-	load := func(own string) (SessionConfig, error) {
+	const base = `{"schema_version":1,"native":{"load_tool":{"lazy_summary_bytes":100,"lazy_load_max":9}}}`
+	loadOn := func(base, own string) (SessionConfig, error) {
 		o := newOwnToolsetFixture(t, leanCoder)
 		wsPut(t, o.base, base)
 		wsPut(t, o.own, own)
 		return o.load(t, "dev/coder")
 	}
+	load := func(own string) (SessionConfig, error) { return loadOn(base, own) }
 	config, err := load(`{"based_on":"global:coding/full","set":{"native":{"load_tool":{"lazy_summary_bytes":50,"lazy_load_max":3}}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (&NativeLoadToolSettings{Lazy: []string{"web_search"}, SummaryBytes: 50, LoadMax: 3}); !reflect.DeepEqual(config.NativeLoadTool, want) {
-		t.Fatalf("composed load_tool = %+v, want the base's list with the tuned bounds %+v", config.NativeLoadTool, want)
+	if want := (&NativeLoadToolSettings{SummaryBytes: 50, LoadMax: 3}); !reflect.DeepEqual(config.NativeLoadTool, want) {
+		t.Fatalf("composed load_tool = %+v, want the tuned bounds %+v", config.NativeLoadTool, want)
 	}
-	if !reflect.DeepEqual(config.LazyTools(), []string{"web_search"}) {
-		t.Errorf("LazyTools() = %v", config.LazyTools())
+	for _, value := range []string{`["mcp:docs:*"]`, `[]`, `null`} {
+		_, err = load(`{"based_on":"global:coding/full","set":{"native":{"load_tool":{"lazy":` + value + `}}}}`)
+		if err == nil || !strings.Contains(err.Error(), "set.native.load_tool.lazy cannot be changed by a profile's own toolset: it was removed from load_tool: lazy tools come only from the payload toolsets that the shared toolset carrying load_tool names") || !IsOwnToolsetError(err) {
+			t.Fatalf("lazy %s in an own toolset: %v, want it refused by name as removed", value, err)
+		}
 	}
-	_, err = load(`{"based_on":"global:coding/full","set":{"native":{"load_tool":{"lazy":["mcp:docs:*"]}}}}`)
-	if err == nil || !strings.Contains(err.Error(), "set.native.load_tool.lazy cannot be changed by a profile's own toolset: it changes what the tool can reach") || !IsOwnToolsetError(err) {
-		t.Fatalf("lazy in an own toolset: %v, want it refused by name with the reach reason", err)
+	if schemaAccepts(t, compileSchema(t, "profiles/profile-toolset.schema.json"), `{"schema_version":1,"based_on":"global:coding/full","set":{"native":{"load_tool":{"lazy":[]}}}}`) {
+		t.Error("profile-toolset.schema.json accepts the retired set.native.load_tool.lazy")
+	}
+	_, err = loadOn(`{"schema_version":1,"native":{"load_tool":{"lazy":["web_search"],"lazy_summary_bytes":100}}}`, `{"based_on":"global:coding/full","set":{"native":{"load_tool":{"lazy_load_max":3}}}}`)
+	if err == nil || !strings.Contains(err.Error(), "(its base global:coding/full): tools.native.load_tool.lazy was removed") || !IsOwnToolsetError(err) {
+		t.Fatalf("lazy in the base of an own toolset: %v, want the retired key refused naming the base, marked as an own toolset error", err)
 	}
 	_, err = load(`{"based_on":"global:coding/full","set":{"native":{"load_tool":{"toolset":["extra/one"]}}}}`)
 	if err == nil || !strings.Contains(err.Error(), "set.native.load_tool.toolset cannot be changed by a profile's own toolset: it changes what the tool can reach") || !IsOwnToolsetError(err) {
@@ -439,47 +511,53 @@ func TestOwnToolsetTunesLoadToolBoundsButNotItsList(t *testing.T) {
 		t.Fatalf("unknown key in an own toolset: %v", err)
 	}
 	if config, err = load(`{"based_on":"global:coding/full","omit":{"native":["load_tool"]}}`); err != nil || config.NativeLoadTool != nil || config.LazyTools() != nil {
-		t.Fatalf("omit load_tool: %+v %v, want the tool and its list gone", config.NativeLoadTool, err)
+		t.Fatalf("omit load_tool: %+v %v, want the tool gone", config.NativeLoadTool, err)
 	}
 }
 
-// A toolset used by an agent follows the owner: a lazy list in its load_tool is refused (the
-// children use the owner's list, so it would do nothing), an agent toolset with no load_tool loads
-// while the owner has a list, and the derived config carries the owner's tools view wholesale.
+// A toolset used by an agent follows the owner: the retired lazy key in its load_tool is refused by
+// name (any value, through the agent's own composition), its toolset list is refused (the children
+// use the owner's lazy tools, so it would do nothing), an agent toolset with no load_tool loads while
+// the owner has lazy tools, and the derived config carries the owner's tools view wholesale.
 func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
 	spec := func() layouttest.Spec {
 		spec := toolsetSpec(map[string]any{"toolset": "extra/search"})
-		spec.Native["load_tool"] = map[string]any{"lazy": []any{"web_search", "mcp:docs:*"}, "lazy_summary_bytes": 77, "lazy_load_max": 7}
+		spec.Native["load_tool"] = map[string]any{"toolset": []any{"extra/payload"}, "lazy_summary_bytes": 77, "lazy_load_max": 7}
 		spec.ProfileExtra = map[string]any{"tools": map[string]any{"allow": []any{"read_image"}, "deny": []any{"exec"}}}
 		return spec
 	}
-	_, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"lazy":["web_search"]}}}`})
-	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.lazy lists 1 tool(s)") || !strings.Contains(err.Error(), "uses the lazy list of the profile that owns it") {
-		t.Fatalf("lazy in an agent toolset: %v, want the refusal naming the agent, the toolset and the rule", err)
+	// files are the agent's toolset search and the owner's payload toolset.
+	files := func(search string) map[string]string {
+		return map[string]string{"extra/payload": `{"extension":{"decide_systemone":{}}}`, "extra/search": search}
 	}
-	_, err = loadToolsetSession(t, spec(), map[string]string{
-		"extra/ext":    `{"extension":{"web_search":{}}}`,
-		"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/ext"]}}}`,
+	for _, value := range []string{`["web_search"]`, `[]`, `null`} {
+		_, err := loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}},"native":{"load_tool":{"lazy":`+value+`}}}`))
+		if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "toolset extra/search: tools.native.load_tool.lazy was removed") || !strings.Contains(err.Error(), "a sub-agent uses the lazy tools of the profile that owns it") {
+			t.Fatalf("lazy %s in an agent toolset: %v, want the retired key refused naming the agent and the toolset", value, err)
+		}
+	}
+	_, err := loadToolsetSession(t, spec(), map[string]string{
+		"extra/payload": `{"extension":{"decide_systemone":{}}}`,
+		"extra/ext":     `{"extension":{"web_search":{}}}`,
+		"extra/search":  `{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/ext"]}}}`,
 	})
 	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset lists 1 toolset(s)") || !strings.Contains(err.Error(), "uses the lazy tools of the profile that owns it") {
 		t.Fatalf("toolset in an agent toolset: %v, want the refusal naming the agent, the toolset and the rule", err)
 	}
 	// An agent toolset referencing even an unknown load_tool.toolset is refused by the agent rule, not lookup.
-	_, err = loadToolsetSession(t, spec(), map[string]string{
-		"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/nonexistent"]}}}`,
-	})
+	_, err = loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/nonexistent"]}}}`))
 	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset lists 1 toolset(s)") {
 		t.Fatalf("unknown toolset in an agent toolset: %v, want the agent rule refusal", err)
 	}
-	// An empty list and the tuning keys are not a list.
-	if _, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"lazy":[],"toolset":[]}}}`}); err != nil {
-		t.Errorf("an empty lazy/toolset list in an agent toolset: %v", err)
+	// An empty toolset list and the tuning keys are not a list.
+	if _, err := loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":[]}}}`)); err != nil {
+		t.Errorf("an empty toolset list in an agent toolset: %v", err)
 	}
-	// The owner has a list and the agent toolset has no load_tool: it loads (the old coupling check
-	// refused it), and its config carries the owner's view.
-	config, err := loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}}}`})
+	// The owner has lazy tools and the agent toolset has no load_tool: it loads (the old coupling
+	// check refused it), and its config carries the owner's view.
+	config, err := loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}}}`))
 	if err != nil {
-		t.Fatalf("an agent toolset with no load_tool while the owner has a lazy list: %v", err)
+		t.Fatalf("an agent toolset with no load_tool while the owner has lazy tools: %v", err)
 	}
 	derived, ok := config.AgentToolsets["extra/search"]
 	if !ok {
@@ -491,11 +569,11 @@ func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
 	if derived.NativeLoadTool != nil || derived.LazyTools() != nil {
 		t.Errorf("derived load_tool = %+v, LazyTools = %v, want nil (owner has %v)", derived.NativeLoadTool, derived.LazyTools(), config.LazyTools())
 	}
-	if want := []string{"web_search", "mcp:docs:*"}; !reflect.DeepEqual(config.LazyTools(), want) {
+	if want := []string{"decide_systemone"}; !reflect.DeepEqual(config.LazyTools(), want) {
 		t.Errorf("owner LazyTools = %v, want %v", config.LazyTools(), want)
 	}
 	// An agent toolset that has load_tool with no list keeps the owner's allow/deny too, and its own empty load_tool.
-	config, err = loadToolsetSession(t, spec(), map[string]string{"extra/search": `{"extension":{"read_image":{}},"native":{"load_tool":{"lazy_load_max":2}}}`})
+	config, err = loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}},"native":{"load_tool":{"lazy_load_max":2}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,13 +600,12 @@ func TestProfileFieldValidatorRefusesTheMovedLazyKeys(t *testing.T) {
 
 // load_tool.toolset composes extension and MCP toolsets into the session without listing them in
 // the profile's toolset, derives lazy entries (extension names and mcp:<srv>:*) in list order,
-// deduplicates them against lazy, and cannot be written directly as a JSON key.
+// deduplicates them, and cannot be written directly as a JSON key.
 func TestLoadToolToolsetComposesAndDerivesLazyEntries(t *testing.T) {
 	spec := layouttest.Spec{
 		Extension: map[string]any{"read_image": map[string]any{}},
 		Native: map[string]any{
 			"load_tool": map[string]any{
-				"lazy":    []any{"decide_systemone"},
 				"toolset": []any{"extra/search", "extra/mcp"},
 			},
 		},
@@ -571,7 +648,6 @@ func TestLoadToolToolsetComposesAndDerivesLazyEntries(t *testing.T) {
 	}
 	wantToolset := []string{"extra/search", "extra/mcp"}
 	wantDerived := []string{"decide_systemone", "web_search", "mcp:docs:*", "mcp:github:*"}
-	wantMerged := []string{"decide_systemone", "web_search", "mcp:docs:*", "mcp:github:*"}
 	if !reflect.DeepEqual(loaded.NativeLoadTool.Toolset, wantToolset) {
 		t.Errorf("Toolset = %v, want %v", loaded.NativeLoadTool.Toolset, wantToolset)
 	}
@@ -587,8 +663,8 @@ func TestLoadToolToolsetComposesAndDerivesLazyEntries(t *testing.T) {
 	if !reflect.DeepEqual(loaded.NativeLoadTool.ToolsetLazySources, wantSources) {
 		t.Errorf("ToolsetLazySources = %v, want %v", loaded.NativeLoadTool.ToolsetLazySources, wantSources)
 	}
-	if !reflect.DeepEqual(loaded.LazyTools(), wantMerged) {
-		t.Errorf("LazyTools() = %v, want %v", loaded.LazyTools(), wantMerged)
+	if !reflect.DeepEqual(loaded.LazyTools(), wantDerived) {
+		t.Errorf("LazyTools() = %v, want %v", loaded.LazyTools(), wantDerived)
 	}
 	// Derived entries cannot be set directly in JSON (strict key check).
 	if _, err := loadLazyTools(t, allowReadImage, map[string]any{"toolset_lazy": []any{"web_search"}}); err == nil || !strings.Contains(err.Error(), "tools.native.load_tool.toolset_lazy is not supported") {

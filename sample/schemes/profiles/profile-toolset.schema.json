@@ -244,7 +244,7 @@
             },
             "load_tool": {
               "type": "object",
-              "description": "Tuning keys merged into the base's native.load_tool; every other key is refused. Refused by name: lazy: it changes what the tool can reach: a lazy entry names a tool the model may use through load_tool and counts as allowed; the list belongs to the shared toolset that carries load_tool. toolset: it changes what the tool can reach: its toolsets bring extension and MCP tools into the session as lazy tools; the list belongs to the shared toolset that carries load_tool.",
+              "description": "Tuning keys merged into the base's native.load_tool; every other key is refused. Refused by name: lazy: it was removed from load_tool: lazy tools come only from the payload toolsets that the shared toolset carrying load_tool names in its tools.native.load_tool.toolset, never from a profile's own toolset; remove the key. toolset: it changes what the tool can reach: its toolsets bring extension and MCP tools into the session as lazy tools; the list belongs to the shared toolset that carries load_tool.",
               "properties": {
                 "lazy_load_max": {
                   "type": [

@@ -155,10 +155,10 @@ func validateToolSettingsShape(setting map[string]json.RawMessage, settingPath s
 				return configError("%s: tools.native.%s was removed; %s", settingPath, key, removedToolKeyHint(hint))
 			}
 			if split, found := splitNativeTools[key]; found {
-				return configError("%s: tools.native.%s was split into %s; move the settings there (add them to tools.native.load_tool.lazy to load them on demand)", settingPath, key, split.placement)
+				return configError("%s: tools.native.%s was split into %s; move the settings there (declare them in a payload toolset that tools.native.load_tool.toolset names to load them on demand)", settingPath, key, split.placement)
 			}
 			if target, moved := movedNativeTools[key]; moved {
-				return configError("%s: tools.native.%s moved to %s; move the settings there (add %s to tools.native.load_tool.lazy to load it on demand)", settingPath, key, target, key)
+				return configError("%s: tools.native.%s moved to %s; move the settings there (declare %s in a payload toolset that tools.native.load_tool.toolset names to load it on demand)", settingPath, key, target, key)
 			}
 			if !containsString(nativeToolNames, key) {
 				return unsupportedToolKey(settingPath+": tools.native", key, nativeToolNames, "MCP servers are configured under tools.mcp")

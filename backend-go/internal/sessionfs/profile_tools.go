@@ -30,8 +30,10 @@ type ProfileToolSettings struct {
 // profileToolsKeys are the keys paths.profiles.<name>.tools accepts.
 var profileToolsKeys = []string{"allow", "deny"}
 
-// movedProfileToolsKeys (sorted) were keys of a profile's tools block that now belong to the load_tool
-// tool (tools.native.load_tool, in a toolset). They are refused by name, with where they went.
+// movedProfileToolsKeys (sorted) were keys of a profile's tools block that moved to the load_tool
+// tool (tools.native.load_tool, in a toolset). They are refused by name, with where they went; lazy
+// was removed from load_tool too (nativeLoadToolRetiredKeys), so its refusal says where lazy tools
+// come from now.
 var movedProfileToolsKeys = []string{"lazy", "lazy_load_max", "lazy_summary_bytes"}
 
 // LoadToolName is the native tool that lists, describes and runs the lazy tools. It
@@ -52,7 +54,10 @@ func normalizeProfileTools(raw json.RawMessage, profilePath string) (ProfileTool
 	}
 	for _, key := range movedProfileToolsKeys {
 		if _, moved := fields[key]; moved {
-			return ProfileToolSettings{}, configError("%s.tools.%s is not a key of a tools block any more: it belongs to the load_tool tool, so remove it here and set tools.native.load_tool.%s in a toolset file the profile names ({\"native\": {\"load_tool\": {\"%s\": ...}}}); a sub-agent uses the lazy list of the profile that owns it", profilePath, key, key, key)
+			if containsString(nativeLoadToolRetiredKeys, key) {
+				return ProfileToolSettings{}, configError("%s.tools.%s is not a key of a tools block any more, and tools.native.load_tool.%s was removed; %s", profilePath, key, key, loadToolLazyRetiredHint)
+			}
+			return ProfileToolSettings{}, configError("%s.tools.%s is not a key of a tools block any more: it belongs to the load_tool tool, so remove it here and set tools.native.load_tool.%s in a toolset file the profile names ({\"native\": {\"load_tool\": {\"%s\": ...}}}); a sub-agent uses the lazy tools of the profile that owns it", profilePath, key, key, key)
 		}
 	}
 	for key := range fields {
@@ -89,12 +94,10 @@ const (
 	// toolEntryDeny is a deny list: a split native tool's name stays, as an alias of the tools
 	// it was split into (tools.EntryMatches).
 	toolEntryDeny
-	// toolEntryLazy is load_tool's lazy list: the allow rule plus checkLazyEntry.
-	toolEntryLazy
 )
 
 // normalizeToolEntries validates one array of tool entries: field names it in messages
-// (<path>.tools.allow, <path>.tools.native.load_tool.lazy), and an error continues "field[i] ...".
+// (<path>.tools.allow, <path>.tools.deny), and an error continues "field[i] ...".
 // list says which rules apply on top of the entry form (toolEntryList).
 func normalizeToolEntries(raw json.RawMessage, field string, list toolEntryList) ([]string, error) {
 	var items []json.RawMessage
@@ -116,30 +119,12 @@ func normalizeToolEntries(raw json.RawMessage, field string, list toolEntryList)
 		if err := check(entry); err != nil {
 			return nil, configError("%s[%d] %v", field, index, err)
 		}
-		if list == toolEntryLazy {
-			if err := checkLazyEntry(entry); err != nil {
-				return nil, configError("%s[%d] %v", field, index, err)
-			}
-		}
 		if containsString(entries, entry) {
 			return nil, configError("%s[%d] repeats %q", field, index, entry)
 		}
 		entries = append(entries, entry)
 	}
 	return entries, nil
-}
-
-// checkLazyEntry refuses a lazy entry that names a native tool: only MCP tools and extension
-// tools can be lazy, since a native tool is always in the model's tools array. load_tool is a native
-// tool and also the one that loads the others. The error text continues "lazy[i] ...".
-func checkLazyEntry(entry string) error {
-	switch {
-	case entry == LoadToolName:
-		return fmt.Errorf("%q cannot be lazy: it is the tool that loads the others", entry)
-	case containsString(nativeToolNames, entry):
-		return fmt.Errorf("%q is a native tool and cannot be lazy: tools.native.load_tool.lazy takes MCP tools (mcp:<server>:<tool> or mcp:<server>:*) and extension tools (%s)", entry, strings.Join(extensionToolNames, ", "))
-	}
-	return nil
 }
 
 // CheckToolEntry checks one tools.allow entry: a native tool name, mcp:<server>:<tool> or

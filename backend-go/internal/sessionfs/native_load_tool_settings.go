@@ -6,7 +6,34 @@ import (
 )
 
 // nativeLoadToolKeys are the keys tools.native.load_tool accepts.
-var nativeLoadToolKeys = []string{"lazy", "lazy_load_max", "lazy_summary_bytes", "toolset"}
+var nativeLoadToolKeys = []string{"lazy_load_max", "lazy_summary_bytes", "toolset"}
+
+// nativeLoadToolRetiredKeys are the keys load_tool lost (T-097): lazy, its list of tool names,
+// is gone and the lazy tools come only from the toolsets that load_tool.toolset names. A file
+// that still sets one is refused by name, whatever the value (rejectRetiredLoadToolKeys, the
+// own-toolset rule); none is ever read or ignored.
+var nativeLoadToolRetiredKeys = []string{"lazy"}
+
+// loadToolLazyRetiredHint says where the lazy tools come from now; the retirement refusals of
+// the toolset, the settings and a profile's tools block end with it.
+const loadToolLazyRetiredHint = "lazy tools now come only from payload toolsets: remove the key, declare the tools in a toolset file that has only extension tools and MCP servers, and list the ID of that toolset (not the tool names) in tools.native.load_tool.toolset of the shared toolset that carries load_tool for the profile; a sub-agent uses the lazy tools of the profile that owns it"
+
+// rejectRetiredLoadToolKeys is the config error for a retired key of the load_tool object raw,
+// where naming its source; nil when it has none. Only the presence of a member counts: the
+// object is not otherwise read, so a value of any form, null included, is refused, and a value
+// that is not an object is left to the normalizer.
+func rejectRetiredLoadToolKeys(raw json.RawMessage, where string) error {
+	keys, err := orderedObjectKeys(raw)
+	if err != nil {
+		return nil
+	}
+	for _, key := range keys {
+		if containsString(nativeLoadToolRetiredKeys, key) {
+			return configError("%s: tools.native.load_tool.%s was removed; %s", where, key, loadToolLazyRetiredHint)
+		}
+	}
+	return nil
+}
 
 // Bounds of tools.native.load_tool.lazy_summary_bytes; the default keeps one summary line short
 // enough that a long list of lazy tools stays small in the model's context.
@@ -96,6 +123,9 @@ func normalizeNativeLoadToolSettings(setting map[string]json.RawMessage, setting
 	if err != nil {
 		return nil, configError("%s: %s must be an object", settingPath, section)
 	}
+	if err := rejectRetiredLoadToolKeys(raw, settingPath); err != nil {
+		return nil, err
+	}
 	for _, key := range keys {
 		if !containsString(nativeLoadToolKeys, key) {
 			return nil, unsupportedToolKey(settingPath+": "+section, key, nativeLoadToolKeys, "")
@@ -111,11 +141,6 @@ func normalizeNativeLoadToolSettings(setting map[string]json.RawMessage, setting
 	}
 	if settings.LoadMax, err = configuredInteger(fields, "lazy_load_max", defaultLazyLoadMax, minLazyLoadMax, maxLazyLoadMax, settingPath, section); err != nil {
 		return nil, err
-	}
-	if lazyRaw, hasLazy := fields["lazy"]; hasLazy {
-		if settings.Lazy, err = normalizeToolEntries(lazyRaw, settingPath+": "+section+".lazy", toolEntryLazy); err != nil {
-			return nil, err
-		}
 	}
 	if toolsetRaw, hasToolset := fields["toolset"]; hasToolset {
 		if settings.Toolset, err = normalizeLoadToolToolset(toolsetRaw, settingPath+": "+section+".toolset"); err != nil {
