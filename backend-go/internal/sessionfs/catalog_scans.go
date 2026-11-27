@@ -2,7 +2,6 @@ package sessionfs
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -30,15 +29,6 @@ type scanMemo struct {
 	checks map[scanKey]fileCheck
 	// templates are the sandbox template folders listed, by folder.
 	templates map[string]templateFolder
-	// overlay holds the contents a trial load reads in place of a profile file on disk, by
-	// cleaned path (profile edit, decider S4): the candidate is judged before it is written.
-	overlay map[string][]byte
-	// ownFiles holds the own model and toolset files a trial load reads in place of the disk,
-	// by kind, profile and ID; nil contents is a file the edit deletes (decider 3c C3).
-	ownFiles map[*ownFileKind]map[string]map[string]*[]byte
-	// since is the self-edit publish generation when the memo was made, before it read
-	// anything: a load that reuses what the memo read checks against it (decider 3c.3b).
-	since uint64
 }
 
 // templateFolder is a listed sandbox template folder: the files its listing left out for their
@@ -70,87 +60,7 @@ type scanResult struct {
 
 // NewCatalogScans returns an empty memo.
 func NewCatalogScans() *CatalogScans {
-	return &CatalogScans{memo: &scanMemo{results: make(map[scanKey]scanResult), checks: make(map[scanKey]fileCheck), templates: make(map[string]templateFolder), since: profilePublishes.now()}}
-}
-
-// trial reports a memo of an edit's trial load, which reads the candidate in place of the disk.
-func (s *CatalogScans) trial() bool {
-	return s.memo.overlay != nil || s.memo.ownFiles != nil
-}
-
-// afresh is a view with an empty memo that records like s, for a load that reads again
-// because what s's memo holds may be of two revisions of a profile.
-func (s *CatalogScans) afresh() *CatalogScans {
-	fresh := NewCatalogScans()
-	fresh.recording = s.recording
-	return fresh
-}
-
-// newTrialScans is a memo whose loads read contents in place of the profile file at path.
-func newTrialScans(path string, contents []byte) *CatalogScans {
-	scans := NewCatalogScans()
-	scans.memo.overlay = map[string][]byte{filepath.Clean(path): contents}
-	return scans
-}
-
-// ownModelOverlay is the trial's own model files of profile, by model ID (nil contents: the
-// edit deletes it); nil outside a trial.
-func (s *CatalogScans) ownModelOverlay(profile string) map[string]*[]byte {
-	return s.ownFileOverlay(ownModelKind, profile)
-}
-
-// ownFileOverlay is the trial's own files of kind of profile, by ID; nil outside a trial.
-func (s *CatalogScans) ownFileOverlay(kind *ownFileKind, profile string) map[string]*[]byte {
-	if s == nil {
-		return nil
-	}
-	return s.memo.ownFiles[kind][profile]
-}
-
-// overlayOwnFiles makes the trial read the own model and toolset files of steps in place of
-// the disk.
-func (s *CatalogScans) overlayOwnFiles(profile string, steps []documentStep) {
-	for _, kind := range []*ownFileKind{ownModelKind, ownToolsetKind} {
-		s.overlayOwnKind(kind, profile, steps)
-	}
-}
-
-func (s *CatalogScans) overlayOwnKind(kind *ownFileKind, profile string, steps []documentStep) {
-	files := map[string]*[]byte{}
-	for _, step := range steps {
-		if step.kind != kind {
-			continue
-		}
-		var contents *[]byte
-		if !step.delete {
-			contents = &step.content
-		}
-		files[step.record.Path] = contents
-	}
-	if len(files) > 0 {
-		if s.memo.ownFiles == nil {
-			s.memo.ownFiles = map[*ownFileKind]map[string]map[string]*[]byte{}
-		}
-		s.memo.ownFiles[kind] = map[string]map[string]*[]byte{profile: files}
-	}
-}
-
-// readProfileOf reads a profile for judging it in a session's scope (judgeScope), with the
-// overlay of a trial load: the profile at path is read from the overlay when it holds that
-// file. A nil scans reads the disk. effortCheck is the profile's checkModelEffortOnly: a
-// model_default whose model file fails the model rules does not fail the profile (the model
-// is reported on its own), an effort the model does not offer still does.
-func (s *CatalogScans) readProfileOf(path string, allModels *catalog.Catalog, effortCheck func(modelPath, effort string) error) (layoutProfileFile, *catalog.Catalog, error) {
-	if s != nil && s.memo.overlay != nil {
-		if contents, found := s.memo.overlay[filepath.Clean(path)]; found {
-			var profile layoutProfileFile
-			if err := parseLayoutFile(path, contents, &profile); err != nil {
-				return layoutProfileFile{}, nil, err
-			}
-			return checkProfileWith(path, profile, allModels, effortCheck)
-		}
-	}
-	return readProfileWith(path, allModels, effortCheck)
+	return &CatalogScans{memo: &scanMemo{results: make(map[scanKey]scanResult), checks: make(map[scanKey]fileCheck), templates: make(map[string]templateFolder)}}
 }
 
 // recorder is a view that shares the memo and records what its own load reads: a

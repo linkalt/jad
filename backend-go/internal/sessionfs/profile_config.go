@@ -137,25 +137,21 @@ type ProfileConfig struct {
 	// DataAccess why (ProfileDataAccess).
 	DataWritable bool   `json:"data_writable"`
 	DataAccess   string `json:"data_access,omitempty"`
-	// SelfEdit is the profile_self_edit level (workspace layout only) and Editable what the
-	// edit action may change at it.
-	SelfEdit string   `json:"profile_self_edit,omitempty"`
-	Editable []string `json:"editable,omitempty"`
-	// DocumentsDir is the own documents folder ({profile_own}/documents) edit writes, and
-	// Documents what it holds with each revision, the if_match of a change (workspace layout
-	// only); DocumentsError says why they could not be listed.
+	// DocumentsDir is the own documents folder ({profile_own}/documents), and Documents what it
+	// holds with each revision (workspace layout only); DocumentsError says why they could not
+	// be listed.
 	DocumentsDir   string            `json:"documents_dir,omitempty"`
 	Documents      []ProfileDocument `json:"documents,omitempty"`
 	DocumentsError string            `json:"documents_error,omitempty"`
-	// ModelsDir is the own models folder ({profile_own}/models) edit writes, and Models the own
-	// model files it holds, by ID (profile:<ID> picks one) with each revision, the if_match of
-	// a change (workspace layout only); ModelsError says why they could not be listed.
+	// ModelsDir is the own models folder ({profile_own}/models), and Models the own model files
+	// it holds, by ID (profile:<ID> picks one) with each revision (workspace layout only);
+	// ModelsError says why they could not be listed.
 	ModelsDir   string            `json:"models_dir,omitempty"`
 	Models      []ProfileDocument `json:"models,omitempty"`
 	ModelsError string            `json:"models_error,omitempty"`
-	// ToolsetsDir is the own toolsets folder ({profile_own}/tools) edit writes, and Toolsets the
-	// own toolset files there by ID with their revisions (phase 3c.3); ToolsetsError says why
-	// they could not be listed.
+	// ToolsetsDir is the own toolsets folder ({profile_own}/tools), and Toolsets the own toolset
+	// files there by ID with their revisions (phase 3c.3); ToolsetsError says why they could not
+	// be listed.
 	ToolsetsDir   string            `json:"toolsets_dir,omitempty"`
 	Toolsets      []ProfileDocument `json:"toolsets,omitempty"`
 	ToolsetsError string            `json:"toolsets_error,omitempty"`
@@ -226,8 +222,6 @@ func ReadProfileConfig(config SessionConfig, run ProfileRun) (ProfileConfig, err
 		Layers:       layers,
 		OwnDir:       config.ProfileOwnDir,
 		DataDir:      config.ProfileDataDir,
-		SelfEdit:     config.ProfileSelfEdit,
-		Editable:     SelfEditableKeys(config.ProfileSelfEdit),
 	}
 	if config.ProfileOwnDir != "" {
 		view.DocumentsDir = filepath.Join(config.ProfileOwnDir, profileDocumentsFolder)

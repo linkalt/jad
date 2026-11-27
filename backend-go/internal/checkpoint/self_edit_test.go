@@ -11,9 +11,9 @@ import (
 	"jad/backend-go/internal/sessionfs"
 )
 
-// A checkpoint taken before profile self-edit's folders were left out (an old checkpoint) still
-// holds them; a restore with RestoreKeep leaves them, in either mode, restores the rest, says
-// so, and the next snapshot no longer holds them (3b.2).
+// A checkpoint taken before the protected profile folders were left out (an old checkpoint)
+// still holds them; a restore with RestoreKeep leaves them, in either mode, restores the rest,
+// says so, and the next snapshot no longer holds them (3b.2).
 func TestAnOldCheckpointKeepsSelfEditFoldersOnRestore(t *testing.T) {
 	f := newFixture(t, nil)
 	f.seed(t)
@@ -50,7 +50,7 @@ func TestAnOldCheckpointKeepsSelfEditFoldersOnRestore(t *testing.T) {
 				t.Fatalf("%s: the result names %s: %+v", mode, path, result)
 			}
 		}
-		if !strings.Contains(result.Warning, "profile self-edit owns") {
+		if !strings.Contains(result.Warning, "protected profile folders") {
 			t.Fatalf("%s: warning %q", mode, result.Warning)
 		}
 	}

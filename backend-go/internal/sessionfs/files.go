@@ -250,3 +250,32 @@ func PathWithin(root, target string) bool {
 	}
 	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
 }
+
+// within reports whether path is root or below it, comparing both as written and after links.
+func within(path, root string) bool {
+	return PathWithin(root, path) || PathWithin(realPath(root), path)
+}
+
+// ResolveExisting is resolveExisting for other packages: a path that is not there yet,
+// judged by where it would be (a sandboxed folder made before a child starts).
+func ResolveExisting(path string) string { return resolveExisting(path) }
+
+// resolveExisting resolves the links of the longest part of path that exists and keeps the
+// rest as written, so a path that is not there yet is judged by where it would be.
+func resolveExisting(path string) string {
+	rest := ""
+	for current := path; ; current = filepath.Dir(current) {
+		if real, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if _, err := os.Lstat(current); err == nil {
+			// A dangling link: judged where it points cannot be known, so by its own name.
+			return path
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+	}
+}

@@ -10,9 +10,9 @@ import (
 
 // writeTargetFixture is workspace proj with dev/coder, a toolset per write target in W/.jad/tools
 // and a link W/notes to the profile's own folder.
-func newWriteTargetFixture(t *testing.T) editFixture {
+func newWriteTargetFixture(t *testing.T) ownFixture {
 	t.Helper()
-	e := newEditFixture(t, `{"profile_self_edit":"full"}`, `{"profile_self_edit":"full"}`, editBase+`}`)
+	e := newOwnFixture(t)
 	own := filepath.Join(e.w, ".jad", "profile-own", "dev", "coder")
 	wsPut(t, filepath.Join(own, "documents", "doc.md"), "doc")
 	wsPut(t, filepath.Join(e.w, ".jad", "profile-own", "dev", "other", "documents", "doc.md"), "other")
@@ -49,8 +49,8 @@ func TestWriteTargetsInAProfileOwnFolderFailTheLoad(t *testing.T) {
 		"spill file":     `"toolset":["t/spill"]`,
 	}
 	for name, value := range refused {
-		wsPut(t, e.file, editBase+`,`+value+`}`)
-		if _, err := LoadSessionSettings(e.location, "dev/coder", ""); err == nil || !strings.Contains(err.Error(), "profile-own folder") {
+		wsPut(t, e.file, ownFixtureBase+`,`+value+`}`)
+		if _, err := LoadSessionSettings(e.location, "dev/coder", ""); err == nil || !strings.Contains(err.Error(), "profile-own folder") || !strings.Contains(err.Error(), "managed outside agent tool writes") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -60,53 +60,20 @@ func TestWriteTargetsInAProfileOwnFolderFailTheLoad(t *testing.T) {
 		"toolset":    `"toolset":["t/lawful"]`,
 		"no setting": `"description":"plain"`,
 	} {
-		wsPut(t, e.file, editBase+`,`+value+`}`)
+		wsPut(t, e.file, ownFixtureBase+`,`+value+`}`)
 		if _, err := LoadSessionSettings(e.location, "dev/coder", ""); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
 
-// A self-edit meets the same refusal: through the early text check for a setting, and through
-// the trial load for a target the text does not show (a toolset's storage); nothing is written.
-func TestProfileEditRefusesWriteTargetsInAProfileOwnFolder(t *testing.T) {
-	e := newWriteTargetFixture(t)
-	before, err := os.ReadFile(e.file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, value := range map[string]string{
-		"relative":    `"settings":{"tool_storage_dir":"profile-own/dev/coder/documents"}`,
-		"dot-dot":     `"settings":{"tool_storage_dir":"src/../profile-own/dev/other"}`,
-		"placeholder": `"settings":{"tool_storage_dir":"{profile_data}/../profile-own/dev/coder"}`,
-		"cwd":         `"settings":{"tool_storage_dir":"{cwd}/.jad/profile-own/dev/coder/documents"}`,
-		"link":        `"settings":{"tool_storage_dir":"../notes/state"}`,
-		"records":     `"toolset":["t/records"]`,
-		"task":        `"toolset":["t/task"]`,
-		"functions":   `"toolset":["t/functions"]`,
-	} {
-		if _, err := e.edit(t, editBase+`,`+value+`}`); err == nil || !strings.Contains(err.Error(), "profile-own folder") {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if after, err := os.ReadFile(e.file); err != nil || string(after) != string(before) {
-		t.Fatalf("the profile file changed: %s, %v", after, err)
-	}
-	if _, err := os.Stat(filepath.Join(e.w, ".jad", "profile-own", "dev", "coder", "history")); err == nil {
-		t.Fatal("a refused edit left a history entry")
-	}
-	if _, err := e.edit(t, editBase+`,"toolset":["t/lawful"]}`); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A v2 load names what profile self-edit owns for checkpoints (every workspace's profile-own and
-// this workspace's profile catalog), and gives exec its profile-own roots for the per-call check
-// of a worktree run (3b.2); agent toolsets get them too.
+// A v2 load names the protected profile folders for checkpoints (every workspace's
+// profile-own and this workspace's profile catalog), and gives exec its profile-own roots for
+// the per-call check of a worktree run (3b.2); agent toolsets get them too.
 func TestAWorkspaceLoadNamesSelfEditPathsAndGuardsChildWrites(t *testing.T) {
 	e := newWriteTargetFixture(t)
 	wsPut(t, filepath.Join(e.w, ".jad", "tools", "t", "exec.json"), `{"native":{"exec":{"spill":{"storage_dir":".jad/state/spill"}}}}`)
-	wsPut(t, e.file, editBase+`,"toolset":["t/exec"]}`)
+	wsPut(t, e.file, ownFixtureBase+`,"toolset":["t/exec"]}`)
 	config, err := LoadSessionSettings(e.location, "dev/coder", "")
 	if err != nil {
 		t.Fatal(err)

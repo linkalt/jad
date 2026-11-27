@@ -135,10 +135,9 @@ type Options struct {
 	// workspace and must never be snapshotted.
 	HarnessPaths []string
 	// RestoreKeep are absolute paths a restore never writes or deletes, even from a checkpoint
-	// taken before they were left out of snapshots: in the workspace layout (v2) the folders
-	// profile self-edit owns (SessionConfig.SelfEditPaths), which change only through the
-	// profile_edit's edit and revert, under its lock and with its history. They are among
-	// HarnessPaths as well, so new snapshots leave them out.
+	// taken before they were left out of snapshots: in the workspace layout (v2) the protected
+	// profile folders (SessionConfig.SelfEditPaths), which checkpoints do not manage. They are
+	// among HarnessPaths as well, so new snapshots leave them out.
 	RestoreKeep []string
 	// Durability is the session's persistence durability: process, turn or strict.
 	Durability string
@@ -345,7 +344,7 @@ func HarnessPaths(config sessionfs.SessionConfig) []string {
 	if config.NativeToolSmith != nil {
 		candidates = append(candidates, config.NativeToolSmith.Child.Spill.StorageDir)
 	}
-	// What profile self-edit owns (v2) is not snapshotted: its own history and revert undo it.
+	// The protected profile folders (v2) are not snapshotted: checkpoints do not manage them.
 	candidates = append(candidates, selfEditPaths(config)...)
 	// The session's state folder is harness-owned unless the workspace is that folder.
 	if config.StateDir != "" && filepath.Clean(config.StateDir) != filepath.Clean(config.WorkingDir) {
@@ -860,7 +859,7 @@ func (s *Service) restore(ctx context.Context, record Record, mode string, dryRu
 		result.Warning = fmt.Sprintf("Not restored: nested git repositories are not checkpointed (%s)", strings.Join(current.nested, ", "))
 	}
 	if kept > 0 {
-		note := fmt.Sprintf("Not restored: %d path(s) that profile self-edit owns; profile_edit's revert undoes a self-edit", kept)
+		note := fmt.Sprintf("Not restored: %d path(s) in protected profile folders (not managed by checkpoints)", kept)
 		if result.Warning != "" {
 			note = result.Warning + "; " + note
 		}

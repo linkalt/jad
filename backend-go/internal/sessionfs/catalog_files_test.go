@@ -71,3 +71,33 @@ func TestCheckWritePreconditionCases(t *testing.T) {
 		}
 	}
 }
+
+// Every writer of a profile file takes the same lock: while one holds it the others get a
+// conflict, and once it is released the lock can be taken again.
+func TestProfileFileWritersShareOneLock(t *testing.T) {
+	e := newOwnFixture(t)
+	unlock, err := lockProfileFile(e.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conflict *ConflictError
+	if _, err := lockProfileFile(e.file); !errors.As(err, &conflict) {
+		t.Fatalf("a second writer while locked: %v", err)
+	}
+	if _, err := SetLayoutModelDefaultIfMatch(e.location, "dev/coder", "openai/default", "", ""); !errors.As(err, &conflict) {
+		t.Fatalf("model default while locked: %v", err)
+	}
+	contents, _ := os.ReadFile(e.file)
+	if _, _, err := WriteCatalogFile(*e.location.Root.Layout, nil, CatalogProfiles, "dev/coder", contents, WriteCondition{IfMatch: CatalogETag(contents)}, false, nil); !errors.As(err, &conflict) {
+		t.Fatalf("catalog write while locked: %v", err)
+	}
+	if err := DeleteCatalogFile(*e.location.Root.Layout, nil, CatalogProfiles, "dev/coder", CatalogETag(contents)); !errors.As(err, &conflict) {
+		t.Fatalf("catalog delete while locked: %v", err)
+	}
+	unlock()
+	again, err := lockProfileFile(e.file)
+	if err != nil {
+		t.Fatalf("the lock after it was released: %v", err)
+	}
+	again()
+}

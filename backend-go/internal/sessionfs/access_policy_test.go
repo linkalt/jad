@@ -199,28 +199,3 @@ func TestReadLayoutTargetAccessRefusesBadTargets(t *testing.T) {
 		t.Errorf("dev/coder: %+v, %v", got, err)
 	}
 }
-
-func TestSelfEditCannotChangeAccess(t *testing.T) {
-	const refused = "access may not be changed by the profile itself"
-	for _, level := range []string{ProfileSelfEditOn, ProfileSelfEditFull} {
-		for name, c := range map[string]struct{ file, edit string }{
-			"adds it":    {`{` + accessProfileBase + `}`, `{` + accessProfileBase + `,"access":"open"}`},
-			"changes it": {`{` + accessProfileBase + `,"access":"none"}`, `{` + accessProfileBase + `,"access":"open"}`},
-			"removes it": {`{` + accessProfileBase + `,"access":"none"}`, `{` + accessProfileBase + `}`},
-			"empties it": {`{` + accessProfileBase + `,"access":"none"}`, `{` + accessProfileBase + `,"access":""}`},
-		} {
-			e := newEditFixture(t, `{"profile_self_edit":"full"}`, `{"profile_self_edit":"`+level+`"}`, c.file)
-			if _, err := e.edit(t, c.edit); err == nil || !strings.Contains(err.Error(), refused) {
-				t.Errorf("%s %s: %v", level, name, err)
-			}
-		}
-		// An edit that leaves access as it is goes through, and the level stays.
-		e := newEditFixture(t, `{"profile_self_edit":"full"}`, `{"profile_self_edit":"`+level+`"}`, `{`+accessProfileBase+`,"access":"none"}`)
-		if _, err := e.edit(t, `{`+accessProfileBase+`,"access":"none","instructions":"be brief"}`); err != nil {
-			t.Errorf("%s: an edit that leaves access as it is: %v", level, err)
-		}
-		if got, err := ReadLayoutTargetAccess(e.location, "dev/coder"); err != nil || got.Level != AccessNone {
-			t.Errorf("%s: access after the edit: %+v, %v", level, got, err)
-		}
-	}
-}

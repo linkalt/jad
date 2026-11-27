@@ -269,9 +269,9 @@ func parseOwnToolsetSet(path string, raw json.RawMessage) (map[string]map[string
 // composeOwnToolset is the toolset an own toolset file makes of its base (a whole toolset file,
 // with a global one's relative paths already made absolute from G): the parts it omits left out,
 // each tool it sets merged key by key with the base's settings of that tool. An own toolset adds
-// no tool, server or hook. strict (an edit's trial, jad check) refuses a name it omits or sets
-// that the base does not have; a load (not strict) passes over such a name, so an edit of the
-// base that drops a tool or server does not take the profile out, and still nothing is added.
+// no tool, server or hook. strict (jad check) refuses a name it omits or sets that the base does
+// not have; a load (not strict) passes over such a name, so an edit of the base that drops a
+// tool or server does not take the profile out, and still nothing is added.
 func composeOwnToolset(path string, file ownToolsetFile, base layoutToolsetFile, strict bool) (layoutToolsetFile, error) {
 	composed := base
 	composed.Native = maps.Clone(base.Native)
@@ -388,13 +388,7 @@ func (l Layout) profileToolsets(scans *CatalogScans, id string) (ownToolsets, er
 	if l.Workspace == "" || id == "" || l.ProfileOwnDir(id) == "" {
 		return own, nil
 	}
-	overlay := scans.ownFileOverlay(ownToolsetKind, id)
-	dir, err := ownFolder(l.Workspace, id, []string{profileToolsetsFolder}, false)
-	if err == nil && dir == "" && len(overlay) > 0 {
-		// A trial of an edit that makes the first own toolset: the folder is made when the edit
-		// is published.
-		dir, err = ownKindFolder(l.Workspace, id, profileToolsetsFolder)
-	}
+	dir, err := ownFolder(l.Workspace, id, []string{profileToolsetsFolder})
 	if err != nil {
 		own.notes = append(own.notes, fmt.Sprintf("profile %s: its own toolsets are left out: %v", id, err))
 		return own, nil
@@ -410,14 +404,6 @@ func (l Layout) profileToolsets(scans *CatalogScans, id string) (ownToolsets, er
 	for _, skipped := range scanned.Skipped() {
 		own.notes = append(own.notes, fmt.Sprintf("profile %s: own toolset left out: %s", id, skipped))
 	}
-	for _, toolsetID := range slices.Sorted(maps.Keys(overlay)) {
-		if overlay[toolsetID] == nil {
-			scanned = scanned.Without(toolsetID)
-			continue
-		}
-		category, name, _ := strings.Cut(toolsetID, "/")
-		scanned = scanned.With(catalog.Entry{Category: category, Name: name, Path: filepath.Join(dir, category, name+".json")})
-	}
 	if scanned.Len() == 0 {
 		return own, nil
 	}
@@ -425,7 +411,7 @@ func (l Layout) profileToolsets(scans *CatalogScans, id string) (ownToolsets, er
 	for _, entry := range scanned.Entries() {
 		own.ids[entry.Path] = entry.ID()
 		scans.noteFile(entry.Path)
-		base, err := resolveOwnToolset(entry.Path, shared, overlay[entry.ID()])
+		base, err := resolveOwnToolset(entry.Path, shared)
 		if err != nil {
 			own.faults[entry.Path] = ownToolsetError(err)
 			continue
@@ -442,26 +428,22 @@ func (l Layout) profileToolsets(scans *CatalogScans, id string) (ownToolsets, er
 	return own, nil
 }
 
-// resolveOwnToolset reads the own toolset file at path (or the trial's candidate) and finds its
-// base among the shared toolsets.
-func resolveOwnToolset(path string, shared *catalog.Catalog, trial *[]byte) (ownToolsetBase, error) {
-	var contents []byte
-	if trial != nil {
-		contents = *trial
-	} else {
-		if info, err := os.Lstat(filepath.Dir(path)); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return ownToolsetBase{}, configError("%s: its category folder is a link or not a folder", path)
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return ownToolsetBase{}, configError("%s: could not be read: %v", path, err)
-		}
-		if !info.Mode().IsRegular() {
-			return ownToolsetBase{}, configError("%s: a profile's own toolset must be a regular file, not a link", path)
-		}
-		if contents, err = readRegularFile(path, maxInternalJSONFileBytes); err != nil {
-			return ownToolsetBase{}, configError("%s: could not be read: %v", path, err)
-		}
+// resolveOwnToolset reads the own toolset file at path and finds its base among the shared
+// toolsets.
+func resolveOwnToolset(path string, shared *catalog.Catalog) (ownToolsetBase, error) {
+	if info, err := os.Lstat(filepath.Dir(path)); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return ownToolsetBase{}, configError("%s: its category folder is a link or not a folder", path)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ownToolsetBase{}, configError("%s: could not be read: %v", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return ownToolsetBase{}, configError("%s: a profile's own toolset must be a regular file, not a link", path)
+	}
+	contents, err := readRegularFile(path, maxInternalJSONFileBytes)
+	if err != nil {
+		return ownToolsetBase{}, configError("%s: could not be read: %v", path, err)
 	}
 	file, err := parseOwnToolset(path, contents)
 	if err != nil {
@@ -490,7 +472,7 @@ func (o ownToolsets) toolset(path string) (layoutToolsetFile, error) {
 	return o.composed(path, false)
 }
 
-// strictToolset is toolset with the edit's and jad check's rule: an own toolset that omits or
+// strictToolset is toolset with jad check's rule: an own toolset that omits or
 // sets a name its base does not have fails (composeOwnToolset).
 func (o ownToolsets) strictToolset(path string) (layoutToolsetFile, error) {
 	return o.composed(path, true)

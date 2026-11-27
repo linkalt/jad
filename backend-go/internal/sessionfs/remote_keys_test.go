@@ -168,22 +168,3 @@ func TestRemoteKeysAreRefusedInToolsets(t *testing.T) {
 		t.Fatalf("a toolset with remote_keys loaded: %v %v", config.RemoteKeys, err)
 	}
 }
-
-// A profile cannot change its remote_keys itself, under any self-edit level, and the file it
-// already has them in is not touched by an edit that leaves them alone.
-func TestSelfEditCannotChangeRemoteKeys(t *testing.T) {
-	for _, level := range []string{ProfileSelfEditOn, ProfileSelfEditFull} {
-		e := newEditFixture(t, `{"profile_self_edit":"full"}`, `{"profile_self_edit":"`+level+`","remote_keys":["ka"]}`, `{`+editBase[1:]+`,"remote_keys":["ka"]}`)
-		wsPut(t, filepath.Join(e.f.global, "remotes", "boxa.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj"}}`)
-		wsPut(t, filepath.Join(e.f.global, "auth", "keys", "ka.json"), `{"kind":"remote_key","binding":"boxa","token":"`+keySecret+`"}`)
-		if _, err := e.edit(t, editBase+`,"remote_keys":["ka","kb"]}`); err == nil || !strings.Contains(err.Error(), "remote_keys is not a key of a profile file") {
-			t.Errorf("%s: adding a key: %v", level, err)
-		}
-		if _, err := e.edit(t, editBase+`}`); err == nil || !strings.Contains(err.Error(), "remote_keys is not a key of a profile file") {
-			t.Errorf("%s: removing the keys: %v", level, err)
-		}
-		if _, err := e.edit(t, editBase+`,"remote_keys":["ka"],"instructions":"be brief"}`); err != nil {
-			t.Errorf("%s: an edit that leaves remote_keys as they are: %v", level, err)
-		}
-	}
-}

@@ -68,12 +68,10 @@ func (c SessionConfig) appendChildTargets(targets []writeTarget, section string,
 }
 
 // checkWriteTargets refuses a loaded configuration (and each of its agent toolsets) whose
-// in-process write target lands in a profile-own folder of any known workspace (3b.1): those
-// folders change only through profile_edit, under its lock and with its history. Each
-// target is judged where the loader resolved it, after the links of the part that exists, so
-// a relative path, .. or a link is judged by where it writes. A self-edit meets the same
-// refusal through its trial load; a profile file written by hand fails its load. Workspace
-// a layout without profile folders (the global scope) has nothing to check.
+// in-process write target lands in a profile-own folder of any known workspace (3b.1): the files
+// there are managed outside agent tool writes. Each target is judged where the loader resolved
+// it, after the links of the part that exists, so a relative path, .. or a link is judged by
+// where it writes. A layout without profile folders (the global scope) has nothing to check.
 func (l Layout) checkWriteTargets(where string, config SessionConfig) error {
 	if len(l.ProfileOwnRoots) == 0 {
 		return nil
@@ -90,7 +88,7 @@ func (l Layout) checkWriteTargets(where string, config SessionConfig) error {
 			path = filepath.Join(config.WorkingDir, path)
 		}
 		if resolved, root := ProfileOwnTarget(l.ProfileOwnRoots, path); root != "" {
-			return configError("%s: %s writes %s, in a profile-own folder (%s): the files there change only through profile_edit", where, target.setting, resolved, root)
+			return configError("%s: %s writes %s, in a profile-own folder (%s): the files there are managed outside agent tool writes", where, target.setting, resolved, root)
 		}
 	}
 	for _, derived := range config.AgentToolsets {
@@ -118,9 +116,9 @@ func ProfileOwnTarget(roots []string, path string) (resolved, root string) {
 	return resolved, ""
 }
 
-// selfEditPaths are the folders profile self-edit writes (SessionConfig.SelfEditPaths): the
-// profile-own folder of every known workspace (documents and history) and this workspace's
-// profile catalog. Nil for the global scope.
+// selfEditPaths are the protected profile folders (SessionConfig.SelfEditPaths): the
+// profile-own folder of every known workspace and this workspace's profile catalog. Nil for the
+// global scope.
 func (l Layout) selfEditPaths() []string {
 	if l.Workspace == "" {
 		return nil

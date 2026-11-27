@@ -575,3 +575,24 @@ func TestOwnModelDoesNotRepairAFailingBase(t *testing.T) {
 		t.Fatalf("own model on a failing base = %q", warning)
 	}
 }
+
+// jad check reports the own model files a load leaves out, with the loader's reason.
+func TestCheckReportsOwnModelFiles(t *testing.T) {
+	e := newOwnFixture(t)
+	wsPut(t, e.ownModel("openai/fast"), `{"schema_version":1,"based_on":"global:openai/default","set":{"name":"Fast","efforts":["low","high"],"request":{"temperature":0.2}}}`)
+	wsPut(t, e.ownModel("openai/stored"), `{"based_on":"global:openai/default","set":{"request":{"store":true}}}`)
+	wsPut(t, e.ownModel("openai/gone"), `{"based_on":"global:openai/missing"}`)
+	report, err := CheckLayout(wsMustLoad(t, e.f, e.w).Roots, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, problem := range report.Problems {
+		if problem.Kind == "own model" {
+			found[problem.ID] = problem.Message
+		}
+	}
+	if len(found) != 2 || !strings.Contains(found["dev/coder profile:openai/stored"], "set.request.store") || !strings.Contains(found["dev/coder profile:openai/gone"], "openai/missing") {
+		t.Fatalf("own model problems = %v (all: %+v)", found, report.Problems)
+	}
+}

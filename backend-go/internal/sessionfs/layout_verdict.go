@@ -105,7 +105,9 @@ func judgeScope(layout Layout, location Location, session layoutSessionFile, ses
 			return scopeJudgement{}, configError("%s: %v", sessionPath, err)
 		}
 		verdict.own = own
-		file, narrowed, err := scans.readProfileOf(entry.Path, own.catalog, own.effortOnly)
+		// effortOnly: a model_default whose model file fails the model rules does not fail the
+		// profile (the model is reported on its own), an effort the model does not offer still does.
+		file, narrowed, err := readProfileWith(entry.Path, own.catalog, own.effortOnly)
 		if err == nil {
 			err = checkUnselectedProfile(entry.Path, file)
 		}

@@ -3,7 +3,6 @@ package sessionfs
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,9 +13,9 @@ import (
 // pinFixture is a profile whose run uses the own model openai/fast with the own openai/spare
 // as its model_fallback, and offers the own openai/unused, which its run never reaches. A second
 // global model, openai/other, has another key variable.
-func pinFixture(t *testing.T) editFixture {
+func pinFixture(t *testing.T) ownFixture {
 	t.Helper()
-	e := newEditFixture(t, "", "", editBase+`}`)
+	e := newOwnFixture(t)
 	wsPut(t, filepath.Join(e.f.global, "models", "openai", "other.json"), `{"provider":"openai","model":"gpt-other","api_key_env":"OTHER_KEY"}`)
 	wsPut(t, e.ownModel("openai/fast"), pinOwn("global:openai/default", "0.2"))
 	wsPut(t, e.ownModel("openai/spare"), pinOwn("global:openai/default", "0.2"))
@@ -29,7 +28,7 @@ func pinOwn(basedOn, temperature string) string {
 	return `{"based_on":"` + basedOn + `","set":{"request":{"temperature":` + temperature + `}}}`
 }
 
-func (e editFixture) loadRun(t *testing.T) SessionConfig {
+func (e ownFixture) loadRun(t *testing.T) SessionConfig {
 	t.Helper()
 	config, err := LoadSessionSettings(e.location, "dev/coder", "")
 	if err != nil {
@@ -73,10 +72,8 @@ func TestPinnedRunKeepsTheOwnModelsItStartedWith(t *testing.T) {
 	pinned := config.PinOwnModels()
 	fast, spare, unused := e.ownModel("openai/fast"), e.ownModel("openai/spare"), e.ownModel("openai/unused")
 
-	// The selected model's set changes through a self-edit; the fallback's base is swapped by hand.
-	if _, err := e.editModels(t, "", ProfileDocumentChange{Path: "openai/fast", Content: text(pinOwn("global:openai/default", "0.9")), IfMatch: e.ownModelRevision(t, "openai/fast")}); err != nil {
-		t.Fatal(err)
-	}
+	// The selected model's set changes and the fallback's base is swapped.
+	wsPut(t, fast, pinOwn("global:openai/default", "0.9"))
 	wsPut(t, spare, pinOwn("global:openai/other", "0.9"))
 	base := filepath.Join(e.f.global, "models", "openai", "default.json")
 	wsPut(t, base, `{"provider":"openai","model":"gpt-new","api_key_env":"NEW_KEY"}`)
@@ -120,42 +117,11 @@ func TestPinnedRunKeepsTheOwnModelsItStartedWith(t *testing.T) {
 	}
 }
 
-// A run that starts while an edit publishes waits for it: an edit that fails halfway and is
-// undone is never seen, and one that finishes is seen whole.
-func TestPinWaitsForAnEditBeingPublished(t *testing.T) {
+// A run that starts while a writer holds the profile file's lock waits for it, then reads what
+// the writer left.
+func TestPinWaitsForAWriterHoldingTheLock(t *testing.T) {
 	e := pinFixture(t)
 	config := e.loadRun(t)
-	t.Cleanup(func() { editPublishFault = nil })
-	var started sync.WaitGroup
-	var pinned SessionConfig
-	editPublishFault = func(at string) error {
-		if at != "profile" {
-			return nil
-		}
-		// The own model is written, the profile file is next: the publish holds the lock.
-		if written, _ := os.ReadFile(e.ownModel("openai/fast")); !strings.Contains(string(written), "0.9") {
-			t.Errorf("the model is not published yet: %s", written)
-		}
-		started.Add(1)
-		go func() {
-			defer started.Done()
-			pinned = config.PinOwnModels()
-		}()
-		time.Sleep(20 * time.Millisecond)
-		return errors.New("injected at " + at)
-	}
-	_, err := e.editModels(t, `{"models":["openai/default","profile:openai/fast","profile:openai/spare"],"model_default":"profile:openai/fast","settings":{"model_fallback":{"models":["profile:openai/spare"]}}}`,
-		ProfileDocumentChange{Path: "openai/fast", Content: text(pinOwn("global:openai/default", "0.9")), IfMatch: e.ownModelRevision(t, "openai/fast")})
-	editPublishFault = nil
-	if err == nil || !strings.Contains(err.Error(), "was undone") {
-		t.Fatalf("edit = %v", err)
-	}
-	started.Wait()
-	if model, err := pinned.WithModel(); temperatureOf(t, model.Model, err) != "0.2" {
-		t.Fatal("the run read an edit that was undone")
-	}
-
-	// A writer holding the lock: the run waits, then reads what the writer left.
 	unlock, err := lockProfileFile(e.file)
 	if err != nil {
 		t.Fatal(err)
@@ -174,8 +140,8 @@ func TestPinWaitsForAnEditBeingPublished(t *testing.T) {
 	}
 }
 
-// Runs that start while edits change both of their own models read one revision: never one
-// model edited and the other not.
+// Runs that start while a writer changes both of their own models read one revision: never one
+// model changed and the other not.
 func TestPinnedModelsAreOfOneRevision(t *testing.T) {
 	e := pinFixture(t)
 	config := e.loadRun(t)
@@ -191,17 +157,20 @@ func TestPinnedModelsAreOfOneRevision(t *testing.T) {
 				return
 			default:
 			}
-			value := []string{"0.2", "0.9"}[i%2]
-			model := text(pinOwn("global:openai/default", value))
-			if _, err := e.editModels(t, "",
-				ProfileDocumentChange{Path: "openai/fast", Content: model, IfMatch: e.ownModelRevision(t, "openai/fast")},
-				ProfileDocumentChange{Path: "openai/spare", Content: model, IfMatch: e.ownModelRevision(t, "openai/spare")}); err != nil {
+			// A writer changes both own models under the profile file's lock.
+			unlock, err := lockProfileFile(e.file)
+			if err != nil {
 				var conflict *ConflictError
 				if !errors.As(err, &conflict) {
 					t.Error(err)
 					return
 				}
+				continue
 			}
+			model := pinOwn("global:openai/default", []string{"0.2", "0.9"}[i%2])
+			wsPut(t, e.ownModel("openai/fast"), model)
+			wsPut(t, spare, model)
+			unlock()
 		}
 	}()
 	for range 50 {
@@ -220,7 +189,7 @@ func TestPinnedModelsAreOfOneRevision(t *testing.T) {
 // A config with no own model is returned as it is, without the profile file's lock: v1 and a
 // profile that runs shared models only.
 func TestPinOwnModelsLeavesAConfigWithoutOwnModels(t *testing.T) {
-	e := newEditFixture(t, "", "", editBase+`}`)
+	e := newOwnFixture(t)
 	config, err := LoadSessionSettings(e.location, "dev/coder", "")
 	if err != nil {
 		t.Fatal(err)
