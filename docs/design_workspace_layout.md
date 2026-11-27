@@ -337,12 +337,11 @@ sandbox that hides other profiles' `profile-own/`, a profile can still read them
 
 `lsp` is opt-in: configure `tools.extension.lsp` with at least one server, and include
 `sample/tools/extension/lsp.json` in `libraries.tool_definition_paths`. For example, this
-settings fragment enables Go language intelligence and makes it available on demand:
+settings fragment enables Go language intelligence as an eager tool:
 
 ```json
 {
   "tools": {
-    "native": {"load_tool": {"lazy": ["lsp"]}},
     "extension": {
       "lsp": {
         "servers": {
@@ -354,12 +353,57 @@ settings fragment enables Go language intelligence and makes it available on dem
 }
 ```
 
-Install the configured server separately. Omitting `load_tool` and its lazy entry makes the
-configured tool eager instead. For lazy use also include the `load_tool` manifest in
-`tool_definition_paths`; `load_tool` lists and describes the extension and runs it on demand.
-The catalog identity is `extension.lsp`, but the invocation name remains `lsp`, as does the
-`sandbox.tools` target for its language servers. Existing tool-name allow/deny lists continue
-to use `lsp`.
+Install the configured server separately. To make it available on demand instead, use
+`load_tool` with a payload toolset (below); `load_tool` then lists and describes the extension
+and runs it on demand. For lazy use also include the `load_tool` manifest in
+`tool_definition_paths`. The catalog identity is `extension.lsp`, but the invocation name remains
+`lsp`, as does the `sandbox.tools` target for its language servers. Existing tool-name allow/deny
+lists continue to use `lsp`.
+
+**Lazy use through payload toolsets (T-097).** `tools.native.load_tool.lazy`, the explicit list
+of tool names, is removed. Lazy tools are derived only from the toolsets that
+`tools.native.load_tool.toolset` lists. The *carrier* is the shared toolset the profile selects;
+it enables `load_tool` and lists payload IDs, never tool names. The *payload* is a separate
+toolset file holding only extension tools and MCP servers; it is not selected by the profile.
+Shipped pairs: carrier `coding/profiles` (`sample/jad/tools/coding/profiles.json`) lists
+`"toolset": ["lazy/profiles"]`, and the payload `sample/jad/tools/lazy/profiles.json` declares
+`extension.profile_info`, `profile_action` and `profile_edit`; likewise `coding/transcripts`
+lists `lazy/transcripts`, whose payload declares `profile_transcript` and `profile_list`.
+
+Migration of an old lazy list (the file locations are the tools directory of the profile owner):
+
+```json
+// before: carrier toolset, e.g. tools/coding/lsp.json
+{"native": {"load_tool": {"lazy": ["lsp"]}},
+ "extension": {"lsp": {"servers": {"go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}}}}}
+
+// after: carrier tools/coding/lsp.json
+{"native": {"load_tool": {"toolset": ["lazy/lsp"]}}}
+
+// after: payload tools/lazy/lsp.json (extension tools and MCP servers only)
+{"extension": {"lsp": {"servers": {"go": {"command": ["gopls"], "extensions": [".go"], "language_id": "go"}}}}}
+```
+
+If one profile needs two payloads, list both IDs in the single winning carrier, for example
+`"toolset": ["lazy/profiles", "lazy/transcripts"]`. Do not stack two carriers expecting the lazy
+tools to be unioned: a profile's `load_tool` object comes from the first selected toolset that
+sets it, so a later carrier's `toolset` list is not merged.
+
+A selected toolset that still has a `lazy` member under `native.load_tool` is refused when the
+profile loads, with the source named and a hint to list payload IDs. Presence alone counts, so
+`[]` and `null` are refused too, and so is a stale file that is selected but loses the
+first-wins choice. This is different from the *call* arguments of `load_tool`, where unknown
+keys (including `lazy`) are ignored. The check covers the toolsets a profile selects, a profile's
+own toolset overrides (including their base), a profile's or sub-agent's `tools` block and agent
+toolsets; files that nothing selects are never read. A profile's own toolset override and an agent
+cannot carry `load_tool.toolset` or the retired key; a sub-agent uses the lazy tools of its
+owning profile.
+
+There is no automatic migration of per-tool MCP lists. A payload that declares an MCP server
+selects the server; which of its tools the model sees is still governed by the profile's existing
+allow/deny. A server wildcard counts as allowed only if the profile permits it, so narrow the
+tools with the same allow/deny lists as before. Lazy loading itself, its two bounds
+(`lazy_summary_bytes`, `lazy_load_max`) and the list/describe/run calls are unchanged.
 
 **Manual migration:** `tools.native.lsp` is refused, including in shared toolsets; move the
 settings to `tools.extension.lsp` (or from a shared toolset's `native.lsp` to
@@ -385,8 +429,8 @@ Remaining native tools: `async`, `exec`, `load_tool`, `profile_message`, `subage
   rewritten. A native `task` or `records` manifest that was not migrated fails loading.
 - **Own toolsets:** `set.native.<name>` becomes `set.extension.<name>`, `omit.native` entries
   become `omit.extension` entries.
-- **Lazy use:** the names stay valid in `tools.native.load_tool.lazy` and `load_tool.toolset`;
-  the eager exposure order is unchanged.
+- **Lazy use:** list a payload toolset declaring these tools in `tools.native.load_tool.toolset`
+  (`tools.native.load_tool.lazy` is removed, T-097); the eager exposure order is unchanged.
 - **Identity:** the invocation name, `tools.allow`/`tools.deny` and hook match names stay
   `<name>`; the catalog and hook payload `tool_id` changes from `native.<name>` to
   `extension.<name>`.
@@ -412,8 +456,8 @@ it accepts **no settings keys**. `HidePaths` is an internal field, not a configu
 
 **Opt-in, not a grant migration.** Add `"coding/profiles"` after the desired toolset, for
 example `"toolset": ["coding/full", "coding/profiles"]`. The sample enables `load_tool` and
-all three extension tools with default settings and puts the three names in
-`tools.native.load_tool.lazy`. Include the three `sample/tools/extension/profile_*.json`
+the payload toolset `lazy/profiles`, which declares all three extension tools with default
+settings, so they are lazy (no `lazy` list; see §4.6.1). Include the three `sample/tools/extension/profile_*.json`
 manifests in `tool_definition_paths`. `load_tool` is provider-visible; its directory lists the
 three tools, `filter` lists the matching ones, `name` describes their full definitions, and `items` executes them (see
 *`load_tool` calls*). The three full schemas are absent from the initial eager tools array. Existing samples
