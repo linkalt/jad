@@ -397,7 +397,7 @@ func TestExtensionProfileActionNeedsItsDefinition(t *testing.T) {
 // the catalog of a plan-mode run does not keep the tool (it is not ReadOnly).
 func TestLazyProfileActionRunsThroughLoadToolAndRefusesPlanMode(t *testing.T) {
 	config := extensionProfileActionConfig(t, []string{"profile_action"})
-	catalog, actions := buildExtensionProfileCatalog(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
+	catalog, actions := buildExtensionProfileCatalog(t, config, tools.NewLazySet(config.LazyTools(), 256, nil))
 	if names := responseToolNames(t, catalog); slices.Contains(names, "profile_action") || !slices.Contains(names, "load_tool") {
 		t.Fatalf("response tools = %v", names)
 	}

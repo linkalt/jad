@@ -32,7 +32,7 @@ func profileListConfig(t *testing.T, lazy []string) sessionfs.SessionConfig {
 		Profiles:             []string{"dev/coder"},
 		ToolDefinitionPaths:  []string{sampleExtensionProfileListManifest, sampleLoadToolManifest},
 		ExtensionProfileList: &sessionfs.ExtensionProfileListSettings{},
-		NativeLoadTool:       &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:       &sessionfs.NativeLoadToolSettings{ToolsetLazy: lazy, SummaryBytes: 256, LoadMax: 16},
 	}
 }
 
@@ -79,7 +79,7 @@ func TestProfileListIsLazyWhenNamedAndRunsThroughLoadTool(t *testing.T) {
 	lister := &fakeProfileLister{result: threeProfiles()}
 	messenger := &listingMessenger{fakeMessenger: fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}, lister: lister}
 	config := profileListConfig(t, []string{"profile_list"})
-	set := tools.NewLazySet(config.NativeLoadTool.Lazy, int(config.NativeLoadTool.SummaryBytes), nil)
+	set := tools.NewLazySet(config.LazyTools(), int(config.NativeLoadTool.SummaryBytes), nil)
 	catalog := profileListCatalog(t, config, messenger, set)
 	if slices.Contains(responseToolNames(t, catalog), "profile_list") {
 		t.Fatal("the lazy profile_list is sent to the model")

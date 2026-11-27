@@ -448,7 +448,7 @@ func TestExtensionProfileEditNeedsItsDefinition(t *testing.T) {
 // of a plan-mode run does not keep the tool (it is not ReadOnly).
 func TestLazyProfileEditRunsThroughLoadToolAndRefusesPlanMode(t *testing.T) {
 	config := extensionProfileEditConfig(t, []string{"profile_edit"})
-	catalog, actions := buildExtensionProfileCatalog(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
+	catalog, actions := buildExtensionProfileCatalog(t, config, tools.NewLazySet(config.LazyTools(), 256, nil))
 	if names := responseToolNames(t, catalog); slices.Contains(names, "profile_edit") || !slices.Contains(names, "load_tool") {
 		t.Fatalf("response tools = %v", names)
 	}

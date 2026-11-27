@@ -21,7 +21,7 @@ func TestExtensionTurnSummaryLazyGateAndUnknownKeyIgnored(t *testing.T) {
 		SettingPath: filepath.Join(root, "setting.json"), WorkingDir: root, MessagesBackupPath: backup,
 		ToolDefinitionPaths:  []string{sampleManifestPath("extension", "turn_summary"), sampleLoadToolManifest},
 		ExtensionTurnSummary: &sessionfs.NativeTurnSummarySettings{DefaultTurns: 2, MaxTurns: 3, MaxOutputBytes: 65536},
-		NativeLoadTool:       &sessionfs.NativeLoadToolSettings{Lazy: []string{"turn_summary"}, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:       &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"turn_summary"}, SummaryBytes: 256, LoadMax: 16},
 	}
 	catalog, err := BuildCatalogWith(config, CatalogDeps{Lazy: tools.NewLazySet(config.LazyTools(), 256, nil)})
 	if err != nil {

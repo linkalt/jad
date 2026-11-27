@@ -34,7 +34,7 @@ func extensionTranscriptFixture(t *testing.T, lazy []string) sessionfs.SessionCo
 		StoragePaths:               sessionfs.SessionStoragePaths{Messages: messages},
 		ToolDefinitionPaths:        []string{sampleExtensionProfileTranscriptManifest, sampleLoadToolManifest},
 		ExtensionProfileTranscript: &transcript,
-		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{ToolsetLazy: lazy, SummaryBytes: 256, LoadMax: 16},
 	}
 }
 
@@ -142,7 +142,7 @@ func TestExtensionTranscriptDefinitionsMatchTheGoOnes(t *testing.T) {
 // load_tool lists them with the pointer line as their summary.
 func TestLazyExtensionTranscriptsAreListedOnlyByLoadTool(t *testing.T) {
 	config := extensionTranscriptFixture(t, []string{"profile_transcript"})
-	set := tools.NewLazySet(config.NativeLoadTool.Lazy, int(config.NativeLoadTool.SummaryBytes), nil)
+	set := tools.NewLazySet(config.LazyTools(), int(config.NativeLoadTool.SummaryBytes), nil)
 	catalog := buildExtensionTranscriptCatalog(t, config, set)
 	names := responseToolNames(t, catalog)
 	if slices.Contains(names, "profile_transcript") || !slices.Contains(names, "load_tool") {
@@ -183,7 +183,7 @@ func functionCallOutput(t *testing.T, raw string) string {
 // the eager form answers to the same call on the same transcript (the per-call content token aside).
 func TestLazyExtensionTranscriptRunsLikeTheEagerForm(t *testing.T) {
 	config := extensionTranscriptFixture(t, []string{"profile_transcript"})
-	catalog := buildExtensionTranscriptCatalog(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
+	catalog := buildExtensionTranscriptCatalog(t, config, tools.NewLazySet(config.LazyTools(), 256, nil))
 	eager := buildExtensionTranscriptCatalog(t, eagerTwin(config), tools.NewLazySet(nil, 256, nil))
 	calls := []struct{ name, arguments string }{
 		{"profile_transcript", `{}`},
@@ -214,7 +214,7 @@ func TestChildInheritsTheLazyExtensionTranscriptGate(t *testing.T) {
 	child.Tools, child.HasTools = []string{"profile_transcript", "load_tool"}, true
 	config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"))
 	config.NativeSubagent = &sessionfs.NativeSubagentSettings{ResultMaxBytes: 1024, MaxConcurrent: 2, ListMaxBytes: 4096, KeepFinished: 10, MaxQueued: 4, StorageDir: t.TempDir(), MaxDepth: 1, Agents: []sessionfs.NativeSubagentAgent{child}}
-	set := tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil)
+	set := tools.NewLazySet(config.LazyTools(), 256, nil)
 	mcp := NewSubagentMCP(sessionfs.HooksSettings{}, "")
 	launcher := &fakeLauncher{}
 	sections, err := BuildCatalogSections(config, CatalogDeps{Launcher: launcher, MCP: mcp, Lazy: set})

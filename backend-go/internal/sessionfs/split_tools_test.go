@@ -96,12 +96,15 @@ func TestListsThatGrantRefuseTheSplitProfileName(t *testing.T) {
 	}
 	for name, extra := range map[string]map[string]any{
 		"plan_mode.allow_tools": {"plan_mode": map[string]any{"allow_tools": []string{"task", "profile"}}},
-		"load_tool.lazy":        nativeTools(map[string]any{"load_tool": map[string]any{"lazy": []any{"web_search", "profile"}}}),
 		"hook match":            {"hooks": map[string]any{"pre_tool": []any{map[string]any{"name": "a", "argv": []any{"a"}, "match": "profile"}}}},
 	} {
 		if _, err := loadSetting(t, extra); err == nil || !strings.Contains(err.Error(), splitProfileRefusal) {
 			t.Errorf("%s: error = %v, want %q", name, err, splitProfileRefusal)
 		}
+	}
+	// A load_tool payload declares extension tools, so the split name is not one: it is an unknown key there.
+	if _, err := loadLazyPayload(t, nil, "read_image", "profile"); err == nil || !strings.Contains(err.Error(), "tools.extension.profile is not supported") {
+		t.Errorf("load_tool payload naming profile: error = %v, want the unsupported extension refusal", err)
 	}
 	if _, err := normalizeToolSmithForTest(t, `{"tool_smith":{"tools":["read_image","profile"]}}`); err == nil || !strings.Contains(err.Error(), `[1] `+splitProfileRefusal) {
 		t.Errorf("tool_smith tools: error = %v", err)

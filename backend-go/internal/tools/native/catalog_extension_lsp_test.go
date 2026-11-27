@@ -27,7 +27,7 @@ func extensionLSPConfig(t *testing.T, lazy []string) sessionfs.SessionConfig {
 	settings := fakeLSPSettings(t)
 	return sessionfs.SessionConfig{SettingPath: filepath.Join(root, "setting.json"), WorkingDir: root,
 		ToolDefinitionPaths: []string{sampleExtensionLSPManifest, sampleLoadToolManifest}, ExtensionLSP: &settings,
-		NativeLoadTool: &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16}}
+		NativeLoadTool: &sessionfs.NativeLoadToolSettings{ToolsetLazy: lazy, SummaryBytes: 256, LoadMax: 16}}
 }
 
 // wantLSPHover requires the v2 result of a successful hover: a head without an error, then the hover text.

@@ -34,7 +34,7 @@ func lateToolSmithCatalog(t *testing.T, root string, names, allow, deny, lazy []
 	}
 	if len(lazy) > 0 {
 		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, sampleLoadToolManifest)
-		config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16}
+		config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{ToolsetLazy: lazy, SummaryBytes: 256, LoadMax: 16}
 	}
 	messenger := &fakeMessenger{reply: func(context.Context) (string, error) { return "ok", nil }}
 	catalog, err := BuildCatalogWith(config, CatalogDeps{Messenger: messenger, Lazy: set})
@@ -153,7 +153,7 @@ func lazyExtensionSmithCatalog(t *testing.T, root string, scriptTools []string) 
 		SettingPath:              filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths:      []string{filepath.Join(sample, "native", "tool_smith.json"), filepath.Join(sample, "native", "load_tool.json"), filepath.Join(sample, "extension", "web_search.json"), filepath.Join(sample, "extension", "decide_systemone.json")},
 		NativeToolSmith:          &smith,
-		NativeLoadTool:           &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:           &sessionfs.NativeLoadToolSettings{ToolsetLazy: lazy, SummaryBytes: 256, LoadMax: 16},
 		ExtensionWebSearch:       &sessionfs.ExtensionWebSearchSettings{Provider: sessionfs.WebSearchProviderSearXNG, BaseURL: server.URL + "/search", DefaultResults: 3, MaxResults: 5, TimeoutMS: 5000, MaxResponseBytes: 4096, MaxSnippetChars: 100, MaxQueryChars: 100, UserAgent: "test", AllowedDomains: []string{}, BlockedDomains: []string{}},
 		ExtensionDecideSystemone: &sessionfs.ExtensionDecideSystemoneSettings{BaseURL: "http://127.0.0.1:1", APIKeyEnv: "K", Model: "m", TimeoutMS: 1000, MaxQuestions: 1, MaxInputBytes: 10, MaxResponseBytes: 10},
 		Profile:                  "main",
@@ -267,7 +267,7 @@ func TestDerivedAgentToolsetToolSmithVisibilityFollowsOwnersLoadToolList(t *test
 	owner := sessionfs.SessionConfig{
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths: []string{filepath.Join(sample, "native", "subagent.json"), filepath.Join(sample, "native", "load_tool.json")},
-		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"web_search"}, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"web_search"}, SummaryBytes: 256, LoadMax: 16},
 		NativeSubagent:      &subagent,
 		Profile:             "main",
 		Profiles:            []string{"main"},

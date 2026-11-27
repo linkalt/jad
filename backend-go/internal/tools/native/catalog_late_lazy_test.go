@@ -25,7 +25,7 @@ func lateLazyCatalog(t *testing.T, name string, set *tools.LazySet, hooks sessio
 		"subagent":        "subagent.json",
 	}[name]
 	config.ToolDefinitionPaths = []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "native", manifest), sampleLoadToolManifest}
-	config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{Lazy: []string{name}}
+	config.NativeLoadTool = &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{name}}
 	if name == "subagent" {
 		config.ToolDefinitionPaths = append(config.ToolDefinitionPaths, filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"))
 	}
@@ -144,7 +144,7 @@ func TestNestedChildHoldsNativeSubagentAndReadEager(t *testing.T) {
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
 		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
-		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"subagent"}, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"subagent"}, SummaryBytes: 256, LoadMax: 16},
 		NativeSubagent:      &settings,
 		Profile:             "main",
 		Profiles:            []string{"main"},

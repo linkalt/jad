@@ -167,6 +167,8 @@ func TestLoadToolJudgesExactlyWhatItRuns(t *testing.T) {
 		"an old batch of one":                  {`{"items":[{"run":"wr","arguments":{"c":3}}]}`, []string{`wr {"c":3}`}, true},
 		"an old runs batch":                    {`{"runs":[{"run":"rd"},{"run":"wr","arguments":{"d":4}}]}`, []string{`rd {}`, `wr {"d":4}`}, true},
 		"an unknown top-level key":             {`{"run":"wr","argument":{"a":1},"bogus":1}`, []string{`wr {"a":1}`}, false},
+		"an unknown lazy key":                  {`{"run":"wr","argument":{"a":1},"lazy":["wr"]}`, []string{`wr {"a":1}`}, false},
+		"an unknown lazy key in a batch":       {`{"items":[{"run":"wr","argument":{"a":1}}],"lazy":["wr"]}`, []string{`wr {"a":1}`}, true},
 		"an unknown key beside several":        {`{"run":["wr","rd"],"bogus":{"run":"rd"}}`, nil, false},
 		"an unknown key beside a bad argument": {`{"run":"wr","argument":[{"a":1}],"bogus":1}`, nil, false},
 		"unknown item keys beside argument":    {`{"items":[{"run":"wr","argument":{"kept":true,"note":"in"},"note":"x"}],"bogus":1}`, []string{`wr {"kept":true,"note":"in"}`}, true},
@@ -318,6 +320,8 @@ func TestLoadToolKeepsItsIgnoredKeysFromTheTargets(t *testing.T) {
 		"single, old input":   `{"run":"strict","arguments":{"x":1,"y":2},"bogus":1}`,
 		"an old batch":        `{"items":[{"run":"strict","arguments":{"x":1,"y":2},"note":1},{"run":"rd"}],"bogus":1}`,
 		"items with argument": `{"items":[{"run":"strict","argument":{"x":1,"y":2},"note":1},{"run":"rd","argument":{}}],"bogus":1}`,
+		"single, lazy key":    `{"run":"strict","argument":{"x":1,"y":2},"lazy":["strict"]}`,
+		"items, lazy key":     `{"items":[{"run":"strict","argument":{"x":1,"y":2}},{"run":"rd","argument":{}}],"lazy":["strict"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDispatchFixture(t, 16, sessionfs.HooksSettings{})
@@ -332,7 +336,7 @@ func TestLoadToolKeepsItsIgnoredKeysFromTheTargets(t *testing.T) {
 					t.Fatalf("%s was told it ignored %v", call.name, call.ignored)
 				}
 			}
-			if !strings.Contains(text, `"ignored":["y"]`) || strings.Contains(text, "bogus") || strings.Contains(text, "note") {
+			if !strings.Contains(text, `"ignored":["y"]`) || strings.Contains(text, "bogus") || strings.Contains(text, "note") || strings.Contains(text, "lazy") {
 				t.Fatalf("output %q, want strict's own ignored y and nothing of the load_tool call", text)
 			}
 		})

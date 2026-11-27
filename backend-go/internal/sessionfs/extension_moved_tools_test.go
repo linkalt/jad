@@ -77,34 +77,29 @@ func TestMovedToolsNamespaceMigration(t *testing.T) {
 }
 
 // The names stay valid where they name a tool: tools.allow, tools.deny and a lazy entry, which is now
-// possible because an extension tool can be lazy.
+// possible because an extension tool can be lazy through a load_tool toolset payload.
 func TestMovedToolsNamesStayValidAndCanBeLazy(t *testing.T) {
 	names := []string{"read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}
-	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}, "deny": []any{"skill"}},
-		map[string]any{"lazy": []any{"read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}})
+	config, err := loadLazyPayload(t, map[string]any{"allow": []any{"read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}, "deny": []any{"skill"}},
+		"read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(config.ProfileTools.Allow, names) || !slices.Equal(config.ProfileTools.Deny, []string{"skill"}) {
 		t.Errorf("allow = %v, deny = %v", config.ProfileTools.Allow, config.ProfileTools.Deny)
 	}
-	if !slices.Equal(config.LazyTools(), names) {
-		t.Errorf("lazy = %v, want %v", config.LazyTools(), names)
+	// Membership only: the loader derives the entries from the payload's declared names, sorted.
+	if got := slices.Sorted(slices.Values(config.LazyTools())); !slices.Equal(got, slices.Sorted(slices.Values(names))) {
+		t.Errorf("lazy = %v, want the members of %v", config.LazyTools(), names)
 	}
 	for _, name := range names {
 		if err := CheckToolEntry(name); err != nil {
 			t.Errorf("CheckToolEntry(%q) = %v", name, err)
 		}
-		if got := checkLazyEntry(name); got != nil {
-			t.Errorf("checkLazyEntry(%q) = %v", name, got)
-		}
 	}
-	toolsSchema := compileSchema(t, "settings/setting.schema.json#/properties/tools")
-	if !schemaAccepts(t, toolsSchema, `{"native":{"load_tool":{"lazy":["read_image","code_context","skill","task","records","request_draft","turn_summary"]}}}`) {
-		t.Error("setting schema refuses a moved tool in load_tool.lazy")
-	}
-	if schemaAccepts(t, toolsSchema, `{"native":{"load_tool":{"lazy":["exec"]}}}`) {
-		t.Error("setting schema accepts a native tool in load_tool.lazy")
+	// A payload may only declare extension tools: a native one in it is refused, never lazy.
+	if _, err := loadLazyPayloadText(t, nil, `{"native":{"exec":{}}}`); err == nil || !strings.Contains(err.Error(), "native tools are never lazy") {
+		t.Errorf("native exec in a load_tool payload: err = %v, want the never-lazy refusal", err)
 	}
 }
 

@@ -98,8 +98,8 @@ func TestRemoteAPIProfileTranscriptSettings(t *testing.T) {
 
 // The loader reads the section into SessionConfig, and the name works in the tool lists.
 func TestProfileTranscriptLoadsAndNamesAreValidInToolLists(t *testing.T) {
-	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "profile_transcript"}},
-		map[string]any{"lazy": []any{"profile_transcript"}})
+	config, err := loadLazyPayload(t, map[string]any{"allow": []any{"read_image", "profile_transcript"}},
+		"profile_transcript")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +177,7 @@ func TestProfileTranscriptSchemasAgreeWithTheLoader(t *testing.T) {
 			}
 		})
 	}
-	text := `{"tools":{"native":{"load_tool":{"lazy":["profile_transcript"]}}}}`
-	if !schemaAccepts(t, setting, text) {
-		t.Error("setting.schema.json refuses profile_transcript in lazy")
+	if config, err := loadLazyPayload(t, nil, "profile_transcript"); err != nil || !slices.Equal(config.LazyTools(), []string{"profile_transcript"}) {
+		t.Errorf("load_tool payload profile_transcript: lazy = %v, err = %v", config.LazyTools(), err)
 	}
 }

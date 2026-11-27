@@ -37,15 +37,15 @@ func TestLazyEntryAcceptsTheExtensionTranscriptNamesOnly(t *testing.T) {
 // The names stay valid where they name a tool: tools.allow, a lazy entry, and a tools.allow entry
 // check, all meaning the extension tools.
 func TestTranscriptNamesStayValidInToolLists(t *testing.T) {
-	config, err := loadLazyTools(t, map[string]any{"allow": []any{"read_image", "profile_transcript", "profile_list"}},
-		map[string]any{"lazy": []any{"profile_transcript", "profile_list"}})
+	config, err := loadLazyPayload(t, map[string]any{"allow": []any{"read_image", "profile_transcript", "profile_list"}},
+		"profile_transcript", "profile_list")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(config.ProfileTools.Allow, []string{"read_image", "profile_transcript", "profile_list"}) {
 		t.Errorf("allow = %v", config.ProfileTools.Allow)
 	}
-	if !slices.Equal(config.LazyTools(), []string{"profile_transcript", "profile_list"}) {
+	if got := slices.Sorted(slices.Values(config.LazyTools())); !slices.Equal(got, []string{"profile_list", "profile_transcript"}) {
 		t.Errorf("lazy = %v", config.LazyTools())
 	}
 	for _, name := range []string{"profile_transcript", "profile_list"} {

@@ -32,7 +32,7 @@ func extensionProfileConfig(t *testing.T, lazy []string) sessionfs.SessionConfig
 		Profiles:             []string{"main"},
 		ToolDefinitionPaths:  []string{sampleExtensionProfileInfoManifest, sampleLoadToolManifest},
 		ExtensionProfileInfo: &settings,
-		NativeLoadTool:       &sessionfs.NativeLoadToolSettings{Lazy: lazy, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:       &sessionfs.NativeLoadToolSettings{ToolsetLazy: lazy, SummaryBytes: 256, LoadMax: 16},
 	}
 }
 
@@ -130,7 +130,7 @@ func TestExtensionProfileInfoNeedsItsDefinition(t *testing.T) {
 // first line, refuses a direct call, and runs through load_tool the way the eager form runs.
 func TestLazyProfileInfoRunsThroughLoadTool(t *testing.T) {
 	config := extensionProfileConfig(t, []string{"profile_info"})
-	catalog, _ := buildExtensionProfileCatalog(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
+	catalog, _ := buildExtensionProfileCatalog(t, config, tools.NewLazySet(config.LazyTools(), 256, nil))
 	if names := responseToolNames(t, catalog); slices.Contains(names, "profile_info") || !slices.Contains(names, "load_tool") {
 		t.Fatalf("response tools = %v", names)
 	}
@@ -169,7 +169,7 @@ func TestProfileInfoIsKeptInPlanMode(t *testing.T) {
 // inspected.
 func TestLazyProfileInfoTellsOuterFromInnerUnknownKeys(t *testing.T) {
 	config := extensionProfileConfig(t, []string{"profile_info"})
-	catalog, _, inspector := buildExtensionProfileCatalogWith(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
+	catalog, _, inspector := buildExtensionProfileCatalogWith(t, config, tools.NewLazySet(config.LazyTools(), 256, nil))
 	outer := functionCallOutput(t, executeNamedCall(t, catalog, "load_tool", `{"run":"profile_info","arguments":`+profileInfoSummaryCall+`,"bogus":1}`))
 	if outer != profileInfoSummaryOutput || len(inspector.requests) != 1 {
 		t.Fatalf("an outer unknown key = %s (%d inspections)", outer, len(inspector.requests))
@@ -242,7 +242,7 @@ func TestProfileInfoRemoteReadIsAdmittedByTheMessengersCallerCheck(t *testing.T)
 // is ignored and named under ignored, the run's facts are returned, and no profile is inspected.
 func TestProfileInfoSubagentCallIgnoresUnknownKeys(t *testing.T) {
 	config := extensionProfileConfig(t, []string{"profile_info"})
-	catalog, _, inspector := buildExtensionProfileCatalogWith(t, config, tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil))
+	catalog, _, inspector := buildExtensionProfileCatalogWith(t, config, tools.NewLazySet(config.LazyTools(), 256, nil))
 	inspector.subagent = ownSubagentInspection()
 	want := renderSubagentInspection(inspector.subagent, 16384).Body
 	const arguments = `{"profile":"demo/dev/coder","subagent":"sub_0123abcd","path":"x"}`

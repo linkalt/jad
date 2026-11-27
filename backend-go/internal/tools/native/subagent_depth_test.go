@@ -21,7 +21,7 @@ func TestNativeToolsAreEagerAtEveryNestingLevel(t *testing.T) {
 		SettingPath:         filepath.Join(t.TempDir(), "setting.json"),
 		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "..", "sample", "tools", "extension", "read_image.json"), filepath.Join("..", "..", "..", "..", "sample", "tools", "native", "subagent.json"), sampleLoadToolManifest},
 		ExtensionReadImage:  &sessionfs.NativeReadImageSettings{MaxImageBytes: 5 << 20},
-		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"subagent"}, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"subagent"}, SummaryBytes: 256, LoadMax: 16},
 		NativeSubagent:      &subagent,
 		Profile:             "main",
 		Profiles:            []string{"main"},

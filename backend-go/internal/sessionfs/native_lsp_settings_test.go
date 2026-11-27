@@ -137,12 +137,12 @@ func TestLSPNamespaceMigration(t *testing.T) {
 }
 
 func TestLSPNameStaysValidInToolLists(t *testing.T) {
-	schema := compileSchema(t, "settings/setting.schema.json#/properties/tools/properties/native/properties/load_tool/properties/lazy")
-	if !schemaAccepts(t, schema, `["lsp"]`) || schemaAccepts(t, schema, `["exec"]`) {
-		t.Fatal("lazy schema must accept extension lsp, not native exec")
+	if _, err := loadLazyPayloadText(t, nil, `{"native":{"exec":{}}}`); err == nil || !strings.Contains(err.Error(), "native tools are never lazy") {
+		t.Fatalf("a load_tool payload with native exec: err = %v, want the never-lazy refusal", err)
 	}
 
-	config, err := loadLazyTools(t, map[string]any{"allow": []any{"lsp"}, "deny": []any{"lsp"}}, map[string]any{"lazy": []any{"lsp"}})
+	config, err := loadLazyPayloadText(t, map[string]any{"allow": []any{"lsp"}, "deny": []any{"lsp"}},
+		`{"extension":{"lsp":{"servers":{"go":{"command":["gopls"],"extensions":[".go"],"language_id":"go"}}}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}

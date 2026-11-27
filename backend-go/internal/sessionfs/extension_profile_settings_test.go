@@ -289,15 +289,13 @@ func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
 			}
 		})
 	}
-	// The lazy list and plan mode's allow list take the three names.
+	// A load_tool payload and plan mode's allow list take the three names.
 	for _, entry := range []string{"profile_info", "profile_action", "profile_edit"} {
-		for name, text := range map[string]string{
-			"lazy":       `{"tools":{"native":{"load_tool":{"lazy":["` + entry + `"]}}}}`,
-			"plan allow": `{"plan_mode":{"allow_tools":["` + entry + `"]}}`,
-		} {
-			if !schemaAccepts(t, setting, text) {
-				t.Errorf("setting.schema.json %s %q refused", name, entry)
-			}
+		if config, err := loadLazyPayload(t, nil, entry); err != nil || !slices.Equal(config.LazyTools(), []string{entry}) {
+			t.Errorf("load_tool payload %q: lazy = %v, err = %v", entry, config.LazyTools(), err)
+		}
+		if text := `{"plan_mode":{"allow_tools":["` + entry + `"]}}`; !schemaAccepts(t, setting, text) {
+			t.Errorf("setting.schema.json plan allow %q refused", entry)
 		}
 	}
 }
@@ -407,18 +405,16 @@ func TestProfileListOwnToolsetAndSchemasAgreeWithTheLoader(t *testing.T) {
 			t.Errorf("%s: loader accepts = %v, want %v (err: %v)", tc.name, err == nil, tc.ok, err)
 		}
 	}
-	// The lazy list, plan mode's allow list and the retired name: profile_list in, transcripts out.
+	// A load_tool payload, plan mode's allow list and the retired name: profile_list in, transcripts out.
 	for entry, want := range map[string]bool{"profile_list": true, "profile_transcript": true, "transcripts": false, "transcript": false, "exec": false} {
-		for name, text := range map[string]string{
-			"lazy":       `{"tools":{"native":{"load_tool":{"lazy":["` + entry + `"]}}}}`,
-			"plan allow": `{"plan_mode":{"allow_tools":["` + entry + `"]}}`,
-		} {
-			if name == "plan allow" && entry == "exec" {
-				continue
-			}
-			if got := schemaAccepts(t, setting, text); got != want {
-				t.Errorf("setting.schema.json %s %q accepts = %v, want %v", name, entry, got, want)
-			}
+		if config, err := loadLazyPayload(t, nil, entry); (err == nil) != want || (want && !slices.Equal(config.LazyTools(), []string{entry})) {
+			t.Errorf("load_tool payload %q: accepts = %v (lazy %v, err %v), want %v", entry, err == nil, config.LazyTools(), err, want)
+		}
+		if entry == "exec" {
+			continue
+		}
+		if got := schemaAccepts(t, setting, `{"plan_mode":{"allow_tools":["`+entry+`"]}}`); got != want {
+			t.Errorf("setting.schema.json plan allow %q accepts = %v, want %v", entry, got, want)
 		}
 	}
 }
