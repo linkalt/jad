@@ -53,11 +53,11 @@ func TestLazyExtensionTranscriptReadsARemoteThroughTheCatalog(t *testing.T) {
 		Profiles:                   []string{"dev/coder"},
 		ToolDefinitionPaths:        definitionPaths,
 		ExtensionProfileTranscript: &transcript,
-		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{Lazy: []string{"profile_transcript"}, SummaryBytes: 256, LoadMax: 16},
+		NativeLoadTool:             &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"profile_transcript"}, SummaryBytes: 256, LoadMax: 16},
 		RemotesDir:                 dir,
 		RemoteKeys:                 map[string]sessionfs.RemoteKey{"peer": {Name: "peer-key", File: keyFile}},
 	}
-	set := tools.NewLazySet(config.NativeLoadTool.Lazy, 256, nil)
+	set := tools.NewLazySet(config.NativeLoadTool.ToolsetLazy, 256, nil)
 	catalog, err := native.BuildCatalogWith(config, native.CatalogDeps{Messenger: remoteClientMessenger{profileMessenger: profileMessenger{resolver: local.service.resolver}, hub: hub}, Lazy: set})
 	if err != nil {
 		t.Fatalf("BuildCatalogWith: %v", err)

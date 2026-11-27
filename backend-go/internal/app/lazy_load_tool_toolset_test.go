@@ -13,7 +13,7 @@ import (
 // and routes.
 
 // loadToolToolsetFixture is a session whose profile toolset ("coding/default") carries load_tool with
-// toolset ["extra/lazy"] and no lazy list. Only extra/lazy attaches the MCP server (its file exists, but the
+// toolset ["extra/lazy"]. Only extra/lazy attaches the MCP server (its file exists, but the
 // profile's toolset does not use it). agent, when not nil, is the subagent's setting (model child.json).
 func loadToolToolsetFixture(t *testing.T, profileTools map[string]any, extra []string, steps []subagentStep, agent map[string]any) (subagentFixture, *atomic.Int32) {
 	t.Helper()

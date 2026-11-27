@@ -335,19 +335,24 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 	requirePython3(t)
 
 	mcpCalls := &atomic.Int32{}
-	mcpServer := mcpSDK.NewServer(&mcpSDK.Implementation{Name: "fixture", Version: "1.0.0"}, nil)
-	for _, name := range []string{"lookup", "rare"} {
-		mcpServer.AddTool(&mcpSDK.Tool{
-			Name:        name,
-			Description: "MCP " + name,
+	// Two servers: "fixture" (lookup, eager) and "archive" (rare), which a load_tool toolset declares so that
+	// every tool of it is lazy. A toolset makes a whole server lazy, so the lazy tool has a server of its own.
+	startMCP := func(name, tool string) *httptest.Server {
+		server := mcpSDK.NewServer(&mcpSDK.Implementation{Name: name, Version: "1.0.0"}, nil)
+		server.AddTool(&mcpSDK.Tool{
+			Name:        tool,
+			Description: "MCP " + tool,
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"additionalProperties":false}`),
 		}, func(context.Context, *mcpSDK.CallToolRequest) (*mcpSDK.CallToolResult, error) {
 			mcpCalls.Add(1)
 			return &mcpSDK.CallToolResult{Content: []mcpSDK.Content{&mcpSDK.TextContent{Text: "ok"}}}, nil
 		})
+		serverHTTP := httptest.NewServer(mcpSDK.NewStreamableHTTPHandler(func(*http.Request) *mcpSDK.Server { return server }, nil))
+		t.Cleanup(serverHTTP.Close)
+		return serverHTTP
 	}
-	mcpHTTP := httptest.NewServer(mcpSDK.NewStreamableHTTPHandler(func(*http.Request) *mcpSDK.Server { return mcpServer }, nil))
-	t.Cleanup(mcpHTTP.Close)
+	mcpHTTP := startMCP("fixture", "lookup")
+	archiveHTTP := startMCP("archive", "rare")
 
 	var mu sync.Mutex
 	var reqs []recordedProviderRequest
@@ -442,11 +447,16 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 				"base_url":    provider.URL + "/v1",
 			},
 		},
-		MCP: map[string]map[string]any{"m/fixture": {"deny_tools": []string{}}},
+		MCP: map[string]map[string]any{"m/fixture": {"deny_tools": []string{}}, "m/archive": {"deny_tools": []string{}}},
 		MCPConfig: map[string]map[string]any{
 			"m/fixture": {
 				"schema_version": 1,
 				"transport":      map[string]any{"type": "streamable_http", "url": mcpHTTP.URL},
+				"timeout_ms":     5000,
+			},
+			"m/archive": {
+				"schema_version": 1,
+				"transport":      map[string]any{"type": "streamable_http", "url": archiveHTTP.URL},
 				"timeout_ms":     5000,
 			},
 		},
@@ -480,9 +490,13 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 				"result_max_bytes": 262144,
 				"env":              map[string]string{"MY_CONFIG_SECRET": envSecret},
 			},
-			"load_tool": map[string]any{"lazy": []string{"mcp:fixture:rare"}},
+			"load_tool": map[string]any{"toolset": []string{"dev/lazy"}},
 		},
 		"mcp": map[string]any{"m/fixture": map[string]any{"deny_tools": []string{}}},
+	}))
+	// The payload load_tool names: its server's tools are lazy, so rare is listed in tools.json as lazy.
+	writeFile(t, filepath.Join(fixture.GlobalDir, "tools", "dev", "lazy.json"), mustJSONBytes(t, map[string]any{
+		"mcp": map[string]any{"m/archive": map[string]any{"deny_tools": []string{}}},
 	}))
 	writeFile(t, filepath.Join(fixture.GlobalDir, "tools", "dev", "base.json"), mustJSONBytes(t, map[string]any{
 		"extension": map[string]any{"skill": map[string]any{}},
@@ -525,6 +539,7 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 	mu.Unlock()
 
 	wantMessages := filepath.Join(customStateDir, "demo", "dev", "coder", "messages.jsonl")
+	// JAD_TOOLSET_FILES is the profile's toolsets in order, then the payload toolset its load_tool names.
 	wantExpected := map[string]string{
 		"JAD_ENV_VERSION":           execenv.EnvVersion,
 		"JAD_GLOBAL_DIR":            fixture.GlobalDir,
@@ -541,7 +556,7 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 		"JAD_MODEL_FILE":            pinOwnModel(workspace, "fast"),
 		"JAD_MODEL_BASE_FILE":       filepath.Join(fixture.GlobalDir, "models", "openai", "base.json"),
 		"JAD_REASONING_EFFORT":      "high",
-		"JAD_TOOLSET_FILES":         strings.Join([]string{filepath.Join(fixture.GlobalDir, "tools", "dev", "override.json"), filepath.Join(fixture.GlobalDir, "tools", "dev", "base.json")}, string(os.PathListSeparator)),
+		"JAD_TOOLSET_FILES":         strings.Join([]string{filepath.Join(fixture.GlobalDir, "tools", "dev", "override.json"), filepath.Join(fixture.GlobalDir, "tools", "dev", "base.json"), filepath.Join(fixture.GlobalDir, "tools", "dev", "lazy.json")}, string(os.PathListSeparator)),
 		"JAD_TOOL_DEFINITION_FILES": strings.Join(defs, string(os.PathListSeparator)),
 		"JAD_PROMPT_FILES":          strings.Join([]string{filepath.Join(workspace, "doc.md"), filepath.Join(workspace, "AGENTS.md")}, string(os.PathListSeparator)),
 		"JAD_AGENT_KIND":            "profile",
@@ -593,7 +608,7 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 
 	// Tools snapshot matches sent request.Tools, marks lazy tool, and maps kind/source.
 	mcpLookupName := mcpToolNameFor("fixture", "lookup")
-	mcpRareName := mcpToolNameFor("fixture", "rare")
+	mcpRareName := mcpToolNameFor("archive", "rare")
 	assertToolsSnapshotMatchesRequest(t, normalReport.Snapshots["JAD_TOOLS_FILE"], normalReq.Tools, mcpRareName)
 	var toolsDoc struct {
 		Tools []struct {
@@ -617,8 +632,9 @@ func TestExecContextIntegrationProfileOwnModelToolsAndPlanMode(t *testing.T) {
 	if byName[mcpLookupName].Kind != "mcp" || byName[mcpLookupName].Source != wantMCPCfg {
 		t.Errorf("mcp lookup route = %+v, want mcp %s", byName[mcpLookupName], wantMCPCfg)
 	}
-	if byName[mcpRareName].Kind != "mcp" || byName[mcpRareName].Source != wantMCPCfg {
-		t.Errorf("mcp rare route = %+v, want mcp %s", byName[mcpRareName], wantMCPCfg)
+	wantArchiveCfg := filepath.Join(fixture.GlobalDir, "mcp", "m", "archive.json")
+	if byName[mcpRareName].Kind != "mcp" || byName[mcpRareName].Source != wantArchiveCfg {
+		t.Errorf("mcp rare route = %+v, want mcp %s", byName[mcpRareName], wantArchiveCfg)
 	}
 
 	// Scratch directory cleaned up after call.

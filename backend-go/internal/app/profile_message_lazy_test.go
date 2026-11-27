@@ -22,10 +22,10 @@ import (
 )
 
 // profileLazyFixture is a session with two profiles: dev/coder, the caller, and review/reviewer,
-// the target. Each has its own toolset, and the toolset's load_tool config holds its own lazy list.
-// Both toolsets attach one in-process MCP server with lookup, extra01 and extra02, so
-// "mcp:fixture:*" selects lazy tools in either profile. script answers each model's first request
-// with a call, in order, from its own list.
+// the target. Each has its own toolset. A profile whose tools are lazy has a load_tool in that toolset whose
+// toolset names the payload toolset lazyPayloadID, which declares one in-process MCP server with lookup,
+// extra01 and extra02 (every tool of it is lazy); a profile that is not lazy attaches the server in its own toolset.
+// script answers each model's first request with a call, in order, from its own list.
 type profileLazyFixture struct {
 	layout    layouttest.Fixture
 	service   *Service
@@ -38,7 +38,9 @@ type profileLazyFixture struct {
 	targetDir string
 }
 
-func newProfileLazyFixture(t *testing.T, callerLazy, targetLazy []string, targetWithoutLazy bool) *profileLazyFixture {
+// newProfileLazyFixture makes the caller's and the target's server tools lazy as callerLazy and targetLazy say. A
+// target that is not lazy has no load_tool in its toolset and its profile does not allow it.
+func newProfileLazyFixture(t *testing.T, callerLazy, targetLazy bool) *profileLazyFixture {
 	t.Helper()
 	f := &profileLazyFixture{calls: &atomic.Int32{}, scripts: map[string][]string{}}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +92,7 @@ func newProfileLazyFixture(t *testing.T, callerLazy, targetLazy []string, target
 	toolPath := func(file string) string { return subagentSampleTool(t, file) }
 	mcpUse := map[string]any{"deny_tools": []string{}}
 	targetTools := map[string]any{"allow": []string{"load_tool", "mcp:fixture:*"}}
-	if targetWithoutLazy {
+	if !targetLazy {
 		targetTools = map[string]any{"allow": []string{"mcp:fixture:*"}}
 	}
 	targetProfile := map[string]any{"models": []string{"openai/target"}, "model_default": "openai/target", "toolset": "coding/target", "tools": targetTools}
@@ -112,20 +114,26 @@ func newProfileLazyFixture(t *testing.T, callerLazy, targetLazy []string, target
 		MCPConfig: map[string]map[string]any{"m/fixture": {"schema_version": 1, "transport": map[string]any{"type": "streamable_http", "url": mcpHTTP.URL}, "timeout_ms": 10_000, "max_result_bytes": 4096}},
 	}
 	f.layout = layouttest.Write(t, spec)
-	// Each profile's lazy list is its load_tool config, in the toolset the profile names. The target gets
-	// load_tool only with its own list.
-	callerLoadTool := map[string]any{}
-	if len(callerLazy) > 0 {
-		callerLoadTool["lazy"] = callerLazy
+	// Each profile's lazy tools are its load_tool config, in the toolset the profile names: load_tool's toolset names
+	// the payload that declares the server, so the toolset itself does not attach it. The target gets load_tool only
+	// when it is lazy. The caller always has load_tool (empty when nothing is lazy).
+	callerNative := map[string]any{"profile_message": map[string]any{}, "load_tool": map[string]any{}}
+	callerFile := map[string]any{"native": callerNative, "mcp": map[string]any{"m/fixture": mcpUse}}
+	if callerLazy {
+		callerNative["load_tool"] = map[string]any{"toolset": []string{lazyPayloadID}}
+		delete(callerFile, "mcp")
 	}
 	targetNative := map[string]any{}
-	if len(targetLazy) > 0 {
-		targetNative["load_tool"] = map[string]any{"lazy": targetLazy}
+	targetFile := map[string]any{"native": targetNative, "mcp": map[string]any{"m/fixture": mcpUse}}
+	if targetLazy {
+		targetNative["load_tool"] = map[string]any{"toolset": []string{lazyPayloadID}}
+		delete(targetFile, "mcp")
 	}
-	for id, file := range map[string]map[string]any{
-		"coding/caller": {"native": map[string]any{"profile_message": map[string]any{}, "load_tool": callerLoadTool}, "mcp": map[string]any{"m/fixture": mcpUse}},
-		"coding/target": {"native": targetNative, "mcp": map[string]any{"m/fixture": mcpUse}},
-	} {
+	files := map[string]map[string]any{"coding/caller": callerFile, "coding/target": targetFile}
+	if callerLazy || targetLazy {
+		files[lazyPayloadID] = map[string]any{"mcp": map[string]any{"m/fixture": mcpUse}}
+	}
+	for id, file := range files {
 		body, _ := json.Marshal(file)
 		writeFile(t, filepath.Join(f.layout.GlobalDir, "tools", filepath.FromSlash(id)+".json"), body)
 	}
@@ -199,7 +207,7 @@ func dirFiles(t *testing.T, dir string) []string {
 }
 
 func TestProfileMessageTargetRunsItsLazyToolThroughItsOwnLoadTool(t *testing.T) {
-	f := newProfileLazyFixture(t, []string{"mcp:fixture:*"}, []string{"mcp:fixture:*"}, false)
+	f := newProfileLazyFixture(t, true, true)
 	f.scripts["target-model"] = []string{functionCallItem("load_tool", `{"run":"mcp:fixture:lookup","arguments":{"word":"x"}}`)}
 	if _, err := (profileMessenger{resolver: f.service.resolver}).Message(f.callerContext(t), "local:demo\x00dev/coder", "review/reviewer", "hi", 0, false); err != nil {
 		t.Fatal(err)
@@ -227,8 +235,11 @@ func TestProfileMessageTargetRunsItsLazyToolThroughItsOwnLoadTool(t *testing.T) 
 	}
 }
 
+// The target's run goes through the target's own load_tool: the caller's tools are eager (it declares no lazy
+// tools), so a set shared with the caller would hold nothing and refuse the run. (A subset of the server cannot be
+// lazy in a toolset, so the old caller-wider-than-target shape has no equivalent.)
 func TestProfileMessageRunsStayInTheirOwnProfile(t *testing.T) {
-	f := newProfileLazyFixture(t, []string{"mcp:fixture:*"}, []string{"mcp:fixture:lookup"}, false)
+	f := newProfileLazyFixture(t, false, true)
 	f.scripts["target-model"] = []string{functionCallItem("load_tool", `{"run":"mcp:fixture:lookup","arguments":{"word":"x"}}`)}
 	if _, err := (profileMessenger{resolver: f.service.resolver}).Message(f.callerContext(t), "local:demo\x00dev/coder", "review/reviewer", "hi", 0, false); err != nil {
 		t.Fatal(err)
@@ -240,18 +251,18 @@ func TestProfileMessageRunsStayInTheirOwnProfile(t *testing.T) {
 	requireNoLazyFileAt(t, filepath.Join(f.callerDir, "lazy_tools.json"))
 }
 
-// A target without tools.native.load_tool.lazy gets no load_tool and no lazy file. Its tools array is the same
+// A target without lazy tools (no load_tool toolset) gets no load_tool and no lazy file. Its tools array is the same
 // before and after a message from a caller that has lazy tools, so the caller's load changes
 // nothing the target is sent.
 func TestProfileMessageTargetWithoutLazyGetsNoLoadTool(t *testing.T) {
-	f := newProfileLazyFixture(t, []string{"mcp:fixture:*"}, nil, true)
+	f := newProfileLazyFixture(t, true, false)
 	f.scripts["caller-model"] = []string{functionCallItem("load_tool", `{"names":["mcp:fixture:*"]}`)}
 	f.scripts["target-model"] = []string{functionCallItem("load_tool", `{"names":["mcp:fixture:*"]}`)}
 	if _, err := (profileMessenger{resolver: f.service.resolver}).Message(f.callerContext(t), "local:demo\x00dev/coder", "review/reviewer", "hi", 0, false); err != nil {
 		t.Fatal(err)
 	}
 	if seenTool(f.seenRequests(), "target-model", "load_tool") {
-		t.Error("the target without tools.native.load_tool.lazy was sent load_tool")
+		t.Error("the target without lazy tools was sent load_tool")
 	}
 	requireNoLazyFileAt(t, filepath.Join(f.targetDir, "lazy_tools.json"))
 	// The target's tools array in each of its requests must be the same string.

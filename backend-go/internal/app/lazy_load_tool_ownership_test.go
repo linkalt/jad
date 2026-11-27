@@ -11,35 +11,35 @@ import (
 	"testing"
 )
 
-// The lazy list is load_tool's config (tools.native.load_tool.lazy in a toolset), not the profile's.
-// These tests build the session the way a user does, with the list in a toolset file the profile names,
-// and run it through the real loader, resolver and routes.
+// Which tools are lazy is load_tool's config (tools.native.load_tool.toolset in a toolset), not the profile's.
+// These tests build the session the way a user does, with the load_tool toolset naming a payload toolset
+// that declares the lazy tools, and run it through the real loader, resolver and routes.
 
-// loadToolOwnedFixture is a session whose own toolset carries loadTool as its native.load_tool config and
-// whose profile has the tools block profileTools (nil: no block, an unrestricted profile). The MCP server
-// has lookup and the extra tools; the extension web_search tool is enabled too.
-func loadToolOwnedFixture(t *testing.T, loadTool, profileTools map[string]any, extra []string, steps []subagentStep) (subagentFixture, *atomic.Int32) {
+// loadToolOwnedFixture is a session whose own toolset carries load_tool with a payload toolset that declares
+// lazy, and whose profile has the tools block profileTools (nil: no block, an unrestricted profile). The MCP server
+// has lookup and the extra tools; the extension web_search tool is enabled too and stays eager unless lazy says so.
+func loadToolOwnedFixture(t *testing.T, lazy lazyDecl, profileTools map[string]any, extra []string, steps []subagentStep) (subagentFixture, *atomic.Int32) {
 	t.Helper()
-	session := map[string]any{"__load_tool_config": loadTool}
+	session := map[string]any{}
 	if profileTools != nil {
 		session["__profile_extra"] = map[string]any{"tools": profileTools}
 	}
 	calls := &atomic.Int32{}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": session, "__load_tool": true, "__web_search": &atomic.Int32{}}, false, nil, &mcpFixture{calls: calls, extra: extra})
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": session, "__load_tool": true, "__web_search": &atomic.Int32{}, "__lazy_payload": lazy}, false, nil, &mcpFixture{calls: calls, extra: extra})
 	f.provider.parentSteps = steps
 	return f, calls
 }
 
-// A profile with no tools block whose toolset lists a lazy MCP tool: the session loads, the model's tools
-// array lacks the tool and shows load_tool, load_tool lists, describes and runs it, and the tools route
-// reports it as lazy.
-func TestUnrestrictedProfileRunsALazyListFromItsToolset(t *testing.T) {
+// A profile with no tools block whose load_tool toolset declares a lazy MCP server: the session loads, the model's
+// tools array lacks the tool and shows load_tool, load_tool lists, describes and runs it, and the tools route
+// reports it as lazy. The eager web_search stays in the array.
+func TestUnrestrictedProfileRunsTheLazyToolsOfItsLoadToolToolset(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	steps := []subagentStep{
 		describeStep("mcp:fixture:lookup"),
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 	}
-	f, calls := loadToolOwnedFixture(t, map[string]any{"lazy": []string{"mcp:fixture:lookup"}}, nil, nil, steps)
+	f, calls := loadToolOwnedFixture(t, lazyServer, nil, nil, steps)
 	eager, lazy := sessionToolRows(t, f)
 	if slices.Contains(eager, name) || !slices.Contains(lazy, name) || !slices.Contains(eager, "load_tool") || !slices.Contains(eager, "skill") {
 		t.Fatalf("the route lists %v and lazy %v, want load_tool and the native tools eager and %s lazy", eager, lazy, name)
@@ -57,23 +57,33 @@ func TestUnrestrictedProfileRunsALazyListFromItsToolset(t *testing.T) {
 	requireNoLazyFile(t, f)
 }
 
-// An unrestricted profile gets the same strict check as a restricted one: a lazy entry that names no tool
-// the profile shows is a configuration error, not a tool that is quietly absent.
+// An unrestricted profile gets the same strict check as a restricted one: a derived lazy entry that names no tool
+// the profile shows is a configuration error, not a tool that is quietly absent. The payload attaches the server with
+// every one of its tools denied by the server's own deny_tools, so mcp:fixture:* names nothing shown. (The old
+// check on an explicit entry naming a missing tool has no toolset form: an entry is the whole server.)
 func TestUnrestrictedProfileRefusesALazyEntryThatNamesNoShownTool(t *testing.T) {
-	f, _ := loadToolOwnedFixture(t, map[string]any{"lazy": []string{"mcp:fixture:lookup", "mcp:fixture:missing"}}, nil, nil, nil)
+	setting := map[string]any{
+		"model": "child.json", "__load_tool": true,
+		"__session": map[string]any{"__load_tool_config": map[string]any{"toolset": []string{lazyPayloadID}}},
+		"__toolsets": map[string]any{lazyPayloadID: map[string]any{
+			"mcp": map[string]any{"m/fixture": map[string]any{"deny_tools": []string{"lookup"}}},
+		}},
+	}
+	f := buildSubagentFixtureWithMCP(t, setting, false, nil, &mcpFixture{onlyFile: true, calls: &atomic.Int32{}})
 	status, body := f.sessionTools(t)
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422; body %s", status, body)
 	}
-	for _, want := range []string{"tools.native.load_tool.lazy[1]", "mcp:fixture:missing"} {
+	for _, want := range []string{"tools.native.load_tool.toolset", `\"` + lazyPayloadID + `\"`, "mcp:fixture:*"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("refusal %s does not contain %q", body, want)
 		}
 	}
 }
 
-// A tools block with deny and no allow keeps every tool but the denied: the list loads and runs, a hidden
-// tool stays out of a pattern, and a deny that hides a listed entry (or load_tool itself) is refused.
+// A tools block with deny and no allow keeps every tool but the denied: the lazy server loads and runs, a hidden
+// tool of it stays out of a pattern (a deny of one tool leaves the entry shown), and a deny that hides every tool of
+// the derived entry (or load_tool itself) is refused.
 func TestDenyOnlyProfileRunsALazyListAndRefusesWhatItHides(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	hidden := mcpToolNameFor("fixture", "hidden")
@@ -82,7 +92,7 @@ func TestDenyOnlyProfileRunsALazyListAndRefusesWhatItHides(t *testing.T) {
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 	}
 	profileTools := map[string]any{"deny": []string{"mcp:fixture:hidden"}}
-	f, calls := loadToolOwnedFixture(t, map[string]any{"lazy": []string{"mcp:fixture:*"}}, profileTools, []string{"hidden"}, steps)
+	f, calls := loadToolOwnedFixture(t, lazyServer, profileTools, []string{"hidden"}, steps)
 	requireCompleted(t, f)
 	requests := parentRequests(f)
 	requireStableTools(t, requests, name, hidden)
@@ -98,10 +108,10 @@ func TestDenyOnlyProfileRunsALazyListAndRefusesWhatItHides(t *testing.T) {
 		deny []string
 		want []string
 	}{
-		"deny hides a listed entry": {[]string{"mcp:fixture:lookup"}, []string{"tools.native.load_tool.lazy[0]", "mcp:fixture:lookup"}},
-		"deny hides load_tool":      {[]string{"load_tool"}, []string{"tools.native.load_tool.lazy", `hides \"load_tool\"`, "tools.deny"}},
+		"deny hides the entry": {[]string{"mcp:fixture:lookup"}, []string{"tools.native.load_tool.toolset", `\"` + lazyPayloadID + `\"`, "mcp:fixture:*"}},
+		"deny hides load_tool": {[]string{"load_tool"}, []string{"tools.native.load_tool.toolset", `hides \"load_tool\"`, "tools.deny"}},
 	} {
-		f, _ := loadToolOwnedFixture(t, map[string]any{"lazy": []string{"mcp:fixture:lookup"}}, map[string]any{"deny": tc.deny}, nil, nil)
+		f, _ := loadToolOwnedFixture(t, lazyServer, map[string]any{"deny": tc.deny}, nil, nil)
 		status, body := f.sessionTools(t)
 		if status != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422; body %s", label, status, body)
@@ -115,12 +125,14 @@ func TestDenyOnlyProfileRunsALazyListAndRefusesWhatItHides(t *testing.T) {
 	}
 }
 
-// One toolset with a lazy list, named by two profiles: the profile that shows every entry loads and runs
-// them; the profile whose deny hides one entry is refused at its own catalog build, naming the key; the
-// first profile is unaffected by the second's refusal.
+// One toolset whose load_tool toolset declares a lazy MCP server, named by two profiles: the profile that shows the
+// server's tools loads and runs them; the profile whose deny hides every tool of the derived entry is refused at its
+// own catalog build, naming the key and the payload; the first profile is unaffected by the second's refusal. (One
+// denied tool of the three would leave the entry shown, and TestDenyOnlyProfileRunsALazyListAndRefusesWhatItHides keeps
+// that partial deny.)
 func TestSharedToolsetLazyListIsCheckedForEachProfile(t *testing.T) {
-	f := newProfileLazyFixture(t, nil, []string{"mcp:fixture:lookup", "mcp:fixture:extra01"}, false)
-	strict := `{"models":["openai/target"],"model_default":"openai/target","toolset":"coding/target","tools":{"allow":["load_tool","mcp:fixture:*"],"deny":["mcp:fixture:extra01"]}}`
+	f := newProfileLazyFixture(t, false, true)
+	strict := `{"models":["openai/target"],"model_default":"openai/target","toolset":"coding/target","tools":{"allow":["load_tool","mcp:fixture:*"],"deny":["mcp:fixture:lookup","mcp:fixture:extra01","mcp:fixture:extra02"]}}`
 	writeFile(t, filepath.Join(f.layout.Root, "profiles", "review", "strict.json"), []byte(strict))
 	// The caller's session scope names the third profile too, so the caller can message it.
 	sessionFile := filepath.Join(f.layout.SessionsDir, "demo.json")
@@ -152,12 +164,12 @@ func TestSharedToolsetLazyListIsCheckedForEachProfile(t *testing.T) {
 	if err == nil {
 		t.Fatal("the profile whose deny hides a listed entry loaded")
 	}
-	for _, want := range []string{"tools.native.load_tool.lazy[1]", "mcp:fixture:extra01", "strict"} {
+	for _, want := range []string{"tools.native.load_tool.toolset", lazyPayloadID, "mcp:fixture:*", "strict"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q does not contain %q", err, want)
 		}
 	}
-	// The refusal changed nothing for the first profile: its tools route still lists both entries as lazy.
+	// The refusal changed nothing for the first profile: its tools route still lists every tool of the server as lazy.
 	listed, err := f.service.resolver.ListTools(context.Background(), "local:demo", "review/reviewer")
 	if err != nil {
 		t.Fatalf("the first profile's tools after the other's refusal: %v", err)
@@ -169,34 +181,38 @@ func TestSharedToolsetLazyListIsCheckedForEachProfile(t *testing.T) {
 		}
 	}
 	slices.Sort(lazy)
-	want := []string{mcpToolNameFor("fixture", "extra01"), mcpToolNameFor("fixture", "lookup")}
+	want := []string{mcpToolNameFor("fixture", "extra01"), mcpToolNameFor("fixture", "extra02"), mcpToolNameFor("fixture", "lookup")}
 	slices.Sort(want)
 	if !slices.Equal(lazy, want) {
 		t.Errorf("the first profile's lazy tools = %v, want %v", lazy, want)
 	}
 }
 
-// A profile that names two toolsets with a load_tool each uses the first one's list as a whole: the
-// second's list names a tool the first does not, and that tool stays eager.
-func TestFirstToolsetsLazyListIsTheOneInEffect(t *testing.T) {
+// A profile that names two toolsets with a load_tool each uses the first one's load_tool as a whole. Both are valid:
+// the first names a payload that declares the MCP server, the second a payload that declares web_search. Only the
+// first one's payload is lazy; the second's would make web_search lazy and the server eager if it won.
+func TestFirstToolsetsLoadToolIsTheOneInEffect(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	session := map[string]any{
-		"__load_tool_config": map[string]any{"lazy": []string{"mcp:fixture:lookup"}},
-		"__profile_extra":    map[string]any{"toolset": []string{"coding/default", "extra/second"}},
+		"__profile_extra": map[string]any{"toolset": []string{"coding/default", "extra/second"}},
 	}
 	calls := &atomic.Int32{}
 	f := buildSubagentFixtureWithMCP(t, map[string]any{
-		"model": "child.json", "__session": session, "__load_tool": true, "__web_search": &atomic.Int32{},
-		"__toolsets": map[string]any{"extra/second": map[string]any{"native": map[string]any{"load_tool": map[string]any{"lazy": []string{"web_search"}}}}},
+		"model": "child.json", "__session": session, "__load_tool": true, "__web_search": &atomic.Int32{}, "__lazy_payload": lazyServer,
+		"__toolsets": map[string]any{
+			"extra/second":         map[string]any{"native": map[string]any{"load_tool": map[string]any{"toolset": []string{"extra/second_payload"}}}},
+			"extra/second_payload": map[string]any{"extension": map[string]any{"web_search": map[string]any{"provider": "searxng", "base_url": "http://127.0.0.1:1/search"}}},
+		},
 	}, false, nil, &mcpFixture{calls: calls})
 	eager, lazy := sessionToolRows(t, f)
 	if !slices.Contains(lazy, name) || slices.Contains(lazy, "web_search") || !slices.Contains(eager, "web_search") {
-		t.Fatalf("the route lists %v and lazy %v, want only %s lazy (the first toolset's list) and web_search eager", eager, lazy, name)
+		t.Fatalf("the route lists %v and lazy %v, want only %s lazy (the first toolset's load_tool) and web_search eager", eager, lazy, name)
 	}
 }
 
-// An agent's toolset with no load_tool of its own, under an owner that has a lazy list, loads (it used to be
-// refused): the child gates the owner's lazy tool with the owner's set and runs it through the owner's list.
+// An agent's toolset with no load_tool of its own, under an owner whose load_tool toolset declares a lazy server,
+// loads (it used to be refused): the child's own toolset attaches the server, and the child gates it with the owner's
+// set and runs it through the owner's load_tool.
 func TestAgentToolsetWithoutLoadToolFollowsTheOwnersLazyList(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	for label, tc := range map[string]struct {
@@ -211,7 +227,7 @@ func TestAgentToolsetWithoutLoadToolFollowsTheOwnersLazyList(t *testing.T) {
 			calls := &atomic.Int32{}
 			f := buildSubagentFixtureWithMCP(t, map[string]any{
 				"model": "child.json", "toolset": "extra/lookup", "tools": []string{"load_tool", "mcp:fixture:lookup"},
-				"__session": profileSession(map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}, "lazy": []string{"mcp:fixture:lookup"}}), "__load_tool": true,
+				"__session": profileSession(map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}}), "__load_tool": true, "__lazy_payload": lazyServer,
 				"__toolsets": map[string]any{"extra/lookup": map[string]any{
 					"mcp": map[string]any{"m/fixture": map[string]any{"deny_tools": []string{}}},
 				}},

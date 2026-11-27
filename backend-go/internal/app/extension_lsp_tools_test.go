@@ -14,7 +14,7 @@ func TestExtensionLSPLazyDenialConfiguration(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "setting.json", Profile: "dev/coder",
 		ToolDefinitionPaths: []string{filepath.Join("..", "..", "..", "sample", "tools", "extension", "lsp.json"), filepath.Join("..", "..", "..", "sample", "tools", "native", "load_tool.json")},
 		ExtensionLSP:        &sessionfs.NativeLSPSettings{Servers: []sessionfs.NativeLSPServer{{Name: "fake", Command: []string{"env"}, Extensions: []string{".fk"}, LanguageID: "fake"}}},
-		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{Lazy: []string{"lsp"}, SummaryBytes: 256, LoadMax: 16}}
+		NativeLoadTool:      &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"lsp"}, ToolsetLazySources: map[string]string{"lsp": "extra/lsp"}, SummaryBytes: 256, LoadMax: 16}}
 	for _, tc := range []struct {
 		name string
 		deny []string
@@ -22,7 +22,7 @@ func TestExtensionLSPLazyDenialConfiguration(t *testing.T) {
 		want string
 	}{
 		{"visible", nil, true, ""},
-		{"denied LSP", []string{"lsp"}, true, `tools.native.load_tool.lazy[0] lists "lsp"`},
+		{"denied LSP", []string{"lsp"}, true, `tools.native.load_tool.toolset lists toolset "extra/lsp", whose derived lazy entry "lsp"`},
 		{"denied runner", []string{"load_tool"}, true, `tools hides "load_tool"`},
 		{"eager denial", []string{"lsp"}, false, ""},
 	} {
@@ -30,7 +30,7 @@ func TestExtensionLSPLazyDenialConfiguration(t *testing.T) {
 			cfg := config
 			load := *config.NativeLoadTool
 			if !tc.lazy {
-				load.Lazy = nil
+				load.ToolsetLazy = nil
 			}
 			cfg.NativeLoadTool = &load
 			cfg.ProfileTools = sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"lsp", "load_tool"}, Deny: tc.deny}

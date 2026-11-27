@@ -10,8 +10,8 @@ import (
 func TestChildOfAParentWithLazyToolsRunsThemThroughItsLoadToolInTheOwningProfilesSet(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	calls := &atomic.Int32{}
-	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}, "lazy": []string{"mcp:fixture:lookup"}}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "load_tool", "mcp:fixture:lookup"}, "__session": profileSession(profileTools), "__load_tool": true}, false, nil, &mcpFixture{calls: calls})
+	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}}
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "load_tool", "mcp:fixture:lookup"}, "__session": profileSession(profileTools), "__load_tool": true, "__lazy_payload": lazyServer}, false, nil, &mcpFixture{calls: calls})
 	f.provider.childFirstCall = [2]string{"load_tool", `{"run":"mcp:fixture:lookup","arguments":{"word":"answer"}}`}
 	if body := f.run(t); !strings.Contains(body, "event: completed") {
 		t.Fatalf("run did not complete:\n%s", body)
@@ -32,7 +32,7 @@ func TestChildOfAParentWithLazyToolsRunsThemThroughItsLoadToolInTheOwningProfile
 	requireNoLazyFile(t, f)
 }
 
-// An owner that enables load_tool but has no tools.native.load_tool.lazy still gives its children one, as its own model
+// An owner that enables load_tool but has no lazy tools (no load_tool toolset) still gives its children one, as its own model
 // has: it is the owner's, and lists and runs nothing because the set is empty.
 func TestChildOfAParentWithoutLazyToolsGetsALoadToolOverAnEmptySet(t *testing.T) {
 	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "load_tool"}, "__load_tool": true}, false, nil, nil)

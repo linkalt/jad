@@ -15,20 +15,27 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// assemblyFixture is review/reviewer with the owner's stdio MCP server (tools ask, lookup, ...),
-// load_tool and the server's ask lazy, a hook matching a server's tool, and three agents: finder
-// (the owner's tools), scout (the toolset extra/search, with its own copy of the server and a hook
-// of its own) and lister (an allow list). Its config is the one ListTools loads; every start of
-// the server (the owner's and the toolset's copy) appends a line to the returned file.
+// assemblyFixture is review/reviewer with the owner's stdio MCP server (tool lookup) and a second,
+// asker (tool ask), that the owner's load_tool toolset declares, so ask is lazy and lookup is not. It
+// has a hook matching the lazy server's tool and three agents: finder (the owner's tools), scout (the
+// toolset extra/search, with its own copy of the stdio server and a hook of its own) and lister (an
+// allow list). Its config is the one ListTools loads; every start of a server (the owner's stdio and
+// asker, and the toolset's copy of stdio) appends a line to the returned file.
 func assemblyFixture(t *testing.T) (*layoutFixture, sessionfs.SessionConfig, string) {
 	t.Helper()
 	f := samplingFixture(t)
 	starts := filepath.Join(t.TempDir(), "starts")
-	server, _ := json.Marshal(appStdioMCPServerFile(t, "", func(file map[string]any) {
-		file["transport"].(map[string]any)["env"] = map[string]string{appStdioMCPEnvironment: "1", appStdioMCPAskEnvironment: "1", appStdioMCPStartLogEnvironment: starts}
-		file["sampling"] = map[string]any{"enabled": true, "max_requests": 50}
-	}))
-	writeFile(t, filepath.Join(f.global, "mcp", "m", "stdio.json"), server)
+	// stdio is the owner's eager server and asker the lazy one; both are the fixture process, and asker alone
+	// has the ask tool (the payload leaves its lookup out).
+	serverFile := func(environment map[string]string) []byte {
+		body, _ := json.Marshal(appStdioMCPServerFile(t, "", func(file map[string]any) {
+			file["transport"].(map[string]any)["env"] = environment
+			file["sampling"] = map[string]any{"enabled": true, "max_requests": 50}
+		}))
+		return body
+	}
+	writeFile(t, filepath.Join(f.global, "mcp", "m", "stdio.json"), serverFile(map[string]string{appStdioMCPEnvironment: "1", appStdioMCPStartLogEnvironment: starts}))
+	writeFile(t, filepath.Join(f.global, "mcp", "m", "asker.json"), serverFile(map[string]string{appStdioMCPEnvironment: "1", appStdioMCPAskEnvironment: "1", appStdioMCPStartLogEnvironment: starts}))
 	settingPath := filepath.Join(f.global, "global.json")
 	var setting map[string]any
 	if data, err := os.ReadFile(settingPath); err != nil || json.Unmarshal(data, &setting) != nil {
@@ -38,11 +45,12 @@ func assemblyFixture(t *testing.T) (*layoutFixture, sessionfs.SessionConfig, str
 	libraries["tool_definition_paths"] = append(libraries["tool_definition_paths"].([]any), filepath.Join(filepath.Dir(libraries["tool_definition_paths"].([]any)[0].(string)), "load_tool.json"))
 	body, _ := json.Marshal(setting)
 	writeFile(t, settingPath, body)
-	writeFile(t, filepath.Join(f.global, "tools", "review", "stdio.json"), []byte(`{"native":{"async":{},"load_tool":{"lazy":["mcp:stdio:ask"]},"subagent":{"background_writers":true,"max_background_writers":2,`+
+	writeFile(t, filepath.Join(f.global, "tools", "review", "stdio.json"), []byte(`{"native":{"async":{},"load_tool":{"toolset":["extra/ask"]},"subagent":{"background_writers":true,"max_background_writers":2,`+
 		`"agents":{"finder":{"description":"Uses the server."},"scout":{"description":"Searches.","toolset":"extra/search"},"lister":{"description":"Lists.","tools":["mcp:stdio:lookup"]}}}},`+
-		`"mcp":{"m/stdio":{}},"hooks":{"enabled":true,"timeout_ms":5000,"post_tool":[{"name":"audit","argv":["true"],"match":"mcp:stdio:ask"}]}}`))
+		`"mcp":{"m/stdio":{}},"hooks":{"enabled":true,"timeout_ms":5000,"post_tool":[{"name":"audit","argv":["true"],"match":"mcp:asker:ask"}]}}`))
+	writeFile(t, filepath.Join(f.global, "tools", "extra", "ask.json"), []byte(`{"mcp":{"m/asker":{"deny_tools":["lookup"]}}}`))
 	writeFile(t, filepath.Join(f.global, "tools", "extra", "search.json"), []byte(`{"native":{"load_tool":{}},"mcp":{"m/stdio":{}},"hooks":{"enabled":true,"timeout_ms":5000,"pre_tool":[{"name":"gate","argv":["true"],"match":"*"}]}}`))
-	f.overwrite(t, "profiles/review/reviewer.json", `{"models":["openai/large","openai/small"],"model_default":"openai/large","toolset":"review/stdio","tools":{"allow":["subagent","load_tool","mcp:stdio:ask","mcp:stdio:lookup"]}}`)
+	f.overwrite(t, "profiles/review/reviewer.json", `{"models":["openai/large","openai/small"],"model_default":"openai/large","toolset":"review/stdio","tools":{"allow":["subagent","load_tool","mcp:asker:ask","mcp:stdio:lookup"]}}`)
 	// The root setting is read when the fixture starts; reload it for the load_tool definition.
 	loaded, err := sessionfs.Load(sessionfs.LoadOptions{WorkingDir: f.cwd, GlobalDir: f.global, Environment: map[string]string{"FIXTURE_KEY": "k"}})
 	if err != nil {
@@ -143,8 +151,8 @@ func TestCatalogAssemblyStartsNothingAndLeavesItsAcquiredPartsAlone(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := startLines(t, starts); got != 2 {
-		t.Fatalf("acquiring started the server %d times, want 2 (the owner's and the toolset's copy)", got)
+	if got := startLines(t, starts); got != 3 {
+		t.Fatalf("acquiring started a server %d times, want 3 (the owner's stdio and asker, and the toolset's copy of stdio)", got)
 	}
 	toolset, ok := parts.toolsetMCP["extra/search"]
 	if !ok || len(parts.mcpTools) == 0 || len(toolset.Tools) == 0 {
@@ -165,8 +173,8 @@ func TestCatalogAssemblyStartsNothingAndLeavesItsAcquiredPartsAlone(t *testing.T
 	if got := calls.Load(); got != 0 {
 		t.Errorf("assembly called %d MCP tools", got)
 	}
-	if got := startLines(t, starts); got != 2 {
-		t.Errorf("assembly started a server: %d starts, want 2", got)
+	if got := startLines(t, starts); got != 3 {
+		t.Errorf("assembly started a server: %d starts, want 3", got)
 	}
 	if got := mcpManagerKeys(resolver); !reflect.DeepEqual(got, managers) {
 		t.Errorf("assembly changed the resolver's MCP managers: %q, was %q", got, managers)
@@ -185,11 +193,11 @@ func TestCatalogAssemblyStartsNothingAndLeavesItsAcquiredPartsAlone(t *testing.T
 	if got, want := catalogListing(t, config, registered), catalogListing(t, config, whole); got != want {
 		t.Errorf("assembled catalog differs from the whole build:\n%s\nwant\n%s", got, want)
 	}
-	if got := startLines(t, starts); got != 2 {
-		t.Errorf("the whole build over the warm managers started a server: %d starts, want 2", got)
+	if got := startLines(t, starts); got != 3 {
+		t.Errorf("the whole build over the warm managers started a server: %d starts, want 3", got)
 	}
 
-	ask := mcpToolNameFor("stdio", "ask")
+	ask := mcpToolNameFor("asker", "ask")
 	output, err := registered.ExecuteFunctionCall(ctx, json.RawMessage(`{"type":"function_call","call_id":"c1","name":"`+ask+`","arguments":"{}"}`), tools.ExecutionContext{CallID: "c1"})
 	if err != nil {
 		t.Fatal(err)

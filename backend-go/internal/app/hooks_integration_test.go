@@ -217,13 +217,13 @@ func TestRefusedLazyCallFiresAChildHooksOnce(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "events")
 	calls := &atomic.Int32{}
 	name := mcpToolNameFor("fixture", "lookup")
-	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}, "lazy": []string{"mcp:fixture:lookup"}}
+	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}}
 	session := profileSession(profileTools)
 	session["hooks"] = map[string]any{"enabled": true,
 		"pre_tool":  []any{map[string]any{"name": "pre", "match": "mcp:fixture:lookup", "argv": []string{"sh", "-c", "echo pre >> " + marker}}},
 		"post_tool": []any{map[string]any{"name": "post", "match": "mcp:fixture:lookup", "argv": []string{"sh", "-c", "echo post >> " + marker}}},
 	}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "mcp:fixture:lookup"}, "__session": session, "__load_tool": true}, false, nil, &mcpFixture{calls: calls})
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "mcp:fixture:lookup"}, "__session": session, "__load_tool": true, "__lazy_payload": lazyServer}, false, nil, &mcpFixture{calls: calls})
 	f.provider.childFirstCall = [2]string{name, `{}`}
 	if body := f.run(t); !strings.Contains(body, "event: completed") {
 		t.Fatalf("run did not complete:\n%s", body)

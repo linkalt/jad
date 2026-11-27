@@ -42,17 +42,6 @@ func lazyFixtureWithProfile(t *testing.T, profileTools map[string]any, lazy lazy
 	return f, calls
 }
 
-// lazyFixtureWithExtraTools is the fixture of a profile whose tools block still carries the explicit lazy list
-// (the key T-097 retires): the profile's list goes into load_tool, with no payload toolset.
-// Only the tests that exercise that list use it.
-func lazyFixtureWithExtraTools(t *testing.T, profileTools map[string]any, extra []string, steps []subagentStep) (subagentFixture, *atomic.Int32) {
-	t.Helper()
-	calls := &atomic.Int32{}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": profileSession(profileTools), "__load_tool": true, "__web_search": &atomic.Int32{}}, false, nil, &mcpFixture{calls: calls, extra: extra})
-	f.provider.parentSteps = steps
-	return f, calls
-}
-
 // parentRequests returns the requests the parent model received, in order.
 func parentRequests(f subagentFixture) []providerRequest {
 	return f.provider.forModel("parent-model")

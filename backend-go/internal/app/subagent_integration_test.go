@@ -523,19 +523,27 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	// __session_toolset adds keys (hooks) to the session's own toolset file.
 	sessionToolset, _ := agentSetting["__session_toolset"].(map[string]any)
 	delete(agentSetting, "__session_toolset")
-	// __load_tool enables tools.native.load_tool and its definition, which a load_tool lazy list
+	// __load_tool enables tools.native.load_tool and its definition, which a load_tool toolset
 	// needs: the session is refused at load without the definition.
 	_, withLoadTool := agentSetting["__load_tool"]
 	delete(agentSetting, "__load_tool")
 	if withLoadTool {
 		definitions = append(definitions, sampleTool("load_tool.json"))
 	}
+	// __load_tool_no_definition configures tools.native.load_tool without its definition file, the
+	// shape the loader refuses; a test that expects that refusal uses it instead of __load_tool.
+	_, noLoadToolDefinition := agentSetting["__load_tool_no_definition"]
+	delete(agentSetting, "__load_tool_no_definition")
+	if withLoadTool && noLoadToolDefinition {
+		t.Fatal("__load_tool and __load_tool_no_definition are exclusive")
+	}
+	configuresLoadTool := withLoadTool || noLoadToolDefinition
 	// __lazy_payload declares what the session's load_tool toolset (lazyPayloadID) carries: the tools
 	// the model reaches only through load_tool. They are written to that toolset and left off the
 	// session's own one, which keeps every other tool eager.
 	lazyDeclared, withLazyPayload := agentSetting["__lazy_payload"].(lazyDecl)
 	delete(agentSetting, "__lazy_payload")
-	if withLazyPayload && !withLoadTool {
+	if withLazyPayload && !configuresLoadTool {
 		t.Fatal("__lazy_payload needs __load_tool")
 	}
 	if withLazyPayload && lazyDeclared == (lazyDecl{}) {
@@ -664,7 +672,7 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 		"async":    map[string]any{},
 	}
 	spec.Extension = map[string]any{"skill": map[string]any{}}
-	if withLoadTool {
+	if configuresLoadTool {
 		spec.Native["load_tool"] = map[string]any{}
 	}
 	if lazyDeclared.webSearch && !withSearch {

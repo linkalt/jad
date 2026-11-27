@@ -13,15 +13,15 @@ import (
 )
 
 // profileSession is the extra session setting of a profile with a tools block. The profile keeps
-// allow and deny; lazy, lazy_load_max and lazy_summary_bytes belong to load_tool, so they go to the
+// allow and deny; the load_tool tuning (lazy_load_max, lazy_summary_bytes) belongs to load_tool, so it goes to the
 // session's own toolset (tools.native.load_tool, the shape the loader reads); the fixture builder
-// writes both.
+// writes both. Which tools are lazy is not a profile setting: a test declares them with __lazy_payload.
 func profileSession(tools map[string]any) map[string]any {
 	profile := map[string]any{}
 	loadTool := map[string]any{}
 	for key, value := range tools {
 		switch key {
-		case "lazy", "lazy_load_max", "lazy_summary_bytes":
+		case "lazy_load_max", "lazy_summary_bytes":
 			loadTool[key] = value
 		default:
 			profile[key] = value
