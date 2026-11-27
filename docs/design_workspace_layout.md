@@ -6,7 +6,18 @@ the mode choice between v1 and v2 and the copy-only migration; they are kept as 
 the design, and section 31 says what replaced them. `jad migrate` exists only in a binary built
 from commit `6ac57497` or earlier.
 
-**Profile-tool API update (T-021):** section [4.7](#47-self-access-and-self-edit) describes
+**`profile_edit` removed (T-099):** the `profile_edit` tool, the `profile_self_edit` level and the
+whole self-edit engine behind them (history, revert, trial overlay, publish order and the publish
+counter) are gone. Sections 13, 14, 19 and 22, the edit parts of section 21, and the self-edit notes still found in
+sections 4.4, 7, 9, 15 to 20, 24, 29 and 30 describe that retired engine and are kept as design
+history only. What stays: the protected profile folders (`SessionConfig.SelfEditPaths`: the
+`profile-own` folders and `W/.jad/profiles`) that checkpoints leave out and a restore never writes,
+the write guards and the sandbox rules around them, and the shared profile-file lock. Profile files
+and own documents, models and toolsets are now written by the user, outside the agent. A file that
+still sets `profile_self_edit`, or a setting, toolset or tool list that still names `profile_edit`,
+is refused when it is loaded, with a hint (see 4.7).
+
+**Profile-tool API update (T-021):** section [4.7](#47-self-access-and-profile-tools) describes
 the current extension tools. Native `profile` calls and whole-file `contents` examples in the
 phase-by-phase implementation history (sections 10–25) describe those earlier commits, not the
 current API. Do not copy them into a current toolset; use the migration guidance in 4.7.
@@ -126,7 +137,7 @@ or added these points:
 |---|---|---|---|
 | Global `G` | `$HOME/.jad`, or `JAD_GLOBAL_DIR` | the v2 global setting (Q1), `models/`, `tools/`, `mcp/`, `remotes/`, `sandbox/`, libraries, `auth` | the user |
 | Workspace `W` (one exact directory) | `W/.jad/` | `workspace.json`, `sessions/`, `profiles/<cat>/<name>.json`, private `models/` and `tools/`, `state/<sid>/<cat>/<name>/` (same shape as today), `documents/` (suggested, not created) | the user; the engine writes sessions and state |
-| Profile | `W/.jad/profile-own/<cat>/<name>/{models,tools,documents}` | the profile's private models, toolsets and prompt documents | that profile, only through `profile_edit` (4.7) |
+| Profile | `W/.jad/profile-own/<cat>/<name>/{models,tools,documents}` | the profile's private models, toolsets and prompt documents | that profile's user (by hand, outside the agent); not writable by the profile's tools and not checkpointed (4.7) |
 | Profile working data | `W/.jad/data/profiles/<cat>/<name>/` | notes and memory the profile keeps across sessions | that profile, with ordinary tools (`{profile_data}`) |
 | Tool storage | `W/.jad/state/<sid>/<cat>/<name>/tools` (`tool_storage_dir`, T-069) | | |
 
@@ -217,10 +228,8 @@ command can come later).
   Depth limits are toolset settings (`tools.native.subagent`), not profile settings, and are
   not checked.
 - **Keys without an order** (hooks, `env_file`, `cwd`, `tool_storage_dir`, MCP and exec command
-  definitions) stay settable in profile files the user writes, as in v1. Under self-edit
-  (phase 3) they are refused under `on` and allowed under `full`; a hook or command a profile
-  adds under `full` is the same as running anything unsandboxed. Self-edit can never set or
-  change model endpoints or credential references (also not under `full`); a profile's own
+  definitions) stay settable in profile files the user writes, as in v1. (The phase 3 rule that
+  refused them under self-edit `on` went with `profile_edit`, T-099.) A profile's own
   model is **based on** a global or workspace model and changes only allow-listed tuning keys,
   so its endpoint and credential always come from the base (decider 3c C1, section 17).
 - Relative paths (Q5): `catalogs`, `libraries` and `defaults.env_file` of the global setting
@@ -275,15 +284,18 @@ while `{workspace}` still means `W`. Agent folders and
 changes. A missing file keeps today's error; an unselected profile with a missing document is
 hidden with a warning (T-018).
 
-**D3. Self-edit limits for `prompt_documents`.**
+**D3. Limits for `prompt_documents`.** (The self-edit limits below belonged to `profile_edit`,
+removed by T-099; they stay as the history of the rule. The private-document check at the end
+still applies to every profile file.)
 
 - Under `on`: only paths under the profile's own `{profile_own}/documents/`, or inside `W` but
   not `W/.jad/` except `W/.jad/documents/`. Refused, after following symlinks: absolute paths
   outside `W`, `~`, `G/`, other workspaces, other profiles' private folders.
 - Under `full`: any path the user could write, except `G/auth` and other profiles' private
   documents.
-- A profile writes its own documents only through `profile_edit`; raw writes into
-  `profile-own/` stay blocked (by the sandbox; see section 6 without one).
+- A profile no longer writes its own documents through a tool (`profile_edit` was removed,
+  T-099); the user writes them by hand, and raw writes into `profile-own/` stay blocked (by the
+  sandbox; see section 6 without one).
 
 **The private-document check is a prompt-assembly rule, not a read barrier.** Without a
 sandbox that hides other profiles' `profile-own/`, a profile can still read them with `exec`.
@@ -370,7 +382,7 @@ it enables `load_tool` and lists payload IDs, never tool names. The *payload* is
 toolset file holding only extension tools and MCP servers; it is not selected by the profile.
 Shipped pairs: carrier `coding/profiles` (`sample/jad/tools/coding/profiles.json`) lists
 `"toolset": ["lazy/profiles"]`, and the payload `sample/jad/tools/lazy/profiles.json` declares
-`extension.profile_info`, `profile_action` and `profile_edit`; likewise `coding/transcripts`
+`extension.profile_info` and `profile_action`; likewise `coding/transcripts`
 lists `lazy/transcripts`, whose payload declares `profile_transcript` and `profile_list`.
 
 Migration of an old lazy list. Both files below live in the same shared tools directory as
@@ -476,32 +488,31 @@ Remaining native tools: `async`, `exec`, `load_tool`, `profile_message`, `subage
 - **Path rules:** `read_image` and `code_context` path rules rebase with `lsp` under the
   extension section.
 
-### 4.7 Self-access and self-edit
+### 4.7 Self-access and profile tools
 
-T-021 replaces the native `profile` tool with three independent extension sections and IDs:
+T-021 replaced the native `profile` tool with independent extension sections and IDs; T-099 removed
+the third one, `profile_edit`. The two that remain here:
 
 | Settings section | Manifest ID | Purpose |
 | --- | --- | --- |
 | `tools.extension.profile_info` | `extension.profile_info` | Read-only inspection of one profile or sub-agent run: yours in full, another as a restricted summary |
 | `tools.extension.profile_action` | `extension.profile_action` | Compact/reset another local profile's conversation |
-| `tools.extension.profile_edit` | `extension.profile_edit` | Patch/revert the caller's own profile for future runs |
 
 Each section enables only its own tool. Info and action settings do **not** inherit from one
 another. Info owns `response_max_bytes` only (T-084); action owns no reach key. Who may be reached is the target's `access` (§30.2, T-071); the former
 tool keys `allow_remote`, `remotes`, `allow_other_sessions` and `allow_other_profiles` are removed
-(load errors). An empty `{}` enables the P1 edit tool;
-it accepts **no settings keys**. `HidePaths` is an internal field, not a configurable
+(load errors). `HidePaths` is an internal field, not a configurable
 `hide_paths` key. No remote-API setter was added: its summary formatter contains no paths.
 
 **Opt-in, not a grant migration.** Add `"coding/profiles"` after the desired toolset, for
 example `"toolset": ["coding/full", "coding/profiles"]`. The sample enables `load_tool` and
-the payload toolset `lazy/profiles`, which declares all three extension tools with default
-settings, so they are lazy (no `lazy` list; see §4.6.1). Include the three `sample/tools/extension/profile_*.json`
-manifests in `tool_definition_paths`. `load_tool` is provider-visible; its directory lists the
-three tools, `filter` lists the matching ones, `name` describes their full definitions, and `items` executes them (see
-*`load_tool` calls*). The three full schemas are absent from the initial eager tools array. Existing samples
+the payload toolset `lazy/profiles`, which declares both extension tools with default
+settings, so they are lazy (no `lazy` list; see §4.6.1). Include `sample/tools/extension/profile_info.json`
+and `profile_action.json` in `tool_definition_paths`. `load_tool` is provider-visible; its directory lists the
+two tools, `filter` lists the matching ones, `name` describes their full definitions, and `items` executes them (see
+*`load_tool` calls*). The two full schemas are absent from the initial eager tools array. Existing samples
 without `load_tool` remain unchanged; this does not decide their eager/lazy presentation.
-Enable only the tools actually needed; do not blindly allow edit to preserve an old grant.
+Enable only the tools actually needed.
 
 **`load_tool` calls (T-085, T-087).** Discovery and execution are separate calls, and one call
 uses one of `filter`, `name` or `items`. `{}` or `{"filter":[]}` lists the lazy tools the model
@@ -549,11 +560,10 @@ the file and restarting is the operator's step and is not part of the change; no
 touched.
 
 **Migration.** `tools.native.profile` is refused with the replacement settings placement.
-Move inspection settings to info, compact/reset reach switches separately to action, and
-enable edit with `{}` only when intended. An allow/grant-type entry `profile` is refused:
-name the intended replacements explicitly. A deny entry `profile` remains an alias denying
-all three registered extension tools, including agent denial, session denial and deny
-ceilings. Old hooks, `tool_smith`, `plan_mode.allow_tools`, lazy entries and `omit.native`
+Move inspection settings to info and compact/reset reach switches separately to action. An
+allow/grant-type entry `profile` is refused: name the intended replacements explicitly. A deny
+entry `profile` remains an alias denying both registered extension tools (`profile_info` and
+`profile_action`), including agent denial, session denial and deny ceilings. Old hooks, `tool_smith`, `plan_mode.allow_tools`, lazy entries and `omit.native`
 references require explicit migration; they are not silently widened. For toolset omission,
 name the intended enabled tools under `omit.extension` instead.
 
@@ -635,8 +645,8 @@ line, numbers and strings as stored (a raw U+0085, U+2028 or U+2029 inside a str
 its JSON escape), so its bytes are not what the revision hashes: pass the revision as given, never
 one computed from the block. The `config revision` line is JSON-quoted for display, so its value is
 the string it decodes to, quotes included. `file revisions` maps `documents`, `models` and
-`toolsets` to each own file's revision (`null` for a kind that could not be listed): the `if_match`
-values `profile_edit` takes. A stored config that is not UTF-8 or not one JSON object is
+`toolsets` to each own file's revision (`null` for a kind that could not be listed). They are
+read-only facts: no tool takes them back since `profile_edit` was removed (T-099). A stored config that is not UTF-8 or not one JSON object is
 `profile_config_invalid`, without its text. A result over `response_max_bytes` (default 16384,
 range 1024 to 4194304, the only setting) fails with `too_large` and its sizes, never cut.
 
@@ -645,17 +655,16 @@ updates a usage cache, repairs a log or opens a recovering store: it may consume
 or baseline usage, so inspecting the target changes none of its files (transcript, staging or
 recovery state, usage cache). The runtime still records the call and its result in the calling
 session's own transcript as for any tool call; that is not part of the inspection.
-`profile_action` and `profile_edit` are unchanged.
+`profile_action` is unchanged.
 
 *Migration.* Replace a copied `extension.profile_info` manifest with `sample/tools/extension/profile_info.json`
 of this version: its input schema must equal the tool's, so an older copy fails the load and names
 that file. Remove `max_entries`, `scan_max_entries` and `allow_children` from `tools.extension.profile_info`
 in settings, shared toolsets and own toolsets before the next load: each is refused by name,
 whatever its value; an own toolset may set `response_max_bytes` only. Call `{}` to read your own
-config and revisions instead of "profile_info config", and pass the returned revisions to
-`profile_edit`. "profile_info history" is gone: it cannot list IDs, and a revert needs an ID the
-caller already knows. A "path session" or listing call cannot list profiles. `profile_edit` text that still points at `profile_info` sections, listings or history is stale and
-is not a valid call; that tool and its manifest are not changed here, and listing is `profile_list` (T-096; sub-agent runs are read through `profile_info`'s `subagent`, T-090). Example, own profile:
+config and revisions instead of "profile_info config". "profile_info history" is gone (T-084). A "path session" or listing call cannot list
+profiles; listing is `profile_list` (T-096; sub-agent runs are read through `profile_info`'s
+`subagent`, T-090). Example, own profile:
 
 ```json
 {}
@@ -670,43 +679,42 @@ and another reachable profile, restricted:
 which answers `profile_detail_unavailable` with `current input tokens` and nothing else of the
 target.
 
-**Own-profile patch.** `profile_edit` accepts omitted path or `self`, not agent edits in P1.
-`set` replaces each named **top-level value whole**; `unset` removes top-level keys. There is
-no deep merge. `if_match` is the current profile revision, required even for files-only
-changes. Existing documents/models/toolsets also require their own revisions for replacement
-or deletion. One call is one atomic, trial-validated change and history entry; `revert` is
-exclusive of all patch/file changes and also uses CAS. A changed patch re-renders the whole
-profile file with its existing indent; a semantic no-op preserves its bytes and adds no
-history. A run keeps its loaded settings: changes apply from the next run only.
+**`profile_edit` and `profile_self_edit` removed (T-099).** The tool that patched and reverted the
+caller's own profile, its edit history, the trial load, the publish order and the `off|on|full`
+level are gone; the T-021 to T-084 text about them is design history (sections 13, 14, 19, 21,
+22). Nothing replaces it inside the agent: edit profile files, own documents, models and toolsets
+by hand. Stale configuration fails loudly instead of being ignored, with no compatibility shim:
 
-Editable values include instructions, prompt documents under the self-edit path policy,
-offered models/default/toolsets from visible scopes, tuning settings, and own models and
-toolsets based on visible definitions with allow-listed tuning changes. Endpoints and
-credentials stay in the base. Self-edit levels are `off|on|full` (default `on`), set at global
-or workspace level, never by the profile itself; the lower ceiling wins. Other ceiling keys
-require `full`. Edits are refused to children, in plan mode and in runs started by other runs.
+- `profile_edit` named in `tools.extension`, a payload or shared toolset (a section, `omit` or
+  `set`), `tools.allow` or `tools.deny`, `plan_mode.allow_tools`, a sub-agent's or `tool_smith`'s
+  tool list, or `CheckToolEntry` is refused by name with the hint to edit profile files outside
+  the agent. This applies to every config layer that reads those lists.
+- A top-level `profile_self_edit` in `G/global.json` or `W/.jad/workspace.json` is refused by
+  presence, whatever its value, naming the file and asking to delete the key. A workspace that is
+  listed but not started is skipped with the same message as a warning.
+- The protected profile folders are unchanged: the profile's tools and configured writers may not
+  write them, sandboxed exec keeps them read-only and hidden from other profiles, and checkpoints
+  leave them out (section 16).
+- The `profile.schema.json` allow/deny patterns no longer list `profile_edit`, so a schema check
+  rejects it as an unknown name; the loader still gives the named hint when a file bypasses the
+  schema.
 
 **Action safety.** Compact waits for the target run; reset refuses a busy target. Gate order
 is children → plan flags → path validation → caller-known → other-session/profile switches
-→ self refusal → transcript-read policy → port availability, then dispatch. Action and edit
-remain mutating even through `load_tool`; info is ReadOnly (a derived usage cache may be
-written, not conversation state). Edit's invalid non-profile paths use `invalid_path`, empty
-edits use `invalid_input`; reusable item parsers keep `invalid_documents|models|toolsets`.
+→ self refusal → transcript-read policy → port availability, then dispatch. Action remains
+mutating even through `load_tool`; info is ReadOnly (a derived usage cache may be
+written, not conversation state).
 
-**Byte evidence and limits.** Minified `inputSchema` plus description measures 1277/1300 B
-for info (23 B margin), 511/600 B for action (89 B), and 2198/2200 B for edit (**2 B**).
-The three total 3986 B versus 7025 B for native profile at pre-task `cb4ac748`.
+**Byte evidence and limits.** Minified `inputSchema` plus description measured 1277/1300 B
+for info (23 B margin) and 511/600 B for action (89 B) when the T-021 budgets were set; the
+`profile_edit` figure (2198/2200 B) and the three-tool total (3986 B versus 7025 B for native
+profile at pre-task `cb4ac748`) were dropped with the tool (T-099) and not re-measured.
 These are artifact bytes, not provider-token or latency savings; `load_tool` adds its own
 2367 B schema/description where newly enabled. At the existing default
-`lazy_summary_bytes: 256`, the generated summaries are 74/54/48 B (info/action/edit); the
-actual three-entry directory including names and usage is 328 B. Native profile was not
-lazy-capable: its baseline lazy directory has no profile entry (the empty directory is
+`lazy_summary_bytes: 256`, the generated summaries were 74/54 B (info/action). Native profile was
+not lazy-capable: its baseline lazy directory has no profile entry (the empty directory is
 14 B, not a substitute for its eager schema). Provider tokenizer measurement and no-load_tool
-presentation experiments remain deferred. P2 agent editing/`agent_paths` needs a separate
-design and is not implemented.
-
-Risk accepted by the decider: self-edit makes a prompt injection persistent. History, revert,
-the audit record and `off` are the mitigations.
+presentation experiments remain deferred.
 
 ## 5. Compatibility and migration
 
@@ -729,9 +737,8 @@ the audit record and `off` are the mitigations.
 | A tool of Y (`profile_transcript`, `transcripts`, `profile_info`, `profile_action`, `profile_message`) does not reach X's sessions; X's session reads as not found | `sessionfs.ResolveFrom` (Q6) | yes, but `exec` and the in-process readers can still read X's files by path |
 | Same ids in two workspaces share no cache, lock or state | keys (4.3) | yes |
 | An ambiguous name never resolves silently | the loader | yes |
-| A profile cannot raise a ceiling key through `profile_edit` under `on` (`full` is an explicit opt-in) | `profile_edit` | yes, but without a sandbox `exec` can still rewrite the profile file |
-| A profile edits only its own file, only from its own top-level run, not in plan mode, and every edit passes the level and a trial load | `profile_edit` and `sessionfs.EditProfile` (phase 3a) | yes, but without a sandbox `exec` can still rewrite the file |
-| The history of self-edits cannot be changed by the profile's own calls and is not seen by other profiles | sealed `W/.jad` and the hidden `profile-own` (phase 3a), bwrap tested | **no** |
+| ~~A profile cannot raise a ceiling key through `profile_edit` under `on`~~ and ~~a profile edits only its own file through a checked, trial-loaded edit~~ | retired: `profile_edit` and `sessionfs.EditProfile` were removed (T-099); no agent tool writes a profile file | n/a |
+| The profile-own folders and `W/.jad/profiles` are not written by the profile's tools, not seen by other profiles and not checkpointed | `SessionConfig.SelfEditPaths` (write guards, checkpoint exclusion), sealed `W/.jad` and the hidden `profile-own` (phase 3a), bwrap tested | write guards and checkpoint exclusion: yes; hiding: **no** |
 | A profile cannot put another profile's private document in its prompt | the loader (symlink-resolved check) | yes |
 | A tool call cannot write config, sessions or state | bwrap/seatbelt read-only paths | **no** |
 | A tool call cannot read another workspace's `.jad` or another profile's private and data folders | hidden paths (Q4, phase 2b `ProfileHidden`), bwrap tested | **no** |
@@ -773,8 +780,8 @@ tests, `verify-go.sh` (with targeted `--race`), frontend tests and typecheck whe
 2. **Self-access (section 12):** `{profile_own}`, `{profile_data}`, the private-document check,
    reading own config and state, `profile config`. Built in two commits (2a backend, 2b
    sandbox), section 12.
-3. **Self-edit:** `edit`, `history`, `revert`, profile-scope models and tools,
-   `profile_self_edit`, the D3 path limits. 3a (the profile file, history, revert, the level) is
+3. **Self-edit (retired by T-099 with `profile_edit`):** `edit`, `history`, `revert`, profile-scope
+   models and tools, `profile_self_edit`, the D3 path limits. 3a (the profile file, history, revert, the level) is
    built (section 13); 3b (own documents) is built (section 14); 3c.1 (hand-written own models)
    is built (section 17); 3c.2 (self-edit of own models) is built (sections 18 to 20); 3c.3
    (own toolsets, written by hand and through `edit`) is built (section 21); 3c.3b (a load reads
@@ -1021,6 +1028,11 @@ writes into b), `plugins_test.go` (`TestInstallRefusesProfilesWhereThereAreNoGlo
 
 ## 13. Phase 3a as built
 
+> **Retired by T-099.** `profile_edit`, `profile_self_edit` (S1), the edit engine (S2 to S7) and
+> `Layout.ProfileSelfEdit` are removed. A `profile_self_edit` key in `global.json` or `workspace.json`
+> is now refused. This section is design history. The shared profile-file lock (S3) and the
+> protected profile folders remain.
+
 Decider phase 3 decisions S1 to S7; 3b (own documents) and 3c (own models and tools) follow.
 
 - **S1, `profile_self_edit`:** a top-level key (`off`, `on`, `full`) of `G/global.json` and
@@ -1078,6 +1090,9 @@ Decider phase 3 decisions S1 to S7; 3b (own documents) and 3c (own models and to
   path or golden changed.
 
 ## 14. Phase 3b as built
+
+> **Retired by T-099** with `profile_edit`: the edit path described here no longer exists; own
+> documents are written by hand. History only.
 
 Decider phase 3b D1 to D7: a profile writes its own documents through the `profile` tool.
 
@@ -1155,13 +1170,11 @@ checked where the loader resolves the write targets, not on the setting's text.
   `functions_dir` of exec and tool_smith (relative from `W`, or `{cwd}/...` from the cwd, T-069). Each is taken as the loader resolved it (placeholders, relative base, `Clean`), then the
   links of its existing part are followed; one inside the `profile-own` folder of any known
   workspace (as written or after links) fails the load with the setting's name.
-- **Who meets it:** a self-edit through its trial load (so a toolset switch whose storage
-  points there is refused too; the text check of 3b stays as the earlier, clearer refusal) and
-  every load of a hand-written profile, session, workspace default or toolset. v1 has no
+- **Who meets it:** every load of a hand-written profile, session, workspace default or toolset
+  (it also covered the trial load of a self-edit, retired by T-099). v1 has no
   `profile-own`, so nothing changes there.
 - **Not a write target:** `session_files` is the read and listing policy of the UI file list
-  and the transcript tools; it writes nothing and is still covered by the 3b text check for
-  self-edits. `env_file`, MCP `config_path` and agent folders are read, not written.
+  and the transcript tools; it writes nothing (the 3b text check for self-edits is retired, T-099). `env_file`, MCP `config_path` and agent folders are read, not written.
 - **Sandbox writable paths:** a listed writable path into the own documents, another profile's
   documents, the `profile-own` root, through `..` or a link, or the whole `W/.jad`, opens
   nothing: `sandboxProfileRules` are bound after the writable paths and hide or keep read-only
@@ -1175,19 +1188,18 @@ checked where the loader resolves the write targets, not on the setting's text.
 Decider 3b.2 closes the two 3b.1 gaps that could change what self-edit owns without its lock and
 history.
 
-- **What self-edit owns** (`SessionConfig.SelfEditPaths`, v2 only, from what the writer
-  writes): the `profile-own` folder of every known workspace (own documents and the edit
-  history) and the workspace's profile catalog `W/.jad/profiles` (every profile file there is
-  edited by its own profile's self-edit). `workspace.json`, toolsets, models and sessions are
+- **What the protected profile folders are** (`SessionConfig.SelfEditPaths`, v2 only, from what the
+  writer writes; the name is historical, T-099): the `profile-own` folder of every known workspace
+  (own documents, models and toolsets) and the workspace's profile catalog `W/.jad/profiles`
+  (the profile files, written by the user). `workspace.json`, toolsets, models and sessions are
   not in it, so the decider's stop condition did not apply.
 - **Checkpoints leave it out:** the paths are checkpoint harness paths (excluded from new
   snapshots, also under the name the workspace gives them when it is reached through a link),
   each snapshot first drops them from the snapshot index (an exclusion alone keeps only
   untracked files out), and a restore drops every planned path at, below or above them (a
   file or link that would replace the folder) in both modes, also from a checkpoint taken
-  before they were left out. The result's warning says how many paths were left. A self-edit is
-  undone with the profile tool's `revert`; this is a deliberate change of what v2 checkpoints
-  keep. v1 has no `SelfEditPaths` and is unchanged.
+  before they were left out. The result's warning says how many paths were left. Leaving them out is
+  a deliberate change of what v2 checkpoints keep. v1 has no `SelfEditPaths` and is unchanged.
 - **Worktree runs:** they do not resolve their configuration again; they move the run's
   workspace root to the worktree and each tool resolves its relative targets per call. The two
   per-call resolvers are the guarded points: `planBashSpill` (the spill folder and the
@@ -1307,6 +1319,8 @@ that text either (decider 3c.2a).
 
 ## 19. Phase 3c.2 as built: self-edit of a profile's own models
 
+> **Retired by T-099** with `profile_edit`. History only.
+
 Decider 3c C3 with the 3c.1b key table: `edit` writes the profile's own model files through
 the same pipeline as the profile file and the documents (sections 13 and 14).
 
@@ -1388,6 +1402,9 @@ Decider 3c.2b: a run never uses an own model edited after it started.
 
 ## 21. Phase 3c.3 as built: a profile's own toolsets
 
+> **T-099:** the `edit` path for own toolsets (and the `profile_self_edit` levels named below) is
+> removed. Own toolset files, their rules and their guards are unchanged and are written by hand.
+
 Decider 3c C1 to C4 for toolsets, with the 3c.2b run rule. An own toolset is a file based on a
 shared one, written by hand or through `edit`; it never holds anything the base's owner did not
 already allow.
@@ -1462,6 +1479,9 @@ already allow.
     before the first own toolset exists notices it through the profile file's change.
 
 ## 22. Phase 3c.3b as built: a session load reads one revision of each profile
+
+> **Retired by T-099.** With no self-edit there is no publish, so the publish counter and the
+> reload around it were deleted. History only.
 
 Decider 3c.3b. A self-edit publishes a profile's own files (documents, models, toolsets), then
 its profile file, then its deletes, one rename at a time. A session load that ran in between
@@ -1781,11 +1801,11 @@ and rolls back. No key other than `libraries.tool_definition_paths` was added.
 - With the folders in place both resolve the same transcript, state folder and lock file, so the
   per-transcript flock excludes the other mode (`TestV1AndV2ProcessesInOneWorkspace...`). Copied
   state is different folders: a v1 process after the switch changes only the v1 copy.
-- The profile files are shared when in place. A v2 self-edit that gives a profile a `profile:` model or
-  toolset makes that profile fail to load in v1 (tested): rolling back to v1 after such an edit needs the
-  profile file reverted by hand (the history is in `profile-own`).
+- The profile files are shared when in place. A profile given a `profile:` model or
+  toolset (by a v2 self-edit then, by hand since T-099) fails to load in v1 (tested): rolling back to v1
+  after such a change needs the profile file reverted by hand.
 - Process-local only: the profile-file lock, the publish counter and the pin of the own models are in
-  one process. A v1 admin write of a profile file and a v2 self-edit in two processes are ordered only
+  one process. A v1 admin write of a profile file and a v2 self-edit (retired by T-099) in two processes were ordered only
   by the size-and-time check of `writeFileIfUnchanged`.
 - A v1 process does not see `profile-own`, the checkpoint exclusions or the sealed sandbox.
 
@@ -2020,8 +2040,9 @@ description tells the model about the prefix. Nothing else reads a bare `remote:
    ids whose profiles may message this workspace's profiles. Unset or empty: nothing comes in. Why
    both: the caller's globs can come from a cloned repository (`workspace.json` `defaults` may carry
    tool settings), and a repository must not be able to drive the agents of every other workspace.
-   `workspace.json` is read-only in every sandbox, a profile cannot edit it, and the
-   `profile_self_edit` ceiling already keeps a repository from raising itself.
+   `workspace.json` is read-only in every sandbox, a profile cannot edit it, and there is
+   no agent tool that writes a profile file (`profile_edit` was removed, T-099), so a repository
+   cannot raise itself.
 3. *Both workspaces must be listed in global.json `workspaces`* (`Layout.Listed`). An unlisted start
    directory gets its id from its folder name or from its own `workspace.json`, which whoever wrote
    the repository chooses, so an `accept_from` naming that id could be satisfied by another
@@ -2034,7 +2055,7 @@ and a profile that does not exist all answer `unknown_profile` with the caller's
 profiles. It is not symmetric: b accepting a does not let b message a.
 
 **What did not change.** `transcript`, `transcripts`, the profile tools (`profile_info`,
-`profile_action`, `profile_edit`) and `subagent` still reach only the caller's workspace locally.
+`profile_action`) and `subagent` still reach only the caller's workspace locally.
 The caller reads the target's answer (that is the feature) but not its transcript. The remote path and its tokens are a
 separate permission and are unchanged. v1 is unchanged: outside the workspace layout a reference
 that names a root is refused (`ResolveMessageTarget`), and a colon glob is inert there.
@@ -2062,15 +2083,13 @@ harmless call unusable). The check runs again when the run starts, with the sett
 - Without an enabled sandbox nothing keeps the caller's tools from reading the other workspace's
   files: `accept_from` is about who may *start a message run* in the workspace, not a file
   isolation. It is stated by the existing "private means separate storage and names only" rule.
-- A profile that may switch toolsets (`on` and `full`) can switch to a visible toolset that carries
+- A profile that may switch toolsets can switch to a visible toolset that carries
   a colon glob; toolsets are user-managed files, and the target's `accept_from` still decides. A
   profile file cannot carry tool settings in the workspace layout, and an own toolset can only tune
-  `timeout_ms`, `busy_wait_ms`, `result_max_bytes` and `default_block_ms`, so a self-edit cannot
-  write a colon glob (there is no self-edit key table change for it). This is tested
-  (`TestSelfEditCannotGrantAWorkspaceSessionGlob`): an own toolset's `sessions`, `context_trigger`
-  and `deny_profiles`, a profile file's `tools`, `settings.tools` and `profile_message`, at `on` and
-  `full`, are refused and nothing is written; `accept_from` is in `workspace.json`, which no
-  self-edit can write.
+  `timeout_ms`, `busy_wait_ms`, `result_max_bytes` and `default_block_ms`, so a profile's own file
+  cannot hold a colon glob. Since T-099 no agent tool writes these files at all (the self-edit
+  test of this rule was retired with `profile_edit`); `accept_from` is in `workspace.json`, which
+  no agent tool can write.
 - The target's worktree, when its message ran in one, is reported to the caller on purpose (the
   changes are the answer); its path is a path in the target workspace.
 - A failure of the target run that carries a client-safe provider message shows that message as it
@@ -2118,7 +2137,7 @@ refused by the target by default; credentials exist only for remote servers.
 
 A local address has one of six forms with fixed segment counts; `/` separates segments and a
 colon appears only after the `local:` or `remote:` prefix. The same grammar serves
-`profile_message`, `profile_info`, `profile_action`, `profile_edit`, `profile_transcript` and `transcripts`
+`profile_message`, `profile_info`, `profile_action`, `profile_transcript` and `transcripts`
 (their `path`); the tools differ only in which kinds they accept.
 
 | Written | Means |
@@ -2177,8 +2196,8 @@ sits in `G/global.json`, `W/.jad/workspace.json`, a session file and a profile f
   listing, and a profile or session out of reach is answered like one that does not exist, with no
   path and no list of profiles. The refusal that is reported is `profile_denied` with `by`
   `profile`, `session`, `workspace:<id>`, `global` or `default`, never a path.
-- *Not self-editable.* `access` is refused in a profile edit and by `profile_action`, like
-  `remote_keys`; `workspace.json` and `global.json` are read-only in every sandbox.
+- *Not agent-writable.* `access` is refused by `profile_action`, like
+  `remote_keys` (there is no profile edit tool since T-099); `workspace.json` and `global.json` are read-only in every sandbox.
 - *Order.* `access` is judged first; the `profile_message.deny` and `allow_reset` rules (§30.3)
   then apply on top and can only refuse more.
 - *Removed tool keys* (load errors naming the key and the replacement, never ignored):
@@ -2248,7 +2267,7 @@ rule order and `allow_reset` cannot override a `deny`.
   refuses at least what the entry refused (the entry named a profile in every session of the
   caller's workspace). v1 keeps `deny_profiles`.
 - *Who can change them.* `workspace.json` and `global.json` are read-only in every sandbox and not
-  self-edit targets; `deny` is refused in an own toolset and `profile_message` in a profile file
+  agent-written; `deny` is refused in an own toolset and `profile_message` in a profile file
   (tested at `on` and `full`).
 - Not covered here (stage C): incoming remote messages are judged by the same rules without a
   caller address, so `global.json` and the target workspace's rules without `from` apply to them;
@@ -2284,7 +2303,7 @@ a session in the address: `remote:<binding>/<session>/<category>/<name>`.
 - *A binding that points at this same server* is a remote message (credential, row and `max_hops`
   apply; the caller's `local:` rules and `allow_reset` do not). `jad check` warns of it; the loop
   it allows stops at `max_hops`.
-- *Not self-editable:* `remote_keys` is refused in a profile edit and in every toolset; the binding
+- *Not agent-writable:* `remote_keys` is refused in every toolset (there is no profile edit tool since T-099); the binding
   and key files, `G/remotes` and `workspace.json` are read-only in every sandbox and `G/auth` is
   hidden. Without a sandbox none of this binds an agent that can run commands: a key file's
   permissions and the sandbox are the protection, as for every other credential.
