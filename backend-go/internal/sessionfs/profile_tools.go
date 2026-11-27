@@ -37,8 +37,8 @@ var profileToolsKeys = []string{"allow", "deny"}
 var movedProfileToolsKeys = []string{"lazy", "lazy_load_max", "lazy_summary_bytes"}
 
 // LoadToolName is the native tool that lists, describes and runs the lazy tools. It
-// is enabled only by tools.native.load_tool, like every native tool, and that key also carries
-// the lazy list it runs.
+// is enabled only by tools.native.load_tool, like every native tool, and the toolsets that key
+// names (tools.native.load_tool.toolset) decide which tools are lazy.
 const LoadToolName = "load_tool"
 
 // ProfileToolMCPPrefix starts every MCP entry of the allow and deny lists.

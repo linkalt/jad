@@ -771,7 +771,7 @@ func (r *Resolver) acquireCatalogParts(ctx context.Context, config sessionfs.Ses
 	// Its children's catalogs are built by assembleRegisteredCatalog, once, from every part.
 	subagentMCP := native.NewAssembledSubagentMCP(config.Hooks, config.Model.APIKeyEnv)
 	// One lazy set per prepare, passed to both the native pass (extension tools) and the MCP pass
-	// below. Nil when the profile's load_tool has no lazy list.
+	// below. Nil when the profile's load_tool has no lazy tools.
 	lazy := openLazySet(config)
 	sections, err := native.BuildCatalogSections(config, native.CatalogDeps{Locks: r.mutationLock, TaskStore: taskStore, RecordsStore: recordsStore, Launcher: r.subagentLauncherFor(config), MCP: subagentMCP, SubagentManager: r.sharedSubagentManager(config), Toolsets: r, Messenger: profileMessenger{resolver: r}, SubagentProfiles: profileMessenger{resolver: r}, AsyncResources: r, Lazy: lazy})
 	if err != nil {

@@ -578,7 +578,7 @@ func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
 		t.Fatal(err)
 	}
 	derived = config.AgentToolsets["extra/search"]
-	if !reflect.DeepEqual(derived.ProfileTools, config.ProfileTools) || derived.NativeLoadTool == nil || derived.NativeLoadTool.LoadMax != 2 || len(derived.NativeLoadTool.Lazy) != 0 || len(derived.LazyTools()) != 0 {
+	if !reflect.DeepEqual(derived.ProfileTools, config.ProfileTools) || derived.NativeLoadTool == nil || derived.NativeLoadTool.LoadMax != 2 || len(derived.LazyTools()) != 0 {
 		t.Errorf("derived ProfileTools %+v load_tool %+v, want the owner's allow/deny and its own empty load_tool", derived.ProfileTools, derived.NativeLoadTool)
 	}
 }
@@ -1015,5 +1015,21 @@ func TestLoadToolProviderIsTheFirstOfAnExpandedProfileList(t *testing.T) {
 	want := "native tool load_tool is in toolsets lt/a and lt/b; using the one from lt/a"
 	if !slices.Contains(loaded.Warnings, want) {
 		t.Fatalf("Warnings = %q, want %q", loaded.Warnings, want)
+	}
+}
+
+// The lazy tools of a session are the entries derived from load_tool's toolsets, in their order; a
+// configuration without load_tool, or whose load_tool derives none, has none, and neither reads a nil
+// load_tool.
+func TestLazyToolsAreTheEntriesDerivedFromLoadToolToolsets(t *testing.T) {
+	if got := (SessionConfig{}).LazyTools(); got != nil {
+		t.Errorf("no load_tool: lazy = %v, want none", got)
+	}
+	if got := (SessionConfig{NativeLoadTool: &NativeLoadToolSettings{}}).LazyTools(); len(got) != 0 {
+		t.Errorf("load_tool without toolsets: lazy = %v, want none", got)
+	}
+	derived := []string{"web_search", "mcp:fixture:*"}
+	if got := (SessionConfig{NativeLoadTool: &NativeLoadToolSettings{ToolsetLazy: derived}}).LazyTools(); !reflect.DeepEqual(got, derived) {
+		t.Errorf("lazy = %v, want %v", got, derived)
 	}
 }

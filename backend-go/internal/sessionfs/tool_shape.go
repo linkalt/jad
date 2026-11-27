@@ -64,7 +64,7 @@ var (
 	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, the
 	// LSP, transcript and profile tools, and read_image, code_context, skill, task, records,
-	// request_draft and turn_summary (moved from tools.native by T-091). Every one can be lazy through tools.native.load_tool.lazy.
+	// request_draft and turn_summary (moved from tools.native by T-091). Every one can be lazy through a toolset named by tools.native.load_tool.toolset.
 	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "profile_transcript", "profile_list", "profile_info", "profile_action", "profile_edit", "read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}
 )
 

@@ -388,7 +388,7 @@ type subagentTool struct {
 	// profiles serves a call that names another local profile; nil answers such a call as unavailable.
 	profiles SubagentProfiles
 	// lazy is the lazy set from the owner's load_tool config and loadTool its load_tool, both given by SubagentMCP.SetLazy;
-	// nil when the owner has no lazy list (tools.native.load_tool.lazy) or no load_tool.
+	// nil when the owner has no lazy tools (tools.native.load_tool.toolset derives none) or no load_tool.
 	lazy     *tools.LazySet
 	loadTool *tools.Tool
 	// runMCP starts the stdio MCP servers of an isolated run's own (SubagentMCP.SetRunMCP); nil

@@ -359,10 +359,14 @@ type SessionConfig struct {
 	ProjectInstructionFiles []string
 }
 
-// LazyTools returns load_tool's lazy list in force for this configuration, or nil when
-// load_tool is not configured or has no lazy entries.
+// LazyTools returns the lazy entries in force for this configuration: those derived from
+// load_tool's toolsets (NativeLoadToolSettings.ToolsetLazy), or nil when load_tool is not
+// configured or derives none.
 func (c SessionConfig) LazyTools() []string {
-	return c.NativeLoadTool.LazyEntries()
+	if c.NativeLoadTool == nil {
+		return nil
+	}
+	return c.NativeLoadTool.ToolsetLazy
 }
 
 // LoadSessionSettings reads and validates a catalog-layout session (session.json plus the

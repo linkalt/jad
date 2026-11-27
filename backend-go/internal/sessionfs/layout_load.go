@@ -364,9 +364,10 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 			} else if err == nil {
 				derived.NativeSubagent = nil
 				// Copy the owner's allow/deny (ProfileTools), not the agent toolset's. The
-				// owner's load_tool lazy list is supplied separately by the catalog builder
-				// (config.LazyTools()), so children share the owner's lazy set and tool_smith
-				// visibility follows the owner's allow/deny and load_tool lazy list.
+				// owner's lazy tools (the entries derived from its load_tool toolsets) are supplied
+				// separately by the catalog builder (config.LazyTools()), so children share the
+				// owner's lazy set and tool_smith visibility follows the owner's allow/deny and
+				// those lazy tools.
 				derived.ProfileTools = config.ProfileTools
 				if derived.Sandbox != nil && config.Sandbox != nil {
 					derived.Sandbox.ReadOnlyPaths = config.Sandbox.ReadOnlyPaths

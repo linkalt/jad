@@ -420,9 +420,9 @@ func TestRefusedLazyMCPCallFiresItsHookOnce(t *testing.T) {
 // A lazy entry the profile does not show is a configuration error: a denied lazy tool could
 // never be loaded or called, so it is refused rather than quietly absent. The check runs on
 // the registered definitions, so it is tested on them directly.
-// A profile with tools.native.load_tool.lazy whose deny hides load_tool could never load a lazy tool, and the profile
+// A profile whose tools.native.load_tool.toolset makes tools lazy and whose deny hides load_tool could never load a lazy tool, and the profile
 // would run with the lazy tools unreachable. The profile is refused, and the error names load_tool. An
-// allow that leaves load_tool out does not hide it: tools.native.load_tool.lazy shows load_tool.
+// allow that leaves load_tool out does not hide it: the lazy tools of its toolsets show load_tool.
 func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 	registered := []tools.Definition{
 		{ID: "native.skill", Source: "native", Name: "skill"},
@@ -435,8 +435,8 @@ func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 		"deny names it, allow it": {Restricted: true, HasAllow: true, Allow: []string{"load_tool"}, Deny: []string{"load_tool"}},
 	} {
 		err := checkLazyLoadToolShown(config, settings, lazy, registered)
-		if err == nil || !strings.Contains(err.Error(), "load_tool") || !strings.Contains(err.Error(), "tools.native.load_tool.lazy") || !strings.Contains(err.Error(), "tools.deny") {
-			t.Errorf("%s: err = %v, want the refusal naming tools.native.load_tool.lazy and load_tool", name, err)
+		if err == nil || !strings.Contains(err.Error(), "load_tool") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset") || strings.Contains(err.Error(), "load_tool.lazy") || !strings.Contains(err.Error(), "tools.deny") {
+			t.Errorf("%s: err = %v, want the refusal naming tools.native.load_tool.toolset and load_tool, and no retired lazy key", name, err)
 		}
 	}
 	shown := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill", "load_tool"}}
@@ -445,7 +445,7 @@ func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 	}
 	none := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill"}}
 	if err := checkLazyLoadToolShown(config, none, nil, registered); err != nil {
-		t.Errorf("no tools.native.load_tool.lazy: %v", err)
+		t.Errorf("no lazy tools: %v", err)
 	}
 	// A deny that names another tool, or a deny-only list, leaves load_tool shown, so the profile loads.
 	for name, valid := range map[string]sessionfs.ProfileToolSettings{
@@ -462,14 +462,17 @@ func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 
 // A native tool can never be lazy, so a lazy entry that names one names nothing the profile shows: every native
 // tool is refused, and an extension tool and an MCP tool are accepted. The loader refuses such an entry earlier
-// (sessionfs); this is the check on the registered definitions.
+// (sessionfs); this is the check on the registered definitions, run here on a configuration that carries no
+// source for the entry: it is refused naming the entry and tools.native.load_tool.toolset, with no toolset ID
+// and no panic (the config has no load_tool at all).
 func TestLazyEntryNamingANativeToolIsAConfigError(t *testing.T) {
 	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
 	settings := sessionfs.ProfileToolSettings{Restricted: true}
 	for _, name := range []string{"skill", "subagent", "load_tool", "profile_message", "exec"} {
 		err := checkLazyEntriesVisible(config, settings, []string{name}, []tools.Definition{{ID: "native." + name, Source: "native", Name: name}})
-		if err == nil || !strings.Contains(err.Error(), `tools.native.load_tool.lazy[0] lists "`+name+`"`) || !strings.Contains(err.Error(), "a native tool never is") {
-			t.Errorf("%s: err = %v, want the lazy-entry refusal naming it", name, err)
+		if err == nil || !strings.Contains(err.Error(), `tools.native.load_tool.toolset derives the lazy entry "`+name+`"`) || !strings.Contains(err.Error(), "a native tool never is") ||
+			strings.Contains(err.Error(), "load_tool.lazy") || strings.Contains(err.Error(), "lists toolset") {
+			t.Errorf("%s: err = %v, want the lazy-entry refusal naming it and the toolset key only", name, err)
 		}
 	}
 	for entry, definition := range map[string]tools.Definition{
@@ -482,33 +485,58 @@ func TestLazyEntryNamingANativeToolIsAConfigError(t *testing.T) {
 	}
 }
 
+// An invisible derived entry is refused naming the toolset that declared it first (not the one that repeats
+// it), whichever of the entries is hidden; an entry without a recorded source, next to one with a source, is
+// refused without borrowing another entry's toolset; a load_tool that has no sources map (nil) is safe.
 func TestLazyEntryTheProfileHidesIsAConfigError(t *testing.T) {
 	registered := []tools.Definition{
 		{ID: "extension.web_search", Source: "extension", Name: "web_search"},
 		{ID: "mcp:fixture:lookup", Source: "mcp", Name: "mcp__fixture__lookup"},
 	}
-	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
+	withSources := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev", NativeLoadTool: &sessionfs.NativeLoadToolSettings{
+		ToolsetLazy:        []string{"mcp:fixture:*", "web_search"},
+		ToolsetLazySources: map[string]string{"mcp:fixture:*": "extra/fixture", "web_search": "extra/search"},
+	}}
+	noSources := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev", NativeLoadTool: &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"web_search"}}}
+	noLoadTool := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
 	for name, tc := range map[string]struct {
+		config   sessionfs.SessionConfig
 		settings sessionfs.ProfileToolSettings
 		lazy     []string
-		want     string
+		want     []string
+		absent   []string
 	}{
-		"denied":          {sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"web_search"}}, []string{"web_search"}, `tools.native.load_tool.lazy[0] lists "web_search"`},
-		"denied, allowed": {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}, Deny: []string{"web_search"}}, []string{"web_search"}, `tools.native.load_tool.lazy[0] lists "web_search"`},
-		"outside allow":   {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}}, []string{"web_search"}, ""},
-		"empty allow":     {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{}}, []string{"web_search"}, ""},
-		"visible":         {sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}}, []string{"web_search"}, ""},
-		"no allow, shown": {sessionfs.ProfileToolSettings{Restricted: true}, []string{"mcp:fixture:lookup"}, ""},
+		"denied, declared by a toolset":      {withSources, sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"web_search"}}, []string{"mcp:fixture:*", "web_search"}, []string{`lists toolset "extra/search"`, `"web_search"`, "tools.native.load_tool.toolset"}, []string{"lazy[", "load_tool.lazy", "extra/fixture"}},
+		"denied, allowed, first is visible":  {withSources, sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}, Deny: []string{"web_search"}}, []string{"mcp:fixture:*", "web_search"}, []string{`lists toolset "extra/search"`}, []string{"load_tool.lazy"}},
+		"the server's only tool is denied":   {withSources, sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"mcp:fixture:lookup"}}, []string{"mcp:fixture:*", "web_search"}, []string{`lists toolset "extra/fixture"`, `"mcp:fixture:*"`}, []string{"extra/search"}},
+		"denied, no source recorded":         {noSources, sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"web_search"}}, []string{"web_search"}, []string{`tools.native.load_tool.toolset derives the lazy entry "web_search"`}, []string{"lists toolset", "lazy[", "load_tool.lazy"}},
+		"denied, no load_tool":               {noLoadTool, sessionfs.ProfileToolSettings{Restricted: true, Deny: []string{"web_search"}}, []string{"web_search"}, []string{`tools.native.load_tool.toolset derives the lazy entry "web_search"`}, []string{"lists toolset", "lazy[", "load_tool.lazy"}},
+		"outside allow":                      {withSources, sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}}, []string{"web_search"}, nil, nil},
+		"empty allow":                        {withSources, sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{}}, []string{"web_search"}, nil, nil},
+		"visible":                            {withSources, sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"web_search"}}, []string{"web_search"}, nil, nil},
+		"no allow, shown":                    {withSources, sessionfs.ProfileToolSettings{Restricted: true}, []string{"mcp:fixture:lookup"}, nil, nil},
+		"allow names one tool of the server": {withSources, sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}}, []string{"mcp:fixture:*"}, nil, nil},
 	} {
-		err := checkLazyEntriesVisible(config, tc.settings, tc.lazy, registered)
-		if tc.want == "" {
+		err := checkLazyEntriesVisible(tc.config, tc.settings, tc.lazy, registered)
+		if tc.want == nil {
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
 			continue
 		}
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v, want it to contain %q", name, err, tc.want)
+		if err == nil {
+			t.Errorf("%s: no error, want one containing %q", name, tc.want)
+			continue
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: err = %v, want it to contain %q", name, err, want)
+			}
+		}
+		for _, absent := range tc.absent {
+			if strings.Contains(err.Error(), absent) {
+				t.Errorf("%s: err = %v, must not contain %q", name, err, absent)
+			}
 		}
 	}
 }

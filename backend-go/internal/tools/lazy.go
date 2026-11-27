@@ -19,7 +19,7 @@ type LazyEntry struct {
 }
 
 // LazySet is the lazy tools configured in load_tool: the MCP and extension tools that its lazy entries
-// (tools.native.load_tool.lazy) name (a native tool is never lazy). It keeps no state outside the process: the entries and the
+// (derived from tools.native.load_tool.toolset) name (a native tool is never lazy). It keeps no state outside the process: the entries and the
 // registered tools decide it, so a session has no file for it. NewLazySet takes the config; Bind
 // attaches the registered tools that the config's entries match, once they exist.
 type LazySet struct {
@@ -31,7 +31,7 @@ type LazySet struct {
 	shown        func(Definition) bool
 }
 
-// NewLazySet builds the lazy set for load_tool's lazy entries (tools.native.load_tool.lazy). shown reports whether the profile
+// NewLazySet builds the lazy set for load_tool's lazy entries (derived from tools.native.load_tool.toolset). shown reports whether the profile
 // shows a tool; a tool it hides is never bound, so no name selects it. Nil shows every tool.
 func NewLazySet(entries []string, summaryBytes int, shown func(Definition) bool) *LazySet {
 	return &LazySet{
@@ -148,7 +148,7 @@ func (s *LazySet) Match(names []string) [][]LazyEntry {
 }
 
 // nameSelects reports whether one load_tool name selects a bound tool. The names are the ones
-// the lazy list takes: "*" for every tool, mcp:<server>:<tool> and mcp:<server>:* as EntryMatches
+// the lazy entries take: "*" for every tool, mcp:<server>:<tool> and mcp:<server>:* as EntryMatches
 // reads them, and otherwise a tool's provider name.
 func nameSelects(name string, definition Definition) bool {
 	if name == "*" {

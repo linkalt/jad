@@ -52,20 +52,16 @@ const (
 )
 
 // NativeLoadToolSettings is tools.native.load_tool: its presence enables the tool, and the tool
-// owns the lazy list and lazy-tool toolsets it runs. The profile does not own any of this; a
-// profile reaches it through the toolset it names.
+// owns the lazy-tool toolsets it runs. The profile does not own any of this; a profile reaches it
+// through the toolset it names.
 type NativeLoadToolSettings struct {
-	// Lazy lists the tools the model sees by name and summary only, through load_tool: MCP tools
-	// (mcp:<server>:<tool>, mcp:<server>:*) and extension tools (web_search, decide_systemone, profile_transcript, profile_list and the others of tools.extension).
-	// Owned by load_tool and read through LazyEntries / SessionConfig.LazyTools; nil when the
-	// key is absent.
-	Lazy []string
 	// Toolset lists toolset IDs owned by load_tool whose extension and MCP tools are composed
 	// into the session and made lazy without listing them in the profile's toolset.
 	Toolset []string
 	// ToolsetLazy holds the lazy entries derived during compose from Toolset (each declared
 	// extension name and mcp:<server-id>:* for each declared MCP server, in list order,
-	// deduplicated). Attached by the loader, never user-writable in settings JSON.
+	// deduplicated): the whole lazy list of a session, read through SessionConfig.LazyTools.
+	// Attached by the loader, never user-writable in settings JSON.
 	ToolsetLazy []string
 	// ToolsetLazySources maps each entry in ToolsetLazy to the first load_tool toolset ID that
 	// declared it, for error attribution.
@@ -76,28 +72,6 @@ type NativeLoadToolSettings struct {
 	// LoadMax bounds how many lazy tools one load_tool describe call (names) may match, and how
 	// many items one load_tool runs call may list.
 	LoadMax int64
-}
-
-// LazyEntries returns load_tool's lazy list followed by derived entries from Toolset not already
-// present, or nil when load_tool is not configured or has no lazy entries.
-func (s *NativeLoadToolSettings) LazyEntries() []string {
-	if s == nil {
-		return nil
-	}
-	if len(s.ToolsetLazy) == 0 {
-		return s.Lazy
-	}
-	if len(s.Lazy) == 0 {
-		return s.ToolsetLazy
-	}
-	merged := make([]string, 0, len(s.Lazy)+len(s.ToolsetLazy))
-	merged = append(merged, s.Lazy...)
-	for _, entry := range s.ToolsetLazy {
-		if !containsString(merged, entry) {
-			merged = append(merged, entry)
-		}
-	}
-	return merged
 }
 
 // normalizeNativeLoadToolSettings reads tools.native.load_tool. The value must be an object; {}
