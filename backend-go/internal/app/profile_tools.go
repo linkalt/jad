@@ -81,8 +81,8 @@ func checkLazyLoadToolShown(config sessionfs.SessionConfig, settings sessionfs.P
 		if definition.Name != sessionfs.LoadToolName || definition.Source != "native" || tools.ProfileShows(settings, lazy, definition) {
 			continue
 		}
-		return &sessionfs.ConfigError{Message: fmt.Sprintf("%s: paths.profiles.%s.tools hides %q, but tools.native.load_tool.toolset lists toolsets that make %d tool(s) lazy and only %q can load them: remove %q from tools.deny, or remove those toolsets from tools.native.load_tool.toolset",
-			config.SettingPath, config.Profile, sessionfs.LoadToolName, len(lazy), sessionfs.LoadToolName, sessionfs.LoadToolName)}
+		return &sessionfs.ConfigError{Message: fmt.Sprintf("%s: paths.profiles.%s.tools hides %q, but tools.native.load_tool.toolset lists toolsets that make tools lazy and only %q can load them: remove %q from tools.deny, or remove those toolsets from tools.native.load_tool.toolset",
+			config.SettingPath, config.Profile, sessionfs.LoadToolName, sessionfs.LoadToolName, sessionfs.LoadToolName)}
 	}
 	return nil
 }

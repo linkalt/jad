@@ -417,26 +417,44 @@ func TestRefusedLazyMCPCallFiresItsHookOnce(t *testing.T) {
 	}
 }
 
-// A lazy entry the profile does not show is a configuration error: a denied lazy tool could
-// never be loaded or called, so it is refused rather than quietly absent. The check runs on
-// the registered definitions, so it is tested on them directly.
 // A profile whose tools.native.load_tool.toolset makes tools lazy and whose deny hides load_tool could never load a lazy tool, and the profile
 // would run with the lazy tools unreachable. The profile is refused, and the error names load_tool. An
 // allow that leaves load_tool out does not hide it: the lazy tools of its toolsets show load_tool.
+// The single derived entry here is a server wildcard covering two registered MCP tools, so the refusal
+// must not count entries as tools (it states no number of tools).
 func TestLazyProfileWhoseDenyHidesLoadToolIsAConfigError(t *testing.T) {
 	registered := []tools.Definition{
 		{ID: "native.skill", Source: "native", Name: "skill"},
 		{ID: "native.load_tool", Source: "native", Name: "load_tool"},
+		{ID: "mcp:fixture:lookup", Source: "mcp", Name: "mcp__fixture__lookup"},
+		{ID: "mcp:fixture:extra01", Source: "mcp", Name: "mcp__fixture__extra01"},
 	}
 	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev"}
-	lazy := []string{"mcp:fixture:lookup"}
+	lazy := []string{"mcp:fixture:*"}
 	for name, settings := range map[string]sessionfs.ProfileToolSettings{
 		"deny names it":           {Restricted: true, Deny: []string{"load_tool"}},
 		"deny names it, allow it": {Restricted: true, HasAllow: true, Allow: []string{"load_tool"}, Deny: []string{"load_tool"}},
 	} {
 		err := checkLazyLoadToolShown(config, settings, lazy, registered)
-		if err == nil || !strings.Contains(err.Error(), "load_tool") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset") || strings.Contains(err.Error(), "load_tool.lazy") || !strings.Contains(err.Error(), "tools.deny") {
-			t.Errorf("%s: err = %v, want the refusal naming tools.native.load_tool.toolset and load_tool, and no retired lazy key", name, err)
+		if err == nil {
+			t.Errorf("%s: no error, want the hidden-load_tool refusal", name)
+			continue
+		}
+		for _, want := range []string{
+			`paths.profiles.dev.tools hides "load_tool"`,
+			"tools.native.load_tool.toolset lists toolsets that make tools lazy",
+			`only "load_tool" can load them`,
+			`remove "load_tool" from tools.deny`,
+			"remove those toolsets from tools.native.load_tool.toolset",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: err = %v, want it to contain %q", name, err, want)
+			}
+		}
+		for _, absent := range []string{"tool(s)", "1 tool", "load_tool.lazy"} {
+			if strings.Contains(err.Error(), absent) {
+				t.Errorf("%s: err = %v, must not contain %q (one entry is not one tool; no retired lazy key)", name, err, absent)
+			}
 		}
 	}
 	shown := sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"skill", "load_tool"}}
@@ -485,9 +503,12 @@ func TestLazyEntryNamingANativeToolIsAConfigError(t *testing.T) {
 	}
 }
 
-// An invisible derived entry is refused naming the toolset that declared it first (not the one that repeats
-// it), whichever of the entries is hidden; an entry without a recorded source, next to one with a source, is
-// refused without borrowing another entry's toolset; a load_tool that has no sources map (nil) is safe.
+// An invisible derived entry is refused naming the toolset recorded for it in ToolsetLazySources, whichever
+// of the two entries (each with its own source) is hidden; an entry without a recorded source is refused
+// without a toolset ID; a load_tool that has no sources map (nil), or no load_tool at all, is safe. The
+// table calls the check directly on a synthetic registry with one MCP tool: it does not exercise two
+// toolsets declaring the same entry (derivation, sessionfs) or partial visibility across several tools of
+// one server.
 func TestLazyEntryTheProfileHidesIsAConfigError(t *testing.T) {
 	registered := []tools.Definition{
 		{ID: "extension.web_search", Source: "extension", Name: "web_search"},
