@@ -236,13 +236,6 @@ var lateTools = []configuredTool{
 		name:       "profile_action",
 		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileAction != nil },
 	},
-	// profile_edit no longer has a tool: the entry only keeps the field registry complete while
-	// SessionConfig.ExtensionProfileEdit still exists, and builds nothing (T-099 step 3 retires both).
-	{
-		source:     "extension",
-		name:       "profile_edit",
-		configured: func(config sessionfs.SessionConfig) bool { return config.ExtensionProfileEdit != nil },
-	},
 	{
 		source:     "extension",
 		name:       "profile_list",

@@ -11,7 +11,7 @@ const (
 	maxExtensionProfileInfoResponseBytes     int64 = maxInternalJSONFileBytes
 )
 
-// The keys of the three profile tools under tools.extension. profile_action and profile_edit have
+// The keys of the profile tools under tools.extension. profile_action and profile_list have
 // none: an empty section turns them on. Who may be reached is the target's access, not a tool key.
 var (
 	extensionProfileInfoKeys = []string{"response_max_bytes"}
@@ -20,7 +20,6 @@ var (
 	// the own-toolset rule); none is ever read or ignored.
 	extensionProfileInfoRetiredKeys = []string{"max_entries", "scan_max_entries", "allow_children"}
 	extensionProfileActionKeys      = []string{}
-	extensionProfileEditKeys        = []string{}
 	extensionProfileListKeys        = []string{}
 )
 
@@ -46,10 +45,6 @@ type ExtensionProfileActionSettings struct {
 	// Policy is the read path rules (session_files.paths): the target's transcript must pass them.
 	Policy NativePathPolicy
 }
-
-// ExtensionProfileEditSettings holds the settings of extension.profile_edit. It has no keys yet; a
-// non-nil pointer means the tool is on.
-type ExtensionProfileEditSettings struct{}
 
 // ExtensionProfileListSettings holds the settings of extension.profile_list, the status listing of
 // the profiles of a session. It has no keys: a non-nil pointer means the tool is on. Who may be
@@ -145,19 +140,6 @@ func normalizeExtensionProfileActionSettings(setting map[string]json.RawMessage,
 		return nil, err
 	}
 	return &ExtensionProfileActionSettings{Policy: readPolicy}, nil
-}
-
-// normalizeExtensionProfileEditSettings reads tools.extension.profile_edit. It is nil when the key is
-// absent; the section takes no keys, so {} turns the tool on and any key is refused.
-func normalizeExtensionProfileEditSettings(setting map[string]json.RawMessage, settingPath string) (*ExtensionProfileEditSettings, error) {
-	raw, exists, err := extensionProfileSection(setting, settingPath, "profile_edit")
-	if err != nil || !exists {
-		return nil, err
-	}
-	if _, err := checkExtensionSectionKeys(raw, "tools.extension.profile_edit", settingPath, extensionProfileEditKeys); err != nil {
-		return nil, err
-	}
-	return &ExtensionProfileEditSettings{}, nil
 }
 
 // normalizeExtensionProfileListSettings reads tools.extension.profile_list. It is nil when the key is

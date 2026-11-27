@@ -10,12 +10,12 @@ import (
 )
 
 // splitProfileRefusal is the refusal of "profile" in a tool list that grants.
-const splitProfileRefusal = `"profile" was split into profile_info, profile_action and profile_edit; name the ones you mean`
+const splitProfileRefusal = `"profile" was split into profile_info and profile_action; name the ones you mean`
 
 // tools.native.profile is refused with where each of its settings went, alone and next to another
 // tool; the name is no native tool any more.
 func TestNativeProfileKeyIsRefusedWithWhereItsSettingsWent(t *testing.T) {
-	want := "tools.native.profile was split into tools.extension.profile_info (only response_max_bytes remains; its listing keys and allow_children are gone), tools.extension.profile_action and tools.extension.profile_edit; move the settings there (declare them in a payload toolset that tools.native.load_tool.toolset names to load them on demand)"
+	want := "tools.native.profile was split into tools.extension.profile_info (only response_max_bytes remains; its listing keys and allow_children are gone) and tools.extension.profile_action; move the settings there (declare them in a payload toolset that tools.native.load_tool.toolset names to load them on demand)"
 	for _, native := range []map[string]any{
 		{"profile": map[string]any{}},
 		{"exec": map[string]any{}, "profile": map[string]any{"max_entries": 5}},
@@ -30,10 +30,11 @@ func TestNativeProfileKeyIsRefusedWithWhereItsSettingsWent(t *testing.T) {
 	}
 }
 
-// SplitToolNames is the one source of the split: profile stands for the three extension tools, each
-// of them an extension tool name; every other name stands for nothing, and the list is a copy.
-func TestSplitToolNamesNamesTheThreeProfileTools(t *testing.T) {
-	want := []string{"profile_info", "profile_action", "profile_edit"}
+// SplitToolNames is the one source of the split: profile stands for the two extension tools, each
+// of them an extension tool name (the retired profile_edit is not one); every other name stands for
+// nothing, and the list is a copy.
+func TestSplitToolNamesNamesTheTwoProfileTools(t *testing.T) {
+	want := []string{"profile_info", "profile_action"}
 	got := SplitToolNames("profile")
 	if !slices.Equal(got, want) {
 		t.Fatalf("SplitToolNames(profile) = %v, want %v", got, want)
@@ -47,14 +48,14 @@ func TestSplitToolNamesNamesTheThreeProfileTools(t *testing.T) {
 	if SplitToolNames("profile")[0] != "profile_info" {
 		t.Fatal("SplitToolNames returned the map's own list")
 	}
-	for _, name := range []string{"profile_info", "profile_message", "exec", "transcripts", ""} {
+	for _, name := range []string{"profile_info", "profile_message", "exec", "transcripts", "profile_edit", ""} {
 		if names := SplitToolNames(name); names != nil {
 			t.Errorf("SplitToolNames(%q) = %v, want nil", name, names)
 		}
 	}
 }
 
-// A deny list keeps "profile" as written: it denies the three tools it was split into. A profile's
+// A deny list keeps "profile" as written: it denies the two tools it stands for. A profile's
 // tools.deny and an agent's deny take it.
 func TestDenyListsKeepTheSplitProfileName(t *testing.T) {
 	settings, err := normalizeProfileTools(json.RawMessage(`{"deny":["exec","profile"]}`), "paths.profiles.dev")
@@ -124,7 +125,7 @@ func TestListsThatGrantRefuseTheSplitProfileName(t *testing.T) {
 	}
 }
 
-// The three new names pass every list, and a hook may match one of them.
+// The two new names pass every list, and a hook may match one of them.
 func TestTheSplitToolNamesPassEveryList(t *testing.T) {
 	for _, name := range SplitToolNames("profile") {
 		if err := CheckToolEntry(name); err != nil {

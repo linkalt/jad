@@ -19,7 +19,7 @@ func TestCatalogRegistryUniqueAndPartitioned(t *testing.T) {
 	}
 	wantLateNames := []string{
 		"profile_message", "subagent", "load_tool", "profile_transcript",
-		"profile_info", "profile_action", "profile_edit", "profile_list",
+		"profile_info", "profile_action", "profile_list",
 	}
 
 	type toolKey struct {

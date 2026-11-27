@@ -53,11 +53,11 @@ func agentCompositionFixture(t *testing.T) Location {
 func TestAgentToolsetConfigDiffersFromTheCallersOnlyInToolsSelectionAndIdentity(t *testing.T) {
 	location := agentCompositionFixture(t)
 	tools := []string{"NativeExec", "ExtensionReadImage", "NativeAsync", "ExtensionSkill", "MCPServers", "Hooks", "NativeSubagent", "AgentToolsets", "ToolsetFiles"}
-	// The workspace layout sets the profile's private folders, its self-edit policy, the sandbox rules
+	// The workspace layout sets the profile's private folders, its protected profile folders, the sandbox rules
 	// that hide the other profiles' folders, the layout marker and the catalog folders (remotes,
 	// cache profiles) after the composition too.
 	identity := []string{"Profile", "DefaultProfile", "Profiles", "ProfileNames", "ProfilePath", "RemotesDir", "CacheDir", "SettingSources",
-		"ProfileDataDir", "ProfileOwnDir", "ProfileSelfEdit", "SelfEditPaths", "Sandbox"}
+		"ProfileDataDir", "ProfileOwnDir", "SelfEditPaths", "Sandbox"}
 	for requested, selection := range map[string][]string{
 		"":                  {"ModelPath", "ModelPaths"},
 		"openai/cheap@high": {"ModelPath", "ModelPaths", "ReasoningEffort"},

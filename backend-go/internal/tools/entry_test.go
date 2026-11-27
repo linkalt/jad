@@ -94,21 +94,22 @@ func TestLazyEntryMatchesNeverNamesANativeTool(t *testing.T) {
 	}
 }
 
-// "profile", the name of the native tool that was split, covers the three extension tools it was
-// split into (sessionfs.SplitToolNames) and nothing else: no other extension tool, no native or MCP
-// tool, and each new name covers only itself. The loader keeps "profile" only in deny lists, so
-// ProfileShows and WithoutDenied hide all three with it and keep every other tool.
-func TestTheSplitProfileNameCoversTheThreeProfileTools(t *testing.T) {
+// "profile", the name of the native tool that was split, covers the two extension tools it now
+// stands for (sessionfs.SplitToolNames) and nothing else: no other extension tool (not the retired
+// profile_edit either), no native or MCP tool, and each new name covers only itself. The loader
+// keeps "profile" only in deny lists, so ProfileShows and WithoutDenied hide both with it and keep
+// every other tool.
+func TestTheSplitProfileNameCoversTheTwoProfileTools(t *testing.T) {
 	split := []Definition{
 		{ID: "extension.profile_info", Source: "extension", Name: "profile_info"},
 		{ID: "extension.profile_action", Source: "extension", Name: "profile_action"},
-		{ID: "extension.profile_edit", Source: "extension", Name: "profile_edit"},
 	}
 	others := []Definition{
 		{ID: "extension.profile_list", Source: "extension", Name: "profile_list"},
 		{ID: "native.profile_message", Source: "native", Name: "profile_message"},
 		{ID: "native.profile_info", Source: "native", Name: "profile_info"},
 		{ID: "mcp:docs:profile_info", Source: "mcp", Name: "profile_info"},
+		{ID: "extension.profile_edit", Source: "extension", Name: "profile_edit"},
 	}
 	for _, definition := range split {
 		if !EntryMatches("profile", definition) {

@@ -13,6 +13,10 @@ const retiredTranscriptHint = "replaced by tools.extension.profile_transcript (s
 // retiredTranscriptsHint says what replaced the transcripts tool (T-096).
 const retiredTranscriptsHint = "replaced by tools.extension.profile_list"
 
+// retiredProfileEditHint says what to do instead of the profile_edit tool, which has no
+// replacement (T-099).
+const retiredProfileEditHint = "edit profile files outside the agent instead"
+
 var (
 	toolNodeNames   = []string{"native", "extension", "mcp"}
 	nativeToolNames = []string{
@@ -37,8 +41,13 @@ var (
 		"memory":      "memory was renamed to records; move the settings to tools.extension.records and use the name records in tool lists",
 	}
 	// removedExtensionTools are the tools.extension tools that were retired, each with what
-	// replaced it. Their keys, list entries and own-toolset names are refused by name.
-	removedExtensionTools = map[string]string{"transcript": retiredTranscriptHint, "transcripts": retiredTranscriptsHint}
+	// replaced it or what to do instead. Their keys, list entries and own-toolset names are refused
+	// by name.
+	removedExtensionTools = map[string]string{
+		"transcript":   retiredTranscriptHint,
+		"transcripts":  retiredTranscriptsHint,
+		"profile_edit": retiredProfileEditHint,
+	}
 	// movedNativeTools are the tools that moved from tools.native to another section, each with
 	// its new section. Only their tools.native keys are refused: the names stay valid in tool lists,
 	// where they now mean the moved tool.
@@ -58,14 +67,14 @@ var (
 	// (tools.EntryMatches); every other tool list refuses it (splitToolEntryError).
 	splitNativeTools = map[string]splitNativeTool{
 		"profile": {
-			names:     []string{"profile_info", "profile_action", "profile_edit"},
-			placement: "tools.extension.profile_info (only response_max_bytes remains; its listing keys and allow_children are gone), tools.extension.profile_action and tools.extension.profile_edit",
+			names:     []string{"profile_info", "profile_action"},
+			placement: "tools.extension.profile_info (only response_max_bytes remains; its listing keys and allow_children are gone) and tools.extension.profile_action",
 		},
 	}
 	// extensionToolNames are the tools under tools.extension: tools that call a provider API, the
 	// LSP, transcript and profile tools, and read_image, code_context, skill, task, records,
 	// request_draft and turn_summary (moved from tools.native by T-091). Every one can be lazy through a toolset named by tools.native.load_tool.toolset.
-	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "profile_transcript", "profile_list", "profile_info", "profile_action", "profile_edit", "read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}
+	extensionToolNames = []string{"lsp", "decide_systemone", "web_search", "profile_transcript", "profile_list", "profile_info", "profile_action", "read_image", "code_context", "skill", "task", "records", "request_draft", "turn_summary"}
 )
 
 // splitNativeTool is one entry of splitNativeTools.
@@ -75,7 +84,7 @@ type splitNativeTool struct {
 }
 
 // SplitToolNames returns the extension tools a split native tool name stands for ("profile":
-// profile_info, profile_action, profile_edit), or nil for any other name. It is the one source of
+// profile_info and profile_action), or nil for any other name. It is the one source of
 // the split: a deny entry naming the old tool covers every tool it returns.
 func SplitToolNames(name string) []string {
 	split, found := splitNativeTools[name]
@@ -94,6 +103,16 @@ func splitToolEntryError(name string) error {
 	}
 	last := len(split.names) - 1
 	return fmt.Errorf("%q was split into %s and %s; name the ones you mean", name, strings.Join(split.names[:last], ", "), split.names[last])
+}
+
+// removedToolHint returns the advice for a retired tool's name in a tool list, which may name a
+// native or an extension tool, and whether the name was retired.
+func removedToolHint(name string) (string, bool) {
+	if hint, removed := removedNativeTools[name]; removed {
+		return hint, true
+	}
+	hint, removed := removedExtensionTools[name]
+	return hint, removed
 }
 
 // removedToolKeyHint ends a removed tool's advice for a settings key that names it.

@@ -79,7 +79,7 @@ func TestProfileAllowOfTheSplitProfileNameFailsTheLoad(t *testing.T) {
 		"__session": profileSession(map[string]any{"allow": []string{"subagent", "profile"}}),
 	})
 	status, body := f.sessionTools(t)
-	if want := `"profile" was split into profile_info, profile_action and profile_edit; name the ones you mean`; status == http.StatusOK || !strings.Contains(errorText([]byte(body)), want) {
+	if want := `"profile" was split into profile_info and profile_action; name the ones you mean`; status == http.StatusOK || !strings.Contains(errorText([]byte(body)), want) {
 		t.Fatalf("tools route: status %d, body %s; want the split refusal", status, body)
 	}
 }

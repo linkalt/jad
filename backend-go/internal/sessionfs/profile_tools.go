@@ -150,7 +150,7 @@ func checkProfileToolEntry(entry string) error {
 		return fmt.Errorf("%q must not contain whitespace", entry)
 	}
 	if !strings.HasPrefix(entry, ProfileToolMCPPrefix) {
-		if hint, removed := removedNativeTools[entry]; removed {
+		if hint, removed := removedToolHint(entry); removed {
 			return fmt.Errorf("%q was removed; %s", entry, removedToolListHint(hint))
 		}
 		if err := splitToolEntryError(entry); err != nil {

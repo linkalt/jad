@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,34 @@ func TestWorkspaceSchemasAgreeWithTheLoader(t *testing.T) {
 		if schemaAccepts(t, workspace, refused) {
 			t.Errorf("workspace.json %s is accepted", refused)
 		}
+	}
+	// profile_self_edit went with profile_edit: neither schema takes it, whatever its value.
+	for _, level := range []string{`"off"`, `"on"`, `"full"`} {
+		if refused := `{"profile_self_edit":` + level + `}`; schemaAccepts(t, global, refused) || schemaAccepts(t, workspace, refused) {
+			t.Errorf("profile_self_edit %s is accepted by a schema", level)
+		}
+	}
+}
+
+// profile_self_edit was retired with profile_edit (T-099): global.json and workspace.json that
+// still set it are refused by name whatever the value, before any other unknown key.
+func TestRetiredProfileSelfEditKeyIsRefused(t *testing.T) {
+	const want = "profile_self_edit was removed with profile_edit; delete the key"
+	for _, value := range []string{`"off"`, `"on"`, `"full"`, `true`} {
+		f := newWSFixture(t)
+		a := f.workspace(t, "a", `{"schema_version":2,"profile_self_edit":`+value+`,"zz_unknown":1}`)
+		_, err := f.load(a)
+		if err == nil || !strings.Contains(err.Error(), filepath.Join(a, ".jad", "workspace.json")) || !strings.Contains(err.Error(), want) {
+			t.Errorf("workspace.json profile_self_edit %s: %v, want %q", value, err, want)
+		}
+		f.workspace(t, "a", `{"schema_version":2}`)
+		f.globalJSON(t, `{"schema_version":2,"profile_self_edit":`+value+`,"zz_unknown":1}`)
+		_, err = f.load(a)
+		if err == nil || !strings.Contains(err.Error(), filepath.Join(f.global, "global.json")) || !strings.Contains(err.Error(), want) {
+			t.Errorf("global.json profile_self_edit %s: %v, want %q", value, err, want)
+		}
+	}
+	if slices.Contains(globalSettingKeys, retiredProfileSelfEditKey) || slices.Contains(workspaceSettingKeys, retiredProfileSelfEditKey) {
+		t.Error("profile_self_edit is still a key the loader reads")
 	}
 }

@@ -48,7 +48,7 @@
     },
     "set": {
       "type": "object",
-      "description": "Per native and extension tool of the base (not one it omits), the tuning keys this toolset changes, merged into the base's settings of that tool key by key; the tool's own rules judge the result, its ranges included. Every key not listed is refused, at every profile_self_edit level, also under full; a tool the base does not have cannot be set.",
+      "description": "Per native and extension tool of the base (not one it omits), the tuning keys this toolset changes, merged into the base's settings of that tool key by key; the tool's own rules judge the result, its ranges included. Every key not listed is refused; a tool the base does not have cannot be set.",
       "properties": {
         "native": {
           "type": "object",
@@ -1000,12 +1000,6 @@
             "profile_action": {
               "type": "object",
               "description": "Tuning keys merged into the base's extension.profile_action; every other key is refused (it has no tuning keys).",
-              "properties": {},
-              "additionalProperties": false
-            },
-            "profile_edit": {
-              "type": "object",
-              "description": "Tuning keys merged into the base's extension.profile_edit; it has no keys, so every key is refused.",
               "properties": {},
               "additionalProperties": false
             }

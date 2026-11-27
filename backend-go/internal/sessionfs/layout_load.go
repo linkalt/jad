@@ -120,7 +120,6 @@ func loadLayoutSessionSettings(location Location, layout Layout, requestedProfil
 	config.ToolsetFiles = profileToolsets
 	stampInlineAgentFiles(&config, nativeFiles)
 	config.ProfileOwnDir, config.ProfileDataDir = layout.ProfileOwnDir(entry.ID()), layout.ProfileDataDir(entry.ID())
-	config.ProfileSelfEdit = effectiveSelfEdit(layout.ProfileSelfEdit, "")
 	config.SelfEditPaths = layout.selfEditPaths()
 	if settings := config.NativeSubagent; settings != nil {
 		settings.Caller = MessageCaller{Workspace: location.Root.ID, Session: location.SessionID, Profile: entry.ID()}

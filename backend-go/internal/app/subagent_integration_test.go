@@ -556,12 +556,12 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	if withSearch {
 		definitions = append(definitions, filepath.Join(filepath.Dir(sampleTool("skill.json")), "..", "extension", "web_search.json"))
 	}
-	// __profile_tools enables the two extension profile tools (profile_info, profile_action) with
-	// their definitions.
+	// __profile_tools enables the extension profile tools the split name stands for
+	// (profile_info, profile_action) with their definitions.
 	_, withProfileTools := agentSetting["__profile_tools"]
 	delete(agentSetting, "__profile_tools")
 	if withProfileTools {
-		for _, name := range []string{"profile_info", "profile_action"} {
+		for _, name := range sessionfs.SplitToolNames("profile") {
 			definitions = append(definitions, filepath.Join(filepath.Dir(sampleTool("skill.json")), "..", "extension", name+".json"))
 		}
 	}
@@ -696,7 +696,7 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 		if spec.Extension == nil {
 			spec.Extension = map[string]any{}
 		}
-		for _, name := range []string{"profile_info", "profile_action"} {
+		for _, name := range sessionfs.SplitToolNames("profile") {
 			spec.Extension[name] = map[string]any{}
 		}
 	}

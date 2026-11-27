@@ -37,7 +37,7 @@ var (
 )
 
 // The reasons a key of an own toolset's tool settings is refused by name. 3c.3 refuses each of
-// them at every profile_self_edit level, also under full, and in files written by hand.
+// them, also in files written by hand.
 const (
 	refusedToolReach          = "it changes what the tool can reach (other sessions, profiles, remotes, agents, tools, domains or types)"
 	refusedToolPath           = "it names a file or folder the tool reads or writes"
@@ -130,7 +130,6 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"profile_info": ownToolRule([]string{"response_max_bytes"},
 			refuseKeys(refusedProfileInfoRetired, extensionProfileInfoRetiredKeys...)),
 		"profile_action":     ownToolRule(nil),
-		"profile_edit":       ownToolRule(nil),
 		"profile_list":       ownToolRule(nil),
 		"profile_transcript": profileTranscriptOwnRule(),
 		"code_context": ownToolRule([]string{"max_description_chars", "max_range_lines", "max_file_bytes", "max_output_bytes", "max_list_bytes", "default_priority", "max_batch_items", "relocate"},

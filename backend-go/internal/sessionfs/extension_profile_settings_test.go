@@ -23,10 +23,6 @@ func TestExtensionProfileSettingsDefaults(t *testing.T) {
 	if err != nil || action == nil {
 		t.Errorf("profile_action = %+v, %v", action, err)
 	}
-	edit, err := normalizeExtensionProfileEditSettings(extensionTranscriptSection("profile_edit", `{}`), "s.json")
-	if err != nil || edit == nil {
-		t.Errorf("profile_edit = %+v, %v", edit, err)
-	}
 }
 
 func TestExtensionProfileInfoSettingsBounds(t *testing.T) {
@@ -78,22 +74,6 @@ func TestExtensionProfileSettingsRefuseUnknownKeysNamingTheSection(t *testing.T)
 	}
 }
 
-// profile_edit takes no keys in P1: {} enables it and every key, agent_paths included, is refused.
-func TestExtensionProfileEditTakesNoKeys(t *testing.T) {
-	for _, key := range []string{"agent_paths", "set", "max_entries", "nope"} {
-		_, err := normalizeExtensionProfileEditSettings(extensionTranscriptSection("profile_edit", `{"`+key+`":[]}`), "s.json")
-		if err == nil || !strings.Contains(err.Error(), "tools.extension.profile_edit."+key+" is not supported") {
-			t.Errorf("profile_edit %s: %v", key, err)
-		}
-	}
-	if _, err := normalizeExtensionProfileEditSettings(extensionTranscriptSection("profile_edit", `null`), "s.json"); err == nil {
-		t.Error("profile_edit: null accepted")
-	}
-	if _, err := normalizeExtensionProfileEditSettings(extensionTranscriptSection("profile_edit", `[]`), "s.json"); err == nil {
-		t.Error("profile_edit: an array accepted")
-	}
-}
-
 // An absent section is nil (the tool is off), whatever else the tools holds.
 func TestExtensionProfileSettingsAreNilWhenAbsent(t *testing.T) {
 	for name, setting := range map[string]map[string]json.RawMessage{
@@ -109,10 +89,6 @@ func TestExtensionProfileSettingsAreNilWhenAbsent(t *testing.T) {
 		action, err := normalizeExtensionProfileActionSettings(setting, "s.json", NativePathPolicy{})
 		if err != nil || action != nil {
 			t.Errorf("%s: profile_action = %+v, %v", name, action, err)
-		}
-		edit, err := normalizeExtensionProfileEditSettings(setting, "s.json")
-		if err != nil || edit != nil {
-			t.Errorf("%s: profile_edit = %+v, %v", name, edit, err)
 		}
 	}
 }
@@ -135,20 +111,19 @@ func TestExtensionProfileLoadsThroughTheSession(t *testing.T) {
 		"extension": map[string]any{
 			"profile_info":   map[string]any{"response_max_bytes": 4096},
 			"profile_action": map[string]any{},
-			"profile_edit":   map[string]any{},
 		},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if config.ExtensionProfileInfo == nil || config.ExtensionProfileInfo.ResponseMaxBytes != 4096 ||
-		config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
-		t.Fatalf("extension = %+v / %+v / %+v", config.ExtensionProfileInfo, config.ExtensionProfileAction, config.ExtensionProfileEdit)
+		config.ExtensionProfileAction == nil {
+		t.Fatalf("extension = %+v / %+v", config.ExtensionProfileInfo, config.ExtensionProfileAction)
 	}
-	// The three sections are independent: one alone leaves the other two off.
-	config, err = loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_edit": map[string]any{}}}})
-	if err != nil || config.ExtensionProfileEdit == nil || config.ExtensionProfileInfo != nil || config.ExtensionProfileAction != nil {
-		t.Errorf("profile_edit alone: %+v, %v", config, err)
+	// The sections are independent: one alone leaves the other off.
+	config, err = loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_action": map[string]any{}}}})
+	if err != nil || config.ExtensionProfileAction == nil || config.ExtensionProfileInfo != nil {
+		t.Errorf("profile_action alone: %+v, %v", config, err)
 	}
 }
 
@@ -156,7 +131,6 @@ func TestExtensionProfileSettingsFailTheLoadWithTheSection(t *testing.T) {
 	for tool, body := range map[string]map[string]any{
 		"profile_info":   {"max_entries": 0},
 		"profile_action": {"allow_children": true},
-		"profile_edit":   {"agent_paths": []string{"x"}},
 	} {
 		_, err := loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{tool: body}}})
 		if err == nil || !strings.Contains(err.Error(), "tools.extension."+tool) {
@@ -165,9 +139,9 @@ func TestExtensionProfileSettingsFailTheLoadWithTheSection(t *testing.T) {
 	}
 }
 
-// The three names are extension tools only (lazy through a load_tool payload, pinned below), never native.
+// The two names are extension tools only (lazy through a load_tool payload, pinned below), never native.
 func TestExtensionProfileNamesAreExtensionOnly(t *testing.T) {
-	for _, entry := range []string{"profile_info", "profile_action", "profile_edit"} {
+	for _, entry := range []string{"profile_info", "profile_action"} {
 		if !slices.Contains(ExtensionToolNames(), entry) || slices.Contains(NativeToolNames(), entry) {
 			t.Errorf("%s is not extension-only", entry)
 		}
@@ -179,7 +153,7 @@ func TestExtensionProfileReadersGetTheFixedHiddenPaths(t *testing.T) {
 	a := f.workspace(t, "a", `{}`)
 	b := f.workspace(t, "b", `{}`)
 	f.globalJSON(t, `{"workspaces":[{"id":"a","path":"`+a+`"},{"id":"b","path":"`+b+`"}]}`)
-	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"extension":{"profile_info":{},"profile_action":{},"profile_edit":{}}}`)
+	wsPut(t, filepath.Join(f.global, "tools", "dev", "read.json"), `{"extension":{"profile_info":{},"profile_action":{}}}`)
 	wsPut(t, filepath.Join(a, ".jad", "profiles", "dev", "reader.json"), `{"models":["openai/default"],"toolset":["dev/read"]}`)
 	session, err := wsSession(t, wsMustLoad(t, f, a), "a:s1", "dev/reader")
 	if err != nil {
@@ -192,18 +166,15 @@ func TestExtensionProfileReadersGetTheFixedHiddenPaths(t *testing.T) {
 			t.Errorf("%s hidden = %q except %q, want %q except %q", name, policy.Hidden, policy.HiddenExcept, want, shown)
 		}
 	}
-	if session.ExtensionProfileEdit == nil {
-		t.Error("profile_edit not loaded")
-	}
 }
 
 // An own toolset can tune profile_info's response budget, and can not change what
-// the three tools reach. The own-toolset schema (profiles/profile-toolset.schema.json) and the
+// the two tools reach. The own-toolset schema (profiles/profile-toolset.schema.json) and the
 // own loader take and refuse the same documents.
 func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 	o := newOwnToolsetFixture(t, leanCoder)
 	schema := compileSchema(t, "profiles/profile-toolset.schema.json")
-	wsPut(t, o.base, `{"schema_version":1,"extension":{"profile_info":{"response_max_bytes":4096},"profile_action":{},"profile_edit":{}}}`)
+	wsPut(t, o.base, `{"schema_version":1,"extension":{"profile_info":{"response_max_bytes":4096},"profile_action":{}}}`)
 	for _, tc := range []struct{ name, set, want string }{
 		{"info empty", `{"extension":{"profile_info":{}}}`, ""},
 		{"info response_max_bytes", `{"extension":{"profile_info":{"response_max_bytes":2048}}}`, ""},
@@ -213,7 +184,7 @@ func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 		{"info scan_max_entries", `{"extension":{"profile_info":{"scan_max_entries":99}}}`, "set.extension.profile_info.scan_max_entries cannot be changed by a profile's own toolset: it was removed from profile_info"},
 		{"info unknown", `{"extension":{"profile_info":{"later":1}}}`, "set.extension.profile_info.later is not one"},
 		{"action unknown", `{"extension":{"profile_action":{"later":1}}}`, "set.extension.profile_action.later is not one"},
-		{"edit agent_paths", `{"extension":{"profile_edit":{"agent_paths":["x"]}}}`, "set.extension.profile_edit.agent_paths is not one"},
+		{"edit retired", `{"extension":{"profile_edit":{}}}`, "set.extension.profile_edit was removed; " + retiredProfileEditHint},
 	} {
 		raw := `{"schema_version":1,"based_on":"global:coding/full","set":` + tc.set + `}`
 		wsPut(t, o.own, raw)
@@ -227,7 +198,7 @@ func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 			if tc.name == "info response_max_bytes" {
 				want = 2048
 			}
-			if err != nil || config.ExtensionProfileInfo == nil || int64(config.ExtensionProfileInfo.ResponseMaxBytes) != want || config.ExtensionProfileAction == nil || config.ExtensionProfileEdit == nil {
+			if err != nil || config.ExtensionProfileInfo == nil || int64(config.ExtensionProfileInfo.ResponseMaxBytes) != want || config.ExtensionProfileAction == nil {
 				t.Errorf("%s: composed = %+v, %v, want response_max_bytes %d", tc.name, config.ExtensionProfileInfo, err, want)
 			}
 			continue
@@ -264,9 +235,7 @@ func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
 		{"action unknown", "profile_action", `{"nope":1}`, false},
 		{"action has no allow_children", "profile_action", `{"allow_children":true}`, false},
 		{"action has no max_entries", "profile_action", `{"max_entries":5}`, false},
-		{"edit no keys", "profile_edit", `{}`, true},
-		{"edit agent_paths", "profile_edit", `{"agent_paths":["x"]}`, false},
-		{"edit unknown", "profile_edit", `{"nope":1}`, false},
+		{"edit retired", "profile_edit", `{}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var config map[string]any
@@ -286,8 +255,8 @@ func TestExtensionProfileSchemasAgreeWithTheLoader(t *testing.T) {
 			}
 		})
 	}
-	// A load_tool payload and plan mode's allow list take the three names.
-	for _, entry := range []string{"profile_info", "profile_action", "profile_edit"} {
+	// A load_tool payload and plan mode's allow list take the two names.
+	for _, entry := range []string{"profile_info", "profile_action"} {
 		if config, err := loadLazyPayload(t, nil, entry); err != nil || !slices.Equal(config.LazyTools(), []string{entry}) {
 			t.Errorf("load_tool payload %q: lazy = %v, err = %v", entry, config.LazyTools(), err)
 		}
@@ -413,5 +382,41 @@ func TestProfileListOwnToolsetAndSchemasAgreeWithTheLoader(t *testing.T) {
 		if got := schemaAccepts(t, setting, `{"plan_mode":{"allow_tools":["`+entry+`"]}}`); got != want {
 			t.Errorf("setting.schema.json plan allow %q accepts = %v, want %v", entry, got, want)
 		}
+	}
+}
+
+// The retired profile_edit tool (T-099) is refused by name in every config layer that can name a
+// tool, with what to do instead; it is no tool name any more.
+func TestRetiredProfileEditToolIsRefusedEverywhere(t *testing.T) {
+	mustRefuse := func(where string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "profile_edit") || !strings.Contains(err.Error(), "was removed") || !strings.Contains(err.Error(), retiredProfileEditHint) {
+			t.Errorf("%s: %v, want a removal saying %q", where, err, retiredProfileEditHint)
+		}
+	}
+	_, err := loadSetting(t, map[string]any{"tools": map[string]any{"native": map[string]any{}, "extension": map[string]any{"profile_edit": map[string]any{}}}})
+	mustRefuse("tools.extension.profile_edit", err)
+	_, err = loadToolsetSession(t, profileSpec([]string{"a/one"}), map[string]string{"a/one": `{"extension":{"profile_edit":{}}}`})
+	mustRefuse("toolset extension.profile_edit", err)
+	for name, body := range map[string]string{
+		"omit.extension": `{"based_on":"global:coding/full","omit":{"extension":["profile_edit"]}}`,
+		"set.extension":  `{"based_on":"global:coding/full","set":{"extension":{"profile_edit":{}}}}`,
+	} {
+		_, err = parseOwnToolset("own.json", []byte(body))
+		mustRefuse("own toolset "+name, err)
+	}
+	for name, list := range map[string]toolEntryList{"allow": toolEntryAllow, "deny": toolEntryDeny} {
+		_, err = normalizeToolEntries(json.RawMessage(`["profile_edit"]`), "tools."+name, list)
+		mustRefuse("tools list "+name, err)
+	}
+	mustRefuse("CheckToolEntry", CheckToolEntry("profile_edit"))
+	_, err = loadSetting(t, map[string]any{"plan_mode": map[string]any{"allow_tools": []any{"profile_edit"}}})
+	mustRefuse("plan_mode.allow_tools", err)
+	_, err = normalizeNativeSubagentSettings(subagentSettingsFor(`{"agents":{"a":{"tools":["profile_edit"]}}}`), "/s/setting.json", "/w", "")
+	mustRefuse("subagent tools list", err)
+	_, err = normalizeToolSmithForTest(t, `{"tool_smith":{"tools":["profile_edit"]}}`)
+	mustRefuse("tool_smith tools list", err)
+	if slices.Contains(ExtensionToolNames(), "profile_edit") || slices.Contains(NativeToolNames(), "profile_edit") {
+		t.Error("profile_edit is still a tool name")
 	}
 }

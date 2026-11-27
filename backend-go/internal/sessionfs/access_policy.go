@@ -21,7 +21,7 @@ import (
 //	open      everyone, an authenticated remote caller included
 //
 // The nearest level wins: profile file, session file, workspace.json, global.json, then the
-// default. A profile cannot change it itself (checkSelfEditPolicy).
+// default. A profile cannot change it itself.
 const (
 	AccessNone      = "none"
 	AccessSession   = "session"

@@ -192,12 +192,9 @@ type SessionConfig struct {
 	// data folder (Layout.ProfileOwnDir, ProfileDataDir).
 	ProfileOwnDir  string
 	ProfileDataDir string
-	// ProfileSelfEdit is the profile_self_edit level of the workspace (off, on, full).
-	ProfileSelfEdit string
-	// SelfEditPaths are the folders profile self-edit writes, which change only through the
-	// profile tool (its lock, history and revert): the profile-own folder of every known
-	// workspace and this workspace's profile catalog (each profile file is edited by its own
-	// profile). Checkpoints leave them out and a restore never writes them (3b.2).
+	// SelfEditPaths are the protected profile folders: the profile-own folder of every known
+	// workspace and this workspace's profile catalog. Checkpoints leave them out and a restore
+	// never writes them (3b.2).
 	SelfEditPaths []string
 	// SettingSources are the setting layers of a catalog-layout session and the settings they
 	// composed to, for profile_info's config section; nil otherwise.
@@ -254,12 +251,10 @@ type SessionConfig struct {
 	// ExtensionProfileList is tools.extension.profile_list: the profiles of a session with their
 	// status, which can be lazy through load_tool.
 	ExtensionProfileList *ExtensionProfileListSettings
-	// ExtensionProfileInfo, ExtensionProfileAction and ExtensionProfileEdit are
-	// tools.extension.profile_info, profile_action and profile_edit: the profile tools, which can
-	// be lazy through load_tool.
+	// ExtensionProfileInfo and ExtensionProfileAction are tools.extension.profile_info and
+	// profile_action: the profile tools, which can be lazy through load_tool.
 	ExtensionProfileInfo   *ExtensionProfileInfoSettings
 	ExtensionProfileAction *ExtensionProfileActionSettings
-	ExtensionProfileEdit   *ExtensionProfileEditSettings
 	// RemotesDir is the remotes folder of the catalog layout (<name>.json entries of other
 	// JAD servers); empty outside the layout.
 	RemotesDir string

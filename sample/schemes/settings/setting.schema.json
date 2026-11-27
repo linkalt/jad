@@ -659,7 +659,7 @@
     },
     "checkpoint": {
       "type": "object",
-      "description": "Run checkpoints: before a run changes the workspace the harness snapshots it in a private git directory under the session staging path, and again when the run ends, so a run can be undone through the checkpoints API. Off by default; while disabled nothing is snapshotted and behaviour is unchanged. Covers files in the workspace (cwd) that are not git-ignored; it does not cover files outside cwd, ignored files, git history, or anything a background process changes later; in the workspace layout it does not cover what profile self-edit owns (every workspace's .jad/profile-own and the workspace's .jad/profiles): those are never snapshotted or restored, even from an older checkpoint, and a self-edit is undone with the profile tool's revert. A snapshot that fails or is skipped never blocks a tool call.",
+      "description": "Run checkpoints: before a run changes the workspace the harness snapshots it in a private git directory under the session staging path, and again when the run ends, so a run can be undone through the checkpoints API. Off by default; while disabled nothing is snapshotted and behaviour is unchanged. Covers files in the workspace (cwd) that are not git-ignored; it does not cover files outside cwd, ignored files, git history, or anything a background process changes later; in the workspace layout it does not cover the protected profile folders (every workspace's .jad/profile-own and the workspace's .jad/profiles): those are never snapshotted or restored, even from an older checkpoint. A snapshot that fails or is skipped never blocks a tool call.",
       "properties": {
         "enabled": {"type": "boolean", "default": false, "description": "Master switch."},
         "git_binary": {"type": "string", "minLength": 1, "default": "git", "description": "git executable: a PATH name or an absolute path."},
@@ -685,7 +685,7 @@
           "type": "array",
           "default": [],
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"},
+          "items": {"type": "string", "pattern": "^(lsp|read_image|exec|async|task|code_context|records|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"},
           "description": "Tools kept in plan mode although they can change something, as tools.allow entries: a native tool name, mcp:<server>:<tool> or mcp:<server>:*. tools.allow and tools.deny still apply to them."
         }
       },
@@ -1557,7 +1557,7 @@
         },
         "extension": {
           "type": "object",
-          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, read_image, code_context, skill, task, records, request_draft, turn_summary, profile_transcript, profile_list, profile_info, profile_action and profile_edit tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
+          "description": "Settings of the extension tools, which call a provider API (decide_systemone and web_search now; fetch API, image API and sound API later), and of the lsp, read_image, code_context, skill, task, records, request_draft, turn_summary, profile_transcript, profile_list, profile_info and profile_action tools, which can be lazy. A tool listed here is enabled; a tool not listed is not. Each needs its definition file under extension/ in tool_definition_paths.",
           "properties": {
             "lsp": {
               "type": "object",
@@ -2108,12 +2108,6 @@
             "profile_action": {
               "type": "object",
               "description": "Go backend only. Compacts or resets the conversation of another local profile: compact and reset go through the same maintenance the HTTP routes use; reset is refused while a run of the target is active, and compact waits for it to end. A sub-agent may not use it, a profile may not act on itself from inside its own run, and plan mode refuses it. It can be lazy: declare profile_action in a payload toolset that tools.native.load_tool.toolset names and the model sees one summary line and loads the tool through load_tool. The target's transcript must pass session_files.paths. Never sent to a remote. Off unless this key is present. Needs extension.profile_action in tool_definition_paths (sample/tools/extension/profile_action.json).",
-              "properties": {},
-              "additionalProperties": false
-            },
-            "profile_edit": {
-              "type": "object",
-              "description": "Go backend only. Edits your own profile for future runs: a shallow set and unset of profile.json keys, its documents, models and toolsets, or a revert to an earlier edit, with a revision check (if_match) and a history entry. Which keys the profile may change is limited by its own self_edit setting, and a sub-agent, plan mode and a run already started refuse it. It takes no keys yet: write {} to turn it on. It can be lazy: declare profile_edit in a payload toolset that tools.native.load_tool.toolset names and the model sees one summary line and loads the tool through load_tool. Off unless this key is present. Needs extension.profile_edit in tool_definition_paths (sample/tools/extension/profile_edit.json).",
               "properties": {},
               "additionalProperties": false
             }

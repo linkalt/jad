@@ -7,13 +7,13 @@
   "properties": {
     "access": {
       "enum": ["none", "session", "workspace", "local", "open"],
-      "description": "Level of reach a target allows, nearest level wins: profile file, session file, workspace.json, global.json, then local. none: only the target itself; session: the other profiles of the same session; workspace: any session of the same workspace; local (the default): any listed workspace of this JAD process; open: everyone, a remote caller (authenticated by remote_api.tokens_file) included. This profile only. A profile cannot change it itself (self-edit refuses it at every profile_self_edit level)."
+      "description": "Level of reach a target allows, nearest level wins: profile file, session file, workspace.json, global.json, then local. none: only the target itself; session: the other profiles of the same session; workspace: any session of the same workspace; local (the default): any listed workspace of this JAD process; open: everyone, a remote caller (authenticated by remote_api.tokens_file) included. This profile only. A profile cannot change it itself."
     },
     "remote_keys": {
       "type": "array",
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
-      "description": "Names of the key files (G/auth/keys/<key>.json, kind remote_key, mode 0600) whose credentials the profile may use for the remote bindings (G/remotes/<binding>.json) the key files name. This profile only; replaces the session's and the workspace's lists. A profile cannot change it itself (self-edit refuses it). Absent inherits from the level above, [] means no keys, a non-empty list replaces the levels above. A key only supplies the bearer token of its binding: whether this server may reach the binding at all is the binding's remote.access (open by default, none closes it), and what the target allows is its own access (a remote caller needs open). A broken key (missing file, wrong permissions, a binding that does not exist, two keys for one binding) fails the runs that use it, naming the key. Workspace layout only; never a key of a toolset."
+      "description": "Names of the key files (G/auth/keys/<key>.json, kind remote_key, mode 0600) whose credentials the profile may use for the remote bindings (G/remotes/<binding>.json) the key files name. This profile only; replaces the session's and the workspace's lists. A profile cannot change it itself. Absent inherits from the level above, [] means no keys, a non-empty list replaces the levels above. A key only supplies the bearer token of its binding: whether this server may reach the binding at all is the binding's remote.access (open by default, none closes it), and what the target allows is its own access (a remote caller needs open). A broken key (missing file, wrong permissions, a binding that does not exist, two keys for one binding) fails the runs that use it, naming the key. Workspace layout only; never a key of a toolset."
     },
     "schema_version": {
       "const": 1
@@ -76,7 +76,7 @@
           "description": "Tools the model sees, as the names of a tool or an mcp:<server>:<tool> entry. tools.deny is checked first and always wins. Otherwise the lazy tools (the extension tools and MCP servers of the toolsets named by tools.native.load_tool.toolset), and load_tool while there is any lazy tool, count as allowed and need not be repeated here; an MCP server counts so only while this list names no tool of that server: otherwise this list decides which of its tools are shown, and the others stay hidden. A tool_smith script can call only the tools this shows.",
           "items": {
             "type": "string",
-            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|profile_edit|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
+            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
           },
           "uniqueItems": true
         },
@@ -85,7 +85,7 @@
           "description": "Tools the model does not see, as the names of a tool or an mcp:<server>:<tool> entry; wins over allow. A tool_smith script cannot call them either.",
           "items": {
             "type": "string",
-            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|profile_edit|profile|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
+            "pattern": "^(read|write|edit|apply_patch|notebook|lsp|grep|glob|read_image|bash|exec|process|async|task|code_context|records|fetch|web_search|request_draft|skill|subagent|decide_systemone|profile_message|tool_smith|profile_transcript|profile_list|profile_info|profile_action|profile|load_tool|turn_summary|mcp:[A-Za-z0-9_-]+:\\S+)$"
           },
           "uniqueItems": true
         }

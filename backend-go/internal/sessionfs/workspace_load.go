@@ -27,8 +27,8 @@ const (
 )
 
 var (
-	globalSettingKeys    = []string{"schema_version", "server", "cli", "workspaces", "catalogs", "defaults", "libraries", profileSelfEditKey, profileMessageKey, accessKey}
-	workspaceSettingKeys = []string{"schema_version", "id", "label", "defaults", "libraries", profileSelfEditKey, profileMessageKey, remoteKeysKey, accessKey}
+	globalSettingKeys    = []string{"schema_version", "server", "cli", "workspaces", "catalogs", "defaults", "libraries", profileMessageKey, accessKey}
+	workspaceSettingKeys = []string{"schema_version", "id", "label", "defaults", "libraries", profileMessageKey, remoteKeysKey, accessKey}
 	workspaceEntryKeys   = []string{"id", "label", "path"}
 	// globalCatalogKeys are the catalogs global.json may move; profiles and state belong to
 	// each workspace and have fixed folders there.
@@ -195,9 +195,6 @@ func loadWorkspaces(cwd, configuredGlobal string, env map[string]string) (Config
 	if err != nil {
 		return Config{}, err
 	}
-	if base.ProfileSelfEdit, err = readProfileSelfEdit(setting, where); err != nil {
-		return Config{}, err
-	}
 	if base.GlobalAccess, err = readSettingAccess(setting, where); err != nil {
 		return Config{}, err
 	}
@@ -269,8 +266,17 @@ func loadWorkspaces(cwd, configuredGlobal string, env map[string]string) (Config
 	return Config{Roots: roots, Server: serverSettings, CLI: cliSettings, SettingPath: globalPath, Warnings: warnings, Workspaces: workspaces, GlobalDir: global}, nil
 }
 
+// retiredProfileSelfEditKey is the top-level key of global.json and workspace.json that set how far
+// profile_edit could change a profile. It went with the tool (T-099): a file that still sets it is
+// refused by name, whatever its value.
+const retiredProfileSelfEditKey = "profile_self_edit"
+
 // checkWorkspaceFileKeys refuses a key the file does not read and a schema_version other than 2.
 func checkWorkspaceFileKeys(setting map[string]json.RawMessage, where string, allowed []string) error {
+	// Checked before the other keys so the refusal does not depend on map order.
+	if _, exists := setting[retiredProfileSelfEditKey]; exists {
+		return configError("%s: %s was removed with profile_edit; delete the key", where, retiredProfileSelfEditKey)
+	}
 	for key := range setting {
 		if !slices.Contains(allowed, key) {
 			return configError("%s: %s is not a key of this file (known: %s)", where, key, strings.Join(allowed, ", "))
@@ -579,16 +585,11 @@ func (spec workspaceSpec) layout(base Layout, globalDefaults map[string]json.Raw
 	if err != nil {
 		return nil, err
 	}
-	ownSelfEdit, err := readProfileSelfEdit(spec.setting, where)
-	if err != nil {
-		return nil, err
-	}
 	messageDeny, messageAllowReset, err := readProfileMessage(spec.setting, where, spec.id)
 	if err != nil {
 		return nil, err
 	}
 	layout := base
-	layout.ProfileSelfEdit = effectiveSelfEdit(base.ProfileSelfEdit, ownSelfEdit)
 	layout.Listed = spec.listed
 	layout.MessageDeny, layout.MessageAllowReset = messageDeny, messageAllowReset
 	if layout.RemoteKeys, err = readRemoteKeyNames(spec.setting[remoteKeysKey], where+": "+remoteKeysKey); err != nil {

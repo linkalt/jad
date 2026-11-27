@@ -34,7 +34,6 @@ var registryExpectedEntries = []registryExpectedEntry{
 	{"extension", "profile_transcript", "ExtensionProfileTranscript"},
 	{"extension", "profile_info", "ExtensionProfileInfo"},
 	{"extension", "profile_action", "ExtensionProfileAction"},
-	{"extension", "profile_edit", "ExtensionProfileEdit"},
 	{"native", "load_tool", "NativeLoadTool"},
 	{"extension", "turn_summary", "ExtensionTurnSummary"},
 }
@@ -197,7 +196,6 @@ func TestEarlyToolSettingsLoadSetsExactlyOneField(t *testing.T) {
 	extension["profile_list"] = json.RawMessage(`{}`)
 	extension["profile_info"] = json.RawMessage(`{}`)
 	extension["profile_action"] = json.RawMessage(`{}`)
-	extension["profile_edit"] = json.RawMessage(`{}`)
 	raw := marshalToolsetSections(t, native, extension)
 	dir := t.TempDir()
 	in := toolSettingsInput{

@@ -229,7 +229,7 @@ func normalizeNativeToolSmithTools(fields map[string]json.RawMessage, path strin
 		if json.Unmarshal(item, &name) != nil || name == "" {
 			return nil, configError("%s[%d] must be a native tool name", path, index)
 		}
-		if hint, removed := removedNativeTools[name]; removed {
+		if hint, removed := removedToolHint(name); removed {
 			return nil, configError("%s[%d] \"%s\" was removed; %s", path, index, name, removedToolListHint(hint))
 		}
 		if err := splitToolEntryError(name); err != nil {

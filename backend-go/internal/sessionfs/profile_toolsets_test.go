@@ -122,7 +122,7 @@ func TestOwnToolsetRulesHoldForFilesWrittenByHand(t *testing.T) {
 		{"object value", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":{}}}}}`, "set.native.exec.timeout_ms must be a JSON scalar"},
 		{"null value", `{"based_on":"global:coding/full","set":{"native":{"exec":{"timeout_ms":null}}}}`, "must be a JSON scalar"},
 		{"unknown tool", `{"based_on":"global:coding/full","set":{"native":{"bash":{}}}}`, "set.native.bash is not a native tool"},
-		{"split native tool", `{"based_on":"global:coding/full","omit":{"native":["async","profile"]}}`, `omit.native[1] "profile" was split into the extension tools profile_info, profile_action, profile_edit; name the ones to leave out in omit.extension`},
+		{"split native tool", `{"based_on":"global:coding/full","omit":{"native":["async","profile"]}}`, `omit.native[1] "profile" was split into the extension tools profile_info, profile_action; name the ones to leave out in omit.extension`},
 		{"web search endpoint", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"base_url":"https://x"}}}}`, "the endpoint, the credential"},
 		{"web search key", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"api_key_env":"GITHUB_TOKEN"}}}}`, "the endpoint, the credential"},
 		{"domains", `{"based_on":"global:coding/full","set":{"extension":{"web_search":{"allowed_domains":["x.org"]}}}}`, "what the tool can reach"},
@@ -234,7 +234,7 @@ func TestOwnToolsetTableClassifiesEveryToolKey(t *testing.T) {
 		"profile_message": nativeProfileMessageKeys, "subagent": nativeSubagentKeys, "task": nativeTaskKeys, "records": nativeRecordsKeys, "turn_summary": nativeTurnSummaryKeys,
 		"request_draft": nativeRequestDraftKeys, "profile_transcript": extensionProfileTranscriptKeys,
 		"decide_systemone": extensionDecideSystemoneKeys, "web_search": extensionWebSearchKeys,
-		"profile_info": slices.Concat(extensionProfileInfoKeys, extensionProfileInfoRetiredKeys), "profile_action": extensionProfileActionKeys, "profile_edit": extensionProfileEditKeys, "profile_list": extensionProfileListKeys,
+		"profile_info": slices.Concat(extensionProfileInfoKeys, extensionProfileInfoRetiredKeys), "profile_action": extensionProfileActionKeys, "profile_list": extensionProfileListKeys,
 	}
 	for part, names := range map[string][]string{"native": nativeToolNames, "extension": extensionToolNames} {
 		if got := slices.Sorted(maps.Keys(ownToolsetTools[part])); !slices.Equal(got, slices.Sorted(slices.Values(names))) {

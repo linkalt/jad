@@ -152,12 +152,6 @@ var earlyToolSettings = []toolSettingsLoader{
 			return normalizeExtensionProfileActionSettings(in.setting, in.settingPath, in.filePolicy)
 		},
 	),
-	toolSection("extension", "profile_edit",
-		func(c *SessionConfig) **ExtensionProfileEditSettings { return &c.ExtensionProfileEdit },
-		func(in toolSettingsInput) (*ExtensionProfileEditSettings, error) {
-			return normalizeExtensionProfileEditSettings(in.setting, in.settingPath)
-		},
-	),
 	toolSection("native", "load_tool",
 		func(c *SessionConfig) **NativeLoadToolSettings { return &c.NativeLoadTool },
 		func(in toolSettingsInput) (*NativeLoadToolSettings, error) {

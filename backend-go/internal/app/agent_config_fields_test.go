@@ -41,7 +41,7 @@ var agentConfigFields = map[string]agentConfigField{
 	// Profile identity and the caller's selection.
 	"Profile": fieldCallerOnly, "DefaultProfile": fieldCallerOnly, "Profiles": fieldCallerOnly,
 	"ProfileNames": fieldCallerOnly, "ProfilePath": fieldCallerOnly,
-	"ProfileOwnDir": fieldCallerOnly, "ProfileDataDir": fieldCallerOnly, "SettingSources": fieldCallerOnly, "ProfileSelfEdit": fieldCallerOnly,
+	"ProfileOwnDir": fieldCallerOnly, "ProfileDataDir": fieldCallerOnly, "SettingSources": fieldCallerOnly,
 	// SelfEditPaths is read by the run's checkpoint (checkpoint.ForSession), not by the tools.
 	"RemotesDir": fieldCallerOnly, "Warnings": fieldCallerOnly, "SelfEditPaths": fieldCallerOnly,
 	// RemoteKeys and RemoteKeyFault belong to the session's own remote tools: an agent toolset has
@@ -62,7 +62,7 @@ var agentConfigFields = map[string]agentConfigField{
 	"NativeToolSmith":      fieldToolSurface,
 	"NativeLoadTool":       fieldToolSurface, "ExtensionTurnSummary": fieldToolSurface, "MCPServers": fieldToolSurface,
 	"ExtensionProfileList": fieldToolSurface, "ExtensionProfileTranscript": fieldToolSurface,
-	"ExtensionProfileInfo": fieldToolSurface, "ExtensionProfileAction": fieldToolSurface, "ExtensionProfileEdit": fieldToolSurface,
+	"ExtensionProfileInfo": fieldToolSurface, "ExtensionProfileAction": fieldToolSurface,
 	"AgentToolsets": fieldToolSurface,
 	// The toolset files the tools came from: the profile's on the caller's config and the agent's
 	// own on its tools config. Only the run's environment manifest reads them.

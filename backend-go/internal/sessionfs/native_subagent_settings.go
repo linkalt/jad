@@ -703,7 +703,7 @@ func subagentToolNames(raw json.RawMessage, settingPath, section string) ([]stri
 		if name == "" {
 			return nil, false, configError("%s: %s.tools[%d] must be a non-empty string", settingPath, section, index)
 		}
-		_, removed := removedNativeTools[name]
+		_, removed := removedToolHint(name)
 		_, split := splitNativeTools[name]
 		if removed || split || strings.HasPrefix(name, ProfileToolMCPPrefix) {
 			if err := checkProfileToolEntry(name); err != nil {
