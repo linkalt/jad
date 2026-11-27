@@ -167,8 +167,8 @@ func TestLoadToolJudgesExactlyWhatItRuns(t *testing.T) {
 		"an old batch of one":                  {`{"items":[{"run":"wr","arguments":{"c":3}}]}`, []string{`wr {"c":3}`}, true},
 		"an old runs batch":                    {`{"runs":[{"run":"rd"},{"run":"wr","arguments":{"d":4}}]}`, []string{`rd {}`, `wr {"d":4}`}, true},
 		"an unknown top-level key":             {`{"run":"wr","argument":{"a":1},"bogus":1}`, []string{`wr {"a":1}`}, false},
-		"an unknown lazy key":                  {`{"run":"wr","argument":{"a":1},"lazy":["wr"]}`, []string{`wr {"a":1}`}, false},
-		"an unknown lazy key in a batch":       {`{"items":[{"run":"wr","argument":{"a":1}}],"lazy":["wr"]}`, []string{`wr {"a":1}`}, true},
+		"an unknown lazy key":                  {`{"run":"wr","argument":{"a":1},"lazy":["rd"]}`, []string{`wr {"a":1}`}, false},
+		"an unknown lazy key in a batch":       {`{"items":[{"run":"wr","argument":{"a":1}}],"lazy":["rd"]}`, []string{`wr {"a":1}`}, true},
 		"an unknown key beside several":        {`{"run":["wr","rd"],"bogus":{"run":"rd"}}`, nil, false},
 		"an unknown key beside a bad argument": {`{"run":"wr","argument":[{"a":1}],"bogus":1}`, nil, false},
 		"unknown item keys beside argument":    {`{"items":[{"run":"wr","argument":{"kept":true,"note":"in"},"note":"x"}],"bogus":1}`, []string{`wr {"kept":true,"note":"in"}`}, true},
@@ -228,6 +228,37 @@ func TestLoadToolJudgesExactlyWhatItRuns(t *testing.T) {
 				t.Fatalf("batch %v but output %q", tc.batch, text)
 			}
 		})
+	}
+}
+
+// A call whose only key is lazy has no selector and no run: lazy is ignored like any unknown key,
+// not read as a filter, a name or a target. It is judged as load_tool itself, runs nothing and
+// lists every visible lazy tool, exactly as a call with no keys does.
+func TestLoadToolLazyKeyAloneListsLikeNoKeys(t *testing.T) {
+	f := newDispatchFixture(t, 16, sessionfs.HooksSettings{})
+	outputs := map[string]string{}
+	for _, arguments := range []string{`{}`, `{"lazy":["rd","wr"]}`} {
+		resolved, batch := resolvedTargets(t, f.catalog, loadToolFunctionCall(t, arguments))
+		if batch || len(resolved) != 1 || resolved[0].name != "load_tool" {
+			t.Fatalf("%s was judged as %q (batch %v), want load_tool itself", arguments, targetList(resolved), batch)
+		}
+		_, output := callEnvelope(t, f.catalog, "load_tool", arguments, tools.ExecutionContext{})
+		if ran := f.take(); len(ran) != 0 {
+			t.Fatalf("%s ran %q", arguments, targetList(ran))
+		}
+		outputs[arguments] = outputText(t, output)
+	}
+	list := outputs[`{}`]
+	if got := outputs[`{"lazy":["rd","wr"]}`]; got != list {
+		t.Fatalf("lazy alone = %q, want the same listing as no keys: %q", got, list)
+	}
+	for _, name := range []string{"rd", "wr", "strict", "img"} {
+		if !strings.Contains(list, name+".") {
+			t.Fatalf("listing %q is missing %s", list, name)
+		}
+	}
+	if strings.Contains(list, "hidden") || strings.Contains(list, "error") {
+		t.Fatalf("listing %q, want only the visible lazy tools", list)
 	}
 }
 
@@ -320,8 +351,8 @@ func TestLoadToolKeepsItsIgnoredKeysFromTheTargets(t *testing.T) {
 		"single, old input":   `{"run":"strict","arguments":{"x":1,"y":2},"bogus":1}`,
 		"an old batch":        `{"items":[{"run":"strict","arguments":{"x":1,"y":2},"note":1},{"run":"rd"}],"bogus":1}`,
 		"items with argument": `{"items":[{"run":"strict","argument":{"x":1,"y":2},"note":1},{"run":"rd","argument":{}}],"bogus":1}`,
-		"single, lazy key":    `{"run":"strict","argument":{"x":1,"y":2},"lazy":["strict"]}`,
-		"items, lazy key":     `{"items":[{"run":"strict","argument":{"x":1,"y":2}},{"run":"rd","argument":{}}],"lazy":["strict"]}`,
+		"single, lazy key":    `{"run":"strict","argument":{"x":1,"y":2},"lazy":["wr"]}`,
+		"items, lazy key":     `{"items":[{"run":"strict","argument":{"x":1,"y":2}},{"run":"rd","argument":{}}],"lazy":["wr"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDispatchFixture(t, 16, sessionfs.HooksSettings{})
