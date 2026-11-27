@@ -50,7 +50,7 @@ func TestLazyFilterDiscoversAndItemsRunWithEachItemsOwnInput(t *testing.T) {
 			`{"run":"mcp:fixture:lookup","argument":{"word":"beta"}},` +
 			`{"run":"web_search","argument":` + searchCall + `}],"bogus":1}`},
 	}
-	f, calls := lazyFixture(t, []string{"web_search", "mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyBoth, steps)
 	requireCompleted(t, f)
 	parent := parentRequests(f)
 	requireStableTools(t, parent, "web_search", name)
@@ -104,7 +104,7 @@ func TestLazyOneItemBatchAndScalarRunAnswerAlike(t *testing.T) {
 		runStep("mcp:fixture:lookup", `{"word":"scalar"}`),
 		itemsStep(`{"run":"mcp:fixture:lookup","argument":{"word":"paired"}}`),
 	}
-	f, calls := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyServer, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	scalar, paired := callSegment(t, history, 1), callSegment(t, history, 2)
@@ -131,7 +131,7 @@ func TestLazyRefusedPairedCallsRunNothing(t *testing.T) {
 		"items beside a run":                {subagentStep{"load_tool", `{"items":[{"run":"mcp:fixture:lookup","argument":{"word":"a"}}],"run":"mcp:fixture:lookup"}`}, "cannot be combined"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, calls := lazyFixture(t, []string{"web_search", "mcp:fixture:lookup"}, []subagentStep{tc.step})
+			f, calls := lazyFixture(t, lazyBoth, []subagentStep{tc.step})
 			requireCompleted(t, f)
 			history := lastRequestText(t, parentRequests(f))
 			if refusal := callSegment(t, history, 1); !strings.Contains(refusal, tc.want) {

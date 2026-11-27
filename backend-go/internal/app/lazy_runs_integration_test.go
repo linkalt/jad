@@ -21,7 +21,7 @@ func TestLazyRunsRunSeveralToolsInOneCall(t *testing.T) {
 		`{"run":"bogus"}`,
 		`{"run":"`+name+`","arguments":{"word":"answer"}}`,
 	)}
-	f, calls := lazyFixture(t, []string{"web_search", "mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyBoth, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	at := 0
@@ -59,7 +59,7 @@ func TestLazyRunsRefusedBatchesRunNothing(t *testing.T) {
 		"with run":       {subagentStep{"load_tool", `{"runs":[{"run":"mcp:fixture:lookup","arguments":{"word":"a"}}],"run":"web_search"}`}, "items cannot be combined with run, argument or arguments"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, calls := lazyFixtureWithMax(t, []string{"web_search", "mcp:fixture:lookup"}, 1, []subagentStep{tc.step})
+			f, calls := lazyFixtureWithMax(t, lazyBoth, 1, []subagentStep{tc.step})
 			requireCompleted(t, f)
 			history := lastRequestText(t, parentRequests(f))
 			if !strings.Contains(history, tc.want) {

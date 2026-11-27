@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -440,6 +441,26 @@ func newSplitSubagentFixture(t *testing.T, agentSetting map[string]any) subagent
 	return buildSubagentFixture(t, agentSetting, true, nil)
 }
 
+// lazyPayloadID is the toolset the lazy fixtures name in the session's tools.native.load_tool.toolset.
+// It is outside the profile's own list, so the tools it declares are lazy and reached only through load_tool.
+const lazyPayloadID = "extra/lazy"
+
+// lazyDecl says which tools of the fixture the lazy payload toolset declares. A toolset makes a whole
+// extension tool or a whole MCP server lazy, so mcpServer makes every tool of the fixture server lazy
+// (the one-tool server, unless the test adds extra tools). The zero value declares nothing.
+type lazyDecl struct {
+	// webSearch moves the extension web_search tool (needs __web_search) from the session's toolset to the payload.
+	webSearch bool
+	// mcpServer attaches the fixture server m/fixture through the payload, not the session's toolset.
+	mcpServer bool
+}
+
+var (
+	lazyWebSearch = lazyDecl{webSearch: true}
+	lazyServer    = lazyDecl{mcpServer: true}
+	lazyBoth      = lazyDecl{webSearch: true, mcpServer: true}
+)
+
 // mcpFixture adds one in-process MCP server with a "lookup" tool to the session.
 type mcpFixture struct {
 	// onlyFile writes the server file but does not attach it to the session's toolset;
@@ -509,6 +530,17 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	if withLoadTool {
 		definitions = append(definitions, sampleTool("load_tool.json"))
 	}
+	// __lazy_payload declares what the session's load_tool toolset (lazyPayloadID) carries: the tools
+	// the model reaches only through load_tool. They are written to that toolset and left off the
+	// session's own one, which keeps every other tool eager.
+	lazyDeclared, withLazyPayload := agentSetting["__lazy_payload"].(lazyDecl)
+	delete(agentSetting, "__lazy_payload")
+	if withLazyPayload && !withLoadTool {
+		t.Fatal("__lazy_payload needs __load_tool")
+	}
+	if withLazyPayload && lazyDeclared == (lazyDecl{}) {
+		t.Fatal("__lazy_payload declares no tool")
+	}
 	// __web_search enables the extension web_search tool against a local searxng-style server that
 	// counts its requests and answers one result titled "Lazy search hit".
 	searchCalls, withSearch := agentSetting["__web_search"].(*atomic.Int32)
@@ -567,6 +599,10 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 		delete(agentSetting, "__profile_models")
 	}
 	var mcpServerFile map[string]any
+	lazyPayload := map[string]any{}
+	if lazyDeclared.mcpServer && (mcp == nil || mcp.stdio) {
+		t.Fatal("a lazy MCP server needs the in-process fixture server")
+	}
 	if mcp != nil && mcp.stdio {
 		use := map[string]any{"deny_tools": []string{}}
 		spec.MCP = map[string]map[string]any{"m/fixture": use}
@@ -592,11 +628,14 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 		mcpHTTP := httptest.NewServer(mcpSDK.NewStreamableHTTPHandler(func(*http.Request) *mcpSDK.Server { return mcpServer }, nil))
 		t.Cleanup(mcpHTTP.Close)
 		use := map[string]any{"deny_tools": []string{}}
+		if lazyDeclared.mcpServer {
+			lazyPayload["mcp"] = map[string]any{"m/fixture": use}
+		}
 		serverFile := map[string]any{
 			"schema_version": 1,
 			"transport":      map[string]any{"type": "streamable_http", "url": mcpHTTP.URL}, "timeout_ms": 10_000, "max_result_bytes": 4096 + 8*len(mcp.image),
 		}
-		if mcp.onlyFile {
+		if mcp.onlyFile || lazyDeclared.mcpServer {
 			mcpServerFile = serverFile
 		} else {
 			spec.MCP = map[string]map[string]any{"m/fixture": use}
@@ -628,6 +667,9 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	if withLoadTool {
 		spec.Native["load_tool"] = map[string]any{}
 	}
+	if lazyDeclared.webSearch && !withSearch {
+		t.Fatal("a lazy web_search needs __web_search")
+	}
 	if withSearch {
 		searchServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 			searchCalls.Add(1)
@@ -635,7 +677,12 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 			_, _ = writer.Write([]byte(`{"results":[{"title":"Lazy search hit","url":"https://example.com/hit","content":"found by the extension tool"}]}`))
 		}))
 		t.Cleanup(searchServer.Close)
-		spec.Extension["web_search"] = map[string]any{"provider": "searxng", "base_url": searchServer.URL + "/search"}
+		search := map[string]any{"provider": "searxng", "base_url": searchServer.URL + "/search"}
+		if lazyDeclared.webSearch {
+			lazyPayload["extension"] = map[string]any{"web_search": search}
+		} else {
+			spec.Extension["web_search"] = search
+		}
 	}
 	if withProfileTools {
 		if spec.Extension == nil {
@@ -671,6 +718,15 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 			continue
 		}
 		spec.Settings[key] = value
+	}
+	if withLazyPayload {
+		// The session's load_tool names the payload toolset; its other settings (the tuning) stay.
+		loadTool := map[string]any{}
+		if existing, ok := spec.Native["load_tool"].(map[string]any); ok {
+			maps.Copy(loadTool, existing)
+		}
+		loadTool["toolset"] = []string{lazyPayloadID}
+		spec.Native["load_tool"] = loadTool
 	}
 
 	environment := map[string]string{"JAD_API_TOKEN": integrationAPIToken, "FIXTURE_OPENAI_KEY": "local-provider-key"}
@@ -712,6 +768,10 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	if mcpServerFile != nil {
 		body, _ := json.Marshal(mcpServerFile)
 		writeFile(t, filepath.Join(layout.GlobalDir, "mcp", "m", "fixture.json"), body)
+	}
+	if withLazyPayload {
+		body, _ := json.Marshal(lazyPayload)
+		writeFile(t, filepath.Join(layout.GlobalDir, "tools", filepath.FromSlash(lazyPayloadID)+".json"), body)
 	}
 	for id, content := range extraToolsets {
 		body, _ := json.Marshal(content)

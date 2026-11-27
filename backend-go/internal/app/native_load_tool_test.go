@@ -62,7 +62,7 @@ func TestLoadToolIsAbsentWithoutItsNativeKey(t *testing.T) {
 // after load_tool runs it.
 func TestLazyToolsNeedNoAllowEntry(t *testing.T) {
 	steps := []subagentStep{runStep("web_search", searchCall)}
-	f, _ := lazyFixtureWithExtraTools(t, map[string]any{"allow": []string{"mcp:fixture:lookup"}, "lazy": []string{"web_search"}}, nil, steps)
+	f, _ := lazyFixtureWithProfile(t, map[string]any{"allow": []string{"mcp:fixture:lookup"}}, lazyWebSearch, nil, steps)
 	status, body := f.sessionTools(t)
 	if status != http.StatusOK {
 		t.Fatalf("a lazy profile whose allow names neither read nor load_tool was refused: %d %s", status, body)
@@ -84,7 +84,7 @@ func TestLazyToolsNeedNoAllowEntry(t *testing.T) {
 // deny still wins over tools.native.load_tool.lazy: a lazy profile whose deny names load_tool is refused, since load_tool
 // is the only way to load its lazy tools.
 func TestLoadToolHiddenByDenyRefusesALazyProfile(t *testing.T) {
-	f, _ := lazyFixtureWithExtraTools(t, map[string]any{"deny": []string{"load_tool"}, "lazy": []string{"web_search"}}, nil, nil)
+	f, _ := lazyFixtureWithProfile(t, map[string]any{"deny": []string{"load_tool"}}, lazyWebSearch, nil, nil)
 	status, body := f.sessionTools(t)
 	if status == http.StatusOK {
 		t.Fatalf("a lazy profile whose deny hides load_tool was not refused: %s", body)
@@ -96,7 +96,7 @@ func TestLoadToolHiddenByDenyRefusesALazyProfile(t *testing.T) {
 
 // With tools.native.load_tool enabled and tools.native.load_tool.lazy set, the session lists load_tool.
 func TestLoadToolIsListedWhenEnabled(t *testing.T) {
-	f, _ := lazyFixture(t, []string{"web_search"}, nil)
+	f, _ := lazyFixture(t, lazyWebSearch, nil)
 	if !slices.Contains(sessionToolNames(t, f), "load_tool") {
 		t.Fatal("load_tool is not listed with tools.native.load_tool enabled")
 	}
@@ -104,7 +104,7 @@ func TestLoadToolIsListedWhenEnabled(t *testing.T) {
 
 func TestLazyRouteListsALazyExtensionToolAsLazyOnly(t *testing.T) {
 	steps := []subagentStep{runStep("web_search", searchCall)}
-	f, _ := lazyFixture(t, []string{"web_search"}, steps)
+	f, _ := lazyFixture(t, lazyWebSearch, steps)
 	if names := sessionToolNames(t, f); slices.Contains(names, "web_search") || !slices.Contains(names, "load_tool") {
 		t.Fatalf("before a run the route lists %v, want load_tool and no lazy web_search", names)
 	}
@@ -119,7 +119,7 @@ func TestLazyRouteListsALazyExtensionToolAsLazyOnly(t *testing.T) {
 func TestLazyRouteListsALazyMCPToolAsLazyOnly(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	steps := []subagentStep{runStep("mcp:fixture:lookup", `{"word":"answer"}`)}
-	f, _ := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, _ := lazyFixture(t, lazyServer, steps)
 	for _, when := range []string{"before", "after"} {
 		if when == "after" {
 			if body := f.run(t); !strings.Contains(body, "event: completed") {
@@ -159,7 +159,7 @@ func TestLazyExtensionToolIsListedDescribedAndRunThroughLoadTool(t *testing.T) {
 		runStep("web_search", searchCall),
 		{"web_search", searchCall},
 	}
-	f, _ := lazyFixture(t, []string{"web_search"}, steps)
+	f, _ := lazyFixture(t, lazyWebSearch, steps)
 	requireCompleted(t, f)
 	parent := parentRequests(f)
 	requireStableTools(t, parent, "web_search")
@@ -186,7 +186,7 @@ func TestLazyExtensionToolIsListedDescribedAndRunThroughLoadTool(t *testing.T) {
 // direct call runs it, beside a lazy extension tool and a lazy MCP tool.
 func TestNativeToolStaysEagerBesideLazyExtensionAndMCPTools(t *testing.T) {
 	steps := []subagentStep{{"skill", notesCall}, describeStep("*")}
-	f, _ := lazyFixture(t, []string{"web_search", "mcp:fixture:lookup"}, steps)
+	f, _ := lazyFixture(t, lazyBoth, steps)
 	requireCompleted(t, f)
 	parent := parentRequests(f)
 	requireStableTools(t, parent, "web_search", mcpToolNameFor("fixture", "lookup"))

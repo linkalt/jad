@@ -16,27 +16,35 @@ import (
 	"jad/backend-go/internal/tools"
 )
 
-// lazyFixture is a session whose parent profile lists lazy tools in tools.native.load_tool.lazy, scripted to
-// make the given calls in order. It has the in-process MCP server with a "lookup" tool.
-func lazyFixture(t *testing.T, lazy []string, steps []subagentStep) (subagentFixture, *atomic.Int32) {
+// lazyFixture is a session whose load_tool names a payload toolset (lazyPayloadID) that declares the
+// given lazy tools, scripted to make the given calls in order. Its profile allows skill, load_tool and the
+// MCP "lookup" tool of the in-process server; whatever lazy does not declare stays eager.
+func lazyFixture(t *testing.T, lazy lazyDecl, steps []subagentStep) (subagentFixture, *atomic.Int32) {
 	t.Helper()
-	return lazyFixtureWithProfile(t, map[string]any{"allow": []string{"skill", "load_tool", "mcp:fixture:lookup"}, "lazy": lazy}, steps)
+	return lazyFixtureWithProfile(t, map[string]any{"allow": []string{"skill", "load_tool", "mcp:fixture:lookup"}}, lazy, nil, steps)
 }
 
 // lazyFixtureWithMax is lazyFixture with tools.native.load_tool.lazy_load_max set, for the batch limit.
-func lazyFixtureWithMax(t *testing.T, lazy []string, max int, steps []subagentStep) (subagentFixture, *atomic.Int32) {
+func lazyFixtureWithMax(t *testing.T, lazy lazyDecl, max int, steps []subagentStep) (subagentFixture, *atomic.Int32) {
 	t.Helper()
-	return lazyFixtureWithProfile(t, map[string]any{"allow": []string{"skill", "load_tool", "mcp:fixture:lookup"}, "lazy": lazy, "lazy_load_max": max}, steps)
+	return lazyFixtureWithProfile(t, map[string]any{"allow": []string{"skill", "load_tool", "mcp:fixture:lookup"}, "lazy_load_max": max}, lazy, nil, steps)
 }
 
-func lazyFixtureWithProfile(t *testing.T, profileTools map[string]any, steps []subagentStep) (subagentFixture, *atomic.Int32) {
+// lazyFixtureWithProfile is lazyFixture with the profile's tools block (allow, deny, the load_tool tuning) and
+// more tools on the MCP server, each answering like lookup, given by the caller. The extension web_search
+// tool is enabled too, answering from a local server (f.searchCalls counts its requests), so a test can make an
+// extension tool lazy.
+func lazyFixtureWithProfile(t *testing.T, profileTools map[string]any, lazy lazyDecl, extra []string, steps []subagentStep) (subagentFixture, *atomic.Int32) {
 	t.Helper()
-	return lazyFixtureWithExtraTools(t, profileTools, nil, steps)
+	calls := &atomic.Int32{}
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": profileSession(profileTools), "__load_tool": true, "__web_search": &atomic.Int32{}, "__lazy_payload": lazy}, false, nil, &mcpFixture{calls: calls, extra: extra})
+	f.provider.parentSteps = steps
+	return f, calls
 }
 
-// lazyFixtureWithExtraTools is lazyFixtureWithProfile with more tools on the MCP server, each
-// answering like lookup. The extension web_search tool is enabled too, answering from a local
-// server (f.searchCalls counts its requests), so a profile can make an extension tool lazy.
+// lazyFixtureWithExtraTools is the fixture of a profile whose tools block still carries the explicit lazy list
+// (the key T-097 retires): the profile's list goes into load_tool, with no payload toolset.
+// Only the tests that exercise that list use it.
 func lazyFixtureWithExtraTools(t *testing.T, profileTools map[string]any, extra []string, steps []subagentStep) (subagentFixture, *atomic.Int32) {
 	t.Helper()
 	calls := &atomic.Int32{}
@@ -125,7 +133,7 @@ func TestLazyExtensionToolIsRefusedWhenCalledAndRunsThroughLoadToolRun(t *testin
 		{"web_search", searchCall},
 		runStep("web_search", searchCall),
 	}
-	f, _ := lazyFixture(t, []string{"web_search"}, steps)
+	f, _ := lazyFixture(t, lazyWebSearch, steps)
 	requireCompleted(t, f)
 	// The last request holds the whole history: the refused direct call and the run.
 	history := lastRequestText(t, parentRequests(f))
@@ -153,7 +161,7 @@ func TestAnOldLazyStateFileIsIgnoredAndLeftAlone(t *testing.T) {
 		{name, `{"word":"answer"}`},
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 	}
-	f, calls := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyServer, steps)
 	old := []byte(`{"fingerprint":"0000","loaded":["mcp:fixture:lookup"]}`)
 	if err := os.MkdirAll(filepath.Dir(f.lazyFile()), 0o700); err != nil {
 		t.Fatal(err)
@@ -179,7 +187,7 @@ func TestLazyMCPToolIsRefusedWhenCalledAndRunsThroughLoadToolRun(t *testing.T) {
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 		runStep(name, `{"word":"answer"}`),
 	}
-	f, calls := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyServer, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	if !strings.Contains(history, "lazy_tool_not_loaded") {
@@ -197,7 +205,7 @@ func TestLazyMCPToolIsNeverListedAndItsRealSchemaIsDescribedOnRequest(t *testing
 		describeStep(name),
 		runStep(name, `{"word":"answer"}`),
 	}
-	f, _ := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, _ := lazyFixture(t, lazyServer, steps)
 	requireCompleted(t, f)
 	parent := parentRequests(f)
 	if len(parent) < 3 {
@@ -228,7 +236,7 @@ func TestToolsArrayIsByteIdenticalAcrossListDescribeAndRun(t *testing.T) {
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 		{"load_tool", `{}`},
 	}
-	f, calls := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyServer, steps)
 	requireCompleted(t, f)
 	parent := parentRequests(f)
 	if len(parent) != 5 {
@@ -245,7 +253,7 @@ func TestToolsArrayIsByteIdenticalAcrossListDescribeAndRun(t *testing.T) {
 // its pre_tool hook still fires once.
 func TestUnloadedLazyCallWithBadArgsIsRefusedBeforeValidation(t *testing.T) {
 	steps := []subagentStep{{"web_search", `{"query":5}`}}
-	f, marker := lazyHookFixture(t, []string{"web_search"}, steps, "web_search")
+	f, marker := lazyHookFixture(t, lazyWebSearch, steps, "web_search")
 	f.run(t)
 	history := lastRequestText(t, parentRequests(f))
 	if !strings.Contains(history, "lazy_tool_not_loaded") {
@@ -263,7 +271,7 @@ func TestUnloadedLazyCallWithBadArgsIsRefusedBeforeValidation(t *testing.T) {
 // array, even when no lazy tool is bound. With nothing bound, it reports "No lazy tools.".
 func TestLoadToolIsListedWhenNoLazyToolIsBound(t *testing.T) {
 	calls := &atomic.Int32{}
-	profileTools := map[string]any{"allow": []string{"skill", "load_tool"}, "lazy": []string{}}
+	profileTools := map[string]any{"allow": []string{"skill", "load_tool"}}
 	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": profileSession(profileTools), "__load_tool": true}, false, nil, &mcpFixture{calls: calls})
 	f.provider.parentSteps = []subagentStep{{"load_tool", `{}`}}
 	f.run(t)
@@ -285,7 +293,7 @@ func TestLazyToolsArrayIsTheSameAfterARestart(t *testing.T) {
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 		{"skill", notesCall},
 	}
-	f, _ := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, _ := lazyFixture(t, lazyServer, steps)
 	requireCompleted(t, f)
 	parent := parentRequests(f)
 	requireStableTools(t, parent, name)
@@ -310,7 +318,7 @@ func TestLazyToolsArrayIsTheSameAfterARestart(t *testing.T) {
 
 func TestLazyToolRunsThroughLoadToolAfterARestart(t *testing.T) {
 	steps := []subagentStep{runStep("web_search", searchCall)}
-	f, _ := lazyFixture(t, []string{"web_search"}, steps)
+	f, _ := lazyFixture(t, lazyWebSearch, steps)
 	requireCompleted(t, f)
 	f.provider.mu.Lock()
 	// The history persists, so the call after the restart is the second scripted step.
@@ -337,14 +345,14 @@ const searchCall = `{"query":"go"}`
 
 // lazyHookFixture is lazyFixture plus a pre_tool hook on match that appends one line to a
 // marker file for every fire, so a test can count the fires of each call.
-func lazyHookFixture(t *testing.T, lazy []string, steps []subagentStep, match string) (subagentFixture, string) {
+func lazyHookFixture(t *testing.T, lazy lazyDecl, steps []subagentStep, match string) (subagentFixture, string) {
 	t.Helper()
 	shell, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash is not installed")
 	}
 	marker := filepath.Join(t.TempDir(), "fires.txt")
-	profileTools := map[string]any{"allow": []string{"skill", "load_tool", "mcp:fixture:lookup"}, "lazy": lazy}
+	profileTools := map[string]any{"allow": []string{"skill", "load_tool", "mcp:fixture:lookup"}}
 	session := map[string]any{
 		"hooks": map[string]any{"enabled": true, "pre_tool": []any{
 			map[string]any{"name": "log", "match": match, "argv": []string{shell, "-c", "echo fired >> " + marker}},
@@ -354,7 +362,7 @@ func lazyHookFixture(t *testing.T, lazy []string, steps []subagentStep, match st
 		session[key] = value
 	}
 	calls := &atomic.Int32{}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": session, "__load_tool": true, "__web_search": &atomic.Int32{}}, false, nil, &mcpFixture{calls: calls})
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": session, "__load_tool": true, "__web_search": &atomic.Int32{}, "__lazy_payload": lazy}, false, nil, &mcpFixture{calls: calls})
 	f.provider.parentSteps = steps
 	return f, marker
 }
@@ -376,7 +384,7 @@ func fires(t *testing.T, marker string) int {
 // lazy_tool_not_loaded. The hook is an ordinary tool-event hook, so refusal is visible to it.
 func TestRefusedLazyExtensionCallFiresItsHookOnce(t *testing.T) {
 	steps := []subagentStep{{"web_search", searchCall}}
-	f, marker := lazyHookFixture(t, []string{"web_search"}, steps, "web_search")
+	f, marker := lazyHookFixture(t, lazyWebSearch, steps, "web_search")
 	f.run(t)
 	if got := fires(t, marker); got != 1 {
 		t.Fatalf("pre_tool fired %d times for one refused read, want 1", got)
@@ -388,7 +396,7 @@ func TestRefusedLazyExtensionCallFiresItsHookOnce(t *testing.T) {
 
 func TestLazyExtensionRunFiresTheTargetsHookOnce(t *testing.T) {
 	steps := []subagentStep{runStep("web_search", searchCall)}
-	f, marker := lazyHookFixture(t, []string{"web_search"}, steps, "web_search")
+	f, marker := lazyHookFixture(t, lazyWebSearch, steps, "web_search")
 	f.run(t)
 	if got := fires(t, marker); got != 1 {
 		t.Fatalf("pre_tool fired %d times for one run of the lazy web_search, want 1", got)
@@ -402,7 +410,7 @@ func TestLazyExtensionRunFiresTheTargetsHookOnce(t *testing.T) {
 // not load_tool's: two calls, two firings.
 func TestLoadToolHooksFireForAListAndTheTargetOnlyForARun(t *testing.T) {
 	steps := []subagentStep{{"load_tool", `{}`}, runStep("web_search", searchCall)}
-	f, marker := lazyHookFixture(t, []string{"web_search"}, steps, "*")
+	f, marker := lazyHookFixture(t, lazyWebSearch, steps, "*")
 	f.run(t)
 	if got := fires(t, marker); got != 2 {
 		t.Fatalf("pre_tool fired %d times for a list and a run, want 2", got)
@@ -413,7 +421,7 @@ func TestLoadToolHooksFireForAListAndTheTargetOnlyForARun(t *testing.T) {
 func TestRefusedLazyMCPCallFiresItsHookOnce(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	steps := []subagentStep{{name, `{"word":"answer"}`}}
-	f, marker := lazyHookFixture(t, []string{"mcp:fixture:lookup"}, steps, "mcp:fixture:lookup")
+	f, marker := lazyHookFixture(t, lazyServer, steps, "mcp:fixture:lookup")
 	f.run(t)
 	if got := fires(t, marker); got != 1 {
 		t.Fatalf("pre_tool fired %d times for one refused MCP call, want 1", got)
@@ -516,13 +524,13 @@ func TestLazyEntryTheProfileHidesIsAConfigError(t *testing.T) {
 	}
 }
 
-// A child of a profile with tools.native.load_tool.lazy gates its lazy MCP tools with the owning profile's set: its
+// A child of a profile whose load_tool toolset declares a lazy MCP server gates its lazy MCP tools with the owning profile's set: its
 // call before a load is refused as lazy_tool_not_loaded, and the MCP server never runs.
 func TestChildOfAParentWithLazyToolsGatesTheLazyMCPTool(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	calls := &atomic.Int32{}
-	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}, "lazy": []string{"mcp:fixture:lookup"}}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "mcp:fixture:lookup"}, "__session": profileSession(profileTools), "__load_tool": true}, false, nil, &mcpFixture{calls: calls})
+	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}}
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "mcp:fixture:lookup"}, "__session": profileSession(profileTools), "__load_tool": true, "__lazy_payload": lazyServer}, false, nil, &mcpFixture{calls: calls})
 	f.provider.childFirstCall = [2]string{name, `{}`}
 	if body := f.run(t); !strings.Contains(body, "event: completed") {
 		t.Fatalf("run did not complete:\n%s", body)
@@ -540,7 +548,7 @@ func TestChildOfAParentWithLazyToolsGatesTheLazyMCPTool(t *testing.T) {
 	}
 }
 
-// A child of a profile with no tools.native.load_tool.lazy gets the full, ungated definition: no lazy_tool_not_loaded,
+// A child of a profile with no lazy toolset gets the full, ungated definition: no lazy_tool_not_loaded,
 // and the real schema. The child's call with no "word" is rejected by the real schema as
 // validation_failed; a gate that did not check the real schema would have accepted it.
 func TestChildOfAParentWithoutLazyToolsGetsTheFullMCPTool(t *testing.T) {
@@ -568,7 +576,7 @@ func TestChildOfAParentWithoutLazyToolsGetsTheFullMCPTool(t *testing.T) {
 }
 
 // A child whose toolset lists the MCP server the owner has as a lazy session server keeps the toolset's
-// copy: the owner's tools.native.load_tool.lazy gates it, and the toolset's own hooks wrap the gate, so the refused
+// copy: the owner's load_tool toolset makes it lazy and gates it, and the toolset's own hooks wrap the gate, so the refused
 // direct call and the load_tool run each fire the toolset's pre_tool and post_tool once, and the
 // owner's hooks never. The two copies share the server file but not the connection or the hooks; the
 // markers tell which copy ran. Before the fix, GateFor swapped in the owner's copy and the toolset's
@@ -594,11 +602,11 @@ func TestToolsetChildOfALazyOwnerServerKeepsItsOwnCopyAndHooks(t *testing.T) {
 				}
 			}
 			calls := &atomic.Int32{}
-			profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}, "lazy": []string{"mcp:fixture:lookup"}}
+			profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}}
 			// The hooks of the session's toolset are the owner's; the agent's toolset has its own.
 			f := buildSubagentFixtureWithMCP(t, map[string]any{
 				"model": "child.json", "toolset": "extra/lookup", "tools": []string{"load_tool", "mcp:fixture:lookup"},
-				"__session": profileSession(profileTools), "__session_toolset": map[string]any{"hooks": hooks(ownerMarker)}, "__load_tool": true,
+				"__session": profileSession(profileTools), "__session_toolset": map[string]any{"hooks": hooks(ownerMarker)}, "__load_tool": true, "__lazy_payload": lazyServer,
 				"__toolsets": map[string]any{"extra/lookup": map[string]any{
 					"native": map[string]any{"load_tool": map[string]any{}},
 					"mcp":    map[string]any{"m/fixture": map[string]any{"deny_tools": []string{}}},
@@ -629,16 +637,16 @@ func TestToolsetChildOfALazyOwnerServerKeepsItsOwnCopyAndHooks(t *testing.T) {
 	}
 }
 
-// The lazy list needs no catalog layout: the lazy set keeps nothing in a state folder, so a session without one
+// The lazy entries need no catalog layout: the lazy set keeps nothing in a state folder, so a session without one
 // opens a set like any other.
 func TestOpenLazySetNeedsNoStateFolder(t *testing.T) {
-	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev", StateDir: "", ProfileTools: sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}}, NativeLoadTool: &sessionfs.NativeLoadToolSettings{Lazy: []string{"mcp:fixture:lookup"}, SummaryBytes: 256}}
+	config := sessionfs.SessionConfig{SettingPath: "s.json", Profile: "dev", StateDir: "", ProfileTools: sessionfs.ProfileToolSettings{Restricted: true, HasAllow: true, Allow: []string{"mcp:fixture:lookup"}}, NativeLoadTool: &sessionfs.NativeLoadToolSettings{ToolsetLazy: []string{"mcp:fixture:*"}, SummaryBytes: 256}}
 	if set := openLazySet(config); set == nil {
 		t.Fatal("openLazySet with no state folder = nil, want a set")
 	}
 }
 
-// A profile without tools.native.load_tool.lazy opens no set at all, so its tools array is what it was.
+// A profile without lazy entries opens no set at all, so its tools array is what it was.
 func TestOpenLazySetIsNilWithoutLazyEntries(t *testing.T) {
 	if set := openLazySet(sessionfs.SessionConfig{StateDir: t.TempDir()}); set != nil {
 		t.Fatalf("openLazySet with no lazy entries = %v; want nil", set)
@@ -652,7 +660,7 @@ func TestLazyBatchDescribesSeveralToolsInOneCall(t *testing.T) {
 		runStep("web_search", searchCall),
 		runStep(name, `{"word":"answer"}`),
 	}
-	f, calls := lazyFixture(t, []string{"web_search", "mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyBoth, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	if !strings.Contains(history, "name: web_search") || !strings.Contains(history, "name: "+name) {
@@ -667,7 +675,7 @@ func TestLazyBatchDescribesSeveralToolsInOneCall(t *testing.T) {
 
 func TestLazyBatchWithAnUnknownNameDescribesTheRest(t *testing.T) {
 	steps := []subagentStep{describeStep("bogus", "web_search")}
-	f, _ := lazyFixture(t, []string{"web_search"}, steps)
+	f, _ := lazyFixture(t, lazyWebSearch, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	if !strings.Contains(history, "bogus: not a lazy tool of this profile") {
@@ -683,7 +691,7 @@ func TestLazyBatchOverTheLimitDescribesNothing(t *testing.T) {
 		describeStep("mcp:fixture:*", "web_search"),
 		{"web_search", searchCall},
 	}
-	f, _ := lazyFixtureWithMax(t, []string{"web_search", "mcp:fixture:lookup"}, 1, steps)
+	f, _ := lazyFixtureWithMax(t, lazyBoth, 1, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	if !strings.Contains(history, `{\"error\":\"batch_too_large\",\"msg\":\"matched 2, limit 1\"}`) {
@@ -704,7 +712,7 @@ func TestLazyPatternDescribesEveryLazyToolOfTheServer(t *testing.T) {
 		describeStep("mcp:fixture:*"),
 		runStep(name, `{"word":"answer"}`),
 	}
-	f, calls := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, calls := lazyFixture(t, lazyServer, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	if !strings.Contains(history, "name: "+name) || calls.Load() != 1 {
@@ -715,7 +723,7 @@ func TestLazyPatternDescribesEveryLazyToolOfTheServer(t *testing.T) {
 
 func TestLazyPatternWithNoMatchDescribesTheRest(t *testing.T) {
 	steps := []subagentStep{describeStep("mcp:nothere:*", "web_search")}
-	f, _ := lazyFixture(t, []string{"web_search"}, steps)
+	f, _ := lazyFixture(t, lazyWebSearch, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	if !strings.Contains(history, "no lazy tool matches mcp:nothere:*") {
@@ -733,7 +741,7 @@ func TestLazyStarDescribesOnlyTheLazyToolsTheProfileListed(t *testing.T) {
 		{name, `{"word":"answer"}`},
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 	}
-	f, calls := lazyFixture(t, []string{"web_search"}, steps)
+	f, calls := lazyFixture(t, lazyWebSearch, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	describe := history[strings.Index(history, `"call_id":"call-step-1"`):strings.Index(history, `"call_id":"call-step-2"`)]
@@ -751,7 +759,7 @@ func TestLazyStarDescribesOnlyTheLazyToolsTheProfileListed(t *testing.T) {
 
 func TestLazyOverlappingPatternsDescribeAToolOnce(t *testing.T) {
 	steps := []subagentStep{describeStep("mcp:fixture:*", "mcp:fixture:lookup")}
-	f, _ := lazyFixture(t, []string{"mcp:fixture:lookup"}, steps)
+	f, _ := lazyFixture(t, lazyServer, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	if strings.Count(history, "name: "+mcpToolNameFor("fixture", "lookup")) != 1 || !strings.Contains(history, "already described above") || strings.Count(history, "inputSchema:") != 1 {
@@ -768,8 +776,8 @@ func TestLazyPatternNeverDescribesOrRunsAToolTheProfileHides(t *testing.T) {
 		runStep("mcp:fixture:hidden", `{"word":"answer"}`),
 		runStep("mcp:fixture:lookup", `{"word":"answer"}`),
 	}
-	profileTools := map[string]any{"allow": []string{"load_tool", "mcp:fixture:*"}, "deny": []string{"mcp:fixture:hidden"}, "lazy": []string{"mcp:fixture:*"}}
-	f, calls := lazyFixtureWithExtraTools(t, profileTools, []string{"hidden"}, steps)
+	profileTools := map[string]any{"allow": []string{"load_tool", "mcp:fixture:*"}, "deny": []string{"mcp:fixture:hidden"}}
+	f, calls := lazyFixtureWithProfile(t, profileTools, lazyServer, []string{"hidden"}, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	describe := history[strings.Index(history, `"call_id":"call-step-1"`):strings.Index(history, `"call_id":"call-step-2"`)]
@@ -803,8 +811,8 @@ func TestLazyPatternOverTheLimitOnALargeServerDescribesNothing(t *testing.T) {
 		describeStep("mcp:fixture:t01"),
 		runStep("mcp:fixture:t01", `{"word":"answer"}`),
 	}
-	profileTools := map[string]any{"allow": []string{"load_tool", "mcp:fixture:*"}, "lazy": []string{"mcp:fixture:*"}}
-	f, calls := lazyFixtureWithExtraTools(t, profileTools, extra, steps)
+	profileTools := map[string]any{"allow": []string{"load_tool", "mcp:fixture:*"}}
+	f, calls := lazyFixtureWithProfile(t, profileTools, lazyServer, extra, steps)
 	requireCompleted(t, f)
 	history := lastRequestText(t, parentRequests(f))
 	refused := history[strings.Index(history, `"call_id":"call-step-1"`):strings.Index(history, `"call_id":"call-step-2"`)]
@@ -825,8 +833,8 @@ func TestLazyPatternOverTheLimitOnALargeServerDescribesNothing(t *testing.T) {
 // writes nothing to the parent's state file and reaches no MCP server by describing.
 func TestChildLoadToolDescribesTheOwnersLazyToolsAndWritesNothing(t *testing.T) {
 	calls := &atomic.Int32{}
-	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}, "lazy": []string{"mcp:fixture:lookup"}}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": profileSession(profileTools), "__load_tool": true}, false, nil, &mcpFixture{calls: calls})
+	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}}
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "__session": profileSession(profileTools), "__load_tool": true, "__lazy_payload": lazyServer}, false, nil, &mcpFixture{calls: calls})
 	f.provider.childFirstCall = [2]string{"load_tool", `{"names":["mcp:fixture:*"]}`}
 	if body := f.run(t); !strings.Contains(body, "event: completed") {
 		t.Fatalf("run did not complete:\n%s", body)
@@ -855,8 +863,8 @@ func TestChildLoadToolDescribesTheOwnersLazyToolsAndWritesNothing(t *testing.T) 
 func TestLazyMCPProfileGivesTheChildItsLazySetBeforeBindingMCP(t *testing.T) {
 	name := mcpToolNameFor("fixture", "lookup")
 	calls := &atomic.Int32{}
-	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}, "lazy": []string{"mcp:fixture:lookup"}}
-	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "mcp:fixture:lookup"}, "__session": profileSession(profileTools), "__load_tool": true}, false, nil, &mcpFixture{calls: calls})
+	profileTools := map[string]any{"allow": []string{"subagent", "skill", "load_tool", "mcp:fixture:lookup"}}
+	f := buildSubagentFixtureWithMCP(t, map[string]any{"model": "child.json", "tools": []string{"skill", "mcp:fixture:lookup"}, "__session": profileSession(profileTools), "__load_tool": true, "__lazy_payload": lazyServer}, false, nil, &mcpFixture{calls: calls})
 	f.provider.parentSteps = []subagentStep{{"subagent", `{"task":"look it up","agent":"explore"}`}}
 	f.provider.childFirstCall = [2]string{name, `{}`}
 	if body := f.run(t); !strings.Contains(body, "event: completed") {
