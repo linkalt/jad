@@ -67,8 +67,11 @@ section 3):
   (`contentlibrary.findLibrarySettingPath`); its roots (`libraries`) are relative to that
   setting. This repository keeps its prompt templates and skills there
   (`.jad/prompts/{prompts,templates,skills}`).
-- **Prompt documents** are file paths in `prompt_documents` (session, profile, sub-agent), relative to the session cwd, `~` expanded, read when settings load.
-  `defaults.prompt_documents` is refused. `project_instructions` (off by default) finds
+- **Prompt documents** are file paths in `prompt_documents` (session, profile, sub-agent), read when settings load.
+  Since T-102 a profile or sub-agent that omits the key reads the files of `G/system_instructions`, then
+  those of `W/.jad/system_instructions` (section 4.5); `[]` opts out. Listed entries may be absolute or
+  start with `~`; relative ones are searched in the cwd, `W/.jad/system_instructions`, then
+  `G/system_instructions`. `defaults.prompt_documents` is refused. `project_instructions` (off by default) finds
   `AGENTS.md`/`CLAUDE.md`.
 - **Sandbox.** `sandbox.enabled` defaults to **false**. When enabled (bwrap or seatbelt), the
   session's config paths (`sessionConfigPaths`: the root setting, the session file, the catalog
@@ -269,14 +272,27 @@ command can come later).
 |---|---|---|---|
 | Workspace-shared | anywhere in the project tree; suggested `W/.jad/documents/` (not created) | a path relative to the session cwd (today), or `{workspace}/...`, which always means `W` | profiles of that workspace |
 | Profile-private | `W/.jad/profile-own/<cat>/<name>/documents/` | `{profile_own}/documents/...` | that profile only: another profile's path that resolves into it (after symlinks) is a load error |
-| Global | none | | |
+| Global | `G/system_instructions/` (T-102; not created) | read by default, or as a relative path | every profile and sub-agent that omits `prompt_documents` |
 
-- `defaults.prompt_documents` stays refused in both setting files: nothing is added to a prompt
-  automatically from outside the workspace.
+- **Default folders (T-102).** A profile or sub-agent that omits `prompt_documents` (or gives
+  `null`, for a sub-agent) reads the regular, non-hidden files of `G/system_instructions`, then
+  those of `W/.jad/system_instructions` whose name is new, each folder in name order. This
+  follows the `subagents` naming: `G/<name>` and `W/.jad/<name>`. A same-named file in
+  `W/.jad/system_instructions`, and then in the session cwd, replaces the earlier one in
+  its place; a file that resolves to one already listed does too. Files of the cwd are never
+  listed unless a folder names them. `prompt_documents: []` opts out. A missing folder is
+  skipped. Rollout: after a backend restart, existing profiles and sub-agents that omit the key
+  read whatever is in these folders.
+- **Listed entries.** Absolute and `~` paths are used as they are. A relative path is searched in
+  the session cwd (`..` allowed; for a folder sub-agent its own folder comes first), then in
+  `W/.jad/system_instructions`, then in `G/system_instructions`; the last two never
+  leave their folder. A profile that lists a file twice keeps one, in the earlier place; a
+  sub-agent refuses it. Sub-agents never inherit the session's `prompt_documents`.
+- `defaults.prompt_documents` and `prompt_documents` inside a profile's `settings` stay
+  refused in v2 layouts.
 - The global content library is not a source of prompt documents.
-- Paths the user writes may still be absolute or start with `~`, as today.
 
-**D2. Loading does not change.** Order stays `instructions`, `prompt_documents` in order, then
+**D2. Loading does not change** (except the T-102 defaults above). Order stays `instructions`, `prompt_documents` in order, then
 project instructions. Paths are not resolved through scopes (4.4 does not apply). Relative
 paths stay relative to the session cwd, so a worktree session reads them from its worktree,
 while `{workspace}` still means `W`. Agent folders and

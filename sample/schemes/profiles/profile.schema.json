@@ -32,7 +32,7 @@
         "type": "string",
         "pattern": "\\S"
       },
-      "description": "Prompt files, as today's prompt_documents."
+      "description": "Prompt files, read when the session loads and appended after instructions. When the key is omitted, the files of G/system_instructions (the global folder) are read, then the files of W/.jad/system_instructions (the workspace folder) whose name is new, each folder in name order, hidden names and folders skipped. A same-named file in W/.jad/system_instructions, and then in the session cwd, replaces the earlier one in its place; so does a file that resolves to one already listed. Files of the cwd that are not named in the two folders are never listed. An empty list [] opts out of the defaults. A listed entry may be an absolute path, start with ~, {workspace} or {profile_own}, or be relative: a relative path is searched in the session cwd (.. allowed), then in W/.jad/system_instructions, then in G/system_instructions (the last two must stay within the folder). The same file listed twice replaces the earlier entry in place. A missing file is a configuration error."
     },
     "prompt_role": {
       "enum": [
