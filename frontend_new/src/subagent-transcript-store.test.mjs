@@ -183,7 +183,7 @@ const code = source => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/
 test('closed, the section is one button: no request, no mapping, no timer and no transcript render before it is open', () => {
   const view = code(component('SubagentTranscript.tsx'));
   const closed = view.slice(view.indexOf('export function SubagentTranscript('), view.indexOf('function OpenSubagentTranscript'));
-  assert.doesNotMatch(closed, /fetchSubagentTranscript|subagentTranscriptMessages|<ReadOnlyTranscript|transcriptStore|validSubagentTranscript|setInterval|setTimeout/);
+  assert.doesNotMatch(closed, /fetchSubagentTranscript|subagentTranscriptMessages|subagentTranscriptView|<ReadOnlyTranscript|transcriptStore|validSubagentTranscript|setInterval|setTimeout/);
   assert.match(closed, /useState\(false\)/);
   // History is not validated part by part, so the section checks the summary itself: a
   // malformed one (null, a negative or fractional count) renders nothing instead of throwing.
@@ -199,7 +199,7 @@ test('closed, the section is one button: no request, no mapping, no timer and no
   assert.match(closed, /\{isOpen && \(\s*<OpenSubagentTranscript/);
   const open = view.slice(view.indexOf('function OpenSubagentTranscript'));
   // The tool result says whether it omits the child's last text, and the call whether it has settled.
-  assert.match(open, /subagentTranscriptMessages\(transcript, \{omitsLastText, unsettled: !settled\}\)/);
+  assert.match(open, /subagentTranscriptView\(\s*transcript,\s*\{omitsLastText, unsettled: !settled, status: resultStatus\},\s*appConfig\.subagent_transcript_step_window,?\s*\)/);
   assert.match(closed, /omitsLastText=\{validSummary\?\.omitsLastText === true\}/);
   assert.equal((open.match(/<ReadOnlyTranscript/g) ?? []).length, 1);
   // A running child ends with the step it works on; a failure has a retry; a start is shown.
@@ -232,7 +232,7 @@ test('the poll belongs to the open panel: one poller per open call, stopped on c
 test('the panel shows the section for a subagent call that has no result yet, keyed by the open call', () => {
   const panel = code(component('ActivityPanel.tsx'));
   assert.match(panel, /subagentSectionOf\(detail\.call, detail\.result\)/);
-  assert.match(panel, /\{subagent !== undefined && \(\s*<SubagentTranscript\s+key=\{detail\.key\}\s+summary=\{subagent\.summary\}\s+settled=\{subagent\.settled\}\s+sessionRef=\{sessionRef\}\s+profile=\{profile\}\s+callId=\{detail\.call\.callId\}/);
+  assert.match(panel, /\{subagent !== undefined && \(\s*<SubagentTranscript\s+key=\{detail\.key\}\s+summary=\{subagent\.summary\}\s+settled=\{subagent\.settled\}\s+resultStatus=\{detail\.result\?\.status\}\s+sessionRef=\{sessionRef\}\s+profile=\{profile\}\s+callId=\{detail\.call\.callId\}/);
   assert.doesNotMatch(panel, /detail\.result\?\.subagent !== undefined/);
   const pane = code(component('ViewPane.tsx'));
   assert.match(pane, /<ActivityPanel[\s\S]*?sessionRef=\{sessionRef\}\s+profile=\{profile\}/);
@@ -241,8 +241,11 @@ test('the panel shows the section for a subagent call that has no result yet, ke
 test('the cache size and the poll cadence are settings', () => {
   const config = JSON.parse(readFileSync(new URL('./config.json', import.meta.url), 'utf8'));
   assert.ok(Number.isInteger(config.subagent_transcript_cache_entries) && config.subagent_transcript_cache_entries >= 1);
-  assert.equal(config.subagent_transcript_poll_ms, 2000);
+  assert.equal(config.subagent_transcript_poll_ms, 1000);
+  assert.ok(Number.isInteger(config.subagent_transcript_step_window) && config.subagent_transcript_step_window >= 0);
+  assert.equal(config.subagent_transcript_step_window, 5);
   assert.equal(config.subagent_transcript_poll_max_delay_ms, 15000);
   assert.ok(config.subagent_transcript_poll_max_delay_ms >= config.subagent_transcript_poll_ms);
   assert.match(code(component('SubagentTranscript.tsx')), /createSubagentTranscriptStore\(appConfig\.subagent_transcript_cache_entries\)/);
+  assert.match(code(component('SubagentTranscript.tsx')), /appConfig\.subagent_transcript_step_window/);
 });

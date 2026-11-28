@@ -10,10 +10,14 @@
  * no timer: no request, no mapping, no ReadOnlyTranscript. While open, `useSubagentPoll`
  * (subagent-transcript-poll.ts) reads the route at once and then every
  * `subagent_transcript_poll_ms` for as long as the call is unsettled or the answer says the
- * child is `running`; each answer replaces the store's entry, and the steps appear one
- * completed response at a time (never token by token, and never the step still waiting for
- * its tool results). A running child ends the transcript with "Working on step N+1…"; a
- * transcript that shows only the newest steps (`earlierOmitted`) says so above the first. The
+ * child is `running`; each answer replaces the store's entry. A part appears when it has
+ * finished (a finished reasoning, text or tool call of the response the child is on, from the
+ * answer's `running` step), never token by token. A running child ends the transcript with
+ * "Working on step N+1…". The panel shows the newest `subagent_transcript_step_window` steps
+ * (head-truncated: the oldest go first, 0 keeps all), and says "Earlier steps are not shown."
+ * above the first when it or the server (`earlierOmitted`) left earlier steps out. A
+ * successful, settled, finished child's last text, which the tool result above already
+ * shows, reads `done` in the transcript (`resultStatus`; see subagent-transcript.ts). The
  * host keys this component by the open call, so every open, and every switch to another
  * call, starts closed. The shared renderer opens no panel.
  */
@@ -23,13 +27,13 @@ import {
   fetchSubagentTranscript,
   validSubagentSummary,
   type WebUiSubagentSummary,
+  type WebUiToolResultPart,
 } from '../api';
 import appConfig from '../config.json';
 import {
-  subagentEarlierOmittedNote,
   subagentTagsLine,
   subagentTranscriptLabel,
-  subagentTranscriptMessages,
+  subagentTranscriptView,
   subagentWorkingNote,
 } from '../subagent-transcript';
 import {
@@ -56,6 +60,8 @@ export interface SubagentTranscriptProps {
   summary?: WebUiSubagentSummary;
   /** The call has its result. */
   settled: boolean;
+  /** The settled result's status; only a `success` result has its last text replaced by `done`. */
+  resultStatus?: WebUiToolResultPart['status'];
   /** The session on screen and its profile: the transcript is read from there. */
   sessionRef?: string;
   profile?: string;
@@ -112,7 +118,7 @@ function useSubagentPoll({
   return {state, retry: () => pollerRef.current?.retry()};
 }
 
-export function SubagentTranscript({summary, settled, sessionRef, profile, callId}: SubagentTranscriptProps) {
+export function SubagentTranscript({summary, settled, resultStatus, sessionRef, profile, callId}: SubagentTranscriptProps) {
   const [isOpen, setIsOpen] = useState(false);
   // History is not validated part by part, so a malformed summary (null, a negative count)
   // shows nothing. The panel without a session has nowhere to read the steps from.
@@ -149,6 +155,7 @@ export function SubagentTranscript({summary, settled, sessionRef, profile, callI
           tags={validSummary?.tags}
           omitsLastText={validSummary?.omitsLastText === true}
           settled={settled}
+          resultStatus={resultStatus}
           state={state}
           onRetry={retry}
         />
@@ -162,6 +169,7 @@ function OpenSubagentTranscript({
   tags,
   omitsLastText,
   settled,
+  resultStatus,
   state,
   onRetry,
 }: {
@@ -171,18 +179,23 @@ function OpenSubagentTranscript({
   /** The result does not hold the child's last text whole, so it is not left out here. */
   omitsLastText: boolean;
   settled: boolean;
+  resultStatus?: WebUiToolResultPart['status'];
   state: SubagentPollState;
   onRetry: () => void;
 }) {
   const transcript = state.phase === 'ready' ? state.transcript : undefined;
   // The snapshot's own `mayHaveNewer` and `running` ride inside `transcript`, so a refetched
   // snapshot (a new object) re-maps without a dependency of its own.
-  const messages = useMemo(
-    () => (transcript === undefined ? [] : subagentTranscriptMessages(transcript, {omitsLastText, unsettled: !settled})),
-    [transcript, omitsLastText, settled],
+  const {messages, earlierNote} = useMemo(
+    () =>
+      subagentTranscriptView(
+        transcript,
+        {omitsLastText, unsettled: !settled, status: resultStatus},
+        appConfig.subagent_transcript_step_window,
+      ),
+    [transcript, omitsLastText, settled, resultStatus],
   );
   const running = transcript?.running === true;
-  const earlierNote = subagentEarlierOmittedNote(transcript);
   const name = agent ?? transcript?.agent;
   const tagsLine = subagentTagsLine(tags);
   return (

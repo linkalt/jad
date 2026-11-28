@@ -2,21 +2,23 @@
  * @file subagent-transcript.ts
  * @input A subagent transcript (the steps fetched on demand by the subagent route; the
  *   tool result itself carries only a summary)
- * @output The completed steps worth showing below the result, and the read-only message
- *   they make
+ * @output The steps worth showing below the result, and the read-only message they make
  * @position Used by components/SubagentTranscript.tsx
  *
- * The snapshot is one-shot and non-streaming. Only steps whose status is
- * `completed` render; running, pending or unknown steps are dropped, as are
- * steps with nothing to show. A snapshot that fails validation shows nothing.
+ * The snapshot is one-shot and non-streaming. Completed steps render; while the child is
+ * `running` the snapshot's `running` step (the finished parts of the response it is on, never
+ * a token stream) renders too, so a part shows when it has finished. Pending or unknown steps
+ * are dropped, as are steps with nothing to show, and a `running` step is dropped from a
+ * snapshot that does not say the child runs. A snapshot that fails validation shows nothing.
  *
- * The child's last text is the content of a result that came back with it whole, so the
- * read-only message leaves it out there (see `subagentTranscriptMessages`); a result that
- * does not hold it whole (`omitsLastText` on its summary: handed off, cut, failed, lost),
- * or whose snapshot says its last step may not be the child's newest response
- * (`mayHaveNewer`), gets nothing left out. The snapshot and the shared renderer stay whole.
- * A snapshot that shows only the child's newest steps says so (`earlierOmitted`) and the
- * panel says so above the first step (`subagentEarlierOmittedNote`).
+ * The child's last text is the content of a result that came back with it whole, so a
+ * successful result's transcript shows the word `done` in its place (see
+ * `subagentTranscriptMessages`); a result that does not hold it whole (`omitsLastText` on its
+ * summary: handed off, cut, failed, lost), whose status is not success, or whose snapshot says
+ * its last step may not be the child's newest response (`mayHaveNewer`), keeps the text. The
+ * snapshot and the shared renderer stay whole. The panel keeps the newest steps only (the
+ * `maxSteps` window, head-truncated) and says so above the first step when it, or the server
+ * (`earlierOmitted`), left earlier steps out (`subagentEarlierOmittedNote`).
  */
 import {
   validSubagentTranscript,
@@ -25,6 +27,7 @@ import {
   type WebUiSubagentStep,
   type WebUiSubagentSummary,
   type WebUiSubagentTranscript,
+  type WebUiToolResultPart,
 } from './api.ts';
 import type {ReadOnlyMessage} from './read-only-transcript.ts';
 
@@ -38,6 +41,25 @@ export function completedSubagentSteps(
   return valid.steps.filter(step => step.status === 'completed' && step.parts.length > 0);
 }
 
+/**
+ * The steps a snapshot shows: its completed steps and, only while it says the child is
+ * running, the `running` step (the finished parts of the response the child is on). A
+ * snapshot that does not say it runs ignores a `running` step, as it always has.
+ */
+function visibleSubagentSteps(subagent: WebUiSubagentTranscript | undefined): WebUiSubagentStep[] {
+  const valid = validSubagentTranscript(subagent);
+  if (!valid) return [];
+  const live = valid.running === true;
+  return valid.steps.filter(
+    step => step.parts.length > 0 && (step.status === 'completed' || (live && step.status === 'running')),
+  );
+}
+
+/** How many steps of the snapshot are completed; a `running` step is not one yet. */
+function completedStepCount(subagent: WebUiSubagentTranscript): number {
+  return subagent.steps.filter(step => step.status === 'completed').length;
+}
+
 const isToolCall = (part: WebUiPart) => part.type === 'tool_call' || part.type === 'hosted_tool';
 
 /** What the tool result says of the child's last text; see `WebUiSubagentSummary`. */
@@ -45,6 +67,11 @@ export interface SubagentResultShape {
   omitsLastText?: boolean;
   /** The parent's call has no result yet, so no copy of the child's last text exists above to leave out. */
   unsettled?: boolean;
+  /**
+   * The tool result's status. The final summary becomes `done` only for `success`; any other
+   * status (or none) leaves the transcript whole.
+   */
+  status?: WebUiToolResultPart['status'];
 }
 
 /** Whether the snapshot says its last step may not be the newest response; read as `validSubagentTranscript` does. */
@@ -68,52 +95,57 @@ export function subagentEarlierOmittedNote(subagent: WebUiSubagentTranscript | u
 
 /**
  * The line that ends a running child's transcript. The step number is the count of steps
- * shown plus one, which is the child's own number only when no earlier step was left out.
+ * completed plus one (the step the child works on is not counted), which is the child's own
+ * number only when no earlier step was left out.
  */
 export function subagentWorkingNote(subagent: WebUiSubagentTranscript): string {
-  return subagent.earlierOmitted === true ? 'Working on the next step…' : `Working on step ${subagent.steps.length + 1}…`;
+  return subagent.earlierOmitted === true ? 'Working on the next step…' : `Working on step ${completedStepCount(subagent) + 1}…`;
 }
 
 /**
- * The steps to show: the completed steps without the child's last text, which the tool
- * result above already shows. When the result holds that text whole and the snapshot has a
- * tool call, the trailing step's text parts are dropped (its reasoning and other parts stay)
- * and a trailing step left empty goes with them. A result that omits it (`omitsLastText`)
- * gets its snapshot shown whole: it holds a run id (the child is still going, or ended after
- * the result was served), only the head of the text (cut), no text (failed), or text that
- * can be a step the snapshot leaves out (lost). A snapshot that says its last step may not
- * be the child's newest response (`mayHaveNewer`: it stopped at a limit, refused or withheld
- * a later response) is shown whole as well, since the result's text may belong to a step the
- * snapshot does not show; that text can then appear twice, which is the cheaper mistake. A
- * snapshot without any tool call has no tool step to end on, and its final text is all the
- * child did: that text is replaced by the word `Done` (`withDoneForFinalSummary`), after the
- * child's reasoning, rather than shown twice. Nothing is left out or replaced while the parent's call is unsettled (no result holds the text
- * yet) or the child is still running (`running`: its last step is not its end): the trim
- * applies only to a settled result, an uncut text and a finished child.
+ * The steps to show: the completed steps (and the `running` step while the child runs), with
+ * the child's last text replaced by the word `done` when the result above already shows it.
+ * That is the case only for a successful result (`status` is `success`) that holds the text
+ * whole, so a failed or timed-out result (its status is `error`) keeps the transcript whole.
+ * A result that omits the text (`omitsLastText`) gets its snapshot shown whole: it holds a run
+ * id (the child is still going, or ended after the result was served), only the head of the
+ * text (cut), no text (failed), or text that can be a step the snapshot leaves out (lost). A
+ * snapshot that says its last step may not be the child's newest response (`mayHaveNewer`: it
+ * stopped at a limit, refused or withheld a later response) is shown whole as well, since the
+ * result's text may belong to a step the snapshot does not show; that text can then appear
+ * twice, which is the cheaper mistake. Nothing is left out or replaced while the parent's call
+ * is unsettled (no result holds the text yet) or the child is still running (`running`: its
+ * last step is not its end): the replacement applies only to a settled, successful result, an
+ * uncut text and a finished child.
  */
 function shownSubagentSteps(
   subagent: WebUiSubagentTranscript | undefined,
   result: SubagentResultShape,
 ): WebUiSubagentStep[] {
-  const steps = completedSubagentSteps(subagent);
-  if (steps.length === 0 || result.unsettled === true || subagent?.running === true || result.omitsLastText === true || mayHaveNewer(subagent)) return steps;
-  if (!steps.some(step => step.parts.some(isToolCall))) return withDoneForFinalSummary(steps);
-  const last = steps[steps.length - 1];
-  const parts = last.parts.filter(part => part.type !== 'text');
-  return parts.length === 0 ? steps.slice(0, -1) : [...steps.slice(0, -1), {...last, parts}];
+  const steps = visibleSubagentSteps(subagent);
+  if (
+    steps.length === 0 ||
+    result.unsettled === true ||
+    subagent?.running === true ||
+    result.omitsLastText === true ||
+    mayHaveNewer(subagent) ||
+    result.status !== 'success'
+  ) {
+    return steps;
+  }
+  return withDoneForFinalSummary(steps);
 }
 
-/** The word a finished child's transcript ends with where its final summary would repeat the tool result. */
-export const SUBAGENT_DONE_TEXT = 'Done';
+/** The word a successful child's transcript ends with where its final summary would repeat the tool result. */
+export const SUBAGENT_DONE_TEXT = 'done';
 
 /**
- * A finished child that made no tool call ends with a summary and nothing else, so there is
- * no tool step to end the transcript on and the summary is the whole of what the child did.
- * The tool result above holds that summary; the transcript says `Done` in its place, after
- * any reasoning, instead of showing the same text twice. Everything that keeps a text on
- * screen under a tool call keeps it here too (the same conditions as `shownSubagentSteps`),
- * and so does a summary that carries images or files: those are the child's content, which
- * the word would hide.
+ * A successful finished child ends with a summary, which the tool result above holds whole;
+ * the transcript says `done` in its place (at the first text of the last step, whatever else
+ * that step holds), instead of showing the same text twice. A last step with no text is left
+ * as it is, and so is a summary that carries images or files: those are the child's content,
+ * which the word would hide. The caller holds the conditions under which the result holds the
+ * text (see `shownSubagentSteps`).
  */
 function withDoneForFinalSummary(steps: WebUiSubagentStep[]): WebUiSubagentStep[] {
   const last = steps[steps.length - 1];
@@ -127,21 +159,35 @@ function withDoneForFinalSummary(steps: WebUiSubagentStep[]): WebUiSubagentStep[
   return [...steps.slice(0, -1), {...last, parts}];
 }
 
+/** What the open panel shows of a snapshot: the read-only messages and the head-omission note. */
+export interface SubagentTranscriptView {
+  messages: ReadOnlyMessage[];
+  /** `SUBAGENT_EARLIER_OMITTED_NOTE` when the server or the `maxSteps` window left earlier steps out. */
+  earlierNote: string | undefined;
+}
+
 /**
  * The shown steps as read-only messages: one assistant message whose parts are the
  * steps' parts in order, with a step range for each, so the transcript renders as the
  * conversation does (tool runs end at a step boundary, rows of different steps stack
- * tight). Empty when nothing survives. `result` is the tool result's summary (only its
- * `omitsLastText` is read; the transcript carries its own `mayHaveNewer`); without it the
- * result is taken to hold the child's last text.
+ * tight). Empty messages when nothing survives. `result` is the tool result's summary and
+ * status (`omitsLastText`, `unsettled`, `status`; the transcript carries its own
+ * `mayHaveNewer`); without it (no status) nothing of the child's last text is replaced.
+ * `maxSteps`, when positive, keeps the newest that many steps and drops the oldest at the
+ * head, which the view reports as an omission (the server's own `earlierOmitted` is kept);
+ * absent or 0 leaves the steps alone. The `running` step counts as the newest step.
  */
-export function subagentTranscriptMessages(
+export function subagentTranscriptView(
   subagent: WebUiSubagentTranscript | undefined,
   result: SubagentResultShape = {},
-): ReadOnlyMessage[] {
+  maxSteps?: number,
+): SubagentTranscriptView {
+  const all = shownSubagentSteps(subagent, result);
+  const windowed = maxSteps !== undefined && maxSteps > 0 && all.length > maxSteps;
+  const kept = windowed ? all.slice(-maxSteps) : all;
   const parts: WebUiPart[] = [];
   const steps: WebUiMessageStep[] = [];
-  for (const step of shownSubagentSteps(subagent, result)) {
+  for (const step of kept) {
     const startPart = parts.length;
     parts.push(...step.parts);
     steps.push({
@@ -151,7 +197,23 @@ export function subagentTranscriptMessages(
       hasTools: step.parts.some(isToolCall),
     });
   }
-  return parts.length === 0 ? [] : [{key: 'subagent', role: 'assistant', parts, steps}];
+  const message: ReadOnlyMessage = {key: 'subagent', role: 'assistant', parts, steps};
+  // Only a snapshot that says the child runs has a step still in progress; the renderer
+  // leaves a call without its result running only then.
+  if (subagent?.running === true) message.isRunning = true;
+  return {
+    messages: parts.length === 0 ? [] : [message],
+    earlierNote: windowed ? SUBAGENT_EARLIER_OMITTED_NOTE : subagentEarlierOmittedNote(subagent),
+  };
+}
+
+/** The read-only messages of `subagentTranscriptView`, for a caller that has no use for the note. */
+export function subagentTranscriptMessages(
+  subagent: WebUiSubagentTranscript | undefined,
+  result: SubagentResultShape = {},
+  maxSteps?: number,
+): ReadOnlyMessage[] {
+  return subagentTranscriptView(subagent, result, maxSteps).messages;
 }
 
 /** The native subagent tool's call names, as the server's `IsSubagentTool` takes them. */
@@ -208,7 +270,7 @@ export function subagentTranscriptLabel({
   summary?: WebUiSubagentSummary;
   transcript?: WebUiSubagentTranscript;
 }): string {
-  const steps = transcript === undefined ? (summary?.steps ?? 0) : transcript.steps.length;
+  const steps = transcript === undefined ? (summary?.steps ?? 0) : completedStepCount(transcript);
   const running = transcript === undefined ? summary === undefined || summary.steps === 0 : transcript.running === true;
   const count = `${steps} ${steps === 1 ? 'step' : 'steps'}`;
   const tail = running ? (steps === 0 ? 'running, no step completed yet' : `running, ${count}`) : count;

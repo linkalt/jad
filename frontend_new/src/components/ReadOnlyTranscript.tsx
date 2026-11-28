@@ -48,12 +48,13 @@ function settled(status: ChatToolCallItem['status']): ChatToolCallItem['status']
   return status === 'running' || status === 'pending' ? 'complete' : status;
 }
 
-function callItem(entry: ReadOnlyToolCall, rowWidthPx: number): ChatToolCallItem {
+function callItem(entry: ReadOnlyToolCall, rowWidthPx: number, isRunning: boolean): ChatToolCallItem {
   const item = toolCallItem(entry.call, entry.result, rowWidthPx);
   return {
     ...item,
     key: entry.key,
-    status: settled(item.status),
+    // A running child's call with no result yet is in progress; a finished transcript has none.
+    status: isRunning ? item.status : settled(item.status),
     // No `source`: a read-only snapshot has no cursor to load a cut output whole from.
     // No children: a snapshot inside the result is never opened from here.
     resultDetail: <ToolCallDetail call={entry.call} result={entry.result} />,
@@ -77,13 +78,21 @@ function ReasoningRow({row, rowWidthPx}: {row: Extract<ReadOnlyRow, {type: 'reas
   );
 }
 
-function ToolsRow({row, rowWidthPx}: {row: Extract<ReadOnlyRow, {type: 'tools'}>; rowWidthPx: number}) {
+function ToolsRow({
+  row,
+  rowWidthPx,
+  isRunning,
+}: {
+  row: Extract<ReadOnlyRow, {type: 'tools'}>;
+  rowWidthPx: number;
+  isRunning: boolean;
+}) {
   return (
     <VStack gap={1} width="100%">
       {row.calls.length > 0 && (
         // Several calls share one summary row that expands to the list, like the
         // conversation's grouped tools did; each call expands to its own detail.
-        <ChatToolCalls calls={row.calls.map(entry => callItem(entry, rowWidthPx))} xstyle={styles.flush} />
+        <ChatToolCalls calls={row.calls.map(entry => callItem(entry, rowWidthPx, isRunning))} xstyle={styles.flush} />
       )}
       {row.orphans.map(({key, result}) => (
         <OrphanToolResultBlock key={key} result={result} />
@@ -144,7 +153,7 @@ function ReadOnlyBody({message, rowWidthPx}: {message: ReadOnlyMessage; rowWidth
               if (row.type === 'hosted') {
                 return <HostedRow key={row.key} row={row} />;
               }
-              return <ToolsRow key={row.key} row={row} rowWidthPx={rowWidthPx} />;
+              return <ToolsRow key={row.key} row={row} rowWidthPx={rowWidthPx} isRunning={message.isRunning === true} />;
             })}
           </VStack>
         );

@@ -119,20 +119,46 @@ test('the subagent snapshot becomes one assistant message with a range per compl
       {id: '1.1', status: 'completed', parts: [reasoning('think'), call('a'), result('a')]},
       {id: '1.2', status: 'running', parts: [text('not yet')]},
       {id: '1.3', status: 'completed', parts: []},
-      {id: '1.4', status: 'completed', parts: [call('b'), result('b'), text('done')]},
+      {id: '1.4', status: 'completed', parts: [call('b'), result('b'), text('the answer')]},
     ],
-  });
+  }, {status: 'success'});
   assert.equal(messages.length, 1);
   const [only] = messages;
   assert.equal(only.role, 'assistant');
-  // The trailing step's closing text is the tool result's output, so it is not shown.
-  assert.equal(only.parts.length, 5);
+  // The trailing step's closing text is the tool result's output, so the word done stands in for it.
+  assert.equal(only.parts.length, 6);
+  assert.deepEqual(only.parts[5], text('done'));
+  assert.equal(only.isRunning, undefined);
   assert.deepEqual(only.steps, [
     {id: '1.1', startPart: 0, endPart: 3, hasTools: true},
-    {id: '1.4', startPart: 3, endPart: 5, hasTools: true},
+    {id: '1.4', startPart: 3, endPart: 6, hasTools: true},
   ]);
   // The steps' calls pair with their own results and stay in their own step.
-  assert.deepEqual(shape(readOnlySegments(only)), ['reasoning tools[a+] tools[b+]']);
+  assert.deepEqual(shape(readOnlySegments(only)), ['reasoning tools[a+] tools[b+]', 'text']);
+});
+
+test('a running child\'s message is marked running and keeps its live step; a finished one is not', () => {
+  const steps = [
+    {id: '1.1', status: 'completed', parts: [call('a'), result('a')]},
+    {id: 'live', status: 'running', parts: [reasoning('thinking done'), call('b')]},
+  ];
+  const [running] = subagentTranscriptMessages({steps, running: true}, {status: 'success'});
+  assert.equal(running.isRunning, true);
+  assert.deepEqual(running.parts, [call('a'), result('a'), reasoning('thinking done'), call('b')]);
+  assert.deepEqual(running.steps.map(s => [s.id, s.hasTools]), [['1.1', true], ['live', true]]);
+  // The call without its result is still pairing as an open call, so the renderer can show it running.
+  assert.deepEqual(shape(readOnlySegments(running)), ['tools[a+] reasoning tools[b-]']);
+  // Without `running` the live step is ignored and the message is not marked.
+  const [ended] = subagentTranscriptMessages({steps}, {});
+  assert.equal(ended.isRunning, undefined);
+  assert.deepEqual(ended.parts, [call('a'), result('a')]);
+});
+
+// The renderer's source: a call with no result stays running only inside a running message.
+test('the renderer keeps an unpaired call running only for a running message', () => {
+  const source = code(component('ReadOnlyTranscript.tsx'));
+  assert.match(source, /status: isRunning \? item\.status : settled\(item\.status\)/);
+  assert.match(source, /isRunning=\{message\.isRunning === true\}/);
 });
 
 test('no completed step, no snapshot, or a malformed snapshot gives no message', () => {

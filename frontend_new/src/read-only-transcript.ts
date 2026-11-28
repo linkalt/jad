@@ -36,6 +36,11 @@ export interface ReadOnlyMessage {
   role: 'user' | 'assistant';
   parts: WebUiPart[];
   steps?: readonly WebUiMessageStep[];
+  /**
+   * The message is still being written (a running child's snapshot): a call with no result
+   * yet is shown running instead of finished. Absent for a finished transcript.
+   */
+  isRunning?: boolean;
 }
 
 /** One call of a tool row, with the result that answered it, if the list has one. */

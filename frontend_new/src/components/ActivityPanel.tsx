@@ -69,6 +69,7 @@ export function ActivityPanel({
               key={detail.key}
               summary={subagent.summary}
               settled={subagent.settled}
+              resultStatus={detail.result?.status}
               sessionRef={sessionRef}
               profile={profile}
               callId={detail.call.callId}
