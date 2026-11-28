@@ -100,6 +100,14 @@ type subagentProvider struct {
 	// childRelease ends a blocked child request at cleanup, so a run that was not
 	// cancelled fails the test instead of hanging the server shutdown.
 	childRelease chan struct{}
+	// childStream, when set, is the child's first response. After each count of events in
+	// childStreamHoldAt the events sent so far are flushed and the stream stops
+	// (childStreamHeld gets a signal) until childStreamRelease gives a token or is closed,
+	// so a test can look at the child mid-response.
+	childStream        []string
+	childStreamHoldAt  []int
+	childStreamHeld    chan struct{}
+	childStreamRelease chan struct{}
 }
 
 // subagentStep is one scripted call of the parent's rounds (see parentSteps).
@@ -267,6 +275,8 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 			events = functionCallEvents("call-sub", "subagent", `{"task":"find the answer"}`)
 		case body.Model == "parent-model":
 			events = messageEvents("parent saw: "+lastOutput(record.Text), 31)
+		case body.Model == "child-model" && len(p.childStream) > 0 && childRequest == 1:
+			events = p.childStream
 		case body.Model == "child-model" && p.childRounds > 0 && childRequest <= p.childRounds:
 			events = functionCallEvents(fmt.Sprintf("call-read-%d", childRequest), "skill", notesCall)
 			events[len(events)-1] = strings.Replace(events[len(events)-1], `"id":"resp-call"`, fmt.Sprintf(`"id":"resp-child-%d"`, childRequest), 1)
@@ -301,7 +311,7 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		for _, event := range events {
+		for index, event := range events {
 			if body.Model == "child-model" && p.childInputTokens > 0 {
 				event = strings.Replace(event, `"input_tokens":10,`, fmt.Sprintf(`"input_tokens":%d,`, p.childInputTokens), 1)
 				event = strings.Replace(event, `"input_tokens":16,`, fmt.Sprintf(`"input_tokens":%d,`, p.childInputTokens), 1)
@@ -311,6 +321,17 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 			}
 			_ = json.Unmarshal([]byte(event), &head)
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", head.Type, event)
+			if body.Model == "child-model" && len(p.childStream) > 0 && childRequest == 1 && slices.Contains(p.childStreamHoldAt, index+1) {
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				p.childStreamHeld <- struct{}{}
+				select {
+				case <-p.childStreamRelease:
+				case <-r.Context().Done():
+					return
+				}
+			}
 		}
 	})
 }

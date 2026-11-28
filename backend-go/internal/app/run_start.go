@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/httpapi"
+	"jad/backend-go/internal/responses"
 	"jad/backend-go/internal/session"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
@@ -216,6 +217,11 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 	// a catalog model ID (sessionfs.resolveSubagentModels); otherwise it is a file path.
 	preferences := metadataPreferences(config.Persistence.Meta)
 	catalogIDs := spec.Execution.Run != nil && spec.Execution.Run.Layout != nil
+	// The subagent route shows, beside the steps the child's transcript holds, the parts of
+	// the response it is writing as each one finishes (never a delta). They are only kept in
+	// memory, for as long as the run goes; the transcript is written as it always is.
+	live, endLive := liveSubagentSteps.register(config.NativeSubagent.StorageDir, spec.CallID, defaultSubagentSnapshotLimits.steps)
+	defer endLive()
 	result, runErr := runner.Run(ctx, spec.Input, session.RunOptions{
 		Metadata:             &preferences,
 		InputMeta:            transcript.InputMeta{Settings: childRequestedSettings(base, agent, catalogIDs)},
@@ -230,7 +236,13 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		LeafBudget:           r.leafBudget,
 		AutomaticCompaction:  compactionFor(base, agent),
 		CompactHistory:       compactWhileWorking(store),
+		OnEvent: func(event responses.Event) error {
+			live.Event(event.Raw)
+			return nil
+		},
+		OnToolResult: live.ToolResult,
 		OnResponseCommitted: func(event json.RawMessage, _ transcript.CommitResult) {
+			live.Committed(event)
 			rounds.Add(1)
 			tokens.Add(session.ResponseTokens(event))
 			if text := native.SubagentAnswerText(event); strings.TrimSpace(text) != "" {

@@ -106,8 +106,11 @@ func (r *Resolver) subagentSnapshot(ctx context.Context, config sessionfs.Sessio
 
 // ReadSubagentSnapshot answers the subagent route: the completed steps of the child behind
 // callID, as {"subagent": snapshot}, read now (a running child gives the steps it has
-// finished, none before its first, and carries "running": true). The child is found by the call id alone, in the session
-// profile's subagent storage; no folder is a 404, as is a session without storage.
+// finished, none before its first, and carries "running": true). A running child's body also
+// has, as its newest step, the one it is writing (status "running"), with the parts of it
+// that finished so far, once there is one (webui.MergeSubagentLiveStep). The child is found
+// by the call id alone, in the session profile's subagent storage; no folder is a 404, as is
+// a session without storage.
 func (r *Resolver) ReadSubagentSnapshot(ctx context.Context, reference, profile, callID string) (json.RawMessage, error) {
 	if ctx == nil {
 		return nil, errors.New("subagent snapshot context is required")
@@ -132,15 +135,25 @@ func (r *Resolver) ReadSubagentSnapshot(ctx context.Context, reference, profile,
 	// could be reported finished with steps that miss its last ones, and a client that
 	// stops asking at "finished" would keep that gap.
 	running := r.subagentCallRunning(location.Reference, config, callID)
+	// The step being written is read before the transcript too. A step that the child writes
+	// to its transcript between the two reads is then in both, and the merge keeps one; read
+	// after, a child that moved on to its next response in between would have lost it from
+	// this answer.
+	var live *webui.SubagentStep
+	var liveResponseID string
+	if running {
+		live, liveResponseID = liveSubagentSteps.lookup(config.NativeSubagent.StorageDir, callID).Snapshot()
+	}
 	snapshot, found, err := readSubagentSteps(ctx, config.NativeSubagent.StorageDir, webui.SubagentCall{CallID: callID}, defaultSubagentSnapshotLimits)
 	if err != nil {
 		// A child that is there but cannot be read is not a missing one; the client gets
 		// the generic 500 and the cause (with its path) stays in the server log.
 		return nil, err
 	}
-	if !found {
+	if !found && live == nil {
 		return nil, notFound
 	}
+	snapshot = webui.MergeSubagentLiveStep(snapshot, live, liveResponseID, defaultSubagentSnapshotLimits.steps)
 	if snapshot == nil {
 		snapshot = &webui.SubagentSnapshot{Steps: []webui.SubagentStep{}}
 	}

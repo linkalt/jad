@@ -9,10 +9,15 @@ import (
 	"strings"
 )
 
-// SubagentStepCompleted is the only status a subagent step is ever given: a step exists
-// only because its response.completed record was written, and nothing running or queued
-// is ever shown. The browser ignores any other status.
+// SubagentStepCompleted is the status of every step built from the child's transcript: a
+// step exists there only because its response.completed record was written.
 const SubagentStepCompleted = "completed"
+
+// SubagentStepRunning is the status of the one step the subagent route adds, while the
+// child runs, from the parts its current response has finished so far
+// (SubagentLiveStep). It is never stored: a transcript, a cache and a tool result only
+// hold completed steps, and the browser ignores the status unless the route says running.
+const SubagentStepRunning = "running"
 
 // SubagentSnapshot is a one-shot, bounded copy of the steps a subagent run had completed
 // when a tool result was served. It is built from the child's transcript, never streamed,
@@ -38,6 +43,11 @@ type SubagentSnapshot struct {
 	// child's first. It never says how many; the dropped steps are not counted. Like
 	// MayHaveNewer it belongs to the route body, not to the Summary a tool result carries.
 	EarlierOmitted bool `json:"earlierOmitted,omitempty"`
+	// LastClosedResponseID is the response id of the newest step the builder closed, "" when
+	// none was or its record had no id. It is for the server only (never on the wire): the
+	// subagent route reads it to tell whether the step a running child is writing is
+	// already among the steps read from its transcript (MergeSubagentLiveStep).
+	LastClosedResponseID string `json:"-"`
 }
 
 // SubagentSummary is what a tool result carries of its child: the agent and how many
@@ -93,6 +103,8 @@ func SubagentSummaryOf(call SubagentCall, snapshot *SubagentSnapshot) *SubagentS
 // conversation uses, so a call and its result pair by call id. A step is completed when its
 // response.completed record is written and every call it kept has its result, or when the
 // child has moved on past it. Hosted-tool and nested subagent parts are never kept.
+// The subagent route of a running child also gives the step it is writing in this shape,
+// with status SubagentStepRunning (SubagentLiveStep); it is never stored.
 type SubagentStep struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
@@ -360,6 +372,8 @@ type SubagentBuilder struct {
 
 type pendingStep struct {
 	step SubagentStep
+	// responseID is the id of the response the step is built from, "" when it has none.
+	responseID string
 	// bytes is what the step holds against MaxTotalBytes.
 	bytes int
 	// open holds the call ids of the step that have no result yet.
@@ -395,6 +409,7 @@ type subagentHead struct {
 	SessionTurn *int64 `json:"session_turn"`
 	SessionStep *int64 `json:"session_step"`
 	Response    struct {
+		ID     string `json:"id"`
 		Status string `json:"status"`
 	} `json:"response"`
 }
@@ -468,7 +483,7 @@ func (b *SubagentBuilder) addResponse(offset int64, line []byte, head subagentHe
 	if head.SessionTurn != nil && head.SessionStep != nil {
 		id = strconv.FormatInt(*head.SessionTurn, 10) + "." + strconv.FormatInt(*head.SessionStep, 10)
 	}
-	pending := &pendingStep{step: SubagentStep{ID: id, Status: SubagentStepCompleted, Parts: parts}, bytes: size, open: map[string]bool{}}
+	pending := &pendingStep{step: SubagentStep{ID: id, Status: SubagentStepCompleted, Parts: parts}, responseID: head.Response.ID, bytes: size, open: map[string]bool{}}
 	for _, part := range parts {
 		if part.Type == "tool_call" {
 			pending.open[part.CallID] = true
@@ -506,20 +521,25 @@ func (b *SubagentBuilder) addResult(offset int64, line []byte, head subagentHead
 		return
 	}
 	read := messages[0].Parts[0]
-	limit := min(b.limits.MaxResultBytes, remaining)
-	output := cutUTF8(read.Output, limit)
-	// Images stay with the child's transcript: the browser fetches them by the parent's
-	// session, so they would not resolve there.
-	result := Part{Type: "tool_result", CallID: read.CallID, Output: output, Status: read.Status, AsyncConversation: read.AsyncConversation}
-	if len(output) < len(read.Output) {
-		result.Truncated = &PartTruncation{Bytes: len(read.Output)}
-	}
-	pending.bytes += len(output)
-	pending.step.Parts = append(pending.step.Parts, result)
+	pending.appendResult(read, len(read.Output), min(b.limits.MaxResultBytes, remaining))
 	delete(pending.open, head.CallID)
 	if len(pending.open) == 0 {
 		b.closePending()
 	}
+}
+
+// appendResult adds the tool result read to the step, its output cut to limit; full is the
+// length of the output as the child got it (read may already hold a cut copy).
+func (p *pendingStep) appendResult(read Part, full, limit int) {
+	output := cutUTF8(read.Output, limit)
+	// Images stay with the child's transcript: the browser fetches them by the parent's
+	// session, so they would not resolve there.
+	result := Part{Type: "tool_result", CallID: read.CallID, Output: output, Status: read.Status, AsyncConversation: read.AsyncConversation}
+	if len(output) < full {
+		result.Truncated = &PartTruncation{Bytes: full}
+	}
+	p.bytes += len(output)
+	p.step.Parts = append(p.step.Parts, result)
 }
 
 // closePending adds the pending step to the snapshot, with the results it has.
@@ -530,6 +550,7 @@ func (b *SubagentBuilder) closePending() {
 		return
 	}
 	b.snapshot.Steps = append(b.snapshot.Steps, pending.step)
+	b.snapshot.LastClosedResponseID = pending.responseID
 	b.sizes = append(b.sizes, pending.bytes)
 	b.total += pending.bytes
 	// The oldest whole steps make room; the step just added stays (it alone fits the byte

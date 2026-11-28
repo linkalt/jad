@@ -460,3 +460,120 @@ func TestSubagentRouteSaysAnUnreadableChildIsAnErrorNotMissing(t *testing.T) {
 		t.Fatalf("unreadable child: status %d, body %s; want a 500 that names no file", status, body)
 	}
 }
+
+// TestSubagentRouteShowsTheFinishedPartsOfTheResponseAChildIsWriting: the route answers,
+// while the child's response is still streaming, with the parts of it that finished as a
+// step with status running: nothing while only a delta came, the reasoning once its item is
+// done (not the text whose delta followed), and, once the child ends, the one completed
+// step of its transcript with no running step or key left.
+func TestSubagentRouteShowsTheFinishedPartsOfTheResponseAChildIsWriting(t *testing.T) {
+	f := newSubagentFixture(t, map[string]any{"model": "child.json"})
+	f.provider.childStream = []string{
+		`{"type":"response.created","response":{"id":"resp-live","status":"in_progress","output":[]}}`,
+		`{"type":"response.reasoning_summary_text.delta","item_id":"rs-1","output_index":0,"summary_index":0,"delta":"weighing the notes"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs-1","summary":[{"type":"summary_text","text":"weighing the notes"}]}}`,
+		`{"type":"response.output_text.delta","item_id":"msg-1","output_index":1,"content_index":0,"delta":"half an answer"}`,
+		`{"type":"response.output_item.done","output_index":1,"item":{"type":"message","id":"msg-1","role":"assistant","content":[{"type":"output_text","text":"the answer is 42"}]}}`,
+		`{"type":"response.completed","response":{"id":"resp-live","status":"completed","output":[],"usage":{"input_tokens":16,"output_tokens":1,"total_tokens":17}}}`,
+	}
+	f.provider.childStreamHoldAt = []int{2, 4}
+	f.provider.childStreamHeld = make(chan struct{}, 2)
+	f.provider.childStreamRelease = make(chan struct{}, 2)
+	t.Cleanup(func() { close(f.provider.childStreamRelease) })
+
+	finished := make(chan string, 1)
+	go func() {
+		payload, _ := json.Marshal(map[string]string{"input": "ask the explorer"})
+		request, _ := http.NewRequest(http.MethodPost, f.apiURL+"/api/sessions/local:demo/run", strings.NewReader(string(payload)))
+		request.Header.Set("Authorization", "Bearer "+integrationAPIToken)
+		request.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			finished <- "error: " + err.Error()
+			return
+		}
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		finished <- string(body)
+	}()
+	type routeBody struct {
+		Subagent struct {
+			Steps []struct {
+				ID     string       `json:"id"`
+				Status string       `json:"status"`
+				Parts  []webui.Part `json:"parts"`
+			} `json:"steps"`
+			Running bool `json:"running"`
+		} `json:"subagent"`
+	}
+	held := func(at int) {
+		t.Helper()
+		select {
+		case <-f.provider.childStreamHeld:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the child's stream never stopped after event %d", at)
+		}
+	}
+	// The runner hands an event on once it read it; the route is asked until it shows what
+	// was sent (or, for a delta, a moment after: nothing must come of it).
+	route := func(t *testing.T) (routeBody, string) {
+		t.Helper()
+		status, body := f.get(t, "/subagents/call-sub")
+		if status != http.StatusOK {
+			t.Fatalf("route status = %d, body = %s", status, body)
+		}
+		var decoded routeBody
+		if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+			t.Fatalf("decode %v: %s", err, body)
+		}
+		return decoded, body
+	}
+
+	held(2)
+	time.Sleep(100 * time.Millisecond)
+	if got, body := route(t); !got.Subagent.Running || len(got.Subagent.Steps) != 0 {
+		t.Fatalf("after a reasoning delta only, the route gave %s, want no step and running", body)
+	}
+	f.provider.childStreamRelease <- struct{}{}
+
+	held(4)
+	deadline := time.Now().Add(10 * time.Second)
+	got, body := route(t)
+	for len(got.Subagent.Steps) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		got, body = route(t)
+	}
+	if !got.Subagent.Running || len(got.Subagent.Steps) != 1 {
+		t.Fatalf("with the reasoning item done, the route gave %s, want one step and running", body)
+	}
+	step := got.Subagent.Steps[0]
+	if step.Status != webui.SubagentStepRunning || step.ID != "resp-live" || len(step.Parts) != 1 || step.Parts[0].Type != "reasoning" || step.Parts[0].Text != "weighing the notes" {
+		t.Fatalf("live step = %+v, want the running step resp-live with the finished reasoning alone", step)
+	}
+	if strings.Contains(body, "half an answer") {
+		t.Fatalf("the route showed a delta: %s", body)
+	}
+	select {
+	case live := <-finished:
+		t.Fatalf("the parent's call settled while the child was mid-response:\n%s", live)
+	default:
+	}
+	f.provider.childStreamRelease <- struct{}{}
+
+	select {
+	case live := <-finished:
+		if !strings.Contains(live, "event: completed") {
+			t.Fatalf("run did not complete:\n%s", live)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run did not end")
+	}
+	got, body = route(t)
+	if got.Subagent.Running || strings.Contains(body, `"running"`) || len(got.Subagent.Steps) != 1 {
+		t.Fatalf("finished child: %s, want its one completed step and no running key", body)
+	}
+	step = got.Subagent.Steps[0]
+	if step.Status != webui.SubagentStepCompleted || len(step.Parts) != 2 || step.Parts[0].Text != "weighing the notes" || step.Parts[1].Text != "the answer is 42" {
+		t.Fatalf("finished step = %+v, want the reasoning and the answer", step)
+	}
+}
