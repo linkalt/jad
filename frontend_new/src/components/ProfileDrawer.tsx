@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {HStack, Text, TextInput, VStack} from '@astryxdesign/core';
+import {HStack, Text, TextInput, Token, VStack} from '@astryxdesign/core';
 import {ChatComposerDrawer} from '@astryxdesign/core/Chat';
 import {Icon} from '@astryxdesign/core/Icon';
 import appConfig from '../config.json';
@@ -67,7 +67,8 @@ const NO_VIEW_KEYS: ReadonlySet<string> = new Set<string>();
  *
  * Rows whose view another pane already shows are dimmed and cannot be picked: a
  * view is on screen once, so the list never offers a second copy of a
- * conversation. They carry no extra label — the dimming is the whole signal.
+ * conversation. They end in an `open` token, so a dimmed row says why it is not
+ * offered instead of looking broken.
  *
  * The keys come from the rail, so every row here is a view the app already
  * knows how to open. The session column repeats each row's session, because the
@@ -193,6 +194,8 @@ export function ProfileDrawer({
                     {row.session ?? '—'}
                   </Text>
                 </HStack>
+                {/* A row open in another pane says so; only the open list has such rows. */}
+                {isOpenElsewhere ? <Token label="open" size="sm" /> : null}
                 {/* The way into the list sits at the end of the row, not beside the label. */}
                 {isExpanded ? null : <Icon icon="chevronDown" size="sm" />}
               </HStack>

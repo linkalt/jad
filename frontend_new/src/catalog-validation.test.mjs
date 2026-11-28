@@ -38,6 +38,15 @@ test('a valid profile has no problems', () => {
   assert.deepEqual(validator.validate('profiles', pretty(goodProfile)), []);
 });
 
+test('a profile instructions text may be empty or blank, never null or not a string', () => {
+  for (const instructions of ['', '   ', 'be brief']) {
+    assert.deepEqual(validator.validate('profiles', pretty({...goodProfile, instructions})), [], JSON.stringify(instructions));
+  }
+  for (const instructions of [null, 3, true, ['x'], {}]) {
+    assert.notDeepEqual(validator.validate('profiles', pretty({...goodProfile, instructions})), [], JSON.stringify(instructions));
+  }
+});
+
 test('a profile toolset may be a list of ids, never an empty one', () => {
   const list = {...goodProfile, toolset: ['jad/default', 'jad/extra']};
   assert.deepEqual(validator.validate('profiles', pretty(list)), []);

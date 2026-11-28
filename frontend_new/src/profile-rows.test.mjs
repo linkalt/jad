@@ -7,6 +7,8 @@ import {
   hasProfileToSwitchTo,
   profileChoiceRows,
 } from './profile-rows.ts';
+import {replacePaneView} from './pane-layout.ts';
+import {sessionListGroups} from './session-views.ts';
 
 // The rail's rows for one session with a stored default profile: the session's
 // own row (no profile path) plus the profiles pinned to it.
@@ -163,4 +165,71 @@ test('a list holding only the current conversation offers no control', () => {
   assert.equal(hasProfileToSwitchTo(only, 'jad'), false);
   assert.equal(hasProfileToSwitchTo(rows, 'jad'), true, 'another row exists');
   assert.equal(hasProfileToSwitchTo([], 'jad'), false, 'no rows, no control');
+});
+
+// A profile whose file is `test/default.json` has the id `test/default`. Nothing in
+// the rail or the drawer treats the word `default` as a marker: it is listed,
+// searched and picked like any other id.
+const defaultNamed = {
+  id: 'test',
+  title: 'Test session',
+  profiles: ['test/default', 'test/test'],
+  profileNames: {'test/default': 'Default', 'test/test': 'Test'},
+  activeProfile: 'test/default',
+  defaultProfile: 'test/default',
+};
+
+test('a profile with the id test/default is listed, searchable and pickable', () => {
+  const all = allProfileRows(sessionListGroups([defaultNamed]));
+  assert.deepEqual(
+    all.map(row => [row.key, row.profile, row.defaultProfile, row.label]),
+    [
+      ['test', undefined, 'test/default', 'Default'],
+      ['test\u0000test/test', 'test/test', undefined, 'Test'],
+    ],
+    'the stored default is the session own row and still names its id; the other profile is a pinned view',
+  );
+  assert.deepEqual(filterProfileRows(all, 'test/default').map(row => row.key), ['test'], 'found by its id');
+  assert.deepEqual(filterProfileRows(all, 'default').map(row => row.key), ['test'], 'and by the word default');
+
+  // A pane on the other profile offers the default row, unmarked and pickable.
+  const offered = profileChoiceRows(all, 'test\u0000test/test', '', true);
+  assert.deepEqual(offered.map(row => [row.row.key, row.isSelected, row.isOpenElsewhere]), [
+    ['test', false, false],
+    ['test\u0000test/test', true, false],
+  ]);
+  // Picking it moves the pane back onto the session's own view.
+  assert.deepEqual(
+    replacePaneView({keys: ['test\u0000test/test'], focusedKey: 'test\u0000test/test'}, 'test\u0000test/test', 'test'),
+    {keys: ['test'], focusedKey: 'test'},
+  );
+  // Collapsed on the default row, the drawer shows that row alone.
+  assert.deepEqual(profileChoiceRows(all, 'test', '', false).map(row => row.row.key), ['test']);
+});
+
+test('the test/default row is marked, not hidden, when another pane shows it', () => {
+  const all = allProfileRows(sessionListGroups([defaultNamed]));
+  const offered = profileChoiceRows(all, 'test\u0000test/test', '', true, new Set(['test']));
+  assert.deepEqual(offered.map(row => [row.row.key, row.isOpenElsewhere]), [
+    ['test', true],
+    ['test\u0000test/test', false],
+  ]);
+});
+
+test('a session without a default-named profile lists exactly as before', () => {
+  const plain = {
+    id: 'jad',
+    title: 'Jad',
+    profiles: ['jad/test', 'jad/review'],
+    profileNames: {'jad/test': 'Testing', 'jad/review': 'Reviewer'},
+    activeProfile: 'jad/test',
+    defaultProfile: 'jad/test',
+  };
+  assert.deepEqual(
+    allProfileRows(sessionListGroups([plain])).map(row => [row.key, row.profile, row.defaultProfile, row.label]),
+    [
+      ['jad', undefined, 'jad/test', 'Testing'],
+      ['jad\u0000jad/review', 'jad/review', undefined, 'Reviewer'],
+    ],
+  );
 });

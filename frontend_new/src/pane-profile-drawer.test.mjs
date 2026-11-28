@@ -73,7 +73,8 @@ test('a row already open in another pane cannot be picked', () => {
   assert.match(drawer, /tabIndex=\{isDisabled \|\| isOpenElsewhere \? -1 : 0\}/, 'and it is out of the tab order');
   assert.match(drawer, /\{\.\.\.\(isOpenElsewhere \? \{'aria-disabled': true\} : \{\}\)\}/, 'assistive tech hears it is disabled');
   assert.match(drawer, /\.\.\.\(isOpenElsewhere \? ALREADY_OPEN_ROW : \{\}\)/, 'and it is dimmed');
-  assert.equal(drawer.includes('<Text type="supporting" color="secondary">open</Text>'), false, 'no extra label on the row');
+  assert.match(drawer, /\{isOpenElsewhere \? <Token label="open" size="sm" \/> : null\}/, 'and it says why: an open token');
+  assert.match(drawer, /import \{HStack, Text, TextInput, Token, VStack\} from '@astryxdesign\/core';/, 'the token is the design system\'s own');
 });
 
 test('the toolbar control opens it for its own pane', () => {  const toolbar = app.slice(toolbarOpen, footerOpen);
