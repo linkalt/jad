@@ -620,6 +620,15 @@ func TestPromptProviderLargePromptAndNilRound(t *testing.T) {
 		}
 	})
 
+	// A profile with empty instructions (T-101) exports no instructions entry.
+	t.Run("empty instructions leave no manifest entry", func(t *testing.T) {
+		b := buildAndWrite(t, Source{Run: &tools.RunInfo{PromptFiles: run.PromptFiles}, Round: &tools.RoundInfo{PromptText: "docs only"}}, []Provider{promptProvider{}}, exist)
+		sec := b.section(t, "prompt")
+		if _, has := sec["instructions"]; has {
+			t.Fatalf("empty instructions were exported: %v", sec["instructions"])
+		}
+	})
+
 	t.Run("nil run and nil round", func(t *testing.T) {
 		b := buildAndWrite(t, Source{}, []Provider{promptProvider{}}, nil)
 		if b.hasSection("prompt") {

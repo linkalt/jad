@@ -180,8 +180,8 @@ type layoutProfileFile struct {
 	Name            string   `json:"name"`
 	PromptDocuments []string `json:"prompt_documents"`
 	PromptRole      string   `json:"prompt_role"`
-	// Instructions is system-prompt text placed before the prompt documents. Kept raw so
-	// that null and an empty string are refused and not read as absent.
+	// Instructions is system-prompt text placed before the prompt documents; it may be empty.
+	// Kept raw so that null and other non-strings are refused and not read as absent.
 	Instructions json.RawMessage            `json:"instructions"`
 	Models       catalog.Selection          `json:"models"`
 	ModelDefault string                     `json:"model_default"`

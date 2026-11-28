@@ -69,8 +69,8 @@ func checkUnselectedProfile(path string, profile layoutProfileFile) error {
 		return err
 	}
 	if profile.Instructions != nil {
-		if _, ok := nonEmptyJSONString(profile.Instructions); !ok {
-			return configError("%s: instructions must be a non-empty string", path)
+		if _, ok := optionalJSONString(profile.Instructions); !ok {
+			return configError("%s: instructions must be a string", path)
 		}
 	}
 	for index, document := range profile.PromptDocuments {

@@ -20,6 +20,26 @@ import (
 	"jad/backend-go/internal/transcript"
 )
 
+// A profile with empty instructions and no documents has an empty PromptText (T-101): the
+// request carries the history only, with no system or developer item.
+func TestBuildRequestWithoutPromptTextSendsNoPromptItem(t *testing.T) {
+	settings := ModelSettings{Model: "configured-model", Request: json.RawMessage(`{}`), PromptRole: "system", PromptText: ""}
+	history := [][]byte{json.RawMessage(`{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}`)}
+	request, err := BuildRequest(settings, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields struct {
+		Input []map[string]json.RawMessage `json:"input"`
+	}
+	if err := json.Unmarshal(request, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields.Input) != 1 || string(fields.Input[0]["role"]) != `"user"` {
+		t.Fatalf("input = %v, want the user message only", fields.Input)
+	}
+}
+
 func TestNormalizeInputAndBuildRequest(t *testing.T) {
 	items, err := NormalizeInput(json.RawMessage(`" hello "`))
 	if err != nil {

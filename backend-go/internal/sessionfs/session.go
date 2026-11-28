@@ -1290,12 +1290,15 @@ func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, pat
 	texts := make([]string, 0, len(documents)+1)
 	instructions := ""
 	if raw, ok := profile["instructions"]; ok {
-		text, valid := nonEmptyJSONString(raw)
+		text, valid := optionalJSONString(raw)
 		if !valid {
-			return "", "", "", nil, configError("%s: paths.profiles instructions must be a non-empty string", path)
+			return "", "", "", nil, configError("%s: paths.profiles instructions must be a string", path)
 		}
-		instructions = text
-		texts = append(texts, text)
+		// Empty instructions are the same as none: no blank paragraph before the documents.
+		if text != "" {
+			instructions = text
+			texts = append(texts, text)
+		}
 	}
 	var paths []string
 	for index, document := range documents {

@@ -1,6 +1,7 @@
 package sessionfs
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 )
@@ -105,6 +106,20 @@ func validateProfileFields(name string, raw json.RawMessage, settingPath string)
 		return configError("%s.model_default must be included in models", profilePath)
 	}
 	return nil
+}
+
+// optionalJSONString reads a JSON string that may be empty: the empty and the blank string
+// come back as "". Anything that is not a JSON string, null included (json.Unmarshal reads
+// null into a string without an error), is refused.
+func optionalJSONString(raw json.RawMessage) (string, bool) {
+	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte(`"`)) {
+		return "", false
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(value), true
 }
 
 func nonEmptyJSONString(raw json.RawMessage) (string, bool) {

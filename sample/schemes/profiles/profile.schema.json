@@ -42,9 +42,7 @@
     },
     "instructions": {
       "type": "string",
-      "minLength": 1,
-      "pattern": "\\S",
-      "description": "System-prompt text placed before the prompt documents, in the prompt_role. It is the profile's, so every model the profile offers gets it. A model file may not carry instructions."
+      "description": "System-prompt text placed before the prompt documents, in the prompt_role. It may be empty or left out; an empty or blank value is the same as none. It is the profile's, so every model the profile offers gets it. A model file may not carry instructions."
     },
     "models": {
       "type": "array",

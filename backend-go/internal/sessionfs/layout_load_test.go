@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jad/backend-go/internal/sessionfs/layouttest"
 )
 
 // copyTree copies a directory tree.
@@ -1235,18 +1237,65 @@ func TestLayoutProfileInstructionsWithoutDocuments(t *testing.T) {
 	}
 }
 
-// An empty or non-string instructions is refused. Like model_default, it is read from the
-// selected profile only.
-func TestLayoutProfileInstructionsMustBeANonEmptyString(t *testing.T) {
-	for name, value := range map[string]any{"empty": "", "blank": "  ", "number": 3, "null": nil, "list": []any{"a"}} {
+// A non-string instructions is refused, null included: Go reads null into a string without an
+// error, so it must not pass for empty. Like model_default, it is read from the selected
+// profile only.
+func TestLayoutProfileInstructionsMustBeAString(t *testing.T) {
+	for name, value := range map[string]any{"number": 3, "null": nil, "bool": true, "list": []any{"a"}, "object": map[string]any{}} {
 		t.Run(name, func(t *testing.T) {
 			layout, location, root := sampleLayout(t)
 			editJSON(t, filepath.Join(root, "profiles", "dev", "coder.json"), func(m map[string]any) { m["instructions"] = value })
 			_, err := LoadLayoutSessionSettings(location, layout, "dev/coder", "")
-			if err == nil || !strings.Contains(err.Error(), "instructions must be a non-empty string") {
+			if err == nil || !strings.Contains(err.Error(), "instructions must be a string") {
 				t.Fatalf("error = %v", err)
 			}
 		})
+	}
+}
+
+// Empty instructions are the same as none (T-101): an empty or blank string loads, gives no
+// Instructions, and puts no blank paragraph before the prompt documents; without documents
+// the prompt is empty.
+func TestLayoutProfileInstructionsMayBeEmpty(t *testing.T) {
+	for name, value := range map[string]string{"empty": "", "blank": "  \n\t "} {
+		t.Run(name, func(t *testing.T) {
+			layout, location, root := sampleLayout(t)
+			file := filepath.Join(root, "profiles", "dev", "coder.json")
+			editJSON(t, file, func(m map[string]any) { m["instructions"] = value })
+			config, err := LoadLayoutSessionConfig(location, layout, "dev/coder", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.Instructions != "" || config.Model.PromptText != "rules" {
+				t.Fatalf("Instructions = %q, PromptText = %q, want none and the documents only", config.Instructions, config.Model.PromptText)
+			}
+			editJSON(t, file, func(m map[string]any) { delete(m, "prompt_documents") })
+			config, err = LoadLayoutSessionConfig(location, layout, "dev/coder", "")
+			if err != nil || config.Instructions != "" || config.Model.PromptText != "" {
+				t.Fatalf("Instructions = %q, PromptText = %q, err = %v, want an empty prompt", config.Instructions, config.Model.PromptText, err)
+			}
+		})
+	}
+}
+
+// The catalog write check (PUT /api/catalog/profiles) judges instructions like the loader.
+func TestValidateProfileFileInstructions(t *testing.T) {
+	fixture := layouttest.Write(t, layouttest.Spec{})
+	layout := Layout{Models: fixture.ModelsDir, Tools: filepath.Join(fixture.GlobalDir, "tools")}
+	path := filepath.Join(fixture.Root, "profiles", "dev", "coder.json")
+	body := func(instructions string) []byte {
+		return []byte(`{"models":["openai/default"],"model_default":"openai/default","instructions":` + instructions + `}`)
+	}
+	for _, accepted := range []string{`""`, `"  "`, `"text"`} {
+		if err := validateProfileFile(layout, path, body(accepted)); err != nil {
+			t.Fatalf("instructions %s: %v", accepted, err)
+		}
+	}
+	for _, refused := range []string{`null`, `3`, `true`, `[]`, `{}`} {
+		err := validateProfileFile(layout, path, body(refused))
+		if err == nil || !strings.Contains(err.Error(), "instructions must be a string") {
+			t.Fatalf("instructions %s: error = %v", refused, err)
+		}
 	}
 }
 
