@@ -201,7 +201,7 @@ func TestFolderAgentSourceIsItsDefinitionFile(t *testing.T) {
 	if err := os.WriteFile(prompt, []byte("be brief"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	agent, err := loadSubagentFolder("brief", folder)
+	agent, err := loadSubagentFolder("brief", folder, subagentPromptSource{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestFolderAgentSourceIsItsDefinitionFile(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`{"schema_version":1,"description":"d"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	withSettings, err := loadSubagentFolder("brief", folder)
+	withSettings, err := loadSubagentFolder("brief", folder, subagentPromptSource{})
 	if err != nil {
 		t.Fatal(err)
 	}

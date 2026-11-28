@@ -124,7 +124,7 @@ func normalizeSubagentAgentDirs(fields map[string]json.RawMessage, cwd, settingP
 // places is refused instead of one silently winning. A name taken by a default folder is
 // replaced by this one; with override (agents_dir_override) so is a name taken by an earlier
 // configured folder; a name taken inline is still refused (subagentMayBeReplaced).
-func loadSubagentDirAgents(dir subagentDir, settingPath string, taken map[string]takenSubagent, override bool) ([]NativeSubagentAgent, error) {
+func loadSubagentDirAgents(dir subagentDir, settingPath string, taken map[string]takenSubagent, override bool, prompt subagentPromptSource) ([]NativeSubagentAgent, error) {
 	directory := dir.path
 	entries, err := os.ReadDir(directory)
 	if err != nil {
@@ -147,7 +147,7 @@ func loadSubagentDirAgents(dir subagentDir, settingPath string, taken map[string
 		if !subagentNamePattern.MatchString(name) {
 			return nil, configError("%s: tools.native.subagent.agents_dir: folder %s: the name must be 1 to 64 letters, digits, underscores or hyphens", settingPath, folder)
 		}
-		agent, err := loadSubagentFolder(name, folder)
+		agent, err := loadSubagentFolder(name, folder, prompt)
 		if err != nil {
 			return nil, err
 		}
@@ -167,7 +167,7 @@ func loadSubagentDirAgents(dir subagentDir, settingPath string, taken map[string
 // loadSubagentFolder reads one agent folder: agent.json for the settings and
 // prompt.md for the prompt. Relative paths inside agent.json (model, prompt_documents)
 // resolve from the folder, so the folder can be copied or shared as a unit.
-func loadSubagentFolder(name, folder string) (NativeSubagentAgent, error) {
+func loadSubagentFolder(name, folder string, prompt subagentPromptSource) (NativeSubagentAgent, error) {
 	settingsPath := filepath.Join(folder, subagentDirSettingsFile)
 	promptPath := filepath.Join(folder, subagentDirPromptFile)
 
@@ -216,7 +216,7 @@ func loadSubagentFolder(name, folder string) (NativeSubagentAgent, error) {
 	if !hasSettings && !hasPrompt {
 		return NativeSubagentAgent{}, configError("%s: agent folder %s has neither %s nor %s", folder, name, subagentDirSettingsFile, subagentDirPromptFile)
 	}
-	source := subagentSource{path: settingsPath, section: subagentDirSection, modelBase: folder, documentBase: folder}
+	source := subagentSource{path: settingsPath, section: subagentDirSection, modelBase: folder, documentBase: folder, prompt: prompt}
 	agent, err := buildNativeSubagentAgent(name, fields, source, promptText, promptPath)
 	if err != nil {
 		return NativeSubagentAgent{}, err

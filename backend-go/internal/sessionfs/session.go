@@ -554,6 +554,7 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 	if err != nil {
 		return SessionConfig{}, err
 	}
+	promptDirs := defaultPromptDocumentDirs(location.Root)
 	early, err := loadEarlyToolSettings(toolSettingsInput{
 		setting:        setting,
 		settingPath:    settingPath,
@@ -566,6 +567,7 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		caller:         messageCallerOf(location),
 
 		defaultAgentDirs: defaultSubagentAgentDirs(location.Root),
+		promptDirs:       promptDirs,
 	})
 	if err != nil {
 		return SessionConfig{}, err
@@ -590,7 +592,6 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 	if location.Root.Layout != nil {
 		workspaceDir = location.Root.Layout.Workspace
 	}
-	promptDirs := defaultPromptDocumentDirs(location.Root)
 	promptRole, instructions, promptText, promptDocuments, promptMissed, err := loadPrompt(setting, profileSettings, cwd, workspaceDir, settingPath, promptDirs)
 	if err != nil {
 		return SessionConfig{}, err

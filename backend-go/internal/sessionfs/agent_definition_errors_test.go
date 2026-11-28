@@ -31,7 +31,7 @@ func TestAgentDefinitionKeyErrorsAreUnchanged(t *testing.T) {
 	var out strings.Builder
 	for _, test := range cases {
 		inline := "ok"
-		if _, err := normalizeNativeSubagentAgent(test.name, []byte(test.definition), filepath.Join(dir, "setting.json"), dir, dir); err != nil {
+		if _, err := normalizeNativeSubagentAgent(test.name, []byte(test.definition), filepath.Join(dir, "setting.json"), dir, dir, promptDocumentDirs{}); err != nil {
 			inline = err.Error()
 		}
 		folder := filepath.Join(dir, "agents", test.name)
@@ -45,7 +45,7 @@ func TestAgentDefinitionKeyErrorsAreUnchanged(t *testing.T) {
 			t.Fatal(err)
 		}
 		fromFolder := "ok"
-		if _, err := loadSubagentFolder(test.name, folder); err != nil {
+		if _, err := loadSubagentFolder(test.name, folder, subagentPromptSource{}); err != nil {
 			fromFolder = err.Error()
 		}
 		out.WriteString("== " + test.name + "\ninline: " + inline + "\nfolder: " + fromFolder + "\n")

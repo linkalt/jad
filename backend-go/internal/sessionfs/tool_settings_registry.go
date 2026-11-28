@@ -17,6 +17,8 @@ type toolSettingsInput struct {
 	// defaultAgentDirs are the default tools.native.subagent agent directories,
 	// defaultSubagentAgentDirs(location.Root).
 	defaultAgentDirs []string
+	// promptDirs are the default prompt document folders, defaultPromptDocumentDirs(location.Root).
+	promptDirs promptDocumentDirs
 }
 
 type toolSettingsLoader struct {
@@ -113,7 +115,7 @@ var earlyToolSettings = []toolSettingsLoader{
 	toolSection("native", "subagent",
 		func(c *SessionConfig) **NativeSubagentSettings { return &c.NativeSubagent },
 		func(in toolSettingsInput) (*NativeSubagentSettings, error) {
-			return normalizeNativeSubagentSettingsWithDefaults(in.setting, in.settingPath, in.workingDir, in.toolStorageDir, in.defaultAgentDirs)
+			return normalizeNativeSubagentSettingsWithDefaults(in.setting, in.settingPath, in.workingDir, in.toolStorageDir, in.defaultAgentDirs, in.promptDirs)
 		},
 	),
 	toolSection("native", "profile_message",

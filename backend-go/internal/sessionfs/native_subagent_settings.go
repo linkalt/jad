@@ -3,6 +3,7 @@ package sessionfs
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -249,6 +250,10 @@ type NativeSubagentAgent struct {
 	// agent key isolation was written, which sandbox.isolation may not repeat.
 	sandboxRaw   json.RawMessage
 	isolationKey bool
+	// promptDocumentMissed are the paths searched for a prompt document or a default document
+	// that did not exist and would take its place if created. The settings stamp watches them
+	// absent (settingsInputs.collect); never JSON, never the fingerprint.
+	promptDocumentMissed []string
 	// NoChangeTools is set by the subagent tool when it builds the agent's catalog and finds no
 	// tool in it that can change files (exec, tool_smith, profile_message, or subagent when it may
 	// nest): the agent is then a reader, whatever its settings allowed. It is not read from a file.
@@ -301,12 +306,14 @@ func (s NativeSubagentSettings) Agent(name string) (NativeSubagentAgent, bool) {
 }
 
 func normalizeNativeSubagentSettings(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string) (*NativeSubagentSettings, error) {
-	return normalizeNativeSubagentSettingsWithDefaults(setting, settingPath, cwd, toolStorageDir, nil)
+	return normalizeNativeSubagentSettingsWithDefaults(setting, settingPath, cwd, toolStorageDir, nil, promptDocumentDirs{})
 }
 
 // normalizeNativeSubagentSettingsWithDefaults is normalizeNativeSubagentSettings with the
-// default agent directories (defaultSubagentAgentDirs) read before agents_dir.
-func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string, defaultAgentDirs []string) (*NativeSubagentSettings, error) {
+// default agent directories (defaultSubagentAgentDirs) read before agents_dir, and the
+// default prompt document folders (defaultPromptDocumentDirs) an agent without a
+// prompt_documents list reads.
+func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMessage, settingPath, cwd, toolStorageDir string, defaultAgentDirs []string, promptDirs promptDocumentDirs) (*NativeSubagentSettings, error) {
 	nativeRaw, exists, err := nativeEnvelope(setting, settingPath)
 	if err != nil {
 		return nil, err
@@ -446,7 +453,7 @@ func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMess
 			if !subagentNamePattern.MatchString(name) {
 				return nil, configError("%s: %s.agents.%s: the name must be 1 to 64 letters, digits, underscores or hyphens", settingPath, section, name)
 			}
-			agent, err := normalizeNativeSubagentAgent(name, agentFields[name], settingPath, filepath.Dir(settingPath), cwd)
+			agent, err := normalizeNativeSubagentAgent(name, agentFields[name], settingPath, filepath.Dir(settingPath), cwd, promptDirs)
 			if err != nil {
 				return nil, err
 			}
@@ -456,7 +463,7 @@ func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMess
 	}
 	inline := len(settings.Agents)
 	for _, dir := range dirs {
-		agents, err := loadSubagentDirAgents(dir, settingPath, taken, override)
+		agents, err := loadSubagentDirAgents(dir, settingPath, taken, override, subagentPromptSource{cwd: cwd, dirs: promptDirs})
 		if err != nil {
 			return nil, err
 		}
@@ -496,7 +503,7 @@ func checkAgentDefinitionKeys(keys []string, settingPath, section string) error 
 	return nil
 }
 
-func normalizeNativeSubagentAgent(name string, raw json.RawMessage, settingPath, settingDir, cwd string) (NativeSubagentAgent, error) {
+func normalizeNativeSubagentAgent(name string, raw json.RawMessage, settingPath, settingDir, cwd string, promptDirs promptDocumentDirs) (NativeSubagentAgent, error) {
 	section := "tools.native.subagent.agents." + name
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
@@ -509,7 +516,7 @@ func normalizeNativeSubagentAgent(name string, raw json.RawMessage, settingPath,
 	if err := checkAgentDefinitionKeys(keys, settingPath, section); err != nil {
 		return NativeSubagentAgent{}, err
 	}
-	return buildNativeSubagentAgent(name, fields, subagentSource{path: settingPath, section: section, modelBase: settingDir, documentBase: cwd}, "", "")
+	return buildNativeSubagentAgent(name, fields, subagentSource{path: settingPath, section: section, modelBase: settingDir, documentBase: cwd, prompt: subagentPromptSource{cwd: cwd, dirs: promptDirs}}, "", "")
 }
 
 // subagentSource says where an agent was defined, for error messages and for
@@ -522,13 +529,24 @@ type subagentSource struct {
 	// prompt_documents entry resolve from.
 	modelBase    string
 	documentBase string
+	// prompt is what the prompt documents are also found from, whatever the agent's base.
+	prompt subagentPromptSource
+}
+
+// subagentPromptSource is where an agent's prompt documents are found besides its own base:
+// the session's working directory, which a default document of the same name replaces, and
+// the default folders. The zero value finds nothing there, so an agent loaded in isolation
+// (a test) reads no default document.
+type subagentPromptSource struct {
+	cwd  string
+	dirs promptDocumentDirs
 }
 
 // buildNativeSubagentAgent turns already checked fields into an agent. promptFile is
 // the text of an agent folder's prompt.md (empty for an inline agent) and
 // promptFilePath its path.
 func buildNativeSubagentAgent(name string, fields map[string]json.RawMessage, source subagentSource, promptFile, promptFilePath string) (NativeSubagentAgent, error) {
-	settingPath, section, settingDir, cwd := source.path, source.section, source.modelBase, source.documentBase
+	settingPath, section, settingDir := source.path, source.section, source.modelBase
 	var err error
 	agent := NativeSubagentAgent{Name: name}
 	if agent.Description, err = optionalSubagentString(fields, "description", settingPath, section); err != nil {
@@ -548,10 +566,16 @@ func buildNativeSubagentAgent(name string, fields map[string]json.RawMessage, so
 	if agent.Instructions, err = optionalSubagentString(fields, "instructions", settingPath, section); err != nil {
 		return NativeSubagentAgent{}, err
 	}
-	if agent.PromptDocuments, agent.PromptText, err = loadSubagentPrompt(fields, []string{agent.Instructions, promptFile}, cwd, settingPath, section); err != nil {
+	// prompt.md leads the agent's documents, so a default document that is that file is not
+	// read again.
+	promptFilePrepended := ""
+	if strings.TrimSpace(promptFile) != "" {
+		promptFilePrepended = promptFilePath
+	}
+	if agent.PromptDocuments, agent.PromptText, agent.promptDocumentMissed, err = loadSubagentPrompt(fields, []string{agent.Instructions, promptFile}, source, promptFilePrepended); err != nil {
 		return NativeSubagentAgent{}, err
 	}
-	if strings.TrimSpace(promptFile) != "" {
+	if promptFilePrepended != "" {
 		agent.PromptDocuments = append([]string{promptFilePath}, agent.PromptDocuments...)
 	}
 	if agent.Tools, agent.HasTools, agent.DenyTools, agent.ToolsObject, err = optionalSubagentTools(fields, settingPath, section); err != nil {
@@ -590,47 +614,81 @@ func buildNativeSubagentAgent(name string, fields map[string]json.RawMessage, so
 	return agent, nil
 }
 
-// loadSubagentPrompt reads the agent's prompt_documents the way the session reads its
-// own: a relative path is taken from the session's cwd and ~ is expanded. The files
-// are read when the settings load, so a missing file fails the session at once and
-// not in the middle of a child run. The prompt is the leading texts (the instructions,
-// then an agent folder's prompt.md) and then each document, joined by a blank line.
-func loadSubagentPrompt(fields map[string]json.RawMessage, leading []string, cwd, settingPath, section string) ([]string, string, error) {
+// loadSubagentPrompt reads the agent's prompt documents the way the session reads its own.
+// Without a prompt_documents list (absent or null) they are the default documents, found
+// from the session's working directory (discoverDefaultPromptDocuments); a list, even an
+// empty one, replaces them. A listed relative path is searched in the agent's own base (its
+// folder, or the working directory for an inline agent), the working directory, then the
+// default folders (resolvePromptDocumentPath); ~ is expanded and an absolute path is read
+// as it is. The files are read when the settings load, so a missing file fails the session
+// at once and not in the middle of a child run. The prompt is the leading texts (the
+// instructions, then an agent folder's prompt.md) and then each document, joined by a blank
+// line. prompted is the path of the prompt.md that leads the agent's documents, or empty:
+// a default document that is that file is not read again. missed are the paths searched
+// where nothing was, for the settings stamp.
+func loadSubagentPrompt(fields map[string]json.RawMessage, leading []string, source subagentSource, prompted string) (resolvedPaths []string, text string, missed []string, err error) {
+	settingPath, section := source.path, source.section
 	var paths []string
+	listed := false
 	if raw, exists := fields["prompt_documents"]; exists && strings.TrimSpace(string(raw)) != "null" {
 		if err := json.Unmarshal(raw, &paths); err != nil || paths == nil {
-			return nil, "", configError("%s: %s.prompt_documents must be an array of file paths", settingPath, section)
+			return nil, "", nil, configError("%s: %s.prompt_documents must be an array of file paths", settingPath, section)
 		}
+		listed = true
 	}
 	parts := make([]string, 0, len(paths)+len(leading))
-	for _, text := range leading {
-		if strings.TrimSpace(text) != "" {
-			parts = append(parts, text)
+	for _, lead := range leading {
+		if strings.TrimSpace(lead) != "" {
+			parts = append(parts, lead)
 		}
 	}
-	resolvedPaths := make([]string, 0, len(paths))
+	// Never nil, as the agent definitions' JSON (and so a fingerprint) has always had it.
+	resolvedPaths = make([]string, 0, len(paths))
+	if !listed {
+		defaults, shadows, err := discoverDefaultPromptDocuments(source.prompt.dirs, source.prompt.cwd, settingPath, section+".prompt_documents")
+		if err != nil {
+			return nil, "", nil, err
+		}
+		for _, resolved := range defaults {
+			if prompted != "" && realPath(resolved) == realPath(prompted) {
+				continue
+			}
+			contents, err := readConfigTextFile(resolved)
+			if err != nil {
+				return nil, "", nil, configError("%s: %s.prompt_documents could not be read: %s: %v", settingPath, section, resolved, err)
+			}
+			parts = append(parts, string(contents))
+			resolvedPaths = append(resolvedPaths, resolved)
+		}
+		return resolvedPaths, strings.Join(parts, "\n\n"), shadows, nil
+	}
+	primary := nonEmptyStrings(source.documentBase, source.prompt.cwd)
+	fallback := source.prompt.dirs.fallbackOrder()
 	seen := make(map[string]struct{}, len(paths))
 	for index, document := range paths {
-		if strings.TrimSpace(document) == "" {
-			return nil, "", configError("%s: %s.prompt_documents[%d] must be a non-empty string", settingPath, section, index)
+		document = strings.TrimSpace(document)
+		if document == "" {
+			return nil, "", nil, configError("%s: %s.prompt_documents[%d] must be a non-empty string", settingPath, section, index)
 		}
-		resolved := expandHome(strings.TrimSpace(document))
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(cwd, resolved)
+		resolved, shadows, searched, err := resolvePromptDocumentPath(document, primary, fallback)
+		missed = append(missed, shadows...)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, "", nil, configError("%s: %s.prompt_documents[%d] could not be read: %s%s", settingPath, section, index, resolved, notFoundSuffix(searched))
 		}
-		resolved = filepath.Clean(resolved)
-		if _, duplicate := seen[resolved]; duplicate {
-			return nil, "", configError("%s: %s.prompt_documents lists %s twice", settingPath, section, resolved)
+		// The same file twice, written alike or by two paths to it, is refused.
+		real := realPath(resolved)
+		if _, duplicate := seen[real]; duplicate {
+			return nil, "", nil, configError("%s: %s.prompt_documents lists %s twice", settingPath, section, resolved)
 		}
-		seen[resolved] = struct{}{}
+		seen[real] = struct{}{}
 		contents, err := readConfigTextFile(resolved)
 		if err != nil {
-			return nil, "", configError("%s: %s.prompt_documents[%d] could not be read: %s: %v", settingPath, section, index, resolved, err)
+			return nil, "", nil, configError("%s: %s.prompt_documents[%d] could not be read: %s: %v", settingPath, section, index, resolved, err)
 		}
 		parts = append(parts, string(contents))
 		resolvedPaths = append(resolvedPaths, resolved)
 	}
-	return resolvedPaths, strings.Join(parts, "\n\n"), nil
+	return resolvedPaths, strings.Join(parts, "\n\n"), missed, nil
 }
 
 // optionalSubagentBool reads a boolean that may be absent or null; has reports whether

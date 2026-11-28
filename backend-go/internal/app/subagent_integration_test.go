@@ -606,6 +606,10 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	delete(agentSetting, "__extra_models")
 	extraEnvironment, _ := agentSetting["__environment"].(map[string]string)
 	delete(agentSetting, "__environment")
+	// __system_instructions writes default prompt documents: "global" into G/system_instructions
+	// and "workspace" into W/.jad/system_instructions (name -> text).
+	systemInstructions, _ := agentSetting["__system_instructions"].(map[string]map[string]string)
+	delete(agentSetting, "__system_instructions")
 	for name, text := range files {
 		writeFile(t, filepath.Join(workspace, name), []byte(text))
 	}
@@ -794,6 +798,15 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	}
 	layout := layouttest.Write(t, spec)
 	writeNotesSkill(t, layout.GlobalDir, "the secret is 42\n")
+	for scope, documents := range systemInstructions {
+		folder := filepath.Join(layout.GlobalDir, "system_instructions")
+		if scope == "workspace" {
+			folder = filepath.Join(layout.Root, "system_instructions")
+		}
+		for name, text := range documents {
+			writeFile(t, filepath.Join(folder, name), []byte(text))
+		}
+	}
 	if mcpServerFile != nil {
 		body, _ := json.Marshal(mcpServerFile)
 		writeFile(t, filepath.Join(layout.GlobalDir, "mcp", "m", "fixture.json"), body)

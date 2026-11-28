@@ -36,7 +36,7 @@ func TestDefaultSubagentAgentDirs(t *testing.T) {
 func loadWithDefaults(t *testing.T, root, subagent string) (*NativeSubagentSettings, error) {
 	t.Helper()
 	defaults := []string{filepath.Join(root, "global"), filepath.Join(root, "workspace")}
-	return normalizeNativeSubagentSettingsWithDefaults(subagentSettingsFor(subagent), filepath.Join(root, "setting.json"), root, "", defaults)
+	return normalizeNativeSubagentSettingsWithDefaults(subagentSettingsFor(subagent), filepath.Join(root, "setting.json"), root, "", defaults, promptDocumentDirs{})
 }
 
 func promptOf(t *testing.T, settings *NativeSubagentSettings, name string) string {
@@ -190,7 +190,7 @@ func TestSubagentCustomDirEqualToADefaultIsReadOnce(t *testing.T) {
 	other := filepath.Join(root, "other")
 	writeFileT(t, filepath.Join(other, "workspace", "o", "prompt.md"), "other.")
 	got, err = normalizeNativeSubagentSettingsWithDefaults(subagentSettingsFor(`{"agents_dir":["workspace"]}`), filepath.Join(root, "setting.json"), other, "",
-		[]string{filepath.Join(root, "global"), filepath.Join(root, "workspace")})
+		[]string{filepath.Join(root, "global"), filepath.Join(root, "workspace")}, promptDocumentDirs{})
 	if err != nil {
 		t.Fatal(err)
 	}

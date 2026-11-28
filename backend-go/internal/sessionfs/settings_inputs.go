@@ -50,6 +50,9 @@ func (in *settingsInputs) collect(config SessionConfig) {
 			for _, document := range agent.PromptDocuments {
 				in.addFile(document)
 			}
+			for _, shadow := range agent.promptDocumentMissed {
+				in.addFile(shadow)
+			}
 		}
 	}
 	for _, derived := range config.AgentToolsets {

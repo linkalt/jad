@@ -30,7 +30,7 @@ func TestRemovedAgentStateContextKeyIsRefusedByName(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(folder, "agent.json"), []byte(definition), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		return loadSubagentFolder(name, folder)
+		return loadSubagentFolder(name, folder, subagentPromptSource{})
 	}
 	for _, value := range []string{"true", "false", "null"} {
 		definition := `{` + neighbours + `,"state_context":` + value + `}`
