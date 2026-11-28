@@ -2,7 +2,9 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -145,10 +147,12 @@ func (l Layout) checkPrivateDocuments(id, where string, config SessionConfig) er
 
 // judgePrivateDocuments is checkPrivateDocument for a profile's own prompt documents before
 // its settings are composed, so a profile that names another's private document is left out
-// with a warning unless it is the one selected. A relative document is resolved from the cwd
-// the layers give, when that is absolute; the load of the selected profile checks again.
+// with a warning unless it is the one selected. A relative document is searched from the cwd
+// the layers give, when that is absolute, then in the default prompt document folders, as the
+// load does; a profile with no list is checked on the default documents. The load of the
+// selected profile checks again.
 func (l Layout) judgePrivateDocuments(id, profilePath string, file layoutProfileFile, session layoutSessionFile) error {
-	if len(l.ProfileOwnRoots) == 0 || len(file.PromptDocuments) == 0 {
+	if len(l.ProfileOwnRoots) == 0 || (file.PromptDocuments != nil && len(file.PromptDocuments) == 0) {
 		return nil
 	}
 	documents, err := l.expandProfileOwn(file.PromptDocuments, id, profilePath)
@@ -163,18 +167,38 @@ func (l Layout) judgePrivateDocuments(id, profilePath string, file layoutProfile
 	if json.Unmarshal(layers["cwd"], &cwd) == nil {
 		cwd = expandHome(strings.TrimSpace(cwd))
 	}
+	if !filepath.IsAbs(cwd) {
+		cwd = ""
+	}
+	dirs := l.promptDocumentDirs("")
+	if file.PromptDocuments == nil {
+		// No list: the profile reads the default documents. A folder the load would refuse
+		// is left to that load.
+		defaults, _, err := discoverDefaultPromptDocuments(dirs, cwd, profilePath, "prompt_documents")
+		if err != nil {
+			return nil
+		}
+		for index, document := range defaults {
+			if err := l.checkPrivateDocument(id, document); err != nil {
+				return configError("%s: prompt_documents[%d]: %v", profilePath, index, err)
+			}
+		}
+		return nil
+	}
+	var primary []string
+	if cwd != "" {
+		primary = []string{cwd}
+	}
 	for index, document := range documents {
 		if value, _, err := cutPlaceholder(document, workspacePlaceholder, l.Workspace); err == nil {
 			document = value
 		}
-		document = expandHome(document)
-		if !filepath.IsAbs(document) {
-			if !filepath.IsAbs(cwd) {
-				continue
-			}
-			document = filepath.Join(cwd, document)
+		// Without an absolute cwd a relative document is found only in the default folders.
+		resolved, _, _, err := resolvePromptDocumentPath(document, primary, dirs.fallbackOrder())
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-		if err := l.checkPrivateDocument(id, filepath.Clean(document)); err != nil {
+		if err := l.checkPrivateDocument(id, resolved); err != nil {
 			return configError("%s: prompt_documents[%d]: %v", profilePath, index, err)
 		}
 	}

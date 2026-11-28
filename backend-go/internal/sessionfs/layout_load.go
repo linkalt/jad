@@ -859,7 +859,9 @@ func (c *layoutCompose) addProfileFields(entry map[string]any, profileID, profil
 	if profile.Instructions != nil {
 		entry["instructions"] = profile.Instructions
 	}
-	if len(profile.PromptDocuments) > 0 {
+	// An empty list is kept: it opts out of the default prompt documents, which an omitted
+	// list does not.
+	if profile.PromptDocuments != nil {
 		documents, err := c.layout.expandProfileOwn(profile.PromptDocuments, profileID, profilePath)
 		if err != nil {
 			return err

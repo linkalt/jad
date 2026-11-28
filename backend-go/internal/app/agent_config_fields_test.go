@@ -92,6 +92,9 @@ var agentConfigFields = map[string]agentConfigField{
 	"ImageStore": fieldLayer, "BackupTurns": fieldLayer, "Compaction": fieldLayer, "Persistence": fieldLayer,
 	"FrontCompaction": fieldLayer, "FrontCompactionConfig": fieldLayer, "Instructions": fieldLayer, "PromptDocuments": fieldLayer,
 	"ProjectInstructionFiles": fieldLayer,
+	// The default prompt document folders and the files that would shadow a document: read by
+	// the settings stamp only.
+	"PromptDocumentDirs": fieldLayer, "PromptDocumentMissed": fieldLayer,
 }
 
 // The R3a evidence: every SessionConfig field is classified, the layer fields are equal in the

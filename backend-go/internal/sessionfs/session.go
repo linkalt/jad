@@ -349,6 +349,12 @@ type SessionConfig struct {
 	Instructions string `json:"-"`
 	// PromptDocuments are the absolute paths of the files read into Model.PromptText.
 	PromptDocuments []string
+	// PromptDocumentDirs are the default prompt document folders (G/system_instructions and
+	// W/.jad/system_instructions), existing or not, and PromptDocumentMissed the files that
+	// would take the place of a document if they were created. Neither is read by a run: the
+	// settings stamp watches them.
+	PromptDocumentDirs   []string `json:"-"`
+	PromptDocumentMissed []string `json:"-"`
 	// ProjectInstructionFiles are the instruction files project_instructions found at
 	// and above cwd and added to Model.PromptText after the prompt documents.
 	ProjectInstructionFiles []string
@@ -584,7 +590,8 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 	if location.Root.Layout != nil {
 		workspaceDir = location.Root.Layout.Workspace
 	}
-	promptRole, instructions, promptText, promptDocuments, err := loadPrompt(setting, profileSettings, cwd, workspaceDir, settingPath)
+	promptDirs := defaultPromptDocumentDirs(location.Root)
+	promptRole, instructions, promptText, promptDocuments, promptMissed, err := loadPrompt(setting, profileSettings, cwd, workspaceDir, settingPath, promptDirs)
 	if err != nil {
 		return SessionConfig{}, err
 	}
@@ -717,6 +724,8 @@ func loadSessionSettingsFrom(location Location, setting map[string]json.RawMessa
 		Model:                   Model{PromptRole: promptRole, PromptText: promptText},
 		Instructions:            instructions,
 		PromptDocuments:         promptDocuments,
+		PromptDocumentDirs:      promptDirs.watchDirs(),
+		PromptDocumentMissed:    promptMissed,
 		ProjectInstructionFiles: instructionFiles,
 	}
 	if persistenceWarning != "" {
@@ -1266,24 +1275,28 @@ func hostedToolsField(fields map[string]json.RawMessage, path string) ([]json.Ra
 
 // loadPrompt reads the prompt. workspace is W, where a prompt document may start with
 // {workspace} (design D1, D2); empty where there is no workspace (the global scope), and the
-// text is a path as written.
-func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, path string) (string, string, string, []string, error) {
+// text is a path as written. Where neither the setting nor the profile lists prompt_documents
+// the documents are the defaults of dirs; an empty list opts out of them. missed are the
+// files that would take the place of a document if they were created.
+func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, path string, dirs promptDocumentDirs) (string, string, string, []string, []string, error) {
 	role := "system"
 	if raw, ok := setting["prompt_role"]; ok {
 		if err := json.Unmarshal(raw, &role); err != nil || (role != "system" && role != "developer") {
-			return "", "", "", nil, configError("%s: prompt_role must be system or developer", path)
+			return "", "", "", nil, nil, configError("%s: prompt_role must be system or developer", path)
 		}
 	}
 	var documents []string
-	if raw, ok := setting["prompt_documents"]; ok {
-		if err := json.Unmarshal(raw, &documents); err != nil || documents == nil {
-			return "", "", "", nil, configError("%s: prompt_documents must be an array", path)
+	rawSetting, hasSetting := setting["prompt_documents"]
+	if hasSetting {
+		if err := json.Unmarshal(rawSetting, &documents); err != nil || documents == nil {
+			return "", "", "", nil, nil, configError("%s: prompt_documents must be an array", path)
 		}
 	}
-	if raw, ok := profile["prompt_documents"]; ok {
+	rawProfile, hasProfile := profile["prompt_documents"]
+	if hasProfile {
 		var profileDocuments []string
-		if err := json.Unmarshal(raw, &profileDocuments); err != nil || profileDocuments == nil {
-			return "", "", "", nil, configError("%s: paths.profiles prompt_documents must be an array", path)
+		if err := json.Unmarshal(rawProfile, &profileDocuments); err != nil || profileDocuments == nil {
+			return "", "", "", nil, nil, configError("%s: paths.profiles prompt_documents must be an array", path)
 		}
 		documents = append(documents, profileDocuments...)
 	}
@@ -1292,7 +1305,7 @@ func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, pat
 	if raw, ok := profile["instructions"]; ok {
 		text, valid := optionalJSONString(raw)
 		if !valid {
-			return "", "", "", nil, configError("%s: paths.profiles instructions must be a string", path)
+			return "", "", "", nil, nil, configError("%s: paths.profiles instructions must be a string", path)
 		}
 		// Empty instructions are the same as none: no blank paragraph before the documents.
 		if text != "" {
@@ -1300,44 +1313,68 @@ func loadPrompt(setting, profile map[string]json.RawMessage, cwd, workspace, pat
 			texts = append(texts, text)
 		}
 	}
-	var paths []string
+	var paths, missed []string
+	if !hasSetting && !hasProfile {
+		defaults, shadows, err := discoverDefaultPromptDocuments(dirs, cwd, path, "prompt_documents")
+		if err != nil {
+			return "", "", "", nil, nil, err
+		}
+		for _, resolved := range defaults {
+			contents, err := readRegularFile(resolved, maxPromptDocumentBytes)
+			if err != nil {
+				return "", "", "", nil, nil, configError("%s: prompt_documents could not be read: %s: %v", path, resolved, err)
+			}
+			texts = append(texts, string(contents))
+		}
+		return role, instructions, strings.Join(texts, "\n\n"), defaults, shadows, nil
+	}
+	// A document listed twice, or by two paths to one file, is read once, in the place of
+	// the first.
+	var documentTexts []string
+	slots := make(map[string]int, len(documents))
 	for index, document := range documents {
 		if workspace != "" {
 			expanded, _, err := cutPlaceholder(document, workspacePlaceholder, workspace)
 			if err != nil {
-				return "", "", "", nil, configError("%s: prompt_documents[%d]: %v", path, index, err)
+				return "", "", "", nil, nil, configError("%s: prompt_documents[%d]: %v", path, index, err)
 			}
 			document = expanded
 		}
-		contents, resolved, err := readPromptDocument(document, index, "prompt_documents", cwd, path, maxPromptDocumentBytes)
+		contents, resolved, shadows, err := readPromptDocument(document, index, "prompt_documents", cwd, dirs, path, maxPromptDocumentBytes)
 		if err != nil {
-			return "", "", "", nil, err
+			return "", "", "", nil, nil, err
 		}
-		texts = append(texts, contents)
+		missed = append(missed, shadows...)
+		key := realPath(resolved)
+		if slot, listed := slots[key]; listed {
+			paths[slot], documentTexts[slot] = resolved, contents
+			continue
+		}
+		slots[key] = len(paths)
+		documentTexts = append(documentTexts, contents)
 		paths = append(paths, resolved)
 	}
-	return role, instructions, strings.Join(texts, "\n\n"), paths, nil
+	texts = append(texts, documentTexts...)
+	return role, instructions, strings.Join(texts, "\n\n"), paths, missed, nil
 }
 
-// readPromptDocument reads one prompt document: ~ is expanded and a relative path
-// resolves from cwd. field names the setting in errors.
-func readPromptDocument(document string, index int, field, cwd, path string, limit int64) (contents, resolvedPath string, err error) {
+// readPromptDocument reads one prompt document: ~ is expanded, an absolute path is read as
+// it is and a relative one is searched from cwd, then in the workspace's and the global
+// default folder (resolvePromptDocumentPath). missed are the paths searched before the file
+// that did not exist. field names the setting in errors.
+func readPromptDocument(document string, index int, field, cwd string, dirs promptDocumentDirs, path string, limit int64) (contents, resolvedPath string, missed []string, err error) {
 	if strings.TrimSpace(document) == "" {
-		return "", "", configError("%s: %s[%d] must be a non-empty string", path, field, index)
+		return "", "", nil, configError("%s: %s[%d] must be a non-empty string", path, field, index)
 	}
-	resolved := expandHome(document)
-	if !filepath.IsAbs(resolved) {
-		resolved = filepath.Join(cwd, resolved)
+	resolved, missed, searched, err := resolvePromptDocumentPath(document, []string{cwd}, dirs.fallbackOrder())
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", nil, configError("%s: %s[%d] could not be read: %s%s", path, field, index, resolved, notFoundSuffix(searched))
 	}
-	resolved = filepath.Clean(resolved)
 	data, err := readRegularFile(resolved, min(limit, maxPromptDocumentBytes))
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", "", configError("%s: %s[%d] could not be read: %s", path, field, index, resolved)
-		}
-		return "", "", configError("%s: %s[%d] could not be read: %v", path, field, index, err)
+		return "", "", nil, configError("%s: %s[%d] could not be read: %v", path, field, index, err)
 	}
-	return string(data), resolved, nil
+	return string(data), resolved, missed, nil
 }
 
 func sessionCWD(setting map[string]json.RawMessage, fallback, path string) (string, error) {

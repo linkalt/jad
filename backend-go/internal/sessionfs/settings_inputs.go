@@ -27,6 +27,13 @@ func (in *settingsInputs) collect(config SessionConfig) {
 	for _, document := range config.PromptDocuments {
 		in.addFile(document)
 	}
+	// The default folders are listed whether or not they exist, so a created folder or a
+	// file added to one is seen; a file that would take the place of a document is stamped
+	// absent, so creating it is seen.
+	in.listings = append(in.listings, config.PromptDocumentDirs...)
+	for _, shadow := range config.PromptDocumentMissed {
+		in.addFile(shadow)
+	}
 	in.addFile(config.Hooks.EnvFile)
 	if config.NativeExec != nil {
 		in.addFile(config.NativeExec.Child.EnvFile)
