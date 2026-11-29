@@ -135,6 +135,7 @@ type Handler struct {
 	library                   RootLibrary
 	tokenHash                 [sha256.Size]byte
 	allowedOrigin             map[string]struct{}
+	crossOrigin               *http.CrossOriginProtection
 	maxBodyBytes              int64
 	runInputLimits            RunInputLimits
 	toolStreamInterval        time.Duration
@@ -252,9 +253,15 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 	}
 
 	origins := make(map[string]struct{}, len(config.AllowedOrigins))
+	crossOrigin := http.NewCrossOriginProtection()
 	for _, origin := range config.AllowedOrigins {
 		if origin == "" {
 			return nil, errors.New("allowed origins must not contain empty values")
+		}
+		// The allowlist doubles as the trusted set of the cross-origin check, so a split-origin
+		// frontend keeps working. A value the standard library cannot trust is an error.
+		if err := crossOrigin.AddTrustedOrigin(origin); err != nil {
+			return nil, fmt.Errorf("allowed origins: %w", err)
 		}
 		origins[origin] = struct{}{}
 	}
@@ -293,6 +300,7 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 		library:                   library,
 		tokenHash:                 sha256.Sum256([]byte(config.APIToken)),
 		allowedOrigin:             origins,
+		crossOrigin:               crossOrigin,
 		maxBodyBytes:              config.MaxBodyBytes,
 		runInputLimits:            RunInputLimits{MaxImages: config.MaxRequestImages, MaxImageBytes: config.MaxRequestImageBytes, MaxFiles: config.MaxRequestFiles, MaxFileBytes: config.MaxRequestFileBytes},
 		toolStreamInterval:        config.ToolStreamInterval,
@@ -338,6 +346,12 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	// Non-safe methods from another site are refused before any route or the token check.
+	// Requests without Origin and Sec-Fetch-Site (non-browser clients) pass unchanged.
+	if h.crossOrigin.Check(r) != nil {
+		writeJSONError(w, &StatusError{Code: http.StatusForbidden, Message: "cross-origin request is not allowed"})
 		return
 	}
 

@@ -3,9 +3,11 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"jad/backend-go/internal/session"
@@ -91,78 +93,94 @@ func runWith(t *testing.T, handler *Handler, body func(options session.RunOption
 	return queue
 }
 
+// The run-stream tests below run in a synctest bubble: the sleeps, the coalescing interval
+// and the read timeouts use the bubble's fake clock, so they take no wall-clock time and
+// do not depend on scheduler jitter.
 func TestRunStreamCarriesCountsAndBoundedIDsOnChange(t *testing.T) {
-	resolver := &asyncResolver{state: AsyncState{Active: 1, IDs: []string{"a"}}}
-	handler := newAsyncTestHandler(t, resolver, 0)
-	queue := runWith(t, handler, func(session.RunOptions) {
-		resolver.set(AsyncState{Active: 2, Unread: 1, IDs: []string{"b", "a"}})
-		time.Sleep(60 * time.Millisecond)
-	})
-	events := asyncEvents(t, queue)
-	if len(events) == 0 {
-		t.Fatal("no async_state event for a change")
-	}
-	last := events[len(events)-1]
-	if last["active"] != float64(2) || last["unread"] != float64(1) || last["turn_id"] != "turn-1" {
-		t.Fatalf("last event = %v", last)
-	}
-	ids, _ := last["ids"].([]any)
-	if len(ids) != 2 || ids[0] != "b" {
-		t.Fatalf("ids = %v", last["ids"])
-	}
-	for key := range last {
-		if key != "turn_id" && key != "active" && key != "unread" && key != "ids" {
-			t.Fatalf("event carries %q: only counts and ids belong in it", key)
+	synctest.Test(t, func(t *testing.T) {
+		resolver := &asyncResolver{state: AsyncState{Active: 1, IDs: []string{"a"}}}
+		handler := newAsyncTestHandler(t, resolver, 0)
+		queue := runWith(t, handler, func(session.RunOptions) {
+			resolver.set(AsyncState{Active: 2, Unread: 1, IDs: []string{"b", "a"}})
+			time.Sleep(60 * time.Millisecond)
+		})
+		events := asyncEvents(t, queue)
+		if len(events) == 0 {
+			t.Fatal("no async_state event for a change")
 		}
-	}
-	if resolver.reference != "session" || resolver.profile != "dev/coder" || !resolver.stopped {
-		t.Fatalf("watcher: reference %q profile %q stopped %v", resolver.reference, resolver.profile, resolver.stopped)
-	}
+		last := events[len(events)-1]
+		if last["active"] != float64(2) || last["unread"] != float64(1) || last["turn_id"] != "turn-1" {
+			t.Fatalf("last event = %v", last)
+		}
+		ids, _ := last["ids"].([]any)
+		if len(ids) != 2 || ids[0] != "b" {
+			t.Fatalf("ids = %v", last["ids"])
+		}
+		for key := range last {
+			if key != "turn_id" && key != "active" && key != "unread" && key != "ids" {
+				t.Fatalf("event carries %q: only counts and ids belong in it", key)
+			}
+		}
+		if resolver.reference != "session" || resolver.profile != "dev/coder" || !resolver.stopped {
+			t.Fatalf("watcher: reference %q profile %q stopped %v", resolver.reference, resolver.profile, resolver.stopped)
+		}
+	})
 }
 
 func TestRunStreamPublishesTheInitialAsyncStateOnceWhenTheSessionHasHandles(t *testing.T) {
-	resolver := &asyncResolver{state: AsyncState{Active: 2, Unread: 0, IDs: []string{"p", "q"}}}
-	handler := newAsyncTestHandler(t, resolver, 0)
-	queue := runWith(t, handler, func(session.RunOptions) { time.Sleep(60 * time.Millisecond) })
-	events := asyncEvents(t, queue)
-	if len(events) != 1 || events[0]["active"] != float64(2) {
-		t.Fatalf("events = %v, want exactly the initial state", events)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		resolver := &asyncResolver{state: AsyncState{Active: 2, Unread: 0, IDs: []string{"p", "q"}}}
+		handler := newAsyncTestHandler(t, resolver, 0)
+		queue := runWith(t, handler, func(session.RunOptions) { time.Sleep(60 * time.Millisecond) })
+		events := asyncEvents(t, queue)
+		if len(events) != 1 || events[0]["active"] != float64(2) {
+			t.Fatalf("events = %v, want exactly the initial state", events)
+		}
+	})
 }
 
 func TestRunStreamSendsNoAsyncStateForASessionWithoutHandles(t *testing.T) {
-	resolver := &asyncResolver{}
-	handler := newAsyncTestHandler(t, resolver, 0)
-	queue := runWith(t, handler, func(session.RunOptions) {
-		resolver.set(AsyncState{})
-		time.Sleep(30 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		resolver := &asyncResolver{}
+		handler := newAsyncTestHandler(t, resolver, 0)
+		queue := runWith(t, handler, func(session.RunOptions) {
+			resolver.set(AsyncState{})
+			time.Sleep(30 * time.Millisecond)
+		})
+		if events := asyncEvents(t, queue); len(events) != 0 {
+			t.Fatalf("async_state events = %v, want none", events)
+		}
+		plain := newAsyncTestHandler(t, &fakeResolver{}, 0)
+		if events := asyncEvents(t, runWith(t, plain, func(session.RunOptions) {})); len(events) != 0 {
+			t.Fatalf("a resolver without async state sent %v", events)
+		}
 	})
-	if events := asyncEvents(t, queue); len(events) != 0 {
-		t.Fatalf("async_state events = %v, want none", events)
-	}
-	plain := newAsyncTestHandler(t, &fakeResolver{}, 0)
-	if events := asyncEvents(t, runWith(t, plain, func(session.RunOptions) {})); len(events) != 0 {
-		t.Fatalf("a resolver without async state sent %v", events)
-	}
 }
 
 func TestRunStreamCoalescesAsyncStateChangesWithinTheInterval(t *testing.T) {
-	resolver := &asyncResolver{state: AsyncState{Active: 1, IDs: []string{"a"}}}
-	handler := newAsyncTestHandler(t, resolver, 200*time.Millisecond)
-	queue := runWith(t, handler, func(session.RunOptions) {
-		time.Sleep(40 * time.Millisecond)
-		for i := 2; i <= 40; i++ {
-			resolver.set(AsyncState{Active: i, IDs: []string{"a"}})
+	synctest.Test(t, func(t *testing.T) {
+		resolver := &asyncResolver{state: AsyncState{Active: 1, IDs: []string{"a"}}}
+		handler := newAsyncTestHandler(t, resolver, 200*time.Millisecond)
+		queue := runWith(t, handler, func(session.RunOptions) {
+			time.Sleep(40 * time.Millisecond)
+			for i := 2; i <= 40; i++ {
+				resolver.set(AsyncState{Active: i, IDs: []string{"a"}})
+				// Let the watcher take this change before the next one, as a slow sender
+				// would. The fake clock stands still, so the interval cannot have ended.
+				synctest.Wait()
+			}
+			time.Sleep(450 * time.Millisecond)
+		})
+		var active []float64
+		for _, event := range asyncEvents(t, queue) {
+			active = append(active, event["active"].(float64))
 		}
-		time.Sleep(450 * time.Millisecond)
+		// The initial state, the first change (it opens the interval), and the last state
+		// once the interval ends: the 38 changes in between are coalesced into the last one.
+		if want := []float64{1, 2, 40}; !slices.Equal(active, want) {
+			t.Fatalf("async_state active counts = %v, want %v", active, want)
+		}
 	})
-	events := asyncEvents(t, queue)
-	if len(events) < 2 || len(events) > 4 {
-		t.Fatalf("39 changes produced %d events, want a few coalesced ones", len(events))
-	}
-	if events[len(events)-1]["active"] != float64(40) {
-		t.Fatalf("the last event must carry the final state, got %v", events[len(events)-1])
-	}
 }
 
 func TestAsyncStateIsReplayedToAClientThatAttachesLate(t *testing.T) {
