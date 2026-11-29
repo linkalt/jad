@@ -118,6 +118,7 @@ export const neutralTheme = defineTheme({
   syntax: neutralSyntax,
 
   tokens: {
+    '--radius-chat': '28px',
     '--color-background-surface': [neutral.light[100], neutral.dark[15]],
     '--color-background-body': [neutral.light[95], neutral.dark[10]],
     '--color-background-card': [neutral.light[100], neutral.dark[10]],

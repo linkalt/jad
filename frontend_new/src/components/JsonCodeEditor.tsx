@@ -140,7 +140,6 @@ export function JsonCodeEditor({label, value, problems, isReadOnly = false, heig
       viewRef.current = null;
     };
     // Only the label needs a new view; the read-only state is reconfigured in place so undo history survives a save.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [label]);
 
   useEffect(() => {
