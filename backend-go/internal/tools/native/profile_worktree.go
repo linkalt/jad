@@ -85,7 +85,7 @@ func OpenDelegatedWorktree(ctx context.Context, settings *sessionfs.NativeSubage
 		attachHolder(tree, holder)
 	}
 	opened := &DelegatedWorktree{tree: tree, record: record}
-	execution.MCPRoute, opened.mcp = openRunMCP(tree, execution.WorkspaceOrigin)
+	execution.MCPRoute, opened.mcp = openRunMCP(tree, execution.WorkspaceOrigin, delegatedMCPRecorder(record))
 	return opened, nil
 }
 

@@ -17,3 +17,5 @@ func pidfdExited(int) bool { return false }
 func closeFD(int) {}
 
 func killProcess(processIdentity) error { return errors.ErrUnsupported }
+
+func killProcessGroup(processIdentity) error { return errors.ErrUnsupported }

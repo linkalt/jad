@@ -51,6 +51,9 @@ type delegatedWorktreeRecord struct {
 	Pending  bool   `json:"pending,omitempty"`
 	Attempts int    `json:"attempts,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// MCPProcesses are the stdio MCP server processes of the run's own servers while they run
+	// (delegatedMCPRecorder); recovery kills what a stopped server left of them first.
+	MCPProcesses []mcpProcess `json:"mcp_processes,omitempty"`
 }
 
 func (r delegatedWorktreeRecord) state() worktree.State {
@@ -112,6 +115,27 @@ func writeRecordFile(dir, path string, data []byte) error {
 		return fmt.Errorf("record the run's worktree: %w", err)
 	}
 	return nil
+}
+
+// delegatedMCPRecorder keeps the stdio MCP server processes of a delegated run's own servers
+// (runMCP.record) in its record at path, read again and rewritten; nil without a record.
+func delegatedMCPRecorder(path string) func([]mcpProcess) {
+	if path == "" {
+		return nil
+	}
+	return func(processes []mcpProcess) {
+		record, err := readDelegatedWorktreeRecord(path)
+		if err == nil {
+			record.MCPProcesses = processes
+			var encoded []byte
+			if encoded, err = json.Marshal(record); err == nil {
+				err = writeRecordFile(filepath.Dir(path), path, encoded)
+			}
+		}
+		if err != nil {
+			slog.Warn("record the MCP server processes of a delegated run", "record", path, "error", err)
+		}
+	}
 }
 
 // readDelegatedWorktreeRecord reads the record at path.
@@ -210,6 +234,10 @@ func RecoverDelegatedWorktrees(ctx context.Context, stateDir string, settings *s
 			// Another process is collecting it (or the lock cannot be made): not tried here.
 			continue
 		}
+		// What the stopped server left of the run's MCP servers goes before the worktree is
+		// touched: nothing of the run may write while it is collected.
+		reapMCPProcesses(record.MCPProcesses, options.Timeout, logger)
+		record.MCPProcesses = nil
 		recovery := recoverDelegatedWorktree(ctx, options, record, logger)
 		recovered = append(recovered, recovery)
 		switch {

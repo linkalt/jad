@@ -23,9 +23,11 @@ type fakeRunMCP struct {
 	started  int
 	closes   int
 	err      error
-	// servers are the stdio servers each start reports; "zvec" when empty.
-	servers []string
-	onClose func(RunMCPRequest)
+	// servers are the stdio servers each start reports; "zvec" when empty. processes are the
+	// process ids each start reports.
+	servers   []string
+	processes []int
+	onClose   func(RunMCPRequest)
 }
 
 func (f *fakeRunMCP) load(_ context.Context, request RunMCPRequest) (RunMCPServers, error) {
@@ -45,7 +47,7 @@ func (f *fakeRunMCP) load(_ context.Context, request RunMCPRequest) (RunMCPServe
 	tool.ExecuteOutput = func(context.Context, map[string]any, tools.ExecutionContext) (json.RawMessage, error) {
 		return json.RawMessage(`"run-start-` + string(rune('0'+number)) + `"`), nil
 	}
-	return RunMCPServers{Tools: []tools.Tool{tool}, Servers: servers, Close: func() {
+	return RunMCPServers{Tools: []tools.Tool{tool}, Servers: servers, Processes: f.processes, Close: func() {
 		f.mu.Lock()
 		f.closes++
 		f.mu.Unlock()
@@ -65,11 +67,17 @@ func (f *fakeRunMCP) counts() (loads, closes int) {
 // bound, and the loader (nil: none) is set.
 func buildIsolatedWithMCP(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, load RunMCPLoader) *tools.Catalog {
 	t.Helper()
+	manager := NewSubagentManager()
+	t.Cleanup(func() { _ = manager.Close() })
+	return buildWithMCPManager(t, settings, launcher, load, manager)
+}
+
+// buildWithMCPManager is buildIsolatedWithMCP whose runs go to manager.
+func buildWithMCPManager(t *testing.T, settings sessionfs.NativeSubagentSettings, launcher SubagentLauncher, load RunMCPLoader, manager *SubagentManager) *tools.Catalog {
+	t.Helper()
 	hook := &SubagentMCP{}
 	parent := withExecutors(t, readOnlyTool("read"), writeTool("exec"))
 	host := newTestAsyncHost(t)
-	manager := NewSubagentManager()
-	t.Cleanup(func() { _ = manager.Close() })
 	tool, err := newSubagentToolAsync(settings, parent, nil, launcher, hook, manager, host)
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +285,7 @@ func TestResumedIsolatedRunStartsFreshMCPServers(t *testing.T) {
 // run in any other folder starts nothing. They all stop with the run.
 func TestChildInAnIsolatedRunSharesTheRunsServers(t *testing.T) {
 	root, tree := isolatedTree(t, "sub_nested")
-	_, mcp := openRunMCP(tree, root)
+	_, mcp := openRunMCP(tree, root, nil)
 	loader := &fakeRunMCP{t: t}
 	inRun := tools.ExecutionContext{WorkspaceRoot: tree.Workspace}
 	for _, key := range []string{"", "", "set-a", "set-a"} {
@@ -444,7 +452,7 @@ func ptr(text string) *string { return &text }
 // servers or the session's.
 func TestNarrowerChildOfAnIsolatedRunGetsServersOfItsOwnSandbox(t *testing.T) {
 	root, tree := isolatedTree(t, "sub_narrow")
-	route, _ := openRunMCP(tree, root)
+	route, _ := openRunMCP(tree, root, nil)
 	loader := &fakeRunMCP{t: t}
 	broad := &sessionfs.SandboxSettings{Backend: "bwrap", Executable: "bwrap", Tools: []string{"exec", "mcp"}, ReadPaths: []string{"/"}, WritablePaths: []string{"{workspace}"}}
 	narrow, err := sessionfs.NarrowSandbox(broad, &sessionfs.SandboxSettings{Backend: "bwrap", Executable: "bwrap", ReadPaths: []string{"/"}, WritablePaths: []string{"{workspace}/src"}}, nil, nil)

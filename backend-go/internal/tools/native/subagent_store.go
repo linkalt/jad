@@ -53,6 +53,10 @@ type subagentManifest struct {
 	// Worktree is the git worktree of a run with isolation worktree: the branch that holds
 	// its changes. Absent for any other run.
 	Worktree *subagentWorktree `json:"worktree,omitempty"`
+	// MCPProcesses are the stdio MCP server processes of the run's own servers that were running
+	// when the manifest was written; a run's end empties it once they are stopped. Recovery kills
+	// what a stopped server left of them (reapMCPProcesses) before it collects the run's worktree.
+	MCPProcesses []mcpProcess `json:"mcp_processes,omitempty"`
 	// Sandbox is the sandbox template the call picked with its sandbox argument; a resume that
 	// names none runs in it again. Absent for a run in its agent's own environment.
 	Sandbox string `json:"sandbox,omitempty"`

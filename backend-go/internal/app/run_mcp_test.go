@@ -447,6 +447,8 @@ type loaderFixture struct {
 	opened    *native.DelegatedWorktree
 	execution tools.ExecutionContext
 	tool      tools.Tool
+	// stateDir is the state folder the run's worktree is recorded in.
+	stateDir string
 }
 
 func newLoaderFixture(t *testing.T, materialize string, sandbox *sessionfs.SandboxSettings) *loaderFixture {
@@ -491,8 +493,8 @@ func newLoaderFixtureWith(t *testing.T, materialize string, sandbox *sessionfs.S
 	if err != nil || len(loaded) != 1 {
 		t.Fatalf("the session's tools = %v, %v", loaded, err)
 	}
-	f := &loaderFixture{t: t, repo: repo, resolver: resolver, config: config, tool: loaded[0], execution: tools.ExecutionContext{WorkspaceRoot: repo}}
-	f.opened, err = native.OpenDelegatedWorktree(context.Background(), nil, sessionfs.SandboxIsolation{Mode: sessionfs.SandboxIsolationWorktree, Materialize: materialize}, &f.execution, t.TempDir(), "m")
+	f := &loaderFixture{t: t, repo: repo, resolver: resolver, config: config, tool: loaded[0], execution: tools.ExecutionContext{WorkspaceRoot: repo}, stateDir: t.TempDir()}
+	f.opened, err = native.OpenDelegatedWorktree(context.Background(), nil, sessionfs.SandboxIsolation{Mode: sessionfs.SandboxIsolationWorktree, Materialize: materialize}, &f.execution, f.stateDir, "m")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -929,7 +931,8 @@ func TestRunMCPLoaderServersOfAPlanModeCallersTargetKeepThePlanForm(t *testing.T
 
 // A server and what it started stop when its run's servers are closed, however that happens: the
 // run ends, a server never answers and the start is cancelled, or its start time runs out; a server
-// of a sandbox or an overlay run too. A killed jad leaves no record (an open gap in DECISIONS.md).
+// of a sandbox or an overlay run too. What a killed jad leaves is stopped by the next one
+// (run_mcp_reap_linux_test.go).
 func TestRunMCPLoaderStopsTheServersProcessGroup(t *testing.T) {
 	boxed := mcpSandbox([]string{"exec", "mcp"}, "{workspace}")
 	grandchildOf := func(file map[string]any) {
@@ -977,9 +980,8 @@ func TestRunMCPLoaderStopsTheServersProcessGroup(t *testing.T) {
 				}
 				began := time.Now()
 				f.finish()
-				// The SDK waits out its terminate delays (5s each: stdin, SIGTERM, SIGKILL) for the direct
-				// child; the group is killed after.
-				if took := time.Since(began); took > 15*time.Second {
+				// The server has its shutdown_grace_ms (2000 by default) to exit; its group is killed then.
+				if took := time.Since(began); took > 8*time.Second {
 					t.Fatalf("the run took %v to end", took)
 				}
 				if !waitGrandchildren(baseline) || !waitFixtureProcesses(servers) {

@@ -166,7 +166,8 @@ func NewPersistentSubagentManager(options SubagentManagerOptions) *SubagentManag
 // again as its runs end. A lost run's worktree is finished with worktreeOptions: its work is
 // committed to its branch and the folder removed, instead of being left where nobody looks.
 // A run recovery changes is adopted under its manifest's lock first (subagentStore.adopt), and
-// each repository a run's worktree record names is swept (worktree.Sweep) at the end.
+// each repository a run's worktree record names is swept (worktree.Sweep) at the end. What the
+// last server left running of a run's own stdio MCP servers is killed first (reapMCPProcesses).
 func (m *SubagentManager) recover(keep int, worktreeOptions worktree.Options) {
 	manifests := m.store.load()
 	now := m.now()
@@ -185,7 +186,7 @@ func (m *SubagentManager) recover(keep int, worktreeOptions worktree.Options) {
 			continue
 		}
 		var lock *os.File
-		if going(manifest) || (manifest.Worktree != nil && manifest.Worktree.Path != "") {
+		if going(manifest) || (manifest.Worktree != nil && manifest.Worktree.Path != "") || len(manifest.MCPProcesses) > 0 {
 			// Changed only under its adoption lock, as read again under it: another server
 			// starting on the same folder adopts it, or finds it adopted.
 			var adopted bool
@@ -193,6 +194,10 @@ func (m *SubagentManager) recover(keep int, worktreeOptions worktree.Options) {
 				continue
 			}
 		}
+		// The run's MCP servers the last server left running go before anything else of the
+		// run: nothing of it may write while its worktree is collected. The restored run has
+		// none, so the next save of its manifest drops them.
+		reapMCPProcesses(manifest.MCPProcesses, worktreeOptions.Timeout, m.logger())
 		run := restoredSubagentRun(manifest, m.store)
 		if going(manifest) {
 			run.state = subagentRunLost
@@ -203,6 +208,9 @@ func (m *SubagentManager) recover(keep int, worktreeOptions worktree.Options) {
 		} else if run.worktree != nil && run.worktree.Path != "" {
 			// A finished run whose collection failed: its folders were kept, and are tried again.
 			recoverWorktree(context.Background(), run, worktreeOptions)
+		}
+		if len(manifest.MCPProcesses) > 0 && !going(manifest) {
+			m.store.save(run)
 		}
 		if lock != nil {
 			_ = lock.Close()
@@ -468,6 +476,9 @@ type subagentRun struct {
 	// worktree once it has one; see subagentWorktree.
 	isolated bool
 	worktree *subagentWorktree
+	// mcpProcesses are the stdio MCP server processes the run's own servers (its worktree's, or
+	// a confined run's) have running now (recordMCPProcesses); see subagentManifest.MCPProcesses.
+	mcpProcesses []mcpProcess
 	// mcpConfined is set for a run that may not call its stdio MCP tools on the session's or a
 	// toolset's shared servers (subagentStart.mcpConfined, its own or its parent's). Immutable.
 	mcpConfined bool
@@ -626,7 +637,7 @@ func (r *subagentRun) manifest() subagentManifest {
 	return subagentManifest{
 		Tags: append([]string(nil), r.tags...), Version: subagentManifestVersion, ID: r.id, Owner: r.owner, Session: r.session, Root: r.root, Agent: r.agent, Task: r.task,
 		TimeoutMS: r.timeoutMS, State: r.state, Reason: r.reason, StartedAt: r.startedAt, EndedAt: r.endedAt,
-		Rounds: r.result.Rounds, Tokens: r.result.Tokens, Dir: r.dir, Cut: r.cut, Changes: r.changes, Files: append([]subagentFileChange(nil), r.files...), FilesOmitted: r.filesOmitted, Tracked: r.tracked, Worktree: r.worktreeCopy(), Sandbox: r.sandbox, Config: r.config, ResumedFrom: r.resumedFrom, ResumedConfig: r.resumedConfig, Caller: r.caller,
+		Rounds: r.result.Rounds, Tokens: r.result.Tokens, Dir: r.dir, Cut: r.cut, Changes: r.changes, Files: append([]subagentFileChange(nil), r.files...), FilesOmitted: r.filesOmitted, Tracked: r.tracked, Worktree: r.worktreeCopy(), MCPProcesses: append([]mcpProcess(nil), r.mcpProcesses...), Sandbox: r.sandbox, Config: r.config, ResumedFrom: r.resumedFrom, ResumedConfig: r.resumedConfig, Caller: r.caller,
 	}
 }
 
@@ -1029,7 +1040,7 @@ func (m *SubagentManager) execute(ctx context.Context, run *subagentRun, spec su
 		// its own. A server that does not start ends the run: it never falls back to the shared
 		// ones, which work in the session's folder and in the sandbox of the agent's settings.
 		var err error
-		if ownMCP, err = startSubagentMCP(childContext, &spec.request.Execution, spec.runMCP, run.mcpConfined); err != nil {
+		if ownMCP, err = startSubagentMCP(childContext, &spec.request.Execution, spec.runMCP, run.mcpConfined, run.recordMCPProcesses); err != nil {
 			state, reason := subagentRunFailed, boundedReason("the run's MCP servers could not be started: "+err.Error())
 			switch {
 			case ctx.Err() != nil:

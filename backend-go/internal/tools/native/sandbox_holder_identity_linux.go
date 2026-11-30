@@ -51,3 +51,17 @@ func killProcess(p processIdentity) error {
 	}
 	return nil
 }
+
+// killProcessGroup sends SIGKILL to the process group whose id is p's pid. Only p can have made
+// a group with that id, and while p is alive no other process has its pid, so a caller sends it
+// only once alive checked p (a pidfd group signal would reach the group p is in now, which p
+// may have moved to another of its session's groups).
+func killProcessGroup(p processIdentity) error {
+	if p.pid <= 1 {
+		return errProcessGone
+	}
+	if err := syscall.Kill(-p.pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
+}

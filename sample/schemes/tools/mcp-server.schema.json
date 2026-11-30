@@ -75,6 +75,13 @@
       "description": "Connection and tool-call timeout. Defaults to 30000.",
       "default": 30000
     },
+    "shutdown_grace_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 60000,
+      "description": "stdio only. How long a stdio server has to exit when it is stopped: its stdin is closed, SIGTERM is sent half way, and its whole process group is killed when the grace is over. 0 kills the process group at once. Defaults to 2000.",
+      "default": 2000
+    },
     "max_result_bytes": {
       "type": "integer",
       "minimum": 512,

@@ -274,7 +274,7 @@ func TestChildrenOfConfinedRunsGetServersOfTheirOwn(t *testing.T) {
 	})
 	t.Run("nested in an isolated run", func(t *testing.T) {
 		root, tree := isolatedTree(t, "sub_choice")
-		route, _ := openRunMCP(tree, root)
+		route, _ := openRunMCP(tree, root, nil)
 		loader := &fakeRunMCP{t: t}
 		parent := tools.ExecutionContext{WorkspaceRoot: tree.Workspace, SessionDir: "/sess", SessionKey: testSessionKey, MCPRoute: route, Environment: &tools.Environment{Sandbox: sessionMCPSandbox()}}
 		if err := startRunMCP(context.Background(), parent, "", loader.load); err != nil {

@@ -24,6 +24,11 @@ const (
 	minMaxResultBytes           = 512
 	maxMaxResultBytes           = 16 * 1024 * 1024
 
+	// shutdown_grace_ms: how long a stdio server has to exit once its stdin is closed (it is
+	// sent SIGTERM half way) before its process group is killed; 0 kills it at once.
+	defaultShutdownGraceMS int64 = 2_000
+	maxShutdownGraceMS     int64 = 60_000
+
 	// Discovery budgets. The defaults follow the phase-6a measurement: a server that
 	// returned 500 tools with 16 KiB input schemas cost 158 ms of CPU and 229 MB of
 	// allocation per run (about 458 KB per tool, 28x its schema, because every schema is
@@ -94,6 +99,7 @@ type transportConfig struct {
 type loadedConfig struct {
 	transport           transportConfig
 	timeout             time.Duration
+	shutdownGrace       time.Duration
 	maxResultBytes      int
 	maxTools            int
 	maxSchemaBytes      int
@@ -163,6 +169,10 @@ func normalizeConfigFor(raw json.RawMessage, reference sessionfs.MCPServerRefere
 	if err != nil {
 		return loadedConfig{}, err
 	}
+	shutdownGraceMS, err := configuredInteger(fields["shutdown_grace_ms"], defaultShutdownGraceMS, 0, maxShutdownGraceMS, path, "shutdown_grace_ms")
+	if err != nil {
+		return loadedConfig{}, err
+	}
 	maxResultBytes, err := configuredInteger(fields["max_result_bytes"], defaultMaxResultBytes, minMaxResultBytes, maxMaxResultBytes, path, "max_result_bytes")
 	if err != nil {
 		return loadedConfig{}, err
@@ -191,12 +201,13 @@ func normalizeConfigFor(raw json.RawMessage, reference sessionfs.MCPServerRefere
 		Features            clientFeatures `json:"features"`
 		Transport           any            `json:"transport"`
 		TimeoutMS           int64          `json:"timeout_ms"`
+		ShutdownGraceMS     int64          `json:"shutdown_grace_ms"`
 		MaxResultBytes      int            `json:"max_result_bytes"`
 		MaxTools            int            `json:"max_tools"`
 		MaxSchemaBytes      int            `json:"max_schema_bytes"`
 		MaxDescriptionBytes int            `json:"max_description_bytes"`
 		ResourceEventsMax   int            `json:"resource_events_max"`
-	}{Features: features, Transport: transport.fingerprint, TimeoutMS: timeoutMS, MaxResultBytes: int(maxResultBytes), MaxTools: int(maxTools), MaxSchemaBytes: int(maxSchemaBytes), MaxDescriptionBytes: int(maxDescriptionBytes), ResourceEventsMax: int(resourceEventsMax)})
+	}{Features: features, Transport: transport.fingerprint, TimeoutMS: timeoutMS, ShutdownGraceMS: shutdownGraceMS, MaxResultBytes: int(maxResultBytes), MaxTools: int(maxTools), MaxSchemaBytes: int(maxSchemaBytes), MaxDescriptionBytes: int(maxDescriptionBytes), ResourceEventsMax: int(resourceEventsMax)})
 	if err != nil {
 		return loadedConfig{}, configError(path, "could not fingerprint MCP server configuration")
 	}
@@ -204,6 +215,7 @@ func normalizeConfigFor(raw json.RawMessage, reference sessionfs.MCPServerRefere
 	return loadedConfig{
 		transport:           transport,
 		timeout:             time.Duration(timeoutMS) * time.Millisecond,
+		shutdownGrace:       time.Duration(shutdownGraceMS) * time.Millisecond,
 		maxResultBytes:      int(maxResultBytes),
 		maxTools:            int(maxTools),
 		maxSchemaBytes:      int(maxSchemaBytes),

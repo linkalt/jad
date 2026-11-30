@@ -170,7 +170,7 @@ func (m *SubagentManager) openWorktree(ctx context.Context, run *subagentRun, sp
 	}
 	m.holdWorktreeSweep(tree.Common(), spec.worktree.options)
 	// The run's MCP servers start in the worktree when the run needs them (startRunMCP).
-	execution.MCPRoute, _ = openRunMCP(tree, execution.WorkspaceOrigin)
+	execution.MCPRoute, _ = openRunMCP(tree, execution.WorkspaceOrigin, run.recordMCPProcesses)
 	run.setWorktree(record)
 	return tree, nil
 }
@@ -304,6 +304,15 @@ func finishWorktree(ctx context.Context, run *subagentRun, tree *worktree.Tree, 
 func (r *subagentRun) setWorktree(record subagentWorktree) {
 	r.mu.Lock()
 	r.worktree = &record
+	r.mu.Unlock()
+	r.store.save(r)
+}
+
+// recordMCPProcesses keeps processes, the stdio MCP server processes the run's own servers have
+// running now (runMCP.record), on the run and in its manifest.
+func (r *subagentRun) recordMCPProcesses(processes []mcpProcess) {
+	r.mu.Lock()
+	r.mcpProcesses = append([]mcpProcess(nil), processes...)
 	r.mu.Unlock()
 	r.store.save(r)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,6 +24,8 @@ import (
 const (
 	mcpGrandchildEnvironment    = "JAD_MCP_GRANDCHILD_FIXTURE"
 	mcpGrandchildPIDEnvironment = "JAD_MCP_GRANDCHILD_PID_FILE"
+	// mcpStubbornEnvironment makes the fixture ignore SIGTERM and stay once its stdin closes.
+	mcpStubbornEnvironment = "JAD_MCP_STUBBORN_FIXTURE"
 	// mcpGrandchildMarker is in the grandchild's argv so a stray process can be found
 	// with ps after the run.
 	mcpGrandchildMarker = "jad-mcp-grandchild-fixture"
@@ -34,6 +37,10 @@ const (
 func TestMCPGrandchildFixtureProcess(t *testing.T) {
 	if os.Getenv(mcpGrandchildEnvironment) != "1" {
 		return
+	}
+	stubborn := os.Getenv(mcpStubbornEnvironment) == "1"
+	if stubborn {
+		signal.Ignore(syscall.SIGTERM)
 	}
 	grandchild := exec.Command("/bin/sh", "-c", "exec sleep 600000 # "+mcpGrandchildMarker)
 	// The pipes of the fixture belong to the MCP transport; a grandchild must not hold
@@ -57,7 +64,12 @@ func TestMCPGrandchildFixtureProcess(t *testing.T) {
 	}, func(_ context.Context, _ *mcpSDK.CallToolRequest) (*mcpSDK.CallToolResult, error) {
 		return &mcpSDK.CallToolResult{Content: []mcpSDK.Content{&mcpSDK.TextContent{Text: "echo"}}}, nil
 	})
-	if err := server.Run(context.Background(), &mcpSDK.StdioTransport{}); err != nil {
+	err := server.Run(context.Background(), &mcpSDK.StdioTransport{})
+	if stubborn {
+		// Its stdin is closed: a server that does not take that as the end stays.
+		time.Sleep(10 * time.Minute)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
@@ -120,6 +132,79 @@ func TestManagerStopsStdioGrandchildOnClose(t *testing.T) {
 			t.Fatalf("stdio grandchild %d is still alive after Close()", pid)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// SEC-14: a stdio server that ignores both its closed stdin and SIGTERM is stopped within its
+// shutdown_grace_ms, grandchild and all, instead of the SDK's own delays (5s after stdin, 5s
+// after SIGTERM); a grace of 0 kills its group at once.
+func TestStdioShutdownGraceBoundsAServerThatIgnoresSIGTERM(t *testing.T) {
+	for _, grace := range []int{0, 600} {
+		t.Run(strconv.Itoa(grace), func(t *testing.T) {
+			cwd := t.TempDir()
+			pidPath := filepath.Join(cwd, "grandchild.pid")
+			configPath := filepath.Join(cwd, "server.json")
+			encoded, err := json.Marshal(map[string]any{
+				"transport": map[string]any{
+					"type":    "stdio",
+					"command": mustExecutable(t),
+					"args":    []string{"-test.run=^TestMCPGrandchildFixtureProcess$"},
+					"cwd":     cwd,
+					"env": map[string]string{
+						mcpGrandchildEnvironment:    "1",
+						mcpGrandchildPIDEnvironment: pidPath,
+						mcpStubbornEnvironment:      "1",
+					},
+				},
+				"timeout_ms":        10_000,
+				"shutdown_grace_ms": grace,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(configPath, encoded, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			manager := NewManager(currentEnvironment())
+			servers := []sessionfs.MCPServerReference{{ID: "stubborn", ConfigPath: configPath, Enabled: true}}
+			if _, err := manager.LoadTools(context.Background(), servers, cwd); err != nil {
+				t.Fatalf("LoadTools() error = %v", err)
+			}
+			pids := manager.StdioPIDs()
+			if len(pids) != 1 {
+				t.Fatalf("StdioPIDs() = %v, want the one server", pids)
+			}
+			grandchild := waitForGrandchildPID(t, pidPath)
+			for _, pid := range []int{pids[0], grandchild} {
+				t.Cleanup(func() {
+					if processAlive(pid) {
+						_ = syscall.Kill(pid, syscall.SIGKILL)
+					}
+				})
+			}
+			started := time.Now()
+			if err := manager.Close(); err != nil {
+				t.Fatalf("Close() error = %v", err)
+			}
+			elapsed := time.Since(started)
+			limit := time.Duration(grace)*time.Millisecond + 1500*time.Millisecond
+			if elapsed > limit {
+				t.Fatalf("Close() took %v with shutdown_grace_ms %d (limit %v)", elapsed, grace, limit)
+			}
+			if grace > 0 && elapsed < time.Duration(grace)*time.Millisecond {
+				t.Fatalf("Close() took %v: the server that ignores SIGTERM was not given its grace of %dms", elapsed, grace)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for processAlive(pids[0]) || processAlive(grandchild) {
+				if time.Now().After(deadline) {
+					t.Fatalf("server %d alive %v, grandchild %d alive %v after Close()", pids[0], processAlive(pids[0]), grandchild, processAlive(grandchild))
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if pids := manager.StdioPIDs(); len(pids) != 0 {
+				t.Fatalf("StdioPIDs() after Close() = %v", pids)
+			}
+		})
 	}
 }
 

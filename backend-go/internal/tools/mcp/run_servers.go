@@ -128,3 +128,21 @@ func (m *Manager) LoadStdioTools(ctx context.Context, servers []sessionfs.MCPSer
 	}
 	return loaded, ids, nil
 }
+
+// StdioPIDs are the process ids of the stdio servers the manager has running now, each the
+// leader of its own process group (configureStdioProcessGroup), in no particular order. A run's
+// owner records them, so a server that restarts after a crash can stop what the crash left.
+func (m *Manager) StdioPIDs() []int {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var pids []int
+	for _, current := range m.connections {
+		if command := current.stdioCommand; command != nil && command.Process != nil {
+			pids = append(pids, command.Process.Pid)
+		}
+	}
+	return pids
+}

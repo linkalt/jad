@@ -55,7 +55,9 @@ func (r *Resolver) runMCPLoader(config sessionfs.SessionConfig) native.RunMCPLoa
 			r.closeMCPManager(key)
 			return native.RunMCPServers{}, err
 		}
-		return native.RunMCPServers{Tools: loaded, Servers: ids, Close: func() { r.closeMCPManager(key) }}, nil
+		// The servers' processes, which the run records so that a server that crashes is followed
+		// by one that stops them (SEC-14).
+		return native.RunMCPServers{Tools: loaded, Servers: ids, Processes: manager.StdioPIDs(), Close: func() { r.closeMCPManager(key) }}, nil
 	}
 }
 

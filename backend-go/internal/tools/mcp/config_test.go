@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,6 +30,15 @@ func TestNormalizeConfigDefaultsAndAppliesStdioEnvironmentPrecedence(t *testing.
 	}
 	if config.timeout != 30_000*time.Millisecond || config.maxResultBytes != 1_048_576 {
 		t.Fatalf("default MCP limits = timeout %v, max bytes %d", config.timeout, config.maxResultBytes)
+	}
+	if config.shutdownGrace != 2_000*time.Millisecond {
+		t.Fatalf("default shutdown grace = %v", config.shutdownGrace)
+	}
+	for _, grace := range []int{0, 60_000} {
+		set, err := normalizeConfig(json.RawMessage(fmt.Sprintf(`{"transport":{"type":"stdio","command":"fixture","cwd":"server"},"shutdown_grace_ms":%d}`, grace)), reference, cwd, environment)
+		if err != nil || set.shutdownGrace != time.Duration(grace)*time.Millisecond {
+			t.Fatalf("shutdown_grace_ms %d = %v, %v", grace, set.shutdownGrace, err)
+		}
 	}
 	if config.maxTools != defaultMaxTools || config.maxSchemaBytes != defaultMaxSchemaBytes || config.maxDescriptionBytes != defaultMaxDescriptionBytes {
 		t.Fatalf("default MCP discovery limits = %d tools, %d schema bytes, %d description bytes", config.maxTools, config.maxSchemaBytes, config.maxDescriptionBytes)
@@ -105,6 +115,9 @@ func TestNormalizeConfigRejectsMissingSecretsAndInvalidLimits(t *testing.T) {
 		{name: "missing header secret", raw: `{"transport":{"type":"streamable_http","url":"https://mcp.example.test/mcp","headers_from":{"Authorization":"MCP_TOKEN"}}}`, want: "MCP_TOKEN"},
 		{name: "timeout below minimum", raw: `{"transport":{"type":"stdio","command":"x"},"timeout_ms":0}`, want: "timeout_ms"},
 		{name: "timeout above maximum", raw: `{"transport":{"type":"stdio","command":"x"},"timeout_ms":600001}`, want: "timeout_ms"},
+		{name: "shutdown grace negative", raw: `{"transport":{"type":"stdio","command":"x"},"shutdown_grace_ms":-1}`, want: "shutdown_grace_ms must be an integer from 0 to 60000"},
+		{name: "shutdown grace above maximum", raw: `{"transport":{"type":"stdio","command":"x"},"shutdown_grace_ms":60001}`, want: "shutdown_grace_ms must be an integer from 0 to 60000"},
+		{name: "shutdown grace not an integer", raw: `{"transport":{"type":"stdio","command":"x"},"shutdown_grace_ms":1.5}`, want: "shutdown_grace_ms must be an integer from 0 to 60000"},
 		{name: "result limit below minimum", raw: `{"transport":{"type":"stdio","command":"x"},"max_result_bytes":511}`, want: "max_result_bytes"},
 		{name: "tool limit zero", raw: `{"transport":{"type":"stdio","command":"x"},"max_tools":0}`, want: "max_tools must be an integer"},
 		{name: "tool limit negative", raw: `{"transport":{"type":"stdio","command":"x"},"max_tools":-1}`, want: "max_tools must be an integer"},
@@ -193,6 +206,7 @@ func TestMCPConfigSchemaMatchesTheLoader(t *testing.T) {
 		defaultValue     int64
 	}{
 		{key: "timeout_ms", minimum: 1, maximum: maxTimeoutMS, defaultValue: defaultTimeoutMS},
+		{key: "shutdown_grace_ms", minimum: 0, maximum: maxShutdownGraceMS, defaultValue: defaultShutdownGraceMS},
 		{key: "max_result_bytes", minimum: minMaxResultBytes, maximum: maxMaxResultBytes, defaultValue: defaultMaxResultBytes},
 		{key: "max_tools", minimum: minMaxTools, maximum: maxMaxTools, defaultValue: defaultMaxTools},
 		{key: "max_schema_bytes", minimum: minMaxSchemaBytes, maximum: maxMaxSchemaBytes, defaultValue: defaultMaxSchemaBytes},
@@ -211,7 +225,7 @@ func TestMCPConfigSchemaMatchesTheLoader(t *testing.T) {
 				limit.key, property.Type, property.Minimum, property.Maximum, property.Default, limit.minimum, limit.maximum, limit.defaultValue)
 		}
 	}
-	documented := []string{"name", "schema_version", "transport", "timeout_ms", "max_result_bytes", "max_tools", "max_schema_bytes", "max_description_bytes", "resource_events_max",
+	documented := []string{"name", "schema_version", "transport", "timeout_ms", "shutdown_grace_ms", "max_result_bytes", "max_tools", "max_schema_bytes", "max_description_bytes", "resource_events_max",
 		"roots", "changes_note", "server_log", "server_log_max_bytes", "sampling", "elicitation"}
 	if schema.Properties["roots"].Default != RootsNone || schema.Properties["changes_note"].Default != false || schema.Properties["server_log"].Default != ServerLogOff {
 		t.Errorf("roots default %v, server_log default %v", schema.Properties["roots"].Default, schema.Properties["server_log"].Default)

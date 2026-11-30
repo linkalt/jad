@@ -46,11 +46,13 @@ func MCPSandbox(configured *sessionfs.SandboxSettings, environment *tools.Enviro
 }
 
 // RunMCPServers are the stdio servers started for one run: the tools they list, the ids of the
-// servers (a streamable HTTP server is not among them), and what stops them.
+// servers (a streamable HTTP server is not among them), the process ids of the servers'
+// processes (each the leader of its own process group), and what stops them.
 type RunMCPServers struct {
-	Tools   []tools.Tool
-	Servers []string
-	Close   func()
+	Tools     []tools.Tool
+	Servers   []string
+	Processes []int
+	Close     func()
 }
 
 // RunMCPLoader starts the stdio MCP servers of a run that has servers of its own (RunMCPRequest),
@@ -80,16 +82,26 @@ type runMCP struct {
 	mu     sync.RWMutex
 	sets   map[string]*runMCPSet
 	ended  bool
+
+	// record, when set, is told the server processes of the started sets each time they change,
+	// and nil once the run's end stopped them (publish), so a crash leaves them where recovery
+	// finds them. Set before the run's first start (openRunMCP, startSubagentMCP). recordMu keeps one call at a time, in order;
+	// recorded says a list was told, final that the end's was (nothing is told after it).
+	record   func([]mcpProcess)
+	recordMu sync.Mutex
+	recorded bool
+	final    bool
 }
 
 // runMCPSet is one started set: its server set key, its tools by id and the servers they
 // belong to.
 type runMCPSet struct {
-	key     string
-	tools   map[string]tools.Tool
-	servers map[string]struct{}
-	stop    func()
-	once    sync.Once
+	key       string
+	tools     map[string]tools.Tool
+	servers   map[string]struct{}
+	processes []mcpProcess
+	stop      func()
+	once      sync.Once
 }
 
 func newRunMCP(workspace, origin string) *runMCP {
@@ -166,6 +178,9 @@ func (r *runMCP) ensure(ctx context.Context, key string, execution tools.Executi
 		return err
 	}
 	set := &runMCPSet{key: key, tools: make(map[string]tools.Tool, len(servers.Tools)), servers: make(map[string]struct{}, len(servers.Servers)), stop: servers.Close}
+	if r.record != nil {
+		set.processes = mcpProcessesOf(servers.Processes)
+	}
 	for _, tool := range servers.Tools {
 		set.tools[tool.Definition.ID] = tool
 	}
@@ -181,6 +196,9 @@ func (r *runMCP) ensure(ctx context.Context, key string, execution tools.Executi
 	}
 	r.sets[id] = set
 	r.mu.Unlock()
+	if len(set.processes) > 0 {
+		r.publish(false)
+	}
 	return nil
 }
 
@@ -211,6 +229,44 @@ func (r *runMCP) end() {
 	for _, set := range started {
 		set.stopServers()
 	}
+	// Only once they are stopped: a crash before this leaves them recorded.
+	r.publish(true)
+}
+
+// publish tells record the server processes of the started sets as they are now, and none at the
+// run's end (ending, which end passes once it stopped them). Calls run one at a time and each
+// reads the sets when it runs, so the last list told is the newest. A start's call after the run
+// ended tells nothing (the end's does), and nothing is told after the end's, so a late start
+// cannot write over what the run's owner records after it (a kept worktree's record). A run
+// that never had a process to tell tells nothing.
+func (r *runMCP) publish(ending bool) {
+	if r.record == nil {
+		return
+	}
+	r.recordMu.Lock()
+	defer r.recordMu.Unlock()
+	if r.final {
+		return
+	}
+	var processes []mcpProcess
+	if ending {
+		r.final = true
+	} else {
+		r.mu.RLock()
+		ended := r.ended
+		for _, set := range r.sets {
+			processes = append(processes, set.processes...)
+		}
+		r.mu.RUnlock()
+		if ended {
+			return
+		}
+	}
+	if len(processes) == 0 && !r.recorded {
+		return
+	}
+	r.recorded = len(processes) > 0
+	r.record(processes)
 }
 
 func (s *runMCPSet) stopServers() {
@@ -222,9 +278,11 @@ func (s *runMCPSet) stopServers() {
 }
 
 // openRunMCP gives tree's run MCP servers of its own, which start when an agent of the run
-// needs them (startRunMCP), and returns them with the route for the run's execution.
-func openRunMCP(tree *worktree.Tree, origin string) (tools.MCPRouter, *runMCP) {
+// needs them (startRunMCP), and returns them with the route for the run's execution. record,
+// when set, is where the run keeps the servers' processes (runMCP.record).
+func openRunMCP(tree *worktree.Tree, origin string, record func([]mcpProcess)) (tools.MCPRouter, *runMCP) {
 	mcp := newRunMCP(tree.Workspace, origin)
+	mcp.record = record
 	isolatedRuns.Lock()
 	path := filepath.Clean(tree.Path)
 	if run, ok := isolatedRuns.byPath[path]; ok {
@@ -260,13 +318,14 @@ func startRunMCP(ctx context.Context, execution tools.ExecutionContext, key stri
 // in an isolated run's worktree uses that run's servers (startRunMCP). A run in the session's
 // folder uses the shared servers, unless it is confined: then the servers of plan's set start
 // for it alone, in its folder and under its own environment (the app loader's runServerSandbox),
-// and execution, the run's copy, routes its calls to them. The servers it returns stop when
-// the run ends them (runMCP.end); a failure leaves nothing running.
-func startSubagentMCP(ctx context.Context, execution *tools.ExecutionContext, plan *subagentRunMCP, confined bool) (*runMCP, error) {
+// and execution, the run's copy, routes its calls to them; record keeps their processes. The
+// servers it returns stop when the run ends them (runMCP.end); a failure leaves nothing running.
+func startSubagentMCP(ctx context.Context, execution *tools.ExecutionContext, plan *subagentRunMCP, confined bool, record func([]mcpProcess)) (*runMCP, error) {
 	if _, isolated := isolatedRunOf(execution.WorkspaceRoot); isolated || !confined {
 		return nil, startRunMCP(ctx, *execution, plan.key, plan.load)
 	}
 	own := newRunMCP(execution.WorkspaceRoot, execution.WorkspaceRoot)
+	own.record = record
 	if err := own.ensure(ctx, plan.key, *execution, plan.load); err != nil {
 		own.end()
 		return nil, err

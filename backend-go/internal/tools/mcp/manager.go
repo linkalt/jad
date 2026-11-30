@@ -47,7 +47,10 @@ type connection struct {
 	// stdioCommand is the server process of a stdio transport, retained so close can
 	// stop the rest of its process group after the SDK stopped the direct child.
 	stdioCommand *exec.Cmd
-	closed       bool
+	// shutdownGrace is the stdio server's shutdown_grace_ms: how long close waits for it to
+	// exit before its process group is killed.
+	shutdownGrace time.Duration
+	closed        bool
 	// state is shared with the client's handlers: the call running now and the sampling count.
 	state *clientState
 	// wrapKey is the command wrapper the stdio server was started through.
@@ -172,11 +175,25 @@ func (c *connection) close() error {
 		return nil
 	}
 	c.closed = true
+	// A stdio server has shutdown_grace_ms to exit: the SDK closes its stdin, sends SIGTERM after
+	// half of it and SIGKILL when it is over (stdioTerminateDuration). A grace of 0 kills the
+	// group before the session is closed, so nothing waits.
+	if c.stdioCommand != nil && c.shutdownGrace <= 0 {
+		killStdioProcessGroup(c.stdioCommand)
+	}
 	err := c.session.Close()
 	// The SDK ends the direct child only (stdin close, SIGTERM, SIGKILL); kill what a
 	// wrapper started so a grandchild cannot outlive the manager.
 	killStdioProcessGroup(c.stdioCommand)
 	return err
+}
+
+// stdioTerminateDuration is the SDK's wait for a stdio server to exit after each step of its
+// stop (stdin closed, then SIGTERM; then it sends SIGKILL): half the grace, so a server that
+// ignores both is killed when the grace is over. A grace of 0 leaves the SDK's default, which
+// never applies: close kills the group first.
+func stdioTerminateDuration(grace time.Duration) time.Duration {
+	return grace / 2
 }
 
 // maxConcurrentServerLoads bounds how many MCP servers one LoadTools call connects to and
@@ -550,7 +567,7 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 		configureStdioProcessGroup(cmd)
 		stdioCommand = cmd
 		stdioKiller = &stdioKill{command: cmd}
-		transport = stdioKiller.transport(&mcpSDK.CommandTransport{Command: cmd})
+		transport = stdioKiller.transport(&mcpSDK.CommandTransport{Command: cmd, TerminateDuration: stdioTerminateDuration(config.shutdownGrace)})
 	} else {
 		httpConfig := config.transport.http
 		var handler auth.OAuthHandler
@@ -624,6 +641,7 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 		maxDescriptionBytes:      config.maxDescriptionBytes,
 		structuredContentCapture: structuredCapture,
 		stdioCommand:             stdioCommand,
+		shutdownGrace:            config.shutdownGrace,
 		state:                    state,
 		wrapKey:                  wrapKey,
 	}
