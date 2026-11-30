@@ -2404,9 +2404,12 @@ isolated run). They were one folder in the first layout and are now separate.
   and a worktree never moves it. `{profile_state}` is the profile's state folder
   `W/.jad/state/<sid>/<cat>/<name>`; it can be read or hidden, and is refused in `write.paths`
   and `plan_write.paths` (G-S2-2), since a writable root inside the state folder would leave the
-  transcript writable.
-- **Worktree caveat (G-S2-1, accepted).** `{workspace_dir}` in `write.paths` is not rewritten to the
-  worktree, so such a run can write `W`. Leave it out when writes must stay in the worktree.
+  transcript writable. A write path that resolves into that folder (absolute, through another
+  placeholder or through a link) is refused too: at load, when a run is narrowed, and at every
+  sandboxed start (T-104 SEC-26).
+- **Worktree write paths (G-S2-1, closed in T-104 SEC-26).** In a worktree run's write paths,
+  `{workspace_dir}` and paths inside the run's own folder name the worktree, and paths beside that
+  folder in `W` are left out, so the run never writes `W`; read and hidden paths keep `W`.
 - **Spill folder (D5, D7).** A restricted sandbox (read paths other than `/`) mounts the call's own
   spill folder read-only without being listed, made on the host only where shown. The samples
   `reader.json` and `workspace-writer.json` stay tight and do not list `{profile_state}`.

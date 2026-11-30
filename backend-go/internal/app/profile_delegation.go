@@ -134,7 +134,7 @@ func (r boundRunner) openDelegatedWorktree(ctx context.Context, options *session
 		// A sandbox the target inherited from its caller names the session's folder outright;
 		// the run writes in its worktree instead.
 		moved := *environment
-		moved.Sandbox = tree.Sandbox(environment.Sandbox, origin)
+		moved.Sandbox = tree.Sandbox(environment.Sandbox, origin, options.ToolExecution.WorkspaceDir)
 		options.ToolExecution.Environment = &moved
 	}
 	options.Checkpoint = nil

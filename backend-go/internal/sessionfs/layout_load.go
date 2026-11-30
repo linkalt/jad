@@ -370,7 +370,51 @@ func (c *layoutCompose) finishSandbox(config *SessionConfig) error {
 	if err := c.finishSandboxChoices(config, readOnly); err != nil {
 		return err
 	}
-	return c.resolveAgentSandboxes(config, readOnly)
+	if err := c.resolveAgentSandboxes(config, readOnly); err != nil {
+		return err
+	}
+	return c.checkProfileStateWrites(*config)
+}
+
+// checkProfileStateWrites refuses each sandbox of the session whose write paths reach the
+// profile's state folder (CheckProfileStateWrites): its own, exec's plan-mode fallback, both
+// tools' sandbox choices and every agent's. A run checks again at each start (sandboxedLaunch).
+func (c *layoutCompose) checkProfileStateWrites(config SessionConfig) error {
+	place := config.SandboxPlace()
+	check := func(where string, sandbox *SandboxSettings) error {
+		if err := CheckProfileStateWrites(sandbox, place); err != nil {
+			return configError("%s: %v", where, err)
+		}
+		return nil
+	}
+	if err := check(c.sessionPath+": sandbox", config.Sandbox); err != nil {
+		return err
+	}
+	if config.NativeExec != nil {
+		if err := check(c.sessionPath+": the plan-mode sandbox of tools.native.exec", config.NativeExec.Child.PlanSandbox); err != nil {
+			return err
+		}
+	}
+	choices := map[string][]SandboxChoice{}
+	if settings := config.NativeSubagent; settings != nil {
+		choices["subagent"] = settings.SandboxChoices
+		for _, agent := range settings.Agents {
+			if err := check(fmt.Sprintf("%s: tools.native.subagent agent %s: sandbox", c.sessionPath, agent.Name), agent.Sandbox); err != nil {
+				return err
+			}
+		}
+	}
+	if settings := config.NativeProfileMessage; settings != nil {
+		choices["profile_message"] = settings.SandboxChoices
+	}
+	for _, tool := range slices.Sorted(maps.Keys(choices)) {
+		for _, choice := range choices[tool] {
+			if err := check(fmt.Sprintf("%s: tools.native.%s.sandbox_choice %s", c.sessionPath, tool, choice.Name), choice.Sandbox); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // setPlanSandboxReadOnlyPaths gives the sandbox exec's read_only and plan-mode calls fall back
@@ -447,8 +491,12 @@ func (c *layoutCompose) resolveAgentSandboxes(config *SessionConfig, readOnly []
 		}
 		where := fmt.Sprintf("%s: tools.native.subagent agent %s", c.sessionPath, agent.Name)
 		fields, reset, err := expandSandboxValue(agent.sandboxRaw, c.templates, where)
-		if err != nil || reset || fields == nil {
+		if err != nil {
 			return err
+		}
+		if reset || fields == nil {
+			// This agent runs in its caller's sandbox; the agents after it are still read.
+			continue
 		}
 		own, enabled, err := parseSandbox(mustJSON(fields), where, "sandbox")
 		if err != nil {

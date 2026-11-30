@@ -276,7 +276,7 @@ func TestProfileSandboxOwnDataIsWritableWithoutAWritablePath(t *testing.T) {
 	wantProfileOutput(t, "sub-agent", f.run(t, command, tools.ExecutionContext{AgentDepth: 1}, f.config.Sandbox), "data=no", "readdata=yes")
 
 	d := &DelegatedWorktree{tree: &worktree.Tree{Workspace: t.TempDir()}}
-	moved := d.Sandbox(f.config.Sandbox, f.a)
+	moved := d.Sandbox(f.config.Sandbox, f.a, f.config.WorkspaceDir)
 	if moved.ProfileData != "" {
 		t.Fatalf("worktree sandbox keeps the data folder %s", moved.ProfileData)
 	}

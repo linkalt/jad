@@ -149,6 +149,13 @@ func (m *SubagentManager) openWorktree(ctx context.Context, run *subagentRun, sp
 	}
 	execution.WorkspaceRoot = tree.Workspace
 	execution.PathScope = movedScope(execution.PathScope, parentRoot, tree.Workspace)
+	if environment := execution.Environment; environment != nil && environment.Sandbox != nil {
+		// The run writes in its worktree, not in its parent's folder or W (worktreeSandbox); the
+		// environment may be the parent's own, so it is copied.
+		moved := *environment
+		moved.Sandbox = worktreeSandbox(environment.Sandbox, parentRoot, execution.WorkspaceDir, tree.Workspace)
+		execution.Environment = &moved
+	}
 	state := tree.State()
 	record.Branch, record.Base, record.Path = tree.Branch, tree.Base, tree.Path
 	record.Workspace, record.Admin, record.Common, record.Top = state.Workspace, state.Admin, state.Common, state.Top

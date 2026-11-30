@@ -104,6 +104,16 @@ func childEnvironment(execution tools.ExecutionContext, agent sessionfs.NativeSu
 	return &tools.Environment{Sandbox: narrowed}, nil
 }
 
+// refuseProfileStateWrites refuses a run's sandbox whose write paths, filled in for the run's
+// place in execution, reach its profile state folder (sessionfs.CheckProfileStateWrites).
+func refuseProfileStateWrites(sandbox *sessionfs.SandboxSettings, execution tools.ExecutionContext) error {
+	place := sessionfs.SandboxPlace{Workspace: execution.WorkspaceRoot, CWD: execution.WorkspaceRoot, SessionDir: execution.SessionDir, WorkspaceDir: execution.WorkspaceDir, ProfileState: execution.ProfileStateDir}
+	if err := sessionfs.CheckProfileStateWrites(sandbox, place); err != nil {
+		return errors.New(sessionfs.SandboxWidensPrefix + err.Error())
+	}
+	return nil
+}
+
 func (s *subagentTool) startRun(ctx context.Context, callID, task string, arguments map[string]any, execution tools.ExecutionContext) (tools.Result, error) {
 	return s.startRunFrom(ctx, callID, task, arguments, execution, resumeStart{})
 }
@@ -209,6 +219,10 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// reaches only what the child may call itself.
 	childExecution.RunTools = func(definition tools.Definition) bool { return childCatalog.Has(definition.Name) }
 	environment, err := childEnvironment(execution, agent.config)
+	if err == nil && environment != nil {
+		// The narrowed sandbox may not write the profile's state folder, which the child shares.
+		err = refuseProfileStateWrites(environment.Sandbox, execution)
+	}
 	if err != nil && sandboxName != "" {
 		return sandboxUnavailableResult(widensProblem(sandboxName, err), s.settings.SandboxChoices), nil
 	}

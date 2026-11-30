@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
@@ -88,37 +89,75 @@ func OpenDelegatedWorktree(ctx context.Context, settings *sessionfs.NativeSubage
 	return opened, nil
 }
 
-// Sandbox is sandbox for the run's calls, with its absolute paths moved from origin (the
-// session's own folder) to the worktree. A placeholder ({workspace}) is filled in with the
-// worktree already; an absolute path is what a target that inherits its caller's sandbox
-// carries (D20). So the run writes in its worktree, never in the session's folder:
+// Sandbox is sandbox for the run's calls moved from origin (the session's own folder) into the
+// worktree (worktreeSandbox); workspaceDir is the workspace folder W that {workspace_dir}
+// stands for. Nil stays nil.
+func (d *DelegatedWorktree) Sandbox(sandbox *sessionfs.SandboxSettings, origin, workspaceDir string) *sessionfs.SandboxSettings {
+	return worktreeSandbox(sandbox, origin, workspaceDir, d.tree.Workspace)
+}
+
+// worktreeSandbox is sandbox for a run moved from origin into the worktree workspace to, as a
+// copy (the caller's sandbox is never changed). A placeholder such as {workspace} is filled in
+// with the worktree already; an absolute path is what a target that inherits its caller's
+// sandbox carries (D20), and {workspace_dir} (workspaceDir, origin when empty) stays the
+// workspace folder W. So the run writes in its worktree, never in the session's folder or W:
 //
-//   - a write path inside origin is moved into the worktree;
-//   - a write path that holds origin becomes the worktree (what it allowed beside origin is
-//     left out: an isolated run writes only where its work is collected from);
+//   - a write path inside origin, written out, through {workspace_dir} or through a link, is
+//     moved into the worktree;
+//   - a write path that holds origin (such as {workspace_dir} for a session in W or W/sub)
+//     becomes the worktree (what it allowed beside origin is left out: an isolated run writes
+//     only where its work is collected from);
+//   - a write path through {workspace_dir}, or one inside W, outside origin is left out;
 //   - read, hidden and read-only paths inside origin are kept and also moved, so the
 //     worktree's copy of a hidden or read-only file stays so.
 //
-// Nil stays nil.
-func (d *DelegatedWorktree) Sandbox(sandbox *sessionfs.SandboxSettings, origin string) *sessionfs.SandboxSettings {
+// The data folder stays the workspace's own and read-only: an isolated run writes only in its
+// worktree (decider S2), so no {profile_data} is filled and nothing is bound writable.
+func worktreeSandbox(sandbox *sessionfs.SandboxSettings, origin, workspaceDir, to string) *sessionfs.SandboxSettings {
 	if sandbox == nil {
 		return nil
 	}
-	origins := []string{filepath.Clean(origin)}
-	if canonical := sessionfs.CanonicalRulePath(origin); canonical != origins[0] {
-		origins = append(origins, canonical)
+	if workspaceDir == "" {
+		workspaceDir = origin
 	}
-	to := d.tree.Workspace
+	origins, workspaces := ruleForms(origin), ruleForms(workspaceDir)
+	// hostForms are the forms of path as a host folder (written out and with its links
+	// resolved), none for a placeholder the run fills in; named says {workspace_dir} led to it.
+	hostForms := func(path string) (forms []string, named bool) {
+		if strings.Contains(path, sessionfs.WorkspaceDirPlaceholder) {
+			path, named = strings.ReplaceAll(path, sessionfs.WorkspaceDirPlaceholder, workspaceDir), true
+		}
+		if strings.Contains(path, "{") || !filepath.IsAbs(path) {
+			return nil, named
+		}
+		return ruleForms(path), named
+	}
+	// inside is the moved form of path when one of its forms lies in origin.
+	inside := func(forms []string) (string, bool) {
+		for _, form := range forms {
+			if withinAny(origins, form) {
+				return movePath(origins, to, form), true
+			}
+		}
+		return "", false
+	}
 	writes := func(paths []string) []string {
 		var moved []string
 		for _, path := range paths {
-			switch {
-			case !filepath.IsAbs(path):
+			forms, named := hostForms(path)
+			if forms == nil && !named {
 				moved = appendNew(moved, path)
-			case withinAny(origins, path):
-				moved = appendNew(moved, movePath(origins, to, path))
-			case holdsAny(path, origins):
+				continue
+			}
+			if movedPath, ok := inside(forms); ok {
+				moved = appendNew(moved, movedPath)
+				continue
+			}
+			switch {
+			case slices.ContainsFunc(forms, func(form string) bool { return holdsAny(form, origins) }):
 				moved = appendNew(moved, to)
+			case named || slices.ContainsFunc(forms, func(form string) bool { return withinAny(workspaces, form) }):
+				// W outside the session's folder: not the run's to write.
 			default:
 				moved = appendNew(moved, path)
 			}
@@ -129,8 +168,10 @@ func (d *DelegatedWorktree) Sandbox(sandbox *sessionfs.SandboxSettings, origin s
 		var moved []string
 		for _, path := range paths {
 			moved = appendNew(moved, path)
-			if filepath.IsAbs(path) && withinAny(origins, path) {
-				moved = appendNew(moved, movePath(origins, to, path))
+			if forms, _ := hostForms(path); forms != nil {
+				if movedPath, ok := inside(forms); ok {
+					moved = appendNew(moved, movedPath)
+				}
 			}
 		}
 		return moved
@@ -145,12 +186,20 @@ func (d *DelegatedWorktree) Sandbox(sandbox *sessionfs.SandboxSettings, origin s
 	copied.ReadOnlyPaths = alsoMoved(sandbox.ReadOnlyPaths)
 	copied.SealedPaths = alsoMoved(sandbox.SealedPaths)
 	copied.SealedInner = alsoMoved(sandbox.SealedInner)
-	// The data folder stays the workspace's own and read-only: an isolated run writes only in
-	// its worktree (decider S2), so no {profile_data} is filled and nothing is bound writable.
 	copied.ProfileHidden = alsoMoved(sandbox.ProfileHidden)
 	copied.ProfileShown = alsoMoved(sandbox.ProfileShown)
 	copied.ProfileData = ""
 	return &copied
+}
+
+// ruleForms are path cleaned and, when a link leads elsewhere, its resolved form
+// (sessionfs.CanonicalRulePath).
+func ruleForms(path string) []string {
+	forms := []string{filepath.Clean(path)}
+	if canonical := sessionfs.CanonicalRulePath(path); canonical != forms[0] {
+		forms = append(forms, canonical)
+	}
+	return forms
 }
 
 // holdsAny reports whether one of paths lies inside root.

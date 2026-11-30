@@ -62,8 +62,11 @@ func chooseTargetSandbox(choice *sessionfs.SandboxChoice, target sessionfs.Sessi
 	if choice.Sandbox == nil {
 		return target, nil
 	}
-	place := sessionfs.SandboxPlace{Workspace: target.WorkingDir, CWD: target.WorkingDir, SessionDir: target.StateDir, ProfileData: target.ProfileDataDir, WorkspaceDir: target.WorkspaceDir, ProfileState: target.ProfileStateDir}
+	place := target.SandboxPlace()
 	narrowed, err := sessionfs.NarrowSandbox(target.Sandbox, choice.Sandbox, place.Expander(), place.Expander())
+	if err == nil {
+		err = refuseProfileStateWrites(narrowed, place)
+	}
 	if err != nil {
 		return sessionfs.SessionConfig{}, &choiceWidensError{choice: choice.Name, err: err}
 	}
@@ -87,7 +90,7 @@ func confineByCaller(caller *sessionfs.SandboxSettings, callerPlace sessionfs.Sa
 	if caller == nil {
 		return target, nil
 	}
-	callerExpand := callerPlace.Expander()
+	callerExpand, targetPlace := callerPlace.Expander(), target.SandboxPlace()
 	var confined *sessionfs.SandboxSettings
 	if target.Sandbox == nil && otherWorkspace {
 		return sessionfs.SessionConfig{}, errors.New(sessionfs.SandboxWidensPrefix + "the profile is in another workspace and has no sandbox of its own, so there is none to narrow by this run's sandbox; give it one that this run's sandbox covers")
@@ -100,13 +103,25 @@ func confineByCaller(caller *sessionfs.SandboxSettings, callerPlace sessionfs.Sa
 			confined.ReadOnlyPaths = append(append([]string(nil), confined.ReadOnlyPaths...), target.SettingPath)
 		}
 	} else {
-		targetPlace := sessionfs.SandboxPlace{Workspace: target.WorkingDir, CWD: target.WorkingDir, SessionDir: target.StateDir, ProfileData: target.ProfileDataDir, WorkspaceDir: target.WorkspaceDir, ProfileState: target.ProfileStateDir}
 		var err error
 		if confined, err = sessionfs.NarrowSandbox(caller, target.Sandbox, callerExpand, targetPlace.Expander()); err != nil {
 			return sessionfs.SessionConfig{}, err
 		}
 	}
+	// The caller's write paths, filled in for its own place, may reach the target's state folder.
+	if err := refuseProfileStateWrites(confined, targetPlace); err != nil {
+		return sessionfs.SessionConfig{}, err
+	}
 	return withRunSandbox(target, confined), nil
+}
+
+// refuseProfileStateWrites refuses a narrowed sandbox whose write paths reach the state folder
+// of the run's profile at place (sessionfs.CheckProfileStateWrites), as more than the run may get.
+func refuseProfileStateWrites(sandbox *sessionfs.SandboxSettings, place sessionfs.SandboxPlace) error {
+	if err := sessionfs.CheckProfileStateWrites(sandbox, place); err != nil {
+		return errors.New(sessionfs.SandboxWidensPrefix + err.Error())
+	}
+	return nil
 }
 
 // withRunSandbox is config with sandbox in place of its own, handed to the tools it covers

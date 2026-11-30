@@ -106,6 +106,11 @@ func sandboxedLaunch(sandbox *sessionfs.SandboxSettings, place sandboxPlace, con
 	}
 	expand := sandboxExpander(place)
 	if sandbox.Backend != sessionfs.SandboxBackendCommand {
+		// Judged again at every start: a link made after the load may lead a write path into
+		// the profile state folder, which no sandboxed child may change.
+		if path, resolved := sessionfs.ProfileStateWrite(sandboxWritePaths(sandbox.WritablePaths, place), expand, place.profileState); path != "" {
+			return sandboxLaunch{}, sessionfs.ProfileStateWriteError("write.paths", path, resolved)
+		}
 		// Made before the first sandbox starts, so every sandbox hides it (S3).
 		if _, err := ensureSandboxTempRoot(); err != nil {
 			return sandboxLaunch{}, err

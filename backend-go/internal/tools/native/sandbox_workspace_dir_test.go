@@ -227,7 +227,7 @@ func TestDelegatedWorktreeKeepsTheWorkspaceDirAndProfileState(t *testing.T) {
 	}
 	d := &DelegatedWorktree{tree: &worktree.Tree{Workspace: "/wt/ws"}}
 	sandbox := &sessionfs.SandboxSettings{ReadPaths: []string{"{workspace_dir}", "{profile_state}"}, WritablePaths: []string{"{workspace}", "{profile_state}/scratch"}}
-	moved := d.Sandbox(sandbox, repo)
+	moved := d.Sandbox(sandbox, repo, "/w")
 	if strings.Join(moved.ReadPaths, ",") != "{workspace_dir},{profile_state}" || strings.Join(moved.WritablePaths, ",") != "{workspace},{profile_state}/scratch" {
 		t.Fatalf("moved read %v, write %v", moved.ReadPaths, moved.WritablePaths)
 	}

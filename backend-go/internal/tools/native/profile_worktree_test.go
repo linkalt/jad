@@ -59,7 +59,7 @@ func TestDelegatedWorktreeSandboxMovesTheSessionFolder(t *testing.T) {
 		HidePaths:         []string{origin + "/.env", "/secret"},
 		ReadOnlyPaths:     []string{origin + "/.git/hooks"},
 	}
-	moved := d.Sandbox(sandbox, origin)
+	moved := d.Sandbox(sandbox, origin, "")
 	for name, test := range map[string]struct{ got, want []string }{
 		"write":     {moved.WritablePaths, []string{"{workspace}", "{tmp}", "/wt/ws/build", "/wt/ws", "/elsewhere"}},
 		"plan":      {moved.PlanWritablePaths, []string{"{tmp}", "/wt/ws"}},
@@ -74,7 +74,7 @@ func TestDelegatedWorktreeSandboxMovesTheSessionFolder(t *testing.T) {
 	if len(sandbox.WritablePaths) != 5 || sandbox.WritablePaths[2] != origin+"/build" {
 		t.Fatalf("the sandbox it was given changed: %v", sandbox.WritablePaths)
 	}
-	if d.Sandbox(nil, origin) != nil {
+	if d.Sandbox(nil, origin, "") != nil {
 		t.Fatal("no sandbox became one")
 	}
 }
