@@ -28,6 +28,9 @@ const legacyAPITokenEnvironmentName = "AGENT_API_TOKEN"
 type Config struct {
 	Host string
 	Port int
+	// AllowInsecureTCP is server.allow_insecure_tcp: the operator's word that a VPN, tunnel or
+	// reverse proxy protects a non-loopback Host. It never lifts the refusal of a wildcard.
+	AllowInsecureTCP bool
 	// ReadHeaderTimeout and IdleTimeout bound slow or idle clients; zero
 	// disables a limit. There is deliberately no read or write timeout, which
 	// would cut long-lived SSE run streams.
@@ -106,6 +109,7 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 	config := Config{
 		Host:              host,
 		Port:              port,
+		AllowInsecureTCP:  loaded.Server.AllowInsecureTCP,
 		ReadHeaderTimeout: loaded.Server.ReadHeaderTimeout,
 		IdleTimeout:       loaded.Server.IdleTimeout,
 		ShutdownTimeout:   loaded.Server.ShutdownTimeout,
@@ -173,6 +177,9 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 	if err := config.checkRemoteListenHost(); err != nil {
 		return Config{}, err
 	}
+	if err := config.checkAdminListenHost(); err != nil {
+		return Config{}, err
+	}
 	return config, nil
 }
 
@@ -228,6 +235,52 @@ func CheckRemoteListenHost(host string, remoteAPI sessionfs.RemoteAPISettings) e
 	}
 	if !remoteAPI.AllowInsecureTCP && !remote.IsLoopbackHost(strings.TrimSpace(host)) {
 		return fmt.Errorf("server.host %q is not a loopback address, and the remote API on the TCP listener sends the bearer token in clear text: listen on 127.0.0.1 or ::1, serve server.remote_api.listen_unix instead, or set server.remote_api.allow_insecure_tcp: true when a VPN or tunnel protects that address", strings.TrimSpace(host))
+	}
+	return nil
+}
+
+// CheckAdminListenHost refuses a listen address the admin HTTP API must not answer on: it is
+// plain http, so the JAD_API_TOKEN and every session travel in clear text to whoever shares the
+// path. A wildcard host is always refused, allow_insecure_tcp or not, because it would answer on
+// every interface of the machine. A host that is not loopback is refused unless
+// server.allow_insecure_tcp is true, the operator's statement that a VPN, tunnel or reverse
+// proxy protects that address. It does not depend on server.remote_api.allow_insecure_tcp: that
+// opt-in covers the remote routes only.
+func CheckAdminListenHost(host string, allowInsecureTCP bool) error {
+	if listensOnEveryInterface(host) {
+		return fmt.Errorf("server.host %q is a wildcard (it would answer on every interface) or neither an address nor a plain hostname, and the admin API sends its token and sessions in clear text: name one address, the default 127.0.0.1 or the VPN address (server.allow_insecure_tcp does not lift this)", strings.TrimSpace(host))
+	}
+	if !allowInsecureTCP && !remote.IsLoopbackHost(strings.TrimSpace(host)) {
+		return fmt.Errorf("server.host %q is not a loopback address, and the admin API sends its token and sessions in clear text: listen on 127.0.0.1 or ::1, or set server.allow_insecure_tcp: true when a VPN, tunnel or reverse proxy protects that address", strings.TrimSpace(host))
+	}
+	return nil
+}
+
+// checkAdminListenHost applies CheckAdminListenHost to the loaded host and opt-in.
+func (c Config) checkAdminListenHost() error {
+	return CheckAdminListenHost(c.Host, c.AllowInsecureTCP)
+}
+
+// CheckBoundAdminListener re-checks, once the main listener is bound, the address it really got:
+// a hostname that passed CheckAdminListenHost (it is a name, not a spelling) may resolve to a
+// non-loopback interface or to the unspecified address. An unspecified or non-TCP address is
+// always refused; any other non-loopback address is refused unless server.allow_insecure_tcp is
+// set. The caller closes the listener before it serves a route there.
+func CheckBoundAdminListener(config Config, addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("server.host %q: the bound listener %v is not a TCP address; refusing to serve the admin API on it", config.Host, addr)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok {
+		return fmt.Errorf("server.host %q: the bound listener %v has no IP address; refusing to serve the admin API on it", config.Host, addr)
+	}
+	ip = ip.WithZone("").Unmap()
+	if ip.IsUnspecified() {
+		return fmt.Errorf("server.host %q resolved to %s, which answers on every interface, and the admin API sends its token and sessions in clear text: name one address (server.allow_insecure_tcp does not lift this)", config.Host, tcp.IP)
+	}
+	if !config.AllowInsecureTCP && !ip.IsLoopback() {
+		return fmt.Errorf("server.host %q resolved to %s, which is not a loopback address, and the admin API sends its token and sessions in clear text: listen on 127.0.0.1 or ::1, or set server.allow_insecure_tcp: true when a VPN, tunnel or reverse proxy protects that address", config.Host, tcp.IP)
 	}
 	return nil
 }

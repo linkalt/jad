@@ -109,6 +109,12 @@ func runCheckCommand(stdout io.Writer) error {
 		fmt.Fprintf(stdout, "server: %v\n", err)
 		valid = false
 	}
+	// The admin API shares that listener: it has its own opt-in, and the remote one does not cover it.
+	if err := app.CheckAdminListenHost(loaded.Server.Host, loaded.Server.AllowInsecureTCP); err != nil {
+		fmt.Fprintf(stdout, "server: %v\n", err)
+		valid = false
+	}
+	app.CheckAdminTransportWarnings(loaded.Server, stdout)
 	app.CheckRemoteTransportWarnings(loaded.Roots, loaded.Server, stdout)
 	app.CheckSelfBindings(loaded.Roots, loaded.Server, stdout)
 	if !valid {
@@ -186,6 +192,14 @@ func run() error {
 	if err := app.CheckBoundRemoteListener(config, listener.Addr()); err != nil {
 		listener.Close()
 		return err
+	}
+	if err := app.CheckBoundAdminListener(config, listener.Addr()); err != nil {
+		listener.Close()
+		return err
+	}
+	if config.AllowInsecureTCP && !remote.IsLoopbackHost(config.Host) {
+		logger.Warn("the admin API answers on a non-loopback TCP address in clear text (server.allow_insecure_tcp): the API token and the sessions are readable by anyone on the path, so a VPN, tunnel or reverse proxy must protect it",
+			slog.String("address", listener.Addr().String()))
 	}
 	if config.RemoteAPI.Enabled && config.RemoteAPI.ListenUnix == "" && config.RemoteAPI.AllowInsecureTCP && !remote.IsLoopbackHost(config.Host) {
 		logger.Warn("remote API answers on a non-loopback TCP address in clear text (server.remote_api.allow_insecure_tcp): the bearer token is readable by anyone on the path, so a VPN or tunnel must protect it",

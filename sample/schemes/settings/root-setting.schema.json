@@ -13,7 +13,12 @@
           "type": "string",
           "pattern": "\\S",
           "default": "127.0.0.1",
-          "description": "Address the server listens on; HOST overrides it. With server.remote_api enabled and no listen_unix it must name one address, never a wildcard such as 0.0.0.0 or ::, because the bearer token of a remote then answers there in clear text; that address must also be loopback (127.0.0.1, ::1, localhost) unless server.remote_api.allow_insecure_tcp is true. The resolved address of the bound listener is checked again at start."
+          "description": "Address the server listens on; HOST overrides it. The admin HTTP API (JAD_API_TOKEN) answers there over plain http, so the address must be loopback (127.0.0.1, ::1, localhost) unless server.allow_insecure_tcp is true, and it is never a wildcard such as 0.0.0.0, :: or an empty value, with or without that opt-in: a wildcard would answer on every interface. A refused host stops the server at start and fails jad check. With server.remote_api enabled and no listen_unix it must also satisfy server.remote_api.allow_insecure_tcp, which does not lift the admin check (each opt-in is its own). The resolved address of the bound listener is checked again at start."
+        },
+        "allow_insecure_tcp": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to answering the admin HTTP API (the /api routes the web client calls with the JAD_API_TOKEN) on a non-loopback TCP address in clear text. Default false: server.host (or HOST) must be loopback (127.0.0.1, ::1, localhost), so the JAD_API_TOKEN and the sessions never leave this machine unprotected. Set true only when a VPN, private tunnel or TLS-terminating reverse proxy protects the address named in server.host; the server then starts with a warning, and jad check prints one. It never allows a wildcard host (0.0.0.0, ::, an empty host). It is independent of server.remote_api.allow_insecure_tcp, which covers the remote routes only."
         },
         "port": {
           "type": "integer",

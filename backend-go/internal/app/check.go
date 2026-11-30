@@ -130,6 +130,16 @@ func CheckSelfBindings(roots []sessionfs.Root, server sessionfs.ServerSettings, 
 	}
 }
 
+// CheckAdminTransportWarnings warns when the operator opted in with server.allow_insecure_tcp
+// and the admin HTTP API therefore answers on a non-loopback address over plain http: the
+// JAD_API_TOKEN and every session travel in clear text there, so a VPN, tunnel or reverse proxy
+// must protect it. The warning never fails the check (a refusal without the opt-in already does).
+func CheckAdminTransportWarnings(server sessionfs.ServerSettings, w io.Writer) {
+	if server.AllowInsecureTCP && !remote.IsLoopbackHost(strings.TrimSpace(server.Host)) {
+		fmt.Fprintf(w, "warning: the admin API answers on %s over plain http (server.allow_insecure_tcp): the JAD_API_TOKEN and every session travel in clear text, so a VPN, tunnel or reverse proxy must protect that address\n", server.Host)
+	}
+}
+
 // CheckRemoteTransportWarnings warns about each place where the bearer token is allowed to
 // travel in clear text over a network because the operator opted in with allow_insecure_tcp: the
 // remote API answering on a non-loopback TCP address, and every valid remote binding with a

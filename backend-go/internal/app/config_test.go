@@ -153,8 +153,10 @@ func TestLoadConfigRefusesAWildcardHostForTheRemoteAPI(t *testing.T) {
 		accepted(host, tcpOnly)
 	}
 	// A name or address that is not loopback needs allow_insecure_tcp: the operator's word that a
-	// VPN or tunnel protects it. A wildcard stays refused with it, and listen_unix needs neither.
-	tcpInsecure := `{"session_roots":[],"server":{"remote_api":{"enabled":true,"tokens_file":"tokens.json","allow_insecure_tcp":true}}}`
+	// VPN or tunnel protects it. A wildcard stays refused with it. The remote API and the admin API
+	// each have their own opt-in (the admin one is server.allow_insecure_tcp, tested below), so
+	// the host is accepted only when both are set.
+	tcpInsecure := `{"session_roots":[],"server":{"allow_insecure_tcp":true,"remote_api":{"enabled":true,"tokens_file":"tokens.json","allow_insecure_tcp":true}}}`
 	for _, host := range []string{"10.8.0.2", "jad.vpn.example", "fe80::1%eth0", "host1", "1host", "10.example"} {
 		writeSetting(tcpOnly)
 		if _, err := load(host); err == nil || !strings.Contains(err.Error(), "allow_insecure_tcp") || !strings.Contains(err.Error(), "not a loopback address") {
@@ -165,12 +167,133 @@ func TestLoadConfigRefusesAWildcardHostForTheRemoteAPI(t *testing.T) {
 	for _, host := range wildcards {
 		refused(host, tcpInsecure)
 	}
-	// With listen_unix set the socket is the only listener, so any host is fine.
+	// With listen_unix set the remote API never answers on TCP, so it checks nothing; the admin
+	// API still answers on server.host, so a wildcard is refused by its own check.
 	for _, host := range wildcards {
+		writeSetting(socketOnly)
+		if _, err := load(host); err == nil || !strings.Contains(err.Error(), "the admin API") || strings.Contains(err.Error(), "remote API") {
+			t.Errorf("host %q with listen_unix: %v", host, err)
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "::1", "localhost"} {
 		accepted(host, socketOnly)
 	}
-	// Without the remote API a wildcard host is fine: the UI listener is another matter.
-	accepted("0.0.0.0", `{"session_roots":[],"server":{}}`)
+}
+
+// WS-01: the admin HTTP API answers in clear text on server.host, so a wildcard is always refused
+// and a non-loopback host needs server.allow_insecure_tcp, with or without the remote API. The
+// remote API's own opt-in does not stand in for it.
+func TestLoadConfigRefusesAnInsecureAdminListenHostWithoutItsOptIn(t *testing.T) {
+	cwd := t.TempDir()
+	load := func(t *testing.T, host, server string) (Config, error) {
+		t.Helper()
+		global := writeWorkspaceSetting(t, cwd, `{"session_roots":[],"server":`+server+`}`)
+		return LoadConfig(sessionfs.LoadOptions{WorkingDir: cwd, GlobalDir: global, Environment: map[string]string{"JAD_API_TOKEN": integrationAPIToken, "HOST": host}})
+	}
+	wildcards := []string{"", "0.0.0.0", "::", "[::]", "::ffff:0.0.0.0", "0", "0x0"}
+	for _, host := range []string{"127.0.0.1", "::1", "[::1]", "localhost", "LOCALHOST", "foo.localhost"} {
+		for _, server := range []string{`{}`, `{"allow_insecure_tcp":false}`, `{"allow_insecure_tcp":true}`} {
+			config, err := load(t, host, server)
+			if err != nil || config.Host != host {
+				t.Errorf("loopback %q with %s: %q, %v", host, server, config.Host, err)
+			}
+		}
+	}
+	for _, host := range []string{"10.8.0.2", "192.0.2.7", "jad.vpn.example", "fe80::1%eth0"} {
+		for _, server := range []string{`{}`, `{"allow_insecure_tcp":false}`} {
+			_, err := load(t, host, server)
+			if err == nil || !strings.Contains(err.Error(), "server.allow_insecure_tcp") || !strings.Contains(err.Error(), "not a loopback address") {
+				t.Errorf("host %q with %s: %v", host, server, err)
+			}
+		}
+		config, err := load(t, host, `{"allow_insecure_tcp":true}`)
+		if err != nil || !config.AllowInsecureTCP || config.Host != host {
+			t.Errorf("host %q with the opt-in: %+v, %v", host, config, err)
+		}
+		// The remote API's opt-in alone does not unlock the admin listener.
+		_, err = load(t, host, `{"remote_api":{"enabled":true,"tokens_file":"tokens.json","allow_insecure_tcp":true}}`)
+		if err == nil || !strings.Contains(err.Error(), "the admin API") || !strings.Contains(err.Error(), "server.allow_insecure_tcp") {
+			t.Errorf("host %q with only the remote API's opt-in: %v", host, err)
+		}
+		_, err = load(t, host, `{"remote_api":{"enabled":true,"tokens_file":"tokens.json","listen_unix":"/run/jad/remote.sock"}}`)
+		if err == nil || !strings.Contains(err.Error(), "the admin API") {
+			t.Errorf("host %q with a remote socket: %v", host, err)
+		}
+	}
+	for _, host := range wildcards {
+		for _, server := range []string{`{}`, `{"allow_insecure_tcp":true}`} {
+			_, err := load(t, host, server)
+			if err == nil || !strings.Contains(err.Error(), "a wildcard") || !strings.Contains(err.Error(), "does not lift this") {
+				t.Errorf("wildcard %q with %s: %v", host, server, err)
+			}
+		}
+	}
+	// The setting is a boolean.
+	if _, err := load(t, "127.0.0.1", `{"allow_insecure_tcp":"yes"}`); err == nil || !strings.Contains(err.Error(), "server.allow_insecure_tcp must be a boolean") {
+		t.Errorf("a string opt-in: %v", err)
+	}
+}
+
+func TestCheckAdminListenHostKeepsAWildcardRefusedEvenWithTheOptIn(t *testing.T) {
+	for _, host := range []string{"0.0.0.0", "::", "", " [::] "} {
+		for _, optIn := range []bool{false, true} {
+			if err := CheckAdminListenHost(host, optIn); err == nil || !strings.Contains(err.Error(), "does not lift this") {
+				t.Errorf("wildcard %q optIn=%v: %v", host, optIn, err)
+			}
+		}
+	}
+	if err := CheckAdminListenHost("10.8.0.2", false); err == nil || !strings.Contains(err.Error(), "server.allow_insecure_tcp") {
+		t.Errorf("non-loopback without the opt-in: %v", err)
+	}
+	if err := CheckAdminListenHost("10.8.0.2", true); err != nil {
+		t.Errorf("non-loopback with the opt-in: %v", err)
+	}
+	for _, host := range []string{"127.0.0.1", "::1", "localhost"} {
+		if err := CheckAdminListenHost(host, false); err != nil {
+			t.Errorf("loopback %q: %v", host, err)
+		}
+	}
+}
+
+func TestCheckBoundAdminListenerRefusesANonLoopbackAddressWithoutTheOptIn(t *testing.T) {
+	tcp := func(ip string) net.Addr { return &net.TCPAddr{IP: net.ParseIP(ip), Port: 8787} }
+	config := func(optIn bool) Config {
+		return Config{Host: "jad.vpn.example", AllowInsecureTCP: optIn,
+			// The remote API's own opt-in must not matter here.
+			RemoteAPI: sessionfs.RemoteAPISettings{Enabled: true, AllowInsecureTCP: true}}
+	}
+	for _, ip := range []string{"127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"} {
+		for _, optIn := range []bool{false, true} {
+			if err := CheckBoundAdminListener(config(optIn), tcp(ip)); err != nil {
+				t.Errorf("loopback %s optIn=%v: %v", ip, optIn, err)
+			}
+		}
+	}
+	for _, ip := range []string{"10.8.0.2", "192.0.2.7", "fe80::1"} {
+		err := CheckBoundAdminListener(config(false), tcp(ip))
+		if err == nil || !strings.Contains(err.Error(), "server.allow_insecure_tcp") || !strings.Contains(err.Error(), "jad.vpn.example") {
+			t.Errorf("non-loopback %s: %v", ip, err)
+		}
+		if err := CheckBoundAdminListener(config(true), tcp(ip)); err != nil {
+			t.Errorf("non-loopback %s with the opt-in: %v", ip, err)
+		}
+	}
+	// An unspecified bound address is refused with the opt-in as well: it answers everywhere.
+	for _, ip := range []string{"0.0.0.0", "::", "::ffff:0.0.0.0"} {
+		for _, optIn := range []bool{false, true} {
+			if err := CheckBoundAdminListener(config(optIn), tcp(ip)); err == nil || !strings.Contains(err.Error(), "every interface") {
+				t.Errorf("unspecified %s optIn=%v: %v", ip, optIn, err)
+			}
+		}
+	}
+	for _, optIn := range []bool{false, true} {
+		if err := CheckBoundAdminListener(config(optIn), &net.UnixAddr{Name: "/tmp/x.sock", Net: "unix"}); err == nil {
+			t.Errorf("a non-TCP address must be refused (optIn=%v)", optIn)
+		}
+		if err := CheckBoundAdminListener(config(optIn), &net.TCPAddr{Port: 1}); err == nil {
+			t.Errorf("a TCP address with no IP must be refused (optIn=%v)", optIn)
+		}
+	}
 }
 
 // NewService builds the leaf budget from server.max_leaf_calls: exactly that many leaf calls

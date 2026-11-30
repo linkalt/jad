@@ -448,3 +448,24 @@ func TestCheckRemoteTransportWarningsNameTheOptedInCleartextPaths(t *testing.T) 
 		t.Errorf("no roots: %q", none.String())
 	}
 }
+
+func TestCheckAdminTransportWarningsNameTheOptedInCleartextAdminAPI(t *testing.T) {
+	warned := func(server sessionfs.ServerSettings) string {
+		var out strings.Builder
+		CheckAdminTransportWarnings(server, &out)
+		return out.String()
+	}
+	if got := warned(sessionfs.ServerSettings{Host: "10.8.0.2", AllowInsecureTCP: true}); !strings.Contains(got, "warning: the admin API answers on 10.8.0.2 over plain http (server.allow_insecure_tcp)") {
+		t.Errorf("opted-in non-loopback host: %q", got)
+	}
+	for name, server := range map[string]sessionfs.ServerSettings{
+		"no opt-in":           {Host: "10.8.0.2"},
+		"loopback with it":    {Host: "127.0.0.1", AllowInsecureTCP: true},
+		"localhost with it":   {Host: "localhost", AllowInsecureTCP: true},
+		"remote opt-in alone": {Host: "10.8.0.2", RemoteAPI: sessionfs.RemoteAPISettings{Enabled: true, AllowInsecureTCP: true}},
+	} {
+		if got := warned(server); got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}

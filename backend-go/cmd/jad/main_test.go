@@ -60,7 +60,9 @@ func TestCheckCommandReportsCleartextRemoteTransport(t *testing.T) {
 		if optIn {
 			api["allow_insecure_tcp"] = true
 		}
-		return map[string]any{"host": host, "remote_api": api}
+		// server.allow_insecure_tcp is the admin API's own opt-in: set here so these cases test the
+		// remote API's check alone.
+		return map[string]any{"host": host, "allow_insecure_tcp": true, "remote_api": api}
 	}
 	run := func(t *testing.T, server map[string]any, bindings map[string]string) (string, error) {
 		t.Helper()
@@ -111,6 +113,53 @@ func TestCheckCommandReportsCleartextRemoteTransport(t *testing.T) {
 		})
 		if !errors.Is(err, errCheckFailed) || !strings.Contains(out, "warning: remote binding vpn-box reaches http://10.8.0.2:8787 over plain http") || strings.Contains(out, "warning: remote binding lan-box") || !strings.Contains(out, "allow_insecure_tcp: true") {
 			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+}
+
+// WS-01: the admin API answers in clear text on server.host, so jad check fails a wildcard always
+// and a non-loopback host unless server.allow_insecure_tcp is true, which only warns. The remote
+// API's opt-in does not stand in for it.
+func TestCheckCommandReportsCleartextAdminTransport(t *testing.T) {
+	run := func(t *testing.T, server map[string]any) (string, error) {
+		t.Helper()
+		useFixture(t, layouttest.Spec{Server: server})
+		var out bytes.Buffer
+		err := runCommand([]string{"check"}, &out)
+		return out.String(), err
+	}
+	t.Run("non-loopback host without the opt-in fails", func(t *testing.T) {
+		out, err := run(t, map[string]any{"host": "10.8.0.2"})
+		if !errors.Is(err, errCheckFailed) || !strings.Contains(out, "server: server.host \"10.8.0.2\" is not a loopback address, and the admin API") || !strings.Contains(out, "server.allow_insecure_tcp: true") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+	t.Run("the remote API's opt-in alone does not unlock it", func(t *testing.T) {
+		out, err := run(t, map[string]any{"host": "10.8.0.2", "remote_api": map[string]any{"enabled": true, "tokens_file": "tokens.json", "allow_insecure_tcp": true}})
+		if !errors.Is(err, errCheckFailed) || !strings.Contains(out, "the admin API sends its token") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+	t.Run("a wildcard fails even with the opt-in", func(t *testing.T) {
+		for _, host := range []string{"0.0.0.0", "::"} {
+			out, err := run(t, map[string]any{"host": host, "allow_insecure_tcp": true})
+			if !errors.Is(err, errCheckFailed) || !strings.Contains(out, "does not lift this") {
+				t.Fatalf("host %q: err = %v\n%s", host, err, out)
+			}
+		}
+	})
+	t.Run("the opt-in on a non-loopback host warns and passes", func(t *testing.T) {
+		out, err := run(t, map[string]any{"host": "10.8.0.2", "allow_insecure_tcp": true})
+		if err != nil || !strings.Contains(out, "warning: the admin API answers on 10.8.0.2 over plain http (server.allow_insecure_tcp)") || strings.Contains(out, "server:") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+	t.Run("loopback host stays silent", func(t *testing.T) {
+		for _, server := range []map[string]any{nil, {"host": "127.0.0.1", "allow_insecure_tcp": true}, {"host": "localhost"}} {
+			out, err := run(t, server)
+			if err != nil || strings.Contains(out, "plain http") || strings.Contains(out, "server:") {
+				t.Fatalf("server %v: err = %v\n%s", server, err, out)
+			}
 		}
 	})
 }

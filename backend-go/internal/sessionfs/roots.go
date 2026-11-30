@@ -106,6 +106,10 @@ type ServerSettings struct {
 	RunContentFlushInterval    time.Duration
 	RunContentMaxIndexSegments int
 	AllowedOrigins             []string
+	// AllowInsecureTCP is server.allow_insecure_tcp: the operator's statement that a VPN, tunnel
+	// or reverse proxy protects the non-loopback address the admin HTTP API listens on. It never
+	// lifts the refusal of a wildcard host.
+	AllowInsecureTCP bool
 	// RemoteAPI is server.remote_api; see RemoteAPISettings.
 	RemoteAPI RemoteAPISettings
 	// Tracing is server.tracing; see TracingSettings.
@@ -625,6 +629,9 @@ func normalizeServerSettings(raw json.RawMessage, path, base string) (ServerSett
 			}
 		}
 		settings.AllowedOrigins = append([]string(nil), origins...)
+	}
+	if err := readBool(fields, "allow_insecure_tcp", &settings.AllowInsecureTCP, path); err != nil {
+		return ServerSettings{}, err
 	}
 	remoteAPI, err := normalizeRemoteAPI(fields["remote_api"], path, base)
 	if err != nil {
