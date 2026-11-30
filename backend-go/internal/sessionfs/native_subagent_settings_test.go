@@ -41,6 +41,9 @@ func TestNormalizeNativeSubagentSettingsDefaultsAndOverrides(t *testing.T) {
 	if got.KeepFinished != 50 || got.MaxQueued != 32 {
 		t.Fatalf("defaults = %d %d", got.KeepFinished, got.MaxQueued)
 	}
+	if got.MaxQueueWaitMS != defaultNativeSubagentMaxQueueWaitMS || defaultNativeSubagentMaxQueueWaitMS != 300000 {
+		t.Fatalf("max_queue_wait_ms default = %d", got.MaxQueueWaitMS)
+	}
 	if got.ResultMaxBytes != defaultNativeSubagentResultMaxBytes || got.MaxConcurrent != defaultNativeSubagentMaxConcurrent || got.StorageDir != "/w/.subagents" {
 		t.Fatalf("defaults = %+v", got)
 	}
@@ -171,50 +174,56 @@ func TestNormalizeNativeSubagentSettingsNullKeysMeanDefault(t *testing.T) {
 func TestNormalizeNativeSubagentSettingsRejectsInvalidSettings(t *testing.T) {
 	long := strings.Repeat("x", maxNativeSubagentDescriptionChars+1)
 	for name, tc := range map[string]struct{ setting, want string }{
-		"not object":         {`[]`, "tools.native.subagent must be an object"},
-		"null":               {`null`, "tools.native.subagent must be an object"},
-		"no agents":          {`{}`, ""},
-		"null agents":        {`{"agents":null}`, ""},
-		"empty agents":       {`{"agents":{}}`, ""},
-		"agents array":       {`{"agents":[]}`, "tools.native.subagent.agents must be an object"},
-		"typo":               {`{"agent":{}}`, "tools.native.subagent.agent is not supported; did you mean agents?"},
-		"unrelated":          {`{"agents":{"a":{}},"approval":"ask"}`, "tools.native.subagent.approval is not supported"},
-		"agent not object":   {`{"agents":{"a":[]}}`, "tools.native.subagent.agents.a must be an object"},
-		"agent null":         {`{"agents":{"a":null}}`, "tools.native.subagent.agents.a must be an object"},
-		"agent typo":         {`{"agents":{"a":{"tool":[]}}}`, "tools.native.subagent.agents.a.tool is not supported; did you mean tools?"},
-		"bad name":           {`{"agents":{"has space":{}}}`, "the name must be 1 to 64 letters, digits, underscores or hyphens"},
-		"name starts dash":   {`{"agents":{"-a":{}}}`, "the name must be 1 to 64 letters, digits, underscores or hyphens"},
-		"result zero":        {`{"agents":{"a":{}},"result_max_bytes":0}`, "tools.native.subagent.result_max_bytes must be a safe integer between 1 and 10485760"},
-		"concurrent zero":    {`{"agents":{"a":{}},"max_concurrent":0}`, "tools.native.subagent.max_concurrent must be a safe integer between 1 and 32"},
-		"concurrent over":    {`{"agents":{"a":{}},"max_concurrent":33}`, "tools.native.subagent.max_concurrent must be a safe integer between 1 and 32"},
-		"removed wait_ms":    {`{"agents":{"a":{}},"wait_ms":0}`, "wait_ms"},
-		"removed max wait":   {`{"agents":{"a":{}},"max_wait_ms":5000}`, "max_wait_ms"},
-		"removed detached":   {`{"agents":{"a":{}},"allow_detached_writers":true}`, "allow_detached_writers"},
-		"keep zero":          {`{"agents":{"a":{}},"keep_finished":0}`, "tools.native.subagent.keep_finished must be a safe integer between 1 and 1000"},
-		"keep too large":     {`{"agents":{"a":{}},"keep_finished":1001}`, "tools.native.subagent.keep_finished must be a safe integer between 1 and 1000"},
-		"queued negative":    {`{"agents":{"a":{}},"max_queued":-1}`, "tools.native.subagent.max_queued must be a safe integer between 0 and 1024"},
-		"queued string":      {`{"agents":{"a":{}},"max_queued":"4"}`, "tools.native.subagent.max_queued must be a safe integer"},
-		"list negative":      {`{"agents":{"a":{}},"list_max_bytes":-1}`, "tools.native.subagent.list_max_bytes must be a safe integer between 0 and 1048576"},
-		"list too large":     {`{"agents":{"a":{}},"list_max_bytes":1048577}`, "tools.native.subagent.list_max_bytes must be a safe integer between 0 and 1048576"},
-		"list string":        {`{"agents":{"a":{}},"list_max_bytes":"4096"}`, "tools.native.subagent.list_max_bytes must be a safe integer"},
-		"storage blank":      {`{"agents":{"a":{}},"storage_dir":" "}`, "tools.native.subagent.storage_dir must be a non-empty string"},
-		"rounds zero":        {`{"agents":{"a":{"max_tool_rounds":0}}}`, "agents.a.max_tool_rounds must be a safe integer between 1 and 50000"},
-		"tokens zero":        {`{"agents":{"a":{"max_run_tokens":0}}}`, "agents.a.max_run_tokens must be a safe integer between 1 and 1000000000000"},
-		"timeout too small":  {`{"agents":{"a":{"timeout_ms":999}}}`, "agents.a.timeout_ms must be a safe integer between 1000 and 21600000"},
-		"timeout fraction":   {`{"agents":{"a":{"timeout_ms":1500.5}}}`, "agents.a.timeout_ms must be a safe integer"},
-		"timeout string":     {`{"agents":{"a":{"timeout_ms":"2000"}}}`, "agents.a.timeout_ms must be a safe integer"},
-		"model blank":        {`{"agents":{"a":{"model":" "}}}`, "agents.a.model must be a non-empty string"},
-		"instructions blank": {`{"agents":{"a":{"instructions":""}}}`, "agents.a.instructions must be a non-empty string"},
-		"description long":   {`{"agents":{"a":{"description":"` + long + `"}}}`, "agents.a.description must be at most 500 characters"},
-		"tools not array":    {`{"agents":{"a":{"tools":"read_image"}}}`, "agents.a.tools must be an array of tool names"},
-		"tools blank":        {`{"agents":{"a":{"tools":["read_image"," "]}}}`, "agents.a.tools[1] must be a non-empty string"},
-		"tools twice":        {`{"agents":{"a":{"tools":["read_image","read_image"]}}}`, "agents.a.tools lists read_image twice"},
-		"mcp wildcard ok":    {`{"agents":{"a":{"tools":["read_image","mcp:docs:*"]}}}`, ""},
-		"mcp no tool":        {`{"agents":{"a":{"tools":["mcp:docs"]}}}`, `agents.a.tools[0] "mcp:docs" must be mcp:<server>:<tool> or mcp:<server>:*`},
-		"mcp bad server":     {`{"agents":{"a":{"tools":["mcp:do.cs:*"]}}}`, `agents.a.tools[0] "mcp:do.cs:*" must be mcp:<server>:<tool>`},
-		"mcp colon wildcard": {`{"agents":{"a":{"tools":["mcp:docs:foo:*"]}}}`, `agents.a.tools[0] "mcp:docs:foo:*" must be mcp:<server>:<tool>`},
-		"mcp whitespace":     {`{"agents":{"a":{"tools":["mcp:docs:a b"]}}}`, `must not contain whitespace`},
-		"upper limit ok":     {`{"agents":{"a":{"timeout_ms":21600000}},"max_concurrent":32,"result_max_bytes":10485760,"list_max_bytes":1048576,"keep_finished":1000,"max_queued":0}`, ""},
+		"not object":           {`[]`, "tools.native.subagent must be an object"},
+		"null":                 {`null`, "tools.native.subagent must be an object"},
+		"no agents":            {`{}`, ""},
+		"null agents":          {`{"agents":null}`, ""},
+		"empty agents":         {`{"agents":{}}`, ""},
+		"agents array":         {`{"agents":[]}`, "tools.native.subagent.agents must be an object"},
+		"typo":                 {`{"agent":{}}`, "tools.native.subagent.agent is not supported; did you mean agents?"},
+		"unrelated":            {`{"agents":{"a":{}},"approval":"ask"}`, "tools.native.subagent.approval is not supported"},
+		"agent not object":     {`{"agents":{"a":[]}}`, "tools.native.subagent.agents.a must be an object"},
+		"agent null":           {`{"agents":{"a":null}}`, "tools.native.subagent.agents.a must be an object"},
+		"agent typo":           {`{"agents":{"a":{"tool":[]}}}`, "tools.native.subagent.agents.a.tool is not supported; did you mean tools?"},
+		"bad name":             {`{"agents":{"has space":{}}}`, "the name must be 1 to 64 letters, digits, underscores or hyphens"},
+		"name starts dash":     {`{"agents":{"-a":{}}}`, "the name must be 1 to 64 letters, digits, underscores or hyphens"},
+		"result zero":          {`{"agents":{"a":{}},"result_max_bytes":0}`, "tools.native.subagent.result_max_bytes must be a safe integer between 1 and 10485760"},
+		"concurrent zero":      {`{"agents":{"a":{}},"max_concurrent":0}`, "tools.native.subagent.max_concurrent must be a safe integer between 1 and 32"},
+		"concurrent over":      {`{"agents":{"a":{}},"max_concurrent":33}`, "tools.native.subagent.max_concurrent must be a safe integer between 1 and 32"},
+		"removed wait_ms":      {`{"agents":{"a":{}},"wait_ms":0}`, "wait_ms"},
+		"removed max wait":     {`{"agents":{"a":{}},"max_wait_ms":5000}`, "max_wait_ms"},
+		"removed detached":     {`{"agents":{"a":{}},"allow_detached_writers":true}`, "allow_detached_writers"},
+		"keep zero":            {`{"agents":{"a":{}},"keep_finished":0}`, "tools.native.subagent.keep_finished must be a safe integer between 1 and 1000"},
+		"keep too large":       {`{"agents":{"a":{}},"keep_finished":1001}`, "tools.native.subagent.keep_finished must be a safe integer between 1 and 1000"},
+		"queued negative":      {`{"agents":{"a":{}},"max_queued":-1}`, "tools.native.subagent.max_queued must be a safe integer between 0 and 1024"},
+		"queued string":        {`{"agents":{"a":{}},"max_queued":"4"}`, "tools.native.subagent.max_queued must be a safe integer"},
+		"queue wait negative":  {`{"agents":{"a":{}},"max_queue_wait_ms":-1}`, "tools.native.subagent.max_queue_wait_ms must be a safe integer between 0 and 21600000"},
+		"queue wait too large": {`{"agents":{"a":{}},"max_queue_wait_ms":21600001}`, "tools.native.subagent.max_queue_wait_ms must be a safe integer between 0 and 21600000"},
+		"queue wait string":    {`{"agents":{"a":{}},"max_queue_wait_ms":"5000"}`, "tools.native.subagent.max_queue_wait_ms must be a safe integer"},
+		"queue wait fraction":  {`{"agents":{"a":{}},"max_queue_wait_ms":1.5}`, "tools.native.subagent.max_queue_wait_ms must be a safe integer"},
+		"queue wait limits ok": {`{"agents":{"a":{}},"max_queue_wait_ms":21600000}`, ""},
+		"queue wait zero ok":   {`{"agents":{"a":{}},"max_queue_wait_ms":0}`, ""},
+		"list negative":        {`{"agents":{"a":{}},"list_max_bytes":-1}`, "tools.native.subagent.list_max_bytes must be a safe integer between 0 and 1048576"},
+		"list too large":       {`{"agents":{"a":{}},"list_max_bytes":1048577}`, "tools.native.subagent.list_max_bytes must be a safe integer between 0 and 1048576"},
+		"list string":          {`{"agents":{"a":{}},"list_max_bytes":"4096"}`, "tools.native.subagent.list_max_bytes must be a safe integer"},
+		"storage blank":        {`{"agents":{"a":{}},"storage_dir":" "}`, "tools.native.subagent.storage_dir must be a non-empty string"},
+		"rounds zero":          {`{"agents":{"a":{"max_tool_rounds":0}}}`, "agents.a.max_tool_rounds must be a safe integer between 1 and 50000"},
+		"tokens zero":          {`{"agents":{"a":{"max_run_tokens":0}}}`, "agents.a.max_run_tokens must be a safe integer between 1 and 1000000000000"},
+		"timeout too small":    {`{"agents":{"a":{"timeout_ms":999}}}`, "agents.a.timeout_ms must be a safe integer between 1000 and 21600000"},
+		"timeout fraction":     {`{"agents":{"a":{"timeout_ms":1500.5}}}`, "agents.a.timeout_ms must be a safe integer"},
+		"timeout string":       {`{"agents":{"a":{"timeout_ms":"2000"}}}`, "agents.a.timeout_ms must be a safe integer"},
+		"model blank":          {`{"agents":{"a":{"model":" "}}}`, "agents.a.model must be a non-empty string"},
+		"instructions blank":   {`{"agents":{"a":{"instructions":""}}}`, "agents.a.instructions must be a non-empty string"},
+		"description long":     {`{"agents":{"a":{"description":"` + long + `"}}}`, "agents.a.description must be at most 500 characters"},
+		"tools not array":      {`{"agents":{"a":{"tools":"read_image"}}}`, "agents.a.tools must be an array of tool names"},
+		"tools blank":          {`{"agents":{"a":{"tools":["read_image"," "]}}}`, "agents.a.tools[1] must be a non-empty string"},
+		"tools twice":          {`{"agents":{"a":{"tools":["read_image","read_image"]}}}`, "agents.a.tools lists read_image twice"},
+		"mcp wildcard ok":      {`{"agents":{"a":{"tools":["read_image","mcp:docs:*"]}}}`, ""},
+		"mcp no tool":          {`{"agents":{"a":{"tools":["mcp:docs"]}}}`, `agents.a.tools[0] "mcp:docs" must be mcp:<server>:<tool> or mcp:<server>:*`},
+		"mcp bad server":       {`{"agents":{"a":{"tools":["mcp:do.cs:*"]}}}`, `agents.a.tools[0] "mcp:do.cs:*" must be mcp:<server>:<tool>`},
+		"mcp colon wildcard":   {`{"agents":{"a":{"tools":["mcp:docs:foo:*"]}}}`, `agents.a.tools[0] "mcp:docs:foo:*" must be mcp:<server>:<tool>`},
+		"mcp whitespace":       {`{"agents":{"a":{"tools":["mcp:docs:a b"]}}}`, `must not contain whitespace`},
+		"upper limit ok":       {`{"agents":{"a":{"timeout_ms":21600000}},"max_concurrent":32,"result_max_bytes":10485760,"list_max_bytes":1048576,"keep_finished":1000,"max_queued":0}`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := normalizeNativeSubagentSettings(subagentSettingsFor(tc.setting), "setting.json", "/w", "")
@@ -254,5 +263,61 @@ func TestApprovalKeyIsRefusedOnTheSubagentTool(t *testing.T) {
 	_, err := loadSetting(t, nativeTools(map[string]any{"subagent": map[string]any{"agents": map[string]any{"a": map[string]any{}}, "approval": "ask"}}))
 	if err == nil || !strings.Contains(err.Error(), "tools.native.subagent.approval is not supported") {
 		t.Fatalf("subagent accepted an approval key: %v", err)
+	}
+}
+
+func TestNormalizeNativeSubagentSettingsQueueWait(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setting string
+		want    int64
+	}{
+		"absent":    {`{"agents":{"a":{}}}`, 300000},
+		"null":      {`{"agents":{"a":{}},"max_queue_wait_ms":null}`, 300000},
+		"zero":      {`{"agents":{"a":{}},"max_queue_wait_ms":0}`, 0},
+		"set":       {`{"agents":{"a":{}},"max_queue_wait_ms":1500}`, 1500},
+		"the limit": {`{"agents":{"a":{}},"max_queue_wait_ms":21600000}`, 21600000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := normalizeNativeSubagentSettings(subagentSettingsFor(tc.setting), "setting.json", "/w", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.MaxQueueWaitMS != tc.want {
+				t.Fatalf("max_queue_wait_ms = %d, want %d", got.MaxQueueWaitMS, tc.want)
+			}
+		})
+	}
+}
+
+func TestNativeSubagentQueueWaitSchemaMatchesTheLoader(t *testing.T) {
+	data, err := os.ReadFile("../../../sample/schemes/settings/setting.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Tools struct {
+				Properties struct {
+					Native struct {
+						Properties struct {
+							Subagent struct {
+								Properties map[string]map[string]any `json:"properties"`
+							} `json:"subagent"`
+						} `json:"properties"`
+					} `json:"native"`
+				} `json:"properties"`
+			} `json:"tools"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	property := schema.Properties.Tools.Properties.Native.Properties.Subagent.Properties
+	got, ok := property["max_queue_wait_ms"]
+	if !ok {
+		t.Fatal("the schema has no tools.native.subagent.max_queue_wait_ms")
+	}
+	if got["type"] != "integer" || got["minimum"] != float64(0) || got["maximum"] != float64(maxNativeSubagentTimeoutMS) || got["default"] != float64(defaultNativeSubagentMaxQueueWaitMS) {
+		t.Fatalf("schema max_queue_wait_ms = %v, loader: integer 0..%d default %d", got, maxNativeSubagentTimeoutMS, defaultNativeSubagentMaxQueueWaitMS)
 	}
 }

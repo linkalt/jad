@@ -951,8 +951,13 @@ func (m *SubagentManager) execute(ctx context.Context, run *subagentRun, spec su
 	defer run.cancel()
 	defer m.recoverRun(run, spec)
 	if !holdsSlot {
-		if !m.acquire(ctx, spec.admission.limit) {
-			m.finish(run, subagentRunStopped, SubagentResult{}, "", spec)
+		if !m.acquireWithin(ctx, spec.admission) {
+			if ctx.Err() != nil {
+				m.finish(run, subagentRunStopped, SubagentResult{}, "", spec)
+				return
+			}
+			// Not stopped: the wait for a slot used up max_queue_wait_ms. The run never started.
+			m.finish(run, subagentRunTimedOut, SubagentResult{}, queueWaitReason(spec.admission.queueWait), spec)
 			return
 		}
 		run.setState(subagentRunRunning)
@@ -1078,6 +1083,24 @@ func (m *SubagentManager) recoverRun(run *subagentRun, spec subagentStart) {
 	// finish recorded the end and then panicked: the steps of endRun it had not begun are done
 	// now (the async handle ends with the recorded state, the answer as the run keeps it).
 	m.endRun(run, spec, answer)
+}
+
+// acquireWithin is acquire bounded by the admission's queue wait (max_queue_wait_ms; zero waits
+// without a limit). It reports false when ctx ends first or the wait runs out; the caller tells
+// them apart by ctx.Err(). Either way the queue place is given back (acquire does it), and the
+// run holds no slot.
+func (m *SubagentManager) acquireWithin(ctx context.Context, a runAdmission) bool {
+	if a.queueWait <= 0 {
+		return m.acquire(ctx, a.limit)
+	}
+	waitCtx, cancelWait := context.WithTimeout(ctx, a.queueWait)
+	defer cancelWait()
+	return m.acquire(waitCtx, a.limit)
+}
+
+// queueWaitReason is the reason of a run that waited the whole queue wait for a slot.
+func queueWaitReason(wait time.Duration) string {
+	return fmt.Sprintf("it did not start: no slot became free within the queue wait limit of %d ms (tools.native.subagent.max_queue_wait_ms)", wait.Milliseconds())
 }
 
 // acquire waits for a free slot. It reports false when ctx ends first.

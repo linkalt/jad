@@ -1,6 +1,10 @@
 package native
 
-import "jad/backend-go/internal/tools"
+import (
+	"time"
+
+	"jad/backend-go/internal/tools"
+)
 
 // runAdmission is everything admission reads about one start (design section 3.5, phase R5a):
 // where the start sits in the run tree, and the limits of the session that starts it. The
@@ -28,6 +32,9 @@ type runAdmission struct {
 	// takes neither.
 	limit     int
 	maxQueued int
+	// queueWait is the longest a queued top-level run waits for its slot (max_queue_wait_ms);
+	// zero waits without a limit.
+	queueWait time.Duration
 }
 
 // admissionFor is the admission of a start from a call with execution under the tool's settings.
@@ -43,6 +50,7 @@ func (s *subagentTool) admissionFor(execution tools.ExecutionContext) runAdmissi
 		maxPerSession: int(s.settings.MaxRunsPerSession),
 		limit:         int(s.settings.MaxConcurrent),
 		maxQueued:     int(s.settings.MaxQueued),
+		queueWait:     time.Duration(s.settings.MaxQueueWaitMS) * time.Millisecond,
 	}
 }
 

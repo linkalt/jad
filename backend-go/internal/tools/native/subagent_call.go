@@ -324,8 +324,9 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// collect it later: the checkpoint belongs to this call, which waits
 	// for its end whatever wait_ms says, and cancelling the call cancels the run. The
 	// agent's timeout_ms bounds the run only from the moment it holds a slot
-	// (SubagentManager.execute): a top-level run that queued waits for its slot with no time
-	// limit, ended only by a stop or the call's cancel. A handle outlives the call: the call's
+	// (SubagentManager.execute): a top-level run that queued waits for its slot at most
+	// max_queue_wait_ms (zero: no limit), then ends as timed_out without having started; a
+	// stop or the call's cancel ends the wait sooner. A handle outlives the call: the call's
 	// end stops the wait, never the run.
 	wait := -time.Millisecond
 	if handle != nil {
@@ -540,6 +541,10 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 		}
 	case subagentRunTimedOut:
 		summary := fmt.Sprintf("Agent %s did not finish within %d ms%s", run.agent, run.timeoutMS, changesNote(run))
+		if run.reason != "" {
+			// A run that timed out before it started (its wait for a slot ran out) says why.
+			summary = fmt.Sprintf("Agent %s timed out (run %s): %s%s", run.agent, run.id, run.reason, changesNote(run))
+		}
 		text := strings.TrimSpace(run.result.Text)
 		head := append([]tools.Information{{Key: "run", Value: run.id}}, subagentRunOutcomeHead(run)...)
 		if text != "" && run.cut {
@@ -547,6 +552,9 @@ func (s *subagentTool) renderRun(callID string, run subagentRunView, latestText 
 		}
 		return tools.Result{
 			Error: "subagent_timeout",
+			// A run that timed out before it started carries why (its wait for a slot ran out);
+			// one that timed out running has no reason, and its result is what it was.
+			Msg:   run.reason,
 			Retry: true,
 			Head:  head,
 			Body:  text,

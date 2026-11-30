@@ -24,6 +24,9 @@ const (
 	defaultNativeSubagentKeepDone      int64 = 50
 	maxNativeSubagentKeepDone          int64 = 1000
 	defaultNativeSubagentMaxQueued     int64 = 32
+	// defaultNativeSubagentMaxQueueWaitMS is how long a top-level run may wait for a free slot
+	// (AGENT-06); zero turns the limit off.
+	defaultNativeSubagentMaxQueueWaitMS int64 = 300_000
 	// defaultNativeSubagentChangedFilesMax is how many changed files a run lists in its
 	// result; a child that changes more says how many it left out.
 	defaultNativeSubagentChangedFilesMax int64 = 100
@@ -45,7 +48,7 @@ const (
 )
 
 var (
-	nativeSubagentKeys      = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
+	nativeSubagentKeys      = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "max_queue_wait_ms", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
 	nativeSubagentAgentKeys = []string{"description", "model", "tools", "toolset", "instructions", "prompt_documents", "max_tool_rounds", "max_run_tokens", "timeout_ms", "auto_compaction", "compaction_trigger_tokens", "isolation", "sandbox"}
 	subagentNamePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
@@ -90,6 +93,12 @@ type NativeSubagentSettings struct {
 	// MaxQueued is how many runs may wait for a free slot while MaxConcurrent are
 	// going. A start beyond it is refused. Zero allows no waiting at all.
 	MaxQueued int64
+	// MaxQueueWaitMS is the longest a top-level run waits for a free slot (max_queue_wait_ms):
+	// past it the run ends as timed_out without having started. The agent's timeout_ms counts
+	// only from the moment the run holds a slot, so this bounds the wait before it. Zero waits
+	// without a limit, which is also the value of a hand-built struct; the loader's default
+	// is 300000. A start from inside a run never waits (it is refused with no slot instead).
+	MaxQueueWaitMS int64
 	// ChangedFilesMax is the most files a run lists as changed (exec's changes are found by
 	// the hooks.shell_changes scan); zero turns the list off.
 	ChangedFilesMax int64
@@ -372,6 +381,9 @@ func normalizeNativeSubagentSettingsWithDefaults(setting map[string]json.RawMess
 		return nil, err
 	}
 	if settings.MaxQueued, err = configuredInteger(fields, "max_queued", defaultNativeSubagentMaxQueued, 0, maxNativeSubagentMaxQueued, settingPath, section); err != nil {
+		return nil, err
+	}
+	if settings.MaxQueueWaitMS, err = configuredInteger(fields, "max_queue_wait_ms", defaultNativeSubagentMaxQueueWaitMS, 0, maxNativeSubagentTimeoutMS, settingPath, section); err != nil {
 		return nil, err
 	}
 	if settings.ChangedFilesMax, err = configuredInteger(fields, "changed_files_max", defaultNativeSubagentChangedFilesMax, 0, maxNativeSubagentChangedFilesMax, settingPath, section); err != nil {

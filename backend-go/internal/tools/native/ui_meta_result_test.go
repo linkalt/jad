@@ -43,6 +43,7 @@ func TestSubagentRenderRunUIMeta(t *testing.T) {
 	cases := []struct {
 		name          string
 		state, text   string
+		reason        string // of a timed out run only: the others get "boom"
 		cut           bool
 		wantMS        int64
 		wantTruncated bool
@@ -53,6 +54,7 @@ func TestSubagentRenderRunUIMeta(t *testing.T) {
 		{name: "stopped cut text", state: subagentRunStopped, text: "partial", cut: true, wantTruncated: true, wantSummary: "Agent coder was stopped"},
 		{name: "stopped cut without text", state: subagentRunStopped, cut: true, wantSummary: "Agent coder was stopped"},
 		{name: "timed out cut text", state: subagentRunTimedOut, text: "partial", cut: true, wantTruncated: true, wantSummary: "Agent coder did not finish"},
+		{name: "timed out before it started", state: subagentRunTimedOut, reason: "it did not start: no slot became free", wantSummary: "Agent coder timed out (run sub_1): it did not start: no slot became free"},
 		{name: "lost uncut text", state: subagentRunLost, text: "partial", wantSummary: "Agent coder was lost"},
 		{name: "failed", state: subagentRunFailed, cut: true, wantSummary: "Agent coder failed"},
 		{name: "done empty", state: subagentRunDone, cut: true, wantSummary: "Agent coder finished without an answer"},
@@ -64,6 +66,10 @@ func TestSubagentRenderRunUIMeta(t *testing.T) {
 			view := base
 			view.tags = append([]string(nil), base.tags...)
 			view.state, view.cut, view.reason = tc.state, tc.cut, "boom"
+			if tc.state == subagentRunTimedOut {
+				// A run that timed out while running has no reason; one that never started has.
+				view.reason = tc.reason
+			}
 			view.result = SubagentResult{Text: tc.text}
 			res := s.renderRun("c1", view, "")
 			meta := res.Meta

@@ -46,6 +46,7 @@ var runAdmissionInventory = []runInventoryField{
 	{"maxPerSession", "admission"},
 	{"limit", "admission"},
 	{"maxQueued", "admission"},
+	{"queueWait", "admission"}, // T-104 AGENT-06: max_queue_wait_ms, read when a queued run waits for its slot
 }
 
 var subagentStartInventory = []runInventoryField{
