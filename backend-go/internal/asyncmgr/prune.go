@@ -26,11 +26,27 @@ type flip struct {
 type pruneWork struct {
 	flips   []flip
 	removes []string // handle ids whose record file is removed
+	// retired is the result files (Ref) of the removed records, for retire.
+	retired []string
 }
 
 func (w *pruneWork) merge(o pruneWork) {
 	w.flips = append(w.flips, o.flips...)
 	w.removes = append(w.removes, o.removes...)
+	w.retired = append(w.retired, o.retired...)
+}
+
+// remove schedules the removal of r's record and the retirement of its result file.
+func (w *pruneWork) remove(r *row) {
+	w.removes = append(w.removes, r.id)
+	w.retire(r.ref)
+}
+
+// retire schedules the retirement of a result file whose record goes.
+func (w *pruneWork) retire(ref string) {
+	if ref != "" {
+		w.retired = append(w.retired, ref)
+	}
 }
 
 func (w pruneWork) empty() bool { return len(w.flips) == 0 && len(w.removes) == 0 }
@@ -39,16 +55,18 @@ func (w pruneWork) empty() bool { return len(w.flips) == 0 && len(w.removes) == 
 // index. It must be called without m.mu or m.ioMu held.
 func (m *Manager) applyWork(w pruneWork, index bool) {
 	m.ioMu.Lock()
-	m.applyWorkIOLocked(w)
+	retired := m.applyWorkIOLocked(w)
 	m.ioMu.Unlock()
+	m.retire(retired)
 	if index || !w.empty() {
 		m.writeIndex()
 	}
 }
 
 // applyWorkIOLocked does the record work of w for a caller that holds ioMu (not mu); the
-// caller rewrites the index once it has released ioMu.
-func (m *Manager) applyWorkIOLocked(w pruneWork) {
+// caller rewrites the index once it has released ioMu, and then retires the result files it
+// returns: those of the removed records, none once Close shut file writes (the records stay).
+func (m *Manager) applyWorkIOLocked(w pruneWork) []string {
 	for _, f := range w.flips {
 		m.updateRecordIOLocked(f.id, func(rec *Record) {
 			rec.Unread = false
@@ -60,6 +78,56 @@ func (m *Manager) applyWorkIOLocked(w pruneWork) {
 	for _, id := range w.removes {
 		m.removeRecordIOLocked(id)
 	}
+	if m.ioClosed {
+		return nil
+	}
+	return w.retired
+}
+
+// SetOnRetire sets what the manager calls, outside its locks, with the result files (Ref) of
+// the records it removes: pruned (keep_finished, retention_days) or deleted with their session
+// (DeleteOwnersWithPrefix, DeleteLineage, a removed handle's end). Files retired before the first
+// call (the prune of Open) are given to it at once. fn must not call back into the manager's
+// removals.
+func (m *Manager) SetOnRetire(fn func(refs []string)) {
+	m.retireMu.Lock()
+	m.onRetire = fn
+	pending := m.retirePending
+	m.retirePending = nil
+	m.retireMu.Unlock()
+	if fn != nil && len(pending) > 0 {
+		fn(pending)
+	}
+}
+
+// retire gives refs to the SetOnRetire callback, or keeps them until one is set. It must be
+// called without mu or ioMu held.
+func (m *Manager) retire(refs []string) {
+	if len(refs) == 0 {
+		return
+	}
+	m.retireMu.Lock()
+	fn := m.onRetire
+	if fn == nil {
+		m.retirePending = append(m.retirePending, refs...)
+	}
+	m.retireMu.Unlock()
+	if fn != nil {
+		fn(refs)
+	}
+}
+
+// ActiveRefs is the result files (Ref) that a retained record still names.
+func (m *Manager) ActiveRefs() map[string]struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	refs := make(map[string]struct{})
+	for _, r := range m.rows {
+		if r.ref != "" {
+			refs[r.ref] = struct{}{}
+		}
+	}
+	return refs
 }
 
 // commit makes an in-memory change and writes its files under ioMu, which Close takes to
@@ -74,8 +142,9 @@ func (m *Manager) commit(index bool, change func() pruneWork) {
 	if m.beforeCommitWrite != nil {
 		m.beforeCommitWrite()
 	}
-	m.applyWorkIOLocked(w)
+	retired := m.applyWorkIOLocked(w)
 	m.ioMu.Unlock()
+	m.retire(retired)
 	if index || !w.empty() {
 		m.writeIndex()
 	}
@@ -155,7 +224,7 @@ func (m *Manager) pruneLocked(now time.Time) pruneWork {
 		}
 	}
 	for _, r := range finished[:drop] {
-		w.removes = append(w.removes, r.id)
+		w.remove(r)
 		m.forgetLocked(r)
 	}
 	return w

@@ -105,9 +105,14 @@ func TestAsyncResultWaitSignalsPendingMoreDroppedAndLatest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The result file exists: a missing one would add a ref_error line.
+	okRef := filepath.Join(t.TempDir(), "ok.txt")
+	if err := os.WriteFile(okRef, []byte("all good"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, _ = host.Manager().Complete("sig_ok", asyncmgr.Result{
 		State: asyncmgr.StateDone, OK: true, Summary: "all good",
-		Ref: "/host/secret/ok.txt", RefTranscript: "/host/secret/ok_messages.jsonl",
+		Ref: okRef, RefTranscript: "/host/secret/ok_messages.jsonl",
 		Bytes: 123,
 	})
 	_, _ = host.Manager().Complete("sig_nz", asyncmgr.Result{
@@ -150,7 +155,7 @@ func TestAsyncResultWaitSignalsPendingMoreDroppedAndLatest(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
-		"/host/secret/ok.txt",
+		okRef,
 		"/host/secret/ok_messages.jsonl",
 		transcriptPath,
 		"transcript: ",

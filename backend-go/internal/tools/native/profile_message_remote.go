@@ -115,6 +115,17 @@ func (p *profileMessageTool) executeRemote(ctx context.Context, arguments map[st
 	return p.runHandle(ctx, execution, callID, reference, message, owner, plan, block)
 }
 
+// remoteTranscriptRef is the ref_transcript of a remote handle: the remote profile,
+// remote:<binding>/<session>/<profile>, and for a remote sub-agent run with its run id
+// .../subagent/<remote run id>. The work's transcript is on that server.
+func remoteTranscriptRef(target remote.Target, runID string) string {
+	ref := remote.Prefix + target.Remote + "/" + target.Session + "/" + target.Profile
+	if runID != "" {
+		ref += "/subagent/" + runID
+	}
+	return ref
+}
+
 // remoteProblem words a remote entry that could not be used, without any secret: the loader's
 // own errors name files and keys only.
 func remoteProblem(name string, err error) string {

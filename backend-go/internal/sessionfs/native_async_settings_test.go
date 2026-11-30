@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestNativeAsyncSettingsEmptyObjectUsesDefaults(t *testing.T) {
 }
 
 func TestNativeAsyncSettingsEveryKeyOverridesAndNullKeepsDefault(t *testing.T) {
-	settings, err := normalizeAsync(t, `{"native":{"async":{"max_handles":3,"max_handles_total":9,"default_wait_ms":6,"max_wait_ms":60,"min_wait_ms":7,"wait_max_signals":4,"list_default_limit":5,"list_max_limit":25,"summary_max_bytes":100,"status_summary_max_bytes":200,"response_max_bytes":4000,"keep_finished":7,"retention_days":0,"unread_max":8,"unread_ttl_days":0,"stop_wait_ms":0,"sse_max_ids":4,"index_flush_ms":0,"peer_check_ms":0,"waiting_conversation":{"enabled":false,"min_wait_ms":10}}}}`)
+	settings, err := normalizeAsync(t, `{"native":{"async":{"max_handles":3,"max_handles_total":9,"default_wait_ms":6,"max_wait_ms":60,"min_wait_ms":7,"wait_max_signals":4,"list_default_limit":5,"list_max_limit":25,"summary_max_bytes":100,"status_summary_max_bytes":200,"response_max_bytes":4000,"keep_finished":7,"retention_days":0,"unread_max":8,"unread_ttl_days":0,"stop_wait_ms":0,"sse_max_ids":4,"index_flush_ms":0,"peer_check_ms":0,"result_max_total_bytes":0,"waiting_conversation":{"enabled":false,"min_wait_ms":10}}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +145,8 @@ func TestNativeAsyncSettingsRejectsBadInput(t *testing.T) {
 		"total below bytes":   `{"native":{"async":{"latest_bytes":600,"latest_total_bytes":500}}}`,
 		"value above bytes":   `{"native":{"async":{"latest_bytes":50,"latest_value_bytes":80}}}`,
 		"latest string":       `{"native":{"async":{"latest_bytes":"500"}}}`,
+		"result cap negative": `{"native":{"async":{"result_max_total_bytes":-1}}}`,
+		"result cap too big":  `{"native":{"async":{"result_max_total_bytes":1099511627777}}}`,
 	}
 	for name, tools := range cases {
 		if _, err := normalizeAsync(t, tools); err == nil {
@@ -305,6 +308,35 @@ func TestNativeAsyncSettingsWaitingConversation(t *testing.T) {
 	} {
 		if schemaAccepts(t, settingSchema, invalidDoc) {
 			t.Errorf("setting.schema.json accepted %s", invalidDoc)
+		}
+	}
+}
+
+// result_max_total_bytes defaults to 128 MiB, takes 0 (no cap) up to 1 TiB, and the setting schema
+// says the same.
+func TestNativeAsyncResultMaxTotalBytesSettingAndSchema(t *testing.T) {
+	settings, err := normalizeAsync(t, `{"native":{"async":{}}}`)
+	if err != nil || settings.Config.ResultMaxTotalBytes != 128<<20 {
+		t.Fatalf("default = %+v, %v; want 128 MiB", settings, err)
+	}
+	for _, value := range []int64{0, 1, maxNativeAsyncResultBytes} {
+		got, err := normalizeAsync(t, fmt.Sprintf(`{"native":{"async":{"result_max_total_bytes":%d}}}`, value))
+		if err != nil || got.Config.ResultMaxTotalBytes != value {
+			t.Fatalf("%d: %+v, %v", value, got, err)
+		}
+	}
+	schema := readSchemaJSON(t, "settings/setting.schema.json")
+	node := schema["properties"].(map[string]any)["tools"].(map[string]any)["properties"].(map[string]any)["native"].(map[string]any)["properties"].(map[string]any)["async"].(map[string]any)["properties"].(map[string]any)["result_max_total_bytes"].(map[string]any)
+	if node["type"] != "integer" || node["minimum"] != float64(0) || node["maximum"] != float64(maxNativeAsyncResultBytes) || node["default"] != float64(asyncmgr.DefaultConfig().ResultMaxTotalBytes) {
+		t.Fatalf("schema = %v, want integer 0..%d default %d", node, maxNativeAsyncResultBytes, asyncmgr.DefaultConfig().ResultMaxTotalBytes)
+	}
+	compiled := compileSchema(t, "settings/setting.schema.json")
+	if !schemaAccepts(t, compiled, `{"tools":{"native":{"async":{"result_max_total_bytes":0}}}}`) {
+		t.Error("setting.schema.json refuses result_max_total_bytes 0")
+	}
+	for _, refused := range []string{`{"tools":{"native":{"async":{"result_max_total_bytes":-1}}}}`, `{"tools":{"native":{"async":{"result_max_total_bytes":1099511627777}}}}`} {
+		if schemaAccepts(t, compiled, refused) {
+			t.Errorf("setting.schema.json accepts %s", refused)
 		}
 	}
 }

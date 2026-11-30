@@ -21,7 +21,7 @@ func (m *Manager) recover() error {
 	if ok {
 		for _, ir := range indexed {
 			r := &row{id: ir.ID, owner: ir.Owner, kind: ir.Kind, state: ir.State, ok: ir.OK, label: ir.Label, tags: slices.Clone(ir.Tags),
-				started: ir.Started, changed: ir.Changed, unread: ir.Unread, overflow: ir.Overflow}
+				started: ir.Started, changed: ir.Changed, unread: ir.Unread, overflow: ir.Overflow, ref: ir.Ref}
 			if r.state.Terminal() && !r.unread {
 				m.addRowLocked(r)
 				continue
@@ -33,6 +33,7 @@ func (m *Manager) recover() error {
 			}
 			// A full record outranks the delayed index, including its metadata.
 			r.tags = slices.Clone(rec.Tags)
+			r.ref = rec.Ref
 			r.rec = &rec
 			loaded = append(loaded, rec)
 			m.addRowLocked(r)
@@ -67,6 +68,7 @@ func (m *Manager) recover() error {
 				m.mutateLocked(r, func(r *row) {
 					r.state, r.ok, r.changed, r.unread = rec.State, rec.OK, rec.EndedAt, rec.Unread
 				})
+				r.ref = rec.Ref
 				if !rec.Unread {
 					r.rec = nil
 				}
@@ -220,6 +222,7 @@ func (m *Manager) endForeign(id string, alive bool) {
 			m.forgetLocked(r)
 			if !missing && r.after == endRemove {
 				w.removes = append(w.removes, id)
+				w.retire(rec.Ref)
 			}
 		} else {
 			unread := rec.Unread && r.after == endKeep
@@ -232,6 +235,7 @@ func (m *Manager) endForeign(id string, alive bool) {
 				r.overflow = r.overflow || rec.Overflow
 			})
 			r.tags = slices.Clone(rec.Tags)
+			r.ref = rec.Ref
 			r.rec = nil
 			if unread {
 				r.rec = &rec
@@ -244,8 +248,9 @@ func (m *Manager) endForeign(id string, alive bool) {
 		m.notifyLocked()
 	}
 	m.mu.Unlock()
-	m.applyWorkIOLocked(w)
+	retired := m.applyWorkIOLocked(w)
 	m.ioMu.Unlock()
+	m.retire(retired)
 	if changed {
 		m.writeIndex()
 	}
@@ -255,7 +260,7 @@ func (m *Manager) endForeign(id string, alive bool) {
 func (m *Manager) adopt(rec Record) Record {
 	rec.Tags = slices.Clone(rec.Tags)
 	r := &row{id: rec.ID, owner: rec.Owner, kind: rec.Kind, state: rec.State, ok: rec.OK, label: rec.Label, tags: slices.Clone(rec.Tags),
-		started: rec.StartedAt, unread: rec.Unread, overflow: rec.Overflow}
+		started: rec.StartedAt, unread: rec.Unread, overflow: rec.Overflow, ref: rec.Ref}
 	r.changed = rec.EndedAt
 	if r.changed.IsZero() {
 		r.changed = rec.StartedAt

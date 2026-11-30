@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -164,8 +165,14 @@ func TestAsyncToolWaitReturnsEveryReadyHandleAndConsumesThem(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	results := t.TempDir()
 	for _, id := range []string{"h1", "h2"} {
-		if _, err := m.Complete(id, asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Code: "0", Summary: "out-" + id, Ref: "/r/" + id}); err != nil {
+		// The result files exist: a missing one would add a ref_error line.
+		ref := filepath.Join(results, id)
+		if err := os.WriteFile(ref, []byte("out-"+id), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Complete(id, asyncmgr.Result{State: asyncmgr.StateDone, OK: true, Code: "0", Summary: "out-" + id, Ref: ref}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,7 +182,7 @@ func TestAsyncToolWaitReturnsEveryReadyHandleAndConsumesThem(t *testing.T) {
 			t.Errorf("wait output lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "/r/h1") {
+	if strings.Contains(out, filepath.Join(results, "h1")) {
 		t.Errorf("a v2 wait shows no result path:\n%s", out)
 	}
 	if strings.Contains(out, "out-h3") {

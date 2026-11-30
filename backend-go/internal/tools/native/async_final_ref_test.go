@@ -115,8 +115,8 @@ func TestProfileMessageFinalAnswerSurvivesAFailedResultFile(t *testing.T) {
 		t.Fatalf("wait = %+v, %v", waited, err)
 	}
 	entry := waited.Signals[0]
-	if entry.State != asyncmgr.StateDone || !entry.OK || entry.Ref != "" || !entry.Cut || entry.Bytes != int64(len(answer)) || entry.Summary == "" {
-		t.Fatalf("entry = %+v; want done, no ref, cut, the answer's size and a bounded summary", entry)
+	if entry.State != asyncmgr.StateDone || !entry.OK || entry.Ref != "" || !entry.Cut || entry.Bytes != int64(len(answer)) || entry.Summary == "" || entry.RefError != refErrorWriteFailed {
+		t.Fatalf("entry = %+v; want done, no ref, ref_error %s, cut, the answer's size and a bounded summary", entry, refErrorWriteFailed)
 	}
 	if entry.RefTranscript == "" {
 		t.Errorf("the transcript ref was lost with the result file")
@@ -181,8 +181,25 @@ func remoteLongAnswer() string { return strings.Repeat("é日<&", 30_000) + " EN
 func requireRemoteFullRef(t *testing.T, entry asyncmgr.Entry, folder, answer string, summaryMax int) {
 	t.Helper()
 	requireFinalRef(t, entry, folder, answer, summaryMax, true)
-	if entry.RefTranscript != "" {
-		t.Errorf("ref_transcript = %q, want none for a remote run", entry.RefTranscript)
+	if folder == "profile_message" {
+		// A remote sub-agent's long escaped summary leaves no room for it in the entry.
+		requireRemoteTranscriptRef(t, entry, folder)
+	}
+}
+
+// requireRemoteTranscriptRef checks the ref_transcript of a remote handle: the remote profile for
+// a message, and the remote run under it for a sub-agent.
+func requireRemoteTranscriptRef(t *testing.T, entry asyncmgr.Entry, folder string) {
+	t.Helper()
+	if folder == "profile_message" {
+		if entry.RefTranscript != remoteTarget {
+			t.Errorf("ref_transcript = %q, want the remote profile %q", entry.RefTranscript, remoteTarget)
+		}
+		return
+	}
+	run, found := strings.CutPrefix(entry.RefTranscript, remoteTarget+"/subagent/")
+	if !found || !strings.HasPrefix(run, "rr_") {
+		t.Errorf("ref_transcript = %q, want %s/subagent/<remote run id>", entry.RefTranscript, remoteTarget)
 	}
 }
 
@@ -236,6 +253,13 @@ func TestRemoteSubagentFinalAnswerBeyondTheViewIsSavedWhole(t *testing.T) {
 		t.Fatalf("wait = %+v, %v", waited, err)
 	}
 	requireRemoteFullRef(t, waited.Signals[0], "remote_subagent", answer, 4096)
+	// The entry's budget dropped ref_transcript beside this escaped summary; the record keeps it.
+	data, err := os.ReadFile(filepath.Join(f.host.dir, id+".json"))
+	var record asyncmgr.Record
+	if err != nil || json.Unmarshal(data, &record) != nil {
+		t.Fatalf("record: %v", err)
+	}
+	requireRemoteTranscriptRef(t, asyncmgr.Entry{RefTranscript: record.RefTranscript}, "remote_subagent")
 }
 
 // A remote answer within its view is saved from the view: no second request is made.
@@ -258,6 +282,7 @@ func TestRemoteFinalAnswerWithinTheViewIsNotCutAndNotFetched(t *testing.T) {
 		t.Fatalf("wait = %+v, %v", waited, err)
 	}
 	requireFinalRef(t, waited.Signals[0], "remote_subagent", "found it", 1024, false)
+	requireRemoteTranscriptRef(t, waited.Signals[0], "remote_subagent")
 	if fetches.Load() != 0 {
 		t.Errorf("%d result requests for an answer the view held whole", fetches.Load())
 	}
@@ -286,8 +311,8 @@ func TestRemoteFinalAnswerThatCannotBeFetchedHasNoRefAndIsCut(t *testing.T) {
 		t.Fatalf("wait = %+v, %v", waited, err)
 	}
 	entry := waited.Signals[0]
-	if entry.State != asyncmgr.StateDone || !entry.OK || entry.Ref != "" || !entry.Cut || entry.Summary == "" {
-		t.Fatalf("entry = %+v; want done, no ref, cut, and the delivered head", entry)
+	if entry.State != asyncmgr.StateDone || !entry.OK || entry.Ref != "" || !entry.Cut || entry.Summary == "" || entry.RefError != refErrorFetchFailed {
+		t.Fatalf("entry = %+v; want done, no ref, ref_error %s, cut, and the delivered head", entry, refErrorFetchFailed)
 	}
 	if left, _ := filepath.Glob(filepath.Join(f.host.dir, "profile_message", "*")); len(left) != 0 {
 		t.Errorf("files left behind: %v", left)
@@ -308,8 +333,8 @@ func TestRemoteFinalAnswerWithAFailedResultFileHasNoRef(t *testing.T) {
 	if err != nil || len(waited.Signals) != 1 {
 		t.Fatalf("wait = %+v, %v", waited, err)
 	}
-	if entry := waited.Signals[0]; entry.Ref != "" || !entry.Cut || !entry.OK {
-		t.Fatalf("entry = %+v; want done, cut, no ref", entry)
+	if entry := waited.Signals[0]; entry.Ref != "" || !entry.Cut || !entry.OK || entry.RefError != refErrorWriteFailed {
+		t.Fatalf("entry = %+v; want done, cut, no ref, ref_error %s", entry, refErrorWriteFailed)
 	}
 }
 

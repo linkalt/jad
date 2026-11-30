@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -85,38 +86,64 @@ func (h *AsyncHost) resultPath(dir, id string) string {
 	return filepath.Join(h.dir, dir, id+".txt")
 }
 
+// The ref_error codes of a handle whose full result has no file behind ref.
+const (
+	refErrorFetchFailed = "result_fetch_failed"
+	refErrorWriteFailed = "result_write_failed"
+	refErrorCapExceeded = "result_cap_exceeded"
+	refErrorFileMissing = "result_file_missing"
+)
+
+// errResultCapExceeded refuses a result larger than result_max_total_bytes.
+var errResultCapExceeded = errors.New("the result is larger than result_max_total_bytes")
+
+// resultSaveError is a result that could not be saved, with its ref_error code.
+type resultSaveError struct {
+	code string
+	err  error
+}
+
+func (e *resultSaveError) Error() string { return e.code + ": " + e.err.Error() }
+func (e *resultSaveError) Unwrap() error { return e.err }
+
+// refErrorOf is the ref_error code of a failed save.
+func refErrorOf(err error) string {
+	var failure *resultSaveError
+	if errors.As(err, &failure) {
+		return failure.code
+	}
+	return refErrorWriteFailed
+}
+
 // saveResult writes text to the result file of handle id in the results folder dir and returns
-// its path. It returns "" when there is nothing to save or the file could not be written (the
-// failure is logged, and a partial file is removed), so a ref is never given for a file that
-// does not hold the text.
-func (h *AsyncHost) saveResult(dir, id, text string) string {
+// its path. When there is nothing to save it returns "", and when the file could not be saved
+// (the failure is logged, and a partial file is removed) "" and the ref_error code, so a ref is
+// never given for a file that does not hold the text.
+func (h *AsyncHost) saveResult(dir, id, text string) (path, refError string) {
 	if text == "" {
-		return ""
+		return "", ""
 	}
-	h.sweepResults(dir)
-	path := h.resultPath(dir, id)
-	err := os.MkdirAll(filepath.Dir(path), 0o700)
-	if err == nil {
-		if err = os.WriteFile(path, []byte(text), 0o600); err != nil {
-			_ = os.Remove(path)
-		}
-	}
+	path, _, err := h.saveResultFrom(dir, id, "", func(w io.Writer) (int64, error) {
+		n, err := io.WriteString(w, text)
+		return int64(n), err
+	})
 	if err != nil {
 		slog.Warn("async result file not saved", "handle", id, "error", err)
-		return ""
+		return "", refErrorOf(err)
 	}
-	return path
+	return path, ""
 }
 
 // saveFinal saves the whole answer of a profile message or sub-agent (profileFinalText) in the
 // results folder dir and sets result.Ref to the file; with Full it streams the answer
 // from its source instead, behind the worktree line, and sets result.Bytes to the file's size.
 // When the answer cannot be had whole (no file, or the fetch failed after it was started: the
-// failure is logged and the partial file removed) Ref stays empty, and result.Cut stays what it
-// was, true for an answer the source cut, so the delivered text is never presented as whole.
+// failure is logged and the partial file removed) Ref stays empty, result.RefError says why,
+// and result.Cut stays what it was, true for an answer the source cut, so the delivered text is
+// never presented as whole.
 func (h *AsyncHost) saveFinal(dir, id string, outcome ProfileMessageOutcome, result *asyncmgr.Result) {
 	if outcome.Full == nil {
-		result.Ref = h.saveResult(dir, id, profileFinalText(outcome))
+		result.Ref, result.RefError = h.saveResult(dir, id, profileFinalText(outcome))
 		return
 	}
 	prefix := ""
@@ -126,6 +153,7 @@ func (h *AsyncHost) saveFinal(dir, id string, outcome ProfileMessageOutcome, res
 	path, size, err := h.saveResultFrom(dir, id, prefix, outcome.Full.Fetch)
 	if err != nil {
 		slog.Warn("async full result not saved", "handle", id, "error", err)
+		result.RefError = refErrorOf(err)
 		return
 	}
 	result.Ref, result.Bytes = path, size
@@ -133,16 +161,20 @@ func (h *AsyncHost) saveFinal(dir, id string, outcome ProfileMessageOutcome, res
 
 // saveResultFrom writes prefix and then what fill writes to the result file of handle id in the
 // results folder dir. The file appears under its name only when fill succeeded, so a ref is never
-// given for a partial one. It returns the file's path and size.
+// given for a partial one. It returns the file's path and size. With result_max_total_bytes the
+// write stops as soon as the result would pass it (result_cap_exceeded), and before the file
+// appears the oldest result files of the async folder are evicted until it fits beside them
+// (commitResult). An error is a *resultSaveError with its ref_error code.
 func (h *AsyncHost) saveResultFrom(dir, id, prefix string, fill func(io.Writer) (int64, error)) (path string, size int64, err error) {
 	h.sweepResults(dir)
+	limit := h.Config().ResultMaxTotalBytes
 	path = h.resultPath(dir, id)
 	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", 0, err
+		return "", 0, &resultSaveError{refErrorWriteFailed, err}
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), id+".tmp-*")
 	if err != nil {
-		return "", 0, err
+		return "", 0, &resultSaveError{refErrorWriteFailed, err}
 	}
 	temp := file.Name()
 	defer func() {
@@ -152,24 +184,180 @@ func (h *AsyncHost) saveResultFrom(dir, id, prefix string, fill func(io.Writer) 
 	}()
 	if err = os.Chmod(temp, 0o600); err != nil {
 		_ = file.Close()
-		return "", 0, err
+		return "", 0, &resultSaveError{refErrorWriteFailed, err}
 	}
-	written, err := io.WriteString(file, prefix)
+	out := &resultWriter{file: file, limit: limit}
+	written, err := io.WriteString(out, prefix)
 	if err == nil {
 		var n int64
-		n, err = fill(file)
+		n, err = fill(out)
 		size = int64(written) + n
 	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(temp, path)
+	closeErr := file.Close()
+	switch {
+	case out.exceeded:
+		err = &resultSaveError{refErrorCapExceeded, errResultCapExceeded}
+	case out.err != nil:
+		err = &resultSaveError{refErrorWriteFailed, out.err}
+	case err != nil:
+		err = &resultSaveError{refErrorFetchFailed, err}
+	case closeErr != nil:
+		err = &resultSaveError{refErrorWriteFailed, closeErr}
+	default:
+		if err = h.commitResult(temp, path, size, limit); err != nil {
+			err = &resultSaveError{refErrorWriteFailed, err}
+		}
 	}
 	if err != nil {
 		return "", 0, err
 	}
 	return path, size, nil
+}
+
+// resultWriter writes a result file and refuses, before writing it, any write that would make the
+// file pass limit bytes (0 is no limit). It records a failure of the file itself, so a failed
+// fill can be told from a failed write.
+type resultWriter struct {
+	file           io.Writer
+	limit, written int64
+	exceeded       bool
+	err            error
+}
+
+func (w *resultWriter) Write(p []byte) (int, error) {
+	if w.limit > 0 && w.written+int64(len(p)) > w.limit {
+		w.exceeded = true
+		return 0, errResultCapExceeded
+	}
+	n, err := w.file.Write(p)
+	w.written += int64(n)
+	if err != nil {
+		w.err = err
+	}
+	return n, err
+}
+
+// commitResult gives the finished temp file its name path. With a limit it first evicts the
+// oldest result files of every results folder of the async folder (by modification time, then
+// path) until the new file of size bytes fits beside the rest within limit.
+func (h *AsyncHost) commitResult(temp, path string, size, limit int64) error {
+	h.resultMu.Lock()
+	defer h.resultMu.Unlock()
+	if limit > 0 {
+		h.evictResultsLocked(path, size, limit)
+	}
+	return os.Rename(temp, path)
+}
+
+// resultFile is a result file found by a scan of the async folder.
+type resultFile struct {
+	path     string
+	size     int64
+	modified time.Time
+}
+
+// evictResultsLocked removes the oldest result files (<async folder>/<results folder>/<id>.txt,
+// regular files only, path itself left out: it is being replaced) until incoming more bytes fit
+// within limit. The caller holds resultMu.
+func (h *AsyncHost) evictResultsLocked(path string, incoming, limit int64) {
+	folders, err := os.ReadDir(h.dir)
+	if err != nil {
+		return
+	}
+	var files []resultFile
+	total := incoming
+	for _, folder := range folders {
+		if !folder.IsDir() {
+			continue
+		}
+		dir := filepath.Join(h.dir, folder.Name())
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := filepath.Join(dir, entry.Name())
+			if !entry.Type().IsRegular() || filepath.Ext(name) != ".txt" || name == path {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			files = append(files, resultFile{path: name, size: info.Size(), modified: info.ModTime()})
+			total += info.Size()
+		}
+	}
+	if total <= limit {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if !files[i].modified.Equal(files[j].modified) {
+			return files[i].modified.Before(files[j].modified)
+		}
+		return files[i].path < files[j].path
+	})
+	for _, file := range files {
+		if total <= limit {
+			return
+		}
+		if err := os.Remove(file.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("async result file not evicted", "path", file.path, "error", err)
+			continue
+		}
+		total -= file.size
+	}
+}
+
+// removeResultFiles removes the result files of records the manager removed (SetOnRetire). A ref
+// is removed only when it is exactly <async folder>/<results folder>/<name>.txt, a regular file in
+// a real folder: anything else a record names is left alone.
+func (h *AsyncHost) removeResultFiles(refs []string) {
+	if h.dir == "" {
+		return
+	}
+	base, err := filepath.Abs(h.dir)
+	if err != nil {
+		return
+	}
+	h.resultMu.Lock()
+	defer h.resultMu.Unlock()
+	for _, ref := range refs {
+		path, ok := resultFileWithin(base, ref)
+		if !ok {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("async result file not removed", "path", path, "error", err)
+		}
+	}
+}
+
+// resultFileWithin is ref as a cleaned absolute path when it names a result file directly inside
+// a results folder of base: two path elements below base, a .txt name, the folder a directory
+// and the file a regular one (no symbolic link at either level).
+func resultFileWithin(base, ref string) (string, bool) {
+	if ref == "" {
+		return "", false
+	}
+	path, err := filepath.Abs(ref)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || !filepath.IsLocal(rel) || filepath.Ext(path) != ".txt" {
+		return "", false
+	}
+	if parts := strings.Split(rel, string(filepath.Separator)); len(parts) != 2 {
+		return "", false
+	}
+	if info, err := os.Lstat(filepath.Dir(path)); err != nil || !info.IsDir() {
+		return "", false
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	return path, true
 }
 
 // attachShell registers the driver of the spec's kind once.
@@ -218,7 +406,9 @@ func (h *AsyncHost) dropShellRun(id string) {
 func (h *AsyncHost) sweepShellResults(spec shellAsyncSpec) { h.sweepResults(spec.resultsDir) }
 
 // sweepResults removes result files older than the longest time the manager keeps a
-// handle, at most once per shellSweepEvery for each folder.
+// handle, at most once per shellSweepEvery for each folder. It is the sweep of the orphans: a
+// file a retained record still names stays, as the record's removal retires it
+// (removeResultFiles).
 func (h *AsyncHost) sweepResults(resultsDir string) {
 	cfg := h.Config()
 	days := max(cfg.RetentionDays, cfg.UnreadTTLDays)
@@ -235,6 +425,10 @@ func (h *AsyncHost) sweepResults(resultsDir string) {
 	}
 	h.shellSwept[resultsDir] = time.Now()
 	h.mu.Unlock()
+	// Taken before resultMu: the manager's lock is never taken under it.
+	active := h.manager.ActiveRefs()
+	h.resultMu.Lock()
+	defer h.resultMu.Unlock()
 	dir := filepath.Join(h.dir, resultsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -242,8 +436,12 @@ func (h *AsyncHost) sweepResults(resultsDir string) {
 	}
 	cutoff := time.Now().Add(-asyncmgr.DaysDuration(days))
 	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if _, kept := active[path]; kept {
+			continue
+		}
 		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, entry.Name()))
+			_ = os.Remove(path)
 		}
 	}
 }
@@ -324,12 +522,8 @@ func startShellAsync(ctx context.Context, host *AsyncHost, spec shellAsyncSpec, 
 		res := result.result
 		handle.result = res
 		stored, _ := tools.Render(res)
-		ref := host.shellResultPath(spec, id)
-		if err := os.MkdirAll(filepath.Dir(ref), 0o700); err != nil || os.WriteFile(ref, []byte(stored), 0o600) != nil {
-			ref = ""
-		}
 		outcome := shellAsyncResult(result, stored, handle.stopReason(), int(host.Config().SummaryMaxBytes))
-		outcome.Ref = ref
+		outcome.Ref, outcome.RefError = host.saveResult(spec.resultsDir, id, stored)
 		// The signal is queued before done closes, so a call released by done finds it, and
 		// the run leaves the map only once it is complete, so Close cannot miss it.
 		_, _ = host.Manager().Complete(id, outcome)

@@ -114,7 +114,7 @@ func (h *subagentAsyncHandle) abort(id string, cause error) {
 func (h *subagentAsyncHandle) end(run subagentRunView, transcript, answer string) {
 	result := subagentAsyncResult(run)
 	if full := subagentFinalText(run, answer); full != "" {
-		result.Ref = h.host.saveResult(string(asyncKindSubagent), run.id, full)
+		result.Ref, result.RefError = h.host.saveResult(string(asyncKindSubagent), run.id, full)
 		result.Bytes = int64(len(full))
 	}
 	result.RefTranscript = transcript

@@ -13,13 +13,17 @@ const maxNativeAsyncValue int64 = 10_000_000
 // (about 106,751 days) where a day count no longer fits a time.Duration.
 const maxNativeAsyncDays int64 = 100_000
 
+// maxNativeAsyncResultBytes bounds result_max_total_bytes (1 TiB): the cap is on files on disk,
+// far above the other byte keys, which bound what a response carries.
+const maxNativeAsyncResultBytes int64 = 1 << 40
+
 var nativeAsyncKeys = []string{
 	"max_handles", "max_handles_total", "default_wait_ms", "max_wait_ms", "min_wait_ms",
 	"wait_max_signals", "list_default_limit", "list_max_limit", "summary_max_bytes", "status_summary_max_bytes",
 	"response_max_bytes", "keep_finished", "retention_days", "unread_max", "unread_ttl_days", "stop_wait_ms", "sse_max_ids", "index_flush_ms",
 	"peer_check_ms",
 	"latest_bytes", "latest_lines", "latest_total_bytes", "latest_value_bytes", "latest_scan_max_bytes",
-	"waiting_conversation",
+	"result_max_total_bytes", "waiting_conversation",
 }
 
 var nativeAsyncWaitingConversationKeys = []string{"enabled", "min_wait_ms"}
@@ -74,7 +78,7 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 		"index_flush_ms": &config.IndexFlushMs, "peer_check_ms": &config.PeerCheckMs,
 		"latest_bytes": &config.LatestBytes, "latest_lines": &config.LatestLines,
 		"latest_total_bytes": &config.LatestTotalBytes, "latest_value_bytes": &config.LatestValueBytes,
-		"latest_scan_max_bytes": &config.LatestScanMaxBytes,
+		"latest_scan_max_bytes": &config.LatestScanMaxBytes, "result_max_total_bytes": &config.ResultMaxTotalBytes,
 	}
 	for _, key := range nativeAsyncKeys {
 		target := targets[key]
@@ -82,10 +86,13 @@ func normalizeNativeAsyncSettings(setting map[string]json.RawMessage, settingPat
 			continue
 		}
 		minimum := int64(1)
-		if key == "min_wait_ms" || key == "retention_days" || key == "unread_ttl_days" || key == "stop_wait_ms" || key == "sse_max_ids" || key == "index_flush_ms" || key == "peer_check_ms" {
+		if key == "min_wait_ms" || key == "retention_days" || key == "unread_ttl_days" || key == "stop_wait_ms" || key == "sse_max_ids" || key == "index_flush_ms" || key == "peer_check_ms" || key == "result_max_total_bytes" {
 			minimum = 0
 		}
 		maximum := maxNativeAsyncValue
+		if key == "result_max_total_bytes" {
+			maximum = maxNativeAsyncResultBytes
+		}
 		if strings.HasSuffix(key, "_days") {
 			maximum = maxNativeAsyncDays
 		}

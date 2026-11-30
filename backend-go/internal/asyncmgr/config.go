@@ -60,6 +60,10 @@ type Config struct {
 	LatestTotalBytes   int64 `json:"latest_total_bytes"`
 	LatestValueBytes   int64 `json:"latest_value_bytes"`
 	LatestScanMaxBytes int64 `json:"latest_scan_max_bytes"`
+	// ResultMaxTotalBytes bounds the result files (Ref) of every results folder of one async
+	// folder together: a new one evicts the oldest, and one larger than the cap is not saved
+	// (ref_error result_cap_exceeded). 0 turns the cap off.
+	ResultMaxTotalBytes int64 `json:"result_max_total_bytes,omitempty"`
 	// WaitingConversation configures whether interactive runs expose per-call Stop
 	// controls and manual conversation messages during long async waits.
 	WaitingConversation WaitingConversationConfig `json:"waiting_conversation"`
@@ -88,6 +92,7 @@ func DefaultConfig() Config {
 		KeepFinished: 200, RetentionDays: 14, UnreadMax: 100, UnreadTTLDays: 7,
 		StopWaitMs: 2_000, SSEMaxIDs: 10, IndexFlushMs: 150, PeerCheckMs: 5_000,
 		LatestBytes: 500, LatestLines: 3, LatestTotalBytes: 2000, LatestValueBytes: 80, LatestScanMaxBytes: 8 << 20,
+		ResultMaxTotalBytes: 128 << 20,
 		WaitingConversation: WaitingConversationConfig{Enabled: true, MinWaitMs: 30_000},
 	}
 }
@@ -117,6 +122,9 @@ func (c Config) Validate() error {
 	}
 	if c.RetentionDays < 0 || c.UnreadTTLDays < 0 || c.StopWaitMs < 0 || c.PeerCheckMs < 0 {
 		return fmt.Errorf("retention_days, unread_ttl_days, stop_wait_ms and peer_check_ms must not be negative")
+	}
+	if c.ResultMaxTotalBytes < 0 {
+		return fmt.Errorf("result_max_total_bytes must not be negative")
 	}
 	if c.IndexFlushMs < 0 || c.IndexFlushMs > MaxIndexFlushMs {
 		return fmt.Errorf("index_flush_ms must be between 0 and %d", MaxIndexFlushMs)

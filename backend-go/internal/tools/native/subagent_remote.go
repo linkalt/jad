@@ -280,7 +280,8 @@ func (s *subagentTool) startRemoteTarget(ctx context.Context, callID string, tar
 	if err != nil {
 		if handled {
 			s.async.abandonProfileMessage(id)
-			_, _ = s.async.Manager().Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: boundedReason(err.Error())})
+			// No remote run was started, so the reference names the remote profile only.
+			_, _ = s.async.Manager().Complete(id, asyncmgr.Result{State: asyncmgr.StateFailed, Reason: boundedReason(err.Error()), RefTranscript: remoteTranscriptRef(target, "")})
 			s.async.Manager().MarkRead(owner, id)
 		}
 		if ctx.Err() != nil {
@@ -334,6 +335,7 @@ func (s *subagentTool) startRemoteTarget(ctx context.Context, callID string, tar
 		outcome := run.Outcome()
 		s.async.dropProfileMessageRun(id)
 		result := s.remoteAsyncResult(target, outcome)
+		result.RefTranscript = remoteTranscriptRef(target, run.id)
 		// The remote's whole answer is read from its result route when its view cut it.
 		s.async.saveFinal(string(asyncKindRemoteSubagent), id, outcome, &result)
 		_, _ = s.async.Manager().Complete(id, result)

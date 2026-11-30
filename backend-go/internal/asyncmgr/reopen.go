@@ -71,6 +71,7 @@ func (m *Manager) ReopenRecoveredQueued(id, owner string, kind Kind) error {
 	m.mutateLocked(r, func(r *row) {
 		r.state, r.ok, r.changed, r.unread, r.after, r.progress = StateQueued, false, now, false, endKeep, nil
 	})
+	r.ref = ""
 	r.rec = &reopened
 	m.notifyLocked()
 	m.mu.Unlock()

@@ -33,6 +33,9 @@ type indexRow struct {
 	Changed  time.Time `json:"changed"`
 	Unread   bool      `json:"unread,omitempty"`
 	Overflow bool      `json:"overflow,omitempty"`
+	// Ref is the record's result file, so a read handle's file can be retired with its record
+	// and kept from the orphan sweep without its record being read; absent in an older index.
+	Ref string `json:"ref,omitempty"`
 }
 
 type indexFileBody struct {
@@ -160,7 +163,7 @@ func (m *Manager) removeRecordIOLocked(id string) {
 
 func rowIndex(r *row) indexRow {
 	return indexRow{ID: r.id, Owner: r.owner, Kind: r.kind, State: r.state, OK: r.ok, Label: r.label, Tags: slices.Clone(r.tags),
-		Started: r.started, Changed: r.changed, Unread: r.unread, Overflow: r.overflow}
+		Started: r.started, Changed: r.changed, Unread: r.unread, Overflow: r.overflow, Ref: r.ref}
 }
 
 // writeIndex schedules a rewrite of index.json: after index_flush_ms (one write for a

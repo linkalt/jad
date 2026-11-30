@@ -44,6 +44,9 @@ type row struct {
 	finishing        bool
 	after            endAction
 	rec              *Record
+	// ref is the record's Ref (its result file), kept while the row lives so the removal of
+	// the record can retire the file (SetOnRetire) and ActiveRefs can name it.
+	ref string
 	// progress is the driver side cursor of what a "latest" view already showed; it lives
 	// only while the handle is live.
 	progress any
@@ -143,6 +146,11 @@ type Manager struct {
 	// lineageEnd, when set, is called outside every lock once a handle that carries a lineage
 	// is no longer live (SetLineageEnd).
 	lineageEnd atomic.Pointer[func()]
+	// retireMu guards onRetire and retirePending (SetOnRetire); it is never held with mu or
+	// ioMu, nor while onRetire runs.
+	retireMu      sync.Mutex
+	onRetire      func(refs []string)
+	retirePending []string
 }
 
 // Open creates or recovers the manager in opts.Dir. Handles recorded as running by an
@@ -454,6 +462,7 @@ func (m *Manager) Complete(id string, res Result) (bool, error) {
 	rec.Code, _ = cutUTF8(res.Code, codeMaxBytes)
 	rec.Reason, _ = cutUTF8(res.Reason, reasonMaxBytes)
 	rec.Ref, _ = cutUTF8(res.Ref, refMaxBytes)
+	rec.RefError, _ = cutUTF8(res.RefError, refMaxBytes)
 	rec.RefTranscript, _ = cutUTF8(res.RefTranscript, refMaxBytes)
 	rec.Summary, rec.Cut = cutUTF8(res.Summary, int(m.cfg.SummaryMaxBytes))
 	rec.SrcCut = res.Cut
@@ -495,10 +504,13 @@ func (m *Manager) Complete(id string, res Result) (bool, error) {
 		r.progress = nil
 	})
 	r.rec = &rec
+	r.ref = rec.Ref
 	if after != endKeep {
 		r.rec = nil
 	}
 	if after == endRemove {
+		// The record is removed below, outside mu.
+		work.retire(rec.Ref)
 		m.forgetLocked(r)
 	}
 	work.merge(m.enforceUnreadLocked(r.owner))
@@ -514,8 +526,9 @@ func (m *Manager) Complete(id string, res Result) (bool, error) {
 			m.opts.Logger.Warn("async record not updated", "handle", id, "error", err)
 		}
 	}
-	m.applyWorkIOLocked(work)
+	retired := m.applyWorkIOLocked(work)
 	m.ioMu.Unlock()
+	m.retire(retired)
 
 	m.writeIndex()
 	m.mu.Lock()
@@ -599,8 +612,8 @@ func (m *Manager) ResetOwner(owner, reason string) int {
 }
 
 // DeleteOwnersWithPrefix is the delete of a session (every profile): live handles are asked
-// to stop and are removed when they end, and the finished ones are removed now. Only the
-// manager's records go; a driver's own result files follow its own retention. It does not wait.
+// to stop and are removed when they end, and the finished ones are removed now. The result
+// files their records name are retired with them (SetOnRetire). It does not wait.
 func (m *Manager) DeleteOwnersWithPrefix(prefix, reason string) int {
 	match := func(r *row) bool { return strings.HasPrefix(r.owner, prefix) }
 	n := m.cancel(match, reason, endRemove)
@@ -631,7 +644,7 @@ func (m *Manager) removeFinished(match func(*row) bool) {
 		var work pruneWork
 		for _, r := range sortedRows(m.rows) {
 			if r.state.Terminal() && !r.finishing && match(r) {
-				work.removes = append(work.removes, r.id)
+				work.remove(r)
 				m.forgetLocked(r)
 			}
 		}

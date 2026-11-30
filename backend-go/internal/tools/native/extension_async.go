@@ -213,7 +213,7 @@ func (h *AsyncHost) runExtension(ctx context.Context, spec extension.AsyncSpec, 
 	run.result = outcome.Result
 	stored, _ := tools.Render(outcome.Result)
 	result := extensionAsyncResult(outcome, stored, run.stopReason())
-	if result.Ref = h.saveResult(spec.ResultsDir, run.id, stored); result.Ref != "" {
+	if result.Ref, result.RefError = h.saveResult(spec.ResultsDir, run.id, stored); result.Ref != "" {
 		result.Bytes = int64(len(stored))
 	}
 	_, _ = h.manager.Complete(run.id, result)

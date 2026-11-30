@@ -28,8 +28,11 @@ type AsyncHost struct {
 	shellDrivers map[asyncmgr.Kind]bool
 	// shellRuns holds every run whose goroutine has not completed yet; Close waits for
 	// those it stopped, so a finisher cannot outlive the host.
-	shellRuns    map[string]*shellRun
-	shellSwept   map[string]time.Time
+	shellRuns  map[string]*shellRun
+	shellSwept map[string]time.Time
+	// resultMu orders the writes, evictions and removals of result files (commitResult,
+	// removeResultFiles, sweepResults). It is never held with mu or with the manager's locks.
+	resultMu     sync.Mutex
 	subagents    []*SubagentManager
 	subagentSeen bool
 
@@ -82,7 +85,10 @@ func NewAsyncHost(dir string, cfg asyncmgr.Config, logger *slog.Logger) (*AsyncH
 	if err != nil {
 		return nil, err
 	}
-	return &AsyncHost{manager: manager, dir: dir}, nil
+	host := &AsyncHost{manager: manager, dir: dir}
+	// A record removed by the manager takes its result file with it.
+	manager.SetOnRetire(host.removeResultFiles)
+	return host, nil
 }
 
 // Manager is the async manager of the host.

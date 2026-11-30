@@ -103,8 +103,12 @@ type Entry struct {
 	Cut bool `json:"cut,omitempty"`
 	// Bytes is the size of the full result a driver saved in the file Ref names; the summary
 	// may be shorter. RefTranscript is the transcript of the work, for a kind that has one.
-	Bytes         int64  `json:"bytes,omitempty"`
-	Ref           string `json:"ref,omitempty"`
+	Bytes int64  `json:"bytes,omitempty"`
+	Ref   string `json:"ref,omitempty"`
+	// RefError says why there is no result file behind Ref: a driver could not save it
+	// (result_fetch_failed, result_write_failed, result_cap_exceeded; Ref is then empty), or
+	// the async tool found the file gone (result_file_missing).
+	RefError      string `json:"ref_error,omitempty"`
 	RefTranscript string `json:"ref_transcript,omitempty"`
 	// ResumedFrom and ConfigNote are set for a remote run that resumed another, and only then.
 	ResumedFrom string `json:"resumed_from,omitempty"`
@@ -152,6 +156,8 @@ type Record struct {
 	SrcCut bool   `json:"src_cut,omitempty"`
 	Bytes  int64  `json:"bytes,omitempty"`
 	Ref    string `json:"ref,omitempty"`
+	// RefError is why the result file was not saved; see Entry.
+	RefError string `json:"ref_error,omitempty"`
 	// RefTranscript is the transcript of the work; see Entry.
 	RefTranscript string `json:"ref_transcript,omitempty"`
 	// ResumedFrom and ConfigNote are kept from the result for the entry; see Entry.
@@ -230,6 +236,8 @@ type Result struct {
 	// Bytes is the size of the full result saved in the file Ref names (0 when none).
 	Bytes int64
 	Ref   string
+	// RefError is the code of why the full result could not be saved (Ref is then empty).
+	RefError string
 	// RefTranscript is the transcript of the work (a path), for a kind that has one.
 	RefTranscript string
 	// Detail is the full result text kept in the record, cut to status_summary_max_bytes.

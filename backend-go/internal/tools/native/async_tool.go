@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -298,7 +299,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		}
 		sections := make([]string, 0, len(result.Signals)+len(blocks))
 		for _, sig := range result.Signals {
-			sections = append(sections, formatAsyncEntryBlock(sig))
+			sections = append(sections, formatAsyncEntryBlock(withRefState(sig)))
 		}
 		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
 		meta := tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, Summary: summary}
@@ -416,7 +417,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 	if action == asyncActionStatus {
 		blocks := host.latestBlocksIn(owner, []string{id}, omitPath)
 		sections := make([]string, 0, 1+len(blocks))
-		sections = append(sections, formatAsyncEntryBlock(entry))
+		sections = append(sections, formatAsyncEntryBlock(withRefState(entry)))
 		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
 		return tools.Result{
 			Body: strings.Join(sections, "\n\n"),
@@ -427,6 +428,18 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		Head: []tools.Information{{Key: "state", Value: string(entry.State)}},
 		Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK, State: string(entry.State), Summary: summary, Ref: entry.ID},
 	}, nil
+}
+
+// withRefState is e with ref_error result_file_missing when the result file its ref names is
+// gone (removed, or evicted by result_max_total_bytes); the handle's state and text are kept.
+func withRefState(e asyncmgr.Entry) asyncmgr.Entry {
+	if e.Ref == "" || e.RefError != "" {
+		return e
+	}
+	if _, err := os.Stat(e.Ref); errors.Is(err, os.ErrNotExist) {
+		e.RefError = refErrorFileMissing
+	}
+	return e
 }
 
 func formatAsyncEntryBlock(e asyncmgr.Entry) string {
@@ -461,6 +474,9 @@ func formatAsyncEntryBlock(e asyncmgr.Entry) string {
 		header += " [cut]"
 	}
 	lines := []string{header}
+	if e.RefError != "" {
+		lines = append(lines, "ref_error: "+e.RefError)
+	}
 	if e.ResumedFrom != "" {
 		lines = append(lines, "resumed_from: "+e.ResumedFrom)
 	}
@@ -626,7 +642,7 @@ func asyncStatusMany(host *AsyncHost, manager *asyncmgr.Manager, callID, owner s
 	for _, id := range ids {
 		entry, err := manager.Status(owner, id)
 		if err == nil {
-			sections = append(sections, formatAsyncEntryBlock(entry))
+			sections = append(sections, formatAsyncEntryBlock(withRefState(entry)))
 			okIDs = append(okIDs, id)
 			continue
 		}

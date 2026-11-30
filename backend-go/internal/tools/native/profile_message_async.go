@@ -410,8 +410,12 @@ func transcriptFile(plan ProfileMessagePlan) string {
 
 // transcriptRef is the target's messages.jsonl, the ref_transcript of the handle: where the
 // full work of a message is, or its label when the target is in another workspace. A remote
-// message has none here.
+// message's is the remote profile, remote:<binding>/<session>/<profile>, whose transcript is on
+// that server.
 func transcriptRef(plan ProfileMessagePlan) string {
+	if remote, ok := plan.(*remotePlan); ok {
+		return remoteTranscriptRef(remote.target, "")
+	}
 	target, _, _ := shownTranscripts(plan)
 	return target
 }
