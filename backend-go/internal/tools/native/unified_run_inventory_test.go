@@ -60,7 +60,8 @@ var subagentStartInventory = []runInventoryField{
 	{"lineage", "registry"}, // R5c: run lineage across both kinds (run_lineage.go)
 	{"changes", "registry"},
 	{"worktree", "starter"},
-	{"runMCP", "starter"}, // isolation P6, added after the design was written
+	{"runMCP", "starter"},      // isolation P6, added after the design was written
+	{"mcpConfined", "starter"}, // SEC-15 (T-104): the run's own MCP servers, with runMCP
 	{"changedMax", "registry"},
 	{"keep", "registry"},
 	{"resultMax", "registry"},

@@ -15,7 +15,8 @@ import (
 	"jad/backend-go/internal/worktree"
 )
 
-// RunMCPRequest asks a RunMCPLoader for the stdio MCP servers of one isolated run.
+// RunMCPRequest asks a RunMCPLoader for the stdio MCP servers of one run that has servers of its
+// own: an isolated run, or a confined run in the session's folder (startSubagentMCP).
 type RunMCPRequest struct {
 	// Key names the server set: empty for the session's own servers, else ToolsetMCPKey of the
 	// agent whose toolset they belong to.
@@ -52,9 +53,10 @@ type RunMCPServers struct {
 	Close   func()
 }
 
-// RunMCPLoader starts the stdio MCP servers of an isolated run, in the run's own workspace and
-// in the sandbox the session's servers start in. The run keeps what it returns until the run
-// ends; a failure fails the run, which never falls back to the session's servers.
+// RunMCPLoader starts the stdio MCP servers of a run that has servers of its own (RunMCPRequest),
+// in the run's workspace and in the sandbox of the run's environment (the app's
+// runServerSandbox). The run keeps what it returns until the run ends; a failure fails the run,
+// which never falls back to the session's servers.
 type RunMCPLoader func(context.Context, RunMCPRequest) (RunMCPServers, error)
 
 // errRunMCPEnded is the failure of a call to a server of a run that is over.
@@ -67,7 +69,8 @@ var errRunMCPEnded = errors.New("the run has ended, and so have its MCP servers"
 // it, and an agent with the same workspace and sandbox shares it. A child whose sandbox is
 // narrower, or otherwise not the same, gets a set of its own, started under its policy; it never
 // calls the servers of a wider one. All stop together when the run's worktree is finished.
-// Nothing is shared with another run.
+// Nothing is shared with another run. A confined run in the session's folder has one of its own
+// too (startSubagentMCP), which stops when that run ends.
 type runMCP struct {
 	workspace string
 	origin    string
@@ -251,6 +254,53 @@ func startRunMCP(ctx context.Context, execution tools.ExecutionContext, key stri
 		return nil
 	}
 	return run.mcp.ensure(ctx, key, execution, load)
+}
+
+// startSubagentMCP starts what a sub-agent run with MCP tools needs before its child runs. A run
+// in an isolated run's worktree uses that run's servers (startRunMCP). A run in the session's
+// folder uses the shared servers, unless it is confined: then the servers of plan's set start
+// for it alone, in its folder and under its own environment (the app loader's runServerSandbox),
+// and execution, the run's copy, routes its calls to them. The servers it returns stop when
+// the run ends them (runMCP.end); a failure leaves nothing running.
+func startSubagentMCP(ctx context.Context, execution *tools.ExecutionContext, plan *subagentRunMCP, confined bool) (*runMCP, error) {
+	if _, isolated := isolatedRunOf(execution.WorkspaceRoot); isolated || !confined {
+		return nil, startRunMCP(ctx, *execution, plan.key, plan.load)
+	}
+	own := newRunMCP(execution.WorkspaceRoot, execution.WorkspaceRoot)
+	if err := own.ensure(ctx, plan.key, *execution, plan.load); err != nil {
+		own.end()
+		return nil, err
+	}
+	execution.MCPRoute = own.route
+	return own, nil
+}
+
+// mcpSandboxChanged says whether chosen, the environment a sandbox choice gives a child of agent
+// (childEnvironment of the chosen agent), binds its stdio MCP servers otherwise than the agent's
+// own environment for the same call would: the shared servers the agent's tools were listed
+// from start in that one, so a choice that changes it needs servers of the run's own. A choice
+// that adds mcp to sandbox.tools or narrows a sandbox that lists it changes it; one that narrows
+// only the other tools does not. An agent whose own environment cannot start here counts as
+// changed, and so does a sandbox that cannot be read.
+func mcpSandboxChanged(execution tools.ExecutionContext, agent sessionfs.NativeSubagentAgent, chosen *tools.Environment) bool {
+	own, err := childEnvironment(execution, agent)
+	if err != nil {
+		return true
+	}
+	before, readable := mcpSandboxKey(own)
+	after, readableAfter := mcpSandboxKey(chosen)
+	return !readable || !readableAfter || before != after
+}
+
+// mcpSandboxKey names the sandbox a stdio MCP server starts in for an agent in environment, as
+// runMCPSetID names a sandbox: empty for none; false when it cannot be read.
+func mcpSandboxKey(environment *tools.Environment) (string, bool) {
+	sandbox := MCPSandbox(nil, environment)
+	if sandbox == nil {
+		return "", true
+	}
+	encoded, err := json.Marshal(sandbox)
+	return string(encoded), err == nil
 }
 
 // StartMCP starts the session's own stdio MCP servers for the delegated run, inside its

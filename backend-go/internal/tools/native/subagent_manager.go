@@ -439,6 +439,9 @@ type subagentRun struct {
 	// worktree once it has one; see subagentWorktree.
 	isolated bool
 	worktree *subagentWorktree
+	// mcpConfined is set for a run that may not call its stdio MCP tools on the session's or a
+	// toolset's shared servers (subagentStart.mcpConfined, its own or its parent's). Immutable.
+	mcpConfined bool
 	// async reports the run to the async manager as a handle; nil for a run that is not one
 	// (a writer, or a session without the async tool).
 	async *subagentAsyncHandle
@@ -667,9 +670,15 @@ type subagentStart struct {
 	changes bool
 	// worktree, when set, runs the child in a git worktree of its own.
 	worktree *subagentWorktreeStart
-	// runMCP, when set, starts the child's stdio MCP servers in the worktree it works in
-	// (startRunMCP); nil for an agent without MCP tools, or a session without the loader.
+	// runMCP, when set, starts the child's stdio MCP servers in the worktree it works in, or,
+	// for a run in the session's folder that is mcpConfined, servers of the run's own
+	// (startSubagentMCP); nil for an agent without MCP tools, or a session without the loader.
 	runMCP *subagentRunMCP
+	// mcpConfined is set when the call's sandbox choice gave the child another MCP sandbox than
+	// the agent's own run has (mcpSandboxChanged); start also sets it for a run nested in one that
+	// has it, whose sandbox is narrowed from that run's. Such a run never calls the shared servers,
+	// which start in the sandbox of the agent's settings.
+	mcpConfined bool
 	// changedMax is how many changed files the run lists (see recordChange); keep and resultMax
 	// are the starting session's settings.
 	changedMax int
@@ -843,6 +852,8 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 	parentContext := m.ctx
 	if parent := m.runs[spec.parentID]; nested && parent != nil {
 		parentContext = parent.ctx
+		// Its environment is narrowed from the parent's, so it is confined as the parent is.
+		spec.mcpConfined = spec.mcpConfined || parent.mcpConfined
 	}
 	ctx, cancel := context.WithCancel(parentContext)
 	// The child's calls run under the run's lineage: the caller's and the run's own key, which
@@ -890,6 +901,7 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 		timeoutMS:     spec.request.Agent.TimeoutMS,
 		changes:       spec.changes,
 		isolated:      spec.worktree != nil,
+		mcpConfined:   spec.mcpConfined,
 		resultMax:     spec.resultMax,
 		external:      spec.external,
 		note:          spec.note,
@@ -978,11 +990,17 @@ func (m *SubagentManager) execute(ctx context.Context, run *subagentRun, spec su
 			return
 		}
 	}
+	// The servers of the run's own (a confined run in the session's folder) stop with it; the end
+	// below stops them before the run is reported ended, this one on a panic.
+	var ownMCP *runMCP
+	defer func() { ownMCP.end() }()
 	if spec.runMCP != nil {
 		// A run in a worktree (its own, or the one of the run it is nested in) calls its MCP
-		// tools on servers started there. A server that does not start ends the run: it never
-		// falls back to the session's, which work in the session's folder.
-		if err := startRunMCP(childContext, spec.request.Execution, spec.runMCP.key, spec.runMCP.load); err != nil {
+		// tools on servers started there, and a confined run in the session's folder on servers of
+		// its own. A server that does not start ends the run: it never falls back to the shared
+		// ones, which work in the session's folder and in the sandbox of the agent's settings.
+		var err error
+		if ownMCP, err = startSubagentMCP(childContext, &spec.request.Execution, spec.runMCP, run.mcpConfined); err != nil {
 			state, reason := subagentRunFailed, boundedReason("the run's MCP servers could not be started: "+err.Error())
 			switch {
 			case ctx.Err() != nil:
@@ -1009,6 +1027,7 @@ func (m *SubagentManager) execute(ctx context.Context, run *subagentRun, spec su
 		stoppedHandles = spec.asyncHost.Manager().DeleteOwnersWithPrefix(run.id, "subagent_run_ended")
 	}
 	run.setProcessesStopped(stoppedHandles)
+	ownMCP.end()
 	state, reason := subagentRunDone, ""
 	switch {
 	case err == nil:

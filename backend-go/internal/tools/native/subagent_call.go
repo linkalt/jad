@@ -134,7 +134,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 		return res, nil
 	}
 	// Taken before a sandbox choice changes the agent: the key names the servers the agent's
-	// tools were listed from.
+	// tools were listed from, which the loader narrows by the run's environment.
 	runMCP := s.runMCPFor(agent)
 	if agent.config, problem = withCallModel(agent.config, arguments, s.settings.ProfileModels); problem != "" {
 		return modelUnavailable(callID, problem, s.settings.ProfileModels), nil
@@ -144,6 +144,8 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 		// A resume that names no sandbox runs in the one its source ran in (D22).
 		sandboxName = from.sandbox
 	}
+	// The agent as its settings have it, whose environment the shared MCP servers start for.
+	unchosen := agent.config
 	agent, sandboxRefused := s.chooseSandbox(agent, sandboxName)
 	if sandboxRefused == nil && from.from != "" && sandboxName != "" && agent.config.Isolated() != from.isolated {
 		sandboxRefused = &sandboxProblem{message: fmt.Sprintf("Sandbox %s changes whether the run works in a git worktree of its own, unlike run %s it resumes", sandboxName, from.from), widens: "isolation.mode"}
@@ -217,6 +219,9 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 		return res, nil
 	}
 	childExecution.Environment = environment
+	// A choice that binds the child's stdio MCP servers otherwise than the agent's settings do gives
+	// the run servers of its own (startSubagentMCP); without one it uses the shared servers.
+	mcpConfined := sandboxName != "" && mcpSandboxChanged(execution, unchosen, environment)
 	// A writer becomes a handle only when it is allowed to (background_writers) and its
 	// session has a place left; otherwise it runs to its end inside this call, where the
 	// checkpoint belongs.
@@ -270,6 +275,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 		changes:        changes,
 		worktree:       s.worktreeStart(agent.config, from),
 		runMCP:         runMCP,
+		mcpConfined:    mcpConfined,
 		note:           note,
 		configNote:     configNoteFor(from, config),
 		writerReserved: background,
