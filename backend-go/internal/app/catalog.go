@@ -178,7 +178,8 @@ func (r *Resolver) ListSessions(ctx context.Context, ifNoneMatch string, runStat
 	listed := make(map[string]struct{})
 	// The sessions of one list share their catalogs: each directory is scanned once.
 	scans := sessionfs.NewCatalogScans()
-	for _, root := range r.roots {
+	roots := r.liveRoots()
+	for _, root := range roots {
 		if err := ctx.Err(); err != nil {
 			return httpapi.CatalogResponse{}, err
 		}
@@ -198,7 +199,7 @@ func (r *Resolver) ListSessions(ctx context.Context, ifNoneMatch string, runStat
 			if !ok {
 				continue
 			}
-			location, err := sessionfs.Resolve(r.roots, root.ID+":"+id)
+			location, err := sessionfs.Resolve(roots, root.ID+":"+id)
 			if err != nil {
 				var resolveErr *sessionfs.ResolveError
 				if errors.As(err, &resolveErr) {
@@ -383,7 +384,7 @@ func (r *Resolver) ReadSessionSnapshot(ctx context.Context, reference, profile s
 	if err := ctx.Err(); err != nil {
 		return httpapi.CatalogResponse{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.CatalogResponse{}, mapSessionError(err)
 	}

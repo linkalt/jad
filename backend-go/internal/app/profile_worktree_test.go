@@ -406,7 +406,7 @@ func TestResolveFinishesALostDelegatedWorktree(t *testing.T) {
 // is worktree runs it in a worktree too, and the run's result carries the worktree lines.
 func TestRemoteMessageToAnIsolatedProfileWorksInAWorktree(t *testing.T) {
 	f := isolatedTargetFixture(t, `{"mode":"worktree"}`)
-	openToRemotes(t, f.service.resolver.roots)
+	openToRemotes(t, f.service.resolver.currentRoots())
 	backend := remoteBackend{resolver: f.service.resolver, runTimeout: time.Minute, runs: &remoteRunIndex{}}
 	run, err := backend.SendMessage(context.Background(), remoteapi.MessageRequest{Session: "demo", Profile: "review/reviewer", Message: "write it", Caller: "remote:peer"})
 	if err != nil {

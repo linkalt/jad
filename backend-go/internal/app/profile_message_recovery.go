@@ -40,7 +40,7 @@ func (s *queuedRecoveryScan) caller(r *Resolver, record persistedQueuedProfileMe
 		return config
 	}
 	var config *sessionfs.SessionConfig
-	if location, err := sessionfs.Resolve(r.roots, record.CallerRef); err == nil {
+	if location, err := sessionfs.Resolve(r.liveRoots(), record.CallerRef); err == nil {
 		if loaded, err := sessionfs.LoadSessionSettings(location, record.Caller, ""); err == nil {
 			config = &loaded
 		}

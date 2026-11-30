@@ -8,7 +8,8 @@ import (
 
 // The content libraries of the workspace layout (design Q3, decider fix B): global.json's
 // libraries, from G, are shared by every workspace; workspace.json's, from W/.jad, are seen
-// only in that workspace. Both are read once at start; no setting.json is read.
+// only in that workspace. Both are read when the roots load (at start and at each reload of the
+// layout); no setting.json is read.
 
 // LibraryFolders are the folders of one scope by kind (libraries.prompt_dirs, template_dirs,
 // skill_dirs, command_dirs), absolute. A nil list is not set, so the built-in default applies
@@ -79,25 +80,26 @@ func librariesObject(setting map[string]json.RawMessage, where string) (map[stri
 
 // workspaceLibraries reads workspace.json's libraries: the folder keys and
 // tool_definition_paths (4c), each resolved from W/.jad. The tool definition paths are the
-// workspace's own list, read after the global one.
-func workspaceLibraries(setting map[string]json.RawMessage, where, jad string) (LibraryFolders, []string, error) {
+// workspace's own list, read after the global one; watch are the folders their globs depend on
+// (parseLibraryDefinitionPaths).
+func workspaceLibraries(setting map[string]json.RawMessage, where, jad string) (folders LibraryFolders, paths, watch []string, err error) {
 	libraries, err := librariesObject(setting, where)
 	if err != nil || libraries == nil {
-		return LibraryFolders{}, nil, err
+		return LibraryFolders{}, nil, nil, err
 	}
-	folders, err := parseLibraryFolders(libraries, where, jad, "tool_definition_paths")
+	folders, err = parseLibraryFolders(libraries, where, jad, "tool_definition_paths")
 	if err != nil {
-		return LibraryFolders{}, nil, err
+		return LibraryFolders{}, nil, nil, err
 	}
 	raw, exists := libraries["tool_definition_paths"]
 	if !exists {
-		return folders, nil, nil
+		return folders, nil, nil, nil
 	}
-	paths, err := parseLibraryDefinitionPaths(raw, where, jad)
+	paths, watch, err = parseLibraryDefinitionPaths(raw, where, jad)
 	if err != nil {
-		return LibraryFolders{}, nil, err
+		return LibraryFolders{}, nil, nil, err
 	}
-	return folders, paths, nil
+	return folders, paths, watch, nil
 }
 
 // checkToolDefinitionPaths refuses a tool definition file, from global.json or workspace.json,

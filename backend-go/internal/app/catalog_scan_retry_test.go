@@ -24,7 +24,7 @@ func installScanSnapshotRead(t *testing.T, read func(store *transcript.TurnStore
 func scanRetryFixture(t *testing.T) (*sharedSession, sessionfs.SessionConfig) {
 	t.Helper()
 	resolver := newProfileTurnsBenchmarkResolver(t, 1, 50)
-	location, err := sessionfs.Resolve(resolver.roots, "demo")
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "demo")
 	if err != nil {
 		t.Fatal(err)
 	}

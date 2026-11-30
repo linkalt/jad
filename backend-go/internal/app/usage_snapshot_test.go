@@ -14,7 +14,7 @@ import (
 // lock, so this checks the identity path end to end without double-counting.
 func TestProfileInfoIsStableAcrossAnInodeReplacementWithTheSameBytes(t *testing.T) {
 	resolver := newProfileTurnsBenchmarkResolver(t, 1, 50)
-	location, err := sessionfs.Resolve(resolver.roots, "demo")
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "demo")
 	if err != nil {
 		t.Fatal(err)
 	}

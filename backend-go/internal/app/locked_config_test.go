@@ -183,7 +183,7 @@ func TestResolveLoadsAgainWhenAFileReadByTheLockedConfigChanged(t *testing.T) {
 			if resolver.lockedConfigs.len() != 1 {
 				t.Fatalf("LockSession parked %d configs, want 1", resolver.lockedConfigs.len())
 			}
-			location, err := sessionfs.Resolve(resolver.roots, "session-1")
+			location, err := sessionfs.Resolve(resolver.currentRoots(), "session-1")
 			if err != nil {
 				t.Fatal(err)
 			}

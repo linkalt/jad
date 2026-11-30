@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "global.schema.json",
   "title": "Jad global.json (workspace layout)",
-  "description": "The global setting of the workspace layout (docs/design_workspace_layout.md), G/global.json, where G is $HOME/.jad unless JAD_GLOBAL_DIR names another folder. It is read only when the server starts in a directory that has .jad/workspace.json and no root setting is named; a start without workspace.json never reads it and uses setting.json as before. Read once at start. Relative paths are relative to G. An unknown key is refused.",
+  "description": "The global setting of the workspace layout (docs/design_workspace_layout.md), G/global.json, where G is $HOME/.jad unless JAD_GLOBAL_DIR names another folder. It is read only when the server starts in a directory that has .jad/workspace.json and no root setting is named; a start without workspace.json never reads it and uses setting.json as before. Read at start and again when it changes (a running server checks it at most every 250 ms): the workspaces, profile_message rules and libraries then take effect without a restart, while the server settings and the start workspace stay as the server started; a file that does not load keeps the last loaded one. Relative paths are relative to G. An unknown key is refused.",
   "type": "object",
   "properties": {
     "schema_version": {
@@ -83,7 +83,7 @@
     },
     "libraries": {
       "type": "object",
-      "description": "The global content library, shared by every workspace: folders relative to this file's folder (G), read once at start. A kind not set uses the built-in default folder under G (.agent/prompts, .agent/templates, .agent/skills, .agent/commands). A skill or command name also found in a workspace's own library is left out and naming it is an error (docs/design_workspace_layout.md Q3).",
+      "description": "The global content library, shared by every workspace: folders relative to this file's folder (G), read at start and again when this file changes (a glob of tool_definition_paths also when a file it can match is added or removed). A kind not set uses the built-in default folder under G (.agent/prompts, .agent/templates, .agent/skills, .agent/commands). A skill or command name also found in a workspace's own library is left out and naming it is an error (docs/design_workspace_layout.md Q3).",
       "properties": {
         "prompt_dirs": {
           "$ref": "root-setting.schema.json#/properties/libraries/properties/prompt_dirs"

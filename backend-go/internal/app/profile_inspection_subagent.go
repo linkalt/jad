@@ -158,7 +158,7 @@ func (m profileMessenger) subagentSelfTarget(from sessionfs.Location, caller ses
 	location := from
 	if execution.Run != nil && execution.Run.SessionRef != "" {
 		var err error
-		if location, err = sessionfs.ResolveFrom(m.resolver.roots, execution.Run.SessionRef, execution.Run.SessionRef); err != nil {
+		if location, err = sessionfs.ResolveFrom(m.resolver.liveRoots(), execution.Run.SessionRef, execution.Run.SessionRef); err != nil {
 			return profileInfoTarget{}, mapSessionError(err)
 		}
 	}

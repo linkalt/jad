@@ -68,7 +68,7 @@ func (p tokenProfiles) Candidates(ctx context.Context, ownerKey, session string)
 func (p tokenProfiles) sessionNames(reference string) []string {
 	names := []string{reference}
 	if _, bare, qualified := strings.Cut(reference, ":"); qualified {
-		if location, err := sessionfs.Resolve(p.inner.resolver.roots, bare); err == nil && location.Reference == reference {
+		if location, err := sessionfs.Resolve(p.inner.resolver.liveRoots(), bare); err == nil && location.Reference == reference {
 			names = append(names, bare)
 		}
 	}
@@ -87,7 +87,7 @@ func (p tokenProfiles) mayAnyOf(names []string, may func(string) bool, rest stri
 }
 
 func canonicalOr(m profileMessenger, session string) string {
-	if location, err := sessionfs.Resolve(m.resolver.roots, session); err == nil {
+	if location, err := sessionfs.Resolve(m.resolver.liveRoots(), session); err == nil {
 		return location.Reference
 	}
 	return session

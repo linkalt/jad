@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -72,6 +73,11 @@ type Config struct {
 	// ServerBudget is server.budget; ServerBudgetPath is the file of its ledger.
 	ServerBudget     sessionfs.ServerBudgetSettings
 	ServerBudgetPath string
+	// LoadOptions are the options LoadConfig loaded the workspace layout with (its working and
+	// global folders pinned, the API token left out), so the resolver can load the workspaces
+	// again (Resolver.ReloadWorkspaces); nil for a Config not made by LoadConfig, whose
+	// workspaces stay as they are.
+	LoadOptions *sessionfs.LoadOptions
 }
 
 // LoadConfig reads root settings and server environment overrides. A supplied
@@ -163,7 +169,8 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 		Environment: resolverEnvironment,
 	}
 	// The library of each served workspace comes from global.json and workspace.json, read
-	// once at start.
+	// at start; the service reads them from the resolver's live workspaces instead
+	// (Resolver.WorkspaceLibraries).
 	config.RootLibraryOptions.Workspaces = make(map[string]*sessionfs.Libraries, len(loaded.Roots))
 	for _, root := range loaded.Roots {
 		if root.Layout != nil && root.Layout.Libraries != nil {
@@ -171,6 +178,16 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 		}
 	}
 	config.RootLibraryOptions.StartWorkspace = loaded.Roots[0].ID
+	reload := options
+	reload.Environment = cloneEnvironment(resolverEnvironment)
+	reload.GlobalDir = loaded.GlobalDir
+	if reload.WorkingDir == "" {
+		reload.WorkingDir = "."
+	}
+	if reload.WorkingDir, err = filepath.Abs(reload.WorkingDir); err != nil {
+		return Config{}, fmt.Errorf("resolve working directory: %w", err)
+	}
+	config.LoadOptions = &reload
 	if config.ServerBudget.Active() && config.ServerBudgetPath == "" {
 		return Config{}, fmt.Errorf("%s: server.budget sets a cap, but there is no global folder to keep its ledger in", loaded.SettingPath)
 	}

@@ -65,7 +65,8 @@ func (r *Resolver) RecoverStorages(ctx context.Context, options StorageRecoveryO
 		}
 		queues = newQueuedRecoveryScan(starter)
 	}
-	for _, root := range r.roots {
+	roots := r.liveRoots()
+	for _, root := range roots {
 		entries, err := os.ReadDir(root.Directory)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -82,7 +83,7 @@ func (r *Resolver) RecoverStorages(ctx context.Context, options StorageRecoveryO
 			if err := ctx.Err(); err != nil {
 				return report, err
 			}
-			if err := r.recoverSessionStorages(ctx, root, id, options, seenRuns, queues, &report); err != nil {
+			if err := r.recoverSessionStorages(ctx, roots, root, id, options, seenRuns, queues, &report); err != nil {
 				return report, err
 			}
 		}
@@ -91,10 +92,10 @@ func (r *Resolver) RecoverStorages(ctx context.Context, options StorageRecoveryO
 }
 
 func (r *Resolver) recoverSessionStorages(
-	ctx context.Context, root sessionfs.Root, name string, options StorageRecoveryOptions,
+	ctx context.Context, roots []sessionfs.Root, root sessionfs.Root, name string, options StorageRecoveryOptions,
 	seenRuns map[string]struct{}, queues *queuedRecoveryScan, report *StorageRecoveryReport,
 ) error {
-	location, err := sessionfs.Resolve(r.roots, root.ID+":"+name)
+	location, err := sessionfs.Resolve(roots, root.ID+":"+name)
 	if err != nil {
 		var resolveErr *sessionfs.ResolveError
 		if errors.As(err, &resolveErr) {

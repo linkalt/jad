@@ -23,7 +23,7 @@ func TestInspectSubagentSelfOnAProfileOfAnotherWorkspace(t *testing.T) {
 	storageB := f.storage(t, ownerA, "local:b/s1/dev/base")
 	f.run(t, storageA, inspectRunID, ownerA, "explore", "")
 	dirB := f.run(t, storageB, inspectRunID, ownerA, "explore", inspectTranscript)
-	roots := f.m.resolver.roots
+	roots := f.m.resolver.currentRoots()
 	target, err := sessionfs.Resolve(roots, "b:s1")
 	if err != nil {
 		t.Fatal(err)

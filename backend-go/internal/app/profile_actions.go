@@ -64,9 +64,9 @@ func (m profileMessenger) ResetProfile(ctx context.Context, ownerKey, session, p
 // session is the workspace's own, as ever.
 func (m profileMessenger) resolveTarget(callerSession, session string, hasCaller bool) (sessionfs.Location, error) {
 	if !hasCaller {
-		return sessionfs.ResolveFrom(m.resolver.roots, callerSession, session)
+		return sessionfs.ResolveFrom(m.resolver.liveRoots(), callerSession, session)
 	}
-	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.roots, callerSession, session)
+	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.liveRoots(), callerSession, session)
 	return location, err
 }
 
@@ -123,7 +123,7 @@ func (m profileMessenger) ownProfile(ownerKey string) (sessionfs.Location, strin
 	if err != nil {
 		return sessionfs.Location{}, "", err
 	}
-	location, err := sessionfs.Resolve(m.resolver.roots, reference)
+	location, err := sessionfs.Resolve(m.resolver.liveRoots(), reference)
 	if err != nil {
 		return sessionfs.Location{}, "", mapSessionError(err)
 	}
@@ -136,7 +136,7 @@ func (m profileMessenger) profileConfig(ownerKey, session, profile string) (sess
 	if err != nil {
 		return sessionfs.SessionConfig{}, err
 	}
-	location, err := sessionfs.Resolve(m.resolver.roots, reference)
+	location, err := sessionfs.Resolve(m.resolver.liveRoots(), reference)
 	if err != nil {
 		return sessionfs.SessionConfig{}, mapSessionError(err)
 	}

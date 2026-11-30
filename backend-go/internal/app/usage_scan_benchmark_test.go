@@ -15,7 +15,7 @@ func BenchmarkScanTranscriptIndexRebuild(b *testing.B) {
 	for _, turns := range []int{200, 2000} {
 		b.Run(fmt.Sprintf("%d-turns", turns), func(b *testing.B) {
 			resolver := newProfileTurnsBenchmarkResolver(b, 1, turns)
-			location, err := sessionfs.Resolve(resolver.roots, "demo")
+			location, err := sessionfs.Resolve(resolver.currentRoots(), "demo")
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -45,7 +45,7 @@ func BenchmarkScanTranscriptIndexRebuild(b *testing.B) {
 
 func TestScanTranscriptIndexRejectsCompletedRecordWithoutObjectResponse(t *testing.T) {
 	resolver := newProfileTurnsBenchmarkResolver(t, 1, 1)
-	location, err := sessionfs.Resolve(resolver.roots, "demo")
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "demo")
 	if err != nil {
 		t.Fatal(err)
 	}

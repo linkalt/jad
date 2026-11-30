@@ -341,7 +341,7 @@ func globalLayout(setting map[string]json.RawMessage, where, global string) (Lay
 		layout.Libraries.MaxAssetBytes = value
 	}
 	if rawValue, exists := libraries["tool_definition_paths"]; exists {
-		layout.ToolDefinitionPaths, err = parseLibraryDefinitionPaths(rawValue, where, global)
+		layout.ToolDefinitionPaths, layout.ToolDefinitionWatchDirs, err = parseLibraryDefinitionPaths(rawValue, where, global)
 		if err != nil {
 			return Layout{}, err
 		}
@@ -608,13 +608,14 @@ func (spec workspaceSpec) layout(base Layout, globalDefaults map[string]json.Raw
 	layout.SessionsDir = filepath.Join(jad, "sessions")
 	layout.Workspace = spec.dir
 	layout.WorkspaceSetting = where
-	ownLibraries, ownToolDefinitions, err := workspaceLibraries(spec.setting, where, jad)
+	ownLibraries, ownToolDefinitions, ownWatch, err := workspaceLibraries(spec.setting, where, jad)
 	if err != nil {
 		return nil, err
 	}
 	// The global list first, then the workspace's own (4c); the same file in both is read once.
 	layout.WorkspaceToolDefinitions = ownToolDefinitions
 	layout.ToolDefinitionPaths = appendNewStrings(append([]string(nil), base.ToolDefinitionPaths...), ownToolDefinitions...)
+	layout.ToolDefinitionWatchDirs = appendNewStrings(slices.Clone(base.ToolDefinitionWatchDirs), ownWatch...)
 	libraries := Libraries{GlobalDir: base.GlobalDir}
 	if base.Libraries != nil {
 		libraries = *base.Libraries

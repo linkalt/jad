@@ -101,7 +101,7 @@ func resolveParked(t *testing.T, f *layoutFixture, profile, modelPath string, ad
 	t.Helper()
 	backdate(t, f.root)
 	backdate(t, f.global)
-	location, err := sessionfs.Resolve(f.service.resolver.roots, "local:demo")
+	location, err := sessionfs.Resolve(f.service.resolver.currentRoots(), "local:demo")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,7 +27,7 @@ func (r *Resolver) catalogLayout(ctx context.Context, kind, scope string) (sessi
 	if !ok {
 		return sessionfs.Layout{}, nil, "", &httpapi.StatusError{Code: http.StatusNotFound, Message: "unknown catalog"}
 	}
-	layout, roots, err := sessionfs.ScopedCatalogLayout(r.roots, scope, known)
+	layout, roots, err := sessionfs.ScopedCatalogLayout(r.liveRoots(), scope, known)
 	if err != nil {
 		return sessionfs.Layout{}, nil, "", mapCatalogFileError(err)
 	}

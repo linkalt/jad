@@ -156,7 +156,7 @@ func (r *Resolver) RemoteBackend(runTimeout time.Duration) remoteapi.Backend {
 // workspace holds is ambiguous; a session that does not exist fails later, where the session
 // file is read, as the same "no session".
 func (b remoteBackend) location(session string) (sessionfs.Location, error) {
-	location, err := sessionfs.Resolve(b.resolver.roots, session)
+	location, err := sessionfs.Resolve(b.resolver.liveRoots(), session)
 	var resolveErr *sessionfs.ResolveError
 	if errors.As(err, &resolveErr) {
 		if resolveErr.Kind == sessionfs.ResolveAmbiguous {
@@ -659,7 +659,7 @@ func remoteSubagentBase(config sessionfs.SessionConfig) (sessionfs.SessionConfig
 // action alone (no reset or model choice crosses the wire). The refusal is ErrForbidden, which the
 // server answers like a token whose globs do not reach the target.
 func (b remoteBackend) checkPolicy(resolved httpapi.ResolvedSession) error {
-	location, err := sessionfs.Resolve(b.resolver.roots, resolved.Reference)
+	location, err := sessionfs.Resolve(b.resolver.liveRoots(), resolved.Reference)
 	if err != nil {
 		return remoteapi.ErrNoSession
 	}

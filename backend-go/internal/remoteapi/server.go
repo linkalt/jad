@@ -197,7 +197,10 @@ type Options struct {
 	BodyMaxBytes    int64
 	ResultMaxBytes  int
 	// Workspaces are the ids of the workspaces this server serves. A token row reaches one of them.
-	Workspaces []string
+	// WorkspaceIDs, when set, replaces Workspaces: it returns the ids the server serves now, so a
+	// workspace added while the server runs is reached without a restart.
+	Workspaces   []string
+	WorkspaceIDs func() []string
 }
 
 // Server serves /api/remote/v1.

@@ -14,7 +14,7 @@ import (
 
 func listedSessionFile(t *testing.T, resolver *Resolver, id string) string {
 	t.Helper()
-	location, err := sessionfs.Resolve(resolver.roots, "local:"+id)
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "local:"+id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestListSessionsLoadsAgainAfterAPromptDocumentChanges(t *testing.T) {
 	if err := os.WriteFile(document, []byte("rules"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	profile := filepath.Join(resolver.roots[0].Layout.Profiles, "dev", "main.json")
+	profile := filepath.Join(resolver.currentRoots()[0].Layout.Profiles, "dev", "main.json")
 	data, err := os.ReadFile(profile)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestListSessionsLoadsAgainAfterAPromptDocumentChanges(t *testing.T) {
 	if err := os.WriteFile(profile, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	backdateTree(t, resolver.roots[0].GlobalJadRoot, filepath.Dir(resolver.roots[0].Layout.Profiles), filepath.Dir(document))
+	backdateTree(t, resolver.currentRoots()[0].GlobalJadRoot, filepath.Dir(resolver.currentRoots()[0].Layout.Profiles), filepath.Dir(document))
 
 	if response, err := resolver.ListSessions(ctx, "", nil); err != nil || !strings.Contains(string(response.Body), "session_name") {
 		t.Fatalf("list with the document: %v", err)

@@ -49,11 +49,17 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 		MaxPageTurns:       config.HTTP.MaxPageTurns,
 		MaxInlinePartBytes: config.HTTP.MaxInlinePartBytes,
 		StoreIdle:          config.SessionStoreIdle,
-	}, WithLogger(config.HTTP.Logger), withLeafBudget(budget), WithWorkspaces(config.Workspaces), WithServerBudget(config.ServerBudget, config.ServerBudgetPath))
+	}, WithLogger(config.HTTP.Logger), withLeafBudget(budget), WithWorkspaces(config.Workspaces), WithServerBudget(config.ServerBudget, config.ServerBudgetPath), WithReloadOptions(config.LoadOptions))
 	if err != nil {
 		return nil, err
 	}
-	api, err := httpapi.NewHandlerWithRootLibrary(config.HTTP, resolver, contentlibrary.New(config.RootLibraryOptions))
+	libraryOptions := config.RootLibraryOptions
+	if config.LoadOptions != nil {
+		// The libraries of the workspaces as the resolver serves them now (it loads the layout
+		// again when it changes).
+		libraryOptions.WorkspaceLibraries = resolver.WorkspaceLibraries
+	}
+	api, err := httpapi.NewHandlerWithRootLibrary(config.HTTP, resolver, contentlibrary.New(libraryOptions))
 	if err != nil {
 		resolver.Close()
 		return nil, err
@@ -64,10 +70,15 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 	service := &Service{Handler: api, api: api, resolver: resolver}
 	if config.RemoteAPI.Enabled {
 		// The token table names a workspace in every row, and the server limits each request to
-		// its row's workspace (docs/design_workspace_layout.md §30.5).
+		// its row's workspace (docs/design_workspace_layout.md §30.5): the ones served now when
+		// the resolver can load the layout again, else the ones it started with.
 		workspaces := make([]string, 0, len(config.Roots))
 		for _, root := range config.Roots {
 			workspaces = append(workspaces, root.ID)
+		}
+		var workspaceIDs func() []string
+		if config.LoadOptions != nil {
+			workspaceIDs = resolver.WorkspaceIDs
 		}
 		table, err := remoteapi.NewTokenTable(config.RemoteAPI.TokensFile, config.HTTP.Logger, nil)
 		if err != nil {
@@ -86,6 +97,7 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 			BodyMaxBytes:    config.RemoteAPI.BodyMaxBytes,
 			ResultMaxBytes:  int(config.RemoteAPI.ResultMaxBytes),
 			Workspaces:      workspaces,
+			WorkspaceIDs:    workspaceIDs,
 		})
 		if err != nil {
 			service.Close()

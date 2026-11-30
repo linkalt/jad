@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workspace.schema.json",
   "title": "Jad workspace.json (workspace layout)",
-  "description": "W/.jad/workspace.json turns the workspace layout on for a server started in W (docs/design_workspace_layout.md): W keeps its sessions (W/.jad/sessions), profiles (W/.jad/profiles), private models and tools (W/.jad/models, W/.jad/tools) and state (W/.jad/state); the shared catalogs come from the global folder (global.schema.json). A W/.jad/setting.json is then not read. Read once at start. Deleting this file goes back to the setting.json layout. An unknown key is refused; for the start workspace that refuses the start, for a listed one it skips the workspace.",
+  "description": "W/.jad/workspace.json turns the workspace layout on for a server started in W (docs/design_workspace_layout.md): W keeps its sessions (W/.jad/sessions), profiles (W/.jad/profiles), private models and tools (W/.jad/models, W/.jad/tools) and state (W/.jad/state); the shared catalogs come from the global folder (global.schema.json). A W/.jad/setting.json is then not read. Read at start and again when it changes (a running server checks it at most every 250 ms); a file that does not load keeps the last loaded one (for a listed workspace that is not the start one, a broken file skips it). Deleting this file goes back to the setting.json layout. An unknown key is refused; for the start workspace that refuses the start, for a listed one it skips the workspace.",
   "type": "object",
   "properties": {
     "remote_keys": {
@@ -31,7 +31,7 @@
     },
     "libraries": {
       "type": "object",
-      "description": "The workspace's own content library and tool definition files, seen only by this workspace: folders relative to this file's folder (W/.jad), read once at start, listed after the global ones. None by default. A skill or command name also in the global library is left out and naming it is an error; prompts and templates of both are listed side by side.",
+      "description": "The workspace's own content library and tool definition files, seen only by this workspace: folders relative to this file's folder (W/.jad), read at start and again when this file changes (a glob of tool_definition_paths also when a file it can match is added or removed), listed after the global ones. None by default. A skill or command name also in the global library is left out and naming it is an error; prompts and templates of both are listed side by side.",
       "properties": {
         "prompt_dirs": {
           "$ref": "root-setting.schema.json#/properties/libraries/properties/prompt_dirs"

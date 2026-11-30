@@ -14,7 +14,7 @@ func TestCanonicalSessionProfileNamesTheDefaultForAnEmptyProfile(t *testing.T) {
 	if err != nil || defaultProfile == "" {
 		t.Fatalf("default = %q, %v; want the session's default profile", defaultProfile, err)
 	}
-	location, err := sessionfs.Resolve(resolver.roots, "session-1")
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "session-1")
 	if err != nil {
 		t.Fatal(err)
 	}

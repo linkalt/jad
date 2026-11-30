@@ -58,7 +58,7 @@ func TestProfileTranscriptSubagentSelfOnAnotherSessionProfile(t *testing.T) {
 	writeWorkspaceTestFile(t, filepath.Join(outerDir, "messages.jsonl"), remoteUser("outer question")+remoteAnswer(1, "outer answer"))
 	innerDir := f.run(t, storageB, inspectOtherRunID, ownerA, "scout", "")
 	writeWorkspaceTestFile(t, filepath.Join(innerDir, "messages.jsonl"), remoteUser("inner question")+remoteAnswer(1, "inner answer"))
-	resolved, err := sessionfs.Resolve(f.m.resolver.roots, "b:s1")
+	resolved, err := sessionfs.Resolve(f.m.resolver.currentRoots(), "b:s1")
 	if err != nil {
 		t.Fatal(err)
 	}

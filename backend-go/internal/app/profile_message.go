@@ -53,7 +53,7 @@ func (m profileMessenger) Prepare(ctx context.Context, request native.ProfileMes
 		return nil, errors.New("profile message needs the calling session key")
 	}
 	callerRef := reference
-	if location, err := sessionfs.Resolve(m.resolver.roots, reference); err == nil {
+	if location, err := sessionfs.Resolve(m.resolver.liveRoots(), reference); err == nil {
 		callerRef = location.Reference
 	}
 	target := request.Target
@@ -224,7 +224,7 @@ func chainNode(reference, profile string) string { return reference + "\x00" + p
 // (sessionfs.ResolveMessageTarget); a workspace that does not exist, does not accept the
 // caller or has no such session cannot be told apart.
 func (m profileMessenger) otherSession(caller, session, profile string) (string, bool, error) {
-	location, foreign, err := sessionfs.ResolveMessageTarget(m.resolver.roots, caller, session)
+	location, foreign, err := sessionfs.ResolveMessageTarget(m.resolver.liveRoots(), caller, session)
 	if err != nil || !location.UsesLayout() {
 		return "", false, native.ErrProfileUnknown
 	}
@@ -320,11 +320,12 @@ func otherProfileError(ownerKey, profile string, err error) error {
 // workspaces against the target workspace's allow_reset. A refusal names who refused and the
 // action, never a path or a rule.
 func (m profileMessenger) checkPolicy(request native.ProfileMessageRequest, callerReference, caller, targetReference, target string) error {
-	from, err := sessionfs.Resolve(m.resolver.roots, callerReference)
+	roots := m.resolver.liveRoots()
+	from, err := sessionfs.Resolve(roots, callerReference)
 	if err != nil {
 		return native.ErrProfileUnknown
 	}
-	to, err := sessionfs.Resolve(m.resolver.roots, targetReference)
+	to, err := sessionfs.Resolve(roots, targetReference)
 	if err != nil {
 		return native.ErrProfileUnknown
 	}

@@ -19,8 +19,8 @@ func BenchmarkRunStartParallelSessions(b *testing.B) {
 	ctx := context.Background()
 	resolver := newManySessionsResolver(b, sessions, 20)
 	old := time.Now().Add(-time.Hour)
-	layout := resolver.roots[0].Layout
-	for _, dir := range []string{resolver.roots[0].Directory, layout.Profiles, layout.Models, layout.Tools, layout.MCP} {
+	layout := resolver.currentRoots()[0].Layout
+	for _, dir := range []string{resolver.currentRoots()[0].Directory, layout.Profiles, layout.Models, layout.Tools, layout.MCP} {
 		_ = filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
 			if err == nil {
 				_ = os.Chtimes(path, old, old)

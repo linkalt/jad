@@ -87,10 +87,22 @@ type Resolver struct {
 	skipped      skippedSessions
 	warned       warnedConfigs
 	misnamed     sessionfs.MisnamedSessions
-	roots        []sessionfs.Root
-	workspaces   []sessionfs.Workspace
-	environment  map[string]string
-	catalog      CatalogConfig
+	// snapshot holds the served roots and the known workspaces, replaced as a whole when they
+	// are loaded again (layout_reload.go); read it through liveRoots or currentRoots.
+	snapshot atomic.Pointer[workspaceSnapshot]
+	// reloadMu serialises the loads that replace snapshot and the writes of global.json that
+	// register a workspace. It is a leaf lock: nothing takes mu, settingsMu or the gate while
+	// holding it.
+	reloadMu sync.Mutex
+	// reloadOptions are the options to load the workspace layout again; nil keeps the roots
+	// NewResolver got. lastLayoutCheck is when the files were last checked for a change
+	// (unix nanoseconds); failedLayout is the files' state the last automatic load refused,
+	// guarded by reloadMu.
+	reloadOptions   *sessionfs.LoadOptions
+	lastLayoutCheck atomic.Int64
+	failedLayout    layoutFingerprint
+	environment     map[string]string
+	catalog         CatalogConfig
 
 	mu                sync.Mutex
 	settingsMu        sync.Mutex
@@ -374,10 +386,9 @@ func NewResolver(roots []sessionfs.Root, environment map[string]string, catalog 
 	if resolverOptions.leafBudget == nil {
 		resolverOptions.leafBudget = tools.NewLeafBudget(serverconfig.DefaultMaxLeafCalls)
 	}
-	return &Resolver{
+	resolver := &Resolver{
 		logger:            resolverOptions.logger,
-		roots:             copyRoots,
-		workspaces:        resolverOptions.workspaces,
+		reloadOptions:     resolverOptions.reload,
 		environment:       copyEnvironment,
 		catalog:           catalog,
 		stores:            make(map[string]*storeEntry),
@@ -401,7 +412,14 @@ func NewResolver(roots []sessionfs.Root, environment map[string]string, catalog 
 
 		serverBudget:         newServerBudget(resolverOptions.serverBudget, resolverOptions.serverBudgetPath),
 		serverBudgetSettings: resolverOptions.serverBudget,
-	}, nil
+	}
+	snapshot := newWorkspaceSnapshot(copyRoots, resolverOptions.workspaces, resolverOptions.reload)
+	if resolver.reloadOptions != nil {
+		snapshot.fingerprint = fingerprintLayout(snapshot.watch)
+	}
+	resolver.snapshot.Store(snapshot)
+	resolver.lastLayoutCheck.Store(time.Now().UnixNano())
+	return resolver, nil
 }
 
 // LockSession implements httpapi.SessionProcessLocker. It resolves the
@@ -492,7 +510,7 @@ func (r *Resolver) resolveLockLocation(ctx context.Context, reference string) (s
 	if err := ctx.Err(); err != nil {
 		return sessionfs.Location{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return sessionfs.Location{}, mapSessionError(err)
 	}
@@ -529,7 +547,7 @@ func (r *Resolver) Resolve(ctx context.Context, reference, profile, modelPath st
 	if err := ctx.Err(); err != nil {
 		return httpapi.ResolvedSession{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.ResolvedSession{}, mapSessionError(err)
 	}
@@ -714,7 +732,7 @@ func (r *Resolver) ListTools(ctx context.Context, reference, profile string) (ht
 	if err := ctx.Err(); err != nil {
 		return httpapi.SessionTools{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.SessionTools{}, mapSessionError(err)
 	}

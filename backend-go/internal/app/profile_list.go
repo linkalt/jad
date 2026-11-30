@@ -36,7 +36,7 @@ func (m profileMessenger) ListProfiles(_ context.Context, execution tools.Execut
 		if workspace != "" && workspace != caller.Workspace {
 			reference = workspace + ":" + id
 		}
-		if location, _, err = sessionfs.ResolveMessageTarget(m.resolver.roots, from.Reference, reference); err != nil {
+		if location, _, err = sessionfs.ResolveMessageTarget(m.resolver.liveRoots(), from.Reference, reference); err != nil {
 			return native.ProfileListResult{}, profileListResolveFailure(err)
 		}
 	}

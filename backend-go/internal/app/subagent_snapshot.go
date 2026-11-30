@@ -118,7 +118,7 @@ func (r *Resolver) ReadSubagentSnapshot(ctx context.Context, reference, profile,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return nil, mapSessionError(err)
 	}

@@ -39,7 +39,7 @@ func (r *Resolver) ReadSessionHistory(ctx context.Context, reference, profile, i
 	if err := ctx.Err(); err != nil {
 		return httpapi.CatalogResponse{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.CatalogResponse{}, mapSessionError(err)
 	}
@@ -96,7 +96,7 @@ func (r *Resolver) ReadSessionMessage(ctx context.Context, reference, profile, m
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return nil, mapSessionError(err)
 	}
@@ -158,7 +158,7 @@ func (r *Resolver) ReadMessageImage(ctx context.Context, reference, profile, mes
 	if callID == "" || index < 0 {
 		return httpapi.SessionImage{}, notFound
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.SessionImage{}, mapSessionError(err)
 	}

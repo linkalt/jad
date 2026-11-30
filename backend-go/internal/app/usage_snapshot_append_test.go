@@ -13,7 +13,7 @@ import (
 func TestProfileInfoMatchesTheScanOfTheSamePrefixWhenAppendsRunAlongside(t *testing.T) {
 	const appendItem = `{"type":"message","role":"user","content":[{"type":"input_text","text":"appended"}]}`
 	resolver := newProfileTurnsBenchmarkResolver(t, 1, 200)
-	location, err := sessionfs.Resolve(resolver.roots, "demo")
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "demo")
 	if err != nil {
 		t.Fatal(err)
 	}

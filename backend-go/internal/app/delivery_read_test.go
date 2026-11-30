@@ -69,7 +69,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	if err := os.WriteFile(config.MessagesPath, []byte(deliveryTranscript()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return &deliveryFixture{resolver: resolver, location: location, config: config, roots: resolver.roots}
+	return &deliveryFixture{resolver: resolver, location: location, config: config, roots: resolver.currentRoots()}
 }
 
 // publish writes the delivery fact of turnID through the bound runner of resolver, the one

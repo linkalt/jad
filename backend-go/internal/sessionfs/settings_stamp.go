@@ -11,9 +11,9 @@ import (
 // It covers the session file, the profile, model and toolset files, the catalog folders,
 // the prompt documents, the env files,
 // the agents_dir folders with their agent.json and prompt.md, and that the session's
-// working directory is still a directory. The root setting is not stamped: it is read
-// once when the roots are loaded and a running server never reads it again, so a load
-// cannot see a change to it either.
+// working directory is still a directory. global.json and workspace.json are not stamped:
+// they are read when the roots are loaded, and a settings load composes the layout it is
+// given; a server that loads the roots again (the resolver's reload) drops what it cached.
 type SettingsStamp struct {
 	files []fileStamp
 }

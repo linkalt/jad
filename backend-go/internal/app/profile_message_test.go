@@ -385,7 +385,7 @@ func shareCoderTranscript(t *testing.T, f *layoutFixture) (boundRunner, func()) 
 	coder := boundRunnerOf(t, f, "dev/coder")
 	backdate(t, f.root)
 	backdate(t, f.global)
-	location, err := sessionfs.Resolve(f.service.resolver.roots, "local:demo")
+	location, err := sessionfs.Resolve(f.service.resolver.currentRoots(), "local:demo")
 	if err != nil {
 		t.Fatal(err)
 	}

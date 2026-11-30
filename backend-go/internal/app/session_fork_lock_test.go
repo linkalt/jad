@@ -16,7 +16,7 @@ func TestForkCopyDoesNotHoldTheSourceJournalLock(t *testing.T) {
 	f.runTurn("local:one", "first")
 	size := int64(len(f.transcript("one")))
 	resolver := f.service.resolver
-	location, err := sessionfs.Resolve(resolver.roots, "local:one")
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "local:one")
 	if err != nil {
 		t.Fatal(err)
 	}

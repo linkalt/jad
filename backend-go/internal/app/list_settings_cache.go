@@ -9,10 +9,13 @@ import (
 // listSettingsCache keeps the settings the session list loaded, one entry per session
 // file, so a poll that finds every file as it was does not parse them again. An entry is
 // only used while its stamp is current; a list drops the entries of sessions it no
-// longer sees, which bounds the cache by the number of sessions.
+// longer sees, which bounds the cache by the number of sessions. The stamps do not cover
+// global.json and workspace.json, so a reload of the layout clears the cache; generation
+// counts the clears, so a load that began before one is not cached after it.
 type listSettingsCache struct {
-	mu      sync.Mutex
-	entries map[string]listSettingsEntry
+	mu         sync.Mutex
+	entries    map[string]listSettingsEntry
+	generation uint64
 }
 
 type listSettingsEntry struct {
@@ -34,9 +37,13 @@ func (c *listSettingsCache) get(file string) (sessionfs.SessionConfig, bool) {
 	return entry.config, true
 }
 
-func (c *listSettingsCache) put(file string, entry listSettingsEntry) {
+// put caches entry unless the cache was cleared since generation (currentGeneration).
+func (c *listSettingsCache) put(file string, entry listSettingsEntry, generation uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if generation != c.generation {
+		return
+	}
 	if c.entries == nil {
 		c.entries = make(map[string]listSettingsEntry)
 	}
@@ -72,11 +79,26 @@ func (r *Resolver) listSettings(location sessionfs.Location, scans *sessionfs.Ca
 	if config, ok := r.listSettingsCache.get(location.File); ok {
 		return config, nil
 	}
+	generation := r.listSettingsCache.currentGeneration()
 	config, stamp, err := sessionfs.LoadSessionSettingsStampedScoped(location, "", "", scans)
 	if err != nil {
 		r.listSettingsCache.drop(location.File)
 		return sessionfs.SessionConfig{}, err
 	}
-	r.listSettingsCache.put(location.File, listSettingsEntry{config: config, stamp: stamp})
+	r.listSettingsCache.put(location.File, listSettingsEntry{config: config, stamp: stamp}, generation)
 	return config, nil
+}
+
+// clear drops every entry (the layouts they were composed with were replaced).
+func (c *listSettingsCache) clear() {
+	c.mu.Lock()
+	clear(c.entries)
+	c.generation++
+	c.mu.Unlock()
+}
+
+func (c *listSettingsCache) currentGeneration() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
 }

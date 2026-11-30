@@ -92,7 +92,7 @@ func (r *Resolver) addProfileToScope(ctx context.Context, location sessionfs.Loc
 	if config, err := sessionfs.LoadSessionSettings(location, "", ""); err == nil && slices.Contains(config.Profiles, profile) {
 		return nil, nil
 	}
-	file, err := sessionfs.ReadSessionFile(r.roots, location.Reference)
+	file, err := sessionfs.ReadSessionFile(r.liveRoots(), location.Reference)
 	if err != nil {
 		return nil, mapCatalogFileError(err)
 	}

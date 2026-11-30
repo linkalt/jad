@@ -17,7 +17,7 @@ func (r *Resolver) ListSessionConfigs(ctx context.Context) ([]httpapi.CatalogFil
 	if err := requireSettingsContext(ctx); err != nil {
 		return nil, false, err
 	}
-	result, err := sessionfs.ListSessionFilesReport(r.roots)
+	result, err := sessionfs.ListSessionFilesReport(r.liveRoots())
 	if err != nil {
 		return nil, false, mapCatalogFileError(err)
 	}
@@ -35,7 +35,7 @@ func (r *Resolver) ReadSessionConfig(ctx context.Context, reference string) (htt
 	if err := requireSettingsContext(ctx); err != nil {
 		return httpapi.CatalogFile{}, err
 	}
-	file, err := sessionfs.ReadSessionFile(r.roots, reference)
+	file, err := sessionfs.ReadSessionFile(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.CatalogFile{}, mapCatalogFileError(err)
 	}
@@ -46,9 +46,11 @@ func (r *Resolver) WriteSessionConfig(ctx context.Context, reference string, dat
 	if err := requireSettingsContext(ctx); err != nil {
 		return httpapi.CatalogFileInfo{}, false, err
 	}
+	// The published roots: a fork calls this under the gate, where no layout is loaded.
+	roots := r.currentRoots()
 	r.settingsMu.Lock()
 	defer r.settingsMu.Unlock()
-	info, created, err := sessionfs.WriteSessionFile(r.roots, reference, data, sessionfs.WriteCondition{IfMatch: ifMatch, IfNoneMatch: ifNoneMatch}, true)
+	info, created, err := sessionfs.WriteSessionFile(roots, reference, data, sessionfs.WriteCondition{IfMatch: ifMatch, IfNoneMatch: ifNoneMatch}, true)
 	if err != nil {
 		return httpapi.CatalogFileInfo{}, false, mapCatalogFileError(err)
 	}
@@ -59,7 +61,7 @@ func (r *Resolver) CheckSessionConfigDelete(ctx context.Context, reference, ifMa
 	if err := requireSettingsContext(ctx); err != nil {
 		return "", err
 	}
-	location, err := sessionfs.CheckSessionDelete(r.roots, reference, ifMatch)
+	location, err := sessionfs.CheckSessionDelete(r.liveRoots(), reference, ifMatch)
 	if err != nil {
 		return "", mapCatalogFileError(err)
 	}
@@ -70,10 +72,12 @@ func (r *Resolver) DeleteSessionConfig(ctx context.Context, reference, ifMatch s
 	if err := requireSettingsContext(ctx); err != nil {
 		return err
 	}
+	// The published roots: a fork calls this under the gate, where no layout is loaded.
+	roots := r.currentRoots()
 	r.settingsMu.Lock()
 	defer r.settingsMu.Unlock()
-	location, locateErr := sessionfs.Resolve(r.roots, reference)
-	stateDir, err := sessionfs.DeleteSessionFile(r.roots, reference, ifMatch, deleteState)
+	location, locateErr := sessionfs.Resolve(roots, reference)
+	stateDir, err := sessionfs.DeleteSessionFile(roots, reference, ifMatch, deleteState)
 	if stateDir != "" {
 		r.forgetStores(stateDir)
 	}
@@ -176,7 +180,7 @@ func (r *Resolver) CancelAllSessionChildren(reference string) int {
 // CanonicalSessionReference implements httpapi.SessionReferences. It does not need the
 // session to exist, except to choose a root for an unqualified reference with several roots.
 func (r *Resolver) CanonicalSessionReference(reference string) (string, error) {
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return "", err
 	}
@@ -190,7 +194,7 @@ func (r *Resolver) CanonicalSessionProfile(reference, profile string) (string, e
 	if profile != "" {
 		return profile, nil
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return "", err
 	}

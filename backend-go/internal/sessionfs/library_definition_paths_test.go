@@ -164,7 +164,7 @@ func TestLibraryDefinitionConcreteWildcard(t *testing.T) {
 	// Unix backslashes in a literal base must be escaped too.
 	base := filepath.Join(t.TempDir(), `base\[?*`)
 	wsPut(t, filepath.Join(base, "a.json"), `{}`)
-	got, err := parseLibraryDefinitionPaths(json.RawMessage(`["*.json"]`), "test", base)
+	got, _, err := parseLibraryDefinitionPaths(json.RawMessage(`["*.json"]`), "test", base)
 	if err != nil || !slices.Equal(got, []string{filepath.Join(base, "a.json")}) {
 		t.Fatalf("base escaping: %q %v", got, err)
 	}

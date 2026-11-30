@@ -42,7 +42,7 @@ func twoWorkspaces(t *testing.T) profileMessenger {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return profileMessenger{resolver: &Resolver{roots: loaded.Roots}}
+	return profileMessenger{resolver: resolverServing(loaded.Roots)}
 }
 
 // A tool of a session in workspace a reaches a and, by its workspace, another workspace both are

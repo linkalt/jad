@@ -12,7 +12,8 @@ import (
 )
 
 // The workspace layout (v2) gives the library its folders from global.json and workspace.json,
-// read once at start (sessionfs.Libraries): no setting.json is read. The global folders are
+// read when the roots load (sessionfs.Libraries; a server that reloads them gives the library
+// Options.WorkspaceLibraries): no setting.json is read. The global folders are
 // shared by every workspace, a workspace's own are seen only there. A skill or command name
 // found in both scopes is ambiguous: it is left out of every list and naming it is an error
 // that names both files, so neither scope wins silently (design Q3). Prompts and templates are
@@ -167,6 +168,9 @@ func listScoped(ctx context.Context, dirs scopedDirectories) (Catalog, error) {
 // workspaceLibraries picks the libraries of workspace ("" is the start workspace) from the
 // options of a workspace-layout server.
 func (o Options) workspaceLibraries(workspace string) (*sessionfs.Libraries, error) {
+	if o.WorkspaceLibraries != nil {
+		return o.WorkspaceLibraries(workspace)
+	}
 	if workspace == "" {
 		workspace = o.StartWorkspace
 	}

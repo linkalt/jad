@@ -56,7 +56,7 @@ func (m profileMessenger) subagentTarget(ctx context.Context, ownerKey, session,
 			return boundRunner{}, false, err
 		}
 	}
-	location, err := sessionfs.Resolve(m.resolver.roots, targetRef)
+	location, err := sessionfs.Resolve(m.resolver.liveRoots(), targetRef)
 	if err != nil {
 		return boundRunner{}, false, native.ErrProfileUnknown
 	}

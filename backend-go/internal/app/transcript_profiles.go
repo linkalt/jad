@@ -75,9 +75,9 @@ func (m profileMessenger) Profile(ctx context.Context, ownerKey, session, profil
 // key, which no session's key can equal (a profile id has a slash), not by a session id.
 func (m profileMessenger) resolveSession(ownerKey, callerSession, session string) (sessionfs.Location, error) {
 	if ownerKey == remoteTranscriptCaller {
-		return sessionfs.Resolve(m.resolver.roots, session)
+		return sessionfs.Resolve(m.resolver.liveRoots(), session)
 	}
-	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.roots, callerSession, session)
+	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.liveRoots(), callerSession, session)
 	return location, err
 }
 
@@ -108,19 +108,20 @@ func (m profileMessenger) Candidates(ctx context.Context, ownerKey, session stri
 // layout).
 func (m profileMessenger) Sessions(ctx context.Context, ownerKey string) []string {
 	callerSession, _, _ := strings.Cut(ownerKey, "\x00")
-	files, _ := sessionfs.ListSessionFiles(m.resolver.roots)
+	roots := m.resolver.liveRoots()
+	files, _ := sessionfs.ListSessionFiles(roots)
 	sessions := make([]string, 0, len(files))
 	for _, file := range files {
 		sessions = append(sessions, file.ID)
 	}
-	visible := sessionfs.VisibleFrom(m.resolver.roots, callerSession, sessions)
+	visible := sessionfs.VisibleFrom(roots, callerSession, sessions)
 	caller, ok := m.accessCaller(ownerKey)
 	if !ok {
 		return nil
 	}
 	kept := make([]string, 0, len(visible))
 	for _, reference := range visible {
-		location, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, reference)
+		location, err := sessionfs.ResolveFrom(roots, callerSession, reference)
 		if err == nil && admitsSessionLocation(caller, location) {
 			kept = append(kept, sessionfs.FormatLocalSessionPath(location.Root.ID, location.SessionID))
 		}

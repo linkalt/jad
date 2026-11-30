@@ -21,7 +21,7 @@ func (r *Resolver) ResolveMaintenance(ctx context.Context, reference, profile st
 	if err := ctx.Err(); err != nil {
 		return httpapi.ResolvedMutation{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.ResolvedMutation{}, mapSessionError(err)
 	}

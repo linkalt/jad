@@ -20,7 +20,7 @@ func deleteDemoSession(t *testing.T, f *layoutFixture) {
 
 func demoSettingPath(t *testing.T, f *layoutFixture) string {
 	t.Helper()
-	location, err := sessionfs.Resolve(f.service.resolver.roots, "local:demo")
+	location, err := sessionfs.Resolve(f.service.resolver.currentRoots(), "local:demo")
 	if err != nil {
 		t.Fatal(err)
 	}

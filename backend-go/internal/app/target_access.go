@@ -45,7 +45,7 @@ func (m profileMessenger) accessCaller(ownerKey string) (accessCaller, bool) {
 		return accessCaller{}, true
 	}
 	callerSession, callerProfile, _ := strings.Cut(ownerKey, "\x00")
-	from, err := sessionfs.Resolve(m.resolver.roots, callerSession)
+	from, err := sessionfs.Resolve(m.resolver.liveRoots(), callerSession)
 	if err != nil {
 		return accessCaller{}, false
 	}

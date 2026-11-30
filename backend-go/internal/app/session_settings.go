@@ -15,7 +15,7 @@ func (r *Resolver) UpdateModelDefault(ctx context.Context, reference, requestedP
 	if err := requireSettingsContext(ctx); err != nil {
 		return httpapi.SessionModelDefaultUpdate{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.SessionModelDefaultUpdate{}, mapSessionError(err)
 	}
@@ -79,7 +79,7 @@ func (r *Resolver) ListSessionFiles(ctx context.Context, reference, profile stri
 	if err := requireSettingsContext(ctx); err != nil {
 		return httpapi.SessionFileListing{}, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.SessionFileListing{}, mapSessionError(err)
 	}
@@ -143,7 +143,7 @@ func (r *Resolver) ReadSessionImage(ctx context.Context, reference, profile, nam
 	if _, valid := imagestore.ValidName(name); !valid {
 		return httpapi.SessionImage{}, &httpapi.StatusError{Code: http.StatusBadRequest, Message: "invalid image name"}
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return httpapi.SessionImage{}, mapSessionError(err)
 	}

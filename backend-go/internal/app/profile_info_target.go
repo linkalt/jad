@@ -56,7 +56,7 @@ func (m profileMessenger) profileInfoCaller(ownerKey string) (sessionfs.Location
 	}
 	// The caller's own session file, not only a reference that resolves (one root, or a
 	// qualified key, resolves without looking at the session).
-	from, err := sessionfs.ResolveFrom(m.resolver.roots, callerSession, callerSession)
+	from, err := sessionfs.ResolveFrom(m.resolver.liveRoots(), callerSession, callerSession)
 	if err != nil {
 		return sessionfs.Location{}, sessionfs.MessageCaller{}, sessionfs.MessageRef{}, errProfileInfoNoCaller
 	}
@@ -74,7 +74,7 @@ func (m profileMessenger) profileInfoCaller(ownerKey string) (sessionfs.Location
 // the session ref names is resolved as the caller sees it, its access judged, then its settings
 // loaded.
 func (m profileMessenger) bindProfileInfoTarget(from sessionfs.Location, caller sessionfs.MessageCaller, ref sessionfs.MessageRef) (profileInfoTarget, error) {
-	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.roots, from.Reference, ref.Reference(caller))
+	location, _, err := sessionfs.ResolveMessageTarget(m.resolver.liveRoots(), from.Reference, ref.Reference(caller))
 	if err != nil {
 		return profileInfoTarget{}, mapSessionError(err)
 	}

@@ -67,7 +67,7 @@ func TestOwnModelErrorsReachAnotherProfileWithoutTheirDetail(t *testing.T) {
 	}
 
 	// The profile's own session keeps the whole text.
-	location, err := sessionfs.Resolve(resolver.roots, "s1")
+	location, err := sessionfs.Resolve(resolver.currentRoots(), "s1")
 	if err != nil {
 		t.Fatal(err)
 	}

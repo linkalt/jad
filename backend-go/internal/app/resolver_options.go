@@ -2,6 +2,7 @@ package app
 
 import (
 	"log/slog"
+	"maps"
 
 	"jad/backend-go/internal/logging"
 	"jad/backend-go/internal/sessionfs"
@@ -20,6 +21,9 @@ type resolverOptions struct {
 	// is off when it sets no cap.
 	serverBudget     sessionfs.ServerBudgetSettings
 	serverBudgetPath string
+	// reload are the options to load the workspace layout again (WithReloadOptions); nil
+	// keeps the roots fixed.
+	reload *sessionfs.LoadOptions
 }
 
 // ResolverOption customizes NewResolver.
@@ -50,5 +54,21 @@ func WithWorkspaces(workspaces []sessionfs.Workspace) ResolverOption {
 func WithServerBudget(settings sessionfs.ServerBudgetSettings, ledgerPath string) ResolverOption {
 	return func(options *resolverOptions) {
 		options.serverBudget, options.serverBudgetPath = settings, ledgerPath
+	}
+}
+
+// WithReloadOptions lets the resolver load the workspace layout again with options (the ones
+// LoadConfig used, Config.LoadOptions): ReloadWorkspaces, RegisterWorkspace and the automatic
+// reload when global.json, a workspace.json or a folder a tool_definition_paths glob reads
+// changes. Nil, like no option, keeps the roots NewResolver got.
+func WithReloadOptions(options *sessionfs.LoadOptions) ResolverOption {
+	return func(resolverOptions *resolverOptions) {
+		if options == nil {
+			resolverOptions.reload = nil
+			return
+		}
+		copied := *options
+		copied.Environment = maps.Clone(options.Environment)
+		resolverOptions.reload = &copied
 	}
 }

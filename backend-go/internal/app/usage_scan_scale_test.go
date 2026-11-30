@@ -109,7 +109,7 @@ func TestScaleUsageScanWithAppenders(t *testing.T) {
 		var baselineLatency float64
 		for index, appenders := range []int{100, 500, 1000} {
 			resolver := newProfileTurnsBenchmarkResolver(t, 1, records/2)
-			location, err := sessionfs.Resolve(resolver.roots, "demo")
+			location, err := sessionfs.Resolve(resolver.currentRoots(), "demo")
 			if err != nil {
 				t.Fatal(err)
 			}

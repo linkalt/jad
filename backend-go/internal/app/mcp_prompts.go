@@ -18,7 +18,7 @@ func (r *Resolver) promptSessionConfig(ctx context.Context, reference, profile s
 	if err := ctx.Err(); err != nil {
 		return sessionfs.SessionConfig{}, nil, err
 	}
-	location, err := sessionfs.Resolve(r.roots, reference)
+	location, err := sessionfs.Resolve(r.liveRoots(), reference)
 	if err != nil {
 		return sessionfs.SessionConfig{}, nil, mapSessionError(err)
 	}

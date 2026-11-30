@@ -35,7 +35,8 @@ func (r *Resolver) ForkProfile(ctx context.Context, reference, profile string, r
 	if err := ctx.Err(); err != nil {
 		return httpapi.ForkResult{}, err
 	}
-	source, err := sessionfs.Resolve(r.roots, reference)
+	roots := r.liveRoots()
+	source, err := sessionfs.Resolve(roots, reference)
 	if err != nil {
 		return httpapi.ForkResult{}, mapSessionError(err)
 	}
@@ -47,7 +48,7 @@ func (r *Resolver) ForkProfile(ctx context.Context, reference, profile string, r
 		}
 		return result, err
 	}
-	target, err := sessionfs.Resolve(r.roots, request.Session)
+	target, err := sessionfs.Resolve(roots, request.Session)
 	if err != nil {
 		return httpapi.ForkResult{}, mapSessionError(err)
 	}
@@ -85,7 +86,7 @@ func (r *Resolver) ForkProfile(ctx context.Context, reference, profile string, r
 	if err != nil {
 		return httpapi.ForkResult{}, err
 	}
-	sessionFile, err := sessionfs.ReadSessionFile(r.roots, source.Reference)
+	sessionFile, err := sessionfs.ReadSessionFile(roots, source.Reference)
 	if err != nil {
 		return httpapi.ForkResult{}, mapCatalogFileError(err)
 	}

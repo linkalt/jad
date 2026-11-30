@@ -50,6 +50,10 @@ type Layout struct {
 	// (libraries.tool_definition_paths, 4c), absolute; ToolDefinitionPaths holds them after the
 	// global ones. They are read-only in every sandbox of the workspace.
 	WorkspaceToolDefinitions []string
+	// ToolDefinitionWatchDirs are the folders the glob entries of both tool_definition_paths
+	// lists depend on (parseLibraryDefinitionPaths): a file added to or removed from one can
+	// change what a glob matches, so the resolver's live reload checks them.
+	ToolDefinitionWatchDirs []string
 	// SessionsDir is W/.jad/sessions; kept read-only in a sandbox with the other config folders.
 	SessionsDir string
 	// FixedHidePaths are hidden in every sandbox of a session of this workspace, after the

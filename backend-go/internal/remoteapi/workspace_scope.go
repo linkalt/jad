@@ -18,7 +18,7 @@ var bareSessionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
 // qualify turns a session as written in a request into its bare id (what the row's globs are
 // matched against) and the reference the backend is given. ok is false when the session is not in the row's workspace.
 func (s *Server) qualify(token Token, session string) (bare, reference string, ok bool) {
-	if !slices.Contains(s.opts.Workspaces, token.Workspace) {
+	if !slices.Contains(s.workspaces(), token.Workspace) {
 		return "", "", false
 	}
 	if workspace, rest, qualified := strings.Cut(session, ":"); qualified {
@@ -48,7 +48,7 @@ func (s *Server) may(token Token) func(string) bool {
 				return false
 			}
 			session = bare
-		} else if len(s.opts.Workspaces) != 1 || s.opts.Workspaces[0] != token.Workspace {
+		} else if workspaces := s.workspaces(); len(workspaces) != 1 || workspaces[0] != token.Workspace {
 			return false
 		}
 		return token.MayProfile(session + "/" + rest)
@@ -92,4 +92,13 @@ func (s *Server) qualifyPath(token Token, path string) (string, bool) {
 		return "", false
 	}
 	return prefix + strings.Join(append([]string{token.Workspace, bare}, parts[sessionParts:]...), "/"), true
+}
+
+// workspaces are the ids of the workspaces the server serves now (Options.WorkspaceIDs), else
+// the ones it was given.
+func (s *Server) workspaces() []string {
+	if s.opts.WorkspaceIDs != nil {
+		return s.opts.WorkspaceIDs()
+	}
+	return s.opts.Workspaces
 }

@@ -161,7 +161,7 @@ func TestMCPSamplingOfARunIsNotTakenOverByAListingOrARemoteStart(t *testing.T) {
 	if status, body := f.do(t, http.MethodGet, "/api/sessions/local:demo/tools?profile=review%2Freviewer", ""); status != 200 {
 		t.Fatalf("tool listing: %d %s", status, body)
 	}
-	openToRemotes(t, f.service.resolver.roots)
+	openToRemotes(t, f.service.resolver.currentRoots())
 	backend := remoteBackend{resolver: f.service.resolver, runTimeout: time.Minute, runs: newRemoteRunIndex()}
 	run, err := backend.StartSubagent(context.Background(), remoteapi.SubagentRequest{Session: "demo", Profile: "review/reviewer", Agent: "finder", Task: "go-remote", RunID: "rr_sampling", Caller: "remote:peer"})
 	if err != nil {

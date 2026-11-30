@@ -21,7 +21,7 @@ func TestListSessionsMatchesPerSessionLoads(t *testing.T) {
 	}
 	for index := 0; index < 6; index++ {
 		id := "session-000" + string(rune('0'+index))
-		location, err := sessionfs.Resolve(resolver.roots, "local:"+id)
+		location, err := sessionfs.Resolve(resolver.currentRoots(), "local:"+id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,12 +54,12 @@ func TestListSessionsSeesACatalogChangeBetweenCalls(t *testing.T) {
 	if bytes.Contains(first.Body, []byte("docs/extra")) {
 		t.Fatalf("first list already shows the profile that does not exist yet")
 	}
-	profiles := resolver.roots[0].Layout.Profiles
+	profiles := resolver.currentRoots()[0].Layout.Profiles
 	extra := filepath.Join(profiles, "docs", "extra.json")
 	if err := os.WriteFile(extra, []byte(`{"models":["openai/small"],"model_default":"openai/small","toolset":"coding/none"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	settingPath := filepath.Join(filepath.Dir(resolver.roots[0].Directory), "sessions", "session-0000.json")
+	settingPath := filepath.Join(filepath.Dir(resolver.currentRoots()[0].Directory), "sessions", "session-0000.json")
 	data, err := os.ReadFile(settingPath)
 	if err != nil {
 		t.Fatal(err)
