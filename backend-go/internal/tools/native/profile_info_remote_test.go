@@ -186,20 +186,34 @@ func TestProfileInfoRemoteReadsForASubagent(t *testing.T) {
 	}
 }
 
-// A sub-agent run named on a remote profile passes the caller and remote gates, then is the
-// restricted result with the profile and run id only: the peer has no read of a run, so no request
-// is made and nothing is inspected locally.
-func TestProfileInfoRemoteSubagentIsRestrictedWithoutARequest(t *testing.T) {
+// A sub-agent run named on a remote profile passes the caller and remote gates, then is one request
+// for the peer's summary of that run, shown as the peer's own text with the profile and run id
+// quoted; nothing is inspected locally. A caller that cannot be established gets no request.
+func TestProfileInfoRemoteSubagentIsThePeersSummaryFromOneRequest(t *testing.T) {
 	p := startPeer(t, peerGrant)
+	p.backend.runInfo = "subagent id: \"sub_0123abcd\"\nstatus: \"done\""
 	tool, inspector := remoteInfoTool(t, p, []string{"peer"})
 	v2, meta := profileV2(t, tool, `{"profile":"remote:peer/main/review/reviewer","subagent":"sub_0123abcd"}`, tools.ExecutionContext{SessionKey: "w:main\x00dev/coder"})
 	requireProfileError(t, "remote subagent", v2, meta, profileDetailUnavailableCode)
 	_, body := parseV2HeadAndBody(t, v2)
-	if want := renderRemoteSubagentDetailUnavailable("remote:peer/main/review/reviewer", "sub_0123abcd", 16384).Body; body != want {
+	if want := renderRemoteSubagentSummary("remote:peer/main/review/reviewer", "sub_0123abcd", p.backend.runInfo, 16384).Body; body != want {
 		t.Fatalf("body = %q, want %q", body, want)
 	}
+	if !strings.Contains(body, "untrusted") || !strings.Contains(body, `status: \"done\"`) {
+		t.Fatalf("the peer's text is labeled and quoted: %q", body)
+	}
 	if len(inspector.callerChecks()) != 1 || inspector.calls() != 0 || len(inspector.subagentRequests) != 0 || len(p.backend.infos) != 0 {
-		t.Fatalf("checks %d, inspections %d/%d, peer requests %d", len(inspector.callerChecks()), inspector.calls(), len(inspector.subagentRequests), len(p.backend.infos))
+		t.Fatalf("checks %d, inspections %d/%d, profile requests %d", len(inspector.callerChecks()), inspector.calls(), len(inspector.subagentRequests), len(p.backend.infos))
+	}
+	if len(p.backend.runInfos) != 1 || p.backend.runInfos[0].ID != "sub_0123abcd" || p.backend.runInfos[0].Session != "main" || p.backend.runInfos[0].Profile != "review/reviewer" {
+		t.Fatalf("peer run requests %#v", p.backend.runInfos)
+	}
+	// A remote run id goes to the peer as written.
+	if _, meta := profileV2(t, tool, `{"profile":"remote:peer/main/review/reviewer","subagent":"rr_0123456789abcdef"}`, tools.ExecutionContext{}); meta.Code != profileDetailUnavailableCode {
+		t.Fatalf("meta = %+v", meta)
+	}
+	if got := p.backend.runInfos[len(p.backend.runInfos)-1].ID; got != "rr_0123456789abcdef" {
+		t.Fatalf("remote run id sent as %q", got)
 	}
 	refused := &fakeProfileInspector{callerErr: &ProfileInspectionError{Class: ProfileInspectionNoCaller}}
 	tool = remoteInfoToolWith(t, p, []string{"peer"}, refused, refused)

@@ -35,6 +35,9 @@ func (r remoteReader) permits(name string) bool {
 type remoteRead struct {
 	tool, name string
 	query      url.Values
+	// run, when set, reads one sub-agent run of a profile through the peer's run route: the query
+	// then holds the selectors only.
+	run *remoteRunTarget
 }
 
 // remotePathForms are the forms of a remote path per tool in the workspace layout: the binding is
@@ -66,7 +69,7 @@ func (r remoteReader) selector(tool, reference string) (path string, failure *re
 	if rest == "" {
 		return invalid(fmt.Sprintf("name what to read on remote %s: %s", name, forms))
 	}
-	// A run's transcript (subagent:) is not read on a remote.
+	// A run's path (subagent:) is not read on a remote; a run is read through subagent.
 	parts := strings.Split(rest, "/")
 	shapeOK := len(parts) == 3
 	if strings.HasPrefix(rest, "subagent:") {
@@ -176,7 +179,15 @@ func (r remoteReader) read(ctx context.Context, execution tools.ExecutionContext
 	if err != nil {
 		return execErr(tools.StatusError, "remote_unavailable", remoteProblem(call.name, err))
 	}
-	output, err := client.ReadTranscript(ctx, call.tool, call.query, hops)
+	var output string
+	if call.run != nil {
+		output, err = client.SubagentRunTranscript(ctx, call.run.session, call.run.profile, call.run.id, call.query, hops)
+		if failure, ok := remoteRunFailure(execution.CallID, call.name, err); ok {
+			return failure
+		}
+	} else {
+		output, err = client.ReadTranscript(ctx, call.tool, call.query, hops)
+	}
 	if err != nil {
 		return remoteReadErrorResult(execution.CallID, call.name, err)
 	}

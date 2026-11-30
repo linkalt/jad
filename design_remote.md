@@ -95,6 +95,9 @@ Only a hash of the token is stored; reload on file change revokes immediately; e
 | `POST /runs/{id}/stop` | stop |
 | `GET /transcripts?...` / `GET /transcript?...` -> rendered text (profiles by the token's `profiles` globs; a sub-agent run by the profile it ran with, a run outside the globs answers like one that does not exist) | transcripts |
 | `GET /profiles?session=` | any |
+| `GET /subagent_runs?session=&profile=` -> `{persisted, ephemeral_exposed, runs:[{id, remote_run_id, agent, status, started_at, ended_at, resumed_from}]}` of the runs the profile's own calls started (no folder of the server; a profile with `persist_runs` off shows none unless `server.remote_api.expose_ephemeral_runs`) | profile |
+| `GET /subagent_runs/{id}?session=&profile=` -> `{output}`, the summary of one run (native `sub_` id, or the `rr_` id of a run this process started) | profile |
+| `GET /subagent_runs/{id}/transcript?session=&profile=&source=&part=&search=&turn_part=&get_part=&cursor=` -> `{output}` of the run's transcript, paths hidden | transcripts |
 
 Run ids are scoped to the token (a token sees only runs it started). **Idempotency:** `request_id` (client UUID) is stored with the run; a repeat returns the same run id instead of a second message. Loop guard: client sends `Jad-Hops: n+1` and the chain; remote rejects when `hops > min(token.max_hops, server limit)` with 508-style error `remote_hop_limit`, and the existing `max_chain` check runs with the received chain.
 

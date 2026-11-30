@@ -55,6 +55,12 @@ var (
 	ErrForbidden = errors.New("request not allowed")
 	ErrBusy      = errors.New("target is busy")
 	ErrRefused   = errors.New("request refused")
+	// ErrNoRun is a sub-agent run id the profile of that session does not hold: unknown, or a
+	// run of another session or profile. Both answer alike.
+	ErrNoRun = errors.New("no such sub-agent run")
+	// ErrEphemeralRunsHidden is a sub-agent run read of a profile that keeps no run on disk
+	// (persist_runs false) while expose_ephemeral_runs is off.
+	ErrEphemeralRunsHidden = errors.New("the runs of this profile are not kept, and the server does not expose such runs")
 )
 
 // Refusal is ErrRefused with a client-safe reason (cycle, chain too long, unavailable).
@@ -180,6 +186,68 @@ type SubagentListBackend interface {
 	ListSubagents(ctx context.Context, request SubagentListRequest) (string, error)
 }
 
+// SubagentRunsRequest names a profile whose sub-agent runs are read: Session is the reference the
+// backend uses and Profile is "category/name". MayProfile tells whether the token's globs reach
+// "session/category/profile". ExposeEphemeral is the server's expose_ephemeral_runs now: a profile
+// that keeps no run on disk shows its runs only when it is true.
+type SubagentRunsRequest struct {
+	Session         string
+	Profile         string
+	MayProfile      func(target string) bool
+	ExposeEphemeral bool
+}
+
+// SubagentRunRequest is SubagentRunsRequest for one run: ID is the native run id ("sub_...") or
+// a remote run id ("rr_...") of a run this server started for the profile.
+type SubagentRunRequest struct {
+	SubagentRunsRequest
+	ID string
+}
+
+// SubagentRunTranscriptRequest reads the transcript of one run. Arguments are the profile_transcript
+// selectors (source, part, search, turn_part, get_part, cursor), already checked for keys and
+// types; a cursor alone continues an earlier read of that run.
+type SubagentRunTranscriptRequest struct {
+	SubagentRunRequest
+	Arguments map[string]any
+}
+
+// SubagentRun is one sub-agent run of a profile as a peer sees it: ids, the agent, the state and
+// when it ran, never a folder of this server. ID is the native id; RemoteRunID is the "rr_..." id
+// of a run this server started for a remote and still knows (it is lost with a restart). Status is
+// one of the seven run states. The current input tokens are in the run's own summary, not here.
+type SubagentRun struct {
+	ID          string     `json:"id"`
+	RemoteRunID string     `json:"remote_run_id,omitempty"`
+	Agent       string     `json:"agent"`
+	Status      string     `json:"status"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+	ResumedFrom string     `json:"resumed_from,omitempty"`
+}
+
+// SubagentRunList is the answer of GET subagent_runs. Persisted tells whether the profile keeps
+// its runs on disk, so they outlive a restart of this server; EphemeralExposed whether
+// expose_ephemeral_runs shows the runs of a profile that does not (a profile that keeps its runs
+// is always shown). A hidden list has no runs.
+type SubagentRunList struct {
+	Session          string        `json:"session"`
+	Profile          string        `json:"profile"`
+	Persisted        bool          `json:"persisted"`
+	EphemeralExposed bool          `json:"ephemeral_exposed"`
+	Runs             []SubagentRun `json:"runs"`
+}
+
+// SubagentRunsBackend is the optional part of a Backend that lists, inspects and reads the
+// sub-agent runs of a profile. A run of another session or profile is ErrNoRun, a profile whose
+// runs are not kept and not exposed ErrEphemeralRunsHidden (except in the list, which is empty).
+type SubagentRunsBackend interface {
+	ListSubagentRuns(ctx context.Context, request SubagentRunsRequest) (SubagentRunList, error)
+	// InspectSubagentRun is the run's summary text: ids, agent, state and current input tokens.
+	InspectSubagentRun(ctx context.Context, request SubagentRunRequest) (string, error)
+	SubagentRunTranscript(ctx context.Context, request SubagentRunTranscriptRequest) (string, error)
+}
+
 // Options configure a Server; Reconfigure replaces them on a running one.
 type Options struct {
 	Tokens  *TokenTable
@@ -202,6 +270,9 @@ type Options struct {
 	// workspace added while the server runs is reached without a restart.
 	Workspaces   []string
 	WorkspaceIDs func() []string
+	// ExposeEphemeralRuns lets the subagent_runs routes show the runs of a profile that does not
+	// keep them on disk. Off, such a profile has an empty list and no run can be read.
+	ExposeEphemeralRuns bool
 }
 
 // Server serves /api/remote/v1.
@@ -242,7 +313,8 @@ func NewServer(opts Options) (*Server, error) {
 // Reconfigure replaces the options of a running server: the token table and the limits apply
 // from the next request on, and the runs the server holds, live or finished, stay with their
 // ids. A nil Backend, Logger, Now, Random, Workspaces or WorkspaceIDs keeps the one in force;
-// a limit of zero or less is its default, as in NewServer. A lower MaxRuns or MaxRunsPerToken
+// a limit of zero or less is its default, as in NewServer, and ExposeEphemeralRuns is replaced as the
+// limits are (false when not set). A lower MaxRuns or MaxRunsPerToken
 // stops no run: it refuses new ones until enough have ended. A closed server is refused.
 func (s *Server) Reconfigure(opts Options) error {
 	if opts.Tokens == nil {
@@ -381,6 +453,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleProfile(w, r, token)
 	case r.Method == http.MethodGet && len(segments) == 1 && segments[0] == "subagents":
 		s.handleSubagentList(w, r, token)
+	case r.Method == http.MethodGet && len(segments) == 1 && segments[0] == "subagent_runs":
+		s.handleSubagentRuns(w, r, token)
+	case r.Method == http.MethodGet && len(segments) == 2 && segments[0] == "subagent_runs":
+		s.handleSubagentRun(w, r, token, segments[1])
+	case r.Method == http.MethodGet && len(segments) == 3 && segments[0] == "subagent_runs" && segments[2] == "transcript":
+		s.handleSubagentRunTranscript(w, r, token, segments[1])
 	case r.Method == http.MethodGet && len(segments) == 2 && segments[0] == "runs":
 		s.handleRun(w, r, token, segments[1])
 	case r.Method == http.MethodGet && len(segments) == 3 && segments[0] == "runs" && segments[2] == "result":
@@ -1053,41 +1131,9 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request, token 
 		s.deny(w, token, ActionTranscripts, tool)
 		return
 	}
-	keys := transcriptKeys[tool]
-	arguments := map[string]any{}
-	for key, values := range r.URL.Query() {
-		kind, known := keys[key]
-		if !known {
-			writeError(w, http.StatusBadRequest, "bad_request", key+" is not a "+tool+" key")
-			return
-		}
-		for _, value := range values {
-			if len(value) > transcriptValueMax || strings.ContainsRune(value, 0) {
-				writeError(w, http.StatusBadRequest, "bad_request", key+" is too long or not text")
-				return
-			}
-		}
-		switch kind {
-		case "list":
-			list := make([]any, 0, len(values))
-			for _, value := range values {
-				list = append(list, value)
-			}
-			arguments[key] = list
-		case "int":
-			number, err := strconv.ParseInt(values[0], 10, 32)
-			if len(values) != 1 || err != nil || number < 0 {
-				writeError(w, http.StatusBadRequest, "bad_request", key+" must be a non-negative integer")
-				return
-			}
-			arguments[key] = json.Number(values[0])
-		default:
-			if len(values) != 1 || values[0] == "" {
-				writeError(w, http.StatusBadRequest, "bad_request", key+" must be given once and not empty")
-				return
-			}
-			arguments[key] = values[0]
-		}
+	arguments, ok := transcriptArguments(w, r, tool, transcriptKeys[tool], nil)
+	if !ok {
+		return
 	}
 	pathKey := transcriptPathKey
 	if path, ok := arguments[pathKey].(string); ok {
@@ -1110,4 +1156,50 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request, token 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"output": output})
+}
+
+// transcriptArguments reads the query of a transcript route into the profile_transcript tool's input:
+// every key must be in keys (a key in skip is read elsewhere and left out), numbers are checked,
+// lists repeat and a text key is given once and not empty. It writes the 400 and returns false on a
+// bad one.
+func transcriptArguments(w http.ResponseWriter, r *http.Request, tool string, keys map[string]string, skip map[string]bool) (map[string]any, bool) {
+	arguments := map[string]any{}
+	for key, values := range r.URL.Query() {
+		if skip[key] {
+			continue
+		}
+		kind, known := keys[key]
+		if !known {
+			writeError(w, http.StatusBadRequest, "bad_request", key+" is not a "+tool+" key")
+			return nil, false
+		}
+		for _, value := range values {
+			if len(value) > transcriptValueMax || strings.ContainsRune(value, 0) {
+				writeError(w, http.StatusBadRequest, "bad_request", key+" is too long or not text")
+				return nil, false
+			}
+		}
+		switch kind {
+		case "list":
+			list := make([]any, 0, len(values))
+			for _, value := range values {
+				list = append(list, value)
+			}
+			arguments[key] = list
+		case "int":
+			number, err := strconv.ParseInt(values[0], 10, 32)
+			if len(values) != 1 || err != nil || number < 0 {
+				writeError(w, http.StatusBadRequest, "bad_request", key+" must be a non-negative integer")
+				return nil, false
+			}
+			arguments[key] = json.Number(values[0])
+		default:
+			if len(values) != 1 || values[0] == "" {
+				writeError(w, http.StatusBadRequest, "bad_request", key+" must be given once and not empty")
+				return nil, false
+			}
+			arguments[key] = values[0]
+		}
+	}
+	return arguments, true
 }

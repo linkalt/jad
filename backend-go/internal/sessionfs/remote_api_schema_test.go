@@ -96,6 +96,75 @@ func TestRemoteAPISchemaAgreesWithTheLoaderOnAllowInsecureTCP(t *testing.T) {
 	}
 }
 
+// expose_ephemeral_runs is a boolean in both the schema and the loader, off by default, and the
+// schema says what it shows.
+func TestRemoteAPISchemaAgreesWithTheLoaderOnExposeEphemeralRuns(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "root-setting.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Server struct {
+				Properties struct {
+					RemoteAPI struct {
+						Description string `json:"description"`
+						Properties  map[string]struct {
+							Type        string `json:"type"`
+							Default     any    `json:"default"`
+							Description string `json:"description"`
+						} `json:"properties"`
+					} `json:"remote_api"`
+				} `json:"properties"`
+			} `json:"server"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	remoteAPISchema := schema.Properties.Server.Properties.RemoteAPI
+	property := remoteAPISchema.Properties["expose_ephemeral_runs"]
+	if property.Type != "boolean" || property.Default != false || !strings.Contains(property.Description, "persist_runs") {
+		t.Fatalf("expose_ephemeral_runs schema = %+v, want a boolean defaulting to false that names persist_runs", property)
+	}
+	if strings.Contains(remoteAPISchema.Description, "applies after a restart") {
+		t.Fatalf("server.remote_api reloads without a restart, but its description says otherwise: %q", remoteAPISchema.Description)
+	}
+	root := compileSchema(t, "settings/root-setting.schema.json")
+	for text, want := range map[string]bool{
+		`{"server":{"remote_api":{"enabled":true,"tokens_file":"t.json"}}}`:                               true,
+		`{"server":{"remote_api":{"enabled":true,"tokens_file":"t.json","expose_ephemeral_runs":true}}}`:  true,
+		`{"server":{"remote_api":{"enabled":true,"tokens_file":"t.json","expose_ephemeral_runs":false}}}`: true,
+		`{"server":{"remote_api":{"enabled":true,"tokens_file":"t.json","expose_ephemeral_runs":"yes"}}}`: false,
+		`{"server":{"remote_api":{"enabled":true,"tokens_file":"t.json","expose_ephemeral_runs":1}}}`:     false,
+	} {
+		if got := schemaAccepts(t, root, text); got != want {
+			t.Errorf("%s: schema accepts = %v, want %v", text, got, want)
+		}
+		settings, err := remoteAPI(t, strings.TrimSuffix(strings.TrimPrefix(text, `{"server":{"remote_api":`), `}}`))
+		if (err == nil) != want {
+			t.Errorf("%s: loader error = %v, want accepted = %v", text, err, want)
+		}
+		if want && err == nil && settings.ExposeEphemeralRuns != strings.Contains(text, `"expose_ephemeral_runs":true`) {
+			t.Errorf("%s: loaded %v", text, settings.ExposeEphemeralRuns)
+		}
+	}
+	// The global.json schema reuses this block and no longer says every server setting waits for a restart.
+	globalData, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "global.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var global struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(globalData, &global); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(global.Description, "server.remote_api reloads") {
+		t.Fatalf("global.schema.json does not say server.remote_api reloads live: %q", global.Description)
+	}
+}
+
 // remote.schema.json takes the binding keys the loader takes: the sample binding validates, and
 // allow_insecure_tcp is a boolean there too.
 func TestRemoteSchemaValidatesTheSampleBindingAndTheOptIn(t *testing.T) {

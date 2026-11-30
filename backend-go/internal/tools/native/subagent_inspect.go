@@ -56,14 +56,24 @@ func worktreeWorkingDir(tree *subagentWorktree) string {
 // read, and the folder is never scanned. found is false when the manifest is absent or
 // unreadable.
 func LoadSubagentManifest(storageDir, id string) (SubagentRunSnapshot, bool) {
-	if storageDir == "" || !subagentManifestName.MatchString(id+".json") {
+	manifest, ok := loadSubagentManifestRecord(storageDir, id)
+	if !ok {
 		return SubagentRunSnapshot{}, false
+	}
+	return SubagentRunSnapshot{ID: manifest.ID, Owner: manifest.Owner, Agent: manifest.Agent, Dir: manifest.Dir, WorktreeDir: worktreeWorkingDir(manifest.Worktree), State: manifest.State}, true
+}
+
+// loadSubagentManifestRecord reads <storageDir>/.runs/<id>.json; ok is false for a malformed id and an
+// absent or unreadable manifest.
+func loadSubagentManifestRecord(storageDir, id string) (subagentManifest, bool) {
+	if storageDir == "" || !subagentManifestName.MatchString(id+".json") {
+		return subagentManifest{}, false
 	}
 	root := filepath.Clean(storageDir)
 	store := &subagentStore{dir: filepath.Join(root, subagentManifestDir), root: root, logger: slog.New(slog.DiscardHandler)}
 	manifest, err := store.read(filepath.Join(store.dir, id+".json"), id)
 	if err != nil {
-		return SubagentRunSnapshot{}, false
+		return subagentManifest{}, false
 	}
-	return SubagentRunSnapshot{ID: manifest.ID, Owner: manifest.Owner, Agent: manifest.Agent, Dir: manifest.Dir, WorktreeDir: worktreeWorkingDir(manifest.Worktree), State: manifest.State}, true
+	return manifest, true
 }

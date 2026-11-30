@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -17,8 +18,9 @@ import (
 // shape of the address, the binding's profiles globs and the token's reach on the peer. No answer
 // carries the peer's error text, a binding file's path or a credential. The caller is admitted
 // first, as a local inspection's is, before the session's remotes are consulted. A sub-agent run
-// of a remote profile (subagent given) passes the same gates, then is refused as a restricted
-// result: the peer has no read of a run, so no request is made.
+// of a remote profile (subagent given: its native id or the remote run id the start gave) passes
+// the same gates, then is one request for the peer's summary of that run, shown the same way, as
+// the peer's own text within profile_detail_unavailable; the peer never sends a folder.
 func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.ExecutionContext, address, subagent string) tools.Result {
 	if t.callers == nil {
 		return t.failQuiet(tools.StatusError, "profile_unavailable", "Profiles are not available to this tool")
@@ -51,12 +53,16 @@ func (t *profileInfoTool) remoteSummary(ctx context.Context, execution tools.Exe
 	if !entry.Allows(target.Scope()) {
 		return t.fail(tools.StatusForbidden, "remote_not_allowed", fmt.Sprintf("Profile %s is not among the profiles this session may reach on remote %s", target.Scope(), name))
 	}
-	if subagent != "" {
-		return renderRemoteSubagentDetailUnavailable(address, subagent, t.settings.ResponseMaxBytes)
-	}
 	client, err := t.remotes.directory.Client(name)
 	if err != nil {
 		return t.remoteUnavailable(name, err)
+	}
+	if subagent != "" {
+		output, err := client.SubagentRunInfo(ctx, target.WireSession(), target.Profile, subagent, execution.RemoteHops+1)
+		if err != nil {
+			return t.remoteSubagentFailed(name, err)
+		}
+		return renderRemoteSubagentSummary(address, subagent, output, t.settings.ResponseMaxBytes)
 	}
 	output, err := client.ProfileInfo(ctx, target.WireSession(), target.Profile, execution.RemoteHops+1)
 	if err != nil {
@@ -75,6 +81,24 @@ func (t *profileInfoTool) remoteUnavailable(name string, err error) tools.Result
 	res := t.fail(tools.StatusError, "remote_unavailable", text)
 	res.Retry = true
 	return res
+}
+
+// remoteSubagentFailed is remoteFailed for a read of a sub-agent run: it also names the refusals a
+// run read has (no such run, a profile whose runs are not exposed) and a peer that does not know
+// the route, which answers its own 404 not_found.
+func (t *profileInfoTool) remoteSubagentFailed(name string, err error) tools.Result {
+	var failure *remote.Error
+	if errors.As(err, &failure) {
+		switch {
+		case failure.Code == "no_run":
+			return t.fail(tools.StatusNotFound, "remote_no_run", fmt.Sprintf("Remote %s has no such sub-agent run on that profile", name))
+		case failure.Code == "ephemeral_runs_hidden":
+			return t.fail(tools.StatusForbidden, "remote_ephemeral_runs_hidden", fmt.Sprintf("Remote %s does not show the sub-agent runs of that profile: it does not keep them and does not expose such runs", name))
+		case failure.Code == "not_found" && failure.Status == http.StatusNotFound:
+			return t.fail(tools.StatusError, "remote_unsupported", fmt.Sprintf("Remote %s is too old to read a sub-agent run", name))
+		}
+	}
+	return t.remoteFailed(name, err)
 }
 
 // remoteFailed is the answer for a read the peer refused or did not answer: the class of the

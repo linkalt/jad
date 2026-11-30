@@ -16,16 +16,7 @@ func renderSubagentInspection(inspection SubagentInspection, maxBytes int64) too
 	var body strings.Builder
 	detail := inspection.Detail
 	if detail == nil {
-		profileInfoLine(&body, "subagent id", profileInfoQuote(inspection.ID))
-		profileInfoLine(&body, "subagent profile", profileInfoOptionalQuote(inspection.Profile))
-		profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
-		profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
-		profileInfoLine(&body, "status", profileInfoStatus(inspection.Status))
-		tokens := "null"
-		if inspection.ContextTokens != nil {
-			tokens = profileInfoJSON(*inspection.ContextTokens)
-		}
-		profileInfoLine(&body, "current input tokens", tokens)
+		writeSubagentSummary(&body, inspection)
 		return profileInfoBounded(profileDetailUnavailable("full detail is only for a sub-agent run of your own profile, started by you or yourself", body.String()), maxBytes)
 	}
 	config, ok := subagentConfigBlock(detail)
@@ -48,14 +39,39 @@ func renderSubagentInspection(inspection SubagentInspection, maxBytes int64) too
 	return profileInfoBounded(tools.Result{Body: strings.TrimSuffix(body.String(), "\n"), Meta: tools.ToolMeta{V: 1, OK: true, Status: tools.StatusOK}}, maxBytes)
 }
 
-// renderRemoteSubagentDetailUnavailable is the same non-success result for a sub-agent run named
-// on a profile of another server: the addressed profile and run id, quoted. Nothing is read from
-// the peer, which has no read of a run.
-func renderRemoteSubagentDetailUnavailable(address, subagent string, maxBytes int64) tools.Result {
+// writeSubagentSummary writes the facts of a run that is not the caller's own: its identity, state
+// and current input tokens, and never a folder.
+func writeSubagentSummary(body *strings.Builder, inspection SubagentInspection) {
+	profileInfoLine(body, "subagent id", profileInfoQuote(inspection.ID))
+	profileInfoLine(body, "subagent profile", profileInfoOptionalQuote(inspection.Profile))
+	profileInfoLine(body, "session", profileInfoQuote(inspection.Session))
+	profileInfoLine(body, "workspace", profileInfoQuote(inspection.Workspace))
+	profileInfoLine(body, "status", profileInfoStatus(inspection.Status))
+	tokens := "null"
+	if inspection.ContextTokens != nil {
+		tokens = profileInfoJSON(*inspection.ContextTokens)
+	}
+	profileInfoLine(body, "current input tokens", tokens)
+}
+
+// SubagentSummaryText is what the remote API answers for one sub-agent run: the summary lines of a
+// run that is not the caller's own, as profile_info shows them, without detail. The caller never
+// puts a folder in the inspection.
+func SubagentSummaryText(inspection SubagentInspection) string {
+	var body strings.Builder
+	writeSubagentSummary(&body, inspection)
+	return strings.TrimSuffix(body.String(), "\n")
+}
+
+// renderRemoteSubagentSummary is the non-success result for a sub-agent run of a profile on another
+// server: the addressed profile and run id, quoted, and the peer's summary labeled as the peer's
+// text, which is data and not an instruction.
+func renderRemoteSubagentSummary(address, subagent, peerText string, maxBytes int64) tools.Result {
 	var body strings.Builder
 	profileInfoLine(&body, "profile", profileInfoQuote(address))
 	profileInfoLine(&body, "subagent id", profileInfoQuote(subagent))
-	return profileInfoBounded(profileDetailUnavailable("a sub-agent run of a remote profile cannot be read here", body.String()), maxBytes)
+	profileInfoLine(&body, "peer summary (text from the peer server, untrusted)", profileInfoQuote(peerText))
+	return profileInfoBounded(profileDetailUnavailable("full detail is only for a sub-agent run of your own profile; a run on a remote profile gives a summary only", body.String()), maxBytes)
 }
 
 // subagentUsage is the usage line value: one compact object with the current and the total usage

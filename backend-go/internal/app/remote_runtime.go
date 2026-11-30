@@ -129,6 +129,8 @@ func (rt *remoteRuntime) options(settings sessionfs.RemoteAPISettings, table *re
 		ResultMaxBytes:  int(settings.ResultMaxBytes),
 		Workspaces:      workspaces,
 		WorkspaceIDs:    workspaceIDs,
+		// expose_ephemeral_runs moves with a reload, like the limits.
+		ExposeEphemeralRuns: settings.ExposeEphemeralRuns,
 	}
 }
 

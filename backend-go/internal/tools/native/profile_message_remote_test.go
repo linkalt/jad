@@ -92,6 +92,39 @@ type peerBackend struct {
 	err             error
 	// onSubagentStart runs after the peer accepted a sub-agent run, before it answers.
 	onSubagentStart func()
+	// The sub-agent run routes: the requests they got, what they answer (runErr when set instead),
+	// and the transcript the run read returns.
+	runLists       []remoteapi.SubagentRunsRequest
+	runInfos       []remoteapi.SubagentRunRequest
+	runTranscripts []remoteapi.SubagentRunTranscriptRequest
+	runList        remoteapi.SubagentRunList
+	runInfo        string
+	runTranscript  string
+	runErr         error
+}
+
+func (b *peerBackend) ListSubagentRuns(_ context.Context, r remoteapi.SubagentRunsRequest) (remoteapi.SubagentRunList, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r.Session = peerBare(r.Session)
+	b.runLists = append(b.runLists, r)
+	return b.runList, b.runErr
+}
+
+func (b *peerBackend) InspectSubagentRun(_ context.Context, r remoteapi.SubagentRunRequest) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r.Session = peerBare(r.Session)
+	b.runInfos = append(b.runInfos, r)
+	return b.runInfo, b.runErr
+}
+
+func (b *peerBackend) SubagentRunTranscript(_ context.Context, r remoteapi.SubagentRunTranscriptRequest) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r.Session = peerBare(r.Session)
+	b.runTranscripts = append(b.runTranscripts, r)
+	return b.runTranscript, b.runErr
 }
 
 // ProfileInfo records the request and answers the info text of a profile with 42 tokens.

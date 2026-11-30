@@ -720,3 +720,19 @@ func (b remoteBackend) checkPolicy(resolved httpapi.ResolvedSession) error {
 	}
 	return nil
 }
+
+// remoteIDForRun is the remote id of local run local of manager, only when this backend started it
+// for session (a session key); "" when it did not or no longer knows it. Unlike remoteIDOf it never
+// answers with the local id, and a run of another session or manager is not named.
+func (i *remoteRunIndex) remoteIDForRun(local, session string, manager *native.SubagentManager) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	entry, ok := i.byID[local]
+	if !ok {
+		return ""
+	}
+	if ref, ok := i.runs[entry.remoteID]; !ok || ref.session != session || ref.manager != manager || ref.identity != entry.identity {
+		return ""
+	}
+	return entry.remoteID
+}

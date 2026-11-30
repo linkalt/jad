@@ -16,7 +16,7 @@ const (
 	maxRemoteAPIResult    = 16 << 20
 )
 
-var remoteAPIKeys = []string{"enabled", "tokens_file", "listen_unix", "listen_unix_mode", "allow_insecure_tcp", "max_hops", "max_runs", "max_runs_per_token", "run_timeout_ms", "run_retention_ms", "wait_max_ms", "body_max_bytes", "result_max_bytes"}
+var remoteAPIKeys = []string{"enabled", "tokens_file", "listen_unix", "listen_unix_mode", "allow_insecure_tcp", "expose_ephemeral_runs", "max_hops", "max_runs", "max_runs_per_token", "run_timeout_ms", "run_retention_ms", "wait_max_ms", "body_max_bytes", "result_max_bytes"}
 
 // removedRemoteAPIKeys are keys of the https era. They are refused by name with the reason, so
 // a user never keeps a certificate believing the remote API is still behind TLS.
@@ -39,8 +39,12 @@ type RemoteAPISettings struct {
 	// VPN or tunnel protects the TCP listener, so the remote routes may answer on a
 	// non-loopback address in clear text. It never lifts the refusal of a wildcard host.
 	AllowInsecureTCP bool
-	MaxHops          int
-	MaxRuns          int
+	// ExposeEphemeralRuns is server.remote_api.expose_ephemeral_runs: a profile that does not
+	// keep its sub-agent runs on disk (persist_runs false) shows them to a peer only when it
+	// is true. Default false: such runs are hidden from the peer's run routes.
+	ExposeEphemeralRuns bool
+	MaxHops             int
+	MaxRuns             int
 	// MaxRunsPerToken bounds the live runs one token may have; finished runs do not count.
 	MaxRunsPerToken int
 	// RunTimeoutMs bounds a message run started by the remote API (queue time excluded).
@@ -100,6 +104,11 @@ func normalizeRemoteAPI(raw json.RawMessage, path, base string) (RemoteAPISettin
 	if value, ok := fields["allow_insecure_tcp"]; ok && string(value) != "null" {
 		if json.Unmarshal(value, &settings.AllowInsecureTCP) != nil {
 			return RemoteAPISettings{}, fmt.Errorf("%s: server.remote_api.allow_insecure_tcp must be a boolean", path)
+		}
+	}
+	if value, ok := fields["expose_ephemeral_runs"]; ok && string(value) != "null" {
+		if json.Unmarshal(value, &settings.ExposeEphemeralRuns) != nil {
+			return RemoteAPISettings{}, fmt.Errorf("%s: server.remote_api.expose_ephemeral_runs must be a boolean", path)
 		}
 	}
 	for _, field := range []struct {

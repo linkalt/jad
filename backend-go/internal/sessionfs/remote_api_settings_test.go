@@ -110,3 +110,22 @@ func TestRemoteAPIAllowInsecureTCPIsABoolean(t *testing.T) {
 		}
 	}
 }
+
+// expose_ephemeral_runs is off unless set, and only a boolean sets it.
+func TestRemoteAPIExposeEphemeralRuns(t *testing.T) {
+	settings, err := remoteAPI(t, `{"enabled":true,"tokens_file":"t.json"}`)
+	if err != nil || settings.ExposeEphemeralRuns {
+		t.Fatalf("default: %+v %v", settings, err)
+	}
+	if settings, err = remoteAPI(t, `{"enabled":true,"tokens_file":"t.json","expose_ephemeral_runs":true}`); err != nil || !settings.ExposeEphemeralRuns {
+		t.Fatalf("true: %+v %v", settings, err)
+	}
+	if settings, err = remoteAPI(t, `{"enabled":true,"tokens_file":"t.json","expose_ephemeral_runs":null}`); err != nil || settings.ExposeEphemeralRuns {
+		t.Fatalf("null is the default: %+v %v", settings, err)
+	}
+	for _, bad := range []string{`"true"`, `1`, `0`, `{}`, `[]`} {
+		if _, err = remoteAPI(t, `{"enabled":true,"tokens_file":"t.json","expose_ephemeral_runs":`+bad+`}`); err == nil || !strings.Contains(err.Error(), "expose_ephemeral_runs must be a boolean") {
+			t.Fatalf("%s: err = %v", bad, err)
+		}
+	}
+}

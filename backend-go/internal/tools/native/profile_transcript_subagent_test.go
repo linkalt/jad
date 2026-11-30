@@ -416,10 +416,8 @@ func TestProfileTranscriptSubagentRemoteProfile(t *testing.T) {
 		return tool
 	}
 	reader := readerWithEntry(t, `"review/*"`)
-	// The peer is example.invalid: a call that reached it would fail as a remote error, not as this.
-	if out := f.callWith(build(reader), f.exec, map[string]any{"profile": "remote:peer/main/review/a", "subagent": "sub_00000001"}); out.errorCode() != "transcript_subagent_denied" {
-		t.Fatalf("remote profile and run: %v %q", out.head, out.body)
-	}
+	// The binding is judged before any request (a read that is allowed reaches the peer: see
+	// profile_subagent_remote_test.go). The peer here is example.invalid, which nothing reaches.
 	if out := f.callWith(build(reader), f.exec, map[string]any{"profile": "remote:peer/main/dev/coder", "subagent": "sub_00000001"}); out.errorCode() != "remote_not_allowed" {
 		t.Fatalf("not allowed is judged first: %v", out.head)
 	}
